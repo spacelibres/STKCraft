@@ -1,7 +1,7 @@
 # STKCraft roadmap
 
-**Stage: implementation（M11 完成 2026-11-08；M12–M14 进行中）** · next: M12 AI 接入；
-V0.1.0 核心系统 **≈ 1,260–1,950 agent-hours** 之外；当前实现为 0。
+**Stage: implementation（M12/M13 完成 2026-11-08；M14 集成、M15 文档、M16 注册进行中）** · next: M14 knowledge 接线；
+V0.1.0 核心系统 **≈ 1,260–1,950 agent-hours** 之外；实现持续交付（见各里程碑 commit）。
 
 > **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
@@ -134,6 +134,7 @@ STK 13.1.0 的界面语言以英文为主（公开资料未给出完整语言包
 
 | Date | Entry |
 |---|---|
+| 2026-11-08 | M12 完成：DeepSeek provider（ureq/Bearer/超时/离线/consent/RAG 引用）接入 engine ai.ask（http/mock），本地 mock HTTP 测试不泄漏 key；M13 完成：18 条公式实现 public、mathlib gate/docs 纳入 ci。 |
 | 2026-11-08 | M11 完成：standards crate（PDF/文本/XML/JSON、SHA-256、检索、PDF 无文本层跳过）、standards.mount/status/search/get、CLI standards；测试 formats/standards/engine/cli 全绿。 |
 | 2026-11-08 | M10 完成：MCP stdio server（9 工具）、命令面板/Ctrl+K、zh-Hans/en、About/状态栏、无签名 Windows/Linux 打包脚本（dry-run 通过）。 |
 | 2026-11-08 | M8 完成：CCSDS NDM KVN（OPM/OMM/OEM/ADM/TDM/CDM/RDM/PRM）+ NDM/XML（OPM/OMM/TDM/CDM/AEM/APM/ACM/PRM）、SPICE DAF/SPK 2/3/9/13/PCK type2/3/CK/LSK/FK/SCLK/meta、engine kernel.*；新增 mathlib（18 公式）、standards（只读索引）、ai（provider 骨架）。 |

@@ -2,10 +2,13 @@
 
 //! Integration tests for the headless CLI.
 
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::thread;
 
 use serde_json::Value;
 
@@ -720,4 +723,78 @@ fn ai_cli_status_consent_and_mock_ask() {
     assert_eq!(answer.get("provider").and_then(Value::as_str), Some("mock"));
     assert!(!answer.get("text").and_then(Value::as_str).unwrap_or_default().is_empty());
     assert!(answer.get("citations").and_then(Value::as_array).map(|citations| !citations.is_empty()).unwrap_or(false), "citations: {answer}");
+}
+
+fn spawn_ai_http_server(status: &str, body: &str) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind mock AI server");
+    let address = listener.local_addr().expect("local addr");
+    let (sender, receiver) = mpsc::channel();
+    let status = status.to_string();
+    let body = body.to_string();
+    let handle = thread::spawn(move || {
+        if let Ok((mut socket, _)) = listener.accept() {
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let read = socket.read(&mut buffer).unwrap_or(0);
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(position) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..position]).to_string();
+                    let length = headers.lines().find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        if name.eq_ignore_ascii_case("content-length") { value.trim().parse::<usize>().ok() } else { None }
+                    });
+                    if length.is_none_or(|length| request.len() >= position + 4 + length) {
+                        break;
+                    }
+                }
+            }
+            sender.send(String::from_utf8_lossy(&request).to_string()).ok();
+            let response =
+                format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            socket.write_all(response.as_bytes()).ok();
+        }
+    });
+    (format!("http://{address}"), receiver, handle)
+}
+
+#[test]
+fn ai_cli_http_provider_uses_env_key_and_does_not_leak_it() {
+    let (url, receiver, handle) = spawn_ai_http_server("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":"http answer"}}]}"#);
+    let output = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
+        .args(["ai", "--enable-http", "--endpoint", url.as_str(), "--ask", "hello", "--consent"])
+        .env("DEEPSEEK_API_KEY", "super-secret-key")
+        .output()
+        .expect("run ai http");
+    assert!(output.status.success(), "ai http failed: {}", stderr(&output));
+    let answer: Value = serde_json::from_str(stdout(&output).trim()).expect("ai http answer JSON");
+    assert_eq!(answer.get("provider").and_then(Value::as_str), Some("http"));
+    assert_eq!(answer.get("text").and_then(Value::as_str), Some("http answer"));
+    assert!(!stdout(&output).contains("super-secret-key"));
+    assert!(!stderr(&output).contains("super-secret-key"));
+    let request = receiver.recv_timeout(std::time::Duration::from_secs(5)).expect("captured request");
+    assert!(request.to_ascii_lowercase().contains("authorization: bearer super-secret-key"));
+    handle.join().expect("mock server thread");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
+        .args(["ai", "--provider", "http", "--status"])
+        .env_remove("DEEPSEEK_API_KEY")
+        .output()
+        .expect("ai http status");
+    assert!(status.status.success());
+    let value: Value = serde_json::from_str(stdout(&status).trim()).expect("status JSON");
+    assert_eq!(value.get("provider").and_then(Value::as_str), Some("http"));
+    assert_eq!(value.get("enabled").and_then(Value::as_bool), Some(false));
+
+    let missing = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
+        .args(["ai", "--enable-http", "--ask", "hello", "--consent"])
+        .env_remove("DEEPSEEK_API_KEY")
+        .output()
+        .expect("ai http missing key");
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("DEEPSEEK_API_KEY"), "missing key error: {}", stderr(&missing));
 }

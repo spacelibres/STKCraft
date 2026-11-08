@@ -274,6 +274,9 @@ pub struct Skill {
     pub constraints: Vec<Constraint>,
     pub formulas: Vec<FormulaRef>,
     pub docs: Vec<DocRef>,
+    /// SHA-256 prefix of the canonical skill JSON (filled by file generation; omitted otherwise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
 }
 
 /// Summary row of the object catalog (the full shape lives in the skill).

@@ -2,7 +2,7 @@
 
 # STKCraft 数学公式库（mathlib）
 
-STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Rust，MIT OR Apache-2.0，可复用、可发布）与**形式化层 `stkcraft-formal`**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，只做定义与证明，不进产品）。`stkcraft-mathlib` 把任务分析中用到的每个算法登记为一条可审计的 `FormulaSpec`，记录算法出处、假设、单位、实现路径、测试向量与使用点；核心恒等式另由形式化层给出 `lean` 证明引用与 `proofStatus`。V0.1.0 的 mathlib 属于 **M13（65–105 agent-hours）**，形式化层属于 **M17（60–100 agent-hours）**，当前 0% 实现；本文所有公式条目都是设计示例，标注「示例，待实现」，所有精度与性能数字都是 `target` 或 `estimated`，没有一项是 `measured`。
+STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Rust，MIT OR Apache-2.0，可复用、可发布）与**形式化层 `stkcraft-formal`**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，只做定义与证明，不进产品）。`stkcraft-mathlib` 把任务分析中用到的每个算法登记为一条可审计的 `FormulaSpec`，记录算法出处、假设、单位、实现路径、测试向量与使用点；核心恒等式另由形式化层给出 `lean` 证明引用与 `proofStatus`。V0.1.0 的 mathlib 属于 **M13（65–105 agent-hours）**，形式化层属于 **M17（60–100 agent-hours）**，当前 18 条公式已实现并标为 `public`；目录区块由注册表生成，所有精度与性能数字仍是 `target` 或 `estimated`，没有一项是 `measured`。
 
 数字口径：V0.1.0 剩余 **1,260–1,950 agent-hours**，全对标剩余 **3,840–5,890**；「数值保真/精度」维度权重 12%、V0.1.0 目标 35%（含形式化证明对可审计性的提升）。大盘数字与测量方法见 [target-app-parity.md](target-app-parity.md)，里程碑与排期见 [roadmap.md](roadmap.md)。
 
@@ -50,7 +50,7 @@ STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Ru
 | 形式化层（Lean 4/mathlib4） | M17 60–100 agent-hours；10–15 条核心恒等式 | estimated |
 | 公开公式（public） | 数值方法、时间、坐标与参考系、轨道力学、访问几何、传感器几何、统计七个域各有注册与测试；数量以 M13 计划为准 | target |
 | 规则公式（planned） | 覆盖 FOM 等后续版本公式，只登记 spec，不宣称可用 | target |
-| 当前实现 | 0%（运行时与形式化层均未开始） | measured |
+| 当前实现 | 18 条公式为 `public`（纯 Rust 实现）；形式化层仍为 planned | measured |
 
 ## 目录与产物
 
@@ -128,7 +128,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 ## 公式目录（按域）
 
-以下目录区块用于固定格式与验收口径，**全部条目都是示例，待实现**；id 与出处以实现冻结时为准。区块由注册表生成，手写文本只解释分组与选择理由。
+以下目录区块用于固定格式与验收口径，**当前 18 条均为 `public`**；实现与测试在 `crates/mathlib/src/formulas/`，出处与测试向量见注册表。区块由注册表生成，手写文本只解释分组与选择理由。
 
 `access`、`sensor`、`coverage` 三个域包含纯几何定义，没有「原始论文」可引，出处登记为 `kind=derived` 加规范依据（WGS84/IERS/IAU 的具体条款）与验证方式；这不是「无出处」，规则见[出处规范](#出处规范)。
 
@@ -138,54 +138,54 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| num.integrate.rk4 | Classical fourth-order Runge-Kutta step | Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1 | crate:stkcraft-astro, command:propagate.compute | planned | unproved |
-| num.interp.hermite | Cubic Hermite interpolation with continuous position and velocity | Fritsch & Carlson 1980, SIAM J. Numer. Anal. 17(2):238-246 DOI 10.1137/0717021 | crate:stkcraft-ephem, crate:stkcraft-report | planned | unproved |
-| num.root.brent | Brent root finder with bisection fallback | Brent 1973, Algorithms for Minimization without Derivatives, ch. 4 | crate:stkcraft-access, command:access.compute | planned | unproved |
+| num.integrate.rk4 | Classical fourth-order Runge-Kutta step | Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1 | crate:stkcraft-astro, command:propagate.compute | public | unproved |
+| num.interp.hermite | Cubic Hermite interpolation with continuous position and velocity | Fritsch & Carlson 1980, SIAM J. Numer. Anal. 17(2):238-246 DOI 10.1137/0717021 | crate:stkcraft-ephem, crate:stkcraft-report | public | unproved |
+| num.root.brent | Brent root finder with bisection fallback | Brent 1973, Algorithms for Minimization without Derivatives, ch. 4 | crate:stkcraft-access, command:access.compute | public | unproved |
 
 ### 时间
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| time.julian.date | Julian date and modified Julian date calendar conversion | Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2 | crate:stkcraft-time, command:ui.screenshot | planned | unproved |
-| time.leap.taiMinusUtc | Cumulative leap-second offset and UTC/TAI conversion | IERS Bulletin C (latest issue), p. 1; IERS Conventions (2010), ch. 2 https://datacenter.iers.org/data/latestVersion/bulletinC.txt | crate:stkcraft-time, crate:stkcraft-formats, command:scenario.new | planned | unproved |
-| time.scale.tai | TAI time scale and the SI second | IERS Conventions (2010), ch. 2 (time scales) | crate:stkcraft-time, crate:stkcraft-formats | planned | unproved |
-| time.scale.tt | Terrestrial Time TT = TAI + 32.184 s | IAU 1991 Resolution A4; IERS Conventions (2010), ch. 2 (cross-check) | crate:stkcraft-time, crate:stkcraft-frames | planned | unproved |
+| time.julian.date | Julian date and modified Julian date calendar conversion | Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2 | crate:stkcraft-time, command:ui.screenshot | public | unproved |
+| time.leap.taiMinusUtc | Cumulative leap-second offset and UTC/TAI conversion | IERS Bulletin C (latest issue), p. 1; IERS Conventions (2010), ch. 2 https://datacenter.iers.org/data/latestVersion/bulletinC.txt | crate:stkcraft-time, crate:stkcraft-formats, command:scenario.new | public | unproved |
+| time.scale.tai | TAI time scale and the SI second | IERS Conventions (2010), ch. 2 (time scales) | crate:stkcraft-time, crate:stkcraft-formats | public | unproved |
+| time.scale.tt | Terrestrial Time TT = TAI + 32.184 s | IAU 1991 Resolution A4; IERS Conventions (2010), ch. 2 (cross-check) | crate:stkcraft-time, crate:stkcraft-frames | public | unproved |
 
 ### 坐标与参考系
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| frames.geodetic.wgs84 | WGS84 geodetic to ECEF and inverse | NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition | crate:stkcraft-frames, crate:stkcraft-scenario, command:object.create | planned | unproved |
-| frames.precession.iau2006 | IAU 2006 (P03) precession matrix | Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3 DOI 10.1051/0004-6361:20031527 | crate:stkcraft-frames, command:propagate.compute | planned | unproved |
-| frames.rotation.compose | Quaternion composition is associative | Shoemake 1985, Computer Graphics 19(3):245-254, §2 DOI 10.1145/325165.325242 | crate:stkcraft-frames, crate:stkcraft-render | planned | lean:compose_assoc |
-| frames.teme.icrf | TEME to ICRF rotation | Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute | planned | unproved |
+| frames.geodetic.wgs84 | WGS84 geodetic to ECEF and inverse | NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition | crate:stkcraft-frames, crate:stkcraft-scenario, command:object.create | public | unproved |
+| frames.precession.iau2006 | IAU 2006 (P03) precession matrix | Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3 DOI 10.1051/0004-6361:20031527 | crate:stkcraft-frames, command:propagate.compute | public | unproved |
+| frames.rotation.compose | Quaternion composition is associative | Shoemake 1985, Computer Graphics 19(3):245-254, §2 DOI 10.1145/325165.325242 | crate:stkcraft-frames, crate:stkcraft-render | public | lean:compose_assoc |
+| frames.teme.icrf | TEME to ICRF rotation | Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute | public | unproved |
 
 ### 轨道力学
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| orbit.forces.j2j4 | J2-J4 non-spherical gravity acceleration | Montenbruck & Gill 2000, Satellite Orbits, ch. 3 DOI 10.1007/978-3-642-58351-3 | crate:stkcraft-astro, command:propagate.compute | planned | unproved |
-| orbit.j2.secular | J2 secular drift of RAAN, argument of perigee and mean anomaly | Vallado 2013, ch. 9; Montenbruck & Gill 2000, ch. 3 | crate:stkcraft-astro, command:propagate.compute | planned | unproved |
-| orbit.sgp4.initl | SGP4 initialization (INITL) | Hoots & Roehrich 1980, Spacetrack Report No. 3, §2; Vallado et al. 2006, AIAA 2006-6753, §3 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute, skill:satellite | planned | unproved |
-| orbit.twobody.kepler | Kepler equation solution and two-body state conversion | Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2 | crate:stkcraft-astro, command:propagate.compute, skill:satellite | planned | lean:root_unique |
+| orbit.forces.j2j4 | J2-J4 non-spherical gravity acceleration | Montenbruck & Gill 2000, Satellite Orbits, ch. 3 DOI 10.1007/978-3-642-58351-3 | crate:stkcraft-astro, command:propagate.compute | public | unproved |
+| orbit.j2.secular | J2 secular drift of RAAN, argument of perigee and mean anomaly | Vallado 2013, ch. 9; Montenbruck & Gill 2000, ch. 3 | crate:stkcraft-astro, command:propagate.compute | public | unproved |
+| orbit.sgp4.initl | SGP4 initialization (INITL) | Hoots & Roehrich 1980, Spacetrack Report No. 3, §2; Vallado et al. 2006, AIAA 2006-6753, §3 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute, skill:satellite | public | unproved |
+| orbit.twobody.kepler | Kepler equation solution and two-body state conversion | Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2 | crate:stkcraft-astro, command:propagate.compute, skill:satellite | public | lean:root_unique |
 
 ### 访问几何
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| access.visibility.lineOfSight | Line-of-sight visibility against the central-body ellipsoid | Independent derivation from WGS84 ellipsoid geometry (NIMA TR8350.2) and the line-ellipsoid intersection condition; validated against analytic sphere cases | crate:stkcraft-access, command:access.compute | planned | not-formalizable |
+| access.visibility.lineOfSight | Line-of-sight visibility against the central-body ellipsoid | Independent derivation from WGS84 ellipsoid geometry (NIMA TR8350.2) and the line-ellipsoid intersection condition; validated against analytic sphere cases | crate:stkcraft-access, command:access.compute | public | not-formalizable |
 
 ### 传感器几何
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| sensor.fov.conic | Simple conic field-of-view test | Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame | crate:stkcraft-scenario, command:access.compute | planned | not-formalizable |
+| sensor.fov.conic | Simple conic field-of-view test | Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame | crate:stkcraft-scenario, command:access.compute | public | not-formalizable |
 
 ### 统计与误差传播
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| stats.mean.sample | Sample arithmetic mean | Standard definition of the arithmetic mean; validation by hand-computed unit vectors | crate:stkcraft-report | planned | unproved |
+| stats.mean.sample | Sample arithmetic mean | Standard definition of the arithmetic mean; validation by hand-computed unit vectors | crate:stkcraft-report | public | unproved |
 
 <!-- generated:mathlib-catalog:end -->
 

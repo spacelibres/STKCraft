@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  STKCraft Windows installer fragment for WiX Toolset v4.
+  See docs/releasing.md. This fragment only declares shortcuts and file-type
+  registration; it performs no build, no signing and no installation.
+
+  Frozen identities. Do not regenerate these values without a migration plan,
+  because changing them breaks upgrades, shortcuts and file associations.
+    Product UpgradeCode : 791354AA-BCBE-4A40-B985-96B2C29C6F48
+    Manufacturer        : STKCraft contributors  (matches the launcher catalog msiPublisher)
+    Product Name        : STKCraft
+    AppUserModelID      : io.stkcraft.app  (set by the application executable, not by MSI)
+
+  Wiring in the product file (not in this fragment):
+    - Product/UpgradeCode = the GUID above; Product/Version is injected from the
+      workspace version at packaging time.
+    - Directory Id="INSTALLFOLDER" contains stkcraft.exe and stkcraft-cli.exe.
+    - A Feature includes ComponentRef Id="StkcraftStartMenuShortcut" and
+      ComponentGroupRef Id="StkcraftFileAssociations".
+  Association policy:
+    - .stkcraft is the owned native format: default handler, ProgId STKCraft.Project.
+    - .tle, .oem and .sc are import-only: registered under OpenWithProgids and
+      never made the default handler.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Fragment>
+    <!-- Start Menu shortcut. ProgramMenuFolder is a WiX standard directory. -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StkcraftStartMenuShortcut" Guid="E66FFF7D-F7D0-410A-B440-D96D8A41DE29">
+        <Shortcut Id="StkcraftStartMenuShortcutLink"
+                  Name="STKCraft"
+                  Description="Space mission analysis and astrodynamics"
+                  Target="[INSTALLFOLDER]stkcraft.exe"
+                  WorkingDirectory="INSTALLFOLDER"/>
+        <RegistryValue Root="HKCU" Key="Software\STKCraft\Install" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes"/>
+      </Component>
+    </StandardDirectory>
+
+    <!-- File-type registration. Both components are registry-only (no install directory). -->
+    <ComponentGroup Id="StkcraftFileAssociations">
+      <!-- Native .stkcraft association: default handler with an open verb. -->
+      <Component Id="StkcraftScenarioProgId" Guid="2A32A78C-DB39-4CDE-B2B9-0D98EBAB31CE">
+        <ProgId Id="STKCraft.Project" Description="STKCraft scenario" Advertise="yes">
+          <Extension Id="stkcraft" Advertise="yes" ContentType="application/x-stkcraft">
+            <Verb Id="open" Command="Open" Argument="&quot;%1&quot;"/>
+          </Extension>
+        </ProgId>
+        <RegistryValue Root="HKCU" Key="Software\STKCraft\Install" Name="ScenarioAssociation" Type="integer" Value="1" KeyPath="yes"/>
+      </Component>
+      <!-- Import-only formats: OpenWithProgids entries and ProgId keys, no default handler. -->
+      <Component Id="StkcraftOpenWithProgIds" Guid="A357298C-649E-4F3F-9A8F-AB7AF9EBBF3A">
+        <ProgId Id="STKCraft.TLE" Description="TLE orbit data" Advertise="yes"/>
+        <ProgId Id="STKCraft.OEM" Description="CCSDS orbit ephemeris message" Advertise="yes"/>
+        <ProgId Id="STKCraft.STKScenario" Description="STK scenario folder" Advertise="yes"/>
+        <RegistryValue Root="HKCR" Key=".tle\OpenWithProgids" Name="STKCraft.TLE" Type="string" Value="" KeyPath="yes"/>
+        <RegistryValue Root="HKCR" Key=".oem\OpenWithProgids" Name="STKCraft.OEM" Type="string" Value="" KeyPath="no"/>
+        <RegistryValue Root="HKCR" Key=".sc\OpenWithProgids" Name="STKCraft.STKScenario" Type="string" Value="" KeyPath="no"/>
+        <RegistryValue Root="HKCU" Key="Software\STKCraft\Install" Name="OpenWith" Type="integer" Value="1" KeyPath="no"/>
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

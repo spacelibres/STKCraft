@@ -4,10 +4,11 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
-use stkcraft_ai::{AiConfig, AiError, Message, MockProvider, Provider};
+use stkcraft_ai::{AiConfig, AiError, HttpProvider, MockProvider, Provider, RagContext, build_rag_context, prepare_messages, resolve_api_key};
 use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, TextPck};
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
@@ -56,6 +57,22 @@ pub enum EngineError {
     Ai(#[from] AiError),
 }
 
+/// Provider selected for `ai.ask`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiProvider {
+    Mock,
+    Http,
+}
+
+impl AiProvider {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mock => "mock",
+            Self::Http => "http",
+        }
+    }
+}
+
 pub type CommandFn = fn(&mut Engine, &Value) -> Result<Value, EngineError>;
 
 #[derive(Clone)]
@@ -75,6 +92,8 @@ pub struct Engine {
     kernels: Vec<LoadedKernel>,
     standards: Option<Library>,
     ai_config: AiConfig,
+    ai_provider: AiProvider,
+    ai_api_key: Option<String>,
 }
 
 impl Default for Engine {
@@ -140,6 +159,8 @@ impl Engine {
             kernels: Vec::new(),
             standards: None,
             ai_config: AiConfig::default(),
+            ai_provider: AiProvider::Mock,
+            ai_api_key: None,
         }
     }
 
@@ -1699,9 +1720,25 @@ fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Result<Value, 
 }
 
 impl Engine {
-    /// Enable or disable the local mock AI provider (no key, no network).
+    /// Enable or disable AI requests (default: disabled).
     pub fn set_ai_enabled(&mut self, enabled: bool) {
         self.ai_config.enabled = enabled;
+    }
+
+    /// Select the mock (local, no network) or HTTP (OpenAI-compatible) provider.
+    pub fn set_ai_provider(&mut self, provider: AiProvider) {
+        self.ai_provider = provider;
+    }
+
+    /// Mutable access to the AI configuration (endpoint, model, key env, send flags).
+    pub fn ai_config_mut(&mut self) -> &mut AiConfig {
+        &mut self.ai_config
+    }
+
+    /// Optional in-memory key override. The environment variable named by
+    /// `AiConfig::api_key_env` takes precedence; the value is never logged or returned.
+    pub fn set_ai_api_key(&mut self, key: Option<String>) {
+        self.ai_api_key = key.filter(|value| !value.trim().is_empty());
     }
 }
 
@@ -1819,15 +1856,23 @@ fn cmd_standards_get(engine: &mut Engine, params: &Value) -> Result<Value, Engin
     Ok(document_json(document, page))
 }
 
+fn ai_key_available(engine: &Engine) -> bool {
+    engine.ai_api_key.as_ref().is_some_and(|value| !value.trim().is_empty())
+        || std::env::var(&engine.ai_config.api_key_env).map(|value| !value.trim().is_empty()).unwrap_or(false)
+}
+
+fn ai_citations_json(context: Option<&RagContext>) -> Vec<Value> {
+    context.map(|context| context.citations().into_iter().map(citation_json).collect::<Vec<_>>()).unwrap_or_default()
+}
+
 fn cmd_ai_status(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
     let config = &engine.ai_config;
-    let key_available = std::env::var(&config.api_key_env).map(|value| !value.trim().is_empty()).unwrap_or(false);
     Ok(json!({
         "enabled": config.enabled,
-        "provider": "mock",
+        "provider": engine.ai_provider.as_str(),
         "model": config.model,
         "endpoint": config.endpoint,
-        "keyAvailable": key_available,
+        "keyAvailable": ai_key_available(engine),
         "standardsMounted": engine.standards.is_some(),
         "sendStandardsText": config.send_standards_text,
         "sendScenarioContext": config.send_scenario_context,
@@ -1847,45 +1892,68 @@ fn cmd_ai_ask(engine: &mut Engine, params: &Value) -> Result<Value, EngineError>
     if !engine.ai_config.enabled {
         return Err(EngineError::Ai(AiError::Disabled));
     }
-    let mut citations = Vec::new();
-    let mut used_paths: Vec<String> = Vec::new();
-    if let Some(library) = engine.standards.as_ref() {
-        for hit in library.search(question.as_str(), 5) {
-            if used_paths.contains(&hit.relative_path) {
-                continue;
-            }
-            if let Some(document) = library.document(&hit.relative_path) {
-                used_paths.push(hit.relative_path);
-                citations.push(citation_from_document(document, None));
-            }
+
+    let mut config = engine.ai_config.clone();
+    let rag = match engine.standards.as_ref() {
+        Some(library) => Some(build_rag_context(library, &question, 5)?),
+        None => None,
+    };
+    let citations = ai_citations_json(rag.as_ref());
+    if rag.as_ref().is_some_and(|context| !context.hits.is_empty()) {
+        config.send_standards_text = true;
+    }
+    let messages = prepare_messages(&config, &question, rag.as_ref(), None)?;
+
+    match engine.ai_provider {
+        AiProvider::Mock => {
+            let text = if engine.standards.is_none() {
+                "未挂载资料库；没有可引用的依据。".to_string()
+            } else if citations.is_empty() {
+                "资料库中没有找到依据。".to_string()
+            } else {
+                format!("本地 mock AI（未联网）：根据资料库检索到 {} 条相关记录。", citations.len())
+            };
+            let provider = MockProvider { reply: text };
+            let reply = provider.chat(&messages)?;
+            Ok(json!({
+                "question": question,
+                "text": reply,
+                "citations": citations,
+                "provider": "mock",
+                "model": config.model,
+                "enabled": true,
+                "mock": true,
+            }))
+        }
+        AiProvider::Http => {
+            let key = match resolve_api_key(&config, None) {
+                Ok(key) => key,
+                Err(error) => engine.ai_api_key.clone().ok_or(EngineError::Ai(error))?,
+            };
+            let provider = HttpProvider::new(&config, key, Duration::from_secs(30))?;
+            let reply = provider.chat(&messages)?;
+            Ok(json!({
+                "question": question,
+                "text": reply,
+                "citations": citations,
+                "provider": "http",
+                "model": config.model,
+                "enabled": true,
+                "mock": false,
+            }))
         }
     }
-    let text = if engine.standards.is_none() {
-        "未挂载资料库；没有可引用的依据。".to_string()
-    } else if citations.is_empty() {
-        "资料库中没有找到依据。".to_string()
-    } else {
-        format!("本地 mock AI（未联网）：根据资料库检索到 {} 条相关记录。", citations.len())
-    };
-    let provider = MockProvider { reply: text.clone() };
-    let question_message = Message { role: "user".to_string(), content: question.clone() };
-    let reply = provider.chat(std::slice::from_ref(&question_message))?;
-    Ok(json!({
-        "question": question,
-        "text": reply,
-        "citations": citations,
-        "provider": "mock",
-        "model": engine.ai_config.model,
-        "enabled": true,
-        "mock": true,
-    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
 
     use stkcraft_scenario::{MAX_SCENARIO_BYTES, SCENARIO_POLICY_VERSION};
 
@@ -2485,6 +2553,97 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn spawn_ai_http_server(status: &str, body: &str) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let status = status.to_string();
+        let body = body.to_string();
+        let handle = thread::spawn(move || {
+            if let Ok((mut socket, _)) = listener.accept() {
+                socket.set_read_timeout(Some(Duration::from_secs(5))).ok();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let read = socket.read(&mut buffer).unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if let Some(position) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&request[..position]).to_string();
+                        let length = headers.lines().find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            if name.eq_ignore_ascii_case("content-length") { value.trim().parse::<usize>().ok() } else { None }
+                        });
+                        if length.is_none_or(|length| request.len() >= position + 4 + length) {
+                            break;
+                        }
+                    }
+                }
+                sender.send(String::from_utf8_lossy(&request).to_string()).ok();
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).ok();
+            }
+        });
+        (format!("http://{address}"), receiver, handle)
+    }
+
+    #[test]
+    fn ai_http_provider_uses_key_and_does_not_leak_it() {
+        let (url, receiver, handle) = spawn_ai_http_server("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":"http answer"}}]}"#);
+        let mut engine = Engine::new();
+        engine.set_ai_provider(AiProvider::Http);
+        engine.set_ai_enabled(true);
+        engine.ai_config_mut().endpoint = url;
+        engine.ai_config_mut().api_key_env = "STKCRAFT_TEST_HTTP_KEY_UNSET".to_string();
+        engine.set_ai_api_key(Some("super-secret-key".to_string()));
+        let status = engine.execute("ai.status", &Value::Null).unwrap();
+        assert_eq!(status.get("provider").and_then(Value::as_str), Some("http"));
+        assert_eq!(status.get("enabled").and_then(Value::as_bool), Some(true));
+        assert_eq!(status.get("keyAvailable").and_then(Value::as_bool), Some(true));
+
+        let answer = engine.execute("ai.ask", &json!({"question": "hello", "consent": true})).unwrap();
+        assert_eq!(answer.get("provider").and_then(Value::as_str), Some("http"));
+        assert_eq!(answer.get("mock").and_then(Value::as_bool), Some(false));
+        assert_eq!(answer.get("text").and_then(Value::as_str), Some("http answer"));
+        assert!(!answer.to_string().contains("super-secret-key"));
+        let request = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(request.to_ascii_lowercase().contains("authorization: bearer super-secret-key"));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn ai_http_errors_are_clear_and_do_not_leak_key() {
+        let mut engine = Engine::new();
+        engine.set_ai_provider(AiProvider::Http);
+        engine.set_ai_enabled(true);
+        engine.ai_config_mut().api_key_env = "STKCRAFT_TEST_HTTP_MISSING_KEY_95".to_string();
+        engine.set_ai_api_key(None);
+        let missing = engine.execute("ai.ask", &json!({"question": "hello", "consent": true}));
+        assert!(missing.is_err());
+        let text = missing.unwrap_err().to_string();
+        assert!(text.contains("STKCRAFT_TEST_HTTP_MISSING_KEY_95"), "clear key error: {text}");
+
+        engine.set_ai_api_key(Some("another-secret".to_string()));
+        engine.ai_config_mut().endpoint = "http://127.0.0.1:1/chat/completions".to_string();
+        let offline = engine.execute("ai.ask", &json!({"question": "hello", "consent": true}));
+        assert!(offline.is_err());
+        let text = offline.unwrap_err().to_string();
+        assert!(text.contains("offline"), "clear offline error: {text}");
+        assert!(!text.contains("another-secret"));
+
+        engine.set_ai_enabled(false);
+        let disabled = engine.execute("ai.ask", &json!({"question": "hello", "consent": true}));
+        assert!(disabled.is_err());
+        assert!(disabled.unwrap_err().to_string().contains("AI is disabled"));
+        let no_consent = engine.execute("ai.ask", &json!({"question": "hello"}));
+        assert!(no_consent.is_err());
+        assert!(no_consent.unwrap_err().to_string().contains("consent"));
+    }
     fn standards_fixture() -> PathBuf {
         let dir = temp_dir();
         std::fs::write(dir.join("alpha.txt"), "alpha beta gamma standard text about NDM\n").unwrap();

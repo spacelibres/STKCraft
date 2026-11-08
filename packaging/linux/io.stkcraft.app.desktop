@@ -1,0 +1,20 @@
+[Desktop Entry]
+# STKCraft desktop entry fragment (freedesktop Desktop Entry Specification 1.5).
+# Installed by the release build as io.stkcraft.app.desktop; see docs/releasing.md.
+# No icon file is committed: the build installs the code-drawn STKCraft icon under
+# the theme name io.stkcraft.app, with a generic fallback when absent.
+Type=Application
+Version=1.5
+Name=STKCraft
+GenericName=Space Mission Analysis
+Comment=Open-source space mission analysis and astrodynamics
+Comment[zh_CN]=开源空间任务分析与轨道力学软件
+Exec=stkcraft %F
+TryExec=stkcraft
+Icon=io.stkcraft.app
+Terminal=false
+Categories=Science;Engineering;Astronomy;
+Keywords=space;orbit;satellite;mission;astrodynamics;CCSDS;
+MimeType=application/x-stkcraft;text/x-tle;text/x-ccsds-oem;application/x-stk-sc;
+StartupWMClass=io.stkcraft.app
+StartupNotify=true

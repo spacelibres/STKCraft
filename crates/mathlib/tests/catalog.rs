@@ -1,10 +1,10 @@
-//! Integration checks for the example catalog: counts, serialization and validation guards.
+//! Integration checks for the public catalog: counts, serialization and validation guards.
 
 use stkcraft_mathlib::formulas::{CAPACITY_DOMAINS, catalog, catalog_len, registry};
 use stkcraft_mathlib::{Domain, Registry, SpecError, Status, validate_spec};
 
 #[test]
-fn example_catalog_matches_declared_length() {
+fn public_catalog_matches_declared_length() {
     let catalogue = catalog();
     assert_eq!(catalogue.len(), catalog_len());
     assert!((10..=20).contains(&catalogue.len()));
@@ -43,13 +43,18 @@ fn tampered_formula_is_rejected() {
 }
 
 #[test]
-fn every_example_is_planned_and_cited() {
+fn every_formula_is_public_tested_and_cited() {
     for spec in catalog() {
-        assert_eq!(spec.status, Status::Planned, "{} must be planned", spec.id);
+        assert_eq!(spec.status, Status::Public, "{} must be public", spec.id);
         assert!(!spec.source.citation.trim().is_empty(), "{} lacks source", spec.id);
         assert!(!spec.tests.is_empty(), "{} lacks tests", spec.id);
         assert!(!spec.used_by.is_empty(), "{} lacks used_by", spec.id);
         assert!(spec.implementation.crate_name == "stkcraft-mathlib");
         assert!(spec.implementation.module.starts_with("formulas::"), "{} module path", spec.id);
+        assert!(
+            spec.tests.iter().all(|test| test.tolerance.as_ref().is_some_and(|tolerance| !tolerance.trim().is_empty())),
+            "{} test tolerance",
+            spec.id
+        );
     }
 }

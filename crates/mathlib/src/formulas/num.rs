@@ -2,12 +2,154 @@
 
 use crate::registry::{Domain, FormulaSpec, Source, SourceKind};
 
-use super::planned_spec;
+use super::public_spec;
 
-/// Numerical-method entries (all planned).
+/// One classical fourth-order Runge-Kutta step for a first-order ODE y' = f(t, y).
+///
+/// Returns None when the step size, state or derivative contains a non-finite value, or when the
+/// derivative closure changes the state dimension.
+pub fn rk4_step<F>(t: f64, y: &[f64], h: f64, mut f: F) -> Option<Vec<f64>>
+where
+    F: FnMut(f64, &[f64]) -> Vec<f64>,
+{
+    if !t.is_finite() || !h.is_finite() || h == 0.0 || y.is_empty() || y.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let n = y.len();
+    let check = |values: &[f64]| values.len() == n && values.iter().all(|value| value.is_finite());
+    let k1 = f(t, y);
+    if !check(&k1) {
+        return None;
+    }
+    let y2 = y.iter().zip(&k1).map(|(y, k)| y + 0.5 * h * k).collect::<Vec<_>>();
+    let k2 = f(t + 0.5 * h, &y2);
+    if !check(&k2) {
+        return None;
+    }
+    let y3 = y.iter().zip(&k2).map(|(y, k)| y + 0.5 * h * k).collect::<Vec<_>>();
+    let k3 = f(t + 0.5 * h, &y3);
+    if !check(&k3) {
+        return None;
+    }
+    let y4 = y.iter().zip(&k3).map(|(y, k)| y + h * k).collect::<Vec<_>>();
+    let k4 = f(t + h, &y4);
+    if !check(&k4) {
+        return None;
+    }
+    let result =
+        y.iter().enumerate().map(|(index, value)| value + h / 6.0 * (k1[index] + 2.0 * k2[index] + 2.0 * k3[index] + k4[index])).collect::<Vec<_>>();
+    if result.iter().all(|value| value.is_finite()) { Some(result) } else { None }
+}
+
+/// Brent's root finder with a bisection fallback. The bracket [a, b] must contain a sign change.
+pub fn brent_root<F>(mut f: F, mut a: f64, mut b: f64, tol: f64, max_iterations: usize) -> Option<f64>
+where
+    F: FnMut(f64) -> f64,
+{
+    if !a.is_finite() || !b.is_finite() || !tol.is_finite() || tol <= 0.0 || a >= b || max_iterations == 0 {
+        return None;
+    }
+    let mut fa = f(a);
+    let mut fb = f(b);
+    if !fa.is_finite() || !fb.is_finite() || fa * fb > 0.0 {
+        return None;
+    }
+    if fa.abs() <= tol {
+        return Some(a);
+    }
+    if fb.abs() <= tol {
+        return Some(b);
+    }
+    let mut c = b;
+    let mut fc = fb;
+    let mut d = b - a;
+    let mut e = d;
+    let limit = max_iterations.min(1_000);
+    for _ in 0..limit {
+        if (fb > 0.0 && fc > 0.0) || (fb < 0.0 && fc < 0.0) {
+            c = a;
+            fc = fa;
+            d = b - a;
+            e = d;
+        }
+        if fa.abs() < fb.abs() {
+            a = b;
+            b = c;
+            c = a;
+            fa = fb;
+            fb = fc;
+            fc = fa;
+        }
+        let tolerance = 2.0 * f64::EPSILON * b.abs() + 0.5 * tol;
+        let midpoint = 0.5 * (c - b);
+        if midpoint.abs() <= tolerance || fb == 0.0 {
+            return Some(b);
+        }
+        if e.abs() >= tolerance && fa.abs() > fb.abs() {
+            let s = fb / fa;
+            let (mut p, mut q);
+            if a == c {
+                p = 2.0 * midpoint * s;
+                q = 1.0 - s;
+            } else {
+                let q1 = fa / fc;
+                let r = fb / fc;
+                p = s * (2.0 * midpoint * q1 * (q1 - r) - (b - a) * (r - 1.0));
+                q = (q1 - 1.0) * (r - 1.0) * (s - 1.0);
+            }
+            if p > 0.0 {
+                q = -q;
+            } else {
+                p = -p;
+            }
+            if 2.0 * p < (3.0 * midpoint * q - (tolerance * q).abs()).min((e * q).abs()) {
+                e = d;
+                d = p / q;
+            } else {
+                d = midpoint;
+                e = d;
+            }
+        } else {
+            d = midpoint;
+            e = d;
+        }
+        a = b;
+        fa = fb;
+        b += if d.abs() > tolerance {
+            d
+        } else if midpoint > 0.0 {
+            tolerance
+        } else {
+            -tolerance
+        };
+        fb = f(b);
+        if !fb.is_finite() {
+            return None;
+        }
+    }
+    Some(b)
+}
+
+/// Cubic Hermite interpolation between two states with position and velocity (or value/slope).
+///
+/// The fraction s is in [0, 1] and h is the interval length.
+pub fn hermite(p0: f64, m0: f64, p1: f64, m1: f64, h: f64, s: f64) -> Option<f64> {
+    if ![p0, m0, p1, m1, h, s].iter().all(|value| value.is_finite()) || h <= 0.0 || !(0.0..=1.0).contains(&s) {
+        return None;
+    }
+    let s2 = s * s;
+    let s3 = s2 * s;
+    let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
+    let h10 = s3 - 2.0 * s2 + s;
+    let h01 = -2.0 * s3 + 3.0 * s2;
+    let h11 = s3 - s2;
+    Some(h00 * p0 + h10 * h * m0 + h01 * p1 + h11 * h * m1)
+}
+
+/// Numerical-method entries (public).
 pub fn specs() -> Vec<FormulaSpec> {
     vec![
-        planned_spec(
+        public_spec(
             "num.integrate.rk4",
             "Classical fourth-order Runge-Kutta step",
             Domain::Num,
@@ -21,7 +163,7 @@ pub fn specs() -> Vec<FormulaSpec> {
             &["crate:stkcraft-astro", "command:propagate.compute"],
             "num.integrate.rk4.property",
         ),
-        planned_spec(
+        public_spec(
             "num.root.brent",
             "Brent root finder with bisection fallback",
             Domain::Num,
@@ -35,7 +177,7 @@ pub fn specs() -> Vec<FormulaSpec> {
             &["crate:stkcraft-access", "command:access.compute"],
             "num.root.brent.unit",
         ),
-        planned_spec(
+        public_spec(
             "num.interp.hermite",
             "Cubic Hermite interpolation with continuous position and velocity",
             Domain::Num,
@@ -50,4 +192,30 @@ pub fn specs() -> Vec<FormulaSpec> {
             "num.interp.hermite.property",
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rk4_matches_exponential_growth() {
+        let step = rk4_step(0.0, &[1.0], 0.1, |_t, y| vec![y[0]]).expect("valid step");
+        assert!((step[0] - 0.1_f64.exp()).abs() < 1e-7, "{step:?}");
+        assert!(rk4_step(0.0, &[1.0], 0.0, |_t, y| vec![y[0]]).is_none());
+    }
+
+    #[test]
+    fn brent_finds_square_root_two() {
+        let root = brent_root(|x| x * x - 2.0, 1.0, 2.0, 1e-12, 100).expect("bracketed root");
+        assert!((root - 2.0_f64.sqrt()).abs() < 1e-11, "{root}");
+        assert!(brent_root(|x| x * x + 1.0, 0.0, 2.0, 1e-9, 100).is_none());
+    }
+
+    #[test]
+    fn hermite_interpolates_endpoints_and_midpoint() {
+        assert_eq!(hermite(0.0, 1.0, 1.0, 1.0, 1.0, 0.0), Some(0.0));
+        assert_eq!(hermite(0.0, 1.0, 1.0, 1.0, 1.0, 1.0), Some(1.0));
+        assert!((hermite(0.0, 1.0, 1.0, 1.0, 1.0, 0.5).expect("midpoint") - 0.5).abs() < 1e-12);
+    }
 }

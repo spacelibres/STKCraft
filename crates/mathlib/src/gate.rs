@@ -266,7 +266,8 @@ mod tests {
         let report = check_registry(&registry);
         assert!(report.is_ok(), "{:?}", report.issues);
         assert_eq!(report.total, 18);
-        assert_eq!(report.planned, 18);
+        assert_eq!(report.public, 18);
+        assert_eq!(report.planned, 0);
         let first = generated_catalog_block(&registry);
         assert_eq!(first, generated_catalog_block(&registry));
         assert!(first.contains(CATALOG_START));

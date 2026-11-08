@@ -1,0 +1,273 @@
+<h1 align="center">STKCraft</h1>
+
+<p align="center">
+  <b>Space mission analysis and space situational awareness; an open-source, clean-room, pure-Rust Ansys STK alternative.</b>
+</p>
+
+<p align="center">
+  Scenarios, orbits, sensors, access, coverage and 3D visualization, built with open formats and an agent-drivable
+  command system; users can import their own standards material and use the built-in DeepSeek assistant.
+  Windows, macOS and Linux get full desktop builds; FreeBSD and WebAssembly (Web) are experimental/viewing-level in
+  V0.1.0.<br>
+  <i>Current state: M11 standards library complete (PDF/text indexing, standards.* commands, CLI); M12 AI skeleton +
+  HTTP provider, M13 mathlib gate and M14 knowledge skeleton are in place.</i>
+</p>
+
+<p align="center">
+  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-0b6f88?style=flat-square&logo=rust&logoColor=white">
+  <img alt="Runs on macOS, Windows, Linux, FreeBSD and the web" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20BSD%20%C2%B7%20Web-14a3c7?style=flat-square">
+  <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0b6f88?style=flat-square">
+  <img alt="Agent-drivable over MCP" src="https://img.shields.io/badge/agents-MCP-14a3c7?style=flat-square">
+  <img alt="Status: design stage" src="https://img.shields.io/badge/status-design%20stage-f07a3a?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#why-stkcraft">Why STKCraft</a> ·
+  <a href="#v010-core-system">V0.1.0 core system</a> ·
+  <a href="#parity-numbers-target">Parity numbers</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#agents-mcp-and-cli">Agents, MCP and CLI</a> ·
+  <a href="#design-documentation-index">Documentation index</a> ·
+  <a href="#standards-conformance">Standards conformance</a> ·
+  <a href="#license-and-acknowledgements">License and acknowledgements</a>
+</p>
+
+> [!IMPORTANT]
+> **This is a design plan, not working software.** The repository currently contains design-phase planning
+> documents; the first line of code starts at the [M0 skeleton](../roadmap.md#m0-骨架与垂直切片). Every capability
+> described here is a `target`; parity percentages are V0.1.0 delivery targets, not measured values — current
+> implementation is 0%.
+>
+> **Documentation language:** the working documents are Simplified Chinese; filenames, status lines and
+> command/protocol/crate identifiers keep the English Craft-standard form. Document structure and section order
+> follow the [storytold](https://github.com/storytold) Craft series, with English terms retained in parentheses.
+
+## Why STKCraft
+
+- **We target the workflow, not a screenshot.** The baseline is **Ansys STK 13.1.0 (2026 R1 baseline)**. STK's value
+  is the scenario–orbit–sensor–access–coverage–report loop and verifiable numerical accuracy on critical missions.
+  STKCraft rebuilds that loop with the same object model (Scenario, Satellite, Facility, Sensor, Access, …) and proves
+  accuracy with public specifications and reproducible tests, rather than claiming "it looks the same".
+- **Full CCSDS, pluggable standards.** V0.1.0 delivers full CCSDS NDM-family read/write, time codes, NAIF/SPICE
+  kernels and a **user standards library**: import your own standards/specification material, then use it as
+  validation evidence and an AI retrieval corpus, with reports citing document id, version and hash. STK's `.sc` is
+  a closed scenario folder; V0.1.0 only does experimental read-only import, and failures must fail cleanly.
+- **Cross-platform.** The STK desktop runs only on Windows; STKCraft runs natively on macOS, Windows, Linux and
+  FreeBSD, and the same engine compiles to WASM for viewing scenarios in a browser.
+- **Designed for agents.** Every user-visible action is a `CommandSpec`: menus, shortcuts, the command line, CLI,
+  control channel and MCP all use the same command table. An agent can create scenarios, propagate orbits, compute
+  access, export reports and take screenshots to verify, entirely headless.
+- **Project-format interoperability.** V0.1.0 reads STK `.sc` scenario folders read-only (object tree/time/
+  properties/derivable orbits, with unknown items reported item by item); the native project format is our own
+  `.stkcraft`. CCSDS has no project/engineering standard, only message and packaging standards (NDM / XFDU), and we
+  adopt and document them accordingly.
+- **Auditable formulas, a system AI can read.** Every formula in `stkcraft-mathlib` has a source (book/paper/
+  standard: section, page, DOI), assumptions, units, tests and used_by; core identities are also formally proved in
+  **mathlib4/Lean 4** (`stkcraft-formal`, Apache-2.0, proof layer only, not in the product); `knowledge` assembles
+  the command catalog, object schemas, formulas and skills into a self-describing knowledge pack that AI reads before
+  answering.
+- **Model-swappable, offline by default.** DeepSeek is the first provider: RAG Q&A over the standards library and
+  scenario context, with citable command suggestions; off by default, requiring explicit API-key configuration and
+  consent to the send scope; AI never executes commands automatically.
+- **Time policy follows the decision.** The 28th CGPM decided to stop leap seconds from 2027-05-20; STKCraft freezes
+  automatically with a versioned table (TAI−UTC = 37 s), writes no custom algorithm, and tests both sides of 2027.
+- **Seamless with the ArtCraft suite.** Registers ArtCraft Launcher catalog/desktop entries/file types and can
+  interoperate through each app's MCP/control channel and shared craft-libs; Chinese is the working language, and
+  formal releases provide complete English documentation.
+- **Free and auditable.** MIT OR Apache-2.0, no account, no subscription, no telemetry; clean-room implementation that
+  copies none of STK's code, assets, strings or data.
+
+## V0.1.0 core system
+
+V0.1.0 is the **core-system release**: it makes "create scenario—create objects—propagate—access—visualize—report—
+save—automate" work, and **in this release completes the full CCSDS family, SPICE kernels, the user standards library,
+DeepSeek, mathlib (including the mathlib4/Lean formal layer), knowledge/skills, STK project-format import, the new
+leap-second policy, English formal documentation, versioning/font/format consistency and ArtCraft suite registration**;
+Astrogator, Coverage, RF and later modules remain for later versions. The full scope is in
+[docs/roadmap.md](../roadmap.md#v010-核心系统里程碑).
+
+| Capability | V0.1.0 delivery |
+|---|---|
+| Scenario and time | epoch/start/stop/step; UTC/TAI/GPS and leap seconds, minimal TT conversion (TDB in V0.2); **automatic CGPM-2026 leap-second freeze from 2027-05-20 (no new algorithm)**; ISO 8601, UTCG, JD, MJD; play/step/jump/loop |
+| Central bodies, frames and ephemerides | Earth/Moon/Sun/planets; ICRF/J2000, ITRF, TOD/MOD, TEME, topocentric NED/ENU, custom frame chains; IERS EOP and IAU 2006/2000A |
+| Orbit propagation | TwoBody, J2, J4, SGP4 (TLE), numerical HPOP (J2–J4/8×8 gravity field, drag, solar radiation pressure, Sun-Moon third body); ground tracks |
+| Facilities, targets and sensors | Facility, Target, AreaTarget (basic), Sensor (cone/rectangle FOV, fixed/tracking boresight) |
+| Access | elevation/azimuth/range/range-rate/line-of-sight/solar-elevation/eclipse/time-window constraints; interval reports and charts; 2D/3D links |
+| 3D/2D visualization | Earth, star field, orbits, ground tracks, sensor FOVs, access links, day/night; Earth-fixed/inertial cameras; 2D map and ground tracks |
+| Reports and output | object/orbit/access reports (TXT/CSV); time-series charts (SVG/PNG) |
+| Files and interoperability | native `.stkcraft` (versioned container, migration, atomic writes); TLE/CSV import; report export; **read-only STK `.sc` scenario-folder import** (unknown-item report, no write-back) |
+| mathlib (public library) | `stkcraft-mathlib` (Rust runtime): formula registry id/symbol/source/assumptions/units/tests/used_by; **`stkcraft-formal` (Lean 4 + mathlib4)**: definitions and proofs of core identities, FormulaSpec gains `lean`/`proofStatus`; mathlib4 is a formal layer only, not in the product |
+| knowledge + object skills | system knowledge pack (command catalog/object schemas/mathlib/skills); one `skill.json` per object (properties/commands/constraints/examples/formulas), AI reads the pack first |
+| Full CCSDS compliance | full NDM-family read/write (OPM/OMM/OEM, AEM/APM/ACM, TDM, NDM/XML), CDM/RDM/PRM read, 301.0-B-4 time codes, conformance suite and negative cases |
+| NAIF/SPICE kernels | in-house reading of SPK 2/3/9/13, BPC/text PCK, FK, LSK, CK, meta-kernel; kernel download/verification/attribution |
+| User standards library | import PDF/text/XML/KVN/JSON Schema; SHA-256, metadata, full-text index, provenance; local-first, read-only, sends nothing by default |
+| Large model (DeepSeek) | RAG Q&A (citing document id/version/hash), command suggestions requiring user confirmation; off by default, offline degradation |
+| Automation | command registry; local control channel (token authentication); CLI; MCP server (including skills/knowledge resources); headless computation |
+| Time and version compliance | CGPM-2026 leap-second freeze, table-driven, boundary tests; single version source + release branch + release notes generated from merged PRs (no hand-written CHANGELOG) |
+| English formal documentation | Chinese working documents + `docs/en/` English mirror, human review before release, CI checks both sets |
+| Fonts and unified format | optional craft-fonts input (OFL, no committed fonts), sizes/monospaced digits/icons/brand colours, document and code format (rustfmt/clippy) |
+| ArtCraft suite | launcher catalog/desktop entries/file-type registration; read-only discovery and user-triggered cross-app calls (MCP/control channel), deepened in V0.2 |
+
+**Not in V0.1.0**: Astrogator (maneuvers/target solving), Coverage, RF/communications and Radar, EOIR, Missile,
+rendezvous and conjunction, OD orbit determination, Chains, STK Engine/COM/Python API, terrain/imagery libraries,
+plugin SDK, STK Connect compatibility, full localization (DSK shape kernels also remain later). The version ladder is
+in [docs/roadmap.md](../roadmap.md#版本阶梯).
+
+## Parity numbers (target)
+
+This table is a **design-phase target**, not a measurement. After V0.1.0 delivery it is replaced with measurements and
+the method recorded in [docs/target-app-parity.md](../target-app-parity.md).
+
+| Metric | V0.1.0 target | Definition |
+|---|---:|---|
+| Feature breadth (STK menu/command catalog hit rate) | **≈ 17%** (≈ 90 / 540 items; STK-equivalent items 60/540 ≈11%) | black-box STK catalog; estimated from public docs before M0 |
+| Readiness (ready for real work) | **≈ 30%** (30.1) | ten weighted dimensions, [method](../target-app-parity.md) |
+| Mainstream practitioner (mission analyst) | **≈ 24%** | core workflow depth × interaction/numerics/file-exchange discounts |
+| Essentials user | **≈ 40%** | core features ≈ 55% × startup/discoverability/opening-others'-files discounts |
+| V0.1.0 remaining | **1,260–1,950 agent-hours** | 70% parallelizable → about 395–610 wall-clock hours |
+| Full parity remaining | **3,840–5,890 agent-hours** | about 65% parallelizable → about 1,200–1,840 wall-clock hours |
+
+Why about one third: STK's Astrogator, coverage, RF/radar, EOIR, missile and OD account for about 32% of weighted
+features, and V0.1.0 deliberately omits them; but CCSDS/SPICE/standards library/AI/mathlib/knowledge, the new
+leap-second policy, English formal documentation and suite integration make the verifiable surface of the core system
+much larger. Making the core loop solid is more valuable than demoing 20 modules.
+
+## Architecture
+
+Pure Rust, layered crates, replaceable UI:
+
+```text
+L0  math / time / frames / ephem / astro    math foundations, time, coordinates, ephemerides (incl. SPICE kernels), orbital mechanics
+L0/L1 mathlib                                formula registry (source/assumptions/units/tests/used_by)
+     formal (Lean 4 + mathlib4)              definitions and proofs of core identities (not in the product binary)
+L1  scenario / access                        object model, constraints and access intervals
+L2  render / report                          3D/2D rendering, reports and charts
+L2/L3 knowledge                              system knowledge pack, object skills, retrieval
+L3  formats (CCSDS NDM) / standards / engine standards messages, user standards library, project files, command registry
+L4  automation / ai / suite                  control channel, CLI, MCP, DeepSeek/RAG, launcher/cross-app
+L5  ui-egui                                  egui shell (replaceable)
+    apps                                     stkcraft / stkcraft-cli / stkcraft-web
+```
+
+Layering is enforced by `cargo xtask layers`; nothing below L5 depends on egui. The full design is in
+[docs/architecture.md](architecture.md).
+
+## Agents, MCP and CLI
+
+One command registry, three channels:
+
+- **Control channel**: `stkcraft --control PORT`, JSON-lines, loopback only + token authentication. Protocol in
+  [docs/control-protocol.md](../control-protocol.md).
+- **CLI**: `stkcraft-cli run --script ...`, `info`, `export`, `report`, `convert`, `mcp`. See
+  [docs/cli.md](../cli.md).
+- **MCP**: `stkcraft-cli mcp` (headless) or `--connect HOST:PORT` (drive a running app). See
+  [docs/mcp.md](../mcp.md).
+
+Example (design target, implemented in V0.1.0):
+
+```json
+{"id":1,"token":"<token>","method":"scenario.new","params":{"name":"demo","start":"2026-01-01T00:00:00Z","stop":"2026-01-08T00:00:00Z"}}
+{"id":2,"token":"<token>","method":"object.create","params":{"type":"satellite","name":"Sat1","props":{"propagator":"SGP4","tle":["1 25544U ...","2 25544 ..."]}}}
+{"id":3,"token":"<token>","method":"access.compute","params":{"from":"Scenario/Facility1","to":"Scenario/Sat1","constraints":{"minElevationDeg":10}}}
+{"id":4,"token":"<token>","method":"ui.screenshot","params":{"path":"shot.png"}}
+```
+
+Every request carries the session token: `--control PORT` writes `control-token-<port>.txt` into the settings
+directory at startup (owner-only 0600); the client reads it and puts it in the `token` field; a missing or wrong token
+returns `unauthorized` and closes the connection.
+
+## Design documentation index
+
+This first English batch covers README, ROADMAP, AGENTS, SECURITY, architecture, leap-seconds and file-format-parity. In the table below, translated documents link to their English files; documents still pending translation link to the Chinese working source and will be replaced in later M15 batches.
+
+| Document | Content |
+|---|---|
+| [ROADMAP.md](ROADMAP.md) | one-page summary: stage, parity numbers, V0.1.0 milestones, upcoming work |
+| [docs/roadmap.md](../roadmap.md) | milestones M0–M17, 9 acceptance gates, V0.2.0–V1.0.0 ladder, Beta checklist |
+| [docs/architecture.md](architecture.md) | layers, data model, time/coordinates, propagation, access, rendering, files, automation, security |
+| [docs/target-app-parity.md](../target-app-parity.md) | parity method and weights, ten dimensions, thirteen domains, audience model, effort calibration |
+| [docs/parity-checklist.md](../parity-checklist.md) | STK menu/command catalog definitions and V0.1.0 hit list (generated from M0) |
+| [docs/ui-parity.md](../ui-parity.md) | UI layout and interaction comparison: object browser, 3D/2D windows, time bar, access tools, reports |
+| [docs/gaps.md](../gaps.md) | all known gaps, numbered and prioritized; the work list |
+| [docs/file-format-parity.md](file-format-parity.md) | native format, CCSDS NDM family, NAIF/SPICE kernels, `.sc` strategy, matrices and corpus plan |
+| [docs/ccsds-parity.md](../ccsds-parity.md) | CCSDS adoption matrix and conformance plan: NDM/ADM/TDM/CDM, time codes, tests and version correspondence |
+| [docs/ccsds-standards.md](../ccsds-standards.md) | local CCSDS standards-library index: 496 documents, 244 document numbers, SHA-256 checksums |
+| [docs/leap-seconds.md](leap-seconds.md) | leap-second policy: CGPM-2026, 2027-05-20 freeze, table-driven behaviour and boundary tests |
+| [docs/versioning-and-changelog.md](../versioning-and-changelog.md) | ArtCraft version rules, release notes generated from merged PRs, no hand-written CHANGELOG |
+| [docs/documentation.md](../documentation.md) | Chinese working documents + English formal documents (docs/en) and translation/review flow |
+| [docs/typography-and-style.md](../typography-and-style.md) | craft-fonts, sizes/monospaced digits, icons/brand colours, unified document and code format |
+| [docs/suite-integration.md](../suite-integration.md) | ArtCraft suite integration: launcher catalog, cross-app MCP/control channels, security boundary |
+| [docs/mathlib.md](../mathlib.md) | math formula public library: FormulaSpec, source rules, tests and used_by, release policy |
+| [docs/formal-methods.md](../formal-methods.md) | mathlib4/Lean 4 formal layer: core identities, proof gate, licensing and honest boundaries |
+| [docs/knowledge-and-skills.md](../knowledge-and-skills.md) | system knowledge pack and object skills: one skill per object, AI reads the pack first |
+| [docs/standards-library.md](../standards-library.md) | user standards library: formats, metadata, index, provenance, security and licensing |
+| [docs/ai.md](../ai.md) | large-model integration: DeepSeek provider, RAG, tools, privacy, offline degradation and evaluation |
+| [docs/hardware-parity.md](../hardware-parity.md) | performance benchmarks, platform matrix, test methods |
+| [docs/localization-parity.md](../localization-parity.md) | language matrix, i18n mechanism, glossary |
+| [docs/control-protocol.md](../control-protocol.md) | local control-channel protocol |
+| [docs/cli.md](../cli.md) | command line and scripts |
+| [docs/mcp.md](../mcp.md) | MCP server tools and resources |
+| [docs/releasing.md](../releasing.md) | versioning, artifacts, signing, CI, release checklist |
+| [docs/contributors.md](../contributors.md) | contributor-record mechanism |
+| [docs/adr/0001-clean-room-and-open-standards.md](../adr/0001-clean-room-and-open-standards.md) | clean-room boundary and open-specification decision |
+| [docs/adr/0002-ccsds-first-and-spice-kernels.md](../adr/0002-ccsds-first-and-spice-kernels.md) | CCSDS-first, in-house SPICE kernel reading and dependency-licensing decision |
+| [docs/adr/0003-standards-library-and-deepseek.md](../adr/0003-standards-library-and-deepseek.md) | user standards library and DeepSeek integration decision |
+| [docs/adr/0004-project-formats.md](../adr/0004-project-formats.md) | read-only STK `.sc` import, native `.stkcraft`, CCSDS having no project standard and the XFDU boundary |
+| [docs/adr/0005-mathlib-and-skills.md](../adr/0005-mathlib-and-skills.md) | mathlib source gate and knowledge/skills single source of truth |
+| [docs/adr/0006-leap-second-policy.md](../adr/0006-leap-second-policy.md) | leap-second freeze and table-driven time policy |
+| [docs/adr/0007-mathlib4-lean.md](../adr/0007-mathlib4-lean.md) | mathlib4 as a formal layer only, not in the runtime |
+| [AGENTS.md](AGENTS.md) | engineering rules (Craft house rules + STKCraft-specific rules) |
+
+## Standards conformance
+
+STKCraft strictly follows the [storytold](https://github.com/storytold) Craft series standards:
+
+- **Engineering rules**: `AGENTS.md` embeds the craft-contrib house-rules core and rust blocks (with source and hash
+  markers); repository-specific rules may only be stricter. See [AGENTS.md](AGENTS.md).
+- **Document structure**: isomorphic with cadcraft, gridcraft, deckcraft and other sibling projects — `README.md`,
+  `ROADMAP.md`, `docs/{architecture,target-app-parity,parity-checklist,gaps,roadmap,ui-parity,file-format-parity,
+  hardware-parity,localization-parity,ccsds-parity,ccsds-standards,mathlib,knowledge-and-skills,control-protocol,cli,mcp,releasing,contributors}.md`,
+  `docs/adr/`.
+- **Document conventions**: after the title, a status line (Last reviewed / Last updated / Change / Target), a final
+  `## Revision history` section, quantified measured/estimated/target labels, honest gap language; progress logs use
+  RFC-0017 `docs/progress.d/` fragments.
+- **Quality gates**: `cargo xtask ci` (fmt/clippy/tests/assets/layers/wasm/parity); CI calls
+  `storytold/craft-common-actions` uniformly.
+- **Technology stack**: pure Rust, egui (storytold fork), wgpu, chrono; no Tauri/Electron/webview.
+- **Specification baseline**: **CCSDS-first** — navigation/attitude/tracking data follows the CCSDS NDM family (496
+  local standards, see [docs/ccsds-standards.md](../ccsds-standards.md)); ephemeris and coordinate kernels are read in
+  NAIF/SPICE formats by in-house code (local sample kernels `kernels/naif/` 6.17 GB, not in git); STK DevKit is used
+  only as interface-semantics reference.
+- **Clean room and licensing**: STK is observed black-box only; specifications come from CCSDS/IERS/IAU/WGS84/SGP4
+  public documents; assets must be original, public domain or CC0/CC-BY and recorded in
+  [ATTRIBUTION.md](../../ATTRIBUTION.md); the licence allowlist is in AGENTS.md.
+
+## Roadmap
+
+- **V0.1.0 core system** (current design target): scenario/time/coordinates/propagation/facilities and sensors/access/
+  3D·2D/reports/files/automation + full CCSDS + SPICE kernels + user standards library + DeepSeek + mathlib +
+  knowledge/skills + STK project import + leap-second policy + English formal docs + fonts/format + suite registration.
+- **V0.2.0**: Coverage and Calculation Objects, standards/AI/skills deepening, formal-proof expansion, XFDU export
+  packaging evaluation, ArtCraft suite integration (launcher/extension store/cross-app orchestration).
+- **V0.3.0**: Astrogator-lite (maneuver sequences, target solving) and NAIF CK attitude kernels.
+- **V0.4.0**: RF/communications links and Radar.
+- **V0.5.0**: EOIR, missile/ConOps, rendezvous and conjunction, OD orbit determination.
+- **V0.6.0**: STK interoperability (full `.sc` import, Connect compatibility layer, Python API).
+- **V1.0.0**: full parity (including Chains, Scheduler, Engine/plugin SDK, all languages).
+
+See [docs/roadmap.md](../roadmap.md) and [ROADMAP.md](ROADMAP.md).
+
+## License and acknowledgements
+
+MIT OR Apache-2.0. STKCraft is not affiliated with, sponsored by or endorsed by Ansys or AGI; Ansys STK, STK and
+Systems Tool Kit are trademarks of Ansys, Inc. or its subsidiaries, named only to describe the comparison target. See
+[NOTICE](../../NOTICE).
+
+CCSDS specification documents are used only as local design references and are not distributed with the software;
+NASA SPICE/CSPICE, ANISE, nyx-space and hifitime are not dependencies (licensing in [NOTICE](../../NOTICE) and
+[docs/adr/0002](../adr/0002-ccsds-first-and-spice-kernels.md)).
+
+The document structure and engineering rules come from the open-source Craft series projects by
+[storytold](https://github.com/storytold) (cadcraft, gridcraft, deckcraft, wordcraft, filmcraft, vectorcraft,
+photocraft, pdfcraft, effectcraft, designcraft, texturecraft and others); we thank them. STKCraft adopts only their
+public documentation and engineering standards and copies none of their application code.

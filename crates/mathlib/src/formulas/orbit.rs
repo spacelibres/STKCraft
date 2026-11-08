@@ -2,12 +2,182 @@
 
 use crate::registry::{Domain, FormulaSpec, LeanRef, Source, SourceKind};
 
-use super::planned_spec;
+use super::public_spec;
 
-/// Orbit entries (all planned).
+/// Solve Kepler's equation M = E - e sin E for the eccentric anomaly (0 <= e < 1).
+pub fn kepler_equation(eccentricity: f64, mean_anomaly_rad: f64) -> Option<f64> {
+    if !eccentricity.is_finite() || !mean_anomaly_rad.is_finite() || !(0.0..1.0).contains(&eccentricity) {
+        return None;
+    }
+    let mean = mean_anomaly_rad.rem_euclid(std::f64::consts::TAU);
+    let mut eccentric = if eccentricity < 0.8 { mean } else { std::f64::consts::PI };
+    for _ in 0..50 {
+        let residual = eccentric - eccentricity * eccentric.sin() - mean;
+        let derivative = 1.0 - eccentricity * eccentric.cos();
+        if !derivative.is_finite() || derivative.abs() < 1.0e-15 {
+            return None;
+        }
+        let delta = residual / derivative;
+        eccentric -= delta;
+        if delta.abs() < 1.0e-14 {
+            return if eccentric.is_finite() { Some(eccentric) } else { None };
+        }
+    }
+    if eccentric.is_finite() { Some(eccentric) } else { None }
+}
+
+fn rotate_z(vector: [f64; 3], angle: f64) -> [f64; 3] {
+    let (sin, cos) = angle.sin_cos();
+    [cos * vector[0] - sin * vector[1], sin * vector[0] + cos * vector[1], vector[2]]
+}
+
+fn rotate_x(vector: [f64; 3], angle: f64) -> [f64; 3] {
+    let (sin, cos) = angle.sin_cos();
+    [vector[0], cos * vector[1] - sin * vector[2], sin * vector[1] + cos * vector[2]]
+}
+
+/// Convert classical elements (a, e, i, RAAN, argument of perigee, mean anomaly) to an inertial state.
+pub fn elements_to_state(
+    a_km: f64,
+    eccentricity: f64,
+    inclination_rad: f64,
+    raan_rad: f64,
+    arg_perigee_rad: f64,
+    mean_anomaly_rad: f64,
+    mu_km3_s2: f64,
+) -> Option<[f64; 6]> {
+    if !a_km.is_finite()
+        || !eccentricity.is_finite()
+        || !inclination_rad.is_finite()
+        || !raan_rad.is_finite()
+        || !arg_perigee_rad.is_finite()
+        || !mean_anomaly_rad.is_finite()
+        || !mu_km3_s2.is_finite()
+        || a_km <= 0.0
+        || mu_km3_s2 <= 0.0
+        || !(0.0..1.0).contains(&eccentricity)
+    {
+        return None;
+    }
+    let eccentric = kepler_equation(eccentricity, mean_anomaly_rad)?;
+    let cos_e = eccentric.cos();
+    let sin_e = eccentric.sin();
+    let radius = a_km * (1.0 - eccentricity * cos_e);
+    let factor = (mu_km3_s2 * a_km).sqrt() / radius;
+    let perifocal_r = [a_km * (cos_e - eccentricity), a_km * (1.0 - eccentricity * eccentricity).sqrt() * sin_e, 0.0];
+    let perifocal_v = [-factor * sin_e, factor * (1.0 - eccentricity * eccentricity).sqrt() * cos_e, 0.0];
+    let position = rotate_z(rotate_x(rotate_z(perifocal_r, arg_perigee_rad), inclination_rad), raan_rad);
+    let velocity = rotate_z(rotate_x(rotate_z(perifocal_v, arg_perigee_rad), inclination_rad), raan_rad);
+    let state = [position[0], position[1], position[2], velocity[0], velocity[1], velocity[2]];
+    if state.iter().all(|value| value.is_finite()) { Some(state) } else { None }
+}
+
+/// J2 secular rates (RAAN, argument of perigee, mean anomaly) in radians per second.
+pub fn j2_secular_rates(j2: f64, re_km: f64, p_km: f64, n_rad_s: f64, inclination_rad: f64, eccentricity: f64) -> Option<[f64; 3]> {
+    if ![j2, re_km, p_km, n_rad_s, inclination_rad, eccentricity].iter().all(|value| value.is_finite())
+        || p_km <= 0.0
+        || re_km <= 0.0
+        || !(0.0..1.0).contains(&eccentricity)
+    {
+        return None;
+    }
+    let ratio = (re_km / p_km) * (re_km / p_km);
+    let cos_i = inclination_rad.cos();
+    let common = 1.5 * j2 * ratio * n_rad_s;
+    let raan_dot = -common * cos_i;
+    let argp_dot = 0.5 * common * (5.0 * cos_i * cos_i - 1.0);
+    let mean_dot = 0.5 * common * (1.0 - eccentricity * eccentricity).sqrt() * (3.0 * cos_i * cos_i - 1.0);
+    Some([raan_dot, argp_dot, mean_dot])
+}
+
+fn legendre(n: usize, u: f64) -> (f64, f64) {
+    match n {
+        2 => ((3.0 * u * u - 1.0) / 2.0, 3.0 * u),
+        3 => ((5.0 * u * u * u - 3.0 * u) / 2.0, (15.0 * u * u - 3.0) / 2.0),
+        _ => {
+            let u2 = u * u;
+            ((35.0 * u2 * u2 - 30.0 * u2 + 3.0) / 8.0, (35.0 * u2 * u - 15.0 * u) / 2.0)
+        }
+    }
+}
+
+/// J2-J4 zonal gravity acceleration at a position, using the standard Legendre expansion.
+pub fn j2j4_acceleration(position: [f64; 3], velocity: [f64; 3], mu: f64, j2: f64, j3: f64, j4: f64, re_km: f64) -> Option<[f64; 3]> {
+    if !position.iter().chain(velocity.iter()).all(|value| value.is_finite())
+        || ![mu, j2, j3, j4, re_km].iter().all(|value| value.is_finite())
+        || mu <= 0.0
+        || re_km <= 0.0
+    {
+        return None;
+    }
+    let r = (position[0] * position[0] + position[1] * position[1] + position[2] * position[2]).sqrt();
+    if !r.is_finite() || r < 1.0e-9 {
+        return None;
+    }
+    let u = (position[2] / r).clamp(-1.0, 1.0);
+    let p = re_km / r;
+    let mut sum_x = 0.0;
+    let mut sum_z = 0.0;
+    for (n, coefficient) in [(2_usize, j2), (3, j3), (4, j4)] {
+        if coefficient == 0.0 {
+            continue;
+        }
+        let (pn, dpn) = legendre(n, u);
+        let pn_power = p.powi(n as i32);
+        sum_x += coefficient * pn_power * ((n as f64 + 1.0) * pn + u * dpn);
+        let cross = if u.abs() > 1.0e-12 {
+            (1.0 - u * u) / u * dpn
+        } else {
+            match n {
+                2 => 3.0,
+                3 => -1.5,
+                _ => 0.0,
+            }
+        };
+        sum_z += coefficient * pn_power * ((n as f64 + 1.0) * pn - cross);
+    }
+    let factor = -mu / (r * r * r);
+    let acceleration = [factor * position[0] * (1.0 - sum_x), factor * position[1] * (1.0 - sum_x), factor * position[2] * (1.0 - sum_z)];
+    if acceleration.iter().all(|value| value.is_finite()) { Some(acceleration) } else { None }
+}
+
+/// SGP4 initialization constants produced by INITL from TLE mean elements.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sgp4Initl {
+    pub a1: f64,
+    pub del1: f64,
+    pub ao: f64,
+    pub delo: f64,
+}
+
+/// SGP4 INITL constants (WGS72/WGS84 k_e and k_2 supplied by the caller).
+pub fn sgp4_initl(k_e: f64, n_0: f64, k_2: f64, i_0: f64, e_0: f64) -> Option<Sgp4Initl> {
+    if ![k_e, n_0, k_2, i_0, e_0].iter().all(|value| value.is_finite()) || k_e <= 0.0 || n_0 <= 0.0 || !(0.0..1.0).contains(&e_0) {
+        return None;
+    }
+    let a1 = (k_e / n_0).powf(2.0 / 3.0);
+    if !a1.is_finite() || a1 <= 0.0 {
+        return None;
+    }
+    let cos_i = i_0.cos();
+    let theta2 = cos_i * cos_i;
+    let x3fact = 3.0 * theta2 - 1.0;
+    let beta = (1.0 - e_0 * e_0).sqrt();
+    let beta3 = beta * beta * beta;
+    if beta3 <= 0.0 {
+        return None;
+    }
+    let del1 = 1.5 * k_2 * x3fact / (a1 * a1 * beta3);
+    let ao = a1 * (1.0 - del1 * (1.0 / 3.0 + del1 * (1.0 + 134.0 / 81.0 * del1)));
+    let delo = 1.5 * k_2 * x3fact / (ao * ao * beta3);
+    let result = Sgp4Initl { a1, del1, ao, delo };
+    if [result.a1, result.del1, result.ao, result.delo].iter().all(|value| value.is_finite()) { Some(result) } else { None }
+}
+
+/// Orbit entries (public).
 pub fn specs() -> Vec<FormulaSpec> {
     vec![
-        planned_spec(
+        public_spec(
             "orbit.twobody.kepler",
             "Kepler equation solution and two-body state conversion",
             Domain::Orbit,
@@ -22,7 +192,7 @@ pub fn specs() -> Vec<FormulaSpec> {
             "orbit.twobody.kepler.published",
         )
         .with_lean(LeanRef::new("stkcraft-formal", "Stkcraft.Kepler", "root_unique", "pending-pin")),
-        planned_spec(
+        public_spec(
             "orbit.j2.secular",
             "J2 secular drift of RAAN, argument of perigee and mean anomaly",
             Domain::Orbit,
@@ -36,7 +206,7 @@ pub fn specs() -> Vec<FormulaSpec> {
             &["crate:stkcraft-astro", "command:propagate.compute"],
             "orbit.j2.secular.published",
         ),
-        planned_spec(
+        public_spec(
             "orbit.forces.j2j4",
             "J2-J4 non-spherical gravity acceleration",
             Domain::Orbit,
@@ -50,7 +220,7 @@ pub fn specs() -> Vec<FormulaSpec> {
             &["crate:stkcraft-astro", "command:propagate.compute"],
             "orbit.forces.j2j4.property",
         ),
-        planned_spec(
+        public_spec(
             "orbit.sgp4.initl",
             "SGP4 initialization (INITL)",
             Domain::Orbit,
@@ -66,4 +236,54 @@ pub fn specs() -> Vec<FormulaSpec> {
             "orbit.sgp4.initl.published",
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MU: f64 = 398_600.441_8;
+
+    #[test]
+    fn kepler_equation_is_zero_at_zero_anomaly() {
+        assert_eq!(kepler_equation(0.0, 0.0), Some(0.0));
+        assert_eq!(kepler_equation(0.5, 0.0), Some(0.0));
+        assert!(kepler_equation(1.0, 0.0).is_none());
+        assert!(kepler_equation(0.1, f64::NAN).is_none());
+    }
+
+    #[test]
+    fn circular_orbit_state_matches_analytic_vector() {
+        let state = elements_to_state(7_000.0, 0.0, 0.0, 0.0, 0.0, 0.0, MU).expect("circular");
+        assert!((state[0] - 7_000.0).abs() < 1e-9);
+        assert!(state[1].abs() < 1e-9 && state[2].abs() < 1e-9);
+        assert!((state[4] - (MU / 7_000.0).sqrt()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn j2_rates_have_published_signs() {
+        let rates = j2_secular_rates(1.082_626_68e-3, 6_378.137, 7_000.0, 0.001, 0.9, 0.001).expect("rates");
+        assert!(rates[0] < 0.0, "RAAN regresses for prograde orbit");
+        assert!(rates[1] > 0.0, "argument of perigee advances");
+        assert!(rates.iter().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn j2_acceleration_matches_equatorial_formula() {
+        let position = [7_000.0, 0.0, 0.0];
+        let acceleration = j2j4_acceleration(position, [0.0; 3], MU, 1.082_626_68e-3, 0.0, 0.0, 6_378.137).expect("acceleration");
+        let expected = -MU / 7_000.0_f64.powi(3) * 7_000.0 * (1.0 + 1.5 * 1.082_626_68e-3 * (6_378.137 / 7_000.0_f64).powi(2));
+        assert!((acceleration[0] - expected).abs() < 1e-12, "{acceleration:?} vs {expected}");
+        assert!(acceleration[1].abs() < 1e-12);
+        assert!(acceleration[2].abs() < 1e-12);
+    }
+
+    #[test]
+    fn sgp4_initl_matches_first_order_constants() {
+        let init = sgp4_initl(0.074_366_916_1, 0.05, 5.413_080e-4, 1.0, 0.01).expect("initl");
+        let a1 = (0.074_366_916_1 / 0.05_f64).powf(2.0 / 3.0);
+        assert!((init.a1 - a1).abs() < 1e-12);
+        assert!(init.ao > 0.0 && init.ao.is_finite());
+        assert!(sgp4_initl(0.0, 0.05, 5.413_080e-4, 1.0, 0.01).is_none());
+    }
 }

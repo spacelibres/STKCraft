@@ -140,6 +140,15 @@ enum Command {
         /// Enable the local mock provider for this invocation (no key, no network).
         #[arg(long = "enable-mock")]
         enable_mock: bool,
+        /// Provider to use: mock or http.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Enable the HTTP provider for this invocation (requires an API key and --consent).
+        #[arg(long = "enable-http")]
+        enable_http: bool,
+        /// Override the HTTP endpoint (OpenAI-compatible /chat/completions URL).
+        #[arg(long)]
+        endpoint: Option<String>,
     },
     /// MCP server (not part of M0).
     Mcp,
@@ -173,7 +182,9 @@ fn main() -> Result<()> {
         Command::Standards { mount, status, search, get_path, sha256, limit, page } => {
             run_standards(&mount, status, search.as_deref(), get_path.as_deref(), sha256.as_deref(), limit, page)
         }
-        Command::Ai { standards, status, ask, consent, enable_mock } => run_ai(standards.as_deref(), status, ask.as_deref(), consent, enable_mock),
+        Command::Ai { standards, status, ask, consent, enable_mock, provider, enable_http, endpoint } => {
+            run_ai(standards.as_deref(), status, ask.as_deref(), consent, enable_mock, provider.as_deref(), enable_http, endpoint.as_deref())
+        }
         Command::Mcp => mcp(),
     }
 }
@@ -598,14 +609,39 @@ fn run_standards(
     Ok(())
 }
 
-fn run_ai(standards: Option<&Path>, status: bool, ask: Option<&str>, consent: bool, enable_mock: bool) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn run_ai(
+    standards: Option<&Path>,
+    status: bool,
+    ask: Option<&str>,
+    consent: bool,
+    enable_mock: bool,
+    provider: Option<&str>,
+    enable_http: bool,
+    endpoint: Option<&str>,
+) -> Result<()> {
     let mut engine = Engine::new();
     if let Some(path) = standards {
         let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
         engine.execute("standards.mount", &params).with_context(|| format!("cannot mount standards library {}", path.display()))?;
     }
+    if let Some(provider) = provider {
+        match provider.to_ascii_lowercase().as_str() {
+            "mock" => engine.set_ai_provider(stkcraft_engine::AiProvider::Mock),
+            "http" => engine.set_ai_provider(stkcraft_engine::AiProvider::Http),
+            other => bail!("--provider expects mock or http, got {other}"),
+        }
+    }
     if enable_mock {
+        engine.set_ai_provider(stkcraft_engine::AiProvider::Mock);
         engine.set_ai_enabled(true);
+    }
+    if enable_http {
+        engine.set_ai_provider(stkcraft_engine::AiProvider::Http);
+        engine.set_ai_enabled(true);
+    }
+    if let Some(endpoint) = endpoint {
+        engine.ai_config_mut().endpoint = endpoint.to_string();
     }
     if let Some(question) = ask {
         if !consent {
@@ -622,6 +658,7 @@ fn run_ai(standards: Option<&Path>, status: bool, ask: Option<&str>, consent: bo
     }
     Ok(())
 }
+
 fn mcp() -> Result<()> {
     eprintln!("stkcraft-cli mcp: stdio JSON-RPC 2.0, {} tools", MCP_TOOLS.len());
     let stdin = std::io::stdin();

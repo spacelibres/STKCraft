@@ -11,11 +11,18 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+pub mod files;
+pub mod manifest;
 pub mod model;
 pub mod objects;
 pub mod pack;
 pub mod search;
 
+pub use files::PackFile;
+pub use manifest::{
+    Compatible, Drift, DriftReport, GenerateOptions, GeneratorInfo, PackCounts, PackManifest, SourceHashes, SourceSegment, hash_commands, hash_docs,
+    hash_formulas, hash_json, is_sha256_hex, next_knowledge_version, sha256_hex, short_hash, skill_content_hash,
+};
 pub use model::{
     CommandInfo, Constraint, DocEntry, DocRef, FormulaInfo, FormulaRef, FormulaStatus, KnowledgePack, ObjectDefinition, ObjectEntry, ObjectStatus,
     Property, SCHEMA_VERSION, Skill, SkillCommand,

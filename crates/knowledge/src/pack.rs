@@ -57,6 +57,26 @@ pub enum KnowledgeError {
     MissingSkill(String),
     #[error("skill {skill:?} does not match object type {object:?}")]
     SkillObjectMismatch { skill: String, object: String },
+    #[error("generatedAt must not be empty")]
+    MissingGeneratedAt,
+    #[error("appVersion must not be empty")]
+    EmptyAppVersion,
+    #[error("apiVersion must be at least 1")]
+    InvalidApiVersion,
+    #[error("generator name and version must not be empty")]
+    EmptyGenerator,
+    #[error("compatible range is invalid (min app version empty or maxApiVersion below apiVersion)")]
+    InvalidCompatibility,
+    #[error("a source hash is not a 64-character lowercase SHA-256")]
+    InvalidSourceHash,
+    #[error("manifest source hash does not match segment {segment:?}")]
+    ManifestSourceMismatch { segment: String },
+    #[error("manifest counts for {segment:?} are {found}, expected {expected}")]
+    ManifestCountsMismatch { segment: String, expected: usize, found: usize },
+    #[error("knowledgeVersion overflow")]
+    VersionOverflow,
+    #[error("serialization failed: {0}")]
+    Serialization(String),
 }
 
 /// Counters and version of a generated pack (what `packInfo` returns).
@@ -186,6 +206,7 @@ impl KnowledgePack {
                 constraints: object.constraints.clone(),
                 formulas: object.formulas.clone(),
                 docs: object.docs.clone(),
+                content_hash: None,
             });
         }
         let pack = Self {

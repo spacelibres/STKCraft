@@ -7,7 +7,7 @@
 <p align="center">
   场景、轨道、传感器、访问、覆盖与三维可视化，用开放的格式和可被 Agent 驱动的命令系统完成；用户可导入自有标准资料，内置 DeepSeek 助手。
   Windows、macOS、Linux 提供完整桌面构建；FreeBSD 与 WebAssembly（Web）在 V0.1.0 分别为实验与查看级。<br>
-  <i>当前状态：M11 资料库完成（PDF/文本索引、standards.* 命令、CLI）；M12 AI 骨架+HTTP provider、M13 mathlib gate、M14 knowledge 骨架已就绪。</i>
+  <i>当前状态：M12 AI（真实 DeepSeek provider 接线）与 M13 mathlib（18 条 public 公式+gate）完成；M14 knowledge 生成器、M15 英文文档首批 7 篇、M16 桌面注册片段已落地。</i>
 </p>
 
 <p align="center">
@@ -32,10 +32,11 @@
 > [!IMPORTANT]
 > **这是设计规划书，不是已经能用的软件。** 仓库当前只包含设计阶段的规划文档；第一行代码从
 > [M0 骨架](docs/roadmap.md#m0-骨架与垂直切片)开始。文中所有能力都是 `target`（目标），
-> 对标百分比是 V0.1.0 交付目标而不是当前实测值——当前实现为 0%。
+> 对标百分比是 V0.1.0 交付目标而不是当前实测值——产品级实现仍在进行（M13 mathlib 18 条公式为 public，运行时代码持续交付）。
 >
 > **文档语言：** 正文为简体中文；文件名、状态行、命令/协议/crate 标识符保持 Craft 标准的英文形式。
 > 文档结构与章节顺序遵循 [storytold](https://github.com/storytold) Craft 系列，英文规范术语在括号中保留。
+> **English documentation:** the formal English mirror starts at [docs/en/README.md](docs/en/README.md).
 
 ## 为什么 STKCraft
 

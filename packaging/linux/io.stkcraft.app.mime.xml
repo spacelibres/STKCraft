@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  STKCraft shared-mime-info fragment.
+  Installed by the release build and merged with the system MIME database
+  (update-mime-database); see docs/releasing.md.
+  MIME type names are project declarations and stay subject to freedesktop/IANA
+  review before release; the .tle/.oem/.sc names are deliberately "x-" types.
+  STKCraft registers itself as a handler, not as the system owner of these types.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-stkcraft">
+    <comment>STKCraft scenario</comment>
+    <comment xml:lang="zh_CN">STKCraft 场景文件</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.stkcraft" weight="80"/>
+    <icon name="application-x-stkcraft"/>
+  </mime-type>
+  <mime-type type="text/x-tle">
+    <comment>TLE orbit data</comment>
+    <comment xml:lang="zh_CN">TLE 轨道数据（只读导入）</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.tle" weight="50"/>
+    <icon name="text-x-tle"/>
+  </mime-type>
+  <mime-type type="text/x-ccsds-oem">
+    <comment>CCSDS orbit ephemeris message (OEM)</comment>
+    <comment xml:lang="zh_CN">CCSDS 轨道星历消息（OEM，只读导入）</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.oem" weight="60"/>
+    <icon name="text-x-ccsds-oem"/>
+  </mime-type>
+  <mime-type type="application/x-stk-sc">
+    <comment>STK scenario folder</comment>
+    <comment xml:lang="zh_CN">STK 场景目录（只读导入，不写回）</comment>
+    <sub-class-of type="inode/directory"/>
+    <glob pattern="*.sc" weight="50"/>
+    <icon name="application-x-stk-sc"/>
+  </mime-type>
+</mime-info>

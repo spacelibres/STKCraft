@@ -60,6 +60,26 @@
 - **包内容**：`stkcraft`、`stkcraft-cli`、`LICENSE-APACHE`、`LICENSE-MIT`、`NOTICE`、`README.md`、`BUILD-INFO.txt`；不含 CCSDS PDF、SPICE 内核、字体、用户资料、模型权重或任何密钥。
 - **失败处理**：脚本任一输入缺失或命令失败即非零退出并打印原因；`-DryRun`/`--dry-run` 不构建、不写文件；`-NoBuild`/`--no-build` 可复用已构建的 release 二进制。依赖本机 Rust 工具链；Windows 需要 PowerShell 7+（Windows PowerShell 5.1 也可运行），Linux 需要 bash、tar 与 sha256sum。
 
+### 桌面与文件类型注册片段（`packaging/linux`、`packaging/macos`、`packaging/windows`）
+
+本轮在 `packaging/` 增加**桌面入口与文件类型注册片段**，供后续打包接线使用。它们只声明身份与关联，**不构建、不安装、不签名、不生成安装包**，也不参与当前 `cargo xtask ci`；跨平台身份统一为 app id `io.stkcraft.app`、显示名 `STKCraft`、桌面可执行文件 `stkcraft`。
+
+| 文件 | 平台/格式 | 内容与限制 |
+|---|---|---|
+| `packaging/linux/io.stkcraft.app.desktop` | Linux 桌面入口（Desktop Entry 1.5） | `Exec=stkcraft %F`、`TryExec=stkcraft`、`StartupWMClass=io.stkcraft.app`、`Categories=Science;Engineering;Astronomy;`；`MimeType` 见下；图标引用主题名 `io.stkcraft.app`，不提交图标文件 |
+| `packaging/linux/io.stkcraft.app.mime.xml` | Linux shared-mime-info | `application/x-stkcraft`（`*.stkcraft`，ZIP 容器）、`text/x-tle`、`text/x-ccsds-oem`、`application/x-stk-sc`（目录）；后三者按“打开方式”声明，`x-` 名称发布前复核 |
+| `packaging/macos/Info.plist` | macOS bundle 片段（`STKCraft.app`） | `CFBundleIdentifier=io.stkcraft.app`、`CFBundleName/DisplayName=STKCraft`、`CFBundleExecutable=stkcraft`；`.stkcraft` 用导出 UTI `io.stkcraft.project`（`LSHandlerRank=Owner`），`.tle/.oem/.sc` 用导入 UTI `io.stkcraft.imported.*`（`Alternate`，不抢占默认） |
+| `packaging/windows/stkcraft.wxs` | WiX v4 fragment | 固定 `UpgradeCode`（`791354AA-BCBE-4A40-B985-96B2C29C6F48`）、Start Menu 快捷方式、`ProgId STKCraft.Project` 关联 `.stkcraft`；`.tle/.oem/.sc` 只写 `OpenWithProgids`，不作默认处理程序 |
+
+约定与限制：
+
+- **版本不重复。** macOS 的 `$(STKCRAFT_VERSION)`/`$(STKCRAFT_BUILD_NUMBER)` 与 WiX 的 `Product/Version` 都由打包脚本在打包时从 `[workspace.package].version` 注入；片段里不写版本号。
+- **本机校验。** Linux：`desktop-file-validate packaging/linux/io.stkcraft.app.desktop`、`xmllint --noout packaging/linux/io.stkcraft.app.mime.xml`；macOS：`plutil -lint packaging/macos/Info.plist`；Windows：`[xml]` 解析或 `wix build` 的预处理器检查。CI 的 packaging-lint 工作流负责同一组检查。
+- **图标与字体。** 注册片段引用图标主题名与 MIME 图标名，但仓库不提交图标或字体文件；图标由代码绘制、由发布构建安装，缺图标时回退通用图标，缺字体时回退系统字体（规则见 [typography-and-style.md](typography-and-style.md)）。
+- **不抢占默认。** `.stkcraft` 是本项目自有格式，可作为默认打开方式；`.tle`、`.oem`、`.sc` 只提供“打开方式”，默认处理程序由用户与系统决定。
+- **未接线，不是已完成。** 片段尚未接入 `packaging/package-*.sh` / `.ps1` 或共享 release 工作流；AppStream `io.stkcraft.app.metainfo.xml`、`.deb`/`.rpm`/`.dmg`/`.msi` 实际装配、签名与公证仍未完成。在 M16 接线并通过三平台安装验证前，不宣称注册已生效。
+- **与套件注册的关系。** launcher catalog 行与只读发现按 [suite-integration.md](suite-integration.md) 执行；本片段只提供桌面入口与文件类型，不实现 launcher 协议。
+
 ## 规范与内核数据
 
 CCSDS 规范库与 NAIF/SPICE 内核都是**只读参考数据**，不随安装包分发，也不提交到主仓库：
@@ -95,7 +115,7 @@ mathlib 是公共库，knowledge/skills 是系统自描述数据，二者都随�
 
 - **英文正式文档**：中文是工作语言，英文是发布语言；`docs/en/` 镜像正式文档，人工审校，术语与中文一致。CI 检查中英两套齐全、状态行与修订历史同步、无缺页与死链；机器翻译只是草稿，不得直接发布。发布说明与安装包内的文档链接指向英文正式文档，中文文档随仓库提供。
 - **字体取自 craft-fonts**：`storytold/craft-fonts` 是可选构建输入（`CRAFT_FONTS_DIR`），不是 Cargo 依赖；仓库不放字体文件。发布构建记录 manifest（family/style/scripts/licence/SHA-256）并随包附 OFL-1.1 许可；无字体时回退系统字体，不因缺字体失败或崩溃。字体与许可同时记入 [ATTRIBUTION.md](../ATTRIBUTION.md) 与 [NOTICE](../NOTICE)。
-- **套件注册**：STKCraft 作为 ArtCraft 套件社区成员注册：launcher catalog 条目（id/显示名/tagline/品牌色/repo/bundle `io.stkcraft.app`）、桌面入口、文件类型（`.stkcraft`、TLE、OEM、`.sc`；"打开方式"提供，不抢占默认）。V0.1.0 只做只读发现与注册，跨应用 Launch{app,args}/互调留 V0.2；只允许用户显式启动，不自动安装、不自动运行、不在无同意时把数据发给其他 app。发布前用 launcher 的 catalog/注册检查验证。
+- **套件注册**：STKCraft 作为 ArtCraft 套件社区成员注册：launcher catalog 条目（id/显示名/tagline/品牌色/repo/bundle `io.stkcraft.app`）、桌面入口、文件类型（`.stkcraft`、TLE、OEM、`.sc`；"打开方式"提供，不抢占默认）。V0.1.0 只做只读发现与注册，跨应用 Launch{app,args}/互调留 V0.2；只允许用户显式启动，不自动安装、不自动运行、不在无同意时把数据发给其他 app。桌面入口、MIME、Info.plist 与 WiX 注册片段见 `packaging/`（本轮新增，未接线，不签名）；发布前用 launcher 的 catalog/注册检查验证。
 - **版本兼容**：launcher catalog 与各 app 的版本兼容声明随发布更新；bundle id 固定为 `io.stkcraft.app`；WiX UpgradeCode 与文件类型注册保持稳定。
 
 ## 形式化证明门与 Lean 工具链
@@ -179,7 +199,7 @@ RFC-0017 的进度片段放在 `docs/progress.d/`（格式见 [docs/progress.d/R
 8. 资料库与 AI 降级：导入样本资料库，核对哈希/索引/版本/许可标记；在无 key、断网、错误 key 三种场景验证明确降级、无内容外发、命令建议不自动执行。
 9. 英文文档：运行 `cargo xtask docs`，确认 `docs/en/` 与中文一一对应、状态行/修订历史同步、无缺页/死链；确认人工审校签收；机器翻译稿不得发布。
 10. 字体与格式：确认仓库无字体文件，发布构建记录 craft-fonts manifest 与 OFL 许可；无字体回退系统字体；状态行/表格/命名检查通过。
-11. 套件注册：确认 launcher catalog 条目、桌面入口、文件类型（`.stkcraft`/TLE/OEM/`.sc`）注册正确；只读发现可用；跨应用调用未启用（V0.2）。
+11. 套件注册：确认 launcher catalog 条目、桌面入口、文件类型（`.stkcraft`/TLE/OEM/`.sc`）注册正确；注册片段在 `packaging/`（未接线前只做片段校验）；只读发现可用；跨应用调用未启用（V0.2）。
 12. 包内容检查：确认发布包不含 CCSDS PDF、SPICE 内核二进制、用户资料/索引、模型权重、字体文件或任何 API key；`SHA256SUMS.txt` 只覆盖发布产物。
 13. 密钥与权限：确认签名 secrets 齐全、`release` environment 与分支规则生效、sonarcloud token 可用；CI 与打包环境没有 DeepSeek API key。
 14. 发布说明草稿：由合并 PR 与 `docs/progress.d/` 片段生成，附 parity delta；使用固定模板（Features/Fixes/Performance/Docs/Parity delta/Known gaps/Security）；确认无手写 CHANGELOG.md、无机器直译。
@@ -208,6 +228,7 @@ RFC-0017 的进度片段放在 `docs/progress.d/`（格式见 [docs/progress.d/R
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-08 | minor | 新增桌面与文件类型注册片段（Linux desktop/MIME、macOS Info.plist、Windows WiX fragment；app id `io.stkcraft.app`、显示名 `STKCraft`、`.stkcraft`/`.tle`/`.oem`/`.sc`；不构建、不签名）并补校验与限制说明 |
 | 2026-11-08 | minor | 新增 packaging/ 本地无签名打包脚本（Windows 便携 zip、Linux tar.gz；版本与 SHA/日期注入、dry-run、错误处理），发布产物表补使用说明 |
 | 2026-11-08 | minor | 第六轮设计更新：新增“形式化证明门与 Lean 工具链”节（stkcraft-formal/pinned mathlib4、owner-run cargo xtask lean、不捆绑 Lean 运行时、发布包不含工具链、诚实边界）；发布门改为 9 条验收 + 形式化证明门；检查表扩为 24 步；回滚补证明状态不符 |
 | 2026-11-08 | minor | 第五轮设计更新：版本/变更记录规则（无 CHANGELOG.md、release notes 由合并 PR + parity delta、固定模板）；新增“英文文档、字体与套件注册”节（docs/en 人工审校与 CI 门禁、craft-fonts/OFL/无字体入库、launcher catalog/桌面入口/文件类型、只读发现与不自动启动）；发布门改为 8 条验收 + 文档/字体/套件检查；检查表扩为 23 步 |

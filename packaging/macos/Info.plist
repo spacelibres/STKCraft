@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  STKCraft macOS bundle Info.plist fragment for STKCraft.app.
+  See docs/releasing.md for the packaging context. No signing, entitlements,
+  notarization or build step is performed by this file.
+
+  Placeholders substituted at packaging time from the workspace version, so the
+  version is never written twice:
+    $(STKCRAFT_VERSION)        marketing version, e.g. 0.1.0
+    $(STKCRAFT_BUILD_NUMBER)   monotonically increasing build number
+  The app icon is installed by the build from the code-drawn icon set; no icon
+  file is committed here. AppUserModelID does not exist on macOS; the identity
+  key is CFBundleIdentifier.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>io.stkcraft.app</string>
+  <key>CFBundleName</key>
+  <string>STKCraft</string>
+  <key>CFBundleDisplayName</key>
+  <string>STKCraft</string>
+  <key>CFBundleExecutable</key>
+  <string>stkcraft</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$(STKCRAFT_VERSION)</string>
+  <key>CFBundleVersion</key>
+  <string>$(STKCRAFT_BUILD_NUMBER)</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>STKCraft Scenario</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>io.stkcraft.project</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>TLE Orbit Data</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>io.stkcraft.imported.tle</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>CCSDS Orbit Ephemeris Message</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>io.stkcraft.imported.oem</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>STK Scenario Folder</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>io.stkcraft.imported.stk-sc</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>io.stkcraft.project</string>
+      <key>UTTypeDescription</key>
+      <string>STKCraft scenario</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.data</string>
+        <string>public.zip-archive</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>stkcraft</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>application/x-stkcraft</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>io.stkcraft.imported.tle</string>
+      <key>UTTypeDescription</key>
+      <string>TLE orbit data</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.plain-text</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>tle</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>text/x-tle</string>
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>io.stkcraft.imported.oem</string>
+      <key>UTTypeDescription</key>
+      <string>CCSDS orbit ephemeris message</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.plain-text</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>oem</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>text/x-ccsds-oem</string>
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>io.stkcraft.imported.stk-sc</string>
+      <key>UTTypeDescription</key>
+      <string>STK scenario folder</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.folder</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>sc</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

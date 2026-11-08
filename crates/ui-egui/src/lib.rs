@@ -221,6 +221,16 @@ impl Language {
             "report" => ("Report", "报告"),
             "import_sc" => ("Import STK .sc", "导入 STK .sc"),
             "kernels" => ("SPICE Kernels", "SPICE 内核"),
+            "ai" => ("AI Assistant", "AI 助手"),
+            "standards" => ("Standards Library", "资料库"),
+            "ai_status" => ("AI status", "AI 状态"),
+            "consent" => ("Consent to send the question", "同意发送问题"),
+            "ask" => ("Ask", "提问"),
+            "answer" => ("Answer", "回答"),
+            "citations" => ("Citations", "引用"),
+            "mount" => ("Mount", "挂载"),
+            "search" => ("Search", "搜索"),
+            "get" => ("Get document", "获取文档"),
             "command_palette" => ("Command palette", "命令面板"),
             "search_commands" => ("Search commands", "搜索命令"),
             "no_commands" => ("No matching commands", "没有匹配的命令"),
@@ -301,6 +311,17 @@ pub struct StkApp {
     palette_open: bool,
     palette_query: String,
     about_open: bool,
+    ai_consent: bool,
+    ai_question: String,
+    ai_answer: String,
+    ai_citations: String,
+    ai_status: String,
+    standards_path: String,
+    standards_status: String,
+    standards_query: String,
+    standards_hits: Vec<(String, String, String)>,
+    standards_selected: Option<String>,
+    standards_result: String,
 }
 
 impl StkApp {
@@ -366,6 +387,17 @@ impl StkApp {
             palette_open: false,
             palette_query: String::new(),
             about_open: false,
+            ai_consent: false,
+            ai_question: String::new(),
+            ai_answer: String::new(),
+            ai_citations: String::new(),
+            ai_status: "AI: idle".to_string(),
+            standards_path: String::new(),
+            standards_status: "Standards: not mounted".to_string(),
+            standards_query: String::new(),
+            standards_hits: Vec::new(),
+            standards_selected: None,
+            standards_result: String::new(),
         }
     }
 
@@ -1088,6 +1120,231 @@ impl StkApp {
         self.about_open = open && !close_requested;
     }
 
+    fn refresh_ai_status(&mut self) {
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("ai.status", &serde_json::Value::Null) {
+            Ok(result) => {
+                self.ai_status = format!(
+                    "AI: enabled={} provider={} model={} key={} standardsMounted={}",
+                    result.get("enabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                    result.get("provider").and_then(serde_json::Value::as_str).unwrap_or("?"),
+                    result.get("model").and_then(serde_json::Value::as_str).unwrap_or("?"),
+                    result.get("keyAvailable").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                    result.get("standardsMounted").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                );
+            }
+            Err(err) => self.ai_status = format!("AI status failed: {err}"),
+        }
+    }
+
+    fn enable_ai(&mut self) {
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        engine.set_ai_enabled(true);
+        self.ai_status = "AI: local mock enabled".to_string();
+    }
+
+    fn ask_ai(&mut self) {
+        let params = serde_json::json!({"question": self.ai_question, "consent": self.ai_consent});
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("ai.ask", &params) {
+            Ok(result) => {
+                self.ai_answer = result.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                let mut citations = Vec::new();
+                if let Some(values) = result.get("citations").and_then(serde_json::Value::as_array) {
+                    for citation in values {
+                        let text = |key: &str| citation.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
+                        citations.push(format!("{} — {} (v{}, license {})", text("title"), text("path"), text("version"), text("license")));
+                    }
+                }
+                self.ai_status = format!("AI: mock answer, {} citation(s)", citations.len());
+                self.ai_citations = citations.join("\n");
+            }
+            Err(err) => {
+                self.ai_answer.clear();
+                self.ai_citations.clear();
+                self.ai_status = format!("AI failed: {err}");
+            }
+        }
+    }
+
+    fn mount_standards(&mut self) {
+        let params = serde_json::json!({"path": self.standards_path});
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("standards.mount", &params) {
+            Ok(result) => {
+                self.standards_status = format!(
+                    "Standards: mounted {} document(s), {} skipped, root {}",
+                    result.get("documents").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                    result.get("skipped").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                    result.get("root").and_then(serde_json::Value::as_str).unwrap_or(""),
+                );
+                self.standards_hits.clear();
+                self.standards_selected = None;
+                self.standards_result.clear();
+            }
+            Err(err) => self.standards_status = format!("Standards mount failed: {err}"),
+        }
+    }
+
+    fn refresh_standards(&mut self) {
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("standards.status", &serde_json::Value::Null) {
+            Ok(result) => {
+                self.standards_status = if result.get("mounted").and_then(serde_json::Value::as_bool).unwrap_or(false) {
+                    format!(
+                        "Standards: mounted {} document(s), {} terms, root {}",
+                        result.get("documents").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                        result.get("terms").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                        result.get("root").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    )
+                } else {
+                    "Standards: not mounted".to_string()
+                };
+            }
+            Err(err) => self.standards_status = format!("Standards status failed: {err}"),
+        }
+    }
+
+    fn search_standards(&mut self) {
+        let params = serde_json::json!({"query": self.standards_query, "limit": 8});
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("standards.search", &params) {
+            Ok(result) => {
+                self.standards_hits.clear();
+                if let Some(hits) = result.get("hits").and_then(serde_json::Value::as_array) {
+                    for hit in hits {
+                        let path = hit.get("path").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                        let title = hit.get("title").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                        let snippet = hit.get("snippet").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                        self.standards_hits.push((path, title, snippet));
+                    }
+                }
+                self.standards_status = format!("Standards: {} hit(s)", self.standards_hits.len());
+                if self.standards_selected.is_none() {
+                    self.standards_selected = self.standards_hits.first().map(|hit| hit.0.clone());
+                }
+            }
+            Err(err) => {
+                self.standards_hits.clear();
+                self.standards_status = format!("Standards search failed: {err}");
+            }
+        }
+    }
+
+    fn get_standard(&mut self) {
+        let Some(path) = self.standards_selected.clone() else {
+            self.standards_result = "Select a search hit first".to_string();
+            return;
+        };
+        let params = serde_json::json!({"path": path});
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("standards.get", &params) {
+            Ok(result) => {
+                let text = |key: &str| result.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
+                let citation = result.get("citation").cloned().unwrap_or(serde_json::Value::Null);
+                let cite = |key: &str| citation.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
+                self.standards_result = format!(
+                    "{} — {} (v{}, license {})\nCitation: {} · {} · sha256 {}\nExcerpt: {}",
+                    text("title"),
+                    text("path"),
+                    text("version"),
+                    text("license"),
+                    cite("title"),
+                    cite("path"),
+                    cite("sha256"),
+                    text("excerpt"),
+                );
+                self.standards_status = format!("Standards: loaded {}", text("path"));
+            }
+            Err(err) => {
+                self.standards_result.clear();
+                self.standards_status = format!("Standards get failed: {err}");
+            }
+        }
+    }
+
+    fn draw_ai(&mut self, ui: &mut egui::Ui) {
+        ui.heading(self.language.t("ai"));
+        ui.label(&self.ai_status);
+        if ui.button("Enable local mock AI").clicked() {
+            self.enable_ai();
+        }
+        if ui.button("Refresh AI status").clicked() {
+            self.refresh_ai_status();
+        }
+        ui.checkbox(&mut self.ai_consent, self.language.t("consent"));
+        ui.horizontal(|ui| {
+            ui.label(self.language.t("ask"));
+            ui.add(egui::TextEdit::singleline(&mut self.ai_question).desired_width(180.0));
+            if ui.button(self.language.t("ask")).clicked() {
+                self.ask_ai();
+            }
+        });
+        ui.label(self.language.t("answer"));
+        egui::ScrollArea::vertical().max_height(120.0).id_salt("ai-answer").show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.ai_answer).desired_rows(4).desired_width(f32::INFINITY).interactive(false));
+        });
+        ui.label(self.language.t("citations"));
+        egui::ScrollArea::vertical().max_height(100.0).id_salt("ai-citations").show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.ai_citations).desired_rows(3).desired_width(f32::INFINITY).interactive(false));
+        });
+    }
+
+    fn draw_standards(&mut self, ui: &mut egui::Ui) {
+        ui.heading(self.language.t("standards"));
+        ui.horizontal(|ui| {
+            ui.label("Path");
+            ui.add(egui::TextEdit::singleline(&mut self.standards_path).desired_width(180.0));
+            if ui.button(self.language.t("mount")).clicked() {
+                self.mount_standards();
+            }
+            if ui.button("Refresh").clicked() {
+                self.refresh_standards();
+            }
+        });
+        ui.label(&self.standards_status);
+        ui.horizontal(|ui| {
+            ui.label(self.language.t("search"));
+            ui.add(egui::TextEdit::singleline(&mut self.standards_query).desired_width(160.0));
+            if ui.button(self.language.t("search")).clicked() {
+                self.search_standards();
+            }
+        });
+        egui::ScrollArea::vertical().max_height(110.0).id_salt("standards-hits").show(ui, |ui| {
+            for (path, title, snippet) in &self.standards_hits {
+                let selected = self.standards_selected.as_deref() == Some(path.as_str());
+                if ui.selectable_label(selected, format!("{title} — {path}")).clicked() {
+                    self.standards_selected = Some(path.clone());
+                }
+                if !snippet.is_empty() {
+                    ui.small(snippet);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button(self.language.t("get")).clicked() {
+                self.get_standard();
+            }
+        });
+        egui::ScrollArea::vertical().max_height(160.0).id_salt("standards-result").show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.standards_result).desired_rows(6).desired_width(f32::INFINITY).interactive(false));
+        });
+    }
+
     fn draw_access(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("access"));
         let Ok(engine) = self.engine.lock() else {
@@ -1787,6 +2044,14 @@ impl StkApp {
                 egui::CollapsingHeader::new("SPICE Kernels").default_open(false).show(ui, |ui| {
                     self.draw_kernels(ui);
                 });
+                ui.separator();
+                egui::CollapsingHeader::new("AI Assistant").default_open(false).show(ui, |ui| {
+                    self.draw_ai(ui);
+                });
+                ui.separator();
+                egui::CollapsingHeader::new("Standards Library").default_open(false).show(ui, |ui| {
+                    self.draw_standards(ui);
+                });
             });
         });
 
@@ -2191,6 +2456,59 @@ mod tests {
         assert!(lines.iter().any(|line| line.starts_with("Commit:")));
         assert!(lines.iter().any(|line| line.starts_with("Build date:")));
         assert!(lines.iter().any(|line| line.starts_with("Commands:")));
+    }
+
+    #[test]
+    fn ai_panel_requires_consent_and_can_use_mock_provider() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.refresh_ai_status();
+        assert!(app.ai_status.contains("enabled=false"), "{}", app.ai_status);
+        app.ai_question = "What is in the standards library?".to_string();
+        app.ai_consent = false;
+        app.ask_ai();
+        assert!(app.ai_status.contains("consent"), "{}", app.ai_status);
+        app.ai_consent = true;
+        app.ask_ai();
+        assert!(app.ai_status.contains("failed"), "{}", app.ai_status);
+        app.enable_ai();
+        app.ask_ai();
+        assert!(app.ai_status.contains("mock answer"), "{}", app.ai_status);
+        assert!(!app.ai_answer.is_empty());
+    }
+
+    #[test]
+    fn standards_panel_mounts_searches_and_gets_documents() {
+        let stamp = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("stkcraft-ui-standards-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "orbit determination and access analysis notes").unwrap();
+        std::fs::write(
+            dir.join("readme.md"),
+            "# Orbit
+Orbit determination reference text",
+        )
+        .unwrap();
+
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.search_standards();
+        assert!(app.standards_status.contains("failed"), "{}", app.standards_status);
+        app.standards_path = dir.to_string_lossy().to_string();
+        app.mount_standards();
+        assert!(app.standards_status.contains("mounted"), "{}", app.standards_status);
+        app.standards_query = "orbit".to_string();
+        app.search_standards();
+        assert!(!app.standards_hits.is_empty(), "{}", app.standards_status);
+        app.get_standard();
+        assert!(app.standards_result.contains("Citation:"), "{}", app.standards_result);
+        assert!(app.standards_result.contains("Excerpt:"), "{}", app.standards_result);
+        app.standards_path = dir.join("missing").to_string_lossy().to_string();
+        app.mount_standards();
+        assert!(app.standards_status.contains("failed"), "{}", app.standards_status);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
