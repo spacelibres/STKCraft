@@ -1460,6 +1460,10 @@ mod tests {
         bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
 
+    fn j2000_to_icrf(v: Vec3) -> Vec3 {
+        stkcraft_frames::transform(Frame::J2000, Frame::Icrf, v, TaiSeconds(0.0), &Eop::default()).unwrap_or(v)
+    }
+
     fn build_spk(data_type: i32, data: &[f64], start: f64, stop: f64) -> Vec<u8> {
         let data_offset = 3 * RECORD_BYTES;
         let begin_word = (data_offset / 8 + 1) as i32;
@@ -1607,7 +1611,7 @@ mod tests {
         let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
         let spk = Spk::parse(build_cheb_spk(2, &records, -1000.0, 2000.0, 11)).unwrap();
         let state = spk.state_at(10, 0, 0.0).unwrap();
-        assert_eq!(state.position_km, Vec3::new(1.0, 4.0, 7.0));
+        assert_eq!(state.position_km, j2000_to_icrf(Vec3::new(1.0, 4.0, 7.0)));
         assert!(spk.state_at(10, 0, 2000.0).is_err());
         assert!(spk.state_at(99, 0, 0.0).is_err());
     }
@@ -1639,7 +1643,7 @@ mod tests {
         assert_eq!(trajectory.samples.len(), 11);
         assert_eq!(trajectory.samples[0].et, -500.0);
         assert_eq!(trajectory.samples[10].et, 500.0);
-        assert_eq!(trajectory.samples[0].position_km, Vec3::new(1.0, 4.0, 7.0));
+        assert_eq!(trajectory.samples[0].position_km, j2000_to_icrf(Vec3::new(1.0, 4.0, 7.0)));
         assert_eq!(trajectory.frame, 1);
         assert!(spk.trajectory(10, 0, 0.0, 1.0, 0.0).is_err());
         assert!(spk.trajectory(10, 0, 10.0, 0.0, 1.0).is_err());
@@ -1685,8 +1689,8 @@ mod tests {
         records.extend([4.0, 0.0, 0.0]);
         let spk = Spk::parse(build_cheb_spk(3, &records, -1000.0, 2000.0, 20)).unwrap();
         let state = spk.state_at(10, 0, 0.0).unwrap();
-        assert_eq!(state.position_km, Vec3::new(1.0, 4.0, 7.0));
-        assert_eq!(state.velocity_km_s, Vec3::new(2.0, 3.0, 4.0));
+        assert_eq!(state.position_km, j2000_to_icrf(Vec3::new(1.0, 4.0, 7.0)));
+        assert_eq!(state.velocity_km_s, j2000_to_icrf(Vec3::new(2.0, 3.0, 4.0)));
     }
 
     fn state_table() -> Vec<f64> {

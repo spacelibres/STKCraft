@@ -111,3 +111,19 @@ FramePath::new(Origin::Heliocentric).with_frame(BodyFrame::body_fixed(BodyId::Mo
 - **No frame translation.** `BodyFrame` rotates orientation only. Use `BodyState` positions for
   origin translation; there is no automatic body-centre translation in `FramePath`.
 - **Velocities are finite differences** (1 s central difference), not analytic derivatives.
+
+## J2000 and ICRF frame bias
+
+The mean equator/equinox of J2000.0 and the ICRS/ICRF are not identical. The frames crate applies
+the IAU 2006 frame bias from ERFA bi00/bp00:
+
+```text
+B(GCRS -> J2000) = Rx(-deps) Ry(dpsi*sin(eps0)) Rz(dra)
+dpsi = -0.041775 arcsec, deps = -0.0068192 arcsec, dra = -0.0146 arcsec, eps0 = 84381.448 arcsec
+J2000 -> ICRF = B^T
+```
+
+`frame_bias_icrf_to_j2000()` and `frame_bias_j2000_to_icrf()` are public. MOD/TOD and the
+Earth-fixed chain now include the bias before precession/nutation. The matrix is orthogonal to
+double precision; it carries no precession, nutation or EOP model of its own. This removes the
+previous incorrect identity J2000->ICRF mapping.

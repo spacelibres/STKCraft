@@ -14,6 +14,11 @@ pub const J2000_JD: f64 = 2_451_545.0;
 const JD_AT_TAI_ZERO: f64 = 2_451_544.5;
 const TAU: f64 = std::f64::consts::TAU;
 const ARCSEC_TO_RAD: f64 = std::f64::consts::PI / (180.0 * 3600.0);
+/// IAU 2006/2000 frame-bias components, ERFA bi00 / IERS Conventions (2010).
+const FRAME_BIAS_DPSI_ARCSEC: f64 = -0.041_775;
+const FRAME_BIAS_DEPS_ARCSEC: f64 = -0.006_819_2;
+const FRAME_BIAS_DRA_ARCSEC: f64 = -0.014_6;
+const J2000_OBLIQUITY_ARCSEC: f64 = 84_381.448;
 const TT_MINUS_TAI: f64 = stkcraft_time::TT_MINUS_TAI_SECONDS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,6 +292,21 @@ fn equation_of_equinoxes(t: TaiSeconds) -> f64 {
     dpsi * mean_obliquity_rad(t).cos()
 }
 
+/// Frame bias matrix from GCRS/ICRF to mean equator and equinox of J2000.0.
+/// ERFA eraBp00 builds this as Rx(-depsbi) Ry(dpsibi sin eps0) Rz(dra0).
+pub fn frame_bias_icrf_to_j2000() -> Mat3 {
+    let dpsibi = FRAME_BIAS_DPSI_ARCSEC * ARCSEC_TO_RAD;
+    let depsbi = FRAME_BIAS_DEPS_ARCSEC * ARCSEC_TO_RAD;
+    let dra0 = FRAME_BIAS_DRA_ARCSEC * ARCSEC_TO_RAD;
+    let eps0 = J2000_OBLIQUITY_ARCSEC * ARCSEC_TO_RAD;
+    Mat3::rot_x(-depsbi).mul_mat(Mat3::rot_y(dpsibi * eps0.sin())).mul_mat(Mat3::rot_z(dra0))
+}
+
+/// Frame bias matrix from mean J2000.0 to GCRS/ICRF (the transpose of the SOFA rb matrix).
+pub fn frame_bias_j2000_to_icrf() -> Mat3 {
+    frame_bias_icrf_to_j2000().transpose()
+}
+
 fn precession_matrix(t: TaiSeconds) -> Mat3 {
     let tc = centuries_tt(t);
     let zeta = (2.650_545 + 2_306.083_227 * tc + 0.298_849_9 * tc * tc + 0.018_018_28 * tc.powi(3) - 0.000_005_971 * tc.powi(4)) * ARCSEC_TO_RAD;
@@ -302,8 +322,12 @@ fn nutation_matrix(t: TaiSeconds) -> Mat3 {
 }
 
 /// J2000 (equatorial) to true equator/equinox of date.
-fn icrf_to_tod_matrix(t: TaiSeconds) -> Mat3 {
+fn icrf_to_tod_matrix_no_bias(t: TaiSeconds) -> Mat3 {
     nutation_matrix(t).mul_mat(precession_matrix(t))
+}
+
+fn icrf_to_tod_matrix(t: TaiSeconds) -> Mat3 {
+    icrf_to_tod_matrix_no_bias(t).mul_mat(frame_bias_icrf_to_j2000())
 }
 
 fn teme_to_tod_matrix(t: TaiSeconds) -> Mat3 {
@@ -320,10 +344,11 @@ fn icrf_to_itrf_matrix(t: TaiSeconds, eop: &Eop) -> Result<Mat3, FrameError> {
 
 fn to_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, FrameError> {
     match frame {
-        Frame::Icrf | Frame::J2000 | Frame::Gcrf => Ok(p),
+        Frame::Icrf | Frame::Gcrf => Ok(p),
+        Frame::J2000 => Ok(frame_bias_j2000_to_icrf().mul_vec(p)),
         Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.transpose().mul_vec(p)),
-        Frame::Mod => Ok(precession_matrix(t).transpose().mul_vec(p)),
-        Frame::Tod => Ok(icrf_to_tod_matrix(t).transpose().mul_vec(p)),
+        Frame::Mod => Ok(frame_bias_j2000_to_icrf().mul_mat(precession_matrix(t).transpose()).mul_vec(p)),
+        Frame::Tod => Ok(frame_bias_j2000_to_icrf().mul_mat(icrf_to_tod_matrix_no_bias(t).transpose()).mul_vec(p)),
         Frame::Teme => Ok(icrf_to_tod_matrix(t).transpose().mul_mat(teme_to_tod_matrix(t)).mul_vec(p)),
         Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
     }
@@ -331,9 +356,10 @@ fn to_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, Fram
 
 fn from_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, FrameError> {
     match frame {
-        Frame::Icrf | Frame::J2000 | Frame::Gcrf => Ok(p),
+        Frame::Icrf | Frame::Gcrf => Ok(p),
+        Frame::J2000 => Ok(frame_bias_icrf_to_j2000().mul_vec(p)),
         Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.mul_vec(p)),
-        Frame::Mod => Ok(precession_matrix(t).mul_vec(p)),
+        Frame::Mod => Ok(precession_matrix(t).mul_mat(frame_bias_icrf_to_j2000()).mul_vec(p)),
         Frame::Tod => Ok(icrf_to_tod_matrix(t).mul_vec(p)),
         Frame::Teme => Ok(icrf_to_tod_matrix(t).transpose().mul_mat(teme_to_tod_matrix(t)).transpose().mul_vec(p)),
         Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
@@ -499,6 +525,44 @@ mod tests {
         assert!((out - v).norm() < 1e-3);
         let back = transform(Frame::J2000, Frame::Icrf, out, t, &Eop::default()).unwrap();
         assert!((back - v).norm() < 1e-9);
+    }
+
+    #[test]
+    fn frame_bias_is_orthogonal_non_identity_and_round_trips() {
+        let bias = frame_bias_icrf_to_j2000();
+        let inverse = frame_bias_j2000_to_icrf();
+        let identity = bias.mul_mat(inverse);
+        let identity_error = (0..3)
+            .flat_map(|row| (0..3).map(move |column| (row, column)))
+            .map(|(row, column)| (identity.m[row][column] - if row == column { 1.0 } else { 0.0 }).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(identity_error < 1e-15, "bias orthogonality error {identity_error}");
+        let determinant = bias.m[0][0] * (bias.m[1][1] * bias.m[2][2] - bias.m[1][2] * bias.m[2][1])
+            - bias.m[0][1] * (bias.m[1][0] * bias.m[2][2] - bias.m[1][2] * bias.m[2][0])
+            + bias.m[0][2] * (bias.m[1][0] * bias.m[2][1] - bias.m[1][1] * bias.m[2][0]);
+        assert!((determinant - 1.0).abs() < 1e-15);
+        let off_diagonal = bias.m[0][1].abs() + bias.m[0][2].abs() + bias.m[1][0].abs() + bias.m[1][2].abs();
+        assert!(off_diagonal > 1e-8 && off_diagonal < 1e-6, "frame bias must be non-identity but tiny: {off_diagonal}");
+
+        let t = TaiSeconds(800_000_000.0);
+        let eop = Eop::default();
+        let p = Vec3::new(1_000.0, -2_000.0, 3_000.0);
+        let j2000 = transform(Frame::Icrf, Frame::J2000, p, t, &eop).unwrap();
+        let back = transform(Frame::J2000, Frame::Icrf, j2000, t, &eop).unwrap();
+        assert!((back - p).norm() < 1e-12);
+        assert!((j2000 - p).norm() > 1e-6, "ICRF and J2000 must differ by frame bias");
+        assert!((j2000 - p).norm() < 1e-3);
+        let expected = bias.mul_vec(p);
+        assert!((j2000 - expected).norm() < 1e-12);
+
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        let mapped_z = inverse.mul_vec(z);
+        assert!((mapped_z.norm() - 1.0).abs() < 1e-15);
+        assert!((mapped_z - z).norm() > 1e-8);
+        let x = Vec3::new(1.0, 0.0, 0.0);
+        let mapped_x = inverse.mul_vec(x);
+        assert!((mapped_x.norm() - 1.0).abs() < 1e-15);
+        assert!((mapped_x - x).norm() > 1e-8);
     }
 
     #[test]
