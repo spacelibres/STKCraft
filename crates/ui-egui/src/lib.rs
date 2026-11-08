@@ -3825,7 +3825,7 @@ impl StkApp {
         egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(Tokens::get().chrome_dark).inner_margin(egui::Margin::symmetric(6, 3))).show(
             ui,
             |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let (play_icon, play_key) = if self.playing { (icons::Icon::Pause, "pause") } else { (icons::Icon::Play, "play") };
                     if icons::button(ui, play_icon, 18.0, self.language.t(play_key)).clicked() {
                         self.playing = !self.playing;
@@ -3915,8 +3915,6 @@ impl StkApp {
                         self.apply_engine_display();
                     }
                     ui.separator();
-                    ui.colored_label(Color32::from_rgb(130, 175, 205), &self.spice_status);
-                    ui.separator();
                     if ui.add_enabled(can_undo, egui::Button::new(self.language.t("Undo"))).clicked() {
                         self.undo();
                     }
@@ -3926,17 +3924,6 @@ impl StkApp {
                     ui.separator();
                     if icons::button(ui, icons::Icon::Settings, 18.0, self.language.t("Tools")).clicked() {
                         self.active_tab = RightTab::Tools;
-                    }
-                    ui.separator();
-                    if let Ok(engine) = self.engine.lock() {
-                        if let Some(scenario) = &engine.scenario {
-                            ui.label(format_clock(scenario, engine_tai(&engine)));
-                        }
-                        ui.label(format!("{:.1} min", engine.minutes));
-                    }
-                    ui.separator();
-                    if let Some(name) = self.selected.clone() {
-                        ui.label(format!("{}: {}", self.language.t("Selected"), name));
                     }
                 });
             },
@@ -4014,6 +4001,18 @@ impl StkApp {
                         ui.label(format!("{}: {selected}", self.language.t("Selected")));
                         ui.separator();
                     }
+                    ui.label(&self.spice_status);
+
+                    ui.separator();
+
+                    if let Ok(engine) = self.engine.lock() {
+                        if let Some(scenario) = &engine.scenario {
+                            ui.label(format_clock(scenario, engine_tai(&engine)));
+                        }
+                    }
+
+                    ui.separator();
+
                     ui.label(self.language.t("Ctrl+K command palette"));
                     ui.separator();
                     if ui.button(self.language.t("Keyboard shortcuts")).clicked() {
