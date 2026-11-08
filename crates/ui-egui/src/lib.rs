@@ -710,6 +710,8 @@ pub enum CreateKind {
     Sensor,
 }
 
+pub const CREATE_DIALOG_MIN_WIDTH: f32 = 640.0;
+
 #[derive(Clone, Debug)]
 pub struct CreateDialog {
     pub kind: CreateKind,
@@ -1043,6 +1045,12 @@ impl StkApp {
                     app.create_dialog = Some(dialog);
                 }
                 "file-menu" => app.force_file_menu = true,
+                "create-mars-satellite" => {
+                    let mut dialog = CreateDialog::new(CreateKind::Satellite);
+                    dialog.name = "MARS-NEW".to_string();
+                    dialog.body = BodyId::Mars;
+                    app.create_dialog = Some(dialog);
+                }
                 "tools" => app.active_tab = RightTab::Tools,
                 "welcome" => app.view = View::Globe,
                 "mars-objects" => {
@@ -3886,7 +3894,7 @@ impl StkApp {
                     self.request_file(PendingFile::Save);
                     ui.close();
                 }
-                if ui.button(self.language.t("Save As…")).clicked() {
+                if ui.button(self.language.t("Save As")).clicked() {
                     self.request_file(PendingFile::SaveAsDialog);
                     ui.close();
                 }
@@ -4104,11 +4112,11 @@ impl StkApp {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(230.0);
                 for (label_key, pending) in [
-                    ("new", PendingFile::New),
-                    ("open", PendingFile::OpenDialog),
-                    ("save", PendingFile::Save),
-                    ("save_as", PendingFile::SaveAsDialog),
-                    ("sample", PendingFile::Sample),
+                    ("New", PendingFile::New),
+                    ("Open…", PendingFile::OpenDialog),
+                    ("Save", PendingFile::Save),
+                    ("Save As", PendingFile::SaveAsDialog),
+                    ("Load sample", PendingFile::Sample),
                 ] {
                     if ui.button(self.language.t(label_key)).clicked() {
                         action = Some(pending);
@@ -4153,104 +4161,113 @@ impl StkApp {
                     .unwrap_or_default()
             })
             .unwrap_or_default();
-        egui::Window::new(title).collapsible(false).resizable(true).default_width(560.0).default_pos(egui::pos2(330.0, 120.0)).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(self.language.t("Name"));
-                ui.text_edit_singleline(&mut dialog.name);
-            });
-            match dialog.kind {
-                CreateKind::Satellite => {
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Body"));
-                        egui::ComboBox::from_id_salt("create-satellite-body").selected_text(scenario_body_label(dialog.body)).show_ui(ui, |ui| {
-                            for body in BodyId::ALL {
-                                ui.selectable_value(&mut dialog.body, body, scenario_body_label(body));
-                            }
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(700.0)
+            .min_width(CREATE_DIALOG_MIN_WIDTH)
+            .default_pos(egui::pos2(290.0, 100.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(CREATE_DIALOG_MIN_WIDTH - 20.0);
+                ui.horizontal(|ui| {
+                    ui.label(self.language.t("Name"));
+                    ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(f32::INFINITY));
+                });
+                match dialog.kind {
+                    CreateKind::Satellite => {
+                        ui.horizontal(|ui| {
+                            ui.label(self.language.t("Body"));
+                            egui::ComboBox::from_id_salt("create-satellite-body").selected_text(scenario_body_label(dialog.body)).show_ui(ui, |ui| {
+                                for body in BodyId::ALL {
+                                    ui.selectable_value(&mut dialog.body, body, scenario_body_label(body));
+                                }
+                            });
                         });
-                    });
-                    if dialog.body == BodyId::Earth {
-                        ui.label(self.language.t("TLE line 1"));
-                        ui.text_edit_singleline(&mut dialog.tle1);
-                        ui.label(self.language.t("TLE line 2"));
-                        ui.text_edit_singleline(&mut dialog.tle2);
-                    } else {
-                        ui.checkbox(&mut dialog.use_spk, self.language.t("Use SPK target"));
-                        if dialog.use_spk {
-                            ui.horizontal(|ui| {
-                                ui.label(self.language.t("SPK target"));
-                                ui.add(egui::TextEdit::singleline(&mut dialog.spk_target).desired_width(120.0));
-                            });
+                        if dialog.body == BodyId::Earth {
+                            ui.label(self.language.t("TLE line 1"));
+                            ui.add(egui::TextEdit::singleline(&mut dialog.tle1).font(egui::FontId::monospace(12.0)).desired_width(f32::INFINITY));
+                            ui.label(self.language.t("TLE line 2"));
+                            ui.add(egui::TextEdit::singleline(&mut dialog.tle2).font(egui::FontId::monospace(12.0)).desired_width(f32::INFINITY));
                         } else {
-                            ui.horizontal(|ui| {
-                                ui.label(self.language.t("Semi-major axis"));
-                                ui.add(egui::DragValue::new(&mut dialog.sma_km).speed(10.0));
-                                ui.label(self.language.t("Eccentricity"));
-                                ui.add(egui::DragValue::new(&mut dialog.ecc).speed(0.001).range(0.0..=0.999));
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(self.language.t("Inclination"));
-                                ui.add(egui::DragValue::new(&mut dialog.inc_deg).speed(0.1));
-                                ui.label(self.language.t("RAAN"));
-                                ui.add(egui::DragValue::new(&mut dialog.raan_deg).speed(0.1));
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(self.language.t("Argument of perigee"));
-                                ui.add(egui::DragValue::new(&mut dialog.argp_deg).speed(0.1));
-                                ui.label(self.language.t("True anomaly"));
-                                ui.add(egui::DragValue::new(&mut dialog.ta_deg).speed(0.1));
-                            });
+                            ui.checkbox(&mut dialog.use_spk, self.language.t("Use SPK target"));
+                            if dialog.use_spk {
+                                ui.horizontal(|ui| {
+                                    ui.label(self.language.t("SPK target"));
+                                    ui.add(egui::TextEdit::singleline(&mut dialog.spk_target).desired_width(120.0));
+                                });
+                            } else {
+                                egui::Grid::new("create-orbit-fields").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+                                    ui.label(self.language.t("Semi-major axis"));
+                                    ui.add(egui::DragValue::new(&mut dialog.sma_km).speed(10.0));
+                                    ui.end_row();
+                                    ui.label(self.language.t("Eccentricity"));
+                                    ui.add(egui::DragValue::new(&mut dialog.ecc).speed(0.001).range(0.0..=0.999));
+                                    ui.end_row();
+                                    ui.label(self.language.t("Inclination"));
+                                    ui.add(egui::DragValue::new(&mut dialog.inc_deg).speed(0.1));
+                                    ui.end_row();
+                                    ui.label(self.language.t("RAAN"));
+                                    ui.add(egui::DragValue::new(&mut dialog.raan_deg).speed(0.1));
+                                    ui.end_row();
+                                    ui.label(self.language.t("Argument of perigee"));
+                                    ui.add(egui::DragValue::new(&mut dialog.argp_deg).speed(0.1));
+                                    ui.end_row();
+                                    ui.label(self.language.t("True anomaly"));
+                                    ui.add(egui::DragValue::new(&mut dialog.ta_deg).speed(0.1));
+                                    ui.end_row();
+                                });
+                            }
                         }
                     }
-                }
-                CreateKind::Facility | CreateKind::Target => {
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Body"));
-                        egui::ComboBox::from_id_salt("create-ground-body").selected_text(scenario_body_label(dialog.body)).show_ui(ui, |ui| {
-                            for body in BodyId::ALL {
-                                ui.selectable_value(&mut dialog.body, body, scenario_body_label(body));
-                            }
+                    CreateKind::Facility | CreateKind::Target => {
+                        ui.horizontal(|ui| {
+                            ui.label(self.language.t("Body"));
+                            egui::ComboBox::from_id_salt("create-ground-body").selected_text(scenario_body_label(dialog.body)).show_ui(ui, |ui| {
+                                for body in BodyId::ALL {
+                                    ui.selectable_value(&mut dialog.body, body, scenario_body_label(body));
+                                }
+                            });
                         });
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Latitude"));
-                        ui.add(egui::DragValue::new(&mut dialog.lat).speed(0.01));
-                        ui.label(self.language.t("Longitude"));
-                        ui.add(egui::DragValue::new(&mut dialog.lon).speed(0.01));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Height"));
-                        ui.add(egui::DragValue::new(&mut dialog.height).speed(0.01));
-                    });
-                }
-                CreateKind::Sensor => {
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Parent"));
-                        egui::ComboBox::from_id_salt("sensor-parent").selected_text(dialog.parent.clone()).show_ui(ui, |ui| {
-                            for parent in &parents {
-                                ui.selectable_value(&mut dialog.parent, parent.clone(), parent);
-                            }
+                        ui.horizontal(|ui| {
+                            ui.label(self.language.t("Latitude"));
+                            ui.add(egui::DragValue::new(&mut dialog.lat).speed(0.01));
+                            ui.label(self.language.t("Longitude"));
+                            ui.add(egui::DragValue::new(&mut dialog.lon).speed(0.01));
                         });
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Half angle"));
-                        ui.add(egui::DragValue::new(&mut dialog.half).speed(0.1));
-                        ui.label(self.language.t("Azimuth"));
-                        ui.add(egui::DragValue::new(&mut dialog.az).speed(0.1));
-                        ui.label(self.language.t("Elevation"));
-                        ui.add(egui::DragValue::new(&mut dialog.el).speed(0.1));
-                    });
+                        ui.horizontal(|ui| {
+                            ui.label(self.language.t("Height"));
+                            ui.add(egui::DragValue::new(&mut dialog.height).speed(0.01));
+                        });
+                    }
+                    CreateKind::Sensor => {
+                        ui.horizontal(|ui| {
+                            ui.label(self.language.t("Parent"));
+                            egui::ComboBox::from_id_salt("sensor-parent").selected_text(dialog.parent.clone()).show_ui(ui, |ui| {
+                                for parent in &parents {
+                                    ui.selectable_value(&mut dialog.parent, parent.clone(), parent);
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(self.language.t("Half angle"));
+                            ui.add(egui::DragValue::new(&mut dialog.half).speed(0.1));
+                            ui.label(self.language.t("Azimuth"));
+                            ui.add(egui::DragValue::new(&mut dialog.az).speed(0.1));
+                            ui.label(self.language.t("Elevation"));
+                            ui.add(egui::DragValue::new(&mut dialog.el).speed(0.1));
+                        });
+                    }
                 }
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button(create).clicked() {
-                    apply = true;
-                }
-                if ui.button(cancel).clicked() {
-                    close = true;
-                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(create).clicked() {
+                        apply = true;
+                    }
+                    if ui.button(cancel).clicked() {
+                        close = true;
+                    }
+                });
             });
-        });
         self.create_dialog = Some(dialog);
         if close {
             self.create_dialog = None;
@@ -5368,6 +5385,27 @@ Orbit determination reference text",
         assert!(app.status.contains("frame"), "{}", app.status);
         assert_eq!(frame_label(Language::ZhHans, DisplayFrame::BodyFixed), "天体固连");
         assert_eq!(frame_label(Language::De, DisplayFrame::BodyFixed), "Körperfest");
+    }
+
+    #[test]
+    fn create_dialog_and_file_menu_use_human_localized_labels() {
+        let min_width = CREATE_DIALOG_MIN_WIDTH;
+        assert!(min_width >= 640.0);
+        assert_eq!(Language::En.t("New"), "New");
+        assert_eq!(Language::En.t("Open…"), "Open…");
+        assert_eq!(Language::En.t("Save"), "Save");
+        assert_eq!(Language::En.t("Save As"), "Save As");
+        assert_eq!(Language::En.t("Load sample"), "Load sample");
+        assert_eq!(Language::ZhHans.t("Save As"), "另存为");
+        assert_eq!(Language::De.t("Save As"), "Speichern unter");
+        assert_eq!(Language::Es.t("Save As"), "Guardar como");
+        assert_eq!(Language::Fr.t("Save As"), "Enregistrer sous");
+        assert_eq!(Language::Ja.t("Save As"), "名前を付けて保存");
+        assert_eq!(Language::Ko.t("Save As"), "다른 이름으로 저장");
+        assert_eq!(Language::Ru.t("Save As"), "Сохранить как");
+        let dialog = CreateDialog::new(CreateKind::Satellite);
+        assert!(dialog.tle1.chars().count() > 60);
+        assert!(dialog.tle2.chars().count() > 60);
     }
 
     #[test]
