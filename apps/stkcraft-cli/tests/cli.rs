@@ -35,6 +35,9 @@ fn info_prints_version_commands_and_mcp_status() {
     let text = stdout(&output);
     assert!(text.contains("STKCraft"), "info mentions STKCraft: {text}");
     assert!(text.contains("scenario.sample"), "info lists commands: {text}");
+    for command in ["object.create.facility", "edit.undo", "scenario.save", "time.format", "units.set"] {
+        assert!(text.contains(command), "info lists {command}: {text}");
+    }
 }
 
 #[test]
@@ -97,4 +100,58 @@ fn mcp_is_not_available_in_m0() {
     let output = cli(&["mcp"]);
     assert!(!output.status.success(), "mcp must exit non-zero in M0");
     assert!(stderr(&output).contains("not available"), "clear error: {}", stderr(&output));
+}
+
+#[test]
+fn m1_workflow_script_creates_units_undo_save_load_and_list() {
+    let path = temp_path("m1-workflow.stkcraft");
+    let path_text = path.to_string_lossy().to_string();
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.create.facility", "params": {"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}}),
+        serde_json::json!({"method": "object.create.target", "params": {"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1}}),
+        serde_json::json!({"method": "object.create.sensor", "params": {"name": "SENSOR-1", "parent": "STATION", "halfAngleDeg": 45.0, "azDeg": 10.0, "elDeg": 5.0}}),
+        serde_json::json!({"method": "units.set", "params": {"lengthUnit": "mi"}}),
+        serde_json::json!({"method": "edit.undo"}),
+        serde_json::json!({"method": "scenario.save", "params": {"path": path_text}}),
+        serde_json::json!({"method": "scenario.load", "params": {"path": path_text}}),
+        serde_json::json!({"method": "object.list"}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "m1 workflow failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
+
+    let saved: Value = serde_json::from_str(lines[6]).expect("save json");
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(2));
+    assert!(saved.get("policyId").and_then(Value::as_str).is_some());
+
+    let list: Value = serde_json::from_str(lines[8]).expect("list json");
+    assert_eq!(list.get("count").and_then(Value::as_u64), Some(5));
+    assert_eq!(list.get("lengthUnit").and_then(Value::as_str), Some("km"), "the undo reverted units.set");
+    let names: Vec<&str> = list
+        .get("objects")
+        .and_then(Value::as_array)
+        .map(|objects| objects.iter().filter_map(|object| object.get("name").and_then(Value::as_str)).collect())
+        .unwrap_or_default();
+    for name in ["STATION", "TARGET-1", "SENSOR-1"] {
+        assert!(names.contains(&name), "list keeps {name}: {names:?}");
+    }
+}
+
+#[test]
+fn run_script_reports_the_failing_line_number() {
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.create.facility", "params": {"name": "FAC", "lat": 91.0, "lon": 0.0, "height": 0.0}}),
+        serde_json::json!({"method": "object.list"}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(!output.status.success());
+    let error = stderr(&output);
+    assert!(error.contains("line 2"), "mentions the failing line: {error}");
+    assert!(error.contains("object.create.facility"), "mentions the command: {error}");
 }

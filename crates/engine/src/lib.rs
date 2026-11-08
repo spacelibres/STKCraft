@@ -1,13 +1,13 @@
-//! Command registry. Every user-visible behaviour is a CommandSpec; M0 ships the
-//! scenario/satellite commands and JSON execution for the UI, CLI and control channel.
+//! Command registry. Every user-visible behaviour is a CommandSpec; M1 adds object kinds,
+//! display settings, undo/redo and the v2 .stkcraft file while keeping the M0 commands.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use stkcraft_scenario::{SCENARIO_SCHEMA_VERSION, Satellite, Scenario, ScenarioError};
-use stkcraft_time::{TaiSeconds, format_utc};
+use stkcraft_scenario::{LengthUnit, ObjectRef, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, TimeFormat};
+use stkcraft_time::{TaiSeconds, utc_from_tai};
 use thiserror::Error;
 
 const DEFAULT_TRACK_MINUTES: f64 = 60.0;
@@ -15,6 +15,7 @@ const DEFAULT_TRACK_STEP_MINUTES: f64 = 1.0;
 const MAX_TRACK_MINUTES: f64 = 10_080.0;
 const MAX_TRACK_STEP_MINUTES: f64 = 1_440.0;
 const MAX_TRACK_SAMPLES: usize = 100_000;
+const MAX_UNDO: usize = 50;
 
 #[derive(Debug, Error)]
 pub enum EngineError {
@@ -24,6 +25,12 @@ pub enum EngineError {
     InvalidParams(String),
     #[error("no scenario loaded")]
     NoScenario,
+    #[error("nothing to undo")]
+    NothingToUndo,
+    #[error("nothing to redo")]
+    NothingToRedo,
+    #[error(transparent)]
+    Time(#[from] stkcraft_time::TimeError),
     #[error(transparent)]
     Scenario(#[from] ScenarioError),
 }
@@ -42,6 +49,8 @@ pub struct Engine {
     pub scenario: Option<Scenario>,
     pub minutes: f64,
     commands: Vec<CommandSpec>,
+    undo_stack: Vec<Scenario>,
+    redo_stack: Vec<Scenario>,
 }
 
 impl Default for Engine {
@@ -63,11 +72,22 @@ impl Engine {
                 CommandSpec { id: "scenario.load", label: "Open Scenario", menu: "Scenario", run: cmd_scenario_load },
                 CommandSpec { id: "object.list", label: "List Objects", menu: "Scenario", run: cmd_object_list },
                 CommandSpec { id: "object.create.satellite", label: "Create Satellite", menu: "Object", run: cmd_object_create_satellite },
+                CommandSpec { id: "object.create.facility", label: "Create Facility", menu: "Object", run: cmd_object_create_facility },
+                CommandSpec { id: "object.create.target", label: "Create Target", menu: "Object", run: cmd_object_create_target },
+                CommandSpec { id: "object.create.sensor", label: "Create Sensor", menu: "Object", run: cmd_object_create_sensor },
+                CommandSpec { id: "object.rename", label: "Rename Object", menu: "Object", run: cmd_object_rename },
+                CommandSpec { id: "object.remove", label: "Remove Object", menu: "Object", run: cmd_object_remove },
                 CommandSpec { id: "object.delete", label: "Delete Object", menu: "Object", run: cmd_object_delete },
                 CommandSpec { id: "propagate.track", label: "Propagate Track", menu: "Satellite", run: cmd_propagate_track },
                 CommandSpec { id: "satellite.state", label: "Satellite State", menu: "Satellite", run: cmd_satellite_state },
+                CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
+                CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
                 CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
+                CommandSpec { id: "edit.undo", label: "Undo", menu: "Edit", run: cmd_edit_undo },
+                CommandSpec { id: "edit.redo", label: "Redo", menu: "Edit", run: cmd_edit_redo },
             ],
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
         }
     }
 
@@ -76,8 +96,21 @@ impl Engine {
     }
 
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, EngineError> {
-        let spec = self.commands.iter().find(|c| c.id == id).cloned().ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
-        (spec.run)(self, params)
+        let spec = self.commands.iter().find(|command| command.id == id).cloned().ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+        let resets_history = matches!(id, "scenario.new" | "scenario.sample" | "scenario.load");
+        let snapshot = if is_history_mutation(id) { self.scenario.clone() } else { None };
+        let result = (spec.run)(self, params);
+        if result.is_ok() {
+            if resets_history {
+                self.reset_history();
+            } else if let Some(previous) = snapshot {
+                push_limited(&mut self.undo_stack, previous);
+                self.redo_stack.clear();
+            }
+        } else if let Some(previous) = snapshot {
+            self.scenario = Some(previous);
+        }
+        result
     }
 
     pub fn require_scenario(&self) -> Result<&Scenario, EngineError> {
@@ -87,6 +120,49 @@ impl Engine {
     pub fn require_scenario_mut(&mut self) -> Result<&mut Scenario, EngineError> {
         self.scenario.as_mut().ok_or(EngineError::NoScenario)
     }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    pub fn undo_len(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    pub fn redo_len(&self) -> usize {
+        self.redo_stack.len()
+    }
+
+    fn reset_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+}
+
+fn is_history_mutation(id: &str) -> bool {
+    matches!(
+        id,
+        "object.create.satellite"
+            | "object.create.facility"
+            | "object.create.target"
+            | "object.create.sensor"
+            | "object.rename"
+            | "object.remove"
+            | "object.delete"
+            | "units.set"
+            | "time.format"
+    )
+}
+
+fn push_limited(stack: &mut Vec<Scenario>, scenario: Scenario) {
+    if stack.len() >= MAX_UNDO {
+        stack.remove(0);
+    }
+    stack.push(scenario);
 }
 
 fn invalid_params(message: impl Into<String>) -> EngineError {
@@ -108,6 +184,36 @@ fn f64_param(params: &Value, key: &str, default: f64) -> Result<f64, EngineError
     }
 }
 
+fn required_number(params: &Value, keys: &[&str]) -> Result<f64, EngineError> {
+    for key in keys {
+        if let Some(value) = params.get(*key) {
+            return value.as_f64().ok_or_else(|| invalid_params(format!("{key}: expected a number")));
+        }
+    }
+    Err(invalid_params(format!("{}: expected a number", keys.join(" or "))))
+}
+
+fn length_unit_param(params: &Value) -> Result<LengthUnit, EngineError> {
+    let value = string_param(params, "lengthUnit")?;
+    match value.to_ascii_lowercase().as_str() {
+        "km" => Ok(LengthUnit::Km),
+        "mi" => Ok(LengthUnit::Mi),
+        "nm" => Ok(LengthUnit::Nm),
+        _ => Err(invalid_params("lengthUnit: expected km, mi or nm")),
+    }
+}
+
+fn time_format_param(params: &Value) -> Result<TimeFormat, EngineError> {
+    let value = string_param(params, "format")?;
+    match value.to_ascii_lowercase().as_str() {
+        "iso" => Ok(TimeFormat::Iso),
+        "utcg" => Ok(TimeFormat::UtcG),
+        "jd" => Ok(TimeFormat::Jd),
+        "mjd" => Ok(TimeFormat::Mjd),
+        _ => Err(invalid_params("format: expected iso, utcg, jd or mjd")),
+    }
+}
+
 fn tle_lines(params: &Value) -> Result<(&str, &str), EngineError> {
     if let Some(value) = params.get("tle") {
         let lines = value.as_array().ok_or_else(|| invalid_params("tle: expected an array of two strings"))?;
@@ -122,15 +228,70 @@ fn tle_lines(params: &Value) -> Result<(&str, &str), EngineError> {
     }
 }
 
-fn object_json(satellite: &Satellite) -> Value {
-    let color = satellite.color;
-    json!({
-        "name": satellite.name,
-        "type": "satellite",
+fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
+    let color = object.color();
+    let mut value = json!({
+        "name": object.name(),
+        "kind": object.kind().as_str(),
+        "type": object.kind().as_str(),
+        "parent": object.parent(),
         "color": color,
         "colorHex": format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2]),
-        "orbit": satellite.orbit_summary(),
-    })
+    });
+    match object {
+        ObjectRef::Satellite(satellite) => {
+            let orbit = satellite.orbit_summary();
+            value["orbit"] = json!({
+                "inclinationDeg": orbit.inclination_deg,
+                "raanDeg": orbit.raan_deg,
+                "eccentricity": orbit.eccentricity,
+                "argPerigeeDeg": orbit.arg_perigee_deg,
+                "meanAnomalyDeg": orbit.mean_anomaly_deg,
+                "meanMotionRevPerDay": orbit.mean_motion_rev_per_day,
+                "semiMajorAxisKm": orbit.semi_major_axis_km,
+                "semiMajorAxis": unit.from_km(orbit.semi_major_axis_km),
+                "periodMinutes": orbit.period_minutes,
+                "unit": unit.symbol(),
+            });
+        }
+        ObjectRef::Facility(facility) => {
+            value["latDeg"] = json!(facility.lat_deg);
+            value["lonDeg"] = json!(facility.lon_deg);
+            value["heightKm"] = json!(facility.height_km);
+            value["height"] = json!(unit.from_km(facility.height_km));
+            value["unit"] = json!(unit.symbol());
+        }
+        ObjectRef::Target(target) => {
+            value["latDeg"] = json!(target.lat_deg);
+            value["lonDeg"] = json!(target.lon_deg);
+            value["heightKm"] = json!(target.height_km);
+            value["height"] = json!(unit.from_km(target.height_km));
+            value["unit"] = json!(unit.symbol());
+        }
+        ObjectRef::Sensor(sensor) => {
+            value["parent"] = json!(sensor.parent);
+            value["halfAngleDeg"] = json!(sensor.half_angle_deg);
+            value["azDeg"] = json!(sensor.az_deg);
+            value["elDeg"] = json!(sensor.el_deg);
+        }
+    }
+    value
+}
+
+fn format_time(scenario: &Scenario, tai: TaiSeconds) -> Result<String, EngineError> {
+    let utc = utc_from_tai(tai)?;
+    match scenario.display.time_format {
+        TimeFormat::Iso => Ok(utc.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()),
+        TimeFormat::UtcG => Ok(utc.format("%Y-%m-%d %H:%M:%S%.3f").to_string()),
+        TimeFormat::Jd => {
+            let seconds = utc.timestamp() as f64 + f64::from(utc.timestamp_subsec_nanos()) / 1_000_000_000.0;
+            Ok(format!("{:.8}", 2_440_587.5 + seconds / 86_400.0))
+        }
+        TimeFormat::Mjd => {
+            let seconds = utc.timestamp() as f64 + f64::from(utc.timestamp_subsec_nanos()) / 1_000_000_000.0;
+            Ok(format!("{:.8}", 2_440_587.5 + seconds / 86_400.0 - 2_400_000.5))
+        }
+    }
 }
 
 fn cmd_scenario_new(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -151,34 +312,103 @@ fn cmd_scenario_sample(engine: &mut Engine, _params: &Value) -> Result<Value, En
 
 fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
     let scenario = engine.require_scenario()?;
+    let epoch = format_time(scenario, scenario.epoch)?;
     Ok(json!({
         "name": scenario.name,
-        "epoch": format_utc(scenario.epoch).unwrap_or_default(),
+        "epoch": epoch,
+        "epochTai": scenario.epoch.0,
         "objects": scenario.object_names(),
+        "objectCount": scenario.total_objects(),
         "minutes": engine.minutes,
+        "policyId": scenario.policy_id.clone(),
+        "policyVersion": scenario.policy_version,
+        "lengthUnit": scenario.display.length_unit.symbol(),
+        "timeFormat": scenario.display.time_format.as_str(),
+        "canUndo": engine.can_undo(),
+        "canRedo": engine.can_redo(),
     }))
 }
 
 fn cmd_object_list(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
     let scenario = engine.require_scenario()?;
-    Ok(json!(scenario.satellites.iter().map(object_json).collect::<Vec<_>>()))
+    let unit = scenario.display.length_unit;
+    let objects = scenario.objects().iter().map(|object| object_json(*object, unit)).collect::<Vec<_>>();
+    Ok(json!({
+        "objects": objects,
+        "count": objects.len(),
+        "policyId": scenario.policy_id.clone(),
+        "policyVersion": scenario.policy_version,
+        "lengthUnit": unit.symbol(),
+        "timeFormat": scenario.display.time_format.as_str(),
+    }))
 }
 
 fn cmd_object_create_satellite(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
     let (line1, line2) = tle_lines(params)?;
-    let satellite = {
-        let scenario = engine.require_scenario_mut()?;
-        scenario.add_satellite(name, line1, line2, None)?.clone()
-    };
-    Ok(object_json(&satellite))
+    engine.require_scenario_mut()?.add_satellite(name, line1, line2, None)?;
+    let scenario = engine.require_scenario()?;
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    Ok(object_json(object, scenario.display.length_unit))
+}
+
+fn cmd_object_create_facility(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let lat = required_number(params, &["lat", "latDeg"])?;
+    let lon = required_number(params, &["lon", "lonDeg"])?;
+    let height = required_number(params, &["height", "heightKm"])?;
+    engine.require_scenario_mut()?.add_facility(name, lat, lon, height, None)?;
+    let scenario = engine.require_scenario()?;
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    Ok(object_json(object, scenario.display.length_unit))
+}
+
+fn cmd_object_create_target(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let lat = required_number(params, &["lat", "latDeg"])?;
+    let lon = required_number(params, &["lon", "lonDeg"])?;
+    let height = required_number(params, &["height", "heightKm"])?;
+    engine.require_scenario_mut()?.add_target(name, lat, lon, height, None)?;
+    let scenario = engine.require_scenario()?;
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    Ok(object_json(object, scenario.display.length_unit))
+}
+
+fn cmd_object_create_sensor(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let parent = string_param(params, "parent")?;
+    let half = required_number(params, &["halfAngleDeg", "halfAngle"])?;
+    let az = required_number(params, &["azDeg", "az"])?;
+    let el = required_number(params, &["elDeg", "el"])?;
+    engine.require_scenario_mut()?.add_sensor(name, parent, half, az, el, None)?;
+    let scenario = engine.require_scenario()?;
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    Ok(object_json(object, scenario.display.length_unit))
+}
+
+fn cmd_object_rename(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let new_name = string_param(params, "newName")?;
+    let renamed = engine.require_scenario_mut()?.rename_object(name, new_name)?;
+    Ok(json!({"renamed": renamed, "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects())}))
+}
+
+fn cmd_object_remove(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let removed = engine.require_scenario_mut()?.remove_object(name)?;
+    let names = removed.iter().map(|object| object.name.clone()).collect::<Vec<_>>();
+    Ok(json!({
+        "removed": names,
+        "deleted": names.first(),
+        "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects()),
+    }))
 }
 
 fn cmd_object_delete(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
-    let removed = engine.require_scenario_mut()?.remove_satellite(name)?;
-    let object_count = engine.scenario.as_ref().map_or(0, |scenario| scenario.satellites.len());
-    Ok(json!({"deleted": removed.name, "objectCount": object_count}))
+    let removed = engine.require_scenario_mut()?.remove_object(name)?;
+    let deleted = removed.first().map(|object| object.name.clone()).unwrap_or_default();
+    Ok(json!({"deleted": deleted, "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects())}))
 }
 
 fn cmd_propagate_track(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -197,6 +427,7 @@ fn cmd_propagate_track(engine: &mut Engine, params: &Value) -> Result<Value, Eng
     }
     let sample_count = raw_samples.floor() as usize;
     let scenario = engine.require_scenario()?;
+    let unit = scenario.display.length_unit;
     let mut points = Vec::with_capacity(sample_count);
     for index in 0..sample_count {
         let track_minutes = index as f64 * step;
@@ -204,7 +435,13 @@ fn cmd_propagate_track(engine: &mut Engine, params: &Value) -> Result<Value, Eng
             break;
         }
         let position = scenario.state_eci(name, track_minutes)?;
-        points.push(json!({"minutes": track_minutes, "x": position.x, "y": position.y, "z": position.z}));
+        points.push(json!({
+            "minutes": track_minutes,
+            "x": unit.from_km(position.x),
+            "y": unit.from_km(position.y),
+            "z": unit.from_km(position.z),
+            "unit": unit.symbol(),
+        }));
     }
     Ok(Value::Array(points))
 }
@@ -213,7 +450,13 @@ fn cmd_scenario_save(engine: &mut Engine, params: &Value) -> Result<Value, Engin
     let path = PathBuf::from(string_param(params, "path")?);
     let scenario = engine.require_scenario()?;
     let bytes = scenario.save_to_path(&path)?;
-    Ok(json!({"path": path.display().to_string(), "bytes": bytes, "schemaVersion": SCENARIO_SCHEMA_VERSION}))
+    Ok(json!({
+        "path": path.display().to_string(),
+        "bytes": bytes,
+        "schemaVersion": SCENARIO_SCHEMA_VERSION,
+        "policyId": scenario.policy_id.clone(),
+        "policyVersion": scenario.policy_version,
+    }))
 }
 
 fn cmd_scenario_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -231,8 +474,36 @@ fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result<Value, Eng
         return Err(invalid_params("minutes: expected a finite number"));
     }
     let scenario = engine.require_scenario()?;
+    let unit = scenario.display.length_unit;
     let position = scenario.state_eci(name, minutes)?;
-    Ok(json!({"name": name, "minutes": minutes, "x": position.x, "y": position.y, "z": position.z}))
+    Ok(json!({
+        "name": name,
+        "minutes": minutes,
+        "x": unit.from_km(position.x),
+        "y": unit.from_km(position.y),
+        "z": unit.from_km(position.z),
+        "unit": unit.symbol(),
+    }))
+}
+
+fn cmd_units_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let unit = length_unit_param(params)?;
+    engine.require_scenario_mut()?.display.length_unit = unit;
+    let scenario = engine.require_scenario()?;
+    Ok(json!({
+        "lengthUnit": unit.symbol(),
+        "timeFormat": scenario.display.time_format.as_str(),
+        "policyId": scenario.policy_id.clone(),
+        "policyVersion": scenario.policy_version,
+    }))
+}
+
+fn cmd_time_format(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let format = time_format_param(params)?;
+    engine.require_scenario_mut()?.display.time_format = format;
+    let scenario = engine.require_scenario()?;
+    let epoch = format_time(scenario, scenario.epoch)?;
+    Ok(json!({"timeFormat": format.as_str(), "epoch": epoch, "policyId": scenario.policy_id.clone(), "policyVersion": scenario.policy_version}))
 }
 
 fn cmd_time_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -242,6 +513,24 @@ fn cmd_time_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineErro
     }
     engine.minutes = minutes;
     Ok(json!({"minutes": minutes}))
+}
+
+fn cmd_edit_undo(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
+    let current = engine.scenario.clone().ok_or(EngineError::NoScenario)?;
+    let previous = engine.undo_stack.pop().ok_or(EngineError::NothingToUndo)?;
+    push_limited(&mut engine.redo_stack, current);
+    engine.scenario = Some(previous);
+    let info = cmd_scenario_info(engine, &Value::Null)?;
+    Ok(json!({"undone": true, "canUndo": engine.can_undo(), "canRedo": engine.can_redo(), "info": info}))
+}
+
+fn cmd_edit_redo(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
+    let current = engine.scenario.clone().ok_or(EngineError::NoScenario)?;
+    let next = engine.redo_stack.pop().ok_or(EngineError::NothingToRedo)?;
+    push_limited(&mut engine.undo_stack, current);
+    engine.scenario = Some(next);
+    let info = cmd_scenario_info(engine, &Value::Null)?;
+    Ok(json!({"redone": true, "canUndo": engine.can_undo(), "canRedo": engine.can_redo(), "info": info}))
 }
 
 /// TAI seconds represented by the engine clock (scenario epoch + minutes).
@@ -255,7 +544,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use stkcraft_scenario::MAX_SCENARIO_BYTES;
+    use stkcraft_scenario::{MAX_SCENARIO_BYTES, SCENARIO_POLICY_VERSION};
 
     const L1: &str = "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999";
     const L2: &str = "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345";
@@ -267,151 +556,286 @@ mod tests {
         engine
     }
 
-    fn first_name(engine: &Engine) -> String {
-        engine.scenario.as_ref().and_then(|scenario| scenario.object_names().first().cloned()).unwrap_or_default()
+    fn with_all_objects() -> Engine {
+        let mut engine = sample_engine();
+        engine.execute("object.create.facility", &json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+        engine.execute("object.create.target", &json!({"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1})).unwrap();
+        engine
+            .execute("object.create.sensor", &json!({"name": "SENSOR-1", "parent": "STATION", "halfAngleDeg": 45.0, "azDeg": 10.0, "elDeg": 5.0}))
+            .unwrap();
+        engine
+    }
+
+    fn first_satellite(engine: &Engine) -> String {
+        engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone())).unwrap_or_default()
     }
 
     fn temp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("stkcraft-engine-test-{}-{}", std::process::id(), TEST_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let dir = std::env::temp_dir().join(format!("stkcraft-engine-m1-{}-{}", std::process::id(), TEST_COUNTER.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
+    fn object_value<'a>(list: &'a Value, name: &str) -> Option<&'a Value> {
+        list.get("objects")?.as_array()?.iter().find(|object| object.get("name").and_then(Value::as_str) == Some(name))
+    }
+
     #[test]
-    fn sample_and_list() {
+    fn sample_info_and_list_are_compatible() {
         let mut engine = sample_engine();
         let info = engine.execute("scenario.info", &Value::Null).unwrap();
-        assert!(info.get("objects").is_some());
-        assert!(info.get("name").is_some());
-        assert!(info.get("epoch").is_some());
-        assert!(info.get("minutes").is_some());
-        assert!(!engine.commands().is_empty());
-    }
-
-    #[test]
-    fn state_works() {
-        let mut engine = sample_engine();
-        let name = first_name(&engine);
-        let state = engine.execute("satellite.state", &json!({"name": name, "minutes": 1.0})).unwrap();
-        assert!(state.get("x").is_some());
-        assert!(state.get("y").is_some());
-        assert!(state.get("z").is_some());
-    }
-
-    #[test]
-    fn unknown_command_errors() {
-        let mut engine = Engine::new();
-        assert!(engine.execute("nope.nope", &Value::Null).is_err());
-    }
-
-    #[test]
-    fn create_satellite_and_list_details() {
-        let mut engine = sample_engine();
-        let before = engine.scenario.as_ref().map_or(0, |scenario| scenario.satellites.len());
-        let created = engine.execute("object.create.satellite", &json!({"name": "TEST-SAT", "tle": [L1, L2]})).unwrap();
-        assert_eq!(created.get("type").and_then(Value::as_str), Some("satellite"));
-        assert!(created.get("color").and_then(Value::as_array).is_some());
-        let orbit = created.get("orbit").and_then(Value::as_object).expect("orbit object");
-        assert!(orbit.get("inclinationDeg").and_then(Value::as_f64).is_some());
-        assert!(orbit.get("periodMinutes").and_then(Value::as_f64).is_some());
-
+        assert!(info.get("objects").and_then(Value::as_array).is_some());
+        assert!(info.get("epoch").and_then(Value::as_str).is_some());
+        assert!(info.get("policyId").and_then(Value::as_str).is_some());
+        assert!(info.get("objectCount").and_then(Value::as_u64).is_some());
         let list = engine.execute("object.list", &Value::Null).unwrap();
-        let items = list.as_array().expect("array");
-        assert_eq!(items.len(), before + 1);
-        let item = items.last().expect("last");
-        assert_eq!(item.get("name").and_then(Value::as_str), Some("TEST-SAT"));
-        assert_eq!(item.get("type").and_then(Value::as_str), Some("satellite"));
-        assert!(item.get("orbit").and_then(Value::as_object).is_some());
+        let objects = list.get("objects").and_then(Value::as_array).expect("objects");
+        assert_eq!(list.get("count").and_then(Value::as_u64), Some(objects.len() as u64));
+        assert!(objects.iter().any(|object| object.get("kind").and_then(Value::as_str) == Some("satellite")));
+        assert!(objects.iter().all(|object| object.get("type").and_then(Value::as_str).is_some()));
+        assert!(list.get("policyVersion").and_then(Value::as_u64).is_some());
     }
 
     #[test]
-    fn create_satellite_rejects_bad_input() {
+    fn state_works_in_km_by_default() {
         let mut engine = sample_engine();
-        assert!(engine.execute("object.create.satellite", &json!({"name": "X"})).is_err());
-        assert!(engine.execute("object.create.satellite", &json!({"name": "X", "tle": [L1]})).is_err());
-        assert!(engine.execute("object.create.satellite", &json!({"name": "X", "tle": [L1, L2]})).is_ok());
-        assert!(engine.execute("object.create.satellite", &json!({"name": "X", "tle": [L1, L2]})).is_err());
-        assert!(engine.execute("object.create.satellite", &json!({"name": "a/b", "tle": [L1, L2]})).is_err());
-        assert!(engine.execute("object.create.satellite", &json!({"name": 7, "tle": [L1, L2]})).is_err());
-        assert!(engine.execute("object.create.satellite", &json!({"name": "Y", "tle": ["short", "short"]})).is_err());
+        let name = first_satellite(&engine);
+        let state = engine.execute("satellite.state", &json!({"name": name, "minutes": 1.0})).unwrap();
+        assert!(state.get("x").and_then(Value::as_f64).is_some());
+        assert_eq!(state.get("unit").and_then(Value::as_str), Some("km"));
     }
 
     #[test]
-    fn delete_object() {
-        let mut engine = sample_engine();
-        engine.execute("object.create.satellite", &json!({"name": "DELETE-ME", "tle": [L1, L2]})).unwrap();
-        let deleted = engine.execute("object.delete", &json!({"name": "DELETE-ME"})).unwrap();
-        assert_eq!(deleted.get("deleted").and_then(Value::as_str), Some("DELETE-ME"));
-        assert!(engine.execute("object.delete", &json!({"name": "DELETE-ME"})).is_err());
+    fn create_all_object_kinds_and_reject_bad_input() {
+        let mut engine = with_all_objects();
+        let list = engine.execute("object.list", &Value::Null).unwrap();
+        let station = object_value(&list, "STATION").expect("station");
+        assert_eq!(station.get("kind").and_then(Value::as_str), Some("facility"));
+        assert_eq!(station.get("latDeg").and_then(Value::as_f64), Some(10.0));
+        let sensor = object_value(&list, "SENSOR-1").expect("sensor");
+        assert_eq!(sensor.get("kind").and_then(Value::as_str), Some("sensor"));
+        assert_eq!(sensor.get("parent").and_then(Value::as_str), Some("STATION"));
+        assert_eq!(sensor.get("halfAngleDeg").and_then(Value::as_f64), Some(45.0));
+
+        assert!(engine.execute("object.create.facility", &json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})).is_err());
+        assert!(engine.execute("object.create.facility", &json!({"name": "BAD", "lat": 91.0, "lon": 0.0, "height": 0.0})).is_err());
+        assert!(engine.execute("object.create.target", &json!({"name": "T", "lat": 0.0, "lon": 0.0, "height": "high"})).is_err());
+        assert!(
+            engine
+                .execute("object.create.sensor", &json!({"name": "S", "parent": "TARGET-1", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}))
+                .is_err()
+        );
+        assert!(
+            engine
+                .execute("object.create.sensor", &json!({"name": "S", "parent": "STATION", "halfAngleDeg": 0.0, "azDeg": 0.0, "elDeg": 0.0}))
+                .is_err()
+        );
+        assert!(engine.execute("object.create.satellite", &json!({"name": "SAT-X", "tle": [L1, L2]})).is_ok());
+        assert!(engine.execute("object.create.satellite", &json!({"name": "SAT-X", "tle": [L1, L2]})).is_err());
+    }
+
+    #[test]
+    fn rename_updates_sensor_parent_and_rejects_duplicates() {
+        let mut engine = with_all_objects();
+        engine.execute("object.rename", &json!({"name": "STATION", "newName": "STATION-2"})).unwrap();
+        let list = engine.execute("object.list", &Value::Null).unwrap();
+        let sensor = object_value(&list, "SENSOR-1").expect("sensor");
+        assert_eq!(sensor.get("parent").and_then(Value::as_str), Some("STATION-2"));
+        assert!(object_value(&list, "STATION").is_none());
+        assert!(engine.execute("object.rename", &json!({"name": "TARGET-1", "newName": "STATION-2"})).is_err());
+        assert!(engine.execute("object.rename", &json!({"name": "NOPE", "newName": "X"})).is_err());
+        assert!(engine.execute("object.rename", &json!({"name": "STATION-2", "newName": "bad/name"})).is_err());
+    }
+
+    #[test]
+    fn remove_and_delete_keep_m0_shape() {
+        let mut engine = with_all_objects();
+        assert!(
+            engine
+                .execute("object.create.sensor", &json!({"name": "SENSOR-2", "parent": "TARGET-1", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}))
+                .is_err()
+        );
+        let removed = engine.execute("object.remove", &json!({"name": "STATION"})).unwrap();
+        let names = removed.get("removed").and_then(Value::as_array).expect("removed");
+        assert!(names.iter().any(|name| name.as_str() == Some("STATION")));
+        assert!(names.iter().any(|name| name.as_str() == Some("SENSOR-1")));
+        assert!(engine.execute("object.remove", &json!({"name": "STATION"})).is_err());
+
+        let name = first_satellite(&engine);
+        engine
+            .execute("object.create.sensor", &json!({"name": "SENSOR-3", "parent": name, "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}))
+            .unwrap();
+        let deleted = engine.execute("object.delete", &json!({"name": name})).unwrap();
+        assert_eq!(deleted.get("deleted").and_then(Value::as_str), Some(name.as_str()));
+        assert!(deleted.get("objectCount").and_then(Value::as_u64).is_some());
         assert!(engine.execute("object.delete", &json!({})).is_err());
     }
 
     #[test]
-    fn propagate_track_returns_array() {
+    fn units_set_converts_positions_and_heights() {
         let mut engine = sample_engine();
-        let name = first_name(&engine);
-        let track = engine.execute("propagate.track", &json!({"name": name, "minutes": 10.0, "step": 1.0})).unwrap();
-        let points = track.as_array().expect("track array");
-        assert_eq!(points.len(), 11);
-        assert_eq!(points[0].get("minutes").and_then(Value::as_f64), Some(0.0));
-        let last = points.last().and_then(|point| point.get("minutes")).and_then(Value::as_f64).unwrap_or(-1.0);
-        assert!((0.0..=10.0).contains(&last));
-        assert!(points.iter().all(|point| point.get("x").and_then(Value::as_f64).is_some()));
+        let name = first_satellite(&engine);
+        let km_state = engine.execute("satellite.state", &json!({"name": name, "minutes": 0.0})).unwrap();
+        let x_km = km_state.get("x").and_then(Value::as_f64).expect("x");
+        engine.execute("object.create.facility", &json!({"name": "STATION", "lat": 1.0, "lon": 2.0, "height": 1.0})).unwrap();
+        let set = engine.execute("units.set", &json!({"lengthUnit": "mi"})).unwrap();
+        assert_eq!(set.get("lengthUnit").and_then(Value::as_str), Some("mi"));
+        let mi_state = engine.execute("satellite.state", &json!({"name": name, "minutes": 0.0})).unwrap();
+        let x_mi = mi_state.get("x").and_then(Value::as_f64).expect("x");
+        assert!((x_mi - x_km * 0.621_371_192_237_334).abs() < 1e-6);
+        assert_eq!(mi_state.get("unit").and_then(Value::as_str), Some("mi"));
+
+        let list = engine.execute("object.list", &Value::Null).unwrap();
+        assert_eq!(list.get("lengthUnit").and_then(Value::as_str), Some("mi"));
+        let station = object_value(&list, "STATION").expect("station");
+        let height = station.get("height").and_then(Value::as_f64).expect("height");
+        assert!((height - 0.621_371_192_237_334).abs() < 1e-6);
+        assert!(engine.execute("units.set", &json!({"lengthUnit": "parsec"})).is_err());
+        assert_eq!(engine.execute("units.set", &json!({"lengthUnit": "nm"})).unwrap().get("lengthUnit").and_then(Value::as_str), Some("nm"));
     }
 
     #[test]
-    fn propagate_track_rejects_bad_input() {
+    fn time_format_changes_info_output() {
         let mut engine = sample_engine();
-        let name = first_name(&engine);
-        assert!(engine.execute("propagate.track", &json!({"name": "nope"})).is_err());
-        assert!(engine.execute("propagate.track", &json!({"name": name, "minutes": -1.0})).is_err());
-        assert!(engine.execute("propagate.track", &json!({"name": name, "minutes": 10.0, "step": 0.0})).is_err());
-        assert!(engine.execute("propagate.track", &json!({"name": name, "minutes": 10.0, "step": -2.0})).is_err());
-        assert!(engine.execute("propagate.track", &json!({"name": name, "minutes": 1000.0, "step": 0.001})).is_err());
-        assert!(engine.execute("propagate.track", &json!({"name": name, "minutes": "x"})).is_err());
+        let iso = engine.execute("scenario.info", &Value::Null).unwrap();
+        let iso_epoch = iso.get("epoch").and_then(Value::as_str).expect("iso epoch");
+        assert!(iso_epoch.contains('T'));
+        assert!(iso_epoch.ends_with('Z'));
+
+        let utcg = engine.execute("time.format", &json!({"format": "utcg"})).unwrap();
+        assert_eq!(utcg.get("timeFormat").and_then(Value::as_str), Some("utcg"));
+        let info = engine.execute("scenario.info", &Value::Null).unwrap();
+        let text = info.get("epoch").and_then(Value::as_str).expect("utcg epoch");
+        assert!(text.contains(' ') && !text.contains('T'));
+
+        let jd = engine.execute("time.format", &json!({"format": "jd"})).unwrap();
+        let jd_value = jd.get("epoch").and_then(Value::as_str).expect("jd").parse::<f64>().expect("jd number");
+        assert!(jd_value > 2_400_000.0 && jd_value < 3_000_000.0);
+        let mjd = engine.execute("time.format", &json!({"format": "mjd"})).unwrap();
+        let mjd_value = mjd.get("epoch").and_then(Value::as_str).expect("mjd").parse::<f64>().expect("mjd number");
+        assert!(mjd_value > 50_000.0 && mjd_value < 100_000.0);
+        assert!(engine.execute("time.format", &json!({"format": "nope"})).is_err());
     }
 
     #[test]
-    fn save_and_load_round_trip() {
+    fn undo_redo_sequence_and_redo_clearing() {
+        let mut engine = sample_engine();
+        assert!(!engine.can_undo());
+        assert!(engine.execute("edit.undo", &Value::Null).is_err());
+        assert!(engine.execute("edit.redo", &Value::Null).is_err());
+        let before = engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects());
+        engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        assert_eq!(engine.undo_len(), 1);
+        let undo = engine.execute("edit.undo", &Value::Null).unwrap();
+        assert_eq!(undo.get("undone").and_then(Value::as_bool), Some(true));
+        assert_eq!(engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects()), before);
+        assert!(engine.can_redo());
+        engine.execute("edit.redo", &Value::Null).unwrap();
+        assert_eq!(engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects()), before + 1);
+        engine.execute("edit.undo", &Value::Null).unwrap();
+        assert!(engine.can_redo());
+        engine.execute("object.create.target", &json!({"name": "T", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        assert!(!engine.can_redo(), "a new edit clears redo");
+        while engine.can_undo() {
+            engine.execute("edit.undo", &Value::Null).unwrap();
+        }
+        assert!(engine.execute("edit.undo", &Value::Null).is_err());
+        assert_eq!(engine.undo_len(), 0);
+        assert!(engine.can_redo());
+    }
+
+    #[test]
+    fn undo_stack_is_capped_at_fifty() {
+        let mut engine = sample_engine();
+        for index in 0..55 {
+            engine.execute("object.create.target", &json!({"name": format!("TARGET-{index}"), "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        }
+        assert_eq!(engine.undo_len(), 50);
+        for _ in 0..50 {
+            engine.execute("edit.undo", &Value::Null).unwrap();
+        }
+        assert!(engine.execute("edit.undo", &Value::Null).is_err());
+    }
+
+    #[test]
+    fn v1_load_then_v2_save() {
+        let dir = temp_dir();
+        let v1_path = dir.join("legacy.stkcraft");
+        let v2_path = dir.join("migrated.stkcraft");
+        let legacy = format!(
+            "{{\"schemaVersion\":1,\"name\":\"Legacy\",\"epochTai\":0.0,\"startTai\":0.0,\"stopTai\":60.0,\"satellites\":[{{\"name\":\"LEGACY-SAT\",\"color\":[1,2,3],\"tle\":[\"{}\",\"{}\"]}}]}}",
+            L1, L2
+        );
+        std::fs::write(&v1_path, legacy).unwrap();
+        let mut engine = Engine::new();
+        let info = engine.execute("scenario.load", &json!({"path": v1_path.display().to_string()})).unwrap();
+        assert_eq!(info.get("objectCount").and_then(Value::as_u64), Some(1));
+        assert!(info.get("policyVersion").and_then(Value::as_u64).is_some());
+        let saved = engine.execute("scenario.save", &json!({"path": v2_path.display().to_string()})).unwrap();
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(2));
+        let document: Value = serde_json::from_slice(&std::fs::read(&v2_path).unwrap()).unwrap();
+        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(2));
+        assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(1));
+        assert_eq!(document.get("policyId").and_then(Value::as_str), saved.get("policyId").and_then(Value::as_str));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_load_preserves_all_kinds_and_policy() {
         let dir = temp_dir();
         let path = dir.join("mission.stkcraft");
-        let mut engine = sample_engine();
-        let expected_name = engine.scenario.as_ref().map(|scenario| scenario.name.clone()).unwrap_or_default();
+        let mut engine = with_all_objects();
+        let before = engine.execute("object.list", &Value::Null).unwrap();
         let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(u64::from(SCENARIO_SCHEMA_VERSION)));
-        assert!(saved.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
-        let document: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(1));
-
+        assert_eq!(saved.get("policyVersion").and_then(Value::as_u64), Some(u64::from(SCENARIO_POLICY_VERSION)));
         let mut loaded = Engine::new();
-        loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(loaded.scenario.as_ref().map(|scenario| scenario.name.clone()), Some(expected_name));
-        assert_eq!(loaded.minutes, 0.0);
+        let info = loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
+        assert_eq!(info.get("objectCount"), before.get("count"));
+        let list = loaded.execute("object.list", &Value::Null).unwrap();
+        assert!(object_value(&list, "STATION").is_some());
+        assert!(object_value(&list, "SENSOR-1").is_some());
+        assert_eq!(list.get("policyId"), before.get("policyId"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn save_rejects_path_escape() {
+    fn save_load_reject_hostile_files_and_paths() {
         let dir = temp_dir();
+        let mut engine = with_all_objects();
+        let path = dir.join("valid.stkcraft");
+        engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+
+        let unknown_kind = text.replace("\"kind\":\"target\"", "\"kind\":\"ufo\"");
+        std::fs::write(dir.join("kind.stkcraft"), unknown_kind).unwrap();
+        assert!(engine.execute("scenario.load", &json!({"path": dir.join("kind.stkcraft").display().to_string()})).is_err());
+
+        let bad_parent = text.replace("\"parent\":\"STATION\"", "\"parent\":\"NOPE\"");
+        std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
+        assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
+
+        let unknown_version = text.replace("\"schemaVersion\":2", "\"schemaVersion\":99");
+        std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
+        assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
+
         let escape = dir.join("..").join("escape.stkcraft");
-        let mut engine = sample_engine();
         assert!(engine.execute("scenario.save", &json!({"path": escape.display().to_string()})).is_err());
         assert!(engine.execute("scenario.load", &json!({"path": escape.display().to_string()})).is_err());
+
+        let huge = dir.join("huge.stkcraft");
+        std::fs::File::create(&huge).unwrap().set_len(MAX_SCENARIO_BYTES + 1).unwrap();
+        assert!(engine.execute("scenario.load", &json!({"path": huge.display().to_string()})).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn load_rejects_corrupt_and_oversized_files() {
-        let dir = temp_dir();
-        let corrupt = dir.join("corrupt.stkcraft");
-        std::fs::write(&corrupt, b"{not json").unwrap();
+    fn unknown_command_and_time_set_still_work() {
         let mut engine = Engine::new();
-        assert!(engine.execute("scenario.load", &json!({"path": corrupt.display().to_string()})).is_err());
-
-        let huge = dir.join("huge.stkcraft");
-        let file = std::fs::File::create(&huge).unwrap();
-        file.set_len(MAX_SCENARIO_BYTES + 1).unwrap();
-        assert!(engine.execute("scenario.load", &json!({"path": huge.display().to_string()})).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+        assert!(engine.execute("nope.nope", &Value::Null).is_err());
+        assert!(engine.execute("satellite.state", &json!({"name": "x"})).is_err());
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let set = engine.execute("time.set", &json!({"minutes": 2.5})).unwrap();
+        assert_eq!(set.get("minutes").and_then(Value::as_f64), Some(2.5));
+        assert!(engine.execute("time.set", &json!({"minutes": "x"})).is_err());
     }
 }

@@ -1,7 +1,8 @@
-//! Scenario and objects. M0 keeps satellites and TLEs, plus a versioned `.stkcraft` JSON file.
+//! Scenario, object tree and the versioned .stkcraft JSON file.
 //!
-//! Hostile input rules: bounded sizes, finite numbers, validated object names, strict schema, and
-//! atomic replacement on save. This file has no UI or rendering concerns.
+//! M1 adds Facility/Target/Sensor, display settings, the leap-second policy stamp and schema v2
+//! (with automatic v1 migration). Hostile input stays bounded: size, object count, names, finite
+//! numbers, finite ranges, parent kinds and a path-escape check before any file is touched.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -17,17 +18,22 @@ use stkcraft_math::Vec3;
 use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 use thiserror::Error;
 
-/// Current `.stkcraft` schema version. Bump only on an incompatible layout change.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 1;
-/// Largest scenario file accepted, in bytes. The JSON is small; a larger file is rejected.
+/// Current .stkcraft schema version. v1 (M0, satellites only) is migrated on load.
+pub const SCENARIO_SCHEMA_VERSION: u32 = 2;
+/// Schema version of the M0 file, accepted read-only and migrated to v2.
+pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 1;
+/// Version of the leap-second policy recorded in a scenario file.
+pub const SCENARIO_POLICY_VERSION: u32 = 1;
+/// Largest scenario file accepted, in bytes.
 pub const MAX_SCENARIO_BYTES: u64 = 8 * 1024 * 1024;
-/// Upper bound on objects in one scenario (defensive cap; project files are user input).
+/// Upper bound on all objects in one scenario (defensive; project files are user input).
 pub const MAX_OBJECTS: usize = 10_000;
 /// Upper bound on an object name in characters.
 pub const MAX_OBJECT_NAME_CHARS: usize = 128;
 /// Upper bound on a stored TLE line in bytes (TLE lines are 69 chars; room for longer sources).
 pub const MAX_TLE_LINE_BYTES: usize = 256;
 
+const MAX_POLICY_ID_CHARS: usize = 64;
 const DEFAULT_COLORS: [[u8; 3]; 6] = [[80, 200, 255], [255, 190, 90], [120, 230, 150], [230, 140, 255], [255, 120, 120], [200, 200, 120]];
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -39,6 +45,10 @@ pub enum ScenarioError {
     DuplicateObject(String),
     #[error("invalid object name: {0}")]
     InvalidName(String),
+    #[error("invalid value: {0}")]
+    InvalidValue(String),
+    #[error("invalid parent object {0}")]
+    InvalidParent(String),
     #[error("object limit {limit} exceeded")]
     TooManyObjects { limit: usize },
     #[error(transparent)]
@@ -57,6 +67,82 @@ pub enum ScenarioError {
     Io(#[from] std::io::Error),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObjectKind {
+    Satellite,
+    Facility,
+    Target,
+    Sensor,
+}
+
+impl ObjectKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Satellite => "satellite",
+            Self::Facility => "facility",
+            Self::Target => "target",
+            Self::Sensor => "sensor",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LengthUnit {
+    #[default]
+    Km,
+    Mi,
+    Nm,
+}
+
+impl LengthUnit {
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Km => "km",
+            Self::Mi => "mi",
+            Self::Nm => "nm",
+        }
+    }
+
+    /// Convert kilometres to this display unit.
+    pub fn from_km(self, km: f64) -> f64 {
+        match self {
+            Self::Km => km,
+            Self::Mi => km * 0.621_371_192_237_334,
+            Self::Nm => km * 0.539_956_803_455_724,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimeFormat {
+    #[default]
+    Iso,
+    UtcG,
+    Jd,
+    Mjd,
+}
+
+impl TimeFormat {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Iso => "iso",
+            Self::UtcG => "utcg",
+            Self::Jd => "jd",
+            Self::Mjd => "mjd",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplaySettings {
+    pub length_unit: LengthUnit,
+    pub time_format: TimeFormat,
+}
+
 #[derive(Clone, Debug)]
 pub struct Satellite {
     pub name: String,
@@ -64,7 +150,94 @@ pub struct Satellite {
     pub color: [u8; 3],
 }
 
-/// Orbit parameters exposed by `object.list`; read-only summary of the TLE.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Facility {
+    pub name: String,
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub height_km: f64,
+    pub color: [u8; 3],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub name: String,
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub height_km: f64,
+    pub color: [u8; 3],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sensor {
+    pub name: String,
+    pub parent: String,
+    pub half_angle_deg: f64,
+    pub az_deg: f64,
+    pub el_deg: f64,
+    pub color: [u8; 3],
+}
+
+/// Read-only view of one object in the tree.
+#[derive(Clone, Copy, Debug)]
+pub enum ObjectRef<'a> {
+    Satellite(&'a Satellite),
+    Facility(&'a Facility),
+    Target(&'a Target),
+    Sensor(&'a Sensor),
+}
+
+impl<'a> ObjectRef<'a> {
+    pub fn name(self) -> &'a str {
+        match self {
+            Self::Satellite(object) => &object.name,
+            Self::Facility(object) => &object.name,
+            Self::Target(object) => &object.name,
+            Self::Sensor(object) => &object.name,
+        }
+    }
+
+    pub fn kind(self) -> ObjectKind {
+        match self {
+            Self::Satellite(_) => ObjectKind::Satellite,
+            Self::Facility(_) => ObjectKind::Facility,
+            Self::Target(_) => ObjectKind::Target,
+            Self::Sensor(_) => ObjectKind::Sensor,
+        }
+    }
+
+    pub fn parent(self) -> Option<&'a str> {
+        match self {
+            Self::Satellite(_) | Self::Facility(_) | Self::Target(_) => None,
+            Self::Sensor(object) => Some(&object.parent),
+        }
+    }
+
+    pub fn color(self) -> [u8; 3] {
+        match self {
+            Self::Satellite(object) => object.color,
+            Self::Facility(object) => object.color,
+            Self::Target(object) => object.color,
+            Self::Sensor(object) => object.color,
+        }
+    }
+
+    pub fn info(self) -> ObjectInfo {
+        ObjectInfo { name: self.name().to_string(), kind: self.kind(), parent: self.parent().map(str::to_string), color: self.color() }
+    }
+}
+
+/// Stable description of an object, used by commands and by rename/remove results.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectInfo {
+    pub name: String,
+    pub kind: ObjectKind,
+    pub parent: Option<String>,
+    pub color: [u8; 3],
+}
+
+/// Orbit parameters exposed by object.list; read-only summary of the TLE.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrbitSummary {
@@ -99,26 +272,81 @@ pub struct Scenario {
     pub epoch: TaiSeconds,
     pub start: TaiSeconds,
     pub stop: TaiSeconds,
+    pub policy_id: String,
+    pub policy_version: u32,
+    pub display: DisplaySettings,
     pub satellites: Vec<Satellite>,
+    pub facilities: Vec<Facility>,
+    pub targets: Vec<Target>,
+    pub sensors: Vec<Sensor>,
+}
+
+/// Policy id/version a new scenario stamps from the time crate.
+pub fn default_policy() -> (String, u32) {
+    (stkcraft_time::leap_second_policy().0, SCENARIO_POLICY_VERSION)
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ScenarioFile {
+struct V2File {
     schema_version: u32,
     name: String,
     epoch_tai: f64,
     start_tai: f64,
     stop_tai: f64,
-    satellites: Vec<SatelliteFile>,
+    policy_id: String,
+    policy_version: u32,
+    display: DisplaySettings,
+    objects: Vec<ObjectFile>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ObjectFile {
+    kind: String,
+    name: String,
+    color: [u8; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tle: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lat_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lon_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    height_km: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    half_angle_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    az_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    el_deg: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct V1File {
+    schema_version: u32,
+    name: String,
+    epoch_tai: f64,
+    start_tai: f64,
+    stop_tai: f64,
+    satellites: Vec<V1Satellite>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SatelliteFile {
+struct V1Satellite {
     name: String,
     color: [u8; 3],
     tle: [String; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VersionPeek {
+    schema_version: u32,
 }
 
 impl Scenario {
@@ -129,82 +357,290 @@ impl Scenario {
             "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999",
             "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345",
         );
-        let hst = Tle::parse(
-            "HST",
-            "1 20580U 90037B   24001.50000000  .00000000  00000-0  00000-0 0  9999",
-            "2 20580  28.4700  50.0000 0002000 100.0000 260.0000 15.09000000 12345",
+        let gps = Tle::parse(
+            "GPS BIIR-2",
+            "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999",
+            "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12345",
         );
         let mut satellites = Vec::new();
         if let Ok(tle) = iss {
             satellites.push(Satellite { name: tle.name.clone(), tle, color: [80, 200, 255] });
         }
-        if let Ok(tle) = hst {
+        if let Ok(tle) = gps {
             satellites.push(Satellite { name: tle.name.clone(), tle, color: [255, 190, 90] });
         }
-        Self { name: "Sample Scenario".to_string(), epoch, start: epoch, stop: TaiSeconds(epoch.0 + 7.0 * 86_400.0), satellites }
+        let (policy_id, policy_version) = default_policy();
+        Self {
+            name: "Sample Scenario".to_string(),
+            epoch,
+            start: epoch,
+            stop: TaiSeconds(epoch.0 + 7.0 * 86_400.0),
+            policy_id,
+            policy_version,
+            display: DisplaySettings::default(),
+            satellites,
+            facilities: Vec::new(),
+            targets: Vec::new(),
+            sensors: Vec::new(),
+        }
+    }
+
+    pub fn total_objects(&self) -> usize {
+        self.satellites.len() + self.facilities.len() + self.targets.len() + self.sensors.len()
+    }
+
+    pub fn has_name(&self, name: &str) -> bool {
+        self.object(name).is_some()
     }
 
     pub fn object_names(&self) -> Vec<String> {
-        self.satellites.iter().map(|s| s.name.clone()).collect()
+        self.objects().iter().map(|object| object.name().to_string()).collect()
+    }
+
+    /// Objects grouped by kind: satellites, facilities, targets, then sensors.
+    pub fn objects(&self) -> Vec<ObjectRef<'_>> {
+        let mut objects = Vec::with_capacity(self.total_objects());
+        objects.extend(self.satellites.iter().map(ObjectRef::Satellite));
+        objects.extend(self.facilities.iter().map(ObjectRef::Facility));
+        objects.extend(self.targets.iter().map(ObjectRef::Target));
+        objects.extend(self.sensors.iter().map(ObjectRef::Sensor));
+        objects
+    }
+
+    pub fn object(&self, name: &str) -> Option<ObjectRef<'_>> {
+        if let Some(object) = self.satellites.iter().find(|object| object.name == name) {
+            return Some(ObjectRef::Satellite(object));
+        }
+        if let Some(object) = self.facilities.iter().find(|object| object.name == name) {
+            return Some(ObjectRef::Facility(object));
+        }
+        if let Some(object) = self.targets.iter().find(|object| object.name == name) {
+            return Some(ObjectRef::Target(object));
+        }
+        self.sensors.iter().find(|object| object.name == name).map(ObjectRef::Sensor)
     }
 
     pub fn satellite(&self, name: &str) -> Result<&Satellite, ScenarioError> {
-        self.satellites.iter().find(|s| s.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))
+        self.satellites.iter().find(|object| object.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))
+    }
+
+    fn next_color(&self) -> [u8; 3] {
+        DEFAULT_COLORS[self.total_objects() % DEFAULT_COLORS.len()]
+    }
+
+    fn ensure_capacity(&self) -> Result<(), ScenarioError> {
+        if self.total_objects() >= MAX_OBJECTS {
+            return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
+        }
+        Ok(())
+    }
+
+    fn ensure_new_name(&self, name: &str) -> Result<(), ScenarioError> {
+        validate_object_name(name)?;
+        if self.has_name(name) {
+            return Err(ScenarioError::DuplicateObject(name.to_string()));
+        }
+        Ok(())
     }
 
     /// Create a satellite from two TLE lines. The name must be unique and path-safe.
     pub fn add_satellite(&mut self, name: &str, line1: &str, line2: &str, color: Option<[u8; 3]>) -> Result<&Satellite, ScenarioError> {
-        validate_object_name(name)?;
-        if self.satellites.iter().any(|s| s.name == name) {
-            return Err(ScenarioError::DuplicateObject(name.to_string()));
-        }
-        if self.satellites.len() >= MAX_OBJECTS {
-            return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
-        }
+        self.ensure_new_name(name)?;
+        self.ensure_capacity()?;
         if line1.len() > MAX_TLE_LINE_BYTES || line2.len() > MAX_TLE_LINE_BYTES {
             return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
         }
         let tle = Tle::parse(name, line1, line2)?;
-        let color = color.unwrap_or_else(|| DEFAULT_COLORS[self.satellites.len() % DEFAULT_COLORS.len()]);
+        let color = color.unwrap_or_else(|| self.next_color());
         self.satellites.push(Satellite { name: name.to_string(), tle, color });
         self.satellites.last().ok_or_else(|| ScenarioError::Corrupt("satellite disappeared".to_string()))
     }
 
-    /// Remove an object by name and return it.
+    pub fn add_facility(
+        &mut self,
+        name: &str,
+        lat_deg: f64,
+        lon_deg: f64,
+        height_km: f64,
+        color: Option<[u8; 3]>,
+    ) -> Result<&Facility, ScenarioError> {
+        self.ensure_new_name(name)?;
+        self.ensure_capacity()?;
+        validate_ground_position(lat_deg, lon_deg, height_km)?;
+        let color = color.unwrap_or_else(|| self.next_color());
+        self.facilities.push(Facility { name: name.to_string(), lat_deg, lon_deg, height_km, color });
+        self.facilities.last().ok_or_else(|| ScenarioError::Corrupt("facility disappeared".to_string()))
+    }
+
+    pub fn add_target(&mut self, name: &str, lat_deg: f64, lon_deg: f64, height_km: f64, color: Option<[u8; 3]>) -> Result<&Target, ScenarioError> {
+        self.ensure_new_name(name)?;
+        self.ensure_capacity()?;
+        validate_ground_position(lat_deg, lon_deg, height_km)?;
+        let color = color.unwrap_or_else(|| self.next_color());
+        self.targets.push(Target { name: name.to_string(), lat_deg, lon_deg, height_km, color });
+        self.targets.last().ok_or_else(|| ScenarioError::Corrupt("target disappeared".to_string()))
+    }
+
+    pub fn add_sensor(
+        &mut self,
+        name: &str,
+        parent: &str,
+        half_angle_deg: f64,
+        az_deg: f64,
+        el_deg: f64,
+        color: Option<[u8; 3]>,
+    ) -> Result<&Sensor, ScenarioError> {
+        self.ensure_new_name(name)?;
+        self.ensure_capacity()?;
+        validate_object_name(parent)?;
+        if !self.satellites.iter().any(|object| object.name == parent) && !self.facilities.iter().any(|object| object.name == parent) {
+            return Err(ScenarioError::InvalidParent(parent.to_string()));
+        }
+        validate_sensor_angles(half_angle_deg, az_deg, el_deg)?;
+        let color = color.unwrap_or_else(|| self.next_color());
+        self.sensors.push(Sensor { name: name.to_string(), parent: parent.to_string(), half_angle_deg, az_deg, el_deg, color });
+        self.sensors.last().ok_or_else(|| ScenarioError::Corrupt("sensor disappeared".to_string()))
+    }
+
+    /// Remove an object; removing a satellite/facility also removes its sensors.
+    pub fn remove_object(&mut self, name: &str) -> Result<Vec<ObjectInfo>, ScenarioError> {
+        let info = self.object(name).map(ObjectRef::info).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let children: Vec<ObjectInfo> = self.sensors.iter().filter(|sensor| sensor.parent == name).map(object_info_sensor).collect();
+        match info.kind {
+            ObjectKind::Satellite => self.satellites.retain(|object| object.name != name),
+            ObjectKind::Facility => self.facilities.retain(|object| object.name != name),
+            ObjectKind::Target => self.targets.retain(|object| object.name != name),
+            ObjectKind::Sensor => self.sensors.retain(|object| object.name != name),
+        }
+        self.sensors.retain(|sensor| sensor.parent != name);
+        let mut removed = Vec::with_capacity(1 + children.len());
+        removed.push(info);
+        removed.extend(children);
+        Ok(removed)
+    }
+
+    /// M0-compatible satellite removal; child sensors are removed with it.
     pub fn remove_satellite(&mut self, name: &str) -> Result<Satellite, ScenarioError> {
-        let index = self.satellites.iter().position(|s| s.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        if self.object(name).map(ObjectRef::kind) != Some(ObjectKind::Satellite) {
+            return Err(ScenarioError::UnknownObject(name.to_string()));
+        }
+        self.sensors.retain(|sensor| sensor.parent != name);
+        let index = self.satellites.iter().position(|object| object.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
         Ok(self.satellites.remove(index))
     }
 
-    /// ICRF position (km) for an object at `minutes` after the scenario epoch.
+    /// Rename an object; sensors follow a renamed satellite/facility parent.
+    pub fn rename_object(&mut self, name: &str, new_name: &str) -> Result<ObjectInfo, ScenarioError> {
+        if name == new_name {
+            return self.object(name).map(ObjectRef::info).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()));
+        }
+        let kind = self.object(name).map(ObjectRef::kind).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        validate_object_name(new_name)?;
+        if self.has_name(new_name) {
+            return Err(ScenarioError::DuplicateObject(new_name.to_string()));
+        }
+        match kind {
+            ObjectKind::Satellite => {
+                if let Some(object) = self.satellites.iter_mut().find(|object| object.name == name) {
+                    object.name = new_name.to_string();
+                }
+            }
+            ObjectKind::Facility => {
+                if let Some(object) = self.facilities.iter_mut().find(|object| object.name == name) {
+                    object.name = new_name.to_string();
+                }
+            }
+            ObjectKind::Target => {
+                if let Some(object) = self.targets.iter_mut().find(|object| object.name == name) {
+                    object.name = new_name.to_string();
+                }
+            }
+            ObjectKind::Sensor => {
+                if let Some(object) = self.sensors.iter_mut().find(|object| object.name == name) {
+                    object.name = new_name.to_string();
+                }
+            }
+        }
+        if matches!(kind, ObjectKind::Satellite | ObjectKind::Facility) {
+            for sensor in &mut self.sensors {
+                if sensor.parent == name {
+                    sensor.parent = new_name.to_string();
+                }
+            }
+        }
+        self.object(new_name).map(ObjectRef::info).ok_or_else(|| ScenarioError::Corrupt("renamed object disappeared".to_string()))
+    }
+
+    /// ICRF position (km) for a satellite at minutes after the scenario epoch.
     pub fn state_eci(&self, name: &str, minutes: f64) -> Result<Vec3, ScenarioError> {
         if !minutes.is_finite() {
-            return Err(ScenarioError::Corrupt("time is not finite".to_string()));
+            return Err(ScenarioError::InvalidValue("time is not finite".to_string()));
         }
         let sat = self.satellite(name)?;
         Ok(sat.tle.position_eci(minutes)?)
     }
 
-    /// Serialise to the versioned `.stkcraft` JSON form.
+    /// Serialise to the current (v2) .stkcraft JSON form.
     pub fn to_json_bytes(&self) -> Result<Vec<u8>, ScenarioError> {
-        if self.satellites.len() > MAX_OBJECTS {
+        if self.total_objects() > MAX_OBJECTS {
             return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
         }
-        if !self.epoch.0.is_finite() || !self.start.0.is_finite() || !self.stop.0.is_finite() || self.start.0 > self.stop.0 {
-            return Err(ScenarioError::Corrupt("invalid scenario time range".to_string()));
+        validate_scenario_times(self.epoch, self.start, self.stop)?;
+        validate_policy(&self.policy_id, self.policy_version)?;
+        let mut objects = Vec::with_capacity(self.total_objects());
+        for satellite in &self.satellites {
+            objects.push(ObjectFile {
+                kind: "satellite".to_string(),
+                name: satellite.name.clone(),
+                color: satellite.color,
+                tle: Some([satellite.tle.line1.clone(), satellite.tle.line2.clone()]),
+                ..ObjectFile::default()
+            });
         }
-        let satellites = self
-            .satellites
-            .iter()
-            .map(|s| SatelliteFile { name: s.name.clone(), color: s.color, tle: [s.tle.line1.clone(), s.tle.line2.clone()] })
-            .collect::<Vec<_>>();
-        let file = ScenarioFile {
+        for facility in &self.facilities {
+            objects.push(ObjectFile {
+                kind: "facility".to_string(),
+                name: facility.name.clone(),
+                color: facility.color,
+                lat_deg: Some(facility.lat_deg),
+                lon_deg: Some(facility.lon_deg),
+                height_km: Some(facility.height_km),
+                ..ObjectFile::default()
+            });
+        }
+        for target in &self.targets {
+            objects.push(ObjectFile {
+                kind: "target".to_string(),
+                name: target.name.clone(),
+                color: target.color,
+                lat_deg: Some(target.lat_deg),
+                lon_deg: Some(target.lon_deg),
+                height_km: Some(target.height_km),
+                ..ObjectFile::default()
+            });
+        }
+        for sensor in &self.sensors {
+            objects.push(ObjectFile {
+                kind: "sensor".to_string(),
+                name: sensor.name.clone(),
+                color: sensor.color,
+                parent: Some(sensor.parent.clone()),
+                half_angle_deg: Some(sensor.half_angle_deg),
+                az_deg: Some(sensor.az_deg),
+                el_deg: Some(sensor.el_deg),
+                ..ObjectFile::default()
+            });
+        }
+        let file = V2File {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
             epoch_tai: self.epoch.0,
             start_tai: self.start.0,
             stop_tai: self.stop.0,
-            satellites,
+            policy_id: self.policy_id.clone(),
+            policy_version: self.policy_version,
+            display: self.display,
+            objects,
         };
         let bytes = serde_json::to_vec(&file).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
         if bytes.len() as u64 > MAX_SCENARIO_BYTES {
@@ -213,24 +649,31 @@ impl Scenario {
         Ok(bytes)
     }
 
-    /// Parse a `.stkcraft` JSON document with size, schema and object validation.
+    /// Parse a v2 document, or migrate a v1 (satellites-only) document.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ScenarioError> {
         if bytes.len() as u64 > MAX_SCENARIO_BYTES {
             return Err(ScenarioError::TooLarge { size: bytes.len() as u64, limit: MAX_SCENARIO_BYTES });
         }
-        let file: ScenarioFile = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
-        if file.schema_version != SCENARIO_SCHEMA_VERSION {
-            return Err(ScenarioError::UnsupportedSchema(file.schema_version));
-        }
-        validate_object_name(&file.name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
-        for value in [file.epoch_tai, file.start_tai, file.stop_tai] {
-            if !value.is_finite() {
-                return Err(ScenarioError::Corrupt("scenario time is not finite".to_string()));
+        let peek: VersionPeek = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+        match peek.schema_version {
+            SCENARIO_SCHEMA_VERSION => {
+                let file: V2File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+                Self::from_v2(file)
             }
+            LEGACY_SCENARIO_SCHEMA_VERSION => {
+                let file: V1File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+                Self::from_v1(file)
+            }
+            version => Err(ScenarioError::UnsupportedSchema(version)),
         }
-        if file.start_tai > file.stop_tai {
-            return Err(ScenarioError::Corrupt("scenario start is after stop".to_string()));
-        }
+    }
+
+    fn from_v1(file: V1File) -> Result<Self, ScenarioError> {
+        validate_object_name(&file.name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
+        let epoch = TaiSeconds(file.epoch_tai);
+        let start = TaiSeconds(file.start_tai);
+        let stop = TaiSeconds(file.stop_tai);
+        validate_scenario_times(epoch, start, stop)?;
         if file.satellites.len() > MAX_OBJECTS {
             return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
         }
@@ -247,16 +690,98 @@ impl Scenario {
             let tle = Tle::parse(&satellite.name, &satellite.tle[0], &satellite.tle[1])?;
             satellites.push(Satellite { name: satellite.name, tle, color: satellite.color });
         }
+        let (policy_id, policy_version) = default_policy();
         Ok(Self {
             name: file.name,
-            epoch: TaiSeconds(file.epoch_tai),
-            start: TaiSeconds(file.start_tai),
-            stop: TaiSeconds(file.stop_tai),
+            epoch,
+            start,
+            stop,
+            policy_id,
+            policy_version,
+            display: DisplaySettings::default(),
             satellites,
+            facilities: Vec::new(),
+            targets: Vec::new(),
+            sensors: Vec::new(),
         })
     }
 
-    /// Save atomically: write a sibling temporary file, fsync, then rename over `path`.
+    fn from_v2(file: V2File) -> Result<Self, ScenarioError> {
+        validate_object_name(&file.name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
+        let epoch = TaiSeconds(file.epoch_tai);
+        let start = TaiSeconds(file.start_tai);
+        let stop = TaiSeconds(file.stop_tai);
+        validate_scenario_times(epoch, start, stop)?;
+        validate_policy(&file.policy_id, file.policy_version)?;
+        if file.objects.len() > MAX_OBJECTS {
+            return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
+        }
+        let mut names = HashSet::with_capacity(file.objects.len());
+        let mut satellites = Vec::new();
+        let mut facilities = Vec::new();
+        let mut targets = Vec::new();
+        let mut sensors = Vec::new();
+        for object in file.objects {
+            validate_object_name(&object.name)?;
+            if !names.insert(object.name.clone()) {
+                return Err(ScenarioError::DuplicateObject(object.name));
+            }
+            match object.kind.as_str() {
+                "satellite" => {
+                    reject_fields(&object, true, false, false, true, false)?;
+                    let tle = object.tle.ok_or_else(|| ScenarioError::Corrupt("satellite is missing tle".to_string()))?;
+                    if tle[0].len() > MAX_TLE_LINE_BYTES || tle[1].len() > MAX_TLE_LINE_BYTES {
+                        return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
+                    }
+                    let parsed = Tle::parse(&object.name, &tle[0], &tle[1])?;
+                    satellites.push(Satellite { name: object.name, tle: parsed, color: object.color });
+                }
+                "facility" => {
+                    reject_fields(&object, false, true, false, false, false)?;
+                    let (lat, lon, height) = ground_fields(&object)?;
+                    validate_ground_position(lat, lon, height)?;
+                    facilities.push(Facility { name: object.name, lat_deg: lat, lon_deg: lon, height_km: height, color: object.color });
+                }
+                "target" => {
+                    reject_fields(&object, false, false, true, false, false)?;
+                    let (lat, lon, height) = ground_fields(&object)?;
+                    validate_ground_position(lat, lon, height)?;
+                    targets.push(Target { name: object.name, lat_deg: lat, lon_deg: lon, height_km: height, color: object.color });
+                }
+                "sensor" => {
+                    reject_fields(&object, false, false, false, false, true)?;
+                    let parent = object.parent.ok_or_else(|| ScenarioError::Corrupt("sensor is missing parent".to_string()))?;
+                    validate_object_name(&parent)?;
+                    let half = object.half_angle_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing halfAngleDeg".to_string()))?;
+                    let az = object.az_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing azDeg".to_string()))?;
+                    let el = object.el_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing elDeg".to_string()))?;
+                    validate_sensor_angles(half, az, el)?;
+                    sensors.push(Sensor { name: object.name, parent, half_angle_deg: half, az_deg: az, el_deg: el, color: object.color });
+                }
+                other => return Err(ScenarioError::Corrupt(format!("unknown object kind {other}"))),
+            }
+        }
+        for sensor in &sensors {
+            if !satellites.iter().any(|object| object.name == sensor.parent) && !facilities.iter().any(|object| object.name == sensor.parent) {
+                return Err(ScenarioError::InvalidParent(sensor.parent.clone()));
+            }
+        }
+        Ok(Self {
+            name: file.name,
+            epoch,
+            start,
+            stop,
+            policy_id: file.policy_id,
+            policy_version: file.policy_version,
+            display: file.display,
+            satellites,
+            facilities,
+            targets,
+            sensors,
+        })
+    }
+
+    /// Save atomically: write a sibling temporary file, fsync, then rename over path.
     pub fn save_to_path(&self, path: &Path) -> Result<u64, ScenarioError> {
         validate_scenario_path(path)?;
         let bytes = self.to_json_bytes()?;
@@ -264,7 +789,7 @@ impl Scenario {
         if size > MAX_SCENARIO_BYTES {
             return Err(ScenarioError::TooLarge { size, limit: MAX_SCENARIO_BYTES });
         }
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         let name = path.file_name().ok_or_else(|| ScenarioError::PathEscape(path.display().to_string()))?;
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let temp = parent.join(format!(".{}.{}.tmp", name.to_string_lossy(), counter));
@@ -291,7 +816,7 @@ impl Scenario {
         Ok(size)
     }
 
-    /// Load a `.stkcraft` JSON document, rejecting oversized or path-escaping files.
+    /// Load a .stkcraft document, rejecting oversized or path-escaping files.
     pub fn load_from_path(path: &Path) -> Result<Self, ScenarioError> {
         validate_scenario_path(path)?;
         let metadata = fs::metadata(path)?;
@@ -308,7 +833,83 @@ impl Scenario {
     }
 }
 
-/// Object names are also tree path segments, so `/`, `\` and control characters are refused.
+fn object_info_sensor(sensor: &Sensor) -> ObjectInfo {
+    ObjectInfo { name: sensor.name.clone(), kind: ObjectKind::Sensor, parent: Some(sensor.parent.clone()), color: sensor.color }
+}
+
+fn reject_fields(
+    object: &ObjectFile,
+    satellite: bool,
+    ground: bool,
+    target: bool,
+    _legacy_satellite: bool,
+    sensor: bool,
+) -> Result<(), ScenarioError> {
+    let unexpected_ground = !ground && !target && (object.lat_deg.is_some() || object.lon_deg.is_some() || object.height_km.is_some());
+    let unexpected_tle = !satellite && object.tle.is_some();
+    let unexpected_parent = !sensor && object.parent.is_some();
+    let unexpected_angles = !sensor && (object.half_angle_deg.is_some() || object.az_deg.is_some() || object.el_deg.is_some());
+    if unexpected_ground || unexpected_tle || unexpected_parent || unexpected_angles {
+        Err(ScenarioError::Corrupt(format!("unexpected field for object {}", object.name)))
+    } else {
+        Ok(())
+    }
+}
+
+fn ground_fields(object: &ObjectFile) -> Result<(f64, f64, f64), ScenarioError> {
+    let lat = object.lat_deg.ok_or_else(|| ScenarioError::Corrupt("ground object is missing latDeg".to_string()))?;
+    let lon = object.lon_deg.ok_or_else(|| ScenarioError::Corrupt("ground object is missing lonDeg".to_string()))?;
+    let height = object.height_km.ok_or_else(|| ScenarioError::Corrupt("ground object is missing heightKm".to_string()))?;
+    Ok((lat, lon, height))
+}
+
+fn validate_ground_position(lat_deg: f64, lon_deg: f64, height_km: f64) -> Result<(), ScenarioError> {
+    if !lat_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
+        return Err(ScenarioError::InvalidValue("latitude must be finite and in [-90, 90]".to_string()));
+    }
+    if !lon_deg.is_finite() || !(-180.0..=180.0).contains(&lon_deg) {
+        return Err(ScenarioError::InvalidValue("longitude must be finite and in [-180, 180]".to_string()));
+    }
+    if !height_km.is_finite() || !(-1.0..=100_000.0).contains(&height_km) {
+        return Err(ScenarioError::InvalidValue("height must be finite and in [-1, 100000] km".to_string()));
+    }
+    Ok(())
+}
+
+fn validate_sensor_angles(half_angle_deg: f64, az_deg: f64, el_deg: f64) -> Result<(), ScenarioError> {
+    if !half_angle_deg.is_finite() || !(0.0..=180.0).contains(&half_angle_deg) || half_angle_deg == 0.0 {
+        return Err(ScenarioError::InvalidValue("half angle must be finite and in (0, 180]".to_string()));
+    }
+    if !az_deg.is_finite() || !(-360.0..=360.0).contains(&az_deg) {
+        return Err(ScenarioError::InvalidValue("azimuth must be finite and in [-360, 360]".to_string()));
+    }
+    if !el_deg.is_finite() || !(-90.0..=90.0).contains(&el_deg) {
+        return Err(ScenarioError::InvalidValue("elevation must be finite and in [-90, 90]".to_string()));
+    }
+    Ok(())
+}
+
+fn validate_scenario_times(epoch: TaiSeconds, start: TaiSeconds, stop: TaiSeconds) -> Result<(), ScenarioError> {
+    if !epoch.0.is_finite() || !start.0.is_finite() || !stop.0.is_finite() {
+        return Err(ScenarioError::Corrupt("scenario time is not finite".to_string()));
+    }
+    if start.0 > stop.0 {
+        return Err(ScenarioError::Corrupt("scenario start is after stop".to_string()));
+    }
+    Ok(())
+}
+
+fn validate_policy(policy_id: &str, policy_version: u32) -> Result<(), ScenarioError> {
+    if policy_id.trim().is_empty() || policy_id.chars().count() > MAX_POLICY_ID_CHARS || policy_id.chars().any(char::is_control) {
+        return Err(ScenarioError::Corrupt("invalid policy id".to_string()));
+    }
+    if policy_version == 0 {
+        return Err(ScenarioError::Corrupt("policy version must be positive".to_string()));
+    }
+    Ok(())
+}
+
+/// Object names are also tree path segments, so slash, backslash and control characters are refused.
 pub fn validate_object_name(name: &str) -> Result<(), ScenarioError> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.chars().count() > MAX_OBJECT_NAME_CHARS {
@@ -317,13 +918,13 @@ pub fn validate_object_name(name: &str) -> Result<(), ScenarioError> {
     if trimmed != name || name == "." || name == ".." {
         return Err(ScenarioError::InvalidName(name.to_string()));
     }
-    if name.chars().any(|c| c.is_control() || c == '/' || c == '\\') {
+    if name.chars().any(|character| character.is_control() || character == '/' || character == '\\') {
         return Err(ScenarioError::InvalidName(name.to_string()));
     }
     Ok(())
 }
 
-/// Reject empty, unnamed and `..`-containing paths before any file is touched.
+/// Reject empty, unnamed and parent-directory paths before any file is touched.
 pub fn validate_scenario_path(path: &Path) -> Result<(), ScenarioError> {
     if path.as_os_str().is_empty() || path.file_name().is_none() {
         return Err(ScenarioError::PathEscape(path.display().to_string()));
@@ -343,8 +944,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_dir() -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("stkcraft-scenario-test-{}-{}", std::process::id(), TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let dir = std::env::temp_dir().join(format!("stkcraft-scenario-m1-{}-{}", std::process::id(), TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -357,120 +957,180 @@ mod tests {
         "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"
     }
 
-    #[test]
-    fn sample_has_objects() {
-        let s = Scenario::sample();
-        assert!(!s.satellites.is_empty());
-        assert!(s.state_eci(&s.object_names()[0], 0.0).is_ok());
+    fn sample_with_all() -> Scenario {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("STATION", 10.0, 20.0, 0.5, Some([1, 2, 3])).unwrap();
+        scenario.add_target("TARGET-1", -10.0, 30.0, 0.1, None).unwrap();
+        scenario.add_sensor("SENSOR-1", "STATION", 45.0, 10.0, 5.0, Some([4, 5, 6])).unwrap();
+        scenario
     }
 
     #[test]
-    fn unknown_object_is_an_error() {
-        let s = Scenario::sample();
-        assert!(s.state_eci("nope", 0.0).is_err());
+    fn sample_has_objects_and_policy() {
+        let scenario = Scenario::sample();
+        assert!(!scenario.satellites.is_empty());
+        assert!(!scenario.policy_id.is_empty());
+        assert_eq!(scenario.policy_version, SCENARIO_POLICY_VERSION);
+        assert_eq!(scenario.display, DisplaySettings::default());
     }
 
     #[test]
-    fn add_and_remove_satellite() {
-        let mut s = Scenario::sample();
-        let before = s.satellites.len();
-        s.add_satellite("TEST-1", l1(), l2(), Some([1, 2, 3])).unwrap();
-        assert_eq!(s.satellites.len(), before + 1);
-        assert_eq!(s.satellite("TEST-1").unwrap().color, [1, 2, 3]);
-        s.remove_satellite("TEST-1").unwrap();
-        assert_eq!(s.satellites.len(), before);
-        assert!(s.remove_satellite("TEST-1").is_err());
+    fn object_tree_has_kinds_and_parents() {
+        let scenario = sample_with_all();
+        let objects = scenario.objects();
+        let kinds: Vec<ObjectKind> = objects.iter().map(|object| object.kind()).collect();
+        assert_eq!(kinds.first(), Some(&ObjectKind::Satellite));
+        assert!(kinds.contains(&ObjectKind::Facility));
+        assert!(kinds.contains(&ObjectKind::Target));
+        assert!(kinds.contains(&ObjectKind::Sensor));
+        let sensor = scenario.object("SENSOR-1").expect("sensor");
+        assert_eq!(sensor.kind(), ObjectKind::Sensor);
+        assert_eq!(sensor.parent(), Some("STATION"));
+        assert!(scenario.object("NOPE").is_none());
+        assert_eq!(scenario.total_objects(), objects.len());
     }
 
     #[test]
-    fn duplicate_and_unsafe_names_are_rejected() {
-        let mut s = Scenario::sample();
-        s.add_satellite("TEST-2", l1(), l2(), None).unwrap();
-        assert!(matches!(s.add_satellite("TEST-2", l1(), l2(), None), Err(ScenarioError::DuplicateObject(_))));
-        for name in ["", "  ", "a/b", "a\\b", "..", "a\u{7}b"] {
-            assert!(s.add_satellite(name, l1(), l2(), None).is_err(), "name {name:?} must be rejected");
-        }
+    fn add_rename_remove_and_parent_updates() {
+        let mut scenario = sample_with_all();
+        scenario.rename_object("STATION", "STATION-2").unwrap();
+        assert_eq!(scenario.object("SENSOR-1").and_then(|object| object.parent()), Some("STATION-2"));
+        assert!(scenario.object("STATION").is_none());
+        assert!(matches!(scenario.rename_object("TARGET-1", "STATION-2"), Err(ScenarioError::DuplicateObject(_))));
+
+        let removed = scenario.remove_object("STATION-2").unwrap();
+        let names: Vec<&str> = removed.iter().map(|object| object.name.as_str()).collect();
+        assert_eq!(names.first(), Some(&"STATION-2"));
+        assert!(names.contains(&"SENSOR-1"));
+        assert!(scenario.object("STATION-2").is_none());
+        assert!(scenario.object("SENSOR-1").is_none());
+        assert!(scenario.remove_object("STATION-2").is_err());
     }
 
     #[test]
-    fn json_round_trip() {
-        let s = Scenario::sample();
-        let bytes = s.to_json_bytes().unwrap();
+    fn unique_names_and_hostile_values_are_rejected() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("FAC", 0.0, 0.0, 0.0, None).unwrap();
+        assert!(matches!(scenario.add_target("FAC", 0.0, 0.0, 0.0, None), Err(ScenarioError::DuplicateObject(_))));
+        assert!(scenario.add_facility("BAD-LAT", 91.0, 0.0, 0.0, None).is_err());
+        assert!(scenario.add_facility("BAD-LON", 0.0, 181.0, 0.0, None).is_err());
+        assert!(scenario.add_facility("BAD-H", 0.0, 0.0, f64::NAN, None).is_err());
+        assert!(scenario.add_sensor("S1", "NOPE", 10.0, 0.0, 0.0, None).is_err());
+        assert!(scenario.add_sensor("S2", "FAC", 0.0, 0.0, 0.0, None).is_err());
+        assert!(scenario.add_sensor("S3", "FAC", 181.0, 0.0, 0.0, None).is_err());
+        assert!(scenario.add_target("T1", 0.0, 0.0, 1.0, None).is_ok());
+        assert!(scenario.add_sensor("S4", "T1", 10.0, 0.0, 0.0, None).is_err());
+        assert!(scenario.add_target("BAD/NAME", 0.0, 0.0, 0.0, None).is_err());
+    }
+
+    #[test]
+    fn v2_round_trip_preserves_objects_and_settings() {
+        let mut scenario = sample_with_all();
+        scenario.display.length_unit = LengthUnit::Mi;
+        scenario.display.time_format = TimeFormat::Jd;
+        scenario.policy_id = "TEST-POLICY".to_string();
+        scenario.policy_version = 7;
+        let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":1"));
+        assert!(text.contains("\"schemaVersion\":2"));
+        assert!(text.contains("\"objects\""));
+        assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
-        assert_eq!(back.name, s.name);
-        assert_eq!(back.satellites.len(), s.satellites.len());
-        assert_eq!(back.satellites[0].color, s.satellites[0].color);
-        assert!((back.satellites[0].tle.inclination_deg - s.satellites[0].tle.inclination_deg).abs() < 1e-12);
+        assert_eq!(back.total_objects(), scenario.total_objects());
+        assert_eq!(back.display, scenario.display);
+        assert_eq!(back.policy_id, "TEST-POLICY");
+        assert_eq!(back.policy_version, 7);
+        assert_eq!(back.object("SENSOR-1").and_then(|object| object.parent()), Some("STATION"));
+        assert_eq!(back.object("STATION").map(|object| object.color()), Some([1, 2, 3]));
     }
 
     #[test]
-    fn save_and_load_file() {
+    fn v1_file_is_migrated_to_v2() {
+        let v1 = format!(
+            "{{\"schemaVersion\":1,\"name\":\"Legacy\",\"epochTai\":0.0,\"startTai\":0.0,\"stopTai\":60.0,\"satellites\":[{{\"name\":\"LEGACY-SAT\",\"color\":[1,2,3],\"tle\":[\"{}\",\"{}\"]}}]}}",
+            l1(),
+            l2()
+        );
+        let scenario = Scenario::from_json_bytes(v1.as_bytes()).unwrap();
+        assert_eq!(scenario.name, "Legacy");
+        assert_eq!(scenario.satellites.len(), 1);
+        assert_eq!(scenario.policy_version, SCENARIO_POLICY_VERSION);
+        assert_eq!(scenario.display, DisplaySettings::default());
+        let v2 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        assert!(v2.contains("\"schemaVersion\":2"));
+        assert!(v2.contains("\"kind\":\"satellite\""));
+    }
+
+    #[test]
+    fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
+        let scenario = sample_with_all();
+        let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        let unsupported = text.replace("\"schemaVersion\":2", "\"schemaVersion\":99");
+        assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
+
+        let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
+        assert!(matches!(Scenario::from_json_bytes(unknown_top.as_bytes()), Err(ScenarioError::Corrupt(_))));
+
+        let unknown_kind = text.replace("\"kind\":\"facility\"", "\"kind\":\"ufo\"");
+        assert!(matches!(Scenario::from_json_bytes(unknown_kind.as_bytes()), Err(ScenarioError::Corrupt(_))));
+
+        let unknown_field = text.replace("\"kind\":\"facility\",", "\"kind\":\"facility\",\"evil\":true,");
+        assert!(matches!(Scenario::from_json_bytes(unknown_field.as_bytes()), Err(ScenarioError::Corrupt(_))));
+    }
+
+    #[test]
+    fn v2_parent_and_range_validation() {
+        let scenario = sample_with_all();
+        let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        let missing_parent = text.replace("\"parent\":\"STATION\"", "\"parent\":\"NOPE\"");
+        assert!(matches!(Scenario::from_json_bytes(missing_parent.as_bytes()), Err(ScenarioError::InvalidParent(_))));
+
+        let bad_lat = text.replace("\"latDeg\":10.0", "\"latDeg\":100.0");
+        assert!(matches!(Scenario::from_json_bytes(bad_lat.as_bytes()), Err(ScenarioError::InvalidValue(_))));
+
+        let bad_policy = text.replace("\"policyVersion\":1", "\"policyVersion\":0");
+        assert!(matches!(Scenario::from_json_bytes(bad_policy.as_bytes()), Err(ScenarioError::Corrupt(_))));
+    }
+
+    #[test]
+    fn save_load_overwrite_and_path_escape() {
         let dir = temp_dir();
         let path = dir.join("mission.stkcraft");
-        let s = Scenario::sample();
-        let size = s.save_to_path(&path).unwrap();
-        assert!(size > 0);
-        assert!(path.exists());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "temporary file must be removed");
-        let back = Scenario::load_from_path(&path).unwrap();
-        assert_eq!(back.name, s.name);
+        let scenario = sample_with_all();
+        scenario.save_to_path(&path).unwrap();
+        assert_eq!(Scenario::load_from_path(&path).unwrap().total_objects(), scenario.total_objects());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
-        // Saving over an existing file replaces its content and leaves no temporary sibling.
-        let mut updated = back;
-        updated.name = "Updated Scenario".to_string();
+        let mut updated = scenario.clone();
+        updated.name = "Updated".to_string();
         updated.save_to_path(&path).unwrap();
-        let reloaded = Scenario::load_from_path(&path).unwrap();
-        assert_eq!(reloaded.name, "Updated Scenario");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "temporary file must be removed after overwrite");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
+        assert_eq!(Scenario::load_from_path(&path).unwrap().name, "Updated");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
-    #[test]
-    fn path_escape_is_rejected() {
-        let dir = temp_dir();
         let escape = dir.join("..").join("escape.stkcraft");
-        let s = Scenario::sample();
-        assert!(matches!(s.save_to_path(&escape), Err(ScenarioError::PathEscape(_))));
+        assert!(matches!(scenario.save_to_path(&escape), Err(ScenarioError::PathEscape(_))));
         assert!(matches!(Scenario::load_from_path(&escape), Err(ScenarioError::PathEscape(_))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn oversized_file_is_rejected_before_parsing() {
+    fn oversized_and_corrupt_files_are_rejected() {
         let dir = temp_dir();
-        let path = dir.join("huge.stkcraft");
-        let file = File::create(&path).unwrap();
+        let huge = dir.join("huge.stkcraft");
+        let file = File::create(&huge).unwrap();
         file.set_len(MAX_SCENARIO_BYTES + 1).unwrap();
-        assert!(matches!(Scenario::load_from_path(&path), Err(ScenarioError::TooLarge { .. })));
+        assert!(matches!(Scenario::load_from_path(&huge), Err(ScenarioError::TooLarge { .. })));
+        assert!(matches!(Scenario::from_json_bytes(b"{not json"), Err(ScenarioError::Corrupt(_))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn corrupt_json_and_schema_are_rejected() {
-        assert!(matches!(Scenario::from_json_bytes(b"{not json"), Err(ScenarioError::Corrupt(_))));
-        let s = Scenario::sample();
-        let text = String::from_utf8(s.to_json_bytes().unwrap()).unwrap().replace("\"schemaVersion\":1", "\"schemaVersion\":999");
-        assert!(matches!(Scenario::from_json_bytes(text.as_bytes()), Err(ScenarioError::UnsupportedSchema(999))));
-    }
-
-    #[test]
-    fn duplicate_names_in_file_are_rejected() {
-        let json = format!(
-            "{{\"schemaVersion\":1,\"name\":\"bad\",\"epochTai\":0.0,\"startTai\":0.0,\"stopTai\":1.0,\"satellites\":[{{\"name\":\"A\",\"color\":[1,2,3],\"tle\":[\"{}\",\"{}\"]}},{{\"name\":\"A\",\"color\":[4,5,6],\"tle\":[\"{}\",\"{}\"]}}]}}",
-            l1(),
-            l2(),
-            l1(),
-            l2()
-        );
-        assert!(matches!(Scenario::from_json_bytes(json.as_bytes()), Err(ScenarioError::DuplicateObject(_))));
-    }
-
-    #[test]
-    fn unknown_fields_are_rejected() {
-        let s = Scenario::sample();
-        let text = String::from_utf8(s.to_json_bytes().unwrap()).unwrap().replacen("{", "{\"unknown\":true,", 1);
-        assert!(matches!(Scenario::from_json_bytes(text.as_bytes()), Err(ScenarioError::Corrupt(_))));
+    fn length_unit_conversion_is_consistent() {
+        assert_eq!(LengthUnit::Km.from_km(1000.0), 1000.0);
+        assert!((LengthUnit::Mi.from_km(1000.0) - 621.371_192).abs() < 1e-6);
+        assert!((LengthUnit::Nm.from_km(1000.0) - 539.956_803).abs() < 1e-6);
+        assert_eq!(LengthUnit::Km.symbol(), "km");
+        assert_eq!(LengthUnit::Mi.symbol(), "mi");
+        assert_eq!(LengthUnit::Nm.symbol(), "nm");
     }
 }

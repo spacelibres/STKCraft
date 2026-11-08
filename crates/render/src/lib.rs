@@ -7,6 +7,7 @@ use std::path::Path;
 use image::{Rgba, RgbaImage};
 use stkcraft_math::Vec3;
 use stkcraft_scenario::Scenario;
+use stkcraft_time::TaiSeconds;
 use thiserror::Error;
 
 pub const EARTH_RADIUS_KM: f64 = 6378.137;
@@ -159,6 +160,206 @@ fn orbit_track(scenario: &Scenario, sat_index: usize, minutes: f64, camera: Came
     Some(Line { points, color: sat.color, width: 1.4 })
 }
 
+fn time_at(scenario: &Scenario, minutes: f64) -> TaiSeconds {
+    TaiSeconds(scenario.epoch.0 + minutes * 60.0)
+}
+
+fn ground_icrf(lat_deg: f64, lon_deg: f64, height_km: f64, t: TaiSeconds) -> Vec3 {
+    let ecef = stkcraft_frames::geodetic_to_ecef(lat_deg.to_radians(), lon_deg.to_radians(), height_km);
+    stkcraft_frames::ecef_to_icrf(ecef, t)
+}
+
+fn enu_basis(lat_deg: f64, lon_deg: f64, t: TaiSeconds) -> (Vec3, Vec3, Vec3) {
+    let lat = lat_deg.to_radians();
+    let lon = lon_deg.to_radians();
+    let east = Vec3::new(-lon.sin(), lon.cos(), 0.0);
+    let north = Vec3::new(-lat.sin() * lon.cos(), -lat.sin() * lon.sin(), lat.cos());
+    let up = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
+    (stkcraft_frames::ecef_to_icrf(east, t), stkcraft_frames::ecef_to_icrf(north, t), stkcraft_frames::ecef_to_icrf(up, t))
+}
+
+fn sensor_direction(lat_deg: f64, lon_deg: f64, az_deg: f64, el_deg: f64, t: TaiSeconds) -> Vec3 {
+    let az = az_deg.to_radians();
+    let el = el_deg.to_radians();
+    let (east, north, up) = enu_basis(lat_deg, lon_deg, t);
+    let direction = east * (az.sin() * el.cos()) + north * (az.cos() * el.cos()) + up * el.sin();
+    direction.normalized().unwrap_or(up)
+}
+
+fn satellite_subpoint(scenario: &Scenario, name: &str, minutes: f64) -> Option<(f64, f64, Vec3)> {
+    let satellite = scenario.satellites.iter().find(|satellite| satellite.name == name)?;
+    let position = satellite.tle.position_eci(minutes).ok()?;
+    let t = time_at(scenario, minutes);
+    let ecef = stkcraft_frames::icrf_to_ecef(position, t);
+    let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(ecef);
+    Some((lat.to_degrees(), lon.to_degrees(), position))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sensor_fov_3d(
+    scene: &mut Scene,
+    scenario: &Scenario,
+    sensor: &stkcraft_scenario::Sensor,
+    minutes: f64,
+    camera: Camera,
+    width: u32,
+    height: u32,
+    scale: f64,
+) {
+    let facility = scenario.facilities.iter().find(|facility| facility.name == sensor.parent);
+    let (lat, lon, origin) = if let Some(facility) = facility {
+        (facility.lat_deg, facility.lon_deg, ground_icrf(facility.lat_deg, facility.lon_deg, facility.height_km, time_at(scenario, minutes)))
+    } else if let Some((lat, lon, position)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
+        (lat, lon, position)
+    } else {
+        return;
+    };
+    let t = time_at(scenario, minutes);
+    let length = if facility.is_some() { 900.0 } else { 1500.0 };
+    let half = sensor.half_angle_deg.clamp(0.0, 90.0);
+    let steps = 8;
+    let mut arc = Vec::new();
+    for i in 0..=steps {
+        let az = sensor.az_deg - half + 2.0 * half * f64::from(i) / f64::from(steps);
+        let direction = sensor_direction(lat, lon, az, sensor.el_deg, t);
+        let end = origin + direction * length;
+        let (x, y, _) = project(end, camera, width, height, scale);
+        arc.push((x, y));
+    }
+    scene.lines.push(Line { points: arc, color: sensor.color, width: 1.0 });
+    let (ox, oy, _) = project(origin, camera, width, height, scale);
+    scene.points.push(Point { x: ox, y: oy, radius: 2.5, color: sensor.color });
+    scene.labels.push(Label { x: ox + 6.0, y: oy + 8.0, text: sensor.name.clone(), color: sensor.color });
+}
+
+fn ground_objects_3d(scene: &mut Scene, scenario: &Scenario, minutes: f64, camera: Camera, width: u32, height: u32, scale: f64) {
+    let t = time_at(scenario, minutes);
+    for facility in &scenario.facilities {
+        let p = ground_icrf(facility.lat_deg, facility.lon_deg, facility.height_km, t);
+        let (x, y, _) = project(p, camera, width, height, scale);
+        scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
+        scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: facility.name.clone(), color: facility.color });
+    }
+    for target in &scenario.targets {
+        let p = ground_icrf(target.lat_deg, target.lon_deg, target.height_km, t);
+        let (x, y, _) = project(p, camera, width, height, scale);
+        scene.points.push(Point { x, y, radius: 3.5, color: target.color });
+        scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: target.name.clone(), color: target.color });
+    }
+    for sensor in &scenario.sensors {
+        sensor_fov_3d(scene, scenario, sensor, minutes, camera, width, height, scale);
+    }
+}
+
+fn destination(lat: f64, lon: f64, bearing_deg: f64, radius_deg: f64) -> (f64, f64) {
+    let bearing = bearing_deg.to_radians();
+    let radius = radius_deg.to_radians();
+    let (slat, clat) = lat.sin_cos();
+    let (sr, cr) = radius.sin_cos();
+    let lat2 = (slat * cr + clat * sr * bearing.cos()).clamp(-1.0, 1.0).asin();
+    let lon2 = lon + (bearing.sin() * sr * clat).atan2(cr - slat * lat2.sin());
+    (lat2, lon2)
+}
+
+fn sensor_fov_2d(scene: &mut Scene, scenario: &Scenario, sensor: &stkcraft_scenario::Sensor, minutes: f64, width: u32, height: u32) {
+    let facility = scenario.facilities.iter().find(|facility| facility.name == sensor.parent);
+    let (lat_deg, lon_deg) = if let Some(facility) = facility {
+        (facility.lat_deg, facility.lon_deg)
+    } else if let Some((lat, lon, _)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
+        (lat, lon)
+    } else {
+        return;
+    };
+    let origin = map_position(lat_deg.to_radians(), lon_deg.to_radians(), width, height);
+    let half = sensor.half_angle_deg.clamp(0.0, 90.0);
+    let span = (half / 2.0).clamp(4.0, 14.0);
+    let steps = 8;
+    let mut arc = Vec::new();
+    for i in 0..=steps {
+        let az = sensor.az_deg - half + 2.0 * half * f64::from(i) / f64::from(steps);
+        let (lat, lon) = destination(lat_deg.to_radians(), lon_deg.to_radians(), az, span);
+        arc.push(map_position(lat, lon, width, height));
+    }
+    scene.lines.push(Line { points: vec![origin, arc.first().copied().unwrap_or(origin)], color: sensor.color, width: 1.0 });
+    scene.lines.push(Line { points: vec![origin, arc.last().copied().unwrap_or(origin)], color: sensor.color, width: 1.0 });
+    scene.lines.push(Line { points: arc, color: sensor.color, width: 1.0 });
+    scene.points.push(Point { x: origin.0, y: origin.1, radius: 2.5, color: sensor.color });
+    scene.labels.push(Label { x: origin.0 + 6.0, y: origin.1 + 8.0, text: sensor.name.clone(), color: sensor.color });
+}
+
+fn ground_objects_2d(scene: &mut Scene, scenario: &Scenario, minutes: f64, width: u32, height: u32) {
+    for facility in &scenario.facilities {
+        let (x, y) = map_position(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), width, height);
+        scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
+        scene.labels.push(Label { x: x + 6.0, y: y - 6.0, text: facility.name.clone(), color: facility.color });
+    }
+    for target in &scenario.targets {
+        let (x, y) = map_position(target.lat_deg.to_radians(), target.lon_deg.to_radians(), width, height);
+        scene.points.push(Point { x, y, radius: 3.5, color: target.color });
+        scene.labels.push(Label { x: x + 6.0, y: y - 6.0, text: target.name.clone(), color: target.color });
+    }
+    for sensor in &scenario.sensors {
+        sensor_fov_2d(scene, scenario, sensor, minutes, width, height);
+    }
+}
+
+/// Screen position of any object (satellite, facility, target, or sensor parent) in the 3D view.
+pub fn object_screen_position(scenario: &Scenario, name: &str, minutes: f64, camera: Camera, width: u32, height: u32) -> Option<(f32, f32)> {
+    let scale = f64::from(width.min(height)) * 0.45 / (EARTH_RADIUS_KM * 6.0);
+    if let Some(satellite) = scenario.satellites.iter().find(|satellite| satellite.name == name) {
+        let position = satellite.tle.position_eci(minutes).ok()?;
+        let (x, y, _) = project(position, camera, width, height, scale);
+        return Some((x, y));
+    }
+    if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == name) {
+        let p = ground_icrf(facility.lat_deg, facility.lon_deg, facility.height_km, time_at(scenario, minutes));
+        let (x, y, _) = project(p, camera, width, height, scale);
+        return Some((x, y));
+    }
+    if let Some(target) = scenario.targets.iter().find(|target| target.name == name) {
+        let p = ground_icrf(target.lat_deg, target.lon_deg, target.height_km, time_at(scenario, minutes));
+        let (x, y, _) = project(p, camera, width, height, scale);
+        return Some((x, y));
+    }
+    if let Some(sensor) = scenario.sensors.iter().find(|sensor| sensor.name == name) {
+        if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == sensor.parent) {
+            let p = ground_icrf(facility.lat_deg, facility.lon_deg, facility.height_km, time_at(scenario, minutes));
+            let (x, y, _) = project(p, camera, width, height, scale);
+            return Some((x, y));
+        }
+        if let Some((_, _, position)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
+            let (x, y, _) = project(position, camera, width, height, scale);
+            return Some((x, y));
+        }
+    }
+    None
+}
+
+/// Screen position of any object in the 2D map view.
+pub fn map_object_position(scenario: &Scenario, name: &str, minutes: f64, width: u32, height: u32) -> Option<(f32, f32)> {
+    if let Some(satellite) = scenario.satellites.iter().find(|satellite| satellite.name == name) {
+        let position = satellite.tle.position_eci(minutes).ok()?;
+        let ecef = stkcraft_frames::icrf_to_ecef(position, time_at(scenario, minutes));
+        let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(ecef);
+        return Some(map_position(lat, lon, width, height));
+    }
+    if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == name) {
+        return Some(map_position(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), width, height));
+    }
+    if let Some(target) = scenario.targets.iter().find(|target| target.name == name) {
+        return Some(map_position(target.lat_deg.to_radians(), target.lon_deg.to_radians(), width, height));
+    }
+    if let Some(sensor) = scenario.sensors.iter().find(|sensor| sensor.name == name) {
+        if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == sensor.parent) {
+            return Some(map_position(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), width, height));
+        }
+        if let Some((lat, lon, _)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
+            return Some(map_position(lat.to_radians(), lon.to_radians(), width, height));
+        }
+    }
+    None
+}
+
 /// Build a 3D scene with the default camera.
 pub fn build_scene(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
     build_scene_with_camera(scenario, minutes, Camera::default(), width, height)
@@ -192,6 +393,7 @@ pub fn build_scene_with_camera(scenario: &Scenario, minutes: f64, camera: Camera
             scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: sat.name.clone(), color: sat.color });
         }
     }
+    ground_objects_3d(&mut scene, scenario, minutes, camera, width, height, scale);
     scene
 }
 
@@ -241,6 +443,7 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
             scene.labels.push(Label { x: x + 6.0, y: y - 6.0, text: sat.name.clone(), color: sat.color });
         }
     }
+    ground_objects_2d(&mut scene, scenario, minutes, width, height);
     scene
 }
 
@@ -380,6 +583,28 @@ mod tests {
         assert!(scene.labels.len() > 10);
         let (x, y) = map_position(0.0, 0.0, 800, 400);
         assert!((x - 400.0).abs() < 0.5 && (y - 200.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn ground_objects_and_sensor_fov_render() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("STATION", 28.5, -80.6, 0.02, None).unwrap();
+        scenario.add_target("TARGET-1", 35.0, -120.0, 0.0, None).unwrap();
+        scenario.add_sensor("STATION-SENSOR", "STATION", 30.0, 45.0, 10.0, None).unwrap();
+        let scene = build_scene(&scenario, 0.0, 800, 600);
+        assert!(scene.points.len() >= scenario.total_objects());
+        assert!(scene.labels.len() >= scenario.total_objects());
+        let base = build_scene(&Scenario::sample(), 0.0, 800, 600);
+        assert!(scene.lines.len() > base.lines.len());
+        for name in ["STATION", "TARGET-1", "STATION-SENSOR", "ISS (ZARYA)"] {
+            assert!(object_screen_position(&scenario, name, 0.0, Camera::default(), 800, 600).is_some());
+        }
+        let map = build_map(&scenario, 0.0, 800, 400);
+        assert!(map.points.len() >= scenario.total_objects());
+        assert!(map.labels.len() >= scenario.total_objects());
+        for name in ["STATION", "TARGET-1", "STATION-SENSOR", "ISS (ZARYA)"] {
+            assert!(map_object_position(&scenario, name, 0.0, 800, 400).is_some());
+        }
     }
 
     #[test]
