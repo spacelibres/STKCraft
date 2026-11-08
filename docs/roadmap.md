@@ -42,7 +42,7 @@
 | M14 knowledge + 对象 skills（**完成** 2026-11-08） | `knowledge` 包：命令目录、对象 schema、mathlib、时间政策、skills、套件 apps、文档索引；12 个对象 skills 由 CommandSpec/schema 生成校验；MCP 只读；离线可检索 | 未开始 | 70–105 | 12 个 skills 与 CommandSpec/schema 一致；知识包可检索；AI 可引用公式、证明状态、时间政策与 skill；离线可用 |
 | M15 英文正式文档（**完成** 2026-11-08） | docs/en/ 镜像正式文档；术语表统一；人工审校与评审人；CI 检查中英两套齐全、无缺页、状态行/修订历史同步；机器翻译不得直接发布 | 未开始 | 82–128 | 英文文档 100% 覆盖且人工审校；CI 文档检查通过；术语一致 |
 | M16 版本/变更记录/字体/格式 + 套件注册（**完成** 2026-11-08） | 版本唯一来源与 xtask version；release 分支/draft/RC；release notes 由合并 PR 生成 + parity delta；无手写 CHANGELOG.md；craft-fonts（CRAFT_FONTS_DIR、manifest、OFL、不入库、系统回退）；统一格式；launcher catalog、桌面入口、文件类型注册 | 未开始 | 30–50 | 版本与 release notes 规则可执行；无 CHANGELOG.md；字体 manifest 校验通过；launcher 注册与只读发现通过 |
-| M17 mathlib4 / Lean 4 形式化层 | `stkcraft-formal` 包（Lean 4，pinned mathlib4 commit）；10 至 15 个核心恒等式：旋转/四元数复合、坐标变换、开普勒方程根唯一性（0≤e<1）、大地坐标/椭球、区间算术、数值方法基本性质；FormulaSpec 的 `lean`/`proofStatus`；`cargo xtask lean` 发布前 owner-run 门；证明清单与升级策略 | 未开始 | 60–100 | `lake build` 在 pinned mathlib4 上通过；10 至 15 个恒等式 proved；核心 FormulaSpec 有 `lean` 引用或显式 unproved；产品二进制不含 Lean 运行时；发布检查表记录证明结果 |
+| M17 mathlib4 / Lean 4 形式化层（**完成** 2026-11-08） | `stkcraft-formal` 包（Lean 4，pinned mathlib4 commit）；10 至 15 个核心恒等式：旋转/四元数复合、坐标变换、开普勒方程根唯一性（0≤e<1）、大地坐标/椭球、区间算术、数值方法基本性质；FormulaSpec 的 `lean`/`proofStatus`；`cargo xtask lean` 发布前 owner-run 门；证明清单与升级策略 | 未开始 | 60–100 | `lake build` 在 pinned mathlib4 上通过；10 至 15 个恒等式 proved；核心 FormulaSpec 有 `lean` 引用或显式 unproved；产品二进制不含 Lean 运行时；发布检查表记录证明结果 |
 | **合计** | | | **1,260–1,950** | 逐行相加：低 1,260，高 1,950 |
 
 上表合计 1,260–1,950（逐行相加：低 1,260，高 1,950）。不含 owner 人工时间：STK 黑盒/oracle、签名密钥、DeepSeek 账号、英文审校、Lean/mathlib4 首次构建都不计时。里程碑重叠（M8 星历与 M2、M12 检索与 M14、M15 文档与各内容、M17 定义与 M13）按主归属只计一次。

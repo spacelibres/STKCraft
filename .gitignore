@@ -29,3 +29,6 @@ control-token-*.txt
 
 # Local renders and screenshots produced during development
 /dist/
+
+# Lean build artefacts
+/formal/.lake/

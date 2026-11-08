@@ -80,16 +80,32 @@ fn test() -> Result<()> {
 }
 
 fn lean() -> Result<()> {
-    let lake = Command::new("lake").arg("--version").output();
-    let Ok(output) = lake else {
-        return Err("Lean toolchain not installed: install elan and leanprover/lean4:v4.7.0, then run lake exe cache get/build".to_string());
+    let root = repo_root();
+    let local = root.join("dist/lean-4.7.0/lean-4.7.0-windows/bin");
+    let lake = if Command::new("lake").arg("--version").output().is_ok() {
+        PathBuf::from("lake")
+    } else if local.join("lake.exe").is_file() {
+        local.join("lake.exe")
+    } else {
+        return Err(
+            "Lean toolchain not installed: install elan and leanprover/lean4:v4.7.0, or place it in dist/lean-4.7.0/lean-4.7.0-windows".to_string()
+        );
     };
-    if !output.status.success() {
-        return Err("lake --version failed; check the Lean toolchain".to_string());
+    let mut path = local.to_string_lossy().to_string();
+    if let Ok(existing) = std::env::var("PATH") {
+        path = format!("{path};{existing}");
     }
-    let status = Command::new("lake").arg("build").current_dir(repo_root().join("formal")).status().map_err(|e| e.to_string())?;
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let status = Command::new(lake)
+        .arg("build")
+        .current_dir(root.join("formal"))
+        .env("PATH", &path)
+        .env(home, root.join("dist/home"))
+        .env("XDG_CACHE_HOME", root.join("dist/home/.cache"))
+        .status()
+        .map_err(|e| e.to_string())?;
     if status.success() {
-        println!("lean: ok");
+        println!("lean: ok (mathlib4 formal layer built)");
         Ok(())
     } else {
         Err("lake build failed".to_string())

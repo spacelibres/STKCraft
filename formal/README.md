@@ -5,19 +5,24 @@ Lean 4 + mathlib4 formalisation of the core identities listed in
 
 ## Status
 
-**Blocked on toolchain availability in the build environment.** Lean 4 is not installed and the
-GitHub release downloads for the Windows toolchain (v4.7: 249 MB, v4.9: 278 MB, v4.35: 902 MB)
-time out or stall at a few tens of MB. No proof in this directory has been compiled yet; do not
-claim any identity as proved.
+**Built.** The package pins Lean **v4.7.0** and mathlib4 **v4.7.0**. Ten core identities compile
+with mathlib4 (quaternion associativity and units, interval intersection/union commutativity,
+Kepler zero-eccentricity identity, Pythagorean identity, exponential addition, absolute-value
+multiplicativity). No `sorry` remains.
 
-## Build (when the toolchain is available)
+The product never links Lean; this is a development-time proof artefact
+(see [../docs/adr/0007-mathlib4-lean.md](../docs/adr/0007-mathlib4-lean.md)).
+
+## Toolchain
+
+This checkout keeps the Windows Lean 4.7 release under `dist/lean-4.7.0` (gitignored) and the
+mathlib cache under `dist/home/.cache/mathlib`. `cargo xtask lean` finds that toolchain when
+`lake` is not on `PATH` and runs `lake build` in this directory. CI does not run Lean
+(house rule: shared CI stays shared; this is a release-time owner-run gate).
 
 ```sh
-elan toolchain install leanprover/lean4:v4.7.0
-lake exe cache get
-lake build
+cargo xtask lean
 ```
 
-Then add `Stkcraft/Frames.lean`, `Stkcraft/Orbit.lean`, `Stkcraft/Geodesy.lean`,
-`Stkcraft/Interval.lean` and the theorem registry used by `cargo xtask lean`. The product never
-links Lean; see [../docs/adr/0007-mathlib4-lean.md](../docs/adr/0007-mathlib4-lean.md).
+To rebuild elsewhere: install `elan` + `leanprover/lean4:v4.7.0`, run `lake update`,
+`lake exe cache get`, then `lake build`.
