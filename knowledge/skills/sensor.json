@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.sensor",
+  "objectType": "Sensor",
+  "displayName": "Sensor",
+  "status": "available",
+  "parentTypes": [
+    "Satellite",
+    "Facility"
+  ],
+  "properties": [
+    {
+      "key": "fovType",
+      "valueType": "enum",
+      "required": true,
+      "description": "Field of view: conic/rectangular"
+    },
+    {
+      "key": "halfAngleDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Cone half angle"
+    },
+    {
+      "key": "boresightMode",
+      "valueType": "enum",
+      "required": false,
+      "description": "Boresight: fixed/tracking"
+    }
+  ],
+  "commands": [
+    {
+      "id": "object.create.sensor",
+      "label": "Create Sensor",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "report.generate",
+      "label": "Generate Report",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "report.chart",
+      "label": "Export Chart",
+      "readOnly": true,
+      "requiredParams": []
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "oneOf",
+      "fields": [
+        "halfAngleDeg",
+        "rectangularFov"
+      ],
+      "description": "FOV parameters depend on fovType"
+    }
+  ],
+  "formulas": [
+    {
+      "id": "sensor.fov.conic",
+      "role": "sensor"
+    }
+  ],
+  "docs": [
+    {
+      "title": "架构",
+      "path": "docs/architecture.md"
+    },
+    {
+      "title": "公式库",
+      "path": "docs/mathlib.md"
+    }
+  ],
+  "contentHash": "b5ed45b122f3"
+}

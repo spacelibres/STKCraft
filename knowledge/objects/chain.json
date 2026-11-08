@@ -1,0 +1,23 @@
+{
+  "objectType": "Chain",
+  "displayName": "Chain",
+  "status": "planned",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "nodes",
+      "valueType": "array",
+      "required": true,
+      "description": "Ordered chain nodes"
+    },
+    {
+      "key": "chainType",
+      "valueType": "enum",
+      "required": false,
+      "description": "Chain type"
+    }
+  ],
+  "constraints": []
+}

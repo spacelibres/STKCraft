@@ -62,7 +62,7 @@ Siblings with the same conventions: `../cadcraft` (AutoCAD-class), `../gridcraft
 `../wordcraft` (Word-class), `../pdfcraft` (Acrobat-class).
 
 ## Start every session here
-Read [`ROADMAP.md`](ROADMAP.md) and [`docs/gaps.md`](../gaps.md). `plan/` is an optional
+Read [`ROADMAP.md`](ROADMAP.md) and [`docs/gaps.md`](gaps.md). `plan/` is an optional
 gitignored notebook (status, execution notes, `plan/stk/*`). Do not ask for it and do not stop
 when it is absent. Licence choices stay inside the house-rules allowlist.
 
@@ -123,9 +123,9 @@ People plan missions with STKCraft; a crash loses a scenario. **This outranks fe
 STKCraft is **CCSDS-first** for navigation data. Implement from the local, read-only CCSDS corpus
 in `docs/ccsds_standards/` (496 standards documents) and cite document numbers; the corpus is a
 local reference, is not committed, and its index and checksums live in
-[`docs/ccsds-standards.md`](../ccsds-standards.md). Never paste standard text, tables or
+[`docs/ccsds-standards.md`](ccsds-standards.md). Never paste standard text, tables or
 examples into code, comments or docs: implement the semantics and write your own test messages.
-The applicability and conformance plan is [`docs/ccsds-parity.md`](../ccsds-parity.md).
+The applicability and conformance plan is [`docs/ccsds-parity.md`](ccsds-parity.md).
 
 - **CCSDS NDM family.** All external orbit/attitude/tracking exchange goes through
   `formats::ccsds` (ODM 502.0-B-3, ADM 504.0-B-2, TDM 503.0-B-2, NDM/XML 505.0-B-3, CDM,
@@ -229,7 +229,7 @@ Two V0.1.0 capabilities are user-data driven, so they get their own rules.
   properties recorded in the project file. Event times are refined to a documented tolerance.
 - **STK compatibility.** `.sc` import is read-only and best-effort in V0.1.0: map what is understood,
   list every unsupported item, never write back, never panic. Never claim STK parity without an oracle measurement recorded in
-  [`docs/target-app-parity.md`](../target-app-parity.md).
+  [`docs/target-app-parity.md`](target-app-parity.md).
 - **No invented data.** Accuracy that has not been measured is labelled `unverified` in the docs.
 - **Units.** Internal units are km, km/s, seconds and radians; display units are a scenario
   property. Never convert silently.

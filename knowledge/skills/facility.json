@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.facility",
+  "objectType": "Facility",
+  "displayName": "Facility",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Facility name"
+    },
+    {
+      "key": "latitude",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": true,
+      "description": "WGS84 geodetic latitude"
+    },
+    {
+      "key": "longitude",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": true,
+      "description": "WGS84 geodetic longitude"
+    },
+    {
+      "key": "height",
+      "valueType": "length",
+      "unit": "km",
+      "required": false,
+      "description": "Height above the ellipsoid"
+    }
+  ],
+  "commands": [
+    {
+      "id": "object.create.facility",
+      "label": "Create Facility",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "report.generate",
+      "label": "Generate Report",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "report.chart",
+      "label": "Export Chart",
+      "readOnly": true,
+      "requiredParams": []
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "range",
+      "fields": [
+        "latitude"
+      ],
+      "description": "Latitude in [-90, 90] deg"
+    },
+    {
+      "kind": "range",
+      "fields": [
+        "longitude"
+      ],
+      "description": "Longitude in [-180, 180] deg"
+    }
+  ],
+  "formulas": [
+    {
+      "id": "frames.geodetic.wgs84",
+      "role": "frames"
+    },
+    {
+      "id": "access.visibility.lineOfSight",
+      "role": "access"
+    }
+  ],
+  "docs": [
+    {
+      "title": "架构",
+      "path": "docs/architecture.md"
+    }
+  ],
+  "contentHash": "b9025305dacf"
+}

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.constellation",
+  "objectType": "Constellation",
+  "displayName": "Constellation",
+  "status": "planned",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "members",
+      "valueType": "array",
+      "required": true,
+      "description": "Satellite member paths"
+    },
+    {
+      "key": "includeInCoverage",
+      "valueType": "bool",
+      "required": false,
+      "description": "Include the constellation in coverage"
+    }
+  ],
+  "commands": [],
+  "constraints": [],
+  "formulas": [],
+  "docs": [
+    {
+      "title": "路线图",
+      "path": "docs/roadmap.md"
+    }
+  ],
+  "contentHash": "3a99dd0bb4ab"
+}

@@ -7,7 +7,7 @@
 <p align="center">
   场景、轨道、传感器、访问、覆盖与三维可视化，用开放的格式和可被 Agent 驱动的命令系统完成；用户可导入自有标准资料，内置 DeepSeek 助手。
   Windows、macOS、Linux 提供完整桌面构建；FreeBSD 与 WebAssembly（Web）在 V0.1.0 分别为实验与查看级。<br>
-  <i>当前状态：M12 AI（真实 DeepSeek provider 接线）与 M13 mathlib（18 条 public 公式+gate）完成；M14 knowledge 生成器、M15 英文文档首批 7 篇、M16 桌面注册片段已落地。</i>
+  <i>当前状态：M14 knowledge/skills 与 M16 桌面/套件注册完成；M15 英文文档 25 篇已落地（收尾中）；M17 Lean 工具链安装进行中。</i>
 </p>
 
 <p align="center">

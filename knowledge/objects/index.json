@@ -1,0 +1,95 @@
+[
+  {
+    "objectType": "Scenario",
+    "displayName": "Scenario",
+    "status": "available",
+    "parentTypes": []
+  },
+  {
+    "objectType": "Satellite",
+    "displayName": "Satellite",
+    "status": "available",
+    "parentTypes": [
+      "Scenario"
+    ]
+  },
+  {
+    "objectType": "Facility",
+    "displayName": "Facility",
+    "status": "available",
+    "parentTypes": [
+      "Scenario"
+    ]
+  },
+  {
+    "objectType": "Target",
+    "displayName": "Target",
+    "status": "available",
+    "parentTypes": [
+      "Scenario"
+    ]
+  },
+  {
+    "objectType": "AreaTarget",
+    "displayName": "Area Target",
+    "status": "available",
+    "parentTypes": [
+      "Scenario"
+    ]
+  },
+  {
+    "objectType": "Sensor",
+    "displayName": "Sensor",
+    "status": "available",
+    "parentTypes": [
+      "Satellite",
+      "Facility"
+    ]
+  },
+  {
+    "objectType": "Constellation",
+    "displayName": "Constellation",
+    "status": "planned",
+    "parentTypes": [
+      "Scenario"
+    ]
+  },
+  {
+    "objectType": "Chain",
+    "displayName": "Chain",
+    "status": "planned",
+    "parentTypes": [
+      "Scenario"
+    ]
+  },
+  {
+    "objectType": "Access",
+    "displayName": "Access",
+    "status": "available",
+    "parentTypes": []
+  },
+  {
+    "objectType": "Coverage",
+    "displayName": "Coverage",
+    "status": "placeholder",
+    "parentTypes": [
+      "Scenario"
+    ]
+  },
+  {
+    "objectType": "Planet",
+    "displayName": "Planet",
+    "status": "available",
+    "parentTypes": [
+      "Scenario"
+    ]
+  },
+  {
+    "objectType": "Star",
+    "displayName": "Star",
+    "status": "available",
+    "parentTypes": [
+      "Scenario"
+    ]
+  }
+]

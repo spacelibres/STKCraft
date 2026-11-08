@@ -150,6 +150,36 @@ enum Command {
         #[arg(long)]
         endpoint: Option<String>,
     },
+    /// Read-only knowledge pack: status, list, search, skill or system page; or write/check the pack.
+    Knowledge {
+        /// Knowledge output root (default: knowledge).
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
+        /// Print the pack status.
+        #[arg(long)]
+        status: bool,
+        /// List object skills.
+        #[arg(long)]
+        list: bool,
+        /// Search commands, objects, skills, formulas and docs.
+        #[arg(long)]
+        search: Option<String>,
+        /// Print one skill by object type or skill id.
+        #[arg(long)]
+        skill: Option<String>,
+        /// Print the system knowledge page (markdown).
+        #[arg(long)]
+        system: bool,
+        /// Generate and atomically write the knowledge/ pack.
+        #[arg(long)]
+        write: bool,
+        /// Check the knowledge/ pack against its sources.
+        #[arg(long)]
+        check: bool,
+        /// Maximum number of search hits.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
     /// MCP server (not part of M0).
     Mcp,
 }
@@ -184,6 +214,9 @@ fn main() -> Result<()> {
         }
         Command::Ai { standards, status, ask, consent, enable_mock, provider, enable_http, endpoint } => {
             run_ai(standards.as_deref(), status, ask.as_deref(), consent, enable_mock, provider.as_deref(), enable_http, endpoint.as_deref())
+        }
+        Command::Knowledge { root, status, list, search, skill, system, write, check, limit } => {
+            run_knowledge(root.as_deref(), status, list, search.as_deref(), skill.as_deref(), system, write, check, limit)
         }
         Command::Mcp => mcp(),
     }
@@ -350,7 +383,7 @@ fn run_kernel(
 }
 const MAX_MCP_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
-const MCP_TOOLS: [&str; 9] = [
+const MCP_TOOLS: [&str; 14] = [
     "scenario.sample",
     "scenario.new",
     "object.list",
@@ -360,6 +393,11 @@ const MCP_TOOLS: [&str; 9] = [
     "report.generate",
     "kernel.list",
     "kernel.state",
+    "knowledge.status",
+    "knowledge.list",
+    "knowledge.search",
+    "knowledge.skill",
+    "knowledge.system",
 ];
 
 fn mcp_tools() -> Value {
@@ -455,6 +493,39 @@ fn mcp_tools() -> Value {
                 },
                 "required": ["target", "et"]
             }
+        },
+        {
+            "name": "knowledge.status",
+            "description": "Read the versioned knowledge pack status and counts.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "knowledge.list",
+            "description": "List the 12 object skills in the knowledge pack.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "knowledge.search",
+            "description": "Search commands, objects, skills, formulas and docs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "knowledge.skill",
+            "description": "Read one object skill by object type or skill id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "knowledge.system",
+            "description": "Read the system knowledge markdown page.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         }
     ])
 }
@@ -490,6 +561,40 @@ fn mcp_tools_call(id: Value, params: Option<&Value>, engine: &mut Engine) -> Val
     }
 }
 
+fn mcp_resources_list() -> Value {
+    serde_json::json!({
+        "resources": [{
+            "uri": "stkcraft://knowledge/system",
+            "name": "STKCraft system knowledge",
+            "description": "Versioned knowledge pack summary, read-only.",
+            "mimeType": "text/markdown"
+        }]
+    })
+}
+
+fn mcp_resource_read(id: Value, params: Option<&Value>, engine: &mut Engine) -> Value {
+    let uri = params.and_then(|params| params.get("uri")).and_then(Value::as_str).unwrap_or_default();
+    if uri != "stkcraft://knowledge/system" {
+        return mcp_error(id, -32602, format!("unknown resource uri {uri}"));
+    }
+    match engine.execute("knowledge.system", &Value::Null) {
+        Ok(result) => {
+            let text = result.get("markdown").and_then(Value::as_str).unwrap_or_default().to_string();
+            mcp_success(
+                id,
+                serde_json::json!({
+                    "contents": [{
+                        "uri": "stkcraft://knowledge/system",
+                        "mimeType": "text/markdown",
+                        "text": text
+                    }]
+                }),
+            )
+        }
+        Err(error) => mcp_error(id, -32603, error.to_string()),
+    }
+}
+
 fn mcp_handle(line: &str, engine: &mut Engine) -> Option<Value> {
     let request: Value = match serde_json::from_str(line) {
         Ok(value) => value,
@@ -512,13 +617,15 @@ fn mcp_handle(line: &str, engine: &mut Engine) -> Option<Value> {
             id,
             serde_json::json!({
                 "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}},
                 "serverInfo": {"name": "stkcraft-cli", "version": env!("CARGO_PKG_VERSION")}
             }),
         ),
         "ping" => mcp_success(id, serde_json::json!({})),
         "tools/list" => mcp_success(id, serde_json::json!({"tools": mcp_tools()})),
         "tools/call" => mcp_tools_call(id, object.get("params"), engine),
+        "resources/list" => mcp_success(id, mcp_resources_list()),
+        "resources/read" => mcp_resource_read(id, object.get("params"), engine),
         other => mcp_error(id, -32601, format!("method not found: {other}")),
     };
     Some(response)
@@ -659,6 +766,76 @@ fn run_ai(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_knowledge(
+    root: Option<&Path>,
+    status: bool,
+    list: bool,
+    search: Option<&str>,
+    skill: Option<&str>,
+    system: bool,
+    write: bool,
+    check: bool,
+    limit: usize,
+) -> Result<()> {
+    let mut engine = Engine::new();
+    let root = root.unwrap_or_else(|| Path::new("knowledge"));
+    if write {
+        let report = stkcraft_engine::write_knowledge_files(root).context("cannot write the knowledge pack")?;
+        println!(
+            "{}",
+            serde_json::json!({
+                "root": report.root,
+                "files": report.files,
+                "bytes": report.bytes,
+                "knowledgeVersion": report.knowledge_version,
+            })
+        );
+        return Ok(());
+    }
+    if check {
+        let report = stkcraft_engine::check_knowledge_files(root).context("cannot check the knowledge pack")?;
+        let value = serde_json::json!({
+            "root": report.root,
+            "upToDate": report.up_to_date,
+            "knowledgeVersion": report.knowledge_version,
+            "missing": report.missing,
+            "changed": report.changed,
+        });
+        println!("{}", value);
+        if !report.up_to_date {
+            bail!("knowledge pack is out of date; run `stkcraft-cli knowledge --write`");
+        }
+        return Ok(());
+    }
+    if let Some(query) = search {
+        let params = serde_json::json!({"query": query, "limit": limit});
+        let result = engine.execute("knowledge.search", &params).context("cannot search the knowledge pack")?;
+        println!("{result}");
+        return Ok(());
+    }
+    if let Some(id) = skill {
+        let params = serde_json::json!({"id": id});
+        let result = engine.execute("knowledge.skill", &params).context("cannot read the knowledge skill")?;
+        println!("{result}");
+        return Ok(());
+    }
+    if system {
+        let result = engine.execute("knowledge.system", &Value::Null).context("cannot read the knowledge system page")?;
+        println!("{}", result.get("markdown").and_then(Value::as_str).unwrap_or_default());
+        return Ok(());
+    }
+    if list {
+        let result = engine.execute("knowledge.list", &Value::Null).context("cannot list the knowledge pack")?;
+        println!("{result}");
+        return Ok(());
+    }
+    if status || !list {
+        let result = engine.execute("knowledge.status", &Value::Null).context("cannot read the knowledge status")?;
+        println!("{result}");
+    }
+    Ok(())
+}
 fn mcp() -> Result<()> {
     eprintln!("stkcraft-cli mcp: stdio JSON-RPC 2.0, {} tools", MCP_TOOLS.len());
     let stdin = std::io::stdin();

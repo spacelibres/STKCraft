@@ -14,11 +14,11 @@ nothing is `measured`; current implementation is 0%.
 Related documents: the decision and alternatives are in [ADR 0006](../adr/0006-leap-second-policy.md);
 time's place in the architecture, internal TAI representation and input limits are in
 [architecture.md](architecture.md); CCSDS time codes and NDM time tags are in
-[ccsds-parity.md](../ccsds-parity.md); the leap-second table version recorded in file manifests is in
+[ccsds-parity.md](ccsds-parity.md); the leap-second table version recorded in file manifests is in
 [file-format-parity.md](file-format-parity.md); formula sources are in [mathlib.md](../mathlib.md);
 knowledge-pack and AI citations are in [knowledge-and-skills.md](../knowledge-and-skills.md) and
-[ai.md](../ai.md); milestones, gaps and headline numbers are in [roadmap.md](../roadmap.md),
-[gaps.md](../gaps.md) and [ROADMAP.md](ROADMAP.md).
+[ai.md](../ai.md); milestones, gaps and headline numbers are in [roadmap.md](docs-roadmap.md),
+[gaps.md](gaps.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Summary of conclusions
 
@@ -282,7 +282,7 @@ executed item by item at V0.1.0 delivery with evidence; current implementation i
   policy does not change the TDB–TT relationship, only the UTC↔TAI layer.
 - Test baselines are independent calculations and public IERS/NAIF values; STK output is never treated as
   the definition of time. STK 13.1.0 is only a black-box oracle; the recording method is in
-  [target-app-parity.md](../target-app-parity.md).
+  [target-app-parity.md](target-app-parity.md).
 
 ## Impact on CCSDS time codes and NDM time tags
 
@@ -294,7 +294,7 @@ executed item by item at V0.1.0 delivery with evidence; current implementation i
   implementation maps these through the historical table, never treating `58` as a numeric value or a
   minus sign as a second value. The standard itself is not revised: rejecting `23:59:60` after 2027-05-20
   is this project's runtime time policy (CGPM-2026), not a change to the 301.0-B-4 field range. See
-  [ccsds-parity.md](../ccsds-parity.md) and [ccsds-standards.md](../ccsds-standards.md); this document
+  [ccsds-parity.md](ccsds-parity.md) and [ccsds-standards.md](ccsds-standards.md); this document
   defines only time semantics and rejection rules and copies no standard text.
 - **ADM/TDM time tags.** Time tags must state `TIME_SYSTEM` explicitly: UTC is handled under this policy,
   while TAI/GPS/TT/TDB follow their fixed relationships. UTC tags written after the freeze never contain
@@ -302,7 +302,7 @@ executed item by item at V0.1.0 delivery with evidence; current implementation i
   as the next midnight); valid leap-second tags in historical messages are read and preserved normally.
 - **Round trips and rejection.** Read→write preserves UTC tag values; a tag that cannot be mapped is
   rejected with the file, line number and field. NDM-family time-boundary tests are in
-  [ccsds-parity.md](../ccsds-parity.md) and [file-format-parity.md](file-format-parity.md).
+  [ccsds-parity.md](ccsds-parity.md) and [file-format-parity.md](file-format-parity.md).
 - **No change to NDM version conclusions.** This policy does not change the V0.1.0 commitment to deliver
   the full CCSDS family; it adds time semantics and test samples.
 
@@ -397,11 +397,11 @@ from the formula library; every entry point returns `Result`, never panics, and 
 | Document/gate | Relationship |
 |---|---|
 | [architecture.md](architecture.md) | internal TAI, `time` crate, table versioning, EOP/leap-second data shipped with the app; this document details its time policy. Architecture's wording "mark `assumed` after the end of the table" should read `frozen`; the document owner aligns it |
-| [ccsds-parity.md](../ccsds-parity.md) / [ccsds-standards.md](../ccsds-standards.md) | 301.0-B-4 time-code semantics and test samples follow this document; the field level was checked (ASCII A/B allows leap-second values; binary CCS positive `60`, negative `58`; standard unrevised), and rejecting `23:59:60` after the freeze is a runtime policy |
+| [ccsds-parity.md](ccsds-parity.md) / [ccsds-standards.md](ccsds-standards.md) | 301.0-B-4 time-code semantics and test samples follow this document; the field level was checked (ASCII A/B allows leap-second values; binary CCS positive `60`, negative `58`; standard unrevised), and rejecting `23:59:60` after the freeze is a runtime policy |
 | [file-format-parity.md](file-format-parity.md) | project manifest and `manifest.json` record `leapSecondPolicy` and `leapSecondTableVersion`; the source is recorded on read |
 | [mathlib.md](../mathlib.md) | sources and tests for `time.leap.taiMinusUtc`, `time.scale.gps`, `time.scale.tt`, `time.kernel.et`; this document cites the policy table and does not duplicate formulas |
 | [knowledge-and-skills.md](../knowledge-and-skills.md) / [ai.md](../ai.md) | knowledge-pack entry `time.policy.leapSeconds` and AI citation rules |
-| [roadmap.md](../roadmap.md) / [gaps.md](../gaps.md) | M1 63–87 agent-hours includes this policy; gaps F1/F24/FF21/N16/ML4 relate to this file |
+| [roadmap.md](docs-roadmap.md) / [gaps.md](gaps.md) | M1 63–87 agent-hours includes this policy; gaps F1/F24/FF21/N16/ML4 relate to this file |
 | [ADR 0006](../adr/0006-leap-second-policy.md) | decision, consequences and alternatives |
 | V0.1.0 acceptance gate 8 | policy takes effect automatically: tests before/after 2027-05-20 pass, no `23:59:60` after the freeze, historical leap seconds still parse |
 
@@ -444,7 +444,7 @@ settled:
    remains to be verified; the implementation relies only on the built-in table and warns on conflict.
 7. **Cross-tool behaviour not measured.** Leap-second-boundary behaviour of STK 13.1.0, SPICE and other tools
    as black-box oracles has not been executed; this document does not claim compatibility. Oracle results are
-   recorded in [target-app-parity.md](../target-app-parity.md) and release evidence.
+   recorded in [target-app-parity.md](target-app-parity.md) and release evidence.
 8. **TDB conversion accuracy.** Microsecond-level differences against LSK versions are not measured; the 1 ms
    test tolerance is a target and will be adjusted at delivery based on measurements and formula assumptions.
 9. **User override policy.** That post-freeze offsets cannot be overridden is this document's design decision;

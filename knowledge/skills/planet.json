@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.planet",
+  "objectType": "Planet",
+  "displayName": "Planet",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "body",
+      "valueType": "enum",
+      "required": true,
+      "description": "Central body or planet name"
+    },
+    {
+      "key": "displayScale",
+      "valueType": "number",
+      "required": false,
+      "description": "Display scale factor"
+    }
+  ],
+  "commands": [
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "requiredParams": []
+    }
+  ],
+  "constraints": [],
+  "formulas": [
+    {
+      "id": "time.scale.tai",
+      "role": "time"
+    }
+  ],
+  "docs": [
+    {
+      "title": "架构",
+      "path": "docs/architecture.md"
+    }
+  ],
+  "contentHash": "e4e6e18a4ce1"
+}

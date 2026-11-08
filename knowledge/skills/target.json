@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.target",
+  "objectType": "Target",
+  "displayName": "Target",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Target name"
+    },
+    {
+      "key": "latitude",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": true,
+      "description": "Geodetic latitude"
+    },
+    {
+      "key": "longitude",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": true,
+      "description": "Geodetic longitude"
+    }
+  ],
+  "commands": [
+    {
+      "id": "object.create.target",
+      "label": "Create Target",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "report.generate",
+      "label": "Generate Report",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "report.chart",
+      "label": "Export Chart",
+      "readOnly": true,
+      "requiredParams": []
+    }
+  ],
+  "constraints": [],
+  "formulas": [
+    {
+      "id": "frames.geodetic.wgs84",
+      "role": "frames"
+    }
+  ],
+  "docs": [
+    {
+      "title": "架构",
+      "path": "docs/architecture.md"
+    }
+  ],
+  "contentHash": "312547389ba0"
+}

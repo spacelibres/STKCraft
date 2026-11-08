@@ -798,3 +798,95 @@ fn ai_cli_http_provider_uses_env_key_and_does_not_leak_it() {
     assert!(!missing.status.success());
     assert!(stderr(&missing).contains("DEEPSEEK_API_KEY"), "missing key error: {}", stderr(&missing));
 }
+
+#[test]
+fn knowledge_cli_status_search_skill_and_system() {
+    let output = cli(&["knowledge", "--status"]);
+    assert!(output.status.success(), "knowledge status failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("\"skills\":12"), "status: {text}");
+    assert!(text.contains("\"objects\":12"));
+
+    let output = cli(&["knowledge", "--list"]);
+    assert!(output.status.success());
+    assert!(stdout(&output).contains("\"skills\""));
+
+    let output = cli(&["knowledge", "--search", "satellite", "--limit", "3"]);
+    assert!(output.status.success(), "knowledge search failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("satellite.state") || text.contains("Satellite"), "search: {text}");
+
+    let output = cli(&["knowledge", "--skill", "Satellite"]);
+    assert!(output.status.success(), "knowledge skill failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("\"objectType\":\"Satellite\""), "skill: {text}");
+    assert!(text.contains("\"properties\""));
+
+    let output = cli(&["knowledge", "--system"]);
+    assert!(output.status.success(), "knowledge system failed: {}", stderr(&output));
+    assert!(stdout(&output).contains("STKCraft system knowledge"));
+
+    let output = cli(&["knowledge", "--skill", "NO-SUCH-SKILL"]);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn knowledge_cli_write_and_check_detect_drift() {
+    let root_file = temp_path("knowledge-root");
+    let root = root_file.parent().expect("root parent").to_path_buf();
+    let _ = std::fs::remove_dir_all(&root);
+    let root_text = root.to_string_lossy().to_string();
+    let output = cli(&["knowledge", "--write", "--root", &root_text]);
+    assert!(output.status.success(), "knowledge write failed: {}", stderr(&output));
+    assert!(root.join("pack.json").is_file());
+    assert!(root.join("system/knowledge.md").is_file());
+    let output = cli(&["knowledge", "--check", "--root", &root_text]);
+    assert!(output.status.success(), "knowledge check failed: {}", stderr(&output));
+    assert!(stdout(&output).contains("\"upToDate\":true"));
+
+    let pack_path = root.join("pack.json");
+    let mut contents = std::fs::read_to_string(&pack_path).expect("pack.json");
+    contents.push(' ');
+    std::fs::write(&pack_path, contents).expect("mutate pack.json");
+    let output = cli(&["knowledge", "--check", "--root", &root_text]);
+    assert!(!output.status.success(), "drift must fail the check");
+    let text = stdout(&output);
+    assert!(text.contains("\"upToDate\":false"), "drift report: {text}");
+    assert!(text.contains("pack.json"));
+}
+
+#[test]
+fn mcp_exposes_knowledge_tools_and_system_resource() {
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"resources/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"stkcraft://knowledge/system"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"knowledge.status","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"satellite","limit":3}}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"knowledge.skill","arguments":{"id":"Satellite"}}}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"knowledge.system","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"stkcraft://unknown"}}"#,
+    ]
+    .join("\n");
+    let output = cli_mcp(&input);
+    assert!(output.status.success(), "mcp failed: {}", stderr(&output));
+    let responses = mcp_responses(&output);
+    assert_eq!(responses.len(), 8);
+    let tools = responses[0].get("result").and_then(|result| result.get("capabilities")).and_then(|capabilities| capabilities.get("resources"));
+    assert!(tools.is_some(), "initialize advertises resources");
+    let resources = responses[1].get("result").and_then(|result| result.get("resources")).and_then(Value::as_array).expect("resources");
+    assert!(resources.iter().any(|resource| resource.get("uri").and_then(Value::as_str) == Some("stkcraft://knowledge/system")));
+    let contents = responses[2].get("result").and_then(|result| result.get("contents")).and_then(Value::as_array).expect("contents");
+    assert!(
+        contents.first().and_then(|content| content.get("text")).and_then(Value::as_str).unwrap_or_default().contains("STKCraft system knowledge")
+    );
+    let status = tool_text(&responses[3]);
+    assert_eq!(status.get("skills").and_then(Value::as_u64), Some(12));
+    let search = tool_text(&responses[4]);
+    assert!(search.get("hits").and_then(Value::as_array).map(|hits| !hits.is_empty()).unwrap_or(false));
+    let skill = tool_text(&responses[5]);
+    assert_eq!(skill.get("objectType").and_then(Value::as_str), Some("Satellite"));
+    let system = tool_text(&responses[6]);
+    assert!(system.get("markdown").and_then(Value::as_str).unwrap_or_default().contains("STKCraft system knowledge"));
+    assert_eq!(responses[7].get("error").and_then(|error| error.get("code")).and_then(Value::as_i64), Some(-32602));
+}

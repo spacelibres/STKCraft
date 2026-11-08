@@ -1,0 +1,437 @@
+[
+  {
+    "title": "ADR 0001：净室开发与公开标准（Clean-room development and open standards）",
+    "path": "docs/adr/0001-clean-room-and-open-standards.md",
+    "summary": "- **状态：** 已接受（2026-11-08）"
+  },
+  {
+    "title": "ADR 0002：CCSDS-first 与自研 NAIF 内核读取",
+    "path": "docs/adr/0002-ccsds-first-and-spice-kernels.md",
+    "summary": "- **状态：** 已接受（2026-11-08）"
+  },
+  {
+    "title": "ADR 0003：用户资料库与 DeepSeek 接入",
+    "path": "docs/adr/0003-standards-library-and-deepseek.md",
+    "summary": "- **状态：** 已接受（2026-11-08）"
+  },
+  {
+    "title": "ADR 0004：STK 工程格式、自有工程格式与 CCSDS 的边界",
+    "path": "docs/adr/0004-project-formats.md",
+    "summary": "- **状态：** 已接受（2026-11-08）"
+  },
+  {
+    "title": "ADR 0005：mathlib 公共库与 knowledge/skills 单一事实源",
+    "path": "docs/adr/0005-mathlib-and-skills.md",
+    "summary": "- **状态：** 已接受（2026-11-08）"
+  },
+  {
+    "title": "ADR 0006：闰秒政策——表驱动、冻结与不写定制算法",
+    "path": "docs/adr/0006-leap-second-policy.md",
+    "summary": "- **状态：** 已接受（2026-11-08）"
+  },
+  {
+    "title": "ADR 0007：以 mathlib4/Lean 4 作为形式化层，而非运行时数学库",
+    "path": "docs/adr/0007-mathlib4-lean.md",
+    "summary": "- **状态：** 已接受（2026-11-08）；owner 已确认三点（形式化层边界、V0.1.0 只证 10–15 条、mathlib4/Lean 季度升级）"
+  },
+  {
+    "title": "STKCraft AI 助手（AI Assistant）",
+    "path": "docs/ai.md",
+    "summary": "AI 助手（C14）是 STKCraft 的可选能力：基于用户资料库、系统知识包与当前场景上下文回答工程问题、解释计算结果、给出可核验的引用，并把建议落成\"命令建议\"交给用户确认。它默认关闭、默认不外发任何内容，也绝不自动执行命令。数据来源与校验依据见 [standards-library.md](standards-library.md)，系统知识包与对象 skills 见 [knowledge"
+  },
+  {
+    "title": "STKCraft 架构（Architecture）",
+    "path": "docs/architecture.md",
+    "summary": "本文描述 STKCraft **V0.1.0 设计基线**，不是已实现代码。文中所有代码规模（kLOC）、性能数字与精度指标都是 `estimated`（设计期估计）或 `target`（交付目标），没有一项是 `measured`（实测）；当前实现为 0%。架构决策的边界与合规依据见 [ADR 0001](adr/0001-clean-room-and-open-standards.md)；对标"
+  },
+  {
+    "title": "CCSDS 采纳矩阵与一致性计划（CCSDS Adoption & Conformance）",
+    "path": "docs/ccsds-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "CCSDS 本地规范库索引（CCSDS Standards Library Index）",
+    "path": "docs/ccsds-standards.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "STKCraft 命令行（CLI）",
+    "path": "docs/cli.md",
+    "summary": "`stkcraft-cli` 是 STKCraft 的无头命令行：不打开窗口，直接在进程内执行与桌面应用相同的命令注册表，适合脚本、CI、批量计算与 Agent 调用。本文是 V0.1.0 设计基线，不是已实现代码；所有行为、上限与退出码都是 `target`。控制通道见 [control-protocol.md](control-protocol.md)，MCP 见 [mcp.md](mcp.m"
+  },
+  {
+    "title": "贡献者记录（contributors）",
+    "path": "docs/contributors.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "STKCraft 控制通道协议（Control Protocol）",
+    "path": "docs/control-protocol.md",
+    "summary": "本文定义 STKCraft 桌面应用与无头会话的**本地控制通道**：通过 TCP 上的 JSON 行（JSON-lines）调用同一张命令注册表，用于 Agent、脚本与外部工具驱动应用。本文是 V0.1.0 的设计基线，不是已实现代码；所有行为、上限与错误码都是 `target`。整体架构见 [architecture.md](architecture.md)，命令行见 [cli.md](cl"
+  },
+  {
+    "title": "文档语言与正式版本（Documentation）",
+    "path": "docs/documentation.md",
+    "summary": "STKCraft 的文档分两套：**中文工作文档**给项目 owner、中文评审与 agent 使用，放在仓库根的 `docs/`；**英文正式文档**在 `docs/en/` 按同名文件一一镜像，用于公开提交与发布。两套文档语义一致、结构一致，但英文不是中文的逐字机器翻译——**机器翻译只能当草稿，必须经人工审校才能发布**。"
+  },
+  {
+    "title": "STKCraft — instructions for agents",
+    "path": "docs/en/AGENTS.md",
+    "summary": "These apply in every Craft repository. A later rule may be stricter, not weaker. The source is `standards/house-rules-core.md` in `storytold/craft-contrib`. Propose changes there, not in a copy."
+  },
+  {
+    "title": "README.md",
+    "path": "docs/en/README.md",
+    "summary": "- **We target the workflow, not a screenshot.** The baseline is **Ansys STK 13.1.0 (2026 R1 baseline)**. STK's value"
+  },
+  {
+    "title": "STKCraft roadmap",
+    "path": "docs/en/ROADMAP.md",
+    "summary": "**Stage: implementation (M11 complete 2026-11-08; M12–M14 in progress)** · next: M12 AI integration;"
+  },
+  {
+    "title": "Security policy",
+    "path": "docs/en/SECURITY.md",
+    "summary": "Please report it privately through GitHub's private vulnerability reporting (Security ▸ Report a"
+  },
+  {
+    "title": "ADR 0001: Clean-room development and open standards",
+    "path": "docs/en/adr/0001-clean-room-and-open-standards.md",
+    "summary": "- **Status:** Accepted (2026-11-08)"
+  },
+  {
+    "title": "ADR 0002: CCSDS-first and an in-house NAIF kernel reader",
+    "path": "docs/en/adr/0002-ccsds-first-and-spice-kernels.md",
+    "summary": "- **Status:** Accepted (2026-11-08)"
+  },
+  {
+    "title": "ADR 0003: User standards library and DeepSeek integration",
+    "path": "docs/en/adr/0003-standards-library-and-deepseek.md",
+    "summary": "- **Status:** Accepted (2026-11-08)"
+  },
+  {
+    "title": "ADR 0004: Boundary between the STK project format, our project format and CCSDS",
+    "path": "docs/en/adr/0004-project-formats.md",
+    "summary": "- **Status:** Accepted (2026-11-08)"
+  },
+  {
+    "title": "ADR 0005: mathlib as a public library, and a single source of truth for knowledge/skills",
+    "path": "docs/en/adr/0005-mathlib-and-skills.md",
+    "summary": "- **Status:** Accepted (2026-11-08)"
+  },
+  {
+    "title": "ADR 0006: Leap-second policy — table-driven, frozen, no custom algorithm",
+    "path": "docs/en/adr/0006-leap-second-policy.md",
+    "summary": "- **Status:** Accepted (2026-11-08)"
+  },
+  {
+    "title": "ADR 0007: mathlib4/Lean 4 as the formal layer, not a runtime math library",
+    "path": "docs/en/adr/0007-mathlib4-lean.md",
+    "summary": "- **Status:** Accepted (2026-11-08); the owner confirmed three points (formal-layer boundary, V0.1.0 proves only 10–15 identities, quarterly mathlib4/Lean upgrades)"
+  },
+  {
+    "title": "STKCraft AI assistant (AI Assistant)",
+    "path": "docs/en/ai.md",
+    "summary": "The AI assistant (C14) is an optional STKCraft capability: it answers engineering questions from the user standards"
+  },
+  {
+    "title": "STKCraft architecture (Architecture)",
+    "path": "docs/en/architecture.md",
+    "summary": "This document describes the **V0.1.0 design baseline** for STKCraft, not implemented code. All code sizes (kLOC),"
+  },
+  {
+    "title": "CCSDS adoption matrix and conformance plan",
+    "path": "docs/en/ccsds-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "CCSDS local standards library index",
+    "path": "docs/en/ccsds-standards.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "STKCraft command line (CLI)",
+    "path": "docs/en/cli.md",
+    "summary": "`stkcraft-cli` is STKCraft's headless command line: it opens no window and executes the same command registry as the"
+  },
+  {
+    "title": "STKCraft control protocol (Control Protocol)",
+    "path": "docs/en/control-protocol.md",
+    "summary": "This document defines the **local control channel** of the STKCraft desktop application and headless sessions:"
+  },
+  {
+    "title": "STKCraft roadmap",
+    "path": "docs/en/docs-roadmap.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "File formats and interoperability fidelity",
+    "path": "docs/en/file-format-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "STKCraft gap list",
+    "path": "docs/en/gaps.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "Performance and hardware parity (hardware-parity)",
+    "path": "docs/en/hardware-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "STKCraft knowledge pack and object skills",
+    "path": "docs/en/knowledge-and-skills.md",
+    "summary": "The knowledge pack is STKCraft's **system self-description**: a versioned, read-only, offline-searchable JSON"
+  },
+  {
+    "title": "STKCraft leap-second policy (Leap Seconds)",
+    "path": "docs/en/leap-seconds.md",
+    "summary": "This document defines STKCraft's **single leap-second policy**: leap seconds are **data** shipped with"
+  },
+  {
+    "title": "Localization parity (localization-parity)",
+    "path": "docs/en/localization-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "STKCraft mathematical formula library (mathlib)",
+    "path": "docs/en/mathlib.md",
+    "summary": "STKCraft's mathematics has two layers: the **runtime public library `stkcraft-mathlib`** (pure Rust, MIT OR"
+  },
+  {
+    "title": "STKCraft MCP server",
+    "path": "docs/en/mcp.md",
+    "summary": "`stkcraft-cli mcp` exposes STKCraft's command registry as an MCP (Model Context Protocol) server so an agent can"
+  },
+  {
+    "title": "Parity checklist: Ansys STK 13.1.0 menu/command catalog",
+    "path": "docs/en/parity-checklist.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "User standards library (Standards Library)",
+    "path": "docs/en/standards-library.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "ArtCraft suite integration (suite-integration)",
+    "path": "docs/en/suite-integration.md",
+    "summary": "STKCraft is a member of the **ArtCraft / Craft App Suite**: it registers itself with the ArtCraft Launcher (catalog,"
+  },
+  {
+    "title": "Target-app parity: STKCraft vs Ansys STK 13.1.0",
+    "path": "docs/en/target-app-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "UI parity: STKCraft vs Ansys STK 13.1.0",
+    "path": "docs/en/ui-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "文件格式与互操作保真度",
+    "path": "docs/file-format-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "形式化方法：Lean 4 + mathlib4（Formal Methods）",
+    "path": "docs/formal-methods.md",
+    "summary": "STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-mathlib`）与**形式化规范/证明**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，`stkcraft-formal`）。mathlib4 是形式化数学库，不是数值库，也没有可被 Rust 直接调用的运行时—"
+  },
+  {
+    "title": "STKCraft 缺口清单",
+    "path": "docs/gaps.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "性能与硬件对标（hardware-parity）",
+    "path": "docs/hardware-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "STKCraft 知识包与对象技能（Knowledge Pack & Object Skills）",
+    "path": "docs/knowledge-and-skills.md",
+    "summary": "知识包（knowledge pack）是 STKCraft 的**系统自描述清单**：它以版本化、只读、可离线检索的 JSON 描述系统有哪些对象、属性、命令、约束、示例、公式与文档，让 AI 在回答问题前先「读懂系统」，也让不带 AI 的人类用户在同一份数据上检索。V0.1.0 的知识包与对象技能属于 **M14（70–105 agent-hours，estimated）**，当前 0% 实现；"
+  },
+  {
+    "title": "STKCraft 闰秒政策（Leap Seconds）",
+    "path": "docs/leap-seconds.md",
+    "summary": "本文定义 STKCraft 的**唯一闰秒政策**：闰秒是随应用版本发布的**数据**，不是算法。第 28 届国际计量大会（CGPM）决定自 2027-05-20 起停止插入闰秒，并把 UTC 与 UT1 的最大允许偏差放宽到 3600 s；此后 UTC 不再出现 `23:59:60`，历史闰秒仍可解析。政策计入 V0.1.0 的 **M1（场景、时间与对象模型，63–87 agent-hours"
+  },
+  {
+    "title": "本地化对标（localization-parity）",
+    "path": "docs/localization-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "STKCraft 数学公式库（mathlib）",
+    "path": "docs/mathlib.md",
+    "summary": "STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Rust，MIT OR Apache-2.0，可复用、可发布）与**形式化层 `stkcraft-formal`**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，只做定义与证明，不进产品）。`stkcraft"
+  },
+  {
+    "title": "STKCraft MCP server",
+    "path": "docs/mcp.md",
+    "summary": "`stkcraft-cli mcp` 把 STKCraft 的命令注册表暴露为 MCP（Model Context Protocol）server，让 Agent 在一次会话里建场景、传播轨道、算访问、出报告、截图核对。本文是 V0.1.0 设计基线，不是已实现代码；行为、schema 与上限都是 `target`。控制通道见 [control-protocol.md](control-proto"
+  },
+  {
+    "title": "Parity checklist: Ansys STK 13.1.0 菜单/命令目录",
+    "path": "docs/parity-checklist.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "2026-11-08 — M0 骨架与垂直切片",
+    "path": "docs/progress.d/2026-11-08-m0-scaffold.md",
+    "summary": "- **阶段：** M0（骨架与垂直切片）。"
+  },
+  {
+    "title": "2026-11-08 — M1 验收（场景/时间/对象模型）",
+    "path": "docs/progress.d/2026-11-08-m1-acceptance.md",
+    "summary": "- **时间：** TT（TAI+32.184 s）、GPS（epoch 1980-01-06，TAI−GPS=19 s）、TDB 最小周期项；"
+  },
+  {
+    "title": "2026-11-08 — M1 场景/时间/对象模型（开始）",
+    "path": "docs/progress.d/2026-11-08-m1-start.md",
+    "summary": "- **目标：** UTC/TAI/GPS/TT/TDB 最小换算、时间格式、CGPM-2026 闰秒政策版本化；对象树（Satellite/Facility/Target/Sensor）、显示单位、撤销/重做、.stkcraft schema v1→v2 迁移；保持 M0 回归与 xtask ci。"
+  },
+  {
+    "title": "2026-11-08 — M10 验收（自动化/UI/发布）",
+    "path": "docs/progress.d/2026-11-08-m10-acceptance.md",
+    "summary": "- **MCP：** stkcraft-cli mcp（stdio JSON-RPC 2.0）：initialize/tools/list/tools/call，9 工具，错误码/8 MiB 上限/stdout 仅协议；CLI 23 测试。"
+  },
+  {
+    "title": "2026-11-08 — M11 验收 / M12–M14 阶段",
+    "path": "docs/progress.d/2026-11-08-m11-acceptance.md",
+    "summary": "- **M11：** standards crate PDF/文本/XML/JSON 只读索引、SHA-256/元数据/检索/PDF 无文本层 skip；engine standards.mount/status/search/get；CLI standards；16 tests。"
+  },
+  {
+    "title": "2026-11-08 — M12/M13 验收 / M14-M16 阶段",
+    "path": "docs/progress.d/2026-11-08-m12-m13-acceptance.md",
+    "summary": "- **M12：** ai crate 真实 DeepSeek HTTP（ureq、Bearer、超时、离线、consent、RAG citations、不泄漏 key）；engine ai.ask mock/http、CLI；engine 51、CLI 26、ai 12 测试。"
+  },
+  {
+    "title": "2026-11-08 — M2 验收（天体/帧链/星历）",
+    "path": "docs/progress.d/2026-11-08-m2-acceptance.md",
+    "summary": "- **帧：** Frame{ICRF,J2000,GCRF,ECEF/ITRF/Fixed,TOD,MOD,TEME,NED,ENU}；IAU 2006 截断岁差 + 4 项 IAU 2000A 章动；GMST/GAST；EOP{ut1MinusUtcS,xp,yp,source,version} 与 IERS 容错解析；TEME↔ICRF、ICRF↔ITRF、站心 NED/ENU。"
+  },
+  {
+    "title": "2026-11-08 — M2 天体/帧链/星历（自动执行）",
+    "path": "docs/progress.d/2026-11-08-m2-start.md",
+    "summary": "- **goal：** M2 已 armed，自动轮次继续；不再要求用户逐步指挥。"
+  },
+  {
+    "title": "2026-11-08 — M3 验收（轨道传播）",
+    "path": "docs/progress.d/2026-11-08-m3-acceptance.md",
+    "summary": "- **传播器：** SGP4（近地，Vallado 向量）、完整 SDP4（dscom/dsinit/dspace/dpper，04632/06251 公开向量）、TwoBody/J2/J4 解析、HPOP。"
+  },
+  {
+    "title": "2026-11-08 — M3 进度（阶段 1）",
+    "path": "docs/progress.d/2026-11-08-m3-progress.md",
+    "summary": "- **已完成：** Propagator{Sgp4,TwoBody,J2,J4,Hpop} + State、SGP4 速度、TwoBody/J2/J4 解析、HPOP（中心引力+J2+截断 J4、阻力、光压、日月三体、RK4）、subpoint；scenario 传播器属性/schema v4/v1–v3 迁移、propagator.set/object.subpoint；UI 传播器选择与星下"
+  },
+  {
+    "title": "2026-11-08 — M3 轨道传播（自动执行）",
+    "path": "docs/progress.d/2026-11-08-m3-start.md",
+    "summary": "- **并行：** astro（TwoBody/J2/J4、SDP4、HPOP、星下点）、scenario+engine（传播器属性、schema v4、propagator.set/object.subpoint）、render+UI（传播器选择、星下点）、automation+CLI（v4 与传播器测试）。"
+  },
+  {
+    "title": "2026-11-08 — M4 验收（设施/目标/传感器）",
+    "path": "docs/progress.d/2026-11-08-m4-acceptance.md",
+    "summary": "- **Sensor：** SensorFov{Cone,Rectangular} + Boresight{Fixed,Tracking}；跟踪目标存在性/类型校验，目标改名同步、删除级联。"
+  },
+  {
+    "title": "2026-11-08 — M4/M5 自动执行开始",
+    "path": "docs/progress.d/2026-11-08-m4-start.md",
+    "summary": "- **长期 goal：** M4–M17 已合并为一个 armed goal（120 轮），每个里程碑完成后提交并自动进入下一个；不再需要逐里程碑指示。"
+  },
+  {
+    "title": "2026-11-08 — M5 验收（访问）",
+    "path": "docs/progress.d/2026-11-08-m5-acceptance.md",
+    "summary": "- **求解：** 确定性采样 + 二分细化、窗口合并/裁剪、样本上限；elevation/range/LOS/cone/rect/tracking；SensorFov/Boresight/elevationMask 集成。"
+  },
+  {
+    "title": "2026-11-08 — M6 完成 / M7 收尾 / M8 阶段",
+    "path": "docs/progress.d/2026-11-08-m6-m8-progress.md",
+    "summary": "- **M6：** 程序化星空（220 颗，确定性）、昼夜终止线/夜侧、相机 zoom/pan/三预设、2D 轨迹增强、PNG 导出；render 11、UI 14 测试。"
+  },
+  {
+    "title": "2026-11-08 — M7 验收（报告与图表）",
+    "path": "docs/progress.d/2026-11-08-m7-acceptance.md",
+    "summary": "- **report crate：** Orbit（11 采样位置/速度）、Access（窗口/时长）、Object（清单）；TXT（tab 清理）/CSV（RFC 转义）；SVG（轴/刻度/折线/窗口块）与 PNG（无字体线条）图表；行数/尺寸上限与错误。"
+  },
+  {
+    "title": "2026-11-08 — M8 验收（CCSDS/SPICE）",
+    "path": "docs/progress.d/2026-11-08-m8-acceptance.md",
+    "summary": "- **CCSDS：** NDM KVN 全族 OPM/OMM/OEM/ADM(AEM/ACM/APM)/TDM/CDM/RDM/PRM；NDM/XML OPM/OMM/TDM/CDM/AEM/APM/ACM/PRM；严格 XML、错误路径、未知字段保留、大小/深度上限；formats 37 测试。"
+  },
+  {
+    "title": "2026-11-08 — M8/M9 集成（内核/XML/导入 UI）",
+    "path": "docs/progress.d/2026-11-08-m8-integration.md",
+    "summary": "- **engine/CLI：** kernel.load/list/state/orientation（SPK/PCK/CK/LSK/FK/meta）、CLI kernel 子命令；错误路径/大小/损坏。"
+  },
+  {
+    "title": "2026-11-08 — M8/M10 阶段（SCLK/XML/MCP/UI）",
+    "path": "docs/progress.d/2026-11-08-m8-m10-stage.md",
+    "summary": "- **M8：** SPICE SCLK 解析与 tick↔ET、CK 可选 SCLK；NDM/XML 增加 TDM/CDM 子集（formats 32 测试）。真实 de440s SPK 已修复，Moon 二进制 PCK 可读；CK 真实 SCLK 内核/PCK type3 未验证。"
+  },
+  {
+    "title": "2026-11-08 — M8 NDM 阶段",
+    "path": "docs/progress.d/2026-11-08-m8-ndm.md",
+    "summary": "- **formats：** OPM/OMM/OEM + ADM(AEM/ACM/APM)、TDM、CDM、RDM、PRM KVN 解析/写出；键大小写不敏感、未知字段保留、错误行号、8 MiB/200k 行/段数/字段/数值上限；16 个自造消息测试。"
+  },
+  {
+    "title": "2026-11-08 — M8 SPICE 补全 + M9 STK 导入",
+    "path": "docs/progress.d/2026-11-08-m8-spice-m9-import.md",
+    "summary": "- **SPICE：** DAF/SPK 2/3/9/13、文本 PCK/LSK/FK/meta-kernel、二进制 PCK type2、CK type2/3；本地 de440s.bsp 与 moon_pa_de440_200625.bpc ignored smoke 通过；CK 真实文件/SCLK 未验证。"
+  },
+  {
+    "title": "2026-11-08 — M9 验收（STK 工程格式 / .stkcraft）",
+    "path": "docs/progress.d/2026-11-08-m9-acceptance.md",
+    "summary": "- **M9：** formats::stk_sc 只读扫描 .sc 目录（主文件/对象文件/未知项/保真 A–D/路径逃逸/上限）；engine scenario.import.sc 报告与导入；UI 导入面板（Scan/Import/报告）。"
+  },
+  {
+    "title": "Progress-log fragments",
+    "path": "docs/progress.d/README.md",
+    "summary": "This folder holds one fragment per pull request that changes the progress log, following"
+  },
+  {
+    "title": "发布 STKCraft（releasing）",
+    "path": "docs/releasing.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "STKCraft 版本规划（roadmap）",
+    "path": "docs/roadmap.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "用户资料库（Standards Library）",
+    "path": "docs/standards-library.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "ArtCraft 套件集成（suite-integration）",
+    "path": "docs/suite-integration.md",
+    "summary": "STKCraft 是 **ArtCraft / Craft App Suite** 的成员：它向 ArtCraft Launcher 注册自己（catalog、桌面入口、文件类型），只读发现本机已安装的其它 Craft 应用，并在用户显式触发时与它们协作。套件是**邻居，不是依赖**——STKCraft 不编译、不复制其它应用的代码，不自动安装、不自动启动、不后台传递数据。V0.1.0 只做**注"
+  },
+  {
+    "title": "Target-app parity: STKCraft vs Ansys STK 13.1.0",
+    "path": "docs/target-app-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "字体与统一格式（typography-and-style）",
+    "path": "docs/typography-and-style.md",
+    "summary": "STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自 `storytold/craft-fonts` 的可选构建输入，字体文件不入库；图标由代码绘制；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字体接入与格式统一计入 M16（3"
+  },
+  {
+    "title": "UI parity: STKCraft vs Ansys STK 13.1.0",
+    "path": "docs/ui-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "版本控制与变更记录（Versioning & Changelog）",
+    "path": "docs/versioning-and-changelog.md",
+    "summary": "本文件是 STKCraft 版本号、发布标识、变更记录与发布说明的规则源，按 ArtCraft 套件的统一版本规则编写。三条结论先放在前面：**版本只有一个来源**；**仓库不提交 `CHANGELOG.md`**；**每次发布的说明由已合并的 PR 与 parity 变更生成**。目的不是省事，而是让版本号、发布说明与代码始终对应同一个 commit 与 tag，避免维护一份会漂移的累积记录。"
+  }
+]

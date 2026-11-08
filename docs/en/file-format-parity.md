@@ -3,8 +3,8 @@
 > **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 This document answers: **what STKCraft can read, what it can write, how faithful the read/write is, and why
-we can say it read it correctly.** It expands [target-app-parity.md](../target-app-parity.md) in the "files and
-interoperability" dimension (weight 12%) and is the basis for the FF rows in [gaps.md](../gaps.md#文件格式).
+we can say it read it correctly.** It expands [target-app-parity.md](target-app-parity.md) in the "files and
+interoperability" dimension (weight 12%) and is the basis for the FF rows in [gaps.md](gaps.md#file-formats).
 **V0.1.0 delivers**: native `.stkcraft` (hardened), **read-only import of STK `.sc` scenario folders**, full
 CCSDS NDM-family read/write (ODM/ADM/TDM/NDM-XML/time codes; CDM/RDM/PRM read-only), and the full NAIF/SPICE
 kernel family (SPK 2/3/9/13, BPC/text PCK, FK, LSK, CK, meta-kernel; DSK not done); V0.2.0 keeps only
@@ -15,7 +15,7 @@ and effort are **target / estimated**.
 
 | Metric | V0.1.0 target | Full (including later versions) | Kind |
 |---|---:|---:|---|
-| Files and interoperability dimension (weight 12%) | **40%** | 100% | target ([target-app-parity.md](../target-app-parity.md)) |
+| Files and interoperability dimension (weight 12%) | **40%** | 100% | target ([target-app-parity.md](target-app-parity.md)) |
 | Format coverage | 27 rows: files 9 + NDM 12 + kernels 6 | 42 rows (files 20 + NDM 13 + kernels 9) | estimated |
 | Fidelity distribution (V0.1.0) | full 4, partial 22, test 1 | — | target |
 | File effort | **218–340** agent-hours | **459–727** agent-hours | estimated (FF section breakdown) |
@@ -34,8 +34,8 @@ Baseline **Ansys STK 13.1.0 (2026 R1)**; format judgements come from public spec
 DevKit/public help, **never from reading STK installation contents**. Sources fall into six groups:
 
 1. **CCSDS local standards library**: `docs/ccsds_standards/` (496 PDFs, 244 document numbers, 524.9 MB,
-   read-only, not in git); index/checksums in [ccsds-standards.md](../ccsds-standards.md), adoption matrix and
-   C0–C4 grades in [ccsds-parity.md](../ccsds-parity.md). Only document numbers and self-written summaries are cited.
+   read-only, not in git); index/checksums in [ccsds-standards.md](ccsds-standards.md), adoption matrix and
+   C0–C4 grades in [ccsds-parity.md](ccsds-parity.md). Only document numbers and self-written summaries are cited.
 2. **CCSDS blue books**: 301.0-B-4 time codes, 502.0-B-3 ODM, 503.0-B-2 TDM, 504.0-B-2 ADM, 505.0-B-3 NDM/XML,
    508.0-B-1 CDM, 508.1-B-1 RDM, 509.0-B-1 PRM; green books 500.0-G-4/500.1-G-2/500.2-G-3 as definition
    references; **661.0-B-1 XFDU only as an export-packaging candidate**. **CCSDS has no engineering/project
@@ -103,7 +103,7 @@ hostile fixtures.
 
 Legend: status = supported/experimental/planned/not done; fidelity = full/partial/data-only. This table lists only
 **file-level** formats; the CCSDS NDM family and NAIF kernels are in the next two sections. The three matrices
-together equal the FF section of [gaps.md](../gaps.md#文件格式): V0.1.0 **218–340**, full **459–727** agent-hours.
+together equal the FF section of [gaps.md](gaps.md#file-formats): V0.1.0 **218–340**, full **459–727** agent-hours.
 
 | Format | Direction | Specification source | V0.1.0 status | Fidelity | Risks and notes | Effort | Target version |
 |---|---|---|---|---|---|---|---|
@@ -162,7 +162,7 @@ default), with no promise of full fidelity.
 
 V0.1.0 delivers the full family: ODM (OPM/OMM/OEM), ADM (AEM/APM/ACM), TDM, NDM/XML and 301.0-B-4 time-code
 read/write, plus CDM/RDM/PRM read-only. Specification details, C0–C4 grades and the test plan are in
-[ccsds-parity.md](../ccsds-parity.md); the local library index is in [ccsds-standards.md](../ccsds-standards.md).
+[ccsds-parity.md](ccsds-parity.md); the local library index is in [ccsds-standards.md](ccsds-standards.md).
 **No standard text/examples are copied**: test samples are synthetic. V0.1.0 effort in this matrix **89–141**,
 V0.2.0 deepening **12–19**.
 
@@ -216,7 +216,7 @@ counts and size, validate DAF structure and byte order, and reject corrupt/trunc
 
 **`.vdf` = Visual Data File**: an STK scenario/data package for STK Viewer or STK, possibly encrypted or restricted
 to Viewer use; there is no public format specification, so this project does not implement it
-([gaps.md](../gaps.md#文件格式) FF32). **`.vd` = Vector Data File**: an ASCII keyword vector data table
+([gaps.md](gaps.md#file-formats) FF32). **`.vd` = Vector Data File**: an ASCII keyword vector data table
 (`stk.v.x` version stamp, `BEGIN VectorData`, `CoordinateAxes`, interpolation parameters, time/value rows);
 this project reads it in V0.2.0 and does not write it (FF12). Documents and code use only these full names.
 
@@ -227,7 +227,7 @@ navigation data and packaging (XFDU), not scenario/object models. Project format
 `.stkcraft` (native save) and STK `.sc` import (read-only project data), with NDM as the data-exchange standard.
 **XFDU (CCSDS 661.0-B-1) is only data-unit packaging**: V0.2.0 evaluates using it to package "scenario + data
 packages + provenance" into an archive/exchange package; it does not replace `.stkcraft` and does not express
-object semantics. Records are in [ccsds-parity.md](../ccsds-parity.md); until it is verified, do not claim
+object semantics. Records are in [ccsds-parity.md](ccsds-parity.md); until it is verified, do not claim
 "CCSDS project-format compatibility".
 
 ## Corpus plan
@@ -310,7 +310,7 @@ silently**.
 3. **XFDU (661.0-B-1) scope**: confirm it is data-unit packaging only (V0.2.0 evaluation), not an object model and
    not a replacement for `.stkcraft`.
 4. **CCSDS family conformance-sample boundary**: official examples cannot be copied; the criteria and repository
-   scope for "shape-equivalent" synthetic samples depend on [ccsds-parity.md](../ccsds-parity.md).
+   scope for "shape-equivalent" synthetic samples depend on [ccsds-parity.md](ccsds-parity.md).
 5. **NAIF kernel licensing and type coverage**: per-kernel redistribution/export terms; the V0.2/V1.0 boundary for
    remaining SPK types and DSK.
 6. **STK `.report`/`.graph` and `.trn` terrain**: not found in this round; AGI terrain is `.pdtt/.pdttx`; add rows

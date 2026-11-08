@@ -1,0 +1,322 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.scenario",
+  "objectType": "Scenario",
+  "displayName": "Scenario",
+  "status": "available",
+  "parentTypes": [],
+  "properties": [
+    {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Scenario name"
+    },
+    {
+      "key": "centralBody",
+      "valueType": "string",
+      "required": false,
+      "description": "Central body name"
+    },
+    {
+      "key": "epoch",
+      "valueType": "time",
+      "required": false,
+      "description": "Scenario epoch"
+    },
+    {
+      "key": "timeStart",
+      "valueType": "time",
+      "unit": "s",
+      "required": false,
+      "description": "Analysis start time"
+    },
+    {
+      "key": "timeStop",
+      "valueType": "time",
+      "unit": "s",
+      "required": false,
+      "description": "Analysis stop time"
+    },
+    {
+      "key": "step",
+      "valueType": "duration",
+      "unit": "s",
+      "required": false,
+      "description": "Animation and sampling step"
+    },
+    {
+      "key": "units",
+      "valueType": "enum",
+      "required": false,
+      "description": "Display unit system"
+    }
+  ],
+  "commands": [
+    {
+      "id": "scenario.new",
+      "label": "New Scenario",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "scenario.sample",
+      "label": "Load Sample",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "scenario.info",
+      "label": "Scenario Info",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "scenario.save",
+      "label": "Save Scenario",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "scenario.load",
+      "label": "Open Scenario",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "scenario.import.sc",
+      "label": "Import STK Scenario",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.list",
+      "label": "List Objects",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "body.set",
+      "label": "Set Central Body",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "frame.set",
+      "label": "Set Display Frame",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "eop.set",
+      "label": "Set Earth Orientation",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.state",
+      "label": "Object State",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "object.info",
+      "label": "Object Info",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "sensor.set",
+      "label": "Set Sensor FOV",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "facility.set",
+      "label": "Set Facility",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "target.set",
+      "label": "Set Target",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.subpoint",
+      "label": "Object Subpoint",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "kernel.load",
+      "label": "Load SPICE Kernel",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "kernel.list",
+      "label": "List SPICE Kernels",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "kernel.state",
+      "label": "SPK State",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "kernel.orientation",
+      "label": "Kernel Orientation",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "standards.mount",
+      "label": "Mount Standards Library",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "standards.status",
+      "label": "Standards Status",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "standards.search",
+      "label": "Search Standards",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "standards.get",
+      "label": "Standards Document",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "ai.status",
+      "label": "AI Status",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "ai.ask",
+      "label": "Ask AI",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "knowledge.status",
+      "label": "Knowledge Status",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "knowledge.list",
+      "label": "Knowledge List",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "knowledge.search",
+      "label": "Search Knowledge",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "knowledge.skill",
+      "label": "Knowledge Skill",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "knowledge.system",
+      "label": "Knowledge System Page",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "units.set",
+      "label": "Set Length Unit",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "time.format",
+      "label": "Set Time Format",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "time.set",
+      "label": "Set Time",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "edit.undo",
+      "label": "Undo",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "edit.redo",
+      "label": "Redo",
+      "readOnly": false,
+      "requiredParams": []
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "ordered",
+      "fields": [
+        "timeStart",
+        "timeStop"
+      ],
+      "description": "Start must not be after stop"
+    }
+  ],
+  "formulas": [
+    {
+      "id": "time.scale.tai",
+      "role": "time"
+    },
+    {
+      "id": "frames.precession.iau2006",
+      "role": "frames"
+    }
+  ],
+  "docs": [
+    {
+      "title": "架构",
+      "path": "docs/architecture.md"
+    },
+    {
+      "title": "对标评估",
+      "path": "docs/target-app-parity.md"
+    }
+  ],
+  "contentHash": "2bcd2a1d08a7"
+}

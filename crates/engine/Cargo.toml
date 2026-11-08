@@ -19,5 +19,7 @@ stkcraft-formats.workspace = true
 stkcraft-ephem.workspace = true
 stkcraft-standards.workspace = true
 stkcraft-ai.workspace = true
+stkcraft-knowledge.workspace = true
+stkcraft-mathlib.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

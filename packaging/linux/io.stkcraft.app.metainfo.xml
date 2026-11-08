@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  STKCraft AppStream metadata fragment.
+  Installed by the release build as /usr/share/metainfo/io.stkcraft.app.metainfo.xml.
+  See docs/releasing.md for install paths, validation and wiring.
+  This file only declares metadata: it performs no build, no signing and no install.
+  Screenshots and branded icon assets are not committed; the release build installs
+  the code-drawn application icon and the owner supplies screenshots before release.
+-->
+<component type="desktop-application">
+  <id>io.stkcraft.app</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>STKCraft</name>
+  <summary>Space mission analysis and astrodynamics</summary>
+  <description>
+    <p>
+      STKCraft is an open-source, cross-platform space mission analysis and astrodynamics
+      application. It builds scenarios, propagates orbits, evaluates access and coverage,
+      and exchanges navigation data using public standards.
+    </p>
+    <ul>
+      <li>Scenario, object tree, time systems, units and time animation</li>
+      <li>Orbit propagation, reference frames and ephemerides, including CCSDS NDM messages and NAIF/SPICE kernels</li>
+      <li>Facilities, targets, sensors, access and coverage analysis</li>
+      <li>Formula library with cited sources, a versioned knowledge pack, and an optional AI assistant</li>
+    </ul>
+    <p>
+      STKCraft is local-first: no account is required, no telemetry is sent, and it makes
+      no network request by default. The optional AI assistant is disabled until the user
+      explicitly enables it.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.stkcraft.app.desktop</launchable>
+  <url type="homepage">https://github.com/stkcraft/stkcraft</url>
+  <url type="bugtracker">https://github.com/stkcraft/stkcraft/issues</url>
+  <url type="vcs-browser">https://github.com/stkcraft/stkcraft</url>
+  <developer id="io.stkcraft">
+    <name>STKCraft contributors</name>
+  </developer>
+  <categories>
+    <category>Science</category>
+    <category>Engineering</category>
+    <category>Astronomy</category>
+  </categories>
+  <keywords>
+    <keyword>space</keyword>
+    <keyword>orbit</keyword>
+    <keyword>satellite</keyword>
+    <keyword>mission</keyword>
+    <keyword>astrodynamics</keyword>
+    <keyword>CCSDS</keyword>
+  </keywords>
+  <provides>
+    <binary>stkcraft</binary>
+    <binary>stkcraft-cli</binary>
+    <mediatype>application/x-stkcraft</mediatype>
+    <mediatype>text/x-tle</mediatype>
+    <mediatype>text/x-ccsds-oem</mediatype>
+    <mediatype>application/x-stk-sc</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-11-08">
+      <description>
+        <p>
+          Planned first release: scenario, time systems and units; orbit propagation and
+          frames; CCSDS NDM family and NAIF/SPICE kernels; mathlib with cited formulas;
+          knowledge pack and object skills; read-only STK scenario import; optional AI
+          assistant; versioned leap-second policy.
+        </p>
+      </description>
+    </release>
+  </releases>
+</component>

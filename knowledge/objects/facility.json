@@ -1,0 +1,53 @@
+{
+  "objectType": "Facility",
+  "displayName": "Facility",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Facility name"
+    },
+    {
+      "key": "latitude",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": true,
+      "description": "WGS84 geodetic latitude"
+    },
+    {
+      "key": "longitude",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": true,
+      "description": "WGS84 geodetic longitude"
+    },
+    {
+      "key": "height",
+      "valueType": "length",
+      "unit": "km",
+      "required": false,
+      "description": "Height above the ellipsoid"
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "range",
+      "fields": [
+        "latitude"
+      ],
+      "description": "Latitude in [-90, 90] deg"
+    },
+    {
+      "kind": "range",
+      "fields": [
+        "longitude"
+      ],
+      "description": "Longitude in [-180, 180] deg"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "objectType": "Planet",
+  "displayName": "Planet",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "body",
+      "valueType": "enum",
+      "required": true,
+      "description": "Central body or planet name"
+    },
+    {
+      "key": "displayScale",
+      "valueType": "number",
+      "required": false,
+      "description": "Display scale factor"
+    }
+  ],
+  "constraints": []
+}

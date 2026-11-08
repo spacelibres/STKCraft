@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.satellite",
+  "objectType": "Satellite",
+  "displayName": "Satellite",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "orbit",
+      "valueType": "object",
+      "required": true,
+      "description": "Orbit representation"
+    },
+    {
+      "key": "propagator",
+      "valueType": "enum",
+      "required": false,
+      "description": "Propagator: TwoBody/J2/J4/SGP4/HPOP"
+    },
+    {
+      "key": "attitude",
+      "valueType": "object",
+      "required": false,
+      "description": "Attitude representation"
+    },
+    {
+      "key": "mass",
+      "valueType": "mass",
+      "unit": "kg",
+      "required": false,
+      "description": "Spacecraft mass"
+    }
+  ],
+  "commands": [
+    {
+      "id": "object.create.satellite",
+      "label": "Create Satellite",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "propagate.track",
+      "label": "Propagate Track",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "satellite.state",
+      "label": "Satellite State",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "propagator.set",
+      "label": "Set Propagator",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "report.generate",
+      "label": "Generate Report",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "report.chart",
+      "label": "Export Chart",
+      "readOnly": true,
+      "requiredParams": []
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "oneOf",
+      "fields": [
+        "orbit.classical",
+        "orbit.cartesian",
+        "orbit.tle"
+      ],
+      "description": "Exactly one orbit representation"
+    }
+  ],
+  "formulas": [
+    {
+      "id": "orbit.sgp4.initl",
+      "role": "propagator"
+    },
+    {
+      "id": "orbit.twobody.kepler",
+      "role": "propagator"
+    },
+    {
+      "id": "orbit.j2.secular",
+      "role": "propagator"
+    },
+    {
+      "id": "orbit.forces.j2j4",
+      "role": "propagator"
+    }
+  ],
+  "docs": [
+    {
+      "title": "架构",
+      "path": "docs/architecture.md"
+    },
+    {
+      "title": "公式库",
+      "path": "docs/mathlib.md"
+    }
+  ],
+  "contentHash": "cf9c60671c05"
+}

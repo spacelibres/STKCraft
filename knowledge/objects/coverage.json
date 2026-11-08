@@ -1,0 +1,24 @@
+{
+  "objectType": "Coverage",
+  "displayName": "Coverage",
+  "status": "placeholder",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "areaOfInterest",
+      "valueType": "object",
+      "required": false,
+      "description": "Coverage area"
+    },
+    {
+      "key": "gridStepDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Grid step"
+    }
+  ],
+  "constraints": []
+}

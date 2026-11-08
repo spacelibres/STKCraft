@@ -1,0 +1,23 @@
+{
+  "objectType": "Constellation",
+  "displayName": "Constellation",
+  "status": "planned",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "members",
+      "valueType": "array",
+      "required": true,
+      "description": "Satellite member paths"
+    },
+    {
+      "key": "includeInCoverage",
+      "valueType": "bool",
+      "required": false,
+      "description": "Include the constellation in coverage"
+    }
+  ],
+  "constraints": []
+}

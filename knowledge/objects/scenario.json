@@ -1,0 +1,63 @@
+{
+  "objectType": "Scenario",
+  "displayName": "Scenario",
+  "status": "available",
+  "parentTypes": [],
+  "properties": [
+    {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Scenario name"
+    },
+    {
+      "key": "centralBody",
+      "valueType": "string",
+      "required": false,
+      "description": "Central body name"
+    },
+    {
+      "key": "epoch",
+      "valueType": "time",
+      "required": false,
+      "description": "Scenario epoch"
+    },
+    {
+      "key": "timeStart",
+      "valueType": "time",
+      "unit": "s",
+      "required": false,
+      "description": "Analysis start time"
+    },
+    {
+      "key": "timeStop",
+      "valueType": "time",
+      "unit": "s",
+      "required": false,
+      "description": "Analysis stop time"
+    },
+    {
+      "key": "step",
+      "valueType": "duration",
+      "unit": "s",
+      "required": false,
+      "description": "Animation and sampling step"
+    },
+    {
+      "key": "units",
+      "valueType": "enum",
+      "required": false,
+      "description": "Display unit system"
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "ordered",
+      "fields": [
+        "timeStart",
+        "timeStop"
+      ],
+      "description": "Start must not be after stop"
+    }
+  ]
+}

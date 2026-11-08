@@ -1,0 +1,31 @@
+{
+  "objectType": "AreaTarget",
+  "displayName": "Area Target",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "boundary",
+      "valueType": "array",
+      "required": true,
+      "description": "Polygon boundary vertices"
+    },
+    {
+      "key": "heightMode",
+      "valueType": "enum",
+      "required": false,
+      "description": "Height mode: ellipsoid/terrain"
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "maxItems",
+      "fields": [
+        "boundary"
+      ],
+      "description": "Boundary vertex count is capped"
+    }
+  ]
+}

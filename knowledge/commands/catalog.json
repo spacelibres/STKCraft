@@ -1,0 +1,534 @@
+[
+  {
+    "id": "scenario.new",
+    "label": "New Scenario",
+    "namespace": "scenario",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "scenario.sample",
+    "label": "Load Sample",
+    "namespace": "scenario",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "scenario.info",
+    "label": "Scenario Info",
+    "namespace": "scenario",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "scenario.save",
+    "label": "Save Scenario",
+    "namespace": "scenario",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "scenario.load",
+    "label": "Open Scenario",
+    "namespace": "scenario",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "scenario.import.sc",
+    "label": "Import STK Scenario",
+    "namespace": "scenario",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.list",
+    "label": "List Objects",
+    "namespace": "object",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.create.satellite",
+    "label": "Create Satellite",
+    "namespace": "object",
+    "readOnly": false,
+    "appliesTo": [
+      "Satellite"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.create.facility",
+    "label": "Create Facility",
+    "namespace": "object",
+    "readOnly": false,
+    "appliesTo": [
+      "Facility"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.create.target",
+    "label": "Create Target",
+    "namespace": "object",
+    "readOnly": false,
+    "appliesTo": [
+      "Target"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.create.sensor",
+    "label": "Create Sensor",
+    "namespace": "object",
+    "readOnly": false,
+    "appliesTo": [
+      "Sensor"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.rename",
+    "label": "Rename Object",
+    "namespace": "object",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario",
+      "Satellite",
+      "Facility",
+      "Target",
+      "AreaTarget",
+      "Sensor",
+      "Access",
+      "Planet",
+      "Star"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.remove",
+    "label": "Remove Object",
+    "namespace": "object",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario",
+      "Satellite",
+      "Facility",
+      "Target",
+      "AreaTarget",
+      "Sensor",
+      "Access",
+      "Planet",
+      "Star"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.delete",
+    "label": "Delete Object",
+    "namespace": "object",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario",
+      "Satellite",
+      "Facility",
+      "Target",
+      "AreaTarget",
+      "Sensor",
+      "Access",
+      "Planet",
+      "Star"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "propagate.track",
+    "label": "Propagate Track",
+    "namespace": "propagate",
+    "readOnly": true,
+    "appliesTo": [
+      "Satellite"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "satellite.state",
+    "label": "Satellite State",
+    "namespace": "satellite",
+    "readOnly": true,
+    "appliesTo": [
+      "Satellite"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "body.set",
+    "label": "Set Central Body",
+    "namespace": "body",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "frame.set",
+    "label": "Set Display Frame",
+    "namespace": "frame",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "eop.set",
+    "label": "Set Earth Orientation",
+    "namespace": "eop",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.state",
+    "label": "Object State",
+    "namespace": "object",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.info",
+    "label": "Object Info",
+    "namespace": "object",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "sensor.set",
+    "label": "Set Sensor FOV",
+    "namespace": "sensor",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "facility.set",
+    "label": "Set Facility",
+    "namespace": "facility",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "target.set",
+    "label": "Set Target",
+    "namespace": "target",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.subpoint",
+    "label": "Object Subpoint",
+    "namespace": "object",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "propagator.set",
+    "label": "Set Propagator",
+    "namespace": "propagator",
+    "readOnly": false,
+    "appliesTo": [
+      "Satellite"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "access.settings",
+    "label": "Access Settings",
+    "namespace": "access",
+    "readOnly": false,
+    "appliesTo": [
+      "Access"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "access.compute",
+    "label": "Compute Access",
+    "namespace": "access",
+    "readOnly": true,
+    "appliesTo": [
+      "Access"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "report.generate",
+    "label": "Generate Report",
+    "namespace": "report",
+    "readOnly": true,
+    "appliesTo": [
+      "Access",
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "report.chart",
+    "label": "Export Chart",
+    "namespace": "report",
+    "readOnly": true,
+    "appliesTo": [
+      "Access",
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "kernel.load",
+    "label": "Load SPICE Kernel",
+    "namespace": "kernel",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "kernel.list",
+    "label": "List SPICE Kernels",
+    "namespace": "kernel",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "kernel.state",
+    "label": "SPK State",
+    "namespace": "kernel",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "kernel.orientation",
+    "label": "Kernel Orientation",
+    "namespace": "kernel",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "standards.mount",
+    "label": "Mount Standards Library",
+    "namespace": "standards",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "standards.status",
+    "label": "Standards Status",
+    "namespace": "standards",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "standards.search",
+    "label": "Search Standards",
+    "namespace": "standards",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "standards.get",
+    "label": "Standards Document",
+    "namespace": "standards",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "ai.status",
+    "label": "AI Status",
+    "namespace": "ai",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "ai.ask",
+    "label": "Ask AI",
+    "namespace": "ai",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "knowledge.status",
+    "label": "Knowledge Status",
+    "namespace": "knowledge",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "knowledge.list",
+    "label": "Knowledge List",
+    "namespace": "knowledge",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "knowledge.search",
+    "label": "Search Knowledge",
+    "namespace": "knowledge",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "knowledge.skill",
+    "label": "Knowledge Skill",
+    "namespace": "knowledge",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "knowledge.system",
+    "label": "Knowledge System Page",
+    "namespace": "knowledge",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "units.set",
+    "label": "Set Length Unit",
+    "namespace": "units",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "time.format",
+    "label": "Set Time Format",
+    "namespace": "time",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "time.set",
+    "label": "Set Time",
+    "namespace": "time",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "edit.undo",
+    "label": "Undo",
+    "namespace": "edit",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "edit.redo",
+    "label": "Redo",
+    "namespace": "edit",
+    "readOnly": false,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  }
+]

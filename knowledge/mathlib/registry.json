@@ -1,0 +1,128 @@
+[
+  {
+    "id": "access.visibility.lineOfSight",
+    "name": "Line-of-sight visibility against the central-body ellipsoid",
+    "domain": "access",
+    "status": "public",
+    "source": "Independent derivation from WGS84 ellipsoid geometry (NIMA TR8350.2) and the line-ellipsoid intersection condition; validated against analytic sphere cases"
+  },
+  {
+    "id": "frames.geodetic.wgs84",
+    "name": "WGS84 geodetic to ECEF and inverse",
+    "domain": "frames",
+    "status": "public",
+    "source": "NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition"
+  },
+  {
+    "id": "frames.precession.iau2006",
+    "name": "IAU 2006 (P03) precession matrix",
+    "domain": "frames",
+    "status": "public",
+    "source": "Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3"
+  },
+  {
+    "id": "frames.rotation.compose",
+    "name": "Quaternion composition is associative",
+    "domain": "frames",
+    "status": "public",
+    "source": "Shoemake 1985, Computer Graphics 19(3):245-254, §2"
+  },
+  {
+    "id": "frames.teme.icrf",
+    "name": "TEME to ICRF rotation",
+    "domain": "frames",
+    "status": "public",
+    "source": "Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753"
+  },
+  {
+    "id": "num.integrate.rk4",
+    "name": "Classical fourth-order Runge-Kutta step",
+    "domain": "num",
+    "status": "public",
+    "source": "Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1"
+  },
+  {
+    "id": "num.interp.hermite",
+    "name": "Cubic Hermite interpolation with continuous position and velocity",
+    "domain": "num",
+    "status": "public",
+    "source": "Fritsch & Carlson 1980, SIAM J. Numer. Anal. 17(2):238-246"
+  },
+  {
+    "id": "num.root.brent",
+    "name": "Brent root finder with bisection fallback",
+    "domain": "num",
+    "status": "public",
+    "source": "Brent 1973, Algorithms for Minimization without Derivatives, ch. 4"
+  },
+  {
+    "id": "orbit.forces.j2j4",
+    "name": "J2-J4 non-spherical gravity acceleration",
+    "domain": "orbit",
+    "status": "public",
+    "source": "Montenbruck & Gill 2000, Satellite Orbits, ch. 3"
+  },
+  {
+    "id": "orbit.j2.secular",
+    "name": "J2 secular drift of RAAN, argument of perigee and mean anomaly",
+    "domain": "orbit",
+    "status": "public",
+    "source": "Vallado 2013, ch. 9; Montenbruck & Gill 2000, ch. 3"
+  },
+  {
+    "id": "orbit.sgp4.initl",
+    "name": "SGP4 initialization (INITL)",
+    "domain": "orbit",
+    "status": "public",
+    "source": "Hoots & Roehrich 1980, Spacetrack Report No. 3, §2; Vallado et al. 2006, AIAA 2006-6753, §3"
+  },
+  {
+    "id": "orbit.twobody.kepler",
+    "name": "Kepler equation solution and two-body state conversion",
+    "domain": "orbit",
+    "status": "public",
+    "source": "Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2"
+  },
+  {
+    "id": "sensor.fov.conic",
+    "name": "Simple conic field-of-view test",
+    "domain": "sensor",
+    "status": "public",
+    "source": "Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame"
+  },
+  {
+    "id": "stats.mean.sample",
+    "name": "Sample arithmetic mean",
+    "domain": "stats",
+    "status": "public",
+    "source": "Standard definition of the arithmetic mean; validation by hand-computed unit vectors"
+  },
+  {
+    "id": "time.julian.date",
+    "name": "Julian date and modified Julian date calendar conversion",
+    "domain": "time",
+    "status": "public",
+    "source": "Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2"
+  },
+  {
+    "id": "time.leap.taiMinusUtc",
+    "name": "Cumulative leap-second offset and UTC/TAI conversion",
+    "domain": "time",
+    "status": "public",
+    "source": "IERS Bulletin C (latest issue), p. 1; IERS Conventions (2010), ch. 2"
+  },
+  {
+    "id": "time.scale.tai",
+    "name": "TAI time scale and the SI second",
+    "domain": "time",
+    "status": "public",
+    "source": "IERS Conventions (2010), ch. 2 (time scales)"
+  },
+  {
+    "id": "time.scale.tt",
+    "name": "Terrestrial Time TT = TAI + 32.184 s",
+    "domain": "time",
+    "status": "public",
+    "source": "IAU 1991 Resolution A4; IERS Conventions (2010), ch. 2 (cross-check)"
+  }
+]

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.chain",
+  "objectType": "Chain",
+  "displayName": "Chain",
+  "status": "planned",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "nodes",
+      "valueType": "array",
+      "required": true,
+      "description": "Ordered chain nodes"
+    },
+    {
+      "key": "chainType",
+      "valueType": "enum",
+      "required": false,
+      "description": "Chain type"
+    }
+  ],
+  "commands": [],
+  "constraints": [],
+  "formulas": [
+    {
+      "id": "access.visibility.lineOfSight",
+      "role": "access"
+    }
+  ],
+  "docs": [
+    {
+      "title": "路线图",
+      "path": "docs/roadmap.md"
+    }
+  ],
+  "contentHash": "639ace125ec0"
+}

@@ -34,7 +34,7 @@
 
 > [!IMPORTANT]
 > **This is a design plan, not working software.** The repository currently contains design-phase planning
-> documents; the first line of code starts at the [M0 skeleton](../roadmap.md#m0-骨架与垂直切片). Every capability
+> documents; the first line of code starts at the [M0 skeleton](docs-roadmap.md#m0-skeleton-and-vertical-slice). Every capability
 > described here is a `target`; parity percentages are V0.1.0 delivery targets, not measured values — current
 > implementation is 0%.
 >
@@ -84,7 +84,7 @@ save—automate" work, and **in this release completes the full CCSDS family, SP
 DeepSeek, mathlib (including the mathlib4/Lean formal layer), knowledge/skills, STK project-format import, the new
 leap-second policy, English formal documentation, versioning/font/format consistency and ArtCraft suite registration**;
 Astrogator, Coverage, RF and later modules remain for later versions. The full scope is in
-[docs/roadmap.md](../roadmap.md#v010-核心系统里程碑).
+[docs/roadmap.md](docs-roadmap.md#v010-core-system-milestones).
 
 | Capability | V0.1.0 delivery |
 |---|---|
@@ -111,17 +111,17 @@ Astrogator, Coverage, RF and later modules remain for later versions. The full s
 **Not in V0.1.0**: Astrogator (maneuvers/target solving), Coverage, RF/communications and Radar, EOIR, Missile,
 rendezvous and conjunction, OD orbit determination, Chains, STK Engine/COM/Python API, terrain/imagery libraries,
 plugin SDK, STK Connect compatibility, full localization (DSK shape kernels also remain later). The version ladder is
-in [docs/roadmap.md](../roadmap.md#版本阶梯).
+in [docs/roadmap.md](docs-roadmap.md#version-ladder).
 
 ## Parity numbers (target)
 
 This table is a **design-phase target**, not a measurement. After V0.1.0 delivery it is replaced with measurements and
-the method recorded in [docs/target-app-parity.md](../target-app-parity.md).
+the method recorded in [docs/target-app-parity.md](target-app-parity.md).
 
 | Metric | V0.1.0 target | Definition |
 |---|---:|---|
 | Feature breadth (STK menu/command catalog hit rate) | **≈ 17%** (≈ 90 / 540 items; STK-equivalent items 60/540 ≈11%) | black-box STK catalog; estimated from public docs before M0 |
-| Readiness (ready for real work) | **≈ 30%** (30.1) | ten weighted dimensions, [method](../target-app-parity.md) |
+| Readiness (ready for real work) | **≈ 30%** (30.1) | ten weighted dimensions, [method](target-app-parity.md) |
 | Mainstream practitioner (mission analyst) | **≈ 24%** | core workflow depth × interaction/numerics/file-exchange discounts |
 | Essentials user | **≈ 40%** | core features ≈ 55% × startup/discoverability/opening-others'-files discounts |
 | V0.1.0 remaining | **1,260–1,950 agent-hours** | 70% parallelizable → about 395–610 wall-clock hours |
@@ -183,15 +183,15 @@ This first English batch covers README, ROADMAP, AGENTS, SECURITY, architecture,
 | Document | Content |
 |---|---|
 | [ROADMAP.md](ROADMAP.md) | one-page summary: stage, parity numbers, V0.1.0 milestones, upcoming work |
-| [docs/roadmap.md](../roadmap.md) | milestones M0–M17, 9 acceptance gates, V0.2.0–V1.0.0 ladder, Beta checklist |
+| [docs/roadmap.md](docs-roadmap.md) | milestones M0–M17, 9 acceptance gates, V0.2.0–V1.0.0 ladder, Beta checklist |
 | [docs/architecture.md](architecture.md) | layers, data model, time/coordinates, propagation, access, rendering, files, automation, security |
-| [docs/target-app-parity.md](../target-app-parity.md) | parity method and weights, ten dimensions, thirteen domains, audience model, effort calibration |
-| [docs/parity-checklist.md](../parity-checklist.md) | STK menu/command catalog definitions and V0.1.0 hit list (generated from M0) |
-| [docs/ui-parity.md](../ui-parity.md) | UI layout and interaction comparison: object browser, 3D/2D windows, time bar, access tools, reports |
-| [docs/gaps.md](../gaps.md) | all known gaps, numbered and prioritized; the work list |
+| [docs/target-app-parity.md](target-app-parity.md) | parity method and weights, ten dimensions, thirteen domains, audience model, effort calibration |
+| [docs/parity-checklist.md](parity-checklist.md) | STK menu/command catalog definitions and V0.1.0 hit list (generated from M0) |
+| [docs/ui-parity.md](ui-parity.md) | UI layout and interaction comparison: object browser, 3D/2D windows, time bar, access tools, reports |
+| [docs/gaps.md](gaps.md) | all known gaps, numbered and prioritized; the work list |
 | [docs/file-format-parity.md](file-format-parity.md) | native format, CCSDS NDM family, NAIF/SPICE kernels, `.sc` strategy, matrices and corpus plan |
-| [docs/ccsds-parity.md](../ccsds-parity.md) | CCSDS adoption matrix and conformance plan: NDM/ADM/TDM/CDM, time codes, tests and version correspondence |
-| [docs/ccsds-standards.md](../ccsds-standards.md) | local CCSDS standards-library index: 496 documents, 244 document numbers, SHA-256 checksums |
+| [docs/ccsds-parity.md](ccsds-parity.md) | CCSDS adoption matrix and conformance plan: NDM/ADM/TDM/CDM, time codes, tests and version correspondence |
+| [docs/ccsds-standards.md](ccsds-standards.md) | local CCSDS standards-library index: 496 documents, 244 document numbers, SHA-256 checksums |
 | [docs/leap-seconds.md](leap-seconds.md) | leap-second policy: CGPM-2026, 2027-05-20 freeze, table-driven behaviour and boundary tests |
 | [docs/versioning-and-changelog.md](../versioning-and-changelog.md) | ArtCraft version rules, release notes generated from merged PRs, no hand-written CHANGELOG |
 | [docs/documentation.md](../documentation.md) | Chinese working documents + English formal documents (docs/en) and translation/review flow |
@@ -202,12 +202,12 @@ This first English batch covers README, ROADMAP, AGENTS, SECURITY, architecture,
 | [docs/knowledge-and-skills.md](../knowledge-and-skills.md) | system knowledge pack and object skills: one skill per object, AI reads the pack first |
 | [docs/standards-library.md](../standards-library.md) | user standards library: formats, metadata, index, provenance, security and licensing |
 | [docs/ai.md](../ai.md) | large-model integration: DeepSeek provider, RAG, tools, privacy, offline degradation and evaluation |
-| [docs/hardware-parity.md](../hardware-parity.md) | performance benchmarks, platform matrix, test methods |
-| [docs/localization-parity.md](../localization-parity.md) | language matrix, i18n mechanism, glossary |
+| [docs/hardware-parity.md](hardware-parity.md) | performance benchmarks, platform matrix, test methods |
+| [docs/localization-parity.md](localization-parity.md) | language matrix, i18n mechanism, glossary |
 | [docs/control-protocol.md](../control-protocol.md) | local control-channel protocol |
 | [docs/cli.md](../cli.md) | command line and scripts |
 | [docs/mcp.md](../mcp.md) | MCP server tools and resources |
-| [docs/releasing.md](../releasing.md) | versioning, artifacts, signing, CI, release checklist |
+| [docs/releasing.md](releasing.md) | versioning, artifacts, signing, CI, release checklist |
 | [docs/contributors.md](../contributors.md) | contributor-record mechanism |
 | [docs/adr/0001-clean-room-and-open-standards.md](../adr/0001-clean-room-and-open-standards.md) | clean-room boundary and open-specification decision |
 | [docs/adr/0002-ccsds-first-and-spice-kernels.md](../adr/0002-ccsds-first-and-spice-kernels.md) | CCSDS-first, in-house SPICE kernel reading and dependency-licensing decision |
@@ -235,7 +235,7 @@ STKCraft strictly follows the [storytold](https://github.com/storytold) Craft se
   `storytold/craft-common-actions` uniformly.
 - **Technology stack**: pure Rust, egui (storytold fork), wgpu, chrono; no Tauri/Electron/webview.
 - **Specification baseline**: **CCSDS-first** — navigation/attitude/tracking data follows the CCSDS NDM family (496
-  local standards, see [docs/ccsds-standards.md](../ccsds-standards.md)); ephemeris and coordinate kernels are read in
+  local standards, see [docs/ccsds-standards.md](ccsds-standards.md)); ephemeris and coordinate kernels are read in
   NAIF/SPICE formats by in-house code (local sample kernels `kernels/naif/` 6.17 GB, not in git); STK DevKit is used
   only as interface-semantics reference.
 - **Clean room and licensing**: STK is observed black-box only; specifications come from CCSDS/IERS/IAU/WGS84/SGP4
@@ -255,7 +255,7 @@ STKCraft strictly follows the [storytold](https://github.com/storytold) Craft se
 - **V0.6.0**: STK interoperability (full `.sc` import, Connect compatibility layer, Python API).
 - **V1.0.0**: full parity (including Chains, Scheduler, Engine/plugin SDK, all languages).
 
-See [docs/roadmap.md](../roadmap.md) and [ROADMAP.md](ROADMAP.md).
+See [docs/roadmap.md](docs-roadmap.md) and [ROADMAP.md](ROADMAP.md).
 
 ## License and acknowledgements
 

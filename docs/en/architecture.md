@@ -6,8 +6,8 @@ This document describes the **V0.1.0 design baseline** for STKCraft, not impleme
 performance numbers and accuracy figures here are `estimated` (design-phase estimates) or `target` (delivery
 targets); none is `measured`. Architecture decision boundaries and compliance rationale are in
 [ADR 0001](../adr/0001-clean-room-and-open-standards.md); the parity measurement method is in
-[target-app-parity.md](../target-app-parity.md); the work list is in [gaps.md](../gaps.md); milestones and
-delivery order are in [roadmap.md](../roadmap.md).
+[target-app-parity.md](target-app-parity.md); the work list is in [gaps.md](gaps.md); milestones and
+delivery order are in [roadmap.md](docs-roadmap.md).
 
 This document pairs with the interface documents: control channel in [control-protocol.md](../control-protocol.md),
 command line in [cli.md](../cli.md), MCP in [mcp.md](../mcp.md), file formats in
@@ -26,7 +26,7 @@ External data exchange follows **CCSDS-first**: the NDM family (ODM 502.0-B-3, A
 NDM/XML 505.0-B-3, CDM 508.0-B-1, RDM 508.1-B-1, PRM 509.0-B-1, time codes 301.0-B-4) is read/written through
 `formats::ccsds`; NAIF/SPICE kernels are read by the in-house `ephem::kernel`. Rationale, licensing and
 alternatives are in [ADR 0002](../adr/0002-ccsds-first-and-spice-kernels.md); the standards-library index and
-adoption matrix are in [ccsds-standards.md](../ccsds-standards.md) and [ccsds-parity.md](../ccsds-parity.md).
+adoption matrix are in [ccsds-standards.md](ccsds-standards.md) and [ccsds-parity.md](ccsds-parity.md).
 
 ## Design principles
 
@@ -181,7 +181,7 @@ fidelity/accuracy" target 35% (formal proofs improve auditability), "UI/UX" 23%,
 each, automation and ecosystem domain depth 65%. The 9 acceptance gates are in
 [Testing and verification](#testing-and-verification); the M17 formal layer is in
 [formal-methods.md](../formal-methods.md) and [ADR 0007](../adr/0007-mathlib4-lean.md). The C11 adoption matrix is in
-[ccsds-parity.md](../ccsds-parity.md), C13 design in [standards-library.md](../standards-library.md), C14 contract
+[ccsds-parity.md](ccsds-parity.md), C13 design in [standards-library.md](../standards-library.md), C14 contract
 in [ai.md](../ai.md), C15/C16 in [mathlib.md](../mathlib.md) and [knowledge-and-skills.md](../knowledge-and-skills.md),
 C17 in [ADR 0004](../adr/0004-project-formats.md), C18 in [leap-seconds.md](leap-seconds.md) and
 [ADR 0006](../adr/0006-leap-second-policy.md), C19 in [suite-integration.md](../suite-integration.md).
@@ -319,7 +319,7 @@ answer + citations (document id/version/hash/page + formula id + source) + comma
 ```
 
 - **Specification sources.** Implementation follows the local read-only library `docs/ccsds_standards/` (PDFs not
-  committed; index and 496 checksum lines in [ccsds-standards.md](../ccsds-standards.md)); only document numbers,
+  committed; index and 496 checksum lines in [ccsds-standards.md](ccsds-standards.md)); only document numbers,
   titles, clause numbers and self-written summaries are cited, never copied text, tables or examples.
 - **NDM → object model.** All NDM parsing happens only in `formats::ccsds`; `scenario` receives typed objects and
   source information (message type, specification version, file hash). Unmappable fields go to `warnings` and are
@@ -525,12 +525,12 @@ kernels. Both feed `frames`/`astro` through the same read-only `ephem` interface
   kernel value.
 - **Accuracy targets.** Owner-run black-box comparison against CSPICE: position difference < 1e-6 km (target,
   unverified); interpolation error against the source kernel is written into result metadata. Loading and query
-  benchmarks are in [hardware-parity.md](../hardware-parity.md) (1 GB SPK load < 2 s, 1 million queries/s single-core,
+  benchmarks are in [hardware-parity.md](hardware-parity.md) (1 GB SPK load < 2 s, 1 million queries/s single-core,
   target).
 - **Kernel data.** Kernels do not enter the main repository or release packages: optional download (V0.1.0) uses HTTPS
   + a pinned SHA-256 + a licence/attribution manifest and stores into the user data directory; only hash-matching
   kernels load. Modified kernels must be renamed with the modifier noted; unmodified kernels may be redistributed with
-  original attribution. Download-manifest and checksum management are in [releasing.md](../releasing.md).
+  original attribution. Download-manifest and checksum management are in [releasing.md](releasing.md).
 - **What we do not do.** Do not introduce CSPICE/ANISE/hifitime/nyx as dependencies, do not link C libraries, do not
   copy their code; rationale and alternatives in
   [ADR 0002](../adr/0002-ccsds-first-and-spice-kernels.md).
@@ -791,7 +791,7 @@ during migration.
   Parsers do not panic, do not recurse unbounded, and do not allocate unbounded memory based on message content.
 - **Sources and tests.** Implemented only from document numbers and self-written summaries in the local standards
   library; all test messages are self-made, and official examples are used only after "equivalent rewriting", never
-  copied verbatim (see [ccsds-standards.md](../ccsds-standards.md) and [ccsds-parity.md](../ccsds-parity.md)).
+  copied verbatim (see [ccsds-standards.md](ccsds-standards.md) and [ccsds-parity.md](ccsds-parity.md)).
 
 ### Schema version migration
 
@@ -1019,7 +1019,7 @@ hostile-input and fuzz tests.
   the machine by default; only after the user explicitly enables AI and consents to the send scope may retrieved
   excerpts be sent with a request.
 - The control channel listens only on `127.0.0.1`, and every request must carry the session token, stored in an
-  owner-only settings file (see [control-protocol.md](../control-protocol.md#安全)). No remote listening, no
+  owner-only settings file (see [control-protocol.md](../control-protocol.md#security)). No remote listening, no
   unauthenticated mode — this is an explicit design refusal, not a temporary V0.1.0 limitation.
 - MCP uses stdio only, isolated by the parent process; bridge mode reuses the control-channel token.
 
@@ -1145,13 +1145,13 @@ Design details are in [formal-methods.md](../formal-methods.md); decisions and a
 | Formal-manifest consistency | `formal/` manifest matches FormulaSpec `lean`/`proofStatus` references; product binary contains no Lean runtime | CI must pass |
 | Standards library | SHA-256, metadata, text extraction, index rebuild, provenance; corrupt PDFs, oversized pages, path traversal, no text layer | CI must pass |
 | AI (mock) | provider contract, prompt assembly, citation format, consent gating, offline degradation; no real network access | CI must pass |
-| Oracle comparison | CSPICE/nyx black-box owner-run numerical comparison; ANISE as format reference only | not in CI; results recorded in [target-app-parity.md](../target-app-parity.md) |
+| Oracle comparison | CSPICE/nyx black-box owner-run numerical comparison; ANISE as format reference only | not in CI; results recorded in [target-app-parity.md](target-app-parity.md) |
 | Access verification | interval boundaries and missed detections vs 1 s brute-force sampling | CI must pass (small corpus) |
 | Golden tests | report CSV, OEM output, rendered PNG (small size, tolerance comparison) | CI must pass |
 | End-to-end | 9 core gate workflows on Windows/macOS/Linux | must pass before release |
 | Fuzzing | project files, TLE, OEM, CSV, NDM/XML, PDF, control-channel JSON, AI response parsing | continuous, corpus committed |
 | Performance benchmarks | propagation, access, rendering, loading; record machine and version | recorded every release |
-| STK comparison | numerical/behavioural differences, owner runs a licensed STK environment | not in CI; results in [target-app-parity.md](../target-app-parity.md) |
+| STK comparison | numerical/behavioural differences, owner runs a licensed STK environment | not in CI; results in [target-app-parity.md](target-app-parity.md) |
 
 - **core gate (V0.1.0 acceptance gates, 9):** ① scenario→satellite→propagation→display (time animation correct);
   ② facility/sensor→access→report/chart; ③ save→reopen→export (values and views identical); ④ agent/CLI/MCP headless
@@ -1174,13 +1174,13 @@ Design details are in [formal-methods.md](../formal-methods.md); decisions and a
   numbers are always labelled `target` or `estimated` in this document set.
 - **CCSDS conformance suite:** every NDM type has positive, boundary and negative cases; all messages are self-made and
   official examples are only equivalently rewritten, never copied; errors must locate line/column/element path.
-  Conformance levels and the adoption matrix are in [ccsds-parity.md](../ccsds-parity.md).
+  Conformance levels and the adoption matrix are in [ccsds-parity.md](ccsds-parity.md).
 - **Kernel regression:** public NAIF kernels are trimmed into small fixtures (in the corpus repository, SHA-256 pinned,
   not in the main repository), covering Types 2/3/9/13, cross-segment boundaries, time out-of-range, corrupt DAF and wrong
   byte order; read results are compared with owner-run CSPICE records.
 - **Oracle relationship:** CSPICE/nyx are owner-run black-box comparisons only, not in CI; nyx is AGPL-3.0, its source is
   not read; CSPICE is not linked or bundled; comparison results and licence constraints are recorded in
-  [target-app-parity.md](../target-app-parity.md) and [gaps.md](../gaps.md).
+  [target-app-parity.md](target-app-parity.md) and [gaps.md](gaps.md).
 - **Standards-library tests:** importing the same file twice yields the same SHA-256; the index can be fully rebuilt after
   deletion; metadata and provenance round trip; corrupt PDFs, no text layer, path traversal and decompression bombs are
   rejected without panic.
@@ -1188,7 +1188,7 @@ Design details are in [formal-methods.md](../formal-methods.md); decisions and a
   prompt assembly and citation format are compared against fixed snapshots; when consent is off, assert zero network
   requests; real API tests run only in the owner environment, not in CI.
 - **Performance targets (target):** first index of 1,000 documents < 120 s, retrieval P95 < 100 ms, AI first token < 5 s
-  (network-dependent); memory peaks and loading benchmarks are in [hardware-parity.md](../hardware-parity.md).
+  (network-dependent); memory peaks and loading benchmarks are in [hardware-parity.md](hardware-parity.md).
 - **Generated-artifact gates:** `cargo xtask mathlib`, `xtask skills`, `xtask knowledge` are part of CI; any formula/
   object/command change must update the registry and generated artifacts, or CI fails.
 - **Leap-second boundary tests:** 2016-12-31 historical leap second, 2027-05-19/20 freeze boundary, no `23:59:60` after
@@ -1273,7 +1273,7 @@ unlisted STK modules are treated as "not supported".
 Under the project's unified definitions, V0.1.0 has **feature breadth about 17% (about 90 / 540 items; STK-equivalent items
 about 60 / 540 ≈11%)**, **readiness about 30% (weighted 30.1)**, mainstream practitioners about 24%, essentials users about
 40%; this section's table is one structural source for those numbers; the full method is in
-[target-app-parity.md](../target-app-parity.md) and [parity-checklist.md](../parity-checklist.md).
+[target-app-parity.md](target-app-parity.md) and [parity-checklist.md](parity-checklist.md).
 
 ## Revision history
 

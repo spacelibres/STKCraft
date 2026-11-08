@@ -1,0 +1,40 @@
+{
+  "objectType": "Sensor",
+  "displayName": "Sensor",
+  "status": "available",
+  "parentTypes": [
+    "Satellite",
+    "Facility"
+  ],
+  "properties": [
+    {
+      "key": "fovType",
+      "valueType": "enum",
+      "required": true,
+      "description": "Field of view: conic/rectangular"
+    },
+    {
+      "key": "halfAngleDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Cone half angle"
+    },
+    {
+      "key": "boresightMode",
+      "valueType": "enum",
+      "required": false,
+      "description": "Boresight: fixed/tracking"
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "oneOf",
+      "fields": [
+        "halfAngleDeg",
+        "rectangularFov"
+      ],
+      "description": "FOV parameters depend on fovType"
+    }
+  ]
+}

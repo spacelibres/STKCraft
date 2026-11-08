@@ -4,6 +4,10 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use std::path::{Path, PathBuf};
+
+mod knowledge;
+
+pub use knowledge::{KnowledgeCheckReport, KnowledgeWriteReport, check_knowledge_files, write_knowledge_files};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -55,6 +59,8 @@ pub enum EngineError {
     Standards(#[from] LibraryError),
     #[error(transparent)]
     Ai(#[from] AiError),
+    #[error(transparent)]
+    Knowledge(#[from] stkcraft_knowledge::KnowledgeError),
 }
 
 /// Provider selected for `ai.ask`.
@@ -94,6 +100,7 @@ pub struct Engine {
     ai_config: AiConfig,
     ai_provider: AiProvider,
     ai_api_key: Option<String>,
+    knowledge: Option<stkcraft_knowledge::KnowledgePack>,
 }
 
 impl Default for Engine {
@@ -148,6 +155,11 @@ impl Engine {
                 CommandSpec { id: "standards.get", label: "Standards Document", menu: "Standards", run: cmd_standards_get },
                 CommandSpec { id: "ai.status", label: "AI Status", menu: "AI", run: cmd_ai_status },
                 CommandSpec { id: "ai.ask", label: "Ask AI", menu: "AI", run: cmd_ai_ask },
+                CommandSpec { id: "knowledge.status", label: "Knowledge Status", menu: "Knowledge", run: knowledge::cmd_knowledge_status },
+                CommandSpec { id: "knowledge.list", label: "Knowledge List", menu: "Knowledge", run: knowledge::cmd_knowledge_list },
+                CommandSpec { id: "knowledge.search", label: "Search Knowledge", menu: "Knowledge", run: knowledge::cmd_knowledge_search },
+                CommandSpec { id: "knowledge.skill", label: "Knowledge Skill", menu: "Knowledge", run: knowledge::cmd_knowledge_skill },
+                CommandSpec { id: "knowledge.system", label: "Knowledge System Page", menu: "Knowledge", run: knowledge::cmd_knowledge_system },
                 CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
                 CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
                 CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
@@ -161,6 +173,7 @@ impl Engine {
             ai_config: AiConfig::default(),
             ai_provider: AiProvider::Mock,
             ai_api_key: None,
+            knowledge: None,
         }
     }
 
@@ -2643,6 +2656,64 @@ mod tests {
         let no_consent = engine.execute("ai.ask", &json!({"question": "hello"}));
         assert!(no_consent.is_err());
         assert!(no_consent.unwrap_err().to_string().contains("consent"));
+    }
+
+    #[test]
+    fn knowledge_commands_are_consistent_with_sources() {
+        let mut engine = Engine::new();
+        let status = engine.execute("knowledge.status", &Value::Null).unwrap();
+        assert_eq!(status.get("schemaVersion").and_then(Value::as_u64), Some(1));
+        assert_eq!(status.get("objects").and_then(Value::as_u64), Some(12));
+        assert_eq!(status.get("skills").and_then(Value::as_u64), Some(12));
+        assert!(status.get("commands").and_then(Value::as_u64).unwrap_or(0) > 20);
+        assert!(status.get("formulas").and_then(Value::as_u64).unwrap_or(0) >= 10);
+        assert!(status.get("docs").and_then(Value::as_u64).unwrap_or(0) > 10);
+
+        let list = engine.execute("knowledge.list", &Value::Null).unwrap();
+        assert_eq!(list.get("objects").and_then(Value::as_array).map(Vec::len), Some(12));
+        assert_eq!(list.get("skills").and_then(Value::as_array).map(Vec::len), Some(12));
+
+        let search = engine.execute("knowledge.search", &json!({"query": "satellite", "limit": 5})).unwrap();
+        assert!(search.get("total").and_then(Value::as_u64).unwrap_or(0) > 0, "search: {search}");
+        assert!(search.get("hits").and_then(Value::as_array).map(|hits| !hits.is_empty()).unwrap_or(false));
+        assert!(engine.execute("knowledge.search", &json!({"limit": 5})).is_err());
+        assert!(engine.execute("knowledge.search", &json!({"query": "x", "limit": 51})).is_err());
+
+        let skill = engine.execute("knowledge.skill", &json!({"id": "Satellite"})).unwrap();
+        assert_eq!(skill.get("objectType").and_then(Value::as_str), Some("Satellite"));
+        assert!(skill.get("properties").and_then(Value::as_array).map(|items| !items.is_empty()).unwrap_or(false));
+        assert!(skill.get("commands").and_then(Value::as_array).map(|items| !items.is_empty()).unwrap_or(false));
+        assert!(skill.get("formulas").and_then(Value::as_array).map(|items| !items.is_empty()).unwrap_or(false));
+        assert!(engine.execute("knowledge.skill", &json!({"id": "NOPE"})).is_err());
+
+        let system = engine.execute("knowledge.system", &Value::Null).unwrap();
+        assert_eq!(system.get("uri").and_then(Value::as_str), Some("stkcraft://knowledge/system"));
+        assert!(system.get("markdown").and_then(Value::as_str).unwrap_or_default().contains("STKCraft system knowledge"));
+    }
+
+    #[test]
+    fn knowledge_write_and_check_detect_drift() {
+        let dir = temp_dir();
+        let root = dir.join("knowledge");
+        let written = write_knowledge_files(&root).unwrap();
+        assert!(written.files > 0);
+        assert!(written.bytes > 0);
+        assert!(root.join("pack.json").is_file());
+        let checked = check_knowledge_files(&root).unwrap();
+        assert!(checked.up_to_date, "missing={:?} changed={:?}", checked.missing, checked.changed);
+
+        let pack_path = root.join("pack.json");
+        let mut contents = std::fs::read_to_string(&pack_path).unwrap();
+        contents.push(' ');
+        std::fs::write(&pack_path, contents).unwrap();
+        let drifted = check_knowledge_files(&root).unwrap();
+        assert!(!drifted.up_to_date);
+        assert!(drifted.changed.iter().any(|path| path == "pack.json"));
+
+        std::fs::remove_file(root.join("skills/index.json")).unwrap();
+        let missing = check_knowledge_files(&root).unwrap();
+        assert!(missing.missing.iter().any(|path| path == "skills/index.json"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     fn standards_fixture() -> PathBuf {
         let dir = temp_dir();

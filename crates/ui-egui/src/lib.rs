@@ -223,6 +223,8 @@ impl Language {
             "kernels" => ("SPICE Kernels", "SPICE 内核"),
             "ai" => ("AI Assistant", "AI 助手"),
             "standards" => ("Standards Library", "资料库"),
+            "knowledge" => ("Knowledge", "知识库"),
+            "skill_details" => ("Skill details", "技能详情"),
             "ai_status" => ("AI status", "AI 状态"),
             "consent" => ("Consent to send the question", "同意发送问题"),
             "ask" => ("Ask", "提问"),
@@ -322,6 +324,11 @@ pub struct StkApp {
     standards_hits: Vec<(String, String, String)>,
     standards_selected: Option<String>,
     standards_result: String,
+    knowledge_status: String,
+    knowledge_query: String,
+    knowledge_hits: Vec<(String, String, String)>,
+    knowledge_selected: Option<String>,
+    knowledge_detail: String,
 }
 
 impl StkApp {
@@ -398,6 +405,11 @@ impl StkApp {
             standards_hits: Vec::new(),
             standards_selected: None,
             standards_result: String::new(),
+            knowledge_status: "Knowledge: idle".to_string(),
+            knowledge_query: String::new(),
+            knowledge_hits: Vec::new(),
+            knowledge_selected: None,
+            knowledge_detail: String::new(),
         }
     }
 
@@ -1345,6 +1357,207 @@ impl StkApp {
         });
     }
 
+    fn refresh_knowledge(&mut self) {
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("knowledge.status", &serde_json::Value::Null) {
+            Ok(result) => {
+                let number = |key: &str| result.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
+                self.knowledge_status = format!(
+                    "Knowledge: v{} · {} commands · {} objects · {} skills · {} formulas · {} docs",
+                    number("knowledgeVersion"),
+                    number("commands"),
+                    number("objects"),
+                    number("skills"),
+                    number("formulas"),
+                    number("docs"),
+                );
+            }
+            Err(err) => self.knowledge_status = format!("Knowledge status failed: {err}"),
+        }
+    }
+
+    fn search_knowledge(&mut self) {
+        let params = serde_json::json!({"query": self.knowledge_query, "limit": 20});
+        let mut auto_load: Option<String> = None;
+        {
+            let Ok(mut engine) = self.engine.lock() else {
+                return;
+            };
+            match engine.execute("knowledge.search", &params) {
+                Ok(result) => {
+                    self.knowledge_hits.clear();
+                    if let Some(hits) = result.get("hits").and_then(serde_json::Value::as_array) {
+                        for hit in hits {
+                            let kind = hit.get("kind").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                            let id = hit.get("id").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                            let title = hit.get("title").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                            if auto_load.is_none() && matches!(kind.as_str(), "skill" | "object") {
+                                auto_load = Some(id.clone());
+                            }
+                            self.knowledge_hits.push((kind, id, title));
+                        }
+                    }
+                    let total = result.get("total").and_then(serde_json::Value::as_u64).unwrap_or(self.knowledge_hits.len() as u64);
+                    self.knowledge_status = format!("Knowledge: {total} hit(s) for \"{}\"", self.knowledge_query);
+                }
+                Err(err) => {
+                    self.knowledge_hits.clear();
+                    self.knowledge_status = format!("Knowledge search failed: {err}");
+                }
+            }
+        }
+        if let Some(id) = auto_load {
+            let summary = self.knowledge_status.clone();
+            self.load_knowledge_skill(&id);
+            if !self.knowledge_detail.is_empty() {
+                self.knowledge_status = summary;
+            }
+        }
+    }
+
+    fn format_skill(&self, skill: &serde_json::Value) -> String {
+        let text = |key: &str| skill.get(key).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        let mut lines = Vec::new();
+        lines.push(format!("{} — {} ({})", text("displayName"), text("id"), text("status")));
+        lines.push(format!("Object type: {}", text("objectType")));
+        if let Some(parents) = skill.get("parentTypes").and_then(serde_json::Value::as_array) {
+            let names: Vec<String> = parents.iter().filter_map(|parent| parent.as_str().map(str::to_string)).collect();
+            if !names.is_empty() {
+                lines.push(format!("Parents: {}", names.join(", ")));
+            }
+        }
+        lines.push("Commands:".to_string());
+        if let Some(commands) = skill.get("commands").and_then(serde_json::Value::as_array) {
+            for command in commands {
+                let params: Vec<String> = command
+                    .get("requiredParams")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|values| values.iter().filter_map(|value| value.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "  {} — {} (readOnly={}, params=[{}])",
+                    command.get("id").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    command.get("label").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    command.get("readOnly").and_then(serde_json::Value::as_bool).unwrap_or(true),
+                    params.join(", ")
+                ));
+            }
+        }
+        lines.push("Properties:".to_string());
+        if let Some(properties) = skill.get("properties").and_then(serde_json::Value::as_array) {
+            for property in properties {
+                let unit = property.get("unit").and_then(serde_json::Value::as_str).unwrap_or("");
+                lines.push(format!(
+                    "  {}: {} {} required={} — {}",
+                    property.get("key").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    property.get("valueType").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    if unit.is_empty() { String::new() } else { format!("[{unit}]") },
+                    property.get("required").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                    property.get("description").and_then(serde_json::Value::as_str).unwrap_or("")
+                ));
+            }
+        }
+        lines.push("Constraints:".to_string());
+        if let Some(constraints) = skill.get("constraints").and_then(serde_json::Value::as_array) {
+            for constraint in constraints {
+                let fields: Vec<String> = constraint
+                    .get("fields")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|values| values.iter().filter_map(|value| value.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "  {} [{}] — {}",
+                    constraint.get("kind").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    fields.join(", "),
+                    constraint.get("description").and_then(serde_json::Value::as_str).unwrap_or("")
+                ));
+            }
+        }
+        lines.push("Formulas:".to_string());
+        if let Some(formulas) = skill.get("formulas").and_then(serde_json::Value::as_array) {
+            for formula in formulas {
+                lines.push(format!(
+                    "  {} — {}",
+                    formula.get("id").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    formula.get("role").and_then(serde_json::Value::as_str).unwrap_or("")
+                ));
+            }
+        }
+        lines.push("Docs:".to_string());
+        if let Some(docs) = skill.get("docs").and_then(serde_json::Value::as_array) {
+            for doc in docs {
+                let anchor = doc.get("anchor").and_then(serde_json::Value::as_str).unwrap_or("");
+                lines.push(format!(
+                    "  {} — {}{}",
+                    doc.get("title").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    doc.get("path").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    if anchor.is_empty() { String::new() } else { format!("#{anchor}") }
+                ));
+            }
+        }
+        lines.join("\n")
+    }
+
+    fn load_knowledge_skill(&mut self, id: &str) {
+        let params = serde_json::json!({"id": id});
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("knowledge.skill", &params) {
+            Ok(result) => {
+                self.knowledge_detail = self.format_skill(&result);
+                self.knowledge_status = format!("Knowledge: loaded {id}");
+            }
+            Err(err) => {
+                self.knowledge_detail.clear();
+                self.knowledge_status = format!("Knowledge skill failed: {err}");
+            }
+        }
+    }
+
+    fn draw_knowledge(&mut self, ui: &mut egui::Ui) {
+        ui.heading(self.language.t("knowledge"));
+        ui.horizontal(|ui| {
+            if ui.button("Refresh").clicked() {
+                self.refresh_knowledge();
+            }
+            ui.label(&self.knowledge_status);
+        });
+        ui.horizontal(|ui| {
+            ui.label(self.language.t("search"));
+            ui.add(egui::TextEdit::singleline(&mut self.knowledge_query).desired_width(160.0));
+            if ui.button(self.language.t("search")).clicked() {
+                self.search_knowledge();
+            }
+        });
+        let hits = self.knowledge_hits.clone();
+        let mut selected_change: Option<String> = None;
+        let mut load: Option<String> = None;
+        egui::ScrollArea::vertical().max_height(110.0).id_salt("knowledge-hits").show(ui, |ui| {
+            for (kind, id, title) in &hits {
+                let selected = self.knowledge_selected.as_deref() == Some(id.as_str());
+                if ui.selectable_label(selected, format!("[{kind}] {title} — {id}")).clicked() {
+                    selected_change = Some(id.clone());
+                    if matches!(kind.as_str(), "skill" | "object") {
+                        load = Some(id.clone());
+                    }
+                }
+            }
+        });
+        if let Some(id) = selected_change {
+            self.knowledge_selected = Some(id);
+        }
+        if let Some(id) = load {
+            self.load_knowledge_skill(&id);
+        }
+        ui.label(self.language.t("skill_details"));
+        egui::ScrollArea::vertical().max_height(260.0).id_salt("knowledge-detail").show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.knowledge_detail).desired_rows(12).desired_width(f32::INFINITY).interactive(false));
+        });
+    }
+
     fn draw_access(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("access"));
         let Ok(engine) = self.engine.lock() else {
@@ -2052,6 +2265,10 @@ impl StkApp {
                 egui::CollapsingHeader::new("Standards Library").default_open(false).show(ui, |ui| {
                     self.draw_standards(ui);
                 });
+                ui.separator();
+                egui::CollapsingHeader::new("Knowledge").default_open(false).show(ui, |ui| {
+                    self.draw_knowledge(ui);
+                });
             });
         });
 
@@ -2509,6 +2726,27 @@ Orbit determination reference text",
         app.mount_standards();
         assert!(app.standards_status.contains("failed"), "{}", app.standards_status);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn knowledge_panel_status_search_and_skill_detail() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.refresh_knowledge();
+        assert!(app.knowledge_status.contains("Knowledge:"), "{}", app.knowledge_status);
+        assert!(app.knowledge_status.contains("commands"), "{}", app.knowledge_status);
+        app.knowledge_query = "satellite".to_string();
+        app.search_knowledge();
+        assert!(app.knowledge_status.contains("hit"), "{}", app.knowledge_status);
+        assert!(!app.knowledge_hits.is_empty(), "{}", app.knowledge_status);
+        assert!(!app.knowledge_detail.is_empty(), "expected auto-loaded skill detail");
+        assert!(app.knowledge_detail.contains("Commands:"), "{}", app.knowledge_detail);
+        assert!(app.knowledge_detail.contains("Properties:"), "{}", app.knowledge_detail);
+        assert!(app.knowledge_detail.contains("Constraints:"), "{}", app.knowledge_detail);
+        assert!(app.knowledge_detail.contains("Formulas:"), "{}", app.knowledge_detail);
+        app.load_knowledge_skill("NOPE");
+        assert!(app.knowledge_status.contains("failed"), "{}", app.knowledge_status);
     }
 
     #[test]

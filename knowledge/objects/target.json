@@ -1,0 +1,31 @@
+{
+  "objectType": "Target",
+  "displayName": "Target",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Target name"
+    },
+    {
+      "key": "latitude",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": true,
+      "description": "Geodetic latitude"
+    },
+    {
+      "key": "longitude",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": true,
+      "description": "Geodetic longitude"
+    }
+  ],
+  "constraints": []
+}

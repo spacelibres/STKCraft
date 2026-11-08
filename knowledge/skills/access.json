@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.access",
+  "objectType": "Access",
+  "displayName": "Access",
+  "status": "available",
+  "parentTypes": [],
+  "properties": [
+    {
+      "key": "fromObject",
+      "valueType": "string",
+      "required": true,
+      "description": "Access source object path"
+    },
+    {
+      "key": "toObject",
+      "valueType": "string",
+      "required": true,
+      "description": "Access target object path"
+    },
+    {
+      "key": "startS",
+      "valueType": "time",
+      "unit": "s",
+      "required": false,
+      "description": "Access start time"
+    },
+    {
+      "key": "stopS",
+      "valueType": "time",
+      "unit": "s",
+      "required": false,
+      "description": "Access stop time"
+    },
+    {
+      "key": "stepS",
+      "valueType": "duration",
+      "unit": "s",
+      "required": false,
+      "description": "Sampling step"
+    }
+  ],
+  "commands": [
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "access.settings",
+      "label": "Access Settings",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "access.compute",
+      "label": "Compute Access",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "report.generate",
+      "label": "Generate Report",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "report.chart",
+      "label": "Export Chart",
+      "readOnly": true,
+      "requiredParams": []
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "ordered",
+      "fields": [
+        "startS",
+        "stopS"
+      ],
+      "description": "Start must not be after stop"
+    }
+  ],
+  "formulas": [
+    {
+      "id": "access.visibility.lineOfSight",
+      "role": "access"
+    },
+    {
+      "id": "time.leap.taiMinusUtc",
+      "role": "time"
+    }
+  ],
+  "docs": [
+    {
+      "title": "架构",
+      "path": "docs/architecture.md"
+    },
+    {
+      "title": "公式库",
+      "path": "docs/mathlib.md"
+    }
+  ],
+  "contentHash": "e70e6a3d8bb3"
+}

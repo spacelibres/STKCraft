@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "apps": [
+    {
+      "id": "stkcraft",
+      "name": "STKCraft",
+      "tagline": "Open space mission analysis and astrodynamics",
+      "kind": "community",
+      "publisher": "STKCraft contributors",
+      "repo": "stkcrafter/stkcraft",
+      "bundleId": "io.stkcraft.app",
+      "color": [
+        11,
+        111,
+        136
+      ],
+      "inkLight": [
+        8,
+        82,
+        100
+      ],
+      "inkDark": [
+        140,
+        220,
+        240
+      ],
+      "fileTypes": [
+        ".stkcraft",
+        ".tle",
+        ".oem",
+        ".sc"
+      ],
+      "categories": [
+        "Science",
+        "Engineering",
+        "Astronomy"
+      ],
+      "status": "community"
+    }
+  ]
+}

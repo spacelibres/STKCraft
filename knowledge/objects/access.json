@@ -1,0 +1,51 @@
+{
+  "objectType": "Access",
+  "displayName": "Access",
+  "status": "available",
+  "parentTypes": [],
+  "properties": [
+    {
+      "key": "fromObject",
+      "valueType": "string",
+      "required": true,
+      "description": "Access source object path"
+    },
+    {
+      "key": "toObject",
+      "valueType": "string",
+      "required": true,
+      "description": "Access target object path"
+    },
+    {
+      "key": "startS",
+      "valueType": "time",
+      "unit": "s",
+      "required": false,
+      "description": "Access start time"
+    },
+    {
+      "key": "stopS",
+      "valueType": "time",
+      "unit": "s",
+      "required": false,
+      "description": "Access stop time"
+    },
+    {
+      "key": "stepS",
+      "valueType": "duration",
+      "unit": "s",
+      "required": false,
+      "description": "Sampling step"
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "ordered",
+      "fields": [
+        "startS",
+        "stopS"
+      ],
+      "description": "Start must not be after stop"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.coverage",
+  "objectType": "Coverage",
+  "displayName": "Coverage",
+  "status": "placeholder",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "areaOfInterest",
+      "valueType": "object",
+      "required": false,
+      "description": "Coverage area"
+    },
+    {
+      "key": "gridStepDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Grid step"
+    }
+  ],
+  "commands": [],
+  "constraints": [],
+  "formulas": [],
+  "docs": [
+    {
+      "title": "路线图",
+      "path": "docs/roadmap.md"
+    }
+  ],
+  "contentHash": "b0d0a50c14fb"
+}

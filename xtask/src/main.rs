@@ -45,6 +45,10 @@ fn run() -> Result<()> {
         "layers" => layers(),
         "assets" => assets(),
         "version" => version(),
+        "knowledge" => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            knowledge(&args)
+        }
         "mathlib" => mathlib(&args),
         "parity" | "wasm" | "skills" | "lean" => Err(format!("{command} is not available yet (planned)")),
         _ => {
@@ -70,6 +74,22 @@ fn clippy() -> Result<()> {
 }
 fn test() -> Result<()> {
     cargo(&["test", "--workspace"])
+}
+
+fn knowledge(args: &[String]) -> Result<()> {
+    let action = if args.iter().any(|arg| arg == "--write") {
+        "--write"
+    } else if args.iter().any(|arg| arg == "--check") || args.is_empty() {
+        "--check"
+    } else {
+        return Err(format!("knowledge: unknown arguments {:?}; use --write or --check", args));
+    };
+    let status = Command::new("cargo")
+        .args(["run", "-q", "-p", "stkcraft-cli", "--", "knowledge", action])
+        .current_dir(repo_root())
+        .status()
+        .map_err(|error| format!("cannot run stkcraft-cli: {error}"))?;
+    if status.success() { Ok(()) } else { Err(format!("knowledge {action} failed")) }
 }
 
 fn repo_root() -> PathBuf {

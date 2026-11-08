@@ -1,0 +1,31 @@
+{
+  "objectType": "Star",
+  "displayName": "Star",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "rightAscensionDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Right ascension"
+    },
+    {
+      "key": "declinationDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Declination"
+    },
+    {
+      "key": "magnitude",
+      "valueType": "number",
+      "required": false,
+      "description": "Visual magnitude"
+    }
+  ],
+  "constraints": []
+}

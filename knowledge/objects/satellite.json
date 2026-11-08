@@ -1,0 +1,46 @@
+{
+  "objectType": "Satellite",
+  "displayName": "Satellite",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "orbit",
+      "valueType": "object",
+      "required": true,
+      "description": "Orbit representation"
+    },
+    {
+      "key": "propagator",
+      "valueType": "enum",
+      "required": false,
+      "description": "Propagator: TwoBody/J2/J4/SGP4/HPOP"
+    },
+    {
+      "key": "attitude",
+      "valueType": "object",
+      "required": false,
+      "description": "Attitude representation"
+    },
+    {
+      "key": "mass",
+      "valueType": "mass",
+      "unit": "kg",
+      "required": false,
+      "description": "Spacecraft mass"
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "oneOf",
+      "fields": [
+        "orbit.classical",
+        "orbit.cartesian",
+        "orbit.tle"
+      ],
+      "description": "Exactly one orbit representation"
+    }
+  ]
+}

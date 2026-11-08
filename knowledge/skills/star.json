@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "skill.star",
+  "objectType": "Star",
+  "displayName": "Star",
+  "status": "available",
+  "parentTypes": [
+    "Scenario"
+  ],
+  "properties": [
+    {
+      "key": "rightAscensionDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Right ascension"
+    },
+    {
+      "key": "declinationDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Declination"
+    },
+    {
+      "key": "magnitude",
+      "valueType": "number",
+      "required": false,
+      "description": "Visual magnitude"
+    }
+  ],
+  "commands": [
+    {
+      "id": "object.rename",
+      "label": "Rename Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.remove",
+      "label": "Remove Object",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "object.delete",
+      "label": "Delete Object",
+      "readOnly": false,
+      "requiredParams": []
+    }
+  ],
+  "constraints": [],
+  "formulas": [],
+  "docs": [
+    {
+      "title": "架构",
+      "path": "docs/architecture.md"
+    }
+  ],
+  "contentHash": "0c71ec33cf61"
+}
