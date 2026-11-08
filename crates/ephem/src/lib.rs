@@ -5,10 +5,12 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod bodies;
+pub mod catalog;
 pub mod origin;
 pub mod spice;
 
 pub use bodies::{BodyError, BodyFrame, BodyId, BodyState, FramePath};
+pub use catalog::{BODIES, BodyCatalog, BodySpec, OrbitApprox};
 pub use origin::{GlobalOrigin, Origin, body_state};
 pub use spice::{KernelGraph, MAX_GRAPH_DEPTH, SpkSet, spk_body_state};
 

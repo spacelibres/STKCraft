@@ -62,7 +62,11 @@ pub fn build_solar_system(scenario: &Scenario, minutes: f64, camera: Camera, opt
             if let Some(first) = points.first().copied() {
                 points.push(first);
             }
-            scene.lines.push(Line { points, color: spec.color.map(|channel| (f32::from(channel) * 0.45) as u8), width: 1.0 });
+            scene.lines.push(Line {
+                points,
+                color: body_style(spec.id).map(|style| style.color.map(|channel| (f32::from(channel) * 0.45) as u8)).unwrap_or([80, 80, 80]),
+                width: 1.0,
+            });
         }
     }
     for spec in std::iter::once(BodyCatalog::get("sun")).flatten().chain(BodyCatalog::planets()).chain(BodyCatalog::dwarf_planets()) {
@@ -70,7 +74,18 @@ pub fn build_solar_system(scenario: &Scenario, minutes: f64, camera: Camera, opt
             scene.notes.push(format!("{}: ephemeris unavailable", spec.name));
             continue;
         };
-        add_body_marker(&mut scene, spec.name, position, spec.radius_km, spec.color, camera, width, height, scale, false);
+        add_body_marker(
+            &mut scene,
+            spec.name,
+            position,
+            spec.radius_km,
+            body_style(spec.id).map(|style| style.color).unwrap_or([160, 160, 160]),
+            camera,
+            width,
+            height,
+            scale,
+            false,
+        );
         // Overview labels stay compact; the scale bar carries units. Picking uses the actual
         // body position, never the displaced label or an offscreen arrow.
         if let Some(label) = scene.labels.last_mut() {
