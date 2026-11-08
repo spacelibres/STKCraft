@@ -1,7 +1,7 @@
 //! SPICE kernel readers (M8): DAF summary parsing, SPK type 2/3/9/13 position queries,
 //! text PCK/LSK/FK assignments and meta-kernel lists. All parsing is bounded and returns errors.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 
 use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
-use stkcraft_time::TaiSeconds;
+use stkcraft_time::{TaiSeconds, tai_from_tdb, tdb_from_tai};
+
+use crate::bodies::{BodyFrame, BodyId, BodyState, body_rotation_rate_rad_s, quat_from_rotation};
+use crate::origin::Origin;
 use thiserror::Error;
 
 const RECORD_BYTES: usize = 1024;
@@ -63,6 +66,10 @@ pub struct SpkTrajectory {
 
 /// Hard cap for one trajectory request; keeps UI/plot requests bounded.
 pub const MAX_TRAJECTORY_SAMPLES: usize = 100_000;
+/// Maximum number of SPK segment edges composed for one `state_between` query.
+pub const MAX_GRAPH_DEPTH: usize = 8;
+/// Seconds from the `TaiSeconds` epoch to the SPICE J2000 TDB epoch.
+pub const J2000_TDB_OFFSET_SECONDS: f64 = 43_200.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpkSegment {
@@ -416,6 +423,59 @@ impl Spk {
         if found_any { Err(SpiceError::OutOfRange) } else { Err(SpiceError::NoSegment { target, center }) }
     }
 
+    /// Compose a state between any two bodies using the directed segment graph. Direct
+    /// segments are preferred; reversed edges and multi-hop paths are allowed up to
+    /// [`MAX_GRAPH_DEPTH`] edges. A missing path returns `SpiceError::NoSegment`.
+    pub fn state_between(&self, target: i32, center: i32, et: f64) -> Result<SpkState, SpiceError> {
+        if !et.is_finite() {
+            return Err(SpiceError::Malformed("non-finite query time"));
+        }
+        if target == center {
+            return Ok(SpkState { position_km: Vec3::ZERO, velocity_km_s: Vec3::ZERO, frame: SPK_STATE_FRAME_ICRF });
+        }
+        let mut visited: BTreeSet<i32> = BTreeSet::new();
+        let mut queue: VecDeque<(i32, Vec<(usize, i32)>)> = VecDeque::new();
+        // Walk from the requested center to the target, accumulating r_next/current; the sum is
+        // the requested r_target/center.
+        queue.push_back((center, Vec::new()));
+        visited.insert(center);
+        while let Some((current, path)) = queue.pop_front() {
+            if current == target {
+                let mut position = Vec3::ZERO;
+                let mut velocity = Vec3::ZERO;
+                for (index, sign) in path {
+                    let segment = self.segments.get(index).ok_or(SpiceError::Malformed("SPK segment index out of range"))?;
+                    let state = self.evaluate(segment, et)?;
+                    let factor = f64::from(sign);
+                    position = position + state.position_km.scale(factor);
+                    velocity = velocity + state.velocity_km_s.scale(factor);
+                }
+                return Ok(SpkState { position_km: position, velocity_km_s: velocity, frame: SPK_STATE_FRAME_ICRF });
+            }
+            if path.len() >= MAX_GRAPH_DEPTH {
+                continue;
+            }
+            for (index, segment) in self.segments.iter().enumerate() {
+                if et < segment.start_et || et > segment.stop_et {
+                    continue;
+                }
+                let (next, sign) = if segment.center == current {
+                    (segment.target, 1)
+                } else if segment.target == current {
+                    (segment.center, -1)
+                } else {
+                    continue;
+                };
+                if !visited.insert(next) {
+                    continue;
+                }
+                let mut next_path = path.clone();
+                next_path.push((index, sign));
+                queue.push_back((next, next_path));
+            }
+        }
+        Err(SpiceError::NoSegment { target, center })
+    }
     pub fn state(&self, target: i32, center: i32, et: f64) -> Result<SpkState, SpiceError> {
         self.state_at(target, center, et)
     }
@@ -1438,10 +1498,41 @@ fn parse_numbers(value: &str) -> Vec<f64> {
     numbers
 }
 
+fn tai_from_et(et: f64) -> Result<TaiSeconds, SpiceError> {
+    tai_from_tdb(TaiSeconds(et + J2000_TDB_OFFSET_SECONDS)).map_err(|_| SpiceError::Malformed("SPK et is outside the time range"))
+}
+
+/// State of an analytical body relative to the Solar System barycentre (NAIF 0), composed
+/// from the loaded SPK graph. ET is derived from TAI with the time crate's TDB conversion;
+/// body-fixed attitude is reused from [`BodyFrame`].
+pub fn spk_body_state(spk: &Spk, body: BodyId, origin: Origin, tai: TaiSeconds) -> Result<BodyState, SpiceError> {
+    if origin != Origin::Ssb {
+        return Err(SpiceError::Unsupported("spk_body_state supports only the SSB origin"));
+    }
+    if !tai.0.is_finite() {
+        return Err(SpiceError::Malformed("non-finite TAI time"));
+    }
+    let tdb = tdb_from_tai(tai).map_err(|_| SpiceError::Malformed("TAI time is out of range"))?;
+    let et = tdb.0 - J2000_TDB_OFFSET_SECONDS;
+    let relative = spk.state_between(body.naif_id(), 0, et)?;
+    let rotation = BodyFrame::body_fixed(body)
+        .rotation_from_icrf(tai)
+        .map_err(|_| SpiceError::Unsupported("body-fixed attitude is unavailable for this body"))?;
+    let rate = body_rotation_rate_rad_s(body).unwrap_or(0.0);
+    Ok(BodyState {
+        body,
+        origin,
+        position_icrf_km: relative.position_km,
+        velocity_icrf_km_s: relative.velocity_km_s,
+        attitude_icrf_to_body: quat_from_rotation(rotation),
+        angular_velocity_body_rad_s: Vec3::new(0.0, 0.0, rate),
+        parent_chain: body.chain(),
+    })
+}
 /// Rotate a J2000 (SPK frame 1) state into ICRF using the frames crate. Velocity is a free
 /// vector under the same rotation; there is no origin translation.
 fn j2000_to_icrf(state: SpkState, et: f64) -> Result<SpkState, SpiceError> {
-    let time = TaiSeconds(et);
+    let time = tai_from_et(et)?;
     let eop = Eop::default();
     let rotate = |vector: Vec3| {
         stkcraft_frames::transform(Frame::J2000, Frame::Icrf, vector, time, &eop)
@@ -1464,6 +1555,43 @@ mod tests {
         stkcraft_frames::transform(Frame::J2000, Frame::Icrf, v, TaiSeconds(0.0), &Eop::default()).unwrap_or(v)
     }
 
+    /// Build a two-dimensional SPK graph where every edge is a constant position at et=0.
+    fn build_spk_graph(edges: &[(i32, i32, f64, f64, f64)]) -> Vec<u8> {
+        let data_offset = 3 * RECORD_BYTES;
+        let summary_size = 40usize;
+        let mut data = Vec::new();
+        let mut summaries = Vec::new();
+        for (target, center, px, py, pz) in edges {
+            let begin_word = (data_offset + data.len() * 8) as i32 / 8 + 1;
+            let record = [0.0, 1000.0, *px, 0.0, 0.0, *py, 0.0, 0.0, *pz, 0.0, 0.0, -1000.0, 2000.0, 11.0, 1.0];
+            let end_word = begin_word + record.len() as i32 - 1;
+            data.extend_from_slice(&record);
+            summaries.push((*target, *center, begin_word, end_word));
+        }
+        let length = (data_offset + data.len() * 8).div_ceil(RECORD_BYTES) * RECORD_BYTES;
+        let mut bytes = vec![0u8; length];
+        bytes[0..8].copy_from_slice(b"DAF/SPK ");
+        put_i32(&mut bytes, 8, 2);
+        put_i32(&mut bytes, 12, 6);
+        put_i32(&mut bytes, 76, 2);
+        put_i32(&mut bytes, 80, 2);
+        put_f64(&mut bytes, RECORD_BYTES + 16, summaries.len() as f64);
+        for (index, (target, center, begin_word, end_word)) in summaries.iter().enumerate() {
+            let summary = RECORD_BYTES + 24 + index * summary_size;
+            put_f64(&mut bytes, summary, -1000.0);
+            put_f64(&mut bytes, summary + 8, 1000.0);
+            put_i32(&mut bytes, summary + 16, *target);
+            put_i32(&mut bytes, summary + 20, *center);
+            put_i32(&mut bytes, summary + 24, 1);
+            put_i32(&mut bytes, summary + 28, 2);
+            put_i32(&mut bytes, summary + 32, *begin_word);
+            put_i32(&mut bytes, summary + 36, *end_word);
+        }
+        for (index, value) in data.iter().enumerate() {
+            put_f64(&mut bytes, data_offset + index * 8, *value);
+        }
+        bytes
+    }
     fn build_spk(data_type: i32, data: &[f64], start: f64, stop: f64) -> Vec<u8> {
         let data_offset = 3 * RECORD_BYTES;
         let begin_word = (data_offset / 8 + 1) as i32;
@@ -1617,13 +1745,82 @@ mod tests {
     }
 
     #[test]
+    fn spk_graph_composes_direct_reverse_and_multi_hop_states() {
+        let spk = Spk::parse(build_spk_graph(&[(399, 301, 1000.0, 0.0, 0.0), (301, 0, 500.0, 0.0, 0.0)])).unwrap();
+        assert_eq!(spk.segments().len(), 2);
+        let direct = spk.state_between(399, 301, 0.0).unwrap();
+        let handle = |value: f64| {
+            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), tai_from_et(0.0).unwrap(), &Eop::default()).unwrap()
+        };
+        assert!((direct.position_km - handle(1000.0)).norm() < 1e-9);
+        let reverse = spk.state_between(301, 399, 0.0).unwrap();
+        assert!((reverse.position_km - handle(-1000.0)).norm() < 1e-9);
+        let composed = spk.state_between(399, 0, 0.0).unwrap();
+        assert!((composed.position_km - handle(1500.0)).norm() < 1e-9);
+        assert!(matches!(spk.state_between(999, 0, 0.0), Err(SpiceError::NoSegment { .. })));
+
+        let chain = Spk::parse(build_spk_graph(&[
+            (1, 2, 1.0, 0.0, 0.0),
+            (2, 3, 1.0, 0.0, 0.0),
+            (3, 4, 1.0, 0.0, 0.0),
+            (4, 5, 1.0, 0.0, 0.0),
+            (5, 6, 1.0, 0.0, 0.0),
+            (6, 7, 1.0, 0.0, 0.0),
+            (7, 8, 1.0, 0.0, 0.0),
+            (8, 9, 1.0, 0.0, 0.0),
+        ]))
+        .unwrap();
+        assert!((chain.state_between(1, 9, 0.0).unwrap().position_km.norm() - 8.0).abs() < 1e-9);
+        let too_deep = Spk::parse(build_spk_graph(&[
+            (1, 2, 1.0, 0.0, 0.0),
+            (2, 3, 1.0, 0.0, 0.0),
+            (3, 4, 1.0, 0.0, 0.0),
+            (4, 5, 1.0, 0.0, 0.0),
+            (5, 6, 1.0, 0.0, 0.0),
+            (6, 7, 1.0, 0.0, 0.0),
+            (7, 8, 1.0, 0.0, 0.0),
+            (8, 9, 1.0, 0.0, 0.0),
+            (9, 10, 1.0, 0.0, 0.0),
+        ]))
+        .unwrap();
+        assert!(matches!(too_deep.state_between(1, 10, 0.0), Err(SpiceError::NoSegment { .. })));
+    }
+
+    #[test]
+    fn spk_body_state_uses_ssb_and_tdb_epoch() {
+        let spk = Spk::parse(build_spk_graph(&[(399, 0, 1.0, 2.0, 3.0)])).unwrap();
+        let tai = stkcraft_time::tai_from_tdb(TaiSeconds(43_200.0)).unwrap();
+        let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, tai).unwrap();
+        assert_eq!(state.origin, Origin::Ssb);
+        let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 2.0, 3.0), tai, &Eop::default()).unwrap();
+        assert!((state.position_icrf_km - expected).norm() < 1e-9);
+        assert_eq!(state.body, BodyId::Earth);
+        assert!((state.attitude_icrf_to_body.norm() - 1.0).abs() < 1e-12);
+        assert!(spk_body_state(&spk, BodyId::Earth, Origin::Geocentric, tai).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires local kernels/naif/de440s.bsp"]
+    fn local_de440s_ssb_body_state_smoke() {
+        let path = Path::new("kernels/naif/de440s.bsp");
+        if !path.exists() {
+            return;
+        }
+        let spk = Spk::from_path(path).unwrap();
+        let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, TaiSeconds(800_000_000.0)).unwrap();
+        let au = state.position_icrf_km.norm() / 149_597_870.7;
+        assert!((0.97..1.03).contains(&au), "Earth-SSB distance = {au} AU");
+        assert!(state.velocity_icrf_km_s.norm().is_finite());
+    }
+    #[test]
     fn spk_j2000_frames_are_rotated_to_icrf_and_other_frames_rejected() {
         let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
         let mut j2000_bytes = build_cheb_spk(2, &records, -1000.0, 2000.0, 11);
         put_i32(&mut j2000_bytes, RECORD_BYTES + 48, 1);
         let j2000 = Spk::parse(j2000_bytes).unwrap();
         let state = j2000.state_at(10, 0, 0.0).unwrap();
-        let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 4.0, 7.0), TaiSeconds(0.0), &Eop::default()).unwrap();
+        let expected =
+            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 4.0, 7.0), tai_from_et(0.0).unwrap(), &Eop::default()).unwrap();
         assert_eq!(state.position_km, expected);
         assert_eq!(state.frame, 1);
 

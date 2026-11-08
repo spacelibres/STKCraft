@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
 use stkcraft_ai::{AiConfig, AiError, HttpProvider, MockProvider, Provider, RagContext, build_rag_context, prepare_messages, resolve_api_key};
 use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, TextPck};
+use stkcraft_ephem::spk_body_state;
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
 use stkcraft_scenario::{
@@ -508,8 +509,8 @@ fn origin_param(params: &Value) -> Result<Origin, EngineError> {
     match text.as_str() {
         "geocentric" | "geo" => Ok(Origin::Geocentric),
         "heliocentric" | "helio" => Ok(Origin::Heliocentric),
-        "ssb" => Err(invalid_params("origin: solar-system barycentric (SSB) origin is not implemented")),
-        _ => Err(invalid_params("origin: expected geocentric or heliocentric")),
+        "ssb" => Ok(Origin::Ssb),
+        _ => Err(invalid_params("origin: expected geocentric, heliocentric or ssb")),
     }
 }
 
@@ -1381,6 +1382,38 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         return Err(invalid_params("minutes: expected a finite number"));
     }
     let unit = scenario.display.length_unit;
+    let tai = stkcraft_time::TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+    if origin == Origin::Ssb {
+        if frame != Frame::Icrf {
+            return Err(invalid_params("origin: SSB states support only the ICRF frame"));
+        }
+        let Some(earth_ssb) = engine.kernels.iter().find_map(|kernel| {
+            let KernelData::Spk(spk) = &kernel.data else {
+                return None;
+            };
+            spk_body_state(spk, BodyId::Earth, Origin::Ssb, tai).ok()
+        }) else {
+            return Err(invalid_params("origin ssb requires a loaded SPK kernel with Earth and SSB states"));
+        };
+        let geo = scenario.object_state_in_origin(name, Frame::Icrf, minutes, Origin::Geocentric)?;
+        return Ok(json!({
+            "name": name,
+            "frame": "icrf",
+            "body": scenario.central_body.as_str(),
+            "parentBody": body_slug(geo.parent_body),
+            "origin": "ssb",
+            "global": true,
+            "minutes": minutes,
+            "x": unit.from_km(geo.position.x + earth_ssb.position_icrf_km.x),
+            "y": unit.from_km(geo.position.y + earth_ssb.position_icrf_km.y),
+            "z": unit.from_km(geo.position.z + earth_ssb.position_icrf_km.z),
+            "vx": unit.from_km(geo.velocity.x + earth_ssb.velocity_icrf_km_s.x),
+            "vy": unit.from_km(geo.velocity.y + earth_ssb.velocity_icrf_km_s.y),
+            "vz": unit.from_km(geo.velocity.z + earth_ssb.velocity_icrf_km_s.z),
+            "unit": unit.symbol(),
+            "velocityUnit": format!("{}/s", unit.symbol()),
+        }));
+    }
     if let Some(ObjectRef::Satellite(satellite)) = scenario.object(name) {
         if let Some(target) = satellite.spk_target {
             if satellite.body != BodyId::Earth {
@@ -4622,5 +4655,67 @@ mod body_engine_tests {
         assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).is_err());
         assert!(engine.execute("object.state", &json!({"name": name, "origin": "bogus"})).is_err());
         assert!(engine.execute("object.state", &json!({"name": name, "origin": "heliocentric", "frame": "ecef"})).is_err());
+    }
+    fn push_i32(bytes: &mut [u8], offset: usize, value: i32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_f64(bytes: &mut [u8], offset: usize, value: f64) {
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    /// Synthetic SPK type 9 with Earth (399) relative to SSB (0), covering the sample epoch.
+    fn synthetic_spk_earth_ssb() -> Vec<u8> {
+        let mut bytes = vec![0u8; 1024 * 9];
+        bytes[0..8].copy_from_slice(b"DAF/SPK ");
+        push_i32(&mut bytes, 8, 2);
+        push_i32(&mut bytes, 12, 6);
+        push_i32(&mut bytes, 76, 2);
+        push_f64(&mut bytes, 1024, 0.0);
+        push_f64(&mut bytes, 1032, 0.0);
+        push_f64(&mut bytes, 1040, 1.0);
+        let summary = 1048;
+        push_f64(&mut bytes, summary, -1.0e9);
+        push_f64(&mut bytes, summary + 8, 1.0e9);
+        push_i32(&mut bytes, summary + 16, 399);
+        push_i32(&mut bytes, summary + 20, 0);
+        push_i32(&mut bytes, summary + 24, 1);
+        push_i32(&mut bytes, summary + 28, 9);
+        push_i32(&mut bytes, summary + 32, 1025);
+        push_i32(&mut bytes, summary + 36, 1041);
+        let data = 8192;
+        push_f64(&mut bytes, data, 0.0);
+        push_f64(&mut bytes, data + 8, 1.0);
+        push_f64(&mut bytes, data + 16, 2.0);
+        let states = [(-1.0e9, 1.5e8, 0.0, 0.0, 0.0, 29.78, 0.0), (1.0e9, 1.5e8, 0.0, 0.0, 0.0, 29.78, 0.0)];
+        let mut word = data + 24;
+        for (time, x, y, z, vx, vy, vz) in states {
+            for value in [time, x, y, z, vx, vy, vz] {
+                push_f64(&mut bytes, word, value);
+                word += 8;
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn object_state_ssb_requires_kernel_and_adds_earth_offset() {
+        let mut engine = sample_engine();
+        let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
+        let missing = engine.execute("object.state", &json!({"name": name, "origin": "ssb"}));
+        assert!(missing.is_err());
+        assert!(missing.unwrap_err().to_string().contains("SPK"), "clear no-kernel error");
+
+        let path = std::env::temp_dir().join(format!("stkcraft-ssb-{}.bsp", std::process::id()));
+        std::fs::write(&path, synthetic_spk_earth_ssb()).unwrap();
+        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        let geo = engine.execute("object.state", &json!({"name": name, "minutes": 0.0})).unwrap();
+        let ssb = engine.execute("object.state", &json!({"name": name, "minutes": 0.0, "origin": "ssb"})).unwrap();
+        assert_eq!(ssb.get("origin").and_then(Value::as_str), Some("ssb"));
+        assert_eq!(ssb.get("global").and_then(Value::as_bool), Some(true));
+        let dx = ssb.get("x").and_then(Value::as_f64).unwrap_or(0.0) - geo.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        assert!(dx.abs() > 1.0e6, "SSB state should add the Earth-SSB offset: {dx}");
+        assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb", "frame": "ecef"})).is_err());
+        std::fs::remove_file(path).unwrap();
     }
 }
