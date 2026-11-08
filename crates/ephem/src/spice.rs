@@ -229,72 +229,114 @@ impl Spk {
             return Err(SpiceError::Malformed("segment data is too short"));
         }
         let words = |index: usize| word_f64(&self.bytes, begin + index as i32);
-        let mid = words(0)?;
-        let radius = words(1)?;
-        let n = words(2)?;
-        if !radius.is_finite() || radius <= 0.0 || !n.is_finite() || n <= 0.0 || n.fract() != 0.0 {
-            return Err(SpiceError::Malformed("invalid SPK record header"));
-        }
-        let n = n as usize;
-        if n > MAX_TABLE_ENTRIES {
-            return Err(SpiceError::Malformed("SPK record count is too large"));
-        }
-        let remaining = count - 3;
-        if remaining % n != 0 {
-            return Err(SpiceError::Malformed("SPK record sizes do not divide evenly"));
-        }
-        let record_len = remaining / n;
-        let _ = mid;
         match segment.data_type {
-            2 | 3 => self.evaluate_chebyshev(segment, et, radius, n, record_len, words),
-            9 | 13 => self.evaluate_states(segment, et, n, record_len, words),
-            other => Err(SpiceError::Unsupported(if other == 9 { "SPK type 9" } else { "SPK data type" })),
+            2 | 3 => self.evaluate_chebyshev(segment, et, 0.0, 0, 0, words, begin, end),
+            9 | 13 => {
+                let mid = words(0)?;
+                let radius = words(1)?;
+                let n = words(2)?;
+                if !radius.is_finite() || radius <= 0.0 || !n.is_finite() || n <= 0.0 || n.fract() != 0.0 {
+                    return Err(SpiceError::Malformed("invalid SPK record header"));
+                }
+                let n = n as usize;
+                if n > MAX_TABLE_ENTRIES {
+                    return Err(SpiceError::Malformed("SPK record count is too large"));
+                }
+                let remaining = count - 3;
+                if remaining % n != 0 {
+                    return Err(SpiceError::Malformed("SPK record sizes do not divide evenly"));
+                }
+                let record_len = remaining / n;
+                let _ = mid;
+                self.evaluate_states(segment, et, n, record_len, words)
+            }
+            _ => Err(SpiceError::Unsupported("unsupported SPK data type")),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_chebyshev(
         &self,
         segment: &SpkSegment,
         et: f64,
-        radius: f64,
-        n: usize,
-        record_len: usize,
+        _radius: f64,
+        _n: usize,
+        _record_len: usize,
         words: impl Fn(usize) -> Result<f64, SpiceError>,
+        begin: i32,
+        end: i32,
     ) -> Result<SpkState, SpiceError> {
-        let per_coordinate = if segment.data_type == 2 {
-            if record_len < 4 || (record_len - 1) % 3 != 0 {
-                return Err(SpiceError::Malformed("invalid type 2 record length"));
-            }
-            (record_len - 1) / 3
-        } else {
-            if record_len < 7 || (record_len - 1) % 6 != 0 {
-                return Err(SpiceError::Malformed("invalid type 3 record length"));
-            }
-            (record_len - 1) / 6
-        };
-        for index in 0..n {
-            let base = 3 + index * record_len;
-            let x = words(base)?;
-            if (et - x).abs() <= radius + 1e-9 {
-                let tau = if radius > 0.0 { (et - x) / radius } else { 0.0 };
-                let offset = base + 1;
-                let px = chebyshev(&words, offset, per_coordinate, tau)?;
-                let py = chebyshev(&words, offset + per_coordinate, per_coordinate, tau)?;
-                let pz = chebyshev(&words, offset + 2 * per_coordinate, per_coordinate, tau)?;
-                let (vx, vy, vz) = if segment.data_type == 3 || record_len > 6 * per_coordinate {
-                    let velocity_offset = offset + 3 * per_coordinate;
-                    (
-                        chebyshev(&words, velocity_offset, per_coordinate, tau)?,
-                        chebyshev(&words, velocity_offset + per_coordinate, per_coordinate, tau)?,
-                        chebyshev(&words, velocity_offset + 2 * per_coordinate, per_coordinate, tau)?,
-                    )
-                } else {
-                    (0.0, 0.0, 0.0)
-                };
-                return Ok(SpkState { position_km: Vec3::new(px, py, pz), velocity_km_s: Vec3::new(vx, vy, vz), frame: segment.frame });
-            }
+        let total = (end - begin + 1) as usize;
+        if total < 6 {
+            return Err(SpiceError::Malformed("SPK type 2/3 segment is too short"));
         }
-        Err(SpiceError::OutOfRange)
+        let init = words(total - 4)?;
+        let intlen = words(total - 3)?;
+        let rsize = words(total - 2)?;
+        let n = words(total - 1)?;
+        if !init.is_finite()
+            || !intlen.is_finite()
+            || intlen <= 0.0
+            || !rsize.is_finite()
+            || rsize.fract() != 0.0
+            || rsize < 5.0
+            || !n.is_finite()
+            || n.fract() != 0.0
+            || n <= 0.0
+            || n > MAX_TABLE_ENTRIES as f64
+        {
+            return Err(SpiceError::Malformed("invalid SPK type 2/3 directory"));
+        }
+        let rsize = rsize as usize;
+        let n = n as usize;
+        if rsize.checked_mul(n).is_none_or(|records| records + 4 != total) {
+            return Err(SpiceError::Malformed("SPK type 2/3 directory does not match segment size"));
+        }
+        let per_coordinate = match segment.data_type {
+            2 => {
+                if (rsize - 2) % 3 != 0 {
+                    return Err(SpiceError::Malformed("invalid type 2 record length"));
+                }
+                (rsize - 2) / 3
+            }
+            3 => {
+                if (rsize - 2) % 6 != 0 {
+                    return Err(SpiceError::Malformed("invalid type 3 record length"));
+                }
+                (rsize - 2) / 6
+            }
+            _ => return Err(SpiceError::Unsupported("not a Chebyshev SPK type")),
+        };
+        if et < init || et > init + n as f64 * intlen {
+            return Err(SpiceError::OutOfRange);
+        }
+        let index = ((et - init) / intlen).floor().max(0.0) as usize;
+        let index = index.min(n - 1);
+        let record = index * rsize;
+        let mid = words(record)?;
+        let radius = words(record + 1)?;
+        if !radius.is_finite() || radius <= 0.0 {
+            return Err(SpiceError::Malformed("invalid SPK record radius"));
+        }
+        let tau = (et - mid) / radius;
+        if !(-1.0 - 1e-9..=1.0 + 1e-9).contains(&tau) {
+            return Err(SpiceError::OutOfRange);
+        }
+        let offset = record + 2;
+        let px = chebyshev(&words, offset, per_coordinate, tau)?;
+        let py = chebyshev(&words, offset + per_coordinate, per_coordinate, tau)?;
+        let pz = chebyshev(&words, offset + 2 * per_coordinate, per_coordinate, tau)?;
+        let (vx, vy, vz) = if segment.data_type == 3 {
+            let velocity_offset = offset + 3 * per_coordinate;
+            (
+                chebyshev(&words, velocity_offset, per_coordinate, tau)?,
+                chebyshev(&words, velocity_offset + per_coordinate, per_coordinate, tau)?,
+                chebyshev(&words, velocity_offset + 2 * per_coordinate, per_coordinate, tau)?,
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        Ok(SpkState { position_km: Vec3::new(px, py, pz), velocity_km_s: Vec3::new(vx, vy, vz), frame: segment.frame })
     }
 
     fn evaluate_states(
@@ -1030,6 +1072,13 @@ mod tests {
         bytes
     }
 
+    fn build_cheb_spk(data_type: i32, records: &[f64], init: f64, intlen: f64, rsize: usize) -> Vec<u8> {
+        let n = records.len() / rsize;
+        let mut data = records.to_vec();
+        data.extend([init, intlen, rsize as f64, n as f64]);
+        build_spk(data_type, &data, init, init + intlen * n as f64)
+    }
+
     fn build_daf(magic: &[u8], ni: usize, ints: &[i32], data: &[f64], start: f64, stop: f64) -> Vec<u8> {
         let data_offset = 3 * RECORD_BYTES;
         let begin_word = (data_offset / 8 + 1) as i32;
@@ -1117,24 +1166,24 @@ mod tests {
 
     #[test]
     fn type2_chebyshev_query() {
-        let data = [0.0, 1000.0, 1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
-        let spk = Spk::parse(build_spk(2, &data, -1000.0, 1000.0)).unwrap();
+        let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
+        let spk = Spk::parse(build_cheb_spk(2, &records, -1000.0, 2000.0, 11)).unwrap();
         let state = spk.state_at(10, 0, 0.0).unwrap();
-        assert_eq!(state.position_km, Vec3::new(-2.0, -2.0, -2.0));
+        assert_eq!(state.position_km, Vec3::new(1.0, 4.0, 7.0));
         assert!(spk.state_at(10, 0, 2000.0).is_err());
         assert!(spk.state_at(99, 0, 0.0).is_err());
     }
 
     #[test]
     fn type3_has_velocity() {
-        let mut data = vec![0.0, 1000.0, 1.0, 0.0];
-        data.extend([1.0, 0.0, 0.0]);
-        data.extend([4.0, 0.0, 0.0]);
-        data.extend([7.0, 0.0, 0.0]);
-        data.extend([2.0, 0.0, 0.0]);
-        data.extend([3.0, 0.0, 0.0]);
-        data.extend([4.0, 0.0, 0.0]);
-        let spk = Spk::parse(build_spk(3, &data, -1000.0, 1000.0)).unwrap();
+        let mut records = vec![0.0, 1000.0];
+        records.extend([1.0, 0.0, 0.0]);
+        records.extend([4.0, 0.0, 0.0]);
+        records.extend([7.0, 0.0, 0.0]);
+        records.extend([2.0, 0.0, 0.0]);
+        records.extend([3.0, 0.0, 0.0]);
+        records.extend([4.0, 0.0, 0.0]);
+        let spk = Spk::parse(build_cheb_spk(3, &records, -1000.0, 2000.0, 20)).unwrap();
         let state = spk.state_at(10, 0, 0.0).unwrap();
         assert_eq!(state.position_km, Vec3::new(1.0, 4.0, 7.0));
         assert_eq!(state.velocity_km_s, Vec3::new(2.0, 3.0, 4.0));
@@ -1179,9 +1228,14 @@ mod tests {
         }
         let spk = Spk::from_path(path).unwrap();
         assert!(!spk.segments().is_empty());
-        let segment = spk.segments()[0];
-        let middle = 0.5 * (segment.start_et + segment.stop_et);
-        assert!(spk.state_at(segment.target, segment.center, middle).is_ok());
+        let checks = [(3, 0, 0.0, 1.0e8, 2.0e8), (3, 0, 1.0e8, 1.0e8, 2.0e8), (301, 3, 0.0, 3.0e5, 5.0e5), (10, 0, 0.0, 0.0, 1.0e7)];
+        for (target, center, et, min, max) in checks {
+            let state = spk.state_at(target, center, et).unwrap();
+            let norm = state.position_km.norm();
+            assert!(norm >= min && norm <= max, "target {target} center {center} et {et}: |r|={norm}");
+        }
+        assert!(spk.state_at(3, 0, -5.0e9).is_err());
+        assert!(spk.state_at(3, 0, 5.0e9).is_err());
     }
 
     #[test]
