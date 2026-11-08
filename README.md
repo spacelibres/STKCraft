@@ -7,7 +7,7 @@
 <p align="center">
   场景、轨道、传感器、访问、覆盖与三维可视化，用开放的格式和可被 Agent 驱动的命令系统完成；用户可导入自有标准资料，内置 DeepSeek 助手。
   Windows、macOS、Linux 提供完整桌面构建；FreeBSD 与 WebAssembly（Web）在 V0.1.0 分别为实验与查看级。<br>
-  <i>当前状态：M5 访问已完成（确定性区间求解、elevation/range/LOS/cone/rect/tracking、访问面板与连线；.stkcraft v6；170+ 测试）。</i>
+  <i>当前状态：M9 STK .sc 只读导入完成；M8 CCSDS/SPICE 已可用（NDM、XML OPM/OMM、SPK/PCK/CK、meta-kernel），完整 CK/SCLK 与全族 XML 待补；200+ 测试通过。</i>
 </p>
 
 <p align="center">
