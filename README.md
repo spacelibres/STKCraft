@@ -7,7 +7,7 @@
 <p align="center">
   场景、轨道、传感器、访问、覆盖与三维可视化，用开放的格式和可被 Agent 驱动的命令系统完成；用户可导入自有标准资料，内置 DeepSeek 助手。
   Windows、macOS、Linux 提供完整桌面构建；FreeBSD 与 WebAssembly（Web）在 V0.1.0 分别为实验与查看级。<br>
-  <i>当前状态：M0 骨架与垂直切片（Rust workspace 已可运行，SGP4/对象树/UI/控制通道进行中）。</i>
+  <i>当前状态：M0 骨架与垂直切片已完成（workspace、场景/SGP4、3D/2D、CLI/控制通道；60+ 测试）。</i>
 </p>
 
 <p align="center">

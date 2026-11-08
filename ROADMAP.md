@@ -1,6 +1,6 @@
 # STKCraft roadmap
 
-**Stage: implementation（M0 骨架与垂直切片进行中；V0.1.0 范围与形式化边界已冻结）** · next: M0 验收；
+**Stage: implementation（M0 骨架与垂直切片完成 2026-11-08；V0.1.0 范围与形式化边界已冻结）** · next: M1 场景/时间/对象模型；
 V0.1.0 核心系统 **≈ 1,260–1,950 agent-hours** 之外；当前实现为 0。
 
 > **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
@@ -134,6 +134,7 @@ STK 13.1.0 的界面语言以英文为主（公开资料未给出完整语言包
 
 | Date | Entry |
 |---|---|
+| 2026-11-08 | M0 完成：`cargo xtask ci` 通过（60+ 测试，含 SGP4 Vallado 00005、控制通道 5、CLI 8、scenario/engine 22）；离屏截图 1280×800；分支 `m0-vertical-slice` 两次提交。 |
 | 2026-11-08 | M0 启动：Rust workspace/xtask/CI、time+math+frames+astro(TLE/两体)、scenario+engine、render+egui 壳、automation+CLI、离屏截图；`cargo xtask ci` 通过。SGP4/对象树/UI 相机/控制通道测试分派给多 agent。 |
 | 2026-11-08 | owner 确认三点并冻结 V0.1.0：mathlib4/Lean 4 只作形式化层（不嵌入运行时）；V0.1.0 只证 10–15 条核心恒等式；mathlib4/Lean 按季度单独 PR 升级。设计阶段结束，下一步 M0。 |
 | 2026-11-08 | 用户指令：数学库采用 mathlib4（Lean 4）作为形式化层。V0.1.0 增加 M17（`stkcraft-formal`、pinned mathlib4、10–15 条核心恒等式证明、证明发布门），扩为 **1,260–1,950**（M0–M17，9 条验收门），全量 **3,840–5,890**；数值保真维度 33%→35%，就绪度 ≈30.1%；新增 [formal-methods](docs/formal-methods.md)、[ADR-0007](docs/adr/0007-mathlib4-lean.md)。 |
