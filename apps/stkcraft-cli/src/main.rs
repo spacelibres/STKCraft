@@ -47,10 +47,10 @@ enum Command {
         #[arg(long = "to")]
         to_object: Option<String>,
         /// Start of the report time range, in minutes from the scenario epoch.
-        #[arg(long = "start-minutes", default_value_t = 0.0)]
+        #[arg(long = "start-minutes", default_value_t = 0.0, allow_hyphen_values = true)]
         start_minutes: f64,
         /// End of the report time range, in minutes from the scenario epoch.
-        #[arg(long = "stop-minutes")]
+        #[arg(long = "stop-minutes", allow_hyphen_values = true)]
         stop_minutes: Option<f64>,
         /// Text format: txt or csv (ignored when --chart is set).
         #[arg(long, default_value = "txt")]
@@ -70,6 +70,33 @@ enum Command {
         /// Scenario file to load (defaults to the sample scenario).
         #[arg(long)]
         scenario: Option<std::path::PathBuf>,
+    },
+    /// Load and query SPICE kernels (SPK/PCK/CK/LSK/FK/meta).
+    Kernel {
+        /// Kernel files to load (repeatable).
+        #[arg(long = "load", value_name = "PATH")]
+        load: Vec<std::path::PathBuf>,
+        /// Print the loaded kernel list.
+        #[arg(long)]
+        list: bool,
+        /// Query an SPK state for this target (requires --et).
+        #[arg(long)]
+        target: Option<i32>,
+        /// SPK center body (default 0 = solar system barycenter).
+        #[arg(long, default_value_t = 0)]
+        center: i32,
+        /// Query time in seconds past J2000 (ET).
+        #[arg(long, allow_hyphen_values = true)]
+        et: Option<f64>,
+        /// Query a binary PCK orientation for this body (requires --frame/--et).
+        #[arg(long)]
+        body: Option<i32>,
+        /// Query a CK orientation for this instrument (requires --frame/--et).
+        #[arg(long)]
+        instrument: Option<i32>,
+        /// Reference frame id for orientation queries.
+        #[arg(long)]
+        frame: Option<i32>,
     },
     /// MCP server (not part of M0).
     Mcp,
@@ -96,6 +123,9 @@ fn main() -> Result<()> {
                 height,
                 scenario.as_deref(),
             )
+        }
+        Command::Kernel { load, list, target, center, et, body, instrument, frame } => {
+            run_kernel(&load, list, target, center, et, body, instrument, frame)
         }
         Command::Mcp => mcp(),
     }
@@ -211,6 +241,52 @@ fn run_report(
     match out {
         Some(path) => println!("wrote {} ({} bytes)", path.display(), result.get("bytes").and_then(Value::as_u64).unwrap_or_default()),
         None => print!("{}", result.get("content").and_then(Value::as_str).unwrap_or_default()),
+    }
+    Ok(())
+}
+#[allow(clippy::too_many_arguments)]
+fn run_kernel(
+    load: &[std::path::PathBuf],
+    list: bool,
+    target: Option<i32>,
+    center: i32,
+    et: Option<f64>,
+    body: Option<i32>,
+    instrument: Option<i32>,
+    frame: Option<i32>,
+) -> Result<()> {
+    let mut engine = Engine::new();
+    for path in load {
+        let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
+        let result = engine.execute("kernel.load", &params).with_context(|| format!("cannot load kernel {}", path.display()))?;
+        println!("{result}");
+    }
+    let mut queried = false;
+    if let Some(target) = target {
+        let et = et.context("--target requires --et")?;
+        let params = serde_json::json!({"target": target, "center": center, "et": et});
+        let result = engine.execute("kernel.state", &params).context("cannot query the SPK state")?;
+        println!("{result}");
+        queried = true;
+    }
+    if body.is_some() || instrument.is_some() {
+        let frame = frame.context("orientation queries require --frame")?;
+        let et = et.context("orientation queries require --et")?;
+        let mut params = serde_json::Map::new();
+        params.insert("frame".to_string(), serde_json::json!(frame));
+        params.insert("et".to_string(), serde_json::json!(et));
+        if let Some(instrument) = instrument {
+            params.insert("instrument".to_string(), serde_json::json!(instrument));
+        } else if let Some(body) = body {
+            params.insert("body".to_string(), serde_json::json!(body));
+        }
+        let result = engine.execute("kernel.orientation", &Value::Object(params)).context("cannot query the kernel orientation")?;
+        println!("{result}");
+        queried = true;
+    }
+    if list || !queried {
+        let result = engine.execute("kernel.list", &Value::Null).context("cannot list the loaded kernels")?;
+        println!("{result}");
     }
     Ok(())
 }

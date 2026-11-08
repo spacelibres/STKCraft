@@ -421,3 +421,122 @@ fn report_errors_are_clear() {
     assert!(!output.status.success(), "path escape must fail");
     assert!(stderr(&output).contains("path"), "path error: {}", stderr(&output));
 }
+
+fn push_i32(bytes: &mut [u8], offset: usize, value: i32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn push_f64(bytes: &mut [u8], offset: usize, value: f64) {
+    bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Minimal SPK type 9 DAF with one segment: target 42 around center 0, et -60..60.
+fn synthetic_spk() -> Vec<u8> {
+    let mut bytes = vec![0u8; 1024 * 9];
+    bytes[0..8].copy_from_slice(b"DAF/SPK ");
+    push_i32(&mut bytes, 8, 2);
+    push_i32(&mut bytes, 12, 6);
+    push_i32(&mut bytes, 76, 2);
+    push_f64(&mut bytes, 1024, 0.0);
+    push_f64(&mut bytes, 1032, 0.0);
+    push_f64(&mut bytes, 1040, 1.0);
+    let summary = 1048;
+    push_f64(&mut bytes, summary, -60.0);
+    push_f64(&mut bytes, summary + 8, 60.0);
+    push_i32(&mut bytes, summary + 16, 42);
+    push_i32(&mut bytes, summary + 20, 0);
+    push_i32(&mut bytes, summary + 24, 1);
+    push_i32(&mut bytes, summary + 28, 9);
+    push_i32(&mut bytes, summary + 32, 1025);
+    push_i32(&mut bytes, summary + 36, 1041);
+    let data = 8192;
+    push_f64(&mut bytes, data, 0.0);
+    push_f64(&mut bytes, data + 8, 1.0);
+    push_f64(&mut bytes, data + 16, 2.0);
+    let states = [(-60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0), (60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0)];
+    let mut word = data + 24;
+    for (time, x, y, z, vx, vy, vz) in states {
+        for value in [time, x, y, z, vx, vy, vz] {
+            push_f64(&mut bytes, word, value);
+            word += 8;
+        }
+    }
+    bytes
+}
+fn naif_kernel(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").join(name);
+    if path.is_file() { std::fs::canonicalize(&path).ok() } else { None }
+}
+
+#[test]
+fn kernel_load_list_and_state() {
+    let path = temp_path("synthetic.bsp");
+    std::fs::write(&path, synthetic_spk()).expect("synthetic spk");
+    let path_text = path.to_string_lossy().to_string();
+    let output = cli(&["kernel", "--load", &path_text, "--list"]);
+    assert!(output.status.success(), "kernel list failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("spk"), "list names the SPK kind: {text}");
+    assert!(text.contains("\"target\":42"), "list shows the segment target: {text}");
+
+    let output = cli(&["kernel", "--load", &path_text, "--target", "42", "--center", "0", "--et", "0"]);
+    assert!(output.status.success(), "kernel state failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("\"x\""), "state has coordinates: {text}");
+    assert!(text.contains("km"));
+}
+#[test]
+fn kernel_orientation_with_local_pck() {
+    let Some(pck_path) = naif_kernel("moon_pa_de440_200625.bpc") else {
+        return;
+    };
+    let path = pck_path.to_string_lossy().to_string();
+    let output = cli(&["kernel", "--load", &path, "--list"]);
+    assert!(output.status.success(), "pck list failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let list_line = text.lines().rfind(|line| !line.trim().is_empty()).expect("list line");
+    let list: Value = serde_json::from_str(list_line).expect("list json");
+    let pck = list
+        .get("kernels")
+        .and_then(Value::as_array)
+        .and_then(|kernels| kernels.iter().find(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("pck")))
+        .expect("pck kernel");
+    let segment = pck.get("segments").and_then(Value::as_array).and_then(|segments| segments.first()).expect("pck segment");
+    let body = segment.get("body").and_then(Value::as_i64).expect("body").to_string();
+    let frame = segment.get("frame").and_then(Value::as_i64).expect("frame").to_string();
+    let start = segment.get("startEt").and_then(Value::as_f64).expect("start");
+    let stop = segment.get("stopEt").and_then(Value::as_f64).expect("stop");
+    let et = ((start + stop) * 0.5).to_string();
+    let output = cli(&["kernel", "--load", &path, "--body", &body, "--frame", &frame, "--et", &et]);
+    assert!(output.status.success(), "orientation failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("quaternion"), "orientation has a quaternion: {text}");
+}
+
+#[test]
+fn kernel_script_and_errors() {
+    let output = cli(&["kernel", "--target", "3", "--et", "0"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("no SPK kernel loaded"), "clear error: {}", stderr(&output));
+
+    let output = cli(&["kernel", "--list"]);
+    assert!(output.status.success(), "empty list: {}", stderr(&output));
+    assert!(stdout(&output).contains("\"count\":0"));
+
+    let missing = temp_path("missing.bsp");
+    let output = cli(&["kernel", "--load", missing.to_string_lossy().as_ref(), "--list"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("kernel"), "load error: {}", stderr(&output));
+
+    let spk_path = temp_path("script.bsp");
+    std::fs::write(&spk_path, synthetic_spk()).expect("synthetic spk");
+    let path = spk_path.to_string_lossy().to_string();
+    let requests = [
+        serde_json::json!({"method": "kernel.load", "params": {"path": path}}),
+        serde_json::json!({"method": "kernel.state", "params": {"target": 42, "center": 0, "et": 0.0}}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "kernel script failed: {}", stderr(&output));
+    assert!(stdout(&output).contains("\"x\""));
+}

@@ -281,7 +281,7 @@ fn check_duplicate(seen: &mut HashSet<String>, key: &str, line: usize) -> Result
     Ok(())
 }
 
-fn covariance_key(key: &str) -> Option<(usize, usize)> {
+pub(crate) fn covariance_key(key: &str) -> Option<(usize, usize)> {
     const KEYS: [(&str, usize, usize); 21] = [
         ("CX_X", 0, 0),
         ("CY_X", 1, 0),
@@ -308,7 +308,7 @@ fn covariance_key(key: &str) -> Option<(usize, usize)> {
     KEYS.iter().find(|(name, _, _)| *name == key).map(|(_, row, column)| (*row, *column))
 }
 
-fn covariance_name(row: usize, column: usize) -> &'static str {
+pub(crate) fn covariance_name(row: usize, column: usize) -> &'static str {
     const KEYS: [(&str, usize, usize); 21] = [
         ("CX_X", 0, 0),
         ("CY_X", 1, 0),

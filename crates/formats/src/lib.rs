@@ -4,6 +4,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod ccsds;
+pub mod ndm_xml;
 pub mod stk_sc;
 
 use thiserror::Error;
@@ -26,4 +27,6 @@ pub enum FormatError {
     Limit(&'static str),
     #[error("unsupported NDM header {0}")]
     Unsupported(&'static str),
+    #[error("element {path}: {message}")]
+    Xml { path: String, message: String },
 }

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
+use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, TextPck};
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
 use stkcraft_scenario::{
@@ -45,6 +46,8 @@ pub enum EngineError {
     Report(#[from] ReportError),
     #[error(transparent)]
     StkSc(#[from] stkcraft_formats::stk_sc::StkScError),
+    #[error(transparent)]
+    Spice(#[from] SpiceError),
 }
 
 pub type CommandFn = fn(&mut Engine, &Value) -> Result<Value, EngineError>;
@@ -63,6 +66,7 @@ pub struct Engine {
     commands: Vec<CommandSpec>,
     undo_stack: Vec<Scenario>,
     redo_stack: Vec<Scenario>,
+    kernels: Vec<LoadedKernel>,
 }
 
 impl Default for Engine {
@@ -107,6 +111,10 @@ impl Engine {
                 CommandSpec { id: "access.compute", label: "Compute Access", menu: "Access", run: cmd_access_compute },
                 CommandSpec { id: "report.generate", label: "Generate Report", menu: "Report", run: cmd_report_generate },
                 CommandSpec { id: "report.chart", label: "Export Chart", menu: "Report", run: cmd_report_chart },
+                CommandSpec { id: "kernel.load", label: "Load SPICE Kernel", menu: "Kernel", run: cmd_kernel_load },
+                CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", run: cmd_kernel_list },
+                CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", run: cmd_kernel_state },
+                CommandSpec { id: "kernel.orientation", label: "Kernel Orientation", menu: "Kernel", run: cmd_kernel_orientation },
                 CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
                 CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
                 CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
@@ -115,6 +123,7 @@ impl Engine {
             ],
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            kernels: Vec::new(),
         }
     }
 
@@ -1347,6 +1356,332 @@ fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     }))
 }
 
+const MAX_KERNEL_BYTES: u64 = 1_073_741_824;
+const MAX_META_KERNELS: usize = 128;
+const MAX_META_DEPTH: u8 = 4;
+
+enum KernelData {
+    Spk(Spk),
+    BinaryPck(BinaryPck),
+    TextPck(()),
+    Ck(Ck),
+    Lsk(()),
+    Fk(()),
+    Meta(MetaKernel),
+}
+
+struct LoadedKernel {
+    path: PathBuf,
+    bytes: u64,
+    data: KernelData,
+}
+
+impl LoadedKernel {
+    fn kind(&self) -> &'static str {
+        match self.data {
+            KernelData::Spk(_) => "spk",
+            KernelData::BinaryPck(_) | KernelData::TextPck(_) => "pck",
+            KernelData::Ck(_) => "ck",
+            KernelData::Lsk(_) => "lsk",
+            KernelData::Fk(_) => "fk",
+            KernelData::Meta(_) => "meta",
+        }
+    }
+}
+
+fn parse_kernel_bytes(bytes: Vec<u8>) -> Result<KernelData, EngineError> {
+    if bytes.starts_with(b"DAF/SPK ") {
+        return Ok(KernelData::Spk(Spk::parse(bytes)?));
+    }
+    if bytes.starts_with(b"DAF/PCK ") {
+        return Ok(KernelData::BinaryPck(BinaryPck::parse(bytes)?));
+    }
+    if bytes.starts_with(b"DAF/CK  ") {
+        return Ok(KernelData::Ck(Ck::parse(bytes)?));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| SpiceError::Malformed("kernel is neither a DAF binary nor UTF-8 text"))?;
+    let head = text.chars().take(8192).collect::<String>().to_ascii_uppercase();
+    if head.contains("KPL/MK") {
+        return Ok(KernelData::Meta(MetaKernel::parse(&text)?));
+    }
+    if head.contains("KPL/LSK") {
+        Lsk::parse(&text)?;
+        return Ok(KernelData::Lsk(()));
+    }
+    if head.contains("KPL/FK") {
+        Fk::parse(&text)?;
+        return Ok(KernelData::Fk(()));
+    }
+    if head.contains("KPL/PCK") {
+        TextPck::parse(&text)?;
+        return Ok(KernelData::TextPck(()));
+    }
+    Err(SpiceError::Unsupported("kernel type is not recognised").into())
+}
+
+fn read_kernel_file(path: &Path) -> Result<LoadedKernel, EngineError> {
+    let metadata = std::fs::metadata(path).map_err(|error| SpiceError::Io(error.to_string()))?;
+    if !metadata.is_file() {
+        return Err(invalid_params(format!("path: kernel is not a file: {}", path.display())));
+    }
+    if metadata.len() > MAX_KERNEL_BYTES {
+        return Err(invalid_params(format!("path: kernel is too large ({} bytes, limit {MAX_KERNEL_BYTES})", metadata.len())));
+    }
+    let bytes = std::fs::read(path).map_err(|error| SpiceError::Io(error.to_string()))?;
+    let size = u64::try_from(bytes.len()).map_err(|_| invalid_params("kernel is too large"))?;
+    let data = parse_kernel_bytes(bytes)?;
+    Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, data })
+}
+
+impl Engine {
+    fn insert_kernel(&mut self, path: &Path, depth: u8) -> Result<&'static str, EngineError> {
+        if self.kernels.iter().any(|kernel| kernel.path == path) {
+            let existing = self.kernels.iter().find(|kernel| kernel.path == path).map(LoadedKernel::kind).unwrap_or("unknown");
+            return Ok(existing);
+        }
+        let loaded = read_kernel_file(path)?;
+        let kind = loaded.kind();
+        let meta_paths = match &loaded.data {
+            KernelData::Meta(meta) => {
+                let base = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+                meta.resolve(base).into_iter().take(MAX_META_KERNELS).collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        };
+        self.kernels.push(loaded);
+        if depth < MAX_META_DEPTH {
+            for reference in meta_paths {
+                if reference.is_file() {
+                    let _ = self.insert_kernel(&reference, depth + 1);
+                }
+            }
+        }
+        Ok(kind)
+    }
+}
+
+fn kernel_integer(params: &Value, keys: &[&str]) -> Result<i32, EngineError> {
+    let value = required_number(params, keys)?;
+    if !value.is_finite() || value.fract() != 0.0 || value < f64::from(i32::MIN) || value > f64::from(i32::MAX) {
+        return Err(invalid_params(format!("{}: expected an integer", keys.first().copied().unwrap_or("value"))));
+    }
+    Ok(value as i32)
+}
+
+fn optional_kernel_integer(params: &Value, key: &str) -> Result<Option<i32>, EngineError> {
+    match params.get(key) {
+        Some(value) => {
+            let number = value.as_f64().ok_or_else(|| invalid_params(format!("{key}: expected an integer")))?;
+            if !number.is_finite() || number.fract() != 0.0 || number < f64::from(i32::MIN) || number > f64::from(i32::MAX) {
+                return Err(invalid_params(format!("{key}: expected an integer")));
+            }
+            Ok(Some(number as i32))
+        }
+        None => Ok(None),
+    }
+}
+
+fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let path = PathBuf::from(string_param(params, "path")?);
+    stkcraft_scenario::validate_scenario_path(&path)?;
+    if !path.is_file() {
+        return Err(invalid_params(format!("path: kernel file not found: {}", path.display())));
+    }
+    let kind = engine.insert_kernel(&path, 0)?;
+    Ok(json!({"path": path.display().to_string(), "kind": kind, "count": engine.kernels.len()}))
+}
+
+fn kernel_segments(kernel: &LoadedKernel) -> Value {
+    match &kernel.data {
+        KernelData::Spk(spk) => Value::Array(
+            spk.segments()
+                .iter()
+                .map(|segment| {
+                    json!({
+                        "target": segment.target,
+                        "center": segment.center,
+                        "frame": segment.frame,
+                        "dataType": segment.data_type,
+                        "startEt": segment.start_et,
+                        "stopEt": segment.stop_et,
+                    })
+                })
+                .collect(),
+        ),
+        KernelData::BinaryPck(pck) => Value::Array(
+            pck.segments()
+                .iter()
+                .map(|segment| {
+                    json!({
+                        "body": segment.body,
+                        "frame": segment.frame,
+                        "dataType": segment.data_type,
+                        "startEt": segment.start_et,
+                        "stopEt": segment.stop_et,
+                    })
+                })
+                .collect(),
+        ),
+        KernelData::Ck(ck) => Value::Array(
+            ck.segments()
+                .iter()
+                .map(|segment| {
+                    json!({
+                        "instrument": segment.instrument,
+                        "frame": segment.frame,
+                        "dataType": segment.data_type,
+                        "startEt": segment.start_et,
+                        "stopEt": segment.stop_et,
+                    })
+                })
+                .collect(),
+        ),
+        KernelData::TextPck(_) | KernelData::Lsk(_) | KernelData::Fk(_) | KernelData::Meta(_) => Value::Array(Vec::new()),
+    }
+}
+
+fn kernel_json(kernel: &LoadedKernel) -> Value {
+    let mut entry = json!({
+        "path": kernel.path.display().to_string(),
+        "kind": kernel.kind(),
+        "bytes": kernel.bytes,
+        "segments": kernel_segments(kernel),
+    });
+    if let KernelData::Meta(meta) = &kernel.data {
+        let base = kernel.path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        entry["kernelPaths"] = json!(meta.kernel_paths);
+        entry["resolved"] = json!(meta.resolve(base).iter().map(|path| path.display().to_string()).collect::<Vec<_>>());
+    }
+    entry
+}
+
+fn cmd_kernel_list(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
+    let kernels = engine.kernels.iter().map(kernel_json).collect::<Vec<_>>();
+    Ok(json!({"count": kernels.len(), "kernels": kernels}))
+}
+
+fn cmd_kernel_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let target = kernel_integer(params, &["target"])?;
+    let center = match params.get("center") {
+        Some(_) => kernel_integer(params, &["center"])?,
+        None => 0,
+    };
+    let et = required_number(params, &["et"])?;
+    if !et.is_finite() {
+        return Err(invalid_params("et: expected a finite number"));
+    }
+    let mut has_spk = false;
+    let mut out_of_range = false;
+    for kernel in &engine.kernels {
+        if let KernelData::Spk(spk) = &kernel.data {
+            has_spk = true;
+            match spk.state_at(target, center, et) {
+                Ok(state) => {
+                    return Ok(json!({
+                        "target": target,
+                        "center": center,
+                        "et": et,
+                        "frame": state.frame,
+                        "x": state.position_km.x,
+                        "y": state.position_km.y,
+                        "z": state.position_km.z,
+                        "vx": state.velocity_km_s.x,
+                        "vy": state.velocity_km_s.y,
+                        "vz": state.velocity_km_s.z,
+                        "unit": "km",
+                        "velocityUnit": "km/s",
+                        "kernel": kernel.path.display().to_string(),
+                    }));
+                }
+                Err(SpiceError::OutOfRange) => out_of_range = true,
+                Err(SpiceError::NoSegment { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    if !has_spk {
+        return Err(invalid_params("no SPK kernel loaded"));
+    }
+    if out_of_range {
+        return Err(invalid_params("et is outside the SPK segment coverage"));
+    }
+    Err(invalid_params(format!("no SPK segment for target {target} and center {center}")))
+}
+
+fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let et = required_number(params, &["et"])?;
+    if !et.is_finite() {
+        return Err(invalid_params("et: expected a finite number"));
+    }
+    let frame = kernel_integer(params, &["frame"])?;
+    if let Some(instrument) = optional_kernel_integer(params, "instrument")? {
+        let mut has_ck = false;
+        let mut out_of_range = false;
+        for kernel in &engine.kernels {
+            if let KernelData::Ck(ck) = &kernel.data {
+                has_ck = true;
+                match ck.quaternion_at(instrument, frame, et) {
+                    Ok(state) => {
+                        return Ok(json!({
+                            "kind": "ck",
+                            "instrument": instrument,
+                            "frame": frame,
+                            "et": et,
+                            "quaternion": state.quaternion,
+                            "angularVelocityRadS": state.angular_velocity_rad_s,
+                            "kernel": kernel.path.display().to_string(),
+                        }));
+                    }
+                    Err(SpiceError::OutOfRange) => out_of_range = true,
+                    Err(SpiceError::NoSegment { .. }) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        if !has_ck {
+            return Err(invalid_params("no CK kernel loaded"));
+        }
+        if out_of_range {
+            return Err(invalid_params("et is outside the CK segment coverage"));
+        }
+        return Err(invalid_params(format!("no CK segment for instrument {instrument} and frame {frame}")));
+    }
+    if let Some(body) = optional_kernel_integer(params, "body")? {
+        let mut has_pck = false;
+        let mut out_of_range = false;
+        for kernel in &engine.kernels {
+            if let KernelData::BinaryPck(pck) = &kernel.data {
+                has_pck = true;
+                match pck.orientation_at(body, frame, et) {
+                    Ok(state) => {
+                        return Ok(json!({
+                            "kind": "pck",
+                            "body": body,
+                            "frame": frame,
+                            "et": et,
+                            "quaternion": state.quaternion,
+                            "eulerAnglesRad": state.euler_angles_rad,
+                            "eulerRatesRadS": state.euler_rates_rad_s,
+                            "kernel": kernel.path.display().to_string(),
+                        }));
+                    }
+                    Err(SpiceError::OutOfRange) => out_of_range = true,
+                    Err(SpiceError::NoSegment { .. }) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        if !has_pck {
+            return Err(invalid_params("no binary PCK kernel loaded"));
+        }
+        if out_of_range {
+            return Err(invalid_params("et is outside the PCK segment coverage"));
+        }
+        return Err(invalid_params(format!("no binary PCK segment for body {body} and frame {frame}")));
+    }
+    Err(invalid_params("expected body (PCK) or instrument (CK)"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1775,6 +2110,179 @@ mod tests {
                 .is_err()
         );
         assert!(engine.execute("report.chart", &json!({"kind": "object", "format": "svg"})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn naif_kernel(name: &str) -> Option<PathBuf> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").join(name);
+        if path.is_file() { std::fs::canonicalize(&path).ok() } else { None }
+    }
+
+    fn push_i32(bytes: &mut [u8], offset: usize, value: i32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_f64(bytes: &mut [u8], offset: usize, value: f64) {
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    /// Minimal SPK type 9 DAF with one segment: target 42 around center 0, et -60..60.
+    fn synthetic_spk() -> Vec<u8> {
+        let mut bytes = vec![0u8; 1024 * 9];
+        bytes[0..8].copy_from_slice(b"DAF/SPK ");
+        push_i32(&mut bytes, 8, 2);
+        push_i32(&mut bytes, 12, 6);
+        push_i32(&mut bytes, 76, 2);
+        push_f64(&mut bytes, 1024, 0.0);
+        push_f64(&mut bytes, 1032, 0.0);
+        push_f64(&mut bytes, 1040, 1.0);
+        let summary = 1048;
+        push_f64(&mut bytes, summary, -60.0);
+        push_f64(&mut bytes, summary + 8, 60.0);
+        push_i32(&mut bytes, summary + 16, 42);
+        push_i32(&mut bytes, summary + 20, 0);
+        push_i32(&mut bytes, summary + 24, 1);
+        push_i32(&mut bytes, summary + 28, 9);
+        push_i32(&mut bytes, summary + 32, 1025);
+        push_i32(&mut bytes, summary + 36, 1041);
+        let data = 8192;
+        push_f64(&mut bytes, data, 0.0);
+        push_f64(&mut bytes, data + 8, 1.0);
+        push_f64(&mut bytes, data + 16, 2.0);
+        let states = [(-60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0), (60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0)];
+        let mut word = data + 24;
+        for (time, x, y, z, vx, vy, vz) in states {
+            for value in [time, x, y, z, vx, vy, vz] {
+                push_f64(&mut bytes, word, value);
+                word += 8;
+            }
+        }
+        bytes
+    }
+    #[test]
+    fn kernel_load_list_state_and_orientation() {
+        let Some(spk_path) = naif_kernel("de440s.bsp") else {
+            return;
+        };
+        let mut engine = Engine::new();
+        let loaded = engine.execute("kernel.load", &json!({"path": spk_path.display().to_string()})).unwrap();
+        assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("spk"));
+        let list = engine.execute("kernel.list", &Value::Null).unwrap();
+        assert_eq!(list.get("count").and_then(Value::as_u64), Some(1));
+        let kernel = list.get("kernels").and_then(Value::as_array).and_then(|kernels| kernels.first()).unwrap();
+        assert_eq!(kernel.get("kind").and_then(Value::as_str), Some("spk"));
+        let segments = kernel.get("segments").and_then(Value::as_array).unwrap();
+        assert!(!segments.is_empty());
+        assert!(segments.iter().any(|segment| segment.get("target").and_then(Value::as_i64) == Some(3)));
+
+        let Some(pck_path) = naif_kernel("moon_pa_de440_200625.bpc") else {
+            return;
+        };
+        engine.execute("kernel.load", &json!({"path": pck_path.display().to_string()})).unwrap();
+        let list = engine.execute("kernel.list", &Value::Null).unwrap();
+        let kernels = list.get("kernels").and_then(Value::as_array).unwrap();
+        let pck = kernels.iter().find(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("pck")).expect("pck kernel");
+        let segment = pck.get("segments").and_then(Value::as_array).and_then(|segments| segments.first()).expect("pck segment");
+        let body = segment.get("body").and_then(Value::as_i64).expect("body") as i32;
+        let frame = segment.get("frame").and_then(Value::as_i64).expect("frame") as i32;
+        let start = segment.get("startEt").and_then(Value::as_f64).expect("start");
+        let stop = segment.get("stopEt").and_then(Value::as_f64).expect("stop");
+        let et = (start + stop) * 0.5;
+        let orientation = engine.execute("kernel.orientation", &json!({"body": body, "frame": frame, "et": et})).unwrap();
+        assert_eq!(orientation.get("kind").and_then(Value::as_str), Some("pck"));
+        let quaternion = orientation.get("quaternion").and_then(Value::as_array).expect("quaternion");
+        assert_eq!(quaternion.len(), 4);
+        assert!(quaternion.iter().all(|value| value.as_f64().is_some_and(f64::is_finite)));
+    }
+
+    #[test]
+    fn kernel_state_with_synthetic_spk() {
+        let dir = temp_dir();
+        let path = dir.join("synthetic.bsp");
+        std::fs::write(&path, synthetic_spk()).unwrap();
+        let mut engine = Engine::new();
+        let loaded = engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("spk"));
+        let list = engine.execute("kernel.list", &Value::Null).unwrap();
+        let segment = list
+            .get("kernels")
+            .and_then(Value::as_array)
+            .and_then(|kernels| kernels.first())
+            .and_then(|kernel| kernel.get("segments"))
+            .and_then(Value::as_array)
+            .and_then(|segments| segments.first())
+            .expect("synthetic segment");
+        assert_eq!(segment.get("target").and_then(Value::as_i64), Some(42));
+        assert_eq!(segment.get("center").and_then(Value::as_i64), Some(0));
+        assert_eq!(segment.get("dataType").and_then(Value::as_i64), Some(9));
+        let state = engine.execute("kernel.state", &json!({"target": 42, "center": 0, "et": 0.0})).unwrap();
+        let x = state.get("x").and_then(Value::as_f64).expect("x");
+        assert!((x - 6950.0).abs() < 1.0, "interpolated x: {x}");
+        assert_eq!(state.get("unit").and_then(Value::as_str), Some("km"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn kernel_text_and_meta_files_load() {
+        let dir = temp_dir();
+        let fk_path = dir.join("frames.tf");
+        std::fs::write(&fk_path, "KPL/FK\n\nFRAME_TEST_FRAME = 99\n").unwrap();
+        let lsk_path = dir.join("leapseconds.tls");
+        std::fs::write(&lsk_path, "KPL/LSK\n\nDELTET/DELTA_T_A = 32.184\n").unwrap();
+        let mut engine = Engine::new();
+        let loaded = engine.execute("kernel.load", &json!({"path": fk_path.display().to_string()})).unwrap();
+        assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("fk"));
+        let lsk_name = lsk_path.display().to_string();
+        let meta_path = dir.join("mission.tm");
+        std::fs::write(&meta_path, format!("KPL/MK\n\nKERNELS_TO_LOAD = ( '{lsk_name}' )\n")).unwrap();
+        let loaded = engine.execute("kernel.load", &json!({"path": meta_path.display().to_string()})).unwrap();
+        assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("meta"));
+        let list = engine.execute("kernel.list", &Value::Null).unwrap();
+        let kernels = list.get("kernels").and_then(Value::as_array).unwrap();
+        assert!(kernels.iter().any(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("fk")));
+        assert!(kernels.iter().any(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("meta")));
+        assert!(kernels.iter().any(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("lsk")), "meta-kernel references are loaded");
+        let count = kernels.len();
+        engine.execute("kernel.load", &json!({"path": lsk_path.display().to_string()})).unwrap();
+        let list = engine.execute("kernel.list", &Value::Null).unwrap();
+        assert_eq!(list.get("count").and_then(Value::as_u64), Some(count as u64), "duplicate loads are skipped");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn kernel_errors_are_clear() {
+        let mut engine = Engine::new();
+        let no_spk = engine.execute("kernel.state", &json!({"target": 399, "et": 0.0}));
+        assert!(no_spk.is_err());
+        assert!(no_spk.unwrap_err().to_string().contains("no SPK kernel loaded"));
+        let no_pck = engine.execute("kernel.orientation", &json!({"body": 301, "frame": 1, "et": 0.0}));
+        assert!(no_pck.is_err());
+        assert!(engine.execute("kernel.orientation", &json!({"frame": 1, "et": 0.0})).is_err());
+
+        let dir = temp_dir();
+        let missing = dir.join("missing.bsp");
+        assert!(engine.execute("kernel.load", &json!({"path": missing.display().to_string()})).is_err());
+        let escape = dir.join("..").join("escape.bsp");
+        assert!(engine.execute("kernel.load", &json!({"path": escape.display().to_string()})).is_err());
+        assert!(engine.execute("kernel.load", &json!({"path": dir.display().to_string()})).is_err());
+
+        let corrupt = dir.join("corrupt.bsp");
+        let mut bytes = b"DAF/SPK ".to_vec();
+        bytes.resize(100, 0);
+        std::fs::write(&corrupt, bytes).unwrap();
+        assert!(engine.execute("kernel.load", &json!({"path": corrupt.display().to_string()})).is_err());
+        let text_path = dir.join("notes.txt");
+        std::fs::write(&text_path, "not a SPICE kernel\n").unwrap();
+        assert!(engine.execute("kernel.load", &json!({"path": text_path.display().to_string()})).is_err());
+
+        let synthetic_path = dir.join("synthetic.bsp");
+        std::fs::write(&synthetic_path, synthetic_spk()).unwrap();
+        engine.execute("kernel.load", &json!({"path": synthetic_path.display().to_string()})).unwrap();
+        let unknown = engine.execute("kernel.state", &json!({"target": 999, "center": 0, "et": 0.0}));
+        assert!(unknown.is_err());
+        assert!(unknown.unwrap_err().to_string().contains("no SPK segment"));
+        let outside = engine.execute("kernel.state", &json!({"target": 42, "center": 0, "et": 1.0e12}));
+        assert!(outside.is_err());
+        assert!(outside.unwrap_err().to_string().contains("outside"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

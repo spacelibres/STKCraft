@@ -1931,6 +1931,7 @@ dependencies = [
  "serde_json",
  "stkcraft-access",
  "stkcraft-astro",
+ "stkcraft-ephem",
  "stkcraft-formats",
  "stkcraft-math",
  "stkcraft-report",

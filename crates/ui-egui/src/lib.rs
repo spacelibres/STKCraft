@@ -224,6 +224,16 @@ pub struct StkApp {
     report_chart_format: String,
     report_width: u32,
     report_height: u32,
+    stk_import_path: String,
+    stk_import_report: String,
+    stk_import_status: String,
+    kernel_path: String,
+    kernel_list_text: String,
+    kernel_state_text: String,
+    kernel_status: String,
+    kernel_target: i32,
+    kernel_center: i32,
+    kernel_et: f64,
 }
 
 impl StkApp {
@@ -275,6 +285,16 @@ impl StkApp {
             report_chart_format: "svg".to_string(),
             report_width: 800,
             report_height: 500,
+            stk_import_path: String::new(),
+            stk_import_report: String::new(),
+            stk_import_status: "STK import: idle".to_string(),
+            kernel_path: String::new(),
+            kernel_list_text: "No kernels loaded".to_string(),
+            kernel_state_text: String::new(),
+            kernel_status: "Kernels: idle".to_string(),
+            kernel_target: 0,
+            kernel_center: 0,
+            kernel_et: 0.0,
         }
     }
 
@@ -709,6 +729,199 @@ impl StkApp {
             }
         });
         ui.label(&self.report_status);
+    }
+
+    fn format_import_report(&self, value: &serde_json::Value) -> String {
+        let mut lines = Vec::new();
+        let text = |value: &serde_json::Value, key: &str| value.get(key).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        lines.push(format!("root: {}", text(value, "root")));
+        lines.push(format!("main file: {}", text(value, "mainFile")));
+        lines.push(format!("fidelity: {}", text(value, "fidelity")));
+        if let Some(counts) = value.get("counts") {
+            lines.push(format!(
+                "objects: {} (importable {}), unknown items: {}",
+                counts.get("objects").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                counts.get("importableObjects").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                counts.get("unknownItems").and_then(serde_json::Value::as_u64).unwrap_or(0)
+            ));
+        }
+        if let Some(scenario) = value.get("scenario").filter(|scenario| scenario.is_object()) {
+            lines.push(format!("scenario: {} (v{})", text(scenario, "name"), text(scenario, "version")));
+        }
+        if let Some(objects) = value.get("objects").and_then(serde_json::Value::as_array) {
+            for object in objects {
+                lines.push(format!(
+                    "  {} [{}] importable={}",
+                    text(object, "name"),
+                    text(object, "kind"),
+                    object.get("importable").and_then(serde_json::Value::as_bool).unwrap_or(false)
+                ));
+            }
+        }
+        if let Some(items) = value.get("unknownItems").and_then(serde_json::Value::as_array) {
+            for item in items {
+                lines.push(format!("  unknown {} [{}]: {}", text(item, "path"), text(item, "kind"), text(item, "reason")));
+            }
+        }
+        if value.get("imported").and_then(serde_json::Value::as_bool).unwrap_or(false) {
+            lines.push(format!("imported objects: {}", value.get("importedObjects").and_then(serde_json::Value::as_u64).unwrap_or(0)));
+            if let Some(issues) = value.get("importIssues").and_then(serde_json::Value::as_array) {
+                for issue in issues {
+                    if let Some(issue) = issue.as_str() {
+                        lines.push(format!("  issue: {issue}"));
+                    }
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
+    fn scan_stk_import(&mut self, import: bool) {
+        let params = serde_json::json!({"path": self.stk_import_path, "import": import});
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("scenario.import.sc", &params) {
+            Ok(result) => {
+                self.stk_import_report = self.format_import_report(&result);
+                let objects = result.get("counts").and_then(|counts| counts.get("objects")).and_then(serde_json::Value::as_u64).unwrap_or(0);
+                let fidelity = result.get("fidelity").and_then(serde_json::Value::as_str).unwrap_or("?");
+                self.stk_import_status = if import {
+                    format!(
+                        "STK import: imported {} object(s), fidelity {fidelity}",
+                        result.get("importedObjects").and_then(serde_json::Value::as_u64).unwrap_or(0)
+                    )
+                } else {
+                    format!("STK import: scanned {objects} object(s), fidelity {fidelity}")
+                };
+            }
+            Err(err) => {
+                self.stk_import_report.clear();
+                self.stk_import_status = format!("STK import failed: {err}");
+            }
+        }
+    }
+
+    fn refresh_kernels(&mut self) {
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("kernel.list", &serde_json::Value::Null) {
+            Ok(result) => {
+                let mut lines = Vec::new();
+                if let Some(kernels) = result.get("kernels").and_then(serde_json::Value::as_array) {
+                    for kernel in kernels {
+                        let path = kernel.get("path").and_then(serde_json::Value::as_str).unwrap_or("");
+                        let kind = kernel.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
+                        let bytes = kernel.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                        let segments = kernel.get("segments").and_then(serde_json::Value::as_array).map(Vec::len).unwrap_or(0);
+                        lines.push(format!("{kind} · {path} · {bytes} bytes · {segments} segment(s)"));
+                    }
+                }
+                self.kernel_list_text = if lines.is_empty() { "No kernels loaded".to_string() } else { lines.join("\n") };
+                self.kernel_status = format!("Kernels: {}", result.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0));
+            }
+            Err(err) => self.kernel_status = format!("Kernel list failed: {err}"),
+        }
+    }
+
+    fn load_kernel(&mut self) {
+        let params = serde_json::json!({"path": self.kernel_path});
+        let status = {
+            let Ok(mut engine) = self.engine.lock() else {
+                return;
+            };
+            match engine.execute("kernel.load", &params) {
+                Ok(result) => format!(
+                    "Kernel loaded: {} ({})",
+                    result.get("path").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    result.get("kind").and_then(serde_json::Value::as_str).unwrap_or("?")
+                ),
+                Err(err) => format!("Kernel load failed: {err}"),
+            }
+        };
+        self.refresh_kernels();
+        self.kernel_status = status;
+    }
+
+    fn query_kernel(&mut self) {
+        let params = serde_json::json!({"target": self.kernel_target, "center": self.kernel_center, "et": self.kernel_et});
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("kernel.state", &params) {
+            Ok(result) => {
+                let number = |key: &str| result.get(key).and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+                self.kernel_state_text = format!(
+                    "target {} center {} et {:.3}\nframe {} kernel {}\nx {:.6} y {:.6} z {:.6} km\nvx {:.9} vy {:.9} vz {:.9} km/s",
+                    result.get("target").and_then(serde_json::Value::as_i64).unwrap_or(0),
+                    result.get("center").and_then(serde_json::Value::as_i64).unwrap_or(0),
+                    number("et"),
+                    result.get("frame").and_then(serde_json::Value::as_i64).unwrap_or(0),
+                    result.get("kernel").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    number("x"),
+                    number("y"),
+                    number("z"),
+                    number("vx"),
+                    number("vy"),
+                    number("vz")
+                );
+                self.kernel_status = "Kernel state: ok".to_string();
+            }
+            Err(err) => {
+                self.kernel_state_text.clear();
+                self.kernel_status = format!("Kernel state failed: {err}");
+            }
+        }
+    }
+
+    fn draw_import(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Import STK .sc");
+        ui.horizontal(|ui| {
+            ui.label("Path");
+            ui.add(egui::TextEdit::singleline(&mut self.stk_import_path).desired_width(200.0));
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Scan").clicked() {
+                self.scan_stk_import(false);
+            }
+            if ui.button("Import").clicked() {
+                self.scan_stk_import(true);
+            }
+        });
+        ui.label(&self.stk_import_status);
+        egui::ScrollArea::vertical().max_height(160.0).id_salt("import-report").show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.stk_import_report).desired_rows(8).desired_width(f32::INFINITY).interactive(false));
+        });
+    }
+
+    fn draw_kernels(&mut self, ui: &mut egui::Ui) {
+        ui.heading("SPICE Kernels");
+        ui.horizontal(|ui| {
+            ui.label("Path");
+            ui.add(egui::TextEdit::singleline(&mut self.kernel_path).desired_width(200.0));
+            if ui.button("Load").clicked() {
+                self.load_kernel();
+            }
+            if ui.button("Refresh").clicked() {
+                self.refresh_kernels();
+            }
+        });
+        ui.label(&self.kernel_status);
+        egui::ScrollArea::vertical().max_height(90.0).id_salt("kernel-list").show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.kernel_list_text).desired_rows(3).desired_width(f32::INFINITY).interactive(false));
+        });
+        ui.separator();
+        ui.label("SPK state query");
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut self.kernel_target).range(-1_000_000..=1_000_000).prefix("target "));
+            ui.add(egui::DragValue::new(&mut self.kernel_center).range(-1_000_000..=1_000_000).prefix("center "));
+            ui.add(egui::DragValue::new(&mut self.kernel_et).speed(1.0).prefix("et "));
+            if ui.button("Query").clicked() {
+                self.query_kernel();
+            }
+        });
+        ui.add(egui::TextEdit::multiline(&mut self.kernel_state_text).desired_rows(4).desired_width(f32::INFINITY).interactive(false));
     }
 
     fn draw_access(&mut self, ui: &mut egui::Ui) {
@@ -1380,6 +1593,14 @@ impl StkApp {
                 egui::CollapsingHeader::new("Report").default_open(true).show(ui, |ui| {
                     self.draw_report(ui);
                 });
+                ui.separator();
+                egui::CollapsingHeader::new("Import STK .sc").default_open(false).show(ui, |ui| {
+                    self.draw_import(ui);
+                });
+                ui.separator();
+                egui::CollapsingHeader::new("SPICE Kernels").default_open(false).show(ui, |ui| {
+                    self.draw_kernels(ui);
+                });
             });
         });
 
@@ -1415,6 +1636,9 @@ impl eframe::App for StkApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
     fn engine_with_objects() -> Engine {
         let mut engine = Engine::new();
@@ -1660,6 +1884,63 @@ mod tests {
         assert!(chart_path.exists());
         let _ = std::fs::remove_file(&report_path);
         let _ = std::fs::remove_file(&chart_path);
+    }
+
+    #[test]
+    fn stk_import_scan_import_and_error_report() {
+        let stamp = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("stkcraft-ui-sc-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("Demo.sc"),
+            "stk.v.12.0\nBEGIN Scenario\n Name \"Imported Demo\"\n BeginTime \"1 Jan 2026 00:00:00.000\"\n EndTime \"1 Jan 2026 01:00:00.000\"\nEND Scenario\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Sat1.sat"),
+            "stk.v.12.0\nBEGIN Satellite\n Name \"Sat1\"\n Propagator \"SGP4\"\n TLE1 \"1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999\"\n TLE2 \"2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345\"\nEND Satellite\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("Gs.fac"), "stk.v.12.0\nBEGIN Facility\n Name \"Gs\"\n Latitude 10.0\n Longitude 20.0\n Height 0.2\nEND Facility\n")
+            .unwrap();
+        std::fs::write(dir.join("Workbook.wb"), "recorded only\n").unwrap();
+
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.stk_import_path = dir.to_string_lossy().to_string();
+        app.scan_stk_import(false);
+        assert!(app.stk_import_status.starts_with("STK import:"), "{}", app.stk_import_status);
+        assert!(app.stk_import_report.contains("Imported Demo"));
+        assert!(app.stk_import_report.contains("fidelity: A"));
+        assert!(app.stk_import_report.contains("Sat1"));
+        assert!(app.stk_import_report.contains("workbook"));
+        app.scan_stk_import(true);
+        assert!(app.stk_import_status.contains("imported"), "{}", app.stk_import_status);
+        {
+            let engine = shared.lock().unwrap();
+            assert_eq!(engine.scenario.as_ref().unwrap().name, "Imported Demo");
+        }
+        app.stk_import_path = dir.join("missing").to_string_lossy().to_string();
+        app.scan_stk_import(false);
+        assert!(app.stk_import_status.contains("failed"), "{}", app.stk_import_status);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn kernel_panel_lists_and_reports_errors() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.refresh_kernels();
+        assert_eq!(app.kernel_list_text, "No kernels loaded");
+        assert!(app.kernel_status.contains('0'), "{}", app.kernel_status);
+        app.kernel_path = std::env::temp_dir().join("stkcraft_missing_kernel.bsp").to_string_lossy().to_string();
+        app.load_kernel();
+        assert!(app.kernel_status.contains("failed"), "{}", app.kernel_status);
+        app.query_kernel();
+        assert!(app.kernel_status.contains("failed"), "{}", app.kernel_status);
+        assert!(app.kernel_state_text.is_empty());
     }
 
     #[test]
