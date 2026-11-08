@@ -1071,6 +1071,20 @@ fn satellite_period_minutes(sat: &stkcraft_scenario::Satellite) -> f64 {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// True when a relative ICRF position projects behind the central body's disc.
+fn occluded_by_central_body(position: Vec3, camera: Camera, width: u32, height: u32, scale: f64, body: CentralBody) -> bool {
+    let Some(spec) = BodyCatalog::get(body.body_id()) else { return false };
+    let (x, y, depth) = project(position, camera, width, height, scale);
+    if depth >= 0.0 {
+        return false;
+    }
+    let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
+    let radius = scale * spec.radius_km * f64::from(camera.zoom);
+    let dx = f64::from(x - cx);
+    let dy = f64::from(y - cy);
+    dx * dx + dy * dy < radius * radius * 0.99
+}
+
 fn orbit_track(
     scenario: &Scenario,
     sat_index: usize,
@@ -1082,19 +1096,33 @@ fn orbit_track(
     height: u32,
     scale: f64,
     selected: bool,
-) -> Option<Line> {
-    let sat = scenario.satellites.get(sat_index)?;
-    let mut points = Vec::new();
+) -> Vec<Line> {
+    let Some(sat) = scenario.satellites.get(sat_index) else { return Vec::new() };
+    let mut runs: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut current: Vec<(f32, f32)> = Vec::new();
     let period = satellite_period_minutes(sat);
     let samples = if sat.propagator == Propagator::Hpop { 48 } else { 240 };
     for i in 0..=samples {
         let offset = minutes + period * f64::from(i) / f64::from(samples);
         if let Some(displayed) = object_position(scenario, &sat.name, frame, offset, body) {
-            let (x, y, _) = project(displayed, camera, width, height, scale);
-            points.push((x, y));
+            if occluded_by_central_body(displayed, camera, width, height, scale, body) {
+                if current.len() > 1 {
+                    runs.push(std::mem::take(&mut current));
+                } else {
+                    current.clear();
+                }
+            } else {
+                let (x, y, _) = project(displayed, camera, width, height, scale);
+                current.push((x, y));
+            }
         }
     }
-    if selected { Some(Line { points, color: [250, 248, 236], width: 2.8 }) } else { Some(Line { points, color: sat.color, width: 1.4 }) }
+    if current.len() > 1 {
+        runs.push(current);
+    }
+    let color = if selected { [250, 248, 236] } else { sat.color };
+    let width = if selected { 2.8 } else { 1.4 };
+    runs.into_iter().map(|points| Line { points, color, width }).collect()
 }
 
 fn time_at(scenario: &Scenario, minutes: f64) -> TaiSeconds {
@@ -1177,6 +1205,9 @@ fn sensor_fov_3d(
     } else {
         return;
     };
+    if occluded_by_central_body(origin_display, camera, width, height, scale, body) {
+        return;
+    }
     let length = if facility.is_some() { 900.0 } else { 1500.0 };
     let direction = match &sensor.boresight {
         Boresight::Fixed { az_deg, el_deg } => {
@@ -1268,6 +1299,9 @@ fn ground_objects_3d(
             Some(display_from_ecef(ecef, frame, t, &scenario_eop(scenario)))
         });
         let Some(p) = p else { continue };
+        if occluded_by_central_body(p, camera, width, height, scale, body) {
+            continue;
+        }
         let (x, y, _) = project(p, camera, width, height, scale);
         scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
         scene.labels.push(Label { x, y, text: facility.name.clone(), color: facility.color });
@@ -1281,6 +1315,9 @@ fn ground_objects_3d(
             Some(display_from_ecef(ecef, frame, t, &scenario_eop(scenario)))
         });
         let Some(p) = p else { continue };
+        if occluded_by_central_body(p, camera, width, height, scale, body) {
+            continue;
+        }
         let (x, y, _) = project(p, camera, width, height, scale);
         scene.points.push(Point { x, y, radius: 3.5, color: target.color });
         scene.labels.push(Label { x, y, text: target.name.clone(), color: target.color });
@@ -1560,24 +1597,31 @@ fn build_earth_scene(
     }
     for index in 0..scenario.satellites.len() {
         let selected = options.selected.as_deref() == scenario.satellites.get(index).map(|sat| sat.name.as_str());
-        if let Some(line) = orbit_track(scenario, index, minutes, camera, frame, CentralBody::Earth, width, height, scale, selected) {
+        for line in orbit_track(scenario, index, minutes, camera, frame, CentralBody::Earth, width, height, scale, selected) {
             scene.lines.push(line);
         }
         let Some(sat) = scenario.satellites.get(index) else {
             continue;
         };
         if let Some(displayed) = object_position(scenario, &sat.name, frame, minutes, CentralBody::Earth) {
-            let (x, y, _) = project(displayed, camera, width, height, scale);
-            scene.points.push(Point { x, y, radius: if selected { 5.8 } else { 4.5 }, color: if selected { [250, 248, 236] } else { sat.color } });
-            if selected {
-                scene.points.push(Point { x, y, radius: 8.5, color: [120, 190, 240] });
-            }
-            scene.labels.push(Label { x, y, text: sat.name.clone(), color: if selected { [250, 248, 236] } else { sat.color } });
-            if sat.body == BodyId::Earth {
-                if let Some(subpoint) = subpoint_display(scenario, &sat.name, frame, minutes) {
-                    let (sx, sy, _) = project(subpoint, camera, width, height, scale);
-                    scene.points.push(Point { x: sx, y: sy, radius: 2.5, color: [180, 210, 230] });
-                    scene.lines.push(Line { points: vec![(x, y), (sx, sy)], color: [70, 100, 125], width: 1.0 });
+            if !occluded_by_central_body(displayed, camera, width, height, scale, CentralBody::Earth) {
+                let (x, y, _) = project(displayed, camera, width, height, scale);
+                scene.points.push(Point {
+                    x,
+                    y,
+                    radius: if selected { 5.8 } else { 4.5 },
+                    color: if selected { [250, 248, 236] } else { sat.color },
+                });
+                if selected {
+                    scene.points.push(Point { x, y, radius: 8.5, color: [120, 190, 240] });
+                }
+                scene.labels.push(Label { x, y, text: sat.name.clone(), color: if selected { [250, 248, 236] } else { sat.color } });
+                if sat.body == BodyId::Earth {
+                    if let Some(subpoint) = subpoint_display(scenario, &sat.name, frame, minutes) {
+                        let (sx, sy, _) = project(subpoint, camera, width, height, scale);
+                        scene.points.push(Point { x: sx, y: sy, radius: 2.5, color: [180, 210, 230] });
+                        scene.lines.push(Line { points: vec![(x, y), (sx, sy)], color: [70, 100, 125], width: 1.0 });
+                    }
                 }
             }
         }
@@ -1998,22 +2042,24 @@ fn add_scenario_objects_3d(
 ) {
     for index in 0..scenario.satellites.len() {
         let selected = options.selected.as_deref() == scenario.satellites.get(index).map(|satellite| satellite.name.as_str());
-        if let Some(line) = orbit_track(scenario, index, minutes, camera, frame, body, width, height, scale, selected) {
+        for line in orbit_track(scenario, index, minutes, camera, frame, body, width, height, scale, selected) {
             scene.lines.push(line);
         }
         let Some(satellite) = scenario.satellites.get(index) else { continue };
         if let Some(position) = object_position(scenario, &satellite.name, frame, minutes, body) {
-            let (x, y, _) = project(position, camera, width, height, scale);
-            scene.points.push(Point {
-                x,
-                y,
-                radius: if selected { 5.8 } else { 4.5 },
-                color: if selected { [250, 248, 236] } else { satellite.color },
-            });
-            if selected {
-                scene.points.push(Point { x, y, radius: 8.5, color: [120, 190, 240] });
+            if !occluded_by_central_body(position, camera, width, height, scale, body) {
+                let (x, y, _) = project(position, camera, width, height, scale);
+                scene.points.push(Point {
+                    x,
+                    y,
+                    radius: if selected { 5.8 } else { 4.5 },
+                    color: if selected { [250, 248, 236] } else { satellite.color },
+                });
+                if selected {
+                    scene.points.push(Point { x, y, radius: 8.5, color: [120, 190, 240] });
+                }
+                scene.labels.push(Label { x, y, text: satellite.name.clone(), color: if selected { [250, 248, 236] } else { satellite.color } });
             }
-            scene.labels.push(Label { x, y, text: satellite.name.clone(), color: if selected { [250, 248, 236] } else { satellite.color } });
         }
     }
     ground_objects_3d(scene, scenario, minutes, camera, frame, body, width, height, scale);
@@ -3011,6 +3057,20 @@ mod tests {
         assert!(camera.pitch <= 1.45 + f32::EPSILON && camera.pitch >= -1.45 - f32::EPSILON);
         camera.reset();
         assert_eq!(camera, Camera::default());
+    }
+
+    #[test]
+    fn far_side_orbits_and_surface_objects_are_occluded() {
+        let camera = Camera { yaw: 0.0, pitch: 0.0, zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+        let near = Vec3::new(0.0, 0.0, 7_000.0);
+        let far = Vec3::new(0.0, 0.0, -7_000.0);
+        assert!(!occluded_by_central_body(near, camera, 800, 400, 0.03, CentralBody::Earth));
+        assert!(occluded_by_central_body(far, camera, 800, 400, 0.03, CentralBody::Earth));
+        let scenario = Scenario::sample();
+        let lines = orbit_track(&scenario, 0, 0.0, camera, DisplayFrame::Icrf, CentralBody::Earth, 800, 400, 0.03, true);
+        let points: usize = lines.iter().map(|line| line.points.len()).sum();
+        assert!(points > 0, "some orbit arc is visible");
+        assert!(points < 241, "far-side arc is removed, got {points}");
     }
 
     #[test]
