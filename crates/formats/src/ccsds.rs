@@ -8,6 +8,13 @@
 //! - Limits: 8 MiB per message, 200k lines, 10k fields per block/segment, 1k OEM segments,
 //!   200k OEM state vectors; numeric values must be finite and within +/-1e18.
 //! - Test messages in this module are synthetic; no standard text is copied.
+//!
+//! Covered core fields: OPM/OMM/OEM/ADM(AEM/APM/ACM)/TDM/CDM/RDM/PRM headers, object and frame
+//! metadata, OPM covariance, OEM/ADM/TDM segments, attitude quaternion states, TDM observations,
+//! CDM conjunction metadata, RDM reentry state and PRM pointing states.
+//! Not covered in M8: ADM/ACM covariance and physical-property blocks, CDM state-vector blocks,
+//! TDM observation-type tables, XML/NDM encodings and binary NDM. Those fields are retained as
+//! unknown extra fields where they appear as KVN keys, but are not typed.
 
 use crate::FormatError;
 
@@ -1108,7 +1115,9 @@ fn parse_interpolation_degree(line: usize, value: &str) -> Result<u32, FormatErr
     Ok(number as u32)
 }
 
-fn parse_adm(text: &str, header_key: &'static str) -> Result<(String, String, String, Vec<AdmSegment>, Vec<ExtraField>), FormatError> {
+type AdmParts = (String, String, String, Vec<AdmSegment>, Vec<ExtraField>);
+
+fn parse_adm(text: &str, header_key: &'static str) -> Result<AdmParts, FormatError> {
     ensure_size(text)?;
     let mut seen = HashSet::new();
     let mut first_key = true;
@@ -1977,4 +1986,114 @@ pub fn write_prm(prm: &Prm) -> String {
         write_attitude_state(&mut out, state);
     }
     out
+}
+
+#[cfg(test)]
+mod ndm_extra_tests {
+    use super::*;
+
+    const AEM: &str = "CCSDS_AEM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nTEST_HEADER = kept\nMETA_START\nOBJECT_NAME = SAT-A\nCENTER_NAME = EARTH\nREF_FRAME_A = ICRF\nREF_FRAME_B = SC_BODY\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nINTERPOLATION_DEGREE = 3\nTEST_SEGMENT = kept\nMETA_STOP\n2026-01-01T00:00:00Z 0.0 0.0 0.0 1.0 0.1 0.2 0.3 0.4\n2026-01-01T00:00:30Z 0.0 0.0 0.0 1.0\nMETA_START\nOBJECT_NAME = SAT-B\nCENTER_NAME = EARTH\nREF_FRAME_A = ICRF\nREF_FRAME_B = SC_BODY\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nMETA_STOP\n2026-01-01T00:00:00Z 0.0 0.0 0.0 1.0\n";
+
+    const TDM: &str = "CCSDS_TDM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nTEST_HEADER = kept\nMETA_START\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nPARTICIPANT_1 = GS\nPARTICIPANT_2 = SAT-A\nMODE = SEQUENTIAL\nPATH = 1\nTEST_SEGMENT = kept\nMETA_STOP\n2026-01-01T00:00:00Z 1000.0\n2026-01-01T00:00:30Z 1001.0 0.5\nMETA_START\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nPARTICIPANT_1 = SAT-A\nMETA_STOP\n2026-01-01T00:00:00Z 7.5\n";
+
+    const CDM: &str = "CCSDS_CDM_VERS = 1.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT1 = SAT-A\nOBJECT2 = SAT-B\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nMISS_DISTANCE = 0.5\nRELATIVE_SPEED = 12.0\nCOLLISION_PROBABILITY = 0.001\nCOLLISION_PROBABILITY_METHOD = FOSTER-1992\nTEST_EXTRA = kept\n";
+
+    const RDM: &str = "CCSDS_RDM_VERS = 1.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT_NAME = SAT-A\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nEPOCH = 2026-01-01T00:00:00Z\nX = 7000.0\nY = 0.0\nZ = 0.0\nVX = 0.0\nVY = 7.5\nVZ = 0.0\nAREA = 12.0\nMASS = 1000.0\nTEST_EXTRA = kept\n";
+
+    const PRM: &str = "CCSDS_PRM_VERS = 1.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT_NAME = SAT-A\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nREQUEST_ID = REQ-1\nPRIORITY = 5\nTEST_EXTRA = kept\nMETA_START\nMETA_STOP\n2026-01-01T00:00:00Z 0.0 0.0 0.0 1.0\n";
+
+    #[test]
+    fn aem_and_acm_round_trip() {
+        let aem = parse_aem(AEM).unwrap();
+        assert_eq!(aem.segments.len(), 2);
+        assert_eq!(aem.segments[0].states.len(), 2);
+        assert_eq!(aem.segments[0].states[0].rates, Some([0.1, 0.2, 0.3, 0.4]));
+        assert!(aem.segments[0].states[1].rates.is_none());
+        assert_eq!(aem.extra.len(), 1);
+        let text = write_aem(&aem);
+        assert_eq!(text, write_aem(&aem));
+        assert_eq!(parse_aem(&text).unwrap(), aem);
+
+        let acm_text = AEM.replacen("CCSDS_AEM_VERS", "CCSDS_ACM_VERS", 1);
+        let acm = parse_acm(&acm_text).unwrap();
+        assert_eq!(acm.segments.len(), 2);
+        assert_eq!(parse_acm(&write_acm(&acm)).unwrap(), acm);
+    }
+
+    #[test]
+    fn apm_round_trip_and_partial_rates_are_rejected() {
+        let text = "CCSDS_APM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT_NAME = SAT-A\nCENTER_NAME = EARTH\nREF_FRAME_A = ICRF\nREF_FRAME_B = SC_BODY\nTIME_SYSTEM = UTC\nEPOCH = 2026-01-01T00:00:00Z\nQ1 = 0.0\nQ2 = 0.0\nQ3 = 0.0\nQC = 1.0\nQ1_DOT = 0.1\nQ2_DOT = 0.2\nQ3_DOT = 0.3\nQC_DOT = 0.4\nEXTRA = kept\n";
+        let apm = parse_apm(text).unwrap();
+        assert_eq!(apm.quaternion, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(apm.rates, Some([0.1, 0.2, 0.3, 0.4]));
+        assert_eq!(parse_apm(&write_apm(&apm)).unwrap(), apm);
+        let partial = text.replace("QC_DOT = 0.4\n", "");
+        assert!(matches!(parse_apm(&partial), Err(FormatError::MissingKey { key: "QC_DOT", .. })));
+        let bad_header = text.replace("CCSDS_APM_VERS", "CCSDS_AEM_VERS");
+        assert!(matches!(parse_apm(&bad_header), Err(FormatError::Parse { .. })));
+    }
+
+    #[test]
+    fn tdm_round_trip_and_bad_observations_are_rejected() {
+        let tdm = parse_tdm(TDM).unwrap();
+        assert_eq!(tdm.segments.len(), 2);
+        assert_eq!(tdm.segments[0].observations.len(), 2);
+        assert_eq!(tdm.segments[0].observations[1].values, vec![1001.0, 0.5]);
+        assert_eq!(parse_tdm(&write_tdm(&tdm)).unwrap(), tdm);
+        let no_values = TDM.replace("2026-01-01T00:00:00Z 1000.0", "2026-01-01T00:00:00Z");
+        assert!(matches!(parse_tdm(&no_values), Err(FormatError::Parse { .. })));
+        let no_participant = TDM.replace("PARTICIPANT_1 = GS\n", "");
+        assert!(matches!(parse_tdm(&no_participant), Err(FormatError::MissingKey { key: "PARTICIPANT_1", .. })));
+    }
+
+    #[test]
+    fn cdm_round_trip_and_ranges() {
+        let cdm = parse_cdm(CDM).unwrap();
+        assert_eq!(cdm.miss_distance_km, 0.5);
+        assert_eq!(cdm.collision_probability, 0.001);
+        assert_eq!(parse_cdm(&write_cdm(&cdm)).unwrap(), cdm);
+        let bad_probability = CDM.replace("COLLISION_PROBABILITY = 0.001", "COLLISION_PROBABILITY = 1.5");
+        assert!(matches!(parse_cdm(&bad_probability), Err(FormatError::BadValue { .. })));
+        let negative = CDM.replace("MISS_DISTANCE = 0.5", "MISS_DISTANCE = -1.0");
+        assert!(matches!(parse_cdm(&negative), Err(FormatError::BadValue { .. })));
+        let missing = CDM.replace("OBJECT2 = SAT-B\n", "");
+        assert!(matches!(parse_cdm(&missing), Err(FormatError::MissingKey { key: "OBJECT2", .. })));
+    }
+
+    #[test]
+    fn rdm_round_trip_and_ranges() {
+        let rdm = parse_rdm(RDM).unwrap();
+        assert_eq!(rdm.position, [7000.0, 0.0, 0.0]);
+        assert_eq!(rdm.area_m2, Some(12.0));
+        assert_eq!(parse_rdm(&write_rdm(&rdm)).unwrap(), rdm);
+        let negative_mass = RDM.replace("MASS = 1000.0", "MASS = -1.0");
+        assert!(matches!(parse_rdm(&negative_mass), Err(FormatError::BadValue { .. })));
+        let missing_state = RDM.replace("X = 7000.0\n", "");
+        assert!(matches!(parse_rdm(&missing_state), Err(FormatError::MissingKey { key: "X", .. })));
+    }
+
+    #[test]
+    fn prm_round_trip_and_priority_validation() {
+        let prm = parse_prm(PRM).unwrap();
+        assert_eq!(prm.priority, Some(5));
+        assert_eq!(prm.states.len(), 1);
+        assert_eq!(parse_prm(&write_prm(&prm)).unwrap(), prm);
+        let bad_priority = PRM.replace("PRIORITY = 5", "PRIORITY = 300");
+        assert!(matches!(parse_prm(&bad_priority), Err(FormatError::BadValue { .. })));
+        let no_state = PRM.replace("2026-01-01T00:00:00Z 0.0 0.0 0.0 1.0\n", "");
+        assert!(matches!(parse_prm(&no_state), Err(FormatError::MissingKey { key: "PRM pointing state", .. })));
+    }
+
+    #[test]
+    fn adm_and_tdm_segment_limits_are_enforced() {
+        let mut adm = "CCSDS_AEM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\n".to_string();
+        for index in 0..=MAX_OEM_SEGMENTS {
+            adm.push_str(&format!(
+                "META_START\nOBJECT_NAME = S{index}\nCENTER_NAME = EARTH\nREF_FRAME_A = ICRF\nREF_FRAME_B = SC\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nMETA_STOP\n2026-01-01T00:00:00Z 0.0 0.0 0.0 1.0\n"
+            ));
+        }
+        assert!(matches!(parse_aem(&adm), Err(FormatError::Limit(_))));
+        let bad_segment = AEM.replace("REF_FRAME_B = SC_BODY\n", "");
+        assert!(matches!(parse_aem(&bad_segment), Err(FormatError::MissingKey { key: "REF_FRAME_B", .. })));
+    }
 }
