@@ -591,10 +591,15 @@ fn parse_display_frame(value: &str) -> Option<DisplayFrame> {
             "mod" => DisplayFrame::Mod,
             _ => DisplayFrame::Icrf,
         }),
+        "bodyfixed" | "body-fixed" | "body_fixed" => Some(DisplayFrame::BodyFixed),
         "itrf" | "ecef" | "fixed" => Some(DisplayFrame::Itrf),
         "teme" => Some(DisplayFrame::Teme),
         _ => None,
     }
+}
+
+fn frame_label(language: Language, frame: DisplayFrame) -> String {
+    if frame == DisplayFrame::BodyFixed { language.t("Body-fixed").to_string() } else { frame.as_str().to_string() }
 }
 
 fn kind_color(kind: ObjectKind) -> [u8; 3] {
@@ -1075,6 +1080,43 @@ impl StkApp {
                     app.view = View::Globe;
                     app.selected = Some("MARS-ORBITER".to_string());
                 }
+                "mars-bodyfixed" => {
+                    {
+                        let Ok(mut engine) = app.engine.lock() else {
+                            return app;
+                        };
+                        let _ = engine.execute(
+                            "object.create.satellite",
+                            &json!({
+                                "name": "MARS-ORBITER",
+                                "body": "mars",
+                                "orbit": {
+                                    "semiMajorAxisKm": 5000.0,
+                                    "eccentricity": 0.01,
+                                    "inclinationDeg": 25.0,
+                                    "raanDeg": 40.0,
+                                    "argPerigeeDeg": 10.0,
+                                    "trueAnomalyDeg": 5.0,
+                                }
+                            }),
+                        );
+                        let _ = engine.execute(
+                            "object.create.facility",
+                            &json!({
+                                "name": "MARS-BASE",
+                                "body": "mars",
+                                "lat": 4.5,
+                                "lon": 137.0,
+                                "height": 0.0,
+                            }),
+                        );
+                    }
+                    app.set_central_body(CentralBody::Mars);
+                    app.display_frame = DisplayFrame::BodyFixed;
+                    app.apply_engine_display();
+                    app.view = View::Globe;
+                    app.selected = Some("MARS-ORBITER".to_string());
+                }
                 "about" => app.about_open = true,
                 "scenario-edit" => app.open_scenario_edit(),
                 "satellite-edit" => {
@@ -1099,18 +1141,24 @@ impl StkApp {
         self.view = View::Globe;
         self.central_body = body;
         self.central_body_override = true;
+        // ITRF is Earth-specific; a non-Earth body keeps its own body-fixed frame instead.
+        if self.display_frame == DisplayFrame::Itrf && body != CentralBody::Earth {
+            self.display_frame = DisplayFrame::BodyFixed;
+        }
         self.camera.reset();
         let parent = BodyCatalog::get(body.body_id()).and_then(|spec| spec.parent).and_then(BodyCatalog::get).map(|parent| parent.name);
         if body.supports_engine_body() {
             self.apply_engine_display();
+            let frame_text = frame_label(self.language, self.display_frame);
             if let Some(parent) = parent {
-                self.status = format!("Body: {} — Orbiting {parent}", body.as_str());
+                self.status = format!("Body: {} — Orbiting {parent} · frame {frame_text}", body.as_str());
             }
         } else {
             let label = self.body_label(body);
+            let frame_text = frame_label(self.language, self.display_frame);
             self.status = match parent {
-                Some(parent) => format!("Body: {label} — Orbiting {parent}"),
-                None => format!("Body: {label}"),
+                Some(parent) => format!("Body: {label} — Orbiting {parent} · frame {frame_text}"),
+                None => format!("Body: {label} · frame {frame_text}"),
             };
         }
     }
@@ -1236,7 +1284,9 @@ impl StkApp {
         }
         if let Some(value) = info.get("displayFrame").and_then(serde_json::Value::as_str) {
             self.engine_display_frame = Some(value.to_string());
-            self.display_frame = parse_display_frame(value).unwrap_or(self.display_frame);
+            if self.display_frame != DisplayFrame::BodyFixed {
+                self.display_frame = parse_display_frame(value).unwrap_or(self.display_frame);
+            }
         }
         self.eop_summary = match info.get("eop") {
             Some(serde_json::Value::Object(values)) => {
@@ -1258,6 +1308,7 @@ impl StkApp {
     fn apply_engine_display(&mut self) {
         let engine_body = if self.central_body.supports_engine_body() { Some(self.central_body.engine_code()) } else { None };
         let frame = self.display_frame.engine_code();
+        let local_body_fixed = self.display_frame == DisplayFrame::BodyFixed;
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
@@ -1267,12 +1318,19 @@ impl StkApp {
                 .or_else(|_| engine.execute("body.set", &serde_json::json!({"name": body}))),
             None => Ok(serde_json::Value::Null),
         };
-        let frame_result = engine
-            .execute("frame.set", &serde_json::json!({"frame": frame}))
-            .or_else(|_| engine.execute("frame.set", &serde_json::json!({"name": frame})));
+        // Body-fixed is a renderer frame (Earth maps to ITRF, other bodies use ephem BodyFrame),
+        // while the engine frame enum has no per-body body-fixed member. Keep it local-only.
+        let frame_result = if local_body_fixed {
+            Ok(serde_json::Value::Null)
+        } else {
+            engine
+                .execute("frame.set", &serde_json::json!({"frame": frame}))
+                .or_else(|_| engine.execute("frame.set", &serde_json::json!({"name": frame})))
+        };
+        let frame_text = frame_label(self.language, self.display_frame);
         self.status = match (engine_body.is_some(), body_result, frame_result) {
-            (true, Ok(_), Ok(_)) => format!("Body {} · frame {}", self.central_body.as_str(), self.display_frame.as_str()),
-            (false, _, Ok(_)) => format!("Display-only body: {} (approx) · frame {}", self.central_body.as_str(), self.display_frame.as_str()),
+            (true, Ok(_), Ok(_)) => format!("Body {} · frame {frame_text}", self.central_body.as_str()),
+            (false, _, Ok(_)) => format!("Display-only body: {} (approx) · frame {frame_text}", self.central_body.as_str()),
             (_, body, frame) => format!(
                 "Display-only: body.set {}{} · frame.set {}{}",
                 if body.is_ok() { "ok" } else { "unavailable" },
@@ -3520,7 +3578,7 @@ impl StkApp {
             ui.label(format!("{}: {}", self.language.t("Start"), scenario.start.0));
             ui.label(format!("{}: {:.1} min", self.language.t("Duration"), (scenario.stop.0 - scenario.start.0) / 60.0));
             ui.label(format!("{}: {}", self.language.t("Central body"), self.central_body.as_str()));
-            ui.label(format!("{}: {}", self.language.t("Display frame"), self.display_frame.as_str()));
+            ui.label(format!("{}: {}", self.language.t("Display frame"), frame_label(self.language, self.display_frame)));
             ui.label(format!(
                 "{}: {}  {}: {}",
                 self.language.t("Units"),
@@ -4472,9 +4530,9 @@ impl StkApp {
                         self.select_body(body);
                     }
                     let mut frame = self.display_frame;
-                    egui::ComboBox::from_id_salt("toolbar-frame").selected_text(frame.as_str()).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("toolbar-frame").selected_text(frame_label(self.language, frame)).show_ui(ui, |ui| {
                         for candidate in DisplayFrame::ALL {
-                            ui.selectable_value(&mut frame, candidate, candidate.as_str());
+                            ui.selectable_value(&mut frame, candidate, frame_label(self.language, candidate));
                         }
                     });
                     if frame != self.display_frame {
@@ -5288,6 +5346,28 @@ Orbit determination reference text",
         draft.tle2 = "not a tle".to_string();
         app.save_satellite_edit();
         assert!(app.satellite_edit.as_ref().is_some_and(|draft| !draft.error.is_empty()));
+    }
+
+    #[test]
+    fn body_fixed_frame_is_available_and_survives_body_switches() {
+        assert!(DisplayFrame::ALL.contains(&DisplayFrame::BodyFixed));
+        assert_eq!(parse_display_frame("bodyfixed"), Some(DisplayFrame::BodyFixed));
+        assert_eq!(parse_display_frame("body-fixed"), Some(DisplayFrame::BodyFixed));
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.display_frame = DisplayFrame::Itrf;
+        app.select_body(CentralBody::Mars);
+        assert_eq!(app.display_frame, DisplayFrame::BodyFixed);
+        assert_eq!(app.central_body, CentralBody::Mars);
+        assert!(app.status.contains("Body-fixed"), "{}", app.status);
+        app.select_body(CentralBody::Moon);
+        assert_eq!(app.display_frame, DisplayFrame::BodyFixed);
+        app.display_frame = DisplayFrame::BodyFixed;
+        app.apply_engine_display();
+        assert_eq!(app.display_frame, DisplayFrame::BodyFixed);
+        assert!(app.status.contains("frame"), "{}", app.status);
+        assert_eq!(frame_label(Language::ZhHans, DisplayFrame::BodyFixed), "天体固连");
+        assert_eq!(frame_label(Language::De, DisplayFrame::BodyFixed), "Körperfest");
     }
 
     #[test]

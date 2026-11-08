@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use image::{Rgba, RgbaImage};
-use stkcraft_ephem::Origin;
+use stkcraft_ephem::{BodyFrame as EphemBodyFrame, Origin};
 use stkcraft_frames::gmst;
 use stkcraft_math::Vec3;
 use stkcraft_scenario::{BodyId, Boresight, Propagator, Scenario, SensorFov};
@@ -2075,13 +2075,14 @@ pub enum DisplayFrame {
     J2000,
     Gcrf,
     Itrf,
+    BodyFixed,
     Tod,
     Mod,
     Teme,
 }
 
 impl DisplayFrame {
-    pub const ALL: [Self; 7] = [Self::Icrf, Self::J2000, Self::Gcrf, Self::Itrf, Self::Tod, Self::Mod, Self::Teme];
+    pub const ALL: [Self; 8] = [Self::Icrf, Self::J2000, Self::Gcrf, Self::Itrf, Self::BodyFixed, Self::Tod, Self::Mod, Self::Teme];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2089,6 +2090,7 @@ impl DisplayFrame {
             Self::J2000 => "J2000",
             Self::Gcrf => "GCRF",
             Self::Itrf => "ITRF",
+            Self::BodyFixed => "Body-fixed",
             Self::Tod => "TOD",
             Self::Mod => "MOD",
             Self::Teme => "TEME",
@@ -2101,6 +2103,7 @@ impl DisplayFrame {
             Self::J2000 => "j2000",
             Self::Gcrf => "gcrf",
             Self::Itrf => "itrf",
+            Self::BodyFixed => "bodyfixed",
             Self::Tod => "tod",
             Self::Mod => "mod",
             Self::Teme => "teme",
@@ -2108,7 +2111,11 @@ impl DisplayFrame {
     }
 
     pub const fn is_earth_fixed(self) -> bool {
-        matches!(self, Self::Itrf)
+        matches!(self, Self::Itrf | Self::BodyFixed)
+    }
+
+    pub const fn is_central_body_fixed(self) -> bool {
+        matches!(self, Self::Itrf | Self::BodyFixed)
     }
 }
 
@@ -2309,6 +2316,7 @@ fn engine_frame(frame: DisplayFrame) -> stkcraft_frames::Frame {
         DisplayFrame::J2000 => stkcraft_frames::Frame::J2000,
         DisplayFrame::Gcrf => stkcraft_frames::Frame::Gcrf,
         DisplayFrame::Itrf => stkcraft_frames::Frame::Itrf,
+        DisplayFrame::BodyFixed => stkcraft_frames::Frame::Icrf,
         DisplayFrame::Tod => stkcraft_frames::Frame::Tod,
         DisplayFrame::Mod => stkcraft_frames::Frame::Mod,
         DisplayFrame::Teme => stkcraft_frames::Frame::Teme,
@@ -2329,6 +2337,20 @@ fn display_from_ecef(p: Vec3, frame: DisplayFrame, t: TaiSeconds) -> Vec3 {
 
 fn display_from_icrf(p: Vec3, frame: DisplayFrame, t: TaiSeconds) -> Vec3 {
     convert_frame(stkcraft_frames::Frame::Icrf, frame, p, t)
+}
+
+/// Convert a central-body-relative ICRF vector into the selected display frame. Earth keeps the
+/// ITRF/EOP path for ITRF and body-fixed; other central bodies use ephem::BodyFrame for body-fixed
+/// (and treat ITRF as their body-fixed frame because ITRF is Earth-specific).
+fn display_from_icrf_for_body(p: Vec3, frame: DisplayFrame, t: TaiSeconds, body: CentralBody) -> Option<Vec3> {
+    if frame.is_central_body_fixed() {
+        if body == CentralBody::Earth {
+            return Some(display_from_icrf(p, DisplayFrame::Itrf, t));
+        }
+        let id = central_body_id(body)?;
+        return EphemBodyFrame::body_fixed(id).transform_from_icrf(p, t).ok();
+    }
+    Some(display_from_icrf(p, frame, t))
 }
 
 fn central_body_id(body: CentralBody) -> Option<BodyId> {
@@ -2355,7 +2377,7 @@ fn object_position(scenario: &Scenario, name: &str, frame: DisplayFrame, minutes
     let global = scenario.object_state(name, stkcraft_frames::Frame::Icrf, minutes).ok()?.position;
     let origin = central_origin_icrf(scenario, body, minutes)?;
     let relative = global - origin;
-    Some(display_from_icrf(relative, frame, time_at(scenario, minutes)))
+    display_from_icrf_for_body(relative, frame, time_at(scenario, minutes), body)
 }
 
 /// Access windows to draw as a link between two objects (UI overlay).
@@ -2698,7 +2720,10 @@ fn sensor_fov_3d(
     };
     let length = if facility.is_some() { 900.0 } else { 1500.0 };
     let direction = match &sensor.boresight {
-        Boresight::Fixed { az_deg, el_deg } => display_from_ecef(sensor_direction(lat, lon, *az_deg, *el_deg), frame, t),
+        Boresight::Fixed { az_deg, el_deg } => {
+            let local = sensor_direction(lat, lon, *az_deg, *el_deg);
+            if frame.is_central_body_fixed() && body != CentralBody::Earth { local } else { display_from_ecef(local, frame, t) }
+        }
         Boresight::Tracking { target } => {
             let Some(target_position) = object_position(scenario, target, frame, minutes, body) else { return };
             let Some(direction) = (target_position - origin_display).normalized() else { return };
@@ -2773,6 +2798,9 @@ fn ground_objects_3d(
     let t = time_at(scenario, minutes);
     for facility in &scenario.facilities {
         let p = object_position(scenario, &facility.name, frame, minutes, body).or_else(|| {
+            if body != CentralBody::Earth {
+                return None;
+            }
             let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
             Some(display_from_ecef(ecef, frame, t))
         });
@@ -2783,6 +2811,9 @@ fn ground_objects_3d(
     }
     for target in &scenario.targets {
         let p = object_position(scenario, &target.name, frame, minutes, body).or_else(|| {
+            if body != CentralBody::Earth {
+                return None;
+            }
             let ecef = stkcraft_frames::geodetic_to_ecef(target.lat_deg.to_radians(), target.lon_deg.to_radians(), target.height_km);
             Some(display_from_ecef(ecef, frame, t))
         });
@@ -3016,12 +3047,21 @@ pub fn build_scene_with_options(
     width: u32,
     height: u32,
 ) -> Scene {
-    match body {
+    let mut scene = match body {
         CentralBody::Earth => build_earth_scene(scenario, minutes, camera, frame, options, width, height),
         CentralBody::Moon => build_moon_scene(scenario, minutes, camera, frame, options, width, height),
         CentralBody::Sun => build_sun_scene(scenario, minutes, camera, frame, options, width, height),
         _ => build_generic_scene(scenario, minutes, camera, frame, body, options, width, height),
+    };
+    if frame.is_central_body_fixed() && body != CentralBody::Earth {
+        let supported = central_body_id(body)
+            .and_then(|id| stkcraft_ephem::BodyFrame::body_fixed(id).rotation_from_icrf(time_at(scenario, minutes)).ok())
+            .is_some();
+        if !supported {
+            scene.notes.push(format!("body-fixed frame is not available for {}; objects may be omitted", body.as_str()));
+        }
     }
+    scene
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3041,12 +3081,19 @@ fn build_earth_scene(
     };
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
-    let sun = ephem_geocentric(BodyId::Sun, tai).and_then(|position| display_from_icrf(position, frame, tai).normalized());
+    let sun = ephem_geocentric(BodyId::Sun, tai)
+        .and_then(|position| display_from_icrf_for_body(position, frame, tai, CentralBody::Earth))
+        .and_then(|position| position.normalized());
     let rotation = body_rotation_rad("earth", tai, frame.is_earth_fixed());
     globe(&mut scene, camera, width, height, scale, sun, rotation);
     add_stars(&mut scene, camera, width, height);
     if frame != DisplayFrame::Icrf {
-        scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
+        let note = if frame.is_central_body_fixed() {
+            format!("frame {} is a central-body-fixed approximation; Earth uses zero EOP in this preview", frame.as_str())
+        } else {
+            format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str())
+        };
+        scene.notes.push(note);
     }
     for index in 0..scenario.satellites.len() {
         let selected = options.selected.as_deref() == scenario.satellites.get(index).map(|sat| sat.name.as_str());
@@ -3063,10 +3110,12 @@ fn build_earth_scene(
                 scene.points.push(Point { x, y, radius: 8.5, color: [120, 190, 240] });
             }
             scene.labels.push(Label { x, y, text: sat.name.clone(), color: if selected { [250, 248, 236] } else { sat.color } });
-            if let Some(subpoint) = subpoint_display(scenario, &sat.name, frame, minutes) {
-                let (sx, sy, _) = project(subpoint, camera, width, height, scale);
-                scene.points.push(Point { x: sx, y: sy, radius: 2.5, color: [180, 210, 230] });
-                scene.lines.push(Line { points: vec![(x, y), (sx, sy)], color: [70, 100, 125], width: 1.0 });
+            if sat.body == BodyId::Earth {
+                if let Some(subpoint) = subpoint_display(scenario, &sat.name, frame, minutes) {
+                    let (sx, sy, _) = project(subpoint, camera, width, height, scale);
+                    scene.points.push(Point { x: sx, y: sy, radius: 2.5, color: [180, 210, 230] });
+                    scene.lines.push(Line { points: vec![(x, y), (sx, sy)], color: [70, 100, 125], width: 1.0 });
+                }
             }
         }
     }
@@ -3419,7 +3468,7 @@ fn build_generic_scene(
         }
         if let Some(parent) = spec.parent.and_then(BodyCatalog::get) {
             let parent_relative = body_heliocentric_position_icrf(parent.id, tai)
-                .map(|position| display_from_icrf(parent_relative_vec(position, central_helio), frame, tai));
+                .and_then(|position| display_from_icrf_for_body(parent_relative_vec(position, central_helio), frame, tai, body));
             if let Some(parent_relative) = parent_relative {
                 add_body_marker(&mut scene, parent.name, parent_relative, parent.radius_km, parent.color, camera, width, height, scale, true);
             }
@@ -3427,7 +3476,7 @@ fn build_generic_scene(
     } else {
         scene.notes.push(format!("{}: {}", spec.name, if spec_is_spice { "SPK ephemeris" } else { "analytic planet ephemeris" }));
         if ephem_geocentric(BodyId::Sun, tai).is_some() {
-            let sun_relative = display_from_icrf(central_helio.scale(-1.0), frame, tai);
+            let sun_relative = display_from_icrf_for_body(central_helio.scale(-1.0), frame, tai, body).unwrap_or(central_helio.scale(-1.0));
             add_body_marker(&mut scene, "Sun", sun_relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, false);
         }
         for child in BodyCatalog::children(spec.id) {
@@ -3508,8 +3557,8 @@ fn build_moon_scene(
     let distance = moon.norm().max(1.0);
     let scale = f64::from(width.min(height)) * 0.42 / distance.clamp(300_000.0, 450_000.0);
     let earth_geo = body_position_with_options("earth", tai, options).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
-    let earth_relative = display_from_icrf(earth_geo - moon, frame, tai);
-    let sun_relative = sun.map(|sun| display_from_icrf(sun - moon, frame, tai));
+    let earth_relative = display_from_icrf_for_body(earth_geo - moon, frame, tai, CentralBody::Moon).unwrap_or(earth_geo - moon);
+    let sun_relative = sun.and_then(|sun| display_from_icrf_for_body(sun - moon, frame, tai, CentralBody::Moon));
     let moon_rotation = body_rotation_rad("moon", tai, false);
     draw_moon_globe(&mut scene, camera, width, height, scale, sun_relative.and_then(Vec3::normalized), moon_rotation);
     add_body_marker(&mut scene, "Earth", earth_relative, EARTH_RADIUS_KM, [90, 146, 215], camera, width, height, scale, true);
@@ -3537,10 +3586,10 @@ fn build_sun_scene(scenario: &Scenario, minutes: f64, camera: Camera, frame: Dis
     draw_sun_globe(&mut scene, camera, width, height, scale);
     draw_earth_orbit(&mut scene, tai, camera, width, height, scale);
     if let Some(earth) = body_position_with_options("earth", tai, options) {
-        let earth_relative = display_from_icrf(earth - sun, frame, tai);
+        let earth_relative = display_from_icrf_for_body(earth - sun, frame, tai, CentralBody::Sun).unwrap_or(earth - sun);
         add_body_marker(&mut scene, "Earth", earth_relative, EARTH_RADIUS_KM, [90, 146, 215], camera, width, height, scale, false);
         if let Some(moon) = body_position_with_options("moon", tai, options) {
-            let moon_relative = display_from_icrf(moon - sun, frame, tai);
+            let moon_relative = display_from_icrf_for_body(moon - sun, frame, tai, CentralBody::Sun).unwrap_or(moon - sun);
             add_body_marker(&mut scene, "Moon", moon_relative, MOON_RADIUS_KM, [200, 200, 215], camera, width, height, scale, false);
             let earth_moon = (moon - earth).norm();
             if let Some(label) = scene.labels.iter_mut().find(|label| label.text.starts_with("Moon ")) {
@@ -3550,7 +3599,7 @@ fn build_sun_scene(scenario: &Scenario, minutes: f64, camera: Camera, frame: Dis
     }
     for planet in BodyCatalog::planets().filter(|planet| planet.id != "earth").chain(BodyCatalog::dwarf_planets()) {
         if let Some(geo) = body_position_with_options(planet.id, tai, options) {
-            let relative = display_from_icrf(geo - sun, frame, tai);
+            let relative = display_from_icrf_for_body(geo - sun, frame, tai, CentralBody::Sun).unwrap_or(geo - sun);
             add_body_marker(&mut scene, planet.name, relative, planet.radius_km, planet.color, camera, width, height, scale, false);
         }
     }
@@ -3655,13 +3704,13 @@ fn add_real_body_markers_earth(
     scale: f64,
 ) {
     if let Some(sun) = body_position_with_options("sun", tai, options) {
-        let relative = display_from_icrf(sun, frame, tai);
+        let relative = display_from_icrf_for_body(sun, frame, tai, CentralBody::Earth).unwrap_or(sun);
         add_body_marker(scene, "Sun", relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, false);
     } else {
         scene.notes.push("Sun: ephemeris not available".to_string());
     }
     if let Some(moon) = body_position_with_options("moon", tai, options) {
-        let relative = display_from_icrf(moon, frame, tai);
+        let relative = display_from_icrf_for_body(moon, frame, tai, CentralBody::Earth).unwrap_or(moon);
         add_body_marker(scene, "Moon", relative, MOON_RADIUS_KM, [200, 200, 215], camera, width, height, scale, false);
     } else {
         scene.notes.push("Moon: ephemeris not available".to_string());
@@ -3893,6 +3942,21 @@ pub fn map_position(lat: f64, lon: f64, width: u32, height: u32) -> (f32, f32) {
 /// 2D map for the current central body. Earth keeps the equirectangular map; other bodies
 /// have no Earth surface to map, so objects are shown as direction markers around the body.
 pub fn build_map_for_body(scenario: &Scenario, minutes: f64, width: u32, height: u32, body: CentralBody, options: &SceneOptions) -> Scene {
+    build_map_for_body_frame(scenario, minutes, width, height, body, DisplayFrame::Icrf, options)
+}
+
+/// 2D map/direction view with an explicit display frame. Earth keeps the geographic map for all
+/// frames; other bodies use central-body-fixed direction markers when BodyFixed/ITRF is selected.
+#[allow(clippy::too_many_arguments)]
+pub fn build_map_for_body_frame(
+    scenario: &Scenario,
+    minutes: f64,
+    width: u32,
+    height: u32,
+    body: CentralBody,
+    frame: DisplayFrame,
+    options: &SceneOptions,
+) -> Scene {
     if body == CentralBody::Earth {
         return build_map_with_options(scenario, minutes, width, height, options);
     }
@@ -3908,12 +3972,16 @@ pub fn build_map_for_body(scenario: &Scenario, minutes: f64, width: u32, height:
     scene.labels.push(Label {
         x: width as f32 * 0.5,
         y: height as f32 * 0.5,
-        text: format!("{} (direction view)", body.as_str()),
+        text: format!("{} ({} direction view)", body.as_str(), frame.as_str()),
         color: [220, 230, 240],
     });
-    scene.notes.push(format!("2D geographic map needs Earth surface coordinates; showing {} directions instead", body.as_str()));
+    scene.notes.push(format!(
+        "2D geographic map needs Earth surface coordinates; showing {} directions in {} instead",
+        body.as_str(),
+        frame.as_str()
+    ));
     let mut add = |name: &str, color: [u8; 3]| {
-        if let Some(relative) = object_position(scenario, name, DisplayFrame::Icrf, minutes, body) {
+        if let Some(relative) = object_position(scenario, name, frame, minutes, body) {
             if let Some(direction) = relative.normalized() {
                 let (x, y) = project_direction(direction, camera, width, height);
                 scene.points.push(Point { x, y, radius: 3.5, color });
@@ -4892,6 +4960,39 @@ mod tests {
             mars_scene.labels.iter().map(|label| label.text.clone()).collect::<Vec<_>>(),
             earth_scene.labels.iter().map(|label| label.text.clone()).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn body_fixed_display_frame_rotates_relative_vectors() {
+        let scenario = multi_body_scenario();
+        let time = time_at(&scenario, 0.0);
+        let relative_icrf = object_position(&scenario, "MARS-ORBITER", DisplayFrame::Icrf, 0.0, CentralBody::Mars).unwrap();
+        let expected = stkcraft_ephem::BodyFrame::body_fixed(BodyId::Mars).transform_from_icrf(relative_icrf, time).unwrap();
+        let actual = object_position(&scenario, "MARS-ORBITER", DisplayFrame::BodyFixed, 0.0, CentralBody::Mars).unwrap();
+        assert!((actual - expected).norm() < 1e-9);
+        assert!((actual.norm() - relative_icrf.norm()).abs() < 1e-9);
+        assert!((actual - relative_icrf).norm() > 1.0);
+
+        let earth = Scenario::sample();
+        let sat = earth.satellites.first().map(|satellite| satellite.name.clone()).unwrap();
+        let itrf = object_position(&earth, &sat, DisplayFrame::Itrf, 0.0, CentralBody::Earth).unwrap();
+        let body_fixed = object_position(&earth, &sat, DisplayFrame::BodyFixed, 0.0, CentralBody::Earth).unwrap();
+        assert!((itrf - body_fixed).norm() < 1e-9, "Earth BodyFixed must preserve ITRF/EOP path");
+
+        let mut options = SceneOptions::new();
+        options.axes = true;
+        let mars_fixed = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::BodyFixed, CentralBody::Mars, &options, 900, 600);
+        let mars_icrf = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Mars, &options, 900, 600);
+        assert!(!mars_fixed.points.is_empty());
+        assert!(mars_fixed.labels.iter().any(|label| label.text.contains("MARS-ORBITER")));
+        assert!(mars_fixed.labels.iter().any(|label| label.text == "X"));
+        assert_ne!(
+            mars_fixed.points.iter().map(|point| (point.x, point.y)).collect::<Vec<_>>(),
+            mars_icrf.points.iter().map(|point| (point.x, point.y)).collect::<Vec<_>>()
+        );
+        let map = build_map_for_body_frame(&scenario, 0.0, 700, 350, CentralBody::Mars, DisplayFrame::BodyFixed, &options);
+        assert!(map.notes.iter().any(|note| note.contains("Body-fixed")));
+        assert!(map.labels.iter().any(|label| label.text.contains("MARS-BASE")));
     }
 
     #[test]

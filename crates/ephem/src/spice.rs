@@ -7,7 +7,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
+use stkcraft_time::TaiSeconds;
 use thiserror::Error;
 
 const RECORD_BYTES: usize = 1024;
@@ -29,10 +31,15 @@ pub enum SpiceError {
     NoSegment { target: i32, center: i32 },
 }
 
+/// Frame code reported by SPK states after the J2000->ICRF rotation: SPK frame 1 is J2000 and
+/// the crate contract exposes ICRF vectors under the same numeric code.
+pub const SPK_STATE_FRAME_ICRF: i32 = 1;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpkState {
     pub position_km: Vec3,
     pub velocity_km_s: Vec3,
+    /// Always [`SPK_STATE_FRAME_ICRF`]; the stored SPK J2000 frame is never exposed raw.
     pub frame: i32,
 }
 
@@ -463,6 +470,11 @@ impl Spk {
     }
 
     fn evaluate(&self, segment: &SpkSegment, et: f64) -> Result<SpkState, SpiceError> {
+        // SPK summary frame 1 is J2000; the crate contract is ICRF. Reject every other frame
+        // explicitly rather than returning mislabelled vectors.
+        if segment.frame != 1 {
+            return Err(SpiceError::Unsupported("SPK segment frame is not J2000"));
+        }
         let begin = segment.begin_word;
         let end = segment.end_word;
         let count = (end - begin + 1) as usize;
@@ -470,7 +482,7 @@ impl Spk {
             return Err(SpiceError::Malformed("segment data is too short"));
         }
         let words = |index: usize| self.storage.read_word(begin + index as i32);
-        match segment.data_type {
+        let state = match segment.data_type {
             2 | 3 => self.evaluate_chebyshev(segment, et, 0.0, 0, 0, words, begin, end),
             9 | 13 => {
                 let mid = words(0)?;
@@ -492,7 +504,8 @@ impl Spk {
                 self.evaluate_states(segment, et, n, record_len, words)
             }
             _ => Err(SpiceError::Unsupported("unsupported SPK data type")),
-        }
+        }?;
+        j2000_to_icrf(state, et)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1425,6 +1438,17 @@ fn parse_numbers(value: &str) -> Vec<f64> {
     numbers
 }
 
+/// Rotate a J2000 (SPK frame 1) state into ICRF using the frames crate. Velocity is a free
+/// vector under the same rotation; there is no origin translation.
+fn j2000_to_icrf(state: SpkState, et: f64) -> Result<SpkState, SpiceError> {
+    let time = TaiSeconds(et);
+    let eop = Eop::default();
+    let rotate = |vector: Vec3| {
+        stkcraft_frames::transform(Frame::J2000, Frame::Icrf, vector, time, &eop)
+            .map_err(|_| SpiceError::Unsupported("SPK J2000 to ICRF frame rotation failed"))
+    };
+    Ok(SpkState { position_km: rotate(state.position_km)?, velocity_km_s: rotate(state.velocity_km_s)?, frame: SPK_STATE_FRAME_ICRF })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1588,6 +1612,25 @@ mod tests {
         assert!(spk.state_at(99, 0, 0.0).is_err());
     }
 
+    #[test]
+    fn spk_j2000_frames_are_rotated_to_icrf_and_other_frames_rejected() {
+        let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
+        let mut j2000_bytes = build_cheb_spk(2, &records, -1000.0, 2000.0, 11);
+        put_i32(&mut j2000_bytes, RECORD_BYTES + 48, 1);
+        let j2000 = Spk::parse(j2000_bytes).unwrap();
+        let state = j2000.state_at(10, 0, 0.0).unwrap();
+        let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 4.0, 7.0), TaiSeconds(0.0), &Eop::default()).unwrap();
+        assert_eq!(state.position_km, expected);
+        assert_eq!(state.frame, 1);
+
+        let mut non_j2000_bytes = build_cheb_spk(2, &records, -1000.0, 2000.0, 11);
+        put_i32(&mut non_j2000_bytes, RECORD_BYTES + 48, 2);
+        let non_j2000 = Spk::parse(non_j2000_bytes).unwrap();
+        let error = non_j2000.state_at(10, 0, 0.0).unwrap_err();
+        assert!(matches!(error, SpiceError::Unsupported(_)), "unexpected error: {error}");
+        assert!(error.to_string().contains("J2000"), "clear frame error: {error}");
+        assert!(non_j2000.trajectory(10, 0, -500.0, 500.0, 100.0).is_err());
+    }
     #[test]
     fn trajectory_samples_compact_states_and_limits() {
         let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
