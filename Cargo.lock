@@ -2375,6 +2375,7 @@ dependencies = [
  "stkcraft-astro",
  "stkcraft-ephem",
  "stkcraft-formats",
+ "stkcraft-frames",
  "stkcraft-knowledge",
  "stkcraft-math",
  "stkcraft-mathlib",

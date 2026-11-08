@@ -17,6 +17,7 @@ stkcraft-access.workspace = true
 stkcraft-report.workspace = true
 stkcraft-formats.workspace = true
 stkcraft-ephem.workspace = true
+stkcraft-frames.workspace = true
 stkcraft-standards.workspace = true
 stkcraft-ai.workspace = true
 stkcraft-knowledge.workspace = true

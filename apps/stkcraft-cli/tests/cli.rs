@@ -1166,3 +1166,33 @@ fn object_state_origin_geocentric_and_heliocentric() {
     assert!(!failed.status.success());
     assert!(stderr(&failed).contains("line 2"), "unsupported origin line: {}", stderr(&failed));
 }
+
+#[test]
+fn object_state_bodyfixed_script_and_invalid_origin() {
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "frame": "bodyfixed", "minutes": 0.0}}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "frame": "body_fixed", "minutes": 0.0}}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "bodyfixed script failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let fixed: Value = serde_json::from_str(lines[1]).expect("bodyfixed JSON");
+    assert_eq!(fixed.get("frame").and_then(Value::as_str), Some("bodyfixed"));
+    assert_eq!(fixed.get("body").and_then(Value::as_str), Some("earth"));
+    assert!(fixed.get("x").and_then(Value::as_f64).is_some());
+
+    let bad = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "frame": "bodyfixed", "origin": "ssb"}}),
+    ]
+    .iter()
+    .map(|request| serde_json::to_string(request).unwrap())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let failed = cli(&["run", "--script", &bad]);
+    assert!(!failed.status.success());
+    assert!(stderr(&failed).contains("line 2"), "invalid bodyfixed/origin: {}", stderr(&failed));
+}

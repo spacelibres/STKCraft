@@ -1372,8 +1372,19 @@ fn cmd_eop_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError
 fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
     let scenario = engine.require_scenario()?;
-    let frame = if params.get("frame").is_some() || params.get("displayFrame").is_some() { frame_param(params)? } else { scenario.display_frame };
+    let frame_text = params.get("frame").or_else(|| params.get("displayFrame")).and_then(Value::as_str).map(|text| text.trim().to_ascii_lowercase());
+    let body_fixed = matches!(frame_text.as_deref(), Some("bodyfixed" | "body_fixed" | "body-fixed"));
+    let frame = if body_fixed {
+        Frame::Icrf
+    } else if params.get("frame").is_some() || params.get("displayFrame").is_some() {
+        frame_param(params)?
+    } else {
+        scenario.display_frame
+    };
     let origin = origin_param(params)?;
+    if body_fixed && origin != Origin::Geocentric {
+        return Err(invalid_params("origin: bodyfixed states support only the geocentric origin"));
+    }
     if origin != Origin::Geocentric && frame != Frame::Icrf {
         return Err(invalid_params("origin: heliocentric states support only the ICRF frame"));
     }
@@ -1382,6 +1393,26 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         return Err(invalid_params("minutes: expected a finite number"));
     }
     let unit = scenario.display.length_unit;
+    if body_fixed {
+        let state = scenario.object_state_body_fixed(name, minutes)?;
+        return Ok(json!({
+            "name": name,
+            "frame": "bodyfixed",
+            "body": body_slug(state.parent_body),
+            "parentBody": body_slug(state.parent_body),
+            "origin": "geocentric",
+            "global": false,
+            "minutes": minutes,
+            "x": unit.from_km(state.position.x),
+            "y": unit.from_km(state.position.y),
+            "z": unit.from_km(state.position.z),
+            "vx": unit.from_km(state.velocity.x),
+            "vy": unit.from_km(state.velocity.y),
+            "vz": unit.from_km(state.velocity.z),
+            "unit": unit.symbol(),
+            "velocityUnit": format!("{}/s", unit.symbol()),
+        }));
+    }
     let tai = stkcraft_time::TaiSeconds(scenario.epoch.0 + minutes * 60.0);
     if origin == Origin::Ssb {
         if frame != Frame::Icrf {
@@ -4773,5 +4804,46 @@ mod body_engine_tests {
         assert!(dx.abs() > 1.0e6, "SSB state should add the Earth-SSB offset: {dx}");
         assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb", "frame": "ecef"})).is_err());
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn object_state_bodyfixed_matches_render_rotation_for_earth_and_mars() {
+        let mut engine = sample_engine();
+        let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
+        let time = stkcraft_time::TaiSeconds(engine.scenario.as_ref().unwrap().epoch.0);
+        let eop = engine.scenario.as_ref().unwrap().eop.clone().unwrap_or_default();
+        let geo = engine.scenario.as_ref().unwrap().object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
+        let expected = stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, geo.position, time, &eop).unwrap();
+        let fixed = engine.execute("object.state", &json!({"name": name, "frame": "bodyfixed"})).unwrap();
+        assert_eq!(fixed.get("frame").and_then(Value::as_str), Some("bodyfixed"));
+        assert_eq!(fixed.get("body").and_then(Value::as_str), Some("earth"));
+        let x = fixed.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        assert!((x - expected.x).abs() < 1e-6, "Earth bodyfixed must match ITRF render path");
+
+        engine.execute("object.create.facility", &json!({"name": "EARTH-BASE", "lat": 35.0, "lon": -116.0, "height": 1.0})).unwrap();
+        let facility = engine.execute("object.state", &json!({"name": "EARTH-BASE", "frame": "bodyfixed"})).unwrap();
+        assert_eq!(facility.get("frame").and_then(Value::as_str), Some("bodyfixed"));
+        assert_eq!(facility.get("body").and_then(Value::as_str), Some("earth"));
+
+        engine
+            .execute(
+                "object.create.satellite",
+                &json!({"name": "MARS-ORBITER", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "trueAnomalyDeg": 10.0}}),
+            )
+            .unwrap();
+        engine.execute("object.create.facility", &json!({"name": "MARS-BASE", "body": "mars", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+        let scenario = engine.scenario.as_ref().unwrap();
+        let mars_parent = scenario.body_origin(BodyId::Mars, Origin::Geocentric, 0.0).unwrap();
+        let mars_geo = scenario.object_state_in_origin("MARS-ORBITER", Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
+        let expected = stkcraft_ephem::BodyFrame::body_fixed(BodyId::Mars).transform_from_icrf(mars_geo.position - mars_parent, time).unwrap();
+        let mars_fixed = engine.execute("object.state", &json!({"name": "MARS-ORBITER", "frame": "body_fixed"})).unwrap();
+        assert_eq!(mars_fixed.get("frame").and_then(Value::as_str), Some("bodyfixed"));
+        assert_eq!(mars_fixed.get("body").and_then(Value::as_str), Some("mars"));
+        let mx = mars_fixed.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        assert!((mx - expected.x).abs() < 1e-6, "Mars bodyfixed must match ephem BodyFrame");
+        let mars_facility = engine.execute("object.state", &json!({"name": "MARS-BASE", "frame": "bodyfixed"})).unwrap();
+        assert_eq!(mars_facility.get("body").and_then(Value::as_str), Some("mars"));
+
+        assert!(engine.execute("object.state", &json!({"name": name, "frame": "bodyfixed", "origin": "heliocentric"})).is_err());
+        assert!(engine.execute("object.state", &json!({"name": name, "frame": "bodyfixed", "origin": "ssb"})).is_err());
     }
 }

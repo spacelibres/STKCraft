@@ -406,7 +406,7 @@ impl AccessSettings {
 /// Parent body of an object. The analytical body catalogue lives in `stkcraft-ephem`; the
 /// scenario only stores its name in the project file so old v7 files keep loading.
 pub use stkcraft_ephem::BodyId;
-pub use stkcraft_ephem::{GlobalOrigin, Origin};
+pub use stkcraft_ephem::{BodyFrame, GlobalOrigin, Origin};
 
 /// Lower-case body name used by the JSON project format and command results.
 pub fn body_slug(body: BodyId) -> String {
@@ -1332,6 +1332,35 @@ impl Scenario {
         Ok(ObjectState { position, velocity, frame, body: self.central_body, parent_body })
     }
 
+    /// Body-fixed state of an object relative to its parent body. The returned `frame` is
+    /// `Frame::Fixed` as a marker (the frames crate has no generic body-fixed variant); callers
+    /// should label it with the object's parent body. Earth uses the renderer's ITRF/EOP path;
+    /// other bodies use the ephem IAU body-fixed attitude.
+    pub fn object_state_body_fixed(&self, name: &str, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        let position = self.body_fixed_position(name, minutes)?;
+        let dt_minutes = 0.5 / 60.0;
+        let before = self.body_fixed_position(name, minutes - dt_minutes)?;
+        let after = self.body_fixed_position(name, minutes + dt_minutes)?;
+        let velocity = after - before;
+        let parent_body = self.object(name).map(Self::object_parent_body).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        Ok(ObjectState { position, velocity, frame: Frame::Fixed, body: self.central_body, parent_body })
+    }
+
+    fn body_fixed_position(&self, name: &str, minutes: f64) -> Result<Vec3, ScenarioError> {
+        let time = self.time_at(minutes)?;
+        let eop = self.eop.clone().unwrap_or_default();
+        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let parent_body = Self::object_parent_body(object);
+        let global = self.position_in_frame(name, Frame::Icrf, minutes)?;
+        let origin = self.body_origin_icrf(parent_body, minutes)?;
+        let relative = global - origin;
+        if parent_body == BodyId::Earth {
+            return Ok(stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, relative, time, &eop)?);
+        }
+        BodyFrame::body_fixed(parent_body)
+            .transform_from_icrf(relative, time)
+            .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))
+    }
     fn position_in_frame(&self, name: &str, frame: Frame, minutes: f64) -> Result<Vec3, ScenarioError> {
         self.position_in_frame_in_origin(name, frame, minutes, Origin::Geocentric)
     }
@@ -2969,5 +2998,38 @@ mod body_tests {
         assert_eq!(geo.parent_body, BodyId::Earth);
         assert!(scenario.object_state_in_origin(&name, Frame::Ecef, 0.0, Origin::Heliocentric).is_err());
         assert!(scenario.object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Ssb).is_err());
+    }
+    #[test]
+    fn body_fixed_states_match_render_rotation_rules() {
+        let scenario = Scenario::sample();
+        let name = scenario.satellites[0].name.clone();
+        let time = TaiSeconds(scenario.epoch.0);
+        let geo = scenario.object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
+        let eop = scenario.eop.clone().unwrap_or_default();
+        let expected = stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, geo.position, time, &eop).unwrap();
+        let fixed = scenario.object_state_body_fixed(&name, 0.0).unwrap();
+        assert_eq!(fixed.frame, Frame::Fixed);
+        assert_eq!(fixed.parent_body, BodyId::Earth);
+        assert!((fixed.position - expected).norm() < 1e-9);
+
+        let elements = OrbitElements {
+            semi_major_axis_km: 8_000.0,
+            eccentricity: 0.02,
+            inclination_deg: 25.0,
+            raan_deg: 40.0,
+            arg_perigee_deg: 60.0,
+            true_anomaly_deg: 10.0,
+        };
+        let mut mars = Scenario::sample();
+        mars.add_satellite_orbit("MARS-ORBITER", BodyId::Mars, Some(elements), None, None).unwrap();
+        mars.add_facility_on_body("MARS-BASE", BodyId::Mars, 10.0, 20.0, 0.5, None).unwrap();
+        let time = TaiSeconds(mars.epoch.0);
+        let geo = mars.object_state_in_origin("MARS-ORBITER", Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
+        let parent = mars.body_origin(BodyId::Mars, Origin::Geocentric, 0.0).unwrap();
+        let expected = BodyFrame::body_fixed(BodyId::Mars).transform_from_icrf(geo.position - parent, time).unwrap();
+        let fixed = mars.object_state_body_fixed("MARS-ORBITER", 0.0).unwrap();
+        assert!((fixed.position - expected).norm() < 1e-9);
+        let base = mars.object_state_body_fixed("MARS-BASE", 0.0).unwrap();
+        assert!((base.position.norm() - (BodyId::Mars.radius_km() + 0.5)).abs() < 1e-6);
     }
 }
