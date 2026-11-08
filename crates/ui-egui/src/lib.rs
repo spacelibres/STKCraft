@@ -904,7 +904,7 @@ impl StkApp {
             engine,
             playing: false,
             speed: 60.0,
-            view: View::SolarSystem,
+            view: View::Globe,
             camera: Camera::default(),
             selected: None,
             frame_selected: false,
@@ -4494,7 +4494,7 @@ impl StkApp {
                     }
                     ui.label(if self.dirty { format!("● {}", self.language.t("Unsaved")) } else { String::new() });
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let status = if self.status.is_empty() { self.language.t("Status").to_string() } else { self.status.clone() };
                     ui.colored_label(Color32::from_rgb(150, 180, 200), status);
                     ui.separator();
@@ -4701,11 +4701,11 @@ mod tests {
     }
 
     #[test]
-    fn solar_navigation_is_default_and_preserves_mission_body() {
+    fn welcome_is_default_and_solar_navigation_preserves_mission_body() {
         let engine = Arc::new(Mutex::new(engine_with_objects()));
         let before = engine.lock().unwrap().scenario.as_ref().unwrap().central_body;
         let mut app = StkApp::new(engine.clone());
-        assert_eq!(app.view, View::SolarSystem);
+        assert_eq!(app.view, View::Globe);
         app.run_command("view.solar_inner");
         assert!(app.camera.zoom > 10.0);
         app.run_command("view.solar_system");

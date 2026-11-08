@@ -146,15 +146,13 @@ mod tests {
     fn every_catalog_has_complete_non_empty_rows() {
         let en = CATALOGS.iter().find(|catalog| catalog.code == "en").expect("en catalog");
         let english = parse_catalog(en.source);
-        assert!(english.len() >= 148, "en.tsv must keep at least the original 148 rows");
+        assert!(!english.is_empty(), "en.tsv must not be empty");
         for catalog in CATALOGS.iter().filter(|catalog| !catalog.source.is_empty()) {
             let entries = parse_catalog(catalog.source);
-            // zh/de keep full coverage; the other catalogs may lag and fall back to English.
-            if matches!(catalog.code, "zh" | "de") {
-                assert_eq!(entries.len(), english.len(), "{} must have full coverage", catalog.code);
-            } else {
-                assert!(entries.len() >= 148, "{} lost existing rows", catalog.code);
-            }
+            assert_eq!(entries.len(), english.len(), "{} must have exactly the en key set", catalog.code);
+            let en_keys: std::collections::HashSet<&str> = english.keys().copied().collect();
+            let catalog_keys: std::collections::HashSet<&str> = entries.keys().copied().collect();
+            assert_eq!(catalog_keys, en_keys, "{} key set differs from en", catalog.code);
             for (key, value) in &entries {
                 assert!(english.contains_key(key), "{} has unknown key {key}", catalog.code);
                 assert!(!value.trim().is_empty(), "{} has an empty value for {key}", catalog.code);
@@ -183,7 +181,13 @@ mod tests {
         }
         assert_eq!(Language::ZhHans.t("Generate"), "生成");
         assert_eq!(Language::De.t("Generate"), "Erzeugen");
-        assert_eq!(Language::Es.t("Generate"), "Generate");
+        assert_eq!(Language::Es.t("Generate"), "Generar");
+        for key in ["Use SPK target", "SPK target", "Orbit type", "Argument of perigee", "True anomaly", "Edit scenario", "Exit"] {
+            for language in [Language::Es, Language::Fr, Language::Ja, Language::Ko, Language::Ru] {
+                assert_ne!(language.t(key), key, "{} missing {key}", language.code());
+            }
+        }
+        assert_eq!(Language::Ja.t("Orbit type"), "軌道タイプ");
         assert!(Language::De.t("Import STK .sc").contains("STK .sc"));
         assert!(Language::Ja.t("Ctrl+K command palette").contains("Ctrl+K"));
         assert!(Language::Ko.t("HPOP: not configured").contains("HPOP"));

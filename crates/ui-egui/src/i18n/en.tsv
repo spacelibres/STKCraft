@@ -167,11 +167,8 @@
 	Query	Query
 	Enable local mock AI	Enable local mock AI
 	Refresh AI status	Refresh AI status
-
 	Inner Solar System	Inner Solar System
-
 	True distance scale · body markers enlarged · orbit tracks: analytic preview	True distance scale · body markers enlarged · orbit tracks: analytic preview
-
 	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time
 	Use SPK target	Use SPK target
 	SPK target	SPK target

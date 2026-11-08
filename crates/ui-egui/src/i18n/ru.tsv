@@ -152,3 +152,25 @@
 	Inner Solar System	Внутренняя Солнечная система
 	True distance scale · body markers enlarged · orbit tracks: analytic preview	Реальный масштаб расстояний · Увеличенные маркеры тел · Орбиты: аналитический просмотр
 	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time	Эпоха просмотра: 2026-01-01 UTC · Создайте или откройте сценарий для настройки времени миссии
+	Edit scenario	Изменить сценарий
+	Epoch (ISO)	Эпоха (ISO)
+	Duration (minutes)	Длительность (минуты)
+	Length unit	Единица длины
+	Scenario updated	Сценарий обновлён
+	Scenario update failed	Не удалось обновить сценарий
+	Edit satellite	Изменить спутник
+	Satellite updated	Спутник обновлён
+	Satellite update failed	Не удалось обновить спутник
+	Exit	Выход
+	Generate	Создать
+	Export chart	Экспорт диаграммы
+	Scan	Сканировать
+	Refresh	Обновить
+	Query	Запрос
+	Enable local mock AI	Включить локальный макет ИИ
+	Refresh AI status	Обновить состояние ИИ
+	Use SPK target	Использовать цель SPK
+	SPK target	Цель SPK
+	Argument of perigee	Аргумент перицентра
+	True anomaly	Истинная аномалия
+	Orbit type	Тип орбиты

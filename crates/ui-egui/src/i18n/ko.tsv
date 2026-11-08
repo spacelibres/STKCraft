@@ -152,3 +152,25 @@
 	Inner Solar System	내부 태양계
 	True distance scale · body markers enlarged · orbit tracks: analytic preview	실제 거리 축척 · 천체 표식 확대 · 궤도: 해석적 미리 보기
 	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time	미리 보기 시각: 2026-01-01 UTC · 시나리오를 만들거나 열어 임무 시간 설정
+	Edit scenario	시나리오 편집
+	Epoch (ISO)	에포크(ISO)
+	Duration (minutes)	기간(분)
+	Length unit	길이 단위
+	Scenario updated	시나리오가 업데이트됨
+	Scenario update failed	시나리오 업데이트 실패
+	Edit satellite	위성 편집
+	Satellite updated	위성이 업데이트됨
+	Satellite update failed	위성 업데이트 실패
+	Exit	종료
+	Generate	생성
+	Export chart	차트 내보내기
+	Scan	스캔
+	Refresh	새로 고침
+	Query	조회
+	Enable local mock AI	로컬 모의 AI 활성화
+	Refresh AI status	AI 상태 새로 고침
+	Use SPK target	SPK 대상 사용
+	SPK target	SPK 대상
+	Argument of perigee	근지점 인수
+	True anomaly	진근점 이각
+	Orbit type	궤도 유형

@@ -152,3 +152,25 @@
 	Inner Solar System	内側の太陽系
 	True distance scale · body markers enlarged · orbit tracks: analytic preview	距離は実縮尺 · 天体マーカーを拡大表示 · 軌道は解析的なプレビュー
 	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time	プレビュー時刻：2026-01-01 UTC · シナリオを作成または開いてミッション時刻を設定
+	Edit scenario	シナリオを編集
+	Epoch (ISO)	元期（ISO）
+	Duration (minutes)	期間（分）
+	Length unit	長さの単位
+	Scenario updated	シナリオを更新しました
+	Scenario update failed	シナリオの更新に失敗しました
+	Edit satellite	衛星を編集
+	Satellite updated	衛星を更新しました
+	Satellite update failed	衛星の更新に失敗しました
+	Exit	終了
+	Generate	生成
+	Export chart	チャートをエクスポート
+	Scan	スキャン
+	Refresh	更新
+	Query	問い合わせ
+	Enable local mock AI	ローカル模擬 AI を有効化
+	Refresh AI status	AI 状態を更新
+	Use SPK target	SPK ターゲットを使用
+	SPK target	SPK ターゲット
+	Argument of perigee	近地点引数
+	True anomaly	真近点角
+	Orbit type	軌道タイプ

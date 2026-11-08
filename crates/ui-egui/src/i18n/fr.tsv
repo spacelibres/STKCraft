@@ -152,3 +152,25 @@
 	Inner Solar System	Système solaire intérieur
 	True distance scale · body markers enlarged · orbit tracks: analytic preview	Distances à l’échelle réelle · Repères agrandis · Orbites : aperçu analytique
 	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time	Époque de l’aperçu : 2026-01-01 UTC · Créez ou ouvrez un scénario pour définir l’heure de mission
+	Edit scenario	Modifier le scénario
+	Epoch (ISO)	Époque (ISO)
+	Duration (minutes)	Durée (minutes)
+	Length unit	Unité de longueur
+	Scenario updated	Scénario mis à jour
+	Scenario update failed	Échec de la mise à jour du scénario
+	Edit satellite	Modifier le satellite
+	Satellite updated	Satellite mis à jour
+	Satellite update failed	Échec de la mise à jour du satellite
+	Exit	Quitter
+	Generate	Générer
+	Export chart	Exporter le graphique
+	Scan	Analyser
+	Refresh	Actualiser
+	Query	Interroger
+	Enable local mock AI	Activer l'IA simulée locale
+	Refresh AI status	Actualiser l'état de l'IA
+	Use SPK target	Utiliser la cible SPK
+	SPK target	Cible SPK
+	Argument of perigee	Argument du périgée
+	True anomaly	Anomalie vraie
+	Orbit type	Type d'orbite

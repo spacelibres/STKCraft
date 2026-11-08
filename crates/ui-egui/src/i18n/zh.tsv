@@ -166,11 +166,8 @@
 	Query	查询
 	Enable local mock AI	启用本地模拟 AI
 	Refresh AI status	刷新 AI 状态
-
 	Inner Solar System	内太阳系
-
 	True distance scale · body markers enlarged · orbit tracks: analytic preview	真实距离比例 · 天体标记已放大 · 轨道为解析预览
-
 	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time	预览时刻：2026-01-01 UTC · 新建或打开场景以设置任务时间
 	Use SPK target	使用 SPK 目标
 	SPK target	SPK 目标
