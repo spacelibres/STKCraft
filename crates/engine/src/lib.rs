@@ -20,8 +20,8 @@ use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk,
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
 use stkcraft_scenario::{
-    AccessSettings, Boresight, CentralBody, DisplaySettings, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator,
-    SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, SensorFov, TimeFormat, default_policy,
+    AccessSettings, BodyId, Boresight, CentralBody, DisplaySettings, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, OrbitElements,
+    Propagator, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, SensorFov, TimeFormat, default_policy,
 };
 use stkcraft_standards::{Citation, Library, LibraryError};
 use stkcraft_time::{TaiSeconds, tai_from_utc, utc_from_tai};
@@ -503,6 +503,72 @@ fn tle_lines(params: &Value) -> Result<(&str, &str), EngineError> {
     }
 }
 
+fn object_body_param(params: &Value) -> Result<BodyId, EngineError> {
+    match params.get("body").or_else(|| params.get("parentBody")).and_then(Value::as_str) {
+        Some(text) => BodyId::parse(text)
+            .ok_or_else(|| invalid_params("body: expected sun, mercury, venus, earth, moon, mars, jupiter, saturn, uranus or neptune")),
+        None => Ok(BodyId::Earth),
+    }
+}
+
+fn optional_orbit_elements(params: &Value) -> Result<Option<OrbitElements>, EngineError> {
+    if let Some(value) = params.get("orbit") {
+        let object = value.as_object().ok_or_else(|| invalid_params("orbit: expected an object with orbital elements"))?;
+        let number = |key: &str| -> Result<f64, EngineError> {
+            object.get(key).and_then(Value::as_f64).ok_or_else(|| invalid_params(format!("orbit.{key}: expected a number")))
+        };
+        let elements = OrbitElements {
+            semi_major_axis_km: number("semiMajorAxisKm")?,
+            eccentricity: number("eccentricity")?,
+            inclination_deg: number("inclinationDeg")?,
+            raan_deg: number("raanDeg")?,
+            arg_perigee_deg: number("argPerigeeDeg")?,
+            true_anomaly_deg: number("trueAnomalyDeg")?,
+        };
+        elements.validate()?;
+        return Ok(Some(elements));
+    }
+    let has_top_level = [
+        "sma",
+        "semiMajorAxisKm",
+        "ecc",
+        "eccentricity",
+        "inc",
+        "inclinationDeg",
+        "raan",
+        "raanDeg",
+        "argp",
+        "argPerigeeDeg",
+        "ta",
+        "trueAnomalyDeg",
+    ]
+    .iter()
+    .any(|key| params.get(*key).is_some());
+    if !has_top_level {
+        return Ok(None);
+    }
+    let number = |keys: &[&str]| -> Result<f64, EngineError> { required_number(params, keys) };
+    let elements = OrbitElements {
+        semi_major_axis_km: number(&["semiMajorAxisKm", "sma"])?,
+        eccentricity: number(&["eccentricity", "ecc"])?,
+        inclination_deg: number(&["inclinationDeg", "inc"])?,
+        raan_deg: number(&["raanDeg", "raan"])?,
+        arg_perigee_deg: number(&["argPerigeeDeg", "argp"])?,
+        true_anomaly_deg: number(&["trueAnomalyDeg", "ta"])?,
+    };
+    elements.validate()?;
+    Ok(Some(elements))
+}
+
+fn optional_spk_target(params: &Value) -> Result<Option<i32>, EngineError> {
+    match params.get("spkTarget") {
+        Some(value) => {
+            let number = value.as_i64().ok_or_else(|| invalid_params("spkTarget: expected an integer"))?;
+            i32::try_from(number).map(Some).map_err(|_| invalid_params("spkTarget: expected an i32"))
+        }
+        None => Ok(None),
+    }
+}
 fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
     let color = object.color();
     let mut value = json!({
@@ -528,6 +594,16 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
                 "periodMinutes": orbit.period_minutes,
                 "unit": unit.symbol(),
             });
+            value["body"] = json!(satellite.body.as_str());
+            value["orbitType"] = json!(if satellite.elements.is_some() {
+                "elements"
+            } else if satellite.spk_target.is_some() {
+                "spk"
+            } else {
+                "tle"
+            });
+            value["elements"] = serde_json::to_value(satellite.elements).unwrap_or(Value::Null);
+            value["spkTarget"] = json!(satellite.spk_target);
             value["propagator"] = json!(satellite.propagator.as_str());
             value["hpop"] = match satellite.hpop {
                 Some(options) => hpop_json(options),
@@ -535,6 +611,7 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             };
         }
         ObjectRef::Facility(facility) => {
+            value["body"] = json!(facility.body.as_str());
             value["latDeg"] = json!(facility.lat_deg);
             value["lonDeg"] = json!(facility.lon_deg);
             value["heightKm"] = json!(facility.height_km);
@@ -543,6 +620,7 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             value["unit"] = json!(unit.symbol());
         }
         ObjectRef::Target(target) => {
+            value["body"] = json!(target.body.as_str());
             value["latDeg"] = json!(target.lat_deg);
             value["lonDeg"] = json!(target.lon_deg);
             value["heightKm"] = json!(target.height_km);
@@ -808,8 +886,21 @@ fn cmd_object_list(engine: &mut Engine, _params: &Value) -> Result<Value, Engine
 
 fn cmd_object_create_satellite(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
-    let (line1, line2) = tle_lines(params)?;
-    engine.require_scenario_mut()?.add_satellite(name, line1, line2, None)?;
+    let body = object_body_param(params)?;
+    if body == BodyId::Earth {
+        let (line1, line2) = tle_lines(params)?;
+        engine.require_scenario_mut()?.add_satellite(name, line1, line2, None)?;
+    } else {
+        if params.get("tle").is_some() || params.get("line1").is_some() || params.get("line2").is_some() {
+            return Err(invalid_params("TLE is only supported for Earth satellites; use orbit or spkTarget"));
+        }
+        let elements = optional_orbit_elements(params)?;
+        let spk_target = optional_spk_target(params)?;
+        if elements.is_none() && spk_target.is_none() {
+            return Err(invalid_params("non-Earth satellite needs orbit elements or spkTarget"));
+        }
+        engine.require_scenario_mut()?.add_satellite_orbit(name, body, elements, spk_target, None)?;
+    }
     let scenario = engine.require_scenario()?;
     let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
     Ok(object_json(object, scenario.display.length_unit))
@@ -820,7 +911,8 @@ fn cmd_object_create_facility(engine: &mut Engine, params: &Value) -> Result<Val
     let lat = required_number(params, &["lat", "latDeg"])?;
     let lon = required_number(params, &["lon", "lonDeg"])?;
     let height = required_number(params, &["height", "heightKm"])?;
-    engine.require_scenario_mut()?.add_facility(name, lat, lon, height, None)?;
+    let body = object_body_param(params)?;
+    engine.require_scenario_mut()?.add_facility_on_body(name, body, lat, lon, height, None)?;
     let scenario = engine.require_scenario()?;
     let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
     Ok(object_json(object, scenario.display.length_unit))
@@ -831,7 +923,8 @@ fn cmd_object_create_target(engine: &mut Engine, params: &Value) -> Result<Value
     let lat = required_number(params, &["lat", "latDeg"])?;
     let lon = required_number(params, &["lon", "lonDeg"])?;
     let height = required_number(params, &["height", "heightKm"])?;
-    engine.require_scenario_mut()?.add_target(name, lat, lon, height, None)?;
+    let body = object_body_param(params)?;
+    engine.require_scenario_mut()?.add_target_on_body(name, body, lat, lon, height, None)?;
     let scenario = engine.require_scenario()?;
     let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
     Ok(object_json(object, scenario.display.length_unit))
@@ -1151,9 +1244,48 @@ fn cmd_satellite_set(engine: &mut Engine, params: &Value) -> Result<Value, Engin
     };
     let propagator = if params.get("propagator").is_some() { Some(propagator_param(params)?) } else { None };
     let color = color_param(params)?;
-    if tle.is_none() && propagator.is_none() && color.is_none() {
-        return Err(invalid_params("satellite.set: expected tle1/tle2, propagator or color"));
+    let body = if params.get("body").is_some() || params.get("parentBody").is_some() { Some(object_body_param(params)?) } else { None };
+    let elements = optional_orbit_elements(params)?;
+    let spk_target = optional_spk_target(params)?;
+    if tle.is_none() && propagator.is_none() && color.is_none() && body.is_none() && elements.is_none() && spk_target.is_none() {
+        return Err(invalid_params("satellite.set: expected tle1/tle2, propagator, color, body or orbit"));
     }
+    let scenario = engine.require_scenario()?;
+    let satellite = scenario.satellite(&name).map_err(|_| EngineError::Scenario(ScenarioError::UnknownObject(name.clone())))?;
+    let existing_body = satellite.body;
+    let existing_elements = satellite.elements;
+    let existing_spk = satellite.spk_target;
+    // A TLE always implies the Earth parent; when switching from a non-Earth orbit the old
+    // elements/SPK target must be cleared before validating the Earth form.
+    let has_tle = tle.is_some();
+    let body_explicit = body.is_some();
+    let mut target_body = body.unwrap_or(existing_body);
+    if has_tle {
+        if body_explicit && target_body != BodyId::Earth {
+            return Err(invalid_params("TLE is only supported for Earth satellites; use orbit or spkTarget"));
+        }
+        target_body = BodyId::Earth;
+    }
+    let (final_elements, final_spk) = if target_body == BodyId::Earth {
+        if elements.is_some() || spk_target.is_some() {
+            return Err(invalid_params("Earth satellites use a TLE, not orbit/spkTarget"));
+        }
+        if existing_body != BodyId::Earth && !has_tle {
+            return Err(invalid_params("moving a satellite to Earth requires tle1/tle2"));
+        }
+        (None, None)
+    } else {
+        if has_tle {
+            return Err(invalid_params("TLE is only supported for Earth satellites; use orbit or spkTarget"));
+        }
+        let elements = elements.or(existing_elements);
+        let spk_target = spk_target.or(existing_spk);
+        if elements.is_none() && spk_target.is_none() {
+            return Err(invalid_params("non-Earth satellite needs orbit elements or spkTarget"));
+        }
+        (elements, spk_target)
+    };
+    engine.require_scenario_mut()?.configure_satellite_orbit(&name, target_body, final_elements, final_spk)?;
     let scenario = engine.require_scenario_mut()?;
     let satellite = scenario
         .satellites
@@ -1162,6 +1294,9 @@ fn cmd_satellite_set(engine: &mut Engine, params: &Value) -> Result<Value, Engin
         .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.clone())))?;
     if let Some(tle) = tle {
         satellite.tle = tle;
+        satellite.body = BodyId::Earth;
+        satellite.elements = None;
+        satellite.spk_target = None;
     }
     if let Some(propagator) = propagator {
         satellite.propagator = propagator;
@@ -1172,6 +1307,7 @@ fn cmd_satellite_set(engine: &mut Engine, params: &Value) -> Result<Value, Engin
     }
     cmd_object_info(engine, &json!({"name": name}))
 }
+
 fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
     let minutes = f64_param(params, "minutes", engine.minutes)?;
@@ -1230,11 +1366,60 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         return Err(invalid_params("minutes: expected a finite number"));
     }
     let unit = scenario.display.length_unit;
+    if let Some(ObjectRef::Satellite(satellite)) = scenario.object(name) {
+        if let Some(target) = satellite.spk_target {
+            if satellite.body != BodyId::Earth {
+                if frame != Frame::Icrf {
+                    return Err(invalid_params("non-Earth SPK satellites support only the ICRF frame"));
+                }
+                let center = satellite.body.naif_id();
+                let et = scenario.epoch.0 + minutes * 60.0;
+                let mut found = None;
+                for kernel in &engine.kernels {
+                    let KernelData::Spk(spk) = &kernel.data else {
+                        continue;
+                    };
+                    match spk.state_at(target, center, et) {
+                        Ok(state) => {
+                            found = Some((state, kernel.path.display().to_string()));
+                            break;
+                        }
+                        Err(SpiceError::OutOfRange) => continue,
+                        Err(SpiceError::NoSegment { .. }) => continue,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                let Some((state, kernel)) = found else {
+                    return Err(invalid_params(format!("no loaded SPK segment for target {target} and center {center}")));
+                };
+                let origin = scenario.body_origin_icrf(satellite.body, minutes)?;
+                return Ok(json!({
+                    "name": name,
+                    "frame": "icrf",
+                    "body": scenario.central_body.as_str(),
+                    "parentBody": satellite.body.as_str(),
+                    "global": true,
+                    "minutes": minutes,
+                    "x": unit.from_km(origin.x + state.position_km.x),
+                    "y": unit.from_km(origin.y + state.position_km.y),
+                    "z": unit.from_km(origin.z + state.position_km.z),
+                    "vx": unit.from_km(state.velocity_km_s.x),
+                    "vy": unit.from_km(state.velocity_km_s.y),
+                    "vz": unit.from_km(state.velocity_km_s.z),
+                    "unit": unit.symbol(),
+                    "velocityUnit": format!("{}/s", unit.symbol()),
+                    "kernel": kernel,
+                }));
+            }
+        }
+    }
     let state = scenario.object_state(name, frame, minutes)?;
     Ok(json!({
         "name": name,
         "frame": frame_name(state.frame),
         "body": state.body.as_str(),
+        "parentBody": state.parent_body.as_str(),
+        "global": state.parent_body != BodyId::Earth,
         "minutes": minutes,
         "x": unit.from_km(state.position.x),
         "y": unit.from_km(state.position.y),
@@ -2625,9 +2810,9 @@ mod tests {
         assert_eq!(info.get("objectCount").and_then(Value::as_u64), Some(1));
         assert!(info.get("policyVersion").and_then(Value::as_u64).is_some());
         let saved = engine.execute("scenario.save", &json!({"path": v2_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(7));
         let document: Value = serde_json::from_slice(&std::fs::read(&v2_path).unwrap()).unwrap();
-        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(6));
+        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(7));
         assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(1));
         assert_eq!(document.get("policyId").and_then(Value::as_str), saved.get("policyId").and_then(Value::as_str));
         std::fs::remove_dir_all(dir).unwrap();
@@ -2667,7 +2852,7 @@ mod tests {
         std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-        let unknown_version = text.replace("\"schemaVersion\":6", "\"schemaVersion\":99");
+        let unknown_version = text.replace("\"schemaVersion\":7", "\"schemaVersion\":99");
         std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 
@@ -3629,7 +3814,7 @@ mod m2_tests {
         assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("icrf"));
         assert!(info.get("eop").map(Value::is_null).unwrap_or(false));
         let saved = engine.execute("scenario.save", &json!({"path": v3_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(7));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3786,7 +3971,7 @@ mod m3_tests {
         let name = satellite(&engine);
         engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 4, "stepSeconds": 45.0})).unwrap();
         let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(7));
         let mut loaded = Engine::new();
         loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
         assert_eq!(
@@ -4008,7 +4193,7 @@ mod m4_tests {
         assert_eq!(info.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
         assert_eq!(info.get("azDeg").and_then(Value::as_f64), Some(10.0));
         let saved = loaded.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(7));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -4134,7 +4319,7 @@ mod m5_tests {
         assert_eq!(settings.get("stepSeconds").and_then(Value::as_f64), Some(60.0));
         assert_eq!(settings.get("toleranceSeconds").and_then(Value::as_f64), Some(1.0));
         let saved = loaded.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(7));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -4279,5 +4464,123 @@ mod m9_tests {
                 .any(|issue| issue.as_str().is_some_and(|issue| issue.contains("Partial")))
         );
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod body_engine_tests {
+    use super::*;
+
+    fn object_value<'a>(list: &'a Value, name: &str) -> Option<&'a Value> {
+        list.get("objects")?.as_array()?.iter().find(|object| object.get("name").and_then(Value::as_str) == Some(name))
+    }
+
+    fn sample_engine() -> Engine {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        engine
+    }
+
+    #[test]
+    fn cross_body_objects_and_global_state() {
+        let mut engine = sample_engine();
+        let satellite = engine
+            .execute(
+                "object.create.satellite",
+                &json!({"name": "MARS-ORBITER", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "trueAnomalyDeg": 10.0}}),
+            )
+            .unwrap();
+        assert_eq!(satellite.get("body").and_then(Value::as_str), Some("mars"));
+        assert_eq!(satellite.get("orbitType").and_then(Value::as_str), Some("elements"));
+        engine.execute("object.create.facility", &json!({"name": "MARS-BASE", "body": "mars", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+        engine.execute("object.create.target", &json!({"name": "MARS-TARGET", "body": "mars", "lat": -5.0, "lon": 30.0, "height": 0.0})).unwrap();
+
+        let state = engine.execute("object.state", &json!({"name": "MARS-ORBITER", "minutes": 0.0})).unwrap();
+        assert_eq!(state.get("frame").and_then(Value::as_str), Some("icrf"));
+        assert_eq!(state.get("parentBody").and_then(Value::as_str), Some("mars"));
+        assert_eq!(state.get("global").and_then(Value::as_bool), Some(true));
+        assert!(state.get("x").and_then(Value::as_f64).unwrap_or(0.0).abs() > 0.0);
+        let facility_state = engine.execute("object.state", &json!({"name": "MARS-BASE", "minutes": 0.0})).unwrap();
+        assert_eq!(facility_state.get("parentBody").and_then(Value::as_str), Some("mars"));
+        assert!(engine.execute("object.state", &json!({"name": "MARS-BASE", "frame": "ecef"})).is_err());
+
+        let list = engine.execute("object.list", &Value::Null).unwrap();
+        assert_eq!(object_value(&list, "MARS-ORBITER").and_then(|object| object.get("body")).and_then(Value::as_str), Some("mars"));
+
+        let updated = engine
+            .execute(
+                "satellite.set",
+                &json!({"name": "MARS-ORBITER", "orbit": {"semiMajorAxisKm": 9000.0, "eccentricity": 0.01, "inclinationDeg": 10.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "trueAnomalyDeg": 0.0}}),
+            )
+            .unwrap();
+        assert_eq!(updated.get("body").and_then(Value::as_str), Some("mars"));
+        let orbit = updated.get("orbit").expect("orbit");
+        assert_eq!(orbit.get("semiMajorAxisKm").and_then(Value::as_f64), Some(9000.0));
+    }
+
+    #[test]
+    fn body_and_orbit_validation_is_enforced() {
+        let mut engine = sample_engine();
+        assert!(engine.execute("object.create.satellite", &json!({"name": "EARTH-ORBIT", "orbit": {"semiMajorAxisKm": 7000.0, "eccentricity": 0.0, "inclinationDeg": 0.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "trueAnomalyDeg": 0.0}})).is_err());
+        assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-TLE", "body": "mars", "line1": "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "line2": "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"})).is_err());
+        assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-NO-ORBIT", "body": "mars"})).is_err());
+        assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-BAD-ORBIT", "body": "mars", "orbit": {"semiMajorAxisKm": -1.0, "eccentricity": 0.0, "inclinationDeg": 0.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "trueAnomalyDeg": 0.0}})).is_err());
+        assert!(engine.execute("object.create.facility", &json!({"name": "BAD", "body": "pluto", "lat": 0.0, "lon": 0.0, "height": 0.0})).is_err());
+        let name = engine
+            .execute("scenario.sample", &Value::Null)
+            .unwrap()
+            .get("objects")
+            .and_then(Value::as_array)
+            .and_then(|objects| objects.first())
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        assert!(engine.execute("satellite.set", &json!({"name": name, "body": "mars"})).is_err());
+    }
+    #[test]
+    fn satellite_set_switches_between_earth_and_non_earth() {
+        let mut engine = sample_engine();
+        let name = engine
+            .execute("scenario.sample", &Value::Null)
+            .unwrap()
+            .get("objects")
+            .and_then(Value::as_array)
+            .and_then(|objects| objects.first())
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        let mars = engine
+            .execute(
+                "satellite.set",
+                &json!({
+                    "name": name,
+                    "body": "mars",
+                    "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "trueAnomalyDeg": 10.0}
+                }),
+            )
+            .unwrap();
+        assert_eq!(mars.get("body").and_then(Value::as_str), Some("mars"));
+        assert_eq!(mars.get("orbitType").and_then(Value::as_str), Some("elements"));
+        assert!(mars.get("elements").is_some_and(|elements| !elements.is_null()));
+
+        let earth = engine
+            .execute(
+                "satellite.set",
+                &json!({
+                    "name": name,
+                    "body": "earth",
+                    "tle1": "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999",
+                    "tle2": "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12345"
+                }),
+            )
+            .unwrap();
+        assert_eq!(earth.get("body").and_then(Value::as_str), Some("earth"));
+        assert_eq!(earth.get("orbitType").and_then(Value::as_str), Some("tle"));
+        assert!(earth.get("elements").is_none_or(|elements| elements.is_null()));
+        assert!(earth.get("spkTarget").is_none_or(|target| target.is_null()));
+        let satellite = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).expect("satellite");
+        assert_eq!(satellite.body, BodyId::Earth);
+        assert!(satellite.elements.is_none());
+        assert!(satellite.tle.line1.starts_with("1 24876U"));
     }
 }

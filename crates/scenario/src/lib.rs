@@ -20,7 +20,7 @@ use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 use thiserror::Error;
 
 /// Current .stkcraft schema version. v1 (M0), v2 (M1) and v3 (M2) are migrated on load.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 6;
+pub const SCENARIO_SCHEMA_VERSION: u32 = 7;
 /// Schema version of the M0 file, accepted read-only and migrated to v3.
 pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 1;
 /// Schema version of the M1 file, accepted read-only and migrated to v4.
@@ -29,8 +29,10 @@ pub const LEGACY_M1_SCENARIO_SCHEMA_VERSION: u32 = 2;
 pub const LEGACY_M2_SCENARIO_SCHEMA_VERSION: u32 = 3;
 /// Schema version of the M3 file, accepted read-only and migrated to v6.
 pub const LEGACY_M3_SCENARIO_SCHEMA_VERSION: u32 = 4;
-/// Schema version of the M4 file, accepted read-only and migrated to v6.
+/// Schema version of the M4 file, accepted read-only and migrated to v7.
 pub const LEGACY_M4_SCENARIO_SCHEMA_VERSION: u32 = 5;
+/// Schema version of the M5 file, accepted read-only and migrated to v7.
+pub const LEGACY_M5_SCENARIO_SCHEMA_VERSION: u32 = 6;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -305,6 +307,8 @@ pub struct ObjectState {
     pub velocity: Vec3,
     pub frame: Frame,
     pub body: CentralBody,
+    /// Parent body of the object (Earth for legacy scenarios).
+    pub parent_body: BodyId,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,10 +403,164 @@ impl AccessSettings {
     }
 }
 
+/// Solar-system parent body of an object. Earth is the default (legacy scenarios).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BodyId {
+    Sun,
+    Mercury,
+    Venus,
+    #[default]
+    Earth,
+    Moon,
+    Mars,
+    Jupiter,
+    Saturn,
+    Uranus,
+    Neptune,
+}
+
+impl BodyId {
+    pub const ALL: [BodyId; 10] = [
+        BodyId::Sun,
+        BodyId::Mercury,
+        BodyId::Venus,
+        BodyId::Earth,
+        BodyId::Moon,
+        BodyId::Mars,
+        BodyId::Jupiter,
+        BodyId::Saturn,
+        BodyId::Uranus,
+        BodyId::Neptune,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sun => "sun",
+            Self::Mercury => "mercury",
+            Self::Venus => "venus",
+            Self::Earth => "earth",
+            Self::Moon => "moon",
+            Self::Mars => "mars",
+            Self::Jupiter => "jupiter",
+            Self::Saturn => "saturn",
+            Self::Uranus => "uranus",
+            Self::Neptune => "neptune",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|body| body.as_str() == text.trim().to_ascii_lowercase())
+    }
+
+    /// Gravitational parameter in km^3/s^2 (approximate published values).
+    pub const fn mu_km3_s2(self) -> f64 {
+        match self {
+            Self::Sun => 1.327_124_400_18e11,
+            Self::Mercury => 2.203_2e4,
+            Self::Venus => 3.248_59e5,
+            Self::Earth => 3.986_004_418e5,
+            Self::Moon => 4.902_800_1e3,
+            Self::Mars => 4.282_837e4,
+            Self::Jupiter => 1.266_865_34e8,
+            Self::Saturn => 3.793_118_7e7,
+            Self::Uranus => 5.793_939e6,
+            Self::Neptune => 6.836_529e6,
+        }
+    }
+
+    /// Mean radius in km (spherical approximation for ground objects).
+    pub const fn radius_km(self) -> f64 {
+        match self {
+            Self::Sun => 695_700.0,
+            Self::Mercury => 2_439.7,
+            Self::Venus => 6_051.8,
+            Self::Earth => 6_378.137,
+            Self::Moon => 1_737.4,
+            Self::Mars => 3_389.5,
+            Self::Jupiter => 69_911.0,
+            Self::Saturn => 58_232.0,
+            Self::Uranus => 25_362.0,
+            Self::Neptune => 24_622.0,
+        }
+    }
+
+    pub const fn naif_id(self) -> i32 {
+        match self {
+            Self::Sun => 10,
+            Self::Mercury => 1,
+            Self::Venus => 2,
+            Self::Earth => 399,
+            Self::Moon => 301,
+            Self::Mars => 4,
+            Self::Jupiter => 5,
+            Self::Saturn => 6,
+            Self::Uranus => 7,
+            Self::Neptune => 8,
+        }
+    }
+
+    pub(crate) fn ephem_body(self) -> stkcraft_ephem::Body {
+        match self {
+            Self::Sun => stkcraft_ephem::Body::Sun,
+            Self::Mercury => stkcraft_ephem::Body::Mercury,
+            Self::Venus => stkcraft_ephem::Body::Venus,
+            Self::Earth => stkcraft_ephem::Body::Earth,
+            Self::Moon => stkcraft_ephem::Body::Moon,
+            Self::Mars => stkcraft_ephem::Body::Mars,
+            Self::Jupiter => stkcraft_ephem::Body::Jupiter,
+            Self::Saturn => stkcraft_ephem::Body::Saturn,
+            Self::Uranus => stkcraft_ephem::Body::Uranus,
+            Self::Neptune => stkcraft_ephem::Body::Neptune,
+        }
+    }
+}
+
+/// Classical osculating elements for a non-Earth satellite. Angles are degrees and the state is
+/// evaluated in the parent body's inertial ICRF-aligned frame at the scenario epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct OrbitElements {
+    pub semi_major_axis_km: f64,
+    pub eccentricity: f64,
+    pub inclination_deg: f64,
+    pub raan_deg: f64,
+    pub arg_perigee_deg: f64,
+    pub true_anomaly_deg: f64,
+}
+
+impl OrbitElements {
+    pub fn validate(&self) -> Result<(), ScenarioError> {
+        if !self.semi_major_axis_km.is_finite() || self.semi_major_axis_km <= 0.0 {
+            return Err(ScenarioError::InvalidValue("semiMajorAxisKm must be finite and positive".to_string()));
+        }
+        if !self.eccentricity.is_finite() || !(0.0..1.0).contains(&self.eccentricity) {
+            return Err(ScenarioError::InvalidValue("eccentricity must be finite and within [0, 1)".to_string()));
+        }
+        for (name, value) in [
+            ("inclinationDeg", self.inclination_deg),
+            ("raanDeg", self.raan_deg),
+            ("argPerigeeDeg", self.arg_perigee_deg),
+            ("trueAnomalyDeg", self.true_anomaly_deg),
+        ] {
+            if !value.is_finite() {
+                return Err(ScenarioError::InvalidValue(format!("{name} must be finite")));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Satellite {
     pub name: String,
+    pub body: BodyId,
+    /// Earth-compatible TLE mirror. Non-Earth satellites keep a synthetic mirror derived from elements.
     pub tle: Tle,
+    /// Non-Earth orbit elements, or None for Earth TLE satellites.
+    pub elements: Option<OrbitElements>,
+    /// Optional NAIF SPK target id for a non-Earth satellite; relative to the parent body.
+    pub spk_target: Option<i32>,
     pub color: [u8; 3],
     pub propagator: Propagator,
     pub hpop: Option<HpopOptions>,
@@ -411,6 +569,7 @@ pub struct Satellite {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Facility {
     pub name: String,
+    pub body: BodyId,
     pub lat_deg: f64,
     pub lon_deg: f64,
     pub height_km: f64,
@@ -421,6 +580,7 @@ pub struct Facility {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub name: String,
+    pub body: BodyId,
     pub lat_deg: f64,
     pub lon_deg: f64,
     pub height_km: f64,
@@ -584,6 +744,19 @@ pub struct OrbitSummary {
 
 impl Satellite {
     pub fn orbit_summary(&self) -> OrbitSummary {
+        if let Some(elements) = self.elements {
+            let mean_motion = (self.body.mu_km3_s2() / elements.semi_major_axis_km.powi(3)).sqrt() * 86_400.0 / std::f64::consts::TAU;
+            return OrbitSummary {
+                inclination_deg: elements.inclination_deg,
+                raan_deg: elements.raan_deg,
+                eccentricity: elements.eccentricity,
+                arg_perigee_deg: elements.arg_perigee_deg,
+                mean_anomaly_deg: elements.true_anomaly_deg,
+                mean_motion_rev_per_day: mean_motion,
+                semi_major_axis_km: elements.semi_major_axis_km,
+                period_minutes: if mean_motion.abs() > f64::EPSILON { 1_440.0 / mean_motion } else { 0.0 },
+            };
+        }
         OrbitSummary {
             inclination_deg: self.tle.inclination_deg,
             raan_deg: self.tle.raan_deg,
@@ -742,6 +915,12 @@ struct ObjectFile {
     fov: Option<SensorFovFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     boresight: Option<BoresightFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    orbit: Option<OrbitElements>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spk_target: Option<i32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -784,10 +963,28 @@ impl Scenario {
         );
         let mut satellites = Vec::new();
         if let Ok(tle) = iss {
-            satellites.push(Satellite { name: tle.name.clone(), tle, color: [80, 200, 255], propagator: Propagator::Sgp4, hpop: None });
+            satellites.push(Satellite {
+                name: tle.name.clone(),
+                body: BodyId::Earth,
+                tle,
+                elements: None,
+                spk_target: None,
+                color: [80, 200, 255],
+                propagator: Propagator::Sgp4,
+                hpop: None,
+            });
         }
         if let Ok(tle) = gps {
-            satellites.push(Satellite { name: tle.name.clone(), tle, color: [255, 190, 90], propagator: Propagator::Sgp4, hpop: None });
+            satellites.push(Satellite {
+                name: tle.name.clone(),
+                body: BodyId::Earth,
+                tle,
+                elements: None,
+                spk_target: None,
+                color: [255, 190, 90],
+                propagator: Propagator::Sgp4,
+                hpop: None,
+            });
         }
         let (policy_id, policy_version) = default_policy();
         Self {
@@ -867,6 +1064,36 @@ impl Scenario {
         Ok(())
     }
 
+    /// Reconfigure a satellite's parent body and non-Earth orbit representation.
+    pub fn configure_satellite_orbit(
+        &mut self,
+        name: &str,
+        body: BodyId,
+        elements: Option<OrbitElements>,
+        spk_target: Option<i32>,
+    ) -> Result<(), ScenarioError> {
+        if let Some(elements) = elements.as_ref() {
+            elements.validate()?;
+        }
+        if body == BodyId::Earth {
+            if elements.is_some() || spk_target.is_some() {
+                return Err(ScenarioError::InvalidValue("Earth satellites use a TLE, not orbit/spkTarget".to_string()));
+            }
+        } else if elements.is_none() && spk_target.is_none() {
+            return Err(ScenarioError::InvalidValue("non-Earth satellite needs orbit elements or an SPK target".to_string()));
+        }
+        let satellite =
+            self.satellites.iter_mut().find(|satellite| satellite.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        satellite.body = body;
+        satellite.elements = elements;
+        satellite.spk_target = spk_target;
+        if body != BodyId::Earth {
+            satellite.tle = synthetic_tle(name, body, elements);
+            satellite.propagator = Propagator::TwoBody;
+            satellite.hpop = None;
+        }
+        Ok(())
+    }
     /// Create a satellite from two TLE lines. The name must be unique and path-safe.
     pub fn add_satellite(&mut self, name: &str, line1: &str, line2: &str, color: Option<[u8; 3]>) -> Result<&Satellite, ScenarioError> {
         self.ensure_new_name(name)?;
@@ -876,10 +1103,87 @@ impl Scenario {
         }
         let tle = Tle::parse(name, line1, line2)?;
         let color = color.unwrap_or_else(|| self.next_color());
-        self.satellites.push(Satellite { name: name.to_string(), tle, color, propagator: Propagator::Sgp4, hpop: None });
+        self.satellites.push(Satellite {
+            name: name.to_string(),
+            body: BodyId::Earth,
+            tle,
+            elements: None,
+            spk_target: None,
+            color,
+            propagator: Propagator::Sgp4,
+            hpop: None,
+        });
         self.satellites.last().ok_or_else(|| ScenarioError::Corrupt("satellite disappeared".to_string()))
     }
 
+    /// Create a non-Earth satellite from classical elements and/or an SPK target id.
+    pub fn add_satellite_orbit(
+        &mut self,
+        name: &str,
+        body: BodyId,
+        elements: Option<OrbitElements>,
+        spk_target: Option<i32>,
+        color: Option<[u8; 3]>,
+    ) -> Result<&Satellite, ScenarioError> {
+        self.ensure_new_name(name)?;
+        self.ensure_capacity()?;
+        if body == BodyId::Earth {
+            return Err(ScenarioError::InvalidValue("Earth satellites use add_satellite with a TLE".to_string()));
+        }
+        if let Some(elements) = elements.as_ref() {
+            elements.validate()?;
+        }
+        if elements.is_none() && spk_target.is_none() {
+            return Err(ScenarioError::InvalidValue("non-Earth satellite needs orbit elements or an SPK target".to_string()));
+        }
+        let tle = synthetic_tle(name, body, elements);
+        let color = color.unwrap_or_else(|| self.next_color());
+        self.satellites.push(Satellite {
+            name: name.to_string(),
+            body,
+            tle,
+            elements,
+            spk_target,
+            color,
+            propagator: Propagator::TwoBody,
+            hpop: None,
+        });
+        self.satellites.last().ok_or_else(|| ScenarioError::Corrupt("satellite disappeared".to_string()))
+    }
+
+    pub fn add_facility_on_body(
+        &mut self,
+        name: &str,
+        body: BodyId,
+        lat_deg: f64,
+        lon_deg: f64,
+        height_km: f64,
+        color: Option<[u8; 3]>,
+    ) -> Result<&Facility, ScenarioError> {
+        self.ensure_new_name(name)?;
+        self.ensure_capacity()?;
+        validate_ground_position(lat_deg, lon_deg, height_km)?;
+        let color = color.unwrap_or_else(|| self.next_color());
+        self.facilities.push(Facility { name: name.to_string(), body, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
+        self.facilities.last().ok_or_else(|| ScenarioError::Corrupt("facility disappeared".to_string()))
+    }
+
+    pub fn add_target_on_body(
+        &mut self,
+        name: &str,
+        body: BodyId,
+        lat_deg: f64,
+        lon_deg: f64,
+        height_km: f64,
+        color: Option<[u8; 3]>,
+    ) -> Result<&Target, ScenarioError> {
+        self.ensure_new_name(name)?;
+        self.ensure_capacity()?;
+        validate_ground_position(lat_deg, lon_deg, height_km)?;
+        let color = color.unwrap_or_else(|| self.next_color());
+        self.targets.push(Target { name: name.to_string(), body, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
+        self.targets.last().ok_or_else(|| ScenarioError::Corrupt("target disappeared".to_string()))
+    }
     pub fn add_facility(
         &mut self,
         name: &str,
@@ -892,7 +1196,7 @@ impl Scenario {
         self.ensure_capacity()?;
         validate_ground_position(lat_deg, lon_deg, height_km)?;
         let color = color.unwrap_or_else(|| self.next_color());
-        self.facilities.push(Facility { name: name.to_string(), lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
+        self.facilities.push(Facility { name: name.to_string(), body: BodyId::Earth, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
         self.facilities.last().ok_or_else(|| ScenarioError::Corrupt("facility disappeared".to_string()))
     }
 
@@ -901,7 +1205,7 @@ impl Scenario {
         self.ensure_capacity()?;
         validate_ground_position(lat_deg, lon_deg, height_km)?;
         let color = color.unwrap_or_else(|| self.next_color());
-        self.targets.push(Target { name: name.to_string(), lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
+        self.targets.push(Target { name: name.to_string(), body: BodyId::Earth, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
         self.targets.last().ok_or_else(|| ScenarioError::Corrupt("target disappeared".to_string()))
     }
 
@@ -1100,6 +1404,21 @@ impl Scenario {
         self.object_state(name, Frame::Icrf, minutes).map(|state| state.position)
     }
 
+    fn object_parent_body(object: ObjectRef<'_>) -> BodyId {
+        match object {
+            ObjectRef::Satellite(satellite) => satellite.body,
+            ObjectRef::Facility(facility) => facility.body,
+            ObjectRef::Target(target) => target.body,
+            ObjectRef::Sensor(_) => BodyId::Earth,
+        }
+    }
+
+    fn surface_offset(body: BodyId, lat_deg: f64, lon_deg: f64, height_km: f64) -> Vec3 {
+        let radius = body.radius_km() + height_km;
+        let lat = lat_deg.to_radians();
+        let lon = lon_deg.to_radians();
+        Vec3::new(radius * lat.cos() * lon.cos(), radius * lat.cos() * lon.sin(), radius * lat.sin())
+    }
     /// Position (km) of an object in the requested frame, using the scenario EOP when present.
     pub fn object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
         let position = self.position_in_frame(name, frame, minutes)?;
@@ -1107,13 +1426,33 @@ impl Scenario {
         let before = self.position_in_frame(name, frame, minutes - dt_minutes)?;
         let after = self.position_in_frame(name, frame, minutes + dt_minutes)?;
         let velocity = (after - before).scale(1.0); // km / s over the 1 s central difference
-        Ok(ObjectState { position, velocity, frame, body: self.central_body })
+        let parent_body = self.object(name).map(Self::object_parent_body).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        Ok(ObjectState { position, velocity, frame, body: self.central_body, parent_body })
     }
 
     fn position_in_frame(&self, name: &str, frame: Frame, minutes: f64) -> Result<Vec3, ScenarioError> {
         let time = self.time_at(minutes)?;
         let eop = self.eop.clone().unwrap_or_default();
         let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let parent_body = Self::object_parent_body(object);
+        if parent_body != BodyId::Earth {
+            if frame != Frame::Icrf {
+                return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".to_string()));
+            }
+            let origin = self.body_origin_icrf(parent_body, minutes)?;
+            let relative = match object {
+                ObjectRef::Satellite(satellite) => {
+                    let Some(elements) = satellite.elements else {
+                        return Err(ScenarioError::NoState(name.to_string()));
+                    };
+                    orbital_elements_state(&elements, parent_body.mu_km3_s2(), time.0 - self.epoch.0).0
+                }
+                ObjectRef::Facility(facility) => Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km),
+                ObjectRef::Target(target) => Self::surface_offset(parent_body, target.lat_deg, target.lon_deg, target.height_km),
+                ObjectRef::Sensor(_) => return Err(ScenarioError::NoState(name.to_string())),
+            };
+            return Ok(origin + relative);
+        }
         match object {
             ObjectRef::Satellite(satellite) => {
                 let teme = self.satellite_position(satellite, minutes)?;
@@ -1130,7 +1469,6 @@ impl Scenario {
             ObjectRef::Sensor(_) => Err(ScenarioError::NoState(name.to_string())),
         }
     }
-
     /// Geodetic subpoint (latitude, longitude, altitude km) at minutes after the epoch.
     pub fn object_subpoint(&self, name: &str, minutes: f64) -> Result<(f64, f64, f64), ScenarioError> {
         match self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))? {
@@ -1145,6 +1483,13 @@ impl Scenario {
     }
 
     fn satellite_position(&self, satellite: &Satellite, minutes: f64) -> Result<Vec3, ScenarioError> {
+        if satellite.body != BodyId::Earth {
+            let Some(elements) = satellite.elements else {
+                return Err(ScenarioError::NoState(satellite.name.clone()));
+            };
+            let time = self.time_at(minutes)?;
+            return Ok(orbital_elements_state(&elements, satellite.body.mu_km3_s2(), time.0 - self.epoch.0).0);
+        }
         let propagator = match satellite.propagator {
             Propagator::Sgp4 => stkcraft_astro::Propagator::Sgp4,
             Propagator::TwoBody => stkcraft_astro::Propagator::TwoBody,
@@ -1153,6 +1498,13 @@ impl Scenario {
             Propagator::Hpop => stkcraft_astro::Propagator::Hpop(satellite.hpop.unwrap_or_default().into_astro()),
         };
         Ok(astro_propagate(&satellite.tle, &propagator, minutes)?.position_km)
+    }
+
+    /// Position (km, geocentric ICRF axes) of a parent body at the scenario time.
+    pub fn body_origin_icrf(&self, body: BodyId, minutes: f64) -> Result<Vec3, ScenarioError> {
+        let time = self.time_at(minutes)?;
+        stkcraft_ephem::body_position_icrf(body.ephem_body(), time)
+            .map_err(|_| ScenarioError::InvalidValue("body position is out of range".to_string()))
     }
 
     fn time_at(&self, minutes: f64) -> Result<TaiSeconds, ScenarioError> {
@@ -1183,7 +1535,10 @@ impl Scenario {
                 kind: "satellite".to_string(),
                 name: satellite.name.clone(),
                 color: satellite.color,
-                tle: Some([satellite.tle.line1.clone(), satellite.tle.line2.clone()]),
+                body: Some(satellite.body.as_str().to_string()),
+                tle: if satellite.body == BodyId::Earth { Some([satellite.tle.line1.clone(), satellite.tle.line2.clone()]) } else { None },
+                orbit: satellite.elements,
+                spk_target: satellite.spk_target,
                 propagator: Some(satellite.propagator),
                 hpop: satellite.hpop,
                 ..ObjectFile::default()
@@ -1194,6 +1549,7 @@ impl Scenario {
                 kind: "facility".to_string(),
                 name: facility.name.clone(),
                 color: facility.color,
+                body: Some(facility.body.as_str().to_string()),
                 lat_deg: Some(facility.lat_deg),
                 lon_deg: Some(facility.lon_deg),
                 height_km: Some(facility.height_km),
@@ -1206,6 +1562,7 @@ impl Scenario {
                 kind: "target".to_string(),
                 name: target.name.clone(),
                 color: target.color,
+                body: Some(target.body.as_str().to_string()),
                 lat_deg: Some(target.lat_deg),
                 lon_deg: Some(target.lon_deg),
                 height_km: Some(target.height_km),
@@ -1253,7 +1610,11 @@ impl Scenario {
         }
         let peek: VersionPeek = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
         match peek.schema_version {
-            SCENARIO_SCHEMA_VERSION | LEGACY_M4_SCENARIO_SCHEMA_VERSION | LEGACY_M3_SCENARIO_SCHEMA_VERSION | LEGACY_M2_SCENARIO_SCHEMA_VERSION => {
+            SCENARIO_SCHEMA_VERSION
+            | LEGACY_M5_SCENARIO_SCHEMA_VERSION
+            | LEGACY_M4_SCENARIO_SCHEMA_VERSION
+            | LEGACY_M3_SCENARIO_SCHEMA_VERSION
+            | LEGACY_M2_SCENARIO_SCHEMA_VERSION => {
                 let file: V6File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
                 Self::from_v3(file)
             }
@@ -1289,7 +1650,16 @@ impl Scenario {
                 return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
             }
             let tle = Tle::parse(&satellite.name, &satellite.tle[0], &satellite.tle[1])?;
-            satellites.push(Satellite { name: satellite.name, tle, color: satellite.color, propagator: Propagator::Sgp4, hpop: None });
+            satellites.push(Satellite {
+                name: satellite.name,
+                body: BodyId::Earth,
+                tle,
+                elements: None,
+                spk_target: None,
+                color: satellite.color,
+                propagator: Propagator::Sgp4,
+                hpop: None,
+            });
         }
         let (policy_id, policy_version) = default_policy();
         Ok(Self {
@@ -1394,17 +1764,39 @@ impl Scenario {
                     reject_fields(&object, true, false, false, true, false)?;
                     reject_ground_extras(&object)?;
                     reject_sensor_extras(&object)?;
-                    let tle = object.tle.ok_or_else(|| ScenarioError::Corrupt("satellite is missing tle".to_string()))?;
-                    if tle[0].len() > MAX_TLE_LINE_BYTES || tle[1].len() > MAX_TLE_LINE_BYTES {
-                        return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
+                    let body = parse_object_body(object.body.as_deref())?;
+                    let elements = object.orbit;
+                    if let Some(elements) = elements.as_ref() {
+                        elements.validate()?;
                     }
-                    let parsed = Tle::parse(&object.name, &tle[0], &tle[1])?;
+                    let spk_target = object.spk_target;
                     if let Some(hpop) = object.hpop {
                         hpop.validate()?;
                     }
+                    let tle = if body == BodyId::Earth {
+                        if elements.is_some() || spk_target.is_some() {
+                            return Err(ScenarioError::Corrupt("Earth satellites use TLE, not orbit/spkTarget".to_string()));
+                        }
+                        let tle = object.tle.ok_or_else(|| ScenarioError::Corrupt("satellite is missing tle".to_string()))?;
+                        if tle[0].len() > MAX_TLE_LINE_BYTES || tle[1].len() > MAX_TLE_LINE_BYTES {
+                            return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
+                        }
+                        Tle::parse(&object.name, &tle[0], &tle[1])?
+                    } else {
+                        if object.tle.is_some() {
+                            return Err(ScenarioError::Corrupt("non-Earth satellites must not store a TLE".to_string()));
+                        }
+                        if elements.is_none() && spk_target.is_none() {
+                            return Err(ScenarioError::Corrupt("non-Earth satellite needs orbit or spkTarget".to_string()));
+                        }
+                        synthetic_tle(&object.name, body, elements)
+                    };
                     satellites.push(Satellite {
                         name: object.name,
-                        tle: parsed,
+                        body,
+                        tle,
+                        elements,
+                        spk_target,
                         color: object.color,
                         propagator: object.propagator.unwrap_or_default(),
                         hpop: object.hpop,
@@ -1420,6 +1812,7 @@ impl Scenario {
                     validate_elevation_mask(elevation_mask_deg)?;
                     facilities.push(Facility {
                         name: object.name,
+                        body: parse_object_body(object.body.as_deref())?,
                         lat_deg: lat,
                         lon_deg: lon,
                         height_km: height,
@@ -1437,6 +1830,7 @@ impl Scenario {
                     validate_elevation_mask(elevation_mask_deg)?;
                     targets.push(Target {
                         name: object.name,
+                        body: parse_object_body(object.body.as_deref())?,
                         lat_deg: lat,
                         lon_deg: lon,
                         height_km: height,
@@ -1620,6 +2014,73 @@ fn boresight_file(boresight: &Boresight) -> BoresightFile {
     }
 }
 
+fn parse_object_body(text: Option<&str>) -> Result<BodyId, ScenarioError> {
+    match text {
+        Some(text) => BodyId::parse(text).ok_or_else(|| ScenarioError::Corrupt(format!("unknown body {text}"))),
+        None => Ok(BodyId::Earth),
+    }
+}
+
+fn synthetic_tle(name: &str, body: BodyId, elements: Option<OrbitElements>) -> Tle {
+    let elements = elements.unwrap_or(OrbitElements {
+        semi_major_axis_km: body.radius_km() + 1_000.0,
+        eccentricity: 0.0,
+        inclination_deg: 0.0,
+        raan_deg: 0.0,
+        arg_perigee_deg: 0.0,
+        true_anomaly_deg: 0.0,
+    });
+    let mean_motion_rev_day = (body.mu_km3_s2() / elements.semi_major_axis_km.powi(3)).sqrt() * 86_400.0 / std::f64::consts::TAU;
+    Tle {
+        name: name.to_string(),
+        line1: "non-Earth orbit (elements)".to_string(),
+        line2: "non-Earth orbit (elements)".to_string(),
+        epoch_year: 2000,
+        epoch_day: 1.0,
+        inclination_deg: elements.inclination_deg,
+        raan_deg: elements.raan_deg,
+        eccentricity: elements.eccentricity,
+        arg_perigee_deg: elements.arg_perigee_deg,
+        mean_anomaly_deg: elements.true_anomaly_deg,
+        mean_motion_rev_day,
+        bstar: 0.0,
+    }
+}
+
+fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f64) -> (Vec3, Vec3) {
+    let a = elements.semi_major_axis_km;
+    let e = elements.eccentricity;
+    let mean_motion = (mu / a.powi(3)).sqrt();
+    let mean_anomaly = elements.true_anomaly_deg.to_radians() + mean_motion * elapsed_seconds;
+    let mut ecc_anom = mean_anomaly;
+    for _ in 0..50 {
+        let step = (ecc_anom - e * ecc_anom.sin() - mean_anomaly) / (1.0 - e * ecc_anom.cos());
+        ecc_anom -= step;
+        if step.abs() < 1e-14 {
+            break;
+        }
+    }
+    let xv = a * (ecc_anom.cos() - e);
+    let yv = a * (1.0 - e * e).max(0.0).sqrt() * ecc_anom.sin();
+    let radius = a * (1.0 - e * ecc_anom.cos());
+    let factor = (mu * a).sqrt() / radius;
+    let vx = -factor * ecc_anom.sin();
+    let vy = factor * (1.0 - e * e).max(0.0).sqrt() * ecc_anom.cos();
+    let omega = elements.arg_perigee_deg.to_radians();
+    let node = elements.raan_deg.to_radians();
+    let inclination = elements.inclination_deg.to_radians();
+    let (so, co) = omega.sin_cos();
+    let (sn, cn) = node.sin_cos();
+    let (si, ci) = inclination.sin_cos();
+    let rotate = |x: f64, y: f64| {
+        Vec3::new(
+            (cn * co - sn * so * ci) * x + (-cn * so - sn * co * ci) * y,
+            (sn * co + cn * so * ci) * x + (-sn * so + cn * co * ci) * y,
+            so * si * x + co * si * y,
+        )
+    };
+    (rotate(xv, yv), rotate(vx, vy))
+}
 fn parse_sensor_fields(object: &ObjectFile) -> Result<(SensorFov, Boresight), ScenarioError> {
     let has_legacy = object.half_angle_deg.is_some() || object.az_deg.is_some() || object.el_deg.is_some();
     match (&object.fov, &object.boresight) {
@@ -1882,7 +2343,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":6"));
+        assert!(text.contains("\"schemaVersion\":7"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -1895,7 +2356,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_file_is_migrated_to_v6() {
+    fn v1_file_is_migrated_to_v7() {
         let v1 = format!(
             "{{\"schemaVersion\":1,\"name\":\"Legacy\",\"epochTai\":0.0,\"startTai\":0.0,\"stopTai\":60.0,\"satellites\":[{{\"name\":\"LEGACY-SAT\",\"color\":[1,2,3],\"tle\":[\"{}\",\"{}\"]}}]}}",
             l1(),
@@ -1907,7 +2368,7 @@ mod tests {
         assert_eq!(scenario.policy_version, SCENARIO_POLICY_VERSION);
         assert_eq!(scenario.display, DisplaySettings::default());
         let v2 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        assert!(v2.contains("\"schemaVersion\":6"));
+        assert!(v2.contains("\"schemaVersion\":7"));
         assert!(v2.contains("\"kind\":\"satellite\""));
     }
 
@@ -1915,7 +2376,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":6", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":7", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -2050,7 +2511,7 @@ mod m2_tests {
     }
 
     #[test]
-    fn v2_file_migrates_to_v6_defaults() {
+    fn v2_file_migrates_to_v7_defaults() {
         let scenario = Scenario::sample();
         let v6 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
         let mut value: serde_json::Value = serde_json::from_str(&v6).unwrap();
@@ -2073,7 +2534,7 @@ mod m2_tests {
         assert!(migrated.eop.is_none());
         assert_eq!(migrated.total_objects(), scenario.total_objects());
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":6"));
+        assert!(saved.contains("\"schemaVersion\":7"));
     }
 
     #[test]
@@ -2150,7 +2611,7 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v6_round_trips_propagator_and_hpop() {
+    fn schema_v7_round_trips_propagator_and_hpop() {
         let mut scenario = Scenario::sample();
         let name = satellite(&mut scenario);
         if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
@@ -2160,7 +2621,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":6"));
+        assert!(text.contains("\"schemaVersion\":7"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -2257,7 +2718,7 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v3_file_migrates_to_v6_with_sgp4() {
+    fn schema_v3_file_migrates_to_v7_with_sgp4() {
         let mut scenario = Scenario::sample();
         let name = satellite(&mut scenario);
         if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
@@ -2278,7 +2739,7 @@ mod m3_tests {
             assert!(satellite.hpop.is_none());
         }
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":6"));
+        assert!(saved.contains("\"schemaVersion\":7"));
     }
 }
 
@@ -2316,7 +2777,7 @@ mod m4_tests {
         let scenario = scenario_with_all();
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":6"));
+        assert!(text.contains("\"schemaVersion\":7"));
         assert!(text.contains("\"fov\":{"));
         assert!(text.contains("\"boresight\":{"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -2449,7 +2910,7 @@ mod m4_tests {
         let station = migrated.facilities.iter().find(|facility| facility.name == "STATION").expect("station");
         assert_eq!(station.elevation_mask_deg, 0.0);
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":6"));
+        assert!(saved.contains("\"schemaVersion\":7"));
     }
 
     #[test]
@@ -2491,7 +2952,7 @@ mod m5_tests {
         scenario.access = AccessSettings { step_seconds: 10.0, tolerance_seconds: 0.5 };
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":6"));
+        assert!(text.contains("\"schemaVersion\":7"));
         assert!(text.contains("\"access\":{"));
         assert!(text.contains("\"stepSeconds\":10.0"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -2514,5 +2975,65 @@ mod m5_tests {
         assert!((settings.step_seconds - 30.0).abs() < 1e-12);
         assert_eq!(scenario.access.tolerance_seconds, 2.0);
         assert!(scenario.set_access_settings(AccessSettings { step_seconds: 30.0, tolerance_seconds: 31.0 }).is_err());
+    }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use super::*;
+
+    #[test]
+    fn non_earth_objects_round_trip_and_report_global_state() {
+        let mut scenario = Scenario::sample();
+        let elements = OrbitElements {
+            semi_major_axis_km: 8_000.0,
+            eccentricity: 0.02,
+            inclination_deg: 25.0,
+            raan_deg: 40.0,
+            arg_perigee_deg: 60.0,
+            true_anomaly_deg: 10.0,
+        };
+        scenario.add_satellite_orbit("MARS-ORBITER", BodyId::Mars, Some(elements), None, None).unwrap();
+        scenario.add_facility_on_body("MARS-BASE", BodyId::Mars, 10.0, 20.0, 0.5, None).unwrap();
+        scenario.add_target_on_body("MARS-TARGET", BodyId::Mars, -5.0, 30.0, 0.0, None).unwrap();
+
+        let satellite_state = scenario.object_state("MARS-ORBITER", Frame::Icrf, 0.0).unwrap();
+        assert_eq!(satellite_state.parent_body, BodyId::Mars);
+        assert!(satellite_state.position.norm().is_finite());
+        assert!(satellite_state.position.norm() > 1_000.0);
+        let facility_state = scenario.object_state("MARS-BASE", Frame::Icrf, 0.0).unwrap();
+        assert!(facility_state.position.norm() > 1_000.0);
+        assert!(scenario.object_state("MARS-BASE", Frame::Ecef, 0.0).is_err());
+
+        let bytes = scenario.to_json_bytes().unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"schemaVersion\":7"));
+        assert!(text.contains("\"body\":\"mars\""));
+        assert!(text.contains("\"orbit\""));
+        let loaded = Scenario::from_json_bytes(&bytes).unwrap();
+        let satellite = loaded.satellite("MARS-ORBITER").unwrap();
+        assert_eq!(satellite.body, BodyId::Mars);
+        assert!(satellite.elements.is_some());
+        assert_eq!(loaded.facilities[0].body, BodyId::Mars);
+    }
+
+    #[test]
+    fn v6_file_migrates_to_v7_with_earth_bodies() {
+        let scenario = Scenario::sample();
+        let mut value: serde_json::Value = serde_json::from_slice(&scenario.to_json_bytes().unwrap()).unwrap();
+        value["schemaVersion"] = serde_json::json!(6);
+        if let Some(objects) = value.get_mut("objects").and_then(|objects| objects.as_array_mut()) {
+            for object in objects {
+                if let Some(map) = object.as_object_mut() {
+                    map.remove("body");
+                    map.remove("orbit");
+                    map.remove("spkTarget");
+                }
+            }
+        }
+        let loaded = Scenario::from_json_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(loaded.satellites[0].body, BodyId::Earth);
+        assert_eq!(loaded.satellites[0].elements, None);
+        assert!(String::from_utf8(loaded.to_json_bytes().unwrap()).unwrap().contains("\"schemaVersion\":7"));
     }
 }

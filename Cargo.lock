@@ -2470,6 +2470,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stkcraft-astro",
+ "stkcraft-ephem",
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-time",

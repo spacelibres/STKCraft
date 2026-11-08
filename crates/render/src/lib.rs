@@ -13,7 +13,7 @@ use image::{Rgba, RgbaImage};
 use stkcraft_ephem::{Body as EphemBody, body_position_icrf};
 use stkcraft_frames::gmst;
 use stkcraft_math::Vec3;
-use stkcraft_scenario::{Boresight, Propagator, Scenario, SensorFov};
+use stkcraft_scenario::{BodyId, Boresight, Propagator, Scenario, SensorFov};
 use stkcraft_time::TaiSeconds;
 use thiserror::Error;
 
@@ -2320,9 +2320,38 @@ fn display_from_icrf(p: Vec3, frame: DisplayFrame, t: TaiSeconds) -> Vec3 {
     convert_frame(stkcraft_frames::Frame::Icrf, frame, p, t)
 }
 
-/// Position of an object using the scenario propagator and frame chain (EOP-aware).
-fn object_position(scenario: &Scenario, name: &str, frame: DisplayFrame, minutes: f64) -> Option<Vec3> {
-    scenario.object_state(name, engine_frame(frame), minutes).ok().map(|state| state.position)
+fn central_body_id(body: CentralBody) -> Option<BodyId> {
+    match body {
+        CentralBody::Earth => Some(BodyId::Earth),
+        CentralBody::Sun => Some(BodyId::Sun),
+        CentralBody::Mercury => Some(BodyId::Mercury),
+        CentralBody::Venus => Some(BodyId::Venus),
+        CentralBody::Moon => Some(BodyId::Moon),
+        CentralBody::Mars => Some(BodyId::Mars),
+        CentralBody::Jupiter => Some(BodyId::Jupiter),
+        CentralBody::Saturn => Some(BodyId::Saturn),
+        CentralBody::Uranus => Some(BodyId::Uranus),
+        CentralBody::Neptune => Some(BodyId::Neptune),
+        _ => None,
+    }
+}
+
+fn central_origin_icrf(scenario: &Scenario, body: CentralBody, minutes: f64) -> Option<Vec3> {
+    if let Some(id) = central_body_id(body) {
+        if let Ok(origin) = scenario.body_origin_icrf(id, minutes) {
+            return Some(origin);
+        }
+    }
+    body_geocentric_position_icrf(body.body_id(), time_at(scenario, minutes))
+}
+
+/// Position of an object relative to the current central body. Scenario objects are stored as
+/// global ICRF state; subtracting the central body's ICRF origin yields the display vector.
+fn object_position(scenario: &Scenario, name: &str, frame: DisplayFrame, minutes: f64, body: CentralBody) -> Option<Vec3> {
+    let global = scenario.object_state(name, stkcraft_frames::Frame::Icrf, minutes).ok()?.position;
+    let origin = central_origin_icrf(scenario, body, minutes)?;
+    let relative = global - origin;
+    Some(display_from_icrf(relative, frame, time_at(scenario, minutes)))
 }
 
 /// Access windows to draw as a link between two objects (UI overlay).
@@ -2356,6 +2385,58 @@ fn auto_scale(scenario: &Scenario, width: u32, height: u32) -> f64 {
 
 fn default_scale(scenario: &Scenario, width: u32, height: u32) -> f64 {
     auto_scale(scenario, width, height)
+}
+
+fn satellite_belongs_to_body(satellite: &stkcraft_scenario::Satellite, body: CentralBody) -> bool {
+    central_body_id(body).is_some_and(|id| satellite.body == id)
+}
+
+fn facility_belongs_to_body(facility: &stkcraft_scenario::Facility, body: CentralBody) -> bool {
+    central_body_id(body).is_some_and(|id| facility.body == id)
+}
+
+fn target_belongs_to_body(target: &stkcraft_scenario::Target, body: CentralBody) -> bool {
+    central_body_id(body).is_some_and(|id| target.body == id)
+}
+
+fn central_scale(scenario: &Scenario, body: CentralBody, width: u32, height: u32) -> f64 {
+    if body == CentralBody::Earth {
+        return auto_scale(scenario, width, height);
+    }
+    let mut max_radius = BodyCatalog::get(body.body_id()).map(|spec| spec.radius_km * 3.0).unwrap_or(EARTH_RADIUS_KM * 2.2);
+    for satellite in &scenario.satellites {
+        if !satellite_belongs_to_body(satellite, body) {
+            continue;
+        }
+        for index in 0..=24 {
+            let offset = minutes_offset(satellite, index);
+            if let Some(position) = object_position(scenario, &satellite.name, DisplayFrame::Icrf, offset, body) {
+                max_radius = max_radius.max(position.norm());
+            }
+        }
+    }
+    for facility in &scenario.facilities {
+        if !facility_belongs_to_body(facility, body) {
+            continue;
+        }
+        if let Some(position) = object_position(scenario, &facility.name, DisplayFrame::Icrf, 0.0, body) {
+            max_radius = max_radius.max(position.norm());
+        }
+    }
+    for target in &scenario.targets {
+        if !target_belongs_to_body(target, body) {
+            continue;
+        }
+        if let Some(position) = object_position(scenario, &target.name, DisplayFrame::Icrf, 0.0, body) {
+            max_radius = max_radius.max(position.norm());
+        }
+    }
+    f64::from(width.min(height)) * 0.45 / max_radius.max(1.0)
+}
+
+fn minutes_offset(satellite: &stkcraft_scenario::Satellite, index: u32) -> f64 {
+    let period = satellite_period_minutes(satellite);
+    period * f64::from(index) / 24.0
 }
 
 fn auto_scale_selected(scenario: &Scenario, width: u32, height: u32, selected: Option<&str>) -> f64 {
@@ -2493,12 +2574,25 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
 }
 
 #[allow(clippy::too_many_arguments)]
+fn satellite_period_minutes(sat: &stkcraft_scenario::Satellite) -> f64 {
+    if let Some(elements) = sat.elements {
+        let mu = sat.body.mu_km3_s2();
+        let period = std::f64::consts::TAU * (elements.semi_major_axis_km.powi(3) / mu).sqrt();
+        if period.is_finite() && period > 0.0 {
+            return (period / 60.0).clamp(1.0, 1_000_000.0);
+        }
+    }
+    sat.tle.period_minutes().clamp(10.0, 2000.0)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn orbit_track(
     scenario: &Scenario,
     sat_index: usize,
     minutes: f64,
     camera: Camera,
     frame: DisplayFrame,
+    body: CentralBody,
     width: u32,
     height: u32,
     scale: f64,
@@ -2506,11 +2600,11 @@ fn orbit_track(
 ) -> Option<Line> {
     let sat = scenario.satellites.get(sat_index)?;
     let mut points = Vec::new();
-    let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
-    let samples = if sat.propagator == Propagator::Hpop { 32 } else { 240 };
+    let period = satellite_period_minutes(sat);
+    let samples = if sat.propagator == Propagator::Hpop { 48 } else { 240 };
     for i in 0..=samples {
         let offset = minutes + period * f64::from(i) / f64::from(samples);
-        if let Some(displayed) = object_position(scenario, &sat.name, frame, offset) {
+        if let Some(displayed) = object_position(scenario, &sat.name, frame, offset, body) {
             let (x, y, _) = project(displayed, camera, width, height, scale);
             points.push((x, y));
         }
@@ -2582,6 +2676,7 @@ fn sensor_fov_3d(
     minutes: f64,
     camera: Camera,
     frame: DisplayFrame,
+    body: CentralBody,
     width: u32,
     height: u32,
     scale: f64,
@@ -2589,10 +2684,10 @@ fn sensor_fov_3d(
     let t = time_at(scenario, minutes);
     let facility = scenario.facilities.iter().find(|facility| facility.name == sensor.parent);
     let (lat, lon, origin_display) = if let Some(facility) = facility {
-        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes) else { return };
+        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes, body) else { return };
         (facility.lat_deg, facility.lon_deg, origin)
     } else if let Some((lat, lon, _)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
-        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes) else { return };
+        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes, body) else { return };
         (lat, lon, origin)
     } else {
         return;
@@ -2601,7 +2696,7 @@ fn sensor_fov_3d(
     let direction = match &sensor.boresight {
         Boresight::Fixed { az_deg, el_deg } => display_from_ecef(sensor_direction(lat, lon, *az_deg, *el_deg), frame, t),
         Boresight::Tracking { target } => {
-            let Some(target_position) = object_position(scenario, target, frame, minutes) else { return };
+            let Some(target_position) = object_position(scenario, target, frame, minutes, body) else { return };
             let Some(direction) = (target_position - origin_display).normalized() else { return };
             direction
         }
@@ -2660,10 +2755,20 @@ fn sensor_fov_3d(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn ground_objects_3d(scene: &mut Scene, scenario: &Scenario, minutes: f64, camera: Camera, frame: DisplayFrame, width: u32, height: u32, scale: f64) {
+fn ground_objects_3d(
+    scene: &mut Scene,
+    scenario: &Scenario,
+    minutes: f64,
+    camera: Camera,
+    frame: DisplayFrame,
+    body: CentralBody,
+    width: u32,
+    height: u32,
+    scale: f64,
+) {
     let t = time_at(scenario, minutes);
     for facility in &scenario.facilities {
-        let p = object_position(scenario, &facility.name, frame, minutes).or_else(|| {
+        let p = object_position(scenario, &facility.name, frame, minutes, body).or_else(|| {
             let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
             Some(display_from_ecef(ecef, frame, t))
         });
@@ -2673,7 +2778,7 @@ fn ground_objects_3d(scene: &mut Scene, scenario: &Scenario, minutes: f64, camer
         scene.labels.push(Label { x, y, text: facility.name.clone(), color: facility.color });
     }
     for target in &scenario.targets {
-        let p = object_position(scenario, &target.name, frame, minutes).or_else(|| {
+        let p = object_position(scenario, &target.name, frame, minutes, body).or_else(|| {
             let ecef = stkcraft_frames::geodetic_to_ecef(target.lat_deg.to_radians(), target.lon_deg.to_radians(), target.height_km);
             Some(display_from_ecef(ecef, frame, t))
         });
@@ -2683,7 +2788,7 @@ fn ground_objects_3d(scene: &mut Scene, scenario: &Scenario, minutes: f64, camer
         scene.labels.push(Label { x, y, text: target.name.clone(), color: target.color });
     }
     for sensor in &scenario.sensors {
-        sensor_fov_3d(scene, scenario, sensor, minutes, camera, frame, width, height, scale);
+        sensor_fov_3d(scene, scenario, sensor, minutes, camera, frame, body, width, height, scale);
     }
 }
 
@@ -2768,7 +2873,7 @@ pub fn object_screen_position_in_frame(
     let scale = f64::from(width.min(height)) * 0.45 / (EARTH_RADIUS_KM * 6.0);
     let t = time_at(scenario, minutes);
     if let Some(satellite) = scenario.satellites.iter().find(|satellite| satellite.name == name) {
-        let position = object_position(scenario, &satellite.name, frame, minutes)?;
+        let position = object_position(scenario, &satellite.name, frame, minutes, CentralBody::Earth)?;
         let (x, y, _) = project(position, camera, width, height, scale);
         return Some((x, y));
     }
@@ -2941,13 +3046,13 @@ fn build_earth_scene(
     }
     for index in 0..scenario.satellites.len() {
         let selected = options.selected.as_deref() == scenario.satellites.get(index).map(|sat| sat.name.as_str());
-        if let Some(line) = orbit_track(scenario, index, minutes, camera, frame, width, height, scale, selected) {
+        if let Some(line) = orbit_track(scenario, index, minutes, camera, frame, CentralBody::Earth, width, height, scale, selected) {
             scene.lines.push(line);
         }
         let Some(sat) = scenario.satellites.get(index) else {
             continue;
         };
-        if let Some(displayed) = object_position(scenario, &sat.name, frame, minutes) {
+        if let Some(displayed) = object_position(scenario, &sat.name, frame, minutes, CentralBody::Earth) {
             let (x, y, _) = project(displayed, camera, width, height, scale);
             scene.points.push(Point { x, y, radius: if selected { 5.8 } else { 4.5 }, color: if selected { [250, 248, 236] } else { sat.color } });
             if selected {
@@ -2961,7 +3066,7 @@ fn build_earth_scene(
             }
         }
     }
-    ground_objects_3d(&mut scene, scenario, minutes, camera, frame, width, height, scale);
+    ground_objects_3d(&mut scene, scenario, minutes, camera, frame, CentralBody::Earth, width, height, scale);
     add_real_body_markers_earth(&mut scene, tai, frame, options, camera, width, height, scale);
     if options.scale_and_axes {
         add_scale_and_axes(&mut scene, camera, width, height, scale, options.axes);
@@ -2980,6 +3085,7 @@ fn add_access_3d(
     minutes: f64,
     camera: Camera,
     frame: DisplayFrame,
+    body: CentralBody,
     access: &AccessOverlay,
     width: u32,
     height: u32,
@@ -2987,9 +3093,9 @@ fn add_access_3d(
     if !access.active_at(minutes) {
         return;
     }
-    let scale = auto_scale(scenario, width, height);
-    let Some(from) = object_position(scenario, &access.from, frame, minutes) else { return };
-    let Some(to) = object_position(scenario, &access.to, frame, minutes) else { return };
+    let scale = if body == CentralBody::Earth { auto_scale(scenario, width, height) } else { central_scale(scenario, body, width, height) };
+    let Some(from) = object_position(scenario, &access.from, frame, minutes, body) else { return };
+    let Some(to) = object_position(scenario, &access.to, frame, minutes, body) else { return };
     let (fx, fy, _) = project(from, camera, width, height, scale);
     let (tx, ty, _) = project(to, camera, width, height, scale);
     scene.lines.push(Line { points: vec![(fx, fy), (tx, ty)], color: access.color, width: 2.0 });
@@ -3013,7 +3119,7 @@ pub fn build_scene_with_access(
 ) -> Scene {
     let mut scene = build_scene_in_frame(scenario, minutes, camera, frame, body, width, height);
     if let Some(access) = access {
-        add_access_3d(&mut scene, scenario, minutes, camera, frame, access, width, height);
+        add_access_3d(&mut scene, scenario, minutes, camera, frame, body, access, width, height);
     }
     scene
 }
@@ -3284,10 +3390,38 @@ fn build_generic_scene(
         scene.notes.push(format!("{}: ephemeris not available", spec.name));
         return scene;
     };
-    let extent = spec.orbit.map(|orbit| (orbit.semi_major_km * 2.5).max(spec.radius_km * 4.0)).unwrap_or(spec.radius_km * 8.0);
+    let mut extent = spec.orbit.map(|orbit| (orbit.semi_major_km * 2.5).max(spec.radius_km * 4.0)).unwrap_or(spec.radius_km * 8.0);
+    for satellite in &scenario.satellites {
+        if !satellite_belongs_to_body(satellite, body) {
+            continue;
+        }
+        for sample in 0..=16 {
+            let offset = minutes + satellite_period_minutes(satellite) * f64::from(sample) / 16.0;
+            if let Some(position) = object_position(scenario, &satellite.name, DisplayFrame::Icrf, offset, body) {
+                extent = extent.max(position.norm());
+            }
+        }
+    }
+    for facility in &scenario.facilities {
+        if !facility_belongs_to_body(facility, body) {
+            continue;
+        }
+        if let Some(position) = object_position(scenario, &facility.name, DisplayFrame::Icrf, minutes, body) {
+            extent = extent.max(position.norm());
+        }
+    }
+    for target in &scenario.targets {
+        if !target_belongs_to_body(target, body) {
+            continue;
+        }
+        if let Some(position) = object_position(scenario, &target.name, DisplayFrame::Icrf, minutes, body) {
+            extent = extent.max(position.norm());
+        }
+    }
     let scale = f64::from(width.min(height)) * 0.42 / extent.max(spec.radius_km * 2.0);
     let rotation = body_rotation_rad(spec.id, tai, false);
     draw_catalog_globe(&mut scene, spec, camera, width, height, scale, rotation);
+    add_scenario_objects_3d(&mut scene, scenario, minutes, camera, frame, body, options, width, height, scale);
     let spec_is_spice = options.body_position(spec.id).is_some();
     if spec.is_satellite() {
         if spec_is_spice {
@@ -3323,6 +3457,42 @@ fn build_generic_scene(
         scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
     }
     finish_astronomy_scene(scene, options, camera, width, height, scale)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_scenario_objects_3d(
+    scene: &mut Scene,
+    scenario: &Scenario,
+    minutes: f64,
+    camera: Camera,
+    frame: DisplayFrame,
+    body: CentralBody,
+    options: &SceneOptions,
+    width: u32,
+    height: u32,
+    scale: f64,
+) {
+    for index in 0..scenario.satellites.len() {
+        let selected = options.selected.as_deref() == scenario.satellites.get(index).map(|satellite| satellite.name.as_str());
+        if let Some(line) = orbit_track(scenario, index, minutes, camera, frame, body, width, height, scale, selected) {
+            scene.lines.push(line);
+        }
+        let Some(satellite) = scenario.satellites.get(index) else { continue };
+        if let Some(position) = object_position(scenario, &satellite.name, frame, minutes, body) {
+            let (x, y, _) = project(position, camera, width, height, scale);
+            scene.points.push(Point {
+                x,
+                y,
+                radius: if selected { 5.8 } else { 4.5 },
+                color: if selected { [250, 248, 236] } else { satellite.color },
+            });
+            if selected {
+                scene.points.push(Point { x, y, radius: 8.5, color: [120, 190, 240] });
+            }
+            scene.labels.push(Label { x, y, text: satellite.name.clone(), color: if selected { [250, 248, 236] } else { satellite.color } });
+        }
+    }
+    ground_objects_3d(scene, scenario, minutes, camera, frame, body, width, height, scale);
 }
 
 fn parent_relative_vec(position: Vec3, central_helio: Vec3) -> Vec3 {
@@ -3733,6 +3903,50 @@ pub fn map_position(lat: f64, lon: f64, width: u32, height: u32) -> (f32, f32) {
 }
 
 /// Build a 2D ground-track scene (equirectangular) with a 15-degree graticule.
+/// 2D map for the current central body. Earth keeps the equirectangular map; other bodies
+/// have no Earth surface to map, so objects are shown as direction markers around the body.
+pub fn build_map_for_body(scenario: &Scenario, minutes: f64, width: u32, height: u32, body: CentralBody, options: &SceneOptions) -> Scene {
+    if body == CentralBody::Earth {
+        return build_map_with_options(scenario, minutes, width, height, options);
+    }
+    let mut scene = Scene::default();
+    let camera = Camera::default();
+    let spec = BodyCatalog::get(body.body_id());
+    scene.points.push(Point {
+        x: width as f32 * 0.5,
+        y: height as f32 * 0.5,
+        radius: 5.0,
+        color: spec.map(|spec| spec.color).unwrap_or([120, 150, 180]),
+    });
+    scene.labels.push(Label {
+        x: width as f32 * 0.5,
+        y: height as f32 * 0.5,
+        text: format!("{} (direction view)", body.as_str()),
+        color: [220, 230, 240],
+    });
+    scene.notes.push(format!("2D geographic map needs Earth surface coordinates; showing {} directions instead", body.as_str()));
+    let mut add = |name: &str, color: [u8; 3]| {
+        if let Some(relative) = object_position(scenario, name, DisplayFrame::Icrf, minutes, body) {
+            if let Some(direction) = relative.normalized() {
+                let (x, y) = project_direction(direction, camera, width, height);
+                scene.points.push(Point { x, y, radius: 3.5, color });
+                scene.labels.push(Label { x, y, text: format!("{name} {}", format_distance(relative.norm())), color });
+            }
+        }
+    };
+    for satellite in &scenario.satellites {
+        add(&satellite.name, satellite.color);
+    }
+    for facility in &scenario.facilities {
+        add(&facility.name, facility.color);
+    }
+    for target in &scenario.targets {
+        add(&target.name, target.color);
+    }
+    layout_labels_with_context(&mut scene, width, height, options.selected.as_deref(), None);
+    scene
+}
+
 pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
     build_map_with_options(scenario, minutes, width, height, &SceneOptions::new())
 }
@@ -4648,6 +4862,65 @@ mod tests {
         let scene = build_milky_way(&scenario, 0.0, 640, 360);
         assert!(scene.images.iter().any(|image| image.background));
         assert!(scene.labels.iter().any(|label| label.text == "Sun"));
+    }
+
+    fn multi_body_scenario() -> Scenario {
+        let mut scenario = Scenario::sample();
+        let elements = stkcraft_scenario::OrbitElements {
+            semi_major_axis_km: 10_000.0,
+            eccentricity: 0.01,
+            inclination_deg: 25.0,
+            raan_deg: 40.0,
+            arg_perigee_deg: 10.0,
+            true_anomaly_deg: 0.0,
+        };
+        scenario.add_satellite_orbit("MARS-ORBITER", BodyId::Mars, Some(elements), None, None).unwrap();
+        scenario.add_facility_on_body("MARS-BASE", BodyId::Mars, 18.0, 77.0, 0.0, None).unwrap();
+        scenario.add_target_on_body("MARS-TARGET", BodyId::Mars, -20.0, 120.0, 0.0, None).unwrap();
+        scenario
+    }
+
+    #[test]
+    fn objects_are_relative_to_current_central_body() {
+        let scenario = multi_body_scenario();
+        let mars_global = scenario.object_state("MARS-ORBITER", stkcraft_frames::Frame::Icrf, 0.0).unwrap().position;
+        let mars_origin = scenario.body_origin_icrf(BodyId::Mars, 0.0).unwrap();
+        let expected_relative = mars_global - mars_origin;
+        let actual_mars = object_position(&scenario, "MARS-ORBITER", DisplayFrame::Icrf, 0.0, CentralBody::Mars).unwrap();
+        assert!((actual_mars - expected_relative).norm() < 1e-6);
+        let actual_earth = object_position(&scenario, "MARS-ORBITER", DisplayFrame::Icrf, 0.0, CentralBody::Earth).unwrap();
+        assert!((actual_earth - mars_global).norm() < 1e-6);
+        assert!((actual_mars - actual_earth).norm() > 1.0e7);
+
+        let earth_sat = scenario.satellites.first().map(|satellite| satellite.name.clone()).unwrap();
+        let earth_under_earth = object_position(&scenario, &earth_sat, DisplayFrame::Icrf, 0.0, CentralBody::Earth).unwrap();
+        let earth_under_mars = object_position(&scenario, &earth_sat, DisplayFrame::Icrf, 0.0, CentralBody::Mars).unwrap();
+        assert!((earth_under_earth - earth_under_mars).norm() > 1.0e7);
+
+        let mars_scene = build_scene_in_frame(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Mars, 1000, 700);
+        assert!(mars_scene.labels.iter().any(|label| label.text.contains("MARS-ORBITER")));
+        assert!(mars_scene.labels.iter().any(|label| label.text.contains("MARS-BASE")));
+        assert!(mars_scene.lines.iter().any(|line| line.points.len() > 10));
+        let earth_scene = build_scene_in_frame(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, 1000, 700);
+        assert_ne!(
+            mars_scene.labels.iter().map(|label| label.text.clone()).collect::<Vec<_>>(),
+            earth_scene.labels.iter().map(|label| label.text.clone()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn non_earth_map_is_direction_view_and_access_uses_global_positions() {
+        let scenario = multi_body_scenario();
+        let options = SceneOptions::new();
+        let mars_map = build_map_for_body(&scenario, 0.0, 900, 450, CentralBody::Mars, &options);
+        assert!(mars_map.notes.iter().any(|note| note.contains("direction")));
+        assert!(mars_map.labels.iter().any(|label| label.text.contains("MARS-BASE")));
+        let earth_map = build_map_for_body(&scenario, 0.0, 900, 450, CentralBody::Earth, &options);
+        assert!(earth_map.lines.iter().any(|line| line.color == [54, 132, 186]));
+        let overlay =
+            AccessOverlay { from: "MARS-ORBITER".to_string(), to: "MARS-BASE".to_string(), windows: vec![(-10.0, 10.0)], color: [110, 220, 255] };
+        let access = build_scene_with_access(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Mars, Some(&overlay), 900, 600);
+        assert!(access.labels.iter().any(|label| label.text == "ACCESS"));
     }
 
     #[test]
