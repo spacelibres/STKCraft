@@ -50,6 +50,16 @@
 - 不在主仓库提交大二进制；测试语料放独立的 `stkcraft-corpus` 仓库。
 - 发布包只含程序、运行时资源、许可与声明文件；不含 CCSDS 规范库 PDF、SPICE 内核二进制或测试语料。`SHA256SUMS.txt` 只覆盖发布产物。
 
+### 本地无签名打包脚本（`packaging/`）
+
+`packaging/` 提供两个**只在本机构建、不签名、不上传**的打包脚本，供发布经理在触发共享 release 工作流前检查包内容或做手工验证。它们不创建 tag/GitHub Release、不接触 CI secrets；产出的包是未签名中间产物，不能直接当作 Release 资产。
+
+- **Windows 便携 zip**：`pwsh -File packaging/package-windows.ps1 -DryRun` 只校验输入并打印计划；去掉 `-DryRun` 后构建 `stkcraft`/`stkcraft-cli`，产物为 `dist/release/stkcraft-<version>-windows-<arch>.zip`。
+- **Linux tar.gz**：`bash packaging/package-linux.sh --dry-run` 只校验输入并打印计划；去掉 `--dry-run` 后产物为 `dist/release/stkcraft-<version>-linux-<arch>.tar.gz`。
+- **版本与构建信息**：版本只从根 `Cargo.toml` 的 `[workspace.package].version` 读取（脚本不另写版本号）；构建阶段导出 `STKCRAFT_BUILD_SHA`/`STKCRAFT_BUILD_DATE`（可用同名环境变量覆盖，否则取 `git rev-parse --short=12 HEAD` 与 UTC 当前时间），并把 commit/日期写入包内 `BUILD-INFO.txt`。
+- **包内容**：`stkcraft`、`stkcraft-cli`、`LICENSE-APACHE`、`LICENSE-MIT`、`NOTICE`、`README.md`、`BUILD-INFO.txt`；不含 CCSDS PDF、SPICE 内核、字体、用户资料、模型权重或任何密钥。
+- **失败处理**：脚本任一输入缺失或命令失败即非零退出并打印原因；`-DryRun`/`--dry-run` 不构建、不写文件；`-NoBuild`/`--no-build` 可复用已构建的 release 二进制。依赖本机 Rust 工具链；Windows 需要 PowerShell 7+（Windows PowerShell 5.1 也可运行），Linux 需要 bash、tar 与 sha256sum。
+
 ## 规范与内核数据
 
 CCSDS 规范库与 NAIF/SPICE 内核都是**只读参考数据**，不随安装包分发，也不提交到主仓库：
@@ -198,6 +208,7 @@ RFC-0017 的进度片段放在 `docs/progress.d/`（格式见 [docs/progress.d/R
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-08 | minor | 新增 packaging/ 本地无签名打包脚本（Windows 便携 zip、Linux tar.gz；版本与 SHA/日期注入、dry-run、错误处理），发布产物表补使用说明 |
 | 2026-11-08 | minor | 第六轮设计更新：新增“形式化证明门与 Lean 工具链”节（stkcraft-formal/pinned mathlib4、owner-run cargo xtask lean、不捆绑 Lean 运行时、发布包不含工具链、诚实边界）；发布门改为 9 条验收 + 形式化证明门；检查表扩为 24 步；回滚补证明状态不符 |
 | 2026-11-08 | minor | 第五轮设计更新：版本/变更记录规则（无 CHANGELOG.md、release notes 由合并 PR + parity delta、固定模板）；新增“英文文档、字体与套件注册”节（docs/en 人工审校与 CI 门禁、craft-fonts/OFL/无字体入库、launcher catalog/桌面入口/文件类型、只读发现与不自动启动）；发布门改为 8 条验收 + 文档/字体/套件检查；检查表扩为 23 步 |
 | 2026-11-08 | minor | 第五轮设计更新：新增“mathlib 与 knowledge/skills 发布”节（公共库独立 SemVer、FormulaSpec 出处门禁、skills 生成校验、knowledge pack 版本、STK 导入限制与不写回）；发布门改为 7 条验收 + mathlib/skills/STK 导入验证；检查表扩为 19 步；回滚补公式错误与 STK 写回 |

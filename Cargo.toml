@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "crates/math",
+    "crates/mathlib",
+    "crates/ai",
     "crates/time",
     "crates/frames",
     "crates/ephem",
@@ -10,6 +12,7 @@ members = [
     "crates/access",
     "crates/report",
     "crates/formats",
+    "crates/standards",
     "crates/engine",
     "crates/render",
     "crates/ui-egui",
@@ -29,6 +32,8 @@ repository = "https://github.com/stkcrafter/stkcraft"
 
 [workspace.dependencies]
 stkcraft-math = { path = "crates/math" }
+stkcraft-mathlib = { path = "crates/mathlib" }
+stkcraft-ai = { path = "crates/ai" }
 stkcraft-time = { path = "crates/time" }
 stkcraft-frames = { path = "crates/frames" }
 stkcraft-ephem = { path = "crates/ephem" }
@@ -37,6 +42,7 @@ stkcraft-scenario = { path = "crates/scenario" }
 stkcraft-access = { path = "crates/access" }
 stkcraft-report = { path = "crates/report" }
 stkcraft-formats = { path = "crates/formats" }
+stkcraft-standards = { path = "crates/standards" }
 stkcraft-engine = { path = "crates/engine" }
 stkcraft-render = { path = "crates/render" }
 stkcraft-ui-egui = { path = "crates/ui-egui" }
@@ -44,6 +50,7 @@ stkcraft-automation = { path = "crates/automation" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow"] }

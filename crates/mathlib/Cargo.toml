@@ -1,0 +1,17 @@
+[package]
+name = "stkcraft-mathlib"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Auditable formula registry for STKCraft: FormulaSpec metadata, validation and the example catalog (M13)."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

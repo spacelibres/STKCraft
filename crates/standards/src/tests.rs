@@ -1,0 +1,268 @@
+//! Integration-style unit tests for the library skeleton.
+
+use super::*;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+fn temp_dir(tag: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("stkcraft-standards-{}-{}-{}", std::process::id(), serial, tag));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn write(root: &Path, relative: &str, bytes: &[u8]) {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, bytes).unwrap();
+}
+
+fn write_text(root: &Path, relative: &str, text: &str) {
+    write(root, relative, text.as_bytes());
+}
+
+#[test]
+fn scans_supported_formats_and_extracts_metadata() {
+    let root = temp_dir("scan");
+    write_text(&root, "notes.txt", "hello");
+    write_text(&root, "readme.md", "# Title\nbody");
+    write_text(&root, "data.xml", "<doc><title>XML Title</title><version>2.0</version></doc>");
+    write_text(&root, "meta.json", "{\"title\":\"JSON Title\",\"version\":\"1.2\"}");
+    write_text(&root, "sub/nested.md", "# Nested\nbody");
+    write_text(&root, "ignored.pdf", "not indexed");
+    write_text(&root, ".hidden.txt", "hidden");
+    write_text(&root, "profile.json", "{}");
+
+    let library = Library::mount(&root).unwrap();
+    assert_eq!(library.stats().documents, 5);
+    assert_eq!(library.root(), fs::canonicalize(&root).unwrap().as_path());
+
+    let notes = library.document("notes.txt").unwrap();
+    assert_eq!(notes.metadata.format, Format::Text);
+    assert_eq!(notes.metadata.size_bytes, 5);
+    assert_eq!(notes.metadata.sha256_hex(), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+    assert_eq!(notes.metadata.title.as_deref(), Some("hello"));
+    assert_eq!(notes.metadata.license, License::Unknown);
+    assert_eq!(notes.text(), "hello");
+
+    let markdown = library.document("readme.md").unwrap();
+    assert_eq!(markdown.metadata.format, Format::Markdown);
+    assert_eq!(markdown.metadata.title.as_deref(), Some("Title"));
+
+    let xml = library.document("data.xml").unwrap();
+    assert_eq!(xml.metadata.format, Format::Xml);
+    assert_eq!(xml.metadata.title.as_deref(), Some("XML Title"));
+    assert_eq!(xml.metadata.version.as_deref(), Some("2.0"));
+
+    let json = library.document("meta.json").unwrap();
+    assert_eq!(json.metadata.format, Format::Json);
+    assert_eq!(json.metadata.title.as_deref(), Some("JSON Title"));
+    assert_eq!(json.metadata.version.as_deref(), Some("1.2"));
+
+    assert!(library.document("sub/nested.md").is_some());
+    assert!(library.document(".hidden.txt").is_none());
+    assert!(library.document("profile.json").is_none());
+    assert!(library.skipped().iter().any(|entry| entry.relative_path == "ignored.pdf" && entry.reason == SkipReason::UnsupportedFormat));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn search_is_token_based_case_insensitive_and_bounded() {
+    let root = temp_dir("search");
+    write_text(&root, "orbit.md", "orbit propagation");
+    write_text(&root, "odm.md", "orbit determination");
+    write_text(&root, "attitude.md", "attitude propagation");
+    write_text(&root, "cjk.md", "标准 文档 检索");
+    let library = Library::mount(&root).unwrap();
+
+    let hits = library.search("orbit", 10);
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().all(|hit| hit.snippet.contains("orbit")));
+
+    let hits = library.search("PROPAGATION", 10);
+    assert_eq!(hits.len(), 2);
+
+    let hits = library.search("标", 10);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].relative_path, "cjk.md");
+
+    let hits = library.search("标准", 10);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].score >= 2);
+
+    assert!(library.search("", 10).is_empty());
+    assert!(library.search("missing-token", 10).is_empty());
+    assert!(library.search("orbit", 0).is_empty());
+    assert_eq!(library.search("orbit", 1).len(), 1);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rejects_path_escape_and_unknown_paths() {
+    let root = temp_dir("paths");
+    write_text(&root, "docs/a.txt", "a");
+    write_text(&root, "b.txt", "b");
+    let library = Library::mount(&root).unwrap();
+
+    assert!(library.document("docs/a.txt").is_some());
+    assert!(library.document("docs/../b.txt").is_none());
+    assert!(library.document("../b.txt").is_none());
+    assert!(library.document("/etc/passwd").is_none());
+    assert!(library.document("C:/Windows/win.ini").is_none());
+    assert!(library.document("").is_none());
+    assert!(library.citation("docs/a.txt", None).is_some());
+    assert!(library.citation("../b.txt", None).is_none());
+
+    let citation = library.citation("docs/a.txt", Some(7)).unwrap();
+    assert_eq!(citation.relative_path, "docs/a.txt");
+    assert_eq!(citation.page, Some(7));
+    assert_eq!(citation.sha256_hex.len(), 64);
+    assert!(!citation.license.is_redistributable());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn enforces_file_size_limit() {
+    let root = temp_dir("size");
+    write_text(&root, "small.txt", "1234");
+    write_text(&root, "large.txt", "12345");
+    let limits = Limits { max_file_bytes: 4, max_entries: 100, max_depth: 8 };
+    let library = Library::mount_with_limits(&root, limits).unwrap();
+
+    assert_eq!(library.stats().documents, 1);
+    assert!(library.document("small.txt").is_some());
+    assert!(library.document("large.txt").is_none());
+    assert!(
+        library
+            .skipped()
+            .iter()
+            .any(|entry| { entry.relative_path == "large.txt" && matches!(entry.reason, SkipReason::FileTooLarge { size: 5, limit: 4 }) })
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn enforces_entry_limit() {
+    let root = temp_dir("entries");
+    write_text(&root, "a.txt", "a");
+    write_text(&root, "b.txt", "b");
+    let limits = Limits { max_file_bytes: 1024, max_entries: 1, max_depth: 8 };
+    assert!(matches!(Library::mount_with_limits(&root, limits), Err(LibraryError::LimitExceeded { .. })));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn enforces_depth_limit() {
+    let root = temp_dir("depth");
+    write_text(&root, "top.txt", "top");
+    write_text(&root, "a/b.txt", "nested");
+    write_text(&root, "a/b/c.txt", "too deep");
+    let limits = Limits { max_file_bytes: 1024, max_entries: 100, max_depth: 1 };
+    let library = Library::mount_with_limits(&root, limits).unwrap();
+
+    assert!(library.document("top.txt").is_some());
+    assert!(library.document("a/b.txt").is_some());
+    assert!(library.document("a/b/c.txt").is_none());
+    assert!(library.skipped().iter().any(|entry| matches!(entry.reason, SkipReason::DepthLimit { limit: 1 })));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn skips_invalid_utf8_and_duplicate_content() {
+    let root = temp_dir("invalid");
+    write(&root, "bad.txt", &[0xff, 0xfe, 0x00]);
+    write_text(&root, "one.txt", "same content");
+    write_text(&root, "two.txt", "same content");
+    let library = Library::mount(&root).unwrap();
+
+    assert_eq!(library.stats().documents, 1);
+    assert!(library.document("one.txt").is_some() || library.document("two.txt").is_some());
+    assert!(library.skipped().iter().any(|entry| entry.reason == SkipReason::InvalidTextEncoding));
+    assert!(library.skipped().iter().any(|entry| matches!(entry.reason, SkipReason::Duplicate { .. })));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn lookup_by_sha256_works() {
+    let root = temp_dir("hash");
+    write_text(&root, "a.txt", "hello");
+    let library = Library::mount(&root).unwrap();
+    let doc = library.document("a.txt").unwrap();
+    let hex = doc.metadata.sha256_hex();
+    assert_eq!(library.document_by_sha256(&hex).unwrap().metadata.relative_path, "a.txt");
+    assert!(library.document_by_sha256("00").is_none());
+    assert!(library.document_by_sha256(&"z".repeat(64)).is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mount_requires_a_directory_and_existing_root() {
+    let root = temp_dir("mount");
+    let file = root.join("file.txt");
+    fs::write(&file, "x").unwrap();
+    assert!(matches!(Library::mount(&file), Err(LibraryError::NotDirectory { .. })));
+    assert!(matches!(Library::mount(root.join("missing")), Err(LibraryError::Io { .. })));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mount_does_not_modify_sources() {
+    let root = temp_dir("readonly");
+    write_text(&root, "a.txt", "content");
+    let before = fs::read(root.join("a.txt")).unwrap();
+    let library = Library::mount(&root).unwrap();
+    assert!(library.document("a.txt").is_some());
+    let after = fs::read(root.join("a.txt")).unwrap();
+    assert_eq!(before, after);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn symlinks_are_skipped() {
+    let root = temp_dir("symlink");
+    write_text(&root, "real.txt", "real");
+    let link = root.join("link.txt");
+    let target = root.join("real.txt");
+    if make_file_symlink(&target, &link) {
+        let library = Library::mount(&root).unwrap();
+        assert!(library.document("real.txt").is_some());
+        assert!(library.skipped().iter().any(|entry| entry.relative_path == "link.txt" && entry.reason == SkipReason::Symlink));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+fn make_file_symlink(target: &Path, link: &Path) -> bool {
+    std::os::unix::fs::symlink(target, link).is_ok()
+}
+
+#[cfg(windows)]
+fn make_file_symlink(target: &Path, link: &Path) -> bool {
+    std::os::windows::fs::symlink_file(target, link).is_ok()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn make_file_symlink(_target: &Path, _link: &Path) -> bool {
+    false
+}
+
+#[test]
+fn empty_directory_mounts_with_empty_index() {
+    let root = temp_dir("empty");
+    let library = Library::mount(&root).unwrap();
+    assert!(library.documents().is_empty());
+    assert!(library.skipped().is_empty());
+    assert_eq!(library.stats(), LibraryStats { documents: 0, skipped: 0, terms: 0 });
+    let _ = fs::remove_dir_all(&root);
+}

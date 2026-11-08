@@ -4,9 +4,11 @@
 //! bounds message size, element count, nesting depth and text size, decodes only the five XML
 //! entities plus numeric character references, and reports element paths on every error.
 //!
-//! Supported payloads: OPM, OMM, TDM and CDM core fields. TDM carries multiple segments with
-//! metadata, observation epochs, typed observation values and optional SIGMA; CDM carries the two
-//! objects, conjunction metadata and collision distance/speed/probability.
+//! Supported payloads: OPM, OMM, TDM, CDM, ADM (AEM/APM/ACM) and PRM core fields. TDM carries
+//! multiple segments with metadata, observation epochs, typed observation values and optional
+//! SIGMA; CDM carries the two objects, conjunction metadata and collision distance/speed/
+//! probability. AEM/ACM carry attitude segments and quaternion states, APM carries one attitude
+//! state with optional quaternion rates, and PRM carries pointing requests and attitude states.
 //!
 //! Unknown-element policy: structural and leaf elements outside the documented NDM subset are
 //! rejected with their element path. COMMENT elements are ignored. Optional standard elements that
@@ -18,7 +20,7 @@
 use std::collections::BTreeMap;
 
 use crate::FormatError;
-use crate::ccsds::{Cdm, Covariance, MAX_VALUE, Omm, Opm, StateVector, covariance_key, covariance_name};
+use crate::ccsds::{AdmSegment, Aem, Apm, AttitudeState, Cdm, Covariance, MAX_VALUE, Omm, Opm, Prm, StateVector, covariance_key, covariance_name};
 
 pub const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_XML_DEPTH: usize = 64;
@@ -380,14 +382,14 @@ fn optional_number(parent: &XmlElement, name: &str) -> Result<Option<f64>, Forma
 
 fn root_payload(root: &XmlElement) -> Result<(&XmlElement, &'static str), FormatError> {
     if root.name == "NDM" {
-        check_container(root, &["OPM", "OMM", "TDM", "CDM"])?;
+        check_container(root, &["OPM", "OMM", "TDM", "CDM", "AEM", "APM", "ACM", "PRM"])?;
         let mut payload = None;
         let mut kind = "";
         for child in &root.children {
             if child.name == "COMMENT" {
                 continue;
             }
-            if matches!(child.name.as_str(), "OPM" | "OMM" | "TDM" | "CDM") {
+            if matches!(child.name.as_str(), "OPM" | "OMM" | "TDM" | "CDM" | "AEM" | "APM" | "ACM" | "PRM") {
                 if payload.is_some() {
                     return Err(FormatError::Xml { path: root.path.clone(), message: "expected exactly one NDM payload".to_string() });
                 }
@@ -396,18 +398,26 @@ fn root_payload(root: &XmlElement) -> Result<(&XmlElement, &'static str), Format
                     "OPM" => "OPM",
                     "OMM" => "OMM",
                     "TDM" => "TDM",
-                    _ => "CDM",
+                    "CDM" => "CDM",
+                    "AEM" => "AEM",
+                    "APM" => "APM",
+                    "ACM" => "ACM",
+                    _ => "PRM",
                 };
             }
         }
         let payload = payload.ok_or_else(|| FormatError::Xml { path: root.path.clone(), message: "missing OPM or OMM payload".to_string() })?;
         Ok((payload, kind))
-    } else if matches!(root.name.as_str(), "OPM" | "OMM" | "TDM" | "CDM") {
+    } else if matches!(root.name.as_str(), "OPM" | "OMM" | "TDM" | "CDM" | "AEM" | "APM" | "ACM" | "PRM") {
         let kind = match root.name.as_str() {
             "OPM" => "OPM",
             "OMM" => "OMM",
             "TDM" => "TDM",
-            _ => "CDM",
+            "CDM" => "CDM",
+            "AEM" => "AEM",
+            "APM" => "APM",
+            "ACM" => "ACM",
+            _ => "PRM",
         };
         Ok((root, kind))
     } else {
@@ -856,6 +866,388 @@ pub fn write_cdm(cdm: &Cdm) -> String {
     write_cdm_xml(cdm)
 }
 
+fn parse_attitude_element(element: &XmlElement, fallback_epoch: Option<String>) -> Result<AttitudeState, FormatError> {
+    check_container(element, &["EPOCH", "Q1", "Q2", "Q3", "QC", "Q1_DOT", "Q2_DOT", "Q3_DOT", "QC_DOT"])?;
+    let epoch = match optional_text(element, "EPOCH")? {
+        Some(epoch) => epoch,
+        None => fallback_epoch.ok_or_else(|| FormatError::Xml { path: format!("{}/EPOCH", element.path), message: "missing EPOCH".to_string() })?,
+    };
+    let quaternion =
+        [required_number(element, "Q1")?, required_number(element, "Q2")?, required_number(element, "Q3")?, required_number(element, "QC")?];
+    let rate_keys = ["Q1_DOT", "Q2_DOT", "Q3_DOT", "QC_DOT"];
+    let any_rate = rate_keys.iter().any(|key| child(element, key).is_some());
+    let rates = if any_rate {
+        Some([
+            required_number(element, "Q1_DOT")?,
+            required_number(element, "Q2_DOT")?,
+            required_number(element, "Q3_DOT")?,
+            required_number(element, "QC_DOT")?,
+        ])
+    } else {
+        None
+    };
+    Ok(AttitudeState { epoch, quaternion, rates })
+}
+
+fn push_attitude_state(out: &mut String, indent: &str, state: &AttitudeState) {
+    let nested = format!("{indent}  ");
+    out.push_str(indent);
+    out.push_str("<attitudeState>\n");
+    push_leaf(out, &nested, "EPOCH", &state.epoch);
+    push_number(out, &nested, "Q1", state.quaternion[0]);
+    push_number(out, &nested, "Q2", state.quaternion[1]);
+    push_number(out, &nested, "Q3", state.quaternion[2]);
+    push_number(out, &nested, "QC", state.quaternion[3]);
+    if let Some(rates) = &state.rates {
+        let keys = ["Q1_DOT", "Q2_DOT", "Q3_DOT", "QC_DOT"];
+        for (key, value) in keys.iter().zip(rates.iter()) {
+            push_number(out, &nested, key, *value);
+        }
+    }
+    out.push_str(indent);
+    out.push_str("</attitudeState>\n");
+}
+
+fn parse_adm_segment(segment: &XmlElement) -> Result<AdmSegment, FormatError> {
+    check_container(segment, &["METADATA", "DATA"])?;
+    let metadata = required_child(segment, "METADATA")?;
+    check_container(
+        metadata,
+        &[
+            "OBJECT_NAME",
+            "OBJECT_ID",
+            "CENTER_NAME",
+            "REF_FRAME_A",
+            "REF_FRAME_B",
+            "TIME_SYSTEM",
+            "START_TIME",
+            "STOP_TIME",
+            "INTERPOLATION",
+            "INTERPOLATION_DEGREE",
+        ],
+    )?;
+    let object_name = required_text(metadata, "OBJECT_NAME")?;
+    let object_id = optional_text(metadata, "OBJECT_ID")?;
+    let center_name = required_text(metadata, "CENTER_NAME")?;
+    let ref_frame_a = required_text(metadata, "REF_FRAME_A")?;
+    let ref_frame_b = required_text(metadata, "REF_FRAME_B")?;
+    let time_system = required_text(metadata, "TIME_SYSTEM")?;
+    let start_time = required_text(metadata, "START_TIME")?;
+    let stop_time = required_text(metadata, "STOP_TIME")?;
+    let interpolation = optional_text(metadata, "INTERPOLATION")?;
+    let interpolation_degree = match child(metadata, "INTERPOLATION_DEGREE") {
+        Some(element) => {
+            let number = number_value(element)?;
+            if number < 0.0 || number > 64.0 || number.fract() != 0.0 {
+                return Err(FormatError::Xml { path: element.path.clone(), message: "expected an integer in 0..=64".to_string() });
+            }
+            Some(number as u32)
+        }
+        None => None,
+    };
+    let data = required_child(segment, "DATA")?;
+    check_container(data, &["ATTITUDESTATE"])?;
+    let mut states = Vec::new();
+    for state in data.children.iter().filter(|child| child.name == "ATTITUDESTATE") {
+        states.push(parse_attitude_element(state, None)?);
+    }
+    if states.is_empty() {
+        return Err(FormatError::Xml { path: data.path.clone(), message: "ADM segment has no attitude states".to_string() });
+    }
+    Ok(AdmSegment {
+        object_name,
+        object_id,
+        center_name,
+        ref_frame_a,
+        ref_frame_b,
+        time_system,
+        start_time,
+        stop_time,
+        interpolation,
+        interpolation_degree,
+        states,
+        extra: Vec::new(),
+    })
+}
+
+fn parse_adm_xml(text: &str, expected: &str) -> Result<Aem, FormatError> {
+    let root = parse_document(text)?;
+    let (payload, kind) = root_payload(&root)?;
+    if kind != expected {
+        return Err(FormatError::Xml { path: payload.path.clone(), message: format!("expected {expected} payload") });
+    }
+    let version = version_value(&root, payload, kind)?;
+    check_container(payload, &["HEADER", "BODY"])?;
+    let header = required_child(payload, "HEADER")?;
+    check_container(header, &["CREATION_DATE", "ORIGINATOR", "MESSAGE_ID"])?;
+    let creation_date = required_text(header, "CREATION_DATE")?;
+    let originator = required_text(header, "ORIGINATOR")?;
+    let body = required_child(payload, "BODY")?;
+    check_container(body, &["SEGMENT"])?;
+    let mut segments = Vec::new();
+    for segment in body.children.iter().filter(|child| child.name == "SEGMENT") {
+        segments.push(parse_adm_segment(segment)?);
+    }
+    if segments.is_empty() {
+        return Err(FormatError::Xml { path: body.path.clone(), message: "ADM has no segments".to_string() });
+    }
+    Ok(Aem { version, creation_date, originator, segments, extra: Vec::new() })
+}
+
+pub fn parse_aem_xml(text: &str) -> Result<Aem, FormatError> {
+    parse_adm_xml(text, "AEM")
+}
+
+pub fn parse_acm_xml(text: &str) -> Result<Aem, FormatError> {
+    parse_adm_xml(text, "ACM")
+}
+
+pub fn parse_apm_xml(text: &str) -> Result<Apm, FormatError> {
+    let root = parse_document(text)?;
+    let (payload, kind) = root_payload(&root)?;
+    if kind != "APM" {
+        return Err(FormatError::Xml { path: payload.path.clone(), message: "expected APM payload".to_string() });
+    }
+    let version = version_value(&root, payload, kind)?;
+    check_container(payload, &["HEADER", "BODY"])?;
+    let header = required_child(payload, "HEADER")?;
+    check_container(header, &["CREATION_DATE", "ORIGINATOR", "MESSAGE_ID"])?;
+    let creation_date = required_text(header, "CREATION_DATE")?;
+    let originator = required_text(header, "ORIGINATOR")?;
+    let body = required_child(payload, "BODY")?;
+    check_container(body, &["SEGMENT"])?;
+    let segment = required_child(body, "SEGMENT")?;
+    check_container(segment, &["METADATA", "DATA"])?;
+    let metadata = required_child(segment, "METADATA")?;
+    check_container(metadata, &["OBJECT_NAME", "OBJECT_ID", "CENTER_NAME", "REF_FRAME_A", "REF_FRAME_B", "TIME_SYSTEM", "EPOCH"])?;
+    let object_name = required_text(metadata, "OBJECT_NAME")?;
+    let object_id = optional_text(metadata, "OBJECT_ID")?;
+    let center_name = required_text(metadata, "CENTER_NAME")?;
+    let ref_frame_a = required_text(metadata, "REF_FRAME_A")?;
+    let ref_frame_b = required_text(metadata, "REF_FRAME_B")?;
+    let time_system = required_text(metadata, "TIME_SYSTEM")?;
+    let metadata_epoch = optional_text(metadata, "EPOCH")?;
+    let data = required_child(segment, "DATA")?;
+    check_container(data, &["ATTITUDESTATE"])?;
+    let state_element = required_child(data, "ATTITUDESTATE")?;
+    let state = parse_attitude_element(state_element, metadata_epoch)?;
+    Ok(Apm {
+        version,
+        creation_date,
+        originator,
+        object_name,
+        object_id,
+        center_name,
+        ref_frame_a,
+        ref_frame_b,
+        time_system,
+        epoch: state.epoch,
+        quaternion: state.quaternion,
+        rates: state.rates,
+        extra: Vec::new(),
+    })
+}
+
+pub fn parse_prm_xml(text: &str) -> Result<Prm, FormatError> {
+    let root = parse_document(text)?;
+    let (payload, kind) = root_payload(&root)?;
+    if kind != "PRM" {
+        return Err(FormatError::Xml { path: payload.path.clone(), message: "expected PRM payload".to_string() });
+    }
+    let version = version_value(&root, payload, kind)?;
+    check_container(payload, &["HEADER", "BODY"])?;
+    let header = required_child(payload, "HEADER")?;
+    check_container(header, &["CREATION_DATE", "ORIGINATOR", "MESSAGE_ID"])?;
+    let creation_date = required_text(header, "CREATION_DATE")?;
+    let originator = required_text(header, "ORIGINATOR")?;
+    let body = required_child(payload, "BODY")?;
+    check_container(body, &["SEGMENT"])?;
+    let segment = required_child(body, "SEGMENT")?;
+    check_container(segment, &["METADATA", "DATA"])?;
+    let metadata = required_child(segment, "METADATA")?;
+    check_container(
+        metadata,
+        &["OBJECT_NAME", "OBJECT_ID", "CENTER_NAME", "REF_FRAME", "TIME_SYSTEM", "START_TIME", "STOP_TIME", "REQUEST_ID", "PRIORITY"],
+    )?;
+    let object_name = required_text(metadata, "OBJECT_NAME")?;
+    let object_id = optional_text(metadata, "OBJECT_ID")?;
+    let center_name = required_text(metadata, "CENTER_NAME")?;
+    let ref_frame = required_text(metadata, "REF_FRAME")?;
+    let time_system = required_text(metadata, "TIME_SYSTEM")?;
+    let start_time = required_text(metadata, "START_TIME")?;
+    let stop_time = required_text(metadata, "STOP_TIME")?;
+    let request_id = optional_text(metadata, "REQUEST_ID")?;
+    let priority = match child(metadata, "PRIORITY") {
+        Some(element) => {
+            let number = number_value(element)?;
+            if number < 0.0 || number > 255.0 || number.fract() != 0.0 {
+                return Err(FormatError::Xml { path: element.path.clone(), message: "expected an integer in 0..=255".to_string() });
+            }
+            Some(number as u32)
+        }
+        None => None,
+    };
+    let data = required_child(segment, "DATA")?;
+    check_container(data, &["ATTITUDESTATE", "POINTINGSTATE"])?;
+    let mut states = Vec::new();
+    for state in data.children.iter().filter(|child| child.name == "ATTITUDESTATE" || child.name == "POINTINGSTATE") {
+        states.push(parse_attitude_element(state, None)?);
+    }
+    if states.is_empty() {
+        return Err(FormatError::Xml { path: data.path.clone(), message: "PRM has no pointing states".to_string() });
+    }
+    Ok(Prm {
+        version,
+        creation_date,
+        originator,
+        object_name,
+        object_id,
+        center_name,
+        ref_frame,
+        time_system,
+        start_time,
+        stop_time,
+        request_id,
+        priority,
+        states,
+        extra: Vec::new(),
+    })
+}
+
+fn write_adm_xml(payload_name: &str, adm: &Aem) -> String {
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n  <");
+    out.push_str(payload_name);
+    out.push_str(" version=\"");
+    out.push_str(&escape_attribute(&adm.version));
+    out.push_str("\">\n    <header>\n");
+    push_leaf(&mut out, "      ", "CREATION_DATE", &adm.creation_date);
+    push_leaf(&mut out, "      ", "ORIGINATOR", &adm.originator);
+    out.push_str("    </header>\n    <body>\n");
+    for segment in &adm.segments {
+        out.push_str("      <segment>\n        <metadata>\n");
+        push_leaf(&mut out, "          ", "OBJECT_NAME", &segment.object_name);
+        if let Some(object_id) = &segment.object_id {
+            push_leaf(&mut out, "          ", "OBJECT_ID", object_id);
+        }
+        push_leaf(&mut out, "          ", "CENTER_NAME", &segment.center_name);
+        push_leaf(&mut out, "          ", "REF_FRAME_A", &segment.ref_frame_a);
+        push_leaf(&mut out, "          ", "REF_FRAME_B", &segment.ref_frame_b);
+        push_leaf(&mut out, "          ", "TIME_SYSTEM", &segment.time_system);
+        push_leaf(&mut out, "          ", "START_TIME", &segment.start_time);
+        push_leaf(&mut out, "          ", "STOP_TIME", &segment.stop_time);
+        if let Some(interpolation) = &segment.interpolation {
+            push_leaf(&mut out, "          ", "INTERPOLATION", interpolation);
+        }
+        if let Some(degree) = segment.interpolation_degree {
+            push_leaf(&mut out, "          ", "INTERPOLATION_DEGREE", &degree.to_string());
+        }
+        out.push_str("        </metadata>\n        <data>\n");
+        for state in &segment.states {
+            push_attitude_state(&mut out, "          ", state);
+        }
+        out.push_str("        </data>\n      </segment>\n");
+    }
+    out.push_str("    </body>\n  </");
+    out.push_str(payload_name);
+    out.push_str(">\n</ndm>\n");
+    out
+}
+
+pub fn write_aem_xml(aem: &Aem) -> String {
+    write_adm_xml("aem", aem)
+}
+
+pub fn write_acm_xml(acm: &Aem) -> String {
+    write_adm_xml("acm", acm)
+}
+
+pub fn write_apm_xml(apm: &Apm) -> String {
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n  <apm version=\"");
+    out.push_str(&escape_attribute(&apm.version));
+    out.push_str("\">\n    <header>\n");
+    push_leaf(&mut out, "      ", "CREATION_DATE", &apm.creation_date);
+    push_leaf(&mut out, "      ", "ORIGINATOR", &apm.originator);
+    out.push_str("    </header>\n    <body>\n      <segment>\n        <metadata>\n");
+    push_leaf(&mut out, "          ", "OBJECT_NAME", &apm.object_name);
+    if let Some(object_id) = &apm.object_id {
+        push_leaf(&mut out, "          ", "OBJECT_ID", object_id);
+    }
+    push_leaf(&mut out, "          ", "CENTER_NAME", &apm.center_name);
+    push_leaf(&mut out, "          ", "REF_FRAME_A", &apm.ref_frame_a);
+    push_leaf(&mut out, "          ", "REF_FRAME_B", &apm.ref_frame_b);
+    push_leaf(&mut out, "          ", "TIME_SYSTEM", &apm.time_system);
+    out.push_str("        </metadata>\n        <data>\n");
+    let state = AttitudeState { epoch: apm.epoch.clone(), quaternion: apm.quaternion, rates: apm.rates };
+    push_attitude_state(&mut out, "          ", &state);
+    out.push_str("        </data>\n      </segment>\n    </body>\n  </apm>\n</ndm>\n");
+    out
+}
+
+pub fn write_prm_xml(prm: &Prm) -> String {
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n  <prm version=\"");
+    out.push_str(&escape_attribute(&prm.version));
+    out.push_str("\">\n    <header>\n");
+    push_leaf(&mut out, "      ", "CREATION_DATE", &prm.creation_date);
+    push_leaf(&mut out, "      ", "ORIGINATOR", &prm.originator);
+    out.push_str("    </header>\n    <body>\n      <segment>\n        <metadata>\n");
+    push_leaf(&mut out, "          ", "OBJECT_NAME", &prm.object_name);
+    if let Some(object_id) = &prm.object_id {
+        push_leaf(&mut out, "          ", "OBJECT_ID", object_id);
+    }
+    push_leaf(&mut out, "          ", "CENTER_NAME", &prm.center_name);
+    push_leaf(&mut out, "          ", "REF_FRAME", &prm.ref_frame);
+    push_leaf(&mut out, "          ", "TIME_SYSTEM", &prm.time_system);
+    push_leaf(&mut out, "          ", "START_TIME", &prm.start_time);
+    push_leaf(&mut out, "          ", "STOP_TIME", &prm.stop_time);
+    if let Some(request_id) = &prm.request_id {
+        push_leaf(&mut out, "          ", "REQUEST_ID", request_id);
+    }
+    if let Some(priority) = prm.priority {
+        push_leaf(&mut out, "          ", "PRIORITY", &priority.to_string());
+    }
+    out.push_str("        </metadata>\n        <data>\n");
+    for state in &prm.states {
+        push_attitude_state(&mut out, "          ", state);
+    }
+    out.push_str("        </data>\n      </segment>\n    </body>\n  </prm>\n</ndm>\n");
+    out
+}
+
+pub fn parse_aem(text: &str) -> Result<Aem, FormatError> {
+    parse_aem_xml(text)
+}
+
+pub fn write_aem(aem: &Aem) -> String {
+    write_aem_xml(aem)
+}
+
+pub fn parse_acm(text: &str) -> Result<Aem, FormatError> {
+    parse_acm_xml(text)
+}
+
+pub fn write_acm(acm: &Aem) -> String {
+    write_acm_xml(acm)
+}
+
+pub fn parse_apm(text: &str) -> Result<Apm, FormatError> {
+    parse_apm_xml(text)
+}
+
+pub fn write_apm(apm: &Apm) -> String {
+    write_apm_xml(apm)
+}
+
+pub fn parse_prm(text: &str) -> Result<Prm, FormatError> {
+    parse_prm_xml(text)
+}
+
+pub fn write_prm(prm: &Prm) -> String {
+    write_prm_xml(prm)
+}
+
 fn escape_text(value: &str) -> String {
     value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -1119,5 +1511,80 @@ mod tdm_cdm_tests {
         assert!(matches!(parse_cdm_xml(&"x".repeat(MAX_XML_BYTES + 1)), Err(FormatError::TooLarge)));
         let deep = "<?xml version=\"1.0\"?><a>".to_string() + &"<b>".repeat(MAX_XML_DEPTH + 2);
         assert!(matches!(parse_tdm_xml(&deep), Err(FormatError::Xml { .. })));
+    }
+}
+
+#[cfg(test)]
+mod adm_prm_tests {
+    use super::*;
+
+    const AEM: &str = "<?xml version=\"1.0\"?>\n<ndm>\n  <aem version=\"2.0\">\n    <header><CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE><ORIGINATOR>TEST</ORIGINATOR></header>\n    <body>\n      <segment>\n        <metadata>\n          <OBJECT_NAME>SAT-A</OBJECT_NAME>\n          <OBJECT_ID>2026-001A</OBJECT_ID>\n          <CENTER_NAME>EARTH</CENTER_NAME>\n          <REF_FRAME_A>ICRF</REF_FRAME_A>\n          <REF_FRAME_B>SC_BODY</REF_FRAME_B>\n          <TIME_SYSTEM>UTC</TIME_SYSTEM>\n          <START_TIME>2026-01-01T00:00:00Z</START_TIME>\n          <STOP_TIME>2026-01-01T00:01:00Z</STOP_TIME>\n          <INTERPOLATION>LAGRANGE</INTERPOLATION>\n          <INTERPOLATION_DEGREE>3</INTERPOLATION_DEGREE>\n        </metadata>\n        <data>\n          <attitudeState>\n            <EPOCH>2026-01-01T00:00:00Z</EPOCH>\n            <Q1>0.0</Q1><Q2>0.0</Q2><Q3>0.0</Q3><QC>1.0</QC>\n            <Q1_DOT>0.1</Q1_DOT><Q2_DOT>0.2</Q2_DOT><Q3_DOT>0.3</Q3_DOT><QC_DOT>0.4</QC_DOT>\n          </attitudeState>\n          <attitudeState>\n            <EPOCH>2026-01-01T00:00:30Z</EPOCH>\n            <Q1>0.0</Q1><Q2>0.0</Q2><Q3>0.0</Q3><QC>1.0</QC>\n          </attitudeState>\n        </data>\n      </segment>\n    </body>\n  </aem>\n</ndm>\n";
+
+    const APM: &str = "<?xml version=\"1.0\"?>\n<ndm>\n  <apm version=\"2.0\">\n    <header><CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE><ORIGINATOR>TEST</ORIGINATOR></header>\n    <body><segment>\n      <metadata>\n        <OBJECT_NAME>SAT-A</OBJECT_NAME>\n        <CENTER_NAME>EARTH</CENTER_NAME>\n        <REF_FRAME_A>ICRF</REF_FRAME_A>\n        <REF_FRAME_B>SC_BODY</REF_FRAME_B>\n        <TIME_SYSTEM>UTC</TIME_SYSTEM>\n        <EPOCH>2026-01-01T00:00:00Z</EPOCH>\n      </metadata>\n      <data>\n        <attitudeState>\n          <EPOCH>2026-01-01T00:00:00Z</EPOCH>\n          <Q1>0.0</Q1><Q2>0.0</Q2><Q3>0.0</Q3><QC>1.0</QC>\n        </attitudeState>\n      </data>\n    </segment></body>\n  </apm>\n</ndm>\n";
+
+    const PRM: &str = "<?xml version=\"1.0\"?>\n<ndm>\n  <prm version=\"1.0\">\n    <header><CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE><ORIGINATOR>TEST</ORIGINATOR></header>\n    <body><segment>\n      <metadata>\n        <OBJECT_NAME>SAT-A</OBJECT_NAME>\n        <CENTER_NAME>EARTH</CENTER_NAME>\n        <REF_FRAME>ICRF</REF_FRAME>\n        <TIME_SYSTEM>UTC</TIME_SYSTEM>\n        <START_TIME>2026-01-01T00:00:00Z</START_TIME>\n        <STOP_TIME>2026-01-01T00:01:00Z</STOP_TIME>\n        <REQUEST_ID>REQ-1</REQUEST_ID>\n        <PRIORITY>7</PRIORITY>\n      </metadata>\n      <data>\n        <pointingState>\n          <EPOCH>2026-01-01T00:00:00Z</EPOCH>\n          <Q1>0.0</Q1><Q2>0.0</Q2><Q3>0.0</Q3><QC>1.0</QC>\n        </pointingState>\n        <attitudeState>\n          <EPOCH>2026-01-01T00:00:30Z</EPOCH>\n          <Q1>0.0</Q1><Q2>0.0</Q2><Q3>0.0</Q3><QC>1.0</QC>\n        </attitudeState>\n      </data>\n    </segment></body>\n  </prm>\n</ndm>\n";
+
+    #[test]
+    fn aem_and_acm_round_trip() {
+        let aem = parse_aem_xml(AEM).unwrap();
+        assert_eq!(aem.segments.len(), 1);
+        assert_eq!(aem.segments[0].states.len(), 2);
+        assert_eq!(aem.segments[0].states[0].rates, Some([0.1, 0.2, 0.3, 0.4]));
+        assert!(aem.segments[0].states[1].rates.is_none());
+        assert_eq!(aem.segments[0].interpolation_degree, Some(3));
+        let text = write_aem_xml(&aem);
+        assert_eq!(text, write_aem_xml(&aem));
+        assert_eq!(parse_aem_xml(&text).unwrap(), aem);
+
+        let acm_text = AEM.replacen("<aem", "<acm", 1).replacen("</aem>", "</acm>", 1);
+        let acm = parse_acm_xml(&acm_text).unwrap();
+        assert_eq!(parse_acm_xml(&write_acm_xml(&acm)).unwrap(), acm);
+    }
+
+    #[test]
+    fn apm_round_trip_with_metadata_epoch() {
+        let apm = parse_apm_xml(APM).unwrap();
+        assert_eq!(apm.object_name, "SAT-A");
+        assert_eq!(apm.epoch, "2026-01-01T00:00:00Z");
+        assert_eq!(apm.quaternion, [0.0, 0.0, 0.0, 1.0]);
+        assert!(apm.rates.is_none());
+        let text = write_apm_xml(&apm);
+        assert_eq!(parse_apm_xml(&text).unwrap(), apm);
+    }
+
+    #[test]
+    fn prm_round_trip_with_pointing_state() {
+        let prm = parse_prm_xml(PRM).unwrap();
+        assert_eq!(prm.request_id.as_deref(), Some("REQ-1"));
+        assert_eq!(prm.priority, Some(7));
+        assert_eq!(prm.states.len(), 2);
+        let text = write_prm_xml(&prm);
+        assert_eq!(text, write_prm_xml(&prm));
+        assert_eq!(parse_prm_xml(&text).unwrap(), prm);
+    }
+
+    #[test]
+    fn adm_prm_errors_report_paths() {
+        let unknown = AEM.replace("<OBJECT_NAME>SAT-A</OBJECT_NAME>", "<OBJECT_NAME>SAT-A</OBJECT_NAME><BOGUS>1</BOGUS>");
+        assert!(matches!(parse_aem_xml(&unknown), Err(FormatError::Xml { path, .. }) if path.ends_with("/METADATA/BOGUS")));
+        let missing_q = AEM.replace("<QC>1.0</QC>", "");
+        assert!(matches!(parse_aem_xml(&missing_q), Err(FormatError::Xml { path, .. }) if path.ends_with("/ATTITUDESTATE/QC")));
+        let partial_rates = AEM.replace("<Q2_DOT>0.2</Q2_DOT>", "");
+        assert!(matches!(parse_aem_xml(&partial_rates), Err(FormatError::Xml { path, .. }) if path.ends_with("/ATTITUDESTATE/Q2_DOT")));
+        let bad_degree = AEM.replace("<INTERPOLATION_DEGREE>3</INTERPOLATION_DEGREE>", "<INTERPOLATION_DEGREE>7.5</INTERPOLATION_DEGREE>");
+        assert!(matches!(parse_aem_xml(&bad_degree), Err(FormatError::Xml { path, .. }) if path.ends_with("/METADATA/INTERPOLATION_DEGREE")));
+        let bad_priority = PRM.replace("<PRIORITY>7</PRIORITY>", "<PRIORITY>300</PRIORITY>");
+        assert!(matches!(parse_prm_xml(&bad_priority), Err(FormatError::Xml { path, .. }) if path.ends_with("/METADATA/PRIORITY")));
+        let missing_object = APM.replace("<OBJECT_NAME>SAT-A</OBJECT_NAME>", "");
+        assert!(matches!(parse_apm_xml(&missing_object), Err(FormatError::Xml { path, .. }) if path.ends_with("/METADATA/OBJECT_NAME")));
+    }
+
+    #[test]
+    fn root_and_limits_are_reused() {
+        let direct = AEM.replace("<ndm>\n  <aem", "<aem").replace("</aem>\n</ndm>", "</aem>");
+        assert!(parse_aem_xml(&direct).is_ok());
+        assert!(matches!(parse_aem_xml(&"x".repeat(MAX_XML_BYTES + 1)), Err(FormatError::TooLarge)));
+        let deep = "<?xml version=\"1.0\"?><a>".to_string() + &"<b>".repeat(MAX_XML_DEPTH + 2);
+        assert!(matches!(parse_prm_xml(&deep), Err(FormatError::Xml { .. })));
     }
 }

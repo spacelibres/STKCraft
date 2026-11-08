@@ -517,8 +517,8 @@ impl BinaryPck {
     }
 
     fn evaluate(&self, segment: &PckSegment, et: f64) -> Result<PckState, SpiceError> {
-        if segment.data_type != 2 {
-            return Err(SpiceError::Unsupported("only binary PCK type 2 is implemented"));
+        if segment.data_type != 2 && segment.data_type != 3 {
+            return Err(SpiceError::Unsupported("only binary PCK types 2 and 3 are implemented"));
         }
         let total = (segment.end_word - segment.begin_word + 1) as usize;
         if total < 8 {
@@ -531,7 +531,7 @@ impl BinaryPck {
         let n = word(total - 1)?;
         if !rsize.is_finite()
             || rsize.fract() != 0.0
-            || rsize < 5.0
+            || rsize < if segment.data_type == 2 { 5.0 } else { 8.0 }
             || !n.is_finite()
             || n.fract() != 0.0
             || n <= 0.0
@@ -543,7 +543,8 @@ impl BinaryPck {
         }
         let rsize = rsize as usize;
         let n = n as usize;
-        if rsize + 4 > total || rsize.checked_mul(n).is_none_or(|records| records + 4 > total) || (rsize - 2) % 3 != 0 {
+        let groups = if segment.data_type == 2 { 3 } else { 6 };
+        if rsize.checked_mul(n).is_none_or(|records| records + 4 > total) || (rsize - 2) % groups != 0 {
             return Err(SpiceError::Malformed("binary PCK record layout is invalid"));
         }
         let index = ((et - init) / intlen).floor();
@@ -561,13 +562,23 @@ impl BinaryPck {
         if !(-1.0 - 1e-9..=1.0 + 1e-9).contains(&tau) {
             return Err(SpiceError::OutOfRange);
         }
-        let per_coordinate = (rsize - 2) / 3;
+        let per_coordinate = (rsize - 2) / groups;
         let ra = chebyshev(&word, record + 2, per_coordinate, tau)?;
         let dec = chebyshev(&word, record + 2 + per_coordinate, per_coordinate, tau)?;
         let w = chebyshev(&word, record + 2 + 2 * per_coordinate, per_coordinate, tau)?;
-        let dra = chebyshev_derivative(&word, record + 2, per_coordinate, tau)? / radius;
-        let ddec = chebyshev_derivative(&word, record + 2 + per_coordinate, per_coordinate, tau)? / radius;
-        let dw = chebyshev_derivative(&word, record + 2 + 2 * per_coordinate, per_coordinate, tau)? / radius;
+        let (dra, ddec, dw) = if segment.data_type == 2 {
+            (
+                chebyshev_derivative(&word, record + 2, per_coordinate, tau)? / radius,
+                chebyshev_derivative(&word, record + 2 + per_coordinate, per_coordinate, tau)? / radius,
+                chebyshev_derivative(&word, record + 2 + 2 * per_coordinate, per_coordinate, tau)? / radius,
+            )
+        } else {
+            (
+                chebyshev(&word, record + 2 + 3 * per_coordinate, per_coordinate, tau)?,
+                chebyshev(&word, record + 2 + 4 * per_coordinate, per_coordinate, tau)?,
+                chebyshev(&word, record + 2 + 5 * per_coordinate, per_coordinate, tau)?,
+            )
+        };
         let angles = [ra.to_radians(), dec.to_radians(), w.to_radians()];
         Ok(PckState {
             quaternion: euler_to_quaternion(angles[0], angles[1], angles[2]),
@@ -1264,6 +1275,25 @@ mod tests {
     }
 
     #[test]
+    fn binary_pck_type3_angles_and_rates() {
+        let mut data = vec![0.0, 1000.0];
+        data.extend([10.0, 0.0]);
+        data.extend([20.0, 0.0]);
+        data.extend([30.0, 0.0]);
+        data.extend([1.0, 0.0]);
+        data.extend([2.0, 0.0]);
+        data.extend([3.0, 0.0]);
+        data.extend([-1000.0, 2000.0, 14.0, 1.0]);
+        let bytes = build_daf(b"DAF/PCK ", 5, &[31008, 1, 3], &data, -2000.0, 2000.0);
+        let pck = BinaryPck::parse(bytes).unwrap();
+        let state = pck.orientation_at(31008, 1, 0.0).unwrap();
+        assert!((state.euler_angles_rad[0] - 10.0_f64.to_radians()).abs() < 1e-12);
+        assert!((state.euler_rates_rad_s[0] - 1.0_f64.to_radians()).abs() < 1e-12);
+        assert!((state.euler_rates_rad_s[2] - 3.0_f64.to_radians()).abs() < 1e-12);
+        assert!(pck.orientation_at(31008, 1, 10_000.0).is_err());
+    }
+
+    #[test]
     fn binary_pck_rejects_corrupt() {
         let data = [0.0, 1000.0, 10.0, 20.0, 30.0, 0.0, 2000.0, 5.0, 1.0];
         let mut bytes = build_daf(b"DAF/PCK ", 5, &[31008, 1, 2], &data, -2000.0, 2000.0);
@@ -1298,11 +1328,13 @@ mod tests {
         }
         let pck = BinaryPck::from_path(path).unwrap();
         assert!(!pck.segments().is_empty());
-        let segment = pck.segments()[0];
-        let middle = 0.5 * (segment.start_et + segment.stop_et);
-        let state = pck.orientation_at(segment.body, segment.frame, middle).unwrap();
-        let norm = state.quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
-        assert!((norm - 1.0).abs() < 1e-9);
+        for segment in pck.segments() {
+            let middle = 0.5 * (segment.start_et + segment.stop_et);
+            let state = pck.orientation_at(segment.body, segment.frame, middle).unwrap();
+            let norm = state.quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
+            assert!((norm - 1.0).abs() < 1e-9);
+            assert_eq!(state.frame, segment.frame);
+        }
     }
 
     #[test]
