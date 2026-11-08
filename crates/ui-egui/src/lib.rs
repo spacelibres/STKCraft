@@ -3106,7 +3106,7 @@ impl StkApp {
                     // Wheel up means zoom in; the backend reports content movement, so invert.
                     // One notch is a gentle 1.4^0.5 (~18%) instead of a huge jump.
                     self.camera.zoom_by(-self.zoom_scroll.signum() * 0.5);
-                    self.camera.zoom = self.camera.zoom.clamp(0.05, 20.0);
+                    self.camera.zoom = self.camera.zoom.clamp(0.05, 6.0);
                     self.zoom_scroll = 0.0;
                 }
             }
