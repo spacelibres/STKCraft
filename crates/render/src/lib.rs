@@ -2433,10 +2433,34 @@ fn add_access_timeline(scene: &mut Scene, access: &AccessOverlay, minutes: f64, 
 }
 
 /// Convert a latitude/longitude pair (radians) into equirectangular map pixels.
+/// Letterboxed 2:1 equirectangular map viewport inside the canvas.
+pub fn map_viewport(width: u32, height: u32) -> (f32, f32, f32, f32) {
+    let w = f64::from(width);
+    let h = f64::from(height);
+    let (map_w, map_h) = if w > 2.0 * h { (2.0 * h, h) } else { (w, w * 0.5) };
+    (((w - map_w) * 0.5) as f32, ((h - map_h) * 0.5) as f32, map_w as f32, map_h as f32)
+}
+
 pub fn map_position(lat: f64, lon: f64, width: u32, height: u32) -> (f32, f32) {
-    let x = (lon / (2.0 * std::f64::consts::PI) + 0.5) * f64::from(width);
-    let y = (0.5 - lat / std::f64::consts::PI) * f64::from(height);
-    (x as f32, y as f32)
+    let (ox, oy, map_w, map_h) = map_viewport(width, height);
+    let x = ox + (lon / (2.0 * std::f64::consts::PI) + 0.5) as f32 * map_w;
+    let y = oy + (0.5 - lat / std::f64::consts::PI) as f32 * map_h;
+    (x, y)
+}
+
+/// Equirectangular Earth background for the 2D map, decoded once.
+fn map_background(width: u32, height: u32) -> Option<SceneImage> {
+    static MAP_RGBA: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    let rgba = MAP_RGBA
+        .get_or_init(|| {
+            let bytes = textures::texture_bytes("assets/textures/earth.jpg")?;
+            let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+            let resized = image::imageops::resize(&image, 1024, 512, image::imageops::FilterType::Triangle);
+            Some(resized.into_raw())
+        })
+        .as_ref()?;
+    let (x, y, w, h) = map_viewport(width, height);
+    Some(SceneImage { x, y, width: w, height: h, image_width: 1024, image_height: 512, rgba: rgba.clone(), background: true })
 }
 
 /// Build a 2D ground-track scene (equirectangular) with a 15-degree graticule.
@@ -2510,6 +2534,9 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
 /// Build the 2D map with selection highlighting and label layout options.
 pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, height: u32, options: &SceneOptions) -> Scene {
     let mut scene = Scene::default();
+    if let Some(background) = map_background(width, height) {
+        scene.images.push(background);
+    }
     let tai = time_at(scenario, minutes);
     let sun_ecef = ephem_geocentric(BodyId::Sun, tai)
         .and_then(|position| {
@@ -2525,11 +2552,7 @@ pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, hei
                 let normal = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
                 let night = normal.dot(sun) < 0.0;
                 let point = map_position(lat, lon, width, height);
-                if let Some((previous_point, previous_night)) = previous {
-                    if night && previous_night {
-                        scene.lines.push(Line { points: vec![previous_point, point], color: [7, 12, 20], width: 2.0 });
-                    }
-                }
+                let _ = (previous, night);
                 previous = Some((point, night));
             }
         }
@@ -2555,16 +2578,18 @@ pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, hei
     }
     for lon_deg in (0..360).step_by(15) {
         let (x, _) = map_position(0.0, f64::from(lon_deg).to_radians(), width, height);
+        let (_, oy, _, mh) = map_viewport(width, height);
         let color = if lon_deg == 0 { [54, 132, 186] } else { [26, 42, 58] };
-        scene.lines.push(Line { points: vec![(x, 0.0), (x, height as f32)], color, width: if lon_deg == 0 { 1.4 } else { 1.0 } });
+        scene.lines.push(Line { points: vec![(x, oy), (x, oy + mh)], color, width: if lon_deg == 0 { 1.4 } else { 1.0 } });
         if lon_deg % 60 == 0 {
             scene.labels.push(Label { x: x + 3.0, y: height as f32 - 4.0, text: format!("{lon_deg}E"), color: [90, 120, 145] });
         }
     }
     for lat_deg in (-75..=75).step_by(15) {
         let (_, y) = map_position(f64::from(lat_deg).to_radians(), 0.0, width, height);
+        let (ox, _, mw, _) = map_viewport(width, height);
         let color = if lat_deg == 0 { [54, 132, 186] } else { [26, 42, 58] };
-        scene.lines.push(Line { points: vec![(0.0, y), (width as f32, y)], color, width: if lat_deg == 0 { 1.4 } else { 1.0 } });
+        scene.lines.push(Line { points: vec![(ox, y), (ox + mw, y)], color, width: if lat_deg == 0 { 1.4 } else { 1.0 } });
         if lat_deg % 30 == 0 {
             scene.labels.push(Label { x: 3.0, y, text: format!("{lat_deg}N"), color: [90, 120, 145] });
         }
@@ -2966,6 +2991,16 @@ mod tests {
         assert!(camera.pitch <= 1.45 + f32::EPSILON && camera.pitch >= -1.45 - f32::EPSILON);
         camera.reset();
         assert_eq!(camera, Camera::default());
+    }
+
+    #[test]
+    fn map_has_earth_background_image() {
+        let scenario = Scenario::sample();
+        let map = build_map(&scenario, 0.0, 800, 400);
+        let background = map.images.iter().find(|image| image.background).expect("map background");
+        assert_eq!((background.width, background.height), (800.0, 400.0));
+        assert_eq!((background.image_width, background.image_height), (1024, 512));
+        assert_eq!(background.rgba.len(), 1024 * 512 * 4);
     }
 
     #[test]

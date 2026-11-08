@@ -1158,6 +1158,8 @@ impl StkApp {
                     app.view = View::Globe;
                     app.selected = None;
                 }
+                "map" | "2d-map" => app.view = View::Map,
+                "solar-system" => app.view = View::SolarSystem,
                 "file-menu" => app.force_menu = Some(ForceMenu::File),
                 "edit-menu" => app.force_menu = Some(ForceMenu::Edit),
                 "view-menu" => app.force_menu = Some(ForceMenu::View),
