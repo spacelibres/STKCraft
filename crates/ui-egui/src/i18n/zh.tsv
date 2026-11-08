@@ -149,3 +149,26 @@
 	No scenario	无场景
 	About	关于
 	Enter a command id or label	输入命令 id 或名称
+	Edit scenario	编辑场景
+	Epoch (ISO)	历元（ISO）
+	Duration (minutes)	时长（分钟）
+	Length unit	长度单位
+	Scenario updated	场景已更新
+	Scenario update failed	场景更新失败
+	Edit satellite	编辑卫星
+	Satellite updated	卫星已更新
+	Satellite update failed	卫星更新失败
+	Exit	退出
+	Generate	生成
+	Export chart	导出图表
+	Scan	扫描
+	Refresh	刷新
+	Query	查询
+	Enable local mock AI	启用本地模拟 AI
+	Refresh AI status	刷新 AI 状态
+
+	Inner Solar System	内太阳系
+
+	True distance scale · body markers enlarged · orbit tracks: analytic preview	真实距离比例 · 天体标记已放大 · 轨道为解析预览
+
+	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time	预览时刻：2026-01-01 UTC · 新建或打开场景以设置任务时间

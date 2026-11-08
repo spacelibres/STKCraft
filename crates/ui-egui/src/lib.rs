@@ -7,6 +7,7 @@ use std::path::Path;
 mod brand;
 pub mod i18n;
 pub mod icons;
+mod menus;
 pub use i18n::Language;
 use std::sync::{Arc, Mutex};
 
@@ -16,10 +17,11 @@ use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_math::Vec3;
 use stkcraft_render::{
     AccessOverlay, BodyCatalog, Camera, CentralBody, DisplayFrame, SceneImage, SceneOptions, ViewPreset, build_map_with_options,
-    build_milky_way_view, build_scene_with_options, map_object_position, object_screen_position_in_frame, render_png,
+    build_milky_way_view, build_scene_with_options, build_solar_system, map_object_position, object_screen_position_in_frame, render_png,
+    solar_system_body_screen_position,
 };
 use stkcraft_scenario::{Boresight, LengthUnit, ObjectKind, ObjectRef, Propagator, Scenario, SensorFov, TimeFormat};
-use stkcraft_time::{format_julian_date, format_mjd, format_utc, format_utcg};
+use stkcraft_time::{format_iso8601, format_julian_date, format_mjd, format_utc, format_utcg};
 
 mod fonts;
 mod theme;
@@ -35,6 +37,7 @@ pub fn install_appearance(ctx: &egui::Context) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
+    SolarSystem,
     Globe,
     Map,
     Galaxy,
@@ -54,6 +57,77 @@ pub fn advance_minutes(minutes: f64, dt_seconds: f64, speed: f64, range: (f64, f
     let span = (range.1 - range.0).max(1.0);
     let next = minutes + dt_seconds * speed / 60.0;
     range.0 + (next - range.0).rem_euclid(span)
+}
+
+fn recent_settings_path() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("STKCRAFT_RECENT_FILE") {
+        return Some(std::path::PathBuf::from(path));
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return Some(std::path::PathBuf::from(appdata).join("STKCraft").join("recent.json"));
+    }
+    if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
+        return Some(std::path::PathBuf::from(config).join("STKCraft").join("recent.json"));
+    }
+    std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config").join("STKCraft").join("recent.json"))
+}
+
+fn load_recent_from(path: &std::path::Path) -> Vec<String> {
+    const MAX_RECENT_FILE_BYTES: u64 = 64 * 1024;
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return Vec::new();
+    };
+    if metadata.len() == 0 || metadata.len() > MAX_RECENT_FILE_BYTES {
+        return Vec::new();
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    let mut projects = Vec::new();
+    if let Some(values) = value.as_array() {
+        for value in values {
+            if let Some(path) = value.as_str() {
+                if !path.trim().is_empty() && !projects.iter().any(|existing| existing == path) {
+                    projects.push(path.to_string());
+                }
+            }
+        }
+    }
+    projects.truncate(8);
+    projects
+}
+
+fn save_recent_to(path: &std::path::Path, projects: &[String]) -> bool {
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return false;
+        }
+    }
+    let values: Vec<&str> = projects.iter().take(8).map(String::as_str).collect();
+    let Ok(bytes) = serde_json::to_vec_pretty(&values) else {
+        return false;
+    };
+    if std::fs::write(path, bytes).is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    true
+}
+
+fn load_recent_projects() -> Vec<String> {
+    recent_settings_path().map(|path| load_recent_from(&path)).unwrap_or_default()
+}
+
+fn save_recent_projects(projects: &[String]) -> bool {
+    recent_settings_path().map(|path| save_recent_to(&path, projects)).unwrap_or(false)
 }
 
 /// One row of the grouped object tree; sensors are depth 1 under their parent.
@@ -314,6 +388,25 @@ pub enum PendingEdit {
 }
 
 #[derive(Clone, Debug)]
+pub struct ScenarioEditDraft {
+    pub name: String,
+    pub epoch: String,
+    pub duration_minutes: f64,
+    pub unit: LengthUnit,
+    pub time_format: TimeFormat,
+    pub error: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SatelliteEditDraft {
+    pub name: String,
+    pub tle1: String,
+    pub tle2: String,
+    pub propagator: Propagator,
+    pub error: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct EditBuffers {
     lat: f64,
     lon: f64,
@@ -533,6 +626,8 @@ pub struct StkApp {
     pending_body: Option<CentralBody>,
     spice_positions: std::collections::HashMap<String, Vec3>,
     spice_status: String,
+    scenario_edit: Option<ScenarioEditDraft>,
+    satellite_edit: Option<SatelliteEditDraft>,
 }
 
 impl StkApp {
@@ -541,7 +636,7 @@ impl StkApp {
             engine,
             playing: false,
             speed: 60.0,
-            view: View::Globe,
+            view: View::SolarSystem,
             camera: Camera::default(),
             selected: None,
             frame_selected: false,
@@ -653,6 +748,8 @@ impl StkApp {
             pending_body: None,
             spice_positions: std::collections::HashMap::new(),
             spice_status: "Ephemeris: analytic".to_string(),
+            scenario_edit: None,
+            satellite_edit: None,
         };
         {
             let Ok(engine) = app.engine.lock() else {
@@ -660,6 +757,7 @@ impl StkApp {
             };
             app.selected = engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone()));
         }
+        app.recent_projects = load_recent_projects();
         if let Ok(state) = std::env::var("STKCRAFT_UI_STATE") {
             match state.as_str() {
                 "create-satellite" => {
@@ -668,7 +766,13 @@ impl StkApp {
                     app.create_dialog = Some(dialog);
                 }
                 "file-menu" => app.force_file_menu = true,
+                "welcome" => app.view = View::Globe,
                 "about" => app.about_open = true,
+                "scenario-edit" => app.open_scenario_edit(),
+                "satellite-edit" => {
+                    app.select_first_satellite();
+                    app.open_satellite_edit();
+                }
                 "galaxy" => app.view = View::Galaxy,
                 _ => {}
             }
@@ -684,6 +788,7 @@ impl StkApp {
     }
 
     fn select_body(&mut self, body: CentralBody) {
+        self.view = View::Globe;
         self.central_body = body;
         self.central_body_override = true;
         self.camera.reset();
@@ -1010,6 +1115,7 @@ impl StkApp {
                 build_scene_with_options(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, &options, width, height)
             }
             View::Map => build_map_with_options(scenario, engine.minutes, width, height, &options),
+            View::SolarSystem => build_solar_system(scenario, engine.minutes, self.camera, &options, width, height),
             View::Galaxy => build_milky_way_view(scenario, engine.minutes, width, height),
         };
         self.status = match render_png(&scene, width, height, Path::new(path)) {
@@ -1113,7 +1219,7 @@ impl StkApp {
             });
         }
         ui.horizontal(|ui| {
-            if ui.button("Generate").clicked() {
+            if ui.button(self.language.t("Generate")).clicked() {
                 self.generate_report();
             }
             if ui.button(self.language.t("Save")).clicked() {
@@ -1133,7 +1239,7 @@ impl StkApp {
             });
             ui.add(egui::DragValue::new(&mut self.report_width).range(1..=4096).prefix("w "));
             ui.add(egui::DragValue::new(&mut self.report_height).range(1..=4096).prefix("h "));
-            if ui.button("Export chart").clicked() {
+            if ui.button(self.language.t("Export chart")).clicked() {
                 self.export_chart();
             }
         });
@@ -1291,10 +1397,10 @@ impl StkApp {
             ui.add(egui::TextEdit::singleline(&mut self.stk_import_path).desired_width(200.0));
         });
         ui.horizontal(|ui| {
-            if ui.button("Scan").clicked() {
+            if ui.button(self.language.t("Scan")).clicked() {
                 self.scan_stk_import(false);
             }
-            if ui.button("Import").clicked() {
+            if ui.button(self.language.t("Import")).clicked() {
                 self.scan_stk_import(true);
             }
         });
@@ -1312,7 +1418,7 @@ impl StkApp {
             if ui.button(self.language.t("Load")).clicked() {
                 self.load_kernel();
             }
-            if ui.button("Refresh").clicked() {
+            if ui.button(self.language.t("Refresh")).clicked() {
                 self.refresh_kernels();
             }
         });
@@ -1326,7 +1432,7 @@ impl StkApp {
             ui.add(egui::DragValue::new(&mut self.kernel_target).range(-1_000_000..=1_000_000).prefix("target "));
             ui.add(egui::DragValue::new(&mut self.kernel_center).range(-1_000_000..=1_000_000).prefix("center "));
             ui.add(egui::DragValue::new(&mut self.kernel_et).speed(1.0).prefix("et "));
-            if ui.button("Query").clicked() {
+            if ui.button(self.language.t("Query")).clicked() {
                 self.query_kernel();
             }
         });
@@ -1348,10 +1454,36 @@ impl StkApp {
                     || command.menu.to_ascii_lowercase().contains(&query)
             })
             .map(|command| (command.id.to_string(), command.label.to_string(), command.menu.to_string()))
+            .chain(
+                menus::SOLAR_COMMANDS
+                    .iter()
+                    .filter(|(id, label, _)| {
+                        query.is_empty() || id.to_ascii_lowercase().contains(&query) || label.to_ascii_lowercase().contains(&query)
+                    })
+                    .map(|(id, label, menu)| (id.to_string(), label.to_string(), menu.to_string())),
+            )
             .collect()
     }
 
     fn run_command(&mut self, id: &str) {
+        if menus::SOLAR_COMMANDS.iter().any(|(command, _, _)| *command == id) {
+            if let Some(body) = id.strip_prefix("view.focus.").and_then(CentralBody::from_id) {
+                self.view = View::Globe;
+                self.central_body = body;
+                self.central_body_override = true;
+                self.camera.reset();
+                self.status = format!("View: {}", body.as_str());
+                return;
+            }
+            self.view = View::SolarSystem;
+            self.camera.reset();
+            self.camera.pitch = 0.85;
+            if id == "view.solar_inner" {
+                self.camera.zoom = 20.0;
+            }
+            self.status = self.language.t("Solar System").to_string();
+            return;
+        }
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
@@ -1608,10 +1740,10 @@ impl StkApp {
     fn draw_ai(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("AI Assistant"));
         ui.label(&self.ai_status);
-        if ui.button("Enable local mock AI").clicked() {
+        if ui.button(self.language.t("Enable local mock AI")).clicked() {
             self.enable_ai();
         }
-        if ui.button("Refresh AI status").clicked() {
+        if ui.button(self.language.t("Refresh AI status")).clicked() {
             self.refresh_ai_status();
         }
         ui.checkbox(&mut self.ai_consent, self.language.t("Consent to send the question"));
@@ -1640,7 +1772,7 @@ impl StkApp {
             if ui.button(self.language.t("Mount")).clicked() {
                 self.mount_standards();
             }
-            if ui.button("Refresh").clicked() {
+            if ui.button(self.language.t("Refresh")).clicked() {
                 self.refresh_standards();
             }
         });
@@ -1836,7 +1968,7 @@ impl StkApp {
     fn draw_knowledge(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("Knowledge"));
         ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
+            if ui.button(self.language.t("Refresh")).clicked() {
                 self.refresh_knowledge();
             }
             ui.label(&self.knowledge_status);
@@ -1955,6 +2087,7 @@ impl StkApp {
         self.recent_projects.retain(|existing| existing != &text);
         self.recent_projects.insert(0, text);
         self.recent_projects.truncate(8);
+        save_recent_projects(&self.recent_projects);
     }
 
     fn select_first_satellite(&mut self) {
@@ -2187,6 +2320,217 @@ impl StkApp {
         }
     }
 
+    fn open_scenario_edit(&mut self) {
+        let Ok(engine) = self.engine.lock() else {
+            return;
+        };
+        let Some(scenario) = &engine.scenario else {
+            return;
+        };
+        self.scenario_edit = Some(ScenarioEditDraft {
+            name: scenario.name.clone(),
+            epoch: format_iso8601(scenario.epoch).unwrap_or_default(),
+            duration_minutes: (scenario.stop.0 - scenario.start.0) / 60.0,
+            unit: scenario.display.length_unit,
+            time_format: scenario.display.time_format,
+            error: String::new(),
+        });
+    }
+
+    fn save_scenario_edit(&mut self) {
+        let Some(draft) = self.scenario_edit.clone() else {
+            return;
+        };
+        let params = serde_json::json!({
+            "name": draft.name,
+            "epoch": draft.epoch,
+            "durationMinutes": draft.duration_minutes,
+            "lengthUnit": draft.unit.symbol(),
+            "timeFormat": draft.time_format.as_str(),
+        });
+        let result = {
+            let Ok(mut engine) = self.engine.lock() else {
+                return;
+            };
+            engine.execute("scenario.set", &params)
+        };
+        match result {
+            Ok(_) => {
+                self.dirty = true;
+                self.scenario_edit = None;
+                self.status = self.language.t("Scenario updated").to_string();
+            }
+            Err(error) => {
+                let mut draft = draft;
+                draft.error = error.to_string();
+                self.scenario_edit = Some(draft);
+                self.status = format!("{}: {error}", self.language.t("Scenario update failed"));
+            }
+        }
+    }
+
+    fn open_satellite_edit(&mut self) {
+        let Some(name) = self.selected.clone() else {
+            return;
+        };
+        let Ok(engine) = self.engine.lock() else {
+            return;
+        };
+        let Some(scenario) = &engine.scenario else {
+            return;
+        };
+        let Some(satellite) = scenario.satellites.iter().find(|satellite| satellite.name == name) else {
+            return;
+        };
+        self.satellite_edit = Some(SatelliteEditDraft {
+            name: satellite.name.clone(),
+            tle1: satellite.tle.line1.clone(),
+            tle2: satellite.tle.line2.clone(),
+            propagator: satellite.propagator,
+            error: String::new(),
+        });
+    }
+
+    fn save_satellite_edit(&mut self) {
+        let Some(draft) = self.satellite_edit.clone() else {
+            return;
+        };
+        let params = serde_json::json!({
+            "name": draft.name,
+            "tle1": draft.tle1,
+            "tle2": draft.tle2,
+            "propagator": draft.propagator.as_str(),
+        });
+        let result = {
+            let Ok(mut engine) = self.engine.lock() else {
+                return;
+            };
+            engine.execute("satellite.set", &params)
+        };
+        match result {
+            Ok(_) => {
+                self.dirty = true;
+                self.satellite_edit = None;
+                self.status = self.language.t("Satellite updated").to_string();
+            }
+            Err(error) => {
+                let mut draft = draft;
+                draft.error = error.to_string();
+                self.satellite_edit = Some(draft);
+                self.status = format!("{}: {error}", self.language.t("Satellite update failed"));
+            }
+        }
+    }
+
+    fn draw_scenario_edit(&mut self, ctx: &egui::Context) {
+        let Some(mut draft) = self.scenario_edit.clone() else {
+            return;
+        };
+        let title = self.language.t("Edit scenario").to_string();
+        let save_label = self.language.t("Save").to_string();
+        let cancel_label = self.language.t("Cancel").to_string();
+        let mut save = false;
+        let mut cancel = false;
+        egui::Window::new(title).collapsible(false).resizable(false).default_width(460.0).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("Name"));
+                ui.text_edit_singleline(&mut draft.name);
+            });
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("Epoch (ISO)"));
+                ui.add(egui::TextEdit::singleline(&mut draft.epoch).desired_width(300.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("Duration (minutes)"));
+                ui.add(egui::DragValue::new(&mut draft.duration_minutes).speed(1.0).range(0.0..=100_000_000.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("Length unit"));
+                egui::ComboBox::from_id_salt("scenario-unit").selected_text(draft.unit.symbol()).show_ui(ui, |ui| {
+                    for candidate in [LengthUnit::Km, LengthUnit::Mi, LengthUnit::Nm] {
+                        ui.selectable_value(&mut draft.unit, candidate, candidate.symbol());
+                    }
+                });
+                ui.label(self.language.t("Time format"));
+                egui::ComboBox::from_id_salt("scenario-time-format").selected_text(draft.time_format.as_str()).show_ui(ui, |ui| {
+                    for candidate in [TimeFormat::Iso, TimeFormat::UtcG, TimeFormat::Jd, TimeFormat::Mjd] {
+                        ui.selectable_value(&mut draft.time_format, candidate, candidate.as_str());
+                    }
+                });
+            });
+            if !draft.error.is_empty() {
+                ui.colored_label(Color32::from_rgb(235, 120, 120), &draft.error);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(save_label).clicked() {
+                    save = true;
+                }
+                if ui.button(cancel_label).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            self.scenario_edit = None;
+        } else {
+            self.scenario_edit = Some(draft);
+            if save {
+                self.save_scenario_edit();
+            }
+        }
+    }
+
+    fn draw_satellite_edit(&mut self, ctx: &egui::Context) {
+        let Some(mut draft) = self.satellite_edit.clone() else {
+            return;
+        };
+        let title = self.language.t("Edit satellite").to_string();
+        let save_label = self.language.t("Save").to_string();
+        let cancel_label = self.language.t("Cancel").to_string();
+        let mut save = false;
+        let mut cancel = false;
+        egui::Window::new(title).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
+            ui.label(format!("{}: {}", self.language.t("Name"), draft.name));
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("TLE line 1"));
+                ui.add(egui::TextEdit::singleline(&mut draft.tle1).desired_width(420.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("TLE line 2"));
+                ui.add(egui::TextEdit::singleline(&mut draft.tle2).desired_width(420.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("Propagator"));
+                egui::ComboBox::from_id_salt("satellite-propagator").selected_text(draft.propagator.as_str()).show_ui(ui, |ui| {
+                    for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
+                        ui.selectable_value(&mut draft.propagator, candidate, candidate.as_str());
+                    }
+                });
+            });
+            if !draft.error.is_empty() {
+                ui.colored_label(Color32::from_rgb(235, 120, 120), &draft.error);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(save_label).clicked() {
+                    save = true;
+                }
+                if ui.button(cancel_label).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            self.satellite_edit = None;
+        } else {
+            self.satellite_edit = Some(draft);
+            if save {
+                self.save_satellite_edit();
+            }
+        }
+    }
+
     fn draw_welcome(&mut self, ui: &mut egui::Ui) {
         let mut new_clicked = false;
         let mut open_clicked = false;
@@ -2216,9 +2560,9 @@ impl StkApp {
                 ui.add_space(12.0);
                 ui.horizontal_top(|ui| {
                     let cards = [
-                        ("new", "new_tagline", icons::Icon::Add, &mut new_clicked),
-                        ("open", "open_tagline", icons::Icon::Facility, &mut open_clicked),
-                        ("sample", "sample_tagline", icons::Icon::Satellite, &mut sample_clicked),
+                        ("New", "Start a blank mission scenario", icons::Icon::Add, &mut new_clicked),
+                        ("Open…", "Open an existing .stkcraft project", icons::Icon::Facility, &mut open_clicked),
+                        ("Load sample", "Explore a ready-made demo scenario", icons::Icon::Satellite, &mut sample_clicked),
                     ];
                     for (title_key, desc_key, icon, clicked) in cards {
                         egui::Frame::group(ui.style()).inner_margin(12.0).show(ui, |ui| {
@@ -2274,7 +2618,7 @@ impl StkApp {
 
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
-        let response = ui.allocate_rect(rect, egui::Sense::drag());
+        let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         if response.hovered() {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
@@ -2288,7 +2632,7 @@ impl StkApp {
         if response.dragged_by(egui::PointerButton::Secondary) {
             let delta = response.drag_delta();
             self.camera.pan_by(delta.x, delta.y);
-        } else if response.dragged_by(egui::PointerButton::Primary) && self.view == View::Globe {
+        } else if response.dragged_by(egui::PointerButton::Primary) && matches!(self.view, View::Globe | View::SolarSystem) {
             let delta = response.drag_delta();
             self.camera.drag(delta.x, delta.y);
         }
@@ -2300,7 +2644,9 @@ impl StkApp {
         let Ok(engine) = self.engine.lock() else {
             return;
         };
-        let Some(scenario) = &engine.scenario else {
+        // The empty workspace can explore a preview epoch without creating or editing a mission.
+        let preview = (self.view == View::SolarSystem).then(Scenario::sample);
+        let Some(scenario) = engine.scenario.as_ref().or(preview.as_ref()) else {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -2336,6 +2682,7 @@ impl StkApp {
                 build_scene_with_options(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, &options, width, height)
             }
             View::Map => build_map_with_options(scenario, engine.minutes, width, height, &options),
+            View::SolarSystem => build_solar_system(scenario, engine.minutes, self.camera, &options, width, height),
             View::Galaxy => build_milky_way_view(scenario, engine.minutes, width, height),
         };
         self.notes = scene.notes.clone();
@@ -2404,8 +2751,24 @@ impl StkApp {
         let selected_position = self.selected.as_deref().and_then(|name| match self.view {
             View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
             View::Map => map_object_position(scenario, name, engine.minutes, width, height),
-            View::Galaxy => None,
+            View::SolarSystem | View::Galaxy => None,
         });
+        if self.view == View::SolarSystem && response.clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let local = pointer - rect.min;
+                self.pending_body = std::iter::once(BodyCatalog::get("sun"))
+                    .flatten()
+                    .chain(BodyCatalog::planets())
+                    .chain(BodyCatalog::dwarf_planets())
+                    .filter_map(|body| {
+                        let (x, y) = solar_system_body_screen_position(body.id, scenario, engine.minutes, self.camera, &options, width, height)?;
+                        let distance = (local.x - x).hypot(local.y - y);
+                        (distance <= 12.0).then_some((body.id, distance))
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .and_then(|(id, _)| CentralBody::from_id(id));
+            }
+        }
         let mut seen_labels: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let astronomy = !matches!(self.central_body, CentralBody::Earth | CentralBody::Moon | CentralBody::Sun) && self.view == View::Globe;
         let detail_labels = self.camera.zoom >= 1.5 || astronomy;
@@ -2446,12 +2809,12 @@ impl StkApp {
                     object_screen_position_in_frame(scenario, &access.from, engine.minutes, self.camera, self.display_frame, width, height)
                 }
                 View::Map => map_object_position(scenario, &access.from, engine.minutes, width, height),
-                View::Galaxy => None,
+                View::SolarSystem | View::Galaxy => None,
             };
             let to = match self.view {
                 View::Globe => object_screen_position_in_frame(scenario, &access.to, engine.minutes, self.camera, self.display_frame, width, height),
                 View::Map => map_object_position(scenario, &access.to, engine.minutes, width, height),
-                View::Galaxy => None,
+                View::SolarSystem | View::Galaxy => None,
             };
             if let (Some(from), Some(to)) = (from, to) {
                 let color = Color32::from_rgb(access.color[0], access.color[1], access.color[2]);
@@ -2472,13 +2835,13 @@ impl StkApp {
             let position = match self.view {
                 View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
                 View::Map => map_object_position(scenario, name, engine.minutes, width, height),
-                View::Galaxy => None,
+                View::SolarSystem | View::Galaxy => None,
             };
             if let Some((x, y)) = position {
                 painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
             }
         }
-        if self.view == View::Globe {
+        if matches!(self.view, View::Globe | View::SolarSystem) {
             painter.text(
                 egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
                 Align2::RIGHT_BOTTOM,
@@ -2489,10 +2852,17 @@ impl StkApp {
         }
         let mut note_y = rect.top() + 10.0;
         for note in &self.notes {
+            if self.view == View::SolarSystem && note == "True distance scale · body markers enlarged · orbit tracks: analytic preview" {
+                continue;
+            }
             painter.text(
                 egui::pos2(rect.left() + 12.0, note_y),
                 Align2::LEFT_TOP,
-                note,
+                if note == "True distance scale · body markers enlarged · orbit tracks: analytic preview" {
+                    self.language.t("True distance scale · body markers enlarged · orbit tracks: analytic preview")
+                } else {
+                    note
+                },
                 FontId::proportional(11.0),
                 Color32::from_rgb(220, 175, 120),
             );
@@ -2535,7 +2905,7 @@ impl StkApp {
         };
         ui.label(&scenario.name);
         ui.separator();
-        egui::CollapsingHeader::new(self.language.t("Solar System")).default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(self.language.t("Solar System")).default_open(true).show(ui, |ui| {
             let mut choose: Option<CentralBody> = None;
             for (body, depth, parent) in solar_system_rows() {
                 ui.horizontal(|ui| {
@@ -2658,6 +3028,16 @@ impl StkApp {
                 scenario.display.time_format.as_str()
             ));
             ui.label(format!("{}: {} v{}", self.language.t("Policy"), scenario.policy_id, scenario.policy_version));
+            if ui.button(self.language.t("Edit scenario")).clicked() {
+                self.scenario_edit = Some(ScenarioEditDraft {
+                    name: scenario.name.clone(),
+                    epoch: format_iso8601(scenario.epoch).unwrap_or_default(),
+                    duration_minutes: (scenario.stop.0 - scenario.start.0) / 60.0,
+                    unit: scenario.display.length_unit,
+                    time_format: scenario.display.time_format,
+                    error: String::new(),
+                });
+            }
             for note in &self.notes {
                 ui.colored_label(Color32::from_rgb(220, 175, 120), note);
             }
@@ -2736,6 +3116,15 @@ impl StkApp {
         }
         match object {
             ObjectRef::Satellite(satellite) => {
+                if ui.button(self.language.t("Edit satellite")).clicked() {
+                    self.satellite_edit = Some(SatelliteEditDraft {
+                        name: satellite.name.clone(),
+                        tle1: satellite.tle.line1.clone(),
+                        tle2: satellite.tle.line2.clone(),
+                        propagator: satellite.propagator,
+                        error: String::new(),
+                    });
+                }
                 let orbit = satellite.orbit_summary();
                 ui.label(format!("{}: {:.3} deg", self.language.t("Inclination"), orbit.inclination_deg));
                 ui.label(format!("{}: {:.3} deg", self.language.t("RAAN"), orbit.raan_deg));
@@ -2923,6 +3312,14 @@ impl StkApp {
                     self.active_tab = RightTab::Tools;
                     ui.close();
                 }
+                ui.separator();
+                if ui.button(self.language.t("Export PNG")).clicked() {
+                    self.pending_export_png = true;
+                    ui.close();
+                }
+                if ui.button(self.language.t("Exit")).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             });
             let edit = self.language.t("Edit");
             ui.menu_button(edit, |ui| {
@@ -2955,6 +3352,12 @@ impl StkApp {
             });
             let view = self.language.t("View");
             ui.menu_button(view, |ui| {
+                if ui.selectable_label(self.view == View::SolarSystem, self.language.t("Solar System")).clicked() {
+                    self.run_command("view.solar_system");
+                }
+                if ui.button(self.language.t("Inner Solar System")).clicked() {
+                    self.run_command("view.solar_inner");
+                }
                 ui.selectable_value(&mut self.view, View::Globe, self.language.t("3D Globe"));
                 ui.selectable_value(&mut self.view, View::Map, self.language.t("2D Map"));
                 ui.separator();
@@ -3017,6 +3420,10 @@ impl StkApp {
                 ui.separator();
                 if ui.button(self.language.t("Scenario properties")).clicked() {
                     self.active_tab = RightTab::Properties;
+                    ui.close();
+                }
+                if ui.button(self.language.t("Edit scenario")).clicked() {
+                    self.open_scenario_edit();
                     ui.close();
                 }
                 if ui.button(self.language.t("Load sample")).clicked() {
@@ -3442,6 +3849,12 @@ impl StkApp {
                         }
                     });
                     ui.separator();
+                    if ui.selectable_label(self.view == View::SolarSystem, self.language.t("Solar System")).clicked() {
+                        self.run_command("view.solar_system");
+                    }
+                    if ui.button(self.language.t("Inner Solar System")).clicked() {
+                        self.run_command("view.solar_inner");
+                    }
                     ui.selectable_value(&mut self.view, View::Globe, self.language.t("3D Globe"));
                     ui.selectable_value(&mut self.view, View::Map, self.language.t("2D Map"));
                     ui.selectable_value(&mut self.view, View::Galaxy, self.language.t("Galaxy"));
@@ -3522,7 +3935,7 @@ impl StkApp {
             },
         );
 
-        if has_scenario {
+        if has_scenario && self.view != View::SolarSystem {
             egui::Panel::left("tree").frame(egui::Frame::NONE.fill(Tokens::get().panel)).default_size(220.0).show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     self.draw_tree(ui);
@@ -3606,7 +4019,22 @@ impl StkApp {
         );
 
         egui::CentralPanel::default().show(ui, |ui| {
-            if has_scenario {
+            if self.view == View::SolarSystem {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(self.language.t("Solar System"));
+                    ui.separator();
+                    for spec in std::iter::once(BodyCatalog::get("sun")).flatten().chain(BodyCatalog::planets()) {
+                        if ui.button(spec.name).clicked() {
+                            self.pending_body = CentralBody::from_id(spec.id);
+                        }
+                    }
+                });
+                ui.label(self.language.t("True distance scale · body markers enlarged · orbit tracks: analytic preview"));
+                if !has_scenario {
+                    ui.label(self.language.t("Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time"));
+                }
+                self.draw_canvas(ui);
+            } else if has_scenario {
                 self.draw_canvas(ui);
             } else {
                 self.draw_welcome(ui);
@@ -3621,6 +4049,8 @@ impl StkApp {
             self.draw_about(&ctx);
         }
         self.draw_create_dialog(&ctx);
+        self.draw_scenario_edit(&ctx);
+        self.draw_satellite_edit(&ctx);
         self.draw_rename_dialog(&ctx);
         self.draw_confirm_dialog(&ctx);
         self.draw_shortcuts(&ctx);
@@ -3629,7 +4059,11 @@ impl StkApp {
         }
 
         if let Some(body) = self.pending_body.take() {
-            self.select_body(body);
+            if self.view == View::SolarSystem {
+                self.run_command(&format!("view.focus.{}", body.body_id()));
+            } else {
+                self.select_body(body);
+            }
         }
         if let Some(action) = self.pending_object.take() {
             self.apply_object_action(action);
@@ -3721,6 +4155,41 @@ mod tests {
         let (start, stop) = time_range(&s);
         assert!((start - 0.0).abs() < f64::EPSILON);
         assert!((stop - 10_080.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn solar_empty_workspace_does_not_create_a_mission() {
+        let engine = Arc::new(Mutex::new(Engine::new()));
+        let mut app = StkApp::new(engine.clone());
+        let ctx = egui::Context::default();
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+        assert!(output.shapes.len() > 100);
+        assert!(engine.lock().unwrap().scenario.is_none());
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn solar_navigation_is_default_and_preserves_mission_body() {
+        let engine = Arc::new(Mutex::new(engine_with_objects()));
+        let before = engine.lock().unwrap().scenario.as_ref().unwrap().central_body;
+        let mut app = StkApp::new(engine.clone());
+        assert_eq!(app.view, View::SolarSystem);
+        app.run_command("view.solar_inner");
+        assert!(app.camera.zoom > 10.0);
+        app.run_command("view.solar_system");
+        assert_eq!(app.camera.zoom, 1.0);
+        app.run_command("view.focus.sun");
+        assert_eq!(app.view, View::Globe);
+        assert_eq!(app.central_body, CentralBody::Sun);
+        app.run_command("view.solar_system");
+        assert_eq!(engine.lock().unwrap().scenario.as_ref().unwrap().central_body, before);
+        app.palette_query = "solar".to_string();
+        assert!(app.filtered_commands().iter().any(|(id, _, _)| id == "view.solar_system"));
     }
 
     #[test]
@@ -4307,6 +4776,90 @@ Orbit determination reference text",
         assert!(row("Titan").is_some_and(|(_, depth, parent)| depth == 1 && parent.as_deref() == Some("Saturn")));
         assert!(row("Earth").is_some_and(|(_, depth, parent)| depth == 0 && parent.is_none()));
         assert!(row("Sun").is_some_and(|(_, depth, parent)| depth == 0 && parent.is_none()));
+    }
+
+    #[test]
+    fn scenario_edit_updates_engine_and_reports_validation_errors() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.open_scenario_edit();
+        let draft = app.scenario_edit.as_mut().expect("scenario draft");
+        draft.name = "Edited Scenario".to_string();
+        draft.epoch = "2026-01-02T00:00:00.000Z".to_string();
+        draft.duration_minutes = 120.0;
+        draft.unit = LengthUnit::Mi;
+        draft.time_format = TimeFormat::UtcG;
+        app.save_scenario_edit();
+        {
+            let engine = shared.lock().unwrap();
+            let scenario = engine.scenario.as_ref().unwrap();
+            assert_eq!(scenario.name, "Edited Scenario");
+            assert!((scenario.stop.0 - scenario.start.0 - 7200.0).abs() < 1e-6);
+            assert_eq!(scenario.display.length_unit, LengthUnit::Mi);
+            assert_eq!(scenario.display.time_format, TimeFormat::UtcG);
+        }
+        assert!(app.dirty);
+        assert!(app.scenario_edit.is_none());
+        app.open_scenario_edit();
+        app.scenario_edit.as_mut().unwrap().epoch = "not a date".to_string();
+        let before = shared.lock().unwrap().scenario.as_ref().unwrap().name.clone();
+        app.save_scenario_edit();
+        assert!(app.scenario_edit.as_ref().is_some_and(|draft| !draft.error.is_empty()));
+        assert_eq!(shared.lock().unwrap().scenario.as_ref().unwrap().name, before);
+    }
+
+    #[test]
+    fn satellite_edit_updates_tle_and_propagator_with_error_feedback() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let (name, line1, line2) = {
+            let engine = shared.lock().unwrap();
+            let satellite = engine.scenario.as_ref().unwrap().satellites.first().unwrap();
+            (satellite.name.clone(), satellite.tle.line1.clone(), satellite.tle.line2.clone())
+        };
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.selected = Some(name.clone());
+        app.open_satellite_edit();
+        let draft = app.satellite_edit.as_mut().expect("satellite draft");
+        draft.tle1 = "not a tle".to_string();
+        draft.tle2 = "not a tle either".to_string();
+        app.save_satellite_edit();
+        assert!(app.satellite_edit.as_ref().is_some_and(|draft| !draft.error.is_empty()));
+        app.satellite_edit.as_mut().unwrap().tle1 = line1;
+        app.satellite_edit.as_mut().unwrap().tle2 = line2;
+        app.satellite_edit.as_mut().unwrap().propagator = Propagator::J2;
+        app.save_satellite_edit();
+        {
+            let engine = shared.lock().unwrap();
+            let satellite = engine.scenario.as_ref().unwrap().satellites.iter().find(|satellite| satellite.name == name).unwrap();
+            assert_eq!(satellite.propagator, Propagator::J2);
+        }
+        assert!(app.dirty);
+        assert!(app.satellite_edit.is_none());
+    }
+
+    #[test]
+    fn recent_projects_round_trip_caps_at_eight_and_ignores_bad_json() {
+        let dir = std::env::temp_dir().join(format!("stkcraft-recent-{}-{}", std::process::id(), TEST_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let path = dir.join("recent.json");
+        let projects: Vec<String> = (0..10).map(|index| format!("C:/missions/mission-{index}.stkcraft")).collect();
+        assert!(save_recent_to(&path, &projects));
+        let loaded = load_recent_from(&path);
+        assert_eq!(loaded.len(), 8);
+        assert_eq!(loaded[0], "C:/missions/mission-0.stkcraft");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(load_recent_from(&path).is_empty());
+        let bom = b"\xEF\xBB\xBF[\"C:/missions/bom.stkcraft\"]";
+        std::fs::write(&path, bom).unwrap();
+        assert_eq!(load_recent_from(&path), vec!["C:/missions/bom.stkcraft".to_string()]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -126,6 +126,12 @@
       "requiredParams": []
     },
     {
+      "id": "satellite.set",
+      "label": "Set Satellite",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
       "id": "body.set",
       "label": "Set Central Body",
       "readOnly": false,
@@ -342,5 +348,5 @@
       "path": "docs/target-app-parity.md"
     }
   ],
-  "contentHash": "29b85e0e55d9"
+  "contentHash": "fa4ed36f86b2"
 }

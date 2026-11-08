@@ -1002,3 +1002,43 @@ fn kernel_bodies_lists_segments_and_errors() {
     assert!(!output.status.success());
     assert!(stderr(&output).contains("outside"), "coverage error: {}", stderr(&output));
 }
+
+#[test]
+fn satellite_set_script_updates_tle_propagator_and_color() {
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "satellite.set", "params": {
+            "name": "ISS (ZARYA)",
+            "tle1": "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999",
+            "tle2": "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12345",
+            "propagator": "j2",
+            "color": [9, 8, 7]
+        }}),
+        serde_json::json!({"method": "object.info", "params": {"name": "ISS (ZARYA)"}}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "minutes": 0.0}}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "satellite.set script failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
+    let set: Value = serde_json::from_str(lines[1]).expect("satellite.set JSON");
+    assert_eq!(set.get("kind").and_then(Value::as_str), Some("satellite"));
+    assert_eq!(set.get("propagator").and_then(Value::as_str), Some("j2"));
+    assert_eq!(set.get("colorHex").and_then(Value::as_str), Some("#090807"));
+    let state: Value = serde_json::from_str(lines[3]).expect("state JSON");
+    assert!(state.get("x").and_then(Value::as_f64).is_some());
+
+    let bad = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "satellite.set", "params": {"name": "ISS (ZARYA)", "tle1": "only one line"}}),
+    ]
+    .iter()
+    .map(|request| serde_json::to_string(request).unwrap())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let failed = cli(&["run", "--script", &bad]);
+    assert!(!failed.status.success());
+    assert!(stderr(&failed).contains("line 2"), "failing line: {}", stderr(&failed));
+}

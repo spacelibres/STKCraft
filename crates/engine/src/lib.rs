@@ -135,6 +135,7 @@ impl Engine {
                 CommandSpec { id: "object.remove", label: "Remove Object", menu: "Object", run: cmd_object_remove },
                 CommandSpec { id: "object.delete", label: "Delete Object", menu: "Object", run: cmd_object_delete },
                 CommandSpec { id: "propagate.track", label: "Propagate Track", menu: "Satellite", run: cmd_propagate_track },
+                CommandSpec { id: "satellite.set", label: "Set Satellite", menu: "Satellite", run: cmd_satellite_set },
                 CommandSpec { id: "satellite.state", label: "Satellite State", menu: "Satellite", run: cmd_satellite_state },
                 CommandSpec { id: "body.set", label: "Set Central Body", menu: "Tools", run: cmd_body_set },
                 CommandSpec { id: "frame.set", label: "Set Display Frame", menu: "Tools", run: cmd_frame_set },
@@ -245,7 +246,8 @@ impl Engine {
 fn is_history_mutation(id: &str) -> bool {
     matches!(
         id,
-        "scenario.set"
+        "satellite.set"
+            | "scenario.set"
             | "object.create.satellite"
             | "object.create.facility"
             | "object.create.target"
@@ -1135,6 +1137,39 @@ fn cmd_scenario_import_sc(engine: &mut Engine, params: &Value) -> Result<Value, 
     Ok(value)
 }
 
+fn cmd_satellite_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?.to_string();
+    let line1 = params.get("tle1").or_else(|| params.get("line1")).and_then(Value::as_str);
+    let line2 = params.get("tle2").or_else(|| params.get("line2")).and_then(Value::as_str);
+    let tle = match (line1, line2) {
+        (Some(line1), Some(line2)) => Some(stkcraft_astro::Tle::parse(&name, line1, line2).map_err(|error| invalid_params(format!("tle: {error}")))?),
+        (Some(_), None) => return Err(invalid_params("tle2: expected together with tle1")),
+        (None, Some(_)) => return Err(invalid_params("tle1: expected together with tle2")),
+        (None, None) => None,
+    };
+    let propagator = if params.get("propagator").is_some() { Some(propagator_param(params)?) } else { None };
+    let color = color_param(params)?;
+    if tle.is_none() && propagator.is_none() && color.is_none() {
+        return Err(invalid_params("satellite.set: expected tle1/tle2, propagator or color"));
+    }
+    let scenario = engine.require_scenario_mut()?;
+    let satellite = scenario
+        .satellites
+        .iter_mut()
+        .find(|satellite| satellite.name == name)
+        .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.clone())))?;
+    if let Some(tle) = tle {
+        satellite.tle = tle;
+    }
+    if let Some(propagator) = propagator {
+        satellite.propagator = propagator;
+        satellite.hpop = if propagator == Propagator::Hpop { Some(satellite.hpop.unwrap_or_default()) } else { None };
+    }
+    if let Some(color) = color {
+        satellite.color = color;
+    }
+    cmd_object_info(engine, &json!({"name": name}))
+}
 fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
     let minutes = f64_param(params, "minutes", engine.minutes)?;
@@ -3126,6 +3161,64 @@ mod tests {
         assert!(outside.is_err());
         assert!(outside.unwrap_err().to_string().contains("outside"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn satellite_set_updates_tle_propagation_and_color_then_undoes() {
+        let mut engine = sample_engine();
+        let name = first_satellite(&engine);
+        let original = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).expect("satellite");
+        let original_line1 = original.tle.line1.clone();
+        let original_color = original.color;
+        let info = engine
+            .execute(
+                "satellite.set",
+                &json!({
+                    "name": name,
+                    "tle1": "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999",
+                    "tle2": "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12345",
+                    "propagator": "j2",
+                    "color": [1, 2, 3]
+                }),
+            )
+            .unwrap();
+        assert_eq!(info.get("kind").and_then(Value::as_str), Some("satellite"));
+        assert_eq!(info.get("propagator").and_then(Value::as_str), Some("j2"));
+        assert_eq!(info.get("colorHex").and_then(Value::as_str), Some("#010203"));
+        let satellite = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).expect("satellite");
+        assert_eq!(satellite.tle.line1, "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999");
+        assert_eq!(satellite.propagator, Propagator::J2);
+
+        assert_eq!(engine.execute("edit.undo", &Value::Null).unwrap().get("undone").and_then(Value::as_bool), Some(true));
+        let undone = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).expect("satellite");
+        assert_eq!(undone.tle.line1, original_line1);
+        assert_eq!(undone.propagator, Propagator::Sgp4);
+        assert_eq!(undone.color, original_color);
+    }
+
+    #[test]
+    fn satellite_set_rejects_invalid_input_without_mutating() {
+        let mut engine = sample_engine();
+        let name = first_satellite(&engine);
+        let original = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).expect("satellite").tle.line1.clone();
+        assert!(engine.execute("satellite.set", &json!({})).is_err());
+        assert!(engine.execute("satellite.set", &json!({"name": "NOPE"})).is_err());
+        assert!(
+            engine
+                .execute("satellite.set", &json!({"name": name, "tle1": "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999"}))
+                .is_err()
+        );
+        assert!(
+            engine
+                .execute("satellite.set", &json!({"name": name, "tle2": "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12345"}))
+                .is_err()
+        );
+        assert!(engine.execute("satellite.set", &json!({"name": name, "tle1": "bad", "tle2": "bad"})).is_err());
+        assert!(engine.execute("satellite.set", &json!({"name": name, "propagator": "warp"})).is_err());
+        assert!(engine.execute("satellite.set", &json!({"name": name, "color": [300, 0, 0]})).is_err());
+        assert!(engine.execute("satellite.set", &json!({"name": name})).is_err());
+        let unchanged = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).expect("satellite");
+        assert_eq!(unchanged.tle.line1, original);
     }
     fn standards_fixture() -> PathBuf {
         let dir = temp_dir();
