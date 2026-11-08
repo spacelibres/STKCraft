@@ -166,7 +166,17 @@ pub fn build_scene(scenario: &Scenario, minutes: f64, width: u32, height: u32) -
 
 /// Build a 3D scene (Earth grid + orbit tracks + satellite points and labels).
 pub fn build_scene_with_camera(scenario: &Scenario, minutes: f64, camera: Camera, width: u32, height: u32) -> Scene {
-    let scale = f64::from(width.min(height)) * 0.45 / (EARTH_RADIUS_KM * 6.0);
+    let mut max_radius = EARTH_RADIUS_KM * 2.2;
+    for sat in &scenario.satellites {
+        let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
+        for i in 0..=60 {
+            let t = minutes + period * f64::from(i) / 60.0;
+            if let Ok(p) = sat.tle.sgp4_position_eci(t).or_else(|_| sat.tle.position_eci(t)) {
+                max_radius = max_radius.max(p.norm());
+            }
+        }
+    }
+    let scale = f64::from(width.min(height)) * 0.45 / max_radius;
     let mut scene = Scene::default();
     globe(&mut scene, camera, width, height, scale);
     for index in 0..scenario.satellites.len() {
