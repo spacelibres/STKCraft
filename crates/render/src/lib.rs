@@ -1085,6 +1085,7 @@ fn occluded_by_central_body(position: Vec3, camera: Camera, width: u32, height: 
     dx * dx + dy * dy < radius * radius * 0.99
 }
 
+#[allow(clippy::too_many_arguments)]
 fn orbit_track(
     scenario: &Scenario,
     sat_index: usize,
