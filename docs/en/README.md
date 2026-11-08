@@ -178,45 +178,48 @@ returns `unauthorized` and closes the connection.
 
 ## Design documentation index
 
-This first English batch covers README, ROADMAP, AGENTS, SECURITY, architecture, leap-seconds and file-format-parity. In the table below, translated documents link to their English files; documents still pending translation link to the Chinese working source and will be replaced in later M15 batches.
+Translation coverage: all public documents under `docs/` now have an English mirror in `docs/en/`, except the RFC-0017 process file `docs/progress.d/README.md` (English-only by design) and the local `docs/ccsds_standards/` corpus (not committed, not translated). The root `README.md`, `ROADMAP.md`, `AGENTS.md` and `SECURITY.md` also have English versions here. The table lists every English document; content is human-reviewed before release, and machine translation is never published directly.
 
 | Document | Content |
 |---|---|
+| [README.md](README.md) | this English README and documentation index |
 | [ROADMAP.md](ROADMAP.md) | one-page summary: stage, parity numbers, V0.1.0 milestones, upcoming work |
-| [docs/roadmap.md](docs-roadmap.md) | milestones M0–M17, 9 acceptance gates, V0.2.0–V1.0.0 ladder, Beta checklist |
-| [docs/architecture.md](architecture.md) | layers, data model, time/coordinates, propagation, access, rendering, files, automation, security |
-| [docs/target-app-parity.md](target-app-parity.md) | parity method and weights, ten dimensions, thirteen domains, audience model, effort calibration |
-| [docs/parity-checklist.md](parity-checklist.md) | STK menu/command catalog definitions and V0.1.0 hit list (generated from M0) |
-| [docs/ui-parity.md](ui-parity.md) | UI layout and interaction comparison: object browser, 3D/2D windows, time bar, access tools, reports |
-| [docs/gaps.md](gaps.md) | all known gaps, numbered and prioritized; the work list |
-| [docs/file-format-parity.md](file-format-parity.md) | native format, CCSDS NDM family, NAIF/SPICE kernels, `.sc` strategy, matrices and corpus plan |
-| [docs/ccsds-parity.md](ccsds-parity.md) | CCSDS adoption matrix and conformance plan: NDM/ADM/TDM/CDM, time codes, tests and version correspondence |
-| [docs/ccsds-standards.md](ccsds-standards.md) | local CCSDS standards-library index: 496 documents, 244 document numbers, SHA-256 checksums |
-| [docs/leap-seconds.md](leap-seconds.md) | leap-second policy: CGPM-2026, 2027-05-20 freeze, table-driven behaviour and boundary tests |
-| [docs/versioning-and-changelog.md](../versioning-and-changelog.md) | ArtCraft version rules, release notes generated from merged PRs, no hand-written CHANGELOG |
-| [docs/documentation.md](../documentation.md) | Chinese working documents + English formal documents (docs/en) and translation/review flow |
-| [docs/typography-and-style.md](../typography-and-style.md) | craft-fonts, sizes/monospaced digits, icons/brand colours, unified document and code format |
-| [docs/suite-integration.md](../suite-integration.md) | ArtCraft suite integration: launcher catalog, cross-app MCP/control channels, security boundary |
-| [docs/mathlib.md](../mathlib.md) | math formula public library: FormulaSpec, source rules, tests and used_by, release policy |
-| [docs/formal-methods.md](../formal-methods.md) | mathlib4/Lean 4 formal layer: core identities, proof gate, licensing and honest boundaries |
-| [docs/knowledge-and-skills.md](../knowledge-and-skills.md) | system knowledge pack and object skills: one skill per object, AI reads the pack first |
-| [docs/standards-library.md](../standards-library.md) | user standards library: formats, metadata, index, provenance, security and licensing |
-| [docs/ai.md](../ai.md) | large-model integration: DeepSeek provider, RAG, tools, privacy, offline degradation and evaluation |
-| [docs/hardware-parity.md](hardware-parity.md) | performance benchmarks, platform matrix, test methods |
-| [docs/localization-parity.md](localization-parity.md) | language matrix, i18n mechanism, glossary |
-| [docs/control-protocol.md](../control-protocol.md) | local control-channel protocol |
-| [docs/cli.md](../cli.md) | command line and scripts |
-| [docs/mcp.md](../mcp.md) | MCP server tools and resources |
-| [docs/releasing.md](releasing.md) | versioning, artifacts, signing, CI, release checklist |
-| [docs/contributors.md](../contributors.md) | contributor-record mechanism |
-| [docs/adr/0001-clean-room-and-open-standards.md](../adr/0001-clean-room-and-open-standards.md) | clean-room boundary and open-specification decision |
-| [docs/adr/0002-ccsds-first-and-spice-kernels.md](../adr/0002-ccsds-first-and-spice-kernels.md) | CCSDS-first, in-house SPICE kernel reading and dependency-licensing decision |
-| [docs/adr/0003-standards-library-and-deepseek.md](../adr/0003-standards-library-and-deepseek.md) | user standards library and DeepSeek integration decision |
-| [docs/adr/0004-project-formats.md](../adr/0004-project-formats.md) | read-only STK `.sc` import, native `.stkcraft`, CCSDS having no project standard and the XFDU boundary |
-| [docs/adr/0005-mathlib-and-skills.md](../adr/0005-mathlib-and-skills.md) | mathlib source gate and knowledge/skills single source of truth |
-| [docs/adr/0006-leap-second-policy.md](../adr/0006-leap-second-policy.md) | leap-second freeze and table-driven time policy |
-| [docs/adr/0007-mathlib4-lean.md](../adr/0007-mathlib4-lean.md) | mathlib4 as a formal layer only, not in the runtime |
+| [docs-roadmap.md](docs-roadmap.md) | English mirror of `docs/roadmap.md`: milestones M0–M17, 9 acceptance gates, V0.2.0–V1.0.0 ladder, Beta checklist |
+| [architecture.md](architecture.md) | layers, data model, time/coordinates, propagation, access, rendering, files, automation, security |
+| [target-app-parity.md](target-app-parity.md) | parity method and weights, ten dimensions, thirteen domains, audience model, effort calibration |
+| [parity-checklist.md](parity-checklist.md) | STK menu/command catalog definitions and V0.1.0 hit list |
+| [ui-parity.md](ui-parity.md) | UI layout and interaction comparison: object browser, 3D/2D windows, time bar, access tools, reports |
+| [gaps.md](gaps.md) | all known gaps, numbered and prioritized; the work list |
+| [file-format-parity.md](file-format-parity.md) | native format, CCSDS NDM family, NAIF/SPICE kernels, `.sc` strategy, matrices and corpus plan |
+| [ccsds-parity.md](ccsds-parity.md) | CCSDS adoption matrix and conformance plan: NDM/ADM/TDM/CDM, time codes, tests and version correspondence |
+| [ccsds-standards.md](ccsds-standards.md) | local CCSDS standards-library index: 496 documents, 244 document numbers, SHA-256 checksums |
+| [leap-seconds.md](leap-seconds.md) | leap-second policy: CGPM-2026, 2027-05-20 freeze, table-driven behaviour and boundary tests |
+| [versioning-and-changelog.md](versioning-and-changelog.md) | ArtCraft version rules, release notes generated from merged PRs, no hand-written CHANGELOG |
+| [documentation.md](documentation.md) | Chinese working documents + English formal documents and the translation/review flow |
+| [typography-and-style.md](typography-and-style.md) | craft-fonts, sizes/monospaced digits, icons/brand colours, unified document and code format |
+| [suite-integration.md](suite-integration.md) | ArtCraft suite integration: launcher catalog, cross-app MCP/control channels, security boundary |
+| [mathlib.md](mathlib.md) | math formula public library: FormulaSpec, source rules, tests and used_by, release policy |
+| [formal-methods.md](formal-methods.md) | mathlib4/Lean 4 formal layer: core identities, proof gate, licensing and honest boundaries |
+| [knowledge-and-skills.md](knowledge-and-skills.md) | system knowledge pack and object skills: one skill per object, AI reads the pack first |
+| [standards-library.md](standards-library.md) | user standards library: formats, metadata, index, provenance, security and licensing |
+| [ai.md](ai.md) | large-model integration: DeepSeek provider, RAG, tools, privacy, offline degradation and evaluation |
+| [hardware-parity.md](hardware-parity.md) | performance benchmarks, platform matrix, test methods |
+| [localization-parity.md](localization-parity.md) | language matrix, i18n mechanism, glossary |
+| [control-protocol.md](control-protocol.md) | local control-channel protocol |
+| [cli.md](cli.md) | command line and scripts |
+| [mcp.md](mcp.md) | MCP server tools and resources |
+| [releasing.md](releasing.md) | versioning, artifacts, signing, CI, release checklist |
+| [contributors.md](contributors.md) | contributor-record mechanism |
 | [AGENTS.md](AGENTS.md) | engineering rules (Craft house rules + STKCraft-specific rules) |
+| [SECURITY.md](SECURITY.md) | security policy: reporting, supported versions, AI/standards boundaries, known limits |
+| [progress.d/README.md](progress.d/README.md) | RFC-0017 progress-log fragment format and joining flow |
+| [adr/0001-clean-room-and-open-standards.md](adr/0001-clean-room-and-open-standards.md) | clean-room boundary and open-specification decision |
+| [adr/0002-ccsds-first-and-spice-kernels.md](adr/0002-ccsds-first-and-spice-kernels.md) | CCSDS-first, in-house SPICE kernel reading and dependency-licensing decision |
+| [adr/0003-standards-library-and-deepseek.md](adr/0003-standards-library-and-deepseek.md) | user standards library and DeepSeek integration decision |
+| [adr/0004-project-formats.md](adr/0004-project-formats.md) | read-only STK `.sc` import, native `.stkcraft`, CCSDS having no project standard and the XFDU boundary |
+| [adr/0005-mathlib-and-skills.md](adr/0005-mathlib-and-skills.md) | mathlib source gate and knowledge/skills single source of truth |
+| [adr/0006-leap-second-policy.md](adr/0006-leap-second-policy.md) | leap-second freeze and table-driven time policy |
+| [adr/0007-mathlib4-lean.md](adr/0007-mathlib4-lean.md) | mathlib4 as a formal layer only, not in the runtime |
 
 ## Standards conformance
 

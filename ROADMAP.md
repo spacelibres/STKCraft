@@ -1,6 +1,6 @@
 # STKCraft roadmap
 
-**Stage: implementation（M14/M16 完成 2026-11-08；M15 收尾、M17 工具链中）** · next: M15/M17；
+**Stage: implementation（M4–M16 完成 2026-11-08；M17 Lean 形式化进行中）** · next: M17；
 V0.1.0 核心系统 **≈ 1,260–1,950 agent-hours** 之外；实现持续交付（见各里程碑 commit）。
 
 > **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
@@ -134,6 +134,7 @@ STK 13.1.0 的界面语言以英文为主（公开资料未给出完整语言包
 
 | Date | Entry |
 |---|---|
+| 2026-11-08 | M15 完成：docs/en 37 篇英文文档（含 ADR、架构、协议、CLI、MCP、mathlib/knowledge/AI、roadmap/gaps 等）+ 索引 + 断链修复；新增 `cargo xtask docs` 门禁并纳入 ci。 |
 | 2026-11-08 | M14 完成：engine knowledge.status/list/search/skill/system（50 命令/12 skills/18 公式/docs 索引）、xtask knowledge gate、CLI/MCP/UI Knowledge；M16 完成：desktop/MIME/AppStream/Info.plist/WiX/launcher catalog（未接线/未签名）。 |
 | 2026-11-08 | M12 完成：DeepSeek provider（ureq/Bearer/超时/离线/consent/RAG 引用）接入 engine ai.ask（http/mock），本地 mock HTTP 测试不泄漏 key；M13 完成：18 条公式实现 public、mathlib gate/docs 纳入 ci。 |
 | 2026-11-08 | M11 完成：standards crate（PDF/文本/XML/JSON、SHA-256、检索、PDF 无文本层跳过）、standards.mount/status/search/get、CLI standards；测试 formats/standards/engine/cli 全绿。 |

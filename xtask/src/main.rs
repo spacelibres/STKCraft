@@ -34,6 +34,7 @@ fn run() -> Result<()> {
             clippy()?;
             test()?;
             mathlib(&["--check".to_string()])?;
+            docs()?;
             layers()?;
             assets()?;
             println!("xtask ci: ok");
@@ -50,6 +51,7 @@ fn run() -> Result<()> {
             knowledge(&args)
         }
         "mathlib" => mathlib(&args),
+        "docs" => docs(),
         "parity" | "wasm" | "skills" | "lean" => Err(format!("{command} is not available yet (planned)")),
         _ => {
             println!("xtask ci|fmt|clippy|test|layers|assets|version|mathlib [--check|--write-docs]");
@@ -74,6 +76,64 @@ fn clippy() -> Result<()> {
 }
 fn test() -> Result<()> {
     cargo(&["test", "--workspace"])
+}
+
+fn docs() -> Result<()> {
+    let root = repo_root();
+    let mut checked = 0usize;
+    let mut missing = Vec::new();
+    let root_pairs = [
+        ("README.md", "docs/en/README.md"),
+        ("ROADMAP.md", "docs/en/ROADMAP.md"),
+        ("AGENTS.md", "docs/en/AGENTS.md"),
+        ("SECURITY.md", "docs/en/SECURITY.md"),
+    ];
+    for (source, english) in root_pairs {
+        if root.join(source).is_file() {
+            checked += 1;
+            if !root.join(english).is_file() {
+                missing.push(format!("{english} (for {source})"));
+            }
+        }
+    }
+    let docs_dir = root.join("docs");
+    if let Ok(entries) = fs::read_dir(&docs_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let english = if name == "roadmap.md" { root.join("docs/en/docs-roadmap.md") } else { root.join("docs/en").join(name) };
+            checked += 1;
+            if !english.is_file() {
+                missing.push(format!("docs/en/{name} (for docs/{name})"));
+            }
+        }
+    }
+    let adr = root.join("docs/adr");
+    if let Ok(entries) = fs::read_dir(&adr) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            checked += 1;
+            if !root.join("docs/en/adr").join(name).is_file() {
+                missing.push(format!("docs/en/adr/{name} (for docs/adr/{name})"));
+            }
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!("docs: missing English counterparts:\n  {}", missing.join("\n  ")));
+    }
+    println!("docs: ok ({checked} documents have English counterparts)");
+    Ok(())
 }
 
 fn knowledge(args: &[String]) -> Result<()> {
