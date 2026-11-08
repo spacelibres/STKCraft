@@ -1,6 +1,6 @@
 # STKCraft roadmap
 
-**Stage: implementation（M8 CCSDS/SPICE 完成 2026-11-08；M10 收尾；M11–M13 骨架已建）** · next: M10 发布 / M11 资料库；
+**Stage: implementation（M10 完成 2026-11-08；M11–M13 骨架就绪）** · next: M11 资料库；
 V0.1.0 核心系统 **≈ 1,260–1,950 agent-hours** 之外；当前实现为 0。
 
 > **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
@@ -134,6 +134,7 @@ STK 13.1.0 的界面语言以英文为主（公开资料未给出完整语言包
 
 | Date | Entry |
 |---|---|
+| 2026-11-08 | M10 完成：MCP stdio server（9 工具）、命令面板/Ctrl+K、zh-Hans/en、About/状态栏、无签名 Windows/Linux 打包脚本（dry-run 通过）。 |
 | 2026-11-08 | M8 完成：CCSDS NDM KVN（OPM/OMM/OEM/ADM/TDM/CDM/RDM/PRM）+ NDM/XML（OPM/OMM/TDM/CDM/AEM/APM/ACM/PRM）、SPICE DAF/SPK 2/3/9/13/PCK type2/3/CK/LSK/FK/SCLK/meta、engine kernel.*；新增 mathlib（18 公式）、standards（只读索引）、ai（provider 骨架）。 |
 | 2026-11-08 | M9 完成：.sc 只读导入（报告/保真/未知项）、engine scenario.import.sc、UI 导入面板；M8 已实现 NDM KVN/XML OPM/OMM、SPK/PCK/CK/meta、engine kernel 命令；200+ 测试、ci 通过。 |
 | 2026-11-08 | M7 完成：report crate（Orbit/Access/Object、TXT/CSV、SVG/PNG）、engine report.generate/report.chart、CLI report 子命令、UI Report 面板与预览/导出。 |

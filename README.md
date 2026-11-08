@@ -7,7 +7,7 @@
 <p align="center">
   场景、轨道、传感器、访问、覆盖与三维可视化，用开放的格式和可被 Agent 驱动的命令系统完成；用户可导入自有标准资料，内置 DeepSeek 助手。
   Windows、macOS、Linux 提供完整桌面构建；FreeBSD 与 WebAssembly（Web）在 V0.1.0 分别为实验与查看级。<br>
-  <i>当前状态：M8 CCSDS/SPICE 完成（NDM KVN+XML 全族、SPK/PCK/CK/LSK/FK/SCLK/meta、kernel 命令）；M10 发布收尾；新增 mathlib/standards/ai 骨架。</i>
+  <i>当前状态：M10 自动化/UI/发布完成（MCP、命令面板、i18n、About、无签名打包脚本）；M8 完成；M11/M12/M13 骨架已建。</i>
 </p>
 
 <p align="center">
