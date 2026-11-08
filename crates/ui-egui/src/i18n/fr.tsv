@@ -174,3 +174,67 @@
 	Argument of perigee	Argument du périgée
 	True anomaly	Anomalie vraie
 	Orbit type	Type d'orbite
+	Path	Chemin
+	Kind	Type
+	From	De
+	To	Vers
+	Chart	Graphique
+	SPK state query	Requête d'état SPK
+	No kernels loaded	Aucun noyau chargé
+	Select a search hit first	Sélectionnez d'abord un résultat
+	Object type	Type d'objet
+	Parents	Parents
+	Constraints	Contraintes
+	Apply facility	Appliquer l'installation
+	Apply target	Appliquer la cible
+	Apply sensor	Appliquer le capteur
+	SPK target must be an integer	La cible SPK doit être un entier
+	Report failed	Échec du rapport
+	Report saved	Rapport enregistré
+	Chart exported	Graphique exporté
+	Chart export failed	Échec de l'export du graphique
+	STK import	Import STK
+	scanned	analysé
+	imported	importé
+	fidelity	fidélité
+	STK import failed	Échec de l'import STK
+	Kernels	Noyaux
+	Kernel loaded	Noyau chargé
+	Kernel load failed	Échec du chargement du noyau
+	Kernel list failed	Échec de la liste des noyaux
+	Kernel state: ok	État du noyau : OK
+	Kernel state failed	Échec de l'état du noyau
+	AI: local mock enabled	IA : simulation locale activée
+	AI status failed	Échec de l'état de l'IA
+	AI failed	Échec de l'IA
+	citations	citations
+	Standards	Normes
+	Standards: not mounted	Normes : non montées
+	Standards status failed	Échec de l'état des normes
+	Standards mount failed	Échec du montage des normes
+	Standards search failed	Échec de la recherche de normes
+	Standards loaded	Norme chargée
+	Standards get failed	Échec de l'obtention de la norme
+	license	licence
+	Citation	Citation
+	Excerpt	Extrait
+	Knowledge status failed	Échec de l'état des connaissances
+	Knowledge search failed	Échec de la recherche de connaissances
+	hits	résultats
+	Report: idle	Rapport : inactif
+	STK import: idle	Import STK : inactif
+	Kernels: idle	Noyaux : inactifs
+	AI: idle	IA : inactive
+	Knowledge: idle	Connaissances : inactives
+	root	racine
+	main file	fichier principal
+	unknown items	éléments inconnus
+	imported objects	objets importés
+	issue	problème
+	unknown	inconnu
+	importable	importable
+	skills	compétences
+	formulas	formules
+	docs	documents
+	Knowledge loaded	Connaissances chargées
+	Knowledge skill failed	Échec du chargement de la compétence

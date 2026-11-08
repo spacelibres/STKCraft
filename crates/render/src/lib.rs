@@ -1957,8 +1957,19 @@ pub fn build_textured_globe_at(body_id: &str, camera: Camera, width: u32, height
                 continue;
             }
             let nz = (1.0 - d2).sqrt();
-            let lat = nz.asin();
-            let lon = nx.atan2(ny);
+            // Rotate the screen-space normal back into world space so the texture is glued to
+            // the sphere and follows camera yaw/pitch instead of staying screen-aligned.
+            let (sy, cy) = (f64::from(camera.yaw)).sin_cos();
+            let (sp, cp) = (f64::from(camera.pitch)).sin_cos();
+            let vx = f64::from(nx);
+            let vy = f64::from(ny);
+            let vz = f64::from(nz);
+            let y1 = vy * cp + vz * sp;
+            let world_z = -vy * sp + vz * cp;
+            let world_x = vx * cy + y1 * sy;
+            let world_y = -vx * sy + y1 * cy;
+            let lat = world_z.asin() as f32;
+            let lon = world_y.atan2(world_x) as f32;
             let band = ((lat * 9.0 + lon * 3.0).sin() * 0.10) as f64 + (hash01(seed, (x / 5 + y / 3) as u64) - 0.5) * 0.10;
             let band = band as f32;
             let light = (nx * sun.x as f32 + ny * sun.y as f32 + nz * sun.z as f32).max(0.0);

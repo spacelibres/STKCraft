@@ -174,3 +174,67 @@
 	Argument of perigee	近地点引数
 	True anomaly	真近点角
 	Orbit type	軌道タイプ
+	Path	パス
+	Kind	種類
+	From	から
+	To	まで
+	Chart	チャート
+	SPK state query	SPK 状態照会
+	No kernels loaded	カーネル未読み込み
+	Select a search hit first	先に検索結果を選択してください
+	Object type	オブジェクト種別
+	Parents	親
+	Constraints	制約
+	Apply facility	施設を適用
+	Apply target	ターゲットを適用
+	Apply sensor	センサーを適用
+	SPK target must be an integer	SPK ターゲットは整数である必要があります
+	Report failed	レポート失敗
+	Report saved	レポートを保存しました
+	Chart exported	チャートをエクスポートしました
+	Chart export failed	チャートのエクスポートに失敗
+	STK import	STK 読み込み
+	scanned	スキャン済み
+	imported	読み込み済み
+	fidelity	忠実度
+	STK import failed	STK 読み込み失敗
+	Kernels	カーネル
+	Kernel loaded	カーネルを読み込みました
+	Kernel load failed	カーネルの読み込みに失敗
+	Kernel list failed	カーネル一覧の取得に失敗
+	Kernel state: ok	カーネル状態: OK
+	Kernel state failed	カーネル状態の取得に失敗
+	AI: local mock enabled	AI: ローカル模擬を有効化
+	AI status failed	AI 状態の取得に失敗
+	AI failed	AI に失敗しました
+	citations	引用
+	Standards	標準
+	Standards: not mounted	標準: 未マウント
+	Standards status failed	標準状態の取得に失敗
+	Standards mount failed	標準のマウントに失敗
+	Standards search failed	標準検索に失敗
+	Standards loaded	標準を読み込みました
+	Standards get failed	標準の取得に失敗
+	license	ライセンス
+	Citation	引用
+	Excerpt	抜粋
+	Knowledge status failed	ナレッジ状態の取得に失敗
+	Knowledge search failed	ナレッジ検索に失敗
+	hits	件
+	Report: idle	レポート: 待機
+	STK import: idle	STK 読み込み: 待機
+	Kernels: idle	カーネル: 待機
+	AI: idle	AI: 待機
+	Knowledge: idle	ナレッジ: 待機
+	root	ルート
+	main file	メインファイル
+	unknown items	不明項目
+	imported objects	読み込み済みオブジェクト
+	issue	問題
+	unknown	不明
+	importable	読み込み可能
+	skills	スキル
+	formulas	公式
+	docs	ドキュメント
+	Knowledge loaded	ナレッジを読み込みました
+	Knowledge skill failed	ナレッジスキルの取得に失敗

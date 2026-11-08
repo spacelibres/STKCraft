@@ -174,3 +174,67 @@
 	Argument of perigee	Аргумент перицентра
 	True anomaly	Истинная аномалия
 	Orbit type	Тип орбиты
+	Path	Путь
+	Kind	Тип
+	From	От
+	To	До
+	Chart	Диаграмма
+	SPK state query	Запрос состояния SPK
+	No kernels loaded	Ядра не загружены
+	Select a search hit first	Сначала выберите результат поиска
+	Object type	Тип объекта
+	Parents	Родители
+	Constraints	Ограничения
+	Apply facility	Применить объект
+	Apply target	Применить цель
+	Apply sensor	Применить датчик
+	SPK target must be an integer	Цель SPK должна быть целым числом
+	Report failed	Ошибка отчёта
+	Report saved	Отчёт сохранён
+	Chart exported	Диаграмма экспортирована
+	Chart export failed	Ошибка экспорта диаграммы
+	STK import	Импорт STK
+	scanned	просканировано
+	imported	импортировано
+	fidelity	точность
+	STK import failed	Ошибка импорта STK
+	Kernels	Ядра
+	Kernel loaded	Ядро загружено
+	Kernel load failed	Ошибка загрузки ядра
+	Kernel list failed	Ошибка списка ядер
+	Kernel state: ok	Состояние ядра: ОК
+	Kernel state failed	Ошибка состояния ядра
+	AI: local mock enabled	ИИ: локальная имитация включена
+	AI status failed	Ошибка состояния ИИ
+	AI failed	Ошибка ИИ
+	citations	цитаты
+	Standards	Стандарты
+	Standards: not mounted	Стандарты: не подключены
+	Standards status failed	Ошибка состояния стандартов
+	Standards mount failed	Ошибка подключения стандартов
+	Standards search failed	Ошибка поиска стандартов
+	Standards loaded	Стандарт загружен
+	Standards get failed	Ошибка получения стандарта
+	license	лицензия
+	Citation	Цитата
+	Excerpt	Фрагмент
+	Knowledge status failed	Ошибка состояния знаний
+	Knowledge search failed	Ошибка поиска знаний
+	hits	результатов
+	Report: idle	Отчёт: ожидание
+	STK import: idle	Импорт STK: ожидание
+	Kernels: idle	Ядра: ожидание
+	AI: idle	ИИ: ожидание
+	Knowledge: idle	Знания: ожидание
+	root	корень
+	main file	главный файл
+	unknown items	неизвестные элементы
+	imported objects	импортированные объекты
+	issue	проблема
+	unknown	неизвестно
+	importable	можно импортировать
+	skills	навыки
+	formulas	формулы
+	docs	документы
+	Knowledge loaded	Знания загружены
+	Knowledge skill failed	Ошибка загрузки навыка

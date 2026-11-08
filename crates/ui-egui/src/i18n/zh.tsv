@@ -174,3 +174,67 @@
 	Argument of perigee	近地点幅角
 	True anomaly	真近点角
 	Orbit type	轨道类型
+	Path	路径
+	Kind	类型
+	From	从
+	To	到
+	Chart	图表
+	SPK state query	SPK 状态查询
+	No kernels loaded	未加载内核
+	Select a search hit first	请先选择搜索结果
+	Object type	对象类型
+	Parents	父级
+	Constraints	约束
+	Apply facility	应用设施
+	Apply target	应用目标
+	Apply sensor	应用传感器
+	SPK target must be an integer	SPK 目标必须是整数
+	Report failed	报告失败
+	Report saved	报告已保存
+	Chart exported	图表已导出
+	Chart export failed	图表导出失败
+	STK import	STK 导入
+	scanned	已扫描
+	imported	已导入
+	fidelity	保真度
+	STK import failed	STK 导入失败
+	Kernels	内核
+	Kernel loaded	内核已加载
+	Kernel load failed	内核加载失败
+	Kernel list failed	内核列表失败
+	Kernel state: ok	内核状态：正常
+	Kernel state failed	内核状态查询失败
+	AI: local mock enabled	AI：本地模拟已启用
+	AI status failed	AI 状态失败
+	AI failed	AI 失败
+	citations	引用
+	Standards	标准
+	Standards: not mounted	标准：未挂载
+	Standards status failed	标准状态失败
+	Standards mount failed	标准挂载失败
+	Standards search failed	标准搜索失败
+	Standards loaded	标准已加载
+	Standards get failed	标准读取失败
+	license	许可证
+	Citation	引用
+	Excerpt	摘录
+	Knowledge status failed	知识状态失败
+	Knowledge search failed	知识搜索失败
+	hits	命中
+	Report: idle	报告：空闲
+	STK import: idle	STK 导入：空闲
+	Kernels: idle	内核：空闲
+	AI: idle	AI：空闲
+	Knowledge: idle	知识：空闲
+	root	根目录
+	main file	主文件
+	unknown items	未知项
+	imported objects	已导入对象
+	issue	问题
+	unknown	未知
+	importable	可导入
+	skills	技能
+	formulas	公式
+	docs	文档
+	Knowledge loaded	知识已加载
+	Knowledge skill failed	知识技能加载失败

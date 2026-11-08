@@ -174,3 +174,67 @@
 	Argument of perigee	Argumento del perigeo
 	True anomaly	Anomalía verdadera
 	Orbit type	Tipo de órbita
+	Path	Ruta
+	Kind	Tipo
+	From	Desde
+	To	Hasta
+	Chart	Gráfico
+	SPK state query	Consulta de estado SPK
+	No kernels loaded	No hay núcleos cargados
+	Select a search hit first	Seleccione primero un resultado
+	Object type	Tipo de objeto
+	Parents	Padres
+	Constraints	Restricciones
+	Apply facility	Aplicar instalación
+	Apply target	Aplicar objetivo
+	Apply sensor	Aplicar sensor
+	SPK target must be an integer	El objetivo SPK debe ser un entero
+	Report failed	Error del informe
+	Report saved	Informe guardado
+	Chart exported	Gráfico exportado
+	Chart export failed	Error al exportar el gráfico
+	STK import	Importación STK
+	scanned	escaneado
+	imported	importado
+	fidelity	fidelidad
+	STK import failed	Error de importación STK
+	Kernels	Núcleos
+	Kernel loaded	Núcleo cargado
+	Kernel load failed	Error al cargar el núcleo
+	Kernel list failed	Error al listar núcleos
+	Kernel state: ok	Estado del núcleo: correcto
+	Kernel state failed	Error del estado del núcleo
+	AI: local mock enabled	IA: simulación local activada
+	AI status failed	Error del estado de la IA
+	AI failed	Error de la IA
+	citations	citas
+	Standards	Estándares
+	Standards: not mounted	Estándares: no montados
+	Standards status failed	Error del estado de estándares
+	Standards mount failed	Error al montar estándares
+	Standards search failed	Error de búsqueda de estándares
+	Standards loaded	Estándar cargado
+	Standards get failed	Error al obtener el estándar
+	license	licencia
+	Citation	Cita
+	Excerpt	Extracto
+	Knowledge status failed	Error del estado de conocimiento
+	Knowledge search failed	Error de búsqueda de conocimiento
+	hits	resultados
+	Report: idle	Informe: inactivo
+	STK import: idle	Importación STK: inactiva
+	Kernels: idle	Núcleos: inactivos
+	AI: idle	IA: inactiva
+	Knowledge: idle	Conocimiento: inactivo
+	root	raíz
+	main file	archivo principal
+	unknown items	elementos desconocidos
+	imported objects	objetos importados
+	issue	problema
+	unknown	desconocido
+	importable	importable
+	skills	habilidades
+	formulas	fórmulas
+	docs	documentos
+	Knowledge loaded	Conocimiento cargado
+	Knowledge skill failed	Error al cargar la habilidad

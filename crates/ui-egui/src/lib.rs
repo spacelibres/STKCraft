@@ -1032,6 +1032,13 @@ impl StkApp {
             app.selected = engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone()));
         }
         app.recent_projects = load_recent_projects();
+        app.report_status = app.language.t("Report: idle").to_string();
+        app.stk_import_status = app.language.t("STK import: idle").to_string();
+        app.kernel_status = app.language.t("Kernels: idle").to_string();
+        app.kernel_list_text = app.language.t("No kernels loaded").to_string();
+        app.ai_status = app.language.t("AI: idle").to_string();
+        app.standards_status = app.language.t("Standards: not mounted").to_string();
+        app.knowledge_status = app.language.t("Knowledge: idle").to_string();
         if let Ok(state) = std::env::var("STKCRAFT_UI_STATE") {
             match state.as_str() {
                 "create-satellite" => {
@@ -1040,6 +1047,7 @@ impl StkApp {
                     app.create_dialog = Some(dialog);
                 }
                 "file-menu" => app.force_file_menu = true,
+                "tools" => app.active_tab = RightTab::Tools,
                 "welcome" => app.view = View::Globe,
                 "mars-objects" => {
                     {
@@ -1125,6 +1133,16 @@ impl StkApp {
             format!("{} ({})", spec.name, self.language.t("approx"))
         } else {
             spec.name.to_string()
+        }
+    }
+
+    /// Set the camera yaw/pitch (used by screenshot/review automation).
+    pub fn set_camera_angles(&mut self, yaw: f32, pitch: f32) {
+        if yaw.is_finite() {
+            self.camera.yaw = yaw.rem_euclid(std::f32::consts::TAU);
+        }
+        if pitch.is_finite() {
+            self.camera.pitch = pitch.clamp(-1.45, 1.45);
         }
     }
 
@@ -1468,11 +1486,11 @@ impl StkApp {
             Ok(result) => {
                 self.report_content = result.get("content").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
                 let rows = result.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                self.report_status = format!("Report: {} row(s), {} format", rows, self.report_format);
+                self.report_status = format!("{}: {} · {}", self.language.t("Report"), rows, self.report_format);
             }
             Err(err) => {
                 self.report_content.clear();
-                self.report_status = format!("Report failed: {err}");
+                self.report_status = format!("{}: {err}", self.language.t("Report failed"));
             }
         }
     }
@@ -1486,9 +1504,9 @@ impl StkApp {
         match engine.execute("report.generate", &params) {
             Ok(result) => {
                 let bytes = result.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                self.report_status = format!("Report saved: {} ({bytes} bytes)", self.report_save_path);
+                self.report_status = format!("{}: {} ({bytes})", self.language.t("Report saved"), self.report_save_path);
             }
-            Err(err) => self.report_status = format!("Report save failed: {err}"),
+            Err(err) => self.report_status = format!("{}: {err}", self.language.t("Report failed")),
         }
     }
 
@@ -1504,9 +1522,9 @@ impl StkApp {
         match engine.execute("report.chart", &params) {
             Ok(result) => {
                 let bytes = result.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                self.report_status = format!("Chart exported: {path} ({bytes} bytes, {width}x{height})");
+                self.report_status = format!("{}: {path} ({bytes} · {width}x{height})", self.language.t("Chart exported"));
             }
-            Err(err) => self.report_status = format!("Chart export failed: {err}"),
+            Err(err) => self.report_status = format!("{}: {err}", self.language.t("Chart export failed")),
         }
     }
 
@@ -1518,7 +1536,7 @@ impl StkApp {
     fn draw_report(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("Report"));
         ui.horizontal(|ui| {
-            ui.label("Kind");
+            ui.label(self.language.t("Kind"));
             egui::ComboBox::from_id_salt("report-kind").selected_text(&self.report_kind).show_ui(ui, |ui| {
                 for kind in ["orbit", "access", "object"] {
                     ui.selectable_value(&mut self.report_kind, kind.to_string(), kind);
@@ -1531,12 +1549,12 @@ impl StkApp {
             });
         });
         ui.horizontal(|ui| {
-            ui.label(if self.report_kind == "access" { "From" } else { "Target" });
+            ui.label(if self.report_kind == "access" { self.language.t("From") } else { self.language.t("Target") });
             ui.add(egui::TextEdit::singleline(&mut self.report_target).desired_width(140.0));
         });
         if self.report_kind == "access" {
             ui.horizontal(|ui| {
-                ui.label("To");
+                ui.label(self.language.t("To"));
                 ui.add(egui::TextEdit::singleline(&mut self.report_access_to).desired_width(140.0));
             });
         }
@@ -1553,7 +1571,7 @@ impl StkApp {
             ui.add(egui::TextEdit::multiline(&mut self.report_content).desired_rows(10).desired_width(f32::INFINITY).interactive(false));
         });
         ui.horizontal(|ui| {
-            ui.label("Chart");
+            ui.label(self.language.t("Chart"));
             egui::ComboBox::from_id_salt("chart-format").selected_text(&self.report_chart_format).show_ui(ui, |ui| {
                 for format in ["svg", "png"] {
                     ui.selectable_value(&mut self.report_chart_format, format.to_string(), format);
@@ -1571,41 +1589,49 @@ impl StkApp {
     fn format_import_report(&self, value: &serde_json::Value) -> String {
         let mut lines = Vec::new();
         let text = |value: &serde_json::Value, key: &str| value.get(key).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-        lines.push(format!("root: {}", text(value, "root")));
-        lines.push(format!("main file: {}", text(value, "mainFile")));
-        lines.push(format!("fidelity: {}", text(value, "fidelity")));
+        lines.push(format!("{}: {}", self.language.t("root"), text(value, "root")));
+        lines.push(format!("{}: {}", self.language.t("main file"), text(value, "mainFile")));
+        lines.push(format!("{}: {}", self.language.t("fidelity"), text(value, "fidelity")));
         if let Some(counts) = value.get("counts") {
             lines.push(format!(
-                "objects: {} (importable {}), unknown items: {}",
+                "{}: {} ({} {}), {} {}",
+                self.language.t("Objects"),
                 counts.get("objects").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                self.language.t("importable"),
                 counts.get("importableObjects").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                self.language.t("unknown items"),
                 counts.get("unknownItems").and_then(serde_json::Value::as_u64).unwrap_or(0)
             ));
         }
         if let Some(scenario) = value.get("scenario").filter(|scenario| scenario.is_object()) {
-            lines.push(format!("scenario: {} (v{})", text(scenario, "name"), text(scenario, "version")));
+            lines.push(format!("{}: {} (v{})", self.language.t("Scenario"), text(scenario, "name"), text(scenario, "version")));
         }
         if let Some(objects) = value.get("objects").and_then(serde_json::Value::as_array) {
             for object in objects {
                 lines.push(format!(
-                    "  {} [{}] importable={}",
+                    "  {} [{}] {}={}",
                     text(object, "name"),
                     text(object, "kind"),
+                    self.language.t("importable"),
                     object.get("importable").and_then(serde_json::Value::as_bool).unwrap_or(false)
                 ));
             }
         }
         if let Some(items) = value.get("unknownItems").and_then(serde_json::Value::as_array) {
             for item in items {
-                lines.push(format!("  unknown {} [{}]: {}", text(item, "path"), text(item, "kind"), text(item, "reason")));
+                lines.push(format!("  {} {} [{}]: {}", self.language.t("unknown"), text(item, "path"), text(item, "kind"), text(item, "reason")));
             }
         }
         if value.get("imported").and_then(serde_json::Value::as_bool).unwrap_or(false) {
-            lines.push(format!("imported objects: {}", value.get("importedObjects").and_then(serde_json::Value::as_u64).unwrap_or(0)));
+            lines.push(format!(
+                "{}: {}",
+                self.language.t("imported objects"),
+                value.get("importedObjects").and_then(serde_json::Value::as_u64).unwrap_or(0)
+            ));
             if let Some(issues) = value.get("importIssues").and_then(serde_json::Value::as_array) {
                 for issue in issues {
                     if let Some(issue) = issue.as_str() {
-                        lines.push(format!("  issue: {issue}"));
+                        lines.push(format!("  {}: {issue}", self.language.t("issue")));
                     }
                 }
             }
@@ -1625,16 +1651,24 @@ impl StkApp {
                 let fidelity = result.get("fidelity").and_then(serde_json::Value::as_str).unwrap_or("?");
                 self.stk_import_status = if import {
                     format!(
-                        "STK import: imported {} object(s), fidelity {fidelity}",
-                        result.get("importedObjects").and_then(serde_json::Value::as_u64).unwrap_or(0)
+                        "{}: {} {} · {} {fidelity}",
+                        self.language.t("STK import"),
+                        self.language.t("imported"),
+                        result.get("importedObjects").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                        self.language.t("fidelity")
                     )
                 } else {
-                    format!("STK import: scanned {objects} object(s), fidelity {fidelity}")
+                    format!(
+                        "{}: {} {objects} · {} {fidelity}",
+                        self.language.t("STK import"),
+                        self.language.t("scanned"),
+                        self.language.t("fidelity")
+                    )
                 };
             }
             Err(err) => {
                 self.stk_import_report.clear();
-                self.stk_import_status = format!("STK import failed: {err}");
+                self.stk_import_status = format!("{}: {err}", self.language.t("STK import failed"));
             }
         }
     }
@@ -1652,13 +1686,14 @@ impl StkApp {
                         let kind = kernel.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
                         let bytes = kernel.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
                         let segments = kernel.get("segments").and_then(serde_json::Value::as_array).map(Vec::len).unwrap_or(0);
-                        lines.push(format!("{kind} · {path} · {bytes} bytes · {segments} segment(s)"));
+                        lines.push(format!("{kind} · {path} · {bytes} · {segments}"));
                     }
                 }
-                self.kernel_list_text = if lines.is_empty() { "No kernels loaded".to_string() } else { lines.join("\n") };
-                self.kernel_status = format!("Kernels: {}", result.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0));
+                self.kernel_list_text = if lines.is_empty() { self.language.t("No kernels loaded").to_string() } else { lines.join("\n") };
+                self.kernel_status =
+                    format!("{}: {}", self.language.t("Kernels"), result.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0));
             }
-            Err(err) => self.kernel_status = format!("Kernel list failed: {err}"),
+            Err(err) => self.kernel_status = format!("{}: {err}", self.language.t("Kernel list failed")),
         }
     }
 
@@ -1670,11 +1705,12 @@ impl StkApp {
             };
             match engine.execute("kernel.load", &params) {
                 Ok(result) => format!(
-                    "Kernel loaded: {} ({})",
+                    "{}: {} ({})",
+                    self.language.t("Kernel loaded"),
                     result.get("path").and_then(serde_json::Value::as_str).unwrap_or(""),
                     result.get("kind").and_then(serde_json::Value::as_str).unwrap_or("?")
                 ),
-                Err(err) => format!("Kernel load failed: {err}"),
+                Err(err) => format!("{}: {err}", self.language.t("Kernel load failed")),
             }
         };
         self.refresh_kernels();
@@ -1704,11 +1740,11 @@ impl StkApp {
                     number("vy"),
                     number("vz")
                 );
-                self.kernel_status = "Kernel state: ok".to_string();
+                self.kernel_status = self.language.t("Kernel state: ok").to_string();
             }
             Err(err) => {
                 self.kernel_state_text.clear();
-                self.kernel_status = format!("Kernel state failed: {err}");
+                self.kernel_status = format!("{}: {err}", self.language.t("Kernel state failed"));
             }
         }
     }
@@ -1716,7 +1752,7 @@ impl StkApp {
     fn draw_import(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("Import STK .sc"));
         ui.horizontal(|ui| {
-            ui.label("Path");
+            ui.label(self.language.t("Path"));
             ui.add(egui::TextEdit::singleline(&mut self.stk_import_path).desired_width(200.0));
         });
         ui.horizontal(|ui| {
@@ -1736,7 +1772,7 @@ impl StkApp {
     fn draw_kernels(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("SPICE Kernels"));
         ui.horizontal(|ui| {
-            ui.label("Path");
+            ui.label(self.language.t("Path"));
             ui.add(egui::TextEdit::singleline(&mut self.kernel_path).desired_width(200.0));
             if ui.button(self.language.t("Load")).clicked() {
                 self.load_kernel();
@@ -1750,7 +1786,7 @@ impl StkApp {
             ui.add(egui::TextEdit::multiline(&mut self.kernel_list_text).desired_rows(3).desired_width(f32::INFINITY).interactive(false));
         });
         ui.separator();
-        ui.label("SPK state query");
+        ui.label(self.language.t("SPK state query"));
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut self.kernel_target).range(-1_000_000..=1_000_000).prefix("target "));
             ui.add(egui::DragValue::new(&mut self.kernel_center).range(-1_000_000..=1_000_000).prefix("center "));
@@ -1910,7 +1946,8 @@ impl StkApp {
         match engine.execute("ai.status", &serde_json::Value::Null) {
             Ok(result) => {
                 self.ai_status = format!(
-                    "AI: enabled={} provider={} model={} key={} standardsMounted={}",
+                    "{}: enabled={} provider={} model={} key={} standardsMounted={}",
+                    self.language.t("AI"),
                     result.get("enabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
                     result.get("provider").and_then(serde_json::Value::as_str).unwrap_or("?"),
                     result.get("model").and_then(serde_json::Value::as_str).unwrap_or("?"),
@@ -1918,7 +1955,7 @@ impl StkApp {
                     result.get("standardsMounted").and_then(serde_json::Value::as_bool).unwrap_or(false),
                 );
             }
-            Err(err) => self.ai_status = format!("AI status failed: {err}"),
+            Err(err) => self.ai_status = format!("{}: {err}", self.language.t("AI status failed")),
         }
     }
 
@@ -1927,7 +1964,7 @@ impl StkApp {
             return;
         };
         engine.set_ai_enabled(true);
-        self.ai_status = "AI: local mock enabled".to_string();
+        self.ai_status = self.language.t("AI: local mock enabled").to_string();
     }
 
     fn ask_ai(&mut self) {
@@ -1942,16 +1979,23 @@ impl StkApp {
                 if let Some(values) = result.get("Citations").and_then(serde_json::Value::as_array) {
                     for citation in values {
                         let text = |key: &str| citation.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
-                        citations.push(format!("{} — {} (v{}, license {})", text("title"), text("path"), text("Version"), text("license")));
+                        citations.push(format!(
+                            "{} — {} (v{}, {} {})",
+                            text("title"),
+                            text("path"),
+                            text("Version"),
+                            self.language.t("license"),
+                            text("license")
+                        ));
                     }
                 }
-                self.ai_status = format!("AI: mock answer, {} citation(s)", citations.len());
+                self.ai_status = format!("{}: {} {}", self.language.t("AI"), self.language.t("citations"), citations.len());
                 self.ai_citations = citations.join("\n");
             }
             Err(err) => {
                 self.ai_answer.clear();
                 self.ai_citations.clear();
-                self.ai_status = format!("AI failed: {err}");
+                self.ai_status = format!("{}: {err}", self.language.t("AI failed"));
             }
         }
     }
@@ -1964,7 +2008,8 @@ impl StkApp {
         match engine.execute("standards.mount", &params) {
             Ok(result) => {
                 self.standards_status = format!(
-                    "Standards: mounted {} document(s), {} skipped, root {}",
+                    "{}: {} · {} · {}",
+                    self.language.t("Standards"),
                     result.get("documents").and_then(serde_json::Value::as_u64).unwrap_or(0),
                     result.get("skipped").and_then(serde_json::Value::as_u64).unwrap_or(0),
                     result.get("root").and_then(serde_json::Value::as_str).unwrap_or(""),
@@ -1973,7 +2018,7 @@ impl StkApp {
                 self.standards_selected = None;
                 self.standards_result.clear();
             }
-            Err(err) => self.standards_status = format!("Standards mount failed: {err}"),
+            Err(err) => self.standards_status = format!("{}: {err}", self.language.t("Standards mount failed")),
         }
     }
 
@@ -1985,16 +2030,17 @@ impl StkApp {
             Ok(result) => {
                 self.standards_status = if result.get("mounted").and_then(serde_json::Value::as_bool).unwrap_or(false) {
                     format!(
-                        "Standards: mounted {} document(s), {} terms, root {}",
+                        "{}: {} · {} · {}",
+                        self.language.t("Standards"),
                         result.get("documents").and_then(serde_json::Value::as_u64).unwrap_or(0),
                         result.get("terms").and_then(serde_json::Value::as_u64).unwrap_or(0),
                         result.get("root").and_then(serde_json::Value::as_str).unwrap_or(""),
                     )
                 } else {
-                    "Standards: not mounted".to_string()
+                    self.language.t("Standards: not mounted").to_string()
                 };
             }
-            Err(err) => self.standards_status = format!("Standards status failed: {err}"),
+            Err(err) => self.standards_status = format!("{}: {err}", self.language.t("Standards status failed")),
         }
     }
 
@@ -2014,21 +2060,21 @@ impl StkApp {
                         self.standards_hits.push((path, title, snippet));
                     }
                 }
-                self.standards_status = format!("Standards: {} hit(s)", self.standards_hits.len());
+                self.standards_status = format!("{}: {} {}", self.language.t("Standards"), self.standards_hits.len(), self.language.t("hits"));
                 if self.standards_selected.is_none() {
                     self.standards_selected = self.standards_hits.first().map(|hit| hit.0.clone());
                 }
             }
             Err(err) => {
                 self.standards_hits.clear();
-                self.standards_status = format!("Standards search failed: {err}");
+                self.standards_status = format!("{}: {err}", self.language.t("Standards search failed"));
             }
         }
     }
 
     fn get_standard(&mut self) {
         let Some(path) = self.standards_selected.clone() else {
-            self.standards_result = "Select a search hit first".to_string();
+            self.standards_result = self.language.t("Select a search hit first").to_string();
             return;
         };
         let params = serde_json::json!({"path": path});
@@ -2041,21 +2087,24 @@ impl StkApp {
                 let citation = result.get("citation").cloned().unwrap_or(serde_json::Value::Null);
                 let cite = |key: &str| citation.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
                 self.standards_result = format!(
-                    "{} — {} (v{}, license {})\nCitation: {} · {} · sha256 {}\nExcerpt: {}",
+                    "{} — {} (v{}, {} {})\n{}: {} · {} · sha256 {}\n{}: {}",
                     text("title"),
                     text("path"),
                     text("Version"),
+                    self.language.t("license"),
                     text("license"),
+                    self.language.t("Citation"),
                     cite("title"),
                     cite("path"),
                     cite("sha256"),
+                    self.language.t("Excerpt"),
                     text("excerpt"),
                 );
-                self.standards_status = format!("Standards: loaded {}", text("path"));
+                self.standards_status = format!("{}: {}", self.language.t("Standards loaded"), text("path"));
             }
             Err(err) => {
                 self.standards_result.clear();
-                self.standards_status = format!("Standards get failed: {err}");
+                self.standards_status = format!("{}: {err}", self.language.t("Standards get failed"));
             }
         }
     }
@@ -2090,7 +2139,7 @@ impl StkApp {
     fn draw_standards(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("Standards Library"));
         ui.horizontal(|ui| {
-            ui.label("Path");
+            ui.label(self.language.t("Path"));
             ui.add(egui::TextEdit::singleline(&mut self.standards_path).desired_width(180.0));
             if ui.button(self.language.t("Mount")).clicked() {
                 self.mount_standards();
@@ -2136,16 +2185,22 @@ impl StkApp {
             Ok(result) => {
                 let number = |key: &str| result.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
                 self.knowledge_status = format!(
-                    "Knowledge: v{} · {} commands · {} objects · {} skills · {} formulas · {} docs",
+                    "{}: v{} · {} {} · {} {} · {} {} · {} {} · {} {}",
+                    self.language.t("Knowledge"),
                     number("knowledgeVersion"),
                     number("commands"),
+                    self.language.t("Commands"),
                     number("objects"),
+                    self.language.t("Objects"),
                     number("skills"),
+                    self.language.t("skills"),
                     number("formulas"),
+                    self.language.t("formulas"),
                     number("docs"),
+                    self.language.t("docs"),
                 );
             }
-            Err(err) => self.knowledge_status = format!("Knowledge status failed: {err}"),
+            Err(err) => self.knowledge_status = format!("{}: {err}", self.language.t("Knowledge status failed")),
         }
     }
 
@@ -2171,11 +2226,12 @@ impl StkApp {
                         }
                     }
                     let total = result.get("total").and_then(serde_json::Value::as_u64).unwrap_or(self.knowledge_hits.len() as u64);
-                    self.knowledge_status = format!("Knowledge: {total} hit(s) for \"{}\"", self.knowledge_query);
+                    self.knowledge_status =
+                        format!("{}: {} {} \"{}\"", self.language.t("Knowledge"), total, self.language.t("hits"), self.knowledge_query);
                 }
                 Err(err) => {
                     self.knowledge_hits.clear();
-                    self.knowledge_status = format!("Knowledge search failed: {err}");
+                    self.knowledge_status = format!("{}: {err}", self.language.t("Knowledge search failed"));
                 }
             }
         }
@@ -2192,14 +2248,14 @@ impl StkApp {
         let text = |key: &str| skill.get(key).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
         let mut lines = Vec::new();
         lines.push(format!("{} — {} ({})", text("displayName"), text("id"), text("Status")));
-        lines.push(format!("Object type: {}", text("objectType")));
+        lines.push(format!("{}: {}", self.language.t("Object type"), text("objectType")));
         if let Some(parents) = skill.get("parentTypes").and_then(serde_json::Value::as_array) {
             let names: Vec<String> = parents.iter().filter_map(|parent| parent.as_str().map(str::to_string)).collect();
             if !names.is_empty() {
-                lines.push(format!("Parents: {}", names.join(", ")));
+                lines.push(format!("{}: {}", self.language.t("Parents"), names.join(", ")));
             }
         }
-        lines.push("Commands:".to_string());
+        lines.push(format!("{}:", self.language.t("Commands")));
         if let Some(commands) = skill.get("Commands").and_then(serde_json::Value::as_array) {
             for command in commands {
                 let params: Vec<String> = command
@@ -2216,7 +2272,7 @@ impl StkApp {
                 ));
             }
         }
-        lines.push("Properties:".to_string());
+        lines.push(format!("{}:", self.language.t("Properties")));
         if let Some(properties) = skill.get("Properties").and_then(serde_json::Value::as_array) {
             for property in properties {
                 let unit = property.get("unit").and_then(serde_json::Value::as_str).unwrap_or("");
@@ -2230,7 +2286,7 @@ impl StkApp {
                 ));
             }
         }
-        lines.push("Constraints:".to_string());
+        lines.push(format!("{}:", self.language.t("Constraints")));
         if let Some(constraints) = skill.get("constraints").and_then(serde_json::Value::as_array) {
             for constraint in constraints {
                 let fields: Vec<String> = constraint
@@ -2246,7 +2302,7 @@ impl StkApp {
                 ));
             }
         }
-        lines.push("Formulas:".to_string());
+        lines.push(format!("{}:", self.language.t("formulas")));
         if let Some(formulas) = skill.get("formulas").and_then(serde_json::Value::as_array) {
             for formula in formulas {
                 lines.push(format!(
@@ -2256,7 +2312,7 @@ impl StkApp {
                 ));
             }
         }
-        lines.push("Docs:".to_string());
+        lines.push(format!("{}:", self.language.t("docs")));
         if let Some(docs) = skill.get("docs").and_then(serde_json::Value::as_array) {
             for doc in docs {
                 let anchor = doc.get("anchor").and_then(serde_json::Value::as_str).unwrap_or("");
@@ -2279,11 +2335,11 @@ impl StkApp {
         match engine.execute("knowledge.skill", &params) {
             Ok(result) => {
                 self.knowledge_detail = self.format_skill(&result);
-                self.knowledge_status = format!("Knowledge: loaded {id}");
+                self.knowledge_status = format!("{}: {id}", self.language.t("Knowledge loaded"));
             }
             Err(err) => {
                 self.knowledge_detail.clear();
-                self.knowledge_status = format!("Knowledge skill failed: {err}");
+                self.knowledge_status = format!("{}: {err}", self.language.t("Knowledge skill failed"));
             }
         }
     }
@@ -2772,7 +2828,7 @@ impl StkApp {
         } else if draft.use_spk {
             let Ok(spk_target) = draft.spk_target.trim().parse::<i32>() else {
                 let mut draft = draft;
-                draft.error = "SPK target must be an integer".to_string();
+                draft.error = self.language.t("SPK target must be an integer").to_string();
                 self.satellite_edit = Some(draft);
                 return;
             };
@@ -3636,7 +3692,7 @@ impl StkApp {
                     ui.add(egui::DragValue::new(&mut self.edit.height).speed(0.01).prefix("h ").suffix(" km"));
                     ui.add(egui::DragValue::new(&mut self.edit.mask).speed(0.1).prefix("mask ").suffix(" deg"));
                 });
-                if ui.button("Apply facility").clicked() {
+                if ui.button(self.language.t("Apply facility")).clicked() {
                     self.pending_edit = Some(PendingEdit::Facility {
                         name: facility.name.clone(),
                         lat: self.edit.lat,
@@ -3657,7 +3713,7 @@ impl StkApp {
                     ui.add(egui::DragValue::new(&mut self.edit.height).speed(0.01).prefix("h ").suffix(" km"));
                     ui.add(egui::DragValue::new(&mut self.edit.mask).speed(0.1).prefix("mask ").suffix(" deg"));
                 });
-                if ui.button("Apply target").clicked() {
+                if ui.button(self.language.t("Apply target")).clicked() {
                     self.pending_edit = Some(PendingEdit::Target {
                         name: target.name.clone(),
                         lat: self.edit.lat,
@@ -3704,7 +3760,7 @@ impl StkApp {
                         ui.add(egui::DragValue::new(&mut self.edit.el).speed(0.1).prefix("el ").suffix(" deg"));
                     });
                 }
-                if ui.button("Apply sensor").clicked() {
+                if ui.button(self.language.t("Apply sensor")).clicked() {
                     self.pending_edit = Some(PendingEdit::Sensor {
                         name: sensor.name.clone(),
                         rect: self.edit.rect,
@@ -5068,7 +5124,7 @@ mod tests {
         assert!(app.ai_status.contains("failed"), "{}", app.ai_status);
         app.enable_ai();
         app.ask_ai();
-        assert!(app.ai_status.contains("mock answer"), "{}", app.ai_status);
+        assert!(app.ai_status.contains("AI:") && app.ai_status.contains("citations"), "{}", app.ai_status);
         assert!(!app.ai_answer.is_empty());
     }
 
@@ -5092,7 +5148,7 @@ Orbit determination reference text",
         assert!(app.standards_status.contains("failed"), "{}", app.standards_status);
         app.standards_path = dir.to_string_lossy().to_string();
         app.mount_standards();
-        assert!(app.standards_status.contains("mounted"), "{}", app.standards_status);
+        assert!(app.standards_status.contains("Standards"), "{}", app.standards_status);
         app.standards_query = "orbit".to_string();
         app.search_standards();
         assert!(!app.standards_hits.is_empty(), "{}", app.standards_status);
@@ -5112,7 +5168,7 @@ Orbit determination reference text",
         let mut app = StkApp::new(Arc::clone(&shared));
         app.refresh_knowledge();
         assert!(app.knowledge_status.contains("Knowledge:"), "{}", app.knowledge_status);
-        assert!(app.knowledge_status.contains("commands"), "{}", app.knowledge_status);
+        assert!(app.knowledge_status.contains("Commands"), "{}", app.knowledge_status);
         app.knowledge_query = "satellite".to_string();
         app.search_knowledge();
         assert!(app.knowledge_status.contains("hit"), "{}", app.knowledge_status);

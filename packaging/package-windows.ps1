@@ -25,6 +25,7 @@ param(
     [switch]$DryRun,
     [string]$OutputDir = "dist/release",
     [string]$Target = "",
+    [string]$FontsDir = "",
     [switch]$NoBuild
 )
 
@@ -62,6 +63,21 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     Fail "workspace version not found in Cargo.toml"
 }
 
+$FontsDir = if (-not [string]::IsNullOrWhiteSpace($FontsDir)) {
+    $FontsDir
+} elseif (-not [string]::IsNullOrWhiteSpace($env:CRAFT_FONTS_DIR)) {
+    $env:CRAFT_FONTS_DIR
+} else {
+    ""
+}
+if (-not [string]::IsNullOrWhiteSpace($FontsDir)) {
+    $FontCandidate = if ([System.IO.Path]::IsPathRooted($FontsDir)) { $FontsDir } else { Join-Path $RepoRoot $FontsDir }
+    if (-not (Test-Path -LiteralPath $FontCandidate -PathType Container)) {
+        Fail "CRAFT_FONTS_DIR is not a directory: $FontsDir"
+    }
+    $FontsDir = (Resolve-Path -LiteralPath $FontCandidate).Path
+}
+
 $Architecture = switch ($env:PROCESSOR_ARCHITECTURE) {
     "ARM64" { "arm64" }
     default { "x64" }
@@ -76,6 +92,7 @@ $ReleaseDir = if ([string]::IsNullOrWhiteSpace($Target)) {
 }
 $StageDir = Join-Path $OutputRoot $PackageName
 $ZipPath = Join-Path $OutputRoot "$PackageName.zip"
+$HashPath = "$ZipPath.sha256"
 
 $RequiredFiles = @("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "README.md")
 foreach ($Name in $RequiredFiles) {
@@ -111,16 +128,19 @@ Write-Host "  output:  $OutputRoot"
 Write-Host "  version: $Version"
 Write-Host "  commit:  $BuildSha"
 Write-Host "  date:    $BuildDate"
+if (-not [string]::IsNullOrWhiteSpace($FontsDir)) { Write-Host "  fonts:   $FontsDir" } else { Write-Host "  fonts:   system fallback (CRAFT_FONTS_DIR not set)" }
 Write-Host "  dry-run: $DryRun"
 
 if ($DryRun) {
     $PlannedBuild = "cargo build --release -p stkcraft -p stkcraft-cli"
     if (-not [string]::IsNullOrWhiteSpace($Target)) { $PlannedBuild += " --target $Target" }
+    if (-not [string]::IsNullOrWhiteSpace($FontsDir)) { Write-Host "would set:    CRAFT_FONTS_DIR=$FontsDir" }
     Write-Host "would build: $PlannedBuild"
     Write-Host "would read:  $ExePath"
     Write-Host "would read:  $CliPath"
     Write-Host "would stage: $StageDir"
     Write-Host "would write: $ZipPath"
+    Write-Host "would write: $HashPath"
     Write-Host "dry run: no files were built or written"
     exit 0
 }
@@ -134,6 +154,7 @@ try {
         Write-Host "building release binaries..."
         $env:STKCRAFT_BUILD_SHA = $BuildSha
         $env:STKCRAFT_BUILD_DATE = $BuildDate
+        if (-not [string]::IsNullOrWhiteSpace($FontsDir)) { $env:CRAFT_FONTS_DIR = $FontsDir }
         Push-Location $RepoRoot
         try {
             $CargoArgs = @("build", "--release", "-p", "stkcraft", "-p", "stkcraft-cli")
@@ -152,8 +173,12 @@ try {
     if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { Fail "missing binary: $ExePath" }
     if (-not (Test-Path -LiteralPath $CliPath -PathType Leaf)) { Fail "missing binary: $CliPath" }
 
+    if (-not (Test-Path -LiteralPath $OutputRoot -PathType Container)) {
+        New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+    }
     if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
     if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
+    if (Test-Path -LiteralPath $HashPath) { Remove-Item -LiteralPath $HashPath -Force }
     New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
     Copy-Item -LiteralPath $ExePath -Destination $StageDir
@@ -167,6 +192,7 @@ try {
         "platform: windows-$Architecture",
         "commit: $BuildSha",
         "build date: $BuildDate",
+        "fonts: $(if ([string]::IsNullOrWhiteSpace($FontsDir)) { 'system fallback' } else { $FontsDir })",
         "signing: unsigned"
     ) -join [Environment]::NewLine
     Set-Content -LiteralPath (Join-Path $StageDir "BUILD-INFO.txt") -Value ($BuildInfo + [Environment]::NewLine) -NoNewline -Encoding utf8
@@ -176,9 +202,44 @@ try {
     if ($LASTEXITCODE -ne 0) { Fail "stkcraft-cli --version failed: $VersionOutput" }
     Write-Host "  $VersionOutput"
 
-    Compress-Archive -LiteralPath $StageDir -DestinationPath $ZipPath -CompressionLevel Optimal
+    # Build the archive with explicit forward-slash entry names so the zip is portable to Linux/macOS.
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $ZipArchive = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        Get-ChildItem -LiteralPath $StageDir -File -Recurse | ForEach-Object {
+            $Relative = $_.FullName.Substring($StageDir.Length + 1).Replace("\", "/")
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($ZipArchive, $_.FullName, "$PackageName/$Relative", [System.IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $ZipArchive.Dispose()
+    }
+
+    # Verify that the archive contains the executable, notices and build metadata before publishing a hash.
+    try {
+        $Archive = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    } catch {
+        Fail "cannot read the generated zip: $($_.Exception.Message)"
+    }
+    try {
+        $Entries = @($Archive.Entries | ForEach-Object { $_.FullName })
+        $ExpectedNames = @($ExePath, $CliPath) | ForEach-Object { Split-Path -Leaf $_ }
+        $ExpectedNames += $RequiredFiles + @("BUILD-INFO.txt")
+        foreach ($Name in $ExpectedNames) {
+            $Found = $Entries | Where-Object { (Split-Path -Leaf ($_ -replace "\\", "/")) -eq $Name }
+            if (-not $Found) {
+                Fail "generated zip is missing $Name"
+            }
+        }
+    } finally {
+        $Archive.Dispose()
+    }
+
     $Hash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $HashLine = "$Hash  $PackageName.zip"
+    Set-Content -LiteralPath $HashPath -Value $HashLine -Encoding ascii
     Write-Host "wrote $ZipPath"
+    Write-Host "wrote $HashPath"
     Write-Host "sha256 $Hash"
 } catch {
     Fail $_.Exception.Message

@@ -175,3 +175,67 @@
 	Argument of perigee	Argument of perigee
 	True anomaly	True anomaly
 	Orbit type	Orbit type
+	Path	Path
+	Kind	Kind
+	From	From
+	To	To
+	Chart	Chart
+	SPK state query	SPK state query
+	No kernels loaded	No kernels loaded
+	Select a search hit first	Select a search hit first
+	Object type	Object type
+	Parents	Parents
+	Constraints	Constraints
+	Apply facility	Apply facility
+	Apply target	Apply target
+	Apply sensor	Apply sensor
+	SPK target must be an integer	SPK target must be an integer
+	Report failed	Report failed
+	Report saved	Report saved
+	Chart exported	Chart exported
+	Chart export failed	Chart export failed
+	STK import	STK import
+	scanned	scanned
+	imported	imported
+	fidelity	fidelity
+	STK import failed	STK import failed
+	Kernels	Kernels
+	Kernel loaded	Kernel loaded
+	Kernel load failed	Kernel load failed
+	Kernel list failed	Kernel list failed
+	Kernel state: ok	Kernel state: ok
+	Kernel state failed	Kernel state failed
+	AI: local mock enabled	AI: local mock enabled
+	AI status failed	AI status failed
+	AI failed	AI failed
+	citations	citations
+	Standards	Standards
+	Standards: not mounted	Standards: not mounted
+	Standards status failed	Standards status failed
+	Standards mount failed	Standards mount failed
+	Standards search failed	Standards search failed
+	Standards loaded	Standards loaded
+	Standards get failed	Standards get failed
+	license	license
+	Citation	Citation
+	Excerpt	Excerpt
+	Knowledge status failed	Knowledge status failed
+	Knowledge search failed	Knowledge search failed
+	hits	hits
+	Report: idle	Report: idle
+	STK import: idle	STK import: idle
+	Kernels: idle	Kernels: idle
+	AI: idle	AI: idle
+	Knowledge: idle	Knowledge: idle
+	root	root
+	main file	main file
+	unknown items	unknown items
+	imported objects	imported objects
+	issue	issue
+	unknown	unknown
+	importable	importable
+	skills	skills
+	formulas	Formulas
+	docs	Docs
+	Knowledge loaded	Knowledge loaded
+	Knowledge skill failed	Knowledge skill failed

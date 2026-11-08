@@ -54,11 +54,13 @@
 
 `packaging/` 提供两个**只在本机构建、不签名、不上传**的打包脚本，供发布经理在触发共享 release 工作流前检查包内容或做手工验证。它们不创建 tag/GitHub Release、不接触 CI secrets；产出的包是未签名中间产物，不能直接当作 Release 资产。
 
-- **Windows 便携 zip**：`pwsh -File packaging/package-windows.ps1 -DryRun` 只校验输入并打印计划；去掉 `-DryRun` 后构建 `stkcraft`/`stkcraft-cli`，产物为 `dist/release/stkcraft-<version>-windows-<arch>.zip`。
+- **Windows 便携 zip**：`pwsh -File packaging/package-windows.ps1 -DryRun` 只校验输入并打印计划；去掉 `-DryRun` 后构建 `stkcraft`/`stkcraft-cli`，产物为 `dist/release/stkcraft-<version>-windows-<arch>.zip` 与同名 `.zip.sha256`。zip 内顶层目录为 `stkcraft-<version>-windows-<arch>/`，包含两个 exe、许可/声明/README 与 `BUILD-INFO.txt`；脚本在写哈希前自检 zip 条目，缺项即非零退出。
 - **Linux tar.gz**：`bash packaging/package-linux.sh --dry-run` 只校验输入并打印计划；去掉 `--dry-run` 后产物为 `dist/release/stkcraft-<version>-linux-<arch>.tar.gz`。
-- **版本与构建信息**：版本只从根 `Cargo.toml` 的 `[workspace.package].version` 读取（脚本不另写版本号）；构建阶段导出 `STKCRAFT_BUILD_SHA`/`STKCRAFT_BUILD_DATE`（可用同名环境变量覆盖，否则取 `git rev-parse --short=12 HEAD` 与 UTC 当前时间），并把 commit/日期写入包内 `BUILD-INFO.txt`。
-- **包内容**：`stkcraft`、`stkcraft-cli`、`LICENSE-APACHE`、`LICENSE-MIT`、`NOTICE`、`README.md`、`BUILD-INFO.txt`；不含 CCSDS PDF、SPICE 内核、字体、用户资料、模型权重或任何密钥。
-- **失败处理**：脚本任一输入缺失或命令失败即非零退出并打印原因；`-DryRun`/`--dry-run` 不构建、不写文件；`-NoBuild`/`--no-build` 可复用已构建的 release 二进制。依赖本机 Rust 工具链；Windows 需要 PowerShell 7+（Windows PowerShell 5.1 也可运行），Linux 需要 bash、tar 与 sha256sum。
+- **版本与构建信息**：版本只从根 `Cargo.toml` 的 `[workspace.package].version` 读取（脚本不另写版本号）；构建阶段导出 `STKCRAFT_BUILD_SHA`/`STKCRAFT_BUILD_DATE`（可用同名环境变量覆盖，否则取 `git rev-parse --short=12 HEAD` 与 UTC 当前时间），并把版本/commit/日期/签名状态写入包内 `BUILD-INFO.txt`。`-DryRun` 只打印计划，不构建、不写文件，也不会创建 zip 或哈希文件。
+- **字体（可选）**：若环境变量 `CRAFT_FONTS_DIR` 已设置（或显式传 `-FontsDir <dir>`），脚本校验其为目录并在构建 release 前导出给 cargo；字体文件不进入 zip，`BUILD-INFO.txt` 只记录字体目录/回退状态。未设置时按系统字体回退，不阻断打包。
+- **SHA256**：zip 生成后用 `Get-FileHash -Algorithm SHA256` 计算并写入 `<zip>.sha256`（`<hash>  <文件名>`，可 `sha256sum -c` / `Get-FileHash` 复核）；控制台同时打印哈希。
+- **包内容**：顶层目录内为 `stkcraft`、`stkcraft-cli`、`LICENSE-APACHE`、`LICENSE-MIT`、`NOTICE`、`README.md`、`BUILD-INFO.txt`；zip 旁为 `<zip>.sha256`。不含 CCSDS PDF、SPICE 内核、字体文件、用户资料、模型权重或任何密钥。
+- **失败处理**：脚本任一输入缺失、cargo/冒烟测试失败、zip 缺条目或哈希写入失败即非零退出并打印原因；`-DryRun`/`--dry-run` 不构建、不写文件；`-NoBuild`/`--no-build` 可复用已构建的 release 二进制（复用旧二进制时 `--version` 可能不是当前版本，正式打包应重新构建）。依赖本机 Rust 工具链；Windows 需要 PowerShell 7+（Windows PowerShell 5.1 也可运行），Linux 需要 bash、tar 与 sha256sum。
 
 ### 桌面、文件类型与 AppStream 片段（`packaging/linux`、`packaging/macos`、`packaging/windows`）
 
@@ -266,6 +268,7 @@ RFC-0017 的进度片段放在 `docs/progress.d/`（格式见 [docs/progress.d/R
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-08 | minor | Windows 便携打包补 `CRAFT_FONTS_DIR`/`-FontsDir` 传递、`BUILD-INFO.txt` 字体行、zip 条目自检与 `<zip>.sha256`；releasing 补字体/SHA256/包内容说明 |
 | 2026-11-08 | minor | 新增 AppStream metainfo 片段（`packaging/linux/io.stkcraft.app.metainfo.xml`：id/name/summary/description/categories/urls/developer/provides/releases 0.1.0）；releasing 补安装路径、desktop/MIME/AppStream/WiX 校验矩阵与 M16 接线步骤、已知缺口 |
 | 2026-11-08 | minor | 新增桌面与文件类型注册片段（Linux desktop/MIME、macOS Info.plist、Windows WiX fragment；app id `io.stkcraft.app`、显示名 `STKCraft`、`.stkcraft`/`.tle`/`.oem`/`.sc`；不构建、不签名）并补校验与限制说明 |
 | 2026-11-08 | minor | 新增 packaging/ 本地无签名打包脚本（Windows 便携 zip、Linux tar.gz；版本与 SHA/日期注入、dry-run、错误处理），发布产物表补使用说明 |

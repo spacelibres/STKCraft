@@ -26,6 +26,10 @@ struct Args {
     #[arg(long)]
     zoom: Option<f32>,
     #[arg(long)]
+    yaw: Option<f32>,
+    #[arg(long)]
+    pitch: Option<f32>,
+    #[arg(long)]
     control: Option<u16>,
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -70,6 +74,9 @@ fn main() -> anyhow::Result<()> {
     let mut app = StkApp::new(shared);
     if let Some(zoom) = args.zoom {
         app.set_zoom(zoom);
+    }
+    if args.yaw.is_some() || args.pitch.is_some() {
+        app.set_camera_angles(args.yaw.unwrap_or(0.6), args.pitch.unwrap_or(0.35));
     }
     if let Some(body) = args.body.as_deref() {
         app.set_central_body(match body.to_ascii_lowercase().as_str() {
