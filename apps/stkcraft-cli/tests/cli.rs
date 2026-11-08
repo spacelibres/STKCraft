@@ -2,8 +2,9 @@
 
 //! Integration tests for the headless CLI.
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
@@ -105,13 +106,6 @@ fn empty_script_is_rejected() {
     let output = cli(&["run", "--script", "   \n\n"]);
     assert!(!output.status.success());
     assert!(stderr(&output).contains("no commands"), "clear error: {}", stderr(&output));
-}
-
-#[test]
-fn mcp_is_not_available_in_m0() {
-    let output = cli(&["mcp"]);
-    assert!(!output.status.success(), "mcp must exit non-zero in M0");
-    assert!(stderr(&output).contains("not available"), "clear error: {}", stderr(&output));
 }
 
 #[test]
@@ -539,4 +533,122 @@ fn kernel_script_and_errors() {
     let output = cli(&["run", "--script", &script]);
     assert!(output.status.success(), "kernel script failed: {}", stderr(&output));
     assert!(stdout(&output).contains("\"x\""));
+}
+
+fn cli_mcp(input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn stkcraft-cli mcp");
+    child.stdin.as_mut().expect("stdin").write_all(input.as_bytes()).expect("write mcp input");
+    child.wait_with_output().expect("wait for mcp")
+}
+
+fn mcp_responses(output: &Output) -> Vec<Value> {
+    stdout(output)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("not JSON: {line}: {error}")))
+        .collect()
+}
+
+fn tool_text(response: &Value) -> Value {
+    let text = response
+        .get("result")
+        .and_then(|result| result.get("content"))
+        .and_then(Value::as_array)
+        .and_then(|content| content.first())
+        .and_then(|content| content.get("text"))
+        .and_then(Value::as_str)
+        .expect("tool text");
+    serde_json::from_str(text).expect("tool text is JSON")
+}
+
+#[test]
+fn mcp_initialize_lists_tools_and_bridges_commands() {
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scenario.sample","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"object.list","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"object.create.facility","arguments":{"name":"GS","lat":0.0,"lon":0.0,"height":0.0}}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"access.compute","arguments":{"from":"GS","to":"ISS (ZARYA)","startMinutes":0.0,"stopMinutes":60.0,"constraints":[{"type":"range","minKm":0.0,"maxKm":1000000.0}]}}}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"report.generate","arguments":{"kind":"object","format":"txt"}}}"#,
+        r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"kernel.list","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"kernel.state","arguments":{"target":42,"center":0,"et":0.0}}}"#,
+    ]
+    .join("\n");
+    let output = cli_mcp(&input);
+    assert!(output.status.success(), "mcp exited: {}", stderr(&output));
+    let responses = mcp_responses(&output);
+    assert_eq!(responses.len(), 9, "one response per request, notification ignored: {responses:?}");
+    for (index, response) in responses.iter().enumerate() {
+        assert_eq!(response.get("jsonrpc").and_then(Value::as_str), Some("2.0"));
+        assert_eq!(response.get("id").and_then(Value::as_u64), Some(index as u64 + 1));
+    }
+    assert_eq!(responses[0].get("result").and_then(|r| r.get("protocolVersion")).and_then(Value::as_str), Some("2024-11-05"));
+    let tools = responses[1].get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).expect("tools");
+    for name in [
+        "scenario.sample",
+        "scenario.new",
+        "object.list",
+        "object.create.satellite",
+        "object.create.facility",
+        "access.compute",
+        "report.generate",
+        "kernel.list",
+        "kernel.state",
+    ] {
+        assert!(tools.iter().any(|tool| tool.get("name").and_then(Value::as_str) == Some(name)), "tool list has {name}");
+    }
+    let sample = tool_text(&responses[2]);
+    assert!(sample.get("objects").and_then(Value::as_array).is_some(), "sample output: {sample}");
+    let listed = tool_text(&responses[3]);
+    assert_eq!(listed.get("count").and_then(Value::as_u64), Some(2));
+    let access = tool_text(&responses[5]);
+    assert!(access.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "access output: {access}");
+    let report = tool_text(&responses[6]);
+    assert!(report.get("content").and_then(Value::as_str).unwrap_or_default().contains("name"));
+    let kernels = tool_text(&responses[7]);
+    assert_eq!(kernels.get("count").and_then(Value::as_u64), Some(0));
+    assert_eq!(responses[8].get("error").and_then(|e| e.get("code")).and_then(Value::as_i64), Some(-32603));
+}
+
+#[test]
+fn mcp_notifications_and_protocol_errors() {
+    let input = [
+        r#"not json"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"bogus"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bogus"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":"bad"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"initialize"}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"object.list","arguments":{}}}"#,
+    ]
+    .join("\n");
+    let output = cli_mcp(&input);
+    assert!(output.status.success(), "mcp exited: {}", stderr(&output));
+    let responses = mcp_responses(&output);
+    assert_eq!(responses.len(), 6, "notification is ignored: {responses:?}");
+    let codes: Vec<Option<i64>> =
+        responses.iter().map(|response| response.get("error").and_then(|e| e.get("code")).and_then(Value::as_i64)).collect();
+    assert_eq!(codes, vec![Some(-32700), Some(-32601), Some(-32602), Some(-32602), None, Some(-32603)]);
+    assert_eq!(responses[4].get("id").and_then(Value::as_u64), Some(5));
+}
+
+#[test]
+fn mcp_stdout_is_json_only() {
+    let input = [r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, ""].join("\n");
+    let output = cli_mcp(&input);
+    assert!(output.status.success());
+    assert!(!stdout(&output).contains("stkcraft-cli mcp:"), "logs stay on stderr");
+    for line in stdout(&output).lines().filter(|line| !line.trim().is_empty()) {
+        let value: Value = serde_json::from_str(line).expect("stdout is JSON-RPC");
+        assert_eq!(value.get("jsonrpc").and_then(Value::as_str), Some("2.0"));
+    }
+    assert!(stderr(&output).contains("stkcraft-cli mcp"), "startup log is on stderr: {}", stderr(&output));
 }

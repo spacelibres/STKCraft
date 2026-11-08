@@ -4,15 +4,21 @@
 //! bounds message size, element count, nesting depth and text size, decodes only the five XML
 //! entities plus numeric character references, and reports element paths on every error.
 //!
-//! Unknown-element policy: structural and leaf elements outside the documented OPM/OMM subset are
+//! Supported payloads: OPM, OMM, TDM and CDM core fields. TDM carries multiple segments with
+//! metadata, observation epochs, typed observation values and optional SIGMA; CDM carries the two
+//! objects, conjunction metadata and collision distance/speed/probability.
+//!
+//! Unknown-element policy: structural and leaf elements outside the documented NDM subset are
 //! rejected with their element path. COMMENT elements are ignored. Optional standard elements that
-//! are not part of the core model (MEAN_ELEMENT_THEORY, REF_FRAME_EPOCH, COV_REF_FRAME) are
-//! accepted and ignored. Writers emit a deterministic, indented document with fixed element order.
+//! are not part of the core model (MEAN_ELEMENT_THEORY, REF_FRAME_EPOCH, COV_REF_FRAME,
+//! MESSAGE_ID, OBJECT1_ID/OBJECT2_ID) are accepted and ignored. TDM observation element names are
+//! a documented whitelist of measurement types; unknown names fail with the observation path.
+//! Writers emit a deterministic, indented document with fixed element order.
 
 use std::collections::BTreeMap;
 
 use crate::FormatError;
-use crate::ccsds::{Covariance, MAX_VALUE, Omm, Opm, StateVector, covariance_key, covariance_name};
+use crate::ccsds::{Cdm, Covariance, MAX_VALUE, Omm, Opm, StateVector, covariance_key, covariance_name};
 
 pub const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_XML_DEPTH: usize = 64;
@@ -374,25 +380,36 @@ fn optional_number(parent: &XmlElement, name: &str) -> Result<Option<f64>, Forma
 
 fn root_payload(root: &XmlElement) -> Result<(&XmlElement, &'static str), FormatError> {
     if root.name == "NDM" {
-        check_container(root, &["OPM", "OMM"])?;
+        check_container(root, &["OPM", "OMM", "TDM", "CDM"])?;
         let mut payload = None;
         let mut kind = "";
         for child in &root.children {
             if child.name == "COMMENT" {
                 continue;
             }
-            if child.name == "OPM" || child.name == "OMM" {
+            if matches!(child.name.as_str(), "OPM" | "OMM" | "TDM" | "CDM") {
                 if payload.is_some() {
-                    return Err(FormatError::Xml { path: root.path.clone(), message: "expected exactly one OPM or OMM payload".to_string() });
+                    return Err(FormatError::Xml { path: root.path.clone(), message: "expected exactly one NDM payload".to_string() });
                 }
                 payload = Some(child);
-                kind = if child.name == "OPM" { "OPM" } else { "OMM" };
+                kind = match child.name.as_str() {
+                    "OPM" => "OPM",
+                    "OMM" => "OMM",
+                    "TDM" => "TDM",
+                    _ => "CDM",
+                };
             }
         }
         let payload = payload.ok_or_else(|| FormatError::Xml { path: root.path.clone(), message: "missing OPM or OMM payload".to_string() })?;
         Ok((payload, kind))
-    } else if root.name == "OPM" || root.name == "OMM" {
-        Ok((root, if root.name == "OPM" { "OPM" } else { "OMM" }))
+    } else if matches!(root.name.as_str(), "OPM" | "OMM" | "TDM" | "CDM") {
+        let kind = match root.name.as_str() {
+            "OPM" => "OPM",
+            "OMM" => "OMM",
+            "TDM" => "TDM",
+            _ => "CDM",
+        };
+        Ok((root, kind))
     } else {
         Err(FormatError::Xml { path: root.path.clone(), message: "unsupported NDM/XML root element".to_string() })
     }
@@ -553,6 +570,290 @@ pub fn parse_omm(text: &str) -> Result<Omm, FormatError> {
 
 pub fn write_omm(omm: &Omm) -> String {
     write_omm_xml(omm)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct XmlObservationValue {
+    pub kind: String,
+    pub value: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct XmlTdmObservation {
+    pub epoch: String,
+    pub values: Vec<XmlObservationValue>,
+    pub sigma: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct XmlTdmSegment {
+    pub time_system: String,
+    pub start_time: String,
+    pub stop_time: String,
+    pub participant_1: String,
+    pub participant_2: Option<String>,
+    pub mode: Option<String>,
+    pub path: Option<String>,
+    pub observations: Vec<XmlTdmObservation>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct XmlTdm {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub segments: Vec<XmlTdmSegment>,
+}
+
+const TDM_OBSERVATION_TYPES: [&str; 18] = [
+    "RANGE",
+    "RANGE_RATE",
+    "DOPPLER",
+    "DOPPLER_INSTANTANEOUS",
+    "DOPPLER_AVERAGE",
+    "ANGLE_1",
+    "ANGLE_2",
+    "TRANSMIT_FREQ_1",
+    "TRANSMIT_FREQ_2",
+    "RECEIVE_FREQ_1",
+    "RECEIVE_FREQ_2",
+    "CLOCK_BIAS",
+    "CLOCK_DRIFT",
+    "OBSERVATION",
+    "VALUE",
+    "SIGMA",
+    "TRANSMIT_BAND",
+    "RECEIVE_BAND",
+];
+
+fn is_tdm_observation_type(name: &str) -> bool {
+    TDM_OBSERVATION_TYPES.contains(&name)
+}
+
+fn parse_tdm_observation(element: &XmlElement) -> Result<XmlTdmObservation, FormatError> {
+    let mut allowed = vec!["EPOCH", "SIGMA", "COMMENT"];
+    allowed.extend(TDM_OBSERVATION_TYPES);
+    check_container(element, &allowed)?;
+    let epoch = required_text(element, "EPOCH")?;
+    let sigma = optional_number(element, "SIGMA")?;
+    let mut values = Vec::new();
+    for child in &element.children {
+        if matches!(child.name.as_str(), "EPOCH" | "SIGMA" | "COMMENT") {
+            continue;
+        }
+        if !is_tdm_observation_type(&child.name) {
+            return Err(FormatError::Xml { path: child.path.clone(), message: "unknown TDM observation type".to_string() });
+        }
+        values.push(XmlObservationValue { kind: child.name.clone(), value: number_value(child)? });
+    }
+    if values.is_empty() {
+        return Err(FormatError::Xml { path: element.path.clone(), message: "TDM observation has no values".to_string() });
+    }
+    Ok(XmlTdmObservation { epoch, values, sigma })
+}
+
+pub fn parse_tdm_xml(text: &str) -> Result<XmlTdm, FormatError> {
+    let root = parse_document(text)?;
+    let (payload, kind) = root_payload(&root)?;
+    if kind != "TDM" {
+        return Err(FormatError::Xml { path: payload.path.clone(), message: "expected a TDM payload".to_string() });
+    }
+    let version = version_value(&root, payload, kind)?;
+    check_container(payload, &["HEADER", "BODY"])?;
+    let header = required_child(payload, "HEADER")?;
+    check_container(header, &["CREATION_DATE", "ORIGINATOR", "MESSAGE_ID"])?;
+    let creation_date = required_text(header, "CREATION_DATE")?;
+    let originator = required_text(header, "ORIGINATOR")?;
+    let body = required_child(payload, "BODY")?;
+    check_container(body, &["SEGMENT"])?;
+    let mut segments = Vec::new();
+    for segment in body.children.iter().filter(|child| child.name == "SEGMENT") {
+        check_container(segment, &["METADATA", "DATA"])?;
+        let metadata = required_child(segment, "METADATA")?;
+        check_container(metadata, &["TIME_SYSTEM", "START_TIME", "STOP_TIME", "PARTICIPANT_1", "PARTICIPANT_2", "MODE", "PATH"])?;
+        let time_system = required_text(metadata, "TIME_SYSTEM")?;
+        let start_time = required_text(metadata, "START_TIME")?;
+        let stop_time = required_text(metadata, "STOP_TIME")?;
+        let participant_1 = required_text(metadata, "PARTICIPANT_1")?;
+        let participant_2 = optional_text(metadata, "PARTICIPANT_2")?;
+        let mode = optional_text(metadata, "MODE")?;
+        let path = optional_text(metadata, "PATH")?;
+        let data = required_child(segment, "DATA")?;
+        check_container(data, &["OBSERVATION"])?;
+        let mut observations = Vec::new();
+        for observation in data.children.iter().filter(|child| child.name == "OBSERVATION") {
+            observations.push(parse_tdm_observation(observation)?);
+        }
+        if observations.is_empty() {
+            return Err(FormatError::Xml { path: data.path.clone(), message: "TDM segment has no observations".to_string() });
+        }
+        segments.push(XmlTdmSegment { time_system, start_time, stop_time, participant_1, participant_2, mode, path, observations });
+    }
+    if segments.is_empty() {
+        return Err(FormatError::Xml { path: body.path.clone(), message: "TDM has no segments".to_string() });
+    }
+    Ok(XmlTdm { version, creation_date, originator, segments })
+}
+
+pub fn parse_cdm_xml(text: &str) -> Result<Cdm, FormatError> {
+    let root = parse_document(text)?;
+    let (payload, kind) = root_payload(&root)?;
+    if kind != "CDM" {
+        return Err(FormatError::Xml { path: payload.path.clone(), message: "expected a CDM payload".to_string() });
+    }
+    let version = version_value(&root, payload, kind)?;
+    check_container(payload, &["HEADER", "BODY"])?;
+    let header = required_child(payload, "HEADER")?;
+    check_container(header, &["CREATION_DATE", "ORIGINATOR", "MESSAGE_FOR", "MESSAGE_ID"])?;
+    let creation_date = required_text(header, "CREATION_DATE")?;
+    let originator = required_text(header, "ORIGINATOR")?;
+    let body = required_child(payload, "BODY")?;
+    check_container(body, &["SEGMENT"])?;
+    let segment = required_child(body, "SEGMENT")?;
+    check_container(segment, &["METADATA", "DATA"])?;
+    let metadata = required_child(segment, "METADATA")?;
+    check_container(
+        metadata,
+        &["OBJECT1", "OBJECT2", "OBJECT1_ID", "OBJECT2_ID", "CENTER_NAME", "REF_FRAME", "TIME_SYSTEM", "START_TIME", "STOP_TIME"],
+    )?;
+    let object1 = required_text(metadata, "OBJECT1")?;
+    let object2 = required_text(metadata, "OBJECT2")?;
+    let center_name = required_text(metadata, "CENTER_NAME")?;
+    let ref_frame = required_text(metadata, "REF_FRAME")?;
+    let time_system = required_text(metadata, "TIME_SYSTEM")?;
+    let start_time = required_text(metadata, "START_TIME")?;
+    let stop_time = required_text(metadata, "STOP_TIME")?;
+    let data = required_child(segment, "DATA")?;
+    let conjunction_fields = ["MISS_DISTANCE", "RELATIVE_SPEED", "COLLISION_PROBABILITY", "COLLISION_PROBABILITY_METHOD"];
+    let data_allowed = ["CONJUNCTION", "MISS_DISTANCE", "RELATIVE_SPEED", "COLLISION_PROBABILITY", "COLLISION_PROBABILITY_METHOD"];
+    check_container(data, &data_allowed)?;
+    let conjunction = child(data, "CONJUNCTION").unwrap_or(data);
+    check_container(conjunction, &conjunction_fields)?;
+    let miss_distance_km = required_number(conjunction, "MISS_DISTANCE")?;
+    let relative_speed_km_s = required_number(conjunction, "RELATIVE_SPEED")?;
+    let collision_probability = required_number(conjunction, "COLLISION_PROBABILITY")?;
+    if miss_distance_km < 0.0 {
+        return Err(FormatError::Xml { path: format!("{}/MISS_DISTANCE", conjunction.path), message: "must be non-negative".to_string() });
+    }
+    if relative_speed_km_s < 0.0 {
+        return Err(FormatError::Xml { path: format!("{}/RELATIVE_SPEED", conjunction.path), message: "must be non-negative".to_string() });
+    }
+    if !(0.0..=1.0).contains(&collision_probability) {
+        return Err(FormatError::Xml { path: format!("{}/COLLISION_PROBABILITY", conjunction.path), message: "must be within [0, 1]".to_string() });
+    }
+    let collision_probability_method = optional_text(conjunction, "COLLISION_PROBABILITY_METHOD")?;
+    Ok(Cdm {
+        version,
+        creation_date,
+        originator,
+        object1,
+        object2,
+        center_name,
+        ref_frame,
+        time_system,
+        start_time,
+        stop_time,
+        miss_distance_km,
+        relative_speed_km_s,
+        collision_probability,
+        collision_probability_method,
+        extra: Vec::new(),
+    })
+}
+
+fn safe_element_name(name: &str) -> &str {
+    if !name.is_empty() && name.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')) {
+        name
+    } else {
+        "OBSERVATION"
+    }
+}
+
+pub fn write_tdm_xml(tdm: &XmlTdm) -> String {
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n");
+    out.push_str("  <tdm version=\"");
+    out.push_str(&escape_attribute(&tdm.version));
+    out.push_str("\">\n");
+    out.push_str("    <header>\n");
+    push_leaf(&mut out, "      ", "CREATION_DATE", &tdm.creation_date);
+    push_leaf(&mut out, "      ", "ORIGINATOR", &tdm.originator);
+    out.push_str("    </header>\n    <body>\n");
+    for segment in &tdm.segments {
+        out.push_str("      <segment>\n        <metadata>\n");
+        push_leaf(&mut out, "          ", "TIME_SYSTEM", &segment.time_system);
+        push_leaf(&mut out, "          ", "START_TIME", &segment.start_time);
+        push_leaf(&mut out, "          ", "STOP_TIME", &segment.stop_time);
+        push_leaf(&mut out, "          ", "PARTICIPANT_1", &segment.participant_1);
+        if let Some(participant_2) = &segment.participant_2 {
+            push_leaf(&mut out, "          ", "PARTICIPANT_2", participant_2);
+        }
+        if let Some(mode) = &segment.mode {
+            push_leaf(&mut out, "          ", "MODE", mode);
+        }
+        if let Some(path) = &segment.path {
+            push_leaf(&mut out, "          ", "PATH", path);
+        }
+        out.push_str("        </metadata>\n        <data>\n");
+        for observation in &segment.observations {
+            out.push_str("          <observation>\n");
+            push_leaf(&mut out, "            ", "EPOCH", &observation.epoch);
+            for value in &observation.values {
+                push_number(&mut out, "            ", safe_element_name(&value.kind), value.value);
+            }
+            if let Some(sigma) = observation.sigma {
+                push_number(&mut out, "            ", "SIGMA", sigma);
+            }
+            out.push_str("          </observation>\n");
+        }
+        out.push_str("        </data>\n      </segment>\n");
+    }
+    out.push_str("    </body>\n  </tdm>\n</ndm>\n");
+    out
+}
+
+pub fn write_cdm_xml(cdm: &Cdm) -> String {
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n");
+    out.push_str("  <cdm version=\"");
+    out.push_str(&escape_attribute(&cdm.version));
+    out.push_str("\">\n");
+    out.push_str("    <header>\n");
+    push_leaf(&mut out, "      ", "CREATION_DATE", &cdm.creation_date);
+    push_leaf(&mut out, "      ", "ORIGINATOR", &cdm.originator);
+    out.push_str("    </header>\n    <body>\n      <segment>\n        <metadata>\n");
+    push_leaf(&mut out, "          ", "OBJECT1", &cdm.object1);
+    push_leaf(&mut out, "          ", "OBJECT2", &cdm.object2);
+    push_leaf(&mut out, "          ", "CENTER_NAME", &cdm.center_name);
+    push_leaf(&mut out, "          ", "REF_FRAME", &cdm.ref_frame);
+    push_leaf(&mut out, "          ", "TIME_SYSTEM", &cdm.time_system);
+    push_leaf(&mut out, "          ", "START_TIME", &cdm.start_time);
+    push_leaf(&mut out, "          ", "STOP_TIME", &cdm.stop_time);
+    out.push_str("        </metadata>\n        <data>\n          <conjunction>\n");
+    push_number(&mut out, "            ", "MISS_DISTANCE", cdm.miss_distance_km);
+    push_number(&mut out, "            ", "RELATIVE_SPEED", cdm.relative_speed_km_s);
+    push_number(&mut out, "            ", "COLLISION_PROBABILITY", cdm.collision_probability);
+    if let Some(method) = &cdm.collision_probability_method {
+        push_leaf(&mut out, "            ", "COLLISION_PROBABILITY_METHOD", method);
+    }
+    out.push_str("          </conjunction>\n        </data>\n      </segment>\n    </body>\n  </cdm>\n</ndm>\n");
+    out
+}
+
+pub fn parse_tdm(text: &str) -> Result<XmlTdm, FormatError> {
+    parse_tdm_xml(text)
+}
+
+pub fn write_tdm(tdm: &XmlTdm) -> String {
+    write_tdm_xml(tdm)
+}
+
+pub fn parse_cdm(text: &str) -> Result<Cdm, FormatError> {
+    parse_cdm_xml(text)
+}
+
+pub fn write_cdm(cdm: &Cdm) -> String {
+    write_cdm_xml(cdm)
 }
 
 fn escape_text(value: &str) -> String {
@@ -741,5 +1042,82 @@ mod tests {
         }
         many.push_str("</ndm>");
         assert!(matches!(parse_opm_xml(&many), Err(FormatError::Xml { .. })));
+    }
+}
+
+#[cfg(test)]
+mod tdm_cdm_tests {
+    use super::*;
+
+    const TDM: &str = "<?xml version=\"1.0\"?>\n<ndm>\n  <tdm version=\"2.0\">\n    <header>\n      <CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE>\n      <ORIGINATOR>TEST</ORIGINATOR>\n    </header>\n    <body>\n      <segment>\n        <metadata>\n          <TIME_SYSTEM>UTC</TIME_SYSTEM>\n          <START_TIME>2026-01-01T00:00:00Z</START_TIME>\n          <STOP_TIME>2026-01-01T00:01:00Z</STOP_TIME>\n          <PARTICIPANT_1>GS</PARTICIPANT_1>\n          <PARTICIPANT_2>SAT-A</PARTICIPANT_2>\n          <MODE>SEQUENTIAL</MODE>\n          <PATH>1</PATH>\n        </metadata>\n        <data>\n          <observation>\n            <EPOCH>2026-01-01T00:00:00Z</EPOCH>\n            <RANGE>1000.0</RANGE>\n            <ANGLE_1>0.5</ANGLE_1>\n            <SIGMA>0.1</SIGMA>\n          </observation>\n          <observation>\n            <EPOCH>2026-01-01T00:00:30Z</EPOCH>\n            <DOPPLER_INSTANTANEOUS>1.5</DOPPLER_INSTANTANEOUS>\n          </observation>\n        </data>\n      </segment>\n      <segment>\n        <metadata>\n          <TIME_SYSTEM>UTC</TIME_SYSTEM>\n          <START_TIME>2026-01-01T00:00:00Z</START_TIME>\n          <STOP_TIME>2026-01-01T00:02:00Z</STOP_TIME>\n          <PARTICIPANT_1>SAT-A</PARTICIPANT_1>\n        </metadata>\n        <data>\n          <observation><EPOCH>2026-01-01T00:00:00Z</EPOCH><RANGE_RATE>-0.25</RANGE_RATE></observation>\n        </data>\n      </segment>\n    </body>\n  </tdm>\n</ndm>\n";
+
+    const CDM: &str = "<?xml version=\"1.0\"?>\n<ndm>\n  <cdm version=\"1.0\">\n    <header>\n      <CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE>\n      <ORIGINATOR>TEST</ORIGINATOR>\n      <MESSAGE_FOR>TEST-USER</MESSAGE_FOR>\n    </header>\n    <body>\n      <segment>\n        <metadata>\n          <OBJECT1>SAT-A</OBJECT1>\n          <OBJECT2>SAT-B</OBJECT2>\n          <CENTER_NAME>EARTH</CENTER_NAME>\n          <REF_FRAME>ICRF</REF_FRAME>\n          <TIME_SYSTEM>UTC</TIME_SYSTEM>\n          <START_TIME>2026-01-01T00:00:00Z</START_TIME>\n          <STOP_TIME>2026-01-01T00:01:00Z</STOP_TIME>\n        </metadata>\n        <data>\n          <conjunction>\n            <MISS_DISTANCE>0.5</MISS_DISTANCE>\n            <RELATIVE_SPEED>12.0</RELATIVE_SPEED>\n            <COLLISION_PROBABILITY>0.001</COLLISION_PROBABILITY>\n            <COLLISION_PROBABILITY_METHOD>FOSTER-1992</COLLISION_PROBABILITY_METHOD>\n          </conjunction>\n        </data>\n      </segment>\n    </body>\n  </cdm>\n</ndm>\n";
+
+    #[test]
+    fn tdm_round_trip_and_determinism() {
+        let tdm = parse_tdm_xml(TDM).unwrap();
+        assert_eq!(tdm.segments.len(), 2);
+        assert_eq!(tdm.segments[0].observations.len(), 2);
+        assert_eq!(tdm.segments[0].observations[0].values.len(), 2);
+        assert_eq!(tdm.segments[0].observations[0].values[0].kind, "RANGE");
+        assert_eq!(tdm.segments[0].observations[0].values[0].value, 1000.0);
+        assert_eq!(tdm.segments[0].observations[0].sigma, Some(0.1));
+        assert_eq!(tdm.segments[0].participant_2.as_deref(), Some("SAT-A"));
+        let text = write_tdm_xml(&tdm);
+        assert_eq!(text, write_tdm_xml(&tdm));
+        assert_eq!(parse_tdm_xml(&text).unwrap(), tdm);
+        let direct = TDM.replace("<ndm>\n  <tdm", "<tdm").replace("</tdm>\n</ndm>", "</tdm>");
+        let parsed = parse_tdm_xml(&direct).unwrap();
+        assert_eq!(parsed.segments.len(), 2);
+    }
+
+    #[test]
+    fn tdm_errors_report_paths() {
+        let unknown = TDM.replace("<RANGE>1000.0</RANGE>", "<BOGUS>1000.0</BOGUS>");
+        assert!(matches!(parse_tdm_xml(&unknown), Err(FormatError::Xml { path, .. }) if path.ends_with("/DATA/OBSERVATION/BOGUS")));
+        let missing_epoch = TDM.replace("<EPOCH>2026-01-01T00:00:00Z</EPOCH>", "");
+        assert!(matches!(parse_tdm_xml(&missing_epoch), Err(FormatError::Xml { path, .. }) if path.ends_with("/OBSERVATION/EPOCH")));
+        let bad_value = TDM.replace("<RANGE>1000.0</RANGE>", "<RANGE>NaN</RANGE>");
+        assert!(matches!(parse_tdm_xml(&bad_value), Err(FormatError::Xml { path, .. }) if path.ends_with("/OBSERVATION/RANGE")));
+        let missing_time = TDM.replace("<TIME_SYSTEM>UTC</TIME_SYSTEM>", "");
+        assert!(matches!(parse_tdm_xml(&missing_time), Err(FormatError::Xml { path, .. }) if path.ends_with("/METADATA/TIME_SYSTEM")));
+    }
+
+    #[test]
+    fn cdm_round_trip_and_direct_conjunction_fields() {
+        let cdm = parse_cdm_xml(CDM).unwrap();
+        assert_eq!(cdm.object1, "SAT-A");
+        assert_eq!(cdm.miss_distance_km, 0.5);
+        assert_eq!(cdm.collision_probability, 0.001);
+        assert_eq!(cdm.collision_probability_method.as_deref(), Some("FOSTER-1992"));
+        let text = write_cdm_xml(&cdm);
+        assert_eq!(text, write_cdm_xml(&cdm));
+        assert_eq!(parse_cdm_xml(&text).unwrap(), cdm);
+        let direct = CDM.replace("<conjunction>", "").replace("</conjunction>", "");
+        let parsed = parse_cdm_xml(&direct).unwrap();
+        assert_eq!(parsed.relative_speed_km_s, 12.0);
+    }
+
+    #[test]
+    fn cdm_errors_report_paths_and_ranges() {
+        let bad_probability =
+            CDM.replace("<COLLISION_PROBABILITY>0.001</COLLISION_PROBABILITY>", "<COLLISION_PROBABILITY>1.5</COLLISION_PROBABILITY>");
+        assert!(
+            matches!(parse_cdm_xml(&bad_probability), Err(FormatError::Xml { path, .. }) if path.ends_with("/CONJUNCTION/COLLISION_PROBABILITY"))
+        );
+        let negative = CDM.replace("<MISS_DISTANCE>0.5</MISS_DISTANCE>", "<MISS_DISTANCE>-0.5</MISS_DISTANCE>");
+        assert!(matches!(parse_cdm_xml(&negative), Err(FormatError::Xml { path, .. }) if path.ends_with("/CONJUNCTION/MISS_DISTANCE")));
+        let missing = CDM.replace("<OBJECT2>SAT-B</OBJECT2>", "");
+        assert!(matches!(parse_cdm_xml(&missing), Err(FormatError::Xml { path, .. }) if path.ends_with("/METADATA/OBJECT2")));
+        let unknown = CDM.replace("<MISS_DISTANCE>0.5</MISS_DISTANCE>", "<MISS_DISTANCE>0.5</MISS_DISTANCE><BOGUS>1</BOGUS>");
+        assert!(matches!(parse_cdm_xml(&unknown), Err(FormatError::Xml { path, .. }) if path.ends_with("/CONJUNCTION/BOGUS")));
+    }
+
+    #[test]
+    fn tdm_cdm_limits_reuse_the_strict_parser() {
+        assert!(matches!(parse_tdm_xml(&"x".repeat(MAX_XML_BYTES + 1)), Err(FormatError::TooLarge)));
+        assert!(matches!(parse_cdm_xml(&"x".repeat(MAX_XML_BYTES + 1)), Err(FormatError::TooLarge)));
+        let deep = "<?xml version=\"1.0\"?><a>".to_string() + &"<b>".repeat(MAX_XML_DEPTH + 2);
+        assert!(matches!(parse_tdm_xml(&deep), Err(FormatError::Xml { .. })));
     }
 }

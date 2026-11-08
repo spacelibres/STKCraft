@@ -177,6 +177,69 @@ impl Default for EditBuffers {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    En,
+    ZhHans,
+}
+
+impl Language {
+    pub const ALL: [Self; 2] = [Self::En, Self::ZhHans];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::ZhHans => "简体中文",
+        }
+    }
+
+    /// Central string table. The English entry is the fallback for unknown keys.
+    pub fn t(self, key: &'static str) -> &'static str {
+        let (english, chinese) = match key {
+            "play" => ("Play", "播放"),
+            "pause" => ("Pause", "暂停"),
+            "reset_time" => ("Reset time", "重置时间"),
+            "globe" => ("3D Globe", "3D 地球"),
+            "map" => ("2D Map", "2D 地图"),
+            "reset_camera" => ("Reset camera", "重置相机"),
+            "zoom_out" => ("Zoom -", "缩小"),
+            "zoom_in" => ("Zoom +", "放大"),
+            "export_png" => ("Export PNG", "导出 PNG"),
+            "body" => ("Body", "中心天体"),
+            "frame" => ("Frame", "显示帧"),
+            "units" => ("Units", "单位"),
+            "time" => ("Time", "时间"),
+            "file" => ("File", "文件"),
+            "save" => ("Save", "保存"),
+            "load" => ("Load", "加载"),
+            "language" => ("Language", "语言"),
+            "about" => ("About", "关于"),
+            "scenario_tree" => ("Scenario tree", "场景树"),
+            "properties" => ("Properties", "属性"),
+            "legend" => ("Legend", "图例"),
+            "access" => ("Access", "可见性"),
+            "report" => ("Report", "报告"),
+            "import_sc" => ("Import STK .sc", "导入 STK .sc"),
+            "kernels" => ("SPICE Kernels", "SPICE 内核"),
+            "command_palette" => ("Command palette", "命令面板"),
+            "search_commands" => ("Search commands", "搜索命令"),
+            "no_commands" => ("No matching commands", "没有匹配的命令"),
+            "close" => ("Close", "关闭"),
+            "status" => ("Status", "状态"),
+            "version" => ("Version", "版本"),
+            "commit" => ("Commit", "提交"),
+            "build" => ("Build date", "构建日期"),
+            "profile" => ("Profile", "构建配置"),
+            "target" => ("Target", "目标平台"),
+            "commands" => ("Commands", "命令数"),
+            "command_hint" => ("Ctrl+K command palette", "Ctrl+K 命令面板"),
+            "palette_hint" => ("Enter a command id or label", "输入命令 id 或名称"),
+            _ => return key,
+        };
+        if matches!(self, Self::ZhHans) { chinese } else { english }
+    }
+}
+
 pub struct StkApp {
     engine: Arc<Mutex<Engine>>,
     playing: bool,
@@ -234,6 +297,10 @@ pub struct StkApp {
     kernel_target: i32,
     kernel_center: i32,
     kernel_et: f64,
+    language: Language,
+    palette_open: bool,
+    palette_query: String,
+    about_open: bool,
 }
 
 impl StkApp {
@@ -295,6 +362,10 @@ impl StkApp {
             kernel_target: 0,
             kernel_center: 0,
             kernel_et: 0.0,
+            language: Language::En,
+            palette_open: false,
+            palette_query: String::new(),
+            about_open: false,
         }
     }
 
@@ -679,7 +750,7 @@ impl StkApp {
     }
 
     fn draw_report(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Report");
+        ui.heading(self.language.t("report"));
         ui.horizontal(|ui| {
             ui.label("Kind");
             egui::ComboBox::from_id_salt("report-kind").selected_text(&self.report_kind).show_ui(ui, |ui| {
@@ -707,7 +778,7 @@ impl StkApp {
             if ui.button("Generate").clicked() {
                 self.generate_report();
             }
-            if ui.button("Save").clicked() {
+            if ui.button(self.language.t("save")).clicked() {
                 self.save_report();
             }
             ui.add(egui::TextEdit::singleline(&mut self.report_save_path).desired_width(160.0));
@@ -876,7 +947,7 @@ impl StkApp {
     }
 
     fn draw_import(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Import STK .sc");
+        ui.heading(self.language.t("import_sc"));
         ui.horizontal(|ui| {
             ui.label("Path");
             ui.add(egui::TextEdit::singleline(&mut self.stk_import_path).desired_width(200.0));
@@ -896,11 +967,11 @@ impl StkApp {
     }
 
     fn draw_kernels(&mut self, ui: &mut egui::Ui) {
-        ui.heading("SPICE Kernels");
+        ui.heading(self.language.t("kernels"));
         ui.horizontal(|ui| {
             ui.label("Path");
             ui.add(egui::TextEdit::singleline(&mut self.kernel_path).desired_width(200.0));
-            if ui.button("Load").clicked() {
+            if ui.button(self.language.t("load")).clicked() {
                 self.load_kernel();
             }
             if ui.button("Refresh").clicked() {
@@ -924,8 +995,101 @@ impl StkApp {
         ui.add(egui::TextEdit::multiline(&mut self.kernel_state_text).desired_rows(4).desired_width(f32::INFINITY).interactive(false));
     }
 
+    fn filtered_commands(&self) -> Vec<(String, String, String)> {
+        let Ok(engine) = self.engine.lock() else {
+            return Vec::new();
+        };
+        let query = self.palette_query.trim().to_ascii_lowercase();
+        engine
+            .commands()
+            .iter()
+            .filter(|command| {
+                query.is_empty()
+                    || command.id.to_ascii_lowercase().contains(&query)
+                    || command.label.to_ascii_lowercase().contains(&query)
+                    || command.menu.to_ascii_lowercase().contains(&query)
+            })
+            .map(|command| (command.id.to_string(), command.label.to_string(), command.menu.to_string()))
+            .collect()
+    }
+
+    fn run_command(&mut self, id: &str) {
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        let label = engine.commands().iter().find(|command| command.id == id).map(|command| command.label.to_string());
+        match engine.execute(id, &serde_json::json!({})) {
+            Ok(_) => {
+                self.status = match label {
+                    Some(label) => format!("Command: {label} ({id})"),
+                    None => format!("Command: {id}"),
+                }
+            }
+            Err(err) => self.status = format!("Command {id} failed: {err}"),
+        }
+    }
+
+    fn about_lines(&self) -> Vec<String> {
+        let command_count = self.engine.lock().map(|engine| engine.commands().len()).unwrap_or(0);
+        vec![
+            format!("STKCraft {}", env!("CARGO_PKG_VERSION")),
+            format!("Commit: {}", option_env!("STKCRAFT_BUILD_SHA").unwrap_or("unknown")),
+            format!("Build date: {}", option_env!("STKCRAFT_BUILD_DATE").unwrap_or("unknown")),
+            format!("Profile: {}", if cfg!(debug_assertions) { "debug" } else { "release" }),
+            format!("Target: {}-{}", std::env::consts::OS, std::env::consts::ARCH),
+            format!("Commands: {command_count}"),
+        ]
+    }
+
+    fn draw_palette(&mut self, ctx: &egui::Context) {
+        let title = self.language.t("command_palette").to_string();
+        let hint = self.language.t("search_commands").to_string();
+        let empty = self.language.t("no_commands").to_string();
+        let commands = self.filtered_commands();
+        let mut open = self.palette_open;
+        let mut execute: Option<String> = None;
+        egui::Window::new(title).open(&mut open).collapsible(false).default_width(560.0).show(ctx, |ui| {
+            ui.label(hint);
+            ui.add(egui::TextEdit::singleline(&mut self.palette_query).desired_width(f32::INFINITY).hint_text("id / label / menu"));
+            ui.separator();
+            egui::ScrollArea::vertical().max_height(320.0).id_salt("palette-results").show(ui, |ui| {
+                if commands.is_empty() {
+                    ui.label(empty);
+                }
+                for (id, label, menu) in &commands {
+                    if ui.selectable_label(false, format!("{label}  [{id}]  · {menu}")).clicked() {
+                        execute = Some(id.clone());
+                    }
+                }
+            });
+        });
+        self.palette_open = open;
+        if let Some(id) = execute {
+            self.palette_open = false;
+            self.run_command(&id);
+        }
+    }
+
+    fn draw_about(&mut self, ctx: &egui::Context) {
+        let title = self.language.t("about").to_string();
+        let close = self.language.t("close").to_string();
+        let lines = self.about_lines();
+        let mut open = self.about_open;
+        let mut close_requested = false;
+        egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            for line in &lines {
+                ui.label(line);
+            }
+            ui.separator();
+            if ui.button(close).clicked() {
+                close_requested = true;
+            }
+        });
+        self.about_open = open && !close_requested;
+    }
+
     fn draw_access(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Access");
+        ui.heading(self.language.t("access"));
         let Ok(engine) = self.engine.lock() else {
             return;
         };
@@ -1111,7 +1275,7 @@ impl StkApp {
     }
 
     fn draw_tree(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Scenario tree");
+        ui.heading(self.language.t("scenario_tree"));
         let Ok(engine) = self.engine.lock() else {
             return;
         };
@@ -1153,7 +1317,7 @@ impl StkApp {
     }
 
     fn draw_properties(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Properties");
+        ui.heading(self.language.t("properties"));
         let Ok(engine) = self.engine.lock() else {
             return;
         };
@@ -1357,7 +1521,7 @@ impl StkApp {
     }
 
     fn draw_legend(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Legend");
+        ui.heading(self.language.t("legend"));
         let Ok(engine) = self.engine.lock() else {
             return;
         };
@@ -1414,6 +1578,17 @@ impl StkApp {
                 self.redo();
             }
         }
+        let (palette_key, escape_key) = ui.ctx().input(|input| {
+            let ctrl = input.modifiers.command || input.modifiers.ctrl;
+            (ctrl && input.key_pressed(egui::Key::K), input.key_pressed(egui::Key::Escape))
+        });
+        if palette_key {
+            self.palette_open = !self.palette_open;
+        }
+        if escape_key {
+            self.palette_open = false;
+            self.about_open = false;
+        }
         let (range, can_undo, can_redo) = {
             let Ok(engine) = self.engine.lock() else {
                 return;
@@ -1426,24 +1601,25 @@ impl StkApp {
             ui.horizontal(|ui| {
                 ui.heading("STKCraft");
                 ui.separator();
-                if ui.button(if self.playing { "Pause" } else { "Play" }).clicked() {
+                let play_key = if self.playing { "pause" } else { "play" };
+                if ui.button(self.language.t(play_key)).clicked() {
                     self.playing = !self.playing;
                 }
-                if ui.button("Reset time").clicked() {
+                if ui.button(self.language.t("reset_time")).clicked() {
                     if let Ok(mut engine) = self.engine.lock() {
                         engine.minutes = range.0;
                     }
                 }
                 ui.separator();
-                ui.selectable_value(&mut self.view, View::Globe, "3D Globe");
-                ui.selectable_value(&mut self.view, View::Map, "2D Map");
-                if self.view == View::Globe && ui.button("Reset camera").clicked() {
+                ui.selectable_value(&mut self.view, View::Globe, self.language.t("globe"));
+                ui.selectable_value(&mut self.view, View::Map, self.language.t("map"));
+                if self.view == View::Globe && ui.button(self.language.t("reset_camera")).clicked() {
                     self.camera.reset();
                 }
-                if ui.button("Zoom -").clicked() {
+                if ui.button(self.language.t("zoom_out")).clicked() {
                     self.camera.zoom_by(-0.2);
                 }
-                if ui.button("Zoom +").clicked() {
+                if ui.button(self.language.t("zoom_in")).clicked() {
                     self.camera.zoom_by(0.2);
                 }
                 ui.separator();
@@ -1456,9 +1632,23 @@ impl StkApp {
                 if ui.button(ViewPreset::TopDown.as_str()).clicked() {
                     self.apply_preset(ViewPreset::TopDown);
                 }
-                if ui.button("Export PNG").clicked() {
+                if ui.button(self.language.t("export_png")).clicked() {
                     self.pending_export_png = true;
                 }
+                if ui.button(self.language.t("command_palette")).clicked() {
+                    self.palette_open = true;
+                }
+                if ui.button(self.language.t("about")).clicked() {
+                    self.about_open = true;
+                }
+                ui.label(self.language.t("language"));
+                let mut language = self.language;
+                egui::ComboBox::from_id_salt("language").selected_text(language.as_str()).show_ui(ui, |ui| {
+                    for candidate in Language::ALL {
+                        ui.selectable_value(&mut language, candidate, candidate.as_str());
+                    }
+                });
+                self.language = language;
                 ui.separator();
                 ui.menu_button("Edit", |ui| {
                     if ui.add_enabled(can_undo, egui::Button::new("Undo")).clicked() {
@@ -1485,7 +1675,7 @@ impl StkApp {
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("Body");
+                ui.label(self.language.t("body"));
                 let mut body = self.central_body;
                 egui::ComboBox::from_id_salt("central-body").selected_text(body.as_str()).show_ui(ui, |ui| {
                     for candidate in CentralBody::ALL {
@@ -1496,7 +1686,7 @@ impl StkApp {
                     self.central_body = body;
                     self.apply_engine_display();
                 }
-                ui.label("Frame");
+                ui.label(self.language.t("frame"));
                 let mut frame = self.display_frame;
                 egui::ComboBox::from_id_salt("display-frame").selected_text(frame.as_str()).show_ui(ui, |ui| {
                     for candidate in DisplayFrame::ALL {
@@ -1508,7 +1698,7 @@ impl StkApp {
                     self.apply_engine_display();
                 }
                 ui.separator();
-                ui.label("Units");
+                ui.label(self.language.t("units"));
                 let mut unit = self
                     .engine
                     .lock()
@@ -1524,7 +1714,7 @@ impl StkApp {
                     self.set_unit(unit);
                 }
                 ui.separator();
-                ui.label("Time");
+                ui.label(self.language.t("time"));
                 let mut format = self
                     .engine
                     .lock()
@@ -1540,17 +1730,13 @@ impl StkApp {
                     self.set_time_format(format);
                 }
                 ui.separator();
-                ui.label("File");
+                ui.label(self.language.t("file"));
                 ui.add_sized([260.0, 18.0], egui::TextEdit::singleline(&mut self.save_path));
                 if ui.button("Save").clicked() {
                     self.save();
                 }
                 if ui.button("Load").clicked() {
                     self.load();
-                }
-                if !self.status.is_empty() {
-                    ui.separator();
-                    ui.colored_label(Color32::from_rgb(160, 190, 210), &self.status);
                 }
             });
         });
@@ -1621,9 +1807,32 @@ impl StkApp {
             self.set_propagator(&name, propagator);
         }
 
+        egui::Panel::bottom("status-bar").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let status = if self.status.is_empty() { self.language.t("status").to_string() } else { self.status.clone() };
+                ui.colored_label(Color32::from_rgb(160, 190, 210), status);
+                ui.separator();
+                ui.label(self.language.t("command_hint"));
+                ui.separator();
+                ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
+                ui.separator();
+                if ui.button(self.language.t("about")).clicked() {
+                    self.about_open = true;
+                }
+            });
+        });
+
         egui::CentralPanel::default().show(ui, |ui| {
             self.draw_canvas(ui);
         });
+
+        let ctx = ui.ctx().clone();
+        if self.palette_open {
+            self.draw_palette(&ctx);
+        }
+        if self.about_open {
+            self.draw_about(&ctx);
+        }
     }
 }
 
@@ -1736,6 +1945,9 @@ mod tests {
         app.access_from = Some("STATION".to_string());
         app.access_to = Some("ISS (ZARYA)".to_string());
         app.access_windows = vec![(0.0, 10_000.0)];
+        app.language = Language::ZhHans;
+        app.palette_open = true;
+        app.about_open = true;
         app.apply_engine_display();
         assert!(app.status.starts_with("Body "), "{}", app.status);
         app.sync_engine_display();
@@ -1941,6 +2153,44 @@ mod tests {
         app.query_kernel();
         assert!(app.kernel_status.contains("failed"), "{}", app.kernel_status);
         assert!(app.kernel_state_text.is_empty());
+    }
+
+    #[test]
+    fn language_table_switches_between_english_and_chinese() {
+        assert_eq!(Language::En.t("play"), "Play");
+        assert_eq!(Language::ZhHans.t("play"), "播放");
+        assert_eq!(Language::En.t("about"), "About");
+        assert_eq!(Language::ZhHans.t("about"), "关于");
+        assert_eq!(Language::En.t("unknown_key"), "unknown_key");
+        assert_ne!(Language::En.as_str(), Language::ZhHans.as_str());
+    }
+
+    #[test]
+    fn command_palette_filters_and_executes() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.palette_query = "sample".to_string();
+        let commands = app.filtered_commands();
+        assert!(commands.iter().any(|(id, label, _)| id == "scenario.sample" && label == "Load Sample"));
+        app.run_command("scenario.sample");
+        assert!(app.status.contains("Load Sample"), "{}", app.status);
+        assert!(shared.lock().unwrap().scenario.is_some());
+        app.palette_query = "definitely-no-such-command".to_string();
+        assert!(app.filtered_commands().is_empty());
+        app.run_command("not.a.command");
+        assert!(app.status.contains("failed"), "{}", app.status);
+    }
+
+    #[test]
+    fn about_lines_include_version_build_and_command_count() {
+        let engine = engine_with_objects();
+        let app = StkApp::new(Arc::new(Mutex::new(engine)));
+        let lines = app.about_lines();
+        assert!(lines.first().is_some_and(|line| line.starts_with("STKCraft ")));
+        assert!(lines.iter().any(|line| line.starts_with("Commit:")));
+        assert!(lines.iter().any(|line| line.starts_with("Build date:")));
+        assert!(lines.iter().any(|line| line.starts_with("Commands:")));
     }
 
     #[test]

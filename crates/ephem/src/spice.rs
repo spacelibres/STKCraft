@@ -639,6 +639,124 @@ fn euler_to_quaternion(ra: f64, dec: f64, w: f64) -> [f64; 4] {
     normalize_quaternion(quat_multiply(quat_multiply(qz_ra, qx_dec), qz_w)).unwrap_or([1.0, 0.0, 0.0, 0.0])
 }
 
+// ---------- spacecraft clock (SCLK) ----------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SclkPartition {
+    pub code: String,
+    pub ticks_per_second: f64,
+    pub offset_s: f64,
+    pub start_tick: f64,
+    pub stop_tick: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Sclk {
+    pub kernel_id: String,
+    pub data_type: Option<i32>,
+    partitions: Vec<SclkPartition>,
+}
+
+impl Sclk {
+    pub fn parse(text: &str) -> Result<Self, SpiceError> {
+        let (arrays, strings) = parse_assignments(text)?;
+        let kernel_id = strings.get("SCLK_KERNEL_ID").map(|value| unquote(value)).unwrap_or_default();
+        let data_type = arrays
+            .get("SCLK_DATA_TYPE")
+            .and_then(|values| values.first())
+            .and_then(|value| if value.fract() == 0.0 && value.is_finite() { Some(*value as i32) } else { None });
+        let mut prefixes = std::collections::BTreeSet::new();
+        for key in arrays.keys().chain(strings.keys()) {
+            let Some(rest) = key.strip_prefix("SCLK") else {
+                continue;
+            };
+            if let Some(position) = rest.find('_') {
+                prefixes.insert(format!("SCLK{}", &rest[..position]));
+            }
+        }
+        let mut partitions = Vec::new();
+        for prefix in prefixes {
+            let code = strings.get(&format!("{prefix}_CODE")).map(|value| unquote(value)).unwrap_or_else(|| prefix.clone());
+            let ticks_per_second = arrays.get(&format!("{prefix}_TICKS_PER_SECOND")).and_then(|values| values.first()).copied();
+            let Some(ticks_per_second) = ticks_per_second else {
+                continue;
+            };
+            if !ticks_per_second.is_finite() || ticks_per_second <= 0.0 {
+                return Err(SpiceError::Malformed("SCLK ticks per second must be positive"));
+            }
+            let offsets = arrays.get(&format!("{prefix}_OFFSETS")).cloned().unwrap_or_else(|| vec![0.0]);
+            let starts = arrays.get(&format!("{prefix}_PARTITION_START")).cloned().unwrap_or_default();
+            let stops = arrays.get(&format!("{prefix}_PARTITION_END")).cloned().unwrap_or_default();
+            let count = offsets.len().max(starts.len()).max(stops.len()).max(1);
+            for index in 0..count {
+                let offset_s = offsets.get(index).copied().unwrap_or(0.0);
+                let start_tick = starts.get(index).copied().unwrap_or(f64::NEG_INFINITY);
+                let stop_tick = stops.get(index).copied().unwrap_or(f64::INFINITY);
+                if !offset_s.is_finite() || stop_tick < start_tick {
+                    return Err(SpiceError::Malformed("invalid SCLK partition"));
+                }
+                partitions.push(SclkPartition { code: code.clone(), ticks_per_second, offset_s, start_tick, stop_tick });
+            }
+        }
+        if partitions.is_empty() {
+            return Err(SpiceError::Malformed("no SCLK partitions"));
+        }
+        Ok(Self { kernel_id, data_type, partitions })
+    }
+
+    pub fn from_path(path: &Path) -> Result<Self, SpiceError> {
+        Self::parse(&std::fs::read_to_string(path).map_err(|error| SpiceError::Io(error.to_string()))?)
+    }
+
+    pub fn partitions(&self) -> &[SclkPartition] {
+        &self.partitions
+    }
+
+    pub fn tick_to_et(&self, ticks: f64) -> Result<f64, SpiceError> {
+        self.tick_to_et_for(ticks, None)
+    }
+
+    pub fn tick_to_et_for(&self, ticks: f64, code: Option<&str>) -> Result<f64, SpiceError> {
+        if !ticks.is_finite() {
+            return Err(SpiceError::Malformed("non-finite SCLK tick"));
+        }
+        for partition in &self.partitions {
+            if code.is_some_and(|wanted| wanted != partition.code) {
+                continue;
+            }
+            if ticks >= partition.start_tick && ticks <= partition.stop_tick {
+                return Ok(ticks / partition.ticks_per_second + partition.offset_s);
+            }
+        }
+        Err(SpiceError::OutOfRange)
+    }
+
+    pub fn et_to_tick(&self, et: f64) -> Result<f64, SpiceError> {
+        self.et_to_tick_for(et, None)
+    }
+
+    pub fn et_to_tick_for(&self, et: f64, code: Option<&str>) -> Result<f64, SpiceError> {
+        if !et.is_finite() {
+            return Err(SpiceError::Malformed("non-finite ET"));
+        }
+        for partition in &self.partitions {
+            if code.is_some_and(|wanted| wanted != partition.code) {
+                continue;
+            }
+            let start_et = partition.start_tick / partition.ticks_per_second + partition.offset_s;
+            let stop_et = partition.stop_tick / partition.ticks_per_second + partition.offset_s;
+            if et >= start_et && et <= stop_et {
+                return Ok((et - partition.offset_s) * partition.ticks_per_second);
+            }
+        }
+        Err(SpiceError::OutOfRange)
+    }
+}
+
+fn unquote(value: &str) -> String {
+    value.trim().trim_matches('\'').trim().to_string()
+}
+
 // ---------- binary CK ----------
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -700,6 +818,18 @@ impl Ck {
     }
 
     pub fn quaternion_at(&self, instrument: i32, frame: i32, et: f64) -> Result<CkState, SpiceError> {
+        self.quaternion_at_internal(instrument, frame, et, None, None)
+    }
+
+    pub fn quaternion_at_with_sclk(&self, instrument: i32, frame: i32, et: f64, sclk: &Sclk) -> Result<CkState, SpiceError> {
+        self.quaternion_at_internal(instrument, frame, et, Some(sclk), None)
+    }
+
+    pub fn quaternion_at_with_sclk_code(&self, instrument: i32, frame: i32, et: f64, sclk: &Sclk, code: &str) -> Result<CkState, SpiceError> {
+        self.quaternion_at_internal(instrument, frame, et, Some(sclk), Some(code))
+    }
+
+    fn quaternion_at_internal(&self, instrument: i32, frame: i32, et: f64, sclk: Option<&Sclk>, code: Option<&str>) -> Result<CkState, SpiceError> {
         if !et.is_finite() {
             return Err(SpiceError::Malformed("non-finite query time"));
         }
@@ -710,13 +840,20 @@ impl Ck {
             }
             found = true;
             if et >= segment.start_et && et <= segment.stop_et {
-                return self.evaluate(segment, et);
+                return self.evaluate(segment, et, sclk, code);
             }
         }
         if found { Err(SpiceError::OutOfRange) } else { Err(SpiceError::NoSegment { target: instrument, center: frame }) }
     }
 
-    fn evaluate(&self, segment: &CkSegment, et: f64) -> Result<CkState, SpiceError> {
+    fn tick_to_et(value: f64, sclk: Option<&Sclk>, code: Option<&str>) -> Result<f64, SpiceError> {
+        match sclk {
+            Some(sclk) => sclk.tick_to_et_for(value, code),
+            None => Ok(value),
+        }
+    }
+
+    fn evaluate(&self, segment: &CkSegment, et: f64, sclk: Option<&Sclk>, code: Option<&str>) -> Result<CkState, SpiceError> {
         let total = (segment.end_word - segment.begin_word + 1) as usize;
         let word = |index: usize| word_f64(&self.bytes, segment.begin_word + index as i32);
         match segment.data_type {
@@ -724,14 +861,16 @@ impl Ck {
                 if total >= 10 && total % 10 == 0 {
                     let n = total / 10;
                     for index in 0..n {
-                        let start = word(8 * n + index)?;
-                        let stop = word(9 * n + index)?;
+                        let raw_start = word(8 * n + index)?;
+                        let raw_stop = word(9 * n + index)?;
+                        let start = Self::tick_to_et(raw_start, sclk, code)?;
+                        let stop = Self::tick_to_et(raw_stop, sclk, code)?;
                         if et >= start && et <= stop {
                             let record = index * 8;
                             let quaternion = normalize_quaternion([word(record)?, word(record + 1)?, word(record + 2)?, word(record + 3)?])?;
                             let omega = Vec3::new(word(record + 4)?, word(record + 5)?, word(record + 6)?);
                             let rate = word(record + 7)?;
-                            let delta = (et - start) * rate;
+                            let delta = if sclk.is_some() { et - start } else { (et - raw_start) * rate };
                             let rotation = quat_axis(omega, omega.norm() * delta);
                             return Ok(CkState {
                                 quaternion: normalize_quaternion(quat_multiply(rotation, quaternion))?,
@@ -746,13 +885,15 @@ impl Ck {
                     let n = total / 9;
                     for index in 0..n {
                         let record = index * 9;
-                        let start = word(record)?;
-                        let stop = if index + 1 < n { word(record + 9)? } else { segment.stop_et };
+                        let raw_start = word(record)?;
+                        let raw_stop = if index + 1 < n { word(record + 9)? } else { segment.stop_et };
+                        let start = Self::tick_to_et(raw_start, sclk, code)?;
+                        let stop = if index + 1 < n { Self::tick_to_et(raw_stop, sclk, code)? } else { segment.stop_et };
                         if et >= start && et <= stop {
                             let quaternion = normalize_quaternion([word(record + 1)?, word(record + 2)?, word(record + 3)?, word(record + 4)?])?;
                             let omega = Vec3::new(word(record + 5)?, word(record + 6)?, word(record + 7)?);
                             let rate = word(record + 8)?;
-                            let delta = (et - start) * rate;
+                            let delta = if sclk.is_some() { et - start } else { (et - raw_start) * rate };
                             let rotation = quat_axis(omega, omega.norm() * delta);
                             return Ok(CkState {
                                 quaternion: normalize_quaternion(quat_multiply(rotation, quaternion))?,
@@ -776,8 +917,8 @@ impl Ck {
                 let mut records = Vec::with_capacity(n);
                 for index in 0..n {
                     let record = index * 5;
-                    records
-                        .push((word(record)?, normalize_quaternion([word(record + 1)?, word(record + 2)?, word(record + 3)?, word(record + 4)?])?));
+                    let time = Self::tick_to_et(word(record)?, sclk, code)?;
+                    records.push((time, normalize_quaternion([word(record + 1)?, word(record + 2)?, word(record + 3)?, word(record + 4)?])?));
                 }
                 if et < records[0].0 || et > records[n - 1].0 {
                     return Err(SpiceError::OutOfRange);
@@ -1236,6 +1377,35 @@ mod tests {
         }
         assert!(spk.state_at(3, 0, -5.0e9).is_err());
         assert!(spk.state_at(3, 0, 5.0e9).is_err());
+    }
+
+    #[test]
+    fn sclk_parses_and_converts_partitions() {
+        let text = "SCLK_KERNEL_ID = 'TEST'\nSCLK_DATA_TYPE = 1\n\\begindata\nSCLK01_CODE = 'TEST'\nSCLK01_TICKS_PER_SECOND = 100.0\nSCLK01_OFFSETS = ( 10.0 20.0 )\nSCLK01_PARTITION_START = ( 0.0 1000.0 )\nSCLK01_PARTITION_END = ( 999.0 1999.0 )\n";
+        let sclk = Sclk::parse(text).unwrap();
+        assert_eq!(sclk.kernel_id, "TEST");
+        assert_eq!(sclk.data_type, Some(1));
+        assert_eq!(sclk.partitions().len(), 2);
+        assert!((sclk.tick_to_et(500.0).unwrap() - 15.0).abs() < 1e-12);
+        assert!((sclk.tick_to_et(1500.0).unwrap() - 35.0).abs() < 1e-12);
+        assert!((sclk.et_to_tick(15.0).unwrap() - 500.0).abs() < 1e-9);
+        assert!(sclk.tick_to_et(5000.0).is_err());
+        assert!(Sclk::parse("SCLK_KERNEL_ID = 'X'\n").is_err());
+    }
+
+    #[test]
+    fn ck_optional_sclk_converts_ticks_to_et() {
+        let sclk = Sclk::parse("SCLK_KERNEL_ID = 'TEST'\nSCLK_DATA_TYPE = 1\nSCLK01_CODE = 'TEST'\nSCLK01_TICKS_PER_SECOND = 100.0\nSCLK01_OFFSETS = ( 0.0 )\nSCLK01_PARTITION_START = ( 0.0 )\nSCLK01_PARTITION_END = ( 1000.0 )\n").unwrap();
+        // Standard CK type 2: 8 pointing doubles, then start/stop ticks.
+        let data = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.1, 0.01, 0.0, 1000.0];
+        let bytes = build_daf(b"DAF/CK  ", 5, &[5, 1, 2], &data, 0.0, 10.0);
+        let ck = Ck::parse(bytes).unwrap();
+        let state = ck.quaternion_at_with_sclk(5, 1, 5.0, &sclk).unwrap();
+        assert_eq!(state.frame, 1);
+        assert!((state.angular_velocity_rad_s[2] - 0.1).abs() < 1e-12);
+        let without = ck.quaternion_at(5, 1, 5.0).unwrap();
+        assert!((state.quaternion[0] - without.quaternion[0]).abs() > 1e-6);
+        assert!(ck.quaternion_at_with_sclk(5, 1, 20.0, &sclk).is_err());
     }
 
     #[test]

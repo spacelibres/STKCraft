@@ -1,3 +1,4 @@
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -138,7 +139,7 @@ fn info() -> Result<()> {
     let ids: Vec<&str> = engine.commands().iter().map(|command| command.id).collect();
     println!("commands: {}", ids.join(", "));
     println!("control channel: start the desktop app with --control PORT (token file lives in the settings directory)");
-    println!("mcp: not available in M0");
+    println!("mcp: stdio JSON-RPC 2.0 server (run `stkcraft-cli mcp`)");
     Ok(())
 }
 
@@ -290,6 +291,256 @@ fn run_kernel(
     }
     Ok(())
 }
+const MAX_MCP_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+
+const MCP_TOOLS: [&str; 9] = [
+    "scenario.sample",
+    "scenario.new",
+    "object.list",
+    "object.create.satellite",
+    "object.create.facility",
+    "access.compute",
+    "report.generate",
+    "kernel.list",
+    "kernel.state",
+];
+
+fn mcp_tools() -> Value {
+    serde_json::json!([
+        {
+            "name": "scenario.sample",
+            "description": "Load the built-in sample scenario.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "scenario.new",
+            "description": "Create a new empty scenario.",
+            "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}
+        },
+        {
+            "name": "object.list",
+            "description": "List the objects in the current scenario.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "object.create.satellite",
+            "description": "Create a satellite from a two-line element set.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "line1": {"type": "string"},
+                    "line2": {"type": "string"},
+                    "tle": {"type": "array", "items": {"type": "string"}}
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "object.create.facility",
+            "description": "Create a ground facility.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "lat": {"type": "number"},
+                    "lon": {"type": "number"},
+                    "height": {"type": "number"}
+                },
+                "required": ["name", "lat", "lon", "height"]
+            }
+        },
+        {
+            "name": "access.compute",
+            "description": "Compute access windows between two objects.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from": {"type": "string"},
+                    "to": {"type": "string"},
+                    "startMinutes": {"type": "number"},
+                    "stopMinutes": {"type": "number"},
+                    "constraints": {"type": "array", "items": {"type": "object"}}
+                },
+                "required": ["from", "to"]
+            }
+        },
+        {
+            "name": "report.generate",
+            "description": "Generate an orbit/access/object report as text, CSV or a file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string"},
+                    "target": {"type": "string"},
+                    "fromMinutes": {"type": "number"},
+                    "toMinutes": {"type": "number"},
+                    "format": {"type": "string"},
+                    "path": {"type": "string"}
+                },
+                "required": ["kind"]
+            }
+        },
+        {
+            "name": "kernel.list",
+            "description": "List the loaded SPICE kernels and their segments.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "kernel.state",
+            "description": "Query an SPK state (position/velocity) at an ET time.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "integer"},
+                    "center": {"type": "integer"},
+                    "et": {"type": "number"}
+                },
+                "required": ["target", "et"]
+            }
+        }
+    ])
+}
+
+fn mcp_success(id: Value, result: Value) -> Value {
+    serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn mcp_error(id: Value, code: i64, message: String) -> Value {
+    serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn mcp_tools_call(id: Value, params: Option<&Value>, engine: &mut Engine) -> Value {
+    let Some(params) = params.and_then(Value::as_object) else {
+        return mcp_error(id, -32602, "invalid params: expected an object with name and arguments".to_string());
+    };
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return mcp_error(id, -32602, "invalid params: tool name is missing".to_string());
+    };
+    if !MCP_TOOLS.contains(&name) {
+        return mcp_error(id, -32602, format!("unknown tool {name}"));
+    }
+    let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+    match engine.execute(name, &arguments) {
+        Ok(result) => mcp_success(
+            id,
+            serde_json::json!({
+                "content": [{"type": "text", "text": result.to_string()}],
+                "isError": false
+            }),
+        ),
+        Err(error) => mcp_error(id, -32603, error.to_string()),
+    }
+}
+
+fn mcp_handle(line: &str, engine: &mut Engine) -> Option<Value> {
+    let request: Value = match serde_json::from_str(line) {
+        Ok(value) => value,
+        Err(error) => return Some(mcp_error(Value::Null, -32700, format!("parse error: {error}"))),
+    };
+    let Some(object) = request.as_object() else {
+        return Some(mcp_error(Value::Null, -32600, "invalid request: expected a JSON object".to_string()));
+    };
+    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Some(mcp_error(Value::Null, -32600, "invalid request: jsonrpc must be 2.0".to_string()));
+    }
+    let notification = !object.contains_key("id");
+    if notification {
+        return None;
+    }
+    let id = object.get("id").cloned().unwrap_or(Value::Null);
+    let method = object.get("method").and_then(Value::as_str).unwrap_or_default();
+    let response = match method {
+        "initialize" => mcp_success(
+            id,
+            serde_json::json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "stkcraft-cli", "version": env!("CARGO_PKG_VERSION")}
+            }),
+        ),
+        "ping" => mcp_success(id, serde_json::json!({})),
+        "tools/list" => mcp_success(id, serde_json::json!({"tools": mcp_tools()})),
+        "tools/call" => mcp_tools_call(id, object.get("params"), engine),
+        other => mcp_error(id, -32601, format!("method not found: {other}")),
+    };
+    Some(response)
+}
+
+fn drain_to_newline(reader: &mut impl BufRead) -> Result<()> {
+    loop {
+        let chunk = reader.fill_buf().context("cannot read stdin")?;
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        let position = chunk.iter().position(|byte| *byte == b'\n');
+        if let Some(position) = position {
+            reader.consume(position + 1);
+            return Ok(());
+        }
+        let length = chunk.len();
+        reader.consume(length);
+    }
+}
+
+fn read_mcp_message(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    loop {
+        let available = reader.fill_buf().context("cannot read stdin")?;
+        if available.is_empty() {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(bytes));
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let take = newline.unwrap_or(available.len());
+        if bytes.len().saturating_add(take) > MAX_MCP_MESSAGE_BYTES {
+            drain_to_newline(reader)?;
+            return Ok(Some(b"__MCP_OVERSIZED__".to_vec()));
+        }
+        bytes.extend_from_slice(&available[..take]);
+        let consumed = newline.map_or(take, |position| position + 1);
+        reader.consume(consumed);
+        if newline.is_some() {
+            return Ok(Some(bytes));
+        }
+    }
+}
+
 fn mcp() -> Result<()> {
-    bail!("MCP server is not available in M0; use the control channel or `run --script`")
+    eprintln!("stkcraft-cli mcp: stdio JSON-RPC 2.0, {} tools", MCP_TOOLS.len());
+    let stdin = std::io::stdin();
+    let mut reader = BufReader::new(stdin.lock());
+    let stdout = std::io::stdout();
+    let mut writer = stdout.lock();
+    let mut engine = Engine::new();
+    while let Some(bytes) = read_mcp_message(&mut reader)? {
+        if bytes == b"__MCP_OVERSIZED__" {
+            let response = mcp_error(Value::Null, -32600, format!("request exceeds {MAX_MCP_MESSAGE_BYTES} bytes"));
+            writeln!(writer, "{}", serde_json::to_string(&response).context("cannot encode a JSON-RPC response")?)
+                .context("cannot write to stdout")?;
+            writer.flush().context("cannot flush stdout")?;
+            continue;
+        }
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let line = match String::from_utf8(bytes) {
+            Ok(line) => line,
+            Err(_) => {
+                let response = mcp_error(Value::Null, -32700, "parse error: request is not UTF-8".to_string());
+                writeln!(writer, "{}", serde_json::to_string(&response).context("cannot encode a JSON-RPC response")?)
+                    .context("cannot write to stdout")?;
+                writer.flush().context("cannot flush stdout")?;
+                continue;
+            }
+        };
+        if let Some(response) = mcp_handle(&line, &mut engine) {
+            writeln!(writer, "{}", serde_json::to_string(&response).context("cannot encode a JSON-RPC response")?)
+                .context("cannot write to stdout")?;
+            writer.flush().context("cannot flush stdout")?;
+        }
+    }
+    Ok(())
 }
