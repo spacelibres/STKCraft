@@ -3102,8 +3102,11 @@ impl StkApp {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
                 self.zoom_scroll += scroll;
-                if self.zoom_scroll.abs() >= 1.0 {
-                    self.camera.zoom_by(self.zoom_scroll.signum());
+                if self.zoom_scroll.abs() >= 20.0 {
+                    // Wheel up means zoom in; the backend reports content movement, so invert.
+                    // One notch is a gentle 1.4^0.5 (~18%) instead of a huge jump.
+                    self.camera.zoom_by(-self.zoom_scroll.signum() * 0.5);
+                    self.camera.zoom = self.camera.zoom.clamp(0.05, 20.0);
                     self.zoom_scroll = 0.0;
                 }
             }
