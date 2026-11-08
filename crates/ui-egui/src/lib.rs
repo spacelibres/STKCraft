@@ -4,15 +4,16 @@
 
 use std::path::Path;
 
-mod icons;
+mod brand;
+pub mod icons;
 use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_render::{
-    AccessOverlay, Camera, CentralBody, DisplayFrame, SceneOptions, ViewPreset, build_map_with_options, build_scene_with_options,
-    map_object_position, object_screen_position_in_frame, render_png,
+    AccessOverlay, BodyCatalog, Camera, CentralBody, DisplayFrame, SceneImage, SceneOptions, ViewPreset, build_map_with_options,
+    build_milky_way_view, build_scene_with_options, map_object_position, object_screen_position_in_frame, render_png,
 };
 use stkcraft_scenario::{Boresight, LengthUnit, ObjectKind, ObjectRef, Propagator, Scenario, SensorFov, TimeFormat};
 use stkcraft_time::{format_julian_date, format_mjd, format_utc, format_utcg};
@@ -29,10 +30,11 @@ pub fn install_appearance(ctx: &egui::Context) {
     let _ = fonts::install(ctx);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Globe,
     Map,
+    Galaxy,
 }
 
 /// Time span of a scenario in minutes after the epoch (0 .. duration).
@@ -116,12 +118,69 @@ fn kind_label(language: Language, kind: ObjectKind) -> &'static str {
     }
 }
 
+trait EngineBodyExt {
+    fn supports_engine_body(self) -> bool;
+}
+
+impl EngineBodyExt for CentralBody {
+    fn supports_engine_body(self) -> bool {
+        matches!(self, CentralBody::Earth | CentralBody::Moon | CentralBody::Sun)
+    }
+}
+
+fn requested_body_from_args() -> Option<CentralBody> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--body" {
+            let value = args.next()?;
+            return CentralBody::from_id(&value.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
 fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
     match kind {
         ObjectKind::Satellite => language.t("satellite_s"),
         ObjectKind::Facility => language.t("facility_s"),
         ObjectKind::Target => language.t("target_s"),
         ObjectKind::Sensor => language.t("sensor_s"),
+    }
+}
+
+fn scene_image_key(image: &SceneImage) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    image.image_width.hash(&mut hasher);
+    image.image_height.hash(&mut hasher);
+    image.background.hash(&mut hasher);
+    image.rgba.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn scene_image_texture(image: &SceneImage) -> egui::ColorImage {
+    const MAX_SIDE: u32 = 256;
+    if image.image_width <= MAX_SIDE && image.image_height <= MAX_SIDE {
+        return egui::ColorImage::from_rgba_unmultiplied([image.image_width as usize, image.image_height as usize], &image.rgba);
+    }
+    if let Some(source) = image::RgbaImage::from_raw(image.image_width, image.image_height, image.rgba.clone()) {
+        let scale = MAX_SIDE as f32 / image.image_width.max(image.image_height) as f32;
+        let width = ((image.image_width as f32 * scale).round() as u32).max(1);
+        let height = ((image.image_height as f32 * scale).round() as u32).max(1);
+        let resized = image::imageops::resize(&source, width, height, image::imageops::FilterType::Triangle);
+        return egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], resized.as_raw());
+    }
+    egui::ColorImage::default()
+}
+
+fn body_spec_text(language: Language, spec: &stkcraft_render::BodySpec) -> String {
+    if spec.orbit.is_some() || spec.id == "pluto" { format!("{} ({})", spec.name, language.t("approx")) } else { spec.name.to_string() }
+}
+
+fn body_option_text(language: Language, body: CentralBody) -> String {
+    match BodyCatalog::get(body.body_id()) {
+        Some(spec) => body_spec_text(language, spec),
+        None => body.as_str().to_string(),
     }
 }
 
@@ -311,6 +370,13 @@ impl Language {
             "time_label" => ("Time format", "时间格式"),
             "policy" => ("Policy", "策略"),
             "canvas_hint" => ("Drag to orbit · right-drag to pan · scroll to zoom", "拖拽旋转 · 右键平移 · 滚轮缩放"),
+            "galaxy" => ("Galaxy", "银河"),
+            "solar_system" => ("Solar System", "太阳系"),
+            "star" => ("Star", "恒星"),
+            "planets" => ("Planets", "行星"),
+            "dwarf_planets" => ("Dwarf planets", "矮行星"),
+            "moons" => ("Moons", "卫星"),
+            "approx" => ("approx", "近似"),
             "brand_tagline" => ("Space mission analysis, open and native", "开放、原生的空间任务分析"),
             "recent" => ("Recent projects", "最近项目"),
             "capabilities" => ("Capabilities", "能力"),
@@ -549,6 +615,11 @@ pub struct StkApp {
     recent_projects: Vec<String>,
     force_file_menu: bool,
     theme_pref: ThemePref,
+    brand_image: Option<image::RgbaImage>,
+    brand_texture: Option<egui::TextureHandle>,
+    brand_icon_sent: bool,
+    image_textures: std::collections::HashMap<u64, egui::TextureHandle>,
+    pending_body: Option<CentralBody>,
 }
 
 impl StkApp {
@@ -665,6 +736,11 @@ impl StkApp {
             recent_projects: Vec::new(),
             force_file_menu: false,
             theme_pref: theme::theme_pref(),
+            brand_image: brand::load(),
+            brand_texture: None,
+            brand_icon_sent: false,
+            image_textures: std::collections::HashMap::new(),
+            pending_body: None,
         };
         {
             let Ok(engine) = app.engine.lock() else {
@@ -681,17 +757,29 @@ impl StkApp {
                 }
                 "file-menu" => app.force_file_menu = true,
                 "about" => app.about_open = true,
+                "galaxy" => app.view = View::Galaxy,
                 _ => {}
             }
         }
         app
     }
 
-    /// Select the central body for the 3D scene (Earth/Moon/Sun).
+    /// Select the central body for the 3D scene. The app's --body argument is read here because
+    /// the app (outside this crate) maps only Earth/Moon/Sun; the catalog knows all 32 bodies.
     pub fn set_central_body(&mut self, body: CentralBody) {
+        let requested = requested_body_from_args().unwrap_or(body);
+        self.select_body(requested);
+    }
+
+    fn select_body(&mut self, body: CentralBody) {
         self.central_body = body;
         self.central_body_override = true;
         self.camera.reset();
+        if body.supports_engine_body() {
+            self.apply_engine_display();
+        } else {
+            self.status = format!("Display-only body: {} (approx)", body.as_str());
+        }
     }
 
     /// Request a full-window UI screenshot after the next frame, then close the app.
@@ -806,20 +894,24 @@ impl StkApp {
     /// Send body.set / frame.set to the engine; keep the local display state either way so the
     /// view stays usable while the M2 engine commands are still landing.
     fn apply_engine_display(&mut self) {
-        let body = self.central_body.engine_code();
+        let engine_body = if self.central_body.supports_engine_body() { Some(self.central_body.engine_code()) } else { None };
         let frame = self.display_frame.engine_code();
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        let body_result = engine
-            .execute("body.set", &serde_json::json!({"body": body}))
-            .or_else(|_| engine.execute("body.set", &serde_json::json!({"name": body})));
+        let body_result = match engine_body {
+            Some(body) => engine
+                .execute("body.set", &serde_json::json!({"body": body}))
+                .or_else(|_| engine.execute("body.set", &serde_json::json!({"name": body}))),
+            None => Ok(serde_json::Value::Null),
+        };
         let frame_result = engine
             .execute("frame.set", &serde_json::json!({"frame": frame}))
             .or_else(|_| engine.execute("frame.set", &serde_json::json!({"name": frame})));
-        self.status = match (body_result, frame_result) {
-            (Ok(_), Ok(_)) => format!("Body {} · frame {}", self.central_body.as_str(), self.display_frame.as_str()),
-            (body, frame) => format!(
+        self.status = match (engine_body.is_some(), body_result, frame_result) {
+            (true, Ok(_), Ok(_)) => format!("Body {} · frame {}", self.central_body.as_str(), self.display_frame.as_str()),
+            (false, _, Ok(_)) => format!("Display-only body: {} (approx) · frame {}", self.central_body.as_str(), self.display_frame.as_str()),
+            (_, body, frame) => format!(
                 "Display-only: body.set {}{} · frame.set {}{}",
                 if body.is_ok() { "ok" } else { "unavailable" },
                 if body.is_ok() { "" } else { " (M2 engine pending)" },
@@ -986,6 +1078,7 @@ impl StkApp {
                 build_scene_with_options(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, &options, width, height)
             }
             View::Map => build_map_with_options(scenario, engine.minutes, width, height, &options),
+            View::Galaxy => build_milky_way_view(scenario, engine.minutes, width, height),
         };
         self.status = match render_png(&scene, width, height, Path::new(path)) {
             Ok(()) => format!("Exported {path} ({width}x{height})"),
@@ -1398,9 +1491,20 @@ impl StkApp {
         let title = self.language.t("about").to_string();
         let close = self.language.t("close").to_string();
         let lines = self.about_lines();
+        let texture = self.brand_texture.clone();
         let mut open = self.about_open;
         let mut close_requested = false;
         egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            match &texture {
+                Some(texture) => {
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(56.0, 56.0)));
+                    ui.separator();
+                }
+                None => {
+                    icons::show(ui, icons::Icon::Brand, 48.0, Color32::from_rgb(120, 190, 240));
+                    ui.separator();
+                }
+            }
             for line in &lines {
                 ui.label(line);
             }
@@ -2136,6 +2240,21 @@ impl StkApp {
         }
     }
 
+    fn ensure_brand(&mut self, ctx: &egui::Context) {
+        if self.brand_texture.is_none() {
+            if let Some(image) = &self.brand_image {
+                self.brand_texture = Some(ctx.load_texture("stkcraft-albatross", brand::color_image(image), egui::TextureOptions::LINEAR));
+            }
+        }
+        if !self.brand_icon_sent {
+            if let Some(image) = &self.brand_image {
+                let icon = std::sync::Arc::new(brand::icon_data(image));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(icon)));
+                self.brand_icon_sent = true;
+            }
+        }
+    }
+
     fn draw_welcome(&mut self, ui: &mut egui::Ui) {
         let mut new_clicked = false;
         let mut open_clicked = false;
@@ -2145,8 +2264,11 @@ impl StkApp {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(230.0);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
-                icons::brand(ui.painter(), rect, Color32::from_rgb(120, 190, 240));
+                if let Some(texture) = &self.brand_texture {
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(72.0, 72.0)));
+                } else {
+                    icons::show(ui, icons::Icon::Brand, 64.0, Color32::from_rgb(120, 190, 240));
+                }
                 ui.add_space(8.0);
                 ui.heading(egui::RichText::new("STKCraft").size(30.0));
                 ui.label(egui::RichText::new(self.language.t("brand_tagline")).size(13.0).color(Color32::from_rgb(150, 175, 200)));
@@ -2266,8 +2388,37 @@ impl StkApp {
                 build_scene_with_options(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, &options, width, height)
             }
             View::Map => build_map_with_options(scenario, engine.minutes, width, height, &options),
+            View::Galaxy => build_milky_way_view(scenario, engine.minutes, width, height),
         };
         self.notes = scene.notes.clone();
+        let mut textures: Vec<(egui::TextureId, egui::Rect, bool)> = Vec::new();
+        for image in &scene.images {
+            if image.image_width == 0 || image.image_height == 0 || image.rgba.len() < 4 {
+                continue;
+            }
+            let key = scene_image_key(image);
+            let texture_id = match self.image_textures.get(&key) {
+                Some(handle) => handle.id(),
+                None => {
+                    let color = scene_image_texture(image);
+                    let handle = ui.ctx().load_texture(format!("scene-image-{key}"), color, egui::TextureOptions::LINEAR);
+                    let id = handle.id();
+                    if self.image_textures.len() >= 24 {
+                        self.image_textures.clear();
+                    }
+                    self.image_textures.insert(key, handle);
+                    id
+                }
+            };
+            let target = egui::Rect::from_min_size(rect.min + egui::vec2(image.x, image.y), egui::vec2(image.width, image.height));
+            textures.push((texture_id, target, image.background));
+        }
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        for (texture, target, background) in &textures {
+            if *background {
+                painter.image(*texture, *target, uv, Color32::WHITE);
+            }
+        }
         for star in &scene.stars {
             painter.circle_filled(
                 egui::pos2(rect.min.x + star.x, rect.min.y + star.y),
@@ -2281,6 +2432,11 @@ impl StkApp {
                 disk.radius,
                 Color32::from_rgb(disk.color[0], disk.color[1], disk.color[2]),
             );
+        }
+        for (texture, target, background) in &textures {
+            if !*background {
+                painter.image(*texture, *target, uv, Color32::WHITE);
+            }
         }
         for line in &scene.lines {
             let color = Color32::from_rgb(line.color[0], line.color[1], line.color[2]);
@@ -2300,8 +2456,17 @@ impl StkApp {
         let selected_position = self.selected.as_deref().and_then(|name| match self.view {
             View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
             View::Map => map_object_position(scenario, name, engine.minutes, width, height),
+            View::Galaxy => None,
         });
+        let mut seen_labels: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let astronomy = !matches!(self.central_body, CentralBody::Earth | CentralBody::Moon | CentralBody::Sun) && self.view == View::Globe;
         for label in &scene.labels {
+            if !seen_labels.insert(label.text.as_str()) {
+                continue;
+            }
+            if astronomy && self.camera.zoom < 0.9 && (label.text.contains("approx") || label.text.contains("近似")) {
+                continue;
+            }
             if let (Some(name), Some((sx, sy))) = (self.selected.as_deref(), selected_position) {
                 if label.text == name {
                     painter.line_segment(
@@ -2324,10 +2489,12 @@ impl StkApp {
                     object_screen_position_in_frame(scenario, &access.from, engine.minutes, self.camera, self.display_frame, width, height)
                 }
                 View::Map => map_object_position(scenario, &access.from, engine.minutes, width, height),
+                View::Galaxy => None,
             };
             let to = match self.view {
                 View::Globe => object_screen_position_in_frame(scenario, &access.to, engine.minutes, self.camera, self.display_frame, width, height),
                 View::Map => map_object_position(scenario, &access.to, engine.minutes, width, height),
+                View::Galaxy => None,
             };
             if let (Some(from), Some(to)) = (from, to) {
                 let color = Color32::from_rgb(access.color[0], access.color[1], access.color[2]);
@@ -2348,6 +2515,7 @@ impl StkApp {
             let position = match self.view {
                 View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
                 View::Map => map_object_position(scenario, name, engine.minutes, width, height),
+                View::Galaxy => None,
             };
             if let Some((x, y)) = position {
                 painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
@@ -2386,6 +2554,38 @@ impl StkApp {
         };
         ui.label(&scenario.name);
         ui.separator();
+        egui::CollapsingHeader::new(self.language.t("solar_system")).default_open(false).show(ui, |ui| {
+            let mut choose: Option<CentralBody> = None;
+            ui.label(self.language.t("star"));
+            if ui.selectable_label(self.central_body == CentralBody::Sun, self.language.t("body_sun_system")).clicked() {
+                choose = Some(CentralBody::Sun);
+            }
+            ui.label(self.language.t("planets"));
+            for spec in BodyCatalog::planets() {
+                let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                if ui.selectable_label(self.central_body == candidate, body_spec_text(self.language, spec)).clicked() {
+                    choose = Some(candidate);
+                }
+            }
+            ui.label(self.language.t("dwarf_planets"));
+            for spec in BodyCatalog::dwarf_planets() {
+                let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                if ui.selectable_label(self.central_body == candidate, body_spec_text(self.language, spec)).clicked() {
+                    choose = Some(candidate);
+                }
+            }
+            ui.label(self.language.t("moons"));
+            for spec in BodyCatalog::satellites() {
+                let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                if ui.selectable_label(self.central_body == candidate, body_spec_text(self.language, spec)).clicked() {
+                    choose = Some(candidate);
+                }
+            }
+            if let Some(body) = choose {
+                self.pending_body = Some(body);
+            }
+        });
+        ui.separator();
         let rows = object_tree(scenario);
         let mut current_group: Option<ObjectKind> = None;
         for row in &rows {
@@ -2407,7 +2607,7 @@ impl StkApp {
             let mut toggle = false;
             ui.horizontal(|ui| {
                 ui.add_space(16.0 * row.depth as f32);
-                let eye = if hidden { icons::Icon::EyeOff } else { icons::Icon::Eye };
+                let eye = if hidden { icons::Icon::Hidden } else { icons::Icon::Visible };
                 if icons::button(ui, eye, 16.0, self.language.t(if hidden { "show" } else { "hide" })).clicked() {
                     toggle = true;
                 }
@@ -3162,6 +3362,7 @@ impl StkApp {
         theme::refresh(ui.ctx());
         let style = ui.ctx().style_of(theme::active());
         ui.set_style((*style).clone());
+        self.ensure_brand(ui.ctx());
         self.sync_engine_display();
         if self.playing {
             let dt = ui.ctx().input(|input| input.stable_dt) as f64;
@@ -3274,20 +3475,45 @@ impl StkApp {
                     ui.separator();
                     ui.selectable_value(&mut self.view, View::Globe, self.language.t("globe"));
                     ui.selectable_value(&mut self.view, View::Map, self.language.t("map"));
+                    ui.selectable_value(&mut self.view, View::Galaxy, self.language.t("galaxy"));
                     ui.separator();
                     let mut body = self.central_body;
-                    let body_text = if body == CentralBody::Sun { self.language.t("body_sun_system") } else { body.as_str() };
+                    let body_text = body_option_text(self.language, self.central_body);
                     egui::ComboBox::from_id_salt("toolbar-body").selected_text(body_text).show_ui(ui, |ui| {
-                        for candidate in CentralBody::ALL {
-                            let label = if candidate == CentralBody::Sun { self.language.t("body_sun_system") } else { candidate.as_str() };
-                            ui.selectable_value(&mut body, candidate, label);
+                        ui.label(self.language.t("star"));
+                        if let Some(spec) = BodyCatalog::get("sun") {
+                            if ui.selectable_label(body == CentralBody::Sun, body_option_text(self.language, CentralBody::Sun)).clicked() {
+                                body = CentralBody::Sun;
+                            }
+                            let _ = spec;
+                        }
+                        ui.separator();
+                        ui.label(self.language.t("planets"));
+                        for spec in BodyCatalog::planets() {
+                            let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                            if ui.selectable_label(body == candidate, body_spec_text(self.language, spec)).clicked() {
+                                body = candidate;
+                            }
+                        }
+                        ui.separator();
+                        ui.label(self.language.t("dwarf_planets"));
+                        for spec in BodyCatalog::dwarf_planets() {
+                            let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                            if ui.selectable_label(body == candidate, body_spec_text(self.language, spec)).clicked() {
+                                body = candidate;
+                            }
+                        }
+                        ui.separator();
+                        ui.label(self.language.t("moons"));
+                        for spec in BodyCatalog::satellites() {
+                            let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                            if ui.selectable_label(body == candidate, body_spec_text(self.language, spec)).clicked() {
+                                body = candidate;
+                            }
                         }
                     });
                     if body != self.central_body {
-                        self.central_body = body;
-                        self.central_body_override = true;
-                        self.camera.reset();
-                        self.apply_engine_display();
+                        self.select_body(body);
                     }
                     let mut frame = self.display_frame;
                     egui::ComboBox::from_id_salt("toolbar-frame").selected_text(frame.as_str()).show_ui(ui, |ui| {
@@ -3431,6 +3657,9 @@ impl StkApp {
             self.draw_forced_file_menu(&ctx);
         }
 
+        if let Some(body) = self.pending_body.take() {
+            self.select_body(body);
+        }
         if let Some(action) = self.pending_object.take() {
             self.apply_object_action(action);
         }
@@ -3989,6 +4218,65 @@ Orbit determination reference text",
         });
         output.textures_delta.clear();
         assert!(app.confirm_discard.is_some());
+    }
+
+    #[test]
+    fn scene_image_textures_are_limited_to_256px() {
+        let large = SceneImage {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+            image_width: 512,
+            image_height: 320,
+            rgba: vec![200; 512 * 320 * 4],
+            background: false,
+        };
+        let color = scene_image_texture(&large);
+        assert!(color.size[0] <= 256 && color.size[1] <= 256, "texture must be limited to 256px");
+        let key_a = scene_image_key(&large);
+        let mut other = large.clone();
+        other.background = true;
+        assert_ne!(key_a, scene_image_key(&other));
+        assert!(scene_image_texture(&SceneImage { image_width: 0, image_height: 0, rgba: Vec::new(), ..large }).size[0] == 0);
+    }
+
+    #[test]
+    fn all_32_central_bodies_select_without_engine_body_set() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        for body in CentralBody::ALL {
+            app.select_body(body);
+            assert_eq!(app.central_body, body);
+        }
+        app.select_body(CentralBody::Jupiter);
+        assert!(app.status.contains("Display-only"), "{}", app.status);
+        let engine = shared.lock().unwrap();
+        assert!(matches!(
+            engine.scenario.as_ref().unwrap().central_body,
+            stkcraft_scenario::CentralBody::Earth | stkcraft_scenario::CentralBody::Moon | stkcraft_scenario::CentralBody::Sun
+        ));
+        assert_ne!(engine.scenario.as_ref().unwrap().central_body.as_str(), "jupiter");
+    }
+
+    #[test]
+    fn galaxy_view_switches_and_renders_milky_way() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.view = View::Galaxy;
+        let scenario = shared.lock().unwrap().scenario.clone().unwrap();
+        let scene = build_milky_way_view(&scenario, 0.0, 800, 600);
+        assert!(!scene.images.is_empty());
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 650.0))), ..Default::default() };
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+        assert_eq!(app.view, View::Galaxy);
     }
 
     #[test]

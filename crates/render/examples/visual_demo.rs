@@ -1,8 +1,8 @@
 //! Render a visual demo for review: 3D Earth selection view and 2D access map.
 
 use stkcraft_render::{
-    AccessOverlay, Camera, CentralBody, DisplayFrame, SceneOptions, build_map_with_access, build_map_with_options, build_scene_with_options,
-    render_png,
+    AccessOverlay, Camera, CentralBody, DisplayFrame, SceneOptions, build_map_with_access, build_map_with_options, build_milky_way,
+    build_scene_with_options, render_png,
 };
 use stkcraft_scenario::{Boresight, Scenario, SensorFov};
 
@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = SceneOptions::new().selected(&selected);
     let view = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, &options, 1280, 800);
     let sun_view = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Sun, &options, 1280, 800);
+    let milky_way = build_milky_way(&scenario, 0.0, 1280, 800);
     let moon_view = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Moon, &options, 1280, 800);
     let overlay = AccessOverlay {
         from: "Goldstone".to_string(),
@@ -39,12 +40,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     render_png(&before_map, 1280, 620, &directory.join("2d-access-before.png"))?;
     render_png(&sun_view, 1280, 800, &directory.join("3d-sun.png"))?;
     render_png(&moon_view, 1280, 800, &directory.join("3d-moon.png"))?;
+    render_png(&milky_way, 1280, 800, &directory.join("3d-milkyway.png"))?;
     render_png(&view, 1280, 800, &directory.join("3d-selection.png"))?;
     render_png(&map, 1280, 620, &directory.join("2d-access.png"))?;
     println!("wrote {}", directory.join("3d-selection-before.png").display());
     println!("wrote {}", directory.join("2d-access-before.png").display());
     println!("wrote {}", directory.join("3d-sun.png").display());
     println!("wrote {}", directory.join("3d-moon.png").display());
+    println!("wrote {}", directory.join("3d-milkyway.png").display());
     println!("wrote {}", directory.join("3d-selection.png").display());
     println!("wrote {}", directory.join("2d-access.png").display());
     Ok(())

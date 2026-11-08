@@ -1,0 +1,41 @@
+//! Embedded texture assets (downscaled public/procedural maps). Generated from assets/textures.
+
+pub fn texture_bytes(name: &str) -> Option<&'static [u8]> {
+    let name = name.rsplit('/').next().unwrap_or(name);
+    match name {
+        "ariel.jpg" => Some(include_bytes!("../assets/textures/ariel.jpg")),
+        "callisto.jpg" => Some(include_bytes!("../assets/textures/callisto.jpg")),
+        "charon.jpg" => Some(include_bytes!("../assets/textures/charon.jpg")),
+        "deimos.jpg" => Some(include_bytes!("../assets/textures/deimos.jpg")),
+        "dione.jpg" => Some(include_bytes!("../assets/textures/dione.jpg")),
+        "earth.jpg" => Some(include_bytes!("../assets/textures/earth.jpg")),
+        "enceladus.jpg" => Some(include_bytes!("../assets/textures/enceladus.jpg")),
+        "europa.jpg" => Some(include_bytes!("../assets/textures/europa.jpg")),
+        "ganymede.jpg" => Some(include_bytes!("../assets/textures/ganymede.jpg")),
+        "hyperion.jpg" => Some(include_bytes!("../assets/textures/hyperion.jpg")),
+        "iapetus.jpg" => Some(include_bytes!("../assets/textures/iapetus.jpg")),
+        "io.jpg" => Some(include_bytes!("../assets/textures/io.jpg")),
+        "jupiter.jpg" => Some(include_bytes!("../assets/textures/jupiter.jpg")),
+        "mars.jpg" => Some(include_bytes!("../assets/textures/mars.jpg")),
+        "mercury.jpg" => Some(include_bytes!("../assets/textures/mercury.jpg")),
+        "milkyway.jpg" => Some(include_bytes!("../assets/textures/milkyway.jpg")),
+        "mimas.jpg" => Some(include_bytes!("../assets/textures/mimas.jpg")),
+        "miranda.jpg" => Some(include_bytes!("../assets/textures/miranda.jpg")),
+        "moon.jpg" => Some(include_bytes!("../assets/textures/moon.jpg")),
+        "neptune.jpg" => Some(include_bytes!("../assets/textures/neptune.jpg")),
+        "oberon.jpg" => Some(include_bytes!("../assets/textures/oberon.jpg")),
+        "phobos.jpg" => Some(include_bytes!("../assets/textures/phobos.jpg")),
+        "pluto.jpg" => Some(include_bytes!("../assets/textures/pluto.jpg")),
+        "rhea.jpg" => Some(include_bytes!("../assets/textures/rhea.jpg")),
+        "saturn.jpg" => Some(include_bytes!("../assets/textures/saturn.jpg")),
+        "sun.jpg" => Some(include_bytes!("../assets/textures/sun.jpg")),
+        "tethys.jpg" => Some(include_bytes!("../assets/textures/tethys.jpg")),
+        "titan.jpg" => Some(include_bytes!("../assets/textures/titan.jpg")),
+        "titania.jpg" => Some(include_bytes!("../assets/textures/titania.jpg")),
+        "triton.jpg" => Some(include_bytes!("../assets/textures/triton.jpg")),
+        "umbriel.jpg" => Some(include_bytes!("../assets/textures/umbriel.jpg")),
+        "uranus.jpg" => Some(include_bytes!("../assets/textures/uranus.jpg")),
+        "venus.jpg" => Some(include_bytes!("../assets/textures/venus.jpg")),
+        _ => None,
+    }
+}

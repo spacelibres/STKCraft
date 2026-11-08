@@ -2,6 +2,8 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod textures;
+
 use std::path::Path;
 
 use image::{Rgba, RgbaImage};
@@ -24,6 +26,401 @@ pub enum RenderError {
     Io(#[from] std::io::Error),
     #[error("invalid render size")]
     Size,
+}
+
+/// Approximate circular satellite orbit used by the renderer. This is explicitly not SPK data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrbitApprox {
+    pub semi_major_km: f64,
+    pub period_days: f64,
+    pub phase_rad: f64,
+    pub inclination_rad: f64,
+}
+
+/// One physically named body in the render catalog.
+#[derive(Clone, Debug)]
+pub struct BodySpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub parent: Option<&'static str>,
+    pub naif_id: i32,
+    pub radius_km: f64,
+    pub texture: Option<&'static str>,
+    pub color: [u8; 3],
+    pub orbit: Option<OrbitApprox>,
+}
+
+impl BodySpec {
+    pub fn is_planet(&self) -> bool {
+        self.parent.is_none() && self.id != "sun" && self.id != "pluto"
+    }
+
+    pub fn is_dwarf_planet(&self) -> bool {
+        self.id == "pluto"
+    }
+
+    pub fn is_solar_system_body(&self) -> bool {
+        self.is_planet() || self.is_dwarf_planet()
+    }
+
+    pub fn is_satellite(&self) -> bool {
+        self.parent.is_some()
+    }
+}
+
+pub struct BodyCatalog;
+
+pub const BODIES: &[BodySpec] = &[
+    BodySpec {
+        id: "sun",
+        name: "Sun",
+        parent: None,
+        naif_id: 10,
+        radius_km: SUN_RADIUS_KM,
+        texture: Some("assets/textures/sun.jpg"),
+        color: [255, 220, 120],
+        orbit: None,
+    },
+    BodySpec {
+        id: "mercury",
+        name: "Mercury",
+        parent: None,
+        naif_id: 199,
+        radius_km: 2439.7,
+        texture: Some("assets/textures/mercury.jpg"),
+        color: [180, 170, 150],
+        orbit: None,
+    },
+    BodySpec {
+        id: "venus",
+        name: "Venus",
+        parent: None,
+        naif_id: 299,
+        radius_km: 6051.8,
+        texture: Some("assets/textures/venus.jpg"),
+        color: [230, 190, 120],
+        orbit: None,
+    },
+    BodySpec {
+        id: "earth",
+        name: "Earth",
+        parent: None,
+        naif_id: 399,
+        radius_km: EARTH_RADIUS_KM,
+        texture: Some("assets/textures/earth.jpg"),
+        color: [70, 120, 190],
+        orbit: None,
+    },
+    BodySpec {
+        id: "mars",
+        name: "Mars",
+        parent: None,
+        naif_id: 499,
+        radius_km: 3389.5,
+        texture: Some("assets/textures/mars.jpg"),
+        color: [210, 110, 80],
+        orbit: None,
+    },
+    BodySpec {
+        id: "jupiter",
+        name: "Jupiter",
+        parent: None,
+        naif_id: 599,
+        radius_km: 69_911.0,
+        texture: Some("assets/textures/jupiter.jpg"),
+        color: [220, 180, 140],
+        orbit: None,
+    },
+    BodySpec {
+        id: "saturn",
+        name: "Saturn",
+        parent: None,
+        naif_id: 699,
+        radius_km: 58_232.0,
+        texture: Some("assets/textures/saturn.jpg"),
+        color: [220, 200, 150],
+        orbit: None,
+    },
+    BodySpec {
+        id: "uranus",
+        name: "Uranus",
+        parent: None,
+        naif_id: 799,
+        radius_km: 25_362.0,
+        texture: Some("assets/textures/uranus.jpg"),
+        color: [170, 220, 225],
+        orbit: None,
+    },
+    BodySpec {
+        id: "neptune",
+        name: "Neptune",
+        parent: None,
+        naif_id: 899,
+        radius_km: 24_622.0,
+        texture: Some("assets/textures/neptune.jpg"),
+        color: [90, 130, 220],
+        orbit: None,
+    },
+    BodySpec {
+        id: "pluto",
+        name: "Pluto",
+        parent: None,
+        naif_id: 999,
+        radius_km: 1188.3,
+        texture: Some("assets/textures/pluto.jpg"),
+        color: [190, 170, 150],
+        orbit: Some(OrbitApprox { semi_major_km: 5_906_380_000.0, period_days: 90_560.0, phase_rad: 0.7, inclination_rad: 0.30 }),
+    },
+    BodySpec {
+        id: "moon",
+        name: "Moon",
+        parent: Some("earth"),
+        naif_id: 301,
+        radius_km: MOON_RADIUS_KM,
+        texture: Some("assets/textures/moon.jpg"),
+        color: [190, 190, 198],
+        orbit: Some(OrbitApprox { semi_major_km: 384_400.0, period_days: 27.321661, phase_rad: 0.2, inclination_rad: 0.089 }),
+    },
+    BodySpec {
+        id: "phobos",
+        name: "Phobos",
+        parent: Some("mars"),
+        naif_id: 401,
+        radius_km: 11.3,
+        texture: Some("assets/textures/phobos.jpg"),
+        color: [145, 130, 120],
+        orbit: Some(OrbitApprox { semi_major_km: 9_376.0, period_days: 0.31891, phase_rad: 0.4, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "deimos",
+        name: "Deimos",
+        parent: Some("mars"),
+        naif_id: 402,
+        radius_km: 6.2,
+        texture: Some("assets/textures/deimos.jpg"),
+        color: [155, 140, 125],
+        orbit: Some(OrbitApprox { semi_major_km: 23_463.0, period_days: 1.26244, phase_rad: 1.9, inclination_rad: 0.03 }),
+    },
+    BodySpec {
+        id: "io",
+        name: "Io",
+        parent: Some("jupiter"),
+        naif_id: 501,
+        radius_km: 1_821.6,
+        texture: Some("assets/textures/io.jpg"),
+        color: [230, 210, 120],
+        orbit: Some(OrbitApprox { semi_major_km: 421_700.0, period_days: 1.769138, phase_rad: 0.3, inclination_rad: 0.01 }),
+    },
+    BodySpec {
+        id: "europa",
+        name: "Europa",
+        parent: Some("jupiter"),
+        naif_id: 502,
+        radius_km: 1_560.8,
+        texture: Some("assets/textures/europa.jpg"),
+        color: [210, 200, 180],
+        orbit: Some(OrbitApprox { semi_major_km: 671_034.0, period_days: 3.551181, phase_rad: 1.1, inclination_rad: 0.01 }),
+    },
+    BodySpec {
+        id: "ganymede",
+        name: "Ganymede",
+        parent: Some("jupiter"),
+        naif_id: 503,
+        radius_km: 2_634.1,
+        texture: Some("assets/textures/ganymede.jpg"),
+        color: [170, 160, 150],
+        orbit: Some(OrbitApprox { semi_major_km: 1_070_412.0, period_days: 7.154553, phase_rad: 2.1, inclination_rad: 0.01 }),
+    },
+    BodySpec {
+        id: "callisto",
+        name: "Callisto",
+        parent: Some("jupiter"),
+        naif_id: 504,
+        radius_km: 2_410.3,
+        texture: Some("assets/textures/callisto.jpg"),
+        color: [120, 110, 105],
+        orbit: Some(OrbitApprox { semi_major_km: 1_882_709.0, period_days: 16.689018, phase_rad: 3.0, inclination_rad: 0.01 }),
+    },
+    BodySpec {
+        id: "mimas",
+        name: "Mimas",
+        parent: Some("saturn"),
+        naif_id: 601,
+        radius_km: 198.2,
+        texture: Some("assets/textures/mimas.jpg"),
+        color: [200, 200, 195],
+        orbit: Some(OrbitApprox { semi_major_km: 185_539.0, period_days: 0.942422, phase_rad: 0.2, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "enceladus",
+        name: "Enceladus",
+        parent: Some("saturn"),
+        naif_id: 602,
+        radius_km: 252.1,
+        texture: Some("assets/textures/enceladus.jpg"),
+        color: [230, 230, 225],
+        orbit: Some(OrbitApprox { semi_major_km: 237_948.0, period_days: 1.370218, phase_rad: 1.0, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "tethys",
+        name: "Tethys",
+        parent: Some("saturn"),
+        naif_id: 603,
+        radius_km: 531.1,
+        texture: Some("assets/textures/tethys.jpg"),
+        color: [200, 200, 195],
+        orbit: Some(OrbitApprox { semi_major_km: 294_619.0, period_days: 1.887802, phase_rad: 1.8, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "dione",
+        name: "Dione",
+        parent: Some("saturn"),
+        naif_id: 604,
+        radius_km: 561.4,
+        texture: Some("assets/textures/dione.jpg"),
+        color: [190, 190, 185],
+        orbit: Some(OrbitApprox { semi_major_km: 377_396.0, period_days: 2.736915, phase_rad: 2.6, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "rhea",
+        name: "Rhea",
+        parent: Some("saturn"),
+        naif_id: 605,
+        radius_km: 763.8,
+        texture: Some("assets/textures/rhea.jpg"),
+        color: [180, 180, 175],
+        orbit: Some(OrbitApprox { semi_major_km: 527_108.0, period_days: 4.518212, phase_rad: 3.4, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "titan",
+        name: "Titan",
+        parent: Some("saturn"),
+        naif_id: 606,
+        radius_km: 2_574.7,
+        texture: Some("assets/textures/titan.jpg"),
+        color: [220, 160, 70],
+        orbit: Some(OrbitApprox { semi_major_km: 1_221_870.0, period_days: 15.945421, phase_rad: 4.2, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "hyperion",
+        name: "Hyperion",
+        parent: Some("saturn"),
+        naif_id: 607,
+        radius_km: 135.0,
+        texture: Some("assets/textures/hyperion.jpg"),
+        color: [170, 160, 145],
+        orbit: Some(OrbitApprox { semi_major_km: 1_481_010.0, period_days: 21.276609, phase_rad: 5.0, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "iapetus",
+        name: "Iapetus",
+        parent: Some("saturn"),
+        naif_id: 608,
+        radius_km: 734.5,
+        texture: Some("assets/textures/iapetus.jpg"),
+        color: [150, 140, 125],
+        orbit: Some(OrbitApprox { semi_major_km: 3_560_820.0, period_days: 79.3215, phase_rad: 5.8, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "miranda",
+        name: "Miranda",
+        parent: Some("uranus"),
+        naif_id: 705,
+        radius_km: 235.8,
+        texture: Some("assets/textures/miranda.jpg"),
+        color: [170, 175, 180],
+        orbit: Some(OrbitApprox { semi_major_km: 129_390.0, period_days: 1.413479, phase_rad: 0.5, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "ariel",
+        name: "Ariel",
+        parent: Some("uranus"),
+        naif_id: 701,
+        radius_km: 578.9,
+        texture: Some("assets/textures/ariel.jpg"),
+        color: [180, 185, 190],
+        orbit: Some(OrbitApprox { semi_major_km: 190_900.0, period_days: 2.520379, phase_rad: 1.4, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "umbriel",
+        name: "Umbriel",
+        parent: Some("uranus"),
+        naif_id: 702,
+        radius_km: 584.7,
+        texture: Some("assets/textures/umbriel.jpg"),
+        color: [130, 135, 140],
+        orbit: Some(OrbitApprox { semi_major_km: 266_000.0, period_days: 4.144177, phase_rad: 2.3, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "titania",
+        name: "Titania",
+        parent: Some("uranus"),
+        naif_id: 703,
+        radius_km: 788.9,
+        texture: Some("assets/textures/titania.jpg"),
+        color: [160, 160, 165],
+        orbit: Some(OrbitApprox { semi_major_km: 436_300.0, period_days: 8.705872, phase_rad: 3.2, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "oberon",
+        name: "Oberon",
+        parent: Some("uranus"),
+        naif_id: 704,
+        radius_km: 761.4,
+        texture: Some("assets/textures/oberon.jpg"),
+        color: [145, 140, 140],
+        orbit: Some(OrbitApprox { semi_major_km: 583_520.0, period_days: 13.463239, phase_rad: 4.1, inclination_rad: 0.02 }),
+    },
+    BodySpec {
+        id: "triton",
+        name: "Triton",
+        parent: Some("neptune"),
+        naif_id: 801,
+        radius_km: 1_353.4,
+        texture: Some("assets/textures/triton.jpg"),
+        color: [190, 200, 210],
+        orbit: Some(OrbitApprox { semi_major_km: 354_759.0, period_days: 5.876854, phase_rad: 2.0, inclination_rad: 0.28 }),
+    },
+    BodySpec {
+        id: "charon",
+        name: "Charon",
+        parent: Some("pluto"),
+        naif_id: 901,
+        radius_km: 606.0,
+        texture: Some("assets/textures/charon.jpg"),
+        color: [170, 165, 160],
+        orbit: Some(OrbitApprox { semi_major_km: 19_591.0, period_days: 6.387230, phase_rad: 0.9, inclination_rad: 0.0 }),
+    },
+];
+
+impl BodyCatalog {
+    pub const fn all() -> &'static [BodySpec] {
+        BODIES
+    }
+
+    pub fn get(id: &str) -> Option<&'static BodySpec> {
+        BODIES.iter().find(|body| body.id == id)
+    }
+
+    pub fn by_name(name: &str) -> Option<&'static BodySpec> {
+        BODIES.iter().find(|body| body.name == name)
+    }
+
+    pub fn planets() -> impl Iterator<Item = &'static BodySpec> {
+        BODIES.iter().filter(|body| body.is_planet())
+    }
+
+    pub fn dwarf_planets() -> impl Iterator<Item = &'static BodySpec> {
+        BODIES.iter().filter(|body| body.is_dwarf_planet())
+    }
+
+    pub fn satellites() -> impl Iterator<Item = &'static BodySpec> {
+        BODIES.iter().filter(|body| body.is_satellite())
+    }
+
+    pub fn children(parent: &str) -> impl Iterator<Item = &'static BodySpec> {
+        BODIES.iter().filter(move |body| body.parent == Some(parent))
+    }
 }
 
 /// Orbital camera: yaw around the polar axis, pitch above/below the equator.
@@ -148,6 +545,77 @@ pub struct Label {
     pub color: [u8; 3],
 }
 
+/// RGBA raster attached to a scene rectangle for textured globes and backgrounds.
+#[derive(Clone, Debug)]
+pub struct SceneImage {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub image_width: u32,
+    pub image_height: u32,
+    pub rgba: Vec<u8>,
+    pub background: bool,
+}
+
+/// Build an RGBA textured sphere raster using spherical UVs, simple latitude texture bands,
+/// Lambert lighting, night-side darkening and an atmospheric rim.
+#[allow(clippy::too_many_arguments)]
+pub fn build_textured_globe(body_id: &str, camera: Camera, width: u32, height: u32, scale: f64) -> Option<SceneImage> {
+    let body = BodyCatalog::get(body_id)?;
+    let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
+    let radius = (scale * body.radius_km) as f32;
+    if !radius.is_finite() || radius <= 0.0 {
+        return None;
+    }
+    let size = 128_u32;
+    let mut rgba = vec![0_u8; (size * size * 4) as usize];
+    let sun = Vec3::new(1.0, 0.2, 0.3).normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0));
+    let seed = body.naif_id as u64;
+    let texture = body.texture.and_then(textures::texture_bytes).and_then(|bytes| image::load_from_memory(bytes).ok()).map(|image| image.to_rgba8());
+    for y in 0..size {
+        for x in 0..size {
+            let nx = (x as f32 / size as f32) * 2.0 - 1.0;
+            let ny = 1.0 - (y as f32 / size as f32) * 2.0;
+            let d2 = nx * nx + ny * ny;
+            if d2 > 1.0 {
+                continue;
+            }
+            let nz = (1.0 - d2).sqrt();
+            let lat = nz.asin();
+            let lon = nx.atan2(ny);
+            let band = ((lat * 9.0 + lon * 3.0).sin() * 0.10) as f64 + (hash01(seed, (x / 5 + y / 3) as u64) - 0.5) * 0.10;
+            let band = band as f32;
+            let light = (nx * sun.x as f32 + ny * sun.y as f32 + nz * sun.z as f32).max(0.0);
+            let brightness = 0.16 + 0.84 * light;
+            let uv_x = ((lon / std::f32::consts::TAU + 0.5).rem_euclid(1.0) * (size - 1) as f32) as u32;
+            let uv_y = ((0.5 - lat / std::f32::consts::PI) * (size - 1) as f32).clamp(0.0, (size - 1) as f32) as u32;
+            let sampled = texture.as_ref().map(|texture| {
+                let tx = ((u64::from(uv_x) * u64::from(texture.width())) / u64::from(size)) as u32;
+                let ty = ((u64::from(uv_y) * u64::from(texture.height())) / u64::from(size)) as u32;
+                texture.get_pixel(tx.min(texture.width() - 1), ty.min(texture.height() - 1)).0
+            });
+            let base = sampled.map(|pixel| [pixel[0], pixel[1], pixel[2]]).unwrap_or(body.color);
+            let index = ((y * size + x) * 4) as usize;
+            rgba[index] = (f32::from(base[0]) * (1.0 + band) * brightness).clamp(0.0, 255.0) as u8;
+            rgba[index + 1] = (f32::from(base[1]) * (1.0 + band) * brightness).clamp(0.0, 255.0) as u8;
+            rgba[index + 2] = (f32::from(base[2]) * (1.0 + band) * brightness).clamp(0.0, 255.0) as u8;
+            let rim = if d2 > 0.93 { ((d2 - 0.93) / 0.07).clamp(0.0, 1.0) * 0.55 } else { 0.0 };
+            rgba[index + 3] = ((1.0 - rim) * 255.0) as u8;
+        }
+    }
+    Some(SceneImage {
+        x: cx - radius,
+        y: cy - radius,
+        width: radius * 2.0,
+        height: radius * 2.0,
+        image_width: size,
+        image_height: size,
+        rgba,
+        background: false,
+    })
+}
+
 /// Screen-space lighting hint for the procedural globe. The UI may ignore this field; the PNG
 /// renderer uses it to shade the sphere and draw an atmospheric rim.
 #[derive(Clone, Copy, Debug)]
@@ -172,6 +640,8 @@ pub struct Scene {
     pub stars: Vec<Point>,
     /// Screen-space globe lighting for the PNG renderer.
     pub globe_shade: Option<GlobeShade>,
+    /// Textured globe and background rasters for the UI texture layer.
+    pub images: Vec<SceneImage>,
     /// Human-readable status notes produced while building (e.g. unavailable ephemeris).
     pub notes: Vec<String>,
 }
@@ -248,16 +718,107 @@ pub enum CentralBody {
     Earth,
     Sun,
     Moon,
+    Mercury,
+    Venus,
+    Mars,
+    Jupiter,
+    Saturn,
+    Uranus,
+    Neptune,
+    Pluto,
+    Phobos,
+    Deimos,
+    Io,
+    Europa,
+    Ganymede,
+    Callisto,
+    Mimas,
+    Enceladus,
+    Tethys,
+    Dione,
+    Rhea,
+    Titan,
+    Hyperion,
+    Iapetus,
+    Miranda,
+    Ariel,
+    Umbriel,
+    Titania,
+    Oberon,
+    Triton,
+    Charon,
 }
 
 impl CentralBody {
-    pub const ALL: [Self; 3] = [Self::Earth, Self::Sun, Self::Moon];
+    pub const ALL: [Self; 32] = [
+        Self::Earth,
+        Self::Sun,
+        Self::Moon,
+        Self::Mercury,
+        Self::Venus,
+        Self::Mars,
+        Self::Jupiter,
+        Self::Saturn,
+        Self::Uranus,
+        Self::Neptune,
+        Self::Pluto,
+        Self::Phobos,
+        Self::Deimos,
+        Self::Io,
+        Self::Europa,
+        Self::Ganymede,
+        Self::Callisto,
+        Self::Mimas,
+        Self::Enceladus,
+        Self::Tethys,
+        Self::Dione,
+        Self::Rhea,
+        Self::Titan,
+        Self::Hyperion,
+        Self::Iapetus,
+        Self::Miranda,
+        Self::Ariel,
+        Self::Umbriel,
+        Self::Titania,
+        Self::Oberon,
+        Self::Triton,
+        Self::Charon,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Earth => "Earth",
             Self::Sun => "Sun",
             Self::Moon => "Moon",
+            Self::Mercury => "Mercury",
+            Self::Venus => "Venus",
+            Self::Mars => "Mars",
+            Self::Jupiter => "Jupiter",
+            Self::Saturn => "Saturn",
+            Self::Uranus => "Uranus",
+            Self::Neptune => "Neptune",
+            Self::Pluto => "Pluto",
+            Self::Phobos => "Phobos",
+            Self::Deimos => "Deimos",
+            Self::Io => "Io",
+            Self::Europa => "Europa",
+            Self::Ganymede => "Ganymede",
+            Self::Callisto => "Callisto",
+            Self::Mimas => "Mimas",
+            Self::Enceladus => "Enceladus",
+            Self::Tethys => "Tethys",
+            Self::Dione => "Dione",
+            Self::Rhea => "Rhea",
+            Self::Titan => "Titan",
+            Self::Hyperion => "Hyperion",
+            Self::Iapetus => "Iapetus",
+            Self::Miranda => "Miranda",
+            Self::Ariel => "Ariel",
+            Self::Umbriel => "Umbriel",
+            Self::Titania => "Titania",
+            Self::Oberon => "Oberon",
+            Self::Triton => "Triton",
+            Self::Charon => "Charon",
         }
     }
 
@@ -266,6 +827,77 @@ impl CentralBody {
             Self::Earth => "earth",
             Self::Sun => "sun",
             Self::Moon => "moon",
+            Self::Mercury => "mercury",
+            Self::Venus => "venus",
+            Self::Mars => "mars",
+            Self::Jupiter => "jupiter",
+            Self::Saturn => "saturn",
+            Self::Uranus => "uranus",
+            Self::Neptune => "neptune",
+            Self::Pluto => "pluto",
+            Self::Phobos => "phobos",
+            Self::Deimos => "deimos",
+            Self::Io => "io",
+            Self::Europa => "europa",
+            Self::Ganymede => "ganymede",
+            Self::Callisto => "callisto",
+            Self::Mimas => "mimas",
+            Self::Enceladus => "enceladus",
+            Self::Tethys => "tethys",
+            Self::Dione => "dione",
+            Self::Rhea => "rhea",
+            Self::Titan => "titan",
+            Self::Hyperion => "hyperion",
+            Self::Iapetus => "iapetus",
+            Self::Miranda => "miranda",
+            Self::Ariel => "ariel",
+            Self::Umbriel => "umbriel",
+            Self::Titania => "titania",
+            Self::Oberon => "oberon",
+            Self::Triton => "triton",
+            Self::Charon => "charon",
+        }
+    }
+
+    pub const fn body_id(self) -> &'static str {
+        self.engine_code()
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "earth" => Some(Self::Earth),
+            "sun" => Some(Self::Sun),
+            "moon" => Some(Self::Moon),
+            "mercury" => Some(Self::Mercury),
+            "venus" => Some(Self::Venus),
+            "mars" => Some(Self::Mars),
+            "jupiter" => Some(Self::Jupiter),
+            "saturn" => Some(Self::Saturn),
+            "uranus" => Some(Self::Uranus),
+            "neptune" => Some(Self::Neptune),
+            "pluto" => Some(Self::Pluto),
+            "phobos" => Some(Self::Phobos),
+            "deimos" => Some(Self::Deimos),
+            "io" => Some(Self::Io),
+            "europa" => Some(Self::Europa),
+            "ganymede" => Some(Self::Ganymede),
+            "callisto" => Some(Self::Callisto),
+            "mimas" => Some(Self::Mimas),
+            "enceladus" => Some(Self::Enceladus),
+            "tethys" => Some(Self::Tethys),
+            "dione" => Some(Self::Dione),
+            "rhea" => Some(Self::Rhea),
+            "titan" => Some(Self::Titan),
+            "hyperion" => Some(Self::Hyperion),
+            "iapetus" => Some(Self::Iapetus),
+            "miranda" => Some(Self::Miranda),
+            "ariel" => Some(Self::Ariel),
+            "umbriel" => Some(Self::Umbriel),
+            "titania" => Some(Self::Titania),
+            "oberon" => Some(Self::Oberon),
+            "triton" => Some(Self::Triton),
+            "charon" => Some(Self::Charon),
+            _ => None,
         }
     }
 }
@@ -383,6 +1015,9 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
     let radius = (scale * EARTH_RADIUS_KM) as f32;
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.03, color: [18, 44, 68] });
     scene.disks.push(Disk { x: cx, y: cy, radius, color: [10, 26, 42] });
+    if let Some(image) = build_textured_globe("earth", camera, width, height, scale) {
+        scene.images.push(image);
+    }
 
     if let Some(sun) = sun {
         for lat_deg in (-80..=80).step_by(10) {
@@ -893,6 +1528,7 @@ pub fn build_scene_with_options(
         CentralBody::Earth => build_earth_scene(scenario, minutes, camera, frame, options, width, height),
         CentralBody::Moon => build_moon_scene(scenario, minutes, camera, frame, options, width, height),
         CentralBody::Sun => build_sun_scene(scenario, minutes, camera, frame, options, width, height),
+        _ => build_generic_scene(scenario, minutes, camera, frame, body, options, width, height),
     }
 }
 
@@ -1094,6 +1730,9 @@ fn draw_moon_globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, s
     let radius = ((scale * MOON_RADIUS_KM) as f32).max(1.0);
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.04, color: [30, 30, 34] });
     scene.disks.push(Disk { x: cx, y: cy, radius, color: [94, 94, 100] });
+    if let Some(image) = build_textured_globe("moon", camera, width, height, scale) {
+        scene.images.push(image);
+    }
     if let Some(sun) = sun {
         scene.globe_shade = Some(GlobeShade {
             x: cx,
@@ -1121,6 +1760,9 @@ fn draw_sun_globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, sc
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.16, color: [96, 52, 14] });
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.06, color: [186, 104, 30] });
     scene.disks.push(Disk { x: cx, y: cy, radius, color: [255, 226, 150] });
+    if let Some(image) = build_textured_globe("sun", camera, width, height, scale) {
+        scene.images.push(image);
+    }
     let glow = radius.max(8.0);
     scene.disks.push(Disk { x: cx, y: cy, radius: glow * 0.58, color: [210, 140, 45] });
     for ring in [1.22_f32, 1.42, 1.7] {
@@ -1159,6 +1801,138 @@ fn finish_astronomy_scene(mut scene: Scene, options: &SceneOptions, camera: Came
         layout_labels_with_context(&mut scene, width, height, options.selected.as_deref(), avoid);
     }
     scene
+}
+
+fn ephem_body_for(id: &str) -> Option<EphemBody> {
+    match id {
+        "sun" => Some(EphemBody::Sun),
+        "mercury" => Some(EphemBody::Mercury),
+        "venus" => Some(EphemBody::Venus),
+        "earth" => Some(EphemBody::Earth),
+        "mars" => Some(EphemBody::Mars),
+        "jupiter" => Some(EphemBody::Jupiter),
+        "saturn" => Some(EphemBody::Saturn),
+        "uranus" => Some(EphemBody::Uranus),
+        "neptune" => Some(EphemBody::Neptune),
+        "moon" => Some(EphemBody::Moon),
+        _ => None,
+    }
+}
+
+fn approximate_orbit_position(orbit: OrbitApprox, t: TaiSeconds) -> Vec3 {
+    let phase = orbit.phase_rad + std::f64::consts::TAU * (t.0 / 86_400.0) / orbit.period_days.max(1e-6);
+    let (sin_i, cos_i) = orbit.inclination_rad.sin_cos();
+    Vec3::new(orbit.semi_major_km * phase.cos(), orbit.semi_major_km * phase.sin() * cos_i, orbit.semi_major_km * phase.sin() * sin_i)
+}
+
+/// Geocentric ICRF position from the catalog. Planets use the analytic ephemeris; satellite
+/// positions are parent + approximate circular orbit (never presented as SPK data).
+pub fn body_geocentric_position_icrf(id: &str, t: TaiSeconds) -> Option<Vec3> {
+    let body = BodyCatalog::get(id)?;
+    if body.id == "earth" {
+        return Some(Vec3::new(0.0, 0.0, 0.0));
+    }
+    if let Some(parent) = body.parent {
+        let parent_position = body_geocentric_position_icrf(parent, t)?;
+        return body.orbit.map(|orbit| parent_position + approximate_orbit_position(orbit, t));
+    }
+    if body.id == "pluto" {
+        let sun = body_position_icrf(EphemBody::Sun, t).ok()?;
+        return body.orbit.map(|orbit| approximate_orbit_position(orbit, t) + sun);
+    }
+    ephem_body_for(id).and_then(|ephem| body_position_icrf(ephem, t).ok())
+}
+
+/// Heliocentric ICRF position (Sun at the origin).
+pub fn body_heliocentric_position_icrf(id: &str, t: TaiSeconds) -> Option<Vec3> {
+    if id == "sun" {
+        return Some(Vec3::new(0.0, 0.0, 0.0));
+    }
+    let geo = body_geocentric_position_icrf(id, t)?;
+    let sun = body_position_icrf(EphemBody::Sun, t).ok()?;
+    Some(geo - sun)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_catalog_globe(scene: &mut Scene, spec: &BodySpec, camera: Camera, width: u32, height: u32, scale: f64) {
+    let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
+    let radius = ((scale * spec.radius_km) as f32).max(1.0);
+    scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.03, color: [spec.color[0] / 4, spec.color[1] / 4, spec.color[2] / 4] });
+    scene.disks.push(Disk { x: cx, y: cy, radius, color: spec.color });
+    if let Some(image) = build_textured_globe(spec.id, camera, width, height, scale) {
+        scene.images.push(image);
+    }
+    scene.labels.push(Label { x: cx, y: cy, text: spec.name.to_string(), color: spec.color });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_generic_scene(
+    scenario: &Scenario,
+    minutes: f64,
+    camera: Camera,
+    frame: DisplayFrame,
+    body: CentralBody,
+    options: &SceneOptions,
+    width: u32,
+    height: u32,
+) -> Scene {
+    let mut scene = Scene::default();
+    let tai = time_at(scenario, minutes);
+    add_stars(&mut scene, camera, width, height);
+    let Some(spec) = BodyCatalog::get(body.body_id()) else {
+        scene.notes.push(format!("body {} is not in the render catalog", body.as_str()));
+        return scene;
+    };
+    let Some(central_helio) = body_heliocentric_position_icrf(spec.id, tai) else {
+        scene.notes.push(format!("{}: ephemeris not available", spec.name));
+        return scene;
+    };
+    let extent = spec.orbit.map(|orbit| (orbit.semi_major_km * 2.5).max(spec.radius_km * 4.0)).unwrap_or(spec.radius_km * 8.0);
+    let scale = f64::from(width.min(height)) * 0.42 / extent.max(spec.radius_km * 2.0);
+    draw_catalog_globe(&mut scene, spec, camera, width, height, scale);
+    if spec.is_satellite() {
+        scene.notes.push(format!("{}: approximate circular orbit around {}", spec.name, spec.parent.unwrap_or("parent")));
+        if let Some(parent) = spec.parent.and_then(BodyCatalog::get) {
+            let parent_relative = body_heliocentric_position_icrf(parent.id, tai)
+                .map(|position| display_from_icrf(parent_relative_vec(position, central_helio), frame, tai));
+            if let Some(parent_relative) = parent_relative {
+                add_body_marker(&mut scene, parent.name, parent_relative, parent.radius_km, parent.color, camera, width, height, scale, true);
+            }
+        }
+    } else {
+        scene.notes.push(format!("{}: analytic planet ephemeris", spec.name));
+        if let Ok(sun) = body_position_icrf(EphemBody::Sun, tai) {
+            let _ = sun;
+            let sun_relative = display_from_icrf(central_helio.scale(-1.0), frame, tai);
+            add_body_marker(&mut scene, "Sun", sun_relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, false);
+        }
+        for child in BodyCatalog::children(spec.id) {
+            if let Some(geo) = body_geocentric_position_icrf(child.id, tai) {
+                let helio = geo + body_position_icrf(EphemBody::Sun, tai).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+                let relative = display_from_icrf(helio - central_helio, frame, tai);
+                add_body_marker(
+                    &mut scene,
+                    &format!("{} (approx)", child.name),
+                    relative,
+                    child.radius_km,
+                    child.color,
+                    camera,
+                    width,
+                    height,
+                    scale,
+                    false,
+                );
+            }
+        }
+    }
+    if frame != DisplayFrame::Icrf {
+        scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
+    }
+    finish_astronomy_scene(scene, options, camera, width, height, scale)
+}
+
+fn parent_relative_vec(position: Vec3, central_helio: Vec3) -> Vec3 {
+    position - central_helio
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1221,22 +1995,99 @@ fn build_sun_scene(scenario: &Scenario, minutes: f64, camera: Camera, frame: Dis
             }
         }
     }
-    for (planet, name, color) in [
-        (EphemBody::Mercury, "Mercury", [180, 170, 150]),
-        (EphemBody::Venus, "Venus", [230, 190, 120]),
-        (EphemBody::Mars, "Mars", [210, 110, 80]),
-        (EphemBody::Jupiter, "Jupiter", [220, 180, 140]),
-        (EphemBody::Saturn, "Saturn", [220, 200, 150]),
-    ] {
-        if let Ok(position) = body_position_icrf(planet, tai) {
-            let relative = display_from_icrf(position - sun, frame, tai);
-            add_body_marker(&mut scene, name, relative, 0.0, color, camera, width, height, scale, false);
+    for planet in BodyCatalog::planets().filter(|planet| planet.id != "earth").chain(BodyCatalog::dwarf_planets()) {
+        if let Some(helio) = body_heliocentric_position_icrf(planet.id, tai) {
+            let relative = display_from_icrf(helio, frame, tai);
+            add_body_marker(&mut scene, planet.name, relative, planet.radius_km, planet.color, camera, width, height, scale, false);
+        }
+    }
+    let major_moons = ["io", "europa", "ganymede", "callisto", "titan", "triton", "charon"];
+    for satellite in BodyCatalog::satellites().filter(|satellite| major_moons.contains(&satellite.id)) {
+        if let Some(helio) = body_heliocentric_position_icrf(satellite.id, tai) {
+            let relative = display_from_icrf(helio, frame, tai);
+            add_body_marker(
+                &mut scene,
+                &format!("{} (approx)", satellite.name),
+                relative,
+                satellite.radius_km,
+                satellite.color,
+                camera,
+                width,
+                height,
+                scale,
+                false,
+            );
         }
     }
     if frame != DisplayFrame::Icrf {
         scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
     }
     finish_astronomy_scene(scene, options, camera, width, height, scale)
+}
+
+/// Milky Way / deep-sky view. Uses assets/textures/milkyway.jpg when present; otherwise a
+/// deterministic procedural star field so the view still works offline.
+pub fn build_milky_way(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
+    let mut scene = Scene::default();
+    let tai = time_at(scenario, minutes);
+    let mut image_loaded = false;
+    if let Some(bytes) = textures::texture_bytes("milkyway.jpg") {
+        if let Ok(image) = image::load_from_memory(bytes) {
+            let rgba = image.to_rgba8();
+            scene.images.push(SceneImage {
+                x: 0.0,
+                y: 0.0,
+                width: width as f32,
+                height: height as f32,
+                image_width: rgba.width(),
+                image_height: rgba.height(),
+                rgba: rgba.into_raw(),
+                background: true,
+            });
+            image_loaded = true;
+        }
+    }
+    if !image_loaded {
+        let mut rgba = vec![0_u8; (width * height * 4) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let nx = x as f32 / width.max(1) as f32;
+                let ny = y as f32 / height.max(1) as f32;
+                let band = (-((ny - 0.52 + 0.10 * (nx * 8.0).sin()).abs() * 13.0)).exp();
+                let texture = (hash01(0x51A7, (x / 3 + y * width / 3) as u64) * 26.0) as u8;
+                let index = ((y * width + x) * 4) as usize;
+                rgba[index] = (5 + texture + (band * 48.0) as u8).min(128);
+                rgba[index + 1] = (7 + texture + (band * 44.0) as u8).min(122);
+                rgba[index + 2] = (12 + texture + (band * 58.0) as u8).min(150);
+                rgba[index + 3] = 255;
+            }
+        }
+        scene.images.push(SceneImage {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+            image_width: width,
+            image_height: height,
+            rgba,
+            background: true,
+        });
+        scene.notes.push("procedural Milky Way preview used".to_string());
+    }
+    add_stars(&mut scene, Camera::default(), width, height);
+    if let Ok(sun) = body_position_icrf(EphemBody::Sun, tai) {
+        if let Some(direction) = sun.normalized() {
+            let (x, y) = project_direction(direction, Camera::default(), width, height);
+            scene.points.push(Point { x, y, radius: 3.5, color: [255, 230, 150] });
+            scene.labels.push(Label { x, y, text: "Sun".to_string(), color: [255, 230, 150] });
+        }
+    }
+    scene
+}
+
+/// Alias used by view pickers that name the deep-sky view explicitly.
+pub fn build_milky_way_view(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
+    build_milky_way(scenario, minutes, width, height)
 }
 
 fn add_real_body_markers_earth(scene: &mut Scene, tai: TaiSeconds, frame: DisplayFrame, camera: Camera, width: u32, height: u32, scale: f64) {
@@ -1274,7 +2125,7 @@ type LaidOutLabel = (f32, f32, (f32, f32, f32, f32));
 fn label_priority(label: &Label, selected: Option<&str>) -> u8 {
     if selected.is_some_and(|name| label.text == name) {
         0
-    } else if label.color == [148, 170, 190] {
+    } else if label.color == [148, 170, 190] || label.text.contains("(approx)") {
         2
     } else {
         1
@@ -1651,6 +2502,9 @@ pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result
         return Err(RenderError::Size);
     }
     let mut img = RgbaImage::from_pixel(width, height, Rgba([6, 10, 16, 255]));
+    for image in scene.images.iter().filter(|image| image.background) {
+        draw_scene_image(&mut img, image);
+    }
     for star in &scene.stars {
         put(&mut img, star.x.round() as i32, star.y.round() as i32, star.color);
     }
@@ -1659,6 +2513,9 @@ pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result
     }
     if let Some(shade) = &scene.globe_shade {
         shade_globe(&mut img, shade);
+    }
+    for image in scene.images.iter().filter(|image| !image.background) {
+        draw_scene_image(&mut img, image);
     }
     for line in &scene.lines {
         for pair in line.points.windows(2) {
@@ -1680,6 +2537,46 @@ pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result
     }
     img.save(path)?;
     Ok(())
+}
+
+fn draw_scene_image(img: &mut RgbaImage, image: &SceneImage) {
+    if image.image_width == 0 || image.image_height == 0 || image.width <= 0.0 || image.height <= 0.0 {
+        return;
+    }
+    let expected = image.rgba.len() as u32;
+    if expected != image.image_width * image.image_height * 4 {
+        return;
+    }
+    let x0 = image.x.floor().max(0.0) as u32;
+    let y0 = image.y.floor().max(0.0) as u32;
+    let x1 = (image.x + image.width).ceil().min(img.width() as f32).max(0.0) as u32;
+    let y1 = (image.y + image.height).ceil().min(img.height() as f32).max(0.0) as u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let u = ((x as f32 - image.x) / image.width).clamp(0.0, 0.999);
+            let v = ((y as f32 - image.y) / image.height).clamp(0.0, 0.999);
+            let tx = (u * image.image_width as f32) as u32;
+            let ty = (v * image.image_height as f32) as u32;
+            let index = ((ty * image.image_width + tx) * 4) as usize;
+            let source = [image.rgba[index], image.rgba[index + 1], image.rgba[index + 2]];
+            let alpha = image.rgba[index + 3];
+            if alpha == 0 {
+                continue;
+            }
+            let base = img.get_pixel(x, y).0;
+            let a = f32::from(alpha) / 255.0;
+            img.put_pixel(
+                x,
+                y,
+                Rgba([
+                    (f32::from(base[0]) * (1.0 - a) + f32::from(source[0]) * a) as u8,
+                    (f32::from(base[1]) * (1.0 - a) + f32::from(source[1]) * a) as u8,
+                    (f32::from(base[2]) * (1.0 - a) + f32::from(source[2]) * a) as u8,
+                    255,
+                ]),
+            );
+        }
+    }
 }
 
 const LABEL_SCALE: u32 = 2;
@@ -2179,6 +3076,66 @@ mod tests {
         assert!(scene.globe_shade.is_some());
         let shade = scene.globe_shade.unwrap();
         assert!(shade.radius > 1.0);
+    }
+
+    #[test]
+    fn body_catalog_and_approximate_orbits() {
+        let planets = BodyCatalog::planets().count();
+        assert_eq!(planets, 8, "eight major planets; Pluto is a dwarf planet");
+        assert!(BodyCatalog::dwarf_planets().any(|body| body.id == "pluto"));
+        assert!(BodyCatalog::satellites().count() >= 22);
+        for required in ["sun", "earth", "jupiter", "saturn", "moon", "phobos", "io", "titan", "ariel", "triton", "charon"] {
+            assert!(BodyCatalog::get(required).is_some(), "missing {required}");
+        }
+        let earth = BodyCatalog::get("earth").unwrap();
+        assert!((earth.radius_km - EARTH_RADIUS_KM).abs() < 1e-9);
+        let t = TaiSeconds(800_000_000.0);
+        let moon = body_geocentric_position_icrf("moon", t).unwrap().norm();
+        assert!((350_000.0..410_000.0).contains(&moon));
+        let jupiter = body_geocentric_position_icrf("jupiter", t).unwrap().norm() / AU_KM;
+        assert!((3.8..6.5).contains(&jupiter));
+        let phobos = body_geocentric_position_icrf("phobos", t).unwrap().norm() - body_geocentric_position_icrf("mars", t).unwrap().norm();
+        assert!(phobos.abs() < 30_000.0);
+        assert_eq!(CentralBody::from_id("jupiter"), Some(CentralBody::Jupiter));
+    }
+
+    #[test]
+    fn textured_globe_image_is_rgba() {
+        let scenario = Scenario::sample();
+        let scene = build_scene(&scenario, 0.0, 800, 600);
+        assert!(!scene.images.is_empty());
+        let image = &scene.images[0];
+        assert_eq!(image.rgba.len() as u32, image.image_width * image.image_height * 4);
+        assert!(image.width > 0.0 && image.height > 0.0);
+        assert!(build_textured_globe("earth", Camera::default(), 800, 600, 0.01).is_some());
+    }
+
+    #[test]
+    fn solar_system_contains_planets_and_moons() {
+        let scenario = Scenario::sample();
+        let scene = build_scene_in_frame(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Sun, 1000, 700);
+        for name in ["Earth", "Jupiter", "Uranus", "Neptune", "Pluto", "Titan", "Ganymede", "Triton"] {
+            assert!(scene.labels.iter().any(|label| label.text.contains(name)), "solar system missing {name}");
+        }
+        assert!(scene.lines.iter().any(|line| line.color == [94, 128, 170]));
+    }
+
+    #[test]
+    fn milky_way_background_and_sun() {
+        let scenario = Scenario::sample();
+        let scene = build_milky_way(&scenario, 0.0, 640, 360);
+        assert!(scene.images.iter().any(|image| image.background));
+        assert!(scene.labels.iter().any(|label| label.text == "Sun"));
+    }
+
+    #[test]
+    fn generic_planet_centered_scene_builds() {
+        let scenario = Scenario::sample();
+        let scene = build_scene_in_frame(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Jupiter, 800, 600);
+        assert!(scene.labels.iter().any(|label| label.text == "Jupiter"));
+        assert!(!scene.images.is_empty());
+        let callisto = build_scene_in_frame(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Callisto, 800, 600);
+        assert!(callisto.notes.iter().any(|note| note.contains("approximate")));
     }
 
     #[test]
