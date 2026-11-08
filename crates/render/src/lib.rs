@@ -4,6 +4,8 @@
 
 mod solar_system;
 mod textures;
+pub mod universe;
+pub mod universe_catalog;
 pub use solar_system::{build_solar_system, solar_system_body_screen_position};
 
 use std::collections::HashMap;

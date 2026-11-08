@@ -1,5 +1,9 @@
 //! UI-local navigation commands; mission state is deliberately untouched.
 pub const SOLAR_COMMANDS: &[(&str, &str, &str)] = &[
+    ("view.explorer", "Universe explorer", "View"),
+    ("view.explorer.back", "Back", "View"),
+    ("view.explorer.reset_camera", "Reset camera", "View"),
+    ("view.explorer.close_up", "Close-up", "View"),
     ("view.solar_system", "Solar System", "View"),
     ("view.solar_inner", "Inner Solar System", "View"),
     ("view.focus.sun", "Sun", "View/Focus"),

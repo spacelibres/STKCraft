@@ -1374,6 +1374,24 @@ mod tests {
     }
 
     #[test]
+    fn tai_queries_use_tdb_noon_origin_and_respect_kernel_coverage() {
+        let spk = Spk::parse(build_spk(9, &state_table(), 0.0, 10.0)).unwrap();
+        for et in [0.0, 5.0, 10.0] {
+            let tai = stkcraft_time::tai_from_tdb(stkcraft_time::TaiSeconds(et + 43_200.0 - f64::from(stkcraft_time::TAI_EPOCH_OFFSET))).unwrap();
+            let converted = stkcraft_time::spk_et_from_tai(tai).unwrap();
+            assert!((converted - et).abs() < 1e-8);
+            assert!((spk.state_at(10, 0, converted).unwrap().position_km.x - et).abs() < 1e-8);
+        }
+        // Independent UTC reference at J2000: 2000-01-01 11:58:55.816,
+        // elapsed seconds from the same day's internal UTC epoch (no leap boundary).
+        let utc_reference = stkcraft_time::TaiSeconds(43_135.816);
+        assert!(stkcraft_time::spk_et_from_tai(utc_reference).unwrap().abs() < 0.001);
+        assert!(spk.state_at(10, 0, utc_reference.0).is_err());
+        let beyond = stkcraft_time::tai_from_tdb(stkcraft_time::TaiSeconds(43_211.0 - f64::from(stkcraft_time::TAI_EPOCH_OFFSET))).unwrap();
+        assert!(spk.state_at(10, 0, stkcraft_time::spk_et_from_tai(beyond).unwrap()).is_err());
+    }
+
+    #[test]
     fn type13_hermite_interpolates() {
         let spk = Spk::parse(build_spk(13, &state_table(), 0.0, 10.0)).unwrap();
         let state = spk.state_at(10, 0, 5.0).unwrap();
