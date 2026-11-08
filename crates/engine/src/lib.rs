@@ -3,6 +3,7 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 mod knowledge;
@@ -10,6 +11,7 @@ mod knowledge;
 pub use knowledge::{KnowledgeCheckReport, KnowledgeWriteReport, check_knowledge_files, write_knowledge_files};
 use std::time::Duration;
 
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Value, json};
 use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
 use stkcraft_ai::{AiConfig, AiError, HttpProvider, MockProvider, Provider, RagContext, build_rag_context, prepare_messages, resolve_api_key};
@@ -21,7 +23,7 @@ use stkcraft_scenario::{
     SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, SensorFov, TimeFormat, default_policy,
 };
 use stkcraft_standards::{Citation, Library, LibraryError};
-use stkcraft_time::{TaiSeconds, utc_from_tai};
+use stkcraft_time::{TaiSeconds, tai_from_utc, utc_from_tai};
 use thiserror::Error;
 
 const DEFAULT_TRACK_MINUTES: f64 = 60.0;
@@ -101,6 +103,7 @@ pub struct Engine {
     ai_provider: AiProvider,
     ai_api_key: Option<String>,
     knowledge: Option<stkcraft_knowledge::KnowledgePack>,
+    hidden_objects: BTreeSet<String>,
 }
 
 impl Default for Engine {
@@ -117,6 +120,8 @@ impl Engine {
             commands: vec![
                 CommandSpec { id: "scenario.new", label: "New Scenario", menu: "Scenario", run: cmd_scenario_new },
                 CommandSpec { id: "scenario.sample", label: "Load Sample", menu: "Scenario", run: cmd_scenario_sample },
+                CommandSpec { id: "scenario.demo", label: "Load Demo Scenario", menu: "Scenario", run: cmd_scenario_demo },
+                CommandSpec { id: "scenario.set", label: "Set Scenario", menu: "Scenario", run: cmd_scenario_set },
                 CommandSpec { id: "scenario.info", label: "Scenario Info", menu: "Scenario", run: cmd_scenario_info },
                 CommandSpec { id: "scenario.save", label: "Save Scenario", menu: "Scenario", run: cmd_scenario_save },
                 CommandSpec { id: "scenario.load", label: "Open Scenario", menu: "Scenario", run: cmd_scenario_load },
@@ -136,6 +141,7 @@ impl Engine {
                 CommandSpec { id: "eop.set", label: "Set Earth Orientation", menu: "Tools", run: cmd_eop_set },
                 CommandSpec { id: "object.state", label: "Object State", menu: "Object", run: cmd_object_state },
                 CommandSpec { id: "object.info", label: "Object Info", menu: "Object", run: cmd_object_info },
+                CommandSpec { id: "object.visible", label: "Set Object Visibility", menu: "Object", run: cmd_object_visible },
                 CommandSpec { id: "sensor.set", label: "Set Sensor FOV", menu: "Object", run: cmd_sensor_set },
                 CommandSpec { id: "facility.set", label: "Set Facility", menu: "Object", run: cmd_facility_set },
                 CommandSpec { id: "target.set", label: "Set Target", menu: "Object", run: cmd_target_set },
@@ -174,6 +180,7 @@ impl Engine {
             ai_provider: AiProvider::Mock,
             ai_api_key: None,
             knowledge: None,
+            hidden_objects: BTreeSet::new(),
         }
     }
 
@@ -183,18 +190,23 @@ impl Engine {
 
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, EngineError> {
         let spec = self.commands.iter().find(|command| command.id == id).cloned().ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
-        let resets_history = matches!(id, "scenario.new" | "scenario.sample" | "scenario.load");
+        let resets_history = matches!(id, "scenario.new" | "scenario.sample" | "scenario.demo" | "scenario.load");
         let snapshot = if is_history_mutation(id) { self.scenario.clone() } else { None };
         let result = (spec.run)(self, params);
         if result.is_ok() {
             if resets_history {
                 self.reset_history();
+                self.hidden_objects.clear();
             } else if let Some(previous) = snapshot {
                 push_limited(&mut self.undo_stack, previous);
                 self.redo_stack.clear();
             }
         } else if let Some(previous) = snapshot {
             self.scenario = Some(previous);
+        }
+        if result.is_ok() {
+            let names: BTreeSet<String> = self.scenario.as_ref().map(|scenario| scenario.object_names().into_iter().collect()).unwrap_or_default();
+            self.hidden_objects.retain(|name| names.contains(name));
         }
         result
     }
@@ -232,7 +244,8 @@ impl Engine {
 fn is_history_mutation(id: &str) -> bool {
     matches!(
         id,
-        "object.create.satellite"
+        "scenario.set"
+            | "object.create.satellite"
             | "object.create.facility"
             | "object.create.target"
             | "object.create.sensor"
@@ -570,12 +583,172 @@ fn cmd_scenario_new(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     cmd_scenario_info(engine, &Value::Null)
 }
 
+fn cmd_scenario_demo(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
+    let mut scenario = Scenario::sample();
+    scenario.name = "Demo Scenario".to_string();
+    let satellite = scenario
+        .satellites
+        .first()
+        .map(|satellite| satellite.name.clone())
+        .ok_or_else(|| invalid_params("scenario.demo: sample scenario has no satellite"))?;
+    scenario.add_facility("Goldstone", 35.426, -116.890, 1.0, None)?;
+    scenario.add_facility("Madrid", 40.537, -4.249, 0.85, None)?;
+    scenario.add_target("Target-A", 35.0, -117.0, 0.0, None)?;
+    scenario.add_sensor_with_fov(
+        "Goldstone Sensor",
+        "Goldstone",
+        SensorFov::Cone { half_angle_deg: 45.0 },
+        Boresight::Tracking { target: satellite },
+        None,
+    )?;
+    scenario.set_access_settings(AccessSettings { step_seconds: 30.0, tolerance_seconds: 0.5 })?;
+    engine.scenario = Some(scenario);
+    engine.minutes = 0.0;
+    cmd_scenario_info(engine, &Value::Null)
+}
 fn cmd_scenario_sample(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
     engine.scenario = Some(Scenario::sample());
     engine.minutes = 0.0;
     cmd_scenario_info(engine, &Value::Null)
 }
 
+fn parse_scenario_epoch(value: &Value) -> Result<TaiSeconds, EngineError> {
+    match value {
+        Value::Number(number) => {
+            let seconds = number.as_f64().ok_or_else(|| invalid_params("epoch: expected a finite TAI second value"))?;
+            if !seconds.is_finite() {
+                return Err(invalid_params("epoch: expected a finite TAI second value"));
+            }
+            Ok(TaiSeconds(seconds))
+        }
+        Value::String(text) => {
+            if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
+                return Ok(tai_from_utc(parsed.with_timezone(&Utc)));
+            }
+            for format in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"] {
+                if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
+                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)));
+                }
+            }
+            for format in ["%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S%.fZ", "%Y-%m-%d"] {
+                if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
+                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)));
+                }
+            }
+            if let Ok(date) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+                if let Some(naive) = date.and_hms_opt(0, 0, 0) {
+                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)));
+                }
+            }
+            Err(invalid_params("epoch: expected an ISO 8601 UTC date/time or TAI seconds"))
+        }
+        _ => Err(invalid_params("epoch: expected an ISO 8601 UTC date/time or TAI seconds")),
+    }
+}
+
+fn scenario_display_value<'a>(params: &'a Value, key: &str) -> Option<&'a Value> {
+    params.get("display").and_then(|display| display.get(key)).or_else(|| params.get(key))
+}
+
+fn parse_length_unit(value: &Value) -> Result<LengthUnit, EngineError> {
+    let text = value.as_str().ok_or_else(|| invalid_params("lengthUnit: expected km, mi or nm"))?;
+    match text.to_ascii_lowercase().as_str() {
+        "km" => Ok(LengthUnit::Km),
+        "mi" => Ok(LengthUnit::Mi),
+        "nm" => Ok(LengthUnit::Nm),
+        _ => Err(invalid_params("lengthUnit: expected km, mi or nm")),
+    }
+}
+
+fn parse_time_format(value: &Value) -> Result<TimeFormat, EngineError> {
+    let text = value.as_str().ok_or_else(|| invalid_params("timeFormat: expected iso, utcg, jd or mjd"))?;
+    match text.to_ascii_lowercase().as_str() {
+        "iso" => Ok(TimeFormat::Iso),
+        "utcg" => Ok(TimeFormat::UtcG),
+        "jd" => Ok(TimeFormat::Jd),
+        "mjd" => Ok(TimeFormat::Mjd),
+        _ => Err(invalid_params("timeFormat: expected iso, utcg, jd or mjd")),
+    }
+}
+
+fn cmd_scenario_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = params.get("name").and_then(Value::as_str).map(str::to_string);
+    if let Some(name) = name.as_deref() {
+        stkcraft_scenario::validate_object_name(name)?;
+    }
+    let epoch = match params.get("epoch").or_else(|| params.get("epochTai")) {
+        Some(value) => Some(parse_scenario_epoch(value)?),
+        None => None,
+    };
+    let duration = match params.get("duration").or_else(|| params.get("durationMinutes")) {
+        Some(value) => {
+            let minutes = value.as_f64().ok_or_else(|| invalid_params("duration: expected a non-negative number of minutes"))?;
+            if !minutes.is_finite() || minutes < 0.0 {
+                return Err(invalid_params("duration: expected a non-negative number of minutes"));
+            }
+            Some(minutes)
+        }
+        None => None,
+    };
+    let central_body = match params.get("centralBody").or_else(|| params.get("body")) {
+        Some(_) => Some(body_param(params)?),
+        None => None,
+    };
+    let length_unit = match scenario_display_value(params, "lengthUnit") {
+        Some(value) => Some(parse_length_unit(value)?),
+        None => None,
+    };
+    let time_format = match scenario_display_value(params, "timeFormat").or_else(|| scenario_display_value(params, "format")) {
+        Some(value) => Some(parse_time_format(value)?),
+        None => None,
+    };
+    if name.is_none() && epoch.is_none() && duration.is_none() && central_body.is_none() && length_unit.is_none() && time_format.is_none() {
+        return Err(invalid_params("scenario.set: expected name, epoch, duration, centralBody, lengthUnit or timeFormat"));
+    }
+    let epoch_changed = epoch.is_some();
+    let scenario = engine.require_scenario_mut()?;
+    if let Some(name) = name {
+        scenario.name = name;
+    }
+    if let Some(epoch) = epoch {
+        scenario.epoch = epoch;
+    }
+    if let Some(minutes) = duration {
+        scenario.stop = TaiSeconds(scenario.start.0 + minutes * 60.0);
+    }
+    if let Some(body) = central_body {
+        scenario.central_body = body;
+    }
+    if let Some(unit) = length_unit {
+        scenario.display.length_unit = unit;
+    }
+    if let Some(format) = time_format {
+        scenario.display.time_format = format;
+    }
+    if !scenario.start.0.is_finite() || !scenario.stop.0.is_finite() || scenario.start.0 > scenario.stop.0 {
+        return Err(EngineError::Scenario(stkcraft_scenario::ScenarioError::Corrupt("scenario time range is invalid".to_string())));
+    }
+    if epoch_changed {
+        engine.minutes = 0.0;
+    }
+    cmd_scenario_info(engine, &Value::Null)
+}
+
+fn cmd_object_visible(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?.to_string();
+    if engine.require_scenario()?.object(&name).is_none() {
+        return Err(EngineError::Scenario(stkcraft_scenario::ScenarioError::UnknownObject(name)));
+    }
+    if let Some(value) = params.get("visible") {
+        let visible = value.as_bool().ok_or_else(|| invalid_params("visible: expected a boolean"))?;
+        if visible {
+            engine.hidden_objects.remove(&name);
+        } else {
+            engine.hidden_objects.insert(name.clone());
+        }
+    }
+    Ok(json!({"name": name, "visible": !engine.hidden_objects.contains(&name)}))
+}
 fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
     let scenario = engine.require_scenario()?;
     let epoch = format_time(scenario, scenario.epoch)?;
@@ -583,6 +756,9 @@ fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<Value, Engi
         "name": scenario.name,
         "epoch": epoch,
         "epochTai": scenario.epoch.0,
+        "startTai": scenario.start.0,
+        "stopTai": scenario.stop.0,
+        "durationMinutes": (scenario.stop.0 - scenario.start.0) / 60.0,
         "objects": scenario.object_names(),
         "objectCount": scenario.total_objects(),
         "minutes": engine.minutes,
@@ -606,7 +782,12 @@ fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<Value, Engi
 fn cmd_object_list(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
     let scenario = engine.require_scenario()?;
     let unit = scenario.display.length_unit;
-    let objects = scenario.objects().iter().map(|object| object_json(*object, unit)).collect::<Vec<_>>();
+    let mut objects = scenario.objects().iter().map(|object| object_json(*object, unit)).collect::<Vec<_>>();
+    for object in &mut objects {
+        if let Some(name) = object.get("name").and_then(Value::as_str) {
+            object["visible"] = json!(!engine.hidden_objects.contains(name));
+        }
+    }
     Ok(json!({
         "objects": objects,
         "count": objects.len(),
@@ -674,6 +855,9 @@ fn cmd_object_rename(engine: &mut Engine, params: &Value) -> Result<Value, Engin
     let name = string_param(params, "name")?;
     let new_name = string_param(params, "newName")?;
     let renamed = engine.require_scenario_mut()?.rename_object(name, new_name)?;
+    if engine.hidden_objects.remove(name) {
+        engine.hidden_objects.insert(new_name.to_string());
+    }
     Ok(json!({"renamed": renamed, "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects())}))
 }
 
@@ -681,6 +865,8 @@ fn cmd_object_remove(engine: &mut Engine, params: &Value) -> Result<Value, Engin
     let name = string_param(params, "name")?;
     let removed = engine.require_scenario_mut()?.remove_object(name)?;
     let names = removed.iter().map(|object| object.name.clone()).collect::<Vec<_>>();
+    let existing: BTreeSet<String> = engine.scenario.as_ref().map(|scenario| scenario.object_names().into_iter().collect()).unwrap_or_default();
+    engine.hidden_objects.retain(|hidden| existing.contains(hidden));
     Ok(json!({
         "removed": names,
         "deleted": names.first(),
@@ -692,6 +878,8 @@ fn cmd_object_delete(engine: &mut Engine, params: &Value) -> Result<Value, Engin
     let name = string_param(params, "name")?;
     let removed = engine.require_scenario_mut()?.remove_object(name)?;
     let deleted = removed.first().map(|object| object.name.clone()).unwrap_or_default();
+    let existing: BTreeSet<String> = engine.scenario.as_ref().map(|scenario| scenario.object_names().into_iter().collect()).unwrap_or_default();
+    engine.hidden_objects.retain(|hidden| existing.contains(hidden));
     Ok(json!({"deleted": deleted, "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects())}))
 }
 
@@ -1059,7 +1247,9 @@ fn cmd_object_info(engine: &mut Engine, params: &Value) -> Result<Value, EngineE
     let name = string_param(params, "name")?;
     let scenario = engine.require_scenario()?;
     let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
-    Ok(object_json(object, scenario.display.length_unit))
+    let mut value = object_json(object, scenario.display.length_unit);
+    value["visible"] = json!(!engine.hidden_objects.contains(name));
+    Ok(value)
 }
 
 fn cmd_sensor_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -2714,6 +2904,128 @@ mod tests {
         let missing = check_knowledge_files(&root).unwrap();
         assert!(missing.missing.iter().any(|path| path == "skills/index.json"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scenario_set_updates_fields_and_is_undoable() {
+        let mut engine = sample_engine();
+        let original = engine.execute("scenario.info", &Value::Null).unwrap();
+        let original_name = original.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+        let info = engine
+            .execute(
+                "scenario.set",
+                &json!({
+                    "name": "Mission X",
+                    "epoch": "2026-02-01T00:00:00Z",
+                    "duration": 120.0,
+                    "centralBody": "moon",
+                    "display": {"lengthUnit": "mi", "timeFormat": "utcg"}
+                }),
+            )
+            .unwrap();
+        assert_eq!(info.get("name").and_then(Value::as_str), Some("Mission X"));
+        assert!(info.get("epoch").and_then(Value::as_str).unwrap_or_default().contains("2026-02-01"));
+        assert_eq!(info.get("durationMinutes").and_then(Value::as_f64), Some(120.0));
+        assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
+        assert_eq!(info.get("lengthUnit").and_then(Value::as_str), Some("mi"));
+        assert_eq!(info.get("timeFormat").and_then(Value::as_str), Some("utcg"));
+        assert_eq!(info.get("minutes").and_then(Value::as_f64), Some(0.0));
+
+        assert_eq!(engine.execute("edit.undo", &Value::Null).unwrap().get("undone").and_then(Value::as_bool), Some(true));
+        let undone = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert_eq!(undone.get("name").and_then(Value::as_str), Some(original_name.as_str()));
+        assert_eq!(undone.get("lengthUnit").and_then(Value::as_str), Some("km"));
+    }
+
+    #[test]
+    fn scenario_set_rejects_invalid_parameters_without_mutating() {
+        let mut engine = sample_engine();
+        let name = engine.execute("scenario.info", &Value::Null).unwrap().get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+        assert!(engine.execute("scenario.set", &json!({})).is_err());
+        assert!(engine.execute("scenario.set", &json!({"name": ""})).is_err());
+        assert!(engine.execute("scenario.set", &json!({"epoch": "not-a-date"})).is_err());
+        assert!(engine.execute("scenario.set", &json!({"duration": -1.0})).is_err());
+        assert!(engine.execute("scenario.set", &json!({"centralBody": "mars"})).is_err());
+        assert!(engine.execute("scenario.set", &json!({"lengthUnit": "parsec"})).is_err());
+        assert!(engine.execute("scenario.set", &json!({"timeFormat": "nope"})).is_err());
+        assert!(engine.execute("scenario.set", &json!({"display": {"lengthUnit": 5}})).is_err());
+        let info = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert_eq!(info.get("name").and_then(Value::as_str), Some(name.as_str()), "failed sets must roll back");
+    }
+
+    #[test]
+    fn object_visibility_can_be_set_queried_and_follows_rename() {
+        let mut engine = sample_engine();
+        let name = first_satellite(&engine);
+        let hidden = engine.execute("object.visible", &json!({"name": name, "visible": false})).unwrap();
+        assert_eq!(hidden.get("visible").and_then(Value::as_bool), Some(false));
+        let queried = engine.execute("object.visible", &json!({"name": name})).unwrap();
+        assert_eq!(queried.get("visible").and_then(Value::as_bool), Some(false));
+
+        let list = engine.execute("object.list", &Value::Null).unwrap();
+        assert_eq!(object_value(&list, &name).and_then(|object| object.get("visible")).and_then(Value::as_bool), Some(false));
+        let info = engine.execute("object.info", &json!({"name": name})).unwrap();
+        assert_eq!(info.get("visible").and_then(Value::as_bool), Some(false));
+
+        engine.execute("object.visible", &json!({"name": name, "visible": true})).unwrap();
+        assert_eq!(engine.execute("object.visible", &json!({"name": name})).unwrap().get("visible").and_then(Value::as_bool), Some(true));
+
+        assert!(engine.execute("object.visible", &json!({"name": "NOPE"})).is_err());
+        assert!(engine.execute("object.visible", &json!({"name": name, "visible": "yes"})).is_err());
+        assert!(engine.execute("object.visible", &json!({})).is_err());
+
+        engine.execute("object.visible", &json!({"name": name, "visible": false})).unwrap();
+        let new_name = format!("{name}-2");
+        engine.execute("object.rename", &json!({"name": name, "newName": new_name})).unwrap();
+        assert_eq!(engine.execute("object.visible", &json!({"name": new_name})).unwrap().get("visible").and_then(Value::as_bool), Some(false));
+        engine.execute("object.remove", &json!({"name": new_name})).unwrap();
+        assert!(engine.execute("object.visible", &json!({"name": new_name})).is_err());
+    }
+
+    #[test]
+    fn scenario_demo_adds_stations_target_sensor_and_access_settings() {
+        let mut engine = sample_engine();
+        let sample = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert_eq!(sample.get("name").and_then(Value::as_str), Some("Sample Scenario"));
+        assert_eq!(sample.get("objectCount").and_then(Value::as_u64), Some(2));
+
+        let demo = engine.execute("scenario.demo", &Value::Null).unwrap();
+        assert_eq!(demo.get("name").and_then(Value::as_str), Some("Demo Scenario"));
+        assert_eq!(demo.get("objectCount").and_then(Value::as_u64), Some(6));
+        let names = demo.get("objects").and_then(Value::as_array).expect("objects");
+        for name in ["ISS (ZARYA)", "Goldstone", "Madrid", "Target-A", "Goldstone Sensor"] {
+            assert!(names.iter().any(|value| value.as_str() == Some(name)), "demo has {name}");
+        }
+        assert_eq!(demo.get("canUndo").and_then(Value::as_bool), Some(false));
+
+        let list = engine.execute("object.list", &Value::Null).unwrap();
+        let goldstone = object_value(&list, "Goldstone").expect("Goldstone");
+        assert_eq!(goldstone.get("kind").and_then(Value::as_str), Some("facility"));
+        assert_eq!(goldstone.get("latDeg").and_then(Value::as_f64), Some(35.426));
+        assert_eq!(goldstone.get("lonDeg").and_then(Value::as_f64), Some(-116.89));
+        let madrid = object_value(&list, "Madrid").expect("Madrid");
+        assert_eq!(madrid.get("latDeg").and_then(Value::as_f64), Some(40.537));
+        assert_eq!(madrid.get("lonDeg").and_then(Value::as_f64), Some(-4.249));
+        let target = object_value(&list, "Target-A").expect("Target-A");
+        assert_eq!(target.get("kind").and_then(Value::as_str), Some("target"));
+        let sensor = object_value(&list, "Goldstone Sensor").expect("sensor");
+        assert_eq!(sensor.get("kind").and_then(Value::as_str), Some("sensor"));
+        assert_eq!(sensor.get("parent").and_then(Value::as_str), Some("Goldstone"));
+        assert_eq!(sensor.get("fov").and_then(|fov| fov.get("type")).and_then(Value::as_str), Some("cone"));
+        assert_eq!(sensor.get("fov").and_then(|fov| fov.get("halfAngleDeg")).and_then(Value::as_f64), Some(45.0));
+        assert_eq!(sensor.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("tracking"));
+        assert_eq!(sensor.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
+
+        let access =
+            engine.execute("access.compute", &json!({"from": "Goldstone", "to": "ISS (ZARYA)", "startMinutes": 0.0, "stopMinutes": 1.0})).unwrap();
+        let settings = engine.execute("access.settings", &Value::Null).unwrap();
+        assert_eq!(settings.get("stepSeconds").and_then(Value::as_f64), Some(30.0));
+        assert_eq!(settings.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
+        assert_eq!(access.get("stepSeconds").and_then(Value::as_f64), Some(30.0));
+
+        let sample_again = engine.execute("scenario.sample", &Value::Null).unwrap();
+        assert_eq!(sample_again.get("name").and_then(Value::as_str), Some("Sample Scenario"));
+        assert_eq!(sample_again.get("objectCount").and_then(Value::as_u64), Some(2));
     }
     fn standards_fixture() -> PathBuf {
         let dir = temp_dir();

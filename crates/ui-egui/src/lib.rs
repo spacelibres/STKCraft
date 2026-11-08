@@ -2,18 +2,32 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+mod icons;
 use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_render::{
-    AccessOverlay, Camera, CentralBody, DisplayFrame, ViewPreset, build_map_with_access, build_scene_with_access, map_object_position,
-    object_screen_position_in_frame, render_png,
+    AccessOverlay, Camera, CentralBody, DisplayFrame, SceneOptions, ViewPreset, build_map_with_options, build_scene_with_options,
+    map_object_position, object_screen_position_in_frame, render_png,
 };
 use stkcraft_scenario::{Boresight, LengthUnit, ObjectKind, ObjectRef, Propagator, Scenario, SensorFov, TimeFormat};
 use stkcraft_time::{format_julian_date, format_mjd, format_utc, format_utcg};
+
+mod fonts;
+mod theme;
+
+pub use fonts::install as install_fonts;
+pub use theme::Tokens;
+
+/// Install the product font stack and visual tokens on a fresh egui context.
+pub fn install_appearance(ctx: &egui::Context) {
+    theme::apply(ctx);
+    let _ = fonts::install(ctx);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -93,12 +107,21 @@ pub fn format_clock(scenario: &Scenario, tai: stkcraft_time::TaiSeconds) -> Stri
     formatted.unwrap_or_else(|_| "—".to_string())
 }
 
-fn kind_label(kind: ObjectKind) -> &'static str {
+fn kind_label(language: Language, kind: ObjectKind) -> &'static str {
     match kind {
-        ObjectKind::Satellite => "Satellites",
-        ObjectKind::Facility => "Facilities",
-        ObjectKind::Target => "Targets",
-        ObjectKind::Sensor => "Sensors",
+        ObjectKind::Satellite => language.t("satellites"),
+        ObjectKind::Facility => language.t("facilities"),
+        ObjectKind::Target => language.t("targets"),
+        ObjectKind::Sensor => language.t("sensors"),
+    }
+}
+
+fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Satellite => language.t("satellite_s"),
+        ObjectKind::Facility => language.t("facility_s"),
+        ObjectKind::Target => language.t("target_s"),
+        ObjectKind::Sensor => language.t("sensor_s"),
     }
 }
 
@@ -202,18 +225,15 @@ impl Language {
             "globe" => ("3D Globe", "3D 地球"),
             "map" => ("2D Map", "2D 地图"),
             "reset_camera" => ("Reset camera", "重置相机"),
+            "frame_selected" => ("Frame selected", "聚焦选中"),
             "zoom_out" => ("Zoom -", "缩小"),
             "zoom_in" => ("Zoom +", "放大"),
-            "export_png" => ("Export PNG", "导出 PNG"),
             "body" => ("Body", "中心天体"),
             "frame" => ("Frame", "显示帧"),
             "units" => ("Units", "单位"),
             "time" => ("Time", "时间"),
-            "file" => ("File", "文件"),
-            "save" => ("Save", "保存"),
             "load" => ("Load", "加载"),
             "language" => ("Language", "语言"),
-            "about" => ("About", "关于"),
             "scenario_tree" => ("Scenario tree", "场景树"),
             "properties" => ("Properties", "属性"),
             "legend" => ("Legend", "图例"),
@@ -233,7 +253,6 @@ impl Language {
             "mount" => ("Mount", "挂载"),
             "search" => ("Search", "搜索"),
             "get" => ("Get document", "获取文档"),
-            "command_palette" => ("Command palette", "命令面板"),
             "search_commands" => ("Search commands", "搜索命令"),
             "no_commands" => ("No matching commands", "没有匹配的命令"),
             "close" => ("Close", "关闭"),
@@ -245,11 +264,191 @@ impl Language {
             "target" => ("Target", "目标平台"),
             "commands" => ("Commands", "命令数"),
             "command_hint" => ("Ctrl+K command palette", "Ctrl+K 命令面板"),
+            "file" => ("File", "文件"),
+            "edit" => ("Edit", "编辑"),
+            "view" => ("View", "视图"),
+            "scenario" => ("Scenario", "场景"),
+            "tools" => ("Tools", "工具"),
+            "help" => ("Help", "帮助"),
+            "new" => ("New", "新建"),
+            "open" => ("Open…", "打开…"),
+            "save_as" => ("Save As…", "另存为…"),
+            "create" => ("Create", "创建"),
+            "cancel" => ("Cancel", "取消"),
+            "discard" => ("Discard", "放弃"),
+            "save" => ("Save", "保存"),
+            "import" => ("Import", "导入"),
+            "rename" => ("Rename", "重命名"),
+            "undo" => ("Undo", "撤销"),
+            "satellites" => ("Satellites", "卫星"),
+            "satellite_s" => ("Satellite", "卫星"),
+            "facility_s" => ("Facility", "设施"),
+            "target_s" => ("Target", "目标"),
+            "sensor_s" => ("Sensor", "传感器"),
+            "inclination" => ("Inclination", "倾角"),
+            "raan" => ("RAAN", "升交点赤经"),
+            "eccentricity" => ("Eccentricity", "偏心率"),
+            "period" => ("Period", "周期"),
+            "semi_major" => ("Semi-major axis", "半长轴"),
+            "radius" => ("Radius", "半径"),
+            "propagator" => ("Propagator", "传播器"),
+            "hpop_none" => ("HPOP: not configured", "HPOP：未配置"),
+            "selected_label" => ("Selected", "已选"),
+            "visible" => ("Visible", "可见"),
+            "hidden" => ("Hidden", "已隐藏"),
+            "facilities" => ("Facilities", "设施"),
+            "targets" => ("Targets", "目标"),
+            "sensors" => ("Sensors", "传感器"),
+            "select_object" => ("Select an object in the tree or legend", "在场景树或图例中选择对象"),
+            "clock" => ("Clock", "时钟"),
+            "start" => ("Start", "开始"),
+            "duration" => ("Duration", "时长"),
+            "central_body" => ("Central body", "中心天体"),
+            "display_frame" => ("Display frame", "显示帧"),
+            "units_label" => ("Units", "单位"),
+            "time_label" => ("Time format", "时间格式"),
+            "policy" => ("Policy", "策略"),
+            "canvas_hint" => ("Drag to orbit · right-drag to pan · scroll to zoom", "拖拽旋转 · 右键平移 · 滚轮缩放"),
+            "brand_tagline" => ("Space mission analysis, open and native", "开放、原生的空间任务分析"),
+            "recent" => ("Recent projects", "最近项目"),
+            "capabilities" => ("Capabilities", "能力"),
+            "none" => ("(none)", "（无）"),
+            "cap_ccsds" => ("CCSDS-first navigation data", "CCSDS 优先的导航数据"),
+            "cap_spice" => ("SPICE kernels and ephemerides", "SPICE 内核与星历"),
+            "cap_access" => ("Access and coverage analysis", "可见性与覆盖分析"),
+            "cap_ai" => ("Local, private AI assistance", "本地私有 AI 助手"),
+            "add" => ("Add", "添加"),
+            "new_tagline" => ("Start a blank mission scenario", "创建空白任务场景"),
+            "open_tagline" => ("Open an existing .stkcraft project", "打开已有 .stkcraft 工程"),
+            "sample_tagline" => ("Explore a ready-made demo scenario", "载入预置演示场景"),
+            "empty_hint" => ("Nothing selected", "未选择对象"),
+            "redo" => ("Redo", "重做"),
+            "delete" => ("Delete", "删除"),
+            "show" => ("Show", "显示"),
+            "hide" => ("Hide", "隐藏"),
+            "welcome_title" => ("Welcome to STKCraft", "欢迎使用 STKCraft"),
+            "welcome_hint" => ("Create a new scenario, open a project, or load the sample.", "新建场景、打开工程，或载入示例。"),
+            "sample" => ("Load sample", "载入示例"),
+            "unsaved" => ("Unsaved changes", "未保存的更改"),
+            "unsaved_hint" => ("Save before continuing?", "继续前是否保存？"),
+            "dirty" => ("Unsaved", "未保存"),
+            "saved" => ("Saved", "已保存"),
+            "shortcuts" => ("Keyboard shortcuts", "快捷键"),
+            "scenario_props" => ("Scenario properties", "场景属性"),
+            "create_satellite" => ("New satellite", "新建卫星"),
+            "create_facility" => ("New facility", "新建设施"),
+            "create_target" => ("New target", "新建目标"),
+            "create_sensor" => ("New sensor", "新建传感器"),
+            "name" => ("Name", "名称"),
+            "latitude" => ("Latitude", "纬度"),
+            "longitude" => ("Longitude", "经度"),
+            "height" => ("Height", "高度"),
+            "tle1" => ("TLE line 1", "TLE 第 1 行"),
+            "tle2" => ("TLE line 2", "TLE 第 2 行"),
+            "parent" => ("Parent", "父对象"),
+            "half_angle" => ("Half angle", "半角"),
+            "azimuth" => ("Azimuth", "方位角"),
+            "elevation" => ("Elevation", "俯仰角"),
+            "create_object" => ("Create object", "创建对象"),
+            "rename_object" => ("Rename object", "重命名对象"),
+            "properties_tab" => ("Properties", "属性"),
+            "access_tab" => ("Access", "可见性"),
+            "report_tab" => ("Report", "报告"),
+            "tools_tab" => ("Tools", "工具"),
+            "file_new" => ("New Scenario", "新建场景"),
+            "file_open" => ("Open Scenario…", "打开场景…"),
+            "file_save" => ("Save Scenario", "保存场景"),
+            "file_save_as" => ("Save Scenario As…", "场景另存为…"),
+            "export_png" => ("Export PNG", "导出 PNG"),
+            "command_palette" => ("Command palette", "命令面板"),
+            "no_scenario" => ("No scenario", "无场景"),
+            "about" => ("About", "关于"),
             "palette_hint" => ("Enter a command id or label", "输入命令 id 或名称"),
             _ => return key,
         };
         if matches!(self, Self::ZhHans) { chinese } else { english }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RightTab {
+    Properties,
+    Access,
+    Report,
+    Tools,
+}
+
+impl RightTab {
+    pub const ALL: [Self; 4] = [Self::Properties, Self::Access, Self::Report, Self::Tools];
+
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Properties => "properties_tab",
+            Self::Access => "access_tab",
+            Self::Report => "report_tab",
+            Self::Tools => "tools_tab",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateKind {
+    Satellite,
+    Facility,
+    Target,
+    Sensor,
+}
+
+#[derive(Clone, Debug)]
+pub struct CreateDialog {
+    pub kind: CreateKind,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub height: f64,
+    pub tle1: String,
+    pub tle2: String,
+    pub parent: String,
+    pub half: f64,
+    pub az: f64,
+    pub el: f64,
+}
+
+impl CreateDialog {
+    fn new(kind: CreateKind) -> Self {
+        Self {
+            kind,
+            name: String::new(),
+            lat: 0.0,
+            lon: 0.0,
+            height: 0.0,
+            tle1: "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999".to_string(),
+            tle2: "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345".to_string(),
+            parent: String::new(),
+            half: 30.0,
+            az: 0.0,
+            el: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum PendingFile {
+    New,
+    Sample,
+    OpenDialog,
+    Open(std::path::PathBuf),
+    Save,
+    SaveAsDialog,
+    SaveAs(std::path::PathBuf),
+}
+
+#[derive(Clone, Debug)]
+pub enum ObjectAction {
+    Create(CreateKind),
+    Rename(String),
+    Delete(String),
+    ToggleHidden(String),
 }
 
 pub struct StkApp {
@@ -259,6 +458,7 @@ pub struct StkApp {
     view: View,
     camera: Camera,
     selected: Option<String>,
+    frame_selected: bool,
     save_path: String,
     status: String,
     central_body: CentralBody,
@@ -329,17 +529,33 @@ pub struct StkApp {
     knowledge_hits: Vec<(String, String, String)>,
     knowledge_selected: Option<String>,
     knowledge_detail: String,
+    ui_screenshot: Option<std::path::PathBuf>,
+    ui_screenshot_size: Option<(u32, u32)>,
+    ui_screenshot_requested: bool,
+    active_tab: RightTab,
+    create_dialog: Option<CreateDialog>,
+    rename_target: Option<String>,
+    rename_new_name: String,
+    pending_object: Option<ObjectAction>,
+    pending_file: Option<PendingFile>,
+    confirm_discard: Option<PendingFile>,
+    hidden: std::collections::HashSet<String>,
+    dirty: bool,
+    shortcuts_open: bool,
+    recent_projects: Vec<String>,
+    force_file_menu: bool,
 }
 
 impl StkApp {
     pub fn new(engine: Arc<Mutex<Engine>>) -> Self {
-        Self {
+        let mut app = Self {
             engine,
             playing: false,
             speed: 60.0,
             view: View::Globe,
             camera: Camera::default(),
             selected: None,
+            frame_selected: false,
             save_path: "stkcraft-save.stkcraft".to_string(),
             status: String::new(),
             central_body: CentralBody::Earth,
@@ -390,7 +606,11 @@ impl StkApp {
             kernel_target: 0,
             kernel_center: 0,
             kernel_et: 0.0,
-            language: Language::En,
+            language: if std::env::var("STKCRAFT_LANG").map(|value| value.to_ascii_lowercase().starts_with("zh")).unwrap_or(false) {
+                Language::ZhHans
+            } else {
+                Language::En
+            },
             palette_open: false,
             palette_query: String::new(),
             about_open: false,
@@ -410,7 +630,57 @@ impl StkApp {
             knowledge_hits: Vec::new(),
             knowledge_selected: None,
             knowledge_detail: String::new(),
+            ui_screenshot: None,
+            ui_screenshot_size: {
+                let mut args = std::env::args().skip(1);
+                let mut width = None;
+                let mut height = None;
+                while let Some(arg) = args.next() {
+                    if arg == "--width" {
+                        width = args.next().and_then(|value| value.parse::<u32>().ok());
+                    } else if arg == "--height" {
+                        height = args.next().and_then(|value| value.parse::<u32>().ok());
+                    }
+                }
+                width.zip(height)
+            },
+            ui_screenshot_requested: false,
+            active_tab: RightTab::Properties,
+            create_dialog: None,
+            rename_target: None,
+            rename_new_name: String::new(),
+            pending_object: None,
+            pending_file: None,
+            confirm_discard: None,
+            hidden: std::collections::HashSet::new(),
+            dirty: false,
+            shortcuts_open: false,
+            recent_projects: Vec::new(),
+            force_file_menu: false,
+        };
+        {
+            let Ok(engine) = app.engine.lock() else {
+                return app;
+            };
+            app.selected = engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone()));
         }
+        if let Ok(state) = std::env::var("STKCRAFT_UI_STATE") {
+            match state.as_str() {
+                "create-satellite" => {
+                    let mut dialog = CreateDialog::new(CreateKind::Satellite);
+                    dialog.name = "SAT-NEW".to_string();
+                    app.create_dialog = Some(dialog);
+                }
+                "file-menu" => app.force_file_menu = true,
+                _ => {}
+            }
+        }
+        app
+    }
+
+    /// Request a full-window UI screenshot after the next frame, then close the app.
+    pub fn set_ui_screenshot(&mut self, path: std::path::PathBuf) {
+        self.ui_screenshot = Some(path);
     }
 
     fn advance(&mut self, dt_seconds: f64) {
@@ -426,7 +696,10 @@ impl StkApp {
             return;
         };
         match engine.execute("edit.undo", &Default::default()) {
-            Ok(_) => self.status = "Undo".to_string(),
+            Ok(_) => {
+                self.dirty = true;
+                self.status = "Undo".to_string();
+            }
             Err(err) => self.status = format!("Undo: {err}"),
         }
         drop(engine);
@@ -438,7 +711,10 @@ impl StkApp {
             return;
         };
         match engine.execute("edit.redo", &Default::default()) {
-            Ok(_) => self.status = "Redo".to_string(),
+            Ok(_) => {
+                self.dirty = true;
+                self.status = "Redo".to_string();
+            }
             Err(err) => self.status = format!("Redo: {err}"),
         }
         drop(engine);
@@ -476,39 +752,6 @@ impl StkApp {
             Ok(_) => format!("Time format: {}", format.as_str()),
             Err(err) => format!("Time format: {err}"),
         };
-    }
-
-    fn save(&mut self) {
-        let path = PathBuf::from(self.save_path.trim());
-        if path.as_os_str().is_empty() {
-            self.status = "Save: path is empty".to_string();
-            return;
-        }
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
-        };
-        self.status = match engine.execute("scenario.save", &json!({ "path": path.to_string_lossy() })) {
-            Ok(result) => format!("Saved {} ({} bytes)", path.display(), result.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0)),
-            Err(err) => format!("Save failed: {err}"),
-        };
-    }
-
-    fn load(&mut self) {
-        let path = PathBuf::from(self.save_path.trim());
-        if path.as_os_str().is_empty() {
-            self.status = "Load: path is empty".to_string();
-            return;
-        }
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
-        };
-        match engine.execute("scenario.load", &json!({ "path": path.to_string_lossy() })) {
-            Ok(_) => {
-                self.selected = None;
-                self.status = format!("Loaded {}", path.display());
-            }
-            Err(err) => self.status = format!("Load failed: {err}"),
-        }
     }
 
     /// Ask the engine for central body / display frame / EOP state when it exposes it.
@@ -601,7 +844,10 @@ impl StkApp {
             return;
         };
         self.status = match engine.execute(id, &params) {
-            Ok(_) => format!("Applied {id}"),
+            Ok(_) => {
+                self.dirty = true;
+                format!("Applied {id}")
+            }
             Err(err) => format!("{id} failed: {err}"),
         };
     }
@@ -619,7 +865,10 @@ impl StkApp {
             return;
         };
         self.status = match engine.execute("propagator.set", &params) {
-            Ok(_) => format!("Propagator: {} ({})", name, propagator.as_str()),
+            Ok(_) => {
+                self.dirty = true;
+                format!("Propagator: {} ({})", name, propagator.as_str())
+            }
             Err(err) => format!("propagator.set failed: {err}"),
         };
     }
@@ -711,12 +960,14 @@ impl StkApp {
             self.status = "Export PNG: no scenario".to_string();
             return;
         };
-        let overlay = self.access_overlay();
+        let options =
+            SceneOptions { selected: self.selected.clone(), label_avoidance: true, scale_and_axes: true, frame_selected: self.frame_selected };
+        self.frame_selected = false;
         let scene = match self.view {
             View::Globe => {
-                build_scene_with_access(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, overlay.as_ref(), width, height)
+                build_scene_with_options(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, &options, width, height)
             }
-            View::Map => build_map_with_access(scenario, engine.minutes, width, height, overlay.as_ref()),
+            View::Map => build_map_with_options(scenario, engine.minutes, width, height, &options),
         };
         self.status = match render_png(&scene, width, height, Path::new(path)) {
             Ok(()) => format!("Exported {path} ({width}x{height})"),
@@ -1634,6 +1885,304 @@ impl StkApp {
         }
     }
 
+    fn remember_recent(&mut self, path: &Path) {
+        let text = path.to_string_lossy().to_string();
+        self.recent_projects.retain(|existing| existing != &text);
+        self.recent_projects.insert(0, text);
+        self.recent_projects.truncate(8);
+    }
+
+    fn select_first_satellite(&mut self) {
+        let name = self
+            .engine
+            .lock()
+            .ok()
+            .and_then(|engine| engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone())));
+        self.selected = name;
+    }
+
+    fn new_scenario(&mut self) {
+        let name = self.language.t("file_new").to_string();
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("scenario.new", &json!({"name": name})) {
+            Ok(_) => {
+                self.selected = None;
+                self.dirty = false;
+                self.save_path.clear();
+                self.status = self.language.t("file_new").to_string();
+            }
+            Err(err) => self.status = format!("{}: {err}", self.language.t("file_new")),
+        }
+    }
+
+    fn sample_scenario(&mut self) {
+        let result = {
+            let Ok(mut engine) = self.engine.lock() else {
+                return;
+            };
+            engine.execute("scenario.demo", &Default::default()).or_else(|_| engine.execute("scenario.sample", &Default::default()))
+        };
+        match result {
+            Ok(_) => {
+                self.select_first_satellite();
+                self.dirty = false;
+                self.status = self.language.t("sample").to_string();
+            }
+            Err(err) => self.status = format!("{}: {err}", self.language.t("sample")),
+        }
+    }
+
+    fn open_path(&mut self, path: &std::path::Path) {
+        let result = {
+            let Ok(mut engine) = self.engine.lock() else {
+                return;
+            };
+            engine.execute("scenario.load", &json!({"path": path.to_string_lossy()}))
+        };
+        match result {
+            Ok(_) => {
+                self.select_first_satellite();
+                self.dirty = false;
+                self.save_path = path.to_string_lossy().to_string();
+                self.remember_recent(path);
+                self.status = format!("{} {}", self.language.t("open"), path.display());
+            }
+            Err(err) => self.status = format!("{}: {err}", self.language.t("open")),
+        }
+    }
+
+    fn save_to_path(&mut self, path: &std::path::Path) {
+        let result = {
+            let Ok(mut engine) = self.engine.lock() else {
+                return;
+            };
+            engine.execute("scenario.save", &json!({"path": path.to_string_lossy()}))
+        };
+        match result {
+            Ok(result) => {
+                self.save_path = path.to_string_lossy().to_string();
+                self.remember_recent(path);
+                self.dirty = false;
+                self.status = format!(
+                    "{} {} ({} bytes)",
+                    self.language.t("saved"),
+                    path.display(),
+                    result.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0)
+                );
+            }
+            Err(err) => self.status = format!("{}: {err}", self.language.t("save")),
+        }
+    }
+
+    fn save_current(&mut self) {
+        let path = self.save_path.trim().to_string();
+        if path.is_empty() {
+            self.save_as_dialog();
+        } else {
+            self.save_to_path(std::path::Path::new(&path));
+        }
+    }
+
+    fn open_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("STKCraft", &["stkcraft"]).pick_file() {
+            self.request_file(PendingFile::Open(path));
+        }
+    }
+
+    fn save_as_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("STKCraft", &["stkcraft"]).save_file() {
+            self.request_file(PendingFile::SaveAs(path));
+        }
+    }
+
+    fn request_file(&mut self, action: PendingFile) {
+        self.pending_file = Some(action);
+    }
+
+    fn run_file_action(&mut self, action: PendingFile) {
+        match action {
+            PendingFile::New => self.new_scenario(),
+            PendingFile::Sample => self.sample_scenario(),
+            PendingFile::OpenDialog => self.open_dialog(),
+            PendingFile::Open(path) => self.open_path(&path),
+            PendingFile::Save => self.save_current(),
+            PendingFile::SaveAsDialog => self.save_as_dialog(),
+            PendingFile::SaveAs(path) => self.save_to_path(&path),
+        }
+    }
+
+    fn request_object_action(&mut self, action: ObjectAction) {
+        self.pending_object = Some(action);
+    }
+
+    fn apply_object_action(&mut self, action: ObjectAction) {
+        match action {
+            ObjectAction::Create(kind) => self.create_dialog = Some(CreateDialog::new(kind)),
+            ObjectAction::Rename(name) => {
+                self.rename_new_name = name.clone();
+                self.rename_target = Some(name);
+            }
+            ObjectAction::Delete(name) => {
+                let Ok(mut engine) = self.engine.lock() else {
+                    return;
+                };
+                match engine.execute("object.delete", &json!({"name": name})) {
+                    Ok(_) => {
+                        self.dirty = true;
+                        if self.selected.as_deref() == Some(name.as_str()) {
+                            self.selected = None;
+                        }
+                        self.hidden.remove(&name);
+                        self.status = format!("{} {}", self.language.t("delete"), name);
+                    }
+                    Err(err) => self.status = format!("{}: {err}", self.language.t("delete")),
+                }
+            }
+            ObjectAction::ToggleHidden(name) => {
+                if self.hidden.contains(&name) {
+                    self.hidden.remove(&name);
+                } else {
+                    self.hidden.insert(name);
+                }
+            }
+        }
+    }
+
+    fn apply_create_dialog(&mut self) {
+        let Some(dialog) = self.create_dialog.clone() else {
+            return;
+        };
+        let (id, params) = match dialog.kind {
+            CreateKind::Satellite => ("object.create.satellite", json!({"name": dialog.name, "tle": [dialog.tle1, dialog.tle2]})),
+            CreateKind::Facility => {
+                ("object.create.facility", json!({"name": dialog.name, "lat": dialog.lat, "lon": dialog.lon, "height": dialog.height}))
+            }
+            CreateKind::Target => {
+                ("object.create.target", json!({"name": dialog.name, "lat": dialog.lat, "lon": dialog.lon, "height": dialog.height}))
+            }
+            CreateKind::Sensor => (
+                "object.create.sensor",
+                json!({"name": dialog.name, "parent": dialog.parent, "halfAngleDeg": dialog.half, "azDeg": dialog.az, "elDeg": dialog.el}),
+            ),
+        };
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute(id, &params) {
+            Ok(_) => {
+                self.selected = Some(dialog.name.clone());
+                self.dirty = true;
+                self.create_dialog = None;
+                self.status = format!("{} {}", self.language.t("create"), dialog.name);
+            }
+            Err(err) => self.status = format!("{}: {err}", self.language.t("create_object")),
+        }
+    }
+
+    fn apply_rename(&mut self) {
+        let Some(name) = self.rename_target.clone() else {
+            return;
+        };
+        let new_name = self.rename_new_name.trim().to_string();
+        if new_name.is_empty() {
+            self.status = format!("{}: empty", self.language.t("rename"));
+            return;
+        }
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("object.rename", &json!({"name": name, "newName": new_name})) {
+            Ok(_) => {
+                if self.selected.as_deref() == Some(name.as_str()) {
+                    self.selected = Some(new_name.clone());
+                }
+                self.hidden.remove(&name);
+                self.rename_target = None;
+                self.dirty = true;
+                self.status = format!("{} {}", self.language.t("rename"), new_name);
+            }
+            Err(err) => self.status = format!("{}: {err}", self.language.t("rename")),
+        }
+    }
+
+    fn draw_welcome(&mut self, ui: &mut egui::Ui) {
+        let mut new_clicked = false;
+        let mut open_clicked = false;
+        let mut sample_clicked = false;
+        let mut open_recent: Option<String> = None;
+        ui.add_space(24.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(230.0);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
+                icons::brand(ui.painter(), rect, Color32::from_rgb(120, 190, 240));
+                ui.add_space(8.0);
+                ui.heading(egui::RichText::new("STKCraft").size(30.0));
+                ui.label(egui::RichText::new(self.language.t("brand_tagline")).size(13.0).color(Color32::from_rgb(150, 175, 200)));
+            });
+            ui.add_space(28.0);
+            ui.vertical(|ui| {
+                ui.heading(egui::RichText::new(self.language.t("welcome_title")).size(24.0));
+                ui.label(self.language.t("welcome_hint"));
+                ui.add_space(12.0);
+                ui.horizontal_top(|ui| {
+                    let cards = [
+                        ("new", "new_tagline", icons::Icon::Add, &mut new_clicked),
+                        ("open", "open_tagline", icons::Icon::Facility, &mut open_clicked),
+                        ("sample", "sample_tagline", icons::Icon::Satellite, &mut sample_clicked),
+                    ];
+                    for (title_key, desc_key, icon, clicked) in cards {
+                        egui::Frame::group(ui.style()).inner_margin(12.0).show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(150.0);
+                                icons::show(ui, icon, 26.0, Color32::from_rgb(130, 190, 235));
+                                ui.add_space(4.0);
+                                ui.heading(egui::RichText::new(self.language.t(title_key)).size(18.0));
+                                ui.label(egui::RichText::new(self.language.t(desc_key)).small().color(Color32::from_rgb(150, 175, 200)));
+                                ui.add_space(4.0);
+                                if ui.button(self.language.t(title_key)).clicked() {
+                                    *clicked = true;
+                                }
+                            });
+                        });
+                    }
+                });
+            });
+            ui.add_space(28.0);
+            ui.vertical(|ui| {
+                ui.set_width(210.0);
+                ui.label(egui::RichText::new(self.language.t("capabilities")).strong());
+                for cap in ["cap_ccsds", "cap_spice", "cap_access", "cap_ai"] {
+                    ui.label(format!("· {}", self.language.t(cap)));
+                }
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(self.language.t("recent")).strong());
+                if self.recent_projects.is_empty() {
+                    ui.label(egui::RichText::new("—").weak());
+                }
+                for path in self.recent_projects.clone().into_iter().take(5) {
+                    if ui.link(path.clone()).clicked() {
+                        open_recent = Some(path);
+                    }
+                }
+            });
+        });
+        if new_clicked {
+            self.request_file(PendingFile::New);
+        }
+        if open_clicked {
+            self.request_file(PendingFile::OpenDialog);
+        }
+        if sample_clicked {
+            self.request_file(PendingFile::Sample);
+        }
+        if let Some(path) = open_recent {
+            self.request_file(PendingFile::Open(Path::new(&path).to_path_buf()));
+        }
+    }
+
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::drag());
@@ -1659,17 +2208,35 @@ impl StkApp {
             return;
         };
         let Some(scenario) = &engine.scenario else {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "No scenario loaded", FontId::proportional(18.0), Color32::from_rgb(160, 180, 200));
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                self.language.t("no_scenario"),
+                FontId::proportional(18.0),
+                Color32::from_rgb(160, 180, 200),
+            );
             return;
         };
+        let mut filtered: Option<Scenario> = None;
+        if !self.hidden.is_empty() {
+            let mut visible = scenario.clone();
+            for name in &self.hidden {
+                let _ = visible.remove_object(name);
+            }
+            filtered = Some(visible);
+        }
+        let scenario: &Scenario = filtered.as_ref().map_or(scenario, |visible| visible);
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
         let overlay = self.access_overlay();
+        let options =
+            SceneOptions { selected: self.selected.clone(), label_avoidance: true, scale_and_axes: true, frame_selected: self.frame_selected };
+        self.frame_selected = false;
         let scene = match self.view {
             View::Globe => {
-                build_scene_with_access(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, overlay.as_ref(), width, height)
+                build_scene_with_options(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, &options, width, height)
             }
-            View::Map => build_map_with_access(scenario, engine.minutes, width, height, overlay.as_ref()),
+            View::Map => build_map_with_options(scenario, engine.minutes, width, height, &options),
         };
         self.notes = scene.notes.clone();
         for star in &scene.stars {
@@ -1710,6 +2277,32 @@ impl StkApp {
                 Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
             );
         }
+        if let Some(access) = overlay.as_ref().filter(|access| access.active_at(engine.minutes)) {
+            let from = match self.view {
+                View::Globe => {
+                    object_screen_position_in_frame(scenario, &access.from, engine.minutes, self.camera, self.display_frame, width, height)
+                }
+                View::Map => map_object_position(scenario, &access.from, engine.minutes, width, height),
+            };
+            let to = match self.view {
+                View::Globe => object_screen_position_in_frame(scenario, &access.to, engine.minutes, self.camera, self.display_frame, width, height),
+                View::Map => map_object_position(scenario, &access.to, engine.minutes, width, height),
+            };
+            if let (Some(from), Some(to)) = (from, to) {
+                let color = Color32::from_rgb(access.color[0], access.color[1], access.color[2]);
+                painter.line_segment(
+                    [egui::pos2(rect.min.x + from.0, rect.min.y + from.1), egui::pos2(rect.min.x + to.0, rect.min.y + to.1)],
+                    Stroke::new(2.0, color),
+                );
+                painter.text(
+                    egui::pos2(rect.min.x + 0.5 * (from.0 + to.0) + 6.0, rect.min.y + 0.5 * (from.1 + to.1) - 6.0),
+                    Align2::LEFT_BOTTOM,
+                    "ACCESS",
+                    FontId::proportional(11.0),
+                    color,
+                );
+            }
+        }
         if let Some(name) = self.selected.as_deref() {
             let position = match self.view {
                 View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
@@ -1721,12 +2314,9 @@ impl StkApp {
         }
         if self.view == View::Globe {
             painter.text(
-                egui::pos2(rect.left() + 12.0, rect.bottom() - 8.0),
-                Align2::LEFT_BOTTOM,
-                format!(
-                    "drag to orbit · right-drag/scroll to pan/zoom  yaw {:.2}  pitch {:.2}  zoom {:.2}",
-                    self.camera.yaw, self.camera.pitch, self.camera.zoom
-                ),
+                egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
+                Align2::RIGHT_BOTTOM,
+                self.language.t("canvas_hint"),
                 FontId::proportional(11.0),
                 Color32::from_rgb(110, 135, 160),
             );
@@ -1764,25 +2354,74 @@ impl StkApp {
                 ui.label(
                     egui::RichText::new(format!(
                         "{} ({})",
-                        kind_label(row.kind),
+                        kind_label(self.language, row.kind),
                         rows.iter().filter(|candidate| candidate.depth == 0 && candidate.kind == row.kind).count()
                     ))
                     .strong(),
                 );
             }
+            let name = row.name.clone();
+            let hidden = self.hidden.contains(&name);
+            let mut context_action: Option<ObjectAction> = None;
+            let mut toggle = false;
             ui.horizontal(|ui| {
                 ui.add_space(16.0 * row.depth as f32);
+                let eye = if hidden { icons::Icon::EyeOff } else { icons::Icon::Eye };
+                if icons::button(ui, eye, 16.0, self.language.t(if hidden { "show" } else { "hide" })).clicked() {
+                    toggle = true;
+                }
                 let color = Color32::from_rgb(kind_color(row.kind)[0], kind_color(row.kind)[1], kind_color(row.kind)[2]);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, color);
+                icons::show(ui, icons::kind_icon(row.kind), 16.0, color);
                 let label = match row.propagator {
                     Some(propagator) => format!("{} [{}]", row.name, propagator.as_str()),
                     None => row.name.clone(),
                 };
-                if ui.selectable_label(self.selected.as_deref() == Some(row.name.as_str()), label).clicked() {
-                    self.selected = Some(row.name.clone());
+                let text = if hidden { egui::RichText::new(label).weak() } else { egui::RichText::new(label) };
+                let response = ui.selectable_label(self.selected.as_deref() == Some(name.as_str()), text);
+                if response.clicked() {
+                    self.selected = Some(name.clone());
                 }
+                response.context_menu(|ui| {
+                    if ui.button(self.language.t("create_satellite")).clicked() {
+                        context_action = Some(ObjectAction::Create(CreateKind::Satellite));
+                        ui.close();
+                    }
+                    if ui.button(self.language.t("create_facility")).clicked() {
+                        context_action = Some(ObjectAction::Create(CreateKind::Facility));
+                        ui.close();
+                    }
+                    if ui.button(self.language.t("create_target")).clicked() {
+                        context_action = Some(ObjectAction::Create(CreateKind::Target));
+                        ui.close();
+                    }
+                    if ui.button(self.language.t("create_sensor")).clicked() {
+                        context_action = Some(ObjectAction::Create(CreateKind::Sensor));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button(self.language.t("rename")).clicked() {
+                        context_action = Some(ObjectAction::Rename(name.clone()));
+                        ui.close();
+                    }
+                    if ui.button(self.language.t("delete")).clicked() {
+                        context_action = Some(ObjectAction::Delete(name.clone()));
+                        ui.close();
+                    }
+                    if ui.button(self.language.t(if hidden { "show" } else { "hide" })).clicked() {
+                        context_action = Some(ObjectAction::ToggleHidden(name.clone()));
+                        ui.close();
+                    }
+                });
             });
+            if toggle {
+                self.hidden.remove(&name);
+                if !hidden {
+                    self.hidden.insert(name.clone());
+                }
+            }
+            if let Some(action) = context_action {
+                self.pending_object = Some(action);
+            }
         }
     }
 
@@ -1795,15 +2434,54 @@ impl StkApp {
             ui.label("No scenario loaded");
             return;
         };
+        egui::CollapsingHeader::new(self.language.t("scenario_props")).default_open(false).show(ui, |ui| {
+            ui.label(format!("{}: {}", self.language.t("name"), scenario.name));
+            ui.label(format!("{}: {}", self.language.t("clock"), format_clock(scenario, engine_tai(&engine))));
+            ui.label(format!("{}: {}", self.language.t("start"), scenario.start.0));
+            ui.label(format!("{}: {:.1} min", self.language.t("duration"), (scenario.stop.0 - scenario.start.0) / 60.0));
+            ui.label(format!("{}: {}", self.language.t("central_body"), self.central_body.as_str()));
+            ui.label(format!("{}: {}", self.language.t("display_frame"), self.display_frame.as_str()));
+            ui.label(format!(
+                "{}: {}  {}: {}",
+                self.language.t("units_label"),
+                scenario.display.length_unit.symbol(),
+                self.language.t("time_label"),
+                scenario.display.time_format.as_str()
+            ));
+            ui.label(format!("{}: {} v{}", self.language.t("policy"), scenario.policy_id, scenario.policy_version));
+            for note in &self.notes {
+                ui.colored_label(Color32::from_rgb(220, 175, 120), note);
+            }
+        });
+        ui.separator();
         let Some(name) = self.selected.clone() else {
-            ui.label("Select an object in the tree or legend");
+            ui.label(egui::RichText::new(self.language.t("empty_hint")).color(Color32::from_rgb(150, 175, 200)));
+            let add_label = self.language.t("add");
+            ui.menu_button(add_label, |ui| {
+                if ui.button(self.language.t("create_satellite")).clicked() {
+                    self.pending_object = Some(ObjectAction::Create(CreateKind::Satellite));
+                    ui.close();
+                }
+                if ui.button(self.language.t("create_facility")).clicked() {
+                    self.pending_object = Some(ObjectAction::Create(CreateKind::Facility));
+                    ui.close();
+                }
+                if ui.button(self.language.t("create_target")).clicked() {
+                    self.pending_object = Some(ObjectAction::Create(CreateKind::Target));
+                    ui.close();
+                }
+                if ui.button(self.language.t("create_sensor")).clicked() {
+                    self.pending_object = Some(ObjectAction::Create(CreateKind::Sensor));
+                    ui.close();
+                }
+            });
             return;
         };
         let Some(object) = scenario.object(&name) else {
             ui.label("Selected object is gone");
             return;
         };
-        ui.label(egui::RichText::new(format!("{}  ({})", object.name(), object.kind().as_str())).strong());
+        ui.label(egui::RichText::new(format!("{}  ({})", object.name(), kind_text(self.language, object.kind()))).strong());
         ui.separator();
         if self.edit_for.as_deref() != Some(object.name()) {
             self.edit_for = Some(object.name().to_string());
@@ -1850,16 +2528,16 @@ impl StkApp {
         match object {
             ObjectRef::Satellite(satellite) => {
                 let orbit = satellite.orbit_summary();
-                ui.label(format!("inclination: {:.3} deg", orbit.inclination_deg));
-                ui.label(format!("RAAN: {:.3} deg", orbit.raan_deg));
-                ui.label(format!("eccentricity: {:.6}", orbit.eccentricity));
-                ui.label(format!("period: {:.3} min", orbit.period_minutes));
-                ui.label(format!("semi-major axis: {}", format_length(scenario, orbit.semi_major_axis_km)));
+                ui.label(format!("{}: {:.3} deg", self.language.t("inclination"), orbit.inclination_deg));
+                ui.label(format!("{}: {:.3} deg", self.language.t("raan"), orbit.raan_deg));
+                ui.label(format!("{}: {:.6}", self.language.t("eccentricity"), orbit.eccentricity));
+                ui.label(format!("{}: {:.3} min", self.language.t("period"), orbit.period_minutes));
+                ui.label(format!("{}: {}", self.language.t("semi_major"), format_length(scenario, orbit.semi_major_axis_km)));
                 if let Ok(position) = scenario.state_eci(&satellite.name, engine.minutes) {
-                    ui.label(format!("|r|: {}", format_length(scenario, position.norm())));
+                    ui.label(format!("{}: {}", self.language.t("radius"), format_length(scenario, position.norm())));
                 }
                 ui.separator();
-                ui.label(format!("propagator: {}", satellite.propagator.as_str()));
+                ui.label(format!("{}: {}", self.language.t("propagator"), satellite.propagator.as_str()));
                 let mut propagator = satellite.propagator;
                 egui::ComboBox::from_id_salt("propagator").selected_text(propagator.as_str()).show_ui(ui, |ui| {
                     for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
@@ -1875,7 +2553,7 @@ impl StkApp {
                         hpop.gravity_degree, hpop.drag, hpop.srp, hpop.third_body, hpop.step_seconds
                     )),
                     None if satellite.propagator == Propagator::Hpop => ui.label("HPOP: defaults (degree 8, step 60 s)"),
-                    None => ui.label("HPOP: not configured"),
+                    None => ui.label(self.language.t("hpop_none")),
                 };
             }
             ObjectRef::Facility(facility) => {
@@ -1970,24 +2648,6 @@ impl StkApp {
                 }
             }
         }
-        ui.separator();
-        ui.label(format!("policy: {} v{}", scenario.policy_id, scenario.policy_version));
-        ui.label(format!("unit: {}", scenario.display.length_unit.symbol()));
-        ui.label(format!("time format: {}", scenario.display.time_format.as_str()));
-        ui.label(format!("clock: {}", format_clock(scenario, engine_tai(&engine))));
-        ui.separator();
-        ui.label(format!("central body: {}", self.central_body.as_str()));
-        ui.label(format!("display frame: {}", self.display_frame.as_str()));
-        if let Some(engine_body) = &self.engine_central_body {
-            ui.label(format!("engine central body: {engine_body}"));
-        }
-        if let Some(engine_frame) = &self.engine_display_frame {
-            ui.label(format!("engine display frame: {engine_frame}"));
-        }
-        ui.label(&self.eop_summary);
-        for note in &self.notes {
-            ui.colored_label(Color32::from_rgb(220, 175, 120), note);
-        }
     }
 
     fn draw_legend(&mut self, ui: &mut egui::Ui) {
@@ -1999,7 +2659,7 @@ impl StkApp {
             return;
         };
         for kind in [ObjectKind::Satellite, ObjectKind::Facility, ObjectKind::Target, ObjectKind::Sensor] {
-            ui.label(egui::RichText::new(kind_label(kind)).strong());
+            ui.label(egui::RichText::new(kind_label(self.language, kind)).strong());
             let names: Vec<(String, [u8; 3])> = match kind {
                 ObjectKind::Satellite => scenario.satellites.iter().map(|object| (object.name.clone(), object.color)).collect(),
                 ObjectKind::Facility => scenario.facilities.iter().map(|object| (object.name.clone(), object.color)).collect(),
@@ -2007,7 +2667,7 @@ impl StkApp {
                 ObjectKind::Sensor => scenario.sensors.iter().map(|object| (object.name.clone(), object.color)).collect(),
             };
             if names.is_empty() {
-                ui.label(egui::RichText::new("  (none)").weak());
+                ui.label(egui::RichText::new(format!("  {}", self.language.t("none"))).weak());
             }
             for (name, color) in names {
                 ui.horizontal(|ui| {
@@ -2024,22 +2684,460 @@ impl StkApp {
 
 impl StkApp {
     /// Draw the whole shell into a root Ui (also used by the headless test).
+    fn draw_menubar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("STKCraft");
+            let file = self.language.t("file");
+            ui.menu_button(file, |ui| {
+                if ui.button(format!("{}\tCtrl+N", self.language.t("new"))).clicked() {
+                    self.request_file(PendingFile::New);
+                    ui.close();
+                }
+                if ui.button(format!("{}\tCtrl+O", self.language.t("open"))).clicked() {
+                    self.request_file(PendingFile::OpenDialog);
+                    ui.close();
+                }
+                if ui.button(format!("{}\tCtrl+S", self.language.t("save"))).clicked() {
+                    self.request_file(PendingFile::Save);
+                    ui.close();
+                }
+                if ui.button(self.language.t("save_as")).clicked() {
+                    self.request_file(PendingFile::SaveAsDialog);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(self.language.t("sample")).clicked() {
+                    self.request_file(PendingFile::Sample);
+                    ui.close();
+                }
+                if ui.button(self.language.t("import_sc")).clicked() {
+                    self.active_tab = RightTab::Tools;
+                    ui.close();
+                }
+            });
+            let edit = self.language.t("edit");
+            ui.menu_button(edit, |ui| {
+                if ui.button("Undo\tCtrl+Z").clicked() {
+                    self.undo();
+                    ui.close();
+                }
+                if ui.button("Redo\tCtrl+Y").clicked() {
+                    self.redo();
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(format!("{}\tF2", self.language.t("rename"))).clicked() {
+                    if let Some(name) = self.selected.clone() {
+                        self.request_object_action(ObjectAction::Rename(name));
+                    }
+                    ui.close();
+                }
+                if ui.button(format!("{}\tDel", self.language.t("delete"))).clicked() {
+                    if let Some(name) = self.selected.clone() {
+                        self.request_object_action(ObjectAction::Delete(name));
+                    }
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Command palette\tCtrl+K").clicked() {
+                    self.palette_open = true;
+                    ui.close();
+                }
+            });
+            let view = self.language.t("view");
+            ui.menu_button(view, |ui| {
+                ui.selectable_value(&mut self.view, View::Globe, self.language.t("globe"));
+                ui.selectable_value(&mut self.view, View::Map, self.language.t("map"));
+                ui.separator();
+                for preset in [ViewPreset::Inertial, ViewPreset::EarthFixed, ViewPreset::TopDown] {
+                    if ui.button(preset.as_str()).clicked() {
+                        self.apply_preset(preset);
+                        ui.close();
+                    }
+                }
+                if ui.button(self.language.t("reset_camera")).clicked() {
+                    self.camera.reset();
+                    ui.close();
+                }
+                if ui.add_enabled(self.selected.is_some(), egui::Button::new(self.language.t("frame_selected"))).clicked() {
+                    self.frame_selected = true;
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(self.language.t("zoom_in")).clicked() {
+                    self.camera.zoom_by(0.2);
+                }
+                if ui.button(self.language.t("zoom_out")).clicked() {
+                    self.camera.zoom_by(-0.2);
+                }
+                ui.separator();
+                let mut language = self.language;
+                for candidate in Language::ALL {
+                    ui.selectable_value(&mut language, candidate, candidate.as_str());
+                }
+                self.language = language;
+            });
+            let scenario = self.language.t("scenario");
+            ui.menu_button(scenario, |ui| {
+                if ui.button(format!("{}\tCtrl+N", self.language.t("create_satellite"))).clicked() {
+                    self.request_object_action(ObjectAction::Create(CreateKind::Satellite));
+                    ui.close();
+                }
+                if ui.button(self.language.t("create_facility")).clicked() {
+                    self.request_object_action(ObjectAction::Create(CreateKind::Facility));
+                    ui.close();
+                }
+                if ui.button(self.language.t("create_target")).clicked() {
+                    self.request_object_action(ObjectAction::Create(CreateKind::Target));
+                    ui.close();
+                }
+                if ui.button(self.language.t("create_sensor")).clicked() {
+                    self.request_object_action(ObjectAction::Create(CreateKind::Sensor));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(self.language.t("scenario_props")).clicked() {
+                    self.active_tab = RightTab::Properties;
+                    ui.close();
+                }
+                if ui.button(self.language.t("sample")).clicked() {
+                    self.request_file(PendingFile::Sample);
+                    ui.close();
+                }
+            });
+            let tools = self.language.t("tools");
+            ui.menu_button(tools, |ui| {
+                ui.selectable_value(&mut self.active_tab, RightTab::Access, self.language.t("access_tab"));
+                ui.selectable_value(&mut self.active_tab, RightTab::Report, self.language.t("report_tab"));
+                ui.selectable_value(&mut self.active_tab, RightTab::Tools, self.language.t("tools_tab"));
+                ui.separator();
+                if ui.button(self.language.t("import_sc")).clicked() {
+                    self.active_tab = RightTab::Tools;
+                    ui.close();
+                }
+                if ui.button(self.language.t("kernels")).clicked() {
+                    self.active_tab = RightTab::Tools;
+                    ui.close();
+                }
+                if ui.button(self.language.t("ai")).clicked() {
+                    self.active_tab = RightTab::Tools;
+                    ui.close();
+                }
+                if ui.button(self.language.t("standards")).clicked() {
+                    self.active_tab = RightTab::Tools;
+                    ui.close();
+                }
+                if ui.button(self.language.t("knowledge")).clicked() {
+                    self.active_tab = RightTab::Tools;
+                    ui.close();
+                }
+                ui.separator();
+                ui.menu_button(self.language.t("units"), |ui| {
+                    for unit in [LengthUnit::Km, LengthUnit::Mi, LengthUnit::Nm] {
+                        if ui.button(unit.symbol()).clicked() {
+                            self.set_unit(unit);
+                            ui.close();
+                        }
+                    }
+                });
+                ui.menu_button(self.language.t("time"), |ui| {
+                    for format in [TimeFormat::Iso, TimeFormat::UtcG, TimeFormat::Jd, TimeFormat::Mjd] {
+                        if ui.button(format.as_str()).clicked() {
+                            self.set_time_format(format);
+                            ui.close();
+                        }
+                    }
+                });
+                if ui.button(format!("{}\tCtrl+Shift+P", self.language.t("command_palette"))).clicked() {
+                    self.palette_open = true;
+                    ui.close();
+                }
+                if ui.button(self.language.t("export_png")).clicked() {
+                    self.pending_export_png = true;
+                    ui.close();
+                }
+            });
+            let help = self.language.t("help");
+            ui.menu_button(help, |ui| {
+                if ui.button(format!("{}\tF1", self.language.t("shortcuts"))).clicked() {
+                    self.shortcuts_open = true;
+                    ui.close();
+                }
+                if ui.button(self.language.t("about")).clicked() {
+                    self.about_open = true;
+                    ui.close();
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.dirty {
+                    ui.colored_label(Color32::from_rgb(235, 180, 90), format!("● {}", self.language.t("dirty")));
+                }
+                let mut language = self.language;
+                egui::ComboBox::from_id_salt("menubar-language").selected_text(language.as_str()).show_ui(ui, |ui| {
+                    for candidate in Language::ALL {
+                        ui.selectable_value(&mut language, candidate, candidate.as_str());
+                    }
+                });
+                self.language = language;
+                ui.label(self.language.t("language"));
+            });
+        });
+    }
+
+    #[allow(deprecated)]
+    fn draw_forced_file_menu(&mut self, ctx: &egui::Context) {
+        let mut action: Option<PendingFile> = None;
+        egui::Area::new(egui::Id::new("forced-file-menu")).fixed_pos(egui::pos2(84.0, 28.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(230.0);
+                for (label_key, pending) in [
+                    ("new", PendingFile::New),
+                    ("open", PendingFile::OpenDialog),
+                    ("save", PendingFile::Save),
+                    ("save_as", PendingFile::SaveAsDialog),
+                    ("sample", PendingFile::Sample),
+                ] {
+                    if ui.button(self.language.t(label_key)).clicked() {
+                        action = Some(pending);
+                    }
+                }
+                ui.separator();
+                if ui.button(self.language.t("import_sc")).clicked() {
+                    self.active_tab = RightTab::Tools;
+                }
+            });
+        });
+        if let Some(action) = action {
+            self.pending_file = Some(action);
+            self.force_file_menu = false;
+        }
+    }
+
+    fn draw_create_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.create_dialog.clone() else {
+            return;
+        };
+        let title = self.language.t("create_object").to_string();
+        let create = self.language.t("create").to_string();
+        let cancel = self.language.t("cancel").to_string();
+        let mut apply = false;
+        let mut close = false;
+        let parents: Vec<String> = self
+            .engine
+            .lock()
+            .map(|engine| {
+                engine
+                    .scenario
+                    .as_ref()
+                    .map(|scenario| {
+                        scenario
+                            .facilities
+                            .iter()
+                            .map(|object| object.name.clone())
+                            .chain(scenario.satellites.iter().map(|object| object.name.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        egui::Window::new(title).collapsible(false).resizable(true).default_width(560.0).default_pos(egui::pos2(330.0, 120.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("name"));
+                ui.text_edit_singleline(&mut dialog.name);
+            });
+            match dialog.kind {
+                CreateKind::Satellite => {
+                    ui.label(self.language.t("tle1"));
+                    ui.text_edit_singleline(&mut dialog.tle1);
+                    ui.label(self.language.t("tle2"));
+                    ui.text_edit_singleline(&mut dialog.tle2);
+                }
+                CreateKind::Facility | CreateKind::Target => {
+                    ui.horizontal(|ui| {
+                        ui.label(self.language.t("latitude"));
+                        ui.add(egui::DragValue::new(&mut dialog.lat).speed(0.01));
+                        ui.label(self.language.t("longitude"));
+                        ui.add(egui::DragValue::new(&mut dialog.lon).speed(0.01));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(self.language.t("height"));
+                        ui.add(egui::DragValue::new(&mut dialog.height).speed(0.01));
+                    });
+                }
+                CreateKind::Sensor => {
+                    ui.horizontal(|ui| {
+                        ui.label(self.language.t("parent"));
+                        egui::ComboBox::from_id_salt("sensor-parent").selected_text(dialog.parent.clone()).show_ui(ui, |ui| {
+                            for parent in &parents {
+                                ui.selectable_value(&mut dialog.parent, parent.clone(), parent);
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(self.language.t("half_angle"));
+                        ui.add(egui::DragValue::new(&mut dialog.half).speed(0.1));
+                        ui.label(self.language.t("azimuth"));
+                        ui.add(egui::DragValue::new(&mut dialog.az).speed(0.1));
+                        ui.label(self.language.t("elevation"));
+                        ui.add(egui::DragValue::new(&mut dialog.el).speed(0.1));
+                    });
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(create).clicked() {
+                    apply = true;
+                }
+                if ui.button(cancel).clicked() {
+                    close = true;
+                }
+            });
+        });
+        self.create_dialog = Some(dialog);
+        if close {
+            self.create_dialog = None;
+        }
+        if apply {
+            self.apply_create_dialog();
+        }
+    }
+
+    fn draw_rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some(_target) = self.rename_target.clone() else {
+            return;
+        };
+        let title = self.language.t("rename_object").to_string();
+        let rename = self.language.t("rename").to_string();
+        let cancel = self.language.t("cancel").to_string();
+        let mut apply = false;
+        let mut close = false;
+        egui::Window::new(title).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(self.language.t("name"));
+                ui.text_edit_singleline(&mut self.rename_new_name);
+            });
+            ui.horizontal(|ui| {
+                if ui.button(rename).clicked() {
+                    apply = true;
+                }
+                if ui.button(cancel).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            self.rename_target = None;
+        }
+        if apply {
+            self.apply_rename();
+        }
+    }
+
+    fn draw_confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.confirm_discard.clone() else {
+            return;
+        };
+        let title = self.language.t("unsaved").to_string();
+        let hint = self.language.t("unsaved_hint").to_string();
+        let save = self.language.t("save").to_string();
+        let discard = self.language.t("discard").to_string();
+        let cancel = self.language.t("cancel").to_string();
+        let mut chosen: Option<&str> = None;
+        egui::Window::new(title).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(hint);
+            ui.horizontal(|ui| {
+                if ui.button(save).clicked() {
+                    chosen = Some("save");
+                }
+                if ui.button(discard).clicked() {
+                    chosen = Some("discard");
+                }
+                if ui.button(cancel).clicked() {
+                    chosen = Some("cancel");
+                }
+            });
+        });
+        match chosen {
+            Some("save") => {
+                self.save_current();
+                if !self.dirty {
+                    self.confirm_discard = None;
+                    self.run_file_action(action);
+                }
+            }
+            Some("discard") => {
+                self.confirm_discard = None;
+                self.run_file_action(action);
+            }
+            Some("cancel") => self.confirm_discard = None,
+            Some(_) => {}
+            None => {}
+        }
+    }
+
+    fn draw_shortcuts(&mut self, ctx: &egui::Context) {
+        if !self.shortcuts_open {
+            return;
+        }
+        let title = self.language.t("shortcuts").to_string();
+        let close = self.language.t("close").to_string();
+        let lines = [
+            "Ctrl+N  New scenario",
+            "Ctrl+O  Open scenario",
+            "Ctrl+S  Save scenario",
+            "Ctrl+Z / Ctrl+Y  Undo / Redo",
+            "Ctrl+K  Command palette",
+            "F2  Rename selected",
+            "Del  Delete selected",
+            "Space  Play / Pause",
+            "F1  Shortcuts",
+        ];
+        let mut open = true;
+        egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            for line in lines {
+                ui.label(line);
+            }
+            ui.separator();
+            if ui.button(close).clicked() {
+                self.shortcuts_open = false;
+            }
+        });
+        if !open {
+            self.shortcuts_open = false;
+        }
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.sync_engine_display();
         if self.playing {
-            let dt = ui.ctx().input(|i| i.stable_dt) as f64;
+            let dt = ui.ctx().input(|input| input.stable_dt) as f64;
             self.advance(dt);
             ui.ctx().request_repaint();
         }
         let wants_keyboard = ui.ctx().egui_wants_keyboard_input();
-        let (undo_key, redo_key, redo_shift_key) = ui.ctx().input(|i| {
-            let ctrl = i.modifiers.command || i.modifiers.ctrl;
+        let (ctrl, undo_key, redo_key, redo_shift_key, palette_key, save_key, open_key, new_key) = ui.ctx().input(|input| {
+            let ctrl = input.modifiers.command || input.modifiers.ctrl;
             (
-                ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
-                ctrl && i.key_pressed(egui::Key::Y),
-                ctrl && i.modifiers.shift && i.key_pressed(egui::Key::Z),
+                ctrl,
+                ctrl && !input.modifiers.shift && input.key_pressed(egui::Key::Z),
+                ctrl && input.key_pressed(egui::Key::Y),
+                ctrl && input.modifiers.shift && input.key_pressed(egui::Key::Z),
+                ctrl && input.key_pressed(egui::Key::K),
+                ctrl && input.key_pressed(egui::Key::S),
+                ctrl && input.key_pressed(egui::Key::O),
+                ctrl && input.key_pressed(egui::Key::N),
             )
         });
+        if palette_key {
+            self.palette_open = !self.palette_open;
+        }
+        if ui.ctx().input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.palette_open = false;
+            self.about_open = false;
+            self.shortcuts_open = false;
+            self.create_dialog = None;
+            self.rename_target = None;
+        }
         if !wants_keyboard {
             if undo_key {
                 self.undo();
@@ -2047,32 +3145,49 @@ impl StkApp {
             if redo_key || redo_shift_key {
                 self.redo();
             }
+            if new_key {
+                self.request_file(PendingFile::New);
+            }
+            if open_key {
+                self.request_file(PendingFile::OpenDialog);
+            }
+            if save_key {
+                self.request_file(PendingFile::Save);
+            }
+            if ui.ctx().input(|input| input.key_pressed(egui::Key::F2)) {
+                if let Some(name) = self.selected.clone() {
+                    self.request_object_action(ObjectAction::Rename(name));
+                }
+            }
+            if ui.ctx().input(|input| input.key_pressed(egui::Key::Delete)) {
+                if let Some(name) = self.selected.clone() {
+                    self.request_object_action(ObjectAction::Delete(name));
+                }
+            }
+            if ui.ctx().input(|input| input.key_pressed(egui::Key::Space)) {
+                self.playing = !self.playing;
+            }
+            if ui.ctx().input(|input| input.key_pressed(egui::Key::F1)) {
+                self.shortcuts_open = true;
+            }
         }
-        let (palette_key, escape_key) = ui.ctx().input(|input| {
-            let ctrl = input.modifiers.command || input.modifiers.ctrl;
-            (ctrl && input.key_pressed(egui::Key::K), input.key_pressed(egui::Key::Escape))
-        });
-        if palette_key {
-            self.palette_open = !self.palette_open;
-        }
-        if escape_key {
-            self.palette_open = false;
-            self.about_open = false;
-        }
-        let (range, can_undo, can_redo) = {
+        let (range, can_undo, can_redo, has_scenario) = {
             let Ok(engine) = self.engine.lock() else {
                 return;
             };
             let range = engine.scenario.as_ref().map(time_range).unwrap_or((0.0, 1.0));
-            (range, engine.can_undo(), engine.can_redo())
+            (range, engine.can_undo(), engine.can_redo(), engine.scenario.is_some())
         };
+        let _ = ctrl;
 
-        egui::Panel::top("top").show(ui, |ui| {
+        egui::Panel::top("menubar").show(ui, |ui| {
+            self.draw_menubar(ui);
+        });
+
+        egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("STKCraft");
-                ui.separator();
-                let play_key = if self.playing { "pause" } else { "play" };
-                if ui.button(self.language.t(play_key)).clicked() {
+                let (play_icon, play_key) = if self.playing { (icons::Icon::Pause, "pause") } else { (icons::Icon::Play, "play") };
+                if icons::button(ui, play_icon, 18.0, self.language.t(play_key)).clicked() {
                     self.playing = !self.playing;
                 }
                 if ui.button(self.language.t("reset_time")).clicked() {
@@ -2081,73 +3196,31 @@ impl StkApp {
                     }
                 }
                 ui.separator();
+                let add_label = self.language.t("add");
+                ui.menu_button(add_label, |ui| {
+                    if ui.button(self.language.t("create_satellite")).clicked() {
+                        self.request_object_action(ObjectAction::Create(CreateKind::Satellite));
+                        ui.close();
+                    }
+                    if ui.button(self.language.t("create_facility")).clicked() {
+                        self.request_object_action(ObjectAction::Create(CreateKind::Facility));
+                        ui.close();
+                    }
+                    if ui.button(self.language.t("create_target")).clicked() {
+                        self.request_object_action(ObjectAction::Create(CreateKind::Target));
+                        ui.close();
+                    }
+                    if ui.button(self.language.t("create_sensor")).clicked() {
+                        self.request_object_action(ObjectAction::Create(CreateKind::Sensor));
+                        ui.close();
+                    }
+                });
+                ui.separator();
                 ui.selectable_value(&mut self.view, View::Globe, self.language.t("globe"));
                 ui.selectable_value(&mut self.view, View::Map, self.language.t("map"));
-                if self.view == View::Globe && ui.button(self.language.t("reset_camera")).clicked() {
-                    self.camera.reset();
-                }
-                if ui.button(self.language.t("zoom_out")).clicked() {
-                    self.camera.zoom_by(-0.2);
-                }
-                if ui.button(self.language.t("zoom_in")).clicked() {
-                    self.camera.zoom_by(0.2);
-                }
                 ui.separator();
-                if ui.button(ViewPreset::Inertial.as_str()).clicked() {
-                    self.apply_preset(ViewPreset::Inertial);
-                }
-                if ui.button(ViewPreset::EarthFixed.as_str()).clicked() {
-                    self.apply_preset(ViewPreset::EarthFixed);
-                }
-                if ui.button(ViewPreset::TopDown.as_str()).clicked() {
-                    self.apply_preset(ViewPreset::TopDown);
-                }
-                if ui.button(self.language.t("export_png")).clicked() {
-                    self.pending_export_png = true;
-                }
-                if ui.button(self.language.t("command_palette")).clicked() {
-                    self.palette_open = true;
-                }
-                if ui.button(self.language.t("about")).clicked() {
-                    self.about_open = true;
-                }
-                ui.label(self.language.t("language"));
-                let mut language = self.language;
-                egui::ComboBox::from_id_salt("language").selected_text(language.as_str()).show_ui(ui, |ui| {
-                    for candidate in Language::ALL {
-                        ui.selectable_value(&mut language, candidate, candidate.as_str());
-                    }
-                });
-                self.language = language;
-                ui.separator();
-                ui.menu_button("Edit", |ui| {
-                    if ui.add_enabled(can_undo, egui::Button::new("Undo")).clicked() {
-                        self.undo();
-                        ui.close();
-                    }
-                    if ui.add_enabled(can_redo, egui::Button::new("Redo")).clicked() {
-                        self.redo();
-                        ui.close();
-                    }
-                });
-                if ui.add_enabled(can_undo, egui::Button::new("Undo")).clicked() {
-                    self.undo();
-                }
-                if ui.add_enabled(can_redo, egui::Button::new("Redo")).clicked() {
-                    self.redo();
-                }
-                ui.separator();
-                if let Ok(engine) = self.engine.lock() {
-                    if let Some(scenario) = &engine.scenario {
-                        ui.label(format_clock(scenario, engine_tai(&engine)));
-                    }
-                    ui.label(format!("{:.1} min", engine.minutes));
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(self.language.t("body"));
                 let mut body = self.central_body;
-                egui::ComboBox::from_id_salt("central-body").selected_text(body.as_str()).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("toolbar-body").selected_text(body.as_str()).show_ui(ui, |ui| {
                     for candidate in CentralBody::ALL {
                         ui.selectable_value(&mut body, candidate, candidate.as_str());
                     }
@@ -2156,9 +3229,8 @@ impl StkApp {
                     self.central_body = body;
                     self.apply_engine_display();
                 }
-                ui.label(self.language.t("frame"));
                 let mut frame = self.display_frame;
-                egui::ComboBox::from_id_salt("display-frame").selected_text(frame.as_str()).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("toolbar-frame").selected_text(frame.as_str()).show_ui(ui, |ui| {
                     for candidate in DisplayFrame::ALL {
                         ui.selectable_value(&mut frame, candidate, candidate.as_str());
                     }
@@ -2168,110 +3240,131 @@ impl StkApp {
                     self.apply_engine_display();
                 }
                 ui.separator();
-                ui.label(self.language.t("units"));
-                let mut unit = self
-                    .engine
-                    .lock()
-                    .ok()
-                    .and_then(|engine| engine.scenario.as_ref().map(|scenario| scenario.display.length_unit))
-                    .unwrap_or_default();
-                egui::ComboBox::from_id_salt("unit").selected_text(unit.symbol()).show_ui(ui, |ui| {
-                    for candidate in [LengthUnit::Km, LengthUnit::Mi, LengthUnit::Nm] {
-                        ui.selectable_value(&mut unit, candidate, candidate.symbol());
-                    }
-                });
-                if Some(unit) != self.engine.lock().ok().and_then(|engine| engine.scenario.as_ref().map(|scenario| scenario.display.length_unit)) {
-                    self.set_unit(unit);
+                if ui.add_enabled(can_undo, egui::Button::new(self.language.t("undo"))).clicked() {
+                    self.undo();
+                }
+                if ui.add_enabled(can_redo, egui::Button::new(self.language.t("redo"))).clicked() {
+                    self.redo();
                 }
                 ui.separator();
-                ui.label(self.language.t("time"));
-                let mut format = self
-                    .engine
-                    .lock()
-                    .ok()
-                    .and_then(|engine| engine.scenario.as_ref().map(|scenario| scenario.display.time_format))
-                    .unwrap_or_default();
-                egui::ComboBox::from_id_salt("time-format").selected_text(format.as_str()).show_ui(ui, |ui| {
-                    for candidate in [TimeFormat::Iso, TimeFormat::UtcG, TimeFormat::Jd, TimeFormat::Mjd] {
-                        ui.selectable_value(&mut format, candidate, candidate.as_str());
-                    }
-                });
-                if Some(format) != self.engine.lock().ok().and_then(|engine| engine.scenario.as_ref().map(|scenario| scenario.display.time_format)) {
-                    self.set_time_format(format);
+                if icons::button(ui, icons::Icon::Settings, 18.0, self.language.t("tools_tab")).clicked() {
+                    self.active_tab = RightTab::Tools;
                 }
                 ui.separator();
-                ui.label(self.language.t("file"));
-                ui.add_sized([260.0, 18.0], egui::TextEdit::singleline(&mut self.save_path));
-                if ui.button("Save").clicked() {
-                    self.save();
+                if let Ok(engine) = self.engine.lock() {
+                    if let Some(scenario) = &engine.scenario {
+                        ui.label(format_clock(scenario, engine_tai(&engine)));
+                    }
+                    ui.label(format!("{:.1} min", engine.minutes));
                 }
-                if ui.button("Load").clicked() {
-                    self.load();
+                ui.separator();
+                if let Some(name) = self.selected.clone() {
+                    ui.label(format!("{}: {}", self.language.t("selected_label"), name));
                 }
             });
         });
 
-        egui::Panel::bottom("time").show(ui, |ui| {
+        if has_scenario {
+            egui::Panel::left("tree").default_size(220.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.draw_tree(ui);
+                });
+            });
+            egui::Panel::right("right").default_size(360.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for tab in RightTab::ALL {
+                        ui.selectable_value(&mut self.active_tab, tab, self.language.t(tab.as_key()));
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| match self.active_tab {
+                    RightTab::Properties => {
+                        self.draw_properties(ui);
+                        ui.separator();
+                        self.draw_legend(ui);
+                    }
+                    RightTab::Access => self.draw_access(ui),
+                    RightTab::Report => self.draw_report(ui),
+                    RightTab::Tools => {
+                        self.draw_import(ui);
+                        ui.separator();
+                        self.draw_kernels(ui);
+                        ui.separator();
+                        self.draw_ai(ui);
+                        ui.separator();
+                        self.draw_standards(ui);
+                        ui.separator();
+                        self.draw_knowledge(ui);
+                    }
+                });
+            });
+        }
+
+        egui::Panel::bottom("time-status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Time");
+                ui.label(self.language.t("time"));
+                let visuals = ui.visuals_mut();
+                visuals.widgets.inactive.bg_fill = Color32::from_rgb(38, 58, 78);
+                visuals.widgets.hovered.bg_fill = Color32::from_rgb(58, 88, 118);
+                visuals.selection.bg_fill = Color32::from_rgb(78, 138, 198);
                 let mut minutes = self.engine.lock().map(|engine| engine.minutes).unwrap_or(range.0);
-                let slider_width = (ui.available_width() - 260.0).max(120.0);
+                let slider_width = (ui.available_width() - 180.0).max(120.0);
                 if ui.add_sized([slider_width, 18.0], egui::Slider::new(&mut minutes, range.0..=range.1).show_value(false)).changed() {
                     if let Ok(mut engine) = self.engine.lock() {
                         engine.minutes = minutes;
                     }
                 }
-                ui.label(format!("{minutes:.1} / {:.1} min", range.1));
+                ui.label(if self.dirty { format!("● {}", self.language.t("dirty")) } else { String::new() });
+            });
+            ui.horizontal(|ui| {
+                let status = if self.status.is_empty() { self.language.t("status").to_string() } else { self.status.clone() };
+                ui.colored_label(Color32::from_rgb(150, 180, 200), status);
                 ui.separator();
-                for speed in [1.0_f64, 60.0, 600.0] {
-                    let label = format!("{speed:.0}x");
-                    if ui.selectable_label((self.speed - speed).abs() < f64::EPSILON, label).clicked() {
-                        self.speed = speed;
-                    }
+                ui.label(self.language.t("command_hint"));
+                ui.separator();
+                if ui.button(self.language.t("shortcuts")).clicked() {
+                    self.shortcuts_open = true;
                 }
+                ui.separator();
+                ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
             });
         });
 
-        egui::Panel::left("tree").show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.draw_tree(ui);
-            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            if has_scenario {
+                self.draw_canvas(ui);
+            } else {
+                self.draw_welcome(ui);
+            }
         });
 
-        egui::Panel::right("right").show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.draw_properties(ui);
-                ui.separator();
-                self.draw_legend(ui);
-                ui.separator();
-                self.draw_access(ui);
-                ui.separator();
-                egui::CollapsingHeader::new("Report").default_open(true).show(ui, |ui| {
-                    self.draw_report(ui);
-                });
-                ui.separator();
-                egui::CollapsingHeader::new("Import STK .sc").default_open(false).show(ui, |ui| {
-                    self.draw_import(ui);
-                });
-                ui.separator();
-                egui::CollapsingHeader::new("SPICE Kernels").default_open(false).show(ui, |ui| {
-                    self.draw_kernels(ui);
-                });
-                ui.separator();
-                egui::CollapsingHeader::new("AI Assistant").default_open(false).show(ui, |ui| {
-                    self.draw_ai(ui);
-                });
-                ui.separator();
-                egui::CollapsingHeader::new("Standards Library").default_open(false).show(ui, |ui| {
-                    self.draw_standards(ui);
-                });
-                ui.separator();
-                egui::CollapsingHeader::new("Knowledge").default_open(false).show(ui, |ui| {
-                    self.draw_knowledge(ui);
-                });
-            });
-        });
+        let ctx = ui.ctx().clone();
+        if self.palette_open {
+            self.draw_palette(&ctx);
+        }
+        if self.about_open {
+            self.draw_about(&ctx);
+        }
+        self.draw_create_dialog(&ctx);
+        self.draw_rename_dialog(&ctx);
+        self.draw_confirm_dialog(&ctx);
+        self.draw_shortcuts(&ctx);
+        if self.force_file_menu {
+            self.draw_forced_file_menu(&ctx);
+        }
 
+        if let Some(action) = self.pending_object.take() {
+            self.apply_object_action(action);
+        }
+        if let Some(action) = self.pending_file.take() {
+            let needs_confirm =
+                self.dirty && matches!(action, PendingFile::New | PendingFile::OpenDialog | PendingFile::Open(_) | PendingFile::Sample);
+            if needs_confirm {
+                self.confirm_discard = Some(action);
+            } else {
+                self.run_file_action(action);
+            }
+        }
         if self.pending_export_png {
             self.pending_export_png = false;
             self.export_png_to("dist/ui-export.png", 1280, 800);
@@ -2289,35 +3382,36 @@ impl StkApp {
             self.set_propagator(&name, propagator);
         }
 
-        egui::Panel::bottom("status-bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let status = if self.status.is_empty() { self.language.t("status").to_string() } else { self.status.clone() };
-                ui.colored_label(Color32::from_rgb(160, 190, 210), status);
-                ui.separator();
-                ui.label(self.language.t("command_hint"));
-                ui.separator();
-                ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
-                ui.separator();
-                if ui.button(self.language.t("about")).clicked() {
-                    self.about_open = true;
-                }
-            });
-        });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.draw_canvas(ui);
-        });
-
-        let ctx = ui.ctx().clone();
-        if self.palette_open {
-            self.draw_palette(&ctx);
-        }
-        if self.about_open {
-            self.draw_about(&ctx);
+        if !self.ui_screenshot_requested {
+            if let Some(path) = self.ui_screenshot.clone() {
+                self.ui_screenshot_requested = true;
+                let ctx_for_close = ctx.clone();
+                let target_size = self.ui_screenshot_size;
+                ctx.request_screenshot(move |image| {
+                    let width = image.size[0];
+                    let height = image.size[1];
+                    let mut rgba = Vec::with_capacity(width.saturating_mul(height).saturating_mul(4));
+                    for pixel in &image.pixels {
+                        rgba.extend_from_slice(&[pixel.r(), pixel.g(), pixel.b(), pixel.a()]);
+                    }
+                    if let Some(buffer) = image::RgbaImage::from_raw(width as u32, height as u32, rgba) {
+                        let saved = if let Some((target_width, target_height)) = target_size {
+                            if target_width > 0 && target_height > 0 && (target_width, target_height) != (buffer.width(), buffer.height()) {
+                                image::imageops::resize(&buffer, target_width, target_height, image::imageops::FilterType::Triangle)
+                            } else {
+                                buffer.clone()
+                            }
+                        } else {
+                            buffer.clone()
+                        };
+                        let _ = saved.save(&path);
+                    }
+                    ctx_for_close.send_viewport_cmd(egui::ViewportCommand::Close);
+                });
+            }
         }
     }
 }
-
 impl eframe::App for StkApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
@@ -2409,11 +3503,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("scenario.stkcraft");
         let mut app = StkApp::new(shared);
-        app.save_path = path.display().to_string();
-        app.save();
+        app.save_to_path(&path);
         assert!(path.exists(), "{}", app.status);
-        app.load();
-        assert!(app.status.starts_with("Loaded"), "{}", app.status);
+        app.open_path(&path);
+        assert!(app.status.contains(&app.language.t("open").to_string()), "{}", app.status);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -2643,6 +3736,9 @@ mod tests {
         assert_eq!(Language::ZhHans.t("play"), "播放");
         assert_eq!(Language::En.t("about"), "About");
         assert_eq!(Language::ZhHans.t("about"), "关于");
+        assert_eq!(Language::ZhHans.t("clock"), "时钟");
+        assert_eq!(Language::ZhHans.t("canvas_hint"), "拖拽旋转 · 右键平移 · 滚轮缩放");
+        assert_eq!(Language::ZhHans.t("satellites"), "卫星");
         assert_eq!(Language::En.t("unknown_key"), "unknown_key");
         assert_ne!(Language::En.as_str(), Language::ZhHans.as_str());
     }
@@ -2747,6 +3843,73 @@ Orbit determination reference text",
         assert!(app.knowledge_detail.contains("Formulas:"), "{}", app.knowledge_detail);
         app.load_knowledge_skill("NOPE");
         assert!(app.knowledge_status.contains("failed"), "{}", app.knowledge_status);
+    }
+
+    #[test]
+    fn welcome_state_loads_sample_and_requests_new() {
+        let shared = Arc::new(Mutex::new(Engine::new()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 650.0))), ..Default::default() };
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(input.clone(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+        assert!(shared.lock().unwrap().scenario.is_none());
+        app.pending_file = Some(PendingFile::Sample);
+        let mut output = ctx.run_ui(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+        assert!(shared.lock().unwrap().scenario.is_some());
+        assert_eq!(app.selected.as_deref(), Some("ISS (ZARYA)"));
+    }
+
+    #[test]
+    fn object_create_rename_delete_actions_update_engine() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.create_dialog = Some(CreateDialog {
+            kind: CreateKind::Facility,
+            name: "NEWFAC".to_string(),
+            lat: 1.0,
+            lon: 2.0,
+            height: 0.1,
+            tle1: String::new(),
+            tle2: String::new(),
+            parent: String::new(),
+            half: 30.0,
+            az: 0.0,
+            el: 0.0,
+        });
+        app.apply_create_dialog();
+        assert!(app.dirty, "{}", app.status);
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC").is_some());
+        app.apply_object_action(ObjectAction::Rename("NEWFAC".to_string()));
+        app.rename_new_name = "NEWFAC2".to_string();
+        app.apply_rename();
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC2").is_some());
+        app.apply_object_action(ObjectAction::Delete("NEWFAC2".to_string()));
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC2").is_none());
+    }
+
+    #[test]
+    fn dirty_file_action_opens_discard_confirmation() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.dirty = true;
+        app.pending_file = Some(PendingFile::New);
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 650.0))), ..Default::default() };
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+        assert!(app.confirm_discard.is_some());
     }
 
     #[test]

@@ -155,6 +155,11 @@
     "summary": "`stkcraft-cli` is STKCraft's headless command line: it opens no window and executes the same command registry as the"
   },
   {
+    "title": "Contributor records (contributors)",
+    "path": "docs/en/contributors.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
     "title": "STKCraft control protocol (Control Protocol)",
     "path": "docs/en/control-protocol.md",
     "summary": "This document defines the **local control channel** of the STKCraft desktop application and headless sessions:"
@@ -162,12 +167,22 @@
   {
     "title": "STKCraft roadmap",
     "path": "docs/en/docs-roadmap.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Filename note:** this is the English mirror of `docs/roadmap.md`. It is stored as `docs-roadmap.md` because `docs/en/ROADMAP.md` (the mirror of the root `ROADMAP.md`) already exists and Windows/ma"
+  },
+  {
+    "title": "Documentation language and formal versions (Documentation)",
+    "path": "docs/en/documentation.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "File formats and interoperability fidelity",
     "path": "docs/en/file-format-parity.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "Formal methods: Lean 4 + mathlib4 (Formal Methods)",
+    "path": "docs/en/formal-methods.md",
+    "summary": "STKCraft's mathematics has two layers: **runtime numerical implementations** (pure Rust, `stkcraft-mathlib`) and **formal specifications/proofs** (Lean 4 + [mathlib4](https://github.com/leanprover-com"
   },
   {
     "title": "STKCraft gap list",
@@ -210,6 +225,16 @@
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
+    "title": "Progress-log fragments",
+    "path": "docs/en/progress.d/README.md",
+    "summary": "This folder holds one fragment per pull request that changes the progress log, following"
+  },
+  {
+    "title": "Releasing STKCraft (releasing)",
+    "path": "docs/en/releasing.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
     "title": "User standards library (Standards Library)",
     "path": "docs/en/standards-library.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
@@ -225,8 +250,18 @@
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
+    "title": "Fonts and unified format (typography-and-style)",
+    "path": "docs/en/typography-and-style.md",
+    "summary": "STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from `storytold/craft-fonts` as an optional build input, font files are not committed; icons are drawn in code; col"
+  },
+  {
     "title": "UI parity: STKCraft vs Ansys STK 13.1.0",
     "path": "docs/en/ui-parity.md",
+    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "Versioning and changelog (Versioning & Changelog)",
+    "path": "docs/en/versioning-and-changelog.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
@@ -308,6 +343,26 @@
     "title": "2026-11-08 — M12/M13 验收 / M14-M16 阶段",
     "path": "docs/progress.d/2026-11-08-m12-m13-acceptance.md",
     "summary": "- **M12：** ai crate 真实 DeepSeek HTTP（ureq、Bearer、超时、离线、consent、RAG citations、不泄漏 key）；engine ai.ask mock/http、CLI；engine 51、CLI 26、ai 12 测试。"
+  },
+  {
+    "title": "2026-11-08 — M14/M16 验收 / M15 文档阶段",
+    "path": "docs/progress.d/2026-11-08-m14-m16-acceptance.md",
+    "summary": "- **M14：** engine knowledge.status/list/search/skill/system（50 命令、12 skills、18 公式、docs 索引、knowledgeVersion 5）；xtask knowledge --check 纳入 ci；CLI knowledge 子命令；MCP knowledge 工具 + stkcraft://knowledge/sy"
+  },
+  {
+    "title": "2026-11-08 — M15 验收（英文文档）",
+    "path": "docs/progress.d/2026-11-08-m15-acceptance.md",
+    "summary": "- **docs/en：** 37 篇英文文档（README/ROADMAP/AGENTS/SECURITY、architecture、roadmap、target、gaps、ui/hardware/localization、ccsds 两篇、mathlib、knowledge、standards、ai、protocol/cli/mcp、suite、releasing、formal、typogra"
+  },
+  {
+    "title": "2026-11-08 — M17 验收（Lean 形式化）",
+    "path": "docs/progress.d/2026-11-08-m17-acceptance.md",
+    "summary": "- **工具链：** Lean 4.7.0（Windows release，`dist/lean-4.7.0`，gitignored）+ mathlib4 v4.7.0（`formal/.lake/packages/mathlib`，gitignored），mathlib cache 4357 文件解包。"
+  },
+  {
+    "title": "2026-11-08 — M17 Lean：工具链阻塞",
+    "path": "docs/progress.d/2026-11-08-m17-blocked.md",
+    "summary": "- **已准备：** formal/lakefile.toml（mathlib v4.7.0）、formal/lean-toolchain、formal/README；xtask lean 命令（无工具链时明确失败）。"
   },
   {
     "title": "2026-11-08 — M2 验收（天体/帧链/星历）",

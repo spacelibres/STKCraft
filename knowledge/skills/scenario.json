@@ -66,6 +66,18 @@
       "requiredParams": []
     },
     {
+      "id": "scenario.demo",
+      "label": "Load Demo Scenario",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "scenario.set",
+      "label": "Set Scenario",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
       "id": "scenario.info",
       "label": "Scenario Info",
       "readOnly": true,
@@ -140,6 +152,12 @@
     {
       "id": "object.info",
       "label": "Object Info",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
+      "id": "object.visible",
+      "label": "Set Object Visibility",
       "readOnly": true,
       "requiredParams": []
     },
@@ -318,5 +336,5 @@
       "path": "docs/target-app-parity.md"
     }
   ],
-  "contentHash": "2bcd2a1d08a7"
+  "contentHash": "a9a5d18ec62b"
 }

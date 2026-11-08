@@ -890,3 +890,95 @@ fn mcp_exposes_knowledge_tools_and_system_resource() {
     assert!(system.get("markdown").and_then(Value::as_str).unwrap_or_default().contains("STKCraft system knowledge"));
     assert_eq!(responses[7].get("error").and_then(|error| error.get("code")).and_then(Value::as_i64), Some(-32602));
 }
+
+#[test]
+fn scenario_set_and_object_visibility_script() {
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "scenario.set", "params": {"name": "Mission X", "duration": 60.0, "centralBody": "moon", "display": {"lengthUnit": "mi", "timeFormat": "utcg"}}}),
+        serde_json::json!({"method": "object.visible", "params": {"name": "ISS (ZARYA)", "visible": false}}),
+        serde_json::json!({"method": "object.list"}),
+        serde_json::json!({"method": "object.info", "params": {"name": "ISS (ZARYA)"}}),
+        serde_json::json!({"method": "scenario.info"}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "scenario script failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
+    let set: Value = serde_json::from_str(lines[1]).expect("scenario.set JSON");
+    assert_eq!(set.get("name").and_then(Value::as_str), Some("Mission X"));
+    assert_eq!(set.get("durationMinutes").and_then(Value::as_f64), Some(60.0));
+    assert_eq!(set.get("centralBody").and_then(Value::as_str), Some("moon"));
+    let visible: Value = serde_json::from_str(lines[2]).expect("object.visible JSON");
+    assert_eq!(visible.get("visible").and_then(Value::as_bool), Some(false));
+    let list: Value = serde_json::from_str(lines[3]).expect("object.list JSON");
+    assert_eq!(
+        list.get("objects")
+            .and_then(Value::as_array)
+            .and_then(|objects| objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("ISS (ZARYA)")))
+            .and_then(|object| object.get("visible"))
+            .and_then(Value::as_bool),
+        Some(false)
+    );
+    let info: Value = serde_json::from_str(lines[5]).expect("scenario.info JSON");
+    assert_eq!(info.get("lengthUnit").and_then(Value::as_str), Some("mi"));
+    assert_eq!(info.get("timeFormat").and_then(Value::as_str), Some("utcg"));
+    assert_eq!(info.get("durationMinutes").and_then(Value::as_f64), Some(60.0));
+
+    let bad = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.visible", "params": {"name": "NOPE", "visible": false}}),
+    ]
+    .iter()
+    .map(|request| serde_json::to_string(request).unwrap())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let failed = cli(&["run", "--script", &bad]);
+    assert!(!failed.status.success());
+    assert!(stderr(&failed).contains("line 2"), "failing line: {}", stderr(&failed));
+}
+
+#[test]
+fn scenario_demo_script_and_sample_unchanged() {
+    let requests = [
+        serde_json::json!({"method": "scenario.demo"}),
+        serde_json::json!({"method": "object.list"}),
+        serde_json::json!({"method": "access.settings"}),
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.list"}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "demo script failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
+    let demo: Value = serde_json::from_str(lines[0]).expect("demo info JSON");
+    assert_eq!(demo.get("name").and_then(Value::as_str), Some("Demo Scenario"));
+    assert_eq!(demo.get("objectCount").and_then(Value::as_u64), Some(6));
+    let list: Value = serde_json::from_str(lines[1]).expect("object.list JSON");
+    let names: Vec<&str> = list
+        .get("objects")
+        .and_then(Value::as_array)
+        .map(|objects| objects.iter().filter_map(|object| object.get("name").and_then(Value::as_str)).collect())
+        .unwrap_or_default();
+    for name in ["Goldstone", "Madrid", "Target-A", "Goldstone Sensor"] {
+        assert!(names.contains(&name), "demo list has {name}: {names:?}");
+    }
+    let sensor = list
+        .get("objects")
+        .and_then(Value::as_array)
+        .and_then(|objects| objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("Goldstone Sensor")))
+        .expect("demo sensor");
+    assert_eq!(sensor.get("fov").and_then(|fov| fov.get("type")).and_then(Value::as_str), Some("cone"));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("tracking"));
+    let settings: Value = serde_json::from_str(lines[2]).expect("access.settings JSON");
+    assert_eq!(settings.get("stepSeconds").and_then(Value::as_f64), Some(30.0));
+    assert_eq!(settings.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
+    let sample: Value = serde_json::from_str(lines[3]).expect("sample info JSON");
+    assert_eq!(sample.get("objectCount").and_then(Value::as_u64), Some(2));
+    let sample_list: Value = serde_json::from_str(lines[4]).expect("sample list JSON");
+    assert_eq!(sample_list.get("count").and_then(Value::as_u64), Some(2));
+}

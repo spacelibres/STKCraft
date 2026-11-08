@@ -20,6 +20,26 @@
     "requiredParams": []
   },
   {
+    "id": "scenario.demo",
+    "label": "Load Demo Scenario",
+    "namespace": "scenario",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "scenario.set",
+    "label": "Set Scenario",
+    "namespace": "scenario",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
     "id": "scenario.info",
     "label": "Scenario Info",
     "namespace": "scenario",
@@ -226,6 +246,16 @@
   {
     "id": "object.info",
     "label": "Object Info",
+    "namespace": "object",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "object.visible",
+    "label": "Set Object Visibility",
     "namespace": "object",
     "readOnly": true,
     "appliesTo": [

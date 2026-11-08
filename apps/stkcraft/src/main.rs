@@ -1,4 +1,6 @@
 use std::path::PathBuf;
+
+mod icon;
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -6,7 +8,7 @@ use stkcraft_automation::start;
 use stkcraft_engine::Engine;
 use stkcraft_render::{build_scene, render_png};
 use stkcraft_scenario::Scenario;
-use stkcraft_ui_egui::StkApp;
+use stkcraft_ui_egui::{StkApp, install_appearance};
 
 #[derive(Parser, Debug)]
 #[command(name = "stkcraft", version, about = "STKCraft — space mission analysis (M0 vertical slice)")]
@@ -14,9 +16,13 @@ struct Args {
     #[arg(long)]
     sample: bool,
     #[arg(long)]
+    demo: bool,
+    #[arg(long)]
     control: Option<u16>,
     #[arg(long)]
     screenshot: Option<PathBuf>,
+    #[arg(long)]
+    ui_screenshot: Option<PathBuf>,
     #[arg(long, default_value_t = 1280)]
     width: u32,
     #[arg(long, default_value_t = 800)]
@@ -28,6 +34,8 @@ fn main() -> anyhow::Result<()> {
     let mut engine = Engine::new();
     if args.sample {
         engine.execute("scenario.sample", &serde_json::Value::Null)?;
+    } else if args.demo {
+        engine.execute("scenario.demo", &serde_json::Value::Null)?;
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
@@ -41,7 +49,22 @@ fn main() -> anyhow::Result<()> {
         let server = start(shared.clone(), port)?;
         println!("control channel on 127.0.0.1:{} token {}", server.port, server.token_path.display());
     }
-    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]), ..Default::default() };
-    eframe::run_native("STKCraft", options, Box::new(move |_cc| Ok(Box::new(StkApp::new(shared))))).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([1100.0, 700.0]).with_icon(icon::icon()),
+        ..Default::default()
+    };
+    let mut app = StkApp::new(shared);
+    if let Some(path) = args.ui_screenshot {
+        app.set_ui_screenshot(path);
+    }
+    eframe::run_native(
+        "STKCraft",
+        options,
+        Box::new(move |cc| {
+            install_appearance(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     Ok(())
 }

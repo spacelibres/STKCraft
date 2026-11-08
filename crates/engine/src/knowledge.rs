@@ -303,9 +303,23 @@ pub fn write_knowledge_files(root: &Path) -> Result<KnowledgeWriteReport, Engine
     if root.exists() {
         std::fs::remove_dir_all(root).map_err(|error| invalid_params(format!("knowledge: cannot replace {}: {error}", root.display())))?;
     }
-    if let Err(error) = std::fs::rename(&temporary, root) {
+    if let Err(rename_error) = std::fs::rename(&temporary, root) {
+        // Windows can refuse a directory rename while the destination is watched or transiently locked;
+        // fall back to copying the already-generated files one by one.
+        let install = (|| -> Result<(), EngineError> {
+            if root.exists() {
+                std::fs::remove_dir_all(root).map_err(|error| invalid_params(format!("knowledge: cannot replace {}: {error}", root.display())))?;
+            }
+            std::fs::create_dir_all(root).map_err(|error| invalid_params(format!("knowledge: cannot create {}: {error}", root.display())))?;
+            for file in &files {
+                write_file(root, file)?;
+            }
+            Ok(())
+        })();
         let _ = std::fs::remove_dir_all(&temporary);
-        return Err(invalid_params(format!("knowledge: cannot install {}: {error}", root.display())));
+        if let Err(error) = install {
+            return Err(invalid_params(format!("knowledge: cannot install {}: {rename_error}; {error}", root.display())));
+        }
     }
     Ok(KnowledgeWriteReport { root: root.display().to_string(), files: files.len(), bytes, knowledge_version: manifest.knowledge_version })
 }

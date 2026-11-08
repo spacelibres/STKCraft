@@ -135,6 +135,17 @@ pub struct Label {
     pub color: [u8; 3],
 }
 
+/// Screen-space lighting hint for the procedural globe. The UI may ignore this field; the PNG
+/// renderer uses it to shade the sphere and draw an atmospheric rim.
+#[derive(Clone, Copy, Debug)]
+pub struct GlobeShade {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    /// Sun direction in camera/view space.
+    pub sun_view: Vec3,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub disks: Vec<Disk>,
@@ -143,8 +154,29 @@ pub struct Scene {
     pub labels: Vec<Label>,
     /// Deterministic procedural stars drawn behind the Earth.
     pub stars: Vec<Point>,
+    /// Screen-space globe lighting for the PNG renderer.
+    pub globe_shade: Option<GlobeShade>,
     /// Human-readable status notes produced while building (e.g. unavailable ephemeris).
     pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SceneOptions {
+    pub selected: Option<String>,
+    pub label_avoidance: bool,
+    pub scale_and_axes: bool,
+    pub frame_selected: bool,
+}
+
+impl SceneOptions {
+    pub fn new() -> Self {
+        Self { selected: None, label_avoidance: true, scale_and_axes: true, frame_selected: false }
+    }
+
+    pub fn selected(mut self, name: impl Into<String>) -> Self {
+        self.selected = Some(name.into());
+        self
+    }
 }
 
 /// Display frame requested by the UI. Earth-fixed ITRF rotates the object positions;
@@ -284,6 +316,28 @@ fn auto_scale(scenario: &Scenario, width: u32, height: u32) -> f64 {
     f64::from(width.min(height)) * 0.45 / max_radius
 }
 
+fn default_scale(scenario: &Scenario, width: u32, height: u32) -> f64 {
+    auto_scale(scenario, width, height)
+}
+
+fn auto_scale_selected(scenario: &Scenario, width: u32, height: u32, selected: Option<&str>) -> f64 {
+    let Some(selected) = selected else {
+        return auto_scale(scenario, width, height);
+    };
+    let Some(sat) = scenario.satellites.iter().find(|satellite| satellite.name == selected) else {
+        return auto_scale(scenario, width, height);
+    };
+    let mut max_radius = EARTH_RADIUS_KM * 2.2;
+    let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
+    for index in 0..=120 {
+        let minutes = period * f64::from(index) / 120.0;
+        if let Ok(position) = sat.tle.sgp4_position_eci(minutes).or_else(|_| sat.tle.position_eci(minutes)) {
+            max_radius = max_radius.max(position.norm());
+        }
+    }
+    f64::from(width.min(height)) * 0.45 / max_radius
+}
+
 /// Orthographic projection of an ICRF position (km) into screen pixels.
 pub fn project(p: Vec3, camera: Camera, width: u32, height: u32, scale: f64) -> (f32, f32, f32) {
     let (sy, cy) = (camera.yaw as f64).sin_cos();
@@ -296,6 +350,16 @@ pub fn project(p: Vec3, camera: Camera, width: u32, height: u32, scale: f64) -> 
     let cx = width as f64 * 0.5 + f64::from(if camera.pan_x.is_finite() { camera.pan_x } else { 0.0 });
     let cyy = height as f64 * 0.5 + f64::from(if camera.pan_y.is_finite() { camera.pan_y } else { 0.0 });
     ((cx + x1 * scale * zoom) as f32, (cyy - y2 * scale * zoom) as f32, z2 as f32)
+}
+
+fn view_direction(direction: Vec3, camera: Camera) -> Vec3 {
+    let (sy, cy) = f64::from(camera.yaw).sin_cos();
+    let (sp, cp) = f64::from(camera.pitch).sin_cos();
+    let x1 = direction.x * cy - direction.y * sy;
+    let y1 = direction.x * sy + direction.y * cy;
+    let y2 = y1 * cp - direction.z * sp;
+    let z2 = y1 * sp + direction.z * cp;
+    Vec3::new(x1, y2, z2)
 }
 
 fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>) {
@@ -317,7 +381,7 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
                     if night && previous_night {
                         let (ax, ay, _) = project(previous_point, camera, width, height, scale);
                         let (bx, by, _) = project(surface, camera, width, height, scale);
-                        scene.lines.push(Line { points: vec![(ax, ay), (bx, by)], color: [7, 12, 20], width: 4.0 });
+                        scene.lines.push(Line { points: vec![(ax, ay), (bx, by)], color: [7, 12, 20], width: 1.0 });
                     }
                 }
                 previous = Some((surface, night));
@@ -373,6 +437,17 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
         let (color, width_px) = if lon_deg == 0 { ([54, 132, 186], 1.4) } else { ([24, 55, 82], 1.0) };
         scene.lines.push(Line { points: pts, color, width: width_px });
     }
+
+    // Polar axis and equator orientation cues.
+    let (nx, ny, nz) = project(Vec3::new(0.0, 0.0, EARTH_RADIUS_KM * 1.45), camera, width, height, scale);
+    let (sx, sy, sz) = project(Vec3::new(0.0, 0.0, -EARTH_RADIUS_KM * 1.45), camera, width, height, scale);
+    let _ = (nz, sz);
+    scene.lines.push(Line { points: vec![(nx, ny), (sx, sy)], color: [70, 104, 132], width: 1.0 });
+    if let Some(sun) = sun {
+        scene.globe_shade = Some(GlobeShade { x: cx, y: cy, radius, sun_view: view_direction(sun, camera) });
+        scene.labels.push(Label { x: nx + 4.0, y: ny - 4.0, text: "N".to_string(), color: [120, 160, 190] });
+        scene.labels.push(Label { x: sx + 4.0, y: sy + 12.0, text: "S".to_string(), color: [120, 160, 190] });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -385,6 +460,7 @@ fn orbit_track(
     width: u32,
     height: u32,
     scale: f64,
+    selected: bool,
 ) -> Option<Line> {
     let sat = scenario.satellites.get(sat_index)?;
     let mut points = Vec::new();
@@ -397,7 +473,7 @@ fn orbit_track(
             points.push((x, y));
         }
     }
-    Some(Line { points, color: sat.color, width: 1.4 })
+    if selected { Some(Line { points, color: [250, 248, 236], width: 2.8 }) } else { Some(Line { points, color: sat.color, width: 1.4 }) }
 }
 
 fn time_at(scenario: &Scenario, minutes: f64) -> TaiSeconds {
@@ -491,7 +567,7 @@ fn sensor_fov_3d(
     let (u, v) = perpendicular_basis(direction);
     let (ox, oy, _) = project(origin_display, camera, width, height, scale);
     scene.points.push(Point { x: ox, y: oy, radius: 2.5, color: sensor.color });
-    scene.labels.push(Label { x: ox + 6.0, y: oy + 8.0, text: sensor.name.clone(), color: sensor.color });
+    scene.labels.push(Label { x: ox, y: oy, text: sensor.name.clone(), color: sensor.color });
     let (tx, ty, _) = project(origin_display + direction * length, camera, width, height, scale);
     scene.lines.push(Line { points: vec![(ox, oy), (tx, ty)], color: sensor.color, width: 1.0 });
     match &sensor.fov {
@@ -552,7 +628,7 @@ fn ground_objects_3d(scene: &mut Scene, scenario: &Scenario, minutes: f64, camer
         let Some(p) = p else { continue };
         let (x, y, _) = project(p, camera, width, height, scale);
         scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
-        scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: facility.name.clone(), color: facility.color });
+        scene.labels.push(Label { x, y, text: facility.name.clone(), color: facility.color });
     }
     for target in &scenario.targets {
         let p = object_position(scenario, &target.name, frame, minutes).or_else(|| {
@@ -562,7 +638,7 @@ fn ground_objects_3d(scene: &mut Scene, scenario: &Scenario, minutes: f64, camer
         let Some(p) = p else { continue };
         let (x, y, _) = project(p, camera, width, height, scale);
         scene.points.push(Point { x, y, radius: 3.5, color: target.color });
-        scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: target.name.clone(), color: target.color });
+        scene.labels.push(Label { x, y, text: target.name.clone(), color: target.color });
     }
     for sensor in &scenario.sensors {
         sensor_fov_3d(scene, scenario, sensor, minutes, camera, frame, width, height, scale);
@@ -613,19 +689,19 @@ fn sensor_fov_2d(scene: &mut Scene, scenario: &Scenario, sensor: &stkcraft_scena
     scene.lines.push(Line { points: vec![origin, arc.last().copied().unwrap_or(origin)], color: sensor.color, width: 1.0 });
     scene.lines.push(Line { points: arc, color: sensor.color, width: 1.0 });
     scene.points.push(Point { x: origin.0, y: origin.1, radius: 2.5, color: sensor.color });
-    scene.labels.push(Label { x: origin.0 + 6.0, y: origin.1 + 8.0, text: sensor.name.clone(), color: sensor.color });
+    scene.labels.push(Label { x: origin.0, y: origin.1, text: sensor.name.clone(), color: sensor.color });
 }
 
 fn ground_objects_2d(scene: &mut Scene, scenario: &Scenario, minutes: f64, width: u32, height: u32) {
     for facility in &scenario.facilities {
         let (x, y) = map_position(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), width, height);
         scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
-        scene.labels.push(Label { x: x + 6.0, y: y - 6.0, text: facility.name.clone(), color: facility.color });
+        scene.labels.push(Label { x, y, text: facility.name.clone(), color: facility.color });
     }
     for target in &scenario.targets {
         let (x, y) = map_position(target.lat_deg.to_radians(), target.lon_deg.to_radians(), width, height);
         scene.points.push(Point { x, y, radius: 3.5, color: target.color });
-        scene.labels.push(Label { x: x + 6.0, y: y - 6.0, text: target.name.clone(), color: target.color });
+        scene.labels.push(Label { x, y, text: target.name.clone(), color: target.color });
     }
     for sensor in &scenario.sensors {
         sensor_fov_2d(scene, scenario, sensor, minutes, width, height);
@@ -741,8 +817,15 @@ fn add_stars(scene: &mut Scene, camera: Camera, width: u32, height: u32) {
         let r = (1.0 - z * z).max(0.0).sqrt();
         let direction = Vec3::new(r * theta.cos(), r * theta.sin(), z);
         let (x, y) = project_direction(direction, camera, width, height);
-        let brightness = 90 + (hash01(0x1F2E, index) * 140.0) as u8;
-        let radius = if hash01(0x2D4C, index) > 0.92 { 1.8 } else { 0.9 };
+        let depth_layer = hash01(0x2D4C, index);
+        let brightness = 70 + (hash01(0x1F2E, index) * 170.0) as u8;
+        let radius = if depth_layer > 0.94 {
+            2.0
+        } else if depth_layer > 0.75 {
+            1.2
+        } else {
+            0.8
+        };
         scene.stars.push(Point { x, y, radius, color: [brightness, brightness, brightness.saturating_add(12)] });
     }
 }
@@ -767,7 +850,26 @@ pub fn build_scene_in_frame(
     width: u32,
     height: u32,
 ) -> Scene {
-    let scale = auto_scale(scenario, width, height);
+    build_scene_with_options(scenario, minutes, camera, frame, body, &SceneOptions::new(), width, height)
+}
+
+/// Build a 3D scene with selection highlighting, label avoidance and scale/axis overlays.
+#[allow(clippy::too_many_arguments)]
+pub fn build_scene_with_options(
+    scenario: &Scenario,
+    minutes: f64,
+    camera: Camera,
+    frame: DisplayFrame,
+    body: CentralBody,
+    options: &SceneOptions,
+    width: u32,
+    height: u32,
+) -> Scene {
+    let scale = if options.frame_selected {
+        auto_scale_selected(scenario, width, height, options.selected.as_deref())
+    } else {
+        default_scale(scenario, width, height)
+    };
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
     let sun = body_position_icrf(EphemBody::Sun, tai).ok().and_then(|position| display_from_icrf(position, frame, tai).normalized());
@@ -780,7 +882,8 @@ pub fn build_scene_in_frame(
         scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
     }
     for index in 0..scenario.satellites.len() {
-        if let Some(line) = orbit_track(scenario, index, minutes, camera, frame, width, height, scale) {
+        let selected = options.selected.as_deref() == scenario.satellites.get(index).map(|sat| sat.name.as_str());
+        if let Some(line) = orbit_track(scenario, index, minutes, camera, frame, width, height, scale, selected) {
             scene.lines.push(line);
         }
         let Some(sat) = scenario.satellites.get(index) else {
@@ -788,18 +891,27 @@ pub fn build_scene_in_frame(
         };
         if let Some(displayed) = object_position(scenario, &sat.name, frame, minutes) {
             let (x, y, _) = project(displayed, camera, width, height, scale);
-            scene.points.push(Point { x, y, radius: 4.5, color: sat.color });
-            scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: sat.name.clone(), color: sat.color });
+            scene.points.push(Point { x, y, radius: if selected { 5.8 } else { 4.5 }, color: if selected { [250, 248, 236] } else { sat.color } });
+            if selected {
+                scene.points.push(Point { x, y, radius: 8.5, color: [120, 190, 240] });
+            }
+            scene.labels.push(Label { x, y, text: sat.name.clone(), color: if selected { [250, 248, 236] } else { sat.color } });
             if let Some(subpoint) = subpoint_display(scenario, &sat.name, frame, minutes) {
                 let (sx, sy, _) = project(subpoint, camera, width, height, scale);
                 scene.points.push(Point { x: sx, y: sy, radius: 2.5, color: [180, 210, 230] });
-                scene.labels.push(Label { x: sx + 5.0, y: sy + 12.0, text: "subpoint".to_string(), color: [150, 180, 200] });
                 scene.lines.push(Line { points: vec![(x, y), (sx, sy)], color: [70, 100, 125], width: 1.0 });
             }
         }
     }
     ground_objects_3d(&mut scene, scenario, minutes, camera, frame, width, height, scale);
     sun_moon_markers(&mut scene, scenario, minutes, frame, camera, width, height, scale);
+    if options.scale_and_axes {
+        add_scale_and_axes(&mut scene, camera, width, height, scale);
+    }
+    if options.label_avoidance {
+        let avoid = scene.globe_shade.map(|shade| (shade.x, shade.y, shade.radius * 0.60));
+        layout_labels_with_context(&mut scene, width, height, options.selected.as_deref(), avoid);
+    }
     scene
 }
 
@@ -869,6 +981,8 @@ pub fn build_map_with_access(scenario: &Scenario, minutes: f64, width: u32, heig
     let mut scene = build_map(scenario, minutes, width, height);
     if let Some(access) = access {
         add_access_2d(&mut scene, scenario, minutes, access, width, height);
+        add_access_timeline(&mut scene, access, minutes, width, height);
+        layout_labels(&mut scene, width, height, None);
     }
     scene
 }
@@ -892,6 +1006,200 @@ fn sun_moon_markers(scene: &mut Scene, scenario: &Scenario, minutes: f64, frame:
     }
 }
 
+#[cfg(test)]
+fn label_box(label: &Label) -> (f32, f32, f32, f32) {
+    let width = label.text.chars().take(64).map(|character| if character.is_ascii() { 12.0 } else { 18.0 }).sum::<f32>() + 6.0;
+    (label.x, label.y - 15.0, width, 18.0)
+}
+
+fn rects_overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+    a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
+}
+
+/// Greedy label layout: selected object first, then adjacent slots. Labels are never dropped.
+pub fn layout_labels(scene: &mut Scene, width: u32, height: u32, selected: Option<&str>) {
+    layout_labels_with_context(scene, width, height, selected, None);
+}
+
+type LaidOutLabel = (f32, f32, (f32, f32, f32, f32));
+
+fn label_priority(label: &Label, selected: Option<&str>) -> u8 {
+    if selected.is_some_and(|name| label.text == name) {
+        0
+    } else if label.color == [148, 170, 190] {
+        2
+    } else {
+        1
+    }
+}
+
+/// Group labels that share the same anchor, lay each group out vertically with leader lines,
+/// then place groups greedily with collision checks. Avoids the Earth centre when supplied.
+pub fn layout_labels_with_context(scene: &mut Scene, width: u32, height: u32, selected: Option<&str>, avoid: Option<(f32, f32, f32)>) {
+    let mut groups: Vec<(f32, f32, Vec<usize>)> = Vec::new();
+    for (index, label) in scene.labels.iter().enumerate() {
+        if label.x <= -9_000.0 || label.y <= -9_000.0 {
+            continue;
+        }
+        if let Some(group) = groups.iter_mut().find(|(x, y, _)| (label.x - *x).hypot(label.y - *y) <= 5.0) {
+            group.2.push(index);
+        } else {
+            groups.push((label.x, label.y, vec![index]));
+        }
+    }
+    groups.sort_by_key(|(_, _, indices)| indices.iter().map(|index| label_priority(&scene.labels[*index], selected)).min().unwrap_or(1));
+    let mut placed: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for (anchor_x, anchor_y, indices) in groups {
+        let width_px = indices
+            .iter()
+            .map(|index| {
+                scene.labels[*index].text.chars().take(64).map(|character| if character.is_ascii() { 12.0 } else { 18.0 }).sum::<f32>() + 10.0
+            })
+            .fold(0.0_f32, f32::max);
+        let count = indices.len() as f32;
+        let start_y = anchor_y - (count - 1.0) * 10.0;
+        let mut candidates: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let right_x = anchor_x + 9.0;
+        let left_x = anchor_x - width_px - 9.0;
+        for dy in [-60.0, -42.0, -24.0, -8.0, 0.0, 16.0, 32.0, 48.0, 64.0] {
+            candidates.push((right_x, start_y + dy, width_px, 0.0));
+            candidates.push((left_x, start_y + dy, width_px, 0.0));
+            for dx in [-64.0, -32.0, 0.0, 32.0, 64.0] {
+                candidates.push((anchor_x + dx - width_px * 0.5, anchor_y + dy, width_px, 0.0));
+            }
+        }
+        let mut chosen: Option<Vec<LaidOutLabel>> = None;
+        for (base_x, base_y, group_width, _) in candidates {
+            let mut boxes = Vec::with_capacity(indices.len());
+            let mut fits = true;
+            for (offset, index) in indices.iter().enumerate() {
+                let label = &scene.labels[*index];
+                let label_width = label.text.chars().take(64).map(|character| if character.is_ascii() { 12.0 } else { 18.0 }).sum::<f32>() + 10.0;
+                let x = base_x.clamp(4.0, (width as f32 - group_width - 4.0).max(4.0));
+                let y = (base_y + offset as f32 * 20.0).clamp(22.0, (height as f32 - 4.0).max(22.0));
+                let rect = (x, y - 15.0, label_width, 18.0);
+                if let Some((cx, cy, radius)) = avoid {
+                    let center_x = rect.0 + rect.2 * 0.5;
+                    let center_y = rect.1 + rect.3 * 0.5;
+                    if (center_x - cx).hypot(center_y - cy) < radius {
+                        fits = false;
+                        break;
+                    }
+                }
+                if placed.iter().any(|existing| rects_overlap(rect, *existing)) {
+                    fits = false;
+                    break;
+                }
+                boxes.push((x, y, rect));
+            }
+            if fits {
+                chosen = Some(boxes);
+                break;
+            }
+        }
+        if let Some(boxes) = chosen {
+            for (index, (x, y, rect)) in indices.iter().zip(boxes) {
+                let label = &mut scene.labels[*index];
+                let anchor = (label.x, label.y);
+                label.x = x;
+                label.y = y;
+                placed.push(rect);
+                let leader_distance = (x - anchor.0).hypot(y - anchor.1);
+                if (10.0..=40.0).contains(&leader_distance) {
+                    scene.lines.push(Line { points: vec![(anchor.0, anchor.1), (x, y - 7.0)], color: label.color, width: 0.7 });
+                }
+            }
+        } else {
+            // Low-priority labels that cannot fit are moved off-canvas rather than overlapping.
+            for index in indices {
+                scene.labels[index].x = -10_000.0;
+                scene.labels[index].y = -10_000.0;
+            }
+        }
+    }
+    scene.labels.sort_by_key(|label| label_priority(label, selected));
+}
+
+fn add_scale_and_axes(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64) {
+    let zoom = if camera.zoom.is_finite() { f64::from(camera.zoom) } else { 1.0 };
+    let pixel_per_km = (scale * zoom).abs().max(1e-9);
+    let mut chosen_km = 100.0;
+    for candidate in [50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0] {
+        chosen_km = candidate;
+        if candidate * pixel_per_km >= 70.0 {
+            break;
+        }
+    }
+    let length = (chosen_km * pixel_per_km).clamp(30.0, (width as f64 - 40.0).max(30.0)) as f32;
+    let x0 = 18.0;
+    let y0 = height as f32 - 18.0;
+    scene.lines.push(Line { points: vec![(x0, y0), (x0 + length, y0)], color: [170, 196, 218], width: 1.4 });
+    scene.lines.push(Line { points: vec![(x0, y0 - 4.0), (x0, y0 + 4.0)], color: [170, 196, 218], width: 1.2 });
+    scene.lines.push(Line { points: vec![(x0 + length, y0 - 4.0), (x0 + length, y0 + 4.0)], color: [170, 196, 218], width: 1.2 });
+    scene.labels.push(Label { x: x0 + length * 0.5 - 18.0, y: y0 - 8.0, text: format!("{chosen_km:.0} km"), color: [180, 205, 225] });
+
+    let origin = Vec3::new(0.0, 0.0, 0.0);
+    let (ox, oy, _) = project(origin, camera, width, height, scale);
+    for (axis, name, color) in [
+        (Vec3::new(1.0, 0.0, 0.0), "X", [235, 120, 120]),
+        (Vec3::new(0.0, 1.0, 0.0), "Y", [120, 220, 140]),
+        (Vec3::new(0.0, 0.0, 1.0), "Z", [120, 170, 240]),
+    ] {
+        let (px, py, _) = project(axis.scale(1_000.0), camera, width, height, scale);
+        let dx = px - ox;
+        let dy = py - oy;
+        let magnitude = (dx * dx + dy * dy).sqrt().max(1e-6);
+        let tip_x = width as f32 - 58.0 + dx / magnitude * 24.0;
+        let tip_y = height as f32 - 52.0 + dy / magnitude * 24.0;
+        scene.lines.push(Line { points: vec![(width as f32 - 58.0, height as f32 - 52.0), (tip_x, tip_y)], color, width: 1.3 });
+        scene.labels.push(Label { x: tip_x + 4.0, y: tip_y - 4.0, text: name.to_string(), color });
+    }
+}
+
+const CITIES: &[(&str, f64, f64)] = &[
+    ("Beijing", 39.90, 116.40),
+    ("Shanghai", 31.23, 121.47),
+    ("Tokyo", 35.68, 139.69),
+    ("Singapore", 1.35, 103.82),
+    ("London", 51.51, -0.13),
+    ("New York", 40.71, -74.01),
+    ("Sao Paulo", -23.55, -46.63),
+    ("Sydney", -33.87, 151.21),
+    ("Nairobi", -1.29, 36.82),
+    ("Moscow", 55.76, 37.62),
+];
+
+fn add_cities_2d(scene: &mut Scene, width: u32, height: u32) {
+    for (name, lat_deg, lon_deg) in CITIES {
+        let (x, y) = map_position(lat_deg.to_radians(), lon_deg.to_radians(), width, height);
+        scene.points.push(Point { x, y, radius: 1.8, color: [150, 172, 190] });
+        scene.labels.push(Label { x: x + 4.0, y: y - 4.0, text: (*name).to_string(), color: [148, 170, 190] });
+    }
+}
+
+fn add_access_timeline(scene: &mut Scene, access: &AccessOverlay, minutes: f64, width: u32, height: u32) {
+    if access.windows.is_empty() {
+        return;
+    }
+    let start = access.windows.iter().map(|(start, _)| *start).fold(f64::INFINITY, f64::min);
+    let stop = access.windows.iter().map(|(_, stop)| *stop).fold(f64::NEG_INFINITY, f64::max);
+    if !start.is_finite() || !stop.is_finite() || stop <= start {
+        return;
+    }
+    let margin = 14.0_f32;
+    let bar_y = height as f32 - 8.0;
+    let span = (width as f32 - 2.0 * margin).max(1.0);
+    scene.lines.push(Line { points: vec![(margin, bar_y), (margin + span, bar_y)], color: [40, 58, 76], width: 2.0 });
+    for (window_start, window_stop) in &access.windows {
+        let x0 = margin + ((*window_start - start) / (stop - start)).clamp(0.0, 1.0) as f32 * span;
+        let x1 = margin + ((*window_stop - start) / (stop - start)).clamp(0.0, 1.0) as f32 * span;
+        scene.lines.push(Line { points: vec![(x0, bar_y), (x1.max(x0 + 1.0), bar_y)], color: access.color, width: 5.0 });
+    }
+    let marker_x = margin + ((minutes - start) / (stop - start)).clamp(0.0, 1.0) as f32 * span;
+    scene.lines.push(Line { points: vec![(marker_x, bar_y - 5.0), (marker_x, bar_y + 5.0)], color: [240, 245, 250], width: 1.0 });
+    scene.labels.push(Label { x: margin, y: bar_y - 10.0, text: "ACCESS WINDOWS".to_string(), color: access.color });
+}
+
 /// Convert a latitude/longitude pair (radians) into equirectangular map pixels.
 pub fn map_position(lat: f64, lon: f64, width: u32, height: u32) -> (f32, f32) {
     let x = (lon / (2.0 * std::f64::consts::PI) + 0.5) * f64::from(width);
@@ -901,6 +1209,11 @@ pub fn map_position(lat: f64, lon: f64, width: u32, height: u32) -> (f32, f32) {
 
 /// Build a 2D ground-track scene (equirectangular) with a 15-degree graticule.
 pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
+    build_map_with_options(scenario, minutes, width, height, &SceneOptions::new())
+}
+
+/// Build the 2D map with selection highlighting and label layout options.
+pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, height: u32, options: &SceneOptions) -> Scene {
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
     let sun_ecef = body_position_icrf(EphemBody::Sun, tai)
@@ -911,7 +1224,6 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
         })
         .and_then(|direction| direction.normalized());
     if let Some(sun) = sun_ecef {
-        // Night-side shading: short dark cells where the surface normal faces away from the Sun.
         for lat_deg in (-80..=80).step_by(10) {
             let lat = f64::from(lat_deg).to_radians();
             let mut previous: Option<((f32, f32), bool)> = None;
@@ -922,13 +1234,12 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
                 let point = map_position(lat, lon, width, height);
                 if let Some((previous_point, previous_night)) = previous {
                     if night && previous_night {
-                        scene.lines.push(Line { points: vec![previous_point, point], color: [7, 12, 20], width: 6.0 });
+                        scene.lines.push(Line { points: vec![previous_point, point], color: [7, 12, 20], width: 2.0 });
                     }
                 }
                 previous = Some((point, night));
             }
         }
-        // Terminator: surface points where the solar zenith angle is 90 degrees.
         let mut points: Vec<(f32, f32)> = Vec::new();
         for lon_deg in (0..=360).step_by(2) {
             let lon = f64::from(lon_deg).to_radians();
@@ -966,6 +1277,7 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
         }
     }
     for sat in &scenario.satellites {
+        let selected = options.selected.as_deref() == Some(sat.name.as_str());
         let mut points = Vec::new();
         let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
         let samples = if sat.propagator == Propagator::Hpop { 48 } else { 240 };
@@ -976,7 +1288,11 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
                 points.push(map_position(lat, lon, width, height));
             }
         }
-        scene.lines.push(Line { points: points.clone(), color: sat.color, width: 1.4 });
+        scene.lines.push(Line {
+            points: points.clone(),
+            color: if selected { [250, 248, 236] } else { sat.color },
+            width: if selected { 2.6 } else { 1.4 },
+        });
         for (index, point) in points.iter().enumerate() {
             if index % 12 == 0 {
                 scene.points.push(Point { x: point.0, y: point.1, radius: 1.3, color: [sat.color[0] / 2, sat.color[1] / 2, sat.color[2] / 2] });
@@ -991,12 +1307,67 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
         if let Ok(state) = scenario.object_state(&sat.name, stkcraft_frames::Frame::Ecef, minutes) {
             let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
             let (x, y) = map_position(lat, lon, width, height);
-            scene.points.push(Point { x, y, radius: 4.0, color: sat.color });
-            scene.labels.push(Label { x: x + 6.0, y: y - 6.0, text: sat.name.clone(), color: sat.color });
+            scene.points.push(Point { x, y, radius: if selected { 5.6 } else { 4.0 }, color: if selected { [250, 248, 236] } else { sat.color } });
+            if selected {
+                scene.points.push(Point { x, y, radius: 8.0, color: [120, 190, 240] });
+            }
+            scene.labels.push(Label { x, y, text: sat.name.clone(), color: if selected { [250, 248, 236] } else { sat.color } });
         }
     }
     ground_objects_2d(&mut scene, scenario, minutes, width, height);
+    add_cities_2d(&mut scene, width, height);
+    if options.label_avoidance {
+        layout_labels(&mut scene, width, height, options.selected.as_deref());
+    }
     scene
+}
+
+fn blend_pixel(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3], alpha: f32) {
+    if x < 0 || y < 0 || x as u32 >= img.width() || y as u32 >= img.height() {
+        return;
+    }
+    let alpha = alpha.clamp(0.0, 1.0);
+    let base = img.get_pixel(x as u32, y as u32).0;
+    let blend = |old: u8, new: u8| ((f32::from(old) * (1.0 - alpha) + f32::from(new) * alpha).round()).clamp(0.0, 255.0) as u8;
+    img.put_pixel(x as u32, y as u32, Rgba([blend(base[0], color[0]), blend(base[1], color[1]), blend(base[2], color[2]), 255]));
+}
+
+fn shade_globe(img: &mut RgbaImage, shade: &GlobeShade) {
+    let radius = shade.radius.max(1.0);
+    let sun = shade.sun_view.normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0));
+    let outer = radius * 1.055;
+    let x0 = (shade.x - outer).floor() as i32;
+    let x1 = (shade.x + outer).ceil() as i32;
+    let y0 = (shade.y - outer).floor() as i32;
+    let y1 = (shade.y + outer).ceil() as i32;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let nx = (x as f32 - shade.x) / radius;
+            let ny = (shade.y - y as f32) / radius;
+            let distance = (nx * nx + ny * ny).sqrt();
+            if distance <= 1.0 {
+                let nz = (1.0 - distance * distance).max(0.0).sqrt();
+                let light = (nx * sun.x as f32 + ny * sun.y as f32 + nz * sun.z as f32).max(0.0);
+                let brightness = 0.18 + 0.82 * light;
+                let color = [(14.0 + 64.0 * brightness) as u8, (30.0 + 92.0 * brightness) as u8, (52.0 + 118.0 * brightness) as u8];
+                put(img, x, y, color);
+            } else if distance <= 1.055 {
+                let alpha = (1.0 - (distance - 1.0) / 0.055) * 0.28;
+                blend_pixel(img, x, y, [82, 162, 218], alpha);
+            }
+        }
+    }
+    // Bright limb: a soft highlight where the Sun grazes the atmosphere.
+    for step in 0..360 {
+        let angle = std::f32::consts::TAU * step as f32 / 360.0;
+        let limb = Vec3::new(f64::from(angle.cos()), f64::from(angle.sin()), 0.0);
+        let dot = limb.x * sun.x + limb.y * sun.y;
+        if dot > 0.2 {
+            let x = shade.x + angle.cos() * radius;
+            let y = shade.y - angle.sin() * radius;
+            blend_pixel(img, x.round() as i32, y.round() as i32, [130, 205, 245], (0.5 * dot.min(1.0)) as f32);
+        }
+    }
 }
 
 /// Rasterise the scene into a PNG. Lines are drawn with a simple DDA and clipped to the canvas.
@@ -1012,6 +1383,9 @@ pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result
     for disk in &scene.disks {
         draw_disk(&mut img, disk);
     }
+    if let Some(shade) = &scene.globe_shade {
+        shade_globe(&mut img, shade);
+    }
     for line in &scene.lines {
         for pair in line.points.windows(2) {
             if let [a, b] = pair {
@@ -1022,6 +1396,9 @@ pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result
     for p in &scene.points {
         draw_dot(&mut img, p);
     }
+    for label in &scene.labels {
+        draw_label(&mut img, label);
+    }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
@@ -1029,6 +1406,120 @@ pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result
     }
     img.save(path)?;
     Ok(())
+}
+
+const LABEL_SCALE: u32 = 2;
+
+fn glyph(character: char) -> [u8; 7] {
+    match character {
+        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+        'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
+        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+        'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'I' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111],
+        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100],
+        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
+        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '6' => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
+        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+        'a' => [0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111],
+        'b' => [0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10001, 0b11110],
+        'c' => [0b00000, 0b00000, 0b01110, 0b10000, 0b10000, 0b10001, 0b01110],
+        'd' => [0b00001, 0b00001, 0b01101, 0b10011, 0b10001, 0b10001, 0b01111],
+        'e' => [0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110],
+        'f' => [0b00110, 0b01001, 0b01000, 0b11100, 0b01000, 0b01000, 0b01000],
+        'g' => [0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110],
+        'h' => [0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10001, 0b10001],
+        'i' => [0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'j' => [0b00010, 0b00000, 0b00110, 0b00010, 0b00010, 0b10010, 0b01100],
+        'k' => [0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010],
+        'l' => [0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'm' => [0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10101, 0b10101],
+        'n' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10001, 0b10001, 0b10001],
+        'o' => [0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110],
+        'p' => [0b00000, 0b00000, 0b11110, 0b10001, 0b11110, 0b10000, 0b10000],
+        'q' => [0b00000, 0b01101, 0b10011, 0b10001, 0b01111, 0b00001, 0b00001],
+        'r' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000],
+        's' => [0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110],
+        't' => [0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110],
+        'u' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101],
+        'v' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        'w' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10101, 0b10101, 0b01010],
+        'x' => [0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001],
+        'y' => [0b00000, 0b00000, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110],
+        'z' => [0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111],
+        '-' => [0, 0, 0, 0b11111, 0, 0, 0],
+        '.' => [0, 0, 0, 0, 0, 0b00110, 0b00110],
+        ':' => [0, 0b00110, 0b00110, 0, 0b00110, 0b00110, 0],
+        '/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
+        '(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
+        ')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
+        ' ' => [0; 7],
+        _ => [0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111],
+    }
+}
+
+fn draw_label(img: &mut RgbaImage, label: &Label) {
+    let text_width = label.text.chars().take(64).map(|character| if character.is_ascii() { 12.0 } else { 18.0 }).sum::<f32>();
+    let left = label.x.round() as i32 - 3;
+    let top = label.y.round() as i32 - 17;
+    let emphasized = label.color == [250, 248, 236] || label.color == [255, 255, 255];
+    let city = label.color == [148, 170, 190];
+    let alpha = if city { 0.38 } else { 0.62 };
+    for y in top..top + 20 {
+        for x in left..left + text_width as i32 + 6 {
+            blend_pixel(img, x, y, [4, 8, 14], alpha);
+        }
+    }
+    if emphasized {
+        for x in left..left + text_width as i32 + 6 {
+            blend_pixel(img, x, top, [120, 190, 240], 0.9);
+            blend_pixel(img, x, top + 19, [120, 190, 240], 0.9);
+        }
+    }
+    let mut x = label.x.round() as i32;
+    let y = label.y.round() as i32 - 15;
+    for character in label.text.chars().take(64) {
+        let pattern = glyph(character);
+        for (row, bits) in pattern.iter().enumerate() {
+            for column in 0..5 {
+                if bits & (1 << (4 - column)) != 0 {
+                    for dy in 0..LABEL_SCALE as i32 {
+                        for dx in 0..LABEL_SCALE as i32 {
+                            put(img, x + column * LABEL_SCALE as i32 + dx, y + row as i32 * LABEL_SCALE as i32 + dy, label.color);
+                        }
+                    }
+                }
+            }
+        }
+        x += 6 * LABEL_SCALE as i32;
+    }
 }
 
 fn draw_disk(img: &mut RgbaImage, disk: &Disk) {
@@ -1114,7 +1605,6 @@ mod tests {
         assert!(scene.points.len() >= s.satellites.len());
         assert!(scene.labels.len() >= s.satellites.len());
         assert!(scene.labels.iter().any(|label| label.text == "Sun" || label.text == "Moon"));
-        assert!(scene.labels.iter().any(|label| label.text == "subpoint"));
     }
 
     #[test]
@@ -1191,7 +1681,6 @@ mod tests {
         }
         let scene = build_scene(&scenario, 0.0, 640, 480);
         assert!(scene.lines.len() > 10);
-        assert!(scene.labels.iter().any(|label| label.text == "subpoint"));
     }
 
     #[test]
@@ -1269,6 +1758,107 @@ mod tests {
         let map = build_map(&scenario, 0.0, 800, 400);
         assert!(map.lines.iter().any(|line| line.color == [96, 148, 96]));
         assert!(map.points.len() > scenario.satellites.len() * 2);
+    }
+
+    #[test]
+    fn selection_highlight_and_label_priority() {
+        let scenario = Scenario::sample();
+        let mut options = SceneOptions::new().selected("ISS (ZARYA)");
+        let scene = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, &options, 800, 600);
+        assert!(scene.lines.iter().any(|line| line.width >= 2.5));
+        assert!(scene.points.iter().any(|point| point.radius >= 5.5));
+        assert_eq!(scene.labels.first().map(|label| label.text.as_str()), Some("ISS (ZARYA)"));
+        options.selected = None;
+        let plain = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, &options, 800, 600);
+        assert!(plain.lines.iter().all(|line| line.color != [250, 248, 236]));
+    }
+
+    #[test]
+    fn labels_do_not_overlap() {
+        let scenario = Scenario::sample();
+        let scene = build_scene(&scenario, 0.0, 800, 600);
+        let boxes: Vec<(f32, f32, f32, f32)> = scene.labels.iter().map(label_box).collect();
+        for (index, left) in boxes.iter().enumerate() {
+            for right in boxes.iter().skip(index + 1) {
+                assert!(!rects_overlap(*left, *right), "labels overlap: {:?} / {:?}", left, right);
+            }
+        }
+    }
+
+    #[test]
+    fn same_anchor_labels_stack_without_overlap() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("Goldstone", 35.43, -116.89, 1.0, None).unwrap();
+        scenario.add_target("Target-A", 39.9, 116.4, 0.0, None).unwrap();
+        scenario.add_sensor("Goldstone-Sensor", "Goldstone", 8.0, 315.0, 20.0, None).unwrap();
+        let scene = build_scene_with_options(
+            &scenario,
+            0.0,
+            Camera::default(),
+            DisplayFrame::Icrf,
+            CentralBody::Earth,
+            &SceneOptions::new().selected("ISS (ZARYA)"),
+            1000,
+            700,
+        );
+        let facility = scene.labels.iter().find(|label| label.text == "Goldstone").unwrap();
+        let sensor = scene.labels.iter().find(|label| label.text == "Goldstone-Sensor").unwrap();
+        assert!(!rects_overlap(label_box(facility), label_box(sensor)), "facility={:?} sensor={:?}", label_box(facility), label_box(sensor));
+        assert_eq!(facility.text, "Goldstone");
+        assert!(sensor.text.chars().any(|character| character.is_ascii_lowercase()));
+        let shade = scene.globe_shade.unwrap();
+        let selected = scene.labels.iter().find(|label| label.text == "ISS (ZARYA)").unwrap();
+        let selected_box = label_box(selected);
+        let center_x = selected_box.0 + selected_box.2 * 0.5;
+        let center_y = selected_box.1 + selected_box.3 * 0.5;
+        assert!((center_x - shade.x).hypot(center_y - shade.y) >= shade.radius * 0.7);
+    }
+
+    #[test]
+    fn map_labels_do_not_overlap() {
+        let scenario = Scenario::sample();
+        let scene = build_map(&scenario, 0.0, 900, 450);
+        let boxes: Vec<(f32, f32, f32, f32)> = scene.labels.iter().map(label_box).collect();
+        for (index, left) in boxes.iter().enumerate() {
+            for right in boxes.iter().skip(index + 1) {
+                assert!(!rects_overlap(*left, *right), "map labels overlap: {:?} / {:?}", left, right);
+            }
+        }
+    }
+
+    #[test]
+    fn scale_bar_and_axis_triad_exist() {
+        let scenario = Scenario::sample();
+        let scene = build_scene(&scenario, 0.0, 800, 600);
+        assert!(scene.labels.iter().any(|label| label.text.ends_with("km")));
+        for axis in ["X", "Y", "Z"] {
+            assert!(scene.labels.iter().any(|label| label.text == axis));
+        }
+    }
+
+    #[test]
+    fn map_cities_and_access_timeline_exist() {
+        let scenario = Scenario::sample();
+        let map = build_map(&scenario, 0.0, 900, 450);
+        assert!(map.labels.iter().any(|label| label.text == "Beijing"));
+        let overlay = AccessOverlay {
+            from: "ISS (ZARYA)".to_string(),
+            to: "GPS BIIR-2".to_string(),
+            windows: vec![(0.0, 10.0), (20.0, 30.0)],
+            color: [110, 220, 255],
+        };
+        let active = build_map_with_access(&scenario, 5.0, 900, 450, Some(&overlay));
+        assert!(active.labels.iter().any(|label| label.text == "ACCESS WINDOWS"));
+        assert!(active.lines.iter().any(|line| line.width >= 4.0));
+    }
+
+    #[test]
+    fn globe_shading_is_present() {
+        let scenario = Scenario::sample();
+        let scene = build_scene(&scenario, 0.0, 640, 480);
+        assert!(scene.globe_shade.is_some());
+        let shade = scene.globe_shade.unwrap();
+        assert!(shade.radius > 1.0);
     }
 
     #[test]
