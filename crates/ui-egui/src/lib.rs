@@ -703,6 +703,29 @@ impl RightTab {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolsTab {
+    Import,
+    Kernels,
+    Ai,
+    Standards,
+    Knowledge,
+}
+
+impl ToolsTab {
+    const ALL: [Self; 5] = [Self::Import, Self::Kernels, Self::Ai, Self::Standards, Self::Knowledge];
+
+    const fn label_key(self) -> &'static str {
+        match self {
+            Self::Import => "Import STK .sc",
+            Self::Kernels => "SPICE Kernels",
+            Self::Ai => "AI Assistant",
+            Self::Standards => "Standards Library",
+            Self::Knowledge => "Knowledge",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreateKind {
     Satellite,
     Facility,
@@ -868,6 +891,7 @@ pub struct StkApp {
     ui_screenshot_requested: bool,
     ui_screenshot_frames: u32,
     active_tab: RightTab,
+    tools_tab: ToolsTab,
     create_dialog: Option<CreateDialog>,
     rename_target: Option<String>,
     rename_new_name: String,
@@ -998,6 +1022,7 @@ impl StkApp {
             ui_screenshot_requested: false,
             ui_screenshot_frames: 0,
             active_tab: RightTab::Properties,
+            tools_tab: ToolsTab::Import,
             create_dialog: None,
             rename_target: None,
             rename_new_name: String::new(),
@@ -1061,6 +1086,26 @@ impl StkApp {
                     app.create_dialog = Some(dialog);
                 }
                 "tools" => app.active_tab = RightTab::Tools,
+                "tools-import" => {
+                    app.active_tab = RightTab::Tools;
+                    app.tools_tab = ToolsTab::Import;
+                }
+                "tools-kernels" => {
+                    app.active_tab = RightTab::Tools;
+                    app.tools_tab = ToolsTab::Kernels;
+                }
+                "tools-ai" => {
+                    app.active_tab = RightTab::Tools;
+                    app.tools_tab = ToolsTab::Ai;
+                }
+                "tools-standards" => {
+                    app.active_tab = RightTab::Tools;
+                    app.tools_tab = ToolsTab::Standards;
+                }
+                "tools-knowledge" => {
+                    app.active_tab = RightTab::Tools;
+                    app.tools_tab = ToolsTab::Knowledge;
+                }
                 "welcome" => app.view = View::Globe,
                 "mars-objects" => {
                     {
@@ -4653,15 +4698,19 @@ impl StkApp {
                     RightTab::Access => self.draw_access(ui),
                     RightTab::Report => self.draw_report(ui),
                     RightTab::Tools => {
-                        self.draw_import(ui);
+                        ui.horizontal_wrapped(|ui| {
+                            for tab in ToolsTab::ALL {
+                                ui.selectable_value(&mut self.tools_tab, tab, self.language.t(tab.label_key()));
+                            }
+                        });
                         ui.separator();
-                        self.draw_kernels(ui);
-                        ui.separator();
-                        self.draw_ai(ui);
-                        ui.separator();
-                        self.draw_standards(ui);
-                        ui.separator();
-                        self.draw_knowledge(ui);
+                        match self.tools_tab {
+                            ToolsTab::Import => self.draw_import(ui),
+                            ToolsTab::Kernels => self.draw_kernels(ui),
+                            ToolsTab::Ai => self.draw_ai(ui),
+                            ToolsTab::Standards => self.draw_standards(ui),
+                            ToolsTab::Knowledge => self.draw_knowledge(ui),
+                        }
                     }
                 });
             });
@@ -5520,6 +5569,34 @@ Orbit determination reference text",
         assert!(rect.min.x >= 0.0 && rect.max.x <= screen.x, "{rect:?}");
         assert!(rect.min.y >= 0.0 && rect.max.y <= screen.y, "{rect:?}");
         assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("ISS (ZARYA)").is_some());
+    }
+
+    #[test]
+    fn tools_subtabs_switch_and_preserve_panel_state() {
+        assert_eq!(ToolsTab::ALL.len(), 5);
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.stk_import_path = "C:/imports/demo".to_string();
+        app.kernel_path = "C:/kernels/naif".to_string();
+        app.ai_question = "What is SPICE?".to_string();
+        app.standards_query = "access".to_string();
+        app.knowledge_query = "satellite".to_string();
+        app.active_tab = RightTab::Tools;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() };
+        for tab in ToolsTab::ALL {
+            app.tools_tab = tab;
+            let mut output = ctx.run_ui(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+            });
+            output.textures_delta.clear();
+            assert_eq!(app.tools_tab, tab);
+        }
+        assert_eq!(app.stk_import_path, "C:/imports/demo");
+        assert_eq!(app.kernel_path, "C:/kernels/naif");
+        assert_eq!(app.ai_question, "What is SPICE?");
+        assert_eq!(app.standards_query, "access");
+        assert_eq!(app.knowledge_query, "satellite");
     }
 
     #[test]
