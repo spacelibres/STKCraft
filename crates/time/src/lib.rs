@@ -202,15 +202,6 @@ pub fn tdb_from_tai(t: TaiSeconds) -> Result<TaiSeconds, TimeError> {
     tdb_from_tt(tt_from_tai(t)?)
 }
 
-/// NAIF SPK ET seconds from J2000 noon TDB, using the existing low-precision TDB model.
-/// The internal epoch is midnight UTC, so its 32-second TAI origin offset must also
-/// be restored. Passing raw internal TAI to an SPK shifts a state by nearly 12 hours.
-/// Source: https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/spk.html
-pub fn spk_et_from_tai(t: TaiSeconds) -> Result<f64, TimeError> {
-    let et = tdb_from_tai(t)?.0 + f64::from(TAI_EPOCH_OFFSET) - 43_200.0;
-    if et.is_finite() { Ok(et) } else { Err(TimeError::OutOfRange) }
-}
-
 // ---------- formats ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

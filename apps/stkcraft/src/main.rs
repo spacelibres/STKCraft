@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use stkcraft_automation::start;
-use stkcraft_engine::Engine;
+use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_render::{build_scene, render_png};
 use stkcraft_scenario::Scenario;
 use stkcraft_ui_egui::{StkApp, install_appearance};
@@ -21,9 +21,6 @@ struct Args {
     kernels: Option<PathBuf>,
     #[arg(long)]
     body: Option<String>,
-    /// Explore a catalog system/body/category without changing the mission.
-    #[arg(long)]
-    explore: Option<String>,
     #[arg(long)]
     minutes: Option<f64>,
     #[arg(long)]
@@ -56,23 +53,7 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
-        let scene = if let Some(focus) = args.explore.as_deref() {
-            let tai = stkcraft_ui_egui::display_tai(&engine);
-            let positions = engine
-                .execute("kernel.bodies", &serde_json::json!({"et": stkcraft_time::spk_et_from_tai(tai)?}))
-                .ok()
-                .and_then(|value| {
-                    value.get("bodies").and_then(serde_json::Value::as_array).map(|bodies| stkcraft_ui_egui::spice_positions_from_bodies(bodies))
-                })
-                .unwrap_or_default();
-            let catalog = stkcraft_render::universe_catalog::UniverseCatalog::build(engine.scenario.as_ref(), tai, &positions);
-            if catalog.get(focus).is_none() && !matches!(focus, "spacecraft" | "artificial-satellites" | "comets") {
-                anyhow::bail!("unknown exploration target: {focus}");
-            }
-            stkcraft_render::universe::build_universe_scene(&catalog, focus, stkcraft_render::Camera::default(), args.width, args.height)
-        } else {
-            build_scene(&scenario, engine.minutes, args.width, args.height)
-        };
+        let scene = build_scene(&scenario, 0.0, args.width, args.height);
         render_png(&scene, args.width, args.height, &path)?;
         println!("wrote {}", path.display());
         return Ok(());
@@ -87,18 +68,15 @@ fn main() -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut app = StkApp::new(shared);
+    if let Some(zoom) = args.zoom {
+        app.set_zoom(zoom);
+    }
     if let Some(body) = args.body.as_deref() {
         app.set_central_body(match body.to_ascii_lowercase().as_str() {
             "moon" => stkcraft_render::CentralBody::Moon,
             "sun" => stkcraft_render::CentralBody::Sun,
             _ => stkcraft_render::CentralBody::Earth,
         });
-    }
-    if let Some(focus) = args.explore.as_deref() {
-        app.set_explorer_focus(focus);
-    }
-    if let Some(zoom) = args.zoom {
-        app.set_zoom(zoom);
     }
     if let Some(path) = args.ui_screenshot {
         app.set_ui_screenshot(path);
@@ -126,7 +104,7 @@ fn load_kernels(engine: &mut Engine, dir: &std::path::Path) -> anyhow::Result<()
     if paths.is_empty() {
         return Err(anyhow::anyhow!("--kernels {}: no .bsp files found", dir.display()));
     }
-    let et = stkcraft_time::spk_et_from_tai(stkcraft_ui_egui::display_tai(engine))?;
+    let et = engine_tai(engine).0;
     let mut loaded = 0usize;
     for path in &paths {
         // Validate in a scratch engine first: one malformed SPK would otherwise make every

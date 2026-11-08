@@ -149,6 +149,3 @@
 	No scenario	シナリオなし
 	About	バージョン情報
 	Enter a command id or label	コマンド ID またはラベルを入力
-	Inner Solar System	内側の太陽系
-	True distance scale · body markers enlarged · orbit tracks: analytic preview	距離は実縮尺 · 天体マーカーを拡大表示 · 軌道は解析的なプレビュー
-	Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time	プレビュー時刻：2026-01-01 UTC · シナリオを作成または開いてミッション時刻を設定

@@ -194,16 +194,6 @@
     "requiredParams": []
   },
   {
-    "id": "satellite.set",
-    "label": "Set Satellite",
-    "namespace": "satellite",
-    "readOnly": true,
-    "appliesTo": [
-      "Scenario"
-    ],
-    "requiredParams": []
-  },
-  {
     "id": "satellite.state",
     "label": "Satellite State",
     "namespace": "satellite",

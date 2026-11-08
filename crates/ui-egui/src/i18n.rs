@@ -146,15 +146,10 @@ mod tests {
     fn every_catalog_has_complete_non_empty_rows() {
         let en = CATALOGS.iter().find(|catalog| catalog.code == "en").expect("en catalog");
         let english = parse_catalog(en.source);
-        assert!(english.len() >= 148, "en.tsv must keep at least the original 148 rows");
+        assert_eq!(english.len(), 148, "en.tsv must have 148 rows");
         for catalog in CATALOGS.iter().filter(|catalog| !catalog.source.is_empty()) {
             let entries = parse_catalog(catalog.source);
-            // zh/de keep full coverage; the other catalogs may lag and fall back to English.
-            if matches!(catalog.code, "zh" | "de") {
-                assert_eq!(entries.len(), english.len(), "{} must have full coverage", catalog.code);
-            } else {
-                assert!(entries.len() >= 148, "{} lost existing rows", catalog.code);
-            }
+            assert_eq!(entries.len(), english.len(), "{} must have 148 rows", catalog.code);
             for (key, value) in &entries {
                 assert!(english.contains_key(key), "{} has unknown key {key}", catalog.code);
                 assert!(!value.trim().is_empty(), "{} has an empty value for {key}", catalog.code);
@@ -164,26 +159,6 @@ mod tests {
                 }
             }
         }
-        for key in [
-            "Report",
-            "Import STK .sc",
-            "SPICE Kernels",
-            "AI Assistant",
-            "Standards Library",
-            "Knowledge",
-            "Generate",
-            "Scan",
-            "Refresh",
-            "Query",
-            "Mount",
-            "Get document",
-        ] {
-            assert_ne!(Language::ZhHans.t(key), key, "zh missing {key}");
-            assert_ne!(Language::De.t(key), key, "de missing {key}");
-        }
-        assert_eq!(Language::ZhHans.t("Generate"), "生成");
-        assert_eq!(Language::De.t("Generate"), "Erzeugen");
-        assert_eq!(Language::Es.t("Generate"), "Generate");
         assert!(Language::De.t("Import STK .sc").contains("STK .sc"));
         assert!(Language::Ja.t("Ctrl+K command palette").contains("Ctrl+K"));
         assert!(Language::Ko.t("HPOP: not configured").contains("HPOP"));
