@@ -2494,7 +2494,7 @@ fn view_direction(direction: Vec3, camera: Camera) -> Vec3 {
 
 fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>, rotation: f64) {
     let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
-    let radius = (scale * EARTH_RADIUS_KM) as f32;
+    let radius = (scale * EARTH_RADIUS_KM * f64::from(camera.zoom)) as f32;
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.03, color: [18, 44, 68] });
     scene.disks.push(Disk { x: cx, y: cy, radius, color: [10, 26, 42] });
     if let Some(image) = build_textured_globe_at("earth", camera, width, height, scale, rotation) {
