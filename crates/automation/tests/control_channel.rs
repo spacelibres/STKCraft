@@ -364,13 +364,21 @@ fn m1_undo_redo_sequence() {
 }
 
 #[test]
-fn m2_v3_save_load_roundtrip_and_policy() {
+fn m3_v4_save_load_roundtrip_and_policy() {
     let harness = start();
     let path = harness.dir.join("mission.stkcraft");
     let path_text = path.to_string_lossy().to_string();
     let mut client = Client::open(harness.server.port);
     let sample = client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
     let policy_id = sample.get("result").and_then(|r| r.get("policyId")).and_then(Value::as_str).expect("policy id").to_string();
+    let satellite = sample
+        .get("result")
+        .and_then(|result| result.get("objects"))
+        .and_then(Value::as_array)
+        .and_then(|objects| objects.first())
+        .and_then(Value::as_str)
+        .expect("satellite name")
+        .to_string();
     client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
     client.send(&authed(&harness.token, 3, "object.create.target", json!({"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1})));
     client.send(&authed(
@@ -380,19 +388,26 @@ fn m2_v3_save_load_roundtrip_and_policy() {
         json!({"name": "SENSOR-1", "parent": "STATION", "halfAngleDeg": 45.0, "azDeg": 10.0, "elDeg": 5.0}),
     ));
     client.send(&authed(&harness.token, 5, "units.set", json!({"lengthUnit": "mi"})));
+    client.send(&authed(&harness.token, 51, "propagator.set", json!({"name": satellite, "propagator": "j2"})));
 
     let saved = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text})));
     assert_eq!(saved.get("ok").and_then(Value::as_bool), Some(true), "save: {saved}");
     let saved_result = saved.get("result").expect("save result");
-    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(4));
     assert_eq!(saved_result.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert!(saved_result.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(4));
     assert_eq!(document.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert_eq!(document.get("display").and_then(|d| d.get("lengthUnit")).and_then(Value::as_str), Some("mi"));
     assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(5));
+    let satellite_document = document
+        .get("objects")
+        .and_then(Value::as_array)
+        .and_then(|objects| objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some(satellite.as_str())))
+        .expect("satellite object");
+    assert_eq!(satellite_document.get("propagator").and_then(Value::as_str), Some("j2"));
 
     // Mutate the live scenario, then load the saved file and compare.
     client.send(&authed(&harness.token, 7, "object.remove", json!({"name": "STATION"})));
@@ -401,11 +416,19 @@ fn m2_v3_save_load_roundtrip_and_policy() {
     let loaded_info = loaded.get("result").expect("load result");
     assert_eq!(object_count(loaded_info), 5);
     assert_eq!(loaded_info.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
+    let loaded_propagator = loaded_info
+        .get("propagators")
+        .and_then(Value::as_array)
+        .and_then(|propagators| propagators.iter().find(|propagator| propagator.get("name").and_then(Value::as_str) == Some(satellite.as_str())))
+        .and_then(|propagator| propagator.get("propagator"))
+        .and_then(Value::as_str);
+    assert_eq!(loaded_propagator, Some("j2"));
     let response = client.send(&authed(&harness.token, 9, "object.list", Value::Null));
     let list = payload(&response);
     assert_eq!(object_names(list).len(), 5);
     assert!(object(list, "SENSOR-1").is_some());
     assert_eq!(list.get("lengthUnit").and_then(Value::as_str), Some("mi"));
+    assert_eq!(object(list, &satellite).and_then(|object| object.get("propagator")).and_then(Value::as_str), Some("j2"));
 
     let missing = client.send(&authed(&harness.token, 10, "scenario.load", json!({"path": harness.dir.join("missing.stkcraft").to_string_lossy()})));
     assert_eq!(missing.get("ok").and_then(Value::as_bool), Some(false));
@@ -574,7 +597,7 @@ fn m2_body_frame_eop_and_object_state() {
 }
 
 #[test]
-fn m2_v3_save_load_and_v1_v2_migrations() {
+fn m3_v4_save_load_and_v1_v2_v3_migrations() {
     let harness = start();
     let path = harness.dir.join("m2.stkcraft");
     let path_text = path.to_string_lossy().to_string();
@@ -590,13 +613,13 @@ fn m2_v3_save_load_and_v1_v2_migrations() {
     let response = client.send(&authed(&harness.token, 5, "scenario.save", json!({"path": path_text})));
 
     let saved = payload(&response).clone();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
     assert_eq!(saved.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(saved.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(saved.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(4));
     assert_eq!(document.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(document.get("displayFrame").and_then(Value::as_str), Some("ecef"));
 
@@ -654,6 +677,35 @@ fn m2_v3_save_load_and_v1_v2_migrations() {
     assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
     assert_eq!(migrated.get("displayFrame").and_then(Value::as_str), Some("icrf"));
     assert_eq!(object_count(migrated), 1);
+
+    // v3 (M2) fixture: centralBody/displayFrame/EOP present, satellites without propagator.
+    let v3 = json!({
+        "schemaVersion": 3,
+        "name": "legacy v3",
+        "epochTai": epoch_tai,
+        "startTai": epoch_tai,
+        "stopTai": epoch_tai + 86_400.0 * 7.0,
+        "policyId": policy_id,
+        "policyVersion": 1,
+        "centralBody": "earth",
+        "displayFrame": "icrf",
+        "display": {"lengthUnit": "km", "timeFormat": "iso"},
+        "objects": [{
+            "kind": "satellite",
+            "name": "ISS (ZARYA)",
+            "color": [80, 200, 255],
+            "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"]
+        }]
+    });
+    let v3_path = harness.dir.join("legacy-v3.stkcraft");
+    std::fs::write(&v3_path, serde_json::to_vec(&v3).expect("v3 json")).expect("write v3");
+    let response = client.send(&authed(&harness.token, 11, "scenario.load", json!({"path": v3_path.to_string_lossy()})));
+    let migrated = payload(&response);
+    assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
+    assert_eq!(migrated.get("displayFrame").and_then(Value::as_str), Some("icrf"));
+    assert_eq!(object_count(migrated), 1);
+    let propagators = migrated.get("propagators").and_then(Value::as_array).expect("propagators");
+    assert_eq!(propagators.first().and_then(|p| p.get("propagator")).and_then(Value::as_str), Some("sgp4"), "v3 migration defaults to SGP4");
 }
 
 #[test]
@@ -682,4 +734,146 @@ fn m2_errors_for_unknown_body_frame_and_state() {
     assert_eq!(bad_eop.get("ok").and_then(Value::as_bool), Some(false));
     let missing_name = client.send(&authed(&harness.token, 14, "object.state", json!({})));
     assert_eq!(missing_name.get("ok").and_then(Value::as_bool), Some(false));
+}
+
+#[test]
+fn m3_propagators_and_subpoint() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    let sample = client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
+    let name = sample
+        .get("result")
+        .and_then(|result| result.get("objects"))
+        .and_then(Value::as_array)
+        .and_then(|objects| objects.first())
+        .and_then(Value::as_str)
+        .expect("satellite name")
+        .to_string();
+
+    let info = client.send(&authed(&harness.token, 2, "scenario.info", Value::Null));
+    let propagators = payload(&info).get("propagators").and_then(Value::as_array).expect("propagators");
+    assert_eq!(
+        propagators
+            .iter()
+            .find(|propagator| propagator.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            .and_then(|propagator| propagator.get("propagator"))
+            .and_then(Value::as_str),
+        Some("sgp4"),
+        "sample satellites default to SGP4"
+    );
+    let list = client.send(&authed(&harness.token, 3, "object.list", Value::Null));
+    assert_eq!(object(payload(&list), &name).and_then(|object| object.get("propagator")).and_then(Value::as_str), Some("sgp4"));
+
+    let sgp4 = client.send(&authed(&harness.token, 4, "object.state", json!({"name": name, "minutes": 60.0})));
+    assert_eq!(sgp4.get("ok").and_then(Value::as_bool), Some(true), "sgp4 state: {sgp4}");
+    let sgp4 = payload(&sgp4);
+    assert_eq!(sgp4.get("frame").and_then(Value::as_str), Some("icrf"));
+    assert_eq!(sgp4.get("velocityUnit").and_then(Value::as_str), Some("km/s"));
+    assert!(sgp4.get("vx").and_then(Value::as_f64).is_some(), "state carries velocity");
+    let sgp4_x = sgp4.get("x").and_then(Value::as_f64).expect("sgp4 x");
+
+    let set = client.send(&authed(&harness.token, 5, "propagator.set", json!({"name": name, "propagator": "twobody"})));
+    assert_eq!(set.get("ok").and_then(Value::as_bool), Some(true), "propagator.set: {set}");
+    let set = payload(&set);
+    assert_eq!(set.get("propagator").and_then(Value::as_str), Some("twobody"));
+    assert!(set.get("hpop").map(Value::is_null).unwrap_or(false));
+    let twobody = client.send(&authed(&harness.token, 6, "object.state", json!({"name": name, "minutes": 60.0})));
+    let twobody = payload(&twobody);
+    let twobody_x = twobody.get("x").and_then(Value::as_f64).expect("twobody x");
+    assert!((twobody_x - sgp4_x).abs() > 1e-6, "two-body and SGP4 differ at 60 min: {sgp4_x} vs {twobody_x}");
+
+    for propagator in ["j2", "j4"] {
+        let response = client.send(&authed(&harness.token, 7, "propagator.set", json!({"name": name, "propagator": propagator})));
+        assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "{propagator}: {response}");
+        assert_eq!(payload(&response).get("propagator").and_then(Value::as_str), Some(propagator));
+        let state = client.send(&authed(&harness.token, 8, "object.state", json!({"name": name, "minutes": 60.0})));
+        assert_eq!(state.get("ok").and_then(Value::as_bool), Some(true), "{propagator} state");
+        assert!(payload(&state).get("x").and_then(Value::as_f64).unwrap_or(0.0).is_finite());
+    }
+
+    let hpop = client.send(&authed(
+        &harness.token,
+        9,
+        "propagator.set",
+        json!({"name": name, "propagator": "hpop", "gravityDegree": 8, "drag": true, "srp": true, "thirdBody": false, "stepSeconds": 60.0}),
+    ));
+    assert_eq!(hpop.get("ok").and_then(Value::as_bool), Some(true), "hpop: {hpop}");
+    let hpop_options = payload(&hpop).get("hpop").expect("hpop options");
+    assert_eq!(hpop_options.get("gravityDegree").and_then(Value::as_u64), Some(8));
+    assert_eq!(hpop_options.get("drag").and_then(Value::as_bool), Some(true));
+    let hpop_state = client.send(&authed(&harness.token, 10, "object.state", json!({"name": name, "minutes": 60.0})));
+    assert_eq!(hpop_state.get("ok").and_then(Value::as_bool), Some(true), "hpop state: {hpop_state}");
+    let info = client.send(&authed(&harness.token, 11, "scenario.info", Value::Null));
+    assert!(
+        payload(&info)
+            .get("propagators")
+            .and_then(Value::as_array)
+            .map(|propagators| propagators.iter().any(|propagator| propagator.get("name").and_then(Value::as_str) == Some(name.as_str())
+                && propagator.get("propagator").and_then(Value::as_str) == Some("hpop")))
+            .unwrap_or(false),
+        "info reflects the selected HPOP"
+    );
+
+    let bad = client.send(&authed(&harness.token, 12, "propagator.set", json!({"name": name, "propagator": "warp"})));
+    assert_eq!(bad.get("ok").and_then(Value::as_bool), Some(false));
+    assert!(bad.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("propagator"));
+    let bad_hpop = client.send(&authed(&harness.token, 13, "propagator.set", json!({"name": name, "propagator": "hpop", "gravityDegree": 3})));
+    assert_eq!(bad_hpop.get("ok").and_then(Value::as_bool), Some(false));
+    assert!(bad_hpop.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("gravityDegree"));
+    let bad_step = client.send(&authed(&harness.token, 14, "propagator.set", json!({"name": name, "propagator": "hpop", "stepSeconds": 0.0})));
+    assert_eq!(bad_step.get("ok").and_then(Value::as_bool), Some(false));
+    let unknown = client.send(&authed(&harness.token, 15, "propagator.set", json!({"name": "NOPE", "propagator": "sgp4"})));
+    assert_eq!(unknown.get("ok").and_then(Value::as_bool), Some(false));
+
+    client.send(&authed(&harness.token, 16, "propagator.set", json!({"name": name, "propagator": "sgp4"})));
+    let subpoint = client.send(&authed(&harness.token, 17, "object.subpoint", json!({"name": name, "minutes": 0.0})));
+    assert_eq!(subpoint.get("ok").and_then(Value::as_bool), Some(true), "subpoint: {subpoint}");
+    let subpoint = payload(&subpoint);
+    let lat = subpoint.get("latDeg").and_then(Value::as_f64).expect("lat");
+    let lon = subpoint.get("lonDeg").and_then(Value::as_f64).expect("lon");
+    let alt = subpoint.get("altKm").and_then(Value::as_f64).expect("alt");
+    assert!((-90.0..=90.0).contains(&lat), "lat range: {lat}");
+    assert!((-180.0..=180.0).contains(&lon), "lon range: {lon}");
+    assert!((100.0..=1000.0).contains(&alt), "ISS altitude: {alt}");
+    let later = client.send(&authed(&harness.token, 18, "object.subpoint", json!({"name": name, "minutes": 30.0})));
+    let later = payload(&later);
+    assert!((later.get("lonDeg").and_then(Value::as_f64).unwrap_or(lon) - lon).abs() > 1e-3, "subpoint moves with time");
+
+    client.send(&authed(&harness.token, 19, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
+    let facility = client.send(&authed(&harness.token, 20, "object.subpoint", json!({"name": "STATION"})));
+    assert_eq!(facility.get("ok").and_then(Value::as_bool), Some(true), "facility subpoint: {facility}");
+    assert_eq!(payload(&facility).get("latDeg").and_then(Value::as_f64), Some(10.0));
+
+    client.send(&authed(
+        &harness.token,
+        21,
+        "object.create.sensor",
+        json!({"name": "SENSOR", "parent": "STATION", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}),
+    ));
+    let sensor = client.send(&authed(&harness.token, 22, "object.subpoint", json!({"name": "SENSOR"})));
+    assert_eq!(sensor.get("ok").and_then(Value::as_bool), Some(false));
+}
+
+#[test]
+fn m3_errors_for_propagator_and_subpoint() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    for (index, (method, params)) in
+        [("propagator.set", json!({"name": "ISS (ZARYA)", "propagator": "sgp4"})), ("object.subpoint", json!({"name": "ISS (ZARYA)"}))]
+            .into_iter()
+            .enumerate()
+    {
+        let response = client.send(&authed(&harness.token, index as u64 + 1, method, params));
+        assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false), "{method} without scenario");
+        assert_eq!(response.get("error").and_then(|e| e.get("code")).and_then(Value::as_str), Some("command_failed"));
+    }
+    client.send(&authed(&harness.token, 10, "scenario.sample", Value::Null));
+    let missing_name = client.send(&authed(&harness.token, 11, "propagator.set", json!({"propagator": "sgp4"})));
+    assert_eq!(missing_name.get("ok").and_then(Value::as_bool), Some(false));
+    let missing_propagator = client.send(&authed(&harness.token, 12, "propagator.set", json!({"name": "ISS (ZARYA)"})));
+    assert_eq!(missing_propagator.get("ok").and_then(Value::as_bool), Some(false));
+    let missing_subpoint_name = client.send(&authed(&harness.token, 13, "object.subpoint", json!({})));
+    assert_eq!(missing_subpoint_name.get("ok").and_then(Value::as_bool), Some(false));
+    let unknown_subpoint = client.send(&authed(&harness.token, 14, "object.subpoint", json!({"name": "NOPE"})));
+    assert_eq!(unknown_subpoint.get("ok").and_then(Value::as_bool), Some(false));
 }

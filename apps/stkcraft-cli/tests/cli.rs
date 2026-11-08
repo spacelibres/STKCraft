@@ -35,9 +35,19 @@ fn info_prints_version_commands_and_mcp_status() {
     let text = stdout(&output);
     assert!(text.contains("STKCraft"), "info mentions STKCraft: {text}");
     assert!(text.contains("scenario.sample"), "info lists commands: {text}");
-    for command in
-        ["object.create.facility", "edit.undo", "scenario.save", "time.format", "units.set", "body.set", "frame.set", "eop.set", "object.state"]
-    {
+    for command in [
+        "object.create.facility",
+        "edit.undo",
+        "scenario.save",
+        "time.format",
+        "units.set",
+        "body.set",
+        "frame.set",
+        "eop.set",
+        "object.state",
+        "propagator.set",
+        "object.subpoint",
+    ] {
         assert!(text.contains(command), "info lists {command}: {text}");
     }
 }
@@ -127,7 +137,7 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
     assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
 
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
     assert!(saved.get("policyId").and_then(Value::as_str).is_some());
 
     let list: Value = serde_json::from_str(lines[8]).expect("list json");
@@ -189,9 +199,51 @@ fn m2_workflow_body_frame_eop_state_save_load_info() {
     assert_eq!(state.get("frame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(state.get("body").and_then(Value::as_str), Some("moon"));
     let saved: Value = serde_json::from_str(lines[5]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
     let info: Value = serde_json::from_str(lines[7]).expect("info json");
     assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(info.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
+}
+
+#[test]
+fn m3_workflow_propagator_state_subpoint_save_load_info() {
+    let path = temp_path("m3-workflow.stkcraft");
+    let path_text = path.to_string_lossy().to_string();
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "propagator.set", "params": {"name": "ISS (ZARYA)", "propagator": "j2"}}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "minutes": 60.0}}),
+        serde_json::json!({"method": "object.subpoint", "params": {"name": "ISS (ZARYA)", "minutes": 0.0}}),
+        serde_json::json!({"method": "scenario.save", "params": {"path": path_text}}),
+        serde_json::json!({"method": "scenario.load", "params": {"path": path_text}}),
+        serde_json::json!({"method": "scenario.info"}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "m3 workflow failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
+
+    let propagator: Value = serde_json::from_str(lines[1]).expect("propagator json");
+    assert_eq!(propagator.get("propagator").and_then(Value::as_str), Some("j2"));
+    let state: Value = serde_json::from_str(lines[2]).expect("state json");
+    assert!(state.get("vx").and_then(Value::as_f64).is_some(), "state carries velocity: {state}");
+    let subpoint: Value = serde_json::from_str(lines[3]).expect("subpoint json");
+    let lat = subpoint.get("latDeg").and_then(Value::as_f64).expect("lat");
+    let lon = subpoint.get("lonDeg").and_then(Value::as_f64).expect("lon");
+    assert!((-90.0..=90.0).contains(&lat));
+    assert!((-180.0..=180.0).contains(&lon));
+    let saved: Value = serde_json::from_str(lines[4]).expect("save json");
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
+    let info: Value = serde_json::from_str(lines[6]).expect("info json");
+    assert!(
+        info.get("propagators")
+            .and_then(Value::as_array)
+            .map(|propagators| propagators.iter().any(|propagator| propagator.get("name").and_then(Value::as_str) == Some("ISS (ZARYA)")
+                && propagator.get("propagator").and_then(Value::as_str) == Some("j2")))
+            .unwrap_or(false),
+        "info reflects the J2 propagator: {info}"
+    );
 }

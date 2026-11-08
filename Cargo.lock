@@ -1880,6 +1880,8 @@ dependencies = [
 name = "stkcraft-astro"
 version = "0.1.0"
 dependencies = [
+ "stkcraft-ephem",
+ "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-time",
  "thiserror 2.0.21",

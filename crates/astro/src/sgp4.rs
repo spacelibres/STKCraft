@@ -231,7 +231,7 @@ impl Sgp4 {
         })
     }
 
-    pub(crate) fn position_km(&self, minutes: f64) -> Result<Vec3, AstroError> {
+    pub(crate) fn state_km(&self, minutes: f64) -> Result<(Vec3, Vec3), AstroError> {
         if !minutes.is_finite() {
             return Err(AstroError::Propagation("propagation time must be finite"));
         }
@@ -262,7 +262,7 @@ impl Sgp4 {
         }
 
         let xke = xke();
-        let nm = self.no_unkozai;
+        let mut nm = self.no_unkozai;
         let mut em = self.ecco;
         let inclm = self.inclo;
 
@@ -273,6 +273,7 @@ impl Sgp4 {
         if !am.is_finite() || am <= 0.0 {
             return Err(AstroError::Propagation("semi-major axis became invalid"));
         }
+        nm = xke / am.powf(1.5);
         em -= tempe;
         if em >= 1.0 || em < -0.001 || !em.is_finite() {
             return Err(AstroError::Propagation("eccentricity left the supported range"));
@@ -339,6 +340,8 @@ impl Sgp4 {
             return Err(AstroError::Propagation("semi-latus rectum became negative"));
         }
         let rl = am * (1.0 - ecose);
+        let rdotl = (am.sqrt() * esine) / rl;
+        let rvdotl = pl.sqrt() / rl;
         let betal = (1.0 - el2).sqrt();
         if !betal.is_finite() || betal <= 0.0 {
             return Err(AstroError::Propagation("invalid beta angle"));
@@ -367,10 +370,21 @@ impl Sgp4 {
         let ux = xmx * sinsu + cnod * cossu;
         let uy = xmy * sinsu + snod * cossu;
         let uz = sini * sinsu;
+        let vx = xmx * cossu - cnod * sinsu;
+        let vy = xmy * cossu - snod * sinsu;
+        let vz = sini * cossu;
+        let mvt = rdotl - nm * temp1 * self.x1mth2 * sin2u / xke;
+        let rvdot = rvdotl + nm * temp1 * (self.x1mth2 * cos2u + 1.5 * self.con41) / xke;
+        let vkmpersec = RE_KM * xke / 60.0;
         let r = Vec3::new(ux, uy, uz).scale(mrt * RE_KM);
-        if !r.x.is_finite() || !r.y.is_finite() || !r.z.is_finite() {
-            return Err(AstroError::Propagation("non-finite SGP4 position"));
+        let v = Vec3::new(mvt * ux + rvdot * vx, mvt * uy + rvdot * vy, mvt * uz + rvdot * vz).scale(vkmpersec);
+        if !r.x.is_finite() || !r.y.is_finite() || !r.z.is_finite() || !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() {
+            return Err(AstroError::Propagation("non-finite SGP4 state"));
         }
-        Ok(r)
+        Ok((r, v))
+    }
+
+    pub(crate) fn position_km(&self, minutes: f64) -> Result<Vec3, AstroError> {
+        self.state_km(minutes).map(|(position, _)| position)
     }
 }

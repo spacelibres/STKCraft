@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use stkcraft_scenario::{CentralBody, Eop, Frame, LengthUnit, ObjectRef, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, TimeFormat};
+use stkcraft_scenario::{
+    CentralBody, Eop, Frame, HpopOptions, LengthUnit, ObjectRef, Propagator, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, TimeFormat,
+};
 use stkcraft_time::{TaiSeconds, utc_from_tai};
 use thiserror::Error;
 
@@ -84,6 +86,8 @@ impl Engine {
                 CommandSpec { id: "frame.set", label: "Set Display Frame", menu: "Tools", run: cmd_frame_set },
                 CommandSpec { id: "eop.set", label: "Set Earth Orientation", menu: "Tools", run: cmd_eop_set },
                 CommandSpec { id: "object.state", label: "Object State", menu: "Object", run: cmd_object_state },
+                CommandSpec { id: "object.subpoint", label: "Object Subpoint", menu: "Object", run: cmd_object_subpoint },
+                CommandSpec { id: "propagator.set", label: "Set Propagator", menu: "Satellite", run: cmd_propagator_set },
                 CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
                 CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
                 CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
@@ -162,6 +166,7 @@ fn is_history_mutation(id: &str) -> bool {
             | "body.set"
             | "frame.set"
             | "eop.set"
+            | "propagator.set"
     )
 }
 
@@ -219,6 +224,50 @@ fn time_format_param(params: &Value) -> Result<TimeFormat, EngineError> {
         "mjd" => Ok(TimeFormat::Mjd),
         _ => Err(invalid_params("format: expected iso, utcg, jd or mjd")),
     }
+}
+
+fn propagator_param(params: &Value) -> Result<Propagator, EngineError> {
+    let value = string_param(params, "propagator")?;
+    Propagator::parse(value).ok_or_else(|| invalid_params("propagator: expected sgp4, twobody, j2, j4 or hpop"))
+}
+
+fn optional_bool(params: &Value, key: &str, default: bool) -> Result<bool, EngineError> {
+    match params.get(key) {
+        Some(value) => value.as_bool().ok_or_else(|| invalid_params(format!("{key}: expected a boolean"))),
+        None => Ok(default),
+    }
+}
+
+fn optional_u8(params: &Value, key: &str, default: u8) -> Result<u8, EngineError> {
+    match params.get(key) {
+        Some(value) => {
+            let number = value.as_u64().ok_or_else(|| invalid_params(format!("{key}: expected an integer")))?;
+            u8::try_from(number).map_err(|_| invalid_params(format!("{key}: out of range")))
+        }
+        None => Ok(default),
+    }
+}
+
+fn hpop_options(params: &Value) -> Result<HpopOptions, EngineError> {
+    let options = HpopOptions {
+        gravity_degree: optional_u8(params, "gravityDegree", HpopOptions::default().gravity_degree)?,
+        drag: optional_bool(params, "drag", false)?,
+        srp: optional_bool(params, "srp", false)?,
+        third_body: optional_bool(params, "thirdBody", false)?,
+        step_seconds: optional_number(params, &["stepSeconds"], HpopOptions::default().step_seconds)?,
+    };
+    options.validate().map_err(|err| invalid_params(format!("hpop: {err}")))?;
+    Ok(options)
+}
+
+fn hpop_json(options: HpopOptions) -> Value {
+    json!({
+        "gravityDegree": options.gravity_degree,
+        "drag": options.drag,
+        "srp": options.srp,
+        "thirdBody": options.third_body,
+        "stepSeconds": options.step_seconds,
+    })
 }
 
 fn body_param(params: &Value) -> Result<CentralBody, EngineError> {
@@ -303,6 +352,11 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
                 "periodMinutes": orbit.period_minutes,
                 "unit": unit.symbol(),
             });
+            value["propagator"] = json!(satellite.propagator.as_str());
+            value["hpop"] = match satellite.hpop {
+                Some(options) => hpop_json(options),
+                None => Value::Null,
+            };
         }
         ObjectRef::Facility(facility) => {
             value["latDeg"] = json!(facility.lat_deg);
@@ -370,6 +424,7 @@ fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<Value, Engi
         "objects": scenario.object_names(),
         "objectCount": scenario.total_objects(),
         "minutes": engine.minutes,
+        "propagators": scenario.satellites.iter().map(|satellite| json!({"name": satellite.name, "propagator": satellite.propagator.as_str()})).collect::<Vec<_>>(),
         "centralBody": scenario.central_body.as_str(),
         "displayFrame": frame_name(scenario.display_frame),
         "eop": eop_json(scenario.eop.clone()),
@@ -534,14 +589,18 @@ fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result<Value, Eng
     }
     let scenario = engine.require_scenario()?;
     let unit = scenario.display.length_unit;
-    let position = scenario.state_eci(name, minutes)?;
+    let state = scenario.object_state(name, Frame::Icrf, minutes)?;
     Ok(json!({
         "name": name,
         "minutes": minutes,
-        "x": unit.from_km(position.x),
-        "y": unit.from_km(position.y),
-        "z": unit.from_km(position.z),
+        "x": unit.from_km(state.position.x),
+        "y": unit.from_km(state.position.y),
+        "z": unit.from_km(state.position.z),
+        "vx": unit.from_km(state.velocity.x),
+        "vy": unit.from_km(state.velocity.y),
+        "vz": unit.from_km(state.velocity.z),
         "unit": unit.symbol(),
+        "velocityUnit": format!("{}/s", unit.symbol()),
     }))
 }
 
@@ -589,7 +648,45 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         "x": unit.from_km(state.position.x),
         "y": unit.from_km(state.position.y),
         "z": unit.from_km(state.position.z),
+        "vx": unit.from_km(state.velocity.x),
+        "vy": unit.from_km(state.velocity.y),
+        "vz": unit.from_km(state.velocity.z),
         "unit": unit.symbol(),
+        "velocityUnit": format!("{}/s", unit.symbol()),
+    }))
+}
+
+fn cmd_object_subpoint(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let minutes = f64_param(params, "minutes", engine.minutes)?;
+    if !minutes.is_finite() {
+        return Err(invalid_params("minutes: expected a finite number"));
+    }
+    let scenario = engine.require_scenario()?;
+    let (lat_deg, lon_deg, alt_km) = scenario.object_subpoint(name, minutes)?;
+    Ok(json!({"name": name, "minutes": minutes, "latDeg": lat_deg, "lonDeg": lon_deg, "altKm": alt_km}))
+}
+
+fn cmd_propagator_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let propagator = propagator_param(params)?;
+    let hpop = if propagator == Propagator::Hpop { Some(hpop_options(params)?) } else { None };
+    {
+        let scenario = engine.require_scenario_mut()?;
+        let satellite = scenario
+            .satellites
+            .iter_mut()
+            .find(|satellite| satellite.name == name)
+            .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+        satellite.propagator = propagator;
+        satellite.hpop = hpop;
+    }
+    let scenario = engine.require_scenario()?;
+    let satellite = scenario.satellite(name)?;
+    Ok(json!({
+        "name": satellite.name,
+        "propagator": satellite.propagator.as_str(),
+        "hpop": match satellite.hpop { Some(options) => hpop_json(options), None => Value::Null },
     }))
 }
 
@@ -865,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_load_then_v3_save() {
+    fn v1_load_then_v4_save() {
         let dir = temp_dir();
         let v1_path = dir.join("legacy.stkcraft");
         let v2_path = dir.join("migrated.stkcraft");
@@ -879,9 +976,9 @@ mod tests {
         assert_eq!(info.get("objectCount").and_then(Value::as_u64), Some(1));
         assert!(info.get("policyVersion").and_then(Value::as_u64).is_some());
         let saved = engine.execute("scenario.save", &json!({"path": v2_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
         let document: Value = serde_json::from_slice(&std::fs::read(&v2_path).unwrap()).unwrap();
-        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(3));
+        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(4));
         assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(1));
         assert_eq!(document.get("policyId").and_then(Value::as_str), saved.get("policyId").and_then(Value::as_str));
         std::fs::remove_dir_all(dir).unwrap();
@@ -921,7 +1018,7 @@ mod tests {
         std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-        let unknown_version = text.replace("\"schemaVersion\":3", "\"schemaVersion\":99");
+        let unknown_version = text.replace("\"schemaVersion\":4", "\"schemaVersion\":99");
         std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 
@@ -1048,14 +1145,15 @@ mod m2_tests {
     }
 
     #[test]
-    fn v2_load_migrates_to_v3_and_keeps_defaults() {
+    fn v2_load_migrates_to_v4_and_keeps_defaults() {
         let dir = temp_dir();
         let v3_path = dir.join("v3.stkcraft");
         let v2_path = dir.join("v2.stkcraft");
         let scenario = Scenario::sample();
         let v3 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
         let v2 = v3
-            .replace("\"schemaVersion\":3", "\"schemaVersion\":2")
+            .replace("\"schemaVersion\":4", "\"schemaVersion\":2")
+            .replace("\"propagator\":\"sgp4\",", "")
             .replace("\"centralBody\":\"earth\",", "")
             .replace("\"displayFrame\":\"icrf\",", "")
             .replace("\"eop\":null,", "");
@@ -1066,7 +1164,7 @@ mod m2_tests {
         assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("icrf"));
         assert!(info.get("eop").map(Value::is_null).unwrap_or(false));
         let saved = engine.execute("scenario.save", &json!({"path": v3_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1079,5 +1177,147 @@ mod m2_tests {
             .unwrap();
         assert!(engine.execute("object.state", &json!({"name": "SENSOR"})).is_err());
         assert!(engine.execute("object.state", &json!({"name": "NOPE"})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod m3_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn sample() -> Engine {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        engine
+    }
+
+    fn satellite(engine: &Engine) -> String {
+        engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone())).unwrap_or_default()
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("stkcraft-engine-m3-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn object_value<'a>(list: &'a Value, name: &str) -> Option<&'a Value> {
+        list.get("objects")?.as_array()?.iter().find(|object| object.get("name").and_then(Value::as_str) == Some(name))
+    }
+
+    #[test]
+    fn every_propagator_can_be_set_and_produces_state() {
+        let mut engine = sample();
+        let name = satellite(&engine);
+        for propagator in ["sgp4", "twobody", "j2", "j4", "hpop"] {
+            let params = if propagator == "hpop" {
+                json!({"name": name, "propagator": propagator, "gravityDegree": 4, "drag": true, "srp": true, "thirdBody": true, "stepSeconds": 30.0})
+            } else {
+                json!({"name": name, "propagator": propagator})
+            };
+            let set = engine.execute("propagator.set", &params).unwrap();
+            assert_eq!(set.get("propagator").and_then(Value::as_str), Some(propagator));
+            if propagator == "hpop" {
+                assert!(set.get("hpop").and_then(Value::as_object).is_some());
+            }
+            let state = engine.execute("object.state", &json!({"name": name, "minutes": 1.0})).unwrap();
+            for key in ["x", "y", "z", "vx", "vy", "vz"] {
+                assert!(state.get(key).and_then(Value::as_f64).is_some_and(f64::is_finite), "{propagator} missing {key}");
+            }
+            let list = engine.execute("object.list", &Value::Null).unwrap();
+            let object = object_value(&list, &name).expect("satellite");
+            assert_eq!(object.get("propagator").and_then(Value::as_str), Some(propagator));
+        }
+        let info = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert!(info.get("propagators").and_then(Value::as_array).is_some());
+    }
+
+    #[test]
+    fn propagator_set_rejects_bad_values() {
+        let mut engine = sample();
+        let name = satellite(&engine);
+        assert!(engine.execute("propagator.set", &json!({"name": name, "propagator": "nope"})).is_err());
+        assert!(engine.execute("propagator.set", &json!({"name": "NOPE", "propagator": "sgp4"})).is_err());
+        assert!(engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 9})).is_err());
+        assert!(engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "stepSeconds": 0.0})).is_err());
+        assert!(engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "stepSeconds": 5_000.0})).is_err());
+        assert!(engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "drag": "yes"})).is_err());
+        assert!(engine.execute("propagator.set", &json!({"name": name, "propagator": "j2", "gravityDegree": "bad"})).is_ok());
+    }
+
+    #[test]
+    fn subpoint_is_in_range_for_satellite_and_ground_object() {
+        let mut engine = sample();
+        let name = satellite(&engine);
+        let subpoint = engine.execute("object.subpoint", &json!({"name": name, "minutes": 1.0})).unwrap();
+        let lat = subpoint.get("latDeg").and_then(Value::as_f64).expect("lat");
+        let lon = subpoint.get("lonDeg").and_then(Value::as_f64).expect("lon");
+        let alt = subpoint.get("altKm").and_then(Value::as_f64).expect("alt");
+        assert!((-90.0..=90.0).contains(&lat));
+        assert!((-180.0..=180.0).contains(&lon));
+        assert!(alt > 100.0 && alt < 10_000.0);
+        engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+        let facility = engine.execute("object.subpoint", &json!({"name": "FAC"})).unwrap();
+        assert_eq!(facility.get("latDeg").and_then(Value::as_f64), Some(10.0));
+        assert_eq!(facility.get("lonDeg").and_then(Value::as_f64), Some(20.0));
+        assert!(engine.execute("object.subpoint", &json!({"name": "NOPE"})).is_err());
+    }
+
+    #[test]
+    fn propagator_set_is_undoable() {
+        let mut engine = sample();
+        let name = satellite(&engine);
+        let before = engine.undo_len();
+        engine.execute("propagator.set", &json!({"name": name, "propagator": "j4"})).unwrap();
+        assert_eq!(engine.undo_len(), before + 1);
+        assert_eq!(
+            engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).map(|satellite| satellite.propagator),
+            Some(Propagator::J4)
+        );
+        engine.execute("edit.undo", &Value::Null).unwrap();
+        assert_eq!(
+            engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).map(|satellite| satellite.propagator),
+            Some(Propagator::Sgp4)
+        );
+        engine.execute("edit.redo", &Value::Null).unwrap();
+        assert_eq!(
+            engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).map(|satellite| satellite.propagator),
+            Some(Propagator::J4)
+        );
+    }
+
+    #[test]
+    fn schema_v4_round_trips_and_v3_migrates() {
+        let dir = temp_dir();
+        let path = dir.join("m3.stkcraft");
+        let mut engine = sample();
+        let name = satellite(&engine);
+        engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 4, "stepSeconds": 45.0})).unwrap();
+        let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
+        let mut loaded = Engine::new();
+        loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
+        assert_eq!(
+            loaded.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).map(|satellite| satellite.propagator),
+            Some(Propagator::Hpop)
+        );
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let v3 = text
+            .replace("\"schemaVersion\":4", "\"schemaVersion\":3")
+            .replace("\"propagator\":\"hpop\",", "")
+            .replace("\"hpop\":{\"gravityDegree\":4,\"drag\":false,\"srp\":false,\"thirdBody\":false,\"stepSeconds\":45.0},", "");
+        let v3_path = dir.join("v3.stkcraft");
+        std::fs::write(&v3_path, v3).unwrap();
+        let mut migrated = Engine::new();
+        migrated.execute("scenario.load", &json!({"path": v3_path.display().to_string()})).unwrap();
+        assert_eq!(
+            migrated.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).map(|satellite| satellite.propagator),
+            Some(Propagator::Sgp4)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

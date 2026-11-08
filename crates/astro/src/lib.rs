@@ -3,9 +3,12 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod propagator;
 mod sgp4;
 
 use stkcraft_math::{DEG, Vec3, WGS84_MU_KM3_S2};
+
+pub use propagator::{HpopConfig, Propagator, State, node_precession_rate_rad_s, propagate, subpoint};
 use thiserror::Error;
 
 #[derive(Debug, Error)]

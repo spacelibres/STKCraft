@@ -7,7 +7,7 @@ use std::path::Path;
 use image::{Rgba, RgbaImage};
 use stkcraft_ephem::{Body as EphemBody, body_position_icrf};
 use stkcraft_math::Vec3;
-use stkcraft_scenario::Scenario;
+use stkcraft_scenario::{Propagator, Scenario};
 use stkcraft_time::TaiSeconds;
 use thiserror::Error;
 
@@ -198,6 +198,11 @@ fn display_from_icrf(p: Vec3, frame: DisplayFrame, t: TaiSeconds) -> Vec3 {
     convert_frame(stkcraft_frames::Frame::Icrf, frame, p, t)
 }
 
+/// Position of an object using the scenario propagator and frame chain (EOP-aware).
+fn object_position(scenario: &Scenario, name: &str, frame: DisplayFrame, minutes: f64) -> Option<Vec3> {
+    scenario.object_state(name, engine_frame(frame), minutes).ok().map(|state| state.position)
+}
+
 /// Orthographic projection of an ICRF position (km) into screen pixels.
 pub fn project(p: Vec3, camera: Camera, width: u32, height: u32, scale: f64) -> (f32, f32, f32) {
     let (sy, cy) = (camera.yaw as f64).sin_cos();
@@ -266,10 +271,10 @@ fn orbit_track(
     let sat = scenario.satellites.get(sat_index)?;
     let mut points = Vec::new();
     let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
-    for i in 0..=240 {
-        let offset = minutes + period * f64::from(i) / 240.0;
-        if let Ok(p) = sat.tle.sgp4_position_eci(offset).or_else(|_| sat.tle.position_eci(offset)) {
-            let displayed = display_from_teme(p, frame, time_at(scenario, offset));
+    let samples = if sat.propagator == Propagator::Hpop { 32 } else { 240 };
+    for i in 0..=samples {
+        let offset = minutes + period * f64::from(i) / f64::from(samples);
+        if let Some(displayed) = object_position(scenario, &sat.name, frame, offset) {
             let (x, y, _) = project(displayed, camera, width, height, scale);
             points.push((x, y));
         }
@@ -299,12 +304,10 @@ fn sensor_direction(lat_deg: f64, lon_deg: f64, az_deg: f64, el_deg: f64) -> Vec
 }
 
 fn satellite_subpoint(scenario: &Scenario, name: &str, minutes: f64) -> Option<(f64, f64, Vec3)> {
-    let satellite = scenario.satellites.iter().find(|satellite| satellite.name == name)?;
-    let position = satellite.tle.position_eci(minutes).ok()?;
-    let t = time_at(scenario, minutes);
-    let ecef = stkcraft_frames::icrf_to_ecef(position, t);
-    let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(ecef);
-    Some((lat.to_degrees(), lon.to_degrees(), position))
+    let state = scenario.object_state(name, stkcraft_frames::Frame::Ecef, minutes).ok()?;
+    let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
+    let teme = scenario.object_state(name, stkcraft_frames::Frame::Teme, minutes).ok()?.position;
+    Some((lat.to_degrees(), lon.to_degrees(), teme))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -322,10 +325,18 @@ fn sensor_fov_3d(
     let t = time_at(scenario, minutes);
     let facility = scenario.facilities.iter().find(|facility| facility.name == sensor.parent);
     let (lat, lon, origin_display) = if let Some(facility) = facility {
-        let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
-        (facility.lat_deg, facility.lon_deg, display_from_ecef(ecef, frame, t))
-    } else if let Some((lat, lon, position)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
-        (lat, lon, display_from_teme(position, frame, t))
+        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes).or_else(|| {
+            let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
+            Some(display_from_ecef(ecef, frame, t))
+        }) else {
+            return;
+        };
+        (facility.lat_deg, facility.lon_deg, origin)
+    } else if let Some((lat, lon, _)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
+        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes) else {
+            return;
+        };
+        (lat, lon, origin)
     } else {
         return;
     };
@@ -349,15 +360,21 @@ fn sensor_fov_3d(
 fn ground_objects_3d(scene: &mut Scene, scenario: &Scenario, minutes: f64, camera: Camera, frame: DisplayFrame, width: u32, height: u32, scale: f64) {
     let t = time_at(scenario, minutes);
     for facility in &scenario.facilities {
-        let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
-        let p = display_from_ecef(ecef, frame, t);
+        let p = object_position(scenario, &facility.name, frame, minutes).or_else(|| {
+            let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
+            Some(display_from_ecef(ecef, frame, t))
+        });
+        let Some(p) = p else { continue };
         let (x, y, _) = project(p, camera, width, height, scale);
         scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
         scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: facility.name.clone(), color: facility.color });
     }
     for target in &scenario.targets {
-        let ecef = stkcraft_frames::geodetic_to_ecef(target.lat_deg.to_radians(), target.lon_deg.to_radians(), target.height_km);
-        let p = display_from_ecef(ecef, frame, t);
+        let p = object_position(scenario, &target.name, frame, minutes).or_else(|| {
+            let ecef = stkcraft_frames::geodetic_to_ecef(target.lat_deg.to_radians(), target.lon_deg.to_radians(), target.height_km);
+            Some(display_from_ecef(ecef, frame, t))
+        });
+        let Some(p) = p else { continue };
         let (x, y, _) = project(p, camera, width, height, scale);
         scene.points.push(Point { x, y, radius: 3.5, color: target.color });
         scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: target.name.clone(), color: target.color });
@@ -437,8 +454,8 @@ pub fn object_screen_position_in_frame(
     let scale = f64::from(width.min(height)) * 0.45 / (EARTH_RADIUS_KM * 6.0);
     let t = time_at(scenario, minutes);
     if let Some(satellite) = scenario.satellites.iter().find(|satellite| satellite.name == name) {
-        let position = satellite.tle.position_eci(minutes).ok()?;
-        let (x, y, _) = project(display_from_teme(position, frame, t), camera, width, height, scale);
+        let position = object_position(scenario, &satellite.name, frame, minutes)?;
+        let (x, y, _) = project(position, camera, width, height, scale);
         return Some((x, y));
     }
     if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == name) {
@@ -471,9 +488,8 @@ pub fn object_screen_position_in_frame(
 /// Screen position of any object in the 2D map view.
 pub fn map_object_position(scenario: &Scenario, name: &str, minutes: f64, width: u32, height: u32) -> Option<(f32, f32)> {
     if let Some(satellite) = scenario.satellites.iter().find(|satellite| satellite.name == name) {
-        let position = satellite.tle.position_eci(minutes).ok()?;
-        let ecef = stkcraft_frames::icrf_to_ecef(position, time_at(scenario, minutes));
-        let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(ecef);
+        let state = scenario.object_state(&satellite.name, stkcraft_frames::Frame::Ecef, minutes).ok()?;
+        let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
         return Some(map_position(lat, lon, width, height));
     }
     if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == name) {
@@ -491,6 +507,13 @@ pub fn map_object_position(scenario: &Scenario, name: &str, minutes: f64, width:
         }
     }
     None
+}
+
+fn subpoint_display(scenario: &Scenario, name: &str, frame: DisplayFrame, minutes: f64) -> Option<Vec3> {
+    let state = scenario.object_state(name, stkcraft_frames::Frame::Ecef, minutes).ok()?;
+    let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
+    let surface = stkcraft_frames::geodetic_to_ecef(lat, lon, 0.0);
+    Some(display_from_ecef(surface, frame, time_at(scenario, minutes)))
 }
 
 /// Build a 3D scene with the default camera, ICRF frame and Earth as the central body.
@@ -539,11 +562,16 @@ pub fn build_scene_in_frame(
         let Some(sat) = scenario.satellites.get(index) else {
             continue;
         };
-        if let Ok(p) = sat.tle.sgp4_position_eci(minutes).or_else(|_| sat.tle.position_eci(minutes)) {
-            let displayed = display_from_teme(p, frame, time_at(scenario, minutes));
+        if let Some(displayed) = object_position(scenario, &sat.name, frame, minutes) {
             let (x, y, _) = project(displayed, camera, width, height, scale);
             scene.points.push(Point { x, y, radius: 4.5, color: sat.color });
             scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: sat.name.clone(), color: sat.color });
+            if let Some(subpoint) = subpoint_display(scenario, &sat.name, frame, minutes) {
+                let (sx, sy, _) = project(subpoint, camera, width, height, scale);
+                scene.points.push(Point { x: sx, y: sy, radius: 2.5, color: [180, 210, 230] });
+                scene.labels.push(Label { x: sx + 5.0, y: sy + 12.0, text: "subpoint".to_string(), color: [150, 180, 200] });
+                scene.lines.push(Line { points: vec![(x, y), (sx, sy)], color: [70, 100, 125], width: 1.0 });
+            }
         }
     }
     ground_objects_3d(&mut scene, scenario, minutes, camera, frame, width, height, scale);
@@ -732,6 +760,7 @@ mod tests {
         assert!(scene.points.len() >= s.satellites.len());
         assert!(scene.labels.len() >= s.satellites.len());
         assert!(scene.labels.iter().any(|label| label.text == "Sun" || label.text == "Moon"));
+        assert!(scene.labels.iter().any(|label| label.text == "subpoint"));
     }
 
     #[test]
@@ -797,6 +826,18 @@ mod tests {
         let icrf_ground = object_screen_position_in_frame(&scenario, "ISS (ZARYA)", 0.0, camera, DisplayFrame::Icrf, 800, 600);
         let itrf_ground = object_screen_position_in_frame(&scenario, "ISS (ZARYA)", 0.0, camera, DisplayFrame::Itrf, 800, 600);
         assert!(icrf_ground.is_some() && itrf_ground.is_some());
+    }
+
+    #[test]
+    fn hpop_propagator_renders_orbit_and_subpoint() {
+        let mut scenario = Scenario::sample();
+        if let Some(satellite) = scenario.satellites.first_mut() {
+            satellite.propagator = Propagator::Hpop;
+            satellite.hpop = Some(stkcraft_scenario::HpopOptions::default());
+        }
+        let scene = build_scene(&scenario, 0.0, 640, 480);
+        assert!(scene.lines.len() > 10);
+        assert!(scene.labels.iter().any(|label| label.text == "subpoint"));
     }
 
     #[test]

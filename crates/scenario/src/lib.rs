@@ -13,18 +13,20 @@ use std::path::{Component, Path};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
-use stkcraft_astro::{AstroError, Tle};
+use stkcraft_astro::{AstroError, Tle, propagate as astro_propagate};
 pub use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
 use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 use thiserror::Error;
 
-/// Current .stkcraft schema version. v1 (M0) and v2 (M1) are migrated on load.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 3;
+/// Current .stkcraft schema version. v1 (M0), v2 (M1) and v3 (M2) are migrated on load.
+pub const SCENARIO_SCHEMA_VERSION: u32 = 4;
 /// Schema version of the M0 file, accepted read-only and migrated to v3.
 pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 1;
-/// Schema version of the M1 file, accepted read-only and migrated to v3.
+/// Schema version of the M1 file, accepted read-only and migrated to v4.
 pub const LEGACY_M1_SCENARIO_SCHEMA_VERSION: u32 = 2;
+/// Schema version of the M2 file, accepted read-only and migrated to v4.
+pub const LEGACY_M2_SCENARIO_SCHEMA_VERSION: u32 = 3;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -96,6 +98,89 @@ impl ObjectKind {
     }
 }
 
+/// Propagation model selected for a satellite. Serialised as a lowercase string.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Propagator {
+    #[default]
+    Sgp4,
+    TwoBody,
+    J2,
+    J4,
+    Hpop,
+}
+
+impl Propagator {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sgp4 => "sgp4",
+            Self::TwoBody => "twobody",
+            Self::J2 => "j2",
+            Self::J4 => "j4",
+            Self::Hpop => "hpop",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "sgp4" => Some(Self::Sgp4),
+            "twobody" | "two_body" | "two-body" => Some(Self::TwoBody),
+            "j2" => Some(Self::J2),
+            "j4" => Some(Self::J4),
+            "hpop" => Some(Self::Hpop),
+            _ => None,
+        }
+    }
+}
+
+/// HPOP force-model options. M3 stores them with the satellite and validates the ranges; the
+/// numerical force model is owned by the astro crate.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct HpopOptions {
+    pub gravity_degree: u8,
+    pub drag: bool,
+    pub srp: bool,
+    pub third_body: bool,
+    pub step_seconds: f64,
+}
+
+impl Default for HpopOptions {
+    fn default() -> Self {
+        Self { gravity_degree: 8, drag: false, srp: false, third_body: false, step_seconds: 60.0 }
+    }
+}
+
+impl HpopOptions {
+    pub const MAX_GRAVITY_DEGREE: u8 = 8;
+    pub const MIN_STEP_SECONDS: f64 = 0.1;
+    pub const MAX_STEP_SECONDS: f64 = 3_600.0;
+
+    pub fn validate(&self) -> Result<(), ScenarioError> {
+        if ![0, 2, 4, 8].contains(&self.gravity_degree) {
+            return Err(ScenarioError::InvalidValue("gravityDegree must be 0, 2, 4 or 8".to_string()));
+        }
+        if !self.step_seconds.is_finite() || !(Self::MIN_STEP_SECONDS..=Self::MAX_STEP_SECONDS).contains(&self.step_seconds) {
+            return Err(ScenarioError::InvalidValue(format!(
+                "stepSeconds must be finite and within [{}, {}]",
+                Self::MIN_STEP_SECONDS,
+                Self::MAX_STEP_SECONDS
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn into_astro(self) -> stkcraft_astro::HpopConfig {
+        stkcraft_astro::HpopConfig {
+            gravity_degree: self.gravity_degree,
+            drag: self.drag,
+            srp: self.srp,
+            third_body: self.third_body,
+            step_s: self.step_seconds,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CentralBody {
@@ -119,6 +204,7 @@ impl CentralBody {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectState {
     pub position: Vec3,
+    pub velocity: Vec3,
     pub frame: Frame,
     pub body: CentralBody,
 }
@@ -184,6 +270,8 @@ pub struct Satellite {
     pub name: String,
     pub tle: Tle,
     pub color: [u8; 3],
+    pub propagator: Propagator,
+    pub hpop: Option<HpopOptions>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -369,7 +457,7 @@ impl EopFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct V3File {
+struct V4File {
     schema_version: u32,
     name: String,
     epoch_tai: f64,
@@ -409,6 +497,10 @@ struct ObjectFile {
     az_deg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     el_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    propagator: Option<Propagator>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hpop: Option<HpopOptions>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -451,10 +543,10 @@ impl Scenario {
         );
         let mut satellites = Vec::new();
         if let Ok(tle) = iss {
-            satellites.push(Satellite { name: tle.name.clone(), tle, color: [80, 200, 255] });
+            satellites.push(Satellite { name: tle.name.clone(), tle, color: [80, 200, 255], propagator: Propagator::Sgp4, hpop: None });
         }
         if let Ok(tle) = gps {
-            satellites.push(Satellite { name: tle.name.clone(), tle, color: [255, 190, 90] });
+            satellites.push(Satellite { name: tle.name.clone(), tle, color: [255, 190, 90], propagator: Propagator::Sgp4, hpop: None });
         }
         let (policy_id, policy_version) = default_policy();
         Self {
@@ -542,7 +634,7 @@ impl Scenario {
         }
         let tle = Tle::parse(name, line1, line2)?;
         let color = color.unwrap_or_else(|| self.next_color());
-        self.satellites.push(Satellite { name: name.to_string(), tle, color });
+        self.satellites.push(Satellite { name: name.to_string(), tle, color, propagator: Propagator::Sgp4, hpop: None });
         self.satellites.last().ok_or_else(|| ScenarioError::Corrupt("satellite disappeared".to_string()))
     }
 
@@ -668,26 +760,57 @@ impl Scenario {
 
     /// Position (km) of an object in the requested frame, using the scenario EOP when present.
     pub fn object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        let position = self.position_in_frame(name, frame, minutes)?;
+        let dt_minutes = 0.5 / 60.0;
+        let before = self.position_in_frame(name, frame, minutes - dt_minutes)?;
+        let after = self.position_in_frame(name, frame, minutes + dt_minutes)?;
+        let velocity = (after - before).scale(1.0); // km / s over the 1 s central difference
+        Ok(ObjectState { position, velocity, frame, body: self.central_body })
+    }
+
+    fn position_in_frame(&self, name: &str, frame: Frame, minutes: f64) -> Result<Vec3, ScenarioError> {
         let time = self.time_at(minutes)?;
         let eop = self.eop.clone().unwrap_or_default();
         let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let position = match object {
+        match object {
             ObjectRef::Satellite(satellite) => {
-                // SGP4 returns TEME; frames applies the IAU 2006/2000A chain for the requested frame.
-                let teme = satellite.tle.sgp4_position_eci(minutes).or_else(|_| satellite.tle.position_eci(minutes))?;
-                stkcraft_frames::transform(Frame::Teme, frame, teme, time, &eop)?
+                let teme = self.satellite_position(satellite, minutes)?;
+                Ok(stkcraft_frames::transform(Frame::Teme, frame, teme, time, &eop)?)
             }
             ObjectRef::Facility(facility) => {
                 let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
-                stkcraft_frames::transform(Frame::Ecef, frame, ecef, time, &eop)?
+                Ok(stkcraft_frames::transform(Frame::Ecef, frame, ecef, time, &eop)?)
             }
             ObjectRef::Target(target) => {
                 let ecef = stkcraft_frames::geodetic_to_ecef(target.lat_deg.to_radians(), target.lon_deg.to_radians(), target.height_km);
-                stkcraft_frames::transform(Frame::Ecef, frame, ecef, time, &eop)?
+                Ok(stkcraft_frames::transform(Frame::Ecef, frame, ecef, time, &eop)?)
             }
-            ObjectRef::Sensor(_) => return Err(ScenarioError::NoState(name.to_string())),
+            ObjectRef::Sensor(_) => Err(ScenarioError::NoState(name.to_string())),
+        }
+    }
+
+    /// Geodetic subpoint (latitude, longitude, altitude km) at minutes after the epoch.
+    pub fn object_subpoint(&self, name: &str, minutes: f64) -> Result<(f64, f64, f64), ScenarioError> {
+        match self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))? {
+            ObjectRef::Satellite(_) => {
+                let ecef = self.position_in_frame(name, Frame::Ecef, minutes)?;
+                Ok(stkcraft_frames::ecef_to_geodetic(ecef))
+            }
+            ObjectRef::Facility(facility) => Ok((facility.lat_deg, facility.lon_deg, facility.height_km)),
+            ObjectRef::Target(target) => Ok((target.lat_deg, target.lon_deg, target.height_km)),
+            ObjectRef::Sensor(_) => Err(ScenarioError::NoState(name.to_string())),
+        }
+    }
+
+    fn satellite_position(&self, satellite: &Satellite, minutes: f64) -> Result<Vec3, ScenarioError> {
+        let propagator = match satellite.propagator {
+            Propagator::Sgp4 => stkcraft_astro::Propagator::Sgp4,
+            Propagator::TwoBody => stkcraft_astro::Propagator::TwoBody,
+            Propagator::J2 => stkcraft_astro::Propagator::J2,
+            Propagator::J4 => stkcraft_astro::Propagator::J4,
+            Propagator::Hpop => stkcraft_astro::Propagator::Hpop(satellite.hpop.unwrap_or_default().into_astro()),
         };
-        Ok(ObjectState { position, frame, body: self.central_body })
+        Ok(astro_propagate(&satellite.tle, &propagator, minutes)?.position_km)
     }
 
     fn time_at(&self, minutes: f64) -> Result<TaiSeconds, ScenarioError> {
@@ -718,6 +841,8 @@ impl Scenario {
                 name: satellite.name.clone(),
                 color: satellite.color,
                 tle: Some([satellite.tle.line1.clone(), satellite.tle.line2.clone()]),
+                propagator: Some(satellite.propagator),
+                hpop: satellite.hpop,
                 ..ObjectFile::default()
             });
         }
@@ -755,7 +880,7 @@ impl Scenario {
                 ..ObjectFile::default()
             });
         }
-        let file = V3File {
+        let file = V4File {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
             epoch_tai: self.epoch.0,
@@ -783,8 +908,8 @@ impl Scenario {
         }
         let peek: VersionPeek = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
         match peek.schema_version {
-            SCENARIO_SCHEMA_VERSION => {
-                let file: V3File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+            SCENARIO_SCHEMA_VERSION | LEGACY_M2_SCENARIO_SCHEMA_VERSION => {
+                let file: V4File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
                 Self::from_v3(file)
             }
             LEGACY_M1_SCENARIO_SCHEMA_VERSION => {
@@ -819,7 +944,7 @@ impl Scenario {
                 return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
             }
             let tle = Tle::parse(&satellite.name, &satellite.tle[0], &satellite.tle[1])?;
-            satellites.push(Satellite { name: satellite.name, tle, color: satellite.color });
+            satellites.push(Satellite { name: satellite.name, tle, color: satellite.color, propagator: Propagator::Sgp4, hpop: None });
         }
         let (policy_id, policy_version) = default_policy();
         Ok(Self {
@@ -856,7 +981,7 @@ impl Scenario {
         )
     }
 
-    fn from_v3(file: V3File) -> Result<Self, ScenarioError> {
+    fn from_v3(file: V4File) -> Result<Self, ScenarioError> {
         let display_frame = Frame::parse(&file.display_frame)?;
         let eop = match file.eop {
             Some(eop) => {
@@ -922,22 +1047,34 @@ impl Scenario {
                         return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
                     }
                     let parsed = Tle::parse(&object.name, &tle[0], &tle[1])?;
-                    satellites.push(Satellite { name: object.name, tle: parsed, color: object.color });
+                    if let Some(hpop) = object.hpop {
+                        hpop.validate()?;
+                    }
+                    satellites.push(Satellite {
+                        name: object.name,
+                        tle: parsed,
+                        color: object.color,
+                        propagator: object.propagator.unwrap_or_default(),
+                        hpop: object.hpop,
+                    });
                 }
                 "facility" => {
                     reject_fields(&object, false, true, false, false, false)?;
+                    reject_satellite_fields(&object)?;
                     let (lat, lon, height) = ground_fields(&object)?;
                     validate_ground_position(lat, lon, height)?;
                     facilities.push(Facility { name: object.name, lat_deg: lat, lon_deg: lon, height_km: height, color: object.color });
                 }
                 "target" => {
                     reject_fields(&object, false, false, true, false, false)?;
+                    reject_satellite_fields(&object)?;
                     let (lat, lon, height) = ground_fields(&object)?;
                     validate_ground_position(lat, lon, height)?;
                     targets.push(Target { name: object.name, lat_deg: lat, lon_deg: lon, height_km: height, color: object.color });
                 }
                 "sensor" => {
                     reject_fields(&object, false, false, false, false, true)?;
+                    reject_satellite_fields(&object)?;
                     let parent = object.parent.ok_or_else(|| ScenarioError::Corrupt("sensor is missing parent".to_string()))?;
                     validate_object_name(&parent)?;
                     let half = object.half_angle_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing halfAngleDeg".to_string()))?;
@@ -1026,6 +1163,14 @@ impl Scenario {
 
 fn object_info_sensor(sensor: &Sensor) -> ObjectInfo {
     ObjectInfo { name: sensor.name.clone(), kind: ObjectKind::Sensor, parent: Some(sensor.parent.clone()), color: sensor.color }
+}
+
+fn reject_satellite_fields(object: &ObjectFile) -> Result<(), ScenarioError> {
+    if object.propagator.is_some() || object.hpop.is_some() {
+        Err(ScenarioError::Corrupt(format!("unexpected satellite field for object {}", object.name)))
+    } else {
+        Ok(())
+    }
 }
 
 fn reject_fields(
@@ -1223,7 +1368,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":3"));
+        assert!(text.contains("\"schemaVersion\":4"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -1236,7 +1381,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_file_is_migrated_to_v3() {
+    fn v1_file_is_migrated_to_v4() {
         let v1 = format!(
             "{{\"schemaVersion\":1,\"name\":\"Legacy\",\"epochTai\":0.0,\"startTai\":0.0,\"stopTai\":60.0,\"satellites\":[{{\"name\":\"LEGACY-SAT\",\"color\":[1,2,3],\"tle\":[\"{}\",\"{}\"]}}]}}",
             l1(),
@@ -1248,7 +1393,7 @@ mod tests {
         assert_eq!(scenario.policy_version, SCENARIO_POLICY_VERSION);
         assert_eq!(scenario.display, DisplaySettings::default());
         let v2 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        assert!(v2.contains("\"schemaVersion\":3"));
+        assert!(v2.contains("\"schemaVersion\":4"));
         assert!(v2.contains("\"kind\":\"satellite\""));
     }
 
@@ -1256,7 +1401,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":3", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":4", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -1391,11 +1536,12 @@ mod m2_tests {
     }
 
     #[test]
-    fn v2_file_migrates_to_v3_defaults() {
+    fn v2_file_migrates_to_v4_defaults() {
         let scenario = Scenario::sample();
         let v3 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
         let v2 = v3
-            .replace("\"schemaVersion\":3", "\"schemaVersion\":2")
+            .replace("\"schemaVersion\":4", "\"schemaVersion\":2")
+            .replace("\"propagator\":\"sgp4\",", "")
             .replace("\"centralBody\":\"earth\",", "")
             .replace("\"displayFrame\":\"icrf\",", "")
             .replace("\"eop\":null,", "");
@@ -1405,7 +1551,7 @@ mod m2_tests {
         assert!(migrated.eop.is_none());
         assert_eq!(migrated.total_objects(), scenario.total_objects());
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":3"));
+        assert!(saved.contains("\"schemaVersion\":4"));
     }
 
     #[test]
@@ -1416,5 +1562,118 @@ mod m2_tests {
         assert!(matches!(scenario.object_state("SENSOR", Frame::Icrf, 0.0), Err(ScenarioError::NoState(_))));
         assert!(matches!(scenario.object_state("NOPE", Frame::Icrf, 0.0), Err(ScenarioError::UnknownObject(_))));
         assert!(scenario.object_state("FAC", Frame::Ned, 0.0).is_err());
+    }
+}
+
+#[cfg(test)]
+mod m3_tests {
+    use super::*;
+
+    fn satellite(scenario: &mut Scenario) -> String {
+        scenario.satellites.first().map(|satellite| satellite.name.clone()).unwrap_or_default()
+    }
+
+    fn set_propagator(scenario: &mut Scenario, name: &str, propagator: Propagator) {
+        if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
+            satellite.propagator = propagator;
+            satellite.hpop = if propagator == Propagator::Hpop {
+                Some(HpopOptions { drag: true, srp: true, third_body: true, step_seconds: 30.0, ..HpopOptions::default() })
+            } else {
+                None
+            };
+        }
+    }
+
+    #[test]
+    fn every_propagator_produces_finite_state_and_velocity() {
+        let mut scenario = Scenario::sample();
+        let name = satellite(&mut scenario);
+        for propagator in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
+            set_propagator(&mut scenario, &name, propagator);
+            let state = scenario.object_state(&name, Frame::Icrf, 1.0).unwrap();
+            for value in [state.position.x, state.position.y, state.position.z, state.velocity.x, state.velocity.y, state.velocity.z] {
+                assert!(value.is_finite(), "propagator {propagator:?} produced a non-finite value");
+            }
+            assert!((5_000.0..100_000.0).contains(&state.position.norm()), "propagator {propagator:?} radius {}", state.position.norm());
+            assert!(state.velocity.norm() < 20.0, "propagator {propagator:?} velocity {}", state.velocity.norm());
+        }
+    }
+
+    #[test]
+    fn hpop_options_are_validated() {
+        assert!(HpopOptions::default().validate().is_ok());
+        let high_degree = HpopOptions { gravity_degree: 9, ..HpopOptions::default() };
+        assert!(high_degree.validate().is_err());
+        let bad_step = HpopOptions { step_seconds: 0.0, ..HpopOptions::default() };
+        assert!(bad_step.validate().is_err());
+        let big_step = HpopOptions { step_seconds: 4_000.0, ..HpopOptions::default() };
+        assert!(big_step.validate().is_err());
+        let nan_step = HpopOptions { step_seconds: f64::NAN, ..HpopOptions::default() };
+        assert!(nan_step.validate().is_err());
+    }
+
+    #[test]
+    fn subpoint_is_in_range() {
+        let scenario = Scenario::sample();
+        let name = scenario.satellites.first().map(|satellite| satellite.name.clone()).unwrap_or_default();
+        let (lat, lon, alt) = scenario.object_subpoint(&name, 1.0).unwrap();
+        assert!((-90.0..=90.0).contains(&lat));
+        assert!((-180.0..=180.0).contains(&lon));
+        assert!(alt > 100.0 && alt < 10_000.0, "altitude {alt}");
+        let mut with_facility = scenario;
+        with_facility.add_facility("FAC", 10.0, 20.0, 0.5, None).unwrap();
+        let (lat, lon, alt) = with_facility.object_subpoint("FAC", 0.0).unwrap();
+        assert!((lat - 10.0).abs() < 1e-12 && (lon - 20.0).abs() < 1e-12 && (alt - 0.5).abs() < 1e-12);
+        assert!(with_facility.object_subpoint("NOPE", 0.0).is_err());
+    }
+
+    #[test]
+    fn schema_v4_round_trips_propagator_and_hpop() {
+        let mut scenario = Scenario::sample();
+        let name = satellite(&mut scenario);
+        if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
+            satellite.propagator = Propagator::Hpop;
+            satellite.hpop = Some(HpopOptions { gravity_degree: 4, drag: true, srp: false, third_body: true, step_seconds: 45.0 });
+        }
+        let bytes = scenario.to_json_bytes().unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"schemaVersion\":4"));
+        assert!(text.contains("\"propagator\":\"hpop\""));
+        assert!(text.contains("\"hpop\":{"));
+
+        let back = Scenario::from_json_bytes(&bytes).unwrap();
+        let satellite = back.satellite(&name).unwrap();
+        assert_eq!(satellite.propagator, Propagator::Hpop);
+        let hpop = satellite.hpop.expect("hpop options");
+        assert_eq!(hpop.gravity_degree, 4);
+        assert!(hpop.drag);
+        assert!(!hpop.srp);
+        assert!(hpop.third_body);
+        assert!((hpop.step_seconds - 45.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn schema_v3_file_migrates_to_v4_with_sgp4() {
+        let mut scenario = Scenario::sample();
+        let name = satellite(&mut scenario);
+        if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
+            satellite.propagator = Propagator::J4;
+        }
+        let v4 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&v4).unwrap();
+        value["schemaVersion"] = serde_json::json!(3);
+        for object in value["objects"].as_array_mut().unwrap() {
+            if let Some(map) = object.as_object_mut() {
+                map.remove("propagator");
+                map.remove("hpop");
+            }
+        }
+        let migrated = Scenario::from_json_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        for satellite in &migrated.satellites {
+            assert_eq!(satellite.propagator, Propagator::Sgp4);
+            assert!(satellite.hpop.is_none());
+        }
+        let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
+        assert!(saved.contains("\"schemaVersion\":4"));
     }
 }

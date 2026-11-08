@@ -9,7 +9,7 @@ use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_render::{Camera, CentralBody, DisplayFrame, build_map, build_scene_in_frame, map_object_position, object_screen_position_in_frame};
-use stkcraft_scenario::{LengthUnit, ObjectKind, ObjectRef, Scenario, TimeFormat};
+use stkcraft_scenario::{LengthUnit, ObjectKind, ObjectRef, Propagator, Scenario, TimeFormat};
 use stkcraft_time::{format_julian_date, format_mjd, format_utc, format_utcg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,8 @@ pub struct TreeRow {
     pub name: String,
     pub kind: ObjectKind,
     pub depth: usize,
+    /// Satellite propagator shown next to the object name.
+    pub propagator: Option<Propagator>,
 }
 
 /// Flatten the scenario into grouped rows: satellites (with child sensors), facilities
@@ -47,25 +49,25 @@ pub struct TreeRow {
 pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
     let mut rows = Vec::new();
     for satellite in &scenario.satellites {
-        rows.push(TreeRow { name: satellite.name.clone(), kind: ObjectKind::Satellite, depth: 0 });
+        rows.push(TreeRow { name: satellite.name.clone(), kind: ObjectKind::Satellite, depth: 0, propagator: Some(satellite.propagator) });
         for sensor in scenario.sensors.iter().filter(|sensor| sensor.parent == satellite.name) {
-            rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 1 });
+            rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 1, propagator: None });
         }
     }
     for facility in &scenario.facilities {
-        rows.push(TreeRow { name: facility.name.clone(), kind: ObjectKind::Facility, depth: 0 });
+        rows.push(TreeRow { name: facility.name.clone(), kind: ObjectKind::Facility, depth: 0, propagator: None });
         for sensor in scenario.sensors.iter().filter(|sensor| sensor.parent == facility.name) {
-            rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 1 });
+            rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 1, propagator: None });
         }
     }
     for target in &scenario.targets {
-        rows.push(TreeRow { name: target.name.clone(), kind: ObjectKind::Target, depth: 0 });
+        rows.push(TreeRow { name: target.name.clone(), kind: ObjectKind::Target, depth: 0, propagator: None });
     }
     for sensor in &scenario.sensors {
         let known = scenario.satellites.iter().any(|satellite| satellite.name == sensor.parent)
             || scenario.facilities.iter().any(|facility| facility.name == sensor.parent);
         if !known {
-            rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 0 });
+            rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 0, propagator: None });
         }
     }
     rows
@@ -145,6 +147,7 @@ pub struct StkApp {
     engine_display_frame: Option<String>,
     eop_summary: String,
     notes: Vec<String>,
+    pending_propagator: Option<(String, Propagator)>,
 }
 
 impl StkApp {
@@ -164,6 +167,7 @@ impl StkApp {
             engine_display_frame: None,
             eop_summary: "EOP: not available (M2 engine pending)".to_string(),
             notes: Vec::new(),
+            pending_propagator: None,
         }
     }
 
@@ -322,6 +326,24 @@ impl StkApp {
         };
     }
 
+    fn set_propagator(&mut self, name: &str, propagator: Propagator) {
+        let mut params = serde_json::json!({"name": name, "propagator": propagator.as_str()});
+        if propagator == Propagator::Hpop {
+            params["gravityDegree"] = serde_json::json!(8);
+            params["drag"] = serde_json::json!(false);
+            params["srp"] = serde_json::json!(false);
+            params["thirdBody"] = serde_json::json!(false);
+            params["stepSeconds"] = serde_json::json!(60.0);
+        }
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        self.status = match engine.execute("propagator.set", &params) {
+            Ok(_) => format!("Propagator: {} ({})", name, propagator.as_str()),
+            Err(err) => format!("propagator.set failed: {err}"),
+        };
+    }
+
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::drag());
@@ -441,7 +463,11 @@ impl StkApp {
                 let color = Color32::from_rgb(kind_color(row.kind)[0], kind_color(row.kind)[1], kind_color(row.kind)[2]);
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 2.0, color);
-                if ui.selectable_label(self.selected.as_deref() == Some(row.name.as_str()), &row.name).clicked() {
+                let label = match row.propagator {
+                    Some(propagator) => format!("{} [{}]", row.name, propagator.as_str()),
+                    None => row.name.clone(),
+                };
+                if ui.selectable_label(self.selected.as_deref() == Some(row.name.as_str()), label).clicked() {
                     self.selected = Some(row.name.clone());
                 }
             });
@@ -478,6 +504,25 @@ impl StkApp {
                 if let Ok(position) = scenario.state_eci(&satellite.name, engine.minutes) {
                     ui.label(format!("|r|: {}", format_length(scenario, position.norm())));
                 }
+                ui.separator();
+                ui.label(format!("propagator: {}", satellite.propagator.as_str()));
+                let mut propagator = satellite.propagator;
+                egui::ComboBox::from_id_salt("propagator").selected_text(propagator.as_str()).show_ui(ui, |ui| {
+                    for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
+                        ui.selectable_value(&mut propagator, candidate, candidate.as_str());
+                    }
+                });
+                if propagator != satellite.propagator {
+                    self.pending_propagator = Some((satellite.name.clone(), propagator));
+                }
+                match satellite.hpop {
+                    Some(hpop) => ui.label(format!(
+                        "HPOP: degree {}, drag {}, srp {}, 3rd body {}, step {:.1} s",
+                        hpop.gravity_degree, hpop.drag, hpop.srp, hpop.third_body, hpop.step_seconds
+                    )),
+                    None if satellite.propagator == Propagator::Hpop => ui.label("HPOP: defaults (degree 8, step 60 s)"),
+                    None => ui.label("HPOP: not configured"),
+                };
             }
             ObjectRef::Facility(facility) => {
                 ui.label(format!("latitude: {:.4} deg", facility.lat_deg));
@@ -731,6 +776,10 @@ impl StkApp {
             });
         });
 
+        if let Some((name, propagator)) = self.pending_propagator.take() {
+            self.set_propagator(&name, propagator);
+        }
+
         egui::CentralPanel::default().show(ui, |ui| {
             self.draw_canvas(ui);
         });
@@ -792,6 +841,7 @@ mod tests {
         let targets: Vec<&TreeRow> = rows.iter().filter(|row| row.kind == ObjectKind::Target).collect();
         let sensors: Vec<&TreeRow> = rows.iter().filter(|row| row.kind == ObjectKind::Sensor).collect();
         assert_eq!(satellites.len(), 2);
+        assert!(satellites.iter().all(|row| row.propagator == Some(Propagator::Sgp4)));
         assert_eq!(facilities.len(), 1);
         assert_eq!(targets.len(), 1);
         assert_eq!(sensors.len(), 1);
@@ -862,6 +912,19 @@ mod tests {
         assert_eq!(parse_central_body("sun"), Some(CentralBody::Sun));
         assert_eq!(parse_central_body("earth"), Some(CentralBody::Earth));
         assert_eq!(parse_central_body("mars"), None);
+    }
+
+    #[test]
+    fn propagator_selection_updates_engine() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.set_propagator("ISS (ZARYA)", Propagator::Hpop);
+        assert!(app.status.contains("hpop"), "{}", app.status);
+        let engine = shared.lock().unwrap();
+        let satellite = engine.scenario.as_ref().unwrap().satellite("ISS (ZARYA)").unwrap();
+        assert_eq!(satellite.propagator, Propagator::Hpop);
+        assert!(satellite.hpop.is_some());
     }
 
     #[test]
