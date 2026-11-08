@@ -256,3 +256,12 @@
 	Add facility	Ajouter une installation
 	Add target	Ajouter une cible
 	Add sensor	Ajouter un capteur
+	Compute access	Calculer l'accès
+	min elevation	élévation minimale
+	range	portée
+	line of sight (Earth occultation)	ligne de visée (occultation terrestre)
+	cone	cône
+	rect	rectangle
+	tracking	suivi
+	window(s)	fenêtres
+	Access: not computed	Accès : non calculé

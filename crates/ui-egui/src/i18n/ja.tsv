@@ -256,3 +256,12 @@
 	Add facility	施設を追加
 	Add target	ターゲットを追加
 	Add sensor	センサーを追加
+	Compute access	アクセスを計算
+	min elevation	最小仰角
+	range	距離範囲
+	line of sight (Earth occultation)	視線（地球掩蔽）
+	cone	コーン
+	rect	矩形
+	tracking	追跡
+	window(s)	ウィンドウ
+	Access: not computed	アクセス: 未計算

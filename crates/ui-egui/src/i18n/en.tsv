@@ -257,3 +257,12 @@
 	Add facility	Add facility
 	Add target	Add target
 	Add sensor	Add sensor
+	Compute access	Compute access
+	min elevation	min elevation
+	range	range
+	line of sight (Earth occultation)	line of sight (Earth occultation)
+	cone	cone
+	rect	rect
+	tracking	tracking
+	window(s)	window(s)
+	Access: not computed	Access: not computed

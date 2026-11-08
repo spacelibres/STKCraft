@@ -256,3 +256,12 @@
 	Add facility	시설 추가
 	Add target	대상 추가
 	Add sensor	센서 추가
+	Compute access	접근 계산
+	min elevation	최소 고도
+	range	거리 범위
+	line of sight (Earth occultation)	가시선(지구 가림)
+	cone	원뿔
+	rect	사각형
+	tracking	추적
+	window(s)	창
+	Access: not computed	접근: 계산되지 않음

@@ -256,3 +256,12 @@
 	Add facility	添加设施
 	Add target	添加目标
 	Add sensor	添加传感器
+	Compute access	计算可见性
+	min elevation	最小仰角
+	range	距离范围
+	line of sight (Earth occultation)	视线（地球遮挡）
+	cone	锥形
+	rect	矩形
+	tracking	跟踪
+	window(s)	窗口
+	Access: not computed	可见性：未计算

@@ -972,6 +972,7 @@ pub struct StkApp {
     shortcuts_open: bool,
     recent_projects: Vec<String>,
     force_menu: Option<ForceMenu>,
+    right_scroll_offset: Option<f32>,
     theme_pref: ThemePref,
     brand_image: Option<image::RgbaImage>,
     brand_texture: Option<egui::TextureHandle>,
@@ -1103,6 +1104,7 @@ impl StkApp {
             shortcuts_open: false,
             recent_projects: Vec::new(),
             force_menu: None,
+            right_scroll_offset: None,
             theme_pref: theme::theme_pref(),
             brand_image: brand::load(),
             brand_texture: None,
@@ -1127,6 +1129,7 @@ impl StkApp {
             app.selected = engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone()));
         }
         app.recent_projects = load_recent_projects();
+        app.access_status = app.language.t("Access: not computed").to_string();
         app.report_status = app.language.t("Report: idle").to_string();
         app.stk_import_status = app.language.t("STK import: idle").to_string();
         app.kernel_status = app.language.t("Kernels: idle").to_string();
@@ -1267,9 +1270,41 @@ impl StkApp {
                 }
                 "about" => app.about_open = true,
                 "scenario-edit" => app.open_scenario_edit(),
-                "satellite-edit" => {
+                "satellite-edit" | "edit-satellite" => {
                     app.select_first_satellite();
                     app.open_satellite_edit();
+                }
+                "access-panel" => {
+                    app.active_tab = RightTab::Access;
+                    if let Ok(engine) = app.engine.lock() {
+                        if let Some(scenario) = &engine.scenario {
+                            app.access_from = scenario.facilities.first().map(|facility| facility.name.clone());
+                            app.access_to = scenario.satellites.first().map(|satellite| satellite.name.clone());
+                        }
+                    }
+                    app.pending_access_compute = true;
+                }
+                "access-panel-scrolled" => {
+                    app.active_tab = RightTab::Access;
+                    if let Ok(engine) = app.engine.lock() {
+                        if let Some(scenario) = &engine.scenario {
+                            app.access_from = scenario.facilities.first().map(|facility| facility.name.clone());
+                            app.access_to = scenario.satellites.first().map(|satellite| satellite.name.clone());
+                        }
+                    }
+                    app.pending_access_compute = true;
+                    app.right_scroll_offset = Some(700.0);
+                }
+                "report-panel" => {
+                    app.active_tab = RightTab::Report;
+                    if let Ok(engine) = app.engine.lock() {
+                        if let Some(scenario) = &engine.scenario {
+                            app.report_target = scenario.satellites.first().map(|satellite| satellite.name.clone()).unwrap_or_default();
+                        }
+                    }
+                    app.report_kind = "orbit".to_string();
+                    app.report_format = "txt".to_string();
+                    app.generate_report();
                 }
                 "galaxy" => app.view = View::Galaxy,
                 _ => {}
@@ -1612,7 +1647,7 @@ impl StkApp {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                self.access_status = format!("Access: {} window(s)", windows.len());
+                self.access_status = format!("{}: {} {}", self.language.t("Access"), windows.len(), self.language.t("window(s)"));
                 self.access_windows = windows;
             }
             Err(err) => {
@@ -2611,7 +2646,7 @@ impl StkApp {
             self.access_to = scenario.satellites.first().map(|object| object.name.clone());
         }
         ui.horizontal(|ui| {
-            ui.label("From");
+            ui.label(self.language.t("From"));
             let mut from = self.access_from.clone();
             egui::ComboBox::from_id_salt("access-from").selected_text(from.clone().unwrap_or_else(|| "—".to_string())).show_ui(ui, |ui| {
                 for name in &names {
@@ -2621,7 +2656,7 @@ impl StkApp {
             self.access_from = from;
         });
         ui.horizontal(|ui| {
-            ui.label("To");
+            ui.label(self.language.t("To"));
             let mut to = self.access_to.clone();
             egui::ComboBox::from_id_salt("access-to").selected_text(to.clone().unwrap_or_else(|| "—".to_string())).show_ui(ui, |ui| {
                 for name in &names {
@@ -2631,26 +2666,26 @@ impl StkApp {
             self.access_to = to;
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.access_min_elevation_on, "min elevation");
+            ui.checkbox(&mut self.access_min_elevation_on, self.language.t("min elevation"));
             ui.add(egui::DragValue::new(&mut self.access_min_elevation).speed(0.5).suffix(" deg"));
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.access_range_on, "range");
+            ui.checkbox(&mut self.access_range_on, self.language.t("range"));
             ui.add(egui::DragValue::new(&mut self.access_range_min).speed(10.0).prefix("min ").suffix(" km"));
             ui.add(egui::DragValue::new(&mut self.access_range_max).speed(10.0).prefix("max ").suffix(" km"));
         });
-        ui.checkbox(&mut self.access_los, "line of sight (Earth occultation)");
+        ui.checkbox(&mut self.access_los, self.language.t("line of sight (Earth occultation)"));
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.access_cone_on, "cone");
+            ui.checkbox(&mut self.access_cone_on, self.language.t("cone"));
             ui.add(egui::DragValue::new(&mut self.access_cone_half).speed(0.5).suffix(" deg half-angle"));
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.access_rect_on, "rect");
+            ui.checkbox(&mut self.access_rect_on, self.language.t("rect"));
             ui.add(egui::DragValue::new(&mut self.access_rect_width).speed(0.5).suffix(" deg half-width"));
             ui.add(egui::DragValue::new(&mut self.access_rect_height).speed(0.5).suffix(" deg half-height"));
         });
-        ui.checkbox(&mut self.access_tracking, "tracking");
-        if ui.button("Compute access").clicked() {
+        ui.checkbox(&mut self.access_tracking, self.language.t("tracking"));
+        if ui.button(self.language.t("Compute access")).clicked() {
             self.pending_access_compute = true;
         }
         ui.label(&self.access_status);
@@ -3147,74 +3182,79 @@ impl StkApp {
         let cancel_label = self.language.t("Cancel").to_string();
         let mut save = false;
         let mut cancel = false;
-        egui::Window::new(title).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
-            ui.label(format!("{}: {}", self.language.t("Name"), draft.name));
-            ui.horizontal(|ui| {
-                ui.label(self.language.t("Body"));
-                egui::ComboBox::from_id_salt("satellite-edit-body").selected_text(scenario_body_label(draft.body)).show_ui(ui, |ui| {
-                    for body in BodyId::ALL {
-                        ui.selectable_value(&mut draft.body, body, scenario_body_label(body));
-                    }
-                });
-            });
-            if draft.body == BodyId::Earth {
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(700.0)
+            .min_width(CREATE_DIALOG_MIN_WIDTH)
+            .default_pos(egui::pos2(290.0, 100.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(CREATE_DIALOG_MIN_WIDTH - 20.0);
+                ui.label(format!("{}: {}", self.language.t("Name"), draft.name));
                 ui.horizontal(|ui| {
+                    ui.label(self.language.t("Body"));
+                    egui::ComboBox::from_id_salt("satellite-edit-body").selected_text(scenario_body_label(draft.body)).show_ui(ui, |ui| {
+                        for body in BodyId::ALL {
+                            ui.selectable_value(&mut draft.body, body, scenario_body_label(body));
+                        }
+                    });
+                });
+                if draft.body == BodyId::Earth {
                     ui.label(self.language.t("TLE line 1"));
-                    ui.add(egui::TextEdit::singleline(&mut draft.tle1).desired_width(420.0));
-                });
-                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut draft.tle1).font(egui::FontId::monospace(12.0)).desired_width(f32::INFINITY));
                     ui.label(self.language.t("TLE line 2"));
-                    ui.add(egui::TextEdit::singleline(&mut draft.tle2).desired_width(420.0));
-                });
-            } else {
-                ui.checkbox(&mut draft.use_spk, self.language.t("Use SPK target"));
-                if draft.use_spk {
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("SPK target"));
-                        ui.add(egui::TextEdit::singleline(&mut draft.spk_target).desired_width(120.0));
-                    });
+                    ui.add(egui::TextEdit::singleline(&mut draft.tle2).font(egui::FontId::monospace(12.0)).desired_width(f32::INFINITY));
                 } else {
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Semi-major axis"));
-                        ui.add(egui::DragValue::new(&mut draft.sma_km).speed(10.0));
-                        ui.label(self.language.t("Eccentricity"));
-                        ui.add(egui::DragValue::new(&mut draft.ecc).speed(0.001).range(0.0..=0.999));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Inclination"));
-                        ui.add(egui::DragValue::new(&mut draft.inc_deg).speed(0.1));
-                        ui.label(self.language.t("RAAN"));
-                        ui.add(egui::DragValue::new(&mut draft.raan_deg).speed(0.1));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Argument of perigee"));
-                        ui.add(egui::DragValue::new(&mut draft.argp_deg).speed(0.1));
-                        ui.label(self.language.t("True anomaly"));
-                        ui.add(egui::DragValue::new(&mut draft.ta_deg).speed(0.1));
-                    });
+                    ui.checkbox(&mut draft.use_spk, self.language.t("Use SPK target"));
+                    if draft.use_spk {
+                        ui.horizontal(|ui| {
+                            ui.label(self.language.t("SPK target"));
+                            ui.add(egui::TextEdit::singleline(&mut draft.spk_target).desired_width(120.0));
+                        });
+                    } else {
+                        egui::Grid::new("satellite-edit-orbit-fields").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+                            ui.label(self.language.t("Semi-major axis"));
+                            ui.add(egui::DragValue::new(&mut draft.sma_km).speed(10.0));
+                            ui.end_row();
+                            ui.label(self.language.t("Eccentricity"));
+                            ui.add(egui::DragValue::new(&mut draft.ecc).speed(0.001).range(0.0..=0.999));
+                            ui.end_row();
+                            ui.label(self.language.t("Inclination"));
+                            ui.add(egui::DragValue::new(&mut draft.inc_deg).speed(0.1));
+                            ui.end_row();
+                            ui.label(self.language.t("RAAN"));
+                            ui.add(egui::DragValue::new(&mut draft.raan_deg).speed(0.1));
+                            ui.end_row();
+                            ui.label(self.language.t("Argument of perigee"));
+                            ui.add(egui::DragValue::new(&mut draft.argp_deg).speed(0.1));
+                            ui.end_row();
+                            ui.label(self.language.t("True anomaly"));
+                            ui.add(egui::DragValue::new(&mut draft.ta_deg).speed(0.1));
+                            ui.end_row();
+                        });
+                    }
                 }
-            }
-            ui.horizontal(|ui| {
-                ui.label(self.language.t("Propagator"));
-                egui::ComboBox::from_id_salt("satellite-propagator").selected_text(draft.propagator.as_str()).show_ui(ui, |ui| {
-                    for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
-                        ui.selectable_value(&mut draft.propagator, candidate, candidate.as_str());
+                ui.horizontal(|ui| {
+                    ui.label(self.language.t("Propagator"));
+                    egui::ComboBox::from_id_salt("satellite-propagator").selected_text(draft.propagator.as_str()).show_ui(ui, |ui| {
+                        for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
+                            ui.selectable_value(&mut draft.propagator, candidate, candidate.as_str());
+                        }
+                    });
+                });
+                if !draft.error.is_empty() {
+                    ui.colored_label(Color32::from_rgb(235, 120, 120), &draft.error);
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(save_label).clicked() {
+                        save = true;
+                    }
+                    if ui.button(cancel_label).clicked() {
+                        cancel = true;
                     }
                 });
             });
-            if !draft.error.is_empty() {
-                ui.colored_label(Color32::from_rgb(235, 120, 120), &draft.error);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button(save_label).clicked() {
-                    save = true;
-                }
-                if ui.button(cancel_label).clicked() {
-                    cancel = true;
-                }
-            });
-        });
         if cancel {
             self.satellite_edit = None;
         } else {
@@ -4829,7 +4869,23 @@ impl StkApp {
                     }
                 });
                 ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| match self.active_tab {
+                {
+                    let style = ui.style_mut();
+                    style.spacing.scroll.floating = false;
+                    style.spacing.scroll.bar_width = 10.0;
+                    style.spacing.scroll.bar_inner_margin = 2.0;
+                    style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(95, 125, 155);
+                    style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(120, 165, 205);
+                    style.visuals.extreme_bg_color = Color32::from_rgb(28, 36, 46);
+                }
+                let mut right_scroll = egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .id_salt("right-scroll");
+                if let Some(offset) = self.right_scroll_offset {
+                    right_scroll = right_scroll.vertical_scroll_offset(offset);
+                }
+                right_scroll.show(ui, |ui| match self.active_tab {
                     RightTab::Properties => {
                         self.draw_properties(ui);
                         ui.separator();
@@ -5780,6 +5836,87 @@ Orbit determination reference text",
             output.textures_delta.clear();
             assert_eq!(app.force_menu, Some(menu));
         }
+    }
+
+    #[test]
+    fn right_panel_scroll_area_renders_access_before_and_after_scroll() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let ctx = egui::Context::default();
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
+        app.active_tab = RightTab::Access;
+        let (from, to) = {
+            let engine = shared.lock().unwrap();
+            let scenario = engine.scenario.as_ref().unwrap();
+            (scenario.facilities[0].name.clone(), scenario.satellites[0].name.clone())
+        };
+        app.access_from = Some(from);
+        app.access_to = Some(to);
+        app.pending_access_compute = true;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+            });
+            output.textures_delta.clear();
+        }
+        assert!(!app.access_windows.is_empty());
+        app.right_scroll_offset = Some(700.0);
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+            });
+            output.textures_delta.clear();
+        }
+        assert!(!app.access_windows.is_empty());
+    }
+
+    #[test]
+    fn audit_states_render_and_expose_key_controls() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let ctx = egui::Context::default();
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
+        app.select_first_satellite();
+        app.open_satellite_edit();
+        let draft = app.satellite_edit.as_ref().expect("edit satellite dialog");
+        assert_eq!(draft.body, BodyId::Earth);
+        assert!(draft.tle1.chars().count() > 60);
+        let mut output = ctx.run_ui(input.clone(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+
+        app.satellite_edit = None;
+        app.active_tab = RightTab::Access;
+        let (from, to) = {
+            let engine = shared.lock().unwrap();
+            let scenario = engine.scenario.as_ref().unwrap();
+            (scenario.facilities[0].name.clone(), scenario.satellites[0].name.clone())
+        };
+        app.access_from = Some(from);
+        app.access_to = Some(to);
+        app.pending_access_compute = true;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+            });
+            output.textures_delta.clear();
+        }
+        assert!(!app.access_windows.is_empty(), "{}", app.access_status);
+        assert!(app.access_status.contains(":"), "{}", app.access_status);
+
+        app.active_tab = RightTab::Report;
+        app.report_kind = "orbit".to_string();
+        app.report_target = "ISS (ZARYA)".to_string();
+        app.report_format = "txt".to_string();
+        app.generate_report();
+        assert!(!app.report_content.is_empty(), "{}", app.report_status);
+        let mut output = ctx.run_ui(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
     }
 
     #[test]

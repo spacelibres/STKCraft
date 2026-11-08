@@ -256,3 +256,12 @@
 	Add facility	Einrichtung hinzufügen
 	Add target	Ziel hinzufügen
 	Add sensor	Sensor hinzufügen
+	Compute access	Zugriff berechnen
+	min elevation	Mindesthöhe
+	range	Entfernung
+	line of sight (Earth occultation)	Sichtlinie (Erdabschattung)
+	cone	Kegel
+	rect	Rechteck
+	tracking	Nachführung
+	window(s)	Fenster
+	Access: not computed	Zugriff: nicht berechnet

@@ -256,3 +256,12 @@
 	Add facility	Добавить объект
 	Add target	Добавить цель
 	Add sensor	Добавить датчик
+	Compute access	Вычислить доступ
+	min elevation	минимальный угол места
+	range	дальность
+	line of sight (Earth occultation)	прямая видимость (затенение Землёй)
+	cone	конус
+	rect	прямоугольник
+	tracking	сопровождение
+	window(s)	окон
+	Access: not computed	Доступ: не вычислен
