@@ -252,7 +252,13 @@ fn scene_image_key(image: &SceneImage) -> u64 {
     image.image_width.hash(&mut hasher);
     image.image_height.hash(&mut hasher);
     image.background.hash(&mut hasher);
-    image.rgba.hash(&mut hasher);
+    if image.background {
+        // Map/galaxy backgrounds are stable; hashing multi-megabyte RGBA every frame is wasteful.
+        image.rgba.len().hash(&mut hasher);
+        image.rgba.get(..256).hash(&mut hasher);
+    } else {
+        image.rgba.hash(&mut hasher);
+    }
     hasher.finish()
 }
 
@@ -6075,6 +6081,18 @@ Orbit determination reference text",
         other.background = true;
         assert_ne!(key_a, scene_image_key(&other));
         assert!(scene_image_texture(&SceneImage { image_width: 0, image_height: 0, rgba: Vec::new(), ..large }).size[0] == 0);
+    }
+
+    #[test]
+    fn background_image_keys_are_stable_and_distinguish_panoramas() {
+        let mut map = vec![0_u8; 1024 * 512 * 4];
+        map[0] = 7;
+        let first =
+            SceneImage { x: 0.0, y: 0.0, width: 800.0, height: 400.0, image_width: 1024, image_height: 512, rgba: map.clone(), background: true };
+        assert_eq!(scene_image_key(&first), scene_image_key(&first.clone()));
+        let mut galaxy = first.clone();
+        galaxy.rgba[0] = 9;
+        assert_ne!(scene_image_key(&first), scene_image_key(&galaxy));
     }
 
     #[test]
