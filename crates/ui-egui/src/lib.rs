@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
+use stkcraft_math::Vec3;
 use stkcraft_render::{
     AccessOverlay, BodyCatalog, Camera, CentralBody, DisplayFrame, SceneImage, SceneOptions, ViewPreset, build_map_with_options,
     build_milky_way_view, build_scene_with_options, map_object_position, object_screen_position_in_frame, render_png,
@@ -173,6 +174,92 @@ fn scene_image_texture(image: &SceneImage) -> egui::ColorImage {
         return egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], resized.as_raw());
     }
     egui::ColorImage::default()
+}
+
+fn spice_positions_from_bodies(bodies: &[serde_json::Value]) -> std::collections::HashMap<String, Vec3> {
+    use std::collections::{HashMap, HashSet};
+    let mut segments: HashMap<i32, Vec<(i32, Vec3)>> = HashMap::new();
+    for body in bodies {
+        let Some(target) = body.get("target").and_then(serde_json::Value::as_i64) else { continue };
+        let Some(center) = body.get("center").and_then(serde_json::Value::as_i64) else { continue };
+        let (Some(x), Some(y), Some(z)) = (
+            body.get("x").and_then(serde_json::Value::as_f64),
+            body.get("y").and_then(serde_json::Value::as_f64),
+            body.get("z").and_then(serde_json::Value::as_f64),
+        ) else {
+            continue;
+        };
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            continue;
+        }
+        let Ok(target) = i32::try_from(target) else { continue };
+        let Ok(center) = i32::try_from(center) else { continue };
+        segments.entry(target).or_default().push((center, Vec3::new(x, y, z)));
+    }
+    // Resolve solar-system-barycentre-relative positions first. Segments may target a planet
+    // barycentre (1..9), a body relative to its barycentre (399/301), or a moon relative to a
+    // planet. Earth's SSB position is then subtracted to obtain geocentric ICRF positions.
+    fn resolve_ssb(
+        target: i32,
+        segments: &HashMap<i32, Vec<(i32, Vec3)>>,
+        cache: &mut HashMap<i32, Option<Vec3>>,
+        visiting: &mut HashSet<i32>,
+        depth: u8,
+    ) -> Option<Vec3> {
+        if let Some(cached) = cache.get(&target) {
+            return *cached;
+        }
+        if depth > 16 || !visiting.insert(target) {
+            return None;
+        }
+        let mut answer = None;
+        if let Some(entries) = segments.get(&target) {
+            for (center, relative) in entries {
+                let base = if *center == 0 { Some(Vec3::new(0.0, 0.0, 0.0)) } else { resolve_ssb(*center, segments, cache, visiting, depth + 1) };
+                if let Some(base) = base {
+                    answer = Some(*relative + base);
+                    break;
+                }
+            }
+        }
+        visiting.remove(&target);
+        cache.insert(target, answer);
+        answer
+    }
+    let mut cache = HashMap::new();
+    let mut visiting = HashSet::new();
+    let Some(earth_ssb) = resolve_ssb(399, &segments, &mut cache, &mut visiting, 0) else {
+        return HashMap::new();
+    };
+    let mut positions = HashMap::new();
+    for spec in BodyCatalog::all() {
+        let mut visiting = HashSet::new();
+        if let Some(position) = resolve_ssb(spec.naif_id, &segments, &mut cache, &mut visiting, 0) {
+            positions.insert(spec.id.to_string(), position - earth_ssb);
+        }
+    }
+    positions
+}
+
+fn solar_system_rows() -> Vec<(CentralBody, usize, Option<String>)> {
+    let mut rows = Vec::new();
+    rows.push((CentralBody::Sun, 0, None));
+    let push_planet = |rows: &mut Vec<_>, spec: &stkcraft_render::BodySpec| {
+        let Some(body) = CentralBody::from_id(spec.id) else { return };
+        rows.push((body, 0, None));
+        for child in BodyCatalog::children(spec.id) {
+            if let Some(child_body) = CentralBody::from_id(child.id) {
+                rows.push((child_body, 1, Some(spec.name.to_string())));
+            }
+        }
+    };
+    for spec in BodyCatalog::planets() {
+        push_planet(&mut rows, spec);
+    }
+    for spec in BodyCatalog::dwarf_planets() {
+        push_planet(&mut rows, spec);
+    }
+    rows
 }
 
 fn body_spec_text(language: Language, spec: &stkcraft_render::BodySpec) -> String {
@@ -350,6 +437,7 @@ pub struct StkApp {
     camera: Camera,
     selected: Option<String>,
     frame_selected: bool,
+    zoom_scroll: f32,
     save_path: String,
     status: String,
     central_body: CentralBody,
@@ -443,6 +531,8 @@ pub struct StkApp {
     brand_icon_sent: bool,
     image_textures: std::collections::HashMap<u64, egui::TextureHandle>,
     pending_body: Option<CentralBody>,
+    spice_positions: std::collections::HashMap<String, Vec3>,
+    spice_status: String,
 }
 
 impl StkApp {
@@ -455,6 +545,7 @@ impl StkApp {
             camera: Camera::default(),
             selected: None,
             frame_selected: false,
+            zoom_scroll: 0.0,
             save_path: "stkcraft-save.stkcraft".to_string(),
             status: String::new(),
             central_body: CentralBody::Earth,
@@ -560,6 +651,8 @@ impl StkApp {
             brand_icon_sent: false,
             image_textures: std::collections::HashMap::new(),
             pending_body: None,
+            spice_positions: std::collections::HashMap::new(),
+            spice_status: "Ephemeris: analytic".to_string(),
         };
         {
             let Ok(engine) = app.engine.lock() else {
@@ -594,10 +687,17 @@ impl StkApp {
         self.central_body = body;
         self.central_body_override = true;
         self.camera.reset();
+        let parent = BodyCatalog::get(body.body_id()).and_then(|spec| spec.parent).and_then(BodyCatalog::get).map(|parent| parent.name);
         if body.supports_engine_body() {
             self.apply_engine_display();
+            if let Some(parent) = parent {
+                self.status = format!("Body: {} — Orbiting {parent}", body.as_str());
+            }
         } else {
-            self.status = format!("Display-only body: {} (approx)", body.as_str());
+            self.status = match parent {
+                Some(parent) => format!("Display-only body: {} (approx) — Orbiting {parent}", body.as_str()),
+                None => format!("Display-only body: {} (approx)", body.as_str()),
+            };
         }
     }
 
@@ -901,6 +1001,7 @@ impl StkApp {
             label_avoidance: true,
             scale_and_axes: true,
             frame_selected: self.frame_selected,
+            body_positions: self.spice_positions.clone(),
             ..SceneOptions::default()
         };
         self.frame_selected = false;
@@ -2177,7 +2278,11 @@ impl StkApp {
         if response.hovered() {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
-                self.camera.zoom_by(scroll * 0.02);
+                self.zoom_scroll += scroll;
+                if self.zoom_scroll.abs() >= 1.0 {
+                    self.camera.zoom_by(self.zoom_scroll.signum());
+                    self.zoom_scroll = 0.0;
+                }
             }
         }
         if response.dragged_by(egui::PointerButton::Secondary) {
@@ -2222,6 +2327,7 @@ impl StkApp {
             label_avoidance: true,
             scale_and_axes: true,
             frame_selected: self.frame_selected,
+            body_positions: self.spice_positions.clone(),
             ..SceneOptions::default()
         };
         self.frame_selected = false;
@@ -2302,8 +2408,17 @@ impl StkApp {
         });
         let mut seen_labels: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let astronomy = !matches!(self.central_body, CentralBody::Earth | CentralBody::Moon | CentralBody::Sun) && self.view == View::Globe;
+        let detail_labels = self.camera.zoom >= 1.5 || astronomy;
         for label in &scene.labels {
             if !seen_labels.insert(label.text.as_str()) {
+                continue;
+            }
+            if !detail_labels
+                && self.selected.as_deref() != Some(label.text.as_str())
+                && !label.text.contains("AU")
+                && !label.text.contains("km")
+                && BodyCatalog::by_name(&label.text).is_none()
+            {
                 continue;
             }
             if astronomy && self.camera.zoom < 0.9 && (label.text.contains("approx") || label.text.contains("近似")) {
@@ -2385,6 +2500,30 @@ impl StkApp {
         }
     }
 
+    fn refresh_spice_positions(&mut self) {
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        let et = engine_tai(&engine).0;
+        match engine.execute("kernel.bodies", &serde_json::json!({"et": et})) {
+            Ok(result) => {
+                let bodies = result.get("bodies").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+                self.spice_positions = spice_positions_from_bodies(&bodies);
+                self.spice_status = if self.spice_positions.is_empty() {
+                    "Ephemeris: analytic".to_string()
+                } else if self.spice_positions.contains_key(self.central_body.body_id()) {
+                    format!("SPICE {}", self.spice_positions.len())
+                } else {
+                    format!("SPICE {} · analytic", self.spice_positions.len())
+                };
+            }
+            Err(_) => {
+                self.spice_positions.clear();
+                self.spice_status = "Ephemeris: analytic (no SPK kernels)".to_string();
+            }
+        }
+    }
+
     fn draw_tree(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("Scenario tree"));
         let Ok(engine) = self.engine.lock() else {
@@ -2398,30 +2537,17 @@ impl StkApp {
         ui.separator();
         egui::CollapsingHeader::new(self.language.t("Solar System")).default_open(false).show(ui, |ui| {
             let mut choose: Option<CentralBody> = None;
-            ui.label(self.language.t("Star"));
-            if ui.selectable_label(self.central_body == CentralBody::Sun, self.language.t("Sun · Solar System")).clicked() {
-                choose = Some(CentralBody::Sun);
-            }
-            ui.label(self.language.t("Planets"));
-            for spec in BodyCatalog::planets() {
-                let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
-                if ui.selectable_label(self.central_body == candidate, body_spec_text(self.language, spec)).clicked() {
-                    choose = Some(candidate);
-                }
-            }
-            ui.label(self.language.t("Dwarf planets"));
-            for spec in BodyCatalog::dwarf_planets() {
-                let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
-                if ui.selectable_label(self.central_body == candidate, body_spec_text(self.language, spec)).clicked() {
-                    choose = Some(candidate);
-                }
-            }
-            ui.label(self.language.t("Moons"));
-            for spec in BodyCatalog::satellites() {
-                let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
-                if ui.selectable_label(self.central_body == candidate, body_spec_text(self.language, spec)).clicked() {
-                    choose = Some(candidate);
-                }
+            for (body, depth, parent) in solar_system_rows() {
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0 * depth as f32);
+                    let label = match &parent {
+                        Some(parent) => format!("{} — Orbiting {parent}", body_option_text(self.language, body)),
+                        None => body_option_text(self.language, body),
+                    };
+                    if ui.selectable_label(self.central_body == body, label).clicked() {
+                        choose = Some(body);
+                    }
+                });
             }
             if let Some(body) = choose {
                 self.pending_body = Some(body);
@@ -3205,6 +3331,7 @@ impl StkApp {
         let style = ui.ctx().style_of(theme::active());
         ui.set_style((*style).clone());
         self.ensure_brand(ui.ctx());
+        self.refresh_spice_positions();
         self.sync_engine_display();
         if self.playing {
             let dt = ui.ctx().input(|input| input.stable_dt) as f64;
@@ -3367,6 +3494,8 @@ impl StkApp {
                         self.display_frame = frame;
                         self.apply_engine_display();
                     }
+                    ui.separator();
+                    ui.colored_label(Color32::from_rgb(130, 175, 205), &self.spice_status);
                     ui.separator();
                     if ui.add_enabled(can_undo, egui::Button::new(self.language.t("Undo"))).clicked() {
                         self.undo();
@@ -4125,6 +4254,59 @@ Orbit determination reference text",
         });
         output.textures_delta.clear();
         assert_eq!(app.view, View::Galaxy);
+    }
+
+    #[test]
+    fn synthetic_spk_segments_resolve_to_geocentric_positions() {
+        let bodies = vec![
+            serde_json::json!({"target":399,"center":0,"x":1.0e8,"y":0.0,"z":0.0}),
+            serde_json::json!({"target":10,"center":0,"x":2.0e8,"y":0.0,"z":0.0}),
+            serde_json::json!({"target":301,"center":399,"x":384_400.0,"y":0.0,"z":0.0}),
+            serde_json::json!({"target":599,"center":0,"x":6.0e8,"y":0.0,"z":0.0}),
+            serde_json::json!({"target":501,"center":599,"x":421_700.0,"y":0.0,"z":0.0}),
+        ];
+        let positions = spice_positions_from_bodies(&bodies);
+        assert!(positions.contains_key("earth"));
+        assert!((positions["earth"].norm() - 0.0).abs() < 1e-6);
+        assert!((positions["sun"].x - 1.0e8).abs() < 1.0);
+        assert!((positions["jupiter"].x - (6.0e8 - 1.0e8)).abs() < 1.0);
+        assert!((positions["io"].x - ((6.0e8 - 1.0e8) + 421_700.0)).abs() < 1.0);
+        assert!((positions["moon"].x - 384_400.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn spice_refresh_falls_back_without_kernels_and_loads_local_spk_when_available() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.refresh_spice_positions();
+        assert!(app.spice_positions.is_empty());
+        assert!(app.spice_status.contains("analytic"), "{}", app.spice_status);
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let spk = manifest.join("../../kernels/naif/de440s.bsp");
+        if spk.is_file() {
+            let spk = spk.canonicalize().unwrap_or(spk);
+            {
+                let mut engine = shared.lock().unwrap();
+                engine.execute("kernel.load", &serde_json::json!({"path": spk.to_string_lossy()})).unwrap();
+            }
+            app.refresh_spice_positions();
+            assert!(!app.spice_positions.is_empty(), "{}", app.spice_status);
+            assert!(app.spice_status.contains("SPICE"), "{}", app.spice_status);
+            assert!(app.spice_positions.contains_key("moon"));
+            assert!(app.spice_positions["moon"].norm() > 300_000.0);
+            assert!(app.spice_positions.contains_key("earth"));
+        }
+    }
+    #[test]
+    fn solar_system_tree_nests_moons_under_their_parents() {
+        let rows = solar_system_rows();
+        let row = |name: &str| rows.iter().find(|(body, _, _)| body.as_str() == name).cloned();
+        assert!(row("Moon").is_some_and(|(_, depth, parent)| depth == 1 && parent.as_deref() == Some("Earth")));
+        assert!(row("Io").is_some_and(|(_, depth, parent)| depth == 1 && parent.as_deref() == Some("Jupiter")));
+        assert!(row("Titan").is_some_and(|(_, depth, parent)| depth == 1 && parent.as_deref() == Some("Saturn")));
+        assert!(row("Earth").is_some_and(|(_, depth, parent)| depth == 0 && parent.is_none()));
+        assert!(row("Sun").is_some_and(|(_, depth, parent)| depth == 0 && parent.is_none()));
     }
 
     #[test]

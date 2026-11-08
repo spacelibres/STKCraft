@@ -315,6 +315,11 @@
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
+    "title": "2026-11-08 — 客户端 v4：ArtCraft 视觉与天文视图",
+    "path": "docs/progress.d/2026-11-08-client-artcraft-astronomy.md",
+    "summary": "- **ArtCraft 规范：** theme.rs 采用 cadcraft Tokens（chrome #3b4453、panel #3c4452、accent #3d8bfd 等）、ArtCraft spacing、DARK/LIGHT/System；UI 字体优先系统 UI/CJK，CRAFT_FONTS_DIR 时嵌入 Inter Regular/Bold + Noto Sans CJK"
+  },
+  {
     "title": "2026-11-08 — M0 骨架与垂直切片",
     "path": "docs/progress.d/2026-11-08-m0-scaffold.md",
     "summary": "- **阶段：** M0（骨架与垂直切片）。"

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use stkcraft_automation::start;
-use stkcraft_engine::Engine;
+use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_render::{build_scene, render_png};
 use stkcraft_scenario::Scenario;
 use stkcraft_ui_egui::{StkApp, install_appearance};
@@ -17,6 +17,8 @@ struct Args {
     sample: bool,
     #[arg(long)]
     demo: bool,
+    #[arg(long)]
+    kernels: Option<PathBuf>,
     #[arg(long)]
     body: Option<String>,
     #[arg(long)]
@@ -45,6 +47,9 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(minutes) = args.minutes {
         engine.minutes = minutes;
+    }
+    if let Some(dir) = &args.kernels {
+        load_kernels(&mut engine, dir)?;
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
@@ -85,5 +90,49 @@ fn main() -> anyhow::Result<()> {
         }),
     )
     .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    Ok(())
+}
+
+/// Load every SPK kernel (.bsp) in a directory, in deterministic filename order.
+fn load_kernels(engine: &mut Engine, dir: &std::path::Path) -> anyhow::Result<()> {
+    let entries = std::fs::read_dir(dir).map_err(|error| anyhow::anyhow!("--kernels {}: {error}", dir.display()))?;
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file() && path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("bsp")))
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        return Err(anyhow::anyhow!("--kernels {}: no .bsp files found", dir.display()));
+    }
+    let et = engine_tai(engine).0;
+    let mut loaded = 0usize;
+    for path in &paths {
+        // Validate in a scratch engine first: one malformed SPK would otherwise make every
+        // kernel.bodies query fail once it is in the shared engine (there is no kernel.unload).
+        let valid = {
+            let mut probe = Engine::new();
+            probe.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})).is_ok()
+                && probe
+                    .execute("kernel.bodies", &serde_json::json!({"et": et}))
+                    .ok()
+                    .and_then(|value| value.get("bodies").and_then(|bodies| bodies.as_array()).map(|bodies| !bodies.is_empty()))
+                    .unwrap_or(false)
+        };
+        if !valid {
+            eprintln!("skipped SPK kernel {}: kernel.bodies validation failed", path.display());
+            continue;
+        }
+        match engine.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})) {
+            Ok(_) => {
+                loaded += 1;
+                println!("loaded SPK kernel {}", path.display());
+            }
+            Err(error) => eprintln!("skipped SPK kernel {}: {error}", path.display()),
+        }
+    }
+    if loaded == 0 {
+        return Err(anyhow::anyhow!("--kernels {}: no usable SPK kernel loaded", dir.display()));
+    }
+    println!("loaded {loaded} SPK kernel(s) from {}", dir.display());
     Ok(())
 }

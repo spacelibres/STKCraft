@@ -2477,11 +2477,6 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
         scene.lines.push(Line { points: pts, color, width: width_px });
     }
 
-    // Polar axis and equator orientation cues.
-    let (nx, ny, nz) = project(Vec3::new(0.0, 0.0, EARTH_RADIUS_KM * 1.45), camera, width, height, scale);
-    let (sx, sy, sz) = project(Vec3::new(0.0, 0.0, -EARTH_RADIUS_KM * 1.45), camera, width, height, scale);
-    let _ = (nz, sz);
-    scene.lines.push(Line { points: vec![(nx, ny), (sx, sy)], color: [70, 104, 132], width: 1.0 });
     if let Some(sun) = sun {
         scene.globe_shade = Some(GlobeShade {
             x: cx,
@@ -2492,8 +2487,6 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
             lit: [78, 126, 176],
             atmosphere: Some([82, 162, 218]),
         });
-        scene.labels.push(Label { x: nx + 4.0, y: ny - 4.0, text: "N".to_string(), color: [120, 160, 190] });
-        scene.labels.push(Label { x: sx + 4.0, y: sy + 12.0, text: "S".to_string(), color: [120, 160, 190] });
     }
 }
 

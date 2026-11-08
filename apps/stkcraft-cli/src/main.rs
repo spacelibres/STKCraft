@@ -80,6 +80,9 @@ enum Command {
         /// Print the loaded kernel list.
         #[arg(long)]
         list: bool,
+        /// List every loaded SPK segment with its state at --et (or the coverage midpoint).
+        #[arg(long)]
+        bodies: bool,
         /// Query an SPK state for this target (requires --et).
         #[arg(long)]
         target: Option<i32>,
@@ -206,8 +209,8 @@ fn main() -> Result<()> {
                 scenario.as_deref(),
             )
         }
-        Command::Kernel { load, list, target, center, et, body, instrument, frame } => {
-            run_kernel(&load, list, target, center, et, body, instrument, frame)
+        Command::Kernel { load, list, bodies, target, center, et, body, instrument, frame } => {
+            run_kernel(&load, list, bodies, target, center, et, body, instrument, frame)
         }
         Command::Standards { mount, status, search, get_path, sha256, limit, page } => {
             run_standards(&mount, status, search.as_deref(), get_path.as_deref(), sha256.as_deref(), limit, page)
@@ -339,6 +342,7 @@ fn run_report(
 fn run_kernel(
     load: &[std::path::PathBuf],
     list: bool,
+    bodies: bool,
     target: Option<i32>,
     center: i32,
     et: Option<f64>,
@@ -372,6 +376,15 @@ fn run_kernel(
             params.insert("body".to_string(), serde_json::json!(body));
         }
         let result = engine.execute("kernel.orientation", &Value::Object(params)).context("cannot query the kernel orientation")?;
+        println!("{result}");
+        queried = true;
+    }
+    if bodies {
+        let mut params = serde_json::Map::new();
+        if let Some(et) = et {
+            params.insert("et".to_string(), serde_json::json!(et));
+        }
+        let result = engine.execute("kernel.bodies", &Value::Object(params)).context("cannot list the SPK bodies")?;
         println!("{result}");
         queried = true;
     }

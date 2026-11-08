@@ -982,3 +982,23 @@ fn scenario_demo_script_and_sample_unchanged() {
     let sample_list: Value = serde_json::from_str(lines[4]).expect("sample list JSON");
     assert_eq!(sample_list.get("count").and_then(Value::as_u64), Some(2));
 }
+
+#[test]
+fn kernel_bodies_lists_segments_and_errors() {
+    let path = temp_path("bodies.bsp");
+    std::fs::write(&path, synthetic_spk()).expect("synthetic spk");
+    let path_text = path.to_string_lossy().to_string();
+    let output = cli(&["kernel", "--load", &path_text, "--bodies", "--et", "0"]);
+    assert!(output.status.success(), "kernel bodies failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("\"target\":42"), "bodies: {text}");
+    assert!(text.contains("\"unit\":\"km\""), "units: {text}");
+
+    let output = cli(&["kernel", "--bodies"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("no SPK kernel loaded"), "clear error: {}", stderr(&output));
+
+    let output = cli(&["kernel", "--load", &path_text, "--bodies", "--et", "1000"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("outside"), "coverage error: {}", stderr(&output));
+}

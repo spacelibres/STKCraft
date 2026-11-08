@@ -154,6 +154,7 @@ impl Engine {
                 CommandSpec { id: "kernel.load", label: "Load SPICE Kernel", menu: "Kernel", run: cmd_kernel_load },
                 CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", run: cmd_kernel_list },
                 CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", run: cmd_kernel_state },
+                CommandSpec { id: "kernel.bodies", label: "SPK Bodies", menu: "Kernel", run: cmd_kernel_bodies },
                 CommandSpec { id: "kernel.orientation", label: "Kernel Orientation", menu: "Kernel", run: cmd_kernel_orientation },
                 CommandSpec { id: "standards.mount", label: "Mount Standards Library", menu: "Standards", run: cmd_standards_mount },
                 CommandSpec { id: "standards.status", label: "Standards Status", menu: "Standards", run: cmd_standards_status },
@@ -1848,6 +1849,74 @@ fn cmd_kernel_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     Err(invalid_params(format!("no SPK segment for target {target} and center {center}")))
 }
 
+fn cmd_kernel_bodies(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let et = match params.get("et") {
+        Some(value) => {
+            let number = value.as_f64().ok_or_else(|| invalid_params("et: expected a finite number"))?;
+            if !number.is_finite() {
+                return Err(invalid_params("et: expected a finite number"));
+            }
+            Some(number)
+        }
+        None => None,
+    };
+    let mut has_spk = false;
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut bodies = Vec::new();
+    for kernel in &engine.kernels {
+        let KernelData::Spk(spk) = &kernel.data else {
+            continue;
+        };
+        has_spk = true;
+        for segment in spk.segments() {
+            let sample_et = match et {
+                Some(value) => {
+                    if value < segment.start_et || value > segment.stop_et {
+                        continue;
+                    }
+                    value
+                }
+                None => (segment.start_et + segment.stop_et) * 0.5,
+            };
+            let key = format!(
+                "{}:{}:{}:{}:{:.9}:{:.9}",
+                segment.target, segment.center, segment.frame, segment.data_type, segment.start_et, segment.stop_et
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            let state = spk.state_at(segment.target, segment.center, sample_et)?;
+            bodies.push(json!({
+                "target": segment.target,
+                "center": segment.center,
+                "frame": segment.frame,
+                "dataType": segment.data_type,
+                "startEt": segment.start_et,
+                "stopEt": segment.stop_et,
+                "et": sample_et,
+                "x": state.position_km.x,
+                "y": state.position_km.y,
+                "z": state.position_km.z,
+                "vx": state.velocity_km_s.x,
+                "vy": state.velocity_km_s.y,
+                "vz": state.velocity_km_s.z,
+                "unit": "km",
+                "velocityUnit": "km/s",
+                "kernel": kernel.path.display().to_string(),
+            }));
+        }
+    }
+    if !has_spk {
+        return Err(invalid_params("no SPK kernel loaded"));
+    }
+    if bodies.is_empty() {
+        return match et {
+            Some(value) => Err(invalid_params(format!("et {value} is outside every loaded SPK segment"))),
+            None => Err(invalid_params("no SPK segments are available")),
+        };
+    }
+    Ok(json!({"count": bodies.len(), "et": et, "bodies": bodies}))
+}
 fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let et = required_number(params, &["et"])?;
     if !et.is_finite() {
@@ -3026,6 +3095,37 @@ mod tests {
         let sample_again = engine.execute("scenario.sample", &Value::Null).unwrap();
         assert_eq!(sample_again.get("name").and_then(Value::as_str), Some("Sample Scenario"));
         assert_eq!(sample_again.get("objectCount").and_then(Value::as_u64), Some(2));
+    }
+
+    #[test]
+    fn kernel_bodies_lists_segments_and_dedupes() {
+        let mut engine = Engine::new();
+        assert!(engine.execute("kernel.bodies", &Value::Null).is_err());
+        let dir = temp_dir();
+        let first = dir.join("first.bsp");
+        let second = dir.join("second.bsp");
+        std::fs::write(&first, synthetic_spk()).unwrap();
+        std::fs::write(&second, synthetic_spk()).unwrap();
+        engine.execute("kernel.load", &json!({"path": first.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &json!({"path": second.display().to_string()})).unwrap();
+
+        let bodies = engine.execute("kernel.bodies", &json!({"et": 0.0})).unwrap();
+        assert_eq!(bodies.get("count").and_then(Value::as_u64), Some(1), "duplicate segments are deduped: {bodies}");
+        let body = bodies.get("bodies").and_then(Value::as_array).and_then(|bodies| bodies.first()).expect("body");
+        assert_eq!(body.get("target").and_then(Value::as_i64), Some(42));
+        assert_eq!(body.get("center").and_then(Value::as_i64), Some(0));
+        assert_eq!(body.get("dataType").and_then(Value::as_i64), Some(9));
+        let x = body.get("x").and_then(Value::as_f64).expect("x");
+        assert!((x - 6950.0).abs() < 1.0, "interpolated x: {x}");
+        assert_eq!(body.get("unit").and_then(Value::as_str), Some("km"));
+        assert!(body.get("kernel").and_then(Value::as_str).unwrap_or_default().ends_with("first.bsp"));
+
+        let without_et = engine.execute("kernel.bodies", &Value::Null).unwrap();
+        assert_eq!(without_et.get("count").and_then(Value::as_u64), Some(1));
+        let outside = engine.execute("kernel.bodies", &json!({"et": 1000.0}));
+        assert!(outside.is_err());
+        assert!(outside.unwrap_err().to_string().contains("outside"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     fn standards_fixture() -> PathBuf {
         let dir = temp_dir();

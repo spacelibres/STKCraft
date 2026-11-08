@@ -204,6 +204,12 @@
       "requiredParams": []
     },
     {
+      "id": "kernel.bodies",
+      "label": "SPK Bodies",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
       "id": "kernel.orientation",
       "label": "Kernel Orientation",
       "readOnly": true,
@@ -336,5 +342,5 @@
       "path": "docs/target-app-parity.md"
     }
   ],
-  "contentHash": "a9a5d18ec62b"
+  "contentHash": "29b85e0e55d9"
 }
