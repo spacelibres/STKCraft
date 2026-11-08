@@ -136,91 +136,56 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 ### 数值方法
 
-| id | 名称 | 出处 | used_by（目标） | 状态 |
-|---|---|---|---|---|
-| `num.integrate.rk4` | 经典四阶 Runge–Kutta | Hairer, Nørsett & Wanner 1993, *Solving ODEs I* (2nd ed.), §II.1, DOI 10.1007/978-3-540-78862-1 | `astro` 数值传播、回归基准 | 示例，待实现 |
-| `num.integrate.rkf45` | Runge–Kutta–Fehlberg 4(5) 自适应步长 | Fehlberg 1969, NASA TR R-315, §2 | `astro` 默认积分器 | 示例，待实现 |
-| `num.integrate.dp8` | Dormand–Prince 8(7) 嵌入式步长控制 | Prince & Dormand 1981, *J. Comput. Appl. Math.* 7(1):67–75, DOI 10.1016/0771-050X(81)90010-3 | `astro` 长弧 HPOP | 示例，待实现 |
-| `num.root.brent` | Brent 求根（含二分兜底） | Brent 1973, *Algorithms for Minimization without Derivatives*, ch. 4 | `access` 事件细化、轨道事件、交点求解 | 示例，待实现 |
-| `num.interp.hermite` | 三次 Hermite 插值（位置/速度连续） | Fritsch & Carlson 1980, *SIAM J. Numer. Anal.* 17(2):238–246, DOI 10.1137/0717021 | 星历采样查询、报告插值 | 示例，待实现 |
-| `num.interp.chebyshev` | Chebyshev 多项式插值与误差估计 | Trefethen 2013, *Approximation Theory and Approximation Practice*, ch. 2 | SPK 段插值核对、星历压缩 | 示例，待实现 |
+| id | 名称 | 出处 | used_by | 状态 | 证明 |
+|---|---|---|---|---|---|
+| num.integrate.rk4 | Classical fourth-order Runge-Kutta step | Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1 | crate:stkcraft-astro, command:propagate.compute | planned | unproved |
+| num.interp.hermite | Cubic Hermite interpolation with continuous position and velocity | Fritsch & Carlson 1980, SIAM J. Numer. Anal. 17(2):238-246 DOI 10.1137/0717021 | crate:stkcraft-ephem, crate:stkcraft-report | planned | unproved |
+| num.root.brent | Brent root finder with bisection fallback | Brent 1973, Algorithms for Minimization without Derivatives, ch. 4 | crate:stkcraft-access, command:access.compute | planned | unproved |
 
 ### 时间
 
-| id | 名称 | 出处 | used_by（目标） | 状态 |
-|---|---|---|---|---|
-| `time.scale.tai` | TAI 时间标尺与秒定义 | IERS Conventions (2010), ch. 2（时间尺度）；闰秒表随版本打包 | `time` 全部内部时刻、`ephem` 内核时间标签 | 示例，待实现 |
-| `time.leap.taiMinusUtc` | 闰秒累计偏移与 UTC↔TAI 转换 | IERS Bulletin C（最新一期）, p.1；IERS Conventions (2010), ch. 2 | `time`、报告时间列、CCSDS 时间码读写 | 示例，待实现 |
-| `time.scale.gps` | GPS 时与 TAI/UTC 的固定偏移 | IS-GPS-200, ch. 3（时间系统） | `time`、GPS 观测数据导入 | 示例，待实现 |
-| `time.scale.tt` | 地球时 TT = TAI + 32.184 s | IAU 1991 Resolution A4；IERS Conventions (2010), ch. 2（交叉核对） | `frames` 岁差章动、`ephem` 内核 ET | 示例，待实现 |
-| `time.julian.date` | 儒略日/简化儒略日的历法换算 | Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2 | `time` 显示格式、星历文件互操作 | 示例，待实现 |
-| `time.kernel.et` | 内核 ET/UTC 时间标签转换 | NAIF SPK Required Reading, §Time（公开文档 URL） | `ephem::kernel` 时间解释 | 示例，待实现 |
+| id | 名称 | 出处 | used_by | 状态 | 证明 |
+|---|---|---|---|---|---|
+| time.julian.date | Julian date and modified Julian date calendar conversion | Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2 | crate:stkcraft-time, command:ui.screenshot | planned | unproved |
+| time.leap.taiMinusUtc | Cumulative leap-second offset and UTC/TAI conversion | IERS Bulletin C (latest issue), p. 1; IERS Conventions (2010), ch. 2 https://datacenter.iers.org/data/latestVersion/bulletinC.txt | crate:stkcraft-time, crate:stkcraft-formats, command:scenario.new | planned | unproved |
+| time.scale.tai | TAI time scale and the SI second | IERS Conventions (2010), ch. 2 (time scales) | crate:stkcraft-time, crate:stkcraft-formats | planned | unproved |
+| time.scale.tt | Terrestrial Time TT = TAI + 32.184 s | IAU 1991 Resolution A4; IERS Conventions (2010), ch. 2 (cross-check) | crate:stkcraft-time, crate:stkcraft-frames | planned | unproved |
 
 ### 坐标与参考系
 
-| id | 名称 | 出处 | used_by（目标） | 状态 |
-|---|---|---|---|---|
-| `frames.precession.iau2006` | IAU 2006 岁差（P03）矩阵 | Capitaine, Wallace & Chapront 2003, *A&A* 412:567–586, §3, DOI 10.1051/0004-6361:20031527；IAU 2006 Resolution B1 | `frames` ICRF↔MOD/TOD | 示例，待实现 |
-| `frames.nutation.iau2000a` | IAU 2000A 章动序列 | Mathews, Herring & Buffet 2002, *JGR* 107(B4):2069, DOI 10.1029/2001JB000390；IERS Conventions (2010), ch. 5 | `frames` 真赤道转换、EOP 校验 | 示例，待实现 |
-| `frames.rotation.gmst` | GMST/GAST 地球自转角 | IAU 2006 Resolution B1；IERS Conventions (2010), ch. 5 | `frames` ICRF↔ITRF | 示例，待实现 |
-| `frames.geodetic.wgs84` | WGS84 大地坐标正反算 | NIMA TR8350.2 (3rd ed., 2000), §4；WGS84 定义 | `frames`、`scenario` Facility/Target、传感器几何 | 示例，待实现 |
-| `frames.eop.interpolate` | EOP（xp、yp、DUT1、LOD）插值 | IERS Conventions (2010), ch. 5；IERS Bulletin A | `frames`、`ephem` EOP 表 | 示例，待实现 |
-| `frames.teme.icrf` | TEME 与 ICRF 的旋转关系 | Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753, DOI 10.2514/6.2006-6753 | SGP4 输出转换、访问计算 | 示例，待实现 |
+| id | 名称 | 出处 | used_by | 状态 | 证明 |
+|---|---|---|---|---|---|
+| frames.geodetic.wgs84 | WGS84 geodetic to ECEF and inverse | NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition | crate:stkcraft-frames, crate:stkcraft-scenario, command:object.create | planned | unproved |
+| frames.precession.iau2006 | IAU 2006 (P03) precession matrix | Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3 DOI 10.1051/0004-6361:20031527 | crate:stkcraft-frames, command:propagate.compute | planned | unproved |
+| frames.rotation.compose | Quaternion composition is associative | Shoemake 1985, Computer Graphics 19(3):245-254, §2 DOI 10.1145/325165.325242 | crate:stkcraft-frames, crate:stkcraft-render | planned | lean:compose_assoc |
+| frames.teme.icrf | TEME to ICRF rotation | Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute | planned | unproved |
 
 ### 轨道力学
 
-| id | 名称 | 出处 | used_by（目标） | 状态 |
-|---|---|---|---|---|
-| `astro.twobody.kepler` | 开普勒方程求解与二体状态换算 | Vallado 2013, *Fundamentals of Astrodynamics and Applications* (4th ed.), ch. 2 | `astro` TwoBody、根数↔状态、几何工具 | 示例，待实现 |
-| `astro.sgp4.initl` | SGP4 初始化（INITL） | Hoots & Roehrich 1980, Spacetrack Report No. 3, §2；Vallado et al. 2006, AIAA 2006-6753, §3, DOI 10.2514/6.2006-6753 | `astro::sgp4`、`propagate.compute`、`skill.satellite` | 示例，待实现 |
-| `astro.sgp4.propagate` | SGP4/SDP4 传播 | 同上 | 同上、访问与报告 | 示例，待实现 |
-| `astro.j2.secular` | J2 长期项（升交点赤经、近地点幅角、平近点角漂移） | Vallado 2013, ch. 9；Montenbruck & Gill 2000, ch. 3 | `astro` J2 传播、任务分析 | 示例，待实现 |
-| `astro.forces.j2j4` | J2–J4 非球形引力加速度 | Montenbruck & Gill 2000, *Satellite Orbits*, ch. 3, DOI 10.1007/978-3-642-58351-3 | `astro` HPOP 力模型 | 示例，待实现 |
-| `astro.forces.thirdBody` | 日月/行星三体摄动加速度 | Montenbruck & Gill 2000, ch. 3 | `astro` HPOP 力模型 | 示例，待实现 |
-| `astro.forces.srp` | 太阳光压加速度（球模型）与地影 | Montenbruck & Gill 2000, ch. 3 | `astro` HPOP 力模型、地影事件 | 示例，待实现 |
-| `astro.forces.drag` | 指数大气阻力加速度 | Montenbruck & Gill 2000, ch. 3；Vallado 2013, ch. 8 | `astro` HPOP 力模型 | 示例，待实现 |
+| id | 名称 | 出处 | used_by | 状态 | 证明 |
+|---|---|---|---|---|---|
+| orbit.forces.j2j4 | J2-J4 non-spherical gravity acceleration | Montenbruck & Gill 2000, Satellite Orbits, ch. 3 DOI 10.1007/978-3-642-58351-3 | crate:stkcraft-astro, command:propagate.compute | planned | unproved |
+| orbit.j2.secular | J2 secular drift of RAAN, argument of perigee and mean anomaly | Vallado 2013, ch. 9; Montenbruck & Gill 2000, ch. 3 | crate:stkcraft-astro, command:propagate.compute | planned | unproved |
+| orbit.sgp4.initl | SGP4 initialization (INITL) | Hoots & Roehrich 1980, Spacetrack Report No. 3, §2; Vallado et al. 2006, AIAA 2006-6753, §3 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute, skill:satellite | planned | unproved |
+| orbit.twobody.kepler | Kepler equation solution and two-body state conversion | Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2 | crate:stkcraft-astro, command:propagate.compute, skill:satellite | planned | lean:root_unique |
 
 ### 访问几何
 
-| id | 名称 | 出处 | used_by（目标） | 状态 |
-|---|---|---|---|---|
-| `access.elevation` | 站心仰角约束函数 | `derived`；规范依据 NIMA TR8350.2 §4（椭球法线与站心系） | `access` 仰角约束、报告可见性 | 示例，待实现 |
-| `access.lineOfSight.occlusion` | 视线与中央天体椭球求交（遮挡） | `derived`；规范依据 NIMA TR8350.2 §4（椭球几何） | `access` `los` 约束、地影/遮挡 | 示例，待实现 |
-| `access.range` | 距离与距离变化率约束函数 | `derived`；验证方式为与状态向量暴力重算对照 | `access`、报告列 | 示例，待实现 |
-| `access.rangeRate` | 相对速度沿视线投影 | `derived`；与 `access.range` 同源验证 | `access` 距离变化率约束 | 示例，待实现 |
-| `access.interval.refine` | 约束符号变化区间的求根细化 | Brent 1973, ch. 4（求根）；容差与采样规则见 [architecture.md](architecture.md#访问) | `access` 区间求解器 | 示例，待实现 |
-| `access.interval.merge` | 允许区间合并、去重、最小时长过滤 | `derived`；半开区间定义见 [architecture.md](architecture.md#时间与坐标) | `access` 结果组装、报告 | 示例，待实现 |
+| id | 名称 | 出处 | used_by | 状态 | 证明 |
+|---|---|---|---|---|---|
+| access.visibility.lineOfSight | Line-of-sight visibility against the central-body ellipsoid | Independent derivation from WGS84 ellipsoid geometry (NIMA TR8350.2) and the line-ellipsoid intersection condition; validated against analytic sphere cases | crate:stkcraft-access, command:access.compute | planned | not-formalizable |
 
 ### 传感器几何
 
-| id | 名称 | 出处 | used_by（目标） | 状态 |
-|---|---|---|---|---|
-| `sensor.fov.cone` | 圆锥视场包含判定（视轴夹角） | `derived`；规范依据 WGS84/IERS 几何定义；与半角比较 | `sensor`、`access` 传感器访问 | 示例，待实现 |
-| `sensor.fov.rect` | 矩形视场包含判定（方位/俯仰半角） | `derived`；坐标系与安装矩阵由 `frames` 定义 | `sensor`、`access` 传感器访问 | 示例，待实现 |
-| `sensor.boresight.tracking` | 视轴指向（固定/跟踪目标） | `derived`；跟踪语义见对象 schema | `sensor`、`access`、3D 显示 | 示例，待实现 |
-| `sensor.footprint.ground` | 视场地面投影（椭圆足迹近似） | `derived`；近似条件写入 `limitations` | 2D/3D 显示、覆盖分析（后续版本） | 示例，待实现 |
-| `sensor.access.containment` | 目标是否在视场内的组合判定 | `derived`；组合 `sensor.fov.*` 与 `access.lineOfSight.occlusion` | `access` 传感器约束 | 示例，待实现 |
-
-### 覆盖 FOM
-
-| id | 名称 | 出处 | used_by（目标） | 状态 |
-|---|---|---|---|---|
-| `coverage.multiplicity` | 覆盖重数（每点被覆盖次数） | `derived`；验证方式为与暴力网格采样对照 | Coverage 对象（V0.2）、报告 | 示例，待实现 |
-| `coverage.percent` | 覆盖率（被覆盖面积/目标面积） | `derived`；面积计算复用 `frames.geodetic.wgs84` | Coverage 对象（V0.2） | 示例，待实现 |
-| `coverage.gap` | 最大覆盖间隙与平均间隙 | `derived`；基于访问区间集合 | Coverage 对象（V0.2） | 示例，待实现 |
-| `coverage.revisit.mean` | 平均重访时间 | `derived`；基于区间起点序列 | Coverage 对象（V0.2）、报告 | 示例，待实现 |
-| `coverage.responseTime` | 响应时间（从请求到首次覆盖） | `derived`；需要请求时刻定义 | Coverage 对象（V0.2） | 示例，待实现 |
+| id | 名称 | 出处 | used_by | 状态 | 证明 |
+|---|---|---|---|---|---|
+| sensor.fov.conic | Simple conic field-of-view test | Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame | crate:stkcraft-scenario, command:access.compute | planned | not-formalizable |
 
 ### 统计与误差传播
 
-| id | 名称 | 出处 | used_by（目标） | 状态 |
-|---|---|---|---|---|
-| `stats.mean` | 算术平均 | NIST/SEMATECH e-Handbook of Statistical Methods (2012), §1.3.5.2 | `report` 统计列、误差评估 | 示例，待实现 |
-| `stats.std` | 样本标准差（Bessel 校正） | NIST/SEMATECH e-Handbook of Statistical Methods (2012), §1.3.5.2 | `report`、精度评估 | 示例，待实现 |
-| `stats.quantile` | 分位数（线性插值，方法 R-7） | Hyndman & Fan 1996, *The American Statistician* 50(4):361–365, DOI 10.2307/2684934 | `report` P50/P95、性能统计 | 示例，待实现 |
-| `stats.leastSquares` | 线性最小二乘（含 QR 说明） | Lawson & Hanson 1974, *Solving Least Squares Problems*, ch. 1, DOI 10.1137/1.9781611971217 | 星历拟合、轨道确定辅助 | 示例，待实现 |
-| `stats.covariance.linear` | 协方差线性传播（状态转移矩阵） | Tapley, Schutz & Born 2004, *Statistical Orbit Determination*, ch. 4 | 误差分析、报告不确定度 | 示例，待实现 |
-| `stats.confidence.t` | 小样本均值置信区间（t 分布） | Student 1908, *Biometrika* 6(1):1–25, DOI 10.1093/biomet/6.1.1 | 报告精度结论、测试评估 | 示例，待实现 |
+| id | 名称 | 出处 | used_by | 状态 | 证明 |
+|---|---|---|---|---|---|
+| stats.mean.sample | Sample arithmetic mean | Standard definition of the arithmetic mean; validation by hand-computed unit vectors | crate:stkcraft-report | planned | unproved |
 
 <!-- generated:mathlib-catalog:end -->
 

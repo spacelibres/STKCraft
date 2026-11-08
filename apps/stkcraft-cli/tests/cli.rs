@@ -652,3 +652,72 @@ fn mcp_stdout_is_json_only() {
     }
     assert!(stderr(&output).contains("stkcraft-cli mcp"), "startup log is on stderr: {}", stderr(&output));
 }
+
+fn standards_dir() -> PathBuf {
+    let file = temp_path("standards-root");
+    let dir = file.parent().expect("standards parent").to_path_buf();
+    std::fs::write(dir.join("alpha.txt"), "alpha beta gamma standard text about NDM\n").expect("alpha.txt");
+    std::fs::write(dir.join("handbook.md"), "# Handbook\n\nrevised alpha guidance\n").expect("handbook.md");
+    dir
+}
+
+#[test]
+fn standards_cli_mount_status_search_and_get() {
+    let output = cli(&["standards", "--status"]);
+    assert!(output.status.success(), "status failed: {}", stderr(&output));
+    assert!(stdout(&output).contains("\"mounted\":false"));
+
+    let dir = standards_dir();
+    let dir_text = dir.to_string_lossy().to_string();
+    let output = cli(&["standards", "--mount", &dir_text, "--status"]);
+    assert!(output.status.success(), "mount failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("\"mounted\":true"), "status: {text}");
+    assert!(text.contains("\"documents\":2"), "documents: {text}");
+
+    let output = cli(&["standards", "--mount", &dir_text, "--search", "alpha"]);
+    assert!(output.status.success(), "search failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("alpha.txt"), "search hits: {text}");
+    assert!(text.contains("\"count\""));
+
+    let output = cli(&["standards", "--mount", &dir_text, "--get-path", "alpha.txt"]);
+    assert!(output.status.success(), "get failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("\"sha256\""), "document metadata: {text}");
+    assert!(text.contains("\"citation\""), "citation: {text}");
+
+    let output = cli(&["standards", "--search", "alpha"]);
+    assert!(!output.status.success(), "search without mount must fail");
+    assert!(stderr(&output).contains("not mounted"), "clear error: {}", stderr(&output));
+
+    let missing = temp_path("missing-standards").to_string_lossy().to_string();
+    let output = cli(&["standards", "--mount", &missing]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("cannot mount standards library"), "mount error: {}", stderr(&output));
+}
+
+#[test]
+fn ai_cli_status_consent_and_mock_ask() {
+    let output = cli(&["ai", "--status"]);
+    assert!(output.status.success(), "ai status failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("\"enabled\":false"), "default off: {text}");
+    assert!(text.contains("\"consentRequired\":true"));
+
+    let output = cli(&["ai", "--ask", "alpha"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("--consent"), "consent gate: {}", stderr(&output));
+
+    let output = cli(&["ai", "--ask", "alpha", "--consent"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("AI is disabled"), "disabled: {}", stderr(&output));
+
+    let dir = standards_dir();
+    let output = cli(&["ai", "--standards", dir.to_string_lossy().as_ref(), "--enable-mock", "--ask", "alpha", "--consent"]);
+    assert!(output.status.success(), "mock ask failed: {}", stderr(&output));
+    let answer: Value = serde_json::from_str(stdout(&output).trim()).expect("ai answer JSON");
+    assert_eq!(answer.get("provider").and_then(Value::as_str), Some("mock"));
+    assert!(!answer.get("text").and_then(Value::as_str).unwrap_or_default().is_empty());
+    assert!(answer.get("citations").and_then(Value::as_array).map(|citations| !citations.is_empty()).unwrap_or(false), "citations: {answer}");
+}

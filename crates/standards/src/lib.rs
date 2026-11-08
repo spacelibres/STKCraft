@@ -1,8 +1,9 @@
 //! Read-only user standards library (C13 skeleton).
 //!
-//! Mount a directory, scan text-like files (.txt, .md, .xml, .json), compute
-//! SHA-256, extract lightweight metadata, build a token index, and expose
-//! read-only search and provenance. The source directory is never modified.
+//! Mount a directory, scan .txt / .md / .xml / .json files and text-layer PDFs,
+//! compute SHA-256, extract lightweight metadata (including PDF page count),
+//! build a token index, and expose read-only search and provenance. The source
+//! directory is never modified; PDFs without a text layer are skipped, not OCRed.
 //!
 //! Security: the scanner rejects symbolic links, path escapes, non-UTF-8 text,
 //! oversized files, excessive entry counts and excessive directory depth.

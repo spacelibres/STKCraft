@@ -27,11 +27,13 @@ fn main() {
 
 fn run() -> Result<()> {
     let command = std::env::args().nth(1).unwrap_or_else(|| "help".to_string());
+    let args: Vec<String> = std::env::args().skip(2).collect();
     match command.as_str() {
         "ci" => {
             fmt_check()?;
             clippy()?;
             test()?;
+            mathlib(&["--check".to_string()])?;
             layers()?;
             assets()?;
             println!("xtask ci: ok");
@@ -43,9 +45,10 @@ fn run() -> Result<()> {
         "layers" => layers(),
         "assets" => assets(),
         "version" => version(),
-        "parity" | "wasm" | "mathlib" | "skills" | "lean" => Err(format!("{command} is not available yet (planned)")),
+        "mathlib" => mathlib(&args),
+        "parity" | "wasm" | "skills" | "lean" => Err(format!("{command} is not available yet (planned)")),
         _ => {
-            println!("xtask ci|fmt|clippy|test|layers|assets|version");
+            println!("xtask ci|fmt|clippy|test|layers|assets|version|mathlib [--check|--write-docs]");
             Ok(())
         }
     }
@@ -127,6 +130,18 @@ fn assets() -> Result<()> {
     }
     println!("assets: ok");
     Ok(())
+}
+
+fn mathlib(args: &[String]) -> Result<()> {
+    let mode = args.first().map(String::as_str).unwrap_or("--check");
+    if args.len() > 1 || !matches!(mode, "--check" | "--write-docs") {
+        return Err("usage: cargo xtask mathlib [--check|--write-docs]".to_string());
+    }
+    let status = Command::new("cargo")
+        .args(["run", "--quiet", "-p", "stkcraft-mathlib", "--bin", "mathlib-gate", "--", mode])
+        .status()
+        .map_err(|error| format!("cannot run mathlib gate: {error}"))?;
+    if status.success() { Ok(()) } else { Err("mathlib gate failed".to_string()) }
 }
 
 fn version() -> Result<()> {

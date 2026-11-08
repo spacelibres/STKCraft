@@ -134,17 +134,47 @@ fn read_document(path: &Path, relative_path: &str, format: Format, limits: Limit
         return Err(SkipReason::FileTooLarge { size: size_bytes, limit: limits.max_file_bytes });
     }
     let hash: [u8; 32] = Sha256::digest(&bytes).into();
-    let text = String::from_utf8(bytes).map_err(|_| SkipReason::InvalidTextEncoding)?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+    let (text, pages) = match format {
+        Format::Pdf => {
+            let (text, page_count) = extract_pdf_text(&bytes, limits)?;
+            (text, Some(page_count as u32))
+        }
+        _ => {
+            let text = String::from_utf8(bytes).map_err(|_| SkipReason::InvalidTextEncoding)?;
+            let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+            (text, None)
+        }
+    };
     let title = extract_title(format, &text).or_else(|| path.file_stem().and_then(|stem| stem.to_str()).map(|stem| truncate_chars(stem, 200)));
     let version = extract_version(format, &text);
-    let metadata = Metadata { relative_path: relative_path.to_string(), size_bytes, sha256: hash, format, title, version, license: License::Unknown };
+    let metadata =
+        Metadata { relative_path: relative_path.to_string(), size_bytes, sha256: hash, format, title, version, pages, license: License::Unknown };
     Ok((Document::new(metadata, text), hash))
+}
+
+fn extract_pdf_text(bytes: &[u8], limits: Limits) -> Result<(String, usize), SkipReason> {
+    let extracted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pdf_extract::extract_text_from_mem_by_pages(bytes)));
+    let pages = match extracted {
+        Ok(Ok(pages)) => pages,
+        Ok(Err(error)) => return Err(SkipReason::PdfExtractFailed { message: error.to_string() }),
+        Err(_) => return Err(SkipReason::PdfExtractFailed { message: "extractor panicked on malformed PDF".to_string() }),
+    };
+    if pages.len() > limits.max_pdf_pages {
+        return Err(SkipReason::PdfTooManyPages { pages: pages.len(), limit: limits.max_pdf_pages });
+    }
+    let text = pages.iter().map(|page| page.trim()).filter(|page| !page.is_empty()).collect::<Vec<_>>().join("\n\n");
+    if text.is_empty() {
+        return Err(SkipReason::PdfNoTextLayer);
+    }
+    if text.len() > limits.max_text_bytes {
+        return Err(SkipReason::PdfTextTooLarge { size: text.len(), limit: limits.max_text_bytes });
+    }
+    Ok((text, pages.len()))
 }
 
 fn extract_title(format: Format, text: &str) -> Option<String> {
     match format {
-        Format::Text | Format::Markdown => text_title(text),
+        Format::Text | Format::Markdown | Format::Pdf => text_title(text),
         Format::Json => json_field(text, "title", 200),
         Format::Xml => xml_tag(text, "title").map(|title| truncate_chars(&title, 200)),
     }
@@ -152,7 +182,7 @@ fn extract_title(format: Format, text: &str) -> Option<String> {
 
 fn extract_version(format: Format, text: &str) -> Option<String> {
     let version = match format {
-        Format::Text | Format::Markdown => text_version(text),
+        Format::Text | Format::Markdown | Format::Pdf => text_version(text),
         Format::Json => json_field(text, "version", 64),
         Format::Xml => xml_tag(text, "version").map(|version| truncate_chars(&version, 64)),
     };

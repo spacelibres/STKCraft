@@ -1,0 +1,17 @@
+[package]
+name = "stkcraft-knowledge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Read-only, versioned STKCraft knowledge pack: command catalog, 12 object skills, formulas and docs (M14)."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

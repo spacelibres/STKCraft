@@ -34,7 +34,7 @@ fn scans_supported_formats_and_extracts_metadata() {
     write_text(&root, "data.xml", "<doc><title>XML Title</title><version>2.0</version></doc>");
     write_text(&root, "meta.json", "{\"title\":\"JSON Title\",\"version\":\"1.2\"}");
     write_text(&root, "sub/nested.md", "# Nested\nbody");
-    write_text(&root, "ignored.pdf", "not indexed");
+    write_text(&root, "ignored.bin", "not indexed");
     write_text(&root, ".hidden.txt", "hidden");
     write_text(&root, "profile.json", "{}");
 
@@ -67,7 +67,7 @@ fn scans_supported_formats_and_extracts_metadata() {
     assert!(library.document("sub/nested.md").is_some());
     assert!(library.document(".hidden.txt").is_none());
     assert!(library.document("profile.json").is_none());
-    assert!(library.skipped().iter().any(|entry| entry.relative_path == "ignored.pdf" && entry.reason == SkipReason::UnsupportedFormat));
+    assert!(library.skipped().iter().any(|entry| entry.relative_path == "ignored.bin" && entry.reason == SkipReason::UnsupportedFormat));
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -134,7 +134,7 @@ fn enforces_file_size_limit() {
     let root = temp_dir("size");
     write_text(&root, "small.txt", "1234");
     write_text(&root, "large.txt", "12345");
-    let limits = Limits { max_file_bytes: 4, max_entries: 100, max_depth: 8 };
+    let limits = Limits { max_file_bytes: 4, ..Limits::default() };
     let library = Library::mount_with_limits(&root, limits).unwrap();
 
     assert_eq!(library.stats().documents, 1);
@@ -155,7 +155,7 @@ fn enforces_entry_limit() {
     let root = temp_dir("entries");
     write_text(&root, "a.txt", "a");
     write_text(&root, "b.txt", "b");
-    let limits = Limits { max_file_bytes: 1024, max_entries: 1, max_depth: 8 };
+    let limits = Limits { max_entries: 1, ..Limits::default() };
     assert!(matches!(Library::mount_with_limits(&root, limits), Err(LibraryError::LimitExceeded { .. })));
     let _ = fs::remove_dir_all(&root);
 }
@@ -166,7 +166,7 @@ fn enforces_depth_limit() {
     write_text(&root, "top.txt", "top");
     write_text(&root, "a/b.txt", "nested");
     write_text(&root, "a/b/c.txt", "too deep");
-    let limits = Limits { max_file_bytes: 1024, max_entries: 100, max_depth: 1 };
+    let limits = Limits { max_depth: 1, ..Limits::default() };
     let library = Library::mount_with_limits(&root, limits).unwrap();
 
     assert!(library.document("top.txt").is_some());
@@ -255,6 +255,97 @@ fn make_file_symlink(target: &Path, link: &Path) -> bool {
 #[cfg(not(any(unix, windows)))]
 fn make_file_symlink(_target: &Path, _link: &Path) -> bool {
     false
+}
+
+fn minimal_pdf(text: &str) -> Vec<u8> {
+    let escaped = text.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)");
+    let content = format!("BT /F1 18 Tf 72 720 Td ({escaped}) Tj ET\n");
+    pdf_with_content(&content)
+}
+
+fn pdf_with_content(content: &str) -> Vec<u8> {
+    let objects = vec![
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string(),
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_string(),
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+            .to_string(),
+        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_string(),
+        format!("5 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n", content.len()),
+    ];
+    let mut out = Vec::new();
+    out.extend_from_slice(b"%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for object in &objects {
+        offsets.push(out.len());
+        out.extend_from_slice(object.as_bytes());
+    }
+    let xref_at = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n", objects.len() + 1).as_bytes());
+    out
+}
+
+#[test]
+fn extracts_pdf_text_metadata_and_search() {
+    let root = temp_dir("pdf");
+    write(&root, "standard.pdf", &minimal_pdf("Orbit Data Message 502.0-B-3"));
+    let library = Library::mount(&root).unwrap();
+    let document = library.document("standard.pdf").unwrap();
+    assert_eq!(document.metadata.format, Format::Pdf);
+    assert_eq!(document.metadata.pages, Some(1));
+    assert_eq!(document.metadata.sha256_hex().len(), 64);
+    assert!(document.metadata.size_bytes > 0);
+    assert!(document.metadata.title.as_deref().unwrap_or("").contains("Orbit Data Message"));
+    assert!(document.text().contains("Orbit Data Message"));
+
+    let hits = library.search("Orbit", 10);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].relative_path, "standard.pdf");
+    let citation = library.citation("standard.pdf", Some(2)).unwrap();
+    assert_eq!(citation.page, Some(2));
+    assert_eq!(citation.sha256_hex.len(), 64);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pdf_without_text_layer_is_skipped() {
+    let root = temp_dir("pdf-empty");
+    write(&root, "scan.pdf", &pdf_with_content(""));
+    let library = Library::mount(&root).unwrap();
+    assert_eq!(library.stats().documents, 0);
+    assert!(library.skipped().iter().any(|entry| entry.relative_path == "scan.pdf" && entry.reason == SkipReason::PdfNoTextLayer));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pdf_page_and_text_limits_are_enforced() {
+    let root = temp_dir("pdf-limits");
+    write(&root, "standard.pdf", &minimal_pdf("Orbit Data Message"));
+    let pages = Limits { max_pdf_pages: 0, ..Limits::default() };
+    let library = Library::mount_with_limits(&root, pages).unwrap();
+    assert!(library.skipped().iter().any(|entry| matches!(entry.reason, SkipReason::PdfTooManyPages { .. })));
+
+    let text = Limits { max_text_bytes: 4, ..Limits::default() };
+    let library = Library::mount_with_limits(&root, text).unwrap();
+    assert!(library.skipped().iter().any(|entry| matches!(entry.reason, SkipReason::PdfTextTooLarge { .. })));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn malformed_pdf_is_skipped_without_panicking() {
+    let root = temp_dir("pdf-broken");
+    write(&root, "broken.pdf", b"%PDF-1.4\nthis is not a real pdf\n");
+    let library = Library::mount(&root).unwrap();
+    assert_eq!(library.stats().documents, 0);
+    assert!(library.skipped().iter().any(|entry| {
+        entry.relative_path == "broken.pdf" && matches!(entry.reason, SkipReason::PdfExtractFailed { .. } | SkipReason::PdfNoTextLayer)
+    }));
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

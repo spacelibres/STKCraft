@@ -17,5 +17,7 @@ stkcraft-access.workspace = true
 stkcraft-report.workspace = true
 stkcraft-formats.workspace = true
 stkcraft-ephem.workspace = true
+stkcraft-standards.workspace = true
+stkcraft-ai.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

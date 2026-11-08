@@ -3,13 +3,14 @@
 use std::fmt;
 use std::path::Path;
 
-/// Formats indexed by the V0.1.0 skeleton. PDF extraction is a later milestone.
+/// Formats indexed by the V0.1.0 skeleton. PDF text is extracted; scanned PDFs are skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Text,
     Markdown,
     Xml,
     Json,
+    Pdf,
 }
 
 impl Format {
@@ -21,6 +22,7 @@ impl Format {
             "md" | "markdown" => Some(Self::Markdown),
             "xml" => Some(Self::Xml),
             "json" => Some(Self::Json),
+            "pdf" => Some(Self::Pdf),
             _ => None,
         }
     }
@@ -31,6 +33,7 @@ impl Format {
             Self::Markdown => "markdown",
             Self::Xml => "xml",
             Self::Json => "json",
+            Self::Pdf => "pdf",
         }
     }
 }
@@ -59,17 +62,21 @@ impl License {
     }
 }
 
-/// Limits applied while scanning. Defaults are conservative for the text-only skeleton.
+/// Limits applied while scanning. Defaults are conservative for the V0.1.0 skeleton.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub max_file_bytes: u64,
     pub max_entries: usize,
     pub max_depth: usize,
+    /// Maximum accepted PDF page count. Extraction is checked after parsing.
+    pub max_pdf_pages: usize,
+    /// Maximum extracted PDF text size in bytes; larger text is rejected.
+    pub max_text_bytes: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { max_file_bytes: 8 * 1024 * 1024, max_entries: 10_000, max_depth: 8 }
+        Self { max_file_bytes: 64 * 1024 * 1024, max_entries: 10_000, max_depth: 8, max_pdf_pages: 5_000, max_text_bytes: 16 * 1024 * 1024 }
     }
 }
 
@@ -83,6 +90,8 @@ pub struct Metadata {
     pub format: Format,
     pub title: Option<String>,
     pub version: Option<String>,
+    /// PDF page count; None for text-like formats.
+    pub pages: Option<u32>,
     pub license: License,
 }
 
@@ -165,6 +174,10 @@ pub enum SkipReason {
     DepthLimit { limit: usize },
     ReadError { message: String },
     NonUtf8Path,
+    PdfNoTextLayer,
+    PdfTooManyPages { pages: usize, limit: usize },
+    PdfTextTooLarge { size: usize, limit: usize },
+    PdfExtractFailed { message: String },
 }
 
 impl fmt::Display for SkipReason {
@@ -179,6 +192,10 @@ impl fmt::Display for SkipReason {
             Self::DepthLimit { limit } => write!(f, "directory exceeds depth limit {limit}"),
             Self::ReadError { message } => write!(f, "read error: {message}"),
             Self::NonUtf8Path => write!(f, "path is not valid UTF-8"),
+            Self::PdfNoTextLayer => write!(f, "PDF has no text layer (scanned or image-only)"),
+            Self::PdfTooManyPages { pages, limit } => write!(f, "PDF has {pages} pages, limit is {limit}"),
+            Self::PdfTextTooLarge { size, limit } => write!(f, "PDF text is {size} bytes, limit is {limit}"),
+            Self::PdfExtractFailed { message } => write!(f, "PDF extraction failed: {message}"),
         }
     }
 }

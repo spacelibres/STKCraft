@@ -99,6 +99,48 @@ enum Command {
         #[arg(long)]
         frame: Option<i32>,
     },
+    /// Read-only standards library: mount, status, search or fetch a document.
+    Standards {
+        /// Standards directory to mount (repeatable, read-only).
+        #[arg(long = "mount", value_name = "PATH")]
+        mount: Vec<std::path::PathBuf>,
+        /// Print the library status.
+        #[arg(long)]
+        status: bool,
+        /// Search the mounted library.
+        #[arg(long)]
+        search: Option<String>,
+        /// Fetch one document by library-relative path.
+        #[arg(long = "get-path")]
+        get_path: Option<String>,
+        /// Fetch one document by SHA-256.
+        #[arg(long)]
+        sha256: Option<String>,
+        /// Maximum number of search hits.
+        #[arg(long, default_value_t = 8)]
+        limit: usize,
+        /// Optional page number for a citation.
+        #[arg(long)]
+        page: Option<u32>,
+    },
+    /// AI assistant status and explicit-consent questions (local mock, no network).
+    Ai {
+        /// Optional standards directory to mount before asking.
+        #[arg(long = "standards", value_name = "PATH")]
+        standards: Option<std::path::PathBuf>,
+        /// Print the AI status.
+        #[arg(long)]
+        status: bool,
+        /// Ask a question; requires --consent.
+        #[arg(long)]
+        ask: Option<String>,
+        /// Explicitly consent to send the question (required for --ask).
+        #[arg(long)]
+        consent: bool,
+        /// Enable the local mock provider for this invocation (no key, no network).
+        #[arg(long = "enable-mock")]
+        enable_mock: bool,
+    },
     /// MCP server (not part of M0).
     Mcp,
 }
@@ -128,6 +170,10 @@ fn main() -> Result<()> {
         Command::Kernel { load, list, target, center, et, body, instrument, frame } => {
             run_kernel(&load, list, target, center, et, body, instrument, frame)
         }
+        Command::Standards { mount, status, search, get_path, sha256, limit, page } => {
+            run_standards(&mount, status, search.as_deref(), get_path.as_deref(), sha256.as_deref(), limit, page)
+        }
+        Command::Ai { standards, status, ask, consent, enable_mock } => run_ai(standards.as_deref(), status, ask.as_deref(), consent, enable_mock),
         Command::Mcp => mcp(),
     }
 }
@@ -508,6 +554,74 @@ fn read_mcp_message(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_standards(
+    mount: &[std::path::PathBuf],
+    status: bool,
+    search: Option<&str>,
+    get_path: Option<&str>,
+    sha256: Option<&str>,
+    limit: usize,
+    page: Option<u32>,
+) -> Result<()> {
+    let mut engine = Engine::new();
+    for path in mount {
+        let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
+        let result = engine.execute("standards.mount", &params).with_context(|| format!("cannot mount standards library {}", path.display()))?;
+        println!("{result}");
+    }
+    if let Some(query) = search {
+        let params = serde_json::json!({"query": query, "limit": limit});
+        let result = engine.execute("standards.search", &params).context("cannot search the standards library")?;
+        println!("{result}");
+        return Ok(());
+    }
+    if get_path.is_some() || sha256.is_some() {
+        let mut params = serde_json::Map::new();
+        if let Some(path) = get_path {
+            params.insert("path".to_string(), serde_json::json!(path));
+        }
+        if let Some(sha256) = sha256 {
+            params.insert("sha256".to_string(), serde_json::json!(sha256));
+        }
+        if let Some(page) = page {
+            params.insert("page".to_string(), serde_json::json!(page));
+        }
+        let result = engine.execute("standards.get", &Value::Object(params)).context("cannot fetch the standards document")?;
+        println!("{result}");
+        return Ok(());
+    }
+    if status || mount.is_empty() {
+        let result = engine.execute("standards.status", &Value::Null).context("cannot read the standards status")?;
+        println!("{result}");
+    }
+    Ok(())
+}
+
+fn run_ai(standards: Option<&Path>, status: bool, ask: Option<&str>, consent: bool, enable_mock: bool) -> Result<()> {
+    let mut engine = Engine::new();
+    if let Some(path) = standards {
+        let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
+        engine.execute("standards.mount", &params).with_context(|| format!("cannot mount standards library {}", path.display()))?;
+    }
+    if enable_mock {
+        engine.set_ai_enabled(true);
+    }
+    if let Some(question) = ask {
+        if !consent {
+            bail!("--ask requires --consent; nothing is sent without explicit consent");
+        }
+        let params = serde_json::json!({"question": question, "consent": true});
+        let result = engine.execute("ai.ask", &params).context("cannot ask the AI")?;
+        println!("{result}");
+        return Ok(());
+    }
+    if status || ask.is_none() {
+        let result = engine.execute("ai.status", &Value::Null).context("cannot read the AI status")?;
+        println!("{result}");
+    }
+    Ok(())
+}
 fn mcp() -> Result<()> {
     eprintln!("stkcraft-cli mcp: stdio JSON-RPC 2.0, {} tools", MCP_TOOLS.len());
     let stdin = std::io::stdin();

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/math",
     "crates/mathlib",
+    "crates/knowledge",
     "crates/ai",
     "crates/time",
     "crates/frames",
@@ -33,6 +34,7 @@ repository = "https://github.com/stkcrafter/stkcraft"
 [workspace.dependencies]
 stkcraft-math = { path = "crates/math" }
 stkcraft-mathlib = { path = "crates/mathlib" }
+stkcraft-knowledge = { path = "crates/knowledge" }
 stkcraft-ai = { path = "crates/ai" }
 stkcraft-time = { path = "crates/time" }
 stkcraft-frames = { path = "crates/frames" }
@@ -50,6 +52,8 @@ stkcraft-automation = { path = "crates/automation" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+pdf-extract = "0.12"
+ureq = "3"
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 clap = { version = "4", features = ["derive"] }

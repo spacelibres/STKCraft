@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
+use stkcraft_ai::{AiConfig, AiError, Message, MockProvider, Provider};
 use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, TextPck};
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
@@ -14,6 +15,7 @@ use stkcraft_scenario::{
     AccessSettings, Boresight, CentralBody, DisplaySettings, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator,
     SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, SensorFov, TimeFormat, default_policy,
 };
+use stkcraft_standards::{Citation, Library, LibraryError};
 use stkcraft_time::{TaiSeconds, utc_from_tai};
 use thiserror::Error;
 
@@ -48,6 +50,10 @@ pub enum EngineError {
     StkSc(#[from] stkcraft_formats::stk_sc::StkScError),
     #[error(transparent)]
     Spice(#[from] SpiceError),
+    #[error(transparent)]
+    Standards(#[from] LibraryError),
+    #[error(transparent)]
+    Ai(#[from] AiError),
 }
 
 pub type CommandFn = fn(&mut Engine, &Value) -> Result<Value, EngineError>;
@@ -67,6 +73,8 @@ pub struct Engine {
     undo_stack: Vec<Scenario>,
     redo_stack: Vec<Scenario>,
     kernels: Vec<LoadedKernel>,
+    standards: Option<Library>,
+    ai_config: AiConfig,
 }
 
 impl Default for Engine {
@@ -115,6 +123,12 @@ impl Engine {
                 CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", run: cmd_kernel_list },
                 CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", run: cmd_kernel_state },
                 CommandSpec { id: "kernel.orientation", label: "Kernel Orientation", menu: "Kernel", run: cmd_kernel_orientation },
+                CommandSpec { id: "standards.mount", label: "Mount Standards Library", menu: "Standards", run: cmd_standards_mount },
+                CommandSpec { id: "standards.status", label: "Standards Status", menu: "Standards", run: cmd_standards_status },
+                CommandSpec { id: "standards.search", label: "Search Standards", menu: "Standards", run: cmd_standards_search },
+                CommandSpec { id: "standards.get", label: "Standards Document", menu: "Standards", run: cmd_standards_get },
+                CommandSpec { id: "ai.status", label: "AI Status", menu: "AI", run: cmd_ai_status },
+                CommandSpec { id: "ai.ask", label: "Ask AI", menu: "AI", run: cmd_ai_ask },
                 CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
                 CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
                 CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
@@ -124,6 +138,8 @@ impl Engine {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             kernels: Vec::new(),
+            standards: None,
+            ai_config: AiConfig::default(),
         }
     }
 
@@ -1682,6 +1698,189 @@ fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Result<Value, 
     Err(invalid_params("expected body (PCK) or instrument (CK)"))
 }
 
+impl Engine {
+    /// Enable or disable the local mock AI provider (no key, no network).
+    pub fn set_ai_enabled(&mut self, enabled: bool) {
+        self.ai_config.enabled = enabled;
+    }
+}
+
+fn standards_library(engine: &Engine) -> Result<&Library, EngineError> {
+    engine.standards.as_ref().ok_or_else(|| invalid_params("standards library is not mounted"))
+}
+
+fn citation_json(citation: &Citation) -> Value {
+    json!({
+        "path": citation.relative_path,
+        "sha256": citation.sha256_hex,
+        "title": citation.title,
+        "version": citation.version,
+        "page": citation.page,
+        "license": citation.license.as_str(),
+    })
+}
+
+fn citation_from_document(document: &stkcraft_standards::Document, page: Option<u32>) -> Value {
+    citation_json(&document.citation(page))
+}
+
+fn document_json(document: &stkcraft_standards::Document, page: Option<u32>) -> Value {
+    let metadata = &document.metadata;
+    let excerpt: String = document.text().chars().take(500).collect();
+    json!({
+        "path": metadata.relative_path,
+        "sha256": metadata.sha256_hex(),
+        "sizeBytes": metadata.size_bytes,
+        "format": metadata.format.as_str(),
+        "title": metadata.title,
+        "version": metadata.version,
+        "license": metadata.license.as_str(),
+        "citation": citation_from_document(document, page),
+        "textLength": document.text().chars().count(),
+        "excerpt": excerpt,
+    })
+}
+
+fn cmd_standards_mount(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let path = PathBuf::from(string_param(params, "path")?);
+    let library = Library::mount(&path)?;
+    let stats = library.stats();
+    engine.standards = Some(library);
+    Ok(json!({
+        "mounted": true,
+        "documents": stats.documents,
+        "skipped": stats.skipped,
+        "terms": stats.terms,
+        "root": engine.standards.as_ref().map(|library| library.root().display().to_string()),
+    }))
+}
+
+fn cmd_standards_status(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
+    match &engine.standards {
+        Some(library) => {
+            let stats = library.stats();
+            Ok(json!({
+                "mounted": true,
+                "documents": stats.documents,
+                "skipped": stats.skipped,
+                "terms": stats.terms,
+                "root": library.root().display().to_string(),
+            }))
+        }
+        None => Ok(json!({"mounted": false, "documents": 0, "skipped": 0, "terms": 0})),
+    }
+}
+
+fn cmd_standards_search(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let query = string_param(params, "query")?;
+    let limit = match params.get("limit") {
+        Some(value) => {
+            let number = value.as_u64().ok_or_else(|| invalid_params("limit: expected an integer in 1..=100"))?;
+            if !(1..=100).contains(&number) {
+                return Err(invalid_params("limit: expected an integer in 1..=100"));
+            }
+            usize::try_from(number).map_err(|_| invalid_params("limit: expected an integer in 1..=100"))?
+        }
+        None => 8,
+    };
+    let library = standards_library(engine)?;
+    let hits = library.search(query, limit);
+    let hits = hits
+        .iter()
+        .map(|hit| {
+            json!({
+                "path": hit.relative_path,
+                "sha256": hit.sha256_hex,
+                "title": hit.title,
+                "score": hit.score,
+                "snippet": hit.snippet,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"query": query, "count": hits.len(), "hits": hits}))
+}
+
+fn cmd_standards_get(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let library = standards_library(engine)?;
+    let page = match params.get("page") {
+        Some(value) => {
+            let number = value.as_u64().ok_or_else(|| invalid_params("page: expected an integer in 0..=4294967295"))?;
+            Some(u32::try_from(number).map_err(|_| invalid_params("page: expected an integer in 0..=4294967295"))?)
+        }
+        None => None,
+    };
+    let document = if let Some(path) = params.get("path").and_then(Value::as_str) {
+        library.document(path).ok_or_else(|| invalid_params(format!("path: unknown standards document: {path}")))?
+    } else if let Some(sha256) = params.get("sha256").and_then(Value::as_str) {
+        library.document_by_sha256(sha256).ok_or_else(|| invalid_params(format!("sha256: unknown standards document: {sha256}")))?
+    } else {
+        return Err(invalid_params("standards.get: expected path or sha256"));
+    };
+    Ok(document_json(document, page))
+}
+
+fn cmd_ai_status(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
+    let config = &engine.ai_config;
+    let key_available = std::env::var(&config.api_key_env).map(|value| !value.trim().is_empty()).unwrap_or(false);
+    Ok(json!({
+        "enabled": config.enabled,
+        "provider": "mock",
+        "model": config.model,
+        "endpoint": config.endpoint,
+        "keyAvailable": key_available,
+        "standardsMounted": engine.standards.is_some(),
+        "sendStandardsText": config.send_standards_text,
+        "sendScenarioContext": config.send_scenario_context,
+        "consentRequired": true,
+    }))
+}
+
+fn cmd_ai_ask(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let question = string_param(params, "question")?.trim().to_string();
+    if question.is_empty() {
+        return Err(invalid_params("question: expected a non-empty string"));
+    }
+    let consent = params.get("consent").and_then(Value::as_bool).unwrap_or(false);
+    if !consent {
+        return Err(invalid_params("consent: explicit consent=true is required before asking the AI"));
+    }
+    if !engine.ai_config.enabled {
+        return Err(EngineError::Ai(AiError::Disabled));
+    }
+    let mut citations = Vec::new();
+    let mut used_paths: Vec<String> = Vec::new();
+    if let Some(library) = engine.standards.as_ref() {
+        for hit in library.search(question.as_str(), 5) {
+            if used_paths.contains(&hit.relative_path) {
+                continue;
+            }
+            if let Some(document) = library.document(&hit.relative_path) {
+                used_paths.push(hit.relative_path);
+                citations.push(citation_from_document(document, None));
+            }
+        }
+    }
+    let text = if engine.standards.is_none() {
+        "未挂载资料库；没有可引用的依据。".to_string()
+    } else if citations.is_empty() {
+        "资料库中没有找到依据。".to_string()
+    } else {
+        format!("本地 mock AI（未联网）：根据资料库检索到 {} 条相关记录。", citations.len())
+    };
+    let provider = MockProvider { reply: text.clone() };
+    let question_message = Message { role: "user".to_string(), content: question.clone() };
+    let reply = provider.chat(std::slice::from_ref(&question_message))?;
+    Ok(json!({
+        "question": question,
+        "text": reply,
+        "citations": citations,
+        "provider": "mock",
+        "model": engine.ai_config.model,
+        "enabled": true,
+        "mock": true,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2283,6 +2482,87 @@ mod tests {
         let outside = engine.execute("kernel.state", &json!({"target": 42, "center": 0, "et": 1.0e12}));
         assert!(outside.is_err());
         assert!(outside.unwrap_err().to_string().contains("outside"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn standards_fixture() -> PathBuf {
+        let dir = temp_dir();
+        std::fs::write(dir.join("alpha.txt"), "alpha beta gamma standard text about NDM\n").unwrap();
+        std::fs::write(dir.join("handbook.md"), "# Handbook\n\nrevised alpha guidance\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn standards_mount_status_search_and_get() {
+        let mut engine = Engine::new();
+        let status = engine.execute("standards.status", &Value::Null).unwrap();
+        assert_eq!(status.get("mounted").and_then(Value::as_bool), Some(false));
+        assert!(engine.execute("standards.search", &json!({"query": "alpha"})).is_err());
+        assert!(engine.execute("standards.get", &json!({"path": "alpha.txt"})).is_err());
+
+        let dir = standards_fixture();
+        let mounted = engine.execute("standards.mount", &json!({"path": dir.display().to_string()})).unwrap();
+        assert_eq!(mounted.get("mounted").and_then(Value::as_bool), Some(true));
+        assert_eq!(mounted.get("documents").and_then(Value::as_u64), Some(2));
+        let status = engine.execute("standards.status", &Value::Null).unwrap();
+        assert_eq!(status.get("mounted").and_then(Value::as_bool), Some(true));
+        assert_eq!(status.get("documents").and_then(Value::as_u64), Some(2));
+
+        let search = engine.execute("standards.search", &json!({"query": "alpha", "limit": 5})).unwrap();
+        assert!(search.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "search: {search}");
+        let hit = search.get("hits").and_then(Value::as_array).and_then(|hits| hits.first()).expect("hit");
+        let relative = hit.get("path").and_then(Value::as_str).expect("path").to_string();
+        let sha256 = hit.get("sha256").and_then(Value::as_str).expect("sha").to_string();
+        assert_eq!(sha256.len(), 64);
+
+        let document = engine.execute("standards.get", &json!({"path": relative, "page": 3})).unwrap();
+        assert_eq!(document.get("format").and_then(Value::as_str), Some("text"));
+        assert_eq!(document.get("sha256").and_then(Value::as_str), Some(sha256.as_str()));
+        assert!(document.get("textLength").and_then(Value::as_u64).unwrap_or(0) > 0);
+        assert_eq!(document.get("citation").and_then(|c| c.get("page")).and_then(Value::as_u64), Some(3));
+        let by_sha = engine.execute("standards.get", &json!({"sha256": sha256})).unwrap();
+        assert_eq!(by_sha.get("path").and_then(Value::as_str), Some(relative.as_str()));
+
+        assert!(engine.execute("standards.get", &json!({"path": "missing.txt"})).is_err());
+        assert!(engine.execute("standards.get", &json!({})).is_err());
+        assert!(engine.execute("standards.search", &json!({"query": "alpha", "limit": 0})).is_err());
+        let file = dir.join("alpha.txt");
+        assert!(engine.execute("standards.mount", &json!({"path": file.display().to_string()})).is_err());
+        assert!(engine.execute("standards.mount", &json!({"path": dir.join("missing").display().to_string()})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ai_status_consent_and_mock_ask() {
+        let mut engine = Engine::new();
+        let status = engine.execute("ai.status", &Value::Null).unwrap();
+        assert_eq!(status.get("enabled").and_then(Value::as_bool), Some(false));
+        assert_eq!(status.get("provider").and_then(Value::as_str), Some("mock"));
+        assert_eq!(status.get("consentRequired").and_then(Value::as_bool), Some(true));
+        assert_eq!(status.get("standardsMounted").and_then(Value::as_bool), Some(false));
+
+        let no_consent = engine.execute("ai.ask", &json!({"question": "alpha"}));
+        assert!(no_consent.is_err());
+        assert!(no_consent.unwrap_err().to_string().contains("consent"));
+        let disabled = engine.execute("ai.ask", &json!({"question": "alpha", "consent": true}));
+        assert!(disabled.is_err());
+        assert!(disabled.unwrap_err().to_string().contains("AI is disabled"));
+        assert!(engine.execute("ai.ask", &json!({"consent": true})).is_err());
+
+        let dir = standards_fixture();
+        engine.execute("standards.mount", &json!({"path": dir.display().to_string()})).unwrap();
+        engine.set_ai_enabled(true);
+        let answer = engine.execute("ai.ask", &json!({"question": "alpha", "consent": true})).unwrap();
+        assert_eq!(answer.get("provider").and_then(Value::as_str), Some("mock"));
+        assert_eq!(answer.get("enabled").and_then(Value::as_bool), Some(true));
+        assert!(!answer.get("text").and_then(Value::as_str).unwrap_or_default().is_empty());
+        let citations = answer.get("citations").and_then(Value::as_array).expect("citations");
+        assert!(!citations.is_empty(), "answer: {answer}");
+        assert!(citations.iter().all(|citation| citation.get("sha256").and_then(Value::as_str).map(str::len) == Some(64)));
+
+        let no_evidence = engine.execute("ai.ask", &json!({"question": "zzzznotfound", "consent": true})).unwrap();
+        assert_eq!(no_evidence.get("citations").and_then(Value::as_array).map(Vec::len), Some(0));
+        assert!(no_evidence.get("text").and_then(Value::as_str).unwrap_or_default().contains("没有找到依据"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
