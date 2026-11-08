@@ -1,0 +1,28 @@
+[package]
+name = "stkcraft"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "stkcraft"
+path = "src/main.rs"
+
+[dependencies]
+stkcraft-math.workspace = true
+stkcraft-time.workspace = true
+stkcraft-scenario.workspace = true
+stkcraft-engine.workspace = true
+stkcraft-render.workspace = true
+stkcraft-ui-egui.workspace = true
+stkcraft-automation.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+egui.workspace = true
+eframe.workspace = true
+image.workspace = true
+anyhow.workspace = true

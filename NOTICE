@@ -1,0 +1,58 @@
+STKCraft
+Copyright (c) 2026 the STKCraft contributors.
+Licensed under the MIT License or the Apache License, Version 2.0, at your option
+(LICENSE-MIT, LICENSE-APACHE).
+
+STKCraft is an independent project. It is not affiliated with, sponsored by or endorsed by
+Ansys, Inc., Analytical Graphics, Inc. (AGI) or any of their subsidiaries. Ansys STK, STK and
+Systems Tool Kit are trademarks or registered trademarks of Ansys, Inc. or its subsidiaries.
+Those names appear in this repository only to describe the reference product STKCraft is
+measured against (nominative use); no Ansys/AGI code, documentation, sample data or artwork is
+included.
+
+Third-party material
+
+Software dependencies are listed in Cargo.lock once the workspace exists (M0). Every dependency
+and asset must use an SPDX identifier from the Craft licence allowlist in AGENTS.md (MIT,
+Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, OFL-1.1, CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0,
+LicenseRef-Public-Domain). Any exception needs the owner's decision and a note here.
+
+STKCraft's icons, globes, star field and 2D map are drawn or computed in code. Optional public
+domain imagery and star catalogs are recorded per file in ATTRIBUTION.md.
+
+Fonts and the ArtCraft suite
+
+STKCraft bundles no font files. The optional `storytold/craft-fonts` checkout (`CRAFT_FONTS_DIR`)
+is an OFL-1.1 build input; when used, its per-font authors, sources and licences are recorded in
+that repository's ATTRIBUTION.md. Without it the app uses system fonts.
+
+STKCraft is an independent project. ArtCraft, the Craft App Suite, ArtCraft Launcher and the Craft
+app names are names/trademarks of their respective owners; STKCraft only interoperates with the
+launcher catalog, the shared extension store and other apps' public MCP/control interfaces, and
+does not include their code or assets. Shared Craft libraries used at build time are MIT OR
+Apache-2.0 and pinned by revision once the workspace exists.
+
+Formal methods toolchain
+
+STKCraft uses Lean 4 and mathlib4 (both Apache-2.0) only as development-time proof tools for
+defined core identities. They are not linked into STKCraft, not shipped in any installer, and not
+required to build or run the application. The pinned mathlib4 revision and proof inventory are
+recorded in docs/formal-methods.md; nothing from mathlib4 is copied into the product.
+
+AI services and models
+
+STKCraft does not bundle any model weights. When the user enables AI, requests go to the provider
+the user configured (first provider: DeepSeek, https://www.deepseek.com/), under that provider's
+terms and privacy policy. The DeepSeek API key stays on the user's machine. Without explicit
+consent no scenario data or standards text is sent. AI output is advisory and is never presented as
+a measured or standard-conformant result on its own.
+
+Shared Craft libraries used by the standards library and AI layers (craft-pdf for PDF text,
+craft-ai-core for the provider/consent contract) are MIT OR Apache-2.0, pinned by revision in
+Cargo.lock once the workspace exists; their copyright notices are reproduced in their repositories
+and are not copied here.
+
+Data and standards used at runtime (not bundled unless stated): CCSDS Orbit Data Messages
+(CCSDS 502.0-B-3), IERS Conventions, IAU 2006/2000A precession-nutation models, WGS84 and
+EGM2008 public documentation, published TLE/SGP4 algorithms. These are implemented from their
+public specifications; no third-party source code is copied.

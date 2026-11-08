@@ -1,0 +1,388 @@
+//! Software renderer: builds 2D/3D primitives independent of the UI toolkit and writes PNGs.
+
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+
+use std::path::Path;
+
+use image::{Rgba, RgbaImage};
+use stkcraft_math::Vec3;
+use stkcraft_scenario::Scenario;
+use thiserror::Error;
+
+pub const EARTH_RADIUS_KM: f64 = 6378.137;
+
+#[derive(Debug, Error)]
+pub enum RenderError {
+    #[error("image error: {0}")]
+    Image(#[from] image::ImageError),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid render size")]
+    Size,
+}
+
+/// Orbital camera: yaw around the polar axis, pitch above/below the equator.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self { yaw: 0.6, pitch: 0.35 }
+    }
+}
+
+impl Camera {
+    /// Drag by a screen-space delta: horizontal changes yaw, vertical changes pitch.
+    pub fn drag(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        self.yaw = (self.yaw + dx * 0.008).rem_euclid(std::f32::consts::TAU);
+        self.pitch = (self.pitch + dy * 0.008).clamp(-1.45, 1.45);
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub points: Vec<(f32, f32)>,
+    pub color: [u8; 3],
+    pub width: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub color: [u8; 3],
+}
+
+/// A filled screen-space disk (used for the Earth and the 2D map background).
+#[derive(Clone, Debug)]
+pub struct Disk {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub color: [u8; 3],
+}
+
+/// A screen-space text label (satellite name, graticule tick). The UI draws it; the
+/// PNG renderer ignores labels because it has no font stack.
+#[derive(Clone, Debug)]
+pub struct Label {
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    pub color: [u8; 3],
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    pub disks: Vec<Disk>,
+    pub lines: Vec<Line>,
+    pub points: Vec<Point>,
+    pub labels: Vec<Label>,
+}
+
+/// Orthographic projection of an ICRF position (km) into screen pixels.
+pub fn project(p: Vec3, camera: Camera, width: u32, height: u32, scale: f64) -> (f32, f32, f32) {
+    let (sy, cy) = (camera.yaw as f64).sin_cos();
+    let (sp, cp) = (camera.pitch as f64).sin_cos();
+    let x1 = p.x * cy - p.y * sy;
+    let y1 = p.x * sy + p.y * cy;
+    let y2 = y1 * cp - p.z * sp;
+    let z2 = y1 * sp + p.z * cp;
+    let cx = width as f64 * 0.5;
+    let cyy = height as f64 * 0.5;
+    ((cx + x1 * scale) as f32, (cyy - y2 * scale) as f32, z2 as f32)
+}
+
+fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64) {
+    let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
+    let radius = (scale * EARTH_RADIUS_KM) as f32;
+    scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.03, color: [18, 44, 68] });
+    scene.disks.push(Disk { x: cx, y: cy, radius, color: [10, 26, 42] });
+
+    // Parallels, every 30 degrees; the equator is highlighted.
+    for lat_deg in -60..=60 {
+        if lat_deg % 30 != 0 {
+            continue;
+        }
+        let lat = f64::from(lat_deg).to_radians();
+        let mut pts = Vec::new();
+        for i in 0..=120 {
+            let lon = std::f64::consts::TAU * f64::from(i) / 120.0;
+            let p = Vec3::new(EARTH_RADIUS_KM * lat.cos() * lon.cos(), EARTH_RADIUS_KM * lat.cos() * lon.sin(), EARTH_RADIUS_KM * lat.sin());
+            let (x, y, _) = project(p, camera, width, height, scale);
+            pts.push((x, y));
+        }
+        let (color, width_px) = if lat_deg == 0 { ([54, 132, 186], 1.6) } else { ([26, 62, 90], 1.0) };
+        scene.lines.push(Line { points: pts, color, width: width_px });
+    }
+
+    // Meridians, every 30 degrees; the prime meridian is highlighted.
+    for lon_deg in 0..360 {
+        if lon_deg % 30 != 0 {
+            continue;
+        }
+        let lon = f64::from(lon_deg).to_radians();
+        let mut pts = Vec::new();
+        for i in 0..=90 {
+            let lat = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * f64::from(i) / 90.0;
+            let p = Vec3::new(EARTH_RADIUS_KM * lat.cos() * lon.cos(), EARTH_RADIUS_KM * lat.cos() * lon.sin(), EARTH_RADIUS_KM * lat.sin());
+            let (x, y, _) = project(p, camera, width, height, scale);
+            pts.push((x, y));
+        }
+        let (color, width_px) = if lon_deg == 0 { ([54, 132, 186], 1.4) } else { ([24, 55, 82], 1.0) };
+        scene.lines.push(Line { points: pts, color, width: width_px });
+    }
+}
+
+fn orbit_track(scenario: &Scenario, sat_index: usize, minutes: f64, camera: Camera, width: u32, height: u32, scale: f64) -> Option<Line> {
+    let sat = scenario.satellites.get(sat_index)?;
+    let mut points = Vec::new();
+    let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
+    for i in 0..=240 {
+        let t = minutes + period * f64::from(i) / 240.0;
+        if let Ok(p) = sat.tle.sgp4_position_eci(t).or_else(|_| sat.tle.position_eci(t)) {
+            let (x, y, _) = project(p, camera, width, height, scale);
+            points.push((x, y));
+        }
+    }
+    Some(Line { points, color: sat.color, width: 1.4 })
+}
+
+/// Build a 3D scene with the default camera.
+pub fn build_scene(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
+    build_scene_with_camera(scenario, minutes, Camera::default(), width, height)
+}
+
+/// Build a 3D scene (Earth grid + orbit tracks + satellite points and labels).
+pub fn build_scene_with_camera(scenario: &Scenario, minutes: f64, camera: Camera, width: u32, height: u32) -> Scene {
+    let scale = f64::from(width.min(height)) * 0.45 / (EARTH_RADIUS_KM * 6.0);
+    let mut scene = Scene::default();
+    globe(&mut scene, camera, width, height, scale);
+    for index in 0..scenario.satellites.len() {
+        if let Some(line) = orbit_track(scenario, index, minutes, camera, width, height, scale) {
+            scene.lines.push(line);
+        }
+        let Some(sat) = scenario.satellites.get(index) else {
+            continue;
+        };
+        if let Ok(p) = sat.tle.sgp4_position_eci(minutes).or_else(|_| sat.tle.position_eci(minutes)) {
+            let (x, y, _) = project(p, camera, width, height, scale);
+            scene.points.push(Point { x, y, radius: 4.5, color: sat.color });
+            scene.labels.push(Label { x: x + 7.0, y: y - 7.0, text: sat.name.clone(), color: sat.color });
+        }
+    }
+    scene
+}
+
+/// Convert a latitude/longitude pair (radians) into equirectangular map pixels.
+pub fn map_position(lat: f64, lon: f64, width: u32, height: u32) -> (f32, f32) {
+    let x = (lon / (2.0 * std::f64::consts::PI) + 0.5) * f64::from(width);
+    let y = (0.5 - lat / std::f64::consts::PI) * f64::from(height);
+    (x as f32, y as f32)
+}
+
+/// Build a 2D ground-track scene (equirectangular) with a 15-degree graticule.
+pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
+    let mut scene = Scene::default();
+    for lon_deg in (0..360).step_by(15) {
+        let (x, _) = map_position(0.0, f64::from(lon_deg).to_radians(), width, height);
+        let color = if lon_deg == 0 { [54, 132, 186] } else { [26, 42, 58] };
+        scene.lines.push(Line { points: vec![(x, 0.0), (x, height as f32)], color, width: if lon_deg == 0 { 1.4 } else { 1.0 } });
+        if lon_deg % 60 == 0 {
+            scene.labels.push(Label { x: x + 3.0, y: height as f32 - 4.0, text: format!("{lon_deg}E"), color: [90, 120, 145] });
+        }
+    }
+    for lat_deg in (-75..=75).step_by(15) {
+        let (_, y) = map_position(f64::from(lat_deg).to_radians(), 0.0, width, height);
+        let color = if lat_deg == 0 { [54, 132, 186] } else { [26, 42, 58] };
+        scene.lines.push(Line { points: vec![(0.0, y), (width as f32, y)], color, width: if lat_deg == 0 { 1.4 } else { 1.0 } });
+        if lat_deg % 30 == 0 {
+            scene.labels.push(Label { x: 3.0, y, text: format!("{lat_deg}N"), color: [90, 120, 145] });
+        }
+    }
+    for sat in &scenario.satellites {
+        let mut points = Vec::new();
+        let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
+        for i in 0..=240 {
+            let t = minutes + period * f64::from(i) / 240.0;
+            if let Ok(p) = sat.tle.sgp4_position_eci(t).or_else(|_| sat.tle.position_eci(t)) {
+                let (lat, lon, _) =
+                    stkcraft_frames::ecef_to_geodetic(stkcraft_frames::icrf_to_ecef(p, stkcraft_time::TaiSeconds(scenario.epoch.0 + t * 60.0)));
+                points.push(map_position(lat, lon, width, height));
+            }
+        }
+        scene.lines.push(Line { points, color: sat.color, width: 1.4 });
+        if let Ok(p) = sat.tle.sgp4_position_eci(minutes).or_else(|_| sat.tle.position_eci(minutes)) {
+            let (lat, lon, _) =
+                stkcraft_frames::ecef_to_geodetic(stkcraft_frames::icrf_to_ecef(p, stkcraft_time::TaiSeconds(scenario.epoch.0 + minutes * 60.0)));
+            let (x, y) = map_position(lat, lon, width, height);
+            scene.points.push(Point { x, y, radius: 4.0, color: sat.color });
+            scene.labels.push(Label { x: x + 6.0, y: y - 6.0, text: sat.name.clone(), color: sat.color });
+        }
+    }
+    scene
+}
+
+/// Rasterise the scene into a PNG. Lines are drawn with a simple DDA and clipped to the canvas.
+/// Labels are not rasterised (the renderer has no font stack); the UI draws them live.
+pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result<(), RenderError> {
+    if width == 0 || height == 0 {
+        return Err(RenderError::Size);
+    }
+    let mut img = RgbaImage::from_pixel(width, height, Rgba([6, 10, 16, 255]));
+    for disk in &scene.disks {
+        draw_disk(&mut img, disk);
+    }
+    for line in &scene.lines {
+        for pair in line.points.windows(2) {
+            if let [a, b] = pair {
+                draw_line(&mut img, *a, *b, line.color, line.width);
+            }
+        }
+    }
+    for p in &scene.points {
+        draw_dot(&mut img, p);
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    img.save(path)?;
+    Ok(())
+}
+
+fn draw_disk(img: &mut RgbaImage, disk: &Disk) {
+    let r = disk.radius.max(1.0);
+    let cx = disk.x;
+    let cy = disk.y;
+    let y0 = (cy - r).floor().max(0.0) as i32;
+    let y1 = (cy + r).ceil();
+    let mut y = y0 as f32;
+    while y <= y1 {
+        let dy = f64::from(y) - f64::from(cy);
+        let inside = f64::from(r) * f64::from(r) - dy * dy;
+        if inside > 0.0 {
+            let half = inside.sqrt() as f32;
+            let x0 = (cx - half).round() as i32;
+            let x1 = (cx + half).round() as i32;
+            for x in x0..=x1 {
+                put(img, x, y.round() as i32, disk.color);
+            }
+        }
+        y += 1.0;
+    }
+}
+
+fn draw_dot(img: &mut RgbaImage, p: &Point) {
+    let r = p.radius.max(1.0) as i32;
+    let cx = p.x.round() as i32;
+    let cy = p.y.round() as i32;
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if dx * dx + dy * dy <= r * r {
+                put(img, cx + dx, cy + dy, [235, 245, 255]);
+            }
+        }
+    }
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if dx * dx + dy * dy <= r * r && (dx.abs() == r || dy.abs() == r) {
+                put(img, cx + dx, cy + dy, p.color);
+            }
+        }
+    }
+    for dy in -(r - 1)..=(r - 1) {
+        for dx in -(r - 1)..=(r - 1) {
+            if dx * dx + dy * dy <= (r - 1) * (r - 1) {
+                put(img, cx + dx, cy + dy, p.color);
+            }
+        }
+    }
+}
+
+fn draw_line(img: &mut RgbaImage, a: (f32, f32), b: (f32, f32), color: [u8; 3], width: f32) {
+    let steps = ((b.0 - a.0).abs().max((b.1 - a.1).abs()) / 1.0).max(1.0) as i32;
+    let w = (width.max(1.0) as i32) - 1;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let x = a.0 + (b.0 - a.0) * t;
+        let y = a.1 + (b.1 - a.1) * t;
+        for ox in -w..=w {
+            for oy in -w..=w {
+                put(img, x.round() as i32 + ox, y.round() as i32 + oy, color);
+            }
+        }
+    }
+}
+
+fn put(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3]) {
+    if x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height() {
+        img.put_pixel(x as u32, y as u32, Rgba([color[0], color[1], color[2], 255]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_scene_with_lines_points_labels_and_disk() {
+        let s = Scenario::sample();
+        let scene = build_scene(&s, 0.0, 640, 480);
+        assert_eq!(scene.disks.len(), 2);
+        assert!(scene.lines.len() > 10);
+        assert_eq!(scene.points.len(), s.satellites.len());
+        assert_eq!(scene.labels.len(), s.satellites.len());
+    }
+
+    #[test]
+    fn camera_drag_changes_projection_and_clamps_pitch() {
+        let mut camera = Camera::default();
+        let p = Vec3::new(7000.0, 0.0, 0.0);
+        let before = project(p, camera, 640, 480, 0.1);
+        camera.drag(60.0, 30.0);
+        let after = project(p, camera, 640, 480, 0.1);
+        assert!((before.0 - after.0).abs() > 0.5 || (before.1 - after.1).abs() > 0.5);
+        camera.drag(0.0, 100_000.0);
+        assert!(camera.pitch <= 1.45 + f32::EPSILON && camera.pitch >= -1.45 - f32::EPSILON);
+        camera.reset();
+        assert_eq!(camera, Camera::default());
+    }
+
+    #[test]
+    fn map_has_graticule_and_ground_track() {
+        let s = Scenario::sample();
+        let scene = build_map(&s, 10.0, 800, 400);
+        assert!(scene.lines.len() > 24);
+        assert!(!scene.points.is_empty());
+        assert!(scene.labels.len() > 10);
+        let (x, y) = map_position(0.0, 0.0, 800, 400);
+        assert!((x - 400.0).abs() < 0.5 && (y - 200.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn render_png_writes_a_png() {
+        let s = Scenario::sample();
+        let scene = build_scene(&s, 0.0, 320, 200);
+        let dir = std::env::temp_dir().join("stkcraft-render-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("scene.png");
+        render_png(&scene, 320, 200, &path).unwrap();
+        let image = image::open(&path).unwrap();
+        assert_eq!(image.width(), 320);
+        assert_eq!(image.height(), 200);
+        let _ = std::fs::remove_file(&path);
+    }
+}

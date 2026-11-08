@@ -1,0 +1,151 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+type Result<T> = std::result::Result<T, String>;
+
+const CRATE_LEVELS: &[(&str, u32)] = &[
+    ("math", 0),
+    ("time", 0),
+    ("frames", 0),
+    ("astro", 0),
+    ("scenario", 1),
+    ("render", 2),
+    ("engine", 3),
+    ("automation", 4),
+    ("ui-egui", 5),
+    ("apps/stkcraft", 6),
+    ("apps/stkcraft-cli", 6),
+];
+
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("xtask: {err}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let command = std::env::args().nth(1).unwrap_or_else(|| "help".to_string());
+    match command.as_str() {
+        "ci" => {
+            fmt_check()?;
+            clippy()?;
+            test()?;
+            layers()?;
+            assets()?;
+            println!("xtask ci: ok");
+            Ok(())
+        }
+        "fmt" => fmt(),
+        "clippy" => clippy(),
+        "test" => test(),
+        "layers" => layers(),
+        "assets" => assets(),
+        "version" => version(),
+        "parity" | "wasm" | "mathlib" | "skills" | "lean" => Err(format!("{command} is not available yet (planned)")),
+        _ => {
+            println!("xtask ci|fmt|clippy|test|layers|assets|version");
+            Ok(())
+        }
+    }
+}
+
+fn cargo(args: &[&str]) -> Result<()> {
+    let status = Command::new("cargo").args(args).status().map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("cargo {} failed", args.join(" "))) }
+}
+
+fn fmt() -> Result<()> {
+    cargo(&["fmt", "--all"])
+}
+fn fmt_check() -> Result<()> {
+    cargo(&["fmt", "--all", "--check"])
+}
+fn clippy() -> Result<()> {
+    cargo(&["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])
+}
+fn test() -> Result<()> {
+    cargo(&["test", "--workspace"])
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap_or(Path::new(".")).to_path_buf()
+}
+
+fn layers() -> Result<()> {
+    let root = repo_root();
+    for (dir, level) in CRATE_LEVELS {
+        let manifest = root.join(dir).join("Cargo.toml");
+        let Ok(text) = fs::read_to_string(&manifest) else {
+            continue;
+        };
+        for line in text.lines() {
+            if let Some(rest) = line.split("path = \"../").nth(1) {
+                if let Some(dep) = rest.split('"').next() {
+                    if let Some((_, dep_level)) = CRATE_LEVELS.iter().find(|(name, _)| *name == dep) {
+                        if dep_level > level {
+                            return Err(format!("layer violation: {dir} (L{level}) depends on {dep} (L{dep_level})"));
+                        }
+                    }
+                }
+            }
+        }
+        if *level < 5 && text.contains("egui") {
+            return Err(format!("layer violation: {dir} below L5 depends on egui"));
+        }
+    }
+    println!("layers: ok");
+    Ok(())
+}
+
+fn assets() -> Result<()> {
+    let root = repo_root();
+    for name in ["LICENSE-APACHE", "LICENSE-MIT", "NOTICE"] {
+        if !root.join(name).exists() {
+            return Err(format!("missing {name}"));
+        }
+    }
+    let mut stack = vec![root.join("crates"), root.join("apps")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().map(|n| n != "target") == Some(true) {
+                    stack.push(path);
+                }
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+            if matches!(ext.as_str(), "ttf" | "otf" | "woff" | "woff2") {
+                return Err(format!("font file must live in craft-fonts: {}", path.display()));
+            }
+        }
+    }
+    println!("assets: ok");
+    Ok(())
+}
+
+fn version() -> Result<()> {
+    let text = fs::read_to_string(repo_root().join("Cargo.toml")).map_err(|e| e.to_string())?;
+    let mut in_package = false;
+    for line in text.lines() {
+        if line.trim() == "[workspace.package]" {
+            in_package = true;
+            continue;
+        }
+        if in_package && line.starts_with('[') {
+            break;
+        }
+        if in_package {
+            if let Some(value) = line.strip_prefix("version = ") {
+                println!("{}", value.trim().trim_matches('"'));
+                return Ok(());
+            }
+        }
+    }
+    Err("workspace version not found".to_string())
+}

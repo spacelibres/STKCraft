@@ -1,0 +1,31 @@
+# Build output
+/target
+**/target
+
+# The optional local notebook: status notes and STK black-box screenshots. Never committed.
+/plan/
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+*.swp
+
+# Local settings and control-channel tokens
+/settings/
+control-token-*.txt
+
+# Local CCSDS standards corpus (496 PDFs, ~525 MB). Not committed: the index and SHA-256
+# manifest in docs/ are committed instead (see docs/ccsds-standards.md).
+/docs/ccsds_standards/
+
+# Local research scratch (never part of the deliverable)
+/.research/
+
+# Downloaded NAIF/SPICE kernels (optional, verified by checksum)
+/kernels/
+
+# Local NAIF/SPICE sample kernels (also under /kernels/)
+/docs/naif/
+
+# Local renders and screenshots produced during development
+/dist/

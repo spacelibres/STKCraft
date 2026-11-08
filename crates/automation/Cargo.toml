@@ -1,0 +1,18 @@
+[package]
+name = "stkcraft-automation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+stkcraft-engine.workspace = true
+stkcraft-render.workspace = true
+stkcraft-scenario.workspace = true
+stkcraft-time.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

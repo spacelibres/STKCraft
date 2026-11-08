@@ -1,0 +1,19 @@
+[package]
+name = "stkcraft-ui-egui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+stkcraft-math.workspace = true
+stkcraft-time.workspace = true
+stkcraft-astro.workspace = true
+stkcraft-scenario.workspace = true
+stkcraft-engine.workspace = true
+stkcraft-render.workspace = true
+eframe.workspace = true
+egui.workspace = true
