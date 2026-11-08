@@ -132,6 +132,10 @@ fn save_recent_projects(projects: &[String]) -> bool {
     recent_settings_path().map(|path| save_recent_to(&path, projects)).unwrap_or(false)
 }
 
+fn scenario_has_no_objects(scenario: &Scenario) -> bool {
+    scenario.total_objects() == 0
+}
+
 /// One row of the grouped object tree; sensors are depth 1 under their parent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeRow {
@@ -1136,6 +1140,20 @@ impl StkApp {
                     let mut dialog = CreateDialog::new(CreateKind::Satellite);
                     dialog.name = "SAT-NEW".to_string();
                     app.create_dialog = Some(dialog);
+                }
+                "empty-scenario" => {
+                    {
+                        let Ok(mut engine) = app.engine.lock() else {
+                            return app;
+                        };
+                        let _ = engine.execute("scenario.new", &json!({"name": "Empty Scenario"}));
+                        let names = engine.scenario.as_ref().map(|scenario| scenario.object_names()).unwrap_or_default();
+                        for name in names {
+                            let _ = engine.execute("object.delete", &json!({"name": name}));
+                        }
+                    }
+                    app.view = View::Globe;
+                    app.selected = None;
                 }
                 "file-menu" => app.force_menu = Some(ForceMenu::File),
                 "edit-menu" => app.force_menu = Some(ForceMenu::Edit),
@@ -2772,6 +2790,10 @@ impl StkApp {
         }
     }
 
+    fn begin_create(&mut self, kind: CreateKind) {
+        self.create_dialog = Some(CreateDialog::new(kind));
+    }
+
     fn request_object_action(&mut self, action: ObjectAction) {
         self.pending_object = Some(action);
     }
@@ -2802,7 +2824,7 @@ impl StkApp {
 
     fn apply_object_action(&mut self, action: ObjectAction) {
         match action {
-            ObjectAction::Create(kind) => self.create_dialog = Some(CreateDialog::new(kind)),
+            ObjectAction::Create(kind) => self.begin_create(kind),
             ObjectAction::Rename(name) => {
                 self.rename_new_name = name.clone();
                 self.rename_target = Some(name);
@@ -3325,6 +3347,7 @@ impl StkApp {
         let Ok(engine) = self.engine.lock() else {
             return;
         };
+        let empty_mission = engine.scenario.as_ref().is_some_and(scenario_has_no_objects);
         // The empty workspace can explore a preview epoch without creating or editing a mission.
         let preview = (self.view == View::SolarSystem || (self.view == View::Globe && self.central_body_override)).then(|| {
             let mut preview = Scenario::sample();
@@ -3535,6 +3558,24 @@ impl StkApp {
                 painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
             }
         }
+        if empty_mission {
+            let card = egui::Rect::from_center_size(rect.center(), egui::vec2(540.0, 96.0));
+            painter.rect_filled(card, 8.0, Color32::from_rgba_unmultiplied(8, 14, 22, 220));
+            painter.text(
+                rect.center() - egui::vec2(0.0, 18.0),
+                Align2::CENTER_CENTER,
+                self.language.t("Empty scenario"),
+                FontId::proportional(22.0),
+                Color32::from_rgb(190, 210, 230),
+            );
+            painter.text(
+                rect.center() + egui::vec2(0.0, 10.0),
+                Align2::CENTER_CENTER,
+                self.language.t("Add an object from the scenario tree to begin planning."),
+                FontId::proportional(13.0),
+                Color32::from_rgb(145, 170, 195),
+            );
+        }
         if matches!(self.view, View::Globe | View::SolarSystem) {
             painter.text(
                 egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
@@ -3601,6 +3642,28 @@ impl StkApp {
         };
         ui.label(&scenario.name);
         ui.separator();
+        if scenario_has_no_objects(scenario) {
+            ui.label(egui::RichText::new(self.language.t("Empty scenario")).strong().size(16.0));
+            ui.label(self.language.t("No objects yet. Add a satellite, facility, target, or sensor to begin."));
+            ui.add_space(4.0);
+            let mut requested_kind: Option<CreateKind> = None;
+            ui.horizontal_wrapped(|ui| {
+                for (kind, key) in [
+                    (CreateKind::Satellite, "Add satellite"),
+                    (CreateKind::Facility, "Add facility"),
+                    (CreateKind::Target, "Add target"),
+                    (CreateKind::Sensor, "Add sensor"),
+                ] {
+                    if ui.button(self.language.t(key)).clicked() {
+                        requested_kind = Some(kind);
+                    }
+                }
+            });
+            if let Some(kind) = requested_kind {
+                self.create_dialog = Some(CreateDialog::new(kind));
+            }
+            ui.separator();
+        }
         egui::CollapsingHeader::new(self.language.t("Solar System")).default_open(false).show(ui, |ui| {
             let mut choose: Option<CentralBody> = None;
             for (body, depth, parent) in solar_system_rows() {
@@ -5717,6 +5780,48 @@ Orbit determination reference text",
             output.textures_delta.clear();
             assert_eq!(app.force_menu, Some(menu));
         }
+    }
+
+    #[test]
+    fn empty_scenario_guidance_buttons_open_create_dialogs() {
+        let shared = Arc::new(Mutex::new(Engine::new()));
+        {
+            let mut engine = shared.lock().unwrap();
+            engine.execute("scenario.new", &serde_json::json!({"name": "Empty Scenario"})).unwrap();
+            let names = engine.scenario.as_ref().unwrap().object_names();
+            for name in names {
+                engine.execute("object.delete", &serde_json::json!({"name": name})).unwrap();
+            }
+            assert!(scenario_has_no_objects(engine.scenario.as_ref().unwrap()));
+        }
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.view = View::Globe;
+        for (kind, expected) in [
+            (CreateKind::Satellite, CreateKind::Satellite),
+            (CreateKind::Facility, CreateKind::Facility),
+            (CreateKind::Target, CreateKind::Target),
+            (CreateKind::Sensor, CreateKind::Sensor),
+        ] {
+            app.begin_create(kind);
+            assert_eq!(app.create_dialog.as_ref().map(|dialog| dialog.kind), Some(expected));
+            app.create_dialog = None;
+        }
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 650.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+        app.create_dialog = Some(CreateDialog {
+            kind: CreateKind::Facility,
+            name: "FIRST-FAC".to_string(),
+            lat: 10.0,
+            lon: 20.0,
+            height: 0.0,
+            ..CreateDialog::new(CreateKind::Facility)
+        });
+        app.apply_create_dialog();
+        assert!(!scenario_has_no_objects(shared.lock().unwrap().scenario.as_ref().unwrap()));
     }
 
     #[test]

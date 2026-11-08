@@ -249,3 +249,10 @@
 	Inertial	Inertiel
 	Earth-fixed	Lié à la Terre
 	Top-down	Vue de dessus
+	Empty scenario	Scénario vide
+	No objects yet. Add a satellite, facility, target, or sensor to begin.	Aucun objet. Ajoutez un satellite, une installation, une cible ou un capteur pour commencer.
+	Add an object from the scenario tree to begin planning.	Ajoutez un objet depuis l'arborescence pour commencer à planifier.
+	Add satellite	Ajouter un satellite
+	Add facility	Ajouter une installation
+	Add target	Ajouter une cible
+	Add sensor	Ajouter un capteur

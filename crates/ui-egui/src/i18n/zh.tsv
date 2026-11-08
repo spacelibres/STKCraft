@@ -249,3 +249,10 @@
 	Inertial	惯性
 	Earth-fixed	地固
 	Top-down	俯视
+	Empty scenario	空场景
+	No objects yet. Add a satellite, facility, target, or sensor to begin.	还没有对象。请添加卫星、设施、目标或传感器开始规划。
+	Add an object from the scenario tree to begin planning.	从场景树添加对象开始规划。
+	Add satellite	添加卫星
+	Add facility	添加设施
+	Add target	添加目标
+	Add sensor	添加传感器

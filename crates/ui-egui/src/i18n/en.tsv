@@ -250,3 +250,10 @@
 	Inertial	Inertial
 	Earth-fixed	Earth-fixed
 	Top-down	Top-down
+	Empty scenario	Empty scenario
+	No objects yet. Add a satellite, facility, target, or sensor to begin.	No objects yet. Add a satellite, facility, target, or sensor to begin.
+	Add an object from the scenario tree to begin planning.	Add an object from the scenario tree to begin planning.
+	Add satellite	Add satellite
+	Add facility	Add facility
+	Add target	Add target
+	Add sensor	Add sensor

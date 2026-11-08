@@ -671,8 +671,7 @@ fn format_time(scenario: &Scenario, tai: TaiSeconds) -> Result<String, EngineErr
 fn cmd_scenario_new(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("Scenario");
     stkcraft_scenario::validate_object_name(name)?;
-    let mut scenario = Scenario::sample();
-    scenario.name = name.to_string();
+    let scenario = Scenario::empty(name);
     engine.scenario = Some(scenario);
     engine.minutes = 0.0;
     cmd_scenario_info(engine, &Value::Null)
@@ -3419,6 +3418,16 @@ mod tests {
         let missing = check_knowledge_files(&root).unwrap();
         assert!(missing.missing.iter().any(|path| path == "skills/index.json"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scenario_new_creates_an_empty_scenario() {
+        let mut engine = sample_engine();
+        let info = engine.execute("scenario.new", &json!({"name": "Blank"})).unwrap();
+        assert_eq!(info.get("name").and_then(Value::as_str), Some("Blank"));
+        let scenario = engine.scenario.as_ref().expect("scenario");
+        assert_eq!(scenario.total_objects(), 0);
+        assert!(scenario.satellites.is_empty() && scenario.facilities.is_empty() && scenario.targets.is_empty() && scenario.sensors.is_empty());
     }
 
     #[test]

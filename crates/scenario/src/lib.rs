@@ -845,6 +845,29 @@ struct VersionPeek {
 }
 
 impl Scenario {
+    /// A blank scenario: no satellites, facilities, targets or sensors.
+    pub fn empty(name: &str) -> Self {
+        let epoch = utc_date(2026, 1, 1).map(tai_from_utc).unwrap_or_default();
+        let (policy_id, policy_version) = default_policy();
+        Self {
+            name: name.to_string(),
+            epoch,
+            start: epoch,
+            stop: TaiSeconds(epoch.0 + 7.0 * 86_400.0),
+            policy_id,
+            policy_version,
+            central_body: CentralBody::Earth,
+            display_frame: Frame::Icrf,
+            eop: None,
+            display: DisplaySettings::default(),
+            access: AccessSettings::default(),
+            satellites: Vec::new(),
+            facilities: Vec::new(),
+            targets: Vec::new(),
+            sensors: Vec::new(),
+        }
+    }
+
     pub fn sample() -> Self {
         let epoch = utc_date(2026, 1, 1).map(tai_from_utc).unwrap_or_default();
         let iss = Tle::parse(

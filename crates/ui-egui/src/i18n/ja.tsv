@@ -249,3 +249,10 @@
 	Inertial	慣性
 	Earth-fixed	地球固定
 	Top-down	真上
+	Empty scenario	空のシナリオ
+	No objects yet. Add a satellite, facility, target, or sensor to begin.	オブジェクトがありません。衛星・施設・ターゲット・センサーを追加して開始してください。
+	Add an object from the scenario tree to begin planning.	シナリオツリーからオブジェクトを追加して計画を開始してください。
+	Add satellite	衛星を追加
+	Add facility	施設を追加
+	Add target	ターゲットを追加
+	Add sensor	センサーを追加

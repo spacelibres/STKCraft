@@ -249,3 +249,10 @@
 	Inertial	Инерциальная
 	Earth-fixed	Связанная с Землёй
 	Top-down	Вид сверху
+	Empty scenario	Пустой сценарий
+	No objects yet. Add a satellite, facility, target, or sensor to begin.	Объектов пока нет. Добавьте спутник, объект, цель или датчик, чтобы начать.
+	Add an object from the scenario tree to begin planning.	Добавьте объект из дерева сценария, чтобы начать планирование.
+	Add satellite	Добавить спутник
+	Add facility	Добавить объект
+	Add target	Добавить цель
+	Add sensor	Добавить датчик

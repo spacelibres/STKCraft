@@ -249,3 +249,10 @@
 	Inertial	Inertial
 	Earth-fixed	Erdgebunden
 	Top-down	Draufsicht
+	Empty scenario	Leeres Szenario
+	No objects yet. Add a satellite, facility, target, or sensor to begin.	Noch keine Objekte. Fügen Sie einen Satelliten, eine Einrichtung, ein Ziel oder einen Sensor hinzu.
+	Add an object from the scenario tree to begin planning.	Fügen Sie ein Objekt aus dem Szenariobaum hinzu, um mit der Planung zu beginnen.
+	Add satellite	Satellit hinzufügen
+	Add facility	Einrichtung hinzufügen
+	Add target	Ziel hinzufügen
+	Add sensor	Sensor hinzufügen

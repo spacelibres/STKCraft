@@ -249,3 +249,10 @@
 	Inertial	Inercial
 	Earth-fixed	Fijo a la Tierra
 	Top-down	Vista superior
+	Empty scenario	Escenario vacío
+	No objects yet. Add a satellite, facility, target, or sensor to begin.	Aún no hay objetos. Añada un satélite, una instalación, un objetivo o un sensor para empezar.
+	Add an object from the scenario tree to begin planning.	Añada un objeto desde el árbol de escenario para empezar a planificar.
+	Add satellite	Añadir satélite
+	Add facility	Añadir instalación
+	Add target	Añadir objetivo
+	Add sensor	Añadir sensor

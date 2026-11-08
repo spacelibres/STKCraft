@@ -249,3 +249,10 @@
 	Inertial	관성
 	Earth-fixed	지구 고정
 	Top-down	상단 뷰
+	Empty scenario	빈 시나리오
+	No objects yet. Add a satellite, facility, target, or sensor to begin.	아직 객체가 없습니다. 위성, 시설, 대상 또는 센서를 추가하여 시작하세요.
+	Add an object from the scenario tree to begin planning.	시나리오 트리에서 객체를 추가하여 계획을 시작하세요.
+	Add satellite	위성 추가
+	Add facility	시설 추가
+	Add target	대상 추가
+	Add sensor	센서 추가
