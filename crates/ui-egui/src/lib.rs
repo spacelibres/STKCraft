@@ -3098,6 +3098,9 @@ impl StkApp {
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        if response.double_clicked() || ui.input(|input| input.key_pressed(egui::Key::Home)) {
+            self.camera.reset();
+        }
         if response.hovered() {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
@@ -3111,12 +3114,12 @@ impl StkApp {
                 }
             }
         }
+        // Use the per-frame pointer delta, not drag_delta() (which is cumulative since press).
+        let pointer_delta = ui.input(|input| input.pointer.delta());
         if response.dragged_by(egui::PointerButton::Secondary) {
-            let delta = response.drag_delta();
-            self.camera.pan_by(delta.x, delta.y);
+            self.camera.pan_by(pointer_delta.x, pointer_delta.y);
         } else if response.dragged_by(egui::PointerButton::Primary) && matches!(self.view, View::Globe | View::SolarSystem) {
-            let delta = response.drag_delta();
-            self.camera.drag(delta.x, delta.y);
+            self.camera.drag(pointer_delta.x, pointer_delta.y);
         }
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(6, 10, 16));
