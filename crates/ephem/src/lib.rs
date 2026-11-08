@@ -4,7 +4,12 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+pub mod bodies;
+pub mod origin;
 pub mod spice;
+
+pub use bodies::{BodyError, BodyFrame, BodyId, BodyState, FramePath};
+pub use origin::{GlobalOrigin, Origin, body_state};
 
 use stkcraft_frames::{Eop, Frame, transform};
 use stkcraft_math::{Mat3, Vec3};
@@ -196,7 +201,7 @@ fn geocentric_planet_icrf(body: Body, tc: f64) -> Result<Vec3, EphemError> {
 }
 
 /// ICRF position (km) of a body at a TAI instant, geocentric (Earth origin).
-pub fn body_position_icrf(body: Body, t: TaiSeconds) -> Result<Vec3, EphemError> {
+pub(crate) fn analytic_body_position_icrf(body: Body, t: TaiSeconds) -> Result<Vec3, EphemError> {
     if !t.0.is_finite() {
         return Err(EphemError::OutOfRange);
     }
@@ -207,6 +212,16 @@ pub fn body_position_icrf(body: Body, t: TaiSeconds) -> Result<Vec3, EphemError>
         Body::Moon => moon_icrf(t, tc),
         Body::Mercury | Body::Venus | Body::Mars | Body::Jupiter | Body::Saturn | Body::Uranus | Body::Neptune => geocentric_planet_icrf(body, tc),
     }
+}
+
+/// Compatibility wrapper. New code should use body_state(BodyId, Origin, t); this maps the
+/// legacy analytic Body enum to the geocentric origin without changing existing callers.
+pub fn body_position_icrf(body: Body, t: TaiSeconds) -> Result<Vec3, EphemError> {
+    let body_id = BodyId::from_ephem_body(body).ok_or(EphemError::NotAvailable(body))?;
+    crate::origin::body_state(body_id, Origin::Geocentric, t).map(|state| state.position_icrf_km).map_err(|error| match error {
+        BodyError::OutOfRange | BodyError::NonFinite => EphemError::OutOfRange,
+        BodyError::Unsupported(_) | BodyError::Unavailable(_) => EphemError::NotAvailable(body),
+    })
 }
 
 #[cfg(test)]

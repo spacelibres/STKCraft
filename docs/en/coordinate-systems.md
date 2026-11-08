@@ -1,0 +1,113 @@
+# Coordinate systems
+
+Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for
+the body hierarchy, global origins and body-fixed frames implemented in `crates/ephem/src/bodies.rs` and `crates/ephem/src/origin.rs`.
+
+## Conventions
+
+- Internal positions are ICRF, kilometres; velocities are km/s.
+- Internal time is TAI seconds (`stkcraft_time::TaiSeconds`).
+- A `BodyState` is always reported in the selected global `Origin` and carries the
+  root-to-body `parent_chain`, including the body itself.
+- Angles are radians in code; catalogue constants below are written in degrees because their
+  public sources are in degrees.
+
+## Modules
+
+The core lives in `stkcraft_ephem::bodies` (hierarchy, BodyState, BodyFrame, FramePath)
+and `stkcraft_ephem::origin` (Origin and `body_state`). Root re-exports are
+`stkcraft_ephem::{BodyId, BodyState, BodyFrame, FramePath, BodyError, Origin, GlobalOrigin,
+body_state}`.
+
+## Body hierarchy
+
+`BodyId` is a solar-system hierarchy rooted at the Sun:
+
+- Sun
+- Mercury, Venus, Earth (Moon), Mars (Phobos, Deimos)
+- Jupiter (Io, Europa, Ganymede, Callisto)
+- Saturn (Mimas, Enceladus, Tethys, Dione, Rhea, Titan, Hyperion, Iapetus)
+- Uranus (Miranda, Ariel, Umbriel, Titania, Oberon)
+- Neptune (Triton)
+- Pluto (Charon)
+
+`BodyId::parent()`, `BodyId::chain()`, `radius_km()`, `mu_km3_s2()` and `naif_id()` are the
+catalogue API. Minor satellites outside this list must be added with a real ephemeris/attitude
+source before they can produce a `BodyState`.
+
+## Global origins
+
+`Origin` (alias `GlobalOrigin`) has three values:
+
+| Origin | Status | Definition |
+|---|---|---|
+| `Geocentric` | Supported | Earth centre; analytic geocentric ephemeris |
+| `Heliocentric` | Supported | Sun centre; geocentric vector minus geocentric Sun vector |
+| `Ssb` | **Unsupported** | Solar-system barycentre; no barycentre ephemeris is loaded |
+
+`Ssb` returns `BodiesError::Unsupported("solar-system barycentre (SSB) is not implemented")`.
+It is never approximated by the Sun or Earth origin. The same rule applies to any body without
+analytic ephemeris: `BodyId::Titan`, for example, returns `Unavailable`, not a fabricated state.
+
+## BodyState
+
+```text
+BodyState {
+  body, origin,
+  position_icrf_km, velocity_icrf_km_s,
+  attitude_icrf_to_body (unit quaternion),
+  angular_velocity_body_rad_s (body-fixed),
+  parent_chain
+}
+```
+
+Velocity is a one-second central difference of the selected-origin ephemeris position. Attitude
+is the ICRF-to-body-fixed rotation; angular velocity is the body spin vector in body-fixed axes.
+
+## Body frames and ENU
+
+`BodyFrame` is an orientation frame, not a translation:
+
+- `Icrf`: identity.
+- `BodyFixed { body }`: ICRF to body-fixed.
+- `Enu { body, lat_deg, lon_deg }`: ICRF to east/north/up at a body-fixed site.
+
+For Earth the body-fixed rotation is the GMST approximation used by `frames::icrf_to_ecef`
+(`Rz(-GMST)`). For other supported bodies the IAU pole model is
+
+```text
+body_from_icrf = [ R3(W) R1(90deg - dec) R3(90deg + ra) ]^T
+W(t) = W0 + Wdot * (t / 86400 s)
+```
+
+with constant J2000 pole/RA values and linear W. Supported bodies are the Sun, Moon, Mercury,
+Venus, Mars, Jupiter, Saturn, Uranus, Neptune and Pluto. Earth's special GMST path is documented
+above. Other satellites return `Unsupported` for attitude rather than inventing a pole.
+
+`FramePath` is an orientation path: an `Origin` plus zero or more `BodyFrame` entries. The last
+entry is the active transform; the earlier entries record the root-to-body provenance
+(`FramePath::for_body` builds the full chain). `transform_from_icrf`/`transform_to_icrf` apply the
+terminal frame. Point translation is separate and comes from `BodyState` or the selected origin.
+
+## API summary
+
+```rust
+BodyId::Earth.state(Origin::Geocentric, time)?; // BodyState
+BodyFrame::body_fixed(BodyId::Mars).transform_from_icrf(v, time)?;
+BodyFrame::enu(BodyId::Earth, lat_deg, lon_deg).rotation_from_icrf(time)?;
+FramePath::new(Origin::Heliocentric).with_frame(BodyFrame::body_fixed(BodyId::Moon));
+```
+
+## Precision and limitations
+
+- **SSB is not implemented.** No barycentre ephemeris is bundled. Callers must handle
+  `Unsupported` explicitly.
+- **Minor satellites have no state.** Only Moon is in the analytic ephemeris; other satellites
+  are catalogue entries and intentionally return `Unavailable`.
+- **IAU poles are constant J2000 values with linear W.** Pole precession/period terms, nutation
+  and polar motion are not applied. Earth uses GMST, not full ITRF (no EOP/polar motion).
+- **Attitude is not SPK/CK.** A later task must provide kernel-backed attitude when available;
+  this core does not pretend that approximate IAU rotation is a CK attitude.
+- **No frame translation.** `BodyFrame` rotates orientation only. Use `BodyState` positions for
+  origin translation; there is no automatic body-centre translation in `FramePath`.
+- **Velocities are finite differences** (1 s central difference), not analytic derivatives.

@@ -1,0 +1,513 @@
+//! Solar-system body hierarchy, states, IAU body-fixed frames and frame paths.
+//! Positions are ICRF km and km/s; origins live in crate::origin. No ephemeris or attitude
+//! is invented for bodies outside the analytic catalogue.
+
+use std::fmt;
+
+use stkcraft_frames::gmst;
+use stkcraft_math::{Mat3, Quat, Vec3};
+use stkcraft_time::TaiSeconds;
+
+use crate::Body as EphemBody;
+use crate::origin::Origin;
+
+pub const AU_KM: f64 = 149_597_870.7;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BodyId {
+    Sun,
+    Mercury,
+    Venus,
+    Earth,
+    Moon,
+    Mars,
+    Phobos,
+    Deimos,
+    Jupiter,
+    Io,
+    Europa,
+    Ganymede,
+    Callisto,
+    Saturn,
+    Mimas,
+    Enceladus,
+    Tethys,
+    Dione,
+    Rhea,
+    Titan,
+    Hyperion,
+    Iapetus,
+    Uranus,
+    Miranda,
+    Ariel,
+    Umbriel,
+    Titania,
+    Oberon,
+    Neptune,
+    Triton,
+    Pluto,
+    Charon,
+}
+
+impl BodyId {
+    pub const ALL: [Self; 32] = [
+        Self::Sun,
+        Self::Mercury,
+        Self::Venus,
+        Self::Earth,
+        Self::Moon,
+        Self::Mars,
+        Self::Phobos,
+        Self::Deimos,
+        Self::Jupiter,
+        Self::Io,
+        Self::Europa,
+        Self::Ganymede,
+        Self::Callisto,
+        Self::Saturn,
+        Self::Mimas,
+        Self::Enceladus,
+        Self::Tethys,
+        Self::Dione,
+        Self::Rhea,
+        Self::Titan,
+        Self::Hyperion,
+        Self::Iapetus,
+        Self::Uranus,
+        Self::Miranda,
+        Self::Ariel,
+        Self::Umbriel,
+        Self::Titania,
+        Self::Oberon,
+        Self::Neptune,
+        Self::Triton,
+        Self::Pluto,
+        Self::Charon,
+    ];
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sun => "Sun",
+            Self::Mercury => "Mercury",
+            Self::Venus => "Venus",
+            Self::Earth => "Earth",
+            Self::Moon => "Moon",
+            Self::Mars => "Mars",
+            Self::Phobos => "Phobos",
+            Self::Deimos => "Deimos",
+            Self::Jupiter => "Jupiter",
+            Self::Io => "Io",
+            Self::Europa => "Europa",
+            Self::Ganymede => "Ganymede",
+            Self::Callisto => "Callisto",
+            Self::Saturn => "Saturn",
+            Self::Mimas => "Mimas",
+            Self::Enceladus => "Enceladus",
+            Self::Tethys => "Tethys",
+            Self::Dione => "Dione",
+            Self::Rhea => "Rhea",
+            Self::Titan => "Titan",
+            Self::Hyperion => "Hyperion",
+            Self::Iapetus => "Iapetus",
+            Self::Uranus => "Uranus",
+            Self::Miranda => "Miranda",
+            Self::Ariel => "Ariel",
+            Self::Umbriel => "Umbriel",
+            Self::Titania => "Titania",
+            Self::Oberon => "Oberon",
+            Self::Neptune => "Neptune",
+            Self::Triton => "Triton",
+            Self::Pluto => "Pluto",
+            Self::Charon => "Charon",
+        }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|body| body.name().eq_ignore_ascii_case(value.trim()))
+    }
+    pub const fn naif_id(self) -> i32 {
+        match self {
+            Self::Sun => 10,
+            Self::Mercury => 199,
+            Self::Venus => 299,
+            Self::Earth => 399,
+            Self::Moon => 301,
+            Self::Mars => 499,
+            Self::Phobos => 401,
+            Self::Deimos => 402,
+            Self::Jupiter => 599,
+            Self::Io => 501,
+            Self::Europa => 502,
+            Self::Ganymede => 503,
+            Self::Callisto => 504,
+            Self::Saturn => 699,
+            Self::Mimas => 601,
+            Self::Enceladus => 602,
+            Self::Tethys => 603,
+            Self::Dione => 604,
+            Self::Rhea => 605,
+            Self::Titan => 606,
+            Self::Hyperion => 607,
+            Self::Iapetus => 608,
+            Self::Uranus => 799,
+            Self::Miranda => 705,
+            Self::Ariel => 701,
+            Self::Umbriel => 702,
+            Self::Titania => 703,
+            Self::Oberon => 704,
+            Self::Neptune => 899,
+            Self::Triton => 801,
+            Self::Pluto => 999,
+            Self::Charon => 901,
+        }
+    }
+    pub const fn parent(self) -> Option<Self> {
+        match self {
+            Self::Sun => None,
+            Self::Mercury | Self::Venus | Self::Earth | Self::Mars | Self::Jupiter | Self::Saturn | Self::Uranus | Self::Neptune | Self::Pluto => {
+                Some(Self::Sun)
+            }
+            Self::Moon => Some(Self::Earth),
+            Self::Phobos | Self::Deimos => Some(Self::Mars),
+            Self::Io | Self::Europa | Self::Ganymede | Self::Callisto => Some(Self::Jupiter),
+            Self::Mimas | Self::Enceladus | Self::Tethys | Self::Dione | Self::Rhea | Self::Titan | Self::Hyperion | Self::Iapetus => {
+                Some(Self::Saturn)
+            }
+            Self::Miranda | Self::Ariel | Self::Umbriel | Self::Titania | Self::Oberon => Some(Self::Uranus),
+            Self::Triton => Some(Self::Neptune),
+            Self::Charon => Some(Self::Pluto),
+        }
+    }
+    pub fn chain(self) -> Vec<Self> {
+        let mut chain = Vec::new();
+        let mut current = Some(self);
+        while let Some(body) = current {
+            chain.push(body);
+            current = body.parent();
+        }
+        chain.reverse();
+        chain
+    }
+    pub const fn radius_km(self) -> f64 {
+        match self {
+            Self::Sun => 695_700.0,
+            Self::Mercury => 2_439.7,
+            Self::Venus => 6_051.8,
+            Self::Earth => 6_378.137,
+            Self::Moon => 1_737.4,
+            Self::Mars => 3_389.5,
+            Self::Phobos => 11.3,
+            Self::Deimos => 6.2,
+            Self::Jupiter => 69_911.0,
+            Self::Io => 1_821.6,
+            Self::Europa => 1_560.8,
+            Self::Ganymede => 2_634.1,
+            Self::Callisto => 2_410.3,
+            Self::Saturn => 58_232.0,
+            Self::Mimas => 198.2,
+            Self::Enceladus => 252.1,
+            Self::Tethys => 531.1,
+            Self::Dione => 561.4,
+            Self::Rhea => 763.8,
+            Self::Titan => 2_574.7,
+            Self::Hyperion => 135.0,
+            Self::Iapetus => 734.5,
+            Self::Uranus => 25_362.0,
+            Self::Miranda => 235.8,
+            Self::Ariel => 578.9,
+            Self::Umbriel => 584.7,
+            Self::Titania => 788.9,
+            Self::Oberon => 761.4,
+            Self::Neptune => 24_622.0,
+            Self::Triton => 1_353.4,
+            Self::Pluto => 1_188.3,
+            Self::Charon => 606.0,
+        }
+    }
+    pub const fn mu_km3_s2(self) -> f64 {
+        match self {
+            Self::Sun => 1.327_124_4e11,
+            Self::Mercury => 2.203_2e4,
+            Self::Venus => 3.248_59e5,
+            Self::Earth => 3.986_004_418e5,
+            Self::Moon => 4.902_800_12e3,
+            Self::Mars => 4.282_837e4,
+            Self::Phobos => 7.08e-4,
+            Self::Deimos => 9.6e-5,
+            Self::Jupiter => 1.266_865_3e8,
+            Self::Io => 5.959_9e3,
+            Self::Europa => 3.202_7e3,
+            Self::Ganymede => 9.887_8e3,
+            Self::Callisto => 7.179_3e3,
+            Self::Saturn => 3.793_118_7e7,
+            Self::Mimas => 2.502_6e0,
+            Self::Enceladus => 7.202_7e0,
+            Self::Tethys => 4.121_4e1,
+            Self::Dione => 7.311_1e1,
+            Self::Rhea => 1.539_4e2,
+            Self::Titan => 8.978_1e3,
+            Self::Hyperion => 3.7e-1,
+            Self::Iapetus => 1.205_1e2,
+            Self::Uranus => 5.793_939e6,
+            Self::Miranda => 1.44e1,
+            Self::Ariel => 8.63e1,
+            Self::Umbriel => 8.51e1,
+            Self::Titania => 2.263e2,
+            Self::Oberon => 1.968e2,
+            Self::Neptune => 6.836_529e6,
+            Self::Triton => 1.427e3,
+            Self::Pluto => 8.71e2,
+            Self::Charon => 1.058e2,
+        }
+    }
+    pub const fn is_planet(self) -> bool {
+        matches!(self, Self::Mercury | Self::Venus | Self::Earth | Self::Mars | Self::Jupiter | Self::Saturn | Self::Uranus | Self::Neptune)
+    }
+    pub const fn is_satellite(self) -> bool {
+        !matches!(self, Self::Sun) && !self.is_planet() && !matches!(self, Self::Pluto)
+    }
+    pub(crate) fn ephem_body(self) -> Option<EphemBody> {
+        match self {
+            Self::Sun => Some(EphemBody::Sun),
+            Self::Mercury => Some(EphemBody::Mercury),
+            Self::Venus => Some(EphemBody::Venus),
+            Self::Earth => Some(EphemBody::Earth),
+            Self::Moon => Some(EphemBody::Moon),
+            Self::Mars => Some(EphemBody::Mars),
+            Self::Jupiter => Some(EphemBody::Jupiter),
+            Self::Saturn => Some(EphemBody::Saturn),
+            Self::Uranus => Some(EphemBody::Uranus),
+            Self::Neptune => Some(EphemBody::Neptune),
+            _ => None,
+        }
+    }
+    pub fn from_ephem_body(body: EphemBody) -> Option<Self> {
+        match body {
+            EphemBody::Sun => Some(Self::Sun),
+            EphemBody::Mercury => Some(Self::Mercury),
+            EphemBody::Venus => Some(Self::Venus),
+            EphemBody::Earth => Some(Self::Earth),
+            EphemBody::Moon => Some(Self::Moon),
+            EphemBody::Mars => Some(Self::Mars),
+            EphemBody::Jupiter => Some(Self::Jupiter),
+            EphemBody::Saturn => Some(Self::Saturn),
+            EphemBody::Uranus => Some(Self::Uranus),
+            EphemBody::Neptune => Some(Self::Neptune),
+        }
+    }
+    pub fn state(self, origin: Origin, time: TaiSeconds) -> Result<BodyState, BodyError> {
+        crate::origin::body_state(self, origin, time)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BodyState {
+    pub body: BodyId,
+    pub origin: Origin,
+    pub position_icrf_km: Vec3,
+    pub velocity_icrf_km_s: Vec3,
+    pub attitude_icrf_to_body: Quat,
+    pub angular_velocity_body_rad_s: Vec3,
+    pub parent_chain: Vec<BodyId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyError {
+    Unsupported(&'static str),
+    Unavailable(&'static str),
+    OutOfRange,
+    NonFinite,
+}
+impl fmt::Display for BodyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported(what) => write!(formatter, "unsupported: {what}"),
+            Self::Unavailable(what) => write!(formatter, "unavailable: {what}"),
+            Self::OutOfRange => formatter.write_str("time is outside the ephemeris range"),
+            Self::NonFinite => formatter.write_str("non-finite time"),
+        }
+    }
+}
+impl std::error::Error for BodyError {}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BodyFrame {
+    Icrf,
+    BodyFixed { body: BodyId },
+    Enu { body: BodyId, lat_deg: f64, lon_deg: f64 },
+}
+impl BodyFrame {
+    pub const fn body_fixed(body: BodyId) -> Self {
+        Self::BodyFixed { body }
+    }
+    pub const fn enu(body: BodyId, lat_deg: f64, lon_deg: f64) -> Self {
+        Self::Enu { body, lat_deg, lon_deg }
+    }
+    pub const fn body(self) -> Option<BodyId> {
+        match self {
+            Self::Icrf => None,
+            Self::BodyFixed { body } | Self::Enu { body, .. } => Some(body),
+        }
+    }
+    pub fn rotation_from_icrf(self, time: TaiSeconds) -> Result<Mat3, BodyError> {
+        if !time.0.is_finite() {
+            return Err(BodyError::NonFinite);
+        }
+        match self {
+            Self::Icrf => Ok(Mat3::IDENTITY),
+            Self::BodyFixed { body } => body_fixed_rotation(body, time),
+            Self::Enu { body, lat_deg, lon_deg } => {
+                if !lat_deg.is_finite() || !lon_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
+                    return Err(BodyError::Unavailable("invalid ENU site latitude/longitude"));
+                }
+                let lat = lat_deg.to_radians();
+                let lon = lon_deg.to_radians();
+                let east = Vec3::new(-lon.sin(), lon.cos(), 0.0);
+                let north = Vec3::new(-lat.sin() * lon.cos(), -lat.sin() * lon.sin(), lat.cos());
+                let up = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
+                let enu = Mat3 { m: [[east.x, east.y, east.z], [north.x, north.y, north.z], [up.x, up.y, up.z]] };
+                Ok(enu.mul_mat(body_fixed_rotation(body, time)?))
+            }
+        }
+    }
+    pub fn transform_from_icrf(self, vector: Vec3, time: TaiSeconds) -> Result<Vec3, BodyError> {
+        Ok(self.rotation_from_icrf(time)?.mul_vec(vector))
+    }
+    pub fn transform_to_icrf(self, vector: Vec3, time: TaiSeconds) -> Result<Vec3, BodyError> {
+        Ok(self.rotation_from_icrf(time)?.transpose().mul_vec(vector))
+    }
+    pub fn quaternion_from_icrf(self, time: TaiSeconds) -> Result<Quat, BodyError> {
+        Ok(quat_from_rotation(self.rotation_from_icrf(time)?))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FramePath {
+    pub origin: Origin,
+    pub frames: Vec<BodyFrame>,
+}
+impl FramePath {
+    pub const fn new(origin: Origin) -> Self {
+        Self { origin, frames: Vec::new() }
+    }
+    pub fn with_frame(mut self, frame: BodyFrame) -> Self {
+        self.frames.push(frame);
+        self
+    }
+    pub fn body_fixed(origin: Origin, body: BodyId) -> Self {
+        Self::new(origin).with_frame(BodyFrame::body_fixed(body))
+    }
+    pub fn enu(origin: Origin, body: BodyId, lat_deg: f64, lon_deg: f64) -> Self {
+        Self::new(origin).with_frame(BodyFrame::enu(body, lat_deg, lon_deg))
+    }
+    pub fn for_body(origin: Origin, body: BodyId) -> Self {
+        Self { origin, frames: body.chain().into_iter().map(BodyFrame::body_fixed).collect() }
+    }
+    pub fn chain(&self) -> Vec<BodyId> {
+        self.frames.iter().filter_map(|frame| frame.body()).collect()
+    }
+    fn terminal_frame(&self) -> BodyFrame {
+        self.frames.last().copied().unwrap_or(BodyFrame::Icrf)
+    }
+    pub fn transform_from_icrf(&self, vector: Vec3, time: TaiSeconds) -> Result<Vec3, BodyError> {
+        self.terminal_frame().transform_from_icrf(vector, time)
+    }
+    pub fn transform_to_icrf(&self, vector: Vec3, time: TaiSeconds) -> Result<Vec3, BodyError> {
+        self.terminal_frame().transform_to_icrf(vector, time)
+    }
+}
+
+pub(crate) fn body_rotation_rate_rad_s(body: BodyId) -> Result<f64, BodyError> {
+    if body == BodyId::Earth {
+        return Ok(stkcraft_frames::EARTH_ROTATION_RAD_S);
+    }
+    let pole = iau_pole(body).ok_or(BodyError::Unsupported("IAU rotation is not implemented for this body"))?;
+    Ok(pole.w_rate_deg_per_day.to_radians() / 86_400.0)
+}
+#[derive(Clone, Copy, Debug)]
+struct IauPole {
+    ra_deg: f64,
+    dec_deg: f64,
+    w0_deg: f64,
+    w_rate_deg_per_day: f64,
+}
+fn iau_pole(body: BodyId) -> Option<IauPole> {
+    Some(match body {
+        BodyId::Sun => IauPole { ra_deg: 286.13, dec_deg: 63.87, w0_deg: 84.176, w_rate_deg_per_day: 14.1844 },
+        BodyId::Mercury => IauPole { ra_deg: 281.0103, dec_deg: 61.4155, w0_deg: 329.5988, w_rate_deg_per_day: 6.138_510_8 },
+        BodyId::Venus => IauPole { ra_deg: 272.76, dec_deg: 67.16, w0_deg: 160.20, w_rate_deg_per_day: -1.481_368_8 },
+        BodyId::Moon => IauPole { ra_deg: 269.9949, dec_deg: 66.5392, w0_deg: 38.3213, w_rate_deg_per_day: 13.176_358_15 },
+        BodyId::Mars => IauPole { ra_deg: 317.269, dec_deg: 54.432, w0_deg: 176.630, w_rate_deg_per_day: 350.891_982_26 },
+        BodyId::Jupiter => IauPole { ra_deg: 268.056_595, dec_deg: 64.495_303, w0_deg: 284.95, w_rate_deg_per_day: 870.536 },
+        BodyId::Saturn => IauPole { ra_deg: 40.589, dec_deg: 83.537, w0_deg: 38.90, w_rate_deg_per_day: 810.793_902_4 },
+        BodyId::Uranus => IauPole { ra_deg: 257.311, dec_deg: -15.175, w0_deg: 203.81, w_rate_deg_per_day: -501.160_092_8 },
+        BodyId::Neptune => IauPole { ra_deg: 299.36, dec_deg: 43.46, w0_deg: 253.18, w_rate_deg_per_day: 536.312_849_2 },
+        BodyId::Pluto => IauPole { ra_deg: 132.993, dec_deg: -6.163, w0_deg: 302.695, w_rate_deg_per_day: 56.362_522_5 },
+        _ => return None,
+    })
+}
+fn body_fixed_rotation(body: BodyId, time: TaiSeconds) -> Result<Mat3, BodyError> {
+    if body == BodyId::Earth {
+        return Ok(Mat3::rot_z(-gmst(time)));
+    }
+    let pole = iau_pole(body).ok_or(BodyError::Unsupported("IAU rotation is not implemented for this body"))?;
+    let w = pole.w0_deg.to_radians() + pole.w_rate_deg_per_day.to_radians() * (time.0 / 86_400.0);
+    let body_to_icrf =
+        Mat3::rot_z(w).mul_mat(Mat3::rot_x((90.0 - pole.dec_deg).to_radians())).mul_mat(Mat3::rot_z((90.0 + pole.ra_deg).to_radians()));
+    Ok(body_to_icrf.transpose())
+}
+pub(crate) fn quat_from_rotation(matrix: Mat3) -> Quat {
+    let m = matrix.m;
+    let trace = m[0][0] + m[1][1] + m[2][2];
+    let quat = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        Quat { w: 0.25 * s, x: (m[2][1] - m[1][2]) / s, y: (m[0][2] - m[2][0]) / s, z: (m[1][0] - m[0][1]) / s }
+    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+        let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt() * 2.0;
+        Quat { w: (m[2][1] - m[1][2]) / s, x: 0.25 * s, y: (m[0][1] + m[1][0]) / s, z: (m[0][2] + m[2][0]) / s }
+    } else if m[1][1] > m[2][2] {
+        let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt() * 2.0;
+        Quat { w: (m[0][2] - m[2][0]) / s, x: (m[0][1] + m[1][0]) / s, y: 0.25 * s, z: (m[1][2] + m[2][1]) / s }
+    } else {
+        let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt() * 2.0;
+        Quat { w: (m[1][0] - m[0][1]) / s, x: (m[0][2] + m[2][0]) / s, y: (m[1][2] + m[2][1]) / s, z: 0.25 * s }
+    };
+    quat.normalized().unwrap_or(Quat::IDENTITY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn t() -> TaiSeconds {
+        TaiSeconds(800_000_000.0)
+    }
+    #[test]
+    fn hierarchy_chains_are_root_to_body() {
+        assert_eq!(BodyId::Mars.chain(), vec![BodyId::Sun, BodyId::Mars]);
+        assert_eq!(BodyId::Moon.chain(), vec![BodyId::Sun, BodyId::Earth, BodyId::Moon]);
+        assert_eq!(BodyId::Charon.chain(), vec![BodyId::Sun, BodyId::Pluto, BodyId::Charon]);
+        assert_eq!(BodyId::Titan.parent(), Some(BodyId::Saturn));
+        assert!(BodyId::Earth.is_planet());
+        assert!(BodyId::Moon.is_satellite());
+    }
+    #[test]
+    fn major_body_fixed_round_trip_and_enu_orthogonal() {
+        let time = t();
+        for body in [BodyId::Earth, BodyId::Moon, BodyId::Mars] {
+            let frame = BodyFrame::body_fixed(body);
+            let v = Vec3::new(0.3, -1.2, 2.4);
+            let fixed = frame.transform_from_icrf(v, time).unwrap();
+            let back = frame.transform_to_icrf(fixed, time).unwrap();
+            assert!((back - v).norm() < 1e-12);
+            let rotation = BodyFrame::enu(body, 12.0, -44.0).rotation_from_icrf(time).unwrap();
+            assert!(rotation.m[0].iter().zip(rotation.m[1]).map(|(a, b)| a * b).sum::<f64>().abs() < 1e-12);
+            assert!(rotation.m[1].iter().zip(rotation.m[2]).map(|(a, b)| a * b).sum::<f64>().abs() < 1e-12);
+        }
+        assert!(BodyFrame::enu(BodyId::Earth, 91.0, 0.0).rotation_from_icrf(time).is_err());
+        assert!(BodyFrame::body_fixed(BodyId::Earth).rotation_from_icrf(TaiSeconds(f64::NAN)).is_err());
+    }
+    #[test]
+    fn parent_chain_path_records_root_to_body() {
+        let path = FramePath::for_body(Origin::Heliocentric, BodyId::Moon);
+        assert_eq!(path.frames.len(), 3);
+        assert_eq!(path.chain(), vec![BodyId::Sun, BodyId::Earth, BodyId::Moon]);
+    }
+}
