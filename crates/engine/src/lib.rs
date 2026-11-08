@@ -16,8 +16,8 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Value, json};
 use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
 use stkcraft_ai::{AiConfig, AiError, HttpProvider, MockProvider, Provider, RagContext, build_rag_context, prepare_messages, resolve_api_key};
+use stkcraft_ephem::SpkSet;
 use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, TextPck};
-use stkcraft_ephem::spk_body_state;
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
 use stkcraft_scenario::{
@@ -1387,14 +1387,19 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         if frame != Frame::Icrf {
             return Err(invalid_params("origin: SSB states support only the ICRF frame"));
         }
-        let Some(earth_ssb) = engine.kernels.iter().find_map(|kernel| {
-            let KernelData::Spk(spk) = &kernel.data else {
-                return None;
-            };
-            spk_body_state(spk, BodyId::Earth, Origin::Ssb, tai).ok()
-        }) else {
+        let spks: Vec<&Spk> = engine
+            .kernels
+            .iter()
+            .filter_map(|kernel| match &kernel.data {
+                KernelData::Spk(spk) => Some(spk),
+                _ => None,
+            })
+            .collect();
+        if spks.is_empty() {
             return Err(invalid_params("origin ssb requires a loaded SPK kernel with Earth and SSB states"));
-        };
+        }
+        let earth_ssb =
+            SpkSet::new(&spks).body_state(BodyId::Earth, Origin::Ssb, tai).map_err(|error| invalid_params(format!("origin ssb: {error}")))?;
         let geo = scenario.object_state_in_origin(name, Frame::Icrf, minutes, Origin::Geocentric)?;
         return Ok(json!({
             "name": name,
@@ -4698,6 +4703,57 @@ mod body_engine_tests {
         bytes
     }
 
+    /// Synthetic SPK type 9 edge target->center with broad coverage at the sample epoch.
+    fn synthetic_spk_edge(target: i32, center: i32, x: f64, y: f64, z: f64) -> Vec<u8> {
+        let mut bytes = vec![0u8; 1024 * 9];
+        bytes[0..8].copy_from_slice(b"DAF/SPK ");
+        push_i32(&mut bytes, 8, 2);
+        push_i32(&mut bytes, 12, 6);
+        push_i32(&mut bytes, 76, 2);
+        push_f64(&mut bytes, 1024, 0.0);
+        push_f64(&mut bytes, 1032, 0.0);
+        push_f64(&mut bytes, 1040, 1.0);
+        let summary = 1048;
+        push_f64(&mut bytes, summary, -1.0e9);
+        push_f64(&mut bytes, summary + 8, 1.0e9);
+        push_i32(&mut bytes, summary + 16, target);
+        push_i32(&mut bytes, summary + 20, center);
+        push_i32(&mut bytes, summary + 24, 1);
+        push_i32(&mut bytes, summary + 28, 9);
+        push_i32(&mut bytes, summary + 32, 1025);
+        push_i32(&mut bytes, summary + 36, 1041);
+        let data = 8192;
+        push_f64(&mut bytes, data, 0.0);
+        push_f64(&mut bytes, data + 8, 1.0);
+        push_f64(&mut bytes, data + 16, 2.0);
+        let states = [(-1.0e9, x, y, z, 0.0, 0.0, 0.0), (1.0e9, x, y, z, 0.0, 0.0, 0.0)];
+        let mut word = data + 24;
+        for (time, px, py, pz, vx, vy, vz) in states {
+            for value in [time, px, py, pz, vx, vy, vz] {
+                push_f64(&mut bytes, word, value);
+                word += 8;
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn object_state_ssb_composes_across_loaded_kernels() {
+        let mut engine = sample_engine();
+        let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
+        let first = std::env::temp_dir().join(format!("stkcraft-ssb-a-{}.bsp", std::process::id()));
+        let second = std::env::temp_dir().join(format!("stkcraft-ssb-b-{}.bsp", std::process::id()));
+        std::fs::write(&first, synthetic_spk_edge(399, 301, 1000.0, 0.0, 0.0)).unwrap();
+        std::fs::write(&second, synthetic_spk_edge(301, 0, 500.0, 0.0, 0.0)).unwrap();
+        engine.execute("kernel.load", &json!({"path": first.display().to_string()})).unwrap();
+        assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).is_err());
+        engine.execute("kernel.load", &json!({"path": second.display().to_string()})).unwrap();
+        let ssb = engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).unwrap();
+        assert_eq!(ssb.get("origin").and_then(Value::as_str), Some("ssb"));
+        assert_eq!(ssb.get("global").and_then(Value::as_bool), Some(true));
+        std::fs::remove_file(first).unwrap();
+        std::fs::remove_file(second).unwrap();
+    }
     #[test]
     fn object_state_ssb_requires_kernel_and_adds_earth_offset() {
         let mut engine = sample_engine();

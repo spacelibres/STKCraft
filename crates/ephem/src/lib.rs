@@ -10,7 +10,7 @@ pub mod spice;
 
 pub use bodies::{BodyError, BodyFrame, BodyId, BodyState, FramePath};
 pub use origin::{GlobalOrigin, Origin, body_state};
-pub use spice::{MAX_GRAPH_DEPTH, spk_body_state};
+pub use spice::{KernelGraph, MAX_GRAPH_DEPTH, SpkSet, spk_body_state};
 
 use stkcraft_frames::{Eop, Frame, transform};
 use stkcraft_math::{Mat3, Vec3};

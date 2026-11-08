@@ -360,6 +360,108 @@ fn validate_words(bytes: &[u8], begin: i32, end: i32) -> Result<(), SpiceError> 
     Ok(())
 }
 
+/// A borrowed set of SPK kernels whose segment graphs are merged for cross-kernel state composition.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpkSet<'a> {
+    kernels: &'a [&'a Spk],
+}
+
+/// Alias used by callers that think in terms of a single merged segment graph.
+pub type KernelGraph<'a> = SpkSet<'a>;
+
+/// BFS path of (kernel index, segment index, direction sign).
+type GraphPath = Vec<(usize, usize, i32)>;
+
+impl<'a> SpkSet<'a> {
+    pub const fn new(kernels: &'a [&'a Spk]) -> Self {
+        Self { kernels }
+    }
+
+    pub const fn kernels(&self) -> &'a [&'a Spk] {
+        self.kernels
+    }
+
+    /// Compose target-relative-to-center across all kernels with a bounded BFS. Direct and
+    /// reversed edges are both usable; edges outside their coverage are skipped; a missing path
+    /// returns `SpiceError::NoSegment`.
+    pub fn state_between(&self, target: i32, center: i32, et: f64) -> Result<SpkState, SpiceError> {
+        if !et.is_finite() {
+            return Err(SpiceError::Malformed("non-finite query time"));
+        }
+        if target == center {
+            return Ok(SpkState { position_km: Vec3::ZERO, velocity_km_s: Vec3::ZERO, frame: SPK_STATE_FRAME_ICRF });
+        }
+        let mut visited: BTreeSet<i32> = BTreeSet::new();
+        let mut queue: VecDeque<(i32, GraphPath)> = VecDeque::new();
+        queue.push_back((center, Vec::new()));
+        visited.insert(center);
+        while let Some((current, path)) = queue.pop_front() {
+            if current == target {
+                let mut position = Vec3::ZERO;
+                let mut velocity = Vec3::ZERO;
+                for (kernel_index, segment_index, sign) in path {
+                    let kernel = self.kernels.get(kernel_index).ok_or(SpiceError::Malformed("SPK kernel index out of range"))?;
+                    let segment = kernel.segments.get(segment_index).ok_or(SpiceError::Malformed("SPK segment index out of range"))?;
+                    let state = kernel.evaluate(segment, et)?;
+                    let factor = f64::from(sign);
+                    position = position + state.position_km.scale(factor);
+                    velocity = velocity + state.velocity_km_s.scale(factor);
+                }
+                return Ok(SpkState { position_km: position, velocity_km_s: velocity, frame: SPK_STATE_FRAME_ICRF });
+            }
+            if path.len() >= MAX_GRAPH_DEPTH {
+                continue;
+            }
+            for (kernel_index, kernel) in self.kernels.iter().enumerate() {
+                for (segment_index, segment) in kernel.segments.iter().enumerate() {
+                    if et < segment.start_et || et > segment.stop_et {
+                        continue;
+                    }
+                    let (next, sign) = if segment.center == current {
+                        (segment.target, 1)
+                    } else if segment.target == current {
+                        (segment.center, -1)
+                    } else {
+                        continue;
+                    };
+                    if !visited.insert(next) {
+                        continue;
+                    }
+                    let mut next_path = path.clone();
+                    next_path.push((kernel_index, segment_index, sign));
+                    queue.push_back((next, next_path));
+                }
+            }
+        }
+        Err(SpiceError::NoSegment { target, center })
+    }
+
+    /// Body state relative to the SSB, composed across every kernel in the set.
+    pub fn body_state(&self, body: BodyId, origin: Origin, tai: TaiSeconds) -> Result<BodyState, SpiceError> {
+        if origin != Origin::Ssb {
+            return Err(SpiceError::Unsupported("SPK set body_state supports only the SSB origin"));
+        }
+        if !tai.0.is_finite() {
+            return Err(SpiceError::Malformed("non-finite TAI time"));
+        }
+        let tdb = tdb_from_tai(tai).map_err(|_| SpiceError::Malformed("TAI time is out of range"))?;
+        let et = tdb.0 - J2000_TDB_OFFSET_SECONDS;
+        let relative = self.state_between(body.naif_id(), 0, et)?;
+        let rotation = BodyFrame::body_fixed(body)
+            .rotation_from_icrf(tai)
+            .map_err(|_| SpiceError::Unsupported("body-fixed attitude is unavailable for this body"))?;
+        let rate = body_rotation_rate_rad_s(body).unwrap_or(0.0);
+        Ok(BodyState {
+            body,
+            origin,
+            position_icrf_km: relative.position_km,
+            velocity_icrf_km_s: relative.velocity_km_s,
+            attitude_icrf_to_body: quat_from_rotation(rotation),
+            angular_velocity_body_rad_s: Vec3::new(0.0, 0.0, rate),
+            parent_chain: body.chain(),
+        })
+    }
+}
 impl Spk {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, SpiceError> {
         Self::from_storage(SpkStorage::Owned(bytes))
@@ -423,58 +525,10 @@ impl Spk {
         if found_any { Err(SpiceError::OutOfRange) } else { Err(SpiceError::NoSegment { target, center }) }
     }
 
-    /// Compose a state between any two bodies using the directed segment graph. Direct
-    /// segments are preferred; reversed edges and multi-hop paths are allowed up to
-    /// [`MAX_GRAPH_DEPTH`] edges. A missing path returns `SpiceError::NoSegment`.
+    /// Compose a state between any two bodies using this kernel's segment graph.
     pub fn state_between(&self, target: i32, center: i32, et: f64) -> Result<SpkState, SpiceError> {
-        if !et.is_finite() {
-            return Err(SpiceError::Malformed("non-finite query time"));
-        }
-        if target == center {
-            return Ok(SpkState { position_km: Vec3::ZERO, velocity_km_s: Vec3::ZERO, frame: SPK_STATE_FRAME_ICRF });
-        }
-        let mut visited: BTreeSet<i32> = BTreeSet::new();
-        let mut queue: VecDeque<(i32, Vec<(usize, i32)>)> = VecDeque::new();
-        // Walk from the requested center to the target, accumulating r_next/current; the sum is
-        // the requested r_target/center.
-        queue.push_back((center, Vec::new()));
-        visited.insert(center);
-        while let Some((current, path)) = queue.pop_front() {
-            if current == target {
-                let mut position = Vec3::ZERO;
-                let mut velocity = Vec3::ZERO;
-                for (index, sign) in path {
-                    let segment = self.segments.get(index).ok_or(SpiceError::Malformed("SPK segment index out of range"))?;
-                    let state = self.evaluate(segment, et)?;
-                    let factor = f64::from(sign);
-                    position = position + state.position_km.scale(factor);
-                    velocity = velocity + state.velocity_km_s.scale(factor);
-                }
-                return Ok(SpkState { position_km: position, velocity_km_s: velocity, frame: SPK_STATE_FRAME_ICRF });
-            }
-            if path.len() >= MAX_GRAPH_DEPTH {
-                continue;
-            }
-            for (index, segment) in self.segments.iter().enumerate() {
-                if et < segment.start_et || et > segment.stop_et {
-                    continue;
-                }
-                let (next, sign) = if segment.center == current {
-                    (segment.target, 1)
-                } else if segment.target == current {
-                    (segment.center, -1)
-                } else {
-                    continue;
-                };
-                if !visited.insert(next) {
-                    continue;
-                }
-                let mut next_path = path.clone();
-                next_path.push((index, sign));
-                queue.push_back((next, next_path));
-            }
-        }
-        Err(SpiceError::NoSegment { target, center })
+        let kernels = [self];
+        SpkSet::new(&kernels).state_between(target, center, et)
     }
     pub fn state(&self, target: i32, center: i32, et: f64) -> Result<SpkState, SpiceError> {
         self.state_at(target, center, et)
@@ -1506,28 +1560,8 @@ fn tai_from_et(et: f64) -> Result<TaiSeconds, SpiceError> {
 /// from the loaded SPK graph. ET is derived from TAI with the time crate's TDB conversion;
 /// body-fixed attitude is reused from [`BodyFrame`].
 pub fn spk_body_state(spk: &Spk, body: BodyId, origin: Origin, tai: TaiSeconds) -> Result<BodyState, SpiceError> {
-    if origin != Origin::Ssb {
-        return Err(SpiceError::Unsupported("spk_body_state supports only the SSB origin"));
-    }
-    if !tai.0.is_finite() {
-        return Err(SpiceError::Malformed("non-finite TAI time"));
-    }
-    let tdb = tdb_from_tai(tai).map_err(|_| SpiceError::Malformed("TAI time is out of range"))?;
-    let et = tdb.0 - J2000_TDB_OFFSET_SECONDS;
-    let relative = spk.state_between(body.naif_id(), 0, et)?;
-    let rotation = BodyFrame::body_fixed(body)
-        .rotation_from_icrf(tai)
-        .map_err(|_| SpiceError::Unsupported("body-fixed attitude is unavailable for this body"))?;
-    let rate = body_rotation_rate_rad_s(body).unwrap_or(0.0);
-    Ok(BodyState {
-        body,
-        origin,
-        position_icrf_km: relative.position_km,
-        velocity_icrf_km_s: relative.velocity_km_s,
-        attitude_icrf_to_body: quat_from_rotation(rotation),
-        angular_velocity_body_rad_s: Vec3::new(0.0, 0.0, rate),
-        parent_chain: body.chain(),
-    })
+    let kernels = [spk];
+    SpkSet::new(&kernels).body_state(body, origin, tai)
 }
 /// Rotate a J2000 (SPK frame 1) state into ICRF using the frames crate. Velocity is a free
 /// vector under the same rotation; there is no origin translation.
@@ -1811,6 +1845,53 @@ mod tests {
         let au = state.position_icrf_km.norm() / 149_597_870.7;
         assert!((0.97..1.03).contains(&au), "Earth-SSB distance = {au} AU");
         assert!(state.velocity_icrf_km_s.norm().is_finite());
+    }
+    #[test]
+    fn spk_set_composes_across_kernels_and_enforces_depth() {
+        let a = Spk::parse(build_spk_graph(&[(399, 301, 1000.0, 0.0, 0.0)])).unwrap();
+        let b = Spk::parse(build_spk_graph(&[(301, 0, 500.0, 0.0, 0.0)])).unwrap();
+        let kernels = [&a, &b];
+        let set = SpkSet::new(&kernels);
+        let handle = |value: f64| {
+            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), tai_from_et(0.0).unwrap(), &Eop::default()).unwrap()
+        };
+        assert!((set.state_between(399, 301, 0.0).unwrap().position_km - handle(1000.0)).norm() < 1e-9);
+        assert!((set.state_between(399, 0, 0.0).unwrap().position_km - handle(1500.0)).norm() < 1e-9);
+        assert!((set.state_between(0, 399, 0.0).unwrap().position_km - handle(-1500.0)).norm() < 1e-9);
+        assert!(matches!(set.state_between(999, 0, 0.0), Err(SpiceError::NoSegment { .. })));
+        assert!(matches!(a.state_between(399, 0, 0.0), Err(SpiceError::NoSegment { .. })));
+        assert!(set.body_state(BodyId::Earth, Origin::Geocentric, TaiSeconds(800_000_000.0)).is_err());
+
+        let left =
+            Spk::parse(build_spk_graph(&[(1, 2, 1.0, 0.0, 0.0), (2, 3, 1.0, 0.0, 0.0), (3, 4, 1.0, 0.0, 0.0), (4, 5, 1.0, 0.0, 0.0)])).unwrap();
+        let right =
+            Spk::parse(build_spk_graph(&[(5, 6, 1.0, 0.0, 0.0), (6, 7, 1.0, 0.0, 0.0), (7, 8, 1.0, 0.0, 0.0), (8, 9, 1.0, 0.0, 0.0)])).unwrap();
+        let depth_ok = [&left, &right];
+        assert!((SpkSet::new(&depth_ok).state_between(1, 9, 0.0).unwrap().position_km.norm() - 8.0).abs() < 1e-9);
+        let deeper = Spk::parse(build_spk_graph(&[(9, 10, 1.0, 0.0, 0.0)])).unwrap();
+        let depth_too_deep = [&left, &right, &deeper];
+        assert!(matches!(SpkSet::new(&depth_too_deep).state_between(1, 10, 0.0), Err(SpiceError::NoSegment { .. })));
+    }
+
+    #[test]
+    #[ignore = "requires local kernels/naif/de440s.bsp and kernels/naif/jup365.bsp"]
+    fn local_de440s_and_jup365_cross_kernel_smoke() {
+        let earth_path = Path::new("kernels/naif/de440s.bsp");
+        let jupiter_path = Path::new("kernels/naif/jup365.bsp");
+        if !earth_path.exists() || !jupiter_path.exists() {
+            return;
+        }
+        let earth = Spk::from_path(earth_path).unwrap();
+        let jupiter = Spk::from_path(jupiter_path).unwrap();
+        let kernels = [&earth, &jupiter];
+        let set = SpkSet::new(&kernels);
+        let tai = TaiSeconds(800_000_000.0);
+        let earth_ssb = set.body_state(BodyId::Earth, Origin::Ssb, tai).unwrap();
+        let au = earth_ssb.position_icrf_km.norm() / 149_597_870.7;
+        assert!((0.97..1.03).contains(&au), "Earth-SSB distance = {au} AU");
+        let et = tdb_from_tai(tai).unwrap().0 - J2000_TDB_OFFSET_SECONDS;
+        let jupiter_ssb = set.state_between(599, 0, et).or_else(|_| set.state_between(5, 0, et)).unwrap();
+        assert!(jupiter_ssb.position_km.norm() > 3.0 * 149_597_870.7);
     }
     #[test]
     fn spk_j2000_frames_are_rotated_to_icrf_and_other_frames_rejected() {
