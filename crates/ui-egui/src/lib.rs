@@ -227,6 +227,7 @@ impl Language {
             "reset_camera" => ("Reset camera", "重置相机"),
             "frame_selected" => ("Frame selected", "聚焦选中"),
             "zoom_out" => ("Zoom -", "缩小"),
+            "objects" => ("Objects", "对象"),
             "body_sun_system" => ("Sun · Solar System", "太阳 · 太阳系"),
             "zoom_in" => ("Zoom +", "放大"),
             "body" => ("Body", "中心天体"),
@@ -2296,7 +2297,19 @@ impl StkApp {
             painter.circle_filled(center, point.radius, color);
             painter.circle_stroke(center, point.radius + 1.5, Stroke::new(1.0, Color32::from_rgb(235, 245, 255)));
         }
+        let selected_position = self.selected.as_deref().and_then(|name| match self.view {
+            View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
+            View::Map => map_object_position(scenario, name, engine.minutes, width, height),
+        });
         for label in &scene.labels {
+            if let (Some(name), Some((sx, sy))) = (self.selected.as_deref(), selected_position) {
+                if label.text == name {
+                    painter.line_segment(
+                        [egui::pos2(rect.min.x + label.x, rect.min.y + label.y), egui::pos2(rect.min.x + sx, rect.min.y + sy)],
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 210, 225, 120)),
+                    );
+                }
+            }
             painter.text(
                 egui::pos2(rect.min.x + label.x, rect.min.y + label.y),
                 Align2::LEFT_BOTTOM,
@@ -3370,6 +3383,20 @@ impl StkApp {
                     let status = if self.status.is_empty() { self.language.t("status").to_string() } else { self.status.clone() };
                     ui.colored_label(Color32::from_rgb(150, 180, 200), status);
                     ui.separator();
+                    if let Ok(engine) = self.engine.lock() {
+                        if let Some(scenario) = &engine.scenario {
+                            ui.label(format!(
+                                "{}: {}",
+                                self.language.t("objects"),
+                                scenario.satellites.len() + scenario.facilities.len() + scenario.targets.len() + scenario.sensors.len()
+                            ));
+                            ui.separator();
+                        }
+                    }
+                    if let Some(selected) = &self.selected {
+                        ui.label(format!("{}: {selected}", self.language.t("selected_label")));
+                        ui.separator();
+                    }
                     ui.label(self.language.t("command_hint"));
                     ui.separator();
                     if ui.button(self.language.t("shortcuts")).clicked() {
