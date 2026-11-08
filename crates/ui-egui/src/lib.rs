@@ -711,6 +711,7 @@ pub enum CreateKind {
 }
 
 pub const CREATE_DIALOG_MIN_WIDTH: f32 = 640.0;
+pub const DELETE_CONFIRM_WIDTH: f32 = 420.0;
 
 #[derive(Clone, Debug)]
 pub struct CreateDialog {
@@ -873,6 +874,8 @@ pub struct StkApp {
     pending_object: Option<ObjectAction>,
     pending_file: Option<PendingFile>,
     confirm_discard: Option<PendingFile>,
+    confirm_delete: Option<String>,
+    delete_modal_rect: Option<egui::Rect>,
     hidden: std::collections::HashSet<String>,
     dirty: bool,
     shortcuts_open: bool,
@@ -1001,6 +1004,8 @@ impl StkApp {
             pending_object: None,
             pending_file: None,
             confirm_discard: None,
+            confirm_delete: None,
+            delete_modal_rect: None,
             hidden: std::collections::HashSet::new(),
             dirty: false,
             shortcuts_open: false,
@@ -1045,6 +1050,10 @@ impl StkApp {
                     app.create_dialog = Some(dialog);
                 }
                 "file-menu" => app.force_file_menu = true,
+                "delete-confirm" => {
+                    app.select_first_satellite();
+                    app.confirm_delete = app.selected.clone();
+                }
                 "create-mars-satellite" => {
                     let mut dialog = CreateDialog::new(CreateKind::Satellite);
                     dialog.name = "MARS-NEW".to_string();
@@ -2651,6 +2660,30 @@ impl StkApp {
         self.pending_object = Some(action);
     }
 
+    fn confirm_delete_object(&mut self) {
+        let Some(name) = self.confirm_delete.take() else {
+            return;
+        };
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("object.delete", &json!({"name": name})) {
+            Ok(_) => {
+                self.dirty = true;
+                if self.selected.as_deref() == Some(name.as_str()) {
+                    self.selected = None;
+                }
+                self.hidden.remove(&name);
+                self.status = format!("{} {}", self.language.t("Delete"), name);
+            }
+            Err(err) => self.status = format!("{}: {err}", self.language.t("Delete")),
+        }
+    }
+
+    fn cancel_delete_object(&mut self) {
+        self.confirm_delete = None;
+    }
+
     fn apply_object_action(&mut self, action: ObjectAction) {
         match action {
             ObjectAction::Create(kind) => self.create_dialog = Some(CreateDialog::new(kind)),
@@ -2659,20 +2692,7 @@ impl StkApp {
                 self.rename_target = Some(name);
             }
             ObjectAction::Delete(name) => {
-                let Ok(mut engine) = self.engine.lock() else {
-                    return;
-                };
-                match engine.execute("object.delete", &json!({"name": name})) {
-                    Ok(_) => {
-                        self.dirty = true;
-                        if self.selected.as_deref() == Some(name.as_str()) {
-                            self.selected = None;
-                        }
-                        self.hidden.remove(&name);
-                        self.status = format!("{} {}", self.language.t("Delete"), name);
-                    }
-                    Err(err) => self.status = format!("{}: {err}", self.language.t("Delete")),
-                }
+                self.confirm_delete = Some(name);
             }
             ObjectAction::ToggleHidden(name) => {
                 if self.hidden.contains(&name) {
@@ -4308,6 +4328,43 @@ impl StkApp {
         }
     }
 
+    fn draw_delete_confirm(&mut self, ctx: &egui::Context) {
+        let Some(name) = self.confirm_delete.clone() else {
+            return;
+        };
+        let title = self.language.t("Delete object?").to_string();
+        let hint = self.language.t("This cannot be undone.").to_string();
+        let delete = self.language.t("Delete").to_string();
+        let cancel = self.language.t("Cancel").to_string();
+        let mut confirm = false;
+        let mut close = false;
+        let response = egui::Modal::new(egui::Id::unique("delete-confirm-modal")).show(ctx, |ui| {
+            ui.set_width(DELETE_CONFIRM_WIDTH);
+            ui.heading(title);
+            ui.add_space(4.0);
+            ui.label(hint);
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(name).strong());
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button(delete).clicked() {
+                    confirm = true;
+                }
+                if ui.button(cancel).clicked() {
+                    close = true;
+                }
+            });
+        });
+        self.delete_modal_rect = Some(response.response.rect);
+        if response.should_close() {
+            close = true;
+        }
+        if confirm {
+            self.confirm_delete_object();
+        } else if close {
+            self.cancel_delete_object();
+        }
+    }
     fn draw_confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(action) = self.confirm_discard.clone() else {
             return;
@@ -4706,6 +4763,7 @@ impl StkApp {
         self.draw_scenario_edit(&ctx);
         self.draw_satellite_edit(&ctx);
         self.draw_rename_dialog(&ctx);
+        self.draw_delete_confirm(&ctx);
         self.draw_confirm_dialog(&ctx);
         self.draw_shortcuts(&ctx);
         if self.force_file_menu {
@@ -5435,7 +5493,81 @@ Orbit determination reference text",
         app.apply_rename();
         assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC2").is_some());
         app.apply_object_action(ObjectAction::Delete("NEWFAC2".to_string()));
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC2").is_some());
+        assert_eq!(app.confirm_delete.as_deref(), Some("NEWFAC2"));
+        app.confirm_delete_object();
         assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC2").is_none());
+    }
+
+    #[test]
+    fn delete_confirm_modal_is_centered_sized_and_keeps_object() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.confirm_delete = Some("ISS (ZARYA)".to_string());
+        let ctx = egui::Context::default();
+        let screen = egui::vec2(900.0, 650.0);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+            });
+            output.textures_delta.clear();
+        }
+        let rect = app.delete_modal_rect.expect("modal rect");
+        assert!((rect.center().x - screen.x * 0.5).abs() < 2.0, "{rect:?}");
+        assert!((rect.center().y - screen.y * 0.5).abs() < 2.0, "{rect:?}");
+        assert!(rect.width() >= DELETE_CONFIRM_WIDTH - 2.0, "{rect:?}");
+        assert!(rect.min.x >= 0.0 && rect.max.x <= screen.x, "{rect:?}");
+        assert!(rect.min.y >= 0.0 && rect.max.y <= screen.y, "{rect:?}");
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("ISS (ZARYA)").is_some());
+    }
+
+    #[test]
+    fn workflow_create_edit_delete_cancel_save_open_and_recent() {
+        let stamp = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("stkcraft-workflow-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path1 = dir.join("workflow.stkcraft");
+        let path2 = dir.join("save-as.stkcraft");
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.create_dialog =
+            Some(CreateDialog { kind: CreateKind::Satellite, name: "FLOW-SAT".to_string(), ..CreateDialog::new(CreateKind::Satellite) });
+        app.apply_create_dialog();
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_some());
+        app.selected = Some("FLOW-SAT".to_string());
+        app.open_satellite_edit();
+        app.satellite_edit.as_mut().unwrap().propagator = Propagator::J2;
+        app.save_satellite_edit();
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().satellite("FLOW-SAT").is_ok());
+        app.apply_object_action(ObjectAction::Delete("FLOW-SAT".to_string()));
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_some());
+        app.cancel_delete_object();
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_some());
+        app.save_to_path(&path1);
+        assert!(path1.is_file(), "{}", app.status);
+        assert_eq!(app.recent_projects.first().map(String::as_str), Some(path1.to_string_lossy().as_ref()));
+        app.save_to_path(&path2);
+        assert!(path2.is_file(), "{}", app.status);
+        let shared2 = Arc::new(Mutex::new(Engine::new()));
+        let mut reopened = StkApp::new(Arc::clone(&shared2));
+        reopened.open_path(&path1);
+        assert!(shared2.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_some(), "{}", reopened.status);
+        assert_eq!(shared2.lock().unwrap().scenario.as_ref().unwrap().satellite("FLOW-SAT").unwrap().propagator, Propagator::J2);
+        assert!(reopened.recent_projects.iter().any(|entry| entry == &path1.to_string_lossy().to_string()));
+        reopened.open_path(&path2);
+        assert!(shared2.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_some());
+        reopened.selected = Some("FLOW-SAT".to_string());
+        reopened.apply_object_action(ObjectAction::Delete("FLOW-SAT".to_string()));
+        reopened.confirm_delete_object();
+        assert!(shared2.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_none());
+        reopened.save_to_path(&path2);
+        let shared3 = Arc::new(Mutex::new(Engine::new()));
+        let mut reopened2 = StkApp::new(Arc::clone(&shared3));
+        reopened2.open_path(&path2);
+        assert!(shared3.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_none());
+        assert!(reopened2.recent_projects.iter().any(|entry| entry == &path2.to_string_lossy().to_string()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
