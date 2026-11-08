@@ -364,7 +364,7 @@ fn m1_undo_redo_sequence() {
 }
 
 #[test]
-fn m1_save_load_v2_roundtrip_and_policy() {
+fn m2_v3_save_load_roundtrip_and_policy() {
     let harness = start();
     let path = harness.dir.join("mission.stkcraft");
     let path_text = path.to_string_lossy().to_string();
@@ -384,12 +384,12 @@ fn m1_save_load_v2_roundtrip_and_policy() {
     let saved = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text})));
     assert_eq!(saved.get("ok").and_then(Value::as_bool), Some(true), "save: {saved}");
     let saved_result = saved.get("result").expect("save result");
-    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(2));
+    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(3));
     assert_eq!(saved_result.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert!(saved_result.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(2));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(3));
     assert_eq!(document.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert_eq!(document.get("display").and_then(|d| d.get("lengthUnit")).and_then(Value::as_str), Some("mi"));
     assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(5));
@@ -460,4 +460,226 @@ fn m1_bad_params_unknown_and_unloaded_errors() {
     assert_eq!(rename_missing.get("ok").and_then(Value::as_bool), Some(false));
     let missing_param = client.send(&authed(&harness.token, 17, "object.remove", json!({})));
     assert_eq!(missing_param.get("ok").and_then(Value::as_bool), Some(false));
+}
+
+#[test]
+fn m2_body_frame_eop_and_object_state() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    let sample = client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
+    let name = sample
+        .get("result")
+        .and_then(|result| result.get("objects"))
+        .and_then(Value::as_array)
+        .and_then(|objects| objects.first())
+        .and_then(Value::as_str)
+        .expect("satellite name")
+        .to_string();
+    let response = client.send(&authed(&harness.token, 2, "scenario.info", Value::Null));
+    let info = payload(&response);
+    assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("earth"));
+    assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("icrf"));
+    assert!(info.get("eop").map(Value::is_null).unwrap_or(false), "no EOP by default: {info}");
+
+    let icrf = client.send(&authed(&harness.token, 3, "object.state", json!({"name": name, "minutes": 0.0})));
+    assert_eq!(icrf.get("ok").and_then(Value::as_bool), Some(true), "state icrf: {icrf}");
+    let icrf = payload(&icrf);
+    assert_eq!(icrf.get("frame").and_then(Value::as_str), Some("icrf"));
+    assert_eq!(icrf.get("body").and_then(Value::as_str), Some("earth"));
+    assert_eq!(icrf.get("unit").and_then(Value::as_str), Some("km"));
+    let icrf_x = icrf.get("x").and_then(Value::as_f64).expect("icrf x");
+
+    let ecef = client.send(&authed(&harness.token, 4, "object.state", json!({"name": name, "frame": "ecef", "minutes": 0.0})));
+    assert_eq!(ecef.get("ok").and_then(Value::as_bool), Some(true), "state ecef: {ecef}");
+    let ecef = payload(&ecef);
+    assert_eq!(ecef.get("frame").and_then(Value::as_str), Some("ecef"));
+    let ecef_x = ecef.get("x").and_then(Value::as_f64).expect("ecef x");
+    assert!((ecef_x - icrf_x).abs() > 1e-9, "frame transform changes the coordinates");
+
+    // ICRF, ECEF, TEME and ITRF are accepted by object.state; each returns the requested frame.
+    for frame in ["teme", "itrf"] {
+        let response = client.send(&authed(&harness.token, 10, "object.state", json!({"name": name, "frame": frame})));
+        assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "{frame}: {response}");
+        let state = payload(&response);
+        assert_eq!(state.get("frame").and_then(Value::as_str), Some(frame));
+        assert!(state.get("x").and_then(Value::as_f64).unwrap_or(0.0).is_finite(), "{frame} x is finite");
+    }
+
+    let moon = client.send(&authed(&harness.token, 20, "body.set", json!({"body": "moon"})));
+    assert_eq!(moon.get("ok").and_then(Value::as_bool), Some(true), "body.set: {moon}");
+    assert_eq!(payload(&moon).get("centralBody").and_then(Value::as_str), Some("moon"));
+    let moon_state = client.send(&authed(&harness.token, 21, "object.state", json!({"name": name, "frame": "icrf"})));
+    assert_eq!(payload(&moon_state).get("body").and_then(Value::as_str), Some("moon"));
+    let response = client.send(&authed(&harness.token, 22, "scenario.info", Value::Null));
+    let info = payload(&response);
+    assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
+
+    let sun = client.send(&authed(&harness.token, 23, "body.set", json!({"centralBody": "sun"})));
+    assert_eq!(payload(&sun).get("centralBody").and_then(Value::as_str), Some("sun"));
+    let bad_body = client.send(&authed(&harness.token, 24, "body.set", json!({"body": "mars"})));
+    assert_eq!(bad_body.get("ok").and_then(Value::as_bool), Some(false));
+    assert!(bad_body.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("body"));
+
+    let ecef_display = client.send(&authed(&harness.token, 30, "frame.set", json!({"displayFrame": "ecef"})));
+    assert_eq!(payload(&ecef_display).get("displayFrame").and_then(Value::as_str), Some("ecef"));
+    let default_frame = client.send(&authed(&harness.token, 31, "object.state", json!({"name": name})));
+    assert_eq!(payload(&default_frame).get("frame").and_then(Value::as_str), Some("ecef"), "state uses the display frame");
+    let teme_display = client.send(&authed(&harness.token, 33, "frame.set", json!({"frame": "teme"})));
+    assert_eq!(payload(&teme_display).get("displayFrame").and_then(Value::as_str), Some("teme"));
+    let teme_state = client.send(&authed(&harness.token, 34, "object.state", json!({"name": name})));
+    assert_eq!(payload(&teme_state).get("frame").and_then(Value::as_str), Some("teme"), "default state frame follows the display frame");
+    let bad_frame = client.send(&authed(&harness.token, 32, "frame.set", json!({"frame": "not-a-frame"})));
+    assert_eq!(bad_frame.get("ok").and_then(Value::as_bool), Some(false));
+    assert!(bad_frame.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("frame"));
+
+    let eop = client.send(&authed(&harness.token, 40, "eop.set", json!({"ut1MinusUtcS": -0.25, "xpArcsec": 0.12, "ypArcsec": -0.08})));
+    assert_eq!(eop.get("ok").and_then(Value::as_bool), Some(true), "eop.set: {eop}");
+    let eop_result = payload(&eop).get("eop").expect("eop payload");
+    assert_eq!(eop_result.get("ut1MinusUtcS").and_then(Value::as_f64), Some(-0.25));
+    assert_eq!(eop_result.get("xpArcsec").and_then(Value::as_f64), Some(0.12));
+    let response = client.send(&authed(&harness.token, 41, "scenario.info", Value::Null));
+    let info = payload(&response);
+    assert_eq!(info.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.25));
+    let with_eop = client.send(&authed(&harness.token, 42, "object.state", json!({"name": name, "frame": "ecef"})));
+    assert_eq!(with_eop.get("ok").and_then(Value::as_bool), Some(true));
+
+    let bad_ut1 = client.send(&authed(&harness.token, 43, "eop.set", json!({"ut1MinusUtcS": 12.0})));
+    assert_eq!(bad_ut1.get("ok").and_then(Value::as_bool), Some(false));
+    assert!(bad_ut1.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("UT1-UTC"));
+    let bad_xp = client.send(&authed(&harness.token, 44, "eop.set", json!({"xpArcsec": 3.0})));
+    assert_eq!(bad_xp.get("ok").and_then(Value::as_bool), Some(false));
+
+    client.send(&authed(&harness.token, 50, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
+    let response = client.send(&authed(&harness.token, 51, "object.state", json!({"name": "STATION", "frame": "ecef"})));
+    let facility = payload(&response);
+    let radius = (facility.get("x").and_then(Value::as_f64).unwrap_or(0.0).powi(2)
+        + facility.get("y").and_then(Value::as_f64).unwrap_or(0.0).powi(2)
+        + facility.get("z").and_then(Value::as_f64).unwrap_or(0.0).powi(2))
+    .sqrt();
+    assert!((radius - (6_378.137 + 0.5)).abs() < 5.0, "facility radius {radius}");
+
+    client.send(&authed(
+        &harness.token,
+        52,
+        "object.create.sensor",
+        json!({"name": "SENSOR", "parent": "STATION", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}),
+    ));
+    let sensor = client.send(&authed(&harness.token, 53, "object.state", json!({"name": "SENSOR"})));
+    assert_eq!(sensor.get("ok").and_then(Value::as_bool), Some(false));
+    assert!(sensor.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("no state"));
+
+    let unknown = client.send(&authed(&harness.token, 54, "object.state", json!({"name": "NOPE"})));
+    assert_eq!(unknown.get("ok").and_then(Value::as_bool), Some(false));
+    assert!(unknown.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("unknown object"));
+}
+
+#[test]
+fn m2_v3_save_load_and_v1_v2_migrations() {
+    let harness = start();
+    let path = harness.dir.join("m2.stkcraft");
+    let path_text = path.to_string_lossy().to_string();
+    let mut client = Client::open(harness.server.port);
+    let response = client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
+    let sample = payload(&response);
+    let epoch_tai = sample.get("epochTai").and_then(Value::as_f64).expect("epochTai");
+    let policy_id = sample.get("policyId").and_then(Value::as_str).expect("policyId").to_string();
+    client.send(&authed(&harness.token, 2, "body.set", json!({"body": "moon"})));
+    client.send(&authed(&harness.token, 3, "frame.set", json!({"frame": "ecef"})));
+    client.send(&authed(&harness.token, 4, "eop.set", json!({"ut1MinusUtcS": -0.2, "xpArcsec": 0.1, "ypArcsec": -0.05})));
+
+    let response = client.send(&authed(&harness.token, 5, "scenario.save", json!({"path": path_text})));
+
+    let saved = payload(&response).clone();
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    assert_eq!(saved.get("centralBody").and_then(Value::as_str), Some("moon"));
+    assert_eq!(saved.get("displayFrame").and_then(Value::as_str), Some("ecef"));
+    assert_eq!(saved.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
+
+    let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    assert_eq!(document.get("centralBody").and_then(Value::as_str), Some("moon"));
+    assert_eq!(document.get("displayFrame").and_then(Value::as_str), Some("ecef"));
+
+    client.send(&authed(&harness.token, 6, "body.set", json!({"body": "earth"})));
+    client.send(&authed(&harness.token, 7, "frame.set", json!({"frame": "icrf"})));
+    let response = client.send(&authed(&harness.token, 8, "scenario.load", json!({"path": path_text})));
+    let loaded = payload(&response);
+    assert_eq!(loaded.get("centralBody").and_then(Value::as_str), Some("moon"));
+    assert_eq!(loaded.get("displayFrame").and_then(Value::as_str), Some("ecef"));
+    assert_eq!(loaded.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
+
+    // v2 (M1) fixture: no centralBody/displayFrame/EOP, migrated with defaults.
+    let v2 = json!({
+        "schemaVersion": 2,
+        "name": "legacy v2",
+        "epochTai": epoch_tai,
+        "startTai": epoch_tai,
+        "stopTai": epoch_tai + 86_400.0 * 7.0,
+        "policyId": policy_id,
+        "policyVersion": 1,
+        "display": {"lengthUnit": "km", "timeFormat": "iso"},
+        "objects": [{
+            "kind": "satellite",
+            "name": "ISS (ZARYA)",
+            "color": [80, 200, 255],
+            "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"]
+        }]
+    });
+    let v2_path = harness.dir.join("legacy-v2.stkcraft");
+    std::fs::write(&v2_path, serde_json::to_vec(&v2).expect("v2 json")).expect("write v2");
+    let response = client.send(&authed(&harness.token, 9, "scenario.load", json!({"path": v2_path.to_string_lossy()})));
+    let migrated = payload(&response);
+    assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
+    assert_eq!(migrated.get("displayFrame").and_then(Value::as_str), Some("icrf"));
+    assert!(migrated.get("eop").map(Value::is_null).unwrap_or(false));
+    assert_eq!(object_count(migrated), 1);
+
+    // v1 (M0) fixture: satellites only, migrated with defaults.
+    let v1 = json!({
+        "schemaVersion": 1,
+        "name": "legacy v1",
+        "epochTai": epoch_tai,
+        "startTai": epoch_tai,
+        "stopTai": epoch_tai + 86_400.0 * 7.0,
+        "satellites": [{
+            "name": "ISS (ZARYA)",
+            "color": [80, 200, 255],
+            "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"]
+        }]
+    });
+    let v1_path = harness.dir.join("legacy-v1.stkcraft");
+    std::fs::write(&v1_path, serde_json::to_vec(&v1).expect("v1 json")).expect("write v1");
+    let response = client.send(&authed(&harness.token, 10, "scenario.load", json!({"path": v1_path.to_string_lossy()})));
+    let migrated = payload(&response);
+    assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
+    assert_eq!(migrated.get("displayFrame").and_then(Value::as_str), Some("icrf"));
+    assert_eq!(object_count(migrated), 1);
+}
+
+#[test]
+fn m2_errors_for_unknown_body_frame_and_state() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    for (index, (method, params)) in [
+        ("body.set", json!({"body": "earth"})),
+        ("frame.set", json!({"frame": "icrf"})),
+        ("eop.set", json!({"ut1MinusUtcS": 0.0})),
+        ("object.state", json!({"name": "ISS (ZARYA)"})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let response = client.send(&authed(&harness.token, index as u64 + 1, method, params));
+        assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false), "{method} without scenario");
+        assert_eq!(response.get("error").and_then(|e| e.get("code")).and_then(Value::as_str), Some("command_failed"));
+    }
+    client.send(&authed(&harness.token, 10, "scenario.sample", Value::Null));
+    let missing_body = client.send(&authed(&harness.token, 11, "body.set", json!({})));
+    assert_eq!(missing_body.get("ok").and_then(Value::as_bool), Some(false));
+    let missing_frame = client.send(&authed(&harness.token, 12, "frame.set", json!({})));
+    assert_eq!(missing_frame.get("ok").and_then(Value::as_bool), Some(false));
+    let bad_eop = client.send(&authed(&harness.token, 13, "eop.set", json!({"ut1MinusUtcS": "x"})));
+    assert_eq!(bad_eop.get("ok").and_then(Value::as_bool), Some(false));
+    let missing_name = client.send(&authed(&harness.token, 14, "object.state", json!({})));
+    assert_eq!(missing_name.get("ok").and_then(Value::as_bool), Some(false));
 }

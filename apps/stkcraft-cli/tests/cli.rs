@@ -35,7 +35,9 @@ fn info_prints_version_commands_and_mcp_status() {
     let text = stdout(&output);
     assert!(text.contains("STKCraft"), "info mentions STKCraft: {text}");
     assert!(text.contains("scenario.sample"), "info lists commands: {text}");
-    for command in ["object.create.facility", "edit.undo", "scenario.save", "time.format", "units.set"] {
+    for command in
+        ["object.create.facility", "edit.undo", "scenario.save", "time.format", "units.set", "body.set", "frame.set", "eop.set", "object.state"]
+    {
         assert!(text.contains(command), "info lists {command}: {text}");
     }
 }
@@ -125,7 +127,7 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
     assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
 
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(2));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
     assert!(saved.get("policyId").and_then(Value::as_str).is_some());
 
     let list: Value = serde_json::from_str(lines[8]).expect("list json");
@@ -154,4 +156,42 @@ fn run_script_reports_the_failing_line_number() {
     let error = stderr(&output);
     assert!(error.contains("line 2"), "mentions the failing line: {error}");
     assert!(error.contains("object.create.facility"), "mentions the command: {error}");
+}
+
+#[test]
+fn m2_workflow_body_frame_eop_state_save_load_info() {
+    let path = temp_path("m2-workflow.stkcraft");
+    let path_text = path.to_string_lossy().to_string();
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "body.set", "params": {"body": "moon"}}),
+        serde_json::json!({"method": "frame.set", "params": {"frame": "ecef"}}),
+        serde_json::json!({"method": "eop.set", "params": {"ut1MinusUtcS": -0.2, "xpArcsec": 0.1, "ypArcsec": -0.05}}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "minutes": 0.0}}),
+        serde_json::json!({"method": "scenario.save", "params": {"path": path_text}}),
+        serde_json::json!({"method": "scenario.load", "params": {"path": path_text}}),
+        serde_json::json!({"method": "scenario.info"}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "m2 workflow failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
+
+    let body: Value = serde_json::from_str(lines[1]).expect("body json");
+    assert_eq!(body.get("centralBody").and_then(Value::as_str), Some("moon"));
+    let frame: Value = serde_json::from_str(lines[2]).expect("frame json");
+    assert_eq!(frame.get("displayFrame").and_then(Value::as_str), Some("ecef"));
+    let eop: Value = serde_json::from_str(lines[3]).expect("eop json");
+    assert_eq!(eop.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
+    let state: Value = serde_json::from_str(lines[4]).expect("state json");
+    assert_eq!(state.get("frame").and_then(Value::as_str), Some("ecef"));
+    assert_eq!(state.get("body").and_then(Value::as_str), Some("moon"));
+    let saved: Value = serde_json::from_str(lines[5]).expect("save json");
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
+    let info: Value = serde_json::from_str(lines[7]).expect("info json");
+    assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
+    assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("ecef"));
+    assert_eq!(info.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 }

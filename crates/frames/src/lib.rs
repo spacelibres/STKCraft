@@ -1,30 +1,412 @@
-//! Reference frames. Internal state is ICRF; Earth-fixed rotation is a GMST approximation at M0.
+//! Reference frames and Earth orientation. Internal state is ICRF. M2 adds the IAU 2006
+//! precession and a truncated IAU 2000A nutation (arcsecond target), EOP-driven ITRF, TEME,
+//! and local NED/ENU helpers. Algorithms are written from public equations; no GPL code copied.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+use std::fmt;
 use stkcraft_math::{Mat3, Vec3};
-use stkcraft_time::TaiSeconds;
+use stkcraft_time::{TaiSeconds, tai_minus_utc, utc_date, utc_from_tai};
 
 pub const EARTH_ROTATION_RAD_S: f64 = 7.292_115_0e-5;
+pub const J2000_JD: f64 = 2_451_545.0;
+/// Julian Date of TaiSeconds(0) (2000-01-01T00:00:00 UTC).
+const JD_AT_TAI_ZERO: f64 = 2_451_544.5;
+const TAU: f64 = std::f64::consts::TAU;
+const ARCSEC_TO_RAD: f64 = std::f64::consts::PI / (180.0 * 3600.0);
+const TT_MINUS_TAI: f64 = stkcraft_time::TT_MINUS_TAI_SECONDS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frame {
     Icrf,
+    J2000,
+    Gcrf,
     Ecef,
+    Itrf,
+    Fixed,
+    Tod,
+    Mod,
+    Teme,
+    Ned,
+    Enu,
 }
 
-/// Greenwich mean sidereal time (radians) since J2000, linear approximation for M0.
+impl Frame {
+    pub fn parse(text: &str) -> Result<Self, FrameError> {
+        let normalized = text.trim().to_ascii_lowercase();
+        match normalized.as_str() {
+            "icrf" => Ok(Self::Icrf),
+            "j2000" => Ok(Self::J2000),
+            "gcrf" => Ok(Self::Gcrf),
+            "ecef" | "ecf" => Ok(Self::Ecef),
+            "itrf" => Ok(Self::Itrf),
+            "fixed" => Ok(Self::Fixed),
+            "tod" | "trueofdate" => Ok(Self::Tod),
+            "mod" | "meanofdate" => Ok(Self::Mod),
+            "teme" => Ok(Self::Teme),
+            "ned" => Ok(Self::Ned),
+            "enu" => Ok(Self::Enu),
+            _ => Err(FrameError::UnknownFrame(text.to_string())),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Icrf => "icrf",
+            Self::J2000 => "j2000",
+            Self::Gcrf => "gcrf",
+            Self::Ecef => "ecef",
+            Self::Itrf => "itrf",
+            Self::Fixed => "fixed",
+            Self::Tod => "tod",
+            Self::Mod => "mod",
+            Self::Teme => "teme",
+            Self::Ned => "ned",
+            Self::Enu => "enu",
+        }
+    }
+
+    pub fn is_local(self) -> bool {
+        matches!(self, Self::Ned | Self::Enu)
+    }
+
+    pub fn is_earth_fixed(self) -> bool {
+        matches!(self, Self::Ecef | Self::Itrf | Self::Fixed)
+    }
+}
+
+#[derive(Debug)]
+pub enum FrameError {
+    UnknownFrame(String),
+    NonFinite,
+    TimeOutOfRange,
+    InvalidEop(&'static str),
+    MissingObserver,
+}
+
+impl fmt::Display for FrameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownFrame(name) => write!(f, "unknown frame {name}"),
+            Self::NonFinite => f.write_str("non-finite input"),
+            Self::TimeOutOfRange => f.write_str("time is out of range"),
+            Self::InvalidEop(what) => write!(f, "invalid EOP value: {what}"),
+            Self::MissingObserver => f.write_str("local NED/ENU transform needs an observer site"),
+        }
+    }
+}
+
+impl std::error::Error for FrameError {}
+
+/// Earth orientation parameters at one instant (all values finite, validated before use).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Eop {
+    pub ut1_minus_utc_s: f64,
+    pub xp_arcsec: f64,
+    pub yp_arcsec: f64,
+    pub source: String,
+    pub version: String,
+}
+
+impl Default for Eop {
+    fn default() -> Self {
+        Self { ut1_minus_utc_s: 0.0, xp_arcsec: 0.0, yp_arcsec: 0.0, source: "none".to_string(), version: "0".to_string() }
+    }
+}
+
+impl Eop {
+    pub fn validate(&self) -> Result<(), FrameError> {
+        if !self.ut1_minus_utc_s.is_finite() || !self.xp_arcsec.is_finite() || !self.yp_arcsec.is_finite() {
+            return Err(FrameError::InvalidEop("non-finite value"));
+        }
+        if self.ut1_minus_utc_s.abs() > 10.0 {
+            return Err(FrameError::InvalidEop("UT1-UTC out of range"));
+        }
+        if self.xp_arcsec.abs() > 2.0 || self.yp_arcsec.abs() > 2.0 {
+            return Err(FrameError::InvalidEop("polar motion out of range"));
+        }
+        Ok(())
+    }
+
+    /// Parse a tolerant subset of IERS finals/C04 text. Two line forms are accepted:
+    /// YYYY MM DD xp_arcsec yp_arcsec ut1_minus_utc_s, and the finals-like
+    /// YY MM DD MJD I|P xp yp ut1. Header/comment lines are skipped; bad values are errors.
+    pub fn parse_iers(text: &str) -> Result<Vec<EopEntry>, FrameError> {
+        let mut entries = Vec::new();
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with("---") || line.starts_with("Year") {
+                continue;
+            }
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let entry = if tokens.len() >= 8 && (tokens[4] == "I" || tokens[4] == "P") {
+                let year = parse_year(tokens[0])?;
+                let month = parse_int(tokens[1], "month")?;
+                let day = parse_int(tokens[2], "day")?;
+                let mjd = parse_f64(tokens[3], "MJD")?;
+                let xp = parse_f64(tokens[5], "xp")?;
+                let yp = parse_f64(tokens[6], "yp")?;
+                let ut1 = parse_f64(tokens[7], "UT1-UTC")?;
+                validate_entry(mjd, year, month, day, xp, yp, ut1)?;
+                EopEntry { mjd, xp_arcsec: xp, yp_arcsec: yp, ut1_minus_utc_s: ut1 }
+            } else if tokens.len() >= 6 {
+                let year = parse_year(tokens[0])?;
+                let month = parse_int(tokens[1], "month")?;
+                let day = parse_int(tokens[2], "day")?;
+                let xp = parse_f64(tokens[3], "xp")?;
+                let yp = parse_f64(tokens[4], "yp")?;
+                let ut1 = parse_f64(tokens[5], "UT1-UTC")?;
+                let mjd = date_to_mjd(year, month, day)?;
+                validate_entry(mjd, year, month, day, xp, yp, ut1)?;
+                EopEntry { mjd, xp_arcsec: xp, yp_arcsec: yp, ut1_minus_utc_s: ut1 }
+            } else {
+                continue;
+            };
+            entries.push(entry);
+        }
+        if entries.is_empty() {
+            return Err(FrameError::InvalidEop("no EOP entries"));
+        }
+        Ok(entries)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EopEntry {
+    pub mjd: f64,
+    pub ut1_minus_utc_s: f64,
+    pub xp_arcsec: f64,
+    pub yp_arcsec: f64,
+}
+
+impl EopEntry {
+    pub fn to_eop(self, source: &str, version: &str) -> Eop {
+        Eop {
+            ut1_minus_utc_s: self.ut1_minus_utc_s,
+            xp_arcsec: self.xp_arcsec,
+            yp_arcsec: self.yp_arcsec,
+            source: source.to_string(),
+            version: version.to_string(),
+        }
+    }
+}
+
+fn parse_f64(token: &str, what: &'static str) -> Result<f64, FrameError> {
+    let value = token.parse::<f64>().map_err(|_| FrameError::InvalidEop(what))?;
+    if value.is_finite() { Ok(value) } else { Err(FrameError::InvalidEop(what)) }
+}
+
+fn parse_int(token: &str, what: &'static str) -> Result<i32, FrameError> {
+    token.parse::<i32>().map_err(|_| FrameError::InvalidEop(what))
+}
+
+fn parse_year(token: &str) -> Result<i32, FrameError> {
+    let year = parse_int(token, "year")?;
+    Ok(if year < 100 { if year >= 57 { 1900 + year } else { 2000 + year } } else { year })
+}
+
+fn date_to_mjd(year: i32, month: i32, day: i32) -> Result<f64, FrameError> {
+    if !(1960..=2100).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Err(FrameError::InvalidEop("date out of range"));
+    }
+    let month = u32::try_from(month).map_err(|_| FrameError::InvalidEop("month"))?;
+    let day = u32::try_from(day).map_err(|_| FrameError::InvalidEop("day"))?;
+    let dt = utc_date(year, month, day).map_err(|_| FrameError::InvalidEop("date"))?;
+    Ok(dt.timestamp() as f64 / 86_400.0 + 40_587.0)
+}
+
+fn validate_entry(mjd: f64, year: i32, month: i32, day: i32, xp: f64, yp: f64, ut1: f64) -> Result<(), FrameError> {
+    if !(1960..=2100).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Err(FrameError::InvalidEop("date out of range"));
+    }
+    if !(20_000.0..=100_000.0).contains(&mjd) {
+        return Err(FrameError::InvalidEop("MJD out of range"));
+    }
+    if xp.abs() > 2.0 || yp.abs() > 2.0 {
+        return Err(FrameError::InvalidEop("polar motion out of range"));
+    }
+    if ut1.abs() > 10.0 {
+        return Err(FrameError::InvalidEop("UT1-UTC out of range"));
+    }
+    Ok(())
+}
+
+/// UT1 expressed on the TAI seconds scale: UT1 = TAI + (UT1-UTC) - (TAI-UTC).
+pub fn tai_ut1(t: TaiSeconds, eop: &Eop) -> Result<TaiSeconds, FrameError> {
+    eop.validate()?;
+    if !t.0.is_finite() {
+        return Err(FrameError::NonFinite);
+    }
+    let dt = utc_from_tai(t).map_err(|_| FrameError::TimeOutOfRange)?;
+    let tai_utc = f64::from(tai_minus_utc(dt.timestamp()));
+    Ok(TaiSeconds(t.0 - tai_utc + eop.ut1_minus_utc_s))
+}
+
+// ---------- GMST / GAST ----------
+
+fn gmst_from_jd_ut1(jd_ut1: f64) -> f64 {
+    let t = (jd_ut1 - J2000_JD) / 36_525.0;
+    let degrees = 280.460_618_37 + 360.985_647_366_29 * (jd_ut1 - J2000_JD) + 0.000_387_933 * t * t - t * t * t / 38_710_000.0;
+    degrees.to_radians().rem_euclid(TAU)
+}
+
+/// Greenwich mean sidereal time (rad). Kept as a convenience: it treats the TAI value as UT1;
+/// prefer gast(t, eop) when EOP is available.
 pub fn gmst(t: TaiSeconds) -> f64 {
-    let days = t.0 / 86_400.0;
-    let turns = 0.779_057_273_7 + 1.002_737_811_911_354_5 * days;
-    turns.rem_euclid(1.0) * std::f64::consts::TAU
+    gmst_from_jd_ut1(JD_AT_TAI_ZERO + t.0 / 86_400.0)
 }
 
-pub fn icrf_to_ecef(p: Vec3, t: TaiSeconds) -> Vec3 {
-    Mat3::rot_z(-gmst(t)).mul_vec(p)
+pub fn gast(t: TaiSeconds, eop: &Eop) -> Result<f64, FrameError> {
+    let ut1 = tai_ut1(t, eop)?;
+    Ok((gmst_from_jd_ut1(JD_AT_TAI_ZERO + ut1.0 / 86_400.0) + equation_of_equinoxes(t)).rem_euclid(TAU))
 }
-pub fn ecef_to_icrf(p: Vec3, t: TaiSeconds) -> Vec3 {
-    Mat3::rot_z(gmst(t)).mul_vec(p)
+
+fn centuries_tt(t: TaiSeconds) -> f64 {
+    (t.0 + TT_MINUS_TAI - 43_200.0) / (86_400.0 * 36_525.0)
+}
+
+fn mean_obliquity_rad(t: TaiSeconds) -> f64 {
+    let tc = centuries_tt(t);
+    let arcsec = 84_381.406 - 46.836_769 * tc - 0.000_183_1 * tc * tc + 0.002_003_40 * tc.powi(3) - 0.000_000_576 * tc.powi(4);
+    arcsec * ARCSEC_TO_RAD
+}
+
+/// Truncated IAU 2000A nutation: returns (delta psi, delta epsilon) in radians.
+fn nutation_angles(t: TaiSeconds) -> (f64, f64) {
+    let tc = centuries_tt(t);
+    let omega = (125.044_52 - 1_934.136_261 * tc + 0.002_070_8 * tc * tc + tc.powi(3) / 450_000.0).to_radians();
+    let l_sun = (280.4665 + 36_000.769_8 * tc).to_radians();
+    let l_moon = (218.3165 + 481_267.881_3 * tc).to_radians();
+    let dpsi_arcsec = -17.20 * omega.sin() - 1.32 * (2.0 * l_sun).sin() - 0.23 * (2.0 * l_moon).sin() + 0.21 * (2.0 * omega).sin();
+    let deps_arcsec = 9.20 * omega.cos() + 0.57 * (2.0 * l_sun).cos() + 0.10 * (2.0 * l_moon).cos() - 0.09 * (2.0 * omega).cos();
+    (dpsi_arcsec * ARCSEC_TO_RAD, deps_arcsec * ARCSEC_TO_RAD)
+}
+
+fn equation_of_equinoxes(t: TaiSeconds) -> f64 {
+    let (dpsi, _) = nutation_angles(t);
+    dpsi * mean_obliquity_rad(t).cos()
+}
+
+fn precession_matrix(t: TaiSeconds) -> Mat3 {
+    let tc = centuries_tt(t);
+    let zeta = (2.650_545 + 2_306.083_227 * tc + 0.298_849_9 * tc * tc + 0.018_018_28 * tc.powi(3) - 0.000_005_971 * tc.powi(4)) * ARCSEC_TO_RAD;
+    let z = (-2.650_545 + 2_306.077_181 * tc + 1.092_734_8 * tc * tc + 0.018_268_37 * tc.powi(3) - 0.000_028_596 * tc.powi(4)) * ARCSEC_TO_RAD;
+    let theta = (2_004.191_903 * tc - 0.429_493_4 * tc * tc - 0.041_822_64 * tc.powi(3) - 0.000_007_089 * tc.powi(4)) * ARCSEC_TO_RAD;
+    Mat3::rot_z(-z).mul_mat(Mat3::rot_y(theta)).mul_mat(Mat3::rot_z(-zeta))
+}
+
+fn nutation_matrix(t: TaiSeconds) -> Mat3 {
+    let (dpsi, deps) = nutation_angles(t);
+    let eps0 = mean_obliquity_rad(t);
+    Mat3::rot_x(-(eps0 + deps)).mul_mat(Mat3::rot_z(-dpsi)).mul_mat(Mat3::rot_x(eps0))
+}
+
+/// J2000 (equatorial) to true equator/equinox of date.
+fn icrf_to_tod_matrix(t: TaiSeconds) -> Mat3 {
+    nutation_matrix(t).mul_mat(precession_matrix(t))
+}
+
+fn teme_to_tod_matrix(t: TaiSeconds) -> Mat3 {
+    Mat3::rot_z(equation_of_equinoxes(t))
+}
+
+fn icrf_to_itrf_matrix(t: TaiSeconds, eop: &Eop) -> Result<Mat3, FrameError> {
+    let theta = gast(t, eop)?;
+    let xp = eop.xp_arcsec * ARCSEC_TO_RAD;
+    let yp = eop.yp_arcsec * ARCSEC_TO_RAD;
+    let polar = Mat3::rot_x(-yp).mul_mat(Mat3::rot_y(-xp));
+    Ok(polar.mul_mat(Mat3::rot_z(-theta)).mul_mat(icrf_to_tod_matrix(t)))
+}
+
+fn to_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, FrameError> {
+    match frame {
+        Frame::Icrf | Frame::J2000 | Frame::Gcrf => Ok(p),
+        Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.transpose().mul_vec(p)),
+        Frame::Mod => Ok(precession_matrix(t).transpose().mul_vec(p)),
+        Frame::Tod => Ok(icrf_to_tod_matrix(t).transpose().mul_vec(p)),
+        Frame::Teme => Ok(icrf_to_tod_matrix(t).transpose().mul_mat(teme_to_tod_matrix(t)).mul_vec(p)),
+        Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
+    }
+}
+
+fn from_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, FrameError> {
+    match frame {
+        Frame::Icrf | Frame::J2000 | Frame::Gcrf => Ok(p),
+        Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.mul_vec(p)),
+        Frame::Mod => Ok(precession_matrix(t).mul_vec(p)),
+        Frame::Tod => Ok(icrf_to_tod_matrix(t).mul_vec(p)),
+        Frame::Teme => Ok(icrf_to_tod_matrix(t).transpose().mul_mat(teme_to_tod_matrix(t)).transpose().mul_vec(p)),
+        Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
+    }
+}
+
+/// Transform a position between global frames at a TAI instant and EOP. NED/ENU require
+/// transform_with_site (an observer latitude/longitude).
+pub fn transform(from: Frame, to: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, FrameError> {
+    if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
+        return Err(FrameError::NonFinite);
+    }
+    eop.validate()?;
+    if from == to {
+        return Ok(p);
+    }
+    if from.is_local() || to.is_local() {
+        return Err(FrameError::MissingObserver);
+    }
+    let icrf = to_icrf(from, p, t, eop)?;
+    from_icrf(to, icrf, t, eop)
+}
+
+// ---------- local NED / ENU ----------
+
+fn ned_matrix(lat_rad: f64, lon_rad: f64) -> Mat3 {
+    let (slat, clat) = lat_rad.sin_cos();
+    let (slon, clon) = lon_rad.sin_cos();
+    Mat3 { m: [[-slat * clon, -slat * slon, clat], [-slon, clon, 0.0], [-clat * clon, -clat * slon, -slat]] }
+}
+
+fn enu_matrix(lat_rad: f64, lon_rad: f64) -> Mat3 {
+    let (slat, clat) = lat_rad.sin_cos();
+    let (slon, clon) = lon_rad.sin_cos();
+    Mat3 { m: [[-slon, clon, 0.0], [-slat * clon, -slat * slon, clat], [clat * clon, clat * slon, slat]] }
+}
+
+/// ECEF km to local NED (north, east, down) at a geodetic latitude/longitude.
+pub fn ecef_to_ned(p: Vec3, lat_rad: f64, lon_rad: f64) -> Vec3 {
+    ned_matrix(lat_rad, lon_rad).mul_vec(p)
+}
+
+pub fn ned_to_ecef(p: Vec3, lat_rad: f64, lon_rad: f64) -> Vec3 {
+    ned_matrix(lat_rad, lon_rad).transpose().mul_vec(p)
+}
+
+pub fn ecef_to_enu(p: Vec3, lat_rad: f64, lon_rad: f64) -> Vec3 {
+    enu_matrix(lat_rad, lon_rad).mul_vec(p)
+}
+
+pub fn enu_to_ecef(p: Vec3, lat_rad: f64, lon_rad: f64) -> Vec3 {
+    enu_matrix(lat_rad, lon_rad).transpose().mul_vec(p)
+}
+
+/// Transform including local NED/ENU frames; the observer site (geodetic lat/lon, rad) is required.
+pub fn transform_with_site(from: Frame, to: Frame, p: Vec3, t: TaiSeconds, eop: &Eop, lat_rad: f64, lon_rad: f64) -> Result<Vec3, FrameError> {
+    if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() || !lat_rad.is_finite() || !lon_rad.is_finite() {
+        return Err(FrameError::NonFinite);
+    }
+    eop.validate()?;
+    if from == to {
+        return Ok(p);
+    }
+    let ecef = match from {
+        Frame::Ned => ned_to_ecef(p, lat_rad, lon_rad),
+        Frame::Enu => enu_to_ecef(p, lat_rad, lon_rad),
+        _ => transform(from, Frame::Ecef, p, t, eop)?,
+    };
+    match to {
+        Frame::Ned => Ok(ecef_to_ned(ecef, lat_rad, lon_rad)),
+        Frame::Enu => Ok(ecef_to_enu(ecef, lat_rad, lon_rad)),
+        _ => transform(Frame::Ecef, to, ecef, t, eop),
+    }
 }
 
 /// Geodetic latitude/longitude/height (WGS84) to ECEF km.
@@ -62,14 +444,172 @@ pub fn ecef_to_geodetic(p: Vec3) -> (f64, f64, f64) {
     (lat, lon, h)
 }
 
+// Legacy M0 helpers, preserved as ICRF->ECEF with the GMST approximation.
+pub fn icrf_to_ecef(p: Vec3, t: TaiSeconds) -> Vec3 {
+    Mat3::rot_z(-gmst(t)).mul_vec(p)
+}
+
+pub fn ecef_to_icrf(p: Vec3, t: TaiSeconds) -> Vec3 {
+    Mat3::rot_z(gmst(t)).mul_vec(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stkcraft_math::Mat3;
+
+    fn site() -> (f64, f64) {
+        (0.6, 1.2)
+    }
 
     #[test]
-    fn gmst_is_bounded() {
-        let g = gmst(TaiSeconds(0.0));
-        assert!((0.0..std::f64::consts::TAU).contains(&g));
+    fn gmst_at_j2000_noon() {
+        // 2000-01-01T12:00 UT1: GMST = 280.46061837 deg.
+        let g = gmst(TaiSeconds(43_200.0));
+        let expected = 280.460_618_37_f64.to_radians();
+        assert!((g - expected).abs() < 1e-9, "gmst={g} expected={expected}");
+    }
+
+    #[test]
+    fn frames_parse_and_print() {
+        for (text, frame) in [
+            ("icrf", Frame::Icrf),
+            ("J2000", Frame::J2000),
+            ("gcrf", Frame::Gcrf),
+            ("ecef", Frame::Ecef),
+            ("itrf", Frame::Itrf),
+            ("fixed", Frame::Fixed),
+            ("tod", Frame::Tod),
+            ("mod", Frame::Mod),
+            ("teme", Frame::Teme),
+            ("ned", Frame::Ned),
+            ("enu", Frame::Enu),
+        ] {
+            assert_eq!(Frame::parse(text).unwrap(), frame);
+            assert_eq!(Frame::parse(frame.as_str()).unwrap(), frame);
+        }
+        assert!(matches!(Frame::parse("bogus"), Err(FrameError::UnknownFrame(_))));
+    }
+
+    #[test]
+    fn j2000_and_icrf_are_close() {
+        let t = TaiSeconds(800_000_000.0);
+        let v = Vec3::new(1_000.0, 2_000.0, 3_000.0);
+        let out = transform(Frame::Icrf, Frame::J2000, v, t, &Eop::default()).unwrap();
+        assert!((out - v).norm() < 1e-3);
+        let back = transform(Frame::J2000, Frame::Icrf, out, t, &Eop::default()).unwrap();
+        assert!((back - v).norm() < 1e-9);
+    }
+
+    #[test]
+    fn icrf_itrf_round_trip_with_zero_eop() {
+        let t = TaiSeconds(800_000_000.0);
+        let v = Vec3::new(7_000.0, -1_200.0, 3_400.0);
+        let eop = Eop::default();
+        let ecef = transform(Frame::Icrf, Frame::Itrf, v, t, &eop).unwrap();
+        let back = transform(Frame::Itrf, Frame::Icrf, ecef, t, &eop).unwrap();
+        assert!((back - v).norm() < 1e-9, "back={back:?} v={v:?}");
+    }
+
+    #[test]
+    fn teme_icrf_round_trip() {
+        let t = TaiSeconds(800_000_000.0);
+        let v = Vec3::new(7_000.0, -1_200.0, 3_400.0);
+        let eop = Eop::default();
+        let icrf = transform(Frame::Teme, Frame::Icrf, v, t, &eop).unwrap();
+        let back = transform(Frame::Icrf, Frame::Teme, icrf, t, &eop).unwrap();
+        assert!((back - v).norm() < 1e-9, "back={back:?} v={v:?}");
+    }
+
+    #[test]
+    fn teme_to_itrf_matches_gmst_with_zero_eop() {
+        let t = TaiSeconds(800_000_000.0);
+        let v = Vec3::new(7_000.0, -1_200.0, 3_400.0);
+        let eop = Eop::default();
+        let itrf = transform(Frame::Teme, Frame::Itrf, v, t, &eop).unwrap();
+        let ut1 = tai_ut1(t, &eop).unwrap();
+        let expected = Mat3::rot_z(-gmst(ut1)).mul_vec(v);
+        assert!((itrf - expected).norm() < 1e-9, "itrf={itrf:?} expected={expected:?}");
+    }
+
+    #[test]
+    fn tod_mod_round_trip() {
+        let t = TaiSeconds(800_000_000.0);
+        let v = Vec3::new(7_000.0, -1_200.0, 3_400.0);
+        let eop = Eop::default();
+        let tod = transform(Frame::Icrf, Frame::Tod, v, t, &eop).unwrap();
+        let back = transform(Frame::Tod, Frame::Icrf, tod, t, &eop).unwrap();
+        assert!((back - v).norm() < 1e-9);
+        let modv = transform(Frame::Icrf, Frame::Mod, v, t, &eop).unwrap();
+        let back = transform(Frame::Mod, Frame::Icrf, modv, t, &eop).unwrap();
+        assert!((back - v).norm() < 1e-9);
+        assert!((tod - modv).norm() > 0.0);
+    }
+
+    #[test]
+    fn ned_basis_vectors() {
+        let (lat, lon) = site();
+        let east_ecef = Vec3::new(-lon.sin(), lon.cos(), 0.0);
+        let ned = ecef_to_ned(east_ecef, lat, lon);
+        assert!((ned.x).abs() < 1e-12);
+        assert!((ned.y - 1.0).abs() < 1e-12);
+        assert!((ned.z).abs() < 1e-12);
+        let north_ecef = Vec3::new(-lat.sin() * lon.cos(), -lat.sin() * lon.sin(), lat.cos());
+        let ned = ecef_to_ned(north_ecef, lat, lon);
+        assert!((ned.x - 1.0).abs() < 1e-12);
+        assert!((ned.y).abs() < 1e-12);
+        assert!((ned.z).abs() < 1e-12);
+        let down_ecef = Vec3::new(-lat.cos() * lon.cos(), -lat.cos() * lon.sin(), -lat.sin());
+        let ned = ecef_to_ned(down_ecef, lat, lon);
+        assert!((ned.z - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn local_transform_and_missing_observer() {
+        let (lat, lon) = site();
+        let t = TaiSeconds(800_000_000.0);
+        let eop = Eop::default();
+        let ned = Vec3::new(1.0, 2.0, 3.0);
+        let ecef = transform_with_site(Frame::Ned, Frame::Ecef, ned, t, &eop, lat, lon).unwrap();
+        let back = transform_with_site(Frame::Ecef, Frame::Ned, ecef, t, &eop, lat, lon).unwrap();
+        assert!((back - ned).norm() < 1e-12);
+        assert!(matches!(transform(Frame::Ned, Frame::Icrf, ned, t, &eop), Err(FrameError::MissingObserver)));
+    }
+
+    #[test]
+    fn eop_default_and_tai_ut1() {
+        let eop = Eop::default();
+        eop.validate().unwrap();
+        let ut1 = tai_ut1(TaiSeconds(0.0), &eop).unwrap();
+        assert!((ut1.0 + 32.0).abs() < 1e-12, "ut1={ut1:?}");
+    }
+
+    #[test]
+    fn eop_parses_iers_lines() {
+        let text = "# header\n20 1 1 58849 I  0.1 0.2 0.3\n2026 1 1 0.1 0.2 -0.3\n";
+        let entries = Eop::parse_iers(text).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].mjd, 58_849.0);
+        assert!((entries[0].xp_arcsec - 0.1).abs() < 1e-12);
+        assert!((entries[0].ut1_minus_utc_s - 0.3).abs() < 1e-12);
+        assert!(entries[1].mjd > 50_000.0);
+    }
+
+    #[test]
+    fn eop_rejects_out_of_range_and_non_finite() {
+        assert!(Eop::parse_iers("2026 1 1 5.0 0.2 0.3").is_err());
+        assert!(Eop::parse_iers("2026 1 1 NaN 0.2 0.3").is_err());
+        assert!(Eop::parse_iers("2026 1 1 0.1 0.2 20.0").is_err());
+        assert!(Eop::parse_iers("no data").is_err());
+    }
+
+    #[test]
+    fn transform_rejects_bad_input() {
+        let eop = Eop::default();
+        assert!(matches!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(f64::NAN, 0.0, 0.0), TaiSeconds(0.0), &eop), Err(FrameError::NonFinite)));
+        let mut bad = eop.clone();
+        bad.xp_arcsec = f64::INFINITY;
+        assert!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(1.0, 0.0, 0.0), TaiSeconds(0.0), &bad).is_err());
     }
 
     #[test]

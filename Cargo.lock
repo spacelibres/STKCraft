@@ -1924,6 +1924,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stkcraft-ephem"
+version = "0.1.0"
+dependencies = [
+ "stkcraft-frames",
+ "stkcraft-math",
+ "stkcraft-time",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "stkcraft-frames"
 version = "0.1.0"
 dependencies = [
@@ -1941,6 +1951,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "stkcraft-astro",
+ "stkcraft-ephem",
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-scenario",
@@ -1955,6 +1966,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stkcraft-astro",
+ "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-time",
  "thiserror 2.0.21",

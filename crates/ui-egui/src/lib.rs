@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
-use stkcraft_render::{Camera, build_map, build_scene_with_camera, map_object_position, object_screen_position};
+use stkcraft_render::{Camera, CentralBody, DisplayFrame, build_map, build_scene_in_frame, map_object_position, object_screen_position_in_frame};
 use stkcraft_scenario::{LengthUnit, ObjectKind, ObjectRef, Scenario, TimeFormat};
 use stkcraft_time::{format_julian_date, format_mjd, format_utc, format_utcg};
 
@@ -97,6 +97,30 @@ fn kind_label(kind: ObjectKind) -> &'static str {
     }
 }
 
+fn parse_central_body(value: &str) -> Option<CentralBody> {
+    match value.to_ascii_lowercase().as_str() {
+        "earth" => Some(CentralBody::Earth),
+        "sun" => Some(CentralBody::Sun),
+        "moon" => Some(CentralBody::Moon),
+        _ => None,
+    }
+}
+
+fn parse_display_frame(value: &str) -> Option<DisplayFrame> {
+    match value.to_ascii_lowercase().as_str() {
+        "icrf" | "j2000" | "gcrf" | "tod" | "mod" => Some(match value.to_ascii_lowercase().as_str() {
+            "j2000" => DisplayFrame::J2000,
+            "gcrf" => DisplayFrame::Gcrf,
+            "tod" => DisplayFrame::Tod,
+            "mod" => DisplayFrame::Mod,
+            _ => DisplayFrame::Icrf,
+        }),
+        "itrf" | "ecef" | "fixed" => Some(DisplayFrame::Itrf),
+        "teme" => Some(DisplayFrame::Teme),
+        _ => None,
+    }
+}
+
 fn kind_color(kind: ObjectKind) -> [u8; 3] {
     match kind {
         ObjectKind::Satellite => [80, 200, 255],
@@ -115,6 +139,12 @@ pub struct StkApp {
     selected: Option<String>,
     save_path: String,
     status: String,
+    central_body: CentralBody,
+    display_frame: DisplayFrame,
+    engine_central_body: Option<String>,
+    engine_display_frame: Option<String>,
+    eop_summary: String,
+    notes: Vec<String>,
 }
 
 impl StkApp {
@@ -128,6 +158,12 @@ impl StkApp {
             selected: None,
             save_path: "stkcraft-save.stkcraft".to_string(),
             status: String::new(),
+            central_body: CentralBody::Earth,
+            display_frame: DisplayFrame::Icrf,
+            engine_central_body: None,
+            engine_display_frame: None,
+            eop_summary: "EOP: not available (M2 engine pending)".to_string(),
+            notes: Vec::new(),
         }
     }
 
@@ -229,6 +265,63 @@ impl StkApp {
         }
     }
 
+    /// Ask the engine for central body / display frame / EOP state when it exposes it.
+    fn sync_engine_display(&mut self) {
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        let Ok(info) = engine.execute("scenario.info", &Default::default()) else {
+            return;
+        };
+        if let Some(value) = info.get("centralBody").and_then(serde_json::Value::as_str) {
+            self.engine_central_body = Some(value.to_string());
+            self.central_body = parse_central_body(value).unwrap_or(self.central_body);
+        }
+        if let Some(value) = info.get("displayFrame").and_then(serde_json::Value::as_str) {
+            self.engine_display_frame = Some(value.to_string());
+            self.display_frame = parse_display_frame(value).unwrap_or(self.display_frame);
+        }
+        self.eop_summary = match info.get("eop") {
+            Some(serde_json::Value::Object(values)) => {
+                let ut1 = values.get("ut1MinusUtcS").and_then(serde_json::Value::as_f64);
+                let xp = values.get("xpArcsec").and_then(serde_json::Value::as_f64);
+                let yp = values.get("ypArcsec").and_then(serde_json::Value::as_f64);
+                match (ut1, xp, yp) {
+                    (Some(ut1), Some(xp), Some(yp)) => format!("EOP: UT1-UTC {ut1:.3} s, xp {xp:.3} as, yp {yp:.3} as"),
+                    _ => "EOP: incomplete values".to_string(),
+                }
+            }
+            Some(serde_json::Value::String(text)) => format!("EOP: {text}"),
+            _ => "EOP: default (zero) — configure with eop.set".to_string(),
+        };
+    }
+
+    /// Send body.set / frame.set to the engine; keep the local display state either way so the
+    /// view stays usable while the M2 engine commands are still landing.
+    fn apply_engine_display(&mut self) {
+        let body = self.central_body.engine_code();
+        let frame = self.display_frame.engine_code();
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        let body_result = engine
+            .execute("body.set", &serde_json::json!({"body": body}))
+            .or_else(|_| engine.execute("body.set", &serde_json::json!({"name": body})));
+        let frame_result = engine
+            .execute("frame.set", &serde_json::json!({"frame": frame}))
+            .or_else(|_| engine.execute("frame.set", &serde_json::json!({"name": frame})));
+        self.status = match (body_result, frame_result) {
+            (Ok(_), Ok(_)) => format!("Body {} · frame {}", self.central_body.as_str(), self.display_frame.as_str()),
+            (body, frame) => format!(
+                "Display-only: body.set {}{} · frame.set {}{}",
+                if body.is_ok() { "ok" } else { "unavailable" },
+                if body.is_ok() { "" } else { " (M2 engine pending)" },
+                if frame.is_ok() { "ok" } else { "unavailable" },
+                if frame.is_ok() { "" } else { " (M2 engine pending)" }
+            ),
+        };
+    }
+
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::drag());
@@ -251,9 +344,10 @@ impl StkApp {
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
         let scene = match self.view {
-            View::Globe => build_scene_with_camera(scenario, engine.minutes, self.camera, width, height),
+            View::Globe => build_scene_in_frame(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, width, height),
             View::Map => build_map(scenario, engine.minutes, width, height),
         };
+        self.notes = scene.notes.clone();
         for disk in &scene.disks {
             painter.circle_filled(
                 egui::pos2(rect.min.x + disk.x, rect.min.y + disk.y),
@@ -287,7 +381,7 @@ impl StkApp {
         }
         if let Some(name) = self.selected.as_deref() {
             let position = match self.view {
-                View::Globe => object_screen_position(scenario, name, engine.minutes, self.camera, width, height),
+                View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
                 View::Map => map_object_position(scenario, name, engine.minutes, width, height),
             };
             if let Some((x, y)) = position {
@@ -302,6 +396,17 @@ impl StkApp {
                 FontId::proportional(11.0),
                 Color32::from_rgb(110, 135, 160),
             );
+        }
+        let mut note_y = rect.top() + 10.0;
+        for note in &self.notes {
+            painter.text(
+                egui::pos2(rect.left() + 12.0, note_y),
+                Align2::LEFT_TOP,
+                note,
+                FontId::proportional(11.0),
+                Color32::from_rgb(220, 175, 120),
+            );
+            note_y += 14.0;
         }
     }
 
@@ -396,6 +501,19 @@ impl StkApp {
         ui.label(format!("unit: {}", scenario.display.length_unit.symbol()));
         ui.label(format!("time format: {}", scenario.display.time_format.as_str()));
         ui.label(format!("clock: {}", format_clock(scenario, engine_tai(&engine))));
+        ui.separator();
+        ui.label(format!("central body: {}", self.central_body.as_str()));
+        ui.label(format!("display frame: {}", self.display_frame.as_str()));
+        if let Some(engine_body) = &self.engine_central_body {
+            ui.label(format!("engine central body: {engine_body}"));
+        }
+        if let Some(engine_frame) = &self.engine_display_frame {
+            ui.label(format!("engine display frame: {engine_frame}"));
+        }
+        ui.label(&self.eop_summary);
+        for note in &self.notes {
+            ui.colored_label(Color32::from_rgb(220, 175, 120), note);
+        }
     }
 
     fn draw_legend(&mut self, ui: &mut egui::Ui) {
@@ -433,6 +551,7 @@ impl StkApp {
 impl StkApp {
     /// Draw the whole shell into a root Ui (also used by the headless test).
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        self.sync_engine_display();
         if self.playing {
             let dt = ui.ctx().input(|i| i.stable_dt) as f64;
             self.advance(dt);
@@ -507,6 +626,29 @@ impl StkApp {
                 }
             });
             ui.horizontal(|ui| {
+                ui.label("Body");
+                let mut body = self.central_body;
+                egui::ComboBox::from_id_salt("central-body").selected_text(body.as_str()).show_ui(ui, |ui| {
+                    for candidate in CentralBody::ALL {
+                        ui.selectable_value(&mut body, candidate, candidate.as_str());
+                    }
+                });
+                if body != self.central_body {
+                    self.central_body = body;
+                    self.apply_engine_display();
+                }
+                ui.label("Frame");
+                let mut frame = self.display_frame;
+                egui::ComboBox::from_id_salt("display-frame").selected_text(frame.as_str()).show_ui(ui, |ui| {
+                    for candidate in DisplayFrame::ALL {
+                        ui.selectable_value(&mut frame, candidate, candidate.as_str());
+                    }
+                });
+                if frame != self.display_frame {
+                    self.display_frame = frame;
+                    self.apply_engine_display();
+                }
+                ui.separator();
                 ui.label("Units");
                 let mut unit = self
                     .engine
@@ -691,11 +833,45 @@ mod tests {
     }
 
     #[test]
+    fn selectors_update_engine_state() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.display_frame = DisplayFrame::Itrf;
+        app.central_body = CentralBody::Sun;
+        app.apply_engine_display();
+        assert!(app.status.starts_with("Body "), "{}", app.status);
+        app.sync_engine_display();
+        assert_eq!(app.engine_display_frame.as_deref(), Some("itrf"));
+        assert_eq!(app.engine_central_body.as_deref(), Some("sun"));
+        assert!(app.eop_summary.starts_with("EOP:"));
+    }
+
+    #[test]
+    fn display_state_parses_and_defaults() {
+        let engine = engine_with_objects();
+        let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+        assert_eq!(app.display_frame, DisplayFrame::Icrf);
+        assert_eq!(app.central_body, CentralBody::Earth);
+        assert!(app.eop_summary.starts_with("EOP:"));
+        app.display_frame = DisplayFrame::Teme;
+        app.central_body = CentralBody::Moon;
+        assert_eq!(parse_display_frame("itrf"), Some(DisplayFrame::Itrf));
+        assert_eq!(parse_display_frame("teme"), Some(DisplayFrame::Teme));
+        assert_eq!(parse_display_frame("fixed"), Some(DisplayFrame::Itrf));
+        assert_eq!(parse_central_body("sun"), Some(CentralBody::Sun));
+        assert_eq!(parse_central_body("earth"), Some(CentralBody::Earth));
+        assert_eq!(parse_central_body("mars"), None);
+    }
+
+    #[test]
     fn shell_draws_both_views_with_grouped_tree() {
         let engine = engine_with_objects();
         let shared = Arc::new(Mutex::new(engine));
         let mut app = StkApp::new(shared);
         app.selected = Some("STATION".to_string());
+        app.display_frame = DisplayFrame::Itrf;
+        app.central_body = CentralBody::Sun;
         let input =
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 650.0))), ..Default::default() };
         let ctx = egui::Context::default();

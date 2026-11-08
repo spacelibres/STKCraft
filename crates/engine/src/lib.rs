@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use stkcraft_scenario::{LengthUnit, ObjectRef, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, TimeFormat};
+use stkcraft_scenario::{CentralBody, Eop, Frame, LengthUnit, ObjectRef, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, TimeFormat};
 use stkcraft_time::{TaiSeconds, utc_from_tai};
 use thiserror::Error;
 
@@ -80,6 +80,10 @@ impl Engine {
                 CommandSpec { id: "object.delete", label: "Delete Object", menu: "Object", run: cmd_object_delete },
                 CommandSpec { id: "propagate.track", label: "Propagate Track", menu: "Satellite", run: cmd_propagate_track },
                 CommandSpec { id: "satellite.state", label: "Satellite State", menu: "Satellite", run: cmd_satellite_state },
+                CommandSpec { id: "body.set", label: "Set Central Body", menu: "Tools", run: cmd_body_set },
+                CommandSpec { id: "frame.set", label: "Set Display Frame", menu: "Tools", run: cmd_frame_set },
+                CommandSpec { id: "eop.set", label: "Set Earth Orientation", menu: "Tools", run: cmd_eop_set },
+                CommandSpec { id: "object.state", label: "Object State", menu: "Object", run: cmd_object_state },
                 CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
                 CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
                 CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
@@ -155,6 +159,9 @@ fn is_history_mutation(id: &str) -> bool {
             | "object.delete"
             | "units.set"
             | "time.format"
+            | "body.set"
+            | "frame.set"
+            | "eop.set"
     )
 }
 
@@ -211,6 +218,49 @@ fn time_format_param(params: &Value) -> Result<TimeFormat, EngineError> {
         "jd" => Ok(TimeFormat::Jd),
         "mjd" => Ok(TimeFormat::Mjd),
         _ => Err(invalid_params("format: expected iso, utcg, jd or mjd")),
+    }
+}
+
+fn body_param(params: &Value) -> Result<CentralBody, EngineError> {
+    let value = params
+        .get("body")
+        .or_else(|| params.get("centralBody"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid_params("body: expected earth, sun or moon"))?;
+    match value.to_ascii_lowercase().as_str() {
+        "earth" => Ok(CentralBody::Earth),
+        "sun" => Ok(CentralBody::Sun),
+        "moon" => Ok(CentralBody::Moon),
+        _ => Err(invalid_params("body: expected earth, sun or moon")),
+    }
+}
+
+fn frame_param(params: &Value) -> Result<Frame, EngineError> {
+    let value = params
+        .get("frame")
+        .or_else(|| params.get("displayFrame"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid_params("frame: expected a frame name"))?;
+    Frame::parse(value).map_err(|err| invalid_params(format!("frame: {err}")))
+}
+
+fn optional_number(params: &Value, keys: &[&str], default: f64) -> Result<f64, EngineError> {
+    for key in keys {
+        if let Some(value) = params.get(*key) {
+            return value.as_f64().ok_or_else(|| invalid_params(format!("{key}: expected a number")));
+        }
+    }
+    Ok(default)
+}
+
+fn frame_name(frame: Frame) -> &'static str {
+    frame.as_str()
+}
+
+fn eop_json(eop: Option<Eop>) -> Value {
+    match eop {
+        Some(eop) => json!({"ut1MinusUtcS": eop.ut1_minus_utc_s, "xpArcsec": eop.xp_arcsec, "ypArcsec": eop.yp_arcsec}),
+        None => Value::Null,
     }
 }
 
@@ -320,6 +370,9 @@ fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<Value, Engi
         "objects": scenario.object_names(),
         "objectCount": scenario.total_objects(),
         "minutes": engine.minutes,
+        "centralBody": scenario.central_body.as_str(),
+        "displayFrame": frame_name(scenario.display_frame),
+        "eop": eop_json(scenario.eop.clone()),
         "policyId": scenario.policy_id.clone(),
         "policyVersion": scenario.policy_version,
         "lengthUnit": scenario.display.length_unit.symbol(),
@@ -336,6 +389,9 @@ fn cmd_object_list(engine: &mut Engine, _params: &Value) -> Result<Value, Engine
     Ok(json!({
         "objects": objects,
         "count": objects.len(),
+        "centralBody": scenario.central_body.as_str(),
+        "displayFrame": frame_name(scenario.display_frame),
+        "eop": eop_json(scenario.eop.clone()),
         "policyId": scenario.policy_id.clone(),
         "policyVersion": scenario.policy_version,
         "lengthUnit": unit.symbol(),
@@ -454,6 +510,9 @@ fn cmd_scenario_save(engine: &mut Engine, params: &Value) -> Result<Value, Engin
         "path": path.display().to_string(),
         "bytes": bytes,
         "schemaVersion": SCENARIO_SCHEMA_VERSION,
+        "centralBody": scenario.central_body.as_str(),
+        "displayFrame": frame_name(scenario.display_frame),
+        "eop": eop_json(scenario.eop.clone()),
         "policyId": scenario.policy_id.clone(),
         "policyVersion": scenario.policy_version,
     }))
@@ -482,6 +541,54 @@ fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result<Value, Eng
         "x": unit.from_km(position.x),
         "y": unit.from_km(position.y),
         "z": unit.from_km(position.z),
+        "unit": unit.symbol(),
+    }))
+}
+
+fn cmd_body_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let body = body_param(params)?;
+    engine.require_scenario_mut()?.central_body = body;
+    let scenario = engine.require_scenario()?;
+    Ok(json!({"centralBody": body.as_str(), "displayFrame": frame_name(scenario.display_frame), "eop": eop_json(scenario.eop.clone())}))
+}
+
+fn cmd_frame_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let frame = frame_param(params)?;
+    engine.require_scenario_mut()?.display_frame = frame;
+    let scenario = engine.require_scenario()?;
+    Ok(json!({"displayFrame": frame_name(frame), "centralBody": scenario.central_body.as_str(), "eop": eop_json(scenario.eop.clone())}))
+}
+
+fn cmd_eop_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let current = engine.require_scenario()?.eop.clone().unwrap_or_default();
+    let ut1_minus_utc_s = optional_number(params, &["ut1MinusUtcS", "ut1"], current.ut1_minus_utc_s)?;
+    let xp_arcsec = optional_number(params, &["xpArcsec", "xp"], current.xp_arcsec)?;
+    let yp_arcsec = optional_number(params, &["ypArcsec", "yp"], current.yp_arcsec)?;
+    let eop = Eop { ut1_minus_utc_s, xp_arcsec, yp_arcsec, source: "user".to_string(), version: "1".to_string() };
+    eop.validate().map_err(|err| invalid_params(format!("eop: {err}")))?;
+    let payload = eop_json(Some(eop.clone()));
+    engine.require_scenario_mut()?.eop = Some(eop);
+    Ok(json!({"eop": payload}))
+}
+
+fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let scenario = engine.require_scenario()?;
+    let frame = if params.get("frame").is_some() || params.get("displayFrame").is_some() { frame_param(params)? } else { scenario.display_frame };
+    let minutes = f64_param(params, "minutes", engine.minutes)?;
+    if !minutes.is_finite() {
+        return Err(invalid_params("minutes: expected a finite number"));
+    }
+    let unit = scenario.display.length_unit;
+    let state = scenario.object_state(name, frame, minutes)?;
+    Ok(json!({
+        "name": name,
+        "frame": frame_name(state.frame),
+        "body": state.body.as_str(),
+        "minutes": minutes,
+        "x": unit.from_km(state.position.x),
+        "y": unit.from_km(state.position.y),
+        "z": unit.from_km(state.position.z),
         "unit": unit.symbol(),
     }))
 }
@@ -758,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_load_then_v2_save() {
+    fn v1_load_then_v3_save() {
         let dir = temp_dir();
         let v1_path = dir.join("legacy.stkcraft");
         let v2_path = dir.join("migrated.stkcraft");
@@ -772,9 +879,9 @@ mod tests {
         assert_eq!(info.get("objectCount").and_then(Value::as_u64), Some(1));
         assert!(info.get("policyVersion").and_then(Value::as_u64).is_some());
         let saved = engine.execute("scenario.save", &json!({"path": v2_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(2));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
         let document: Value = serde_json::from_slice(&std::fs::read(&v2_path).unwrap()).unwrap();
-        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(2));
+        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(3));
         assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(1));
         assert_eq!(document.get("policyId").and_then(Value::as_str), saved.get("policyId").and_then(Value::as_str));
         std::fs::remove_dir_all(dir).unwrap();
@@ -814,7 +921,7 @@ mod tests {
         std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-        let unknown_version = text.replace("\"schemaVersion\":2", "\"schemaVersion\":99");
+        let unknown_version = text.replace("\"schemaVersion\":3", "\"schemaVersion\":99");
         std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 
@@ -837,5 +944,140 @@ mod tests {
         let set = engine.execute("time.set", &json!({"minutes": 2.5})).unwrap();
         assert_eq!(set.get("minutes").and_then(Value::as_f64), Some(2.5));
         assert!(engine.execute("time.set", &json!({"minutes": "x"})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod m2_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn sample() -> Engine {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        engine
+    }
+
+    fn satellite(engine: &Engine) -> String {
+        engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone())).unwrap_or_default()
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("stkcraft-engine-m2-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn object_state_supports_frames_and_body() {
+        let mut engine = sample();
+        let name = satellite(&engine);
+        let icrf = engine.execute("object.state", &json!({"name": name, "frame": "icrf", "minutes": 0.0})).unwrap();
+        assert_eq!(icrf.get("frame").and_then(Value::as_str), Some("icrf"));
+        assert_eq!(icrf.get("body").and_then(Value::as_str), Some("earth"));
+        let radius = icrf
+            .get("x")
+            .and_then(Value::as_f64)
+            .unwrap()
+            .hypot(icrf.get("y").and_then(Value::as_f64).unwrap())
+            .hypot(icrf.get("z").and_then(Value::as_f64).unwrap());
+        assert!((6_000.0..100_000.0).contains(&radius), "radius {radius}");
+        let ecef = engine.execute("object.state", &json!({"name": name, "frame": "ecef"})).unwrap();
+        assert_eq!(ecef.get("frame").and_then(Value::as_str), Some("ecef"));
+        let teme = engine.execute("object.state", &json!({"name": name, "frame": "teme"})).unwrap();
+        assert_eq!(teme.get("frame").and_then(Value::as_str), Some("teme"));
+        assert!(engine.execute("object.state", &json!({"name": name, "frame": "nope"})).is_err());
+        assert!(engine.execute("object.state", &json!({"name": "NOPE"})).is_err());
+    }
+
+    #[test]
+    fn frame_and_body_set_are_visible() {
+        let mut engine = sample();
+        let frame = engine.execute("frame.set", &json!({"frame": "ecef"})).unwrap();
+        assert_eq!(frame.get("displayFrame").and_then(Value::as_str), Some("ecef"));
+        let body = engine.execute("body.set", &json!({"body": "moon"})).unwrap();
+        assert_eq!(body.get("centralBody").and_then(Value::as_str), Some("moon"));
+        let info = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
+        assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("ecef"));
+        let list = engine.execute("object.list", &Value::Null).unwrap();
+        assert_eq!(list.get("centralBody").and_then(Value::as_str), Some("moon"));
+        assert_eq!(list.get("displayFrame").and_then(Value::as_str), Some("ecef"));
+        assert!(engine.execute("frame.set", &json!({"frame": "bogus"})).is_err());
+        assert!(engine.execute("body.set", &json!({"body": "pluto"})).is_err());
+        assert!(engine.execute("frame.set", &json!({})).is_err());
+    }
+
+    #[test]
+    fn eop_set_accepts_optional_values_and_rejects_out_of_range() {
+        let mut engine = sample();
+        let set = engine.execute("eop.set", &json!({"ut1MinusUtcS": 0.2, "xp": 0.1, "yp": -0.1})).unwrap();
+        let eop = set.get("eop").expect("eop");
+        assert!((eop.get("ut1MinusUtcS").and_then(Value::as_f64).unwrap() - 0.2).abs() < 1e-12);
+        assert!((eop.get("xpArcsec").and_then(Value::as_f64).unwrap() - 0.1).abs() < 1e-12);
+        assert!(engine.execute("eop.set", &json!({"ut1MinusUtcS": 20.0})).is_err());
+        assert!(engine.execute("eop.set", &json!({"xp": 5.0})).is_err());
+        assert!(engine.execute("eop.set", &json!({"yp": "bad"})).is_err());
+        let info = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert!(info.get("eop").and_then(Value::as_object).is_some());
+        let name = satellite(&engine);
+        assert!(engine.execute("object.state", &json!({"name": name, "frame": "ecef"})).is_ok());
+    }
+
+    #[test]
+    fn facility_state_round_trips_through_frames() {
+        let mut engine = sample();
+        engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+        let icrf = engine.execute("object.state", &json!({"name": "FAC", "frame": "icrf"})).unwrap();
+        let ecef = engine.execute("object.state", &json!({"name": "FAC", "frame": "ecef"})).unwrap();
+        for point in [&icrf, &ecef] {
+            assert!(point.get("x").and_then(Value::as_f64).is_some());
+            assert!(point.get("y").and_then(Value::as_f64).is_some());
+            assert!(point.get("z").and_then(Value::as_f64).is_some());
+        }
+        let r = ecef
+            .get("x")
+            .and_then(Value::as_f64)
+            .unwrap()
+            .hypot(ecef.get("y").and_then(Value::as_f64).unwrap())
+            .hypot(ecef.get("z").and_then(Value::as_f64).unwrap());
+        assert!((6_300.0..6_500.0).contains(&r), "facility radius {r}");
+    }
+
+    #[test]
+    fn v2_load_migrates_to_v3_and_keeps_defaults() {
+        let dir = temp_dir();
+        let v3_path = dir.join("v3.stkcraft");
+        let v2_path = dir.join("v2.stkcraft");
+        let scenario = Scenario::sample();
+        let v3 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        let v2 = v3
+            .replace("\"schemaVersion\":3", "\"schemaVersion\":2")
+            .replace("\"centralBody\":\"earth\",", "")
+            .replace("\"displayFrame\":\"icrf\",", "")
+            .replace("\"eop\":null,", "");
+        std::fs::write(&v2_path, v2).unwrap();
+        let mut engine = Engine::new();
+        let info = engine.execute("scenario.load", &json!({"path": v2_path.display().to_string()})).unwrap();
+        assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("earth"));
+        assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("icrf"));
+        assert!(info.get("eop").map(Value::is_null).unwrap_or(false));
+        let saved = engine.execute("scenario.save", &json!({"path": v3_path.display().to_string()})).unwrap();
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(3));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn object_state_for_sensor_and_unknown_is_an_error() {
+        let mut engine = sample();
+        engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        engine
+            .execute("object.create.sensor", &json!({"name": "SENSOR", "parent": "FAC", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}))
+            .unwrap();
+        assert!(engine.execute("object.state", &json!({"name": "SENSOR"})).is_err());
+        assert!(engine.execute("object.state", &json!({"name": "NOPE"})).is_err());
     }
 }

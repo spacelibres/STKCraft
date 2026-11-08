@@ -14,14 +14,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use stkcraft_astro::{AstroError, Tle};
+pub use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
 use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 use thiserror::Error;
 
-/// Current .stkcraft schema version. v1 (M0, satellites only) is migrated on load.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 2;
-/// Schema version of the M0 file, accepted read-only and migrated to v2.
+/// Current .stkcraft schema version. v1 (M0) and v2 (M1) are migrated on load.
+pub const SCENARIO_SCHEMA_VERSION: u32 = 3;
+/// Schema version of the M0 file, accepted read-only and migrated to v3.
 pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 1;
+/// Schema version of the M1 file, accepted read-only and migrated to v3.
+pub const LEGACY_M1_SCENARIO_SCHEMA_VERSION: u32 = 2;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -49,6 +52,12 @@ pub enum ScenarioError {
     InvalidValue(String),
     #[error("invalid parent object {0}")]
     InvalidParent(String),
+    #[error("object {0} has no state")]
+    NoState(String),
+    #[error(transparent)]
+    Time(#[from] stkcraft_time::TimeError),
+    #[error(transparent)]
+    Frames(#[from] stkcraft_frames::FrameError),
     #[error("object limit {limit} exceeded")]
     TooManyObjects { limit: usize },
     #[error(transparent)]
@@ -85,6 +94,33 @@ impl ObjectKind {
             Self::Sensor => "sensor",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CentralBody {
+    #[default]
+    Earth,
+    Sun,
+    Moon,
+}
+
+impl CentralBody {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Earth => "earth",
+            Self::Sun => "sun",
+            Self::Moon => "moon",
+        }
+    }
+}
+
+/// Position of one object after propagation, in the requested frame and central body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectState {
+    pub position: Vec3,
+    pub frame: Frame,
+    pub body: CentralBody,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +310,9 @@ pub struct Scenario {
     pub stop: TaiSeconds,
     pub policy_id: String,
     pub policy_version: u32,
+    pub central_body: CentralBody,
+    pub display_frame: Frame,
+    pub eop: Option<Eop>,
     pub display: DisplaySettings,
     pub satellites: Vec<Satellite>,
     pub facilities: Vec<Facility>,
@@ -296,6 +335,54 @@ struct V2File {
     stop_tai: f64,
     policy_id: String,
     policy_version: u32,
+    display: DisplaySettings,
+    objects: Vec<ObjectFile>,
+}
+
+fn default_frame_name() -> String {
+    "icrf".to_string()
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct EopFile {
+    ut1_minus_utc_s: f64,
+    xp_arcsec: f64,
+    yp_arcsec: f64,
+}
+
+impl EopFile {
+    fn from_eop(eop: Eop) -> Self {
+        Self { ut1_minus_utc_s: eop.ut1_minus_utc_s, xp_arcsec: eop.xp_arcsec, yp_arcsec: eop.yp_arcsec }
+    }
+
+    fn to_eop(self) -> Eop {
+        Eop {
+            ut1_minus_utc_s: self.ut1_minus_utc_s,
+            xp_arcsec: self.xp_arcsec,
+            yp_arcsec: self.yp_arcsec,
+            source: "scenario".to_string(),
+            version: "1".to_string(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct V3File {
+    schema_version: u32,
+    name: String,
+    epoch_tai: f64,
+    start_tai: f64,
+    stop_tai: f64,
+    policy_id: String,
+    policy_version: u32,
+    #[serde(default)]
+    central_body: CentralBody,
+    #[serde(default = "default_frame_name")]
+    display_frame: String,
+    #[serde(default)]
+    eop: Option<EopFile>,
     display: DisplaySettings,
     objects: Vec<ObjectFile>,
 }
@@ -377,6 +464,9 @@ impl Scenario {
             stop: TaiSeconds(epoch.0 + 7.0 * 86_400.0),
             policy_id,
             policy_version,
+            central_body: CentralBody::Earth,
+            display_frame: Frame::Icrf,
+            eop: None,
             display: DisplaySettings::default(),
             satellites,
             facilities: Vec::new(),
@@ -571,22 +661,56 @@ impl Scenario {
         self.object(new_name).map(ObjectRef::info).ok_or_else(|| ScenarioError::Corrupt("renamed object disappeared".to_string()))
     }
 
-    /// ICRF position (km) for a satellite at minutes after the scenario epoch.
+    /// ICRF position (km) for any object at minutes after the scenario epoch.
     pub fn state_eci(&self, name: &str, minutes: f64) -> Result<Vec3, ScenarioError> {
+        self.object_state(name, Frame::Icrf, minutes).map(|state| state.position)
+    }
+
+    /// Position (km) of an object in the requested frame, using the scenario EOP when present.
+    pub fn object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        let time = self.time_at(minutes)?;
+        let eop = self.eop.clone().unwrap_or_default();
+        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let position = match object {
+            ObjectRef::Satellite(satellite) => {
+                // SGP4 returns TEME; frames applies the IAU 2006/2000A chain for the requested frame.
+                let teme = satellite.tle.sgp4_position_eci(minutes).or_else(|_| satellite.tle.position_eci(minutes))?;
+                stkcraft_frames::transform(Frame::Teme, frame, teme, time, &eop)?
+            }
+            ObjectRef::Facility(facility) => {
+                let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
+                stkcraft_frames::transform(Frame::Ecef, frame, ecef, time, &eop)?
+            }
+            ObjectRef::Target(target) => {
+                let ecef = stkcraft_frames::geodetic_to_ecef(target.lat_deg.to_radians(), target.lon_deg.to_radians(), target.height_km);
+                stkcraft_frames::transform(Frame::Ecef, frame, ecef, time, &eop)?
+            }
+            ObjectRef::Sensor(_) => return Err(ScenarioError::NoState(name.to_string())),
+        };
+        Ok(ObjectState { position, frame, body: self.central_body })
+    }
+
+    fn time_at(&self, minutes: f64) -> Result<TaiSeconds, ScenarioError> {
         if !minutes.is_finite() {
             return Err(ScenarioError::InvalidValue("time is not finite".to_string()));
         }
-        let sat = self.satellite(name)?;
-        Ok(sat.tle.position_eci(minutes)?)
+        let seconds = self.epoch.0 + minutes * 60.0;
+        if !seconds.is_finite() {
+            return Err(ScenarioError::InvalidValue("time is out of range".to_string()));
+        }
+        Ok(TaiSeconds(seconds))
     }
 
-    /// Serialise to the current (v2) .stkcraft JSON form.
+    /// Serialise to the current (v3) .stkcraft JSON form.
     pub fn to_json_bytes(&self) -> Result<Vec<u8>, ScenarioError> {
         if self.total_objects() > MAX_OBJECTS {
             return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
         }
         validate_scenario_times(self.epoch, self.start, self.stop)?;
         validate_policy(&self.policy_id, self.policy_version)?;
+        if let Some(eop) = self.eop.as_ref() {
+            eop.validate()?;
+        }
         let mut objects = Vec::with_capacity(self.total_objects());
         for satellite in &self.satellites {
             objects.push(ObjectFile {
@@ -631,7 +755,7 @@ impl Scenario {
                 ..ObjectFile::default()
             });
         }
-        let file = V2File {
+        let file = V3File {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
             epoch_tai: self.epoch.0,
@@ -639,6 +763,9 @@ impl Scenario {
             stop_tai: self.stop.0,
             policy_id: self.policy_id.clone(),
             policy_version: self.policy_version,
+            central_body: self.central_body,
+            display_frame: self.display_frame.as_str().to_string(),
+            eop: self.eop.as_ref().map(|eop| EopFile::from_eop(eop.clone())),
             display: self.display,
             objects,
         };
@@ -649,7 +776,7 @@ impl Scenario {
         Ok(bytes)
     }
 
-    /// Parse a v2 document, or migrate a v1 (satellites-only) document.
+    /// Parse a v3 document, or migrate a v2 (M1) or v1 (satellites-only) document.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ScenarioError> {
         if bytes.len() as u64 > MAX_SCENARIO_BYTES {
             return Err(ScenarioError::TooLarge { size: bytes.len() as u64, limit: MAX_SCENARIO_BYTES });
@@ -657,6 +784,10 @@ impl Scenario {
         let peek: VersionPeek = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
         match peek.schema_version {
             SCENARIO_SCHEMA_VERSION => {
+                let file: V3File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+                Self::from_v3(file)
+            }
+            LEGACY_M1_SCENARIO_SCHEMA_VERSION => {
                 let file: V2File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
                 Self::from_v2(file)
             }
@@ -698,6 +829,9 @@ impl Scenario {
             stop,
             policy_id,
             policy_version,
+            central_body: CentralBody::Earth,
+            display_frame: Frame::Icrf,
+            eop: None,
             display: DisplaySettings::default(),
             satellites,
             facilities: Vec::new(),
@@ -707,21 +841,75 @@ impl Scenario {
     }
 
     fn from_v2(file: V2File) -> Result<Self, ScenarioError> {
-        validate_object_name(&file.name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
-        let epoch = TaiSeconds(file.epoch_tai);
-        let start = TaiSeconds(file.start_tai);
-        let stop = TaiSeconds(file.stop_tai);
+        Self::from_parts(
+            file.name,
+            TaiSeconds(file.epoch_tai),
+            TaiSeconds(file.start_tai),
+            TaiSeconds(file.stop_tai),
+            file.policy_id,
+            file.policy_version,
+            CentralBody::Earth,
+            Frame::Icrf,
+            None,
+            file.display,
+            file.objects,
+        )
+    }
+
+    fn from_v3(file: V3File) -> Result<Self, ScenarioError> {
+        let display_frame = Frame::parse(&file.display_frame)?;
+        let eop = match file.eop {
+            Some(eop) => {
+                let eop = eop.to_eop();
+                eop.validate()?;
+                Some(eop)
+            }
+            None => None,
+        };
+        Self::from_parts(
+            file.name,
+            TaiSeconds(file.epoch_tai),
+            TaiSeconds(file.start_tai),
+            TaiSeconds(file.stop_tai),
+            file.policy_id,
+            file.policy_version,
+            file.central_body,
+            display_frame,
+            eop,
+            file.display,
+            file.objects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn from_parts(
+        name: String,
+        epoch: TaiSeconds,
+        start: TaiSeconds,
+        stop: TaiSeconds,
+        policy_id: String,
+        policy_version: u32,
+        central_body: CentralBody,
+        display_frame: Frame,
+        eop: Option<Eop>,
+        display: DisplaySettings,
+        objects: Vec<ObjectFile>,
+    ) -> Result<Self, ScenarioError> {
+        validate_object_name(&name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
         validate_scenario_times(epoch, start, stop)?;
-        validate_policy(&file.policy_id, file.policy_version)?;
-        if file.objects.len() > MAX_OBJECTS {
+        validate_policy(&policy_id, policy_version)?;
+        if let Some(eop) = eop.as_ref() {
+            eop.validate()?;
+        }
+        if objects.len() > MAX_OBJECTS {
             return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
         }
-        let mut names = HashSet::with_capacity(file.objects.len());
+        let mut names = HashSet::with_capacity(objects.len());
         let mut satellites = Vec::new();
         let mut facilities = Vec::new();
         let mut targets = Vec::new();
         let mut sensors = Vec::new();
-        for object in file.objects {
+        for object in objects {
             validate_object_name(&object.name)?;
             if !names.insert(object.name.clone()) {
                 return Err(ScenarioError::DuplicateObject(object.name));
@@ -767,13 +955,16 @@ impl Scenario {
             }
         }
         Ok(Self {
-            name: file.name,
+            name,
             epoch,
             start,
             stop,
-            policy_id: file.policy_id,
-            policy_version: file.policy_version,
-            display: file.display,
+            policy_id,
+            policy_version,
+            central_body,
+            display_frame,
+            eop,
+            display,
             satellites,
             facilities,
             targets,
@@ -1032,7 +1223,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":2"));
+        assert!(text.contains("\"schemaVersion\":3"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -1045,7 +1236,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_file_is_migrated_to_v2() {
+    fn v1_file_is_migrated_to_v3() {
         let v1 = format!(
             "{{\"schemaVersion\":1,\"name\":\"Legacy\",\"epochTai\":0.0,\"startTai\":0.0,\"stopTai\":60.0,\"satellites\":[{{\"name\":\"LEGACY-SAT\",\"color\":[1,2,3],\"tle\":[\"{}\",\"{}\"]}}]}}",
             l1(),
@@ -1057,7 +1248,7 @@ mod tests {
         assert_eq!(scenario.policy_version, SCENARIO_POLICY_VERSION);
         assert_eq!(scenario.display, DisplaySettings::default());
         let v2 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        assert!(v2.contains("\"schemaVersion\":2"));
+        assert!(v2.contains("\"schemaVersion\":3"));
         assert!(v2.contains("\"kind\":\"satellite\""));
     }
 
@@ -1065,7 +1256,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":2", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":3", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -1132,5 +1323,98 @@ mod tests {
         assert_eq!(LengthUnit::Km.symbol(), "km");
         assert_eq!(LengthUnit::Mi.symbol(), "mi");
         assert_eq!(LengthUnit::Nm.symbol(), "nm");
+    }
+}
+
+#[cfg(test)]
+mod m2_tests {
+    use super::*;
+
+    fn eop() -> Eop {
+        Eop { ut1_minus_utc_s: 0.1, xp_arcsec: 0.2, yp_arcsec: -0.3, source: "scenario".to_string(), version: "1".to_string() }
+    }
+
+    #[test]
+    fn satellite_teme_to_icrf_is_finite_and_reasonable() {
+        let scenario = Scenario::sample();
+        let name = scenario.satellites.first().map(|satellite| satellite.name.clone()).unwrap_or_default();
+        let icrf = scenario.object_state(&name, Frame::Icrf, 0.0).unwrap();
+        assert!(icrf.position.x.is_finite() && icrf.position.y.is_finite() && icrf.position.z.is_finite());
+        let radius = icrf.position.norm();
+        assert!((6_000.0..100_000.0).contains(&radius), "radius {radius}");
+        assert_eq!(icrf.frame, Frame::Icrf);
+        assert_eq!(icrf.body, CentralBody::Earth);
+
+        let ecef = scenario.object_state(&name, Frame::Ecef, 0.0).unwrap();
+        assert!(ecef.position.norm() > 6_000.0);
+        let back = stkcraft_frames::transform(Frame::Ecef, Frame::Icrf, ecef.position, scenario.epoch, &Eop::default()).unwrap();
+        assert!((back - icrf.position).norm() < 1e-6, "round trip mismatch");
+    }
+
+    #[test]
+    fn facility_ecef_state_round_trips() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("FAC", 10.0, 20.0, 0.5, None).unwrap();
+        let expected = stkcraft_frames::geodetic_to_ecef(10.0_f64.to_radians(), 20.0_f64.to_radians(), 0.5);
+        let ecef = scenario.object_state("FAC", Frame::Ecef, 0.0).unwrap();
+        assert!((ecef.position - expected).norm() < 1e-9, "ecef mismatch: {:?} vs {:?}", ecef.position, expected);
+        let icrf = scenario.object_state("FAC", Frame::Icrf, 0.0).unwrap();
+        assert!((icrf.position.norm() - expected.norm()).abs() < 1e-9);
+        assert_eq!(icrf.body, CentralBody::Earth);
+    }
+
+    #[test]
+    fn eop_is_validated_and_round_trips() {
+        let mut scenario = Scenario::sample();
+        scenario.central_body = CentralBody::Moon;
+        scenario.display_frame = Frame::Ecef;
+        scenario.eop = Some(eop());
+        let bytes = scenario.to_json_bytes().unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"centralBody\":\"moon\""));
+        assert!(text.contains("\"displayFrame\":\"ecef\""));
+        assert!(text.contains("\"eop\":{"));
+        let back = Scenario::from_json_bytes(&bytes).unwrap();
+        assert_eq!(back.central_body, CentralBody::Moon);
+        assert_eq!(back.display_frame, Frame::Ecef);
+        let back_eop = back.eop.unwrap();
+        assert!((back_eop.ut1_minus_utc_s - 0.1).abs() < 1e-12);
+        assert!((back_eop.xp_arcsec - 0.2).abs() < 1e-12);
+        assert!((back_eop.yp_arcsec + 0.3).abs() < 1e-12);
+
+        let bad = Eop { ut1_minus_utc_s: 20.0, xp_arcsec: 0.0, yp_arcsec: 0.0, source: "test".to_string(), version: "1".to_string() };
+        assert!(bad.validate().is_err());
+        let bad_polar = Eop { ut1_minus_utc_s: 0.0, xp_arcsec: 5.0, yp_arcsec: 0.0, source: "test".to_string(), version: "1".to_string() };
+        assert!(bad_polar.validate().is_err());
+        scenario.eop = Some(bad);
+        assert!(scenario.to_json_bytes().is_err());
+    }
+
+    #[test]
+    fn v2_file_migrates_to_v3_defaults() {
+        let scenario = Scenario::sample();
+        let v3 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        let v2 = v3
+            .replace("\"schemaVersion\":3", "\"schemaVersion\":2")
+            .replace("\"centralBody\":\"earth\",", "")
+            .replace("\"displayFrame\":\"icrf\",", "")
+            .replace("\"eop\":null,", "");
+        let migrated = Scenario::from_json_bytes(v2.as_bytes()).unwrap();
+        assert_eq!(migrated.central_body, CentralBody::Earth);
+        assert_eq!(migrated.display_frame, Frame::Icrf);
+        assert!(migrated.eop.is_none());
+        assert_eq!(migrated.total_objects(), scenario.total_objects());
+        let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
+        assert!(saved.contains("\"schemaVersion\":3"));
+    }
+
+    #[test]
+    fn sensor_has_no_state_and_unsupported_frames_report() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("FAC", 0.0, 0.0, 0.0, None).unwrap();
+        scenario.add_sensor("SENSOR", "FAC", 10.0, 0.0, 0.0, None).unwrap();
+        assert!(matches!(scenario.object_state("SENSOR", Frame::Icrf, 0.0), Err(ScenarioError::NoState(_))));
+        assert!(matches!(scenario.object_state("NOPE", Frame::Icrf, 0.0), Err(ScenarioError::UnknownObject(_))));
+        assert!(scenario.object_state("FAC", Frame::Ned, 0.0).is_err());
     }
 }
