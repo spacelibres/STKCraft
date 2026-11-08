@@ -6,9 +6,10 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+use stkcraft_access::{AccessConstraint, AccessRequest, compute_access};
 use stkcraft_scenario::{
-    Boresight, CentralBody, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator, SCENARIO_SCHEMA_VERSION, Scenario,
-    ScenarioError, SensorFov, TimeFormat,
+    AccessSettings, Boresight, CentralBody, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator, SCENARIO_SCHEMA_VERSION,
+    Scenario, ScenarioError, SensorFov, TimeFormat,
 };
 use stkcraft_time::{TaiSeconds, utc_from_tai};
 use thiserror::Error;
@@ -36,6 +37,8 @@ pub enum EngineError {
     Time(#[from] stkcraft_time::TimeError),
     #[error(transparent)]
     Scenario(#[from] ScenarioError),
+    #[error(transparent)]
+    Access(#[from] stkcraft_access::AccessError),
 }
 
 pub type CommandFn = fn(&mut Engine, &Value) -> Result<Value, EngineError>;
@@ -93,6 +96,8 @@ impl Engine {
                 CommandSpec { id: "target.set", label: "Set Target", menu: "Object", run: cmd_target_set },
                 CommandSpec { id: "object.subpoint", label: "Object Subpoint", menu: "Object", run: cmd_object_subpoint },
                 CommandSpec { id: "propagator.set", label: "Set Propagator", menu: "Satellite", run: cmd_propagator_set },
+                CommandSpec { id: "access.settings", label: "Access Settings", menu: "Access", run: cmd_access_settings },
+                CommandSpec { id: "access.compute", label: "Compute Access", menu: "Access", run: cmd_access_compute },
                 CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
                 CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
                 CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
@@ -175,6 +180,7 @@ fn is_history_mutation(id: &str) -> bool {
             | "sensor.set"
             | "facility.set"
             | "target.set"
+            | "access.settings"
     )
 }
 
@@ -853,6 +859,80 @@ fn cmd_target_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineEr
     Ok(object_json(object, scenario.display.length_unit))
 }
 
+fn access_constraint(value: &Value) -> Result<AccessConstraint, EngineError> {
+    if let Some(text) = value.as_str() {
+        return match text.to_ascii_lowercase().as_str() {
+            "los" => Ok(AccessConstraint::LineOfSight),
+            "tracking" => Ok(AccessConstraint::Tracking),
+            _ => Err(invalid_params(format!("constraint: unknown type {text}"))),
+        };
+    }
+    let kind = value
+        .get("type")
+        .or_else(|| value.get("kind"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid_params("constraint: expected an object with type"))?;
+    match kind.to_ascii_lowercase().as_str() {
+        "minelevation" | "min_elevation" | "elevation" => {
+            Ok(AccessConstraint::MinElevationDeg(required_number(value, &["minElevationDeg", "minElevation", "value"])?))
+        }
+        "range" => Ok(AccessConstraint::RangeKm {
+            min: required_number(value, &["minKm", "min", "minimumKm"])?,
+            max: required_number(value, &["maxKm", "max", "maximumKm"])?,
+        }),
+        "los" => Ok(AccessConstraint::LineOfSight),
+        "cone" => Ok(AccessConstraint::ConeHalfAngleDeg(required_number(value, &["halfAngleDeg", "halfAngle", "value"])?)),
+        "rect" | "rectangular" => Ok(AccessConstraint::RectangularFov {
+            half_width_deg: required_number(value, &["halfWidthDeg", "halfWidth"])?,
+            half_height_deg: required_number(value, &["halfHeightDeg", "halfHeight"])?,
+        }),
+        "tracking" => Ok(AccessConstraint::Tracking),
+        _ => Err(invalid_params(format!("constraint: unknown type {kind}"))),
+    }
+}
+
+fn access_constraints(params: &Value) -> Result<Vec<AccessConstraint>, EngineError> {
+    let Some(value) = params.get("constraints") else {
+        return Ok(Vec::new());
+    };
+    let values = value.as_array().ok_or_else(|| invalid_params("constraints: expected an array"))?;
+    values.iter().map(access_constraint).collect()
+}
+
+fn cmd_access_settings(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let current = engine.require_scenario()?.access;
+    let step_seconds = optional_number(params, &["stepSeconds", "step"], current.step_seconds)?;
+    let tolerance_seconds = optional_number(params, &["toleranceSeconds", "tolerance"], current.tolerance_seconds)?;
+    let settings = AccessSettings { step_seconds, tolerance_seconds };
+    let settings = engine.require_scenario_mut()?.set_access_settings(settings)?;
+    Ok(json!({"stepSeconds": settings.step_seconds, "toleranceSeconds": settings.tolerance_seconds}))
+}
+
+fn cmd_access_compute(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let from = string_param(params, "from")?;
+    let to = string_param(params, "to")?;
+    let scenario = engine.require_scenario()?;
+    let default_stop = (scenario.stop.0 - scenario.epoch.0) / 60.0;
+    let start_minutes = optional_number(params, &["startMinutes", "start"], 0.0)?;
+    let stop_minutes = optional_number(params, &["stopMinutes", "stop"], default_stop)?;
+    let step_s = optional_number(params, &["stepSeconds", "step"], scenario.access.step_seconds)?;
+    let tolerance_s = optional_number(params, &["toleranceSeconds", "tolerance"], scenario.access.tolerance_seconds)?;
+    let constraints = access_constraints(params)?;
+    let request = AccessRequest { from: from.to_string(), to: to.to_string(), start_minutes, stop_minutes, step_s, tolerance_s, constraints };
+    let windows = compute_access(scenario, &request)?;
+    let windows = windows.iter().map(|window| json!({"startMinutes": window.start_minutes, "endMinutes": window.stop_minutes})).collect::<Vec<_>>();
+    Ok(json!({
+        "from": from,
+        "to": to,
+        "startMinutes": start_minutes,
+        "stopMinutes": stop_minutes,
+        "stepSeconds": step_s,
+        "toleranceSeconds": tolerance_s,
+        "count": windows.len(),
+        "windows": windows,
+    }))
+}
+
 fn cmd_units_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let unit = length_unit_param(params)?;
     engine.require_scenario_mut()?.display.length_unit = unit;
@@ -1125,7 +1205,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_load_then_v5_save() {
+    fn v1_load_then_v6_save() {
         let dir = temp_dir();
         let v1_path = dir.join("legacy.stkcraft");
         let v2_path = dir.join("migrated.stkcraft");
@@ -1139,9 +1219,9 @@ mod tests {
         assert_eq!(info.get("objectCount").and_then(Value::as_u64), Some(1));
         assert!(info.get("policyVersion").and_then(Value::as_u64).is_some());
         let saved = engine.execute("scenario.save", &json!({"path": v2_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
         let document: Value = serde_json::from_slice(&std::fs::read(&v2_path).unwrap()).unwrap();
-        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(5));
+        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(6));
         assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(1));
         assert_eq!(document.get("policyId").and_then(Value::as_str), saved.get("policyId").and_then(Value::as_str));
         std::fs::remove_dir_all(dir).unwrap();
@@ -1181,7 +1261,7 @@ mod tests {
         std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-        let unknown_version = text.replace("\"schemaVersion\":5", "\"schemaVersion\":99");
+        let unknown_version = text.replace("\"schemaVersion\":6", "\"schemaVersion\":99");
         std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 
@@ -1308,26 +1388,34 @@ mod m2_tests {
     }
 
     #[test]
-    fn v2_load_migrates_to_v5_and_keeps_defaults() {
+    fn v2_load_migrates_to_v6_and_keeps_defaults() {
         let dir = temp_dir();
         let v3_path = dir.join("v3.stkcraft");
         let v2_path = dir.join("v2.stkcraft");
         let scenario = Scenario::sample();
-        let v3 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let v2 = v3
-            .replace("\"schemaVersion\":5", "\"schemaVersion\":2")
-            .replace("\"propagator\":\"sgp4\",", "")
-            .replace("\"centralBody\":\"earth\",", "")
-            .replace("\"displayFrame\":\"icrf\",", "")
-            .replace("\"eop\":null,", "");
-        std::fs::write(&v2_path, v2).unwrap();
+        let v6 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        let mut value: Value = serde_json::from_str(&v6).unwrap();
+        value["schemaVersion"] = json!(2);
+        if let Some(map) = value.as_object_mut() {
+            map.remove("centralBody");
+            map.remove("displayFrame");
+            map.remove("eop");
+            map.remove("access");
+        }
+        for object in value["objects"].as_array_mut().unwrap() {
+            if let Some(map) = object.as_object_mut() {
+                map.remove("propagator");
+                map.remove("hpop");
+            }
+        }
+        std::fs::write(&v2_path, serde_json::to_vec(&value).unwrap()).unwrap();
         let mut engine = Engine::new();
         let info = engine.execute("scenario.load", &json!({"path": v2_path.display().to_string()})).unwrap();
         assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("earth"));
         assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("icrf"));
         assert!(info.get("eop").map(Value::is_null).unwrap_or(false));
         let saved = engine.execute("scenario.save", &json!({"path": v3_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1477,14 +1565,14 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v5_round_trips_and_v3_migrates() {
+    fn schema_v6_round_trips_and_v3_migrates() {
         let dir = temp_dir();
         let path = dir.join("m3.stkcraft");
         let mut engine = sample();
         let name = satellite(&engine);
         engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 4, "stepSeconds": 45.0})).unwrap();
         let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
         let mut loaded = Engine::new();
         loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
         assert_eq!(
@@ -1671,7 +1759,7 @@ mod m4_tests {
     }
 
     #[test]
-    fn v4_legacy_sensor_migrates_to_v5() {
+    fn v4_legacy_sensor_migrates_to_v6() {
         let dir = temp_dir();
         let path = dir.join("v5.stkcraft");
         let v4_path = dir.join("v4.stkcraft");
@@ -1706,7 +1794,133 @@ mod m4_tests {
         assert_eq!(info.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
         assert_eq!(info.get("azDeg").and_then(Value::as_f64), Some(10.0));
         let saved = loaded.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod m5_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn sample() -> Engine {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        engine
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("stkcraft-engine-m5-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn facility_under_iss(engine: &mut Engine) {
+        let subpoint = engine.execute("object.subpoint", &json!({"name": "ISS (ZARYA)", "minutes": 0.0})).unwrap();
+        let lat = subpoint.get("latDeg").and_then(Value::as_f64).expect("lat");
+        let lon = subpoint.get("lonDeg").and_then(Value::as_f64).expect("lon");
+        engine.execute("object.create.facility", &json!({"name": "GS", "lat": lat, "lon": lon, "height": 0.0})).unwrap();
+    }
+
+    #[test]
+    fn access_settings_read_modify_and_validate() {
+        let mut engine = sample();
+        let defaults = engine.execute("access.settings", &Value::Null).unwrap();
+        assert_eq!(defaults.get("stepSeconds").and_then(Value::as_f64), Some(60.0));
+        assert_eq!(defaults.get("toleranceSeconds").and_then(Value::as_f64), Some(1.0));
+        let changed = engine.execute("access.settings", &json!({"stepSeconds": 10.0, "toleranceSeconds": 0.5})).unwrap();
+        assert_eq!(changed.get("stepSeconds").and_then(Value::as_f64), Some(10.0));
+        assert_eq!(changed.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
+        assert!(engine.execute("access.settings", &json!({"stepSeconds": 0.0})).is_err());
+        assert!(engine.execute("access.settings", &json!({"stepSeconds": 60.0, "toleranceSeconds": 61.0})).is_err());
+        engine.execute("edit.undo", &Value::Null).unwrap();
+        let after = engine.execute("access.settings", &Value::Null).unwrap();
+        assert_eq!(after.get("stepSeconds").and_then(Value::as_f64), Some(60.0));
+    }
+
+    #[test]
+    fn access_compute_finds_window_and_is_deterministic() {
+        let mut engine = sample();
+        facility_under_iss(&mut engine);
+        let request = json!({"from": "GS", "to": "ISS (ZARYA)", "startMinutes": -2.0, "stopMinutes": 2.0, "constraints": [{"type": "minElevation", "minElevationDeg": 5.0}]});
+        let first = engine.execute("access.compute", &request).unwrap();
+        let second = engine.execute("access.compute", &request).unwrap();
+        assert_eq!(first, second);
+        assert!(first.get("count").and_then(Value::as_u64).unwrap_or(0) > 0);
+        let windows = first.get("windows").and_then(Value::as_array).expect("windows");
+        assert!(!windows.is_empty());
+        assert!(windows[0].get("startMinutes").and_then(Value::as_f64).is_some());
+        assert!(windows[0].get("endMinutes").and_then(Value::as_f64).is_some());
+    }
+
+    #[test]
+    fn access_compute_empty_window_and_constraint_variants() {
+        let mut engine = sample();
+        facility_under_iss(&mut engine);
+        let empty = engine.execute("access.compute", &json!({"from": "GS", "to": "ISS (ZARYA)", "startMinutes": -2.0, "stopMinutes": 2.0, "constraints": [{"type": "range", "minKm": 0.0, "maxKm": 0.001}]})).unwrap();
+        assert_eq!(empty.get("count").and_then(Value::as_u64), Some(0));
+        let variants = json!([
+            {"type": "los"},
+            {"type": "cone", "halfAngleDeg": 180.0},
+            {"type": "rect", "halfWidthDeg": 180.0, "halfHeightDeg": 180.0},
+            {"type": "tracking"},
+            {"type": "range", "minKm": 0.0, "maxKm": 100000.0},
+            {"type": "minElevation", "minElevationDeg": -90.0}
+        ]);
+        assert!(
+            engine
+                .execute(
+                    "access.compute",
+                    &json!({"from": "GS", "to": "ISS (ZARYA)", "startMinutes": -1.0, "stopMinutes": 1.0, "constraints": variants})
+                )
+                .is_ok()
+        );
+        assert!(engine.execute("access.compute", &json!({"from": "GS", "to": "GS", "startMinutes": -1.0, "stopMinutes": 1.0})).is_err());
+        assert!(engine.execute("access.compute", &json!({"from": "GS", "to": "NOPE", "startMinutes": -1.0, "stopMinutes": 1.0})).is_err());
+        assert!(engine.execute("access.compute", &json!({"from": "GS", "to": "ISS (ZARYA)", "constraints": [{"type": "unknown"}]})).is_err());
+        assert!(
+            engine
+                .execute(
+                    "access.compute",
+                    &json!({"from": "GS", "to": "ISS (ZARYA)", "constraints": [{"type": "minElevation", "minElevationDeg": 91.0}]})
+                )
+                .is_err()
+        );
+        assert!(engine.execute("access.compute", &json!({"from": "GS", "to": "ISS (ZARYA)", "startMinutes": 2.0, "stopMinutes": 1.0})).is_err());
+    }
+
+    #[test]
+    fn unloaded_scenario_access_is_an_error() {
+        let mut engine = Engine::new();
+        assert!(engine.execute("access.settings", &Value::Null).is_err());
+        assert!(engine.execute("access.compute", &json!({"from": "A", "to": "B"})).is_err());
+    }
+
+    #[test]
+    fn v5_file_migrates_to_v6_with_default_access_settings() {
+        let dir = temp_dir();
+        let path = dir.join("v6.stkcraft");
+        let v5_path = dir.join("v5.stkcraft");
+        let mut engine = sample();
+        engine.execute("access.settings", &json!({"stepSeconds": 15.0, "toleranceSeconds": 0.5})).unwrap();
+        engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
+        let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value["schemaVersion"] = json!(5);
+        if let Some(map) = value.as_object_mut() {
+            map.remove("access");
+        }
+        std::fs::write(&v5_path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let mut loaded = Engine::new();
+        loaded.execute("scenario.load", &json!({"path": v5_path.display().to_string()})).unwrap();
+        let settings = loaded.execute("access.settings", &Value::Null).unwrap();
+        assert_eq!(settings.get("stepSeconds").and_then(Value::as_f64), Some(60.0));
+        assert_eq!(settings.get("toleranceSeconds").and_then(Value::as_f64), Some(1.0));
+        let saved = loaded.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

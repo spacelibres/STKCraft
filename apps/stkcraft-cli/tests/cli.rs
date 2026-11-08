@@ -137,7 +137,7 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
     assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
 
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
     assert!(saved.get("policyId").and_then(Value::as_str).is_some());
 
     let list: Value = serde_json::from_str(lines[8]).expect("list json");
@@ -199,7 +199,7 @@ fn m2_workflow_body_frame_eop_state_save_load_info() {
     assert_eq!(state.get("frame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(state.get("body").and_then(Value::as_str), Some("moon"));
     let saved: Value = serde_json::from_str(lines[5]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
     let info: Value = serde_json::from_str(lines[7]).expect("info json");
     assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("ecef"));
@@ -236,7 +236,7 @@ fn m3_workflow_propagator_state_subpoint_save_load_info() {
     assert!((-90.0..=90.0).contains(&lat));
     assert!((-180.0..=180.0).contains(&lon));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
     let info: Value = serde_json::from_str(lines[6]).expect("info json");
     assert!(
         info.get("propagators")
@@ -279,8 +279,42 @@ fn m4_workflow_sensor_facility_save_load_object_info() {
     let facility: Value = serde_json::from_str(lines[5]).expect("facility.set json");
     assert_eq!(facility.get("elevationMaskDeg").and_then(Value::as_f64), Some(15.0));
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
     let loaded: Value = serde_json::from_str(lines[8]).expect("loaded object.info json");
     assert_eq!(loaded.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(20.0));
     assert_eq!(loaded.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
+}
+
+#[test]
+fn m5_workflow_access_settings_compute_save_load() {
+    let path = temp_path("m5-workflow.stkcraft");
+    let path_text = path.to_string_lossy().to_string();
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.create.facility", "params": {"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0}}),
+        serde_json::json!({"method": "access.settings", "params": {"stepSeconds": 30.0, "toleranceSeconds": 0.5}}),
+        serde_json::json!({"method": "access.compute", "params": {"from": "STATION", "to": "ISS (ZARYA)", "startMinutes": 0.0, "stopMinutes": 1440.0, "constraints": [{"type": "elevation", "minElevationDeg": 10.0}]}}),
+        serde_json::json!({"method": "scenario.save", "params": {"path": path_text}}),
+        serde_json::json!({"method": "scenario.load", "params": {"path": path_text}}),
+        serde_json::json!({"method": "access.compute", "params": {"from": "STATION", "to": "ISS (ZARYA)", "startMinutes": 0.0, "stopMinutes": 1440.0, "constraints": ["los"]}}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "m5 workflow failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
+
+    let settings: Value = serde_json::from_str(lines[2]).expect("settings json");
+    assert_eq!(settings.get("stepSeconds").and_then(Value::as_f64), Some(30.0));
+    let access: Value = serde_json::from_str(lines[3]).expect("access json");
+    assert_eq!(access.get("stepSeconds").and_then(Value::as_f64), Some(30.0));
+    assert!(access.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "access windows: {access}");
+    assert!(access.get("windows").and_then(Value::as_array).map(|windows| !windows.is_empty()).unwrap_or(false));
+    let saved: Value = serde_json::from_str(lines[4]).expect("save json");
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
+    let after_load: Value = serde_json::from_str(lines[6]).expect("access after load json");
+    assert_eq!(after_load.get("stepSeconds").and_then(Value::as_f64), Some(30.0), "settings survive save/load");
+    assert_eq!(after_load.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
+    assert!(after_load.get("count").and_then(Value::as_u64).unwrap_or(0) > 0);
 }

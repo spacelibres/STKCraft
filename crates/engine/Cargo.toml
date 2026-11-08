@@ -13,5 +13,6 @@ stkcraft-math.workspace = true
 stkcraft-time.workspace = true
 stkcraft-astro.workspace = true
 stkcraft-scenario.workspace = true
+stkcraft-access.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

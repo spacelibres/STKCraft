@@ -4,13 +4,12 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use stkcraft_frames::{Frame, ecef_to_enu, enu_to_ecef};
+use stkcraft_frames::{Frame, ecef_to_enu, ecef_to_geodetic, enu_to_ecef};
 use stkcraft_math::Vec3;
-use stkcraft_scenario::{ObjectRef, Scenario, ScenarioError};
+use stkcraft_scenario::{Boresight, ObjectRef, Scenario, ScenarioError, SensorFov};
 use thiserror::Error;
 
 const MAX_SAMPLES: u64 = 1_000_000;
-const EARTH_RADIUS_KM: f64 = 6_378.137;
 const BISECTION_STEPS: u32 = 64;
 
 #[derive(Debug, Error)]
@@ -23,6 +22,8 @@ pub enum AccessError {
     InvalidRequest(&'static str),
     #[error("invalid access constraint: {0}")]
     InvalidConstraint(&'static str),
+    #[error("tracking target {0} is missing")]
+    TrackingTargetMissing(String),
     #[error("access request exceeds the sample limit")]
     TooManySamples,
     #[error(transparent)]
@@ -43,11 +44,22 @@ pub struct AccessRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccessConstraint {
     MinElevationDeg(f64),
-    RangeKm { min: f64, max: f64 },
+    RangeKm {
+        min: f64,
+        max: f64,
+    },
     LineOfSight,
-    ConeHalfAngleDeg(f64),
-    RectangularFov { half_width_deg: f64, half_height_deg: f64 },
+    /// Uses the sensor's configured SensorFov and Boresight; from must be a Sensor.
+    SensorFov,
+    /// Requires a tracking-boresight sensor and the target inside its sensor FOV.
     Tracking,
+    /// Explicit cone override (kept for callers that are not scenario Sensors).
+    ConeHalfAngleDeg(f64),
+    /// Explicit rectangular override (kept for callers that are not scenario Sensors).
+    RectangularFov {
+        half_width_deg: f64,
+        half_height_deg: f64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,35 +72,76 @@ struct Point {
     position: Vec3,
     boresight: Option<Vec3>,
     lat_lon: Option<(f64, f64)>,
-    sensor_half_angle_deg: Option<f64>,
+    fov: Option<SensorFov>,
+    tracking: bool,
+    elevation_mask_deg: Option<f64>,
 }
 
 fn resolve(scenario: &Scenario, name: &str, minutes: f64) -> Result<Point, AccessError> {
     let object = scenario.object(name).ok_or_else(|| AccessError::UnknownObject(name.to_string()))?;
     match object {
         ObjectRef::Sensor(sensor) => {
-            let parent = sensor.parent.clone();
-            let state = scenario.object_state(&parent, Frame::Ecef, minutes)?;
-            let (lat, lon, _) = scenario.object_subpoint(&parent, minutes)?;
-            let (az, el) = (sensor.az_deg.to_radians(), sensor.el_deg.to_radians());
-            let enu = Vec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
+            let parent_name = sensor.parent.clone();
+            let parent = resolve(scenario, &parent_name, minutes)?;
+            let (lat, lon) = parent.lat_lon.ok_or(AccessError::NoState(parent_name.clone()))?;
+            let boresight = match &sensor.boresight {
+                Boresight::Fixed { az_deg, el_deg } => {
+                    let (az, el) = (az_deg.to_radians(), el_deg.to_radians());
+                    let enu = Vec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
+                    Some(enu_to_ecef(enu, lat, lon))
+                }
+                Boresight::Tracking { target } => {
+                    if scenario.object(target).is_none() {
+                        return Err(AccessError::TrackingTargetMissing(target.clone()));
+                    }
+                    let target_point = resolve(scenario, target, minutes)?;
+                    (target_point.position - parent.position).normalized()
+                }
+            };
             Ok(Point {
-                position: state.position,
-                boresight: Some(enu_to_ecef(enu, lat, lon)),
+                position: parent.position,
+                boresight,
                 lat_lon: Some((lat, lon)),
-                sensor_half_angle_deg: Some(sensor.half_angle_deg),
+                fov: Some(sensor.fov.clone()),
+                tracking: matches!(sensor.boresight, Boresight::Tracking { .. }),
+                elevation_mask_deg: parent.elevation_mask_deg,
             })
         }
         ObjectRef::Satellite(_) => {
             let state = scenario.object_state(name, Frame::Ecef, minutes)?;
             let (lat, lon, _) = scenario.object_subpoint(name, minutes)?;
-            let boresight = state.velocity.normalized();
-            Ok(Point { position: state.position, boresight, lat_lon: Some((lat, lon)), sensor_half_angle_deg: None })
+            Ok(Point {
+                position: state.position,
+                boresight: state.velocity.normalized(),
+                lat_lon: Some((lat, lon)),
+                fov: None,
+                tracking: false,
+                elevation_mask_deg: None,
+            })
         }
-        ObjectRef::Facility(_) | ObjectRef::Target(_) => {
+        ObjectRef::Facility(facility) => {
             let state = scenario.object_state(name, Frame::Ecef, minutes)?;
             let (lat, lon, _) = scenario.object_subpoint(name, minutes)?;
-            Ok(Point { position: state.position, boresight: None, lat_lon: Some((lat, lon)), sensor_half_angle_deg: None })
+            Ok(Point {
+                position: state.position,
+                boresight: None,
+                lat_lon: Some((lat, lon)),
+                fov: None,
+                tracking: false,
+                elevation_mask_deg: Some(facility.elevation_mask_deg),
+            })
+        }
+        ObjectRef::Target(target) => {
+            let state = scenario.object_state(name, Frame::Ecef, minutes)?;
+            let (lat, lon, _) = scenario.object_subpoint(name, minutes)?;
+            Ok(Point {
+                position: state.position,
+                boresight: None,
+                lat_lon: Some((lat, lon)),
+                fov: None,
+                tracking: false,
+                elevation_mask_deg: Some(target.elevation_mask_deg),
+            })
         }
     }
 }
@@ -111,10 +164,11 @@ fn los_clear(a: Vec3, b: Vec3) -> bool {
     let dd = dot(d, d);
     let t = if dd <= 0.0 { 0.0 } else { (-dot(a, d) / dd).clamp(0.0, 1.0) };
     let closest = a + d.scale(t);
-    closest.norm() >= EARTH_RADIUS_KM - 1e-6
+    let (_, _, altitude_km) = ecef_to_geodetic(closest);
+    altitude_km >= -1e-6
 }
 
-fn fov_ok(boresight: Vec3, target: Vec3, half_width_deg: f64, half_height_deg: f64) -> bool {
+fn rect_fov_ok(boresight: Vec3, target: Vec3, up_ref: Vec3, half_width_deg: f64, half_height_deg: f64) -> bool {
     let f = match boresight.normalized() {
         Some(value) => value,
         None => return false,
@@ -123,7 +177,10 @@ fn fov_ok(boresight: Vec3, target: Vec3, half_width_deg: f64, half_height_deg: f
         Some(value) => value,
         None => return false,
     };
-    let reference = if f.z.abs() < 0.9 { Vec3::new(0.0, 0.0, 1.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+    let reference = match up_ref.normalized() {
+        Some(value) => value,
+        None => return false,
+    };
     let right = match f.cross(reference).normalized() {
         Some(value) => value,
         None => return false,
@@ -132,6 +189,19 @@ fn fov_ok(boresight: Vec3, target: Vec3, half_width_deg: f64, half_height_deg: f
     let az = dot(t, right).atan2(dot(t, f)).to_degrees();
     let el = dot(t, up).atan2(dot(t, f)).to_degrees();
     az.abs() <= half_width_deg && el.abs() <= half_height_deg
+}
+
+fn fov_visible(fov: &SensorFov, point: &Point, target: Vec3) -> bool {
+    let boresight = match point.boresight {
+        Some(value) => value,
+        None => return false,
+    };
+    match fov {
+        SensorFov::Cone { half_angle_deg } => angle_between_deg(boresight, target).is_some_and(|angle| angle <= *half_angle_deg),
+        SensorFov::Rectangular { half_width_deg, half_height_deg } => {
+            rect_fov_ok(boresight, target, point.position, *half_width_deg, *half_height_deg)
+        }
+    }
 }
 
 fn validate_request(request: &AccessRequest) -> Result<(), AccessError> {
@@ -173,7 +243,7 @@ fn validate_request(request: &AccessRequest) -> Result<(), AccessError> {
                     return Err(AccessError::InvalidConstraint("rectangular FOV must be in 0..=180 deg"));
                 }
             }
-            AccessConstraint::LineOfSight | AccessConstraint::Tracking => {}
+            AccessConstraint::LineOfSight | AccessConstraint::Tracking | AccessConstraint::SensorFov => {}
         }
     }
     Ok(())
@@ -184,28 +254,31 @@ fn evaluate(scenario: &Scenario, request: &AccessRequest, minutes: f64) -> Resul
     let to = resolve(scenario, &request.to, minutes)?;
     let delta = to.position - from.position;
     let range = delta.norm();
+    let elevation = match from.lat_lon {
+        Some((lat, lon)) => {
+            let enu = ecef_to_enu(delta, lat, lon);
+            Some(enu.z.atan2(enu.x.hypot(enu.y)).to_degrees())
+        }
+        None => None,
+    };
+    if let Some(mask) = from.elevation_mask_deg {
+        if elevation.is_none_or(|value| value < mask) {
+            return Ok(false);
+        }
+    }
     for constraint in &request.constraints {
         let ok = match constraint {
-            AccessConstraint::MinElevationDeg(minimum) => {
-                let (lat, lon) = from.lat_lon.ok_or(AccessError::NoState(request.from.clone()))?;
-                let enu = ecef_to_enu(delta, lat, lon);
-                let elevation = enu.z.atan2(enu.x.hypot(enu.y)).to_degrees();
-                elevation >= *minimum
-            }
+            AccessConstraint::MinElevationDeg(minimum) => elevation.is_some_and(|value| value >= *minimum),
             AccessConstraint::RangeKm { min, max } => range >= *min && range <= *max,
             AccessConstraint::LineOfSight => los_clear(from.position, to.position),
-            AccessConstraint::ConeHalfAngleDeg(half) => match from.boresight {
-                Some(boresight) => angle_between_deg(boresight, delta).is_some_and(|angle| angle <= *half),
-                None => false,
-            },
-            AccessConstraint::RectangularFov { half_width_deg, half_height_deg } => match from.boresight {
-                Some(boresight) => fov_ok(boresight, delta, *half_width_deg, *half_height_deg),
-                None => false,
-            },
-            AccessConstraint::Tracking => match (from.boresight, from.sensor_half_angle_deg) {
-                (Some(boresight), Some(half)) => angle_between_deg(boresight, delta).is_some_and(|angle| angle <= half),
-                _ => true,
-            },
+            AccessConstraint::SensorFov => from.fov.as_ref().is_some_and(|fov| fov_visible(fov, &from, delta)),
+            AccessConstraint::Tracking => from.tracking && from.fov.as_ref().is_some_and(|fov| fov_visible(fov, &from, delta)),
+            AccessConstraint::ConeHalfAngleDeg(half) => {
+                from.boresight.is_some_and(|boresight| angle_between_deg(boresight, delta).is_some_and(|angle| angle <= *half))
+            }
+            AccessConstraint::RectangularFov { half_width_deg, half_height_deg } => {
+                from.boresight.is_some_and(|boresight| rect_fov_ok(boresight, delta, from.position, *half_width_deg, *half_height_deg))
+            }
         };
         if !ok {
             return Ok(false);
@@ -317,6 +390,16 @@ mod tests {
         }
     }
 
+    fn sensor_pointing_at(scenario: &Scenario, from: &str, target: &str) -> (f64, f64) {
+        let from_state = scenario.object_state(from, Frame::Ecef, 0.0).unwrap();
+        let target_state = scenario.object_state(target, Frame::Ecef, 0.0).unwrap();
+        let (lat, lon, _) = scenario.object_subpoint(from, 0.0).unwrap();
+        let enu = ecef_to_enu(target_state.position - from_state.position, lat, lon);
+        let az = enu.x.atan2(enu.y).to_degrees();
+        let el = enu.z.atan2(enu.x.hypot(enu.y)).to_degrees();
+        (az, el)
+    }
+
     #[test]
     fn satellite_pass_has_elevation_window() {
         let scenario = facility_below_iss();
@@ -338,12 +421,73 @@ mod tests {
         assert!(los_clear(Vec3::new(7_000.0, 0.0, 0.0), Vec3::new(7_000.0, 0.0, 1_000.0)));
     }
 
+    fn test_point(boresight: Vec3) -> Point {
+        Point {
+            position: Vec3::new(0.0, 0.0, 7_000.0),
+            boresight: Some(boresight),
+            lat_lon: None,
+            fov: None,
+            tracking: false,
+            elevation_mask_deg: None,
+        }
+    }
+
     #[test]
-    fn cone_half_angle_is_enforced() {
-        let boresight = Vec3::new(1.0, 0.0, 0.0);
-        assert!(angle_between_deg(boresight, Vec3::new(1.0, 0.0, 0.0)).unwrap() <= 5.0);
-        assert!(angle_between_deg(boresight, Vec3::new(0.0, 1.0, 0.0)).unwrap() > 5.0);
-        assert!(!fov_ok(boresight, Vec3::new(0.0, 1.0, 0.0), 5.0, 5.0));
+    fn cone_and_rect_boundaries() {
+        let point = test_point(Vec3::new(1.0, 0.0, 0.0));
+        let cone = SensorFov::Cone { half_angle_deg: 10.0 };
+        let inside = Vec3::new(1.0, 10.0_f64.to_radians().tan(), 0.0);
+        let outside = Vec3::new(1.0, 10.5_f64.to_radians().tan(), 0.0);
+        assert!(fov_visible(&cone, &point, inside));
+        assert!(!fov_visible(&cone, &point, outside));
+
+        let rect = SensorFov::Rectangular { half_width_deg: 10.0, half_height_deg: 5.0 };
+        let inside = Vec3::new(1.0, 9.0_f64.to_radians().tan(), 4.0_f64.to_radians().tan());
+        let outside_az = Vec3::new(1.0, 11.0_f64.to_radians().tan(), 4.0_f64.to_radians().tan());
+        let outside_el = Vec3::new(1.0, 9.0_f64.to_radians().tan(), 6.0_f64.to_radians().tan());
+        assert!(fov_visible(&rect, &point, inside));
+        assert!(!fov_visible(&rect, &point, outside_az));
+        assert!(!fov_visible(&rect, &point, outside_el));
+    }
+
+    #[test]
+    fn fixed_sensor_fov_access_works() {
+        let mut scenario = facility_below_iss();
+        let (az, el) = sensor_pointing_at(&scenario, "GS", ISS);
+        scenario.add_sensor_with_fov("S", "GS", SensorFov::Cone { half_angle_deg: 5.0 }, Boresight::Fixed { az_deg: az, el_deg: el }, None).unwrap();
+        let windows = compute_access(&scenario, &request("S", ISS, vec![AccessConstraint::SensorFov])).unwrap();
+        assert!(!windows.is_empty());
+    }
+
+    #[test]
+    fn tracking_uses_target_direction_and_missing_target_errors() {
+        let mut scenario = facility_below_iss();
+        scenario
+            .add_sensor_with_fov("S", "GS", SensorFov::Cone { half_angle_deg: 2.0 }, Boresight::Tracking { target: ISS.to_string() }, None)
+            .unwrap();
+        let windows = compute_access(&scenario, &request("S", ISS, vec![AccessConstraint::Tracking])).unwrap();
+        assert!(!windows.is_empty());
+
+        // Simulate a project whose tracking target was removed out-of-band: the sensor still
+        // exists but its tracking target cannot be resolved.
+        let sensor = scenario.sensors.iter_mut().find(|sensor| sensor.name == "S").unwrap();
+        sensor.boresight = Boresight::Tracking { target: "GONE".to_string() };
+        let error = compute_access(&scenario, &request("S", ISS, vec![AccessConstraint::Tracking])).unwrap_err();
+        assert!(matches!(error, AccessError::TrackingTargetMissing(_)), "unexpected error: {error:?}");
+    }
+
+    #[test]
+    fn elevation_mask_filters_access() {
+        let mut low = facility_below_iss();
+        let (lat, lon, _) = low.object_subpoint(ISS, 0.0).unwrap();
+        low.set_facility("GS", lat.to_degrees(), lon.to_degrees(), 0.0, 0.0, None).unwrap();
+        let mut high = low.clone();
+        high.set_facility("GS", lat.to_degrees(), lon.to_degrees(), 0.0, 89.0, None).unwrap();
+        let low_windows = compute_access(&low, &request("GS", ISS, Vec::new())).unwrap();
+        let high_windows = compute_access(&high, &request("GS", ISS, Vec::new())).unwrap();
+        let duration = |windows: &[AccessWindow]| windows.iter().map(|w| w.stop_minutes - w.start_minutes).sum::<f64>();
+        assert!(!low_windows.is_empty());
+        assert!(duration(&high_windows) < duration(&low_windows));
     }
 
     #[test]

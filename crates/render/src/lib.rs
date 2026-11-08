@@ -203,6 +203,35 @@ fn object_position(scenario: &Scenario, name: &str, frame: DisplayFrame, minutes
     scenario.object_state(name, engine_frame(frame), minutes).ok().map(|state| state.position)
 }
 
+/// Access windows to draw as a link between two objects (UI overlay).
+#[derive(Clone, Debug, Default)]
+pub struct AccessOverlay {
+    pub from: String,
+    pub to: String,
+    pub windows: Vec<(f64, f64)>,
+    pub color: [u8; 3],
+}
+
+impl AccessOverlay {
+    pub fn active_at(&self, minutes: f64) -> bool {
+        self.windows.iter().any(|(start, stop)| minutes >= *start && minutes <= *stop)
+    }
+}
+
+fn auto_scale(scenario: &Scenario, width: u32, height: u32) -> f64 {
+    let mut max_radius = EARTH_RADIUS_KM * 2.2;
+    for sat in &scenario.satellites {
+        let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
+        for i in 0..=60 {
+            let minutes = period * f64::from(i) / 60.0;
+            if let Ok(p) = sat.tle.sgp4_position_eci(minutes).or_else(|_| sat.tle.position_eci(minutes)) {
+                max_radius = max_radius.max(p.norm());
+            }
+        }
+    }
+    f64::from(width.min(height)) * 0.45 / max_radius
+}
+
 /// Orthographic projection of an ICRF position (km) into screen pixels.
 pub fn project(p: Vec3, camera: Camera, width: u32, height: u32, scale: f64) -> (f32, f32, f32) {
     let (sy, cy) = (camera.yaw as f64).sin_cos();
@@ -614,17 +643,7 @@ pub fn build_scene_in_frame(
     width: u32,
     height: u32,
 ) -> Scene {
-    let mut max_radius = EARTH_RADIUS_KM * 2.2;
-    for sat in &scenario.satellites {
-        let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
-        for i in 0..=60 {
-            let t = minutes + period * f64::from(i) / 60.0;
-            if let Ok(p) = sat.tle.sgp4_position_eci(t).or_else(|_| sat.tle.position_eci(t)) {
-                max_radius = max_radius.max(p.norm());
-            }
-        }
-    }
-    let scale = f64::from(width.min(height)) * 0.45 / max_radius;
+    let scale = auto_scale(scenario, width, height);
     let mut scene = Scene::default();
     globe(&mut scene, camera, width, height, scale);
     if body != CentralBody::Earth {
@@ -654,6 +673,76 @@ pub fn build_scene_in_frame(
     }
     ground_objects_3d(&mut scene, scenario, minutes, camera, frame, width, height, scale);
     sun_moon_markers(&mut scene, scenario, minutes, frame, camera, width, height, scale);
+    scene
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_access_3d(
+    scene: &mut Scene,
+    scenario: &Scenario,
+    minutes: f64,
+    camera: Camera,
+    frame: DisplayFrame,
+    access: &AccessOverlay,
+    width: u32,
+    height: u32,
+) {
+    if !access.active_at(minutes) {
+        return;
+    }
+    let scale = auto_scale(scenario, width, height);
+    let Some(from) = object_position(scenario, &access.from, frame, minutes) else { return };
+    let Some(to) = object_position(scenario, &access.to, frame, minutes) else { return };
+    let (fx, fy, _) = project(from, camera, width, height, scale);
+    let (tx, ty, _) = project(to, camera, width, height, scale);
+    scene.lines.push(Line { points: vec![(fx, fy), (tx, ty)], color: access.color, width: 2.0 });
+    scene.points.push(Point { x: fx, y: fy, radius: 3.5, color: access.color });
+    scene.points.push(Point { x: tx, y: ty, radius: 3.5, color: access.color });
+    let (mx, my) = (0.5 * (fx + tx), 0.5 * (fy + ty));
+    scene.labels.push(Label { x: mx + 6.0, y: my - 6.0, text: "ACCESS".to_string(), color: access.color });
+}
+
+/// Build a 3D scene plus an access link when the current time is inside an access window.
+#[allow(clippy::too_many_arguments)]
+pub fn build_scene_with_access(
+    scenario: &Scenario,
+    minutes: f64,
+    camera: Camera,
+    frame: DisplayFrame,
+    body: CentralBody,
+    access: Option<&AccessOverlay>,
+    width: u32,
+    height: u32,
+) -> Scene {
+    let mut scene = build_scene_in_frame(scenario, minutes, camera, frame, body, width, height);
+    if let Some(access) = access {
+        add_access_3d(&mut scene, scenario, minutes, camera, frame, access, width, height);
+    }
+    scene
+}
+
+fn add_access_2d(scene: &mut Scene, scenario: &Scenario, minutes: f64, access: &AccessOverlay, width: u32, height: u32) {
+    if !access.active_at(minutes) {
+        return;
+    }
+    let Some(from) = scenario.object_state(&access.from, stkcraft_frames::Frame::Ecef, minutes).ok() else { return };
+    let Some(to) = scenario.object_state(&access.to, stkcraft_frames::Frame::Ecef, minutes).ok() else { return };
+    let (from_lat, from_lon, _) = stkcraft_frames::ecef_to_geodetic(from.position);
+    let (to_lat, to_lon, _) = stkcraft_frames::ecef_to_geodetic(to.position);
+    let (fx, fy) = map_position(from_lat, from_lon, width, height);
+    let (tx, ty) = map_position(to_lat, to_lon, width, height);
+    scene.lines.push(Line { points: vec![(fx, fy), (tx, ty)], color: access.color, width: 2.0 });
+    scene.points.push(Point { x: fx, y: fy, radius: 3.5, color: access.color });
+    scene.points.push(Point { x: tx, y: ty, radius: 3.5, color: access.color });
+    scene.labels.push(Label { x: 0.5 * (fx + tx) + 6.0, y: 0.5 * (fy + ty) - 6.0, text: "ACCESS".to_string(), color: access.color });
+}
+
+/// Build the 2D map plus an access link when the current time is inside an access window.
+pub fn build_map_with_access(scenario: &Scenario, minutes: f64, width: u32, height: u32, access: Option<&AccessOverlay>) -> Scene {
+    let mut scene = build_map(scenario, minutes, width, height);
+    if let Some(access) = access {
+        add_access_2d(&mut scene, scenario, minutes, access, width, height);
+    }
     scene
 }
 
@@ -943,6 +1032,19 @@ mod tests {
         assert!(map.labels.iter().any(|label| label.text == "CONE"));
         assert!(map.labels.iter().any(|label| label.text == "RECT"));
         assert!(map.lines.len() > 30);
+    }
+
+    #[test]
+    fn access_link_is_drawn_inside_windows_only() {
+        let scenario = Scenario::sample();
+        let overlay =
+            AccessOverlay { from: "ISS (ZARYA)".to_string(), to: "GPS BIIR-2".to_string(), windows: vec![(0.0, 10.0)], color: [110, 220, 255] };
+        let active = build_scene_with_access(&scenario, 5.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, Some(&overlay), 800, 600);
+        assert!(active.labels.iter().any(|label| label.text == "ACCESS"));
+        let inactive = build_scene_with_access(&scenario, 20.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, Some(&overlay), 800, 600);
+        assert!(!inactive.labels.iter().any(|label| label.text == "ACCESS"));
+        let map = build_map_with_access(&scenario, 5.0, 800, 400, Some(&overlay));
+        assert!(map.labels.iter().any(|label| label.text == "ACCESS"));
     }
 
     #[test]

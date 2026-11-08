@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex};
 use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
-use stkcraft_render::{Camera, CentralBody, DisplayFrame, build_map, build_scene_in_frame, map_object_position, object_screen_position_in_frame};
+use stkcraft_render::{
+    AccessOverlay, Camera, CentralBody, DisplayFrame, build_map_with_access, build_scene_with_access, map_object_position,
+    object_screen_position_in_frame,
+};
 use stkcraft_scenario::{Boresight, LengthUnit, ObjectKind, ObjectRef, Propagator, Scenario, SensorFov, TimeFormat};
 use stkcraft_time::{format_julian_date, format_mjd, format_utc, format_utcg};
 
@@ -193,6 +196,23 @@ pub struct StkApp {
     edit: EditBuffers,
     edit_for: Option<String>,
     pending_edit: Option<PendingEdit>,
+    access_from: Option<String>,
+    access_to: Option<String>,
+    access_min_elevation: f64,
+    access_min_elevation_on: bool,
+    access_range_min: f64,
+    access_range_max: f64,
+    access_range_on: bool,
+    access_los: bool,
+    access_cone_on: bool,
+    access_cone_half: f64,
+    access_rect_on: bool,
+    access_rect_width: f64,
+    access_rect_height: f64,
+    access_tracking: bool,
+    access_windows: Vec<(f64, f64)>,
+    access_status: String,
+    pending_access_compute: bool,
 }
 
 impl StkApp {
@@ -216,6 +236,23 @@ impl StkApp {
             edit: EditBuffers::default(),
             edit_for: None,
             pending_edit: None,
+            access_from: None,
+            access_to: None,
+            access_min_elevation: 10.0,
+            access_min_elevation_on: true,
+            access_range_min: 0.0,
+            access_range_max: 100_000.0,
+            access_range_on: false,
+            access_los: false,
+            access_cone_on: false,
+            access_cone_half: 30.0,
+            access_rect_on: false,
+            access_rect_width: 20.0,
+            access_rect_height: 10.0,
+            access_tracking: false,
+            access_windows: Vec::new(),
+            access_status: "Access: not computed".to_string(),
+            pending_access_compute: false,
         }
     }
 
@@ -430,6 +467,150 @@ impl StkApp {
         };
     }
 
+    fn access_overlay(&self) -> Option<AccessOverlay> {
+        let (Some(from), Some(to)) = (self.access_from.clone(), self.access_to.clone()) else {
+            return None;
+        };
+        if self.access_windows.is_empty() {
+            return None;
+        }
+        Some(AccessOverlay { from, to, windows: self.access_windows.clone(), color: [110, 220, 255] })
+    }
+
+    fn compute_access(&mut self, from: &str, to: &str, start_minutes: f64, stop_minutes: f64) {
+        let mut constraints = Vec::new();
+        if self.access_min_elevation_on {
+            constraints.push(serde_json::json!({"type": "minElevation", "minElevationDeg": self.access_min_elevation}));
+        }
+        if self.access_range_on {
+            constraints.push(serde_json::json!({"type": "range", "minKm": self.access_range_min, "maxKm": self.access_range_max}));
+        }
+        if self.access_los {
+            constraints.push(serde_json::json!("los"));
+        }
+        if self.access_cone_on {
+            constraints.push(serde_json::json!({"type": "cone", "halfAngleDeg": self.access_cone_half}));
+        }
+        if self.access_rect_on {
+            constraints.push(serde_json::json!({"type": "rect", "halfWidthDeg": self.access_rect_width, "halfHeightDeg": self.access_rect_height}));
+        }
+        if self.access_tracking {
+            constraints.push(serde_json::json!("tracking"));
+        }
+        let params = serde_json::json!({
+            "from": from,
+            "to": to,
+            "startMinutes": start_minutes,
+            "stopMinutes": stop_minutes,
+            "stepSeconds": 60.0,
+            "toleranceSeconds": 1.0,
+            "constraints": constraints,
+        });
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("access.compute", &params) {
+            Ok(result) => {
+                let windows = result
+                    .get("windows")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter_map(|window| {
+                                let start = window.get("startMinutes").and_then(serde_json::Value::as_f64)?;
+                                let end = window.get("endMinutes").and_then(serde_json::Value::as_f64)?;
+                                Some((start, end))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                self.access_status = format!("Access: {} window(s)", windows.len());
+                self.access_windows = windows;
+            }
+            Err(err) => {
+                self.access_windows.clear();
+                self.access_status = format!("Access failed: {err}");
+            }
+        }
+    }
+
+    fn draw_access(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Access");
+        let Ok(engine) = self.engine.lock() else {
+            return;
+        };
+        let Some(scenario) = &engine.scenario else {
+            return;
+        };
+        let names: Vec<String> = scenario
+            .satellites
+            .iter()
+            .map(|object| object.name.clone())
+            .chain(scenario.facilities.iter().map(|object| object.name.clone()))
+            .chain(scenario.sensors.iter().map(|object| object.name.clone()))
+            .collect();
+        if self.access_from.is_none() {
+            self.access_from = scenario
+                .facilities
+                .first()
+                .map(|object| object.name.clone())
+                .or_else(|| scenario.satellites.first().map(|object| object.name.clone()));
+        }
+        if self.access_to.is_none() {
+            self.access_to = scenario.satellites.first().map(|object| object.name.clone());
+        }
+        ui.horizontal(|ui| {
+            ui.label("From");
+            let mut from = self.access_from.clone();
+            egui::ComboBox::from_id_salt("access-from").selected_text(from.clone().unwrap_or_else(|| "—".to_string())).show_ui(ui, |ui| {
+                for name in &names {
+                    ui.selectable_value(&mut from, Some(name.clone()), name);
+                }
+            });
+            self.access_from = from;
+        });
+        ui.horizontal(|ui| {
+            ui.label("To");
+            let mut to = self.access_to.clone();
+            egui::ComboBox::from_id_salt("access-to").selected_text(to.clone().unwrap_or_else(|| "—".to_string())).show_ui(ui, |ui| {
+                for name in &names {
+                    ui.selectable_value(&mut to, Some(name.clone()), name);
+                }
+            });
+            self.access_to = to;
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.access_min_elevation_on, "min elevation");
+            ui.add(egui::DragValue::new(&mut self.access_min_elevation).speed(0.5).suffix(" deg"));
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.access_range_on, "range");
+            ui.add(egui::DragValue::new(&mut self.access_range_min).speed(10.0).prefix("min ").suffix(" km"));
+            ui.add(egui::DragValue::new(&mut self.access_range_max).speed(10.0).prefix("max ").suffix(" km"));
+        });
+        ui.checkbox(&mut self.access_los, "line of sight (Earth occultation)");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.access_cone_on, "cone");
+            ui.add(egui::DragValue::new(&mut self.access_cone_half).speed(0.5).suffix(" deg half-angle"));
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.access_rect_on, "rect");
+            ui.add(egui::DragValue::new(&mut self.access_rect_width).speed(0.5).suffix(" deg half-width"));
+            ui.add(egui::DragValue::new(&mut self.access_rect_height).speed(0.5).suffix(" deg half-height"));
+        });
+        ui.checkbox(&mut self.access_tracking, "tracking");
+        if ui.button("Compute access").clicked() {
+            self.pending_access_compute = true;
+        }
+        ui.label(&self.access_status);
+        for (index, (start, stop)) in self.access_windows.iter().enumerate().take(24) {
+            let start_text = format_clock(scenario, stkcraft_time::TaiSeconds(scenario.epoch.0 + start * 60.0));
+            let stop_text = format_clock(scenario, stkcraft_time::TaiSeconds(scenario.epoch.0 + stop * 60.0));
+            ui.label(format!("#{} {} → {} ({:.1} min)", index + 1, start_text, stop_text, stop - start));
+        }
+    }
+
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::drag());
@@ -451,9 +632,12 @@ impl StkApp {
         };
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
+        let overlay = self.access_overlay();
         let scene = match self.view {
-            View::Globe => build_scene_in_frame(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, width, height),
-            View::Map => build_map(scenario, engine.minutes, width, height),
+            View::Globe => {
+                build_scene_with_access(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, overlay.as_ref(), width, height)
+            }
+            View::Map => build_map_with_access(scenario, engine.minutes, width, height, overlay.as_ref()),
         };
         self.notes = scene.notes.clone();
         for disk in &scene.disks {
@@ -976,9 +1160,17 @@ impl StkApp {
                 self.draw_properties(ui);
                 ui.separator();
                 self.draw_legend(ui);
+                ui.separator();
+                self.draw_access(ui);
             });
         });
 
+        if self.pending_access_compute {
+            self.pending_access_compute = false;
+            if let (Some(from), Some(to)) = (self.access_from.clone(), self.access_to.clone()) {
+                self.compute_access(&from, &to, range.0, range.1);
+            }
+        }
         if let Some(edit) = self.pending_edit.take() {
             self.apply_edit(edit);
         }
@@ -1095,6 +1287,9 @@ mod tests {
         let mut app = StkApp::new(Arc::clone(&shared));
         app.display_frame = DisplayFrame::Itrf;
         app.central_body = CentralBody::Sun;
+        app.access_from = Some("STATION".to_string());
+        app.access_to = Some("ISS (ZARYA)".to_string());
+        app.access_windows = vec![(0.0, 10_000.0)];
         app.apply_engine_display();
         assert!(app.status.starts_with("Body "), "{}", app.status);
         app.sync_engine_display();
@@ -1174,6 +1369,20 @@ mod tests {
         let facility = engine.scenario.as_ref().unwrap().facilities.iter().find(|facility| facility.name == "STATION").unwrap();
         assert!((facility.lat_deg - 10.5).abs() < 1e-12);
         assert!((facility.elevation_mask_deg - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn access_panel_computes_windows() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.access_from = Some("STATION".to_string());
+        app.access_to = Some("ISS (ZARYA)".to_string());
+        app.access_min_elevation_on = true;
+        app.access_min_elevation = 0.0;
+        app.compute_access("STATION", "ISS (ZARYA)", 0.0, 2880.0);
+        assert!(app.access_status.starts_with("Access:"), "{}", app.access_status);
+        assert!(app.access_overlay().is_some());
     }
 
     #[test]

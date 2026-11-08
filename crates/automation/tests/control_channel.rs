@@ -393,12 +393,12 @@ fn m4_v5_save_load_roundtrip_and_policy() {
     let saved = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text})));
     assert_eq!(saved.get("ok").and_then(Value::as_bool), Some(true), "save: {saved}");
     let saved_result = saved.get("result").expect("save result");
-    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(6));
     assert_eq!(saved_result.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert!(saved_result.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(6));
     assert_eq!(document.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert_eq!(document.get("display").and_then(|d| d.get("lengthUnit")).and_then(Value::as_str), Some("mi"));
     assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(5));
@@ -597,7 +597,7 @@ fn m2_body_frame_eop_and_object_state() {
 }
 
 #[test]
-fn m4_v5_save_load_and_v1_v2_v3_v4_migrations() {
+fn m5_v6_save_load_and_v1_v2_v3_v4_v5_migrations() {
     let harness = start();
     let path = harness.dir.join("m2.stkcraft");
     let path_text = path.to_string_lossy().to_string();
@@ -613,13 +613,13 @@ fn m4_v5_save_load_and_v1_v2_v3_v4_migrations() {
     let response = client.send(&authed(&harness.token, 5, "scenario.save", json!({"path": path_text})));
 
     let saved = payload(&response).clone();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
     assert_eq!(saved.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(saved.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(saved.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(6));
     assert_eq!(document.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(document.get("displayFrame").and_then(Value::as_str), Some("ecef"));
 
@@ -762,6 +762,65 @@ fn m4_v5_save_load_and_v1_v2_v3_v4_migrations() {
     assert_eq!(sensor.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
     assert_eq!(sensor.get("boresight").and_then(|b| b.get("azDeg")).and_then(Value::as_f64), Some(30.0));
     assert_eq!(object(list, "STATION").and_then(|f| f.get("elevationMaskDeg")).and_then(Value::as_f64), Some(0.0));
+
+    // v5 (M4) fixture: FOV/boresight present, no access settings.
+    let v5 = json!({
+        "schemaVersion": 5,
+        "name": "legacy v5",
+        "epochTai": epoch_tai,
+        "startTai": epoch_tai,
+        "stopTai": epoch_tai + 86_400.0 * 7.0,
+        "policyId": policy_id,
+        "policyVersion": 1,
+        "centralBody": "earth",
+        "displayFrame": "icrf",
+        "display": {"lengthUnit": "km", "timeFormat": "iso"},
+        "objects": [
+            {
+                "kind": "satellite",
+                "name": "ISS (ZARYA)",
+                "color": [80, 200, 255],
+                "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"],
+                "propagator": "j2"
+            },
+            {
+                "kind": "facility",
+                "name": "STATION",
+                "color": [80, 200, 255],
+                "latDeg": 0.0,
+                "lonDeg": 0.0,
+                "heightKm": 0.0
+            },
+            {
+                "kind": "sensor",
+                "name": "SENSOR",
+                "color": [80, 200, 255],
+                "parent": "STATION",
+                "fov": {"type": "rect", "halfWidthDeg": 10.0, "halfHeightDeg": 5.0},
+                "boresight": {"mode": "fixed", "azDeg": 0.0, "elDeg": 90.0}
+            }
+        ]
+    });
+    let v5_path = harness.dir.join("legacy-v5.stkcraft");
+    std::fs::write(&v5_path, serde_json::to_vec(&v5).expect("v5 json")).expect("write v5");
+    let response = client.send(&authed(&harness.token, 14, "scenario.load", json!({"path": v5_path.to_string_lossy()})));
+    let migrated = payload(&response);
+    assert_eq!(object_count(migrated), 3);
+    let response = client.send(&authed(&harness.token, 15, "object.list", Value::Null));
+    let list = payload(&response);
+    let sensor = object(list, "SENSOR").expect("migrated v5 sensor");
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(10.0));
+    // v5 has no access settings: v6 defaults are step 60 s and tolerance 1 s.
+    let response = client.send(&authed(
+        &harness.token,
+        16,
+        "access.compute",
+        json!({"from": "STATION", "to": "ISS (ZARYA)", "startMinutes": 0.0, "stopMinutes": 1.0}),
+    ));
+    let access = payload(&response);
+    assert_eq!(access.get("stepSeconds").and_then(Value::as_f64), Some(60.0));
+    assert_eq!(access.get("toleranceSeconds").and_then(Value::as_f64), Some(1.0));
 }
 
 #[test]
@@ -1053,10 +1112,10 @@ fn m4_v5_sensor_save_load_roundtrip() {
 
     let response = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(6));
     let objects = document.get("objects").and_then(Value::as_array).expect("objects");
     let sensor = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("SENSOR")).expect("saved sensor");
     assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
@@ -1150,4 +1209,159 @@ fn m4_errors_for_sensor_ground_and_info() {
     assert_eq!(bad_target_lat.get("ok").and_then(Value::as_bool), Some(false));
     let empty_info = client.send(&authed(&harness.token, 38, "object.info", json!({})));
     assert_eq!(empty_info.get("ok").and_then(Value::as_bool), Some(false));
+}
+
+#[test]
+fn m5_access_settings_and_compute() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
+    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+
+    let response = client.send(&authed(&harness.token, 3, "access.settings", json!({"stepSeconds": 30.0, "toleranceSeconds": 0.5})));
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "settings: {response}");
+    let settings = payload(&response);
+    assert_eq!(settings.get("stepSeconds").and_then(Value::as_f64), Some(30.0));
+    assert_eq!(settings.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
+
+    let response = client.send(&authed(
+        &harness.token,
+        4,
+        "access.compute",
+        json!({
+            "from": "STATION",
+            "to": "ISS (ZARYA)",
+            "startMinutes": 0.0,
+            "stopMinutes": 1440.0,
+            "constraints": [{"type": "elevation", "minElevationDeg": 10.0}]
+        }),
+    ));
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "compute: {response}");
+    let access = payload(&response);
+    assert_eq!(access.get("stepSeconds").and_then(Value::as_f64), Some(30.0), "settings are the default step");
+    assert_eq!(access.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
+    let count = access.get("count").and_then(Value::as_u64).expect("count");
+    assert!(count > 0, "ISS passes over the station in one day: {count}");
+    let windows = access.get("windows").and_then(Value::as_array).expect("windows");
+    assert_eq!(windows.len() as u64, count);
+    for window in windows {
+        let start = window.get("startMinutes").and_then(Value::as_f64).expect("start");
+        let end = window.get("endMinutes").and_then(Value::as_f64).expect("end");
+        assert!(end > start, "window is increasing: {window}");
+        assert!((0.0..=1440.0).contains(&start) && (0.0..=1440.0).contains(&end), "window inside the request: {window}");
+    }
+
+    // Range/los constraints and a per-request step override.
+    let response = client.send(&authed(
+        &harness.token,
+        5,
+        "access.compute",
+        json!({
+            "from": "ISS (ZARYA)",
+            "to": "STATION",
+            "startMinutes": 0.0,
+            "stopMinutes": 360.0,
+            "stepSeconds": 120.0,
+            "toleranceSeconds": 2.0,
+            "constraints": ["los", {"type": "range", "minKm": 0.0, "maxKm": 3000.0}]
+        }),
+    ));
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "range compute: {response}");
+    let access = payload(&response);
+    assert_eq!(access.get("stepSeconds").and_then(Value::as_f64), Some(120.0), "request overrides the setting");
+    assert_eq!(access.get("toleranceSeconds").and_then(Value::as_f64), Some(2.0));
+
+    // An impossible range yields an empty window list, not an error.
+    let response = client.send(&authed(
+        &harness.token,
+        6,
+        "access.compute",
+        json!({
+            "from": "STATION",
+            "to": "ISS (ZARYA)",
+            "startMinutes": 0.0,
+            "stopMinutes": 1440.0,
+            "constraints": [{"type": "range", "minKm": 1000000.0, "maxKm": 2000000.0}]
+        }),
+    ));
+    let empty = payload(&response);
+    assert_eq!(empty.get("count").and_then(Value::as_u64), Some(0));
+    assert_eq!(empty.get("windows").and_then(Value::as_array).map(Vec::len), Some(0));
+}
+
+#[test]
+fn m5_v6_access_settings_save_load() {
+    let harness = start();
+    let path = harness.dir.join("m5.stkcraft");
+    let path_text = path.to_string_lossy().to_string();
+    let mut client = Client::open(harness.server.port);
+    client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
+    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    client.send(&authed(&harness.token, 3, "access.settings", json!({"stepSeconds": 15.0, "toleranceSeconds": 0.25})));
+
+    let response = client.send(&authed(&harness.token, 4, "scenario.save", json!({"path": path_text.clone()})));
+    let saved = payload(&response);
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
+    let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(6));
+    assert_eq!(document.get("access").and_then(|a| a.get("stepSeconds")).and_then(Value::as_f64), Some(15.0));
+    assert_eq!(document.get("access").and_then(|a| a.get("toleranceSeconds")).and_then(Value::as_f64), Some(0.25));
+
+    let response = client.send(&authed(&harness.token, 5, "scenario.load", json!({"path": path_text})));
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "load: {response}");
+    let response = client.send(&authed(
+        &harness.token,
+        6,
+        "access.compute",
+        json!({"from": "STATION", "to": "ISS (ZARYA)", "startMinutes": 0.0, "stopMinutes": 720.0, "constraints": ["los"]}),
+    ));
+    let access = payload(&response);
+    assert_eq!(access.get("stepSeconds").and_then(Value::as_f64), Some(15.0), "saved settings survive a round trip");
+    assert_eq!(access.get("toleranceSeconds").and_then(Value::as_f64), Some(0.25));
+    assert!(access.get("count").and_then(Value::as_u64).unwrap_or(0) > 0);
+}
+
+#[test]
+fn m5_errors_for_access() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    for (index, (method, params)) in
+        [("access.settings", json!({"stepSeconds": 30.0})), ("access.compute", json!({"from": "A", "to": "B"}))].into_iter().enumerate()
+    {
+        let response = client.send(&authed(&harness.token, index as u64 + 1, method, params));
+        assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false), "{method} without scenario");
+        assert_eq!(response.get("error").and_then(|e| e.get("code")).and_then(Value::as_str), Some("command_failed"));
+    }
+    client.send(&authed(&harness.token, 10, "scenario.sample", Value::Null));
+    client.send(&authed(&harness.token, 11, "object.create.facility", json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+
+    for (id, params) in [
+        (20, json!({"stepSeconds": 0.0})),
+        (21, json!({"stepSeconds": 100000.0})),
+        (22, json!({"toleranceSeconds": 0.0})),
+        (23, json!({"stepSeconds": 1.0, "toleranceSeconds": 2.0})),
+        (24, json!({"stepSeconds": "x"})),
+    ] {
+        let response = client.send(&authed(&harness.token, id, "access.settings", params));
+        assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false), "settings {id}");
+    }
+
+    for (id, params) in [
+        (30, json!({ "to": "ISS (ZARYA)" })),
+        (31, json!({ "from": "STATION" })),
+        (32, json!({ "from": "NOPE", "to": "ISS (ZARYA)" })),
+        (33, json!({ "from": "STATION", "to": "NOPE" })),
+        (34, json!({ "from": "STATION", "to": "ISS (ZARYA)", "startMinutes": 10.0, "stopMinutes": 5.0 })),
+        (35, json!({ "from": "STATION", "to": "ISS (ZARYA)", "stepSeconds": 0.0 })),
+        (36, json!({ "from": "STATION", "to": "ISS (ZARYA)", "stepSeconds": 1.0, "toleranceSeconds": 2.0 })),
+        (37, json!({ "from": "STATION", "to": "ISS (ZARYA)", "constraints": "los" })),
+        (38, json!({ "from": "STATION", "to": "ISS (ZARYA)", "constraints": [{"type": "bogus"}] })),
+        (39, json!({ "from": "STATION", "to": "ISS (ZARYA)", "constraints": [{"type": "elevation", "minElevationDeg": 100.0}] })),
+        (40, json!({ "from": "STATION", "to": "ISS (ZARYA)", "constraints": [{"type": "range", "minKm": 5000.0, "maxKm": 1000.0}] })),
+        (41, json!({ "from": "STATION", "to": "ISS (ZARYA)", "constraints": [{"type": "rect", "halfWidthDeg": 5.0}] })),
+        (42, json!({ "from": "STATION", "to": "ISS (ZARYA)", "startMinutes": 0.0, "stopMinutes": 1440.0, "stepSeconds": 0.01 })),
+    ] {
+        let response = client.send(&authed(&harness.token, id, "access.compute", params));
+        assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false), "compute {id}");
+    }
 }

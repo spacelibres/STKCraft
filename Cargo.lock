@@ -1929,6 +1929,7 @@ name = "stkcraft-engine"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "stkcraft-access",
  "stkcraft-astro",
  "stkcraft-math",
  "stkcraft-scenario",

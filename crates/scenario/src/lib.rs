@@ -20,15 +20,17 @@ use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 use thiserror::Error;
 
 /// Current .stkcraft schema version. v1 (M0), v2 (M1) and v3 (M2) are migrated on load.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 5;
+pub const SCENARIO_SCHEMA_VERSION: u32 = 6;
 /// Schema version of the M0 file, accepted read-only and migrated to v3.
 pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 1;
 /// Schema version of the M1 file, accepted read-only and migrated to v4.
 pub const LEGACY_M1_SCENARIO_SCHEMA_VERSION: u32 = 2;
 /// Schema version of the M2 file, accepted read-only and migrated to v5.
 pub const LEGACY_M2_SCENARIO_SCHEMA_VERSION: u32 = 3;
-/// Schema version of the M3 file, accepted read-only and migrated to v5.
+/// Schema version of the M3 file, accepted read-only and migrated to v6.
 pub const LEGACY_M3_SCENARIO_SCHEMA_VERSION: u32 = 4;
+/// Schema version of the M4 file, accepted read-only and migrated to v6.
+pub const LEGACY_M4_SCENARIO_SCHEMA_VERSION: u32 = 5;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -361,6 +363,42 @@ pub struct DisplaySettings {
     pub time_format: TimeFormat,
 }
 
+/// Access sampling settings. step/tolerance are in seconds and shared by every access request
+/// unless the command overrides them.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AccessSettings {
+    pub step_seconds: f64,
+    pub tolerance_seconds: f64,
+}
+
+impl Default for AccessSettings {
+    fn default() -> Self {
+        Self { step_seconds: 60.0, tolerance_seconds: 1.0 }
+    }
+}
+
+impl AccessSettings {
+    pub const MIN_STEP_SECONDS: f64 = 0.001;
+    pub const MAX_STEP_SECONDS: f64 = 86_400.0;
+    pub const MIN_TOLERANCE_SECONDS: f64 = 0.001;
+    pub const MAX_TOLERANCE_SECONDS: f64 = 86_400.0;
+
+    pub fn validate(&self) -> Result<(), ScenarioError> {
+        if !self.step_seconds.is_finite() || !(Self::MIN_STEP_SECONDS..=Self::MAX_STEP_SECONDS).contains(&self.step_seconds) {
+            return Err(ScenarioError::InvalidValue(format!(
+                "stepSeconds must be finite and within [{}, {}]",
+                Self::MIN_STEP_SECONDS,
+                Self::MAX_STEP_SECONDS
+            )));
+        }
+        if !self.tolerance_seconds.is_finite() || !(Self::MIN_TOLERANCE_SECONDS..=self.step_seconds).contains(&self.tolerance_seconds) {
+            return Err(ScenarioError::InvalidValue("toleranceSeconds must be finite, positive and <= stepSeconds".to_string()));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Satellite {
     pub name: String,
@@ -571,6 +609,7 @@ pub struct Scenario {
     pub display_frame: Frame,
     pub eop: Option<Eop>,
     pub display: DisplaySettings,
+    pub access: AccessSettings,
     pub satellites: Vec<Satellite>,
     pub facilities: Vec<Facility>,
     pub targets: Vec<Target>,
@@ -626,7 +665,7 @@ impl EopFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct V5File {
+struct V6File {
     schema_version: u32,
     name: String,
     epoch_tai: f64,
@@ -641,6 +680,8 @@ struct V5File {
     #[serde(default)]
     eop: Option<EopFile>,
     display: DisplaySettings,
+    #[serde(default)]
+    access: AccessSettings,
     objects: Vec<ObjectFile>,
 }
 
@@ -760,6 +801,7 @@ impl Scenario {
             display_frame: Frame::Icrf,
             eop: None,
             display: DisplaySettings::default(),
+            access: AccessSettings::default(),
             satellites,
             facilities: Vec::new(),
             targets: Vec::new(),
@@ -961,6 +1003,12 @@ impl Scenario {
         Ok(info)
     }
 
+    pub fn set_access_settings(&mut self, access: AccessSettings) -> Result<AccessSettings, ScenarioError> {
+        access.validate()?;
+        self.access = access;
+        Ok(access)
+    }
+
     fn validate_tracking_target(&self, target: &str) -> Result<(), ScenarioError> {
         validate_object_name(target)?;
         match self.object(target).map(ObjectRef::kind) {
@@ -1128,6 +1176,7 @@ impl Scenario {
         if let Some(eop) = self.eop.as_ref() {
             eop.validate()?;
         }
+        self.access.validate()?;
         let mut objects = Vec::with_capacity(self.total_objects());
         for satellite in &self.satellites {
             objects.push(ObjectFile {
@@ -1175,7 +1224,7 @@ impl Scenario {
                 ..ObjectFile::default()
             });
         }
-        let file = V5File {
+        let file = V6File {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
             epoch_tai: self.epoch.0,
@@ -1187,6 +1236,7 @@ impl Scenario {
             display_frame: self.display_frame.as_str().to_string(),
             eop: self.eop.as_ref().map(|eop| EopFile::from_eop(eop.clone())),
             display: self.display,
+            access: self.access,
             objects,
         };
         let bytes = serde_json::to_vec(&file).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
@@ -1203,8 +1253,8 @@ impl Scenario {
         }
         let peek: VersionPeek = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
         match peek.schema_version {
-            SCENARIO_SCHEMA_VERSION | LEGACY_M3_SCENARIO_SCHEMA_VERSION | LEGACY_M2_SCENARIO_SCHEMA_VERSION => {
-                let file: V5File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+            SCENARIO_SCHEMA_VERSION | LEGACY_M4_SCENARIO_SCHEMA_VERSION | LEGACY_M3_SCENARIO_SCHEMA_VERSION | LEGACY_M2_SCENARIO_SCHEMA_VERSION => {
+                let file: V6File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
                 Self::from_v3(file)
             }
             LEGACY_M1_SCENARIO_SCHEMA_VERSION => {
@@ -1253,6 +1303,7 @@ impl Scenario {
             display_frame: Frame::Icrf,
             eop: None,
             display: DisplaySettings::default(),
+            access: AccessSettings::default(),
             satellites,
             facilities: Vec::new(),
             targets: Vec::new(),
@@ -1272,11 +1323,12 @@ impl Scenario {
             Frame::Icrf,
             None,
             file.display,
+            AccessSettings::default(),
             file.objects,
         )
     }
 
-    fn from_v3(file: V5File) -> Result<Self, ScenarioError> {
+    fn from_v3(file: V6File) -> Result<Self, ScenarioError> {
         let display_frame = Frame::parse(&file.display_frame)?;
         let eop = match file.eop {
             Some(eop) => {
@@ -1297,6 +1349,7 @@ impl Scenario {
             display_frame,
             eop,
             file.display,
+            file.access,
             file.objects,
         )
     }
@@ -1313,6 +1366,7 @@ impl Scenario {
         display_frame: Frame,
         eop: Option<Eop>,
         display: DisplaySettings,
+        access: AccessSettings,
         objects: Vec<ObjectFile>,
     ) -> Result<Self, ScenarioError> {
         validate_object_name(&name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
@@ -1321,6 +1375,7 @@ impl Scenario {
         if let Some(eop) = eop.as_ref() {
             eop.validate()?;
         }
+        access.validate()?;
         if objects.len() > MAX_OBJECTS {
             return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
         }
@@ -1428,6 +1483,7 @@ impl Scenario {
             display_frame,
             eop,
             display,
+            access,
             satellites,
             facilities,
             targets,
@@ -1826,7 +1882,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":5"));
+        assert!(text.contains("\"schemaVersion\":6"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -1839,7 +1895,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_file_is_migrated_to_v5() {
+    fn v1_file_is_migrated_to_v6() {
         let v1 = format!(
             "{{\"schemaVersion\":1,\"name\":\"Legacy\",\"epochTai\":0.0,\"startTai\":0.0,\"stopTai\":60.0,\"satellites\":[{{\"name\":\"LEGACY-SAT\",\"color\":[1,2,3],\"tle\":[\"{}\",\"{}\"]}}]}}",
             l1(),
@@ -1851,7 +1907,7 @@ mod tests {
         assert_eq!(scenario.policy_version, SCENARIO_POLICY_VERSION);
         assert_eq!(scenario.display, DisplaySettings::default());
         let v2 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        assert!(v2.contains("\"schemaVersion\":5"));
+        assert!(v2.contains("\"schemaVersion\":6"));
         assert!(v2.contains("\"kind\":\"satellite\""));
     }
 
@@ -1859,7 +1915,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":5", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":6", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -1994,22 +2050,30 @@ mod m2_tests {
     }
 
     #[test]
-    fn v2_file_migrates_to_v5_defaults() {
+    fn v2_file_migrates_to_v6_defaults() {
         let scenario = Scenario::sample();
-        let v3 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let v2 = v3
-            .replace("\"schemaVersion\":5", "\"schemaVersion\":2")
-            .replace("\"propagator\":\"sgp4\",", "")
-            .replace("\"centralBody\":\"earth\",", "")
-            .replace("\"displayFrame\":\"icrf\",", "")
-            .replace("\"eop\":null,", "");
-        let migrated = Scenario::from_json_bytes(v2.as_bytes()).unwrap();
+        let v6 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&v6).unwrap();
+        value["schemaVersion"] = serde_json::json!(2);
+        if let Some(map) = value.as_object_mut() {
+            map.remove("centralBody");
+            map.remove("displayFrame");
+            map.remove("eop");
+            map.remove("access");
+        }
+        for object in value["objects"].as_array_mut().unwrap() {
+            if let Some(map) = object.as_object_mut() {
+                map.remove("propagator");
+                map.remove("hpop");
+            }
+        }
+        let migrated = Scenario::from_json_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert_eq!(migrated.central_body, CentralBody::Earth);
         assert_eq!(migrated.display_frame, Frame::Icrf);
         assert!(migrated.eop.is_none());
         assert_eq!(migrated.total_objects(), scenario.total_objects());
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":5"));
+        assert!(saved.contains("\"schemaVersion\":6"));
     }
 
     #[test]
@@ -2086,7 +2150,7 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v5_round_trips_propagator_and_hpop() {
+    fn schema_v6_round_trips_propagator_and_hpop() {
         let mut scenario = Scenario::sample();
         let name = satellite(&mut scenario);
         if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
@@ -2096,7 +2160,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":5"));
+        assert!(text.contains("\"schemaVersion\":6"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -2193,7 +2257,7 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v3_file_migrates_to_v5_with_sgp4() {
+    fn schema_v3_file_migrates_to_v6_with_sgp4() {
         let mut scenario = Scenario::sample();
         let name = satellite(&mut scenario);
         if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
@@ -2214,7 +2278,7 @@ mod m3_tests {
             assert!(satellite.hpop.is_none());
         }
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":5"));
+        assert!(saved.contains("\"schemaVersion\":6"));
     }
 }
 
@@ -2252,7 +2316,7 @@ mod m4_tests {
         let scenario = scenario_with_all();
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":5"));
+        assert!(text.contains("\"schemaVersion\":6"));
         assert!(text.contains("\"fov\":{"));
         assert!(text.contains("\"boresight\":{"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -2385,7 +2449,7 @@ mod m4_tests {
         let station = migrated.facilities.iter().find(|facility| facility.name == "STATION").expect("station");
         assert_eq!(station.elevation_mask_deg, 0.0);
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":5"));
+        assert!(saved.contains("\"schemaVersion\":6"));
     }
 
     #[test]
@@ -2397,5 +2461,58 @@ mod m4_tests {
         let removed = scenario.remove_object("TARGET-2").unwrap();
         assert!(removed.iter().any(|object| object.name == "RECT"));
         assert!(scenario.object("RECT").is_none());
+    }
+}
+
+#[cfg(test)]
+mod m5_tests {
+    use super::*;
+
+    #[test]
+    fn access_settings_defaults_and_validation() {
+        let defaults = AccessSettings::default();
+        assert!((defaults.step_seconds - 60.0).abs() < 1e-12);
+        assert!((defaults.tolerance_seconds - 1.0).abs() < 1e-12);
+        assert!(defaults.validate().is_ok());
+        for bad in [
+            AccessSettings { step_seconds: 0.0, tolerance_seconds: 0.5 },
+            AccessSettings { step_seconds: f64::NAN, tolerance_seconds: 0.5 },
+            AccessSettings { step_seconds: 60.0, tolerance_seconds: 0.0 },
+            AccessSettings { step_seconds: 60.0, tolerance_seconds: 61.0 },
+            AccessSettings { step_seconds: 60.0, tolerance_seconds: f64::NAN },
+        ] {
+            assert!(bad.validate().is_err(), "bad access settings must be rejected: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn access_settings_round_trip_and_v5_migration() {
+        let mut scenario = Scenario::sample();
+        scenario.access = AccessSettings { step_seconds: 10.0, tolerance_seconds: 0.5 };
+        let bytes = scenario.to_json_bytes().unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"schemaVersion\":6"));
+        assert!(text.contains("\"access\":{"));
+        assert!(text.contains("\"stepSeconds\":10.0"));
+        let back = Scenario::from_json_bytes(&bytes).unwrap();
+        assert_eq!(back.access, scenario.access);
+
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["schemaVersion"] = serde_json::json!(5);
+        if let Some(map) = value.as_object_mut() {
+            map.remove("access");
+        }
+        let v5 = serde_json::to_vec(&value).unwrap();
+        let migrated = Scenario::from_json_bytes(&v5).unwrap();
+        assert_eq!(migrated.access, AccessSettings::default());
+    }
+
+    #[test]
+    fn scenario_can_update_access_settings() {
+        let mut scenario = Scenario::sample();
+        let settings = scenario.set_access_settings(AccessSettings { step_seconds: 30.0, tolerance_seconds: 2.0 }).unwrap();
+        assert!((settings.step_seconds - 30.0).abs() < 1e-12);
+        assert_eq!(scenario.access.tolerance_seconds, 2.0);
+        assert!(scenario.set_access_settings(AccessSettings { step_seconds: 30.0, tolerance_seconds: 31.0 }).is_err());
     }
 }
