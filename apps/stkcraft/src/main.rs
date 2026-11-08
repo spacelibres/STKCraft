@@ -18,6 +18,8 @@ struct Args {
     #[arg(long)]
     demo: bool,
     #[arg(long)]
+    body: Option<String>,
+    #[arg(long)]
     control: Option<u16>,
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -54,6 +56,13 @@ fn main() -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut app = StkApp::new(shared);
+    if let Some(body) = args.body.as_deref() {
+        app.set_central_body(match body.to_ascii_lowercase().as_str() {
+            "moon" => stkcraft_render::CentralBody::Moon,
+            "sun" => stkcraft_render::CentralBody::Sun,
+            _ => stkcraft_render::CentralBody::Earth,
+        });
+    }
     if let Some(path) = args.ui_screenshot {
         app.set_ui_screenshot(path);
     }

@@ -22,6 +22,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let selected = scenario.satellites.first().map(|satellite| satellite.name.clone()).unwrap_or_default();
     let options = SceneOptions::new().selected(&selected);
     let view = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, &options, 1280, 800);
+    let sun_view = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Sun, &options, 1280, 800);
+    let moon_view = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Moon, &options, 1280, 800);
     let overlay = AccessOverlay {
         from: "Goldstone".to_string(),
         to: "ISS (ZARYA)".to_string(),
@@ -35,10 +37,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let directory = std::path::Path::new("target/visual");
     render_png(&before_view, 1280, 800, &directory.join("3d-selection-before.png"))?;
     render_png(&before_map, 1280, 620, &directory.join("2d-access-before.png"))?;
+    render_png(&sun_view, 1280, 800, &directory.join("3d-sun.png"))?;
+    render_png(&moon_view, 1280, 800, &directory.join("3d-moon.png"))?;
     render_png(&view, 1280, 800, &directory.join("3d-selection.png"))?;
     render_png(&map, 1280, 620, &directory.join("2d-access.png"))?;
     println!("wrote {}", directory.join("3d-selection-before.png").display());
     println!("wrote {}", directory.join("2d-access-before.png").display());
+    println!("wrote {}", directory.join("3d-sun.png").display());
+    println!("wrote {}", directory.join("3d-moon.png").display());
     println!("wrote {}", directory.join("3d-selection.png").display());
     println!("wrote {}", directory.join("2d-access.png").display());
     Ok(())

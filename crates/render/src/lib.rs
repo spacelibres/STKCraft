@@ -12,6 +12,9 @@ use stkcraft_time::TaiSeconds;
 use thiserror::Error;
 
 pub const EARTH_RADIUS_KM: f64 = 6378.137;
+pub const MOON_RADIUS_KM: f64 = 1737.4;
+pub const SUN_RADIUS_KM: f64 = 695_700.0;
+pub const AU_KM: f64 = 149_597_870.7;
 
 #[derive(Debug, Error)]
 pub enum RenderError {
@@ -75,12 +78,22 @@ impl Camera {
         self.pitch = (self.pitch + dy * 0.008).clamp(-1.45, 1.45);
     }
 
-    /// Scroll zoom, clamped to a usable range.
+    /// Exponential zoom: one wheel step is x1.4 / /1.4, clamped to [1e-4, 1e2].
     pub fn zoom_by(&mut self, amount: f32) {
         if !amount.is_finite() {
             return;
         }
-        self.zoom = (self.zoom * (1.0 + amount).max(0.2)).clamp(0.3, 8.0);
+        let steps = amount.clamp(-8.0, 8.0);
+        let factor = 1.4_f32.powf(steps);
+        self.zoom = (self.zoom * factor).clamp(1e-4, 1e2);
+    }
+
+    pub fn zoom_in(&mut self) {
+        self.zoom_by(1.0);
+    }
+
+    pub fn zoom_out(&mut self) {
+        self.zoom_by(-1.0);
     }
 
     /// Pan the projected scene in screen pixels.
@@ -144,6 +157,9 @@ pub struct GlobeShade {
     pub radius: f32,
     /// Sun direction in camera/view space.
     pub sun_view: Vec3,
+    pub base: [u8; 3],
+    pub lit: [u8; 3],
+    pub atmosphere: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -444,7 +460,15 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
     let _ = (nz, sz);
     scene.lines.push(Line { points: vec![(nx, ny), (sx, sy)], color: [70, 104, 132], width: 1.0 });
     if let Some(sun) = sun {
-        scene.globe_shade = Some(GlobeShade { x: cx, y: cy, radius, sun_view: view_direction(sun, camera) });
+        scene.globe_shade = Some(GlobeShade {
+            x: cx,
+            y: cy,
+            radius,
+            sun_view: view_direction(sun, camera),
+            base: [14, 40, 62],
+            lit: [78, 126, 176],
+            atmosphere: Some([82, 162, 218]),
+        });
         scene.labels.push(Label { x: nx + 4.0, y: ny - 4.0, text: "N".to_string(), color: [120, 160, 190] });
         scene.labels.push(Label { x: sx + 4.0, y: sy + 12.0, text: "S".to_string(), color: [120, 160, 190] });
     }
@@ -865,6 +889,23 @@ pub fn build_scene_with_options(
     width: u32,
     height: u32,
 ) -> Scene {
+    match body {
+        CentralBody::Earth => build_earth_scene(scenario, minutes, camera, frame, options, width, height),
+        CentralBody::Moon => build_moon_scene(scenario, minutes, camera, frame, options, width, height),
+        CentralBody::Sun => build_sun_scene(scenario, minutes, camera, frame, options, width, height),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_earth_scene(
+    scenario: &Scenario,
+    minutes: f64,
+    camera: Camera,
+    frame: DisplayFrame,
+    options: &SceneOptions,
+    width: u32,
+    height: u32,
+) -> Scene {
     let scale = if options.frame_selected {
         auto_scale_selected(scenario, width, height, options.selected.as_deref())
     } else {
@@ -875,9 +916,6 @@ pub fn build_scene_with_options(
     let sun = body_position_icrf(EphemBody::Sun, tai).ok().and_then(|position| display_from_icrf(position, frame, tai).normalized());
     globe(&mut scene, camera, width, height, scale, sun);
     add_stars(&mut scene, camera, width, height);
-    if body != CentralBody::Earth {
-        scene.notes.push(format!("central body {} focus is not available yet; Earth shown", body.as_str()));
-    }
     if frame != DisplayFrame::Icrf {
         scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
     }
@@ -904,7 +942,7 @@ pub fn build_scene_with_options(
         }
     }
     ground_objects_3d(&mut scene, scenario, minutes, camera, frame, width, height, scale);
-    sun_moon_markers(&mut scene, scenario, minutes, frame, camera, width, height, scale);
+    add_real_body_markers_earth(&mut scene, tai, frame, camera, width, height, scale);
     if options.scale_and_axes {
         add_scale_and_axes(&mut scene, camera, width, height, scale);
     }
@@ -987,22 +1025,232 @@ pub fn build_map_with_access(scenario: &Scenario, minutes: f64, width: u32, heig
     scene
 }
 
+fn format_distance(km: f64) -> String {
+    if !km.is_finite() || km <= 0.0 {
+        return "distance unknown".to_string();
+    }
+    if km >= 1.0e7 { format!("{:.3} AU", km / AU_KM) } else { format!("{km:.0} km") }
+}
+
+fn draw_offscreen_arrow(scene: &mut Scene, name: &str, distance: f64, direction: (f32, f32), color: [u8; 3], width: u32, height: u32) {
+    let cx = width as f32 * 0.5;
+    let cy = height as f32 * 0.5;
+    let length = direction.0.hypot(direction.1).max(1e-6);
+    let ux = direction.0 / length;
+    let uy = direction.1 / length;
+    let margin = 26.0;
+    let limit_x = (width as f32 * 0.5 - margin).max(1.0);
+    let limit_y = (height as f32 * 0.5 - margin).max(1.0);
+    let edge = limit_x.min(limit_y) / ux.abs().max(1e-6).max(uy.abs());
+    let x = (cx + ux * edge).clamp(margin, width as f32 - margin);
+    let y = (cy + uy * edge).clamp(margin, height as f32 - margin);
+    let tail_x = x - ux * 18.0;
+    let tail_y = y - uy * 18.0;
+    scene.lines.push(Line { points: vec![(tail_x, tail_y), (x, y)], color, width: 1.8 });
+    scene.lines.push(Line { points: vec![(x, y), (x - ux * 8.0 + uy * 5.0, y - uy * 8.0 - ux * 5.0)], color, width: 1.4 });
+    scene.lines.push(Line { points: vec![(x, y), (x - ux * 8.0 - uy * 5.0, y - uy * 8.0 + ux * 5.0)], color, width: 1.4 });
+    scene.points.push(Point { x, y, radius: 2.5, color });
+    let label_x = (x + if ux >= 0.0 { 8.0 } else { -150.0 }).clamp(4.0, width as f32 - 190.0);
+    let label_y = (y + if uy >= 0.0 { 14.0 } else { -18.0 }).clamp(20.0, height as f32 - 4.0);
+    scene.labels.push(Label { x: label_x, y: label_y, text: format!("{name} {}", format_distance(distance)), color });
+}
+
+/// Draw a true-scale body at its actual relative position; off-screen bodies become edge arrows.
 #[allow(clippy::too_many_arguments)]
-fn sun_moon_markers(scene: &mut Scene, scenario: &Scenario, minutes: f64, frame: DisplayFrame, camera: Camera, width: u32, height: u32, scale: f64) {
-    let t = time_at(scenario, minutes);
-    for (body, name, color) in [(EphemBody::Sun, "Sun", [255, 220, 120]), (EphemBody::Moon, "Moon", [200, 200, 215])] {
-        match body_position_icrf(body, t) {
-            Ok(position) => {
-                let direction = display_from_icrf(position, frame, t);
-                if let Some(normalized) = direction.normalized() {
-                    let marker = normalized * (EARTH_RADIUS_KM * 2.8);
-                    let (x, y, _) = project(marker, camera, width, height, scale);
-                    scene.points.push(Point { x, y, radius: 5.0, color });
-                    scene.labels.push(Label { x: x + 8.0, y: y - 8.0, text: name.to_string(), color });
-                }
-            }
-            Err(_) => scene.notes.push(format!("{name}: ephemeris not available (M2 analytics stub); marker skipped")),
+fn add_body_marker(
+    scene: &mut Scene,
+    name: &str,
+    relative_km: Vec3,
+    radius_km: f64,
+    color: [u8; 3],
+    camera: Camera,
+    width: u32,
+    height: u32,
+    scale: f64,
+    draw_sphere: bool,
+) {
+    let distance = relative_km.norm();
+    let (x, y, _) = project(relative_km, camera, width, height, scale);
+    let zoom = f64::from(camera.zoom.clamp(1e-4, 1e2));
+    let radius_px = (scale * radius_km * zoom) as f32;
+    let on_screen = x.is_finite() && y.is_finite() && x >= 18.0 && x <= width as f32 - 18.0 && y >= 18.0 && y <= height as f32 - 18.0;
+    let too_large = radius_px > width.min(height) as f32 * 1.2;
+    if on_screen && !too_large {
+        if draw_sphere && radius_px >= 2.0 {
+            scene.disks.push(Disk { x, y, radius: radius_px * 1.04, color: [color[0] / 3, color[1] / 3, color[2] / 3] });
+            scene.disks.push(Disk { x, y, radius: radius_px, color });
+        } else {
+            scene.points.push(Point { x, y, radius: if name == "Earth" { 4.0 } else { 3.0 }, color });
         }
+        scene.labels.push(Label { x, y, text: format!("{name} {}", format_distance(distance)), color });
+    } else {
+        let direction = (x - width as f32 * 0.5, y - height as f32 * 0.5);
+        draw_offscreen_arrow(scene, name, distance, direction, color, width, height);
+    }
+}
+
+fn draw_moon_globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>) {
+    let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
+    let radius = ((scale * MOON_RADIUS_KM) as f32).max(1.0);
+    scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.04, color: [30, 30, 34] });
+    scene.disks.push(Disk { x: cx, y: cy, radius, color: [94, 94, 100] });
+    if let Some(sun) = sun {
+        scene.globe_shade = Some(GlobeShade {
+            x: cx,
+            y: cy,
+            radius,
+            sun_view: view_direction(sun, camera),
+            base: [52, 52, 56],
+            lit: [196, 190, 174],
+            atmosphere: None,
+        });
+    }
+    let limb = radius.max(5.0);
+    let mut points = Vec::new();
+    for step in 0..=96 {
+        let angle = std::f64::consts::TAU * f64::from(step) / 96.0;
+        points.push((cx + (angle.cos() as f32) * limb, cy + (angle.sin() as f32) * limb));
+    }
+    scene.lines.push(Line { points, color: [190, 190, 198], width: 1.1 });
+    scene.labels.push(Label { x: cx, y: cy, text: "Moon".to_string(), color: [210, 210, 218] });
+}
+
+fn draw_sun_globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64) {
+    let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
+    let radius = ((scale * SUN_RADIUS_KM) as f32).max(1.0);
+    scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.16, color: [96, 52, 14] });
+    scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.06, color: [186, 104, 30] });
+    scene.disks.push(Disk { x: cx, y: cy, radius, color: [255, 226, 150] });
+    let glow = radius.max(8.0);
+    scene.disks.push(Disk { x: cx, y: cy, radius: glow * 0.58, color: [210, 140, 45] });
+    for ring in [1.22_f32, 1.42, 1.7] {
+        let mut points = Vec::new();
+        for step in 0..=120 {
+            let angle = std::f64::consts::TAU * f64::from(step) / 120.0;
+            points.push((cx + (angle.cos() as f32) * glow * ring, cy + (angle.sin() as f32) * glow * ring));
+        }
+        scene.lines.push(Line { points, color: [190, 120, 45], width: 0.8 });
+    }
+    scene.labels.push(Label { x: cx + 4.0, y: cy - 8.0, text: "Sun".to_string(), color: [255, 230, 160] });
+}
+
+fn draw_earth_orbit(scene: &mut Scene, tai: TaiSeconds, camera: Camera, width: u32, height: u32, scale: f64) {
+    let mut points = Vec::new();
+    for index in 0..=180 {
+        let day = f64::from(index) * 365.25 / 180.0;
+        if let Ok(earth) = body_position_icrf(EphemBody::Earth, TaiSeconds(tai.0 + day * 86_400.0)) {
+            if let Ok(sun) = body_position_icrf(EphemBody::Sun, TaiSeconds(tai.0 + day * 86_400.0)) {
+                let (x, y, _) = project(earth - sun, camera, width, height, scale);
+                points.push((x, y));
+            }
+        }
+    }
+    if points.len() > 2 {
+        scene.lines.push(Line { points, color: [94, 128, 170], width: 1.1 });
+    }
+}
+
+fn finish_astronomy_scene(mut scene: Scene, options: &SceneOptions, camera: Camera, width: u32, height: u32, scale: f64) -> Scene {
+    let avoid = scene.globe_shade.map(|shade| (shade.x, shade.y, shade.radius * 0.60));
+    if options.scale_and_axes {
+        add_scale_and_axes(&mut scene, camera, width, height, scale);
+    }
+    if options.label_avoidance {
+        layout_labels_with_context(&mut scene, width, height, options.selected.as_deref(), avoid);
+    }
+    scene
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_moon_scene(
+    scenario: &Scenario,
+    minutes: f64,
+    camera: Camera,
+    frame: DisplayFrame,
+    options: &SceneOptions,
+    width: u32,
+    height: u32,
+) -> Scene {
+    let mut scene = Scene::default();
+    let tai = time_at(scenario, minutes);
+    add_stars(&mut scene, camera, width, height);
+    let moon = body_position_icrf(EphemBody::Moon, tai).ok();
+    let sun = body_position_icrf(EphemBody::Sun, tai).ok();
+    let Some(moon) = moon else {
+        scene.notes.push("Moon: ephemeris not available".to_string());
+        return scene;
+    };
+    let distance = moon.norm().max(1.0);
+    let scale = f64::from(width.min(height)) * 0.42 / distance.clamp(300_000.0, 450_000.0);
+    let earth_relative = display_from_icrf(moon.scale(-1.0), frame, tai);
+    let sun_relative = sun.map(|sun| display_from_icrf(sun - moon, frame, tai));
+    draw_moon_globe(&mut scene, camera, width, height, scale, sun_relative.and_then(Vec3::normalized));
+    add_body_marker(&mut scene, "Earth", earth_relative, EARTH_RADIUS_KM, [90, 146, 215], camera, width, height, scale, true);
+    if let Some(sun_relative) = sun_relative {
+        add_body_marker(&mut scene, "Sun", sun_relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, true);
+    } else {
+        scene.notes.push("Sun: ephemeris not available".to_string());
+    }
+    if frame != DisplayFrame::Icrf {
+        scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
+    }
+    finish_astronomy_scene(scene, options, camera, width, height, scale)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_sun_scene(scenario: &Scenario, minutes: f64, camera: Camera, frame: DisplayFrame, options: &SceneOptions, width: u32, height: u32) -> Scene {
+    let mut scene = Scene::default();
+    let tai = time_at(scenario, minutes);
+    add_stars(&mut scene, camera, width, height);
+    let Some(sun) = body_position_icrf(EphemBody::Sun, tai).ok() else {
+        scene.notes.push("Sun: ephemeris not available".to_string());
+        return scene;
+    };
+    let scale = f64::from(width.min(height)) * 0.42 / (1.35 * AU_KM);
+    draw_sun_globe(&mut scene, camera, width, height, scale);
+    draw_earth_orbit(&mut scene, tai, camera, width, height, scale);
+    if let Ok(earth) = body_position_icrf(EphemBody::Earth, tai) {
+        let earth_relative = display_from_icrf(earth - sun, frame, tai);
+        add_body_marker(&mut scene, "Earth", earth_relative, EARTH_RADIUS_KM, [90, 146, 215], camera, width, height, scale, false);
+        if let Ok(moon) = body_position_icrf(EphemBody::Moon, tai) {
+            let moon_relative = display_from_icrf(moon - sun, frame, tai);
+            add_body_marker(&mut scene, "Moon", moon_relative, MOON_RADIUS_KM, [200, 200, 215], camera, width, height, scale, false);
+            let earth_moon = (moon - earth).norm();
+            if let Some(label) = scene.labels.iter_mut().find(|label| label.text.starts_with("Moon ")) {
+                label.text = format!("Moon {} from Earth", format_distance(earth_moon));
+            }
+        }
+    }
+    for (planet, name, color) in [
+        (EphemBody::Mercury, "Mercury", [180, 170, 150]),
+        (EphemBody::Venus, "Venus", [230, 190, 120]),
+        (EphemBody::Mars, "Mars", [210, 110, 80]),
+        (EphemBody::Jupiter, "Jupiter", [220, 180, 140]),
+        (EphemBody::Saturn, "Saturn", [220, 200, 150]),
+    ] {
+        if let Ok(position) = body_position_icrf(planet, tai) {
+            let relative = display_from_icrf(position - sun, frame, tai);
+            add_body_marker(&mut scene, name, relative, 0.0, color, camera, width, height, scale, false);
+        }
+    }
+    if frame != DisplayFrame::Icrf {
+        scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
+    }
+    finish_astronomy_scene(scene, options, camera, width, height, scale)
+}
+
+fn add_real_body_markers_earth(scene: &mut Scene, tai: TaiSeconds, frame: DisplayFrame, camera: Camera, width: u32, height: u32, scale: f64) {
+    if let Ok(sun) = body_position_icrf(EphemBody::Sun, tai) {
+        let relative = display_from_icrf(sun, frame, tai);
+        add_body_marker(scene, "Sun", relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, false);
+    } else {
+        scene.notes.push("Sun: ephemeris not available".to_string());
+    }
+    if let Ok(moon) = body_position_icrf(EphemBody::Moon, tai) {
+        let relative = display_from_icrf(moon, frame, tai);
+        add_body_marker(scene, "Moon", relative, MOON_RADIUS_KM, [200, 200, 215], camera, width, height, scale, false);
+    } else {
+        scene.notes.push("Moon: ephemeris not available".to_string());
     }
 }
 
@@ -1124,11 +1372,29 @@ fn add_scale_and_axes(scene: &mut Scene, camera: Camera, width: u32, height: u32
     let zoom = if camera.zoom.is_finite() { f64::from(camera.zoom) } else { 1.0 };
     let pixel_per_km = (scale * zoom).abs().max(1e-9);
     let mut chosen_km = 100.0;
-    for candidate in [50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0] {
-        chosen_km = candidate;
-        if candidate * pixel_per_km >= 70.0 {
-            break;
+    let units;
+    if pixel_per_km < 1e-5 {
+        let mut chosen_au = 0.1;
+        for candidate in [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0] {
+            chosen_au = candidate;
+            if candidate * AU_KM * pixel_per_km >= 70.0 {
+                break;
+            }
         }
+        chosen_km = chosen_au * AU_KM;
+        if chosen_au < 1.0 {
+            units = format!("{chosen_au:.1} AU");
+        } else {
+            units = format!("{chosen_au:.0} AU");
+        }
+    } else {
+        for candidate in [50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0] {
+            chosen_km = candidate;
+            if candidate * pixel_per_km >= 70.0 {
+                break;
+            }
+        }
+        units = format!("{chosen_km:.0} km");
     }
     let length = (chosen_km * pixel_per_km).clamp(30.0, (width as f64 - 40.0).max(30.0)) as f32;
     let x0 = 18.0;
@@ -1136,7 +1402,7 @@ fn add_scale_and_axes(scene: &mut Scene, camera: Camera, width: u32, height: u32
     scene.lines.push(Line { points: vec![(x0, y0), (x0 + length, y0)], color: [170, 196, 218], width: 1.4 });
     scene.lines.push(Line { points: vec![(x0, y0 - 4.0), (x0, y0 + 4.0)], color: [170, 196, 218], width: 1.2 });
     scene.lines.push(Line { points: vec![(x0 + length, y0 - 4.0), (x0 + length, y0 + 4.0)], color: [170, 196, 218], width: 1.2 });
-    scene.labels.push(Label { x: x0 + length * 0.5 - 18.0, y: y0 - 8.0, text: format!("{chosen_km:.0} km"), color: [180, 205, 225] });
+    scene.labels.push(Label { x: x0 + length * 0.5 - 18.0, y: y0 - 8.0, text: units, color: [180, 205, 225] });
 
     let origin = Vec3::new(0.0, 0.0, 0.0);
     let (ox, oy, _) = project(origin, camera, width, height, scale);
@@ -1353,7 +1619,7 @@ fn shade_globe(img: &mut RgbaImage, shade: &GlobeShade) {
                 put(img, x, y, color);
             } else if distance <= 1.055 {
                 let alpha = (1.0 - (distance - 1.0) / 0.055) * 0.28;
-                blend_pixel(img, x, y, [82, 162, 218], alpha);
+                blend_pixel(img, x, y, shade.atmosphere.unwrap_or([82, 162, 218]), alpha);
             }
         }
     }
@@ -1365,7 +1631,15 @@ fn shade_globe(img: &mut RgbaImage, shade: &GlobeShade) {
         if dot > 0.2 {
             let x = shade.x + angle.cos() * radius;
             let y = shade.y - angle.sin() * radius;
-            blend_pixel(img, x.round() as i32, y.round() as i32, [130, 205, 245], (0.5 * dot.min(1.0)) as f32);
+            if let Some(atmosphere) = shade.atmosphere {
+                blend_pixel(
+                    img,
+                    x.round() as i32,
+                    y.round() as i32,
+                    [atmosphere[0].saturating_add(40), atmosphere[1].saturating_add(40), atmosphere[2].saturating_add(30)],
+                    (0.5 * dot.min(1.0)) as f32,
+                );
+            }
         }
     }
 }
@@ -1604,7 +1878,7 @@ mod tests {
         assert!(scene.lines.len() > 10);
         assert!(scene.points.len() >= s.satellites.len());
         assert!(scene.labels.len() >= s.satellites.len());
-        assert!(scene.labels.iter().any(|label| label.text == "Sun" || label.text == "Moon"));
+        assert!(scene.labels.iter().any(|label| label.text.contains("Sun") || label.text.contains("Moon")));
     }
 
     #[test]
@@ -1663,10 +1937,13 @@ mod tests {
         assert_eq!(icrf.points.len(), itrf.points.len());
         assert!(icrf.points.iter().zip(&itrf.points).any(|(a, b)| (a.x - b.x).abs() > 0.01 || (a.y - b.y).abs() > 0.01));
         let sun = build_scene_in_frame(&scenario, 0.0, camera, DisplayFrame::Icrf, CentralBody::Sun, 800, 600);
-        assert!(sun.notes.iter().any(|note| note.contains("central body Sun")));
-        let has_body_markers = icrf.labels.iter().any(|label| label.text == "Sun" || label.text == "Moon");
+        assert!(sun.labels.iter().any(|label| label.text.contains("Earth")));
+        let has_body_markers = icrf.labels.iter().any(|label| label.text.contains("Sun") || label.text.contains("Moon"));
         let has_body_notes = icrf.notes.iter().any(|note| note.contains("ephemeris not available"));
         assert!(has_body_markers || has_body_notes);
+        let moon = build_scene_in_frame(&scenario, 0.0, camera, DisplayFrame::Icrf, CentralBody::Moon, 800, 600);
+        assert!(moon.labels.iter().any(|label| label.text.contains("Earth")));
+        assert!(!moon.disks.is_empty());
         let icrf_ground = object_screen_position_in_frame(&scenario, "ISS (ZARYA)", 0.0, camera, DisplayFrame::Icrf, 800, 600);
         let itrf_ground = object_screen_position_in_frame(&scenario, "ISS (ZARYA)", 0.0, camera, DisplayFrame::Itrf, 800, 600);
         assert!(icrf_ground.is_some() && itrf_ground.is_some());
@@ -1824,6 +2101,49 @@ mod tests {
                 assert!(!rects_overlap(*left, *right), "map labels overlap: {:?} / {:?}", left, right);
             }
         }
+    }
+
+    #[test]
+    fn astronomy_views_use_real_relative_positions() {
+        let scenario = Scenario::sample();
+        let camera = Camera::default();
+        let earth = build_scene_in_frame(&scenario, 0.0, camera, DisplayFrame::Icrf, CentralBody::Earth, 1000, 700);
+        let sun_label = earth.labels.iter().find(|label| label.text.starts_with("Sun ")).unwrap();
+        assert!(sun_label.text.contains("AU"), "Sun label must carry true AU distance: {}", sun_label.text);
+        let moon_label = earth.labels.iter().find(|label| label.text.starts_with("Moon ")).unwrap();
+        assert!(moon_label.text.contains("km"), "Moon label must carry true distance: {}", moon_label.text);
+        let sun_value = sun_label.text.split_whitespace().nth(1).and_then(|value| value.parse::<f64>().ok()).unwrap();
+        assert!((0.97..1.03).contains(&sun_value), "Sun distance {sun_value} AU");
+        assert!(earth.globe_shade.is_some());
+        assert!(earth.disks[1].radius > 5.0);
+
+        let moon = build_scene_in_frame(&scenario, 0.0, camera, DisplayFrame::Icrf, CentralBody::Moon, 1000, 700);
+        assert!(moon.labels.iter().any(|label| label.text.contains("Earth")));
+        assert!(moon.labels.iter().any(|label| label.text == "Moon"));
+        assert!(!moon.disks.is_empty());
+
+        let sun = build_scene_in_frame(&scenario, 0.0, camera, DisplayFrame::Icrf, CentralBody::Sun, 1000, 700);
+        assert!(sun.labels.iter().any(|label| label.text.contains("Earth")));
+        assert!(sun.labels.iter().any(|label| label.text.contains("Moon")));
+        for planet in ["Mercury", "Venus", "Mars", "Jupiter", "Saturn"] {
+            assert!(sun.labels.iter().any(|label| label.text.contains(planet)), "missing {planet}");
+        }
+        assert!(sun.lines.iter().any(|line| line.color == [94, 128, 170]));
+    }
+
+    #[test]
+    fn camera_zoom_is_exponential_and_clamped() {
+        let mut camera = Camera::default();
+        camera.zoom_in();
+        assert!((camera.zoom - 1.4).abs() < 1e-6);
+        camera.zoom_out();
+        assert!((camera.zoom - 1.0).abs() < 1e-6);
+        camera.zoom_by(100.0);
+        assert!(camera.zoom <= 1e2);
+        camera.zoom_by(-100.0);
+        assert!(camera.zoom >= 1e-4);
+        camera.reset();
+        assert_eq!(camera.zoom, 1.0);
     }
 
     #[test]
