@@ -52,7 +52,8 @@ fn run() -> Result<()> {
         }
         "mathlib" => mathlib(&args),
         "docs" => docs(),
-        "parity" | "wasm" | "skills" | "lean" => Err(format!("{command} is not available yet (planned)")),
+        "lean" => lean(),
+        "parity" | "wasm" | "skills" => Err(format!("{command} is not available yet (planned)")),
         _ => {
             println!("xtask ci|fmt|clippy|test|layers|assets|version|mathlib [--check|--write-docs]");
             Ok(())
@@ -76,6 +77,23 @@ fn clippy() -> Result<()> {
 }
 fn test() -> Result<()> {
     cargo(&["test", "--workspace"])
+}
+
+fn lean() -> Result<()> {
+    let lake = Command::new("lake").arg("--version").output();
+    let Ok(output) = lake else {
+        return Err("Lean toolchain not installed: install elan and leanprover/lean4:v4.7.0, then run lake exe cache get/build".to_string());
+    };
+    if !output.status.success() {
+        return Err("lake --version failed; check the Lean toolchain".to_string());
+    }
+    let status = Command::new("lake").arg("build").current_dir(repo_root().join("formal")).status().map_err(|e| e.to_string())?;
+    if status.success() {
+        println!("lean: ok");
+        Ok(())
+    } else {
+        Err("lake build failed".to_string())
+    }
 }
 
 fn docs() -> Result<()> {
