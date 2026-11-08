@@ -214,6 +214,16 @@ pub struct StkApp {
     access_status: String,
     pending_access_compute: bool,
     pending_export_png: bool,
+    report_kind: String,
+    report_target: String,
+    report_access_to: String,
+    report_format: String,
+    report_content: String,
+    report_status: String,
+    report_save_path: String,
+    report_chart_format: String,
+    report_width: u32,
+    report_height: u32,
 }
 
 impl StkApp {
@@ -255,6 +265,16 @@ impl StkApp {
             access_status: "Access: not computed".to_string(),
             pending_access_compute: false,
             pending_export_png: false,
+            report_kind: "orbit".to_string(),
+            report_target: String::new(),
+            report_access_to: String::new(),
+            report_format: "txt".to_string(),
+            report_content: String::new(),
+            report_status: "Report: idle".to_string(),
+            report_save_path: "dist/report.txt".to_string(),
+            report_chart_format: "svg".to_string(),
+            report_width: 800,
+            report_height: 500,
         }
     }
 
@@ -567,6 +587,128 @@ impl StkApp {
             Ok(()) => format!("Exported {path} ({width}x{height})"),
             Err(err) => format!("Export PNG failed: {err}"),
         };
+    }
+
+    fn report_params(&self) -> serde_json::Value {
+        let mut params = serde_json::json!({
+            "kind": self.report_kind,
+            "target": self.report_target,
+            "format": self.report_format,
+        });
+        if self.report_kind == "access" {
+            params["from"] = serde_json::json!(self.report_target);
+            params["to"] = serde_json::json!(self.report_access_to);
+        }
+        params
+    }
+
+    fn generate_report(&mut self) {
+        let params = self.report_params();
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("report.generate", &params) {
+            Ok(result) => {
+                self.report_content = result.get("content").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                let rows = result.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                self.report_status = format!("Report: {} row(s), {} format", rows, self.report_format);
+            }
+            Err(err) => {
+                self.report_content.clear();
+                self.report_status = format!("Report failed: {err}");
+            }
+        }
+    }
+
+    fn save_report(&mut self) {
+        let mut params = self.report_params();
+        params["path"] = serde_json::json!(self.report_save_path);
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("report.generate", &params) {
+            Ok(result) => {
+                let bytes = result.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                self.report_status = format!("Report saved: {} ({bytes} bytes)", self.report_save_path);
+            }
+            Err(err) => self.report_status = format!("Report save failed: {err}"),
+        }
+    }
+
+    fn export_chart_to(&mut self, path: &str, width: u32, height: u32) {
+        let mut params = self.report_params();
+        params["format"] = serde_json::json!(self.report_chart_format);
+        params["path"] = serde_json::json!(path);
+        params["width"] = serde_json::json!(width);
+        params["height"] = serde_json::json!(height);
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        match engine.execute("report.chart", &params) {
+            Ok(result) => {
+                let bytes = result.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                self.report_status = format!("Chart exported: {path} ({bytes} bytes, {width}x{height})");
+            }
+            Err(err) => self.report_status = format!("Chart export failed: {err}"),
+        }
+    }
+
+    fn export_chart(&mut self) {
+        let path = format!("dist/report-chart.{}", self.report_chart_format);
+        self.export_chart_to(&path, self.report_width, self.report_height);
+    }
+
+    fn draw_report(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Report");
+        ui.horizontal(|ui| {
+            ui.label("Kind");
+            egui::ComboBox::from_id_salt("report-kind").selected_text(&self.report_kind).show_ui(ui, |ui| {
+                for kind in ["orbit", "access", "object"] {
+                    ui.selectable_value(&mut self.report_kind, kind.to_string(), kind);
+                }
+            });
+            egui::ComboBox::from_id_salt("report-format").selected_text(&self.report_format).show_ui(ui, |ui| {
+                for format in ["txt", "csv"] {
+                    ui.selectable_value(&mut self.report_format, format.to_string(), format);
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(if self.report_kind == "access" { "From" } else { "Target" });
+            ui.add(egui::TextEdit::singleline(&mut self.report_target).desired_width(140.0));
+        });
+        if self.report_kind == "access" {
+            ui.horizontal(|ui| {
+                ui.label("To");
+                ui.add(egui::TextEdit::singleline(&mut self.report_access_to).desired_width(140.0));
+            });
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Generate").clicked() {
+                self.generate_report();
+            }
+            if ui.button("Save").clicked() {
+                self.save_report();
+            }
+            ui.add(egui::TextEdit::singleline(&mut self.report_save_path).desired_width(160.0));
+        });
+        egui::ScrollArea::vertical().max_height(180.0).id_salt("report-preview").show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.report_content).desired_rows(10).desired_width(f32::INFINITY).interactive(false));
+        });
+        ui.horizontal(|ui| {
+            ui.label("Chart");
+            egui::ComboBox::from_id_salt("chart-format").selected_text(&self.report_chart_format).show_ui(ui, |ui| {
+                for format in ["svg", "png"] {
+                    ui.selectable_value(&mut self.report_chart_format, format.to_string(), format);
+                }
+            });
+            ui.add(egui::DragValue::new(&mut self.report_width).range(1..=4096).prefix("w "));
+            ui.add(egui::DragValue::new(&mut self.report_height).range(1..=4096).prefix("h "));
+            if ui.button("Export chart").clicked() {
+                self.export_chart();
+            }
+        });
+        ui.label(&self.report_status);
     }
 
     fn draw_access(&mut self, ui: &mut egui::Ui) {
@@ -1234,6 +1376,10 @@ impl StkApp {
                 self.draw_legend(ui);
                 ui.separator();
                 self.draw_access(ui);
+                ui.separator();
+                egui::CollapsingHeader::new("Report").default_open(true).show(ui, |ui| {
+                    self.draw_report(ui);
+                });
             });
         });
 
@@ -1481,6 +1627,39 @@ mod tests {
         assert!(app.status.contains("Exported"), "{}", app.status);
         assert!(path.exists());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn report_panel_generates_previews_exports_and_reports_errors() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.report_kind = "orbit".to_string();
+        app.report_target = "ISS (ZARYA)".to_string();
+        app.report_format = "txt".to_string();
+        app.generate_report();
+        assert!(app.report_status.starts_with("Report:"), "{}", app.report_status);
+        assert!(!app.report_content.is_empty());
+        assert!(app.report_content.contains("ISS"));
+        app.report_format = "csv".to_string();
+        app.generate_report();
+        assert!(app.report_content.contains(','), "{}", app.report_content);
+        app.report_target = "MISSING".to_string();
+        app.generate_report();
+        assert!(app.report_status.starts_with("Report failed:"), "{}", app.report_status);
+        app.report_target = "ISS (ZARYA)".to_string();
+        let report_path = std::env::temp_dir().join("stkcraft_m7_report.txt");
+        app.report_save_path = report_path.to_string_lossy().to_string();
+        app.save_report();
+        assert!(app.report_status.starts_with("Report saved:"), "{}", app.report_status);
+        assert!(report_path.exists());
+        let chart_path = std::env::temp_dir().join("stkcraft_m7_report.svg");
+        app.report_chart_format = "svg".to_string();
+        app.export_chart_to(&chart_path.to_string_lossy(), 320, 200);
+        assert!(app.report_status.starts_with("Chart exported:"), "{}", app.report_status);
+        assert!(chart_path.exists());
+        let _ = std::fs::remove_file(&report_path);
+        let _ = std::fs::remove_file(&chart_path);
     }
 
     #[test]

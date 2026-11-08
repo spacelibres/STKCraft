@@ -894,3 +894,1087 @@ mod ndm_tests {
         assert_eq!(parse_kvn(&write_kvn(&block)).unwrap(), block);
     }
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttitudeState {
+    pub epoch: String,
+    pub quaternion: [f64; 4],
+    pub rates: Option<[f64; 4]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdmSegment {
+    pub object_name: String,
+    pub object_id: Option<String>,
+    pub center_name: String,
+    pub ref_frame_a: String,
+    pub ref_frame_b: String,
+    pub time_system: String,
+    pub start_time: String,
+    pub stop_time: String,
+    pub interpolation: Option<String>,
+    pub interpolation_degree: Option<u32>,
+    pub states: Vec<AttitudeState>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aem {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub segments: Vec<AdmSegment>,
+    pub extra: Vec<ExtraField>,
+}
+
+pub type Acm = Aem;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Apm {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub object_name: String,
+    pub object_id: Option<String>,
+    pub center_name: String,
+    pub ref_frame_a: String,
+    pub ref_frame_b: String,
+    pub time_system: String,
+    pub epoch: String,
+    pub quaternion: [f64; 4],
+    pub rates: Option<[f64; 4]>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TdmObservation {
+    pub epoch: String,
+    pub values: Vec<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TdmSegment {
+    pub time_system: String,
+    pub start_time: String,
+    pub stop_time: String,
+    pub participant_1: String,
+    pub participant_2: Option<String>,
+    pub mode: Option<String>,
+    pub path: Option<String>,
+    pub observations: Vec<TdmObservation>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tdm {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub segments: Vec<TdmSegment>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cdm {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub object1: String,
+    pub object2: String,
+    pub center_name: String,
+    pub ref_frame: String,
+    pub time_system: String,
+    pub start_time: String,
+    pub stop_time: String,
+    pub miss_distance_km: f64,
+    pub relative_speed_km_s: f64,
+    pub collision_probability: f64,
+    pub collision_probability_method: Option<String>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rdm {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub object_name: String,
+    pub object_id: Option<String>,
+    pub center_name: String,
+    pub ref_frame: String,
+    pub time_system: String,
+    pub epoch: String,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub area_m2: Option<f64>,
+    pub mass_kg: Option<f64>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prm {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub object_name: String,
+    pub object_id: Option<String>,
+    pub center_name: String,
+    pub ref_frame: String,
+    pub time_system: String,
+    pub start_time: String,
+    pub stop_time: String,
+    pub request_id: Option<String>,
+    pub priority: Option<u32>,
+    pub states: Vec<AttitudeState>,
+    pub extra: Vec<ExtraField>,
+}
+
+fn parse_attitude_state(line_number: usize, line: &str) -> Result<AttitudeState, FormatError> {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    if fields.len() != 5 && fields.len() != 9 {
+        return Err(FormatError::Parse { line: line_number, message: "attitude line needs epoch + 4 quaternion values (or + 4 rates)".to_string() });
+    }
+    let epoch = fields.first().copied().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing epoch".to_string() })?;
+    let epoch = epoch_value(line_number, epoch.to_string())?;
+    let mut quaternion = [0.0_f64; 4];
+    let mut rates = [0.0_f64; 4];
+    for (index, value) in fields.iter().skip(1).enumerate() {
+        let number = number_value(line_number, "ATTITUDE", value)?;
+        if index < 4 {
+            quaternion[index] = number;
+        } else {
+            rates[index - 4] = number;
+        }
+    }
+    Ok(AttitudeState { epoch, quaternion, rates: if fields.len() == 9 { Some(rates) } else { None } })
+}
+
+fn write_attitude_state(out: &mut String, state: &AttitudeState) {
+    out.push_str(&state.epoch);
+    for value in &state.quaternion {
+        out.push(' ');
+        out.push_str(&format_number(*value));
+    }
+    if let Some(rates) = &state.rates {
+        for value in rates {
+            out.push(' ');
+            out.push_str(&format_number(*value));
+        }
+    }
+    out.push('\n');
+}
+
+#[derive(Default)]
+struct AdmSegmentBuilder {
+    object_name: Option<String>,
+    object_id: Option<String>,
+    center_name: Option<String>,
+    ref_frame_a: Option<String>,
+    ref_frame_b: Option<String>,
+    time_system: Option<String>,
+    start_time: Option<String>,
+    stop_time: Option<String>,
+    interpolation: Option<String>,
+    interpolation_degree: Option<u32>,
+    states: Vec<AttitudeState>,
+    extra: Vec<ExtraField>,
+    seen: HashSet<String>,
+}
+
+impl AdmSegmentBuilder {
+    fn finish(self, line: usize) -> Result<AdmSegment, FormatError> {
+        Ok(AdmSegment {
+            object_name: required_text(self.object_name, line, "OBJECT_NAME")?,
+            object_id: self.object_id,
+            center_name: required_text(self.center_name, line, "CENTER_NAME")?,
+            ref_frame_a: required_text(self.ref_frame_a, line, "REF_FRAME_A")?,
+            ref_frame_b: required_text(self.ref_frame_b, line, "REF_FRAME_B")?,
+            time_system: required_text(self.time_system, line, "TIME_SYSTEM")?,
+            start_time: required_text(self.start_time, line, "START_TIME")?,
+            stop_time: required_text(self.stop_time, line, "STOP_TIME")?,
+            interpolation: self.interpolation,
+            interpolation_degree: self.interpolation_degree,
+            states: self.states,
+            extra: self.extra,
+        })
+    }
+}
+
+fn parse_interpolation_degree(line: usize, value: &str) -> Result<u32, FormatError> {
+    let number = number_value(line, "INTERPOLATION_DEGREE", value)?;
+    if number < 0.0 || number > 64.0 || number.fract() != 0.0 {
+        return Err(FormatError::BadValue { line, key: "INTERPOLATION_DEGREE".to_string(), message: "expected an integer in 0..=64".to_string() });
+    }
+    Ok(number as u32)
+}
+
+fn parse_adm(text: &str, header_key: &'static str) -> Result<(String, String, String, Vec<AdmSegment>, Vec<ExtraField>), FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut extra = Vec::new();
+    let mut segments = Vec::new();
+    let mut current: Option<AdmSegmentBuilder> = None;
+    let mut in_meta = false;
+    let mut total_states = 0_usize;
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        if line == "META_START" {
+            if in_meta {
+                return Err(FormatError::Parse { line: line_number, message: "nested META_START".to_string() });
+            }
+            in_meta = true;
+            current = Some(AdmSegmentBuilder::default());
+            continue;
+        }
+        if line == "META_STOP" {
+            if !in_meta {
+                return Err(FormatError::Parse { line: line_number, message: "META_STOP without META_START".to_string() });
+            }
+            current
+                .take()
+                .ok_or_else(|| FormatError::Parse { line: line_number, message: "missing META_START".to_string() })?
+                .finish(line_number)
+                .map(|segment| segments.push(segment))?;
+            if segments.len() > MAX_OEM_SEGMENTS {
+                return Err(FormatError::Limit("ADM segment limit exceeded"));
+            }
+            in_meta = false;
+            continue;
+        }
+        if in_meta {
+            let (key, value) = split_entry(line_number, line)?;
+            if key == "COMMENT" {
+                continue;
+            }
+            let segment =
+                current.as_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "metadata without META_START".to_string() })?;
+            if !segment.seen.insert(key.clone()) {
+                return Err(FormatError::DuplicateKey { line: line_number, key });
+            }
+            if segment.seen.len() > MAX_FIELDS {
+                return Err(FormatError::Limit("too many KVN fields"));
+            }
+            match key.as_str() {
+                "OBJECT_NAME" => segment.object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+                "OBJECT_ID" => segment.object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+                "CENTER_NAME" => segment.center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+                "REF_FRAME_A" => segment.ref_frame_a = Some(text_value(line_number, "REF_FRAME_A", value)?),
+                "REF_FRAME_B" => segment.ref_frame_b = Some(text_value(line_number, "REF_FRAME_B", value)?),
+                "TIME_SYSTEM" => segment.time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+                "START_TIME" => segment.start_time = Some(text_value(line_number, "START_TIME", value)?),
+                "STOP_TIME" => segment.stop_time = Some(text_value(line_number, "STOP_TIME", value)?),
+                "INTERPOLATION" => segment.interpolation = Some(text_value(line_number, "INTERPOLATION", value)?),
+                "INTERPOLATION_DEGREE" => segment.interpolation_degree = Some(parse_interpolation_degree(line_number, &value)?),
+                other => segment.extra.push(ExtraField { key: other.to_string(), value }),
+            }
+            continue;
+        }
+        if line.contains('=') {
+            let (key, value) = split_entry(line_number, line)?;
+            if key == "COMMENT" {
+                continue;
+            }
+            if !segments.is_empty() {
+                return Err(FormatError::Parse { line: line_number, message: "header field after ADM data".to_string() });
+            }
+            if first_key {
+                if key != header_key {
+                    return Err(FormatError::Parse { line: line_number, message: format!("expected {header_key} header") });
+                }
+                first_key = false;
+            }
+            check_duplicate(&mut seen, &key, line_number)?;
+            match key.as_str() {
+                "CCSDS_AEM_VERS" | "CCSDS_ACM_VERS" => version = Some(text_value(line_number, header_key, value)?),
+                "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+                "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+                other => extra.push(ExtraField { key: other.to_string(), value }),
+            }
+            continue;
+        }
+        if segments.is_empty() {
+            return Err(FormatError::Parse { line: line_number, message: "attitude data before any segment".to_string() });
+        }
+        let state = parse_attitude_state(line_number, line)?;
+        total_states += 1;
+        if total_states > MAX_STATE_VECTORS {
+            return Err(FormatError::Limit("ADM state limit exceeded"));
+        }
+        let segment = segments.last_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing ADM segment".to_string() })?;
+        segment.states.push(state);
+    }
+    if in_meta {
+        return Err(FormatError::Parse { line: last_line, message: "META_STOP is missing".to_string() });
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: header_key });
+    }
+    if segments.is_empty() {
+        return Err(FormatError::MissingKey { line: last_line, key: "ADM segment" });
+    }
+    for segment in &segments {
+        if segment.states.is_empty() {
+            return Err(FormatError::Parse { line: last_line, message: "ADM segment has no attitude states".to_string() });
+        }
+    }
+    Ok((
+        required_text(version, last_line, header_key)?,
+        required_text(creation_date, last_line, "CREATION_DATE")?,
+        required_text(originator, last_line, "ORIGINATOR")?,
+        segments,
+        extra,
+    ))
+}
+
+fn write_adm(header_key: &str, version: &str, creation_date: &str, originator: &str, segments: &[AdmSegment], extra: &[ExtraField]) -> String {
+    let mut out = String::new();
+    push_field(&mut out, header_key, version);
+    push_field(&mut out, "CREATION_DATE", creation_date);
+    push_field(&mut out, "ORIGINATOR", originator);
+    push_extra(&mut out, extra);
+    for segment in segments {
+        out.push_str("META_START\n");
+        push_field(&mut out, "OBJECT_NAME", &segment.object_name);
+        if let Some(object_id) = &segment.object_id {
+            push_field(&mut out, "OBJECT_ID", object_id);
+        }
+        push_field(&mut out, "CENTER_NAME", &segment.center_name);
+        push_field(&mut out, "REF_FRAME_A", &segment.ref_frame_a);
+        push_field(&mut out, "REF_FRAME_B", &segment.ref_frame_b);
+        push_field(&mut out, "TIME_SYSTEM", &segment.time_system);
+        push_field(&mut out, "START_TIME", &segment.start_time);
+        push_field(&mut out, "STOP_TIME", &segment.stop_time);
+        if let Some(interpolation) = &segment.interpolation {
+            push_field(&mut out, "INTERPOLATION", interpolation);
+        }
+        if let Some(degree) = segment.interpolation_degree {
+            push_field(&mut out, "INTERPOLATION_DEGREE", &degree.to_string());
+        }
+        push_extra(&mut out, &segment.extra);
+        out.push_str("META_STOP\n");
+        for state in &segment.states {
+            write_attitude_state(&mut out, state);
+        }
+    }
+    out
+}
+
+pub fn parse_aem(text: &str) -> Result<Aem, FormatError> {
+    let (version, creation_date, originator, segments, extra) = parse_adm(text, "CCSDS_AEM_VERS")?;
+    Ok(Aem { version, creation_date, originator, segments, extra })
+}
+
+pub fn write_aem(aem: &Aem) -> String {
+    write_adm("CCSDS_AEM_VERS", &aem.version, &aem.creation_date, &aem.originator, &aem.segments, &aem.extra)
+}
+
+pub fn parse_acm(text: &str) -> Result<Acm, FormatError> {
+    let (version, creation_date, originator, segments, extra) = parse_adm(text, "CCSDS_ACM_VERS")?;
+    Ok(Acm { version, creation_date, originator, segments, extra })
+}
+
+pub fn write_acm(acm: &Acm) -> String {
+    write_adm("CCSDS_ACM_VERS", &acm.version, &acm.creation_date, &acm.originator, &acm.segments, &acm.extra)
+}
+
+pub fn parse_apm(text: &str) -> Result<Apm, FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut object_name = None;
+    let mut object_id = None;
+    let mut center_name = None;
+    let mut ref_frame_a = None;
+    let mut ref_frame_b = None;
+    let mut time_system = None;
+    let mut epoch = None;
+    let mut q = [None; 4];
+    let mut rates = [None; 4];
+    let mut extra = Vec::new();
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        let (key, value) = split_entry(line_number, line)?;
+        if key == "COMMENT" {
+            continue;
+        }
+        if first_key {
+            if key != "CCSDS_APM_VERS" {
+                return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_APM_VERS header".to_string() });
+            }
+            first_key = false;
+        }
+        check_duplicate(&mut seen, &key, line_number)?;
+        match key.as_str() {
+            "CCSDS_APM_VERS" => version = Some(text_value(line_number, "CCSDS_APM_VERS", value)?),
+            "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+            "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+            "OBJECT_NAME" => object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+            "OBJECT_ID" => object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+            "CENTER_NAME" => center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+            "REF_FRAME_A" => ref_frame_a = Some(text_value(line_number, "REF_FRAME_A", value)?),
+            "REF_FRAME_B" => ref_frame_b = Some(text_value(line_number, "REF_FRAME_B", value)?),
+            "TIME_SYSTEM" => time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+            "EPOCH" => epoch = Some(epoch_value(line_number, value)?),
+            "Q1" => q[0] = Some(number_value(line_number, "Q1", &value)?),
+            "Q2" => q[1] = Some(number_value(line_number, "Q2", &value)?),
+            "Q3" => q[2] = Some(number_value(line_number, "Q3", &value)?),
+            "QC" => q[3] = Some(number_value(line_number, "QC", &value)?),
+            "Q1_DOT" => rates[0] = Some(number_value(line_number, "Q1_DOT", &value)?),
+            "Q2_DOT" => rates[1] = Some(number_value(line_number, "Q2_DOT", &value)?),
+            "Q3_DOT" => rates[2] = Some(number_value(line_number, "Q3_DOT", &value)?),
+            "QC_DOT" => rates[3] = Some(number_value(line_number, "QC_DOT", &value)?),
+            other => extra.push(ExtraField { key: other.to_string(), value }),
+        }
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_APM_VERS" });
+    }
+    let quaternion = [
+        required_number(q[0], last_line, "Q1")?,
+        required_number(q[1], last_line, "Q2")?,
+        required_number(q[2], last_line, "Q3")?,
+        required_number(q[3], last_line, "QC")?,
+    ];
+    let any_rate = rates.iter().any(Option::is_some);
+    let rate_values = if any_rate {
+        Some([
+            required_number(rates[0], last_line, "Q1_DOT")?,
+            required_number(rates[1], last_line, "Q2_DOT")?,
+            required_number(rates[2], last_line, "Q3_DOT")?,
+            required_number(rates[3], last_line, "QC_DOT")?,
+        ])
+    } else {
+        None
+    };
+    Ok(Apm {
+        version: required_text(version, last_line, "CCSDS_APM_VERS")?,
+        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+        originator: required_text(originator, last_line, "ORIGINATOR")?,
+        object_name: required_text(object_name, last_line, "OBJECT_NAME")?,
+        object_id,
+        center_name: required_text(center_name, last_line, "CENTER_NAME")?,
+        ref_frame_a: required_text(ref_frame_a, last_line, "REF_FRAME_A")?,
+        ref_frame_b: required_text(ref_frame_b, last_line, "REF_FRAME_B")?,
+        time_system: required_text(time_system, last_line, "TIME_SYSTEM")?,
+        epoch: required_text(epoch, last_line, "EPOCH")?,
+        quaternion,
+        rates: rate_values,
+        extra,
+    })
+}
+
+pub fn write_apm(apm: &Apm) -> String {
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_APM_VERS", &apm.version);
+    push_field(&mut out, "CREATION_DATE", &apm.creation_date);
+    push_field(&mut out, "ORIGINATOR", &apm.originator);
+    push_field(&mut out, "OBJECT_NAME", &apm.object_name);
+    if let Some(object_id) = &apm.object_id {
+        push_field(&mut out, "OBJECT_ID", object_id);
+    }
+    push_field(&mut out, "CENTER_NAME", &apm.center_name);
+    push_field(&mut out, "REF_FRAME_A", &apm.ref_frame_a);
+    push_field(&mut out, "REF_FRAME_B", &apm.ref_frame_b);
+    push_field(&mut out, "TIME_SYSTEM", &apm.time_system);
+    push_field(&mut out, "EPOCH", &apm.epoch);
+    for (index, value) in apm.quaternion.iter().enumerate() {
+        let key = ["Q1", "Q2", "Q3", "QC"][index];
+        push_field(&mut out, key, &format_number(*value));
+    }
+    if let Some(rates) = &apm.rates {
+        for (index, value) in rates.iter().enumerate() {
+            let key = ["Q1_DOT", "Q2_DOT", "Q3_DOT", "QC_DOT"][index];
+            push_field(&mut out, key, &format_number(*value));
+        }
+    }
+    push_extra(&mut out, &apm.extra);
+    out
+}
+
+#[derive(Default)]
+struct TdmSegmentBuilder {
+    time_system: Option<String>,
+    start_time: Option<String>,
+    stop_time: Option<String>,
+    participant_1: Option<String>,
+    participant_2: Option<String>,
+    mode: Option<String>,
+    path: Option<String>,
+    observations: Vec<TdmObservation>,
+    extra: Vec<ExtraField>,
+    seen: HashSet<String>,
+}
+
+impl TdmSegmentBuilder {
+    fn finish(self, line: usize) -> Result<TdmSegment, FormatError> {
+        Ok(TdmSegment {
+            time_system: required_text(self.time_system, line, "TIME_SYSTEM")?,
+            start_time: required_text(self.start_time, line, "START_TIME")?,
+            stop_time: required_text(self.stop_time, line, "STOP_TIME")?,
+            participant_1: required_text(self.participant_1, line, "PARTICIPANT_1")?,
+            participant_2: self.participant_2,
+            mode: self.mode,
+            path: self.path,
+            observations: self.observations,
+            extra: self.extra,
+        })
+    }
+}
+
+pub fn parse_tdm(text: &str) -> Result<Tdm, FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut extra = Vec::new();
+    let mut segments = Vec::new();
+    let mut current: Option<TdmSegmentBuilder> = None;
+    let mut in_meta = false;
+    let mut total_observations = 0_usize;
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        if line == "META_START" {
+            if in_meta {
+                return Err(FormatError::Parse { line: line_number, message: "nested META_START".to_string() });
+            }
+            in_meta = true;
+            current = Some(TdmSegmentBuilder::default());
+            continue;
+        }
+        if line == "META_STOP" {
+            if !in_meta {
+                return Err(FormatError::Parse { line: line_number, message: "META_STOP without META_START".to_string() });
+            }
+            current
+                .take()
+                .ok_or_else(|| FormatError::Parse { line: line_number, message: "missing META_START".to_string() })?
+                .finish(line_number)
+                .map(|segment| segments.push(segment))?;
+            if segments.len() > MAX_OEM_SEGMENTS {
+                return Err(FormatError::Limit("TDM segment limit exceeded"));
+            }
+            in_meta = false;
+            continue;
+        }
+        if in_meta {
+            let (key, value) = split_entry(line_number, line)?;
+            if key == "COMMENT" {
+                continue;
+            }
+            let segment =
+                current.as_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "metadata without META_START".to_string() })?;
+            if !segment.seen.insert(key.clone()) {
+                return Err(FormatError::DuplicateKey { line: line_number, key });
+            }
+            if segment.seen.len() > MAX_FIELDS {
+                return Err(FormatError::Limit("too many KVN fields"));
+            }
+            match key.as_str() {
+                "TIME_SYSTEM" => segment.time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+                "START_TIME" => segment.start_time = Some(text_value(line_number, "START_TIME", value)?),
+                "STOP_TIME" => segment.stop_time = Some(text_value(line_number, "STOP_TIME", value)?),
+                "PARTICIPANT_1" => segment.participant_1 = Some(text_value(line_number, "PARTICIPANT_1", value)?),
+                "PARTICIPANT_2" => segment.participant_2 = Some(text_value(line_number, "PARTICIPANT_2", value)?),
+                "MODE" => segment.mode = Some(text_value(line_number, "MODE", value)?),
+                "PATH" => segment.path = Some(text_value(line_number, "PATH", value)?),
+                other => segment.extra.push(ExtraField { key: other.to_string(), value }),
+            }
+            continue;
+        }
+        if line.contains('=') {
+            let (key, value) = split_entry(line_number, line)?;
+            if key == "COMMENT" {
+                continue;
+            }
+            if !segments.is_empty() {
+                return Err(FormatError::Parse { line: line_number, message: "header field after TDM data".to_string() });
+            }
+            if first_key {
+                if key != "CCSDS_TDM_VERS" {
+                    return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_TDM_VERS header".to_string() });
+                }
+                first_key = false;
+            }
+            check_duplicate(&mut seen, &key, line_number)?;
+            match key.as_str() {
+                "CCSDS_TDM_VERS" => version = Some(text_value(line_number, "CCSDS_TDM_VERS", value)?),
+                "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+                "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+                other => extra.push(ExtraField { key: other.to_string(), value }),
+            }
+            continue;
+        }
+        if segments.is_empty() {
+            return Err(FormatError::Parse { line: line_number, message: "TDM observation before any segment".to_string() });
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 2 || fields.len() > 7 {
+            return Err(FormatError::Parse { line: line_number, message: "TDM observation needs epoch and 1-4 values".to_string() });
+        }
+        let epoch = fields.first().copied().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing epoch".to_string() })?;
+        let epoch = epoch_value(line_number, epoch.to_string())?;
+        let mut values = Vec::with_capacity(fields.len() - 1);
+        for value in fields.iter().skip(1) {
+            values.push(number_value(line_number, "OBSERVATION", value)?);
+        }
+        total_observations += 1;
+        if total_observations > MAX_STATE_VECTORS {
+            return Err(FormatError::Limit("TDM observation limit exceeded"));
+        }
+        let segment = segments.last_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing TDM segment".to_string() })?;
+        segment.observations.push(TdmObservation { epoch, values });
+    }
+    if in_meta {
+        return Err(FormatError::Parse { line: last_line, message: "META_STOP is missing".to_string() });
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_TDM_VERS" });
+    }
+    if segments.is_empty() {
+        return Err(FormatError::MissingKey { line: last_line, key: "TDM segment" });
+    }
+    for segment in &segments {
+        if segment.observations.is_empty() {
+            return Err(FormatError::Parse { line: last_line, message: "TDM segment has no observations".to_string() });
+        }
+    }
+    Ok(Tdm {
+        version: required_text(version, last_line, "CCSDS_TDM_VERS")?,
+        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+        originator: required_text(originator, last_line, "ORIGINATOR")?,
+        segments,
+        extra,
+    })
+}
+
+pub fn write_tdm(tdm: &Tdm) -> String {
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_TDM_VERS", &tdm.version);
+    push_field(&mut out, "CREATION_DATE", &tdm.creation_date);
+    push_field(&mut out, "ORIGINATOR", &tdm.originator);
+    push_extra(&mut out, &tdm.extra);
+    for segment in &tdm.segments {
+        out.push_str("META_START\n");
+        push_field(&mut out, "TIME_SYSTEM", &segment.time_system);
+        push_field(&mut out, "START_TIME", &segment.start_time);
+        push_field(&mut out, "STOP_TIME", &segment.stop_time);
+        push_field(&mut out, "PARTICIPANT_1", &segment.participant_1);
+        if let Some(participant_2) = &segment.participant_2 {
+            push_field(&mut out, "PARTICIPANT_2", participant_2);
+        }
+        if let Some(mode) = &segment.mode {
+            push_field(&mut out, "MODE", mode);
+        }
+        if let Some(path) = &segment.path {
+            push_field(&mut out, "PATH", path);
+        }
+        push_extra(&mut out, &segment.extra);
+        out.push_str("META_STOP\n");
+        for observation in &segment.observations {
+            out.push_str(&observation.epoch);
+            for value in &observation.values {
+                out.push(' ');
+                out.push_str(&format_number(*value));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub fn parse_cdm(text: &str) -> Result<Cdm, FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut object1 = None;
+    let mut object2 = None;
+    let mut center_name = None;
+    let mut ref_frame = None;
+    let mut time_system = None;
+    let mut start_time = None;
+    let mut stop_time = None;
+    let mut miss_distance = None;
+    let mut relative_speed = None;
+    let mut probability = None;
+    let mut probability_method = None;
+    let mut extra = Vec::new();
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        let (key, value) = split_entry(line_number, line)?;
+        if key == "COMMENT" {
+            continue;
+        }
+        if first_key {
+            if key != "CCSDS_CDM_VERS" {
+                return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_CDM_VERS header".to_string() });
+            }
+            first_key = false;
+        }
+        check_duplicate(&mut seen, &key, line_number)?;
+        match key.as_str() {
+            "CCSDS_CDM_VERS" => version = Some(text_value(line_number, "CCSDS_CDM_VERS", value)?),
+            "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+            "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+            "OBJECT1" => object1 = Some(text_value(line_number, "OBJECT1", value)?),
+            "OBJECT2" => object2 = Some(text_value(line_number, "OBJECT2", value)?),
+            "CENTER_NAME" => center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+            "REF_FRAME" => ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
+            "TIME_SYSTEM" => time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+            "START_TIME" => start_time = Some(text_value(line_number, "START_TIME", value)?),
+            "STOP_TIME" => stop_time = Some(text_value(line_number, "STOP_TIME", value)?),
+            "MISS_DISTANCE" => miss_distance = Some(number_value(line_number, "MISS_DISTANCE", &value)?),
+            "RELATIVE_SPEED" => relative_speed = Some(number_value(line_number, "RELATIVE_SPEED", &value)?),
+            "COLLISION_PROBABILITY" => probability = Some(number_value(line_number, "COLLISION_PROBABILITY", &value)?),
+            "COLLISION_PROBABILITY_METHOD" => probability_method = Some(text_value(line_number, "COLLISION_PROBABILITY_METHOD", value)?),
+            other => extra.push(ExtraField { key: other.to_string(), value }),
+        }
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_CDM_VERS" });
+    }
+    let miss_distance_km = required_number(miss_distance, last_line, "MISS_DISTANCE")?;
+    let relative_speed_km_s = required_number(relative_speed, last_line, "RELATIVE_SPEED")?;
+    let collision_probability = required_number(probability, last_line, "COLLISION_PROBABILITY")?;
+    if miss_distance_km < 0.0 {
+        return Err(FormatError::BadValue { line: last_line, key: "MISS_DISTANCE".to_string(), message: "must be non-negative".to_string() });
+    }
+    if relative_speed_km_s < 0.0 {
+        return Err(FormatError::BadValue { line: last_line, key: "RELATIVE_SPEED".to_string(), message: "must be non-negative".to_string() });
+    }
+    if !(0.0..=1.0).contains(&collision_probability) {
+        return Err(FormatError::BadValue {
+            line: last_line,
+            key: "COLLISION_PROBABILITY".to_string(),
+            message: "must be within [0, 1]".to_string(),
+        });
+    }
+    Ok(Cdm {
+        version: required_text(version, last_line, "CCSDS_CDM_VERS")?,
+        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+        originator: required_text(originator, last_line, "ORIGINATOR")?,
+        object1: required_text(object1, last_line, "OBJECT1")?,
+        object2: required_text(object2, last_line, "OBJECT2")?,
+        center_name: required_text(center_name, last_line, "CENTER_NAME")?,
+        ref_frame: required_text(ref_frame, last_line, "REF_FRAME")?,
+        time_system: required_text(time_system, last_line, "TIME_SYSTEM")?,
+        start_time: required_text(start_time, last_line, "START_TIME")?,
+        stop_time: required_text(stop_time, last_line, "STOP_TIME")?,
+        miss_distance_km,
+        relative_speed_km_s,
+        collision_probability,
+        collision_probability_method: probability_method,
+        extra,
+    })
+}
+
+pub fn write_cdm(cdm: &Cdm) -> String {
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_CDM_VERS", &cdm.version);
+    push_field(&mut out, "CREATION_DATE", &cdm.creation_date);
+    push_field(&mut out, "ORIGINATOR", &cdm.originator);
+    push_field(&mut out, "OBJECT1", &cdm.object1);
+    push_field(&mut out, "OBJECT2", &cdm.object2);
+    push_field(&mut out, "CENTER_NAME", &cdm.center_name);
+    push_field(&mut out, "REF_FRAME", &cdm.ref_frame);
+    push_field(&mut out, "TIME_SYSTEM", &cdm.time_system);
+    push_field(&mut out, "START_TIME", &cdm.start_time);
+    push_field(&mut out, "STOP_TIME", &cdm.stop_time);
+    push_field(&mut out, "MISS_DISTANCE", &format_number(cdm.miss_distance_km));
+    push_field(&mut out, "RELATIVE_SPEED", &format_number(cdm.relative_speed_km_s));
+    push_field(&mut out, "COLLISION_PROBABILITY", &format_number(cdm.collision_probability));
+    if let Some(method) = &cdm.collision_probability_method {
+        push_field(&mut out, "COLLISION_PROBABILITY_METHOD", method);
+    }
+    push_extra(&mut out, &cdm.extra);
+    out
+}
+
+pub fn parse_rdm(text: &str) -> Result<Rdm, FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut object_name = None;
+    let mut object_id = None;
+    let mut center_name = None;
+    let mut ref_frame = None;
+    let mut time_system = None;
+    let mut epoch = None;
+    let mut position = [None; 3];
+    let mut velocity = [None; 3];
+    let mut area = None;
+    let mut mass = None;
+    let mut extra = Vec::new();
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        let (key, value) = split_entry(line_number, line)?;
+        if key == "COMMENT" {
+            continue;
+        }
+        if first_key {
+            if key != "CCSDS_RDM_VERS" {
+                return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_RDM_VERS header".to_string() });
+            }
+            first_key = false;
+        }
+        check_duplicate(&mut seen, &key, line_number)?;
+        match key.as_str() {
+            "CCSDS_RDM_VERS" => version = Some(text_value(line_number, "CCSDS_RDM_VERS", value)?),
+            "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+            "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+            "OBJECT_NAME" => object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+            "OBJECT_ID" => object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+            "CENTER_NAME" => center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+            "REF_FRAME" => ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
+            "TIME_SYSTEM" => time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+            "EPOCH" => epoch = Some(epoch_value(line_number, value)?),
+            "X" => position[0] = Some(number_value(line_number, "X", &value)?),
+            "Y" => position[1] = Some(number_value(line_number, "Y", &value)?),
+            "Z" => position[2] = Some(number_value(line_number, "Z", &value)?),
+            "VX" => velocity[0] = Some(number_value(line_number, "VX", &value)?),
+            "VY" => velocity[1] = Some(number_value(line_number, "VY", &value)?),
+            "VZ" => velocity[2] = Some(number_value(line_number, "VZ", &value)?),
+            "AREA" => area = Some(number_value(line_number, "AREA", &value)?),
+            "MASS" => mass = Some(number_value(line_number, "MASS", &value)?),
+            other => extra.push(ExtraField { key: other.to_string(), value }),
+        }
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_RDM_VERS" });
+    }
+    if let Some(area) = area {
+        if area < 0.0 {
+            return Err(FormatError::BadValue { line: last_line, key: "AREA".to_string(), message: "must be non-negative".to_string() });
+        }
+    }
+    if let Some(mass) = mass {
+        if mass < 0.0 {
+            return Err(FormatError::BadValue { line: last_line, key: "MASS".to_string(), message: "must be non-negative".to_string() });
+        }
+    }
+    Ok(Rdm {
+        version: required_text(version, last_line, "CCSDS_RDM_VERS")?,
+        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+        originator: required_text(originator, last_line, "ORIGINATOR")?,
+        object_name: required_text(object_name, last_line, "OBJECT_NAME")?,
+        object_id,
+        center_name: required_text(center_name, last_line, "CENTER_NAME")?,
+        ref_frame: required_text(ref_frame, last_line, "REF_FRAME")?,
+        time_system: required_text(time_system, last_line, "TIME_SYSTEM")?,
+        epoch: required_text(epoch, last_line, "EPOCH")?,
+        position: [
+            required_number(position[0], last_line, "X")?,
+            required_number(position[1], last_line, "Y")?,
+            required_number(position[2], last_line, "Z")?,
+        ],
+        velocity: [
+            required_number(velocity[0], last_line, "VX")?,
+            required_number(velocity[1], last_line, "VY")?,
+            required_number(velocity[2], last_line, "VZ")?,
+        ],
+        area_m2: area,
+        mass_kg: mass,
+        extra,
+    })
+}
+
+pub fn write_rdm(rdm: &Rdm) -> String {
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_RDM_VERS", &rdm.version);
+    push_field(&mut out, "CREATION_DATE", &rdm.creation_date);
+    push_field(&mut out, "ORIGINATOR", &rdm.originator);
+    push_field(&mut out, "OBJECT_NAME", &rdm.object_name);
+    if let Some(object_id) = &rdm.object_id {
+        push_field(&mut out, "OBJECT_ID", object_id);
+    }
+    push_field(&mut out, "CENTER_NAME", &rdm.center_name);
+    push_field(&mut out, "REF_FRAME", &rdm.ref_frame);
+    push_field(&mut out, "TIME_SYSTEM", &rdm.time_system);
+    push_field(&mut out, "EPOCH", &rdm.epoch);
+    push_field(&mut out, "X", &format_number(rdm.position[0]));
+    push_field(&mut out, "Y", &format_number(rdm.position[1]));
+    push_field(&mut out, "Z", &format_number(rdm.position[2]));
+    push_field(&mut out, "VX", &format_number(rdm.velocity[0]));
+    push_field(&mut out, "VY", &format_number(rdm.velocity[1]));
+    push_field(&mut out, "VZ", &format_number(rdm.velocity[2]));
+    if let Some(area) = rdm.area_m2 {
+        push_field(&mut out, "AREA", &format_number(area));
+    }
+    if let Some(mass) = rdm.mass_kg {
+        push_field(&mut out, "MASS", &format_number(mass));
+    }
+    push_extra(&mut out, &rdm.extra);
+    out
+}
+
+pub fn parse_prm(text: &str) -> Result<Prm, FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut object_name = None;
+    let mut object_id = None;
+    let mut center_name = None;
+    let mut ref_frame = None;
+    let mut time_system = None;
+    let mut start_time = None;
+    let mut stop_time = None;
+    let mut request_id = None;
+    let mut priority = None;
+    let mut states = Vec::new();
+    let mut extra = Vec::new();
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") || line == "META_START" || line == "META_STOP" {
+            continue;
+        }
+        if line.contains('=') {
+            let (key, value) = split_entry(line_number, line)?;
+            if key == "COMMENT" {
+                continue;
+            }
+            if first_key {
+                if key != "CCSDS_PRM_VERS" {
+                    return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_PRM_VERS header".to_string() });
+                }
+                first_key = false;
+            }
+            check_duplicate(&mut seen, &key, line_number)?;
+            match key.as_str() {
+                "CCSDS_PRM_VERS" => version = Some(text_value(line_number, "CCSDS_PRM_VERS", value)?),
+                "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+                "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+                "OBJECT_NAME" => object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+                "OBJECT_ID" => object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+                "CENTER_NAME" => center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+                "REF_FRAME" => ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
+                "TIME_SYSTEM" => time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+                "START_TIME" => start_time = Some(text_value(line_number, "START_TIME", value)?),
+                "STOP_TIME" => stop_time = Some(text_value(line_number, "STOP_TIME", value)?),
+                "REQUEST_ID" => request_id = Some(text_value(line_number, "REQUEST_ID", value)?),
+                "PRIORITY" => {
+                    let number = number_value(line_number, "PRIORITY", &value)?;
+                    if number < 0.0 || number > 255.0 || number.fract() != 0.0 {
+                        return Err(FormatError::BadValue {
+                            line: line_number,
+                            key: "PRIORITY".to_string(),
+                            message: "expected an integer in 0..=255".to_string(),
+                        });
+                    }
+                    priority = Some(number as u32);
+                }
+                other => extra.push(ExtraField { key: other.to_string(), value }),
+            }
+            continue;
+        }
+        let state = parse_attitude_state(line_number, line)?;
+        states.push(state);
+        if states.len() > MAX_STATE_VECTORS {
+            return Err(FormatError::Limit("PRM state limit exceeded"));
+        }
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_PRM_VERS" });
+    }
+    if states.is_empty() {
+        return Err(FormatError::MissingKey { line: last_line, key: "PRM pointing state" });
+    }
+    Ok(Prm {
+        version: required_text(version, last_line, "CCSDS_PRM_VERS")?,
+        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+        originator: required_text(originator, last_line, "ORIGINATOR")?,
+        object_name: required_text(object_name, last_line, "OBJECT_NAME")?,
+        object_id,
+        center_name: required_text(center_name, last_line, "CENTER_NAME")?,
+        ref_frame: required_text(ref_frame, last_line, "REF_FRAME")?,
+        time_system: required_text(time_system, last_line, "TIME_SYSTEM")?,
+        start_time: required_text(start_time, last_line, "START_TIME")?,
+        stop_time: required_text(stop_time, last_line, "STOP_TIME")?,
+        request_id,
+        priority,
+        states,
+        extra,
+    })
+}
+
+pub fn write_prm(prm: &Prm) -> String {
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_PRM_VERS", &prm.version);
+    push_field(&mut out, "CREATION_DATE", &prm.creation_date);
+    push_field(&mut out, "ORIGINATOR", &prm.originator);
+    push_field(&mut out, "OBJECT_NAME", &prm.object_name);
+    if let Some(object_id) = &prm.object_id {
+        push_field(&mut out, "OBJECT_ID", object_id);
+    }
+    push_field(&mut out, "CENTER_NAME", &prm.center_name);
+    push_field(&mut out, "REF_FRAME", &prm.ref_frame);
+    push_field(&mut out, "TIME_SYSTEM", &prm.time_system);
+    push_field(&mut out, "START_TIME", &prm.start_time);
+    push_field(&mut out, "STOP_TIME", &prm.stop_time);
+    if let Some(request_id) = &prm.request_id {
+        push_field(&mut out, "REQUEST_ID", request_id);
+    }
+    if let Some(priority) = prm.priority {
+        push_field(&mut out, "PRIORITY", &priority.to_string());
+    }
+    push_extra(&mut out, &prm.extra);
+    for state in &prm.states {
+        write_attitude_state(&mut out, state);
+    }
+    out
+}
