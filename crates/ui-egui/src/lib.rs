@@ -3110,6 +3110,9 @@ impl StkApp {
                     // One notch is a gentle 1.4^0.5 (~18%) instead of a huge jump.
                     self.camera.zoom_by(-self.zoom_scroll.signum() * 0.5);
                     self.camera.zoom = self.camera.zoom.clamp(0.05, 6.0);
+                    // Keep the central body's centre at the viewport centre while zooming.
+                    self.camera.pan_x = 0.0;
+                    self.camera.pan_y = 0.0;
                     self.zoom_scroll = 0.0;
                 }
             }
@@ -4495,6 +4498,9 @@ impl StkApp {
                         self.redo();
                     }
                     ui.separator();
+                    if icons::button(ui, icons::Icon::Target, 18.0, self.language.t("Reset camera")).clicked() {
+                        self.camera.reset();
+                    }
                     if icons::button(ui, icons::Icon::Settings, 18.0, self.language.t("Tools")).clicked() {
                         self.active_tab = RightTab::Tools;
                     }
