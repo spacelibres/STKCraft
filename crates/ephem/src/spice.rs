@@ -8,7 +8,6 @@ use stkcraft_math::Vec3;
 use thiserror::Error;
 
 const RECORD_BYTES: usize = 1024;
-const SUMMARY_CONTROL_BYTES: usize = 24;
 const MAX_SUMMARIES: usize = 125;
 const MAX_RECORDS: usize = 100_000;
 const MAX_TABLE_ENTRIES: usize = 100_000;
@@ -82,27 +81,32 @@ fn word_f64(bytes: &[u8], word: i32) -> Result<f64, SpiceError> {
     read_f64(bytes, offset)
 }
 
-fn parse_summaries(bytes: &[u8]) -> Result<(Vec<SpkSegment>, usize, usize), SpiceError> {
+struct RawSummary {
+    start_et: f64,
+    stop_et: f64,
+    ints: Vec<i32>,
+    begin_word: i32,
+    end_word: i32,
+}
+
+fn parse_daf(bytes: &[u8], magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary>), SpiceError> {
     if bytes.len() < RECORD_BYTES {
         return Err(SpiceError::Malformed("file smaller than one DAF record"));
     }
-    if bytes.get(0..8) != Some(b"DAF/SPK ") {
-        return Err(SpiceError::Malformed("not a DAF/SPK file"));
+    if bytes.get(0..magic.len()) != Some(magic) {
+        return Err(SpiceError::Malformed("unexpected DAF file type"));
     }
     let nd = read_i32(bytes, 8)?;
     let ni = read_i32(bytes, 12)?;
     if !(0..=124).contains(&nd) || !(2..=250).contains(&ni) {
         return Err(SpiceError::Malformed("invalid DAF summary sizes"));
     }
-    if nd != 2 || ni != 6 {
-        return Err(SpiceError::Unsupported("SPK summaries must have ND=2, NI=6"));
-    }
     let nd = nd as usize;
     let ni = ni as usize;
-    let summary_size = nd * 8 + ni * 4;
+    let summary_size = (nd + ni.div_ceil(2)) * 8;
     let mut record = read_i32(bytes, 76)?;
     let mut visited = 0usize;
-    let mut segments = Vec::new();
+    let mut summaries = Vec::new();
     while record != 0 {
         visited += 1;
         if visited > MAX_RECORDS {
@@ -120,25 +124,25 @@ fn parse_summaries(bytes: &[u8]) -> Result<(Vec<SpkSegment>, usize, usize), Spic
         }
         let count = count as usize;
         for index in 0..count {
-            let summary = offset + SUMMARY_CONTROL_BYTES + index * summary_size;
+            let summary = offset + 24 + index * summary_size;
             if summary + summary_size > bytes.len() {
                 return Err(SpiceError::Malformed("summary is truncated"));
             }
             let start_et = read_f64(bytes, summary)?;
             let stop_et = read_f64(bytes, summary + 8)?;
-            let target = read_i32(bytes, summary + 16)?;
-            let center = read_i32(bytes, summary + 20)?;
-            let frame = read_i32(bytes, summary + 24)?;
-            let data_type = read_i32(bytes, summary + 28)?;
-            let begin_word = read_i32(bytes, summary + 32)?;
-            let end_word = read_i32(bytes, summary + 36)?;
             if !start_et.is_finite() || !stop_et.is_finite() || stop_et < start_et {
                 return Err(SpiceError::Malformed("invalid segment coverage"));
             }
+            let mut ints = Vec::with_capacity(ni);
+            for position in 0..ni {
+                ints.push(read_i32(bytes, summary + nd * 8 + position * 4)?);
+            }
+            let begin_word = *ints.get(ni.saturating_sub(2)).ok_or(SpiceError::Malformed("summary has no address"))?;
+            let end_word = *ints.get(ni.saturating_sub(1)).ok_or(SpiceError::Malformed("summary has no end address"))?;
             if begin_word <= 0 || end_word < begin_word {
                 return Err(SpiceError::Malformed("invalid segment address range"));
             }
-            segments.push(SpkSegment { start_et, stop_et, target, center, frame, data_type, begin_word, end_word });
+            summaries.push(RawSummary { start_et, stop_et, ints, begin_word, end_word });
         }
         let next = next as i64;
         if next < 0 || next > i32::MAX as i64 {
@@ -146,23 +150,46 @@ fn parse_summaries(bytes: &[u8]) -> Result<(Vec<SpkSegment>, usize, usize), Spic
         }
         record = next as i32;
     }
-    Ok((segments, nd, ni))
+    Ok((nd, ni, summaries))
+}
+
+fn validate_words(bytes: &[u8], begin: i32, end: i32) -> Result<(), SpiceError> {
+    if begin <= 0 || end < begin {
+        return Err(SpiceError::Malformed("invalid word range"));
+    }
+    let bytes_end = (end as usize).checked_mul(8).ok_or(SpiceError::Malformed("word range overflow"))?;
+    if bytes_end > bytes.len() {
+        return Err(SpiceError::Malformed("word range extends past end of file"));
+    }
+    Ok(())
 }
 
 impl Spk {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, SpiceError> {
-        let (segments, nd, ni) = parse_summaries(&bytes)?;
-        for segment in &segments {
-            let begin = segment.begin_word as usize;
-            let end = segment.end_word as usize;
-            if begin == 0 || end < begin {
-                return Err(SpiceError::Malformed("invalid SPK segment bounds"));
-            }
-            if end.checked_mul(8).is_none_or(|bytes_end| bytes_end > bytes.len()) {
-                return Err(SpiceError::Malformed("SPK segment extends past end of file"));
-            }
+        let (nd, ni, raw) = parse_daf(&bytes, b"DAF/SPK ")?;
+        if nd != 2 || ni != 6 {
+            return Err(SpiceError::Unsupported("SPK summaries must have ND=2, NI=6"));
         }
-        let _ = (nd, ni);
+        let mut segments = Vec::with_capacity(raw.len());
+        for summary in raw {
+            let target = *summary.ints.first().ok_or(SpiceError::Malformed("SPK summary target"))?;
+            let center = *summary.ints.get(1).ok_or(SpiceError::Malformed("SPK summary center"))?;
+            let frame = *summary.ints.get(2).ok_or(SpiceError::Malformed("SPK summary frame"))?;
+            let data_type = *summary.ints.get(3).ok_or(SpiceError::Malformed("SPK summary type"))?;
+            segments.push(SpkSegment {
+                start_et: summary.start_et,
+                stop_et: summary.stop_et,
+                target,
+                center,
+                frame,
+                data_type,
+                begin_word: summary.begin_word,
+                end_word: summary.end_word,
+            });
+        }
+        for segment in &segments {
+            validate_words(&bytes, segment.begin_word, segment.end_word)?;
+        }
         Ok(Self { bytes, segments })
     }
 
@@ -367,6 +394,378 @@ fn chebyshev(words: &impl Fn(usize) -> Result<f64, SpiceError>, offset: usize, c
         t1 = t2;
     }
     Ok(sum)
+}
+
+// ---------- binary PCK ----------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PckSegment {
+    pub start_et: f64,
+    pub stop_et: f64,
+    pub body: i32,
+    pub frame: i32,
+    pub data_type: i32,
+    pub begin_word: i32,
+    pub end_word: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PckState {
+    /// Body-fixed to inertial rotation as (w, x, y, z).
+    pub quaternion: [f64; 4],
+    pub euler_angles_rad: [f64; 3],
+    pub euler_rates_rad_s: [f64; 3],
+    pub frame: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct BinaryPck {
+    bytes: Vec<u8>,
+    segments: Vec<PckSegment>,
+}
+
+impl BinaryPck {
+    pub fn parse(bytes: Vec<u8>) -> Result<Self, SpiceError> {
+        let (nd, ni, raw) = parse_daf(&bytes, b"DAF/PCK ")?;
+        if nd != 2 || ni != 5 {
+            return Err(SpiceError::Unsupported("binary PCK summaries must have ND=2, NI=5"));
+        }
+        let mut segments = Vec::with_capacity(raw.len());
+        for summary in raw {
+            let body = *summary.ints.first().ok_or(SpiceError::Malformed("PCK summary body"))?;
+            let frame = *summary.ints.get(1).ok_or(SpiceError::Malformed("PCK summary frame"))?;
+            let data_type = *summary.ints.get(2).ok_or(SpiceError::Malformed("PCK summary type"))?;
+            validate_words(&bytes, summary.begin_word, summary.end_word)?;
+            segments.push(PckSegment {
+                start_et: summary.start_et,
+                stop_et: summary.stop_et,
+                body,
+                frame,
+                data_type,
+                begin_word: summary.begin_word,
+                end_word: summary.end_word,
+            });
+        }
+        Ok(Self { bytes, segments })
+    }
+
+    pub fn from_path(path: &Path) -> Result<Self, SpiceError> {
+        Self::parse(std::fs::read(path).map_err(|error| SpiceError::Io(error.to_string()))?)
+    }
+
+    pub fn segments(&self) -> &[PckSegment] {
+        &self.segments
+    }
+
+    pub fn orientation_at(&self, body: i32, frame: i32, et: f64) -> Result<PckState, SpiceError> {
+        if !et.is_finite() {
+            return Err(SpiceError::Malformed("non-finite query time"));
+        }
+        let mut found = false;
+        for segment in &self.segments {
+            if segment.body != body || segment.frame != frame {
+                continue;
+            }
+            found = true;
+            if et >= segment.start_et && et <= segment.stop_et {
+                return self.evaluate(segment, et);
+            }
+        }
+        if found { Err(SpiceError::OutOfRange) } else { Err(SpiceError::NoSegment { target: body, center: frame }) }
+    }
+
+    fn evaluate(&self, segment: &PckSegment, et: f64) -> Result<PckState, SpiceError> {
+        if segment.data_type != 2 {
+            return Err(SpiceError::Unsupported("only binary PCK type 2 is implemented"));
+        }
+        let total = (segment.end_word - segment.begin_word + 1) as usize;
+        if total < 8 {
+            return Err(SpiceError::Malformed("binary PCK segment is too short"));
+        }
+        let word = |index: usize| word_f64(&self.bytes, segment.begin_word + index as i32);
+        let init = word(total - 4)?;
+        let intlen = word(total - 3)?;
+        let rsize = word(total - 2)?;
+        let n = word(total - 1)?;
+        if !rsize.is_finite()
+            || rsize.fract() != 0.0
+            || rsize < 5.0
+            || !n.is_finite()
+            || n.fract() != 0.0
+            || n <= 0.0
+            || n > MAX_TABLE_ENTRIES as f64
+            || !intlen.is_finite()
+            || intlen <= 0.0
+        {
+            return Err(SpiceError::Malformed("invalid binary PCK directory"));
+        }
+        let rsize = rsize as usize;
+        let n = n as usize;
+        if rsize + 4 > total || rsize.checked_mul(n).is_none_or(|records| records + 4 > total) || (rsize - 2) % 3 != 0 {
+            return Err(SpiceError::Malformed("binary PCK record layout is invalid"));
+        }
+        let index = ((et - init) / intlen).floor();
+        if !index.is_finite() || index < 0.0 || index >= n as f64 {
+            return Err(SpiceError::OutOfRange);
+        }
+        let index = index as usize;
+        let record = index * rsize;
+        let mid = word(record)?;
+        let radius = word(record + 1)?;
+        if !radius.is_finite() || radius <= 0.0 {
+            return Err(SpiceError::Malformed("invalid binary PCK record radius"));
+        }
+        let tau = (et - mid) / radius;
+        if !(-1.0 - 1e-9..=1.0 + 1e-9).contains(&tau) {
+            return Err(SpiceError::OutOfRange);
+        }
+        let per_coordinate = (rsize - 2) / 3;
+        let ra = chebyshev(&word, record + 2, per_coordinate, tau)?;
+        let dec = chebyshev(&word, record + 2 + per_coordinate, per_coordinate, tau)?;
+        let w = chebyshev(&word, record + 2 + 2 * per_coordinate, per_coordinate, tau)?;
+        let dra = chebyshev_derivative(&word, record + 2, per_coordinate, tau)? / radius;
+        let ddec = chebyshev_derivative(&word, record + 2 + per_coordinate, per_coordinate, tau)? / radius;
+        let dw = chebyshev_derivative(&word, record + 2 + 2 * per_coordinate, per_coordinate, tau)? / radius;
+        let angles = [ra.to_radians(), dec.to_radians(), w.to_radians()];
+        Ok(PckState {
+            quaternion: euler_to_quaternion(angles[0], angles[1], angles[2]),
+            euler_angles_rad: angles,
+            euler_rates_rad_s: [dra.to_radians(), ddec.to_radians(), dw.to_radians()],
+            frame: segment.frame,
+        })
+    }
+}
+
+fn chebyshev_derivative(words: &impl Fn(usize) -> Result<f64, SpiceError>, offset: usize, count: usize, tau: f64) -> Result<f64, SpiceError> {
+    if count == 0 {
+        return Err(SpiceError::Malformed("empty Chebyshev coefficients"));
+    }
+    if count == 1 {
+        return Ok(0.0);
+    }
+    let mut t0 = 1.0;
+    let mut t1 = tau;
+    let mut d0 = 0.0;
+    let mut d1 = 1.0;
+    let mut sum = words(offset + 1)?;
+    for index in 2..count {
+        let t2 = 2.0 * tau * t1 - t0;
+        let d2 = 2.0 * t1 + 2.0 * tau * d1 - d0;
+        sum += words(offset + index)? * d2;
+        t0 = t1;
+        t1 = t2;
+        d0 = d1;
+        d1 = d2;
+    }
+    Ok(sum)
+}
+
+fn quat_multiply(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+    ]
+}
+
+fn quat_axis(axis: Vec3, angle: f64) -> [f64; 4] {
+    let magnitude = axis.norm();
+    if magnitude <= 1e-15 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    let half = 0.5 * angle;
+    let scale = half.sin() / magnitude;
+    [half.cos(), axis.x * scale, axis.y * scale, axis.z * scale]
+}
+
+fn normalize_quaternion(mut quaternion: [f64; 4]) -> Result<[f64; 4], SpiceError> {
+    let norm = quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if !norm.is_finite() || norm < 1e-12 {
+        return Err(SpiceError::Malformed("invalid quaternion"));
+    }
+    for value in &mut quaternion {
+        *value /= norm;
+    }
+    Ok(quaternion)
+}
+
+fn euler_to_quaternion(ra: f64, dec: f64, w: f64) -> [f64; 4] {
+    let qz_ra = quat_axis(Vec3::new(0.0, 0.0, 1.0), ra + std::f64::consts::FRAC_PI_2);
+    let qx_dec = quat_axis(Vec3::new(1.0, 0.0, 0.0), std::f64::consts::FRAC_PI_2 - dec);
+    let qz_w = quat_axis(Vec3::new(0.0, 0.0, 1.0), w);
+    normalize_quaternion(quat_multiply(quat_multiply(qz_ra, qx_dec), qz_w)).unwrap_or([1.0, 0.0, 0.0, 0.0])
+}
+
+// ---------- binary CK ----------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CkSegment {
+    pub start_et: f64,
+    pub stop_et: f64,
+    pub instrument: i32,
+    pub frame: i32,
+    pub data_type: i32,
+    pub begin_word: i32,
+    pub end_word: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CkState {
+    /// Instrument-to-inertial rotation as (q0, q1, q2, q3).
+    pub quaternion: [f64; 4],
+    pub angular_velocity_rad_s: [f64; 3],
+    pub frame: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ck {
+    bytes: Vec<u8>,
+    segments: Vec<CkSegment>,
+}
+
+impl Ck {
+    pub fn parse(bytes: Vec<u8>) -> Result<Self, SpiceError> {
+        let (nd, ni, raw) = parse_daf(&bytes, b"DAF/CK  ")?;
+        if nd != 2 || ni != 5 {
+            return Err(SpiceError::Unsupported("CK summaries must have ND=2, NI=5"));
+        }
+        let mut segments = Vec::with_capacity(raw.len());
+        for summary in raw {
+            let instrument = *summary.ints.first().ok_or(SpiceError::Malformed("CK summary instrument"))?;
+            let frame = *summary.ints.get(1).ok_or(SpiceError::Malformed("CK summary frame"))?;
+            let data_type = *summary.ints.get(2).ok_or(SpiceError::Malformed("CK summary type"))?;
+            validate_words(&bytes, summary.begin_word, summary.end_word)?;
+            segments.push(CkSegment {
+                start_et: summary.start_et,
+                stop_et: summary.stop_et,
+                instrument,
+                frame,
+                data_type,
+                begin_word: summary.begin_word,
+                end_word: summary.end_word,
+            });
+        }
+        Ok(Self { bytes, segments })
+    }
+
+    pub fn from_path(path: &Path) -> Result<Self, SpiceError> {
+        Self::parse(std::fs::read(path).map_err(|error| SpiceError::Io(error.to_string()))?)
+    }
+
+    pub fn segments(&self) -> &[CkSegment] {
+        &self.segments
+    }
+
+    pub fn quaternion_at(&self, instrument: i32, frame: i32, et: f64) -> Result<CkState, SpiceError> {
+        if !et.is_finite() {
+            return Err(SpiceError::Malformed("non-finite query time"));
+        }
+        let mut found = false;
+        for segment in &self.segments {
+            if segment.instrument != instrument || segment.frame != frame {
+                continue;
+            }
+            found = true;
+            if et >= segment.start_et && et <= segment.stop_et {
+                return self.evaluate(segment, et);
+            }
+        }
+        if found { Err(SpiceError::OutOfRange) } else { Err(SpiceError::NoSegment { target: instrument, center: frame }) }
+    }
+
+    fn evaluate(&self, segment: &CkSegment, et: f64) -> Result<CkState, SpiceError> {
+        let total = (segment.end_word - segment.begin_word + 1) as usize;
+        let word = |index: usize| word_f64(&self.bytes, segment.begin_word + index as i32);
+        match segment.data_type {
+            2 => {
+                if total >= 10 && total % 10 == 0 {
+                    let n = total / 10;
+                    for index in 0..n {
+                        let start = word(8 * n + index)?;
+                        let stop = word(9 * n + index)?;
+                        if et >= start && et <= stop {
+                            let record = index * 8;
+                            let quaternion = normalize_quaternion([word(record)?, word(record + 1)?, word(record + 2)?, word(record + 3)?])?;
+                            let omega = Vec3::new(word(record + 4)?, word(record + 5)?, word(record + 6)?);
+                            let rate = word(record + 7)?;
+                            let delta = (et - start) * rate;
+                            let rotation = quat_axis(omega, omega.norm() * delta);
+                            return Ok(CkState {
+                                quaternion: normalize_quaternion(quat_multiply(rotation, quaternion))?,
+                                angular_velocity_rad_s: [omega.x, omega.y, omega.z],
+                                frame: segment.frame,
+                            });
+                        }
+                    }
+                    return Err(SpiceError::OutOfRange);
+                }
+                if total % 9 == 0 {
+                    let n = total / 9;
+                    for index in 0..n {
+                        let record = index * 9;
+                        let start = word(record)?;
+                        let stop = if index + 1 < n { word(record + 9)? } else { segment.stop_et };
+                        if et >= start && et <= stop {
+                            let quaternion = normalize_quaternion([word(record + 1)?, word(record + 2)?, word(record + 3)?, word(record + 4)?])?;
+                            let omega = Vec3::new(word(record + 5)?, word(record + 6)?, word(record + 7)?);
+                            let rate = word(record + 8)?;
+                            let delta = (et - start) * rate;
+                            let rotation = quat_axis(omega, omega.norm() * delta);
+                            return Ok(CkState {
+                                quaternion: normalize_quaternion(quat_multiply(rotation, quaternion))?,
+                                angular_velocity_rad_s: [omega.x, omega.y, omega.z],
+                                frame: segment.frame,
+                            });
+                        }
+                    }
+                    return Err(SpiceError::OutOfRange);
+                }
+                Err(SpiceError::Unsupported("unsupported CK type 2 layout"))
+            }
+            3 => {
+                if total % 5 != 0 {
+                    return Err(SpiceError::Unsupported("CK type 3 must contain 5-double pointing records"));
+                }
+                let n = total / 5;
+                if n == 0 {
+                    return Err(SpiceError::Malformed("empty CK type 3 segment"));
+                }
+                let mut records = Vec::with_capacity(n);
+                for index in 0..n {
+                    let record = index * 5;
+                    records
+                        .push((word(record)?, normalize_quaternion([word(record + 1)?, word(record + 2)?, word(record + 3)?, word(record + 4)?])?));
+                }
+                if et < records[0].0 || et > records[n - 1].0 {
+                    return Err(SpiceError::OutOfRange);
+                }
+                let start = records.iter().position(|(time, _)| *time >= et).unwrap_or(n - 1);
+                if start == 0 {
+                    return Ok(CkState { quaternion: records[0].1, angular_velocity_rad_s: [0.0; 3], frame: segment.frame });
+                }
+                let (t0, q0) = records[start - 1];
+                let (t1, q1) = records[start];
+                let dt = t1 - t0;
+                if dt <= 0.0 {
+                    return Err(SpiceError::Malformed("non-increasing CK times"));
+                }
+                let fraction = (et - t0) / dt;
+                let dot = 4.0_f64.min(q0.iter().zip(q1.iter()).map(|(a, b)| a * b).sum::<f64>().abs());
+                let theta = dot.clamp(-1.0, 1.0).acos();
+                let weight0 = ((1.0 - fraction) * theta).sin() / theta.sin().max(1e-15);
+                let weight1 = (fraction * theta).sin() / theta.sin().max(1e-15);
+                let quaternion = normalize_quaternion([
+                    q0[0] * weight0 + q1[0] * weight1,
+                    q0[1] * weight0 + q1[1] * weight1,
+                    q0[2] * weight0 + q1[2] * weight1,
+                    q0[3] * weight0 + q1[3] * weight1,
+                ])?;
+                Ok(CkState { quaternion, angular_velocity_rad_s: [0.0; 3], frame: segment.frame })
+            }
+            _ => Err(SpiceError::Unsupported("only CK types 2 and 3 are implemented")),
+        }
+    }
 }
 
 // ---------- text kernels ----------
@@ -629,6 +1028,91 @@ mod tests {
             put_f64(&mut bytes, data_offset + index * 8, *value);
         }
         bytes
+    }
+
+    fn build_daf(magic: &[u8], ni: usize, ints: &[i32], data: &[f64], start: f64, stop: f64) -> Vec<u8> {
+        let data_offset = 3 * RECORD_BYTES;
+        let begin_word = (data_offset / 8 + 1) as i32;
+        let end_word = begin_word + data.len() as i32 - 1;
+        let length = (data_offset + data.len() * 8).div_ceil(RECORD_BYTES) * RECORD_BYTES;
+        let mut bytes = vec![0u8; length];
+        bytes[0..8].copy_from_slice(magic);
+        put_i32(&mut bytes, 8, 2);
+        put_i32(&mut bytes, 12, ni as i32);
+        put_i32(&mut bytes, 76, 2);
+        put_i32(&mut bytes, 80, 2);
+        let summary = RECORD_BYTES;
+        put_f64(&mut bytes, summary, 0.0);
+        put_f64(&mut bytes, summary + 8, 0.0);
+        put_f64(&mut bytes, summary + 16, 1.0);
+        put_f64(&mut bytes, summary + 24, start);
+        put_f64(&mut bytes, summary + 32, stop);
+        for (index, value) in ints.iter().enumerate() {
+            put_i32(&mut bytes, summary + 40 + index * 4, *value);
+        }
+        put_i32(&mut bytes, summary + 40 + ints.len() * 4, begin_word);
+        put_i32(&mut bytes, summary + 44 + ints.len() * 4, end_word);
+        for (index, value) in data.iter().enumerate() {
+            put_f64(&mut bytes, data_offset + index * 8, *value);
+        }
+        bytes
+    }
+
+    #[test]
+    fn binary_pck_type2_quaternion() {
+        let data = [0.0, 1000.0, 10.0, 20.0, 30.0, 0.0, 2000.0, 5.0, 1.0];
+        let start = -2000.0;
+        let stop = 2000.0;
+        let bytes = build_daf(b"DAF/PCK ", 5, &[31008, 1, 2], &data, start, stop);
+        let pck = BinaryPck::parse(bytes).unwrap();
+        let state = pck.orientation_at(31008, 1, 0.0).unwrap();
+        assert_eq!(state.frame, 1);
+        assert!((state.euler_angles_rad[0] - 10.0_f64.to_radians()).abs() < 1e-12);
+        let norm = state.quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-12);
+        assert!(pck.orientation_at(31008, 1, 10_000.0).is_err());
+    }
+
+    #[test]
+    fn binary_pck_rejects_corrupt() {
+        let data = [0.0, 1000.0, 10.0, 20.0, 30.0, 0.0, 2000.0, 5.0, 1.0];
+        let mut bytes = build_daf(b"DAF/PCK ", 5, &[31008, 1, 2], &data, -2000.0, 2000.0);
+        bytes[0] = b'X';
+        assert!(BinaryPck::parse(bytes).is_err());
+    }
+
+    #[test]
+    fn binary_ck_type2_and_type3() {
+        let mut type2 = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.1, 1.0, 0.0, 10.0];
+        type2.truncate(10);
+        let bytes = build_daf(b"DAF/CK  ", 5, &[5, 1, 2], &type2, 0.0, 10.0);
+        let ck = Ck::parse(bytes).unwrap();
+        let state = ck.quaternion_at(5, 1, 5.0).unwrap();
+        assert_eq!(state.frame, 1);
+        assert!((state.angular_velocity_rad_s[2] - 0.1).abs() < 1e-12);
+
+        let type3 = [0.0, 0.0, 0.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0, 0.0];
+        let bytes = build_daf(b"DAF/CK  ", 5, &[5, 1, 3], &type3, 0.0, 10.0);
+        let ck = Ck::parse(bytes).unwrap();
+        let state = ck.quaternion_at(5, 1, 5.0).unwrap();
+        assert!((state.quaternion[2].abs() - 0.5_f64.sqrt()).abs() < 1e-9);
+        assert!(ck.quaternion_at(5, 1, 20.0).is_err());
+    }
+
+    #[test]
+    #[ignore = "local NAIF kernels are not a CI dependency"]
+    fn local_moon_bpc_smoke() {
+        let path = Path::new("kernels/naif/moon_pa_de440_200625.bpc");
+        if !path.exists() {
+            return;
+        }
+        let pck = BinaryPck::from_path(path).unwrap();
+        assert!(!pck.segments().is_empty());
+        let segment = pck.segments()[0];
+        let middle = 0.5 * (segment.start_et + segment.stop_et);
+        let state = pck.orientation_at(segment.body, segment.frame, middle).unwrap();
+        let norm = state.quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-9);
     }
 
     #[test]

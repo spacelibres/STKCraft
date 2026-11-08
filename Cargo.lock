@@ -1931,6 +1931,7 @@ dependencies = [
  "serde_json",
  "stkcraft-access",
  "stkcraft-astro",
+ "stkcraft-formats",
  "stkcraft-math",
  "stkcraft-report",
  "stkcraft-scenario",
@@ -1952,6 +1953,7 @@ dependencies = [
 name = "stkcraft-formats"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "stkcraft-math",
  "stkcraft-time",
  "thiserror 2.0.21",

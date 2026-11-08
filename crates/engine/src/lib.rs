@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
+use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
 use stkcraft_scenario::{
-    AccessSettings, Boresight, CentralBody, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator, SCENARIO_SCHEMA_VERSION,
-    Scenario, ScenarioError, SensorFov, TimeFormat,
+    AccessSettings, Boresight, CentralBody, DisplaySettings, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator,
+    SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, SensorFov, TimeFormat, default_policy,
 };
 use stkcraft_time::{TaiSeconds, utc_from_tai};
 use thiserror::Error;
@@ -42,6 +43,8 @@ pub enum EngineError {
     Access(#[from] stkcraft_access::AccessError),
     #[error(transparent)]
     Report(#[from] ReportError),
+    #[error(transparent)]
+    StkSc(#[from] stkcraft_formats::stk_sc::StkScError),
 }
 
 pub type CommandFn = fn(&mut Engine, &Value) -> Result<Value, EngineError>;
@@ -79,6 +82,7 @@ impl Engine {
                 CommandSpec { id: "scenario.info", label: "Scenario Info", menu: "Scenario", run: cmd_scenario_info },
                 CommandSpec { id: "scenario.save", label: "Save Scenario", menu: "Scenario", run: cmd_scenario_save },
                 CommandSpec { id: "scenario.load", label: "Open Scenario", menu: "Scenario", run: cmd_scenario_load },
+                CommandSpec { id: "scenario.import.sc", label: "Import STK Scenario", menu: "Scenario", run: cmd_scenario_import_sc },
                 CommandSpec { id: "object.list", label: "List Objects", menu: "Scenario", run: cmd_object_list },
                 CommandSpec { id: "object.create.satellite", label: "Create Satellite", menu: "Object", run: cmd_object_create_satellite },
                 CommandSpec { id: "object.create.facility", label: "Create Facility", menu: "Object", run: cmd_object_create_facility },
@@ -689,6 +693,198 @@ fn cmd_scenario_load(engine: &mut Engine, params: &Value) -> Result<Value, Engin
     engine.scenario = Some(scenario);
     engine.minutes = 0.0;
     cmd_scenario_info(engine, &Value::Null)
+}
+
+fn imported_time_json(time: Option<&stkcraft_formats::stk_sc::ImportedTime>) -> Value {
+    match time {
+        Some(time) => json!({"raw": time.raw, "taiSeconds": time.tai_seconds}),
+        None => Value::Null,
+    }
+}
+
+fn imported_object_json(object: &ImportedObject) -> Value {
+    let properties =
+        object.properties.iter().map(|(key, value)| (key.clone(), Value::String(value.clone()))).collect::<serde_json::Map<String, Value>>();
+    let orbit = match &object.orbit {
+        Some(orbit) => json!({
+            "semiMajorAxisKm": orbit.semi_major_axis_km,
+            "eccentricity": orbit.eccentricity,
+            "inclinationDeg": orbit.inclination_deg,
+            "raanDeg": orbit.raan_deg,
+            "argPerigeeDeg": orbit.arg_perigee_deg,
+            "meanAnomalyDeg": orbit.mean_anomaly_deg,
+            "epoch": orbit.epoch,
+        }),
+        None => Value::Null,
+    };
+    let ground = match &object.ground {
+        Some(ground) => json!({"latDeg": ground.lat_deg, "lonDeg": ground.lon_deg, "heightKm": ground.height_km}),
+        None => Value::Null,
+    };
+    let sensor = match &object.sensor {
+        Some(sensor) => json!({
+            "parent": sensor.parent,
+            "halfAngleDeg": sensor.half_angle_deg,
+            "azDeg": sensor.az_deg,
+            "elDeg": sensor.el_deg,
+        }),
+        None => Value::Null,
+    };
+    json!({
+        "name": object.name,
+        "kind": object.kind.as_str(),
+        "source": object.source,
+        "fileVersion": object.file_version,
+        "parent": object.parent,
+        "properties": properties,
+        "tle": object.tle,
+        "orbit": orbit,
+        "ground": ground,
+        "sensor": sensor,
+        "importable": object.importable,
+        "notes": object.notes,
+    })
+}
+
+fn import_report_json(report: &ImportReport) -> Value {
+    let scenario = match &report.scenario {
+        Some(scenario) => json!({
+            "name": scenario.name,
+            "mainFile": scenario.main_file,
+            "version": scenario.version,
+            "epoch": imported_time_json(scenario.epoch.as_ref()),
+            "start": imported_time_json(scenario.start.as_ref()),
+            "stop": imported_time_json(scenario.stop.as_ref()),
+        }),
+        None => Value::Null,
+    };
+    let objects = report.objects.iter().map(imported_object_json).collect::<Vec<_>>();
+    let unknown_items =
+        report.unknown_items.iter().map(|item| json!({"path": item.path, "kind": item.kind, "reason": item.reason})).collect::<Vec<_>>();
+    let importable = report.objects.iter().filter(|object| object.importable).count();
+    json!({
+        "root": report.root,
+        "mainFile": report.main_file,
+        "fidelity": report.fidelity.as_str(),
+        "entriesScanned": report.entries_scanned,
+        "bytesRead": report.bytes_read,
+        "scenario": scenario,
+        "objects": objects,
+        "unknownItems": unknown_items,
+        "counts": {
+            "objects": report.objects.len(),
+            "importableObjects": importable,
+            "unknownItems": report.unknown_items.len(),
+        },
+    })
+}
+
+fn add_imported_object(scenario: &mut Scenario, object: &ImportedObject) -> Result<(), String> {
+    match object.kind {
+        ImportedKind::Satellite => {
+            let tle = object.tle.as_ref().ok_or_else(|| "satellite has no derivable TLE".to_string())?;
+            scenario.add_satellite(&object.name, &tle[0], &tle[1], None).map_err(|error| error.to_string())?;
+        }
+        ImportedKind::Facility => {
+            let ground = object.ground.as_ref().ok_or_else(|| "facility has no latitude/longitude".to_string())?;
+            scenario.add_facility(&object.name, ground.lat_deg, ground.lon_deg, ground.height_km, None).map_err(|error| error.to_string())?;
+        }
+        ImportedKind::Target => {
+            let ground = object.ground.as_ref().ok_or_else(|| "target has no latitude/longitude".to_string())?;
+            scenario.add_target(&object.name, ground.lat_deg, ground.lon_deg, ground.height_km, None).map_err(|error| error.to_string())?;
+        }
+        ImportedKind::Sensor => {
+            let sensor = object.sensor.as_ref().ok_or_else(|| "sensor has no parent/FOV".to_string())?;
+            scenario
+                .add_sensor(&object.name, &sensor.parent, sensor.half_angle_deg, sensor.az_deg, sensor.el_deg, None)
+                .map_err(|error| error.to_string())?;
+        }
+        ImportedKind::Unknown => return Err("unknown object kind".to_string()),
+    }
+    Ok(())
+}
+
+fn scenario_from_import(report: &ImportReport) -> Result<(Scenario, usize, Vec<String>), EngineError> {
+    let imported = report.scenario.as_ref().ok_or_else(|| invalid_params("import: no scenario metadata found"))?;
+    let start =
+        imported.start.as_ref().and_then(|time| time.tai_seconds).ok_or_else(|| invalid_params("import: scenario start time is not understood"))?;
+    let stop =
+        imported.stop.as_ref().and_then(|time| time.tai_seconds).ok_or_else(|| invalid_params("import: scenario stop time is not understood"))?;
+    if !start.is_finite() || !stop.is_finite() || stop <= start {
+        return Err(invalid_params("import: scenario stop time must be after start time"));
+    }
+    let epoch = imported.epoch.as_ref().and_then(|time| time.tai_seconds).unwrap_or(start).min(start);
+    let name = if stkcraft_scenario::validate_object_name(&imported.name).is_ok() { imported.name.clone() } else { "Imported Scenario".to_string() };
+    let (policy_id, policy_version) = default_policy();
+    let mut scenario = Scenario {
+        name,
+        epoch: TaiSeconds(epoch),
+        start: TaiSeconds(start),
+        stop: TaiSeconds(stop),
+        policy_id,
+        policy_version,
+        central_body: CentralBody::Earth,
+        display_frame: Frame::Icrf,
+        eop: None,
+        display: DisplaySettings::default(),
+        access: AccessSettings::default(),
+        satellites: Vec::new(),
+        facilities: Vec::new(),
+        targets: Vec::new(),
+        sensors: Vec::new(),
+    };
+    let mut issues = Vec::new();
+    for object in &report.objects {
+        if !object.importable {
+            issues.push(format!("{}: object metadata is incomplete", object.name));
+            continue;
+        }
+        if object.kind == ImportedKind::Unknown {
+            issues.push(format!("{}: unknown object kind", object.name));
+            continue;
+        }
+        if object.kind != ImportedKind::Satellite && object.kind != ImportedKind::Facility && object.kind != ImportedKind::Target {
+            continue;
+        }
+        if let Err(reason) = add_imported_object(&mut scenario, object) {
+            issues.push(format!("{}: {reason}", object.name));
+        }
+    }
+    for object in &report.objects {
+        if object.kind != ImportedKind::Sensor || !object.importable {
+            continue;
+        }
+        if let Err(reason) = add_imported_object(&mut scenario, object) {
+            issues.push(format!("{}: {reason}", object.name));
+        }
+    }
+    let imported_count = scenario.total_objects();
+    Ok((scenario, imported_count, issues))
+}
+
+fn cmd_scenario_import_sc(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let path = string_param(params, "path")?;
+    let import = optional_bool(params, "import", optional_bool(params, "importScenario", false)?)?;
+    let report = stk_sc::scan_sc_dir(Path::new(path))?;
+    let mut value = import_report_json(&report);
+    if import {
+        let (scenario, imported_count, issues) = scenario_from_import(&report)?;
+        if imported_count == 0 {
+            return Err(invalid_params("import: scenario has no importable objects"));
+        }
+        engine.scenario = Some(scenario);
+        engine.minutes = 0.0;
+        engine.reset_history();
+        value["imported"] = json!(true);
+        value["importedObjects"] = json!(imported_count);
+        value["importIssues"] = json!(issues);
+        value["scenarioInfo"] = cmd_scenario_info(engine, &Value::Null)?;
+    } else {
+        value["imported"] = json!(false);
+        value["importedObjects"] = json!(0);
+        value["importIssues"] = json!([]);
+    }
+    Ok(value)
 }
 
 fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -2218,5 +2414,148 @@ mod m5_tests {
         let saved = loaded.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
         assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(6));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod m9_tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    const TLE1: &str = "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999";
+    const TLE2: &str = "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345";
+
+    fn fixture(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("stkcraft-engine-sc-{}-{}-{label}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(dir: &Path, name: &str, text: &str) {
+        fs::write(dir.join(name), text).unwrap();
+    }
+
+    fn clean_fixture(label: &str) -> PathBuf {
+        let dir = fixture(label);
+        write(
+            &dir,
+            "Demo.sc",
+            "stk.v.12.0\nBEGIN Scenario\n Name \"Imported Demo\"\n BeginTime \"1 Jan 2026 00:00:00.000\"\n EndTime \"1 Jan 2026 01:00:00.000\"\nEND Scenario\n",
+        );
+        write(
+            &dir,
+            "Sat1.sat",
+            &format!("stk.v.12.0\nBEGIN Satellite\n Name \"Sat1\"\n Propagator \"SGP4\"\n TLE1 \"{TLE1}\"\n TLE2 \"{TLE2}\"\nEND Satellite\n"),
+        );
+        write(&dir, "Gs.fac", "stk.v.12.0\nBEGIN Facility\n Name \"Gs\"\n Latitude 10.0\n Longitude 20.0\n Height 0.2\nEND Facility\n");
+        write(&dir, "Tgt.tgt", "stk.v.12.0\nBEGIN Target\n Name \"Tgt\"\n Latitude -5.0\n Longitude 30.0\nEND Target\n");
+        write(
+            &dir,
+            "Sensor1.sen",
+            "stk.v.12.0\nBEGIN Sensor\n Name \"Sensor1\"\n Parent \"Sat1\"\n HalfAngle 12.0\n Azimuth 10.0\n Elevation 5.0\nEND Sensor\n",
+        );
+        write(&dir, "Workbook.wb", "recorded only\n");
+        dir
+    }
+
+    #[test]
+    fn report_only_scan_does_not_replace_scenario() {
+        let dir = clean_fixture("report");
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let report = engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string()})).unwrap();
+        assert_eq!(report.get("fidelity").and_then(Value::as_str), Some("A"));
+        assert_eq!(report.get("imported").and_then(Value::as_bool), Some(false));
+        assert_eq!(report.get("counts").and_then(|counts| counts.get("objects")).and_then(Value::as_u64), Some(4));
+        let objects = report.get("objects").and_then(Value::as_array).unwrap();
+        let satellite = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("Sat1")).unwrap();
+        assert_eq!(satellite.get("kind").and_then(Value::as_str), Some("satellite"));
+        assert_eq!(satellite.get("importable").and_then(Value::as_bool), Some(true));
+        let sensor = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("Sensor1")).unwrap();
+        assert_eq!(sensor.get("parent").and_then(Value::as_str), Some("Sat1"));
+        assert!(
+            report
+                .get("unknownItems")
+                .and_then(Value::as_array)
+                .unwrap()
+                .iter()
+                .any(|item| item.get("kind").and_then(Value::as_str) == Some("workbook"))
+        );
+        let info = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert_eq!(info.get("name").and_then(Value::as_str), Some("Sample Scenario"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn import_replaces_scenario_with_object_tree() {
+        let dir = clean_fixture("import");
+        let mut engine = Engine::new();
+        let report = engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string(), "import": true})).unwrap();
+        assert_eq!(report.get("imported").and_then(Value::as_bool), Some(true));
+        assert_eq!(report.get("importedObjects").and_then(Value::as_u64), Some(4));
+        assert_eq!(report.get("fidelity").and_then(Value::as_str), Some("A"));
+        let info = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert_eq!(info.get("name").and_then(Value::as_str), Some("Imported Demo"));
+        assert_eq!(info.get("objectCount").and_then(Value::as_u64), Some(4));
+        let objects = engine.execute("object.list", &Value::Null).unwrap();
+        assert_eq!(objects.get("count").and_then(Value::as_u64), Some(4));
+        let state = engine.execute("satellite.state", &json!({"name": "Sat1", "minutes": 0.0})).unwrap();
+        assert!(state.get("x").and_then(Value::as_f64).is_some());
+        assert!(!engine.can_undo(), "import starts a fresh history");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn import_errors_are_clean_and_do_not_mutate() {
+        let dir = fixture("errors");
+        write(
+            &dir,
+            "Empty.sc",
+            "stk.v.12.0\nBEGIN Scenario\n Name \"Empty\"\n BeginTime \"2026-01-01T00:00:00Z\"\n EndTime \"2026-01-01T01:00:00Z\"\nEND Scenario\n",
+        );
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        assert!(engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string(), "import": true})).is_err());
+        let info = engine.execute("scenario.info", &Value::Null).unwrap();
+        assert_eq!(info.get("name").and_then(Value::as_str), Some("Sample Scenario"));
+        assert!(engine.execute("scenario.import.sc", &json!({"path": dir.join("missing").display().to_string()})).is_err());
+        assert!(engine.execute("scenario.import.sc", &json!({})).is_err());
+        let report = engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string()})).unwrap();
+        assert_eq!(report.get("fidelity").and_then(Value::as_str), Some("C"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn degraded_fixture_reports_unknowns_and_imports_what_it_can() {
+        let dir = clean_fixture("degraded");
+        write(&dir, "Notes.txt", "unstructured notes\n");
+        write(&dir, "Partial.sat", "stk.v.12.0\nBEGIN Satellite\n Name \"Partial\"\nEND Satellite\n");
+        let mut engine = Engine::new();
+        let report = engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string()})).unwrap();
+        assert_eq!(report.get("fidelity").and_then(Value::as_str), Some("B"));
+        assert!(
+            report
+                .get("unknownItems")
+                .and_then(Value::as_array)
+                .unwrap()
+                .iter()
+                .any(|item| item.get("kind").and_then(Value::as_str) == Some("unknownFile"))
+        );
+        let imported = engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string(), "import": true})).unwrap();
+        assert_eq!(imported.get("importedObjects").and_then(Value::as_u64), Some(4));
+        assert!(
+            imported
+                .get("importIssues")
+                .and_then(Value::as_array)
+                .unwrap()
+                .iter()
+                .any(|issue| issue.as_str().is_some_and(|issue| issue.contains("Partial")))
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 }
