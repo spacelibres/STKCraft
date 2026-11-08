@@ -4,10 +4,12 @@
 
 mod textures;
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use image::{Rgba, RgbaImage};
 use stkcraft_ephem::{Body as EphemBody, body_position_icrf};
+use stkcraft_frames::gmst;
 use stkcraft_math::Vec3;
 use stkcraft_scenario::{Boresight, Propagator, Scenario, SensorFov};
 use stkcraft_time::TaiSeconds;
@@ -65,6 +67,17 @@ impl BodySpec {
 
     pub fn is_satellite(&self) -> bool {
         self.parent.is_some()
+    }
+
+    /// Analytic ephemeris, approximate circular orbit, or unavailable.
+    pub fn ephemeris_status(&self) -> &'static str {
+        if self.id == "sun" || self.id == "earth" || self.id == "moon" || self.is_planet() || self.is_dwarf_planet() {
+            "analytic"
+        } else if self.orbit.is_some() {
+            "approximate"
+        } else {
+            "unavailable"
+        }
     }
 }
 
@@ -391,6 +404,1326 @@ pub const BODIES: &[BodySpec] = &[
         color: [170, 165, 160],
         orbit: Some(OrbitApprox { semi_major_km: 19_591.0, period_days: 6.387230, phase_rad: 0.9, inclination_rad: 0.0 }),
     },
+    BodySpec {
+        id: "amalthea",
+        name: "Amalthea",
+        parent: Some("jupiter"),
+        naif_id: 505,
+        radius_km: 83.5,
+        texture: Some("assets/textures/amalthea.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 181365.0, period_days: 0.498, phase_rad: 5.341, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "himalia",
+        name: "Himalia",
+        parent: Some("jupiter"),
+        naif_id: 506,
+        radius_km: 85.0,
+        texture: Some("assets/textures/himalia.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 11461000.0, period_days: 250.56, phase_rad: 1.382, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "elara",
+        name: "Elara",
+        parent: Some("jupiter"),
+        naif_id: 507,
+        radius_km: 43.0,
+        texture: Some("assets/textures/elara.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "pasiphae",
+        name: "Pasiphae",
+        parent: Some("jupiter"),
+        naif_id: 508,
+        radius_km: 30.0,
+        texture: Some("assets/textures/pasiphae.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "sinope",
+        name: "Sinope",
+        parent: Some("jupiter"),
+        naif_id: 509,
+        radius_km: 19.0,
+        texture: Some("assets/textures/sinope.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "lysithea",
+        name: "Lysithea",
+        parent: Some("jupiter"),
+        naif_id: 510,
+        radius_km: 18.0,
+        texture: Some("assets/textures/lysithea.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "carme",
+        name: "Carme",
+        parent: Some("jupiter"),
+        naif_id: 511,
+        radius_km: 23.0,
+        texture: Some("assets/textures/carme.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "ananke",
+        name: "Ananke",
+        parent: Some("jupiter"),
+        naif_id: 512,
+        radius_km: 14.0,
+        texture: Some("assets/textures/ananke.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "leda",
+        name: "Leda",
+        parent: Some("jupiter"),
+        naif_id: 513,
+        radius_km: 10.0,
+        texture: Some("assets/textures/leda.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "thebe",
+        name: "Thebe",
+        parent: Some("jupiter"),
+        naif_id: 514,
+        radius_km: 49.3,
+        texture: Some("assets/textures/thebe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "adrastea",
+        name: "Adrastea",
+        parent: Some("jupiter"),
+        naif_id: 515,
+        radius_km: 8.2,
+        texture: Some("assets/textures/adrastea.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "metis",
+        name: "Metis",
+        parent: Some("jupiter"),
+        naif_id: 516,
+        radius_km: 21.5,
+        texture: Some("assets/textures/metis.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "callirrhoe",
+        name: "Callirrhoe",
+        parent: Some("jupiter"),
+        naif_id: 517,
+        radius_km: 4.3,
+        texture: Some("assets/textures/callirrhoe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "themisto",
+        name: "Themisto",
+        parent: Some("jupiter"),
+        naif_id: 518,
+        radius_km: 4.0,
+        texture: Some("assets/textures/themisto.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "megaclite",
+        name: "Megaclite",
+        parent: Some("jupiter"),
+        naif_id: 519,
+        radius_km: 2.7,
+        texture: Some("assets/textures/megaclite.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "taygete",
+        name: "Taygete",
+        parent: Some("jupiter"),
+        naif_id: 520,
+        radius_km: 2.5,
+        texture: Some("assets/textures/taygete.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "chaldene",
+        name: "Chaldene",
+        parent: Some("jupiter"),
+        naif_id: 521,
+        radius_km: 1.9,
+        texture: Some("assets/textures/chaldene.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "harpalyke",
+        name: "Harpalyke",
+        parent: Some("jupiter"),
+        naif_id: 522,
+        radius_km: 2.2,
+        texture: Some("assets/textures/harpalyke.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "kalyke",
+        name: "Kalyke",
+        parent: Some("jupiter"),
+        naif_id: 523,
+        radius_km: 2.6,
+        texture: Some("assets/textures/kalyke.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "iocaste",
+        name: "Iocaste",
+        parent: Some("jupiter"),
+        naif_id: 524,
+        radius_km: 2.6,
+        texture: Some("assets/textures/iocaste.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "erinome",
+        name: "Erinome",
+        parent: Some("jupiter"),
+        naif_id: 525,
+        radius_km: 1.6,
+        texture: Some("assets/textures/erinome.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "isonoe",
+        name: "Isonoe",
+        parent: Some("jupiter"),
+        naif_id: 526,
+        radius_km: 1.9,
+        texture: Some("assets/textures/isonoe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "praxidike",
+        name: "Praxidike",
+        parent: Some("jupiter"),
+        naif_id: 527,
+        radius_km: 3.4,
+        texture: Some("assets/textures/praxidike.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "autonoe",
+        name: "Autonoe",
+        parent: Some("jupiter"),
+        naif_id: 528,
+        radius_km: 2.0,
+        texture: Some("assets/textures/autonoe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "thyone",
+        name: "Thyone",
+        parent: Some("jupiter"),
+        naif_id: 529,
+        radius_km: 2.0,
+        texture: Some("assets/textures/thyone.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "hermippe",
+        name: "Hermippe",
+        parent: Some("jupiter"),
+        naif_id: 530,
+        radius_km: 2.0,
+        texture: Some("assets/textures/hermippe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "aitne",
+        name: "Aitne",
+        parent: Some("jupiter"),
+        naif_id: 531,
+        radius_km: 1.5,
+        texture: Some("assets/textures/aitne.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "eurydome",
+        name: "Eurydome",
+        parent: Some("jupiter"),
+        naif_id: 532,
+        radius_km: 1.5,
+        texture: Some("assets/textures/eurydome.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "euanthe",
+        name: "Euanthe",
+        parent: Some("jupiter"),
+        naif_id: 533,
+        radius_km: 1.5,
+        texture: Some("assets/textures/euanthe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "euporie",
+        name: "Euporie",
+        parent: Some("jupiter"),
+        naif_id: 534,
+        radius_km: 1.0,
+        texture: Some("assets/textures/euporie.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "orthosie",
+        name: "Orthosie",
+        parent: Some("jupiter"),
+        naif_id: 535,
+        radius_km: 1.0,
+        texture: Some("assets/textures/orthosie.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "sponde",
+        name: "Sponde",
+        parent: Some("jupiter"),
+        naif_id: 536,
+        radius_km: 1.0,
+        texture: Some("assets/textures/sponde.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "kale",
+        name: "Kale",
+        parent: Some("jupiter"),
+        naif_id: 537,
+        radius_km: 1.0,
+        texture: Some("assets/textures/kale.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "pasithee",
+        name: "Pasithee",
+        parent: Some("jupiter"),
+        naif_id: 538,
+        radius_km: 1.0,
+        texture: Some("assets/textures/pasithee.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "hegemone",
+        name: "Hegemone",
+        parent: Some("jupiter"),
+        naif_id: 539,
+        radius_km: 1.5,
+        texture: Some("assets/textures/hegemone.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "mneme",
+        name: "Mneme",
+        parent: Some("jupiter"),
+        naif_id: 540,
+        radius_km: 1.0,
+        texture: Some("assets/textures/mneme.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "aoede",
+        name: "Aoede",
+        parent: Some("jupiter"),
+        naif_id: 541,
+        radius_km: 2.0,
+        texture: Some("assets/textures/aoede.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "thelxinoe",
+        name: "Thelxinoe",
+        parent: Some("jupiter"),
+        naif_id: 542,
+        radius_km: 1.0,
+        texture: Some("assets/textures/thelxinoe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "arche",
+        name: "Arche",
+        parent: Some("jupiter"),
+        naif_id: 543,
+        radius_km: 1.5,
+        texture: Some("assets/textures/arche.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "kallichore",
+        name: "Kallichore",
+        parent: Some("jupiter"),
+        naif_id: 544,
+        radius_km: 1.0,
+        texture: Some("assets/textures/kallichore.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "helike",
+        name: "Helike",
+        parent: Some("jupiter"),
+        naif_id: 545,
+        radius_km: 2.0,
+        texture: Some("assets/textures/helike.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "carpo",
+        name: "Carpo",
+        parent: Some("jupiter"),
+        naif_id: 546,
+        radius_km: 1.5,
+        texture: Some("assets/textures/carpo.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "eukelade",
+        name: "Eukelade",
+        parent: Some("jupiter"),
+        naif_id: 547,
+        radius_km: 2.0,
+        texture: Some("assets/textures/eukelade.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "cyllene",
+        name: "Cyllene",
+        parent: Some("jupiter"),
+        naif_id: 548,
+        radius_km: 1.0,
+        texture: Some("assets/textures/cyllene.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "kore",
+        name: "Kore",
+        parent: Some("jupiter"),
+        naif_id: 549,
+        radius_km: 1.0,
+        texture: Some("assets/textures/kore.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "herse",
+        name: "Herse",
+        parent: Some("jupiter"),
+        naif_id: 550,
+        radius_km: 1.0,
+        texture: Some("assets/textures/herse.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "dia",
+        name: "Dia",
+        parent: Some("jupiter"),
+        naif_id: 551,
+        radius_km: 2.0,
+        texture: Some("assets/textures/dia.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "eirene",
+        name: "Eirene",
+        parent: Some("jupiter"),
+        naif_id: 552,
+        radius_km: 2.0,
+        texture: Some("assets/textures/eirene.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "philophrosyne",
+        name: "Philophrosyne",
+        parent: Some("jupiter"),
+        naif_id: 553,
+        radius_km: 1.0,
+        texture: Some("assets/textures/philophrosyne.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "eupheme",
+        name: "Eupheme",
+        parent: Some("jupiter"),
+        naif_id: 554,
+        radius_km: 1.0,
+        texture: Some("assets/textures/eupheme.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "phoebe",
+        name: "Phoebe",
+        parent: Some("saturn"),
+        naif_id: 609,
+        radius_km: 106.5,
+        texture: Some("assets/textures/phoebe.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 12948000.0, period_days: 550.3, phase_rad: 2.073, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "janus",
+        name: "Janus",
+        parent: Some("saturn"),
+        naif_id: 610,
+        radius_km: 89.5,
+        texture: Some("assets/textures/janus.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 151460.0, period_days: 0.694, phase_rad: 4.398, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "epimetheus",
+        name: "Epimetheus",
+        parent: Some("saturn"),
+        naif_id: 611,
+        radius_km: 58.0,
+        texture: Some("assets/textures/epimetheus.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 151410.0, period_days: 0.694, phase_rad: 0.440, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "helene",
+        name: "Helene",
+        parent: Some("saturn"),
+        naif_id: 612,
+        radius_km: 17.6,
+        texture: Some("assets/textures/helene.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "telesto",
+        name: "Telesto",
+        parent: Some("saturn"),
+        naif_id: 613,
+        radius_km: 12.4,
+        texture: Some("assets/textures/telesto.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "calypso",
+        name: "Calypso",
+        parent: Some("saturn"),
+        naif_id: 614,
+        radius_km: 10.7,
+        texture: Some("assets/textures/calypso.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "atlas",
+        name: "Atlas",
+        parent: Some("saturn"),
+        naif_id: 615,
+        radius_km: 15.1,
+        texture: Some("assets/textures/atlas.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "prometheus",
+        name: "Prometheus",
+        parent: Some("saturn"),
+        naif_id: 616,
+        radius_km: 43.1,
+        texture: Some("assets/textures/prometheus.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "pandora",
+        name: "Pandora",
+        parent: Some("saturn"),
+        naif_id: 617,
+        radius_km: 40.7,
+        texture: Some("assets/textures/pandora.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "pan",
+        name: "Pan",
+        parent: Some("saturn"),
+        naif_id: 618,
+        radius_km: 14.1,
+        texture: Some("assets/textures/pan.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "ymir",
+        name: "Ymir",
+        parent: Some("saturn"),
+        naif_id: 619,
+        radius_km: 9.0,
+        texture: Some("assets/textures/ymir.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "paaliaq",
+        name: "Paaliaq",
+        parent: Some("saturn"),
+        naif_id: 620,
+        radius_km: 11.0,
+        texture: Some("assets/textures/paaliaq.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "tarvos",
+        name: "Tarvos",
+        parent: Some("saturn"),
+        naif_id: 621,
+        radius_km: 7.5,
+        texture: Some("assets/textures/tarvos.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "ijiraq",
+        name: "Ijiraq",
+        parent: Some("saturn"),
+        naif_id: 622,
+        radius_km: 6.0,
+        texture: Some("assets/textures/ijiraq.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "suttungr",
+        name: "Suttungr",
+        parent: Some("saturn"),
+        naif_id: 623,
+        radius_km: 3.5,
+        texture: Some("assets/textures/suttungr.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "kiviuq",
+        name: "Kiviuq",
+        parent: Some("saturn"),
+        naif_id: 624,
+        radius_km: 8.0,
+        texture: Some("assets/textures/kiviuq.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "mundilfari",
+        name: "Mundilfari",
+        parent: Some("saturn"),
+        naif_id: 625,
+        radius_km: 3.5,
+        texture: Some("assets/textures/mundilfari.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "albiorix",
+        name: "Albiorix",
+        parent: Some("saturn"),
+        naif_id: 626,
+        radius_km: 16.0,
+        texture: Some("assets/textures/albiorix.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "skathi",
+        name: "Skathi",
+        parent: Some("saturn"),
+        naif_id: 627,
+        radius_km: 4.0,
+        texture: Some("assets/textures/skathi.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "erriapus",
+        name: "Erriapus",
+        parent: Some("saturn"),
+        naif_id: 628,
+        radius_km: 5.0,
+        texture: Some("assets/textures/erriapus.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "siarnaq",
+        name: "Siarnaq",
+        parent: Some("saturn"),
+        naif_id: 629,
+        radius_km: 20.0,
+        texture: Some("assets/textures/siarnaq.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "thrymr",
+        name: "Thrymr",
+        parent: Some("saturn"),
+        naif_id: 630,
+        radius_km: 3.5,
+        texture: Some("assets/textures/thrymr.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "narvi",
+        name: "Narvi",
+        parent: Some("saturn"),
+        naif_id: 631,
+        radius_km: 3.5,
+        texture: Some("assets/textures/narvi.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "methone",
+        name: "Methone",
+        parent: Some("saturn"),
+        naif_id: 632,
+        radius_km: 1.6,
+        texture: Some("assets/textures/methone.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "pallene",
+        name: "Pallene",
+        parent: Some("saturn"),
+        naif_id: 633,
+        radius_km: 2.5,
+        texture: Some("assets/textures/pallene.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "polydeuces",
+        name: "Polydeuces",
+        parent: Some("saturn"),
+        naif_id: 634,
+        radius_km: 1.3,
+        texture: Some("assets/textures/polydeuces.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "daphnis",
+        name: "Daphnis",
+        parent: Some("saturn"),
+        naif_id: 635,
+        radius_km: 3.8,
+        texture: Some("assets/textures/daphnis.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "aegir",
+        name: "Aegir",
+        parent: Some("saturn"),
+        naif_id: 636,
+        radius_km: 3.0,
+        texture: Some("assets/textures/aegir.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "bebhionn",
+        name: "Bebhionn",
+        parent: Some("saturn"),
+        naif_id: 637,
+        radius_km: 3.0,
+        texture: Some("assets/textures/bebhionn.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "bergelmir",
+        name: "Bergelmir",
+        parent: Some("saturn"),
+        naif_id: 638,
+        radius_km: 3.0,
+        texture: Some("assets/textures/bergelmir.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "bestla",
+        name: "Bestla",
+        parent: Some("saturn"),
+        naif_id: 639,
+        radius_km: 3.5,
+        texture: Some("assets/textures/bestla.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "farbauti",
+        name: "Farbauti",
+        parent: Some("saturn"),
+        naif_id: 640,
+        radius_km: 2.5,
+        texture: Some("assets/textures/farbauti.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "fenrir",
+        name: "Fenrir",
+        parent: Some("saturn"),
+        naif_id: 641,
+        radius_km: 2.0,
+        texture: Some("assets/textures/fenrir.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "fornjot",
+        name: "Fornjot",
+        parent: Some("saturn"),
+        naif_id: 642,
+        radius_km: 2.0,
+        texture: Some("assets/textures/fornjot.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "hati",
+        name: "Hati",
+        parent: Some("saturn"),
+        naif_id: 643,
+        radius_km: 3.0,
+        texture: Some("assets/textures/hati.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "hyrrokkin",
+        name: "Hyrrokkin",
+        parent: Some("saturn"),
+        naif_id: 644,
+        radius_km: 3.0,
+        texture: Some("assets/textures/hyrrokkin.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "kari",
+        name: "Kari",
+        parent: Some("saturn"),
+        naif_id: 645,
+        radius_km: 3.0,
+        texture: Some("assets/textures/kari.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "loge",
+        name: "Loge",
+        parent: Some("saturn"),
+        naif_id: 646,
+        radius_km: 3.0,
+        texture: Some("assets/textures/loge.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "skoll",
+        name: "Skoll",
+        parent: Some("saturn"),
+        naif_id: 647,
+        radius_km: 3.0,
+        texture: Some("assets/textures/skoll.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "surtur",
+        name: "Surtur",
+        parent: Some("saturn"),
+        naif_id: 648,
+        radius_km: 3.0,
+        texture: Some("assets/textures/surtur.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "anthe",
+        name: "Anthe",
+        parent: Some("saturn"),
+        naif_id: 649,
+        radius_km: 0.9,
+        texture: Some("assets/textures/anthe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "jarnsaxa",
+        name: "Jarnsaxa",
+        parent: Some("saturn"),
+        naif_id: 650,
+        radius_km: 3.0,
+        texture: Some("assets/textures/jarnsaxa.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "greip",
+        name: "Greip",
+        parent: Some("saturn"),
+        naif_id: 651,
+        radius_km: 3.0,
+        texture: Some("assets/textures/greip.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "tarqeq",
+        name: "Tarqeq",
+        parent: Some("saturn"),
+        naif_id: 652,
+        radius_km: 3.0,
+        texture: Some("assets/textures/tarqeq.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "aegaeon",
+        name: "Aegaeon",
+        parent: Some("saturn"),
+        naif_id: 653,
+        radius_km: 0.3,
+        texture: Some("assets/textures/aegaeon.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "puck",
+        name: "Puck",
+        parent: Some("uranus"),
+        naif_id: 706,
+        radius_km: 81.0,
+        texture: Some("assets/textures/puck.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 86004.0, period_days: 0.762, phase_rad: 1.382, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "sycorax",
+        name: "Sycorax",
+        parent: Some("uranus"),
+        naif_id: 707,
+        radius_km: 75.0,
+        texture: Some("assets/textures/sycorax.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 12179000.0, period_days: 1288.6, phase_rad: 3.707, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "portia",
+        name: "Portia",
+        parent: Some("uranus"),
+        naif_id: 708,
+        radius_km: 67.6,
+        texture: Some("assets/textures/portia.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "juliet",
+        name: "Juliet",
+        parent: Some("uranus"),
+        naif_id: 709,
+        radius_km: 46.8,
+        texture: Some("assets/textures/juliet.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "cressida",
+        name: "Cressida",
+        parent: Some("uranus"),
+        naif_id: 710,
+        radius_km: 39.8,
+        texture: Some("assets/textures/cressida.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "rosalind",
+        name: "Rosalind",
+        parent: Some("uranus"),
+        naif_id: 711,
+        radius_km: 36.0,
+        texture: Some("assets/textures/rosalind.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "belinda",
+        name: "Belinda",
+        parent: Some("uranus"),
+        naif_id: 712,
+        radius_km: 40.3,
+        texture: Some("assets/textures/belinda.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "desdemona",
+        name: "Desdemona",
+        parent: Some("uranus"),
+        naif_id: 713,
+        radius_km: 32.0,
+        texture: Some("assets/textures/desdemona.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "cordelia",
+        name: "Cordelia",
+        parent: Some("uranus"),
+        naif_id: 714,
+        radius_km: 20.1,
+        texture: Some("assets/textures/cordelia.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "ophelia",
+        name: "Ophelia",
+        parent: Some("uranus"),
+        naif_id: 715,
+        radius_km: 21.4,
+        texture: Some("assets/textures/ophelia.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "bianca",
+        name: "Bianca",
+        parent: Some("uranus"),
+        naif_id: 716,
+        radius_km: 25.7,
+        texture: Some("assets/textures/bianca.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "caliban",
+        name: "Caliban",
+        parent: Some("uranus"),
+        naif_id: 717,
+        radius_km: 36.0,
+        texture: Some("assets/textures/caliban.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "stephano",
+        name: "Stephano",
+        parent: Some("uranus"),
+        naif_id: 718,
+        radius_km: 16.0,
+        texture: Some("assets/textures/stephano.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "trinculo",
+        name: "Trinculo",
+        parent: Some("uranus"),
+        naif_id: 719,
+        radius_km: 9.0,
+        texture: Some("assets/textures/trinculo.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "francisco",
+        name: "Francisco",
+        parent: Some("uranus"),
+        naif_id: 720,
+        radius_km: 6.0,
+        texture: Some("assets/textures/francisco.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "margaret",
+        name: "Margaret",
+        parent: Some("uranus"),
+        naif_id: 721,
+        radius_km: 10.0,
+        texture: Some("assets/textures/margaret.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "ferdinand",
+        name: "Ferdinand",
+        parent: Some("uranus"),
+        naif_id: 722,
+        radius_km: 6.0,
+        texture: Some("assets/textures/ferdinand.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "perdita",
+        name: "Perdita",
+        parent: Some("uranus"),
+        naif_id: 723,
+        radius_km: 13.0,
+        texture: Some("assets/textures/perdita.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "mab",
+        name: "Mab",
+        parent: Some("uranus"),
+        naif_id: 724,
+        radius_km: 12.0,
+        texture: Some("assets/textures/mab.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "cupid",
+        name: "Cupid",
+        parent: Some("uranus"),
+        naif_id: 725,
+        radius_km: 9.0,
+        texture: Some("assets/textures/cupid.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "nereid",
+        name: "Nereid",
+        parent: Some("neptune"),
+        naif_id: 802,
+        radius_km: 170.0,
+        texture: Some("assets/textures/nereid.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 5513400.0, period_days: 360.1, phase_rad: 4.649, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "naiad",
+        name: "Naiad",
+        parent: Some("neptune"),
+        naif_id: 803,
+        radius_km: 33.0,
+        texture: Some("assets/textures/naiad.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "thalassa",
+        name: "Thalassa",
+        parent: Some("neptune"),
+        naif_id: 804,
+        radius_km: 41.0,
+        texture: Some("assets/textures/thalassa.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "despina",
+        name: "Despina",
+        parent: Some("neptune"),
+        naif_id: 805,
+        radius_km: 75.0,
+        texture: Some("assets/textures/despina.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "galatea",
+        name: "Galatea",
+        parent: Some("neptune"),
+        naif_id: 806,
+        radius_km: 88.0,
+        texture: Some("assets/textures/galatea.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "larissa",
+        name: "Larissa",
+        parent: Some("neptune"),
+        naif_id: 807,
+        radius_km: 97.0,
+        texture: Some("assets/textures/larissa.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "proteus",
+        name: "Proteus",
+        parent: Some("neptune"),
+        naif_id: 808,
+        radius_km: 210.0,
+        texture: Some("assets/textures/proteus.jpg"),
+        color: [170, 166, 158],
+        orbit: Some(OrbitApprox { semi_major_km: 117647.0, period_days: 1.122, phase_rad: 6.032, inclination_rad: 0.05 }),
+    },
+    BodySpec {
+        id: "halimede",
+        name: "Halimede",
+        parent: Some("neptune"),
+        naif_id: 809,
+        radius_km: 31.0,
+        texture: Some("assets/textures/halimede.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "psamathe",
+        name: "Psamathe",
+        parent: Some("neptune"),
+        naif_id: 810,
+        radius_km: 20.0,
+        texture: Some("assets/textures/psamathe.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "sao",
+        name: "Sao",
+        parent: Some("neptune"),
+        naif_id: 811,
+        radius_km: 22.0,
+        texture: Some("assets/textures/sao.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "laomedeia",
+        name: "Laomedeia",
+        parent: Some("neptune"),
+        naif_id: 812,
+        radius_km: 21.0,
+        texture: Some("assets/textures/laomedeia.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "neso",
+        name: "Neso",
+        parent: Some("neptune"),
+        naif_id: 813,
+        radius_km: 30.0,
+        texture: Some("assets/textures/neso.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "hippocamp",
+        name: "Hippocamp",
+        parent: Some("neptune"),
+        naif_id: 814,
+        radius_km: 17.4,
+        texture: Some("assets/textures/hippocamp.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "nix",
+        name: "Nix",
+        parent: Some("pluto"),
+        naif_id: 902,
+        radius_km: 23.0,
+        texture: Some("assets/textures/nix.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "hydra",
+        name: "Hydra",
+        parent: Some("pluto"),
+        naif_id: 903,
+        radius_km: 26.0,
+        texture: Some("assets/textures/hydra.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "kerberos",
+        name: "Kerberos",
+        parent: Some("pluto"),
+        naif_id: 904,
+        radius_km: 6.0,
+        texture: Some("assets/textures/kerberos.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
+    BodySpec {
+        id: "styx",
+        name: "Styx",
+        parent: Some("pluto"),
+        naif_id: 905,
+        radius_km: 5.0,
+        texture: Some("assets/textures/styx.jpg"),
+        color: [170, 166, 158],
+        orbit: None,
+    },
 ];
 
 impl BodyCatalog {
@@ -558,17 +1891,57 @@ pub struct SceneImage {
     pub background: bool,
 }
 
+/// Sidereal rotation period in days for a named body (display rotation only).
+pub fn body_rotation_period_days(id: &str) -> Option<f64> {
+    match id {
+        "sun" => Some(25.38),
+        "mercury" => Some(58.646),
+        "venus" => Some(-243.025),
+        "earth" => Some(0.99726968),
+        "mars" => Some(1.025956),
+        "jupiter" => Some(0.41354),
+        "saturn" => Some(0.44401),
+        "uranus" => Some(-0.71833),
+        "neptune" => Some(0.67125),
+        "pluto" => Some(-6.3872),
+        "moon" => Some(27.321661),
+        "phobos" => Some(0.31891),
+        "deimos" => Some(1.26244),
+        "io" => Some(1.769138),
+        "europa" => Some(3.551181),
+        "ganymede" => Some(7.154553),
+        "callisto" => Some(16.689018),
+        "titan" => Some(15.945421),
+        "triton" => Some(-5.876854),
+        "charon" => Some(6.387230),
+        _ => None,
+    }
+}
+
+/// Rotation angle for a body at a TAI time. Earth uses GMST when the view is ICRF-like.
+pub fn body_rotation_rad(id: &str, tai: TaiSeconds, earth_fixed: bool) -> f64 {
+    if id == "earth" {
+        return if earth_fixed { 0.0 } else { gmst(tai) };
+    }
+    body_rotation_period_days(id).map(|days| std::f64::consts::TAU * tai.0 / (days * 86_400.0)).unwrap_or(0.0)
+}
+
+/// Backwards-compatible texture raster at zero rotation.
+pub fn build_textured_globe(body_id: &str, camera: Camera, width: u32, height: u32, scale: f64) -> Option<SceneImage> {
+    build_textured_globe_at(body_id, camera, width, height, scale, 0.0)
+}
+
 /// Build an RGBA textured sphere raster using spherical UVs, simple latitude texture bands,
 /// Lambert lighting, night-side darkening and an atmospheric rim.
 #[allow(clippy::too_many_arguments)]
-pub fn build_textured_globe(body_id: &str, camera: Camera, width: u32, height: u32, scale: f64) -> Option<SceneImage> {
+pub fn build_textured_globe_at(body_id: &str, camera: Camera, width: u32, height: u32, scale: f64, rotation_rad: f64) -> Option<SceneImage> {
     let body = BodyCatalog::get(body_id)?;
     let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
-    let radius = (scale * body.radius_km) as f32;
+    let radius = (scale * body.radius_km * f64::from(camera.zoom)) as f32;
     if !radius.is_finite() || radius <= 0.0 {
         return None;
     }
-    let size = 128_u32;
+    let size = 256_u32;
     let mut rgba = vec![0_u8; (size * size * 4) as usize];
     let sun = Vec3::new(1.0, 0.2, 0.3).normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0));
     let seed = body.naif_id as u64;
@@ -587,8 +1960,9 @@ pub fn build_textured_globe(body_id: &str, camera: Camera, width: u32, height: u
             let band = ((lat * 9.0 + lon * 3.0).sin() * 0.10) as f64 + (hash01(seed, (x / 5 + y / 3) as u64) - 0.5) * 0.10;
             let band = band as f32;
             let light = (nx * sun.x as f32 + ny * sun.y as f32 + nz * sun.z as f32).max(0.0);
-            let brightness = 0.16 + 0.84 * light;
-            let uv_x = ((lon / std::f32::consts::TAU + 0.5).rem_euclid(1.0) * (size - 1) as f32) as u32;
+            let brightness = 0.30 + 0.70 * light;
+            let texture_lon = lon - rotation_rad as f32;
+            let uv_x = ((texture_lon / std::f32::consts::TAU + 0.5).rem_euclid(1.0) * (size - 1) as f32) as u32;
             let uv_y = ((0.5 - lat / std::f32::consts::PI) * (size - 1) as f32).clamp(0.0, (size - 1) as f32) as u32;
             let sampled = texture.as_ref().map(|texture| {
                 let tx = ((u64::from(uv_x) * u64::from(texture.width())) / u64::from(size)) as u32;
@@ -651,17 +2025,31 @@ pub struct SceneOptions {
     pub selected: Option<String>,
     pub label_avoidance: bool,
     pub scale_and_axes: bool,
+    /// Optional axis triad. Off by default: the scene is a celestial view, not a CAD model.
+    pub axes: bool,
     pub frame_selected: bool,
+    /// Exact ICRF body positions (geocentric km) supplied by an SPK-backed engine or UI.
+    pub body_positions: HashMap<String, Vec3>,
 }
 
 impl SceneOptions {
     pub fn new() -> Self {
-        Self { selected: None, label_avoidance: true, scale_and_axes: true, frame_selected: false }
+        Self { selected: None, label_avoidance: true, scale_and_axes: true, axes: false, frame_selected: false, body_positions: HashMap::new() }
     }
 
     pub fn selected(mut self, name: impl Into<String>) -> Self {
         self.selected = Some(name.into());
         self
+    }
+
+    /// Replace a catalog body position with an exact SPK-derived geocentric ICRF position.
+    pub fn with_body_position(mut self, id: impl Into<String>, position: Vec3) -> Self {
+        self.body_positions.insert(id.into(), position);
+        self
+    }
+
+    pub fn body_position(&self, id: &str) -> Option<Vec3> {
+        self.body_positions.get(id).copied()
     }
 }
 
@@ -1010,12 +2398,12 @@ fn view_direction(direction: Vec3, camera: Camera) -> Vec3 {
     Vec3::new(x1, y2, z2)
 }
 
-fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>) {
+fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>, rotation: f64) {
     let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
     let radius = (scale * EARTH_RADIUS_KM) as f32;
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.03, color: [18, 44, 68] });
     scene.disks.push(Disk { x: cx, y: cy, radius, color: [10, 26, 42] });
-    if let Some(image) = build_textured_globe("earth", camera, width, height, scale) {
+    if let Some(image) = build_textured_globe_at("earth", camera, width, height, scale, rotation) {
         scene.images.push(image);
     }
 
@@ -1024,7 +2412,7 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
             let lat = f64::from(lat_deg).to_radians();
             let mut previous: Option<(Vec3, bool)> = None;
             for lon_deg in (0..=360).step_by(10) {
-                let lon = f64::from(lon_deg).to_radians();
+                let lon = f64::from(lon_deg).to_radians() + rotation;
                 let surface =
                     Vec3::new(EARTH_RADIUS_KM * lat.cos() * lon.cos(), EARTH_RADIUS_KM * lat.cos() * lon.sin(), EARTH_RADIUS_KM * lat.sin());
                 let night = surface.normalized().is_some_and(|normal| normal.dot(sun) < 0.0);
@@ -1032,7 +2420,7 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
                     if night && previous_night {
                         let (ax, ay, _) = project(previous_point, camera, width, height, scale);
                         let (bx, by, _) = project(surface, camera, width, height, scale);
-                        scene.lines.push(Line { points: vec![(ax, ay), (bx, by)], color: [7, 12, 20], width: 1.0 });
+                        scene.lines.push(Line { points: vec![(ax, ay), (bx, by)], color: [24, 38, 52], width: 1.0 });
                     }
                 }
                 previous = Some((surface, night));
@@ -1063,7 +2451,7 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
         let lat = f64::from(lat_deg).to_radians();
         let mut pts = Vec::new();
         for i in 0..=120 {
-            let lon = std::f64::consts::TAU * f64::from(i) / 120.0;
+            let lon = std::f64::consts::TAU * f64::from(i) / 120.0 + rotation;
             let p = Vec3::new(EARTH_RADIUS_KM * lat.cos() * lon.cos(), EARTH_RADIUS_KM * lat.cos() * lon.sin(), EARTH_RADIUS_KM * lat.sin());
             let (x, y, _) = project(p, camera, width, height, scale);
             pts.push((x, y));
@@ -1077,7 +2465,7 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
         if lon_deg % 30 != 0 {
             continue;
         }
-        let lon = f64::from(lon_deg).to_radians();
+        let lon = f64::from(lon_deg).to_radians() + rotation;
         let mut pts = Vec::new();
         for i in 0..=90 {
             let lat = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * f64::from(i) / 90.0;
@@ -1550,7 +2938,8 @@ fn build_earth_scene(
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
     let sun = body_position_icrf(EphemBody::Sun, tai).ok().and_then(|position| display_from_icrf(position, frame, tai).normalized());
-    globe(&mut scene, camera, width, height, scale, sun);
+    let rotation = body_rotation_rad("earth", tai, frame.is_earth_fixed());
+    globe(&mut scene, camera, width, height, scale, sun, rotation);
     add_stars(&mut scene, camera, width, height);
     if frame != DisplayFrame::Icrf {
         scene.notes.push(format!("frame {} uses the default zero EOP for preview; engine object.state applies the scenario EOP", frame.as_str()));
@@ -1578,9 +2967,9 @@ fn build_earth_scene(
         }
     }
     ground_objects_3d(&mut scene, scenario, minutes, camera, frame, width, height, scale);
-    add_real_body_markers_earth(&mut scene, tai, frame, camera, width, height, scale);
+    add_real_body_markers_earth(&mut scene, tai, frame, options, camera, width, height, scale);
     if options.scale_and_axes {
-        add_scale_and_axes(&mut scene, camera, width, height, scale);
+        add_scale_and_axes(&mut scene, camera, width, height, scale, options.axes);
     }
     if options.label_avoidance {
         let avoid = scene.globe_shade.map(|shade| (shade.x, shade.y, shade.radius * 0.60));
@@ -1725,12 +3114,12 @@ fn add_body_marker(
     }
 }
 
-fn draw_moon_globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>) {
+fn draw_moon_globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>, rotation: f64) {
     let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
     let radius = ((scale * MOON_RADIUS_KM) as f32).max(1.0);
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.04, color: [30, 30, 34] });
     scene.disks.push(Disk { x: cx, y: cy, radius, color: [94, 94, 100] });
-    if let Some(image) = build_textured_globe("moon", camera, width, height, scale) {
+    if let Some(image) = build_textured_globe_at("moon", camera, width, height, scale, rotation) {
         scene.images.push(image);
     }
     if let Some(sun) = sun {
@@ -1795,7 +3184,7 @@ fn draw_earth_orbit(scene: &mut Scene, tai: TaiSeconds, camera: Camera, width: u
 fn finish_astronomy_scene(mut scene: Scene, options: &SceneOptions, camera: Camera, width: u32, height: u32, scale: f64) -> Scene {
     let avoid = scene.globe_shade.map(|shade| (shade.x, shade.y, shade.radius * 0.60));
     if options.scale_and_axes {
-        add_scale_and_axes(&mut scene, camera, width, height, scale);
+        add_scale_and_axes(&mut scene, camera, width, height, scale, options.axes);
     }
     if options.label_avoidance {
         layout_labels_with_context(&mut scene, width, height, options.selected.as_deref(), avoid);
@@ -1844,6 +3233,19 @@ pub fn body_geocentric_position_icrf(id: &str, t: TaiSeconds) -> Option<Vec3> {
 }
 
 /// Heliocentric ICRF position (Sun at the origin).
+pub fn body_position_with_options(id: &str, t: TaiSeconds, options: &SceneOptions) -> Option<Vec3> {
+    options.body_position(id).or_else(|| body_geocentric_position_icrf(id, t))
+}
+
+pub fn body_heliocentric_position_with_options(id: &str, t: TaiSeconds, options: &SceneOptions) -> Option<Vec3> {
+    if id == "sun" {
+        return Some(Vec3::new(0.0, 0.0, 0.0));
+    }
+    let geo = body_position_with_options(id, t, options)?;
+    let sun = body_position_with_options("sun", t, options)?;
+    Some(geo - sun)
+}
+
 pub fn body_heliocentric_position_icrf(id: &str, t: TaiSeconds) -> Option<Vec3> {
     if id == "sun" {
         return Some(Vec3::new(0.0, 0.0, 0.0));
@@ -1854,12 +3256,12 @@ pub fn body_heliocentric_position_icrf(id: &str, t: TaiSeconds) -> Option<Vec3> 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_catalog_globe(scene: &mut Scene, spec: &BodySpec, camera: Camera, width: u32, height: u32, scale: f64) {
+fn draw_catalog_globe(scene: &mut Scene, spec: &BodySpec, camera: Camera, width: u32, height: u32, scale: f64, rotation: f64) {
     let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
     let radius = ((scale * spec.radius_km) as f32).max(1.0);
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.03, color: [spec.color[0] / 4, spec.color[1] / 4, spec.color[2] / 4] });
     scene.disks.push(Disk { x: cx, y: cy, radius, color: spec.color });
-    if let Some(image) = build_textured_globe(spec.id, camera, width, height, scale) {
+    if let Some(image) = build_textured_globe_at(spec.id, camera, width, height, scale, rotation) {
         scene.images.push(image);
     }
     scene.labels.push(Label { x: cx, y: cy, text: spec.name.to_string(), color: spec.color });
@@ -1883,13 +3285,14 @@ fn build_generic_scene(
         scene.notes.push(format!("body {} is not in the render catalog", body.as_str()));
         return scene;
     };
-    let Some(central_helio) = body_heliocentric_position_icrf(spec.id, tai) else {
+    let Some(central_helio) = body_heliocentric_position_with_options(spec.id, tai, options) else {
         scene.notes.push(format!("{}: ephemeris not available", spec.name));
         return scene;
     };
     let extent = spec.orbit.map(|orbit| (orbit.semi_major_km * 2.5).max(spec.radius_km * 4.0)).unwrap_or(spec.radius_km * 8.0);
     let scale = f64::from(width.min(height)) * 0.42 / extent.max(spec.radius_km * 2.0);
-    draw_catalog_globe(&mut scene, spec, camera, width, height, scale);
+    let rotation = body_rotation_rad(spec.id, tai, false);
+    draw_catalog_globe(&mut scene, spec, camera, width, height, scale, rotation);
     if spec.is_satellite() {
         scene.notes.push(format!("{}: approximate circular orbit around {}", spec.name, spec.parent.unwrap_or("parent")));
         if let Some(parent) = spec.parent.and_then(BodyCatalog::get) {
@@ -1907,8 +3310,9 @@ fn build_generic_scene(
             add_body_marker(&mut scene, "Sun", sun_relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, false);
         }
         for child in BodyCatalog::children(spec.id) {
-            if let Some(geo) = body_geocentric_position_icrf(child.id, tai) {
-                let helio = geo + body_position_icrf(EphemBody::Sun, tai).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+            if let Some(geo) = body_position_with_options(child.id, tai, options) {
+                let sun_geo = body_position_with_options("sun", tai, options).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+                let helio = geo - sun_geo;
                 let relative = display_from_icrf(helio - central_helio, frame, tai);
                 add_body_marker(
                     &mut scene,
@@ -1948,17 +3352,19 @@ fn build_moon_scene(
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
     add_stars(&mut scene, camera, width, height);
-    let moon = body_position_icrf(EphemBody::Moon, tai).ok();
-    let sun = body_position_icrf(EphemBody::Sun, tai).ok();
+    let moon = body_position_with_options("moon", tai, options);
+    let sun = body_position_with_options("sun", tai, options);
     let Some(moon) = moon else {
         scene.notes.push("Moon: ephemeris not available".to_string());
         return scene;
     };
     let distance = moon.norm().max(1.0);
     let scale = f64::from(width.min(height)) * 0.42 / distance.clamp(300_000.0, 450_000.0);
-    let earth_relative = display_from_icrf(moon.scale(-1.0), frame, tai);
+    let earth_geo = body_position_with_options("earth", tai, options).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+    let earth_relative = display_from_icrf(earth_geo - moon, frame, tai);
     let sun_relative = sun.map(|sun| display_from_icrf(sun - moon, frame, tai));
-    draw_moon_globe(&mut scene, camera, width, height, scale, sun_relative.and_then(Vec3::normalized));
+    let moon_rotation = body_rotation_rad("moon", tai, false);
+    draw_moon_globe(&mut scene, camera, width, height, scale, sun_relative.and_then(Vec3::normalized), moon_rotation);
     add_body_marker(&mut scene, "Earth", earth_relative, EARTH_RADIUS_KM, [90, 146, 215], camera, width, height, scale, true);
     if let Some(sun_relative) = sun_relative {
         add_body_marker(&mut scene, "Sun", sun_relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, true);
@@ -1976,17 +3382,17 @@ fn build_sun_scene(scenario: &Scenario, minutes: f64, camera: Camera, frame: Dis
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
     add_stars(&mut scene, camera, width, height);
-    let Some(sun) = body_position_icrf(EphemBody::Sun, tai).ok() else {
+    let Some(sun) = body_position_with_options("sun", tai, options) else {
         scene.notes.push("Sun: ephemeris not available".to_string());
         return scene;
     };
     let scale = f64::from(width.min(height)) * 0.42 / (1.35 * AU_KM);
     draw_sun_globe(&mut scene, camera, width, height, scale);
     draw_earth_orbit(&mut scene, tai, camera, width, height, scale);
-    if let Ok(earth) = body_position_icrf(EphemBody::Earth, tai) {
+    if let Some(earth) = body_position_with_options("earth", tai, options) {
         let earth_relative = display_from_icrf(earth - sun, frame, tai);
         add_body_marker(&mut scene, "Earth", earth_relative, EARTH_RADIUS_KM, [90, 146, 215], camera, width, height, scale, false);
-        if let Ok(moon) = body_position_icrf(EphemBody::Moon, tai) {
+        if let Some(moon) = body_position_with_options("moon", tai, options) {
             let moon_relative = display_from_icrf(moon - sun, frame, tai);
             add_body_marker(&mut scene, "Moon", moon_relative, MOON_RADIUS_KM, [200, 200, 215], camera, width, height, scale, false);
             let earth_moon = (moon - earth).norm();
@@ -1996,15 +3402,15 @@ fn build_sun_scene(scenario: &Scenario, minutes: f64, camera: Camera, frame: Dis
         }
     }
     for planet in BodyCatalog::planets().filter(|planet| planet.id != "earth").chain(BodyCatalog::dwarf_planets()) {
-        if let Some(helio) = body_heliocentric_position_icrf(planet.id, tai) {
-            let relative = display_from_icrf(helio, frame, tai);
+        if let Some(geo) = body_position_with_options(planet.id, tai, options) {
+            let relative = display_from_icrf(geo - sun, frame, tai);
             add_body_marker(&mut scene, planet.name, relative, planet.radius_km, planet.color, camera, width, height, scale, false);
         }
     }
     let major_moons = ["io", "europa", "ganymede", "callisto", "titan", "triton", "charon"];
     for satellite in BodyCatalog::satellites().filter(|satellite| major_moons.contains(&satellite.id)) {
-        if let Some(helio) = body_heliocentric_position_icrf(satellite.id, tai) {
-            let relative = display_from_icrf(helio, frame, tai);
+        if let Some(geo) = body_position_with_options(satellite.id, tai, options) {
+            let relative = display_from_icrf(geo - sun, frame, tai);
             add_body_marker(
                 &mut scene,
                 &format!("{} (approx)", satellite.name),
@@ -2090,14 +3496,24 @@ pub fn build_milky_way_view(scenario: &Scenario, minutes: f64, width: u32, heigh
     build_milky_way(scenario, minutes, width, height)
 }
 
-fn add_real_body_markers_earth(scene: &mut Scene, tai: TaiSeconds, frame: DisplayFrame, camera: Camera, width: u32, height: u32, scale: f64) {
-    if let Ok(sun) = body_position_icrf(EphemBody::Sun, tai) {
+#[allow(clippy::too_many_arguments)]
+fn add_real_body_markers_earth(
+    scene: &mut Scene,
+    tai: TaiSeconds,
+    frame: DisplayFrame,
+    options: &SceneOptions,
+    camera: Camera,
+    width: u32,
+    height: u32,
+    scale: f64,
+) {
+    if let Some(sun) = body_position_with_options("sun", tai, options) {
         let relative = display_from_icrf(sun, frame, tai);
         add_body_marker(scene, "Sun", relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, false);
     } else {
         scene.notes.push("Sun: ephemeris not available".to_string());
     }
-    if let Ok(moon) = body_position_icrf(EphemBody::Moon, tai) {
+    if let Some(moon) = body_position_with_options("moon", tai, options) {
         let relative = display_from_icrf(moon, frame, tai);
         add_body_marker(scene, "Moon", relative, MOON_RADIUS_KM, [200, 200, 215], camera, width, height, scale, false);
     } else {
@@ -2219,7 +3635,7 @@ pub fn layout_labels_with_context(scene: &mut Scene, width: u32, height: u32, se
     scene.labels.sort_by_key(|label| label_priority(label, selected));
 }
 
-fn add_scale_and_axes(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64) {
+fn add_scale_and_axes(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, axes: bool) {
     let zoom = if camera.zoom.is_finite() { f64::from(camera.zoom) } else { 1.0 };
     let pixel_per_km = (scale * zoom).abs().max(1e-9);
     let mut chosen_km = 100.0;
@@ -2257,19 +3673,21 @@ fn add_scale_and_axes(scene: &mut Scene, camera: Camera, width: u32, height: u32
 
     let origin = Vec3::new(0.0, 0.0, 0.0);
     let (ox, oy, _) = project(origin, camera, width, height, scale);
-    for (axis, name, color) in [
-        (Vec3::new(1.0, 0.0, 0.0), "X", [235, 120, 120]),
-        (Vec3::new(0.0, 1.0, 0.0), "Y", [120, 220, 140]),
-        (Vec3::new(0.0, 0.0, 1.0), "Z", [120, 170, 240]),
-    ] {
-        let (px, py, _) = project(axis.scale(1_000.0), camera, width, height, scale);
-        let dx = px - ox;
-        let dy = py - oy;
-        let magnitude = (dx * dx + dy * dy).sqrt().max(1e-6);
-        let tip_x = width as f32 - 58.0 + dx / magnitude * 24.0;
-        let tip_y = height as f32 - 52.0 + dy / magnitude * 24.0;
-        scene.lines.push(Line { points: vec![(width as f32 - 58.0, height as f32 - 52.0), (tip_x, tip_y)], color, width: 1.3 });
-        scene.labels.push(Label { x: tip_x + 4.0, y: tip_y - 4.0, text: name.to_string(), color });
+    if axes {
+        for (axis, name, color) in [
+            (Vec3::new(1.0, 0.0, 0.0), "X", [235, 120, 120]),
+            (Vec3::new(0.0, 1.0, 0.0), "Y", [120, 220, 140]),
+            (Vec3::new(0.0, 0.0, 1.0), "Z", [120, 170, 240]),
+        ] {
+            let (px, py, _) = project(axis.scale(1_000.0), camera, width, height, scale);
+            let dx = px - ox;
+            let dy = py - oy;
+            let magnitude = (dx * dx + dy * dy).sqrt().max(1e-6);
+            let tip_x = width as f32 - 58.0 + dx / magnitude * 24.0;
+            let tip_y = height as f32 - 52.0 + dy / magnitude * 24.0;
+            scene.lines.push(Line { points: vec![(width as f32 - 58.0, height as f32 - 52.0), (tip_x, tip_y)], color, width: 1.3 });
+            scene.labels.push(Label { x: tip_x + 4.0, y: tip_y - 4.0, text: name.to_string(), color });
+        }
     }
 }
 
@@ -2928,7 +4346,7 @@ mod tests {
         let scenario = Scenario::sample();
         let scene = build_scene(&scenario, 0.0, 800, 600);
         assert!(scene.lines.iter().any(|line| line.color == [96, 148, 96]));
-        assert!(scene.lines.iter().any(|line| line.color == [7, 12, 20]));
+        assert!(scene.lines.iter().any(|line| line.color == [24, 38, 52]));
         let map = build_map(&scenario, 0.0, 800, 400);
         assert!(map.lines.iter().any(|line| line.color == [96, 148, 96]));
         assert!(map.points.len() > scenario.satellites.len() * 2);
@@ -3044,12 +4462,18 @@ mod tests {
     }
 
     #[test]
-    fn scale_bar_and_axis_triad_exist() {
+    fn scale_bar_exists_and_axis_triad_is_opt_in() {
         let scenario = Scenario::sample();
         let scene = build_scene(&scenario, 0.0, 800, 600);
         assert!(scene.labels.iter().any(|label| label.text.ends_with("km")));
         for axis in ["X", "Y", "Z"] {
-            assert!(scene.labels.iter().any(|label| label.text == axis));
+            assert!(!scene.labels.iter().any(|label| label.text == axis));
+        }
+        let mut options = SceneOptions::new();
+        options.axes = true;
+        let with_axes = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, &options, 800, 600);
+        for axis in ["X", "Y", "Z"] {
+            assert!(with_axes.labels.iter().any(|label| label.text == axis));
         }
     }
 
@@ -3079,6 +4503,46 @@ mod tests {
     }
 
     #[test]
+    fn textures_and_graticule_rotate_with_time() {
+        let scenario = Scenario::sample();
+        let t0 = build_scene(&scenario, 0.0, 800, 600);
+        let t6 = build_scene(&scenario, 360.0, 800, 600);
+        let image0 = t0.images.first().unwrap();
+        let image6 = t6.images.first().unwrap();
+        assert_eq!(image0.rgba.len(), image6.rgba.len());
+        assert_ne!(image0.rgba, image6.rgba, "texture must rotate with GMST");
+        let grid = |scene: &Scene| -> Vec<Vec<(f32, f32)>> {
+            scene.lines.iter().filter(|line| line.color == [26, 62, 90] || line.color == [54, 132, 186]).map(|line| line.points.clone()).collect()
+        };
+        assert_ne!(grid(&t0), grid(&t6), "graticule must rotate with GMST");
+        let itrf0 = build_scene_in_frame(&scenario, 0.0, Camera::default(), DisplayFrame::Itrf, CentralBody::Earth, 800, 600);
+        let itrf6 = build_scene_in_frame(&scenario, 360.0, Camera::default(), DisplayFrame::Itrf, CentralBody::Earth, 800, 600);
+        assert_eq!(itrf0.images.first().unwrap().rgba, itrf6.images.first().unwrap().rgba, "ITRF Earth texture is fixed");
+        assert_eq!(grid(&itrf0), grid(&itrf6), "ITRF graticule is fixed");
+        let moon0 = build_scene_in_frame(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Moon, 800, 600);
+        let moon6 = build_scene_in_frame(&scenario, 360.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Moon, 800, 600);
+        assert_ne!(moon0.images.first().unwrap().rgba, moon6.images.first().unwrap().rgba, "Moon texture must rotate");
+        assert!((body_rotation_rad("earth", TaiSeconds(0.0), false) - body_rotation_rad("earth", TaiSeconds(360.0), false)).abs() > 0.01);
+        assert!(body_rotation_rad("earth", TaiSeconds(1234.0), true).abs() < 1e-12);
+    }
+
+    #[test]
+    fn textured_globe_night_side_is_readable() {
+        let image = build_textured_globe_at("earth", Camera::default(), 800, 600, 0.01, 1.3).unwrap();
+        let mut visible = 0_u32;
+        let mut total = 0_u64;
+        for pixel in image.rgba.chunks_exact(4) {
+            if pixel[3] > 128 {
+                visible += 1;
+                total += u64::from(pixel[0]) + u64::from(pixel[1]) + u64::from(pixel[2]);
+            }
+        }
+        assert!(visible > 0);
+        let average = total as f64 / (f64::from(visible) * 3.0);
+        assert!(average > 18.0, "texture too dark, average {average}");
+    }
+
+    #[test]
     fn body_catalog_and_approximate_orbits() {
         let planets = BodyCatalog::planets().count();
         assert_eq!(planets, 8, "eight major planets; Pluto is a dwarf planet");
@@ -3097,6 +4561,38 @@ mod tests {
         let phobos = body_geocentric_position_icrf("phobos", t).unwrap().norm() - body_geocentric_position_icrf("mars", t).unwrap().norm();
         assert!(phobos.abs() < 30_000.0);
         assert_eq!(CentralBody::from_id("jupiter"), Some(CentralBody::Jupiter));
+    }
+
+    #[test]
+    fn catalog_contains_full_named_satellite_set() {
+        assert!(BodyCatalog::all().len() >= 150, "catalog only has {}", BodyCatalog::all().len());
+        assert!(BodyCatalog::satellites().count() >= 140);
+        for required in ["amalthea", "himalia", "phoebe", "janus", "puck", "proteus", "nereid", "nix", "hydra", "styx"] {
+            let body = BodyCatalog::get(required).unwrap_or_else(|| panic!("missing {required}"));
+            assert!(body.parent.is_some());
+            assert!(body.naif_id > 0);
+        }
+        let mut ids: Vec<&str> = BodyCatalog::all().iter().map(|body| body.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), BodyCatalog::all().len(), "catalog ids must be unique");
+        let major = BodyCatalog::get("amalthea").unwrap();
+        assert_eq!(major.ephemeris_status(), "approximate");
+        let unknown = BodyCatalog::get("leda").unwrap();
+        assert_eq!(unknown.ephemeris_status(), "unavailable");
+        assert_eq!(BodyCatalog::get("earth").unwrap().ephemeris_status(), "analytic");
+        assert!(BodyCatalog::get("jupiter").unwrap().is_planet());
+        assert!(BodyCatalog::get("pluto").unwrap().is_dwarf_planet());
+    }
+
+    #[test]
+    fn body_position_override_uses_exact_state() {
+        let scenario = Scenario::sample();
+        let override_position = Vec3::new(500_000.0, 0.0, 0.0);
+        let options = SceneOptions::new().with_body_position("moon", override_position);
+        assert_eq!(options.body_position("moon"), Some(override_position));
+        let scene = build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, &options, 1000, 700);
+        assert!(scene.labels.iter().any(|label| label.text.starts_with("Moon 500000 km")), "override distance not used");
     }
 
     #[test]

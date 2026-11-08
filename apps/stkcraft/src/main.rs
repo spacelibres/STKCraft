@@ -20,6 +20,10 @@ struct Args {
     #[arg(long)]
     body: Option<String>,
     #[arg(long)]
+    minutes: Option<f64>,
+    #[arg(long)]
+    zoom: Option<f32>,
+    #[arg(long)]
     control: Option<u16>,
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -39,6 +43,9 @@ fn main() -> anyhow::Result<()> {
     } else if args.demo {
         engine.execute("scenario.demo", &serde_json::Value::Null)?;
     }
+    if let Some(minutes) = args.minutes {
+        engine.minutes = minutes;
+    }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
         let scene = build_scene(&scenario, 0.0, args.width, args.height);
@@ -56,6 +63,9 @@ fn main() -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut app = StkApp::new(shared);
+    if let Some(zoom) = args.zoom {
+        app.set_zoom(zoom);
+    }
     if let Some(body) = args.body.as_deref() {
         app.set_central_body(match body.to_ascii_lowercase().as_str() {
             "moon" => stkcraft_render::CentralBody::Moon,

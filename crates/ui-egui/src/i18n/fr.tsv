@@ -1,0 +1,151 @@
+# STKCraft French interface catalog — UTF-8, tab-separated.
+# Columns: context<TAB>English source<TAB>French translation. Missing rows fall back to English.
+# Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
+	Play	Lire
+	Pause	Pause
+	Reset time	Réinitialiser le temps
+	3D Globe	Globe 3D
+	2D Map	Carte 2D
+	Reset camera	Réinitialiser la caméra
+	Frame selected	Cadrer la sélection
+	Zoom -	Zoom arrière
+	Objects	Objets
+	Sun · Solar System	Soleil · Système solaire
+	Zoom +	Zoom avant
+	Body	Corps central
+	Frame	Référentiel
+	Units	Unités
+	Time	Temps
+	Load	Charger
+	Language	Langue
+	Scenario tree	Arborescence du scénario
+	Properties	Propriétés
+	Legend	Légende
+	Access	Accès
+	Report	Rapport
+	Import STK .sc	Importer STK .sc
+	SPICE Kernels	Noyaux SPICE
+	AI Assistant	Assistant IA
+	Standards Library	Bibliothèque de normes
+	Knowledge	Connaissances
+	Skill details	Détails de la compétence
+	AI status	État de l'IA
+	Consent to send the question	Consentement pour envoyer la question
+	Ask	Demander
+	Answer	Réponse
+	Citations	Citations
+	Mount	Monter
+	Search	Rechercher
+	Get document	Obtenir le document
+	Search commands	Rechercher des commandes
+	No matching commands	Aucune commande correspondante
+	Close	Fermer
+	Status	Statut
+	Version	Version
+	Commit	Commit
+	Build date	Date de compilation
+	Profile	Profil
+	Target	Cible
+	Commands	Commandes
+	Ctrl+K command palette	Palette de commandes Ctrl+K
+	File	Fichier
+	Edit	Édition
+	View	Affichage
+	Scenario	Scénario
+	Tools	Outils
+	Help	Aide
+	New	Nouveau
+	Open…	Ouvrir…
+	Save As…	Enregistrer sous…
+	Create	Créer
+	Cancel	Annuler
+	Discard	Abandonner
+	Save	Enregistrer
+	Import	Importer
+	Rename	Renommer
+	Undo	Annuler
+	Satellites	Satellites
+	Satellite	Satellite
+	Facility	Installation
+	Sensor	Capteur
+	Inclination	Inclinaison
+	RAAN	RAAN
+	Eccentricity	Excentricité
+	Period	Période
+	Semi-major axis	Demi-grand axe
+	Radius	Rayon
+	Propagator	Propagateur
+	HPOP: not configured	HPOP : non configuré
+	Selected	Sélectionné
+	Visible	Visible
+	Hidden	Masqué
+	Facilities	Installations
+	Targets	Cibles
+	Sensors	Capteurs
+	Select an object in the tree or legend	Sélectionnez un objet dans l'arborescence ou la légende
+	Clock	Horloge
+	Start	Début
+	Duration	Durée
+	Central body	Corps central
+	Display frame	Référentiel d'affichage
+	Time format	Format de l'heure
+	Policy	Politique
+	Drag to orbit · right-drag to pan · scroll to zoom	Glisser pour tourner · glisser à droite pour déplacer · molette pour zoomer
+	Galaxy	Galaxie
+	Solar System	Système solaire
+	Star	Étoile
+	Planets	Planètes
+	Dwarf planets	Planètes naines
+	Moons	Lunes
+	approx	env.
+	Space mission analysis, open and native	Analyse de missions spatiales, ouverte et native
+	Recent projects	Projets récents
+	Capabilities	Fonctionnalités
+	(none)	(aucun)
+	CCSDS-first navigation data	Données de navigation CCSDS
+	SPICE kernels and ephemerides	Noyaux et éphémérides SPICE
+	Access and coverage analysis	Analyse d'accès et de couverture
+	Local, private AI assistance	Assistance IA locale et privée
+	Add	Ajouter
+	Start a blank mission scenario	Démarrer un scénario de mission vide
+	Open an existing .stkcraft project	Ouvrir un projet .stkcraft existant
+	Explore a ready-made demo scenario	Explorer un scénario de démonstration
+	Nothing selected	Aucune sélection
+	Redo	Rétablir
+	Delete	Supprimer
+	Show	Afficher
+	Hide	Masquer
+	Welcome to STKCraft	Bienvenue dans STKCraft
+	Create a new scenario, open a project, or load the sample.	Créez un scénario, ouvrez un projet ou chargez l'exemple.
+	Load sample	Charger l'exemple
+	Unsaved changes	Modifications non enregistrées
+	Save before continuing?	Enregistrer avant de continuer ?
+	Unsaved	Non enregistré
+	Saved	Enregistré
+	Keyboard shortcuts	Raccourcis clavier
+	Scenario properties	Propriétés du scénario
+	New satellite	Nouveau satellite
+	New facility	Nouvelle installation
+	New target	Nouvelle cible
+	New sensor	Nouveau capteur
+	Name	Nom
+	Latitude	Latitude
+	Longitude	Longitude
+	Height	Hauteur
+	TLE line 1	Ligne 1 du TLE
+	TLE line 2	Ligne 2 du TLE
+	Parent	Parent
+	Half angle	Demi-angle
+	Azimuth	Azimut
+	Elevation	Élévation
+	Create object	Créer un objet
+	Rename object	Renommer l'objet
+	New Scenario	Nouveau scénario
+	Open Scenario…	Ouvrir un scénario…
+	Save Scenario	Enregistrer le scénario
+	Save Scenario As…	Enregistrer le scénario sous…
+	Export PNG	Exporter en PNG
+	Command palette	Palette de commandes
+	No scenario	Aucun scénario
+	About	À propos
+	Enter a command id or label	Saisissez l'id ou le libellé de la commande

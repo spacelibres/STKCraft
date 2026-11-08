@@ -1,0 +1,152 @@
+# STKCraft English interface catalog — UTF-8, tab-separated.
+# The English source string is the lookup key; this file is the source of truth for translatable strings.
+# Columns: context<TAB>English source<TAB>English (identity). Context is empty for ordinary labels.
+# Keep command IDs, keywords, product names and user data untranslated.
+	Play	Play
+	Pause	Pause
+	Reset time	Reset time
+	3D Globe	3D Globe
+	2D Map	2D Map
+	Reset camera	Reset camera
+	Frame selected	Frame selected
+	Zoom -	Zoom -
+	Objects	Objects
+	Sun · Solar System	Sun · Solar System
+	Zoom +	Zoom +
+	Body	Body
+	Frame	Frame
+	Units	Units
+	Time	Time
+	Load	Load
+	Language	Language
+	Scenario tree	Scenario tree
+	Properties	Properties
+	Legend	Legend
+	Access	Access
+	Report	Report
+	Import STK .sc	Import STK .sc
+	SPICE Kernels	SPICE Kernels
+	AI Assistant	AI Assistant
+	Standards Library	Standards Library
+	Knowledge	Knowledge
+	Skill details	Skill details
+	AI status	AI status
+	Consent to send the question	Consent to send the question
+	Ask	Ask
+	Answer	Answer
+	Citations	Citations
+	Mount	Mount
+	Search	Search
+	Get document	Get document
+	Search commands	Search commands
+	No matching commands	No matching commands
+	Close	Close
+	Status	Status
+	Version	Version
+	Commit	Commit
+	Build date	Build date
+	Profile	Profile
+	Target	Target
+	Commands	Commands
+	Ctrl+K command palette	Ctrl+K command palette
+	File	File
+	Edit	Edit
+	View	View
+	Scenario	Scenario
+	Tools	Tools
+	Help	Help
+	New	New
+	Open…	Open…
+	Save As…	Save As…
+	Create	Create
+	Cancel	Cancel
+	Discard	Discard
+	Save	Save
+	Import	Import
+	Rename	Rename
+	Undo	Undo
+	Satellites	Satellites
+	Satellite	Satellite
+	Facility	Facility
+	Sensor	Sensor
+	Inclination	Inclination
+	RAAN	RAAN
+	Eccentricity	Eccentricity
+	Period	Period
+	Semi-major axis	Semi-major axis
+	Radius	Radius
+	Propagator	Propagator
+	HPOP: not configured	HPOP: not configured
+	Selected	Selected
+	Visible	Visible
+	Hidden	Hidden
+	Facilities	Facilities
+	Targets	Targets
+	Sensors	Sensors
+	Select an object in the tree or legend	Select an object in the tree or legend
+	Clock	Clock
+	Start	Start
+	Duration	Duration
+	Central body	Central body
+	Display frame	Display frame
+	Time format	Time format
+	Policy	Policy
+	Drag to orbit · right-drag to pan · scroll to zoom	Drag to orbit · right-drag to pan · scroll to zoom
+	Galaxy	Galaxy
+	Solar System	Solar System
+	Star	Star
+	Planets	Planets
+	Dwarf planets	Dwarf planets
+	Moons	Moons
+	approx	approx
+	Space mission analysis, open and native	Space mission analysis, open and native
+	Recent projects	Recent projects
+	Capabilities	Capabilities
+	(none)	(none)
+	CCSDS-first navigation data	CCSDS-first navigation data
+	SPICE kernels and ephemerides	SPICE kernels and ephemerides
+	Access and coverage analysis	Access and coverage analysis
+	Local, private AI assistance	Local, private AI assistance
+	Add	Add
+	Start a blank mission scenario	Start a blank mission scenario
+	Open an existing .stkcraft project	Open an existing .stkcraft project
+	Explore a ready-made demo scenario	Explore a ready-made demo scenario
+	Nothing selected	Nothing selected
+	Redo	Redo
+	Delete	Delete
+	Show	Show
+	Hide	Hide
+	Welcome to STKCraft	Welcome to STKCraft
+	Create a new scenario, open a project, or load the sample.	Create a new scenario, open a project, or load the sample.
+	Load sample	Load sample
+	Unsaved changes	Unsaved changes
+	Save before continuing?	Save before continuing?
+	Unsaved	Unsaved
+	Saved	Saved
+	Keyboard shortcuts	Keyboard shortcuts
+	Scenario properties	Scenario properties
+	New satellite	New satellite
+	New facility	New facility
+	New target	New target
+	New sensor	New sensor
+	Name	Name
+	Latitude	Latitude
+	Longitude	Longitude
+	Height	Height
+	TLE line 1	TLE line 1
+	TLE line 2	TLE line 2
+	Parent	Parent
+	Half angle	Half angle
+	Azimuth	Azimuth
+	Elevation	Elevation
+	Create object	Create object
+	Rename object	Rename object
+	New Scenario	New Scenario
+	Open Scenario…	Open Scenario…
+	Save Scenario	Save Scenario
+	Save Scenario As…	Save Scenario As…
+	Export PNG	Export PNG
+	Command palette	Command palette
+	No scenario	No scenario
+	About	About
+	Enter a command id or label	Enter a command id or label

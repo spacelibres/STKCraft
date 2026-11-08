@@ -1,0 +1,151 @@
+# STKCraft Russian interface catalog — UTF-8, tab-separated.
+# Columns: context<TAB>English source<TAB>Russian translation. Missing rows fall back to English.
+# Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
+	Play	Воспроизвести
+	Pause	Пауза
+	Reset time	Сбросить время
+	3D Globe	3D-глобус
+	2D Map	2D-карта
+	Reset camera	Сбросить камеру
+	Frame selected	Вписать выбранное
+	Zoom -	Уменьшить
+	Objects	Объекты
+	Sun · Solar System	Солнце · Солнечная система
+	Zoom +	Увеличить
+	Body	Тело
+	Frame	Система координат
+	Units	Единицы
+	Time	Время
+	Load	Загрузить
+	Language	Язык
+	Scenario tree	Дерево сценария
+	Properties	Свойства
+	Legend	Легенда
+	Access	Доступ
+	Report	Отчёт
+	Import STK .sc	Импорт STK .sc
+	SPICE Kernels	Ядра SPICE
+	AI Assistant	AI-ассистент
+	Standards Library	Библиотека стандартов
+	Knowledge	Знания
+	Skill details	Подробности навыка
+	AI status	Состояние ИИ
+	Consent to send the question	Согласие на отправку вопроса
+	Ask	Спросить
+	Answer	Ответ
+	Citations	Цитаты
+	Mount	Подключить
+	Search	Поиск
+	Get document	Получить документ
+	Search commands	Поиск команд
+	No matching commands	Нет подходящих команд
+	Close	Закрыть
+	Status	Статус
+	Version	Версия
+	Commit	Коммит
+	Build date	Дата сборки
+	Profile	Профиль
+	Target	Цель
+	Commands	Команды
+	Ctrl+K command palette	Ctrl+K — палитра команд
+	File	Файл
+	Edit	Правка
+	View	Вид
+	Scenario	Сценарий
+	Tools	Инструменты
+	Help	Справка
+	New	Создать
+	Open…	Открыть…
+	Save As…	Сохранить как…
+	Create	Создать
+	Cancel	Отмена
+	Discard	Отменить изменения
+	Save	Сохранить
+	Import	Импорт
+	Rename	Переименовать
+	Undo	Отменить
+	Satellites	Спутники
+	Satellite	Спутник
+	Facility	Объект
+	Sensor	Датчик
+	Inclination	Наклонение
+	RAAN	RAAN
+	Eccentricity	Эксцентриситет
+	Period	Период
+	Semi-major axis	Большая полуось
+	Radius	Радиус
+	Propagator	Пропагатор
+	HPOP: not configured	HPOP: не настроен
+	Selected	Выбрано
+	Visible	Видимый
+	Hidden	Скрытый
+	Facilities	Объекты
+	Targets	Цели
+	Sensors	Датчики
+	Select an object in the tree or legend	Выберите объект в дереве или легенде
+	Clock	Часы
+	Start	Начало
+	Duration	Длительность
+	Central body	Центральное тело
+	Display frame	Система отображения
+	Time format	Формат времени
+	Policy	Политика
+	Drag to orbit · right-drag to pan · scroll to zoom	Перетаскивание — вращение · правая кнопка — сдвиг · колесо — масштаб
+	Galaxy	Галактика
+	Solar System	Солнечная система
+	Star	Звезда
+	Planets	Планеты
+	Dwarf planets	Карликовые планеты
+	Moons	Спутники
+	approx	прибл.
+	Space mission analysis, open and native	Анализ космических миссий — открытый и нативный
+	Recent projects	Недавние проекты
+	Capabilities	Возможности
+	(none)	(нет)
+	CCSDS-first navigation data	Навигационные данные на основе CCSDS
+	SPICE kernels and ephemerides	Ядра SPICE и эфемериды
+	Access and coverage analysis	Анализ доступа и покрытия
+	Local, private AI assistance	Локальная ИИ-помощь
+	Add	Добавить
+	Start a blank mission scenario	Создать пустой сценарий миссии
+	Open an existing .stkcraft project	Открыть существующий проект .stkcraft
+	Explore a ready-made demo scenario	Изучить готовый демонстрационный сценарий
+	Nothing selected	Ничего не выбрано
+	Redo	Повторить
+	Delete	Удалить
+	Show	Показать
+	Hide	Скрыть
+	Welcome to STKCraft	Добро пожаловать в STKCraft
+	Create a new scenario, open a project, or load the sample.	Создайте сценарий, откройте проект или загрузите пример.
+	Load sample	Загрузить пример
+	Unsaved changes	Несохранённые изменения
+	Save before continuing?	Сохранить перед продолжением?
+	Unsaved	Не сохранено
+	Saved	Сохранено
+	Keyboard shortcuts	Сочетания клавиш
+	Scenario properties	Свойства сценария
+	New satellite	Новый спутник
+	New facility	Новый объект
+	New target	Новая цель
+	New sensor	Новый датчик
+	Name	Имя
+	Latitude	Широта
+	Longitude	Долгота
+	Height	Высота
+	TLE line 1	Строка 1 TLE
+	TLE line 2	Строка 2 TLE
+	Parent	Родитель
+	Half angle	Половина угла
+	Azimuth	Азимут
+	Elevation	Угол места
+	Create object	Создать объект
+	Rename object	Переименовать объект
+	New Scenario	Новый сценарий
+	Open Scenario…	Открыть сценарий…
+	Save Scenario	Сохранить сценарий
+	Save Scenario As…	Сохранить сценарий как…
+	Export PNG	Экспорт PNG
+	Command palette	Палитра команд
+	No scenario	Нет сценария
+	About	О программе
+	Enter a command id or label	Введите id или название команды

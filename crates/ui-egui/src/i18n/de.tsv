@@ -1,0 +1,151 @@
+# STKCraft German interface catalog — UTF-8, tab-separated.
+# Columns: context<TAB>English source<TAB>German translation. Missing rows fall back to English.
+# Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
+	Play	Abspielen
+	Pause	Pause
+	Reset time	Zeit zurücksetzen
+	3D Globe	3D-Globus
+	2D Map	2D-Karte
+	Reset camera	Kamera zurücksetzen
+	Frame selected	Auswahl einpassen
+	Zoom -	Verkleinern
+	Objects	Objekte
+	Sun · Solar System	Sonne · Sonnensystem
+	Zoom +	Vergrößern
+	Body	Zentralkörper
+	Frame	Bezugssystem
+	Units	Einheiten
+	Time	Zeit
+	Load	Laden
+	Language	Sprache
+	Scenario tree	Szenariobaum
+	Properties	Eigenschaften
+	Legend	Legende
+	Access	Zugriff
+	Report	Bericht
+	Import STK .sc	STK .sc importieren
+	SPICE Kernels	SPICE-Kernel
+	AI Assistant	KI-Assistent
+	Standards Library	Normenbibliothek
+	Knowledge	Wissen
+	Skill details	Skill-Details
+	AI status	KI-Status
+	Consent to send the question	Einwilligung zum Senden der Frage
+	Ask	Fragen
+	Answer	Antwort
+	Citations	Quellenangaben
+	Mount	Einbinden
+	Search	Suchen
+	Get document	Dokument abrufen
+	Search commands	Befehle durchsuchen
+	No matching commands	Keine passenden Befehle
+	Close	Schließen
+	Status	Status
+	Version	Version
+	Commit	Commit
+	Build date	Build-Datum
+	Profile	Profil
+	Target	Ziel
+	Commands	Befehle
+	Ctrl+K command palette	Ctrl+K Befehlspalette
+	File	Datei
+	Edit	Bearbeiten
+	View	Ansicht
+	Scenario	Szenario
+	Tools	Werkzeuge
+	Help	Hilfe
+	New	Neu
+	Open…	Öffnen…
+	Save As…	Speichern unter…
+	Create	Erstellen
+	Cancel	Abbrechen
+	Discard	Verwerfen
+	Save	Speichern
+	Import	Importieren
+	Rename	Umbenennen
+	Undo	Rückgängig
+	Satellites	Satelliten
+	Satellite	Satellit
+	Facility	Einrichtung
+	Sensor	Sensor
+	Inclination	Bahnneigung
+	RAAN	RAAN
+	Eccentricity	Exzentrizität
+	Period	Periode
+	Semi-major axis	Große Halbachse
+	Radius	Radius
+	Propagator	Propagator
+	HPOP: not configured	HPOP: nicht konfiguriert
+	Selected	Ausgewählt
+	Visible	Sichtbar
+	Hidden	Verborgen
+	Facilities	Einrichtungen
+	Targets	Ziele
+	Sensors	Sensoren
+	Select an object in the tree or legend	Objekt im Baum oder in der Legende auswählen
+	Clock	Uhr
+	Start	Start
+	Duration	Dauer
+	Central body	Zentralkörper
+	Display frame	Anzeigebezugssystem
+	Time format	Zeitformat
+	Policy	Richtlinie
+	Drag to orbit · right-drag to pan · scroll to zoom	Ziehen zum Drehen · Rechtsziehen zum Verschieben · Scrollen zum Zoomen
+	Galaxy	Galaxie
+	Solar System	Sonnensystem
+	Star	Stern
+	Planets	Planeten
+	Dwarf planets	Zwergplaneten
+	Moons	Monde
+	approx	ca.
+	Space mission analysis, open and native	Weltraummissionsanalyse, offen und nativ
+	Recent projects	Letzte Projekte
+	Capabilities	Funktionen
+	(none)	(keine)
+	CCSDS-first navigation data	CCSDS-basierte Navigationsdaten
+	SPICE kernels and ephemerides	SPICE-Kernel und Ephemeriden
+	Access and coverage analysis	Zugriffs- und Abdeckungsanalyse
+	Local, private AI assistance	Lokale, private KI-Unterstützung
+	Add	Hinzufügen
+	Start a blank mission scenario	Ein leeres Missionsszenario starten
+	Open an existing .stkcraft project	Ein vorhandenes .stkcraft-Projekt öffnen
+	Explore a ready-made demo scenario	Ein fertiges Demo-Szenario erkunden
+	Nothing selected	Nichts ausgewählt
+	Redo	Wiederholen
+	Delete	Löschen
+	Show	Anzeigen
+	Hide	Ausblenden
+	Welcome to STKCraft	Willkommen bei STKCraft
+	Create a new scenario, open a project, or load the sample.	Neues Szenario erstellen, Projekt öffnen oder Beispiel laden.
+	Load sample	Beispiel laden
+	Unsaved changes	Ungespeicherte Änderungen
+	Save before continuing?	Vor dem Fortfahren speichern?
+	Unsaved	Ungespeichert
+	Saved	Gespeichert
+	Keyboard shortcuts	Tastenkürzel
+	Scenario properties	Szenarioeigenschaften
+	New satellite	Neuer Satellit
+	New facility	Neue Einrichtung
+	New target	Neues Ziel
+	New sensor	Neuer Sensor
+	Name	Name
+	Latitude	Breitengrad
+	Longitude	Längengrad
+	Height	Höhe
+	TLE line 1	TLE-Zeile 1
+	TLE line 2	TLE-Zeile 2
+	Parent	Übergeordnet
+	Half angle	Halbwinkel
+	Azimuth	Azimut
+	Elevation	Elevation
+	Create object	Objekt erstellen
+	Rename object	Objekt umbenennen
+	New Scenario	Neues Szenario
+	Open Scenario…	Szenario öffnen…
+	Save Scenario	Szenario speichern
+	Save Scenario As…	Szenario speichern unter…
+	Export PNG	PNG exportieren
+	Command palette	Befehlspalette
+	No scenario	Kein Szenario
+	About	Über
+	Enter a command id or label	Befehls-ID oder Bezeichnung eingeben

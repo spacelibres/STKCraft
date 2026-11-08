@@ -1,0 +1,151 @@
+# STKCraft Spanish interface catalog — UTF-8, tab-separated.
+# Columns: context<TAB>English source<TAB>Spanish translation. Missing rows fall back to English.
+# Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
+	Play	Reproducir
+	Pause	Pausa
+	Reset time	Restablecer tiempo
+	3D Globe	Globo 3D
+	2D Map	Mapa 2D
+	Reset camera	Restablecer cámara
+	Frame selected	Encuadrar selección
+	Zoom -	Reducir
+	Objects	Objetos
+	Sun · Solar System	Sol · Sistema solar
+	Zoom +	Ampliar
+	Body	Cuerpo
+	Frame	Sistema de referencia
+	Units	Unidades
+	Time	Tiempo
+	Load	Cargar
+	Language	Idioma
+	Scenario tree	Árbol de escenario
+	Properties	Propiedades
+	Legend	Leyenda
+	Access	Acceso
+	Report	Informe
+	Import STK .sc	Importar STK .sc
+	SPICE Kernels	Núcleos SPICE
+	AI Assistant	Asistente de IA
+	Standards Library	Biblioteca de estándares
+	Knowledge	Conocimiento
+	Skill details	Detalles de habilidad
+	AI status	Estado de la IA
+	Consent to send the question	Consentimiento para enviar la pregunta
+	Ask	Preguntar
+	Answer	Respuesta
+	Citations	Citas
+	Mount	Montar
+	Search	Buscar
+	Get document	Obtener documento
+	Search commands	Buscar comandos
+	No matching commands	No hay comandos coincidentes
+	Close	Cerrar
+	Status	Estado
+	Version	Versión
+	Commit	Commit
+	Build date	Fecha de compilación
+	Profile	Perfil
+	Target	Objetivo
+	Commands	Comandos
+	Ctrl+K command palette	Paleta de comandos Ctrl+K
+	File	Archivo
+	Edit	Editar
+	View	Vista
+	Scenario	Escenario
+	Tools	Herramientas
+	Help	Ayuda
+	New	Nuevo
+	Open…	Abrir…
+	Save As…	Guardar como…
+	Create	Crear
+	Cancel	Cancelar
+	Discard	Descartar
+	Save	Guardar
+	Import	Importar
+	Rename	Cambiar nombre
+	Undo	Deshacer
+	Satellites	Satélites
+	Satellite	Satélite
+	Facility	Instalación
+	Sensor	Sensor
+	Inclination	Inclinación
+	RAAN	RAAN
+	Eccentricity	Excentricidad
+	Period	Período
+	Semi-major axis	Semieje mayor
+	Radius	Radio
+	Propagator	Propagador
+	HPOP: not configured	HPOP: no configurado
+	Selected	Seleccionado
+	Visible	Visible
+	Hidden	Oculto
+	Facilities	Instalaciones
+	Targets	Objetivos
+	Sensors	Sensores
+	Select an object in the tree or legend	Seleccione un objeto en el árbol o la leyenda
+	Clock	Reloj
+	Start	Inicio
+	Duration	Duración
+	Central body	Cuerpo central
+	Display frame	Sistema de referencia mostrado
+	Time format	Formato de hora
+	Policy	Política
+	Drag to orbit · right-drag to pan · scroll to zoom	Arrastrar para girar · arrastrar con el botón derecho para desplazar · rueda para ampliar
+	Galaxy	Galaxia
+	Solar System	Sistema solar
+	Star	Estrella
+	Planets	Planetas
+	Dwarf planets	Planetas enanos
+	Moons	Lunas
+	approx	aprox.
+	Space mission analysis, open and native	Análisis de misiones espaciales, abierto y nativo
+	Recent projects	Proyectos recientes
+	Capabilities	Capacidades
+	(none)	(ninguno)
+	CCSDS-first navigation data	Datos de navegación basados en CCSDS
+	SPICE kernels and ephemerides	Núcleos y efemérides SPICE
+	Access and coverage analysis	Análisis de acceso y cobertura
+	Local, private AI assistance	Asistencia de IA local y privada
+	Add	Añadir
+	Start a blank mission scenario	Iniciar un escenario de misión en blanco
+	Open an existing .stkcraft project	Abrir un proyecto .stkcraft existente
+	Explore a ready-made demo scenario	Explorar un escenario de demostración
+	Nothing selected	Nada seleccionado
+	Redo	Rehacer
+	Delete	Eliminar
+	Show	Mostrar
+	Hide	Ocultar
+	Welcome to STKCraft	Bienvenido a STKCraft
+	Create a new scenario, open a project, or load the sample.	Cree un nuevo escenario, abra un proyecto o cargue el ejemplo.
+	Load sample	Cargar ejemplo
+	Unsaved changes	Cambios sin guardar
+	Save before continuing?	¿Guardar antes de continuar?
+	Unsaved	Sin guardar
+	Saved	Guardado
+	Keyboard shortcuts	Atajos de teclado
+	Scenario properties	Propiedades del escenario
+	New satellite	Nuevo satélite
+	New facility	Nueva instalación
+	New target	Nuevo objetivo
+	New sensor	Nuevo sensor
+	Name	Nombre
+	Latitude	Latitud
+	Longitude	Longitud
+	Height	Altura
+	TLE line 1	Línea 1 del TLE
+	TLE line 2	Línea 2 del TLE
+	Parent	Padre
+	Half angle	Semiángulo
+	Azimuth	Acimut
+	Elevation	Elevación
+	Create object	Crear objeto
+	Rename object	Cambiar nombre del objeto
+	New Scenario	Nuevo escenario
+	Open Scenario…	Abrir escenario…
+	Save Scenario	Guardar escenario
+	Save Scenario As…	Guardar escenario como…
+	Export PNG	Exportar PNG
+	Command palette	Paleta de comandos
+	No scenario	Sin escenario
+	About	Acerca de
+	Enter a command id or label	Introduzca el id o la etiqueta del comando

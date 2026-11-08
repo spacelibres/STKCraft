@@ -1,0 +1,151 @@
+# STKCraft 简体中文界面词表 — UTF-8，制表符分隔。
+# 第一列为上下文（普通标签为空），第二列是英文原文（查找键），第三列是译文。
+# 不翻译命令 ID、关键字、产品名与用户数据；缺失键在显示时回退英文。
+	Play	播放
+	Pause	暂停
+	Reset time	重置时间
+	3D Globe	3D 地球
+	2D Map	2D 地图
+	Reset camera	重置相机
+	Frame selected	聚焦选中
+	Zoom -	缩小
+	Objects	对象
+	Sun · Solar System	太阳 · 太阳系
+	Zoom +	放大
+	Body	中心天体
+	Frame	显示帧
+	Units	单位
+	Time	时间
+	Load	加载
+	Language	语言
+	Scenario tree	场景树
+	Properties	属性
+	Legend	图例
+	Access	可见性
+	Report	报告
+	Import STK .sc	导入 STK .sc
+	SPICE Kernels	SPICE 内核
+	AI Assistant	AI 助手
+	Standards Library	资料库
+	Knowledge	知识库
+	Skill details	技能详情
+	AI status	AI 状态
+	Consent to send the question	同意发送问题
+	Ask	提问
+	Answer	回答
+	Citations	引用
+	Mount	挂载
+	Search	搜索
+	Get document	获取文档
+	Search commands	搜索命令
+	No matching commands	没有匹配的命令
+	Close	关闭
+	Status	状态
+	Version	版本
+	Commit	提交
+	Build date	构建日期
+	Profile	构建配置
+	Target	目标平台
+	Commands	命令数
+	Ctrl+K command palette	Ctrl+K 命令面板
+	File	文件
+	Edit	编辑
+	View	视图
+	Scenario	场景
+	Tools	工具
+	Help	帮助
+	New	新建
+	Open…	打开…
+	Save As…	另存为…
+	Create	创建
+	Cancel	取消
+	Discard	放弃
+	Save	保存
+	Import	导入
+	Rename	重命名
+	Undo	撤销
+	Satellites	卫星
+	Satellite	卫星
+	Facility	设施
+	Sensor	传感器
+	Inclination	倾角
+	RAAN	升交点赤经
+	Eccentricity	偏心率
+	Period	周期
+	Semi-major axis	半长轴
+	Radius	半径
+	Propagator	传播器
+	HPOP: not configured	HPOP：未配置
+	Selected	已选
+	Visible	可见
+	Hidden	已隐藏
+	Facilities	设施
+	Targets	目标
+	Sensors	传感器
+	Select an object in the tree or legend	在场景树或图例中选择对象
+	Clock	时钟
+	Start	开始
+	Duration	时长
+	Central body	中心天体
+	Display frame	显示帧
+	Time format	时间格式
+	Policy	策略
+	Drag to orbit · right-drag to pan · scroll to zoom	拖拽旋转 · 右键平移 · 滚轮缩放
+	Galaxy	银河
+	Solar System	太阳系
+	Star	恒星
+	Planets	行星
+	Dwarf planets	矮行星
+	Moons	卫星
+	approx	近似
+	Space mission analysis, open and native	开放、原生的空间任务分析
+	Recent projects	最近项目
+	Capabilities	能力
+	(none)	（无）
+	CCSDS-first navigation data	CCSDS 优先的导航数据
+	SPICE kernels and ephemerides	SPICE 内核与星历
+	Access and coverage analysis	可见性与覆盖分析
+	Local, private AI assistance	本地私有 AI 助手
+	Add	添加
+	Start a blank mission scenario	创建空白任务场景
+	Open an existing .stkcraft project	打开已有 .stkcraft 工程
+	Explore a ready-made demo scenario	载入预置演示场景
+	Nothing selected	未选择对象
+	Redo	重做
+	Delete	删除
+	Show	显示
+	Hide	隐藏
+	Welcome to STKCraft	欢迎使用 STKCraft
+	Create a new scenario, open a project, or load the sample.	新建场景、打开工程，或载入示例。
+	Load sample	载入示例
+	Unsaved changes	未保存的更改
+	Save before continuing?	继续前是否保存？
+	Unsaved	未保存
+	Saved	已保存
+	Keyboard shortcuts	快捷键
+	Scenario properties	场景属性
+	New satellite	新建卫星
+	New facility	新建设施
+	New target	新建目标
+	New sensor	新建传感器
+	Name	名称
+	Latitude	纬度
+	Longitude	经度
+	Height	高度
+	TLE line 1	TLE 第 1 行
+	TLE line 2	TLE 第 2 行
+	Parent	父对象
+	Half angle	半角
+	Azimuth	方位角
+	Elevation	俯仰角
+	Create object	创建对象
+	Rename object	重命名对象
+	New Scenario	新建场景
+	Open Scenario…	打开场景…
+	Save Scenario	保存场景
+	Save Scenario As…	场景另存为…
+	Export PNG	导出 PNG
+	Command palette	命令面板
+	No scenario	无场景
+	About	关于
+	Enter a command id or label	输入命令 id 或名称

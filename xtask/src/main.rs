@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use stkcraft_ai::Message;
+
 type Result<T> = std::result::Result<T, String>;
 
 const CRATE_LEVELS: &[(&str, u32)] = &[
@@ -50,12 +52,13 @@ fn run() -> Result<()> {
             let args: Vec<String> = std::env::args().skip(2).collect();
             knowledge(&args)
         }
+        "i18n" => i18n(&args),
         "mathlib" => mathlib(&args),
         "docs" => docs(),
         "lean" => lean(),
         "parity" | "wasm" | "skills" => Err(format!("{command} is not available yet (planned)")),
         _ => {
-            println!("xtask ci|fmt|clippy|test|layers|assets|version|mathlib [--check|--write-docs]");
+            println!("xtask ci|fmt|clippy|test|layers|assets|version|mathlib [--check|--write-docs]|i18n [de es fr ja ko ru ...]");
             Ok(())
         }
     }
@@ -277,4 +280,166 @@ fn version() -> Result<()> {
         }
     }
     Err("workspace version not found".to_string())
+}
+
+/// Fill missing rows in the UI language catalogs using DeepSeek. English strings in en.tsv are the
+/// lookup keys; every other catalog is a display-time TSV. No runtime translation happens here.
+fn i18n(args: &[String]) -> Result<()> {
+    use std::time::Duration;
+    use stkcraft_ai::{AiConfig, HttpProvider, Provider};
+
+    const LANGS: &[(&str, &str)] = &[("de", "German"), ("es", "Spanish"), ("fr", "French"), ("ja", "Japanese"), ("ko", "Korean"), ("ru", "Russian")];
+    let root = repo_root();
+    let dir = root.join("crates/ui-egui/src/i18n");
+    let en_path = dir.join("en.tsv");
+    let en_text = fs::read_to_string(&en_path).map_err(|e| format!("{}: {e}", en_path.display()))?;
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in en_text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let columns: Vec<&str> = line.split('\t').collect();
+        let Some([context, source, _translation]) = columns.get(..3) else { continue };
+        if context.is_empty() && !source.is_empty() && seen.insert((*source).to_string()) {
+            entries.push(((*context).to_string(), (*source).to_string()));
+        }
+    }
+    if entries.is_empty() {
+        return Err(format!("{} has no entries", en_path.display()));
+    }
+    let targets: Vec<(&str, &str)> =
+        if args.is_empty() { LANGS.to_vec() } else { LANGS.iter().copied().filter(|(code, _)| args.iter().any(|arg| arg == code)).collect() };
+    if targets.is_empty() {
+        return Err(format!("no known language catalog in {:?}", args));
+    }
+    let api_key = std::env::var("DEEPSEEK_API_KEY").ok().filter(|key| !key.trim().is_empty());
+    for (code, name) in targets {
+        let path = dir.join(format!("{code}.tsv"));
+        let mut existing = read_catalog(&path);
+        let missing: Vec<String> = entries
+            .iter()
+            .filter(|(_, source)| existing.get(source).is_none_or(|value| value.trim().is_empty()))
+            .map(|(_, source)| source.clone())
+            .collect();
+        if missing.is_empty() {
+            println!("i18n: {code} is complete");
+            continue;
+        }
+        let Some(key) = api_key.as_deref() else {
+            return Err(format!(
+                "DEEPSEEK_API_KEY is missing; cannot translate {} missing string(s) for {code}. Set it and rerun cargo xtask i18n.",
+                missing.len()
+            ));
+        };
+        let mut translated = 0usize;
+        for chunk in missing.chunks(32) {
+            let messages = translation_messages(name, code, chunk);
+            let config = AiConfig { enabled: true, ..AiConfig::default() };
+            let provider = HttpProvider::new(&config, key.to_string(), Duration::from_secs(90))
+                .map_err(|error| format!("DeepSeek provider for {code}: {error}"))?;
+            let reply = provider.chat(std::slice::from_ref(&messages)).map_err(|error| format!("DeepSeek request for {code}: {error}"))?;
+            for (source, translation) in chunk.iter().zip(parse_translations(&reply, chunk.len())) {
+                if let Some(translation) = translation {
+                    existing.insert(source.clone(), translation);
+                    translated += 1;
+                }
+            }
+        }
+        let mut written = 0usize;
+        let mut out = format!(
+            "# STKCraft {name} interface catalog — UTF-8, tab-separated.\n# Columns: context<TAB>English source<TAB>{name} translation. Missing rows fall back to English.\n# Generated/updated by cargo xtask i18n; review translations before release.\n"
+        );
+        for (_, source) in &entries {
+            if let Some(value) = existing.get(source) {
+                if !value.trim().is_empty() {
+                    out.push_str(&format!("\t{source}\t{value}\n"));
+                    written += 1;
+                }
+            }
+        }
+        fs::write(&path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("i18n: {code} {written} translated rows; {translated} new responses");
+    }
+    Ok(())
+}
+
+fn read_catalog(path: &std::path::Path) -> std::collections::HashMap<String, String> {
+    let mut entries = std::collections::HashMap::new();
+    let Ok(text) = fs::read_to_string(path) else {
+        return entries;
+    };
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let columns: Vec<&str> = line.split('\t').collect();
+        if let [context, source, value] = columns.as_slice() {
+            if context.is_empty() && !source.is_empty() && !value.is_empty() {
+                entries.insert((*source).to_string(), (*value).to_string());
+            }
+        }
+    }
+    entries
+}
+
+fn translation_messages(language: &str, code: &str, sources: &[String]) -> Message {
+    let mut prompt = format!(
+        "Translate these STKCraft desktop user-interface strings into {language} ({code}).\n         Keep placeholders such as {{n}}, product names (STKCraft, SPICE, CCSDS, STK, TLE, HPOP) and command IDs unchanged.\n         Return exactly one line per input in the form <index>\\t<translation>, with no commentary.\n"
+    );
+    for (index, source) in sources.iter().enumerate() {
+        prompt.push_str(&format!("{}\t{source}\n", index + 1));
+    }
+    Message { role: "user".to_string(), content: prompt }
+}
+
+/// Parse numbered model output into one translation slot per input index.
+fn parse_translations(reply: &str, expected: usize) -> Vec<Option<String>> {
+    let mut translations = vec![None; expected];
+    for line in reply.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (index, translation) = match line.split_once('\t') {
+            Some(parts) => parts,
+            None => {
+                let Some((head, tail)) = line.split_once(char::is_whitespace) else { continue };
+                (head, tail)
+            }
+        };
+        if let Ok(index) = index.trim().trim_matches('.').parse::<usize>() {
+            if index >= 1 && index <= expected {
+                let slot = &mut translations[index - 1];
+                if slot.is_none() && !translation.trim().is_empty() {
+                    *slot = Some(translation.trim().to_string());
+                }
+            }
+        }
+    }
+    translations
+}
+
+#[cfg(test)]
+mod i18n_tests {
+    use super::*;
+
+    #[test]
+    fn numbered_reply_parses_into_translation_slots() {
+        let slots = parse_translations("1\tHallo\n2. Tschüss\nnot a row\n3\t", 3);
+        assert_eq!(slots[0].as_deref(), Some("Hallo"));
+        assert_eq!(slots[1].as_deref(), Some("Tschüss"));
+        assert!(slots[2].is_none());
+    }
+
+    #[test]
+    fn english_catalog_is_present_and_deduplicated() {
+        let path = repo_root().join("crates/ui-egui/src/i18n/en.tsv");
+        let catalog = read_catalog(&path);
+        assert!(catalog.len() > 100);
+        assert!(catalog.contains_key("Play"));
+        assert_eq!(catalog.get("Cancel").map(String::as_str), Some("Cancel"));
+    }
 }

@@ -1,0 +1,151 @@
+# STKCraft Korean interface catalog — UTF-8, tab-separated.
+# Columns: context<TAB>English source<TAB>Korean translation. Missing rows fall back to English.
+# Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
+	Play	재생
+	Pause	일시정지
+	Reset time	시간 초기화
+	3D Globe	3D 지구본
+	2D Map	2D 지도
+	Reset camera	카메라 초기화
+	Frame selected	선택 항목 맞춤
+	Zoom -	축소
+	Objects	객체
+	Sun · Solar System	태양 · 태양계
+	Zoom +	확대
+	Body	중심 천체
+	Frame	기준계
+	Units	단위
+	Time	시간
+	Load	불러오기
+	Language	언어
+	Scenario tree	시나리오 트리
+	Properties	속성
+	Legend	범례
+	Access	접근
+	Report	보고서
+	Import STK .sc	STK .sc 가져오기
+	SPICE Kernels	SPICE 커널
+	AI Assistant	AI 어시스턴트
+	Standards Library	표준 라이브러리
+	Knowledge	지식
+	Skill details	스킬 세부 정보
+	AI status	AI 상태
+	Consent to send the question	질문 전송 동의
+	Ask	질문
+	Answer	답변
+	Citations	인용
+	Mount	마운트
+	Search	검색
+	Get document	문서 가져오기
+	Search commands	명령 검색
+	No matching commands	일치하는 명령 없음
+	Close	닫기
+	Status	상태
+	Version	버전
+	Commit	커밋
+	Build date	빌드 날짜
+	Profile	프로필
+	Target	대상
+	Commands	명령
+	Ctrl+K command palette	Ctrl+K 명령 팔레트
+	File	파일
+	Edit	편집
+	View	보기
+	Scenario	시나리오
+	Tools	도구
+	Help	도움말
+	New	새로 만들기
+	Open…	열기…
+	Save As…	다른 이름으로 저장…
+	Create	만들기
+	Cancel	취소
+	Discard	버리기
+	Save	저장
+	Import	가져오기
+	Rename	이름 바꾸기
+	Undo	실행 취소
+	Satellites	위성
+	Satellite	위성
+	Facility	시설
+	Sensor	센서
+	Inclination	궤도 경사각
+	RAAN	RAAN
+	Eccentricity	이심률
+	Period	주기
+	Semi-major axis	장반경
+	Radius	반지름
+	Propagator	전파기
+	HPOP: not configured	HPOP: 구성되지 않음
+	Selected	선택됨
+	Visible	표시
+	Hidden	숨김
+	Facilities	시설
+	Targets	대상
+	Sensors	센서
+	Select an object in the tree or legend	트리 또는 범례에서 객체를 선택하세요
+	Clock	시계
+	Start	시작
+	Duration	기간
+	Central body	중심 천체
+	Display frame	표시 기준계
+	Time format	시간 형식
+	Policy	정책
+	Drag to orbit · right-drag to pan · scroll to zoom	드래그하여 회전 · 오른쪽 드래그로 이동 · 스크롤로 확대/축소
+	Galaxy	은하
+	Solar System	태양계
+	Star	항성
+	Planets	행성
+	Dwarf planets	왜행성
+	Moons	위성
+	approx	약
+	Space mission analysis, open and native	개방형 네이티브 우주 임무 분석
+	Recent projects	최근 프로젝트
+	Capabilities	기능
+	(none)	(없음)
+	CCSDS-first navigation data	CCSDS 기반 항법 데이터
+	SPICE kernels and ephemerides	SPICE 커널 및 천체력
+	Access and coverage analysis	접근 및 커버리지 분석
+	Local, private AI assistance	로컬·비공개 AI 지원
+	Add	추가
+	Start a blank mission scenario	빈 임무 시나리오 시작
+	Open an existing .stkcraft project	기존 .stkcraft 프로젝트 열기
+	Explore a ready-made demo scenario	준비된 데모 시나리오 둘러보기
+	Nothing selected	선택된 항목 없음
+	Redo	다시 실행
+	Delete	삭제
+	Show	표시
+	Hide	숨기기
+	Welcome to STKCraft	STKCraft에 오신 것을 환영합니다
+	Create a new scenario, open a project, or load the sample.	새 시나리오를 만들거나 프로젝트를 열거나 샘플을 불러오세요.
+	Load sample	샘플 불러오기
+	Unsaved changes	저장되지 않은 변경 사항
+	Save before continuing?	계속하기 전에 저장하시겠습니까?
+	Unsaved	저장 안 됨
+	Saved	저장됨
+	Keyboard shortcuts	키보드 단축키
+	Scenario properties	시나리오 속성
+	New satellite	새 위성
+	New facility	새 시설
+	New target	새 대상
+	New sensor	새 센서
+	Name	이름
+	Latitude	위도
+	Longitude	경도
+	Height	고도
+	TLE line 1	TLE 1행
+	TLE line 2	TLE 2행
+	Parent	상위
+	Half angle	반각
+	Azimuth	방위각
+	Elevation	고도각
+	Create object	객체 만들기
+	Rename object	객체 이름 바꾸기
+	New Scenario	새 시나리오
+	Open Scenario…	시나리오 열기…
+	Save Scenario	시나리오 저장
+	Save Scenario As…	시나리오 다른 이름으로 저장…
+	Export PNG	PNG 내보내기
+	Command palette	명령 팔레트
+	No scenario	시나리오 없음
+	About	정보
+	Enter a command id or label	명령 id 또는 레이블 입력

@@ -1,0 +1,151 @@
+# STKCraft Japanese interface catalog — UTF-8, tab-separated.
+# Columns: context<TAB>English source<TAB>Japanese translation. Missing rows fall back to English.
+# Reviewed manually; technical identifiers, shortcuts and product names are untranslated.
+	Play	再生
+	Pause	一時停止
+	Reset time	時刻をリセット
+	3D Globe	3D 地球儀
+	2D Map	2D マップ
+	Reset camera	カメラをリセット
+	Frame selected	選択をフィット
+	Zoom -	縮小
+	Objects	オブジェクト
+	Sun · Solar System	太陽 · 太陽系
+	Zoom +	拡大
+	Body	中心天体
+	Frame	基準系
+	Units	単位
+	Time	時間
+	Load	読み込み
+	Language	言語
+	Scenario tree	シナリオツリー
+	Properties	プロパティ
+	Legend	凡例
+	Access	アクセス
+	Report	レポート
+	Import STK .sc	STK .sc の読み込み
+	SPICE Kernels	SPICE カーネル
+	AI Assistant	AI アシスタント
+	Standards Library	標準ライブラリ
+	Knowledge	ナレッジ
+	Skill details	スキル詳細
+	AI status	AI 状態
+	Consent to send the question	質問の送信に同意
+	Ask	質問
+	Answer	回答
+	Citations	引用
+	Mount	マウント
+	Search	検索
+	Get document	ドキュメントを取得
+	Search commands	コマンドを検索
+	No matching commands	一致するコマンドなし
+	Close	閉じる
+	Status	状態
+	Version	バージョン
+	Commit	コミット
+	Build date	ビルド日
+	Profile	プロファイル
+	Target	ターゲット
+	Commands	コマンド
+	Ctrl+K command palette	Ctrl+K コマンドパレット
+	File	ファイル
+	Edit	編集
+	View	表示
+	Scenario	シナリオ
+	Tools	ツール
+	Help	ヘルプ
+	New	新規
+	Open…	開く…
+	Save As…	名前を付けて保存…
+	Create	作成
+	Cancel	キャンセル
+	Discard	破棄
+	Save	保存
+	Import	読み込み
+	Rename	名前を変更
+	Undo	元に戻す
+	Satellites	衛星
+	Satellite	衛星
+	Facility	施設
+	Sensor	センサー
+	Inclination	軌道傾斜角
+	RAAN	RAAN
+	Eccentricity	離心率
+	Period	周期
+	Semi-major axis	長半径
+	Radius	半径
+	Propagator	伝播器
+	HPOP: not configured	HPOP: 未設定
+	Selected	選択中
+	Visible	表示
+	Hidden	非表示
+	Facilities	施設
+	Targets	ターゲット
+	Sensors	センサー
+	Select an object in the tree or legend	ツリーまたは凡例でオブジェクトを選択
+	Clock	時計
+	Start	開始
+	Duration	期間
+	Central body	中心天体
+	Display frame	表示基準系
+	Time format	時刻形式
+	Policy	ポリシー
+	Drag to orbit · right-drag to pan · scroll to zoom	ドラッグで回転 · 右ドラッグで移動 · スクロールでズーム
+	Galaxy	銀河
+	Solar System	太陽系
+	Star	恒星
+	Planets	惑星
+	Dwarf planets	準惑星
+	Moons	衛星
+	approx	約
+	Space mission analysis, open and native	オープンでネイティブな宇宙ミッション解析
+	Recent projects	最近のプロジェクト
+	Capabilities	機能
+	(none)	（なし）
+	CCSDS-first navigation data	CCSDS 準拠の航法データ
+	SPICE kernels and ephemerides	SPICE カーネルと暦
+	Access and coverage analysis	アクセスとカバレッジ解析
+	Local, private AI assistance	ローカルでプライベートな AI 支援
+	Add	追加
+	Start a blank mission scenario	空のミッションシナリオを開始
+	Open an existing .stkcraft project	既存の .stkcraft プロジェクトを開く
+	Explore a ready-made demo scenario	デモシナリオを試す
+	Nothing selected	選択なし
+	Redo	やり直す
+	Delete	削除
+	Show	表示
+	Hide	非表示
+	Welcome to STKCraft	STKCraft へようこそ
+	Create a new scenario, open a project, or load the sample.	新しいシナリオの作成、プロジェクトを開く、サンプルの読み込みができます。
+	Load sample	サンプルを読み込む
+	Unsaved changes	未保存の変更
+	Save before continuing?	続行する前に保存しますか？
+	Unsaved	未保存
+	Saved	保存済み
+	Keyboard shortcuts	キーボードショートカット
+	Scenario properties	シナリオのプロパティ
+	New satellite	新しい衛星
+	New facility	新しい施設
+	New target	新しいターゲット
+	New sensor	新しいセンサー
+	Name	名前
+	Latitude	緯度
+	Longitude	経度
+	Height	高さ
+	TLE line 1	TLE 1 行目
+	TLE line 2	TLE 2 行目
+	Parent	親
+	Half angle	半角
+	Azimuth	方位角
+	Elevation	仰角
+	Create object	オブジェクトを作成
+	Rename object	オブジェクト名を変更
+	New Scenario	新しいシナリオ
+	Open Scenario…	シナリオを開く…
+	Save Scenario	シナリオを保存
+	Save Scenario As…	シナリオを名前を付けて保存…
+	Export PNG	PNG を書き出す
+	Command palette	コマンドパレット
+	No scenario	シナリオなし
+	About	バージョン情報
+	Enter a command id or label	コマンド ID またはラベルを入力
