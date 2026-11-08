@@ -1,0 +1,16 @@
+[package]
+name = "stkcraft-access"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+stkcraft-math.workspace = true
+stkcraft-time.workspace = true
+stkcraft-frames.workspace = true
+stkcraft-scenario.workspace = true
+thiserror.workspace = true

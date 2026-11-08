@@ -1,6 +1,6 @@
 # STKCraft roadmap
 
-**Stage: implementation（M3 轨道传播完成 2026-11-08；V0.1.0 范围与形式化边界已冻结）** · next: M4 设施/目标/传感器；
+**Stage: implementation（M4 设施/目标/传感器完成 2026-11-08；V0.1.0 范围与形式化边界已冻结）** · next: M5 访问；
 V0.1.0 核心系统 **≈ 1,260–1,950 agent-hours** 之外；当前实现为 0。
 
 > **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
@@ -134,6 +134,7 @@ STK 13.1.0 的界面语言以英文为主（公开资料未给出完整语言包
 
 | Date | Entry |
 |---|---|
+| 2026-11-08 | M4 完成：SensorFov cone/rect + Boresight fixed/tracking、Facility/Target elevationMask/color、schema v5 + v1–v4 迁移、sensor.set/facility.set/target.set/object.info、FOV/跟踪渲染与属性编辑、access crate 骨架（M5）；160+ 测试、xtask ci 通过。 |
 | 2026-11-08 | M3 完成：SGP4/SDP4 完整、TwoBody/J2/J4、HPOP EGM96 8x8+J3、阻力/光压/日月三体、RK4/RKF45、subpoint；schema v4、propagator.set/object.subpoint、UI 传播器选择与星下点；120+ 测试、xtask ci 通过。 |
 | 2026-11-08 | M2 完成：Frame/J2000/GCRF/ITRF/TOD/MOD/TEME/NED/ENU、IAU 2006/2000A 最小岁差章动、EOP 解析、日月/行星低阶星历；scenario/engine 天体/显示帧/EOP/object.state + schema v3 + v1/v2 迁移；UI 选择器、日月标记；100+ 测试、xtask ci 通过。 |
 | 2026-11-08 | M1 完成：时间 TT/GPS/TDB/格式/政策版本（修复 2027-05-20 冻结常量）、对象树 Satellite/Facility/Target/Sensor、单位与时间格式、undo/redo、.stkcraft v2 + v1 迁移、UI 分组树/属性/标记、控制通道与 CLI M1 测试；80+ 测试、xtask ci 通过。 |

@@ -7,7 +7,7 @@ use std::path::Path;
 use image::{Rgba, RgbaImage};
 use stkcraft_ephem::{Body as EphemBody, body_position_icrf};
 use stkcraft_math::Vec3;
-use stkcraft_scenario::{Propagator, Scenario};
+use stkcraft_scenario::{Boresight, Propagator, Scenario, SensorFov};
 use stkcraft_time::TaiSeconds;
 use thiserror::Error;
 
@@ -303,6 +303,34 @@ fn sensor_direction(lat_deg: f64, lon_deg: f64, az_deg: f64, el_deg: f64) -> Vec
     direction.normalized().unwrap_or(up)
 }
 
+fn perpendicular_basis(direction: Vec3) -> (Vec3, Vec3) {
+    let reference = if direction.z.abs() < 0.9 { Vec3::new(0.0, 0.0, 1.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+    let Some(u) = direction.cross(reference).normalized() else {
+        return (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+    };
+    let v = direction.cross(u).normalized().unwrap_or(Vec3::new(0.0, 1.0, 0.0));
+    (u, v)
+}
+
+fn target_subpoint(scenario: &Scenario, name: &str, minutes: f64) -> Option<(f64, f64)> {
+    if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == name) {
+        return Some((facility.lat_deg, facility.lon_deg));
+    }
+    if let Some(target) = scenario.targets.iter().find(|target| target.name == name) {
+        return Some((target.lat_deg, target.lon_deg));
+    }
+    satellite_subpoint(scenario, name, minutes).map(|(lat, lon, _)| (lat, lon))
+}
+
+fn initial_bearing_deg(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let (s1, c1) = lat1.to_radians().sin_cos();
+    let (s2, c2) = lat2.to_radians().sin_cos();
+    let dl = (lon2 - lon1).to_radians();
+    let y = dl.sin() * c2;
+    let x = c1 * s2 - s1 * c2 * dl.cos();
+    y.atan2(x).to_degrees().rem_euclid(360.0)
+}
+
 fn satellite_subpoint(scenario: &Scenario, name: &str, minutes: f64) -> Option<(f64, f64, Vec3)> {
     let state = scenario.object_state(name, stkcraft_frames::Frame::Ecef, minutes).ok()?;
     let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
@@ -325,37 +353,76 @@ fn sensor_fov_3d(
     let t = time_at(scenario, minutes);
     let facility = scenario.facilities.iter().find(|facility| facility.name == sensor.parent);
     let (lat, lon, origin_display) = if let Some(facility) = facility {
-        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes).or_else(|| {
-            let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
-            Some(display_from_ecef(ecef, frame, t))
-        }) else {
-            return;
-        };
+        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes) else { return };
         (facility.lat_deg, facility.lon_deg, origin)
     } else if let Some((lat, lon, _)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
-        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes) else {
-            return;
-        };
+        let Some(origin) = object_position(scenario, &sensor.parent, frame, minutes) else { return };
         (lat, lon, origin)
     } else {
         return;
     };
     let length = if facility.is_some() { 900.0 } else { 1500.0 };
-    let half = sensor.half_angle_deg.clamp(0.0, 90.0);
-    let steps = 8;
-    let mut arc = Vec::new();
-    for i in 0..=steps {
-        let az = sensor.az_deg - half + 2.0 * half * f64::from(i) / f64::from(steps);
-        let direction = display_from_ecef(sensor_direction(lat, lon, az, sensor.el_deg), frame, t);
-        let end = origin_display + direction * length;
-        let (x, y, _) = project(end, camera, width, height, scale);
-        arc.push((x, y));
-    }
-    scene.lines.push(Line { points: arc, color: sensor.color, width: 1.0 });
+    let direction = match &sensor.boresight {
+        Boresight::Fixed { az_deg, el_deg } => display_from_ecef(sensor_direction(lat, lon, *az_deg, *el_deg), frame, t),
+        Boresight::Tracking { target } => {
+            let Some(target_position) = object_position(scenario, target, frame, minutes) else { return };
+            let Some(direction) = (target_position - origin_display).normalized() else { return };
+            direction
+        }
+    };
+    let (u, v) = perpendicular_basis(direction);
     let (ox, oy, _) = project(origin_display, camera, width, height, scale);
     scene.points.push(Point { x: ox, y: oy, radius: 2.5, color: sensor.color });
     scene.labels.push(Label { x: ox + 6.0, y: oy + 8.0, text: sensor.name.clone(), color: sensor.color });
+    let (tx, ty, _) = project(origin_display + direction * length, camera, width, height, scale);
+    scene.lines.push(Line { points: vec![(ox, oy), (tx, ty)], color: sensor.color, width: 1.0 });
+    match &sensor.fov {
+        SensorFov::Cone { half_angle_deg } => {
+            let half = half_angle_deg.to_radians().clamp(0.0, std::f64::consts::FRAC_PI_2);
+            let (sh, ch) = half.sin_cos();
+            let steps = 16;
+            let mut arc = Vec::new();
+            for i in 0..=steps {
+                let angle = std::f64::consts::TAU * f64::from(i) / f64::from(steps);
+                let (sa, ca) = angle.sin_cos();
+                let edge = direction * ch + (u * ca + v * sa) * sh;
+                let (x, y, _) = project(origin_display + edge * length, camera, width, height, scale);
+                arc.push((x, y));
+            }
+            for i in [0, steps / 4, steps / 2, 3 * steps / 4] {
+                if let Some(target) = arc.get(i as usize) {
+                    scene.lines.push(Line {
+                        points: vec![(ox, oy), *target],
+                        color: [sensor.color[0] / 2, sensor.color[1] / 2, sensor.color[2] / 2],
+                        width: 1.0,
+                    });
+                }
+            }
+            scene.lines.push(Line { points: arc, color: sensor.color, width: 1.0 });
+        }
+        SensorFov::Rectangular { half_width_deg, half_height_deg } => {
+            let hw = half_width_deg.to_radians().clamp(0.0, 1.4).tan();
+            let hh = half_height_deg.to_radians().clamp(0.0, 1.4).tan();
+            let mut corners = Vec::new();
+            for (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let Some(corner) = (direction + u * (su * hw) + v * (sv * hh)).normalized() else { continue };
+                let (x, y, _) = project(origin_display + corner * length, camera, width, height, scale);
+                corners.push((x, y));
+            }
+            for corner in &corners {
+                scene.lines.push(Line { points: vec![(ox, oy), *corner], color: sensor.color, width: 1.0 });
+            }
+            if corners.len() == 4 {
+                let mut rectangle = corners.clone();
+                if let Some(first) = rectangle.clone().first().copied() {
+                    rectangle.push(first);
+                }
+                scene.lines.push(Line { points: rectangle, color: sensor.color, width: 1.0 });
+            }
+        }
+    }
 }
+
 #[allow(clippy::too_many_arguments)]
 fn ground_objects_3d(scene: &mut Scene, scenario: &Scenario, minutes: f64, camera: Camera, frame: DisplayFrame, width: u32, height: u32, scale: f64) {
     let t = time_at(scenario, minutes);
@@ -403,13 +470,24 @@ fn sensor_fov_2d(scene: &mut Scene, scenario: &Scenario, sensor: &stkcraft_scena
     } else {
         return;
     };
+    let bearing = match &sensor.boresight {
+        Boresight::Fixed { az_deg, .. } => *az_deg,
+        Boresight::Tracking { target } => {
+            let Some((target_lat, target_lon)) = target_subpoint(scenario, target, minutes) else { return };
+            initial_bearing_deg(lat_deg, lon_deg, target_lat, target_lon)
+        }
+    };
+    let half = match &sensor.fov {
+        SensorFov::Cone { half_angle_deg } => *half_angle_deg,
+        SensorFov::Rectangular { half_width_deg, .. } => *half_width_deg,
+    }
+    .clamp(0.0, 89.0);
+    let span = (half * 0.6).clamp(2.0, 25.0);
     let origin = map_position(lat_deg.to_radians(), lon_deg.to_radians(), width, height);
-    let half = sensor.half_angle_deg.clamp(0.0, 90.0);
-    let span = (half / 2.0).clamp(4.0, 14.0);
-    let steps = 8;
+    let steps = 12;
     let mut arc = Vec::new();
     for i in 0..=steps {
-        let az = sensor.az_deg - half + 2.0 * half * f64::from(i) / f64::from(steps);
+        let az = bearing - half + 2.0 * half * f64::from(i) / f64::from(steps);
         let (lat, lon) = destination(lat_deg.to_radians(), lon_deg.to_radians(), az, span);
         arc.push(map_position(lat, lon, width, height));
     }
@@ -838,6 +916,33 @@ mod tests {
         let scene = build_scene(&scenario, 0.0, 640, 480);
         assert!(scene.lines.len() > 10);
         assert!(scene.labels.iter().any(|label| label.text == "subpoint"));
+    }
+
+    #[test]
+    fn cone_rect_and_tracking_sensor_fovs_render() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("STATION", 28.5, -80.6, 0.02, None).unwrap();
+        scenario.add_target("TGT", 30.0, -81.0, 0.0, None).unwrap();
+        scenario
+            .add_sensor_with_fov("CONE", "STATION", SensorFov::Cone { half_angle_deg: 30.0 }, Boresight::Fixed { az_deg: 45.0, el_deg: 10.0 }, None)
+            .unwrap();
+        scenario
+            .add_sensor_with_fov(
+                "RECT",
+                "STATION",
+                SensorFov::Rectangular { half_width_deg: 20.0, half_height_deg: 10.0 },
+                Boresight::Tracking { target: "TGT".to_string() },
+                None,
+            )
+            .unwrap();
+        let scene = build_scene(&scenario, 0.0, 800, 600);
+        assert!(scene.labels.iter().any(|label| label.text == "CONE"));
+        assert!(scene.labels.iter().any(|label| label.text == "RECT"));
+        assert!(scene.lines.len() > 30);
+        let map = build_map(&scenario, 0.0, 800, 400);
+        assert!(map.labels.iter().any(|label| label.text == "CONE"));
+        assert!(map.labels.iter().any(|label| label.text == "RECT"));
+        assert!(map.lines.len() > 30);
     }
 
     #[test]

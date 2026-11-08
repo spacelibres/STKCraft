@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use stkcraft_scenario::{
-    CentralBody, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError,
-    TimeFormat,
+    Boresight, CentralBody, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator, SCENARIO_SCHEMA_VERSION, Scenario,
+    ScenarioError, SensorFov, TimeFormat,
 };
 use stkcraft_time::{TaiSeconds, utc_from_tai};
 use thiserror::Error;
@@ -87,6 +87,10 @@ impl Engine {
                 CommandSpec { id: "frame.set", label: "Set Display Frame", menu: "Tools", run: cmd_frame_set },
                 CommandSpec { id: "eop.set", label: "Set Earth Orientation", menu: "Tools", run: cmd_eop_set },
                 CommandSpec { id: "object.state", label: "Object State", menu: "Object", run: cmd_object_state },
+                CommandSpec { id: "object.info", label: "Object Info", menu: "Object", run: cmd_object_info },
+                CommandSpec { id: "sensor.set", label: "Set Sensor FOV", menu: "Object", run: cmd_sensor_set },
+                CommandSpec { id: "facility.set", label: "Set Facility", menu: "Object", run: cmd_facility_set },
+                CommandSpec { id: "target.set", label: "Set Target", menu: "Object", run: cmd_target_set },
                 CommandSpec { id: "object.subpoint", label: "Object Subpoint", menu: "Object", run: cmd_object_subpoint },
                 CommandSpec { id: "propagator.set", label: "Set Propagator", menu: "Satellite", run: cmd_propagator_set },
                 CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
@@ -168,6 +172,9 @@ fn is_history_mutation(id: &str) -> bool {
             | "frame.set"
             | "eop.set"
             | "propagator.set"
+            | "sensor.set"
+            | "facility.set"
+            | "target.set"
     )
 }
 
@@ -337,6 +344,59 @@ fn eop_json(eop: Option<Eop>) -> Value {
     }
 }
 
+fn fov_json(fov: &SensorFov) -> Value {
+    match fov {
+        SensorFov::Cone { half_angle_deg } => json!({"type": "cone", "halfAngleDeg": half_angle_deg}),
+        SensorFov::Rectangular { half_width_deg, half_height_deg } => {
+            json!({"type": "rect", "halfWidthDeg": half_width_deg, "halfHeightDeg": half_height_deg})
+        }
+    }
+}
+
+fn boresight_json(boresight: &Boresight) -> Value {
+    match boresight {
+        Boresight::Fixed { az_deg, el_deg } => json!({"mode": "fixed", "azDeg": az_deg, "elDeg": el_deg}),
+        Boresight::Tracking { target } => json!({"mode": "tracking", "target": target}),
+    }
+}
+
+fn fov_param(params: &Value) -> Result<SensorFov, EngineError> {
+    let kind = string_param(params, "fovType")?;
+    match kind.to_ascii_lowercase().as_str() {
+        "cone" => Ok(SensorFov::Cone { half_angle_deg: required_number(params, &["halfAngleDeg", "halfAngle"])? }),
+        "rect" | "rectangular" => Ok(SensorFov::Rectangular {
+            half_width_deg: required_number(params, &["halfWidthDeg", "halfWidth"])?,
+            half_height_deg: required_number(params, &["halfHeightDeg", "halfHeight"])?,
+        }),
+        _ => Err(invalid_params("fovType: expected cone or rect")),
+    }
+}
+
+fn boresight_param(params: &Value) -> Result<Boresight, EngineError> {
+    let mode = string_param(params, "boresight")?;
+    match mode.to_ascii_lowercase().as_str() {
+        "fixed" => Ok(Boresight::Fixed { az_deg: required_number(params, &["azDeg", "az"])?, el_deg: required_number(params, &["elDeg", "el"])? }),
+        "tracking" => Ok(Boresight::Tracking { target: string_param(params, "target")?.to_string() }),
+        _ => Err(invalid_params("boresight: expected fixed or tracking")),
+    }
+}
+
+fn color_param(params: &Value) -> Result<Option<[u8; 3]>, EngineError> {
+    let Some(value) = params.get("color") else {
+        return Ok(None);
+    };
+    let values = value.as_array().ok_or_else(|| invalid_params("color: expected three integers in [0, 255]"))?;
+    if values.len() != 3 {
+        return Err(invalid_params("color: expected three integers in [0, 255]"));
+    }
+    let mut color = [0_u8; 3];
+    for (index, value) in values.iter().enumerate() {
+        let number = value.as_u64().filter(|number| *number <= 255).ok_or_else(|| invalid_params("color: expected three integers in [0, 255]"))?;
+        color[index] = u8::try_from(number).map_err(|_| invalid_params("color: expected three integers in [0, 255]"))?;
+    }
+    Ok(Some(color))
+}
+
 fn tle_lines(params: &Value) -> Result<(&str, &str), EngineError> {
     if let Some(value) = params.get("tle") {
         let lines = value.as_array().ok_or_else(|| invalid_params("tle: expected an array of two strings"))?;
@@ -387,6 +447,7 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             value["lonDeg"] = json!(facility.lon_deg);
             value["heightKm"] = json!(facility.height_km);
             value["height"] = json!(unit.from_km(facility.height_km));
+            value["elevationMaskDeg"] = json!(facility.elevation_mask_deg);
             value["unit"] = json!(unit.symbol());
         }
         ObjectRef::Target(target) => {
@@ -394,10 +455,13 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             value["lonDeg"] = json!(target.lon_deg);
             value["heightKm"] = json!(target.height_km);
             value["height"] = json!(unit.from_km(target.height_km));
+            value["elevationMaskDeg"] = json!(target.elevation_mask_deg);
             value["unit"] = json!(unit.symbol());
         }
         ObjectRef::Sensor(sensor) => {
             value["parent"] = json!(sensor.parent);
+            value["fov"] = fov_json(&sensor.fov);
+            value["boresight"] = boresight_json(&sensor.boresight);
             value["halfAngleDeg"] = json!(sensor.half_angle_deg);
             value["azDeg"] = json!(sensor.az_deg);
             value["elDeg"] = json!(sensor.el_deg);
@@ -516,10 +580,17 @@ fn cmd_object_create_target(engine: &mut Engine, params: &Value) -> Result<Value
 fn cmd_object_create_sensor(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
     let parent = string_param(params, "parent")?;
-    let half = required_number(params, &["halfAngleDeg", "halfAngle"])?;
-    let az = required_number(params, &["azDeg", "az"])?;
-    let el = required_number(params, &["elDeg", "el"])?;
-    engine.require_scenario_mut()?.add_sensor(name, parent, half, az, el, None)?;
+    if params.get("fovType").is_some() || params.get("boresight").is_some() {
+        let fov = fov_param(params)?;
+        let boresight = boresight_param(params)?;
+        engine.require_scenario_mut()?.add_sensor_with_fov(name, parent, fov, boresight, None)?;
+    } else {
+        // M0-M3 compatibility: cone half-angle and fixed az/el.
+        let half = required_number(params, &["halfAngleDeg", "halfAngle"])?;
+        let az = required_number(params, &["azDeg", "az"])?;
+        let el = required_number(params, &["elDeg", "el"])?;
+        engine.require_scenario_mut()?.add_sensor(name, parent, half, az, el, None)?;
+    }
     let scenario = engine.require_scenario()?;
     let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
     Ok(object_json(object, scenario.display.length_unit))
@@ -716,6 +787,70 @@ fn cmd_propagator_set(engine: &mut Engine, params: &Value) -> Result<Value, Engi
         "propagator": satellite.propagator.as_str(),
         "hpop": match satellite.hpop { Some(options) => hpop_json(options), None => Value::Null },
     }))
+}
+
+fn cmd_object_info(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let scenario = engine.require_scenario()?;
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    Ok(object_json(object, scenario.display.length_unit))
+}
+
+fn cmd_sensor_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let scenario = engine.require_scenario()?;
+    let sensor = scenario
+        .sensors
+        .iter()
+        .find(|sensor| sensor.name == name)
+        .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    let fov = if params.get("fovType").is_some() { fov_param(params)? } else { sensor.fov.clone() };
+    let boresight = if params.get("boresight").is_some() { boresight_param(params)? } else { sensor.boresight.clone() };
+    if params.get("fovType").is_none() && params.get("boresight").is_none() {
+        return Err(invalid_params("sensor.set: expected fovType and/or boresight"));
+    }
+    engine.require_scenario_mut()?.set_sensor(name, fov, boresight)?;
+    let scenario = engine.require_scenario()?;
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    Ok(object_json(object, scenario.display.length_unit))
+}
+
+fn cmd_facility_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let scenario = engine.require_scenario()?;
+    let facility = scenario
+        .facilities
+        .iter()
+        .find(|facility| facility.name == name)
+        .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    let lat = optional_number(params, &["lat", "latDeg"], facility.lat_deg)?;
+    let lon = optional_number(params, &["lon", "lonDeg"], facility.lon_deg)?;
+    let height = optional_number(params, &["height", "heightKm"], facility.height_km)?;
+    let elevation_mask = optional_number(params, &["elevationMaskDeg", "elevationMask"], facility.elevation_mask_deg)?;
+    let color = color_param(params)?;
+    engine.require_scenario_mut()?.set_facility(name, lat, lon, height, elevation_mask, color)?;
+    let scenario = engine.require_scenario()?;
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    Ok(object_json(object, scenario.display.length_unit))
+}
+
+fn cmd_target_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let name = string_param(params, "name")?;
+    let scenario = engine.require_scenario()?;
+    let target = scenario
+        .targets
+        .iter()
+        .find(|target| target.name == name)
+        .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    let lat = optional_number(params, &["lat", "latDeg"], target.lat_deg)?;
+    let lon = optional_number(params, &["lon", "lonDeg"], target.lon_deg)?;
+    let height = optional_number(params, &["height", "heightKm"], target.height_km)?;
+    let elevation_mask = optional_number(params, &["elevationMaskDeg", "elevationMask"], target.elevation_mask_deg)?;
+    let color = color_param(params)?;
+    engine.require_scenario_mut()?.set_target(name, lat, lon, height, elevation_mask, color)?;
+    let scenario = engine.require_scenario()?;
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    Ok(object_json(object, scenario.display.length_unit))
 }
 
 fn cmd_units_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -990,7 +1125,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_load_then_v4_save() {
+    fn v1_load_then_v5_save() {
         let dir = temp_dir();
         let v1_path = dir.join("legacy.stkcraft");
         let v2_path = dir.join("migrated.stkcraft");
@@ -1004,9 +1139,9 @@ mod tests {
         assert_eq!(info.get("objectCount").and_then(Value::as_u64), Some(1));
         assert!(info.get("policyVersion").and_then(Value::as_u64).is_some());
         let saved = engine.execute("scenario.save", &json!({"path": v2_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
         let document: Value = serde_json::from_slice(&std::fs::read(&v2_path).unwrap()).unwrap();
-        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(4));
+        assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(5));
         assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(1));
         assert_eq!(document.get("policyId").and_then(Value::as_str), saved.get("policyId").and_then(Value::as_str));
         std::fs::remove_dir_all(dir).unwrap();
@@ -1046,7 +1181,7 @@ mod tests {
         std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-        let unknown_version = text.replace("\"schemaVersion\":4", "\"schemaVersion\":99");
+        let unknown_version = text.replace("\"schemaVersion\":5", "\"schemaVersion\":99");
         std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 
@@ -1173,14 +1308,14 @@ mod m2_tests {
     }
 
     #[test]
-    fn v2_load_migrates_to_v4_and_keeps_defaults() {
+    fn v2_load_migrates_to_v5_and_keeps_defaults() {
         let dir = temp_dir();
         let v3_path = dir.join("v3.stkcraft");
         let v2_path = dir.join("v2.stkcraft");
         let scenario = Scenario::sample();
         let v3 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
         let v2 = v3
-            .replace("\"schemaVersion\":4", "\"schemaVersion\":2")
+            .replace("\"schemaVersion\":5", "\"schemaVersion\":2")
             .replace("\"propagator\":\"sgp4\",", "")
             .replace("\"centralBody\":\"earth\",", "")
             .replace("\"displayFrame\":\"icrf\",", "")
@@ -1192,7 +1327,7 @@ mod m2_tests {
         assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("icrf"));
         assert!(info.get("eop").map(Value::is_null).unwrap_or(false));
         let saved = engine.execute("scenario.save", &json!({"path": v3_path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1342,14 +1477,14 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v4_round_trips_and_v3_migrates() {
+    fn schema_v5_round_trips_and_v3_migrates() {
         let dir = temp_dir();
         let path = dir.join("m3.stkcraft");
         let mut engine = sample();
         let name = satellite(&engine);
         engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 4, "stepSeconds": 45.0})).unwrap();
         let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
         let mut loaded = Engine::new();
         loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
         assert_eq!(
@@ -1434,5 +1569,144 @@ mod m3_config_tests {
         engine.execute("edit.undo", &Value::Null).unwrap();
         let after = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).and_then(|satellite| satellite.hpop);
         assert!(after.is_none());
+    }
+}
+
+#[cfg(test)]
+mod m4_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn sample() -> Engine {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        engine
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("stkcraft-engine-m4-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn object(engine: &mut Engine, name: &str) -> Value {
+        engine.execute("object.info", &json!({"name": name})).unwrap()
+    }
+
+    #[test]
+    fn facility_and_target_setters_and_info() {
+        let mut engine = sample();
+        engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+        let info = object(&mut engine, "FAC");
+        assert_eq!(info.get("kind").and_then(Value::as_str), Some("facility"));
+        assert_eq!(info.get("latDeg").and_then(Value::as_f64), Some(10.0));
+        assert_eq!(info.get("elevationMaskDeg").and_then(Value::as_f64), Some(0.0));
+
+        engine.execute("facility.set", &json!({"name": "FAC", "lat": 11.0, "elevationMaskDeg": 10.0, "color": [9, 8, 7]})).unwrap();
+        let info = object(&mut engine, "FAC");
+        assert_eq!(info.get("latDeg").and_then(Value::as_f64), Some(11.0));
+        assert_eq!(info.get("elevationMaskDeg").and_then(Value::as_f64), Some(10.0));
+        assert_eq!(info.get("color").and_then(Value::as_array).map(Vec::len), Some(3));
+        assert!(engine.execute("facility.set", &json!({"name": "FAC", "elevationMaskDeg": 91.0})).is_err());
+        assert!(engine.execute("facility.set", &json!({"name": "FAC", "color": [1, 2]})).is_err());
+        assert!(engine.execute("facility.set", &json!({"name": "FAC", "color": [1, 2, 300]})).is_err());
+
+        engine.execute("object.create.target", &json!({"name": "TGT", "lat": 1.0, "lon": 2.0, "height": 0.1})).unwrap();
+        engine.execute("target.set", &json!({"name": "TGT", "lon": 3.0, "elevationMaskDeg": 5.0})).unwrap();
+        let info = object(&mut engine, "TGT");
+        assert_eq!(info.get("lonDeg").and_then(Value::as_f64), Some(3.0));
+        assert_eq!(info.get("elevationMaskDeg").and_then(Value::as_f64), Some(5.0));
+    }
+
+    #[test]
+    fn sensor_set_fov_and_boresight() {
+        let mut engine = sample();
+        engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+        engine.execute("object.create.target", &json!({"name": "TGT", "lat": 1.0, "lon": 2.0, "height": 0.1})).unwrap();
+        engine
+            .execute(
+                "object.create.sensor",
+                &json!({"name": "SENSOR", "parent": "FAC", "fovType": "rect", "halfWidthDeg": 20.0, "halfHeightDeg": 10.0, "boresight": "tracking", "target": "TGT"}),
+            )
+            .unwrap();
+        let info = object(&mut engine, "SENSOR");
+        assert_eq!(info.get("kind").and_then(Value::as_str), Some("sensor"));
+        assert_eq!(info.get("fov").and_then(|fov| fov.get("type")).and_then(Value::as_str), Some("rect"));
+        assert_eq!(info.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("tracking"));
+        assert_eq!(info.get("halfAngleDeg").and_then(Value::as_f64), Some(20.0));
+
+        engine
+            .execute(
+                "sensor.set",
+                &json!({"name": "SENSOR", "fovType": "cone", "halfAngleDeg": 30.0, "boresight": "fixed", "azDeg": 45.0, "elDeg": 10.0}),
+            )
+            .unwrap();
+        let info = object(&mut engine, "SENSOR");
+        assert_eq!(info.get("fov").and_then(|fov| fov.get("type")).and_then(Value::as_str), Some("cone"));
+        assert_eq!(info.get("fov").and_then(|fov| fov.get("halfAngleDeg")).and_then(Value::as_f64), Some(30.0));
+        assert_eq!(info.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
+        assert_eq!(info.get("azDeg").and_then(Value::as_f64), Some(45.0));
+
+        assert!(engine.execute("sensor.set", &json!({"name": "SENSOR", "fovType": "rect", "halfWidthDeg": 1.0})).is_err());
+        assert!(engine.execute("sensor.set", &json!({"name": "SENSOR", "boresight": "tracking", "target": "NOPE"})).is_err());
+        assert!(engine.execute("sensor.set", &json!({"name": "SENSOR", "boresight": "tracking", "target": "SENSOR"})).is_err());
+        assert!(engine.execute("sensor.set", &json!({"name": "SENSOR"})).is_err());
+        assert!(engine.execute("sensor.set", &json!({"name": "NOPE", "fovType": "cone", "halfAngleDeg": 10.0})).is_err());
+    }
+
+    #[test]
+    fn sensor_set_is_undoable() {
+        let mut engine = sample();
+        engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        engine
+            .execute("object.create.sensor", &json!({"name": "SENSOR", "parent": "FAC", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}))
+            .unwrap();
+        engine.execute("sensor.set", &json!({"name": "SENSOR", "fovType": "cone", "halfAngleDeg": 30.0})).unwrap();
+        assert_eq!(object(&mut engine, "SENSOR").get("halfAngleDeg").and_then(Value::as_f64), Some(30.0));
+        engine.execute("edit.undo", &Value::Null).unwrap();
+        assert_eq!(object(&mut engine, "SENSOR").get("halfAngleDeg").and_then(Value::as_f64), Some(10.0));
+    }
+
+    #[test]
+    fn v4_legacy_sensor_migrates_to_v5() {
+        let dir = temp_dir();
+        let path = dir.join("v5.stkcraft");
+        let v4_path = dir.join("v4.stkcraft");
+        let mut engine = sample();
+        engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        engine
+            .execute("object.create.sensor", &json!({"name": "SENSOR", "parent": "FAC", "halfAngleDeg": 25.0, "azDeg": 10.0, "elDeg": 5.0}))
+            .unwrap();
+        engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
+        let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value["schemaVersion"] = json!(4);
+        for object in value["objects"].as_array_mut().unwrap() {
+            if object.get("kind").and_then(Value::as_str) == Some("sensor") {
+                object["halfAngleDeg"] = json!(25.0);
+                object["azDeg"] = json!(10.0);
+                object["elDeg"] = json!(5.0);
+                if let Some(map) = object.as_object_mut() {
+                    map.remove("fov");
+                    map.remove("boresight");
+                }
+            }
+            if let Some(map) = object.as_object_mut() {
+                map.remove("elevationMaskDeg");
+            }
+        }
+        std::fs::write(&v4_path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let mut loaded = Engine::new();
+        loaded.execute("scenario.load", &json!({"path": v4_path.display().to_string()})).unwrap();
+        let info = object(&mut loaded, "SENSOR");
+        assert_eq!(info.get("fov").and_then(|fov| fov.get("type")).and_then(Value::as_str), Some("cone"));
+        assert_eq!(info.get("fov").and_then(|fov| fov.get("halfAngleDeg")).and_then(Value::as_f64), Some(25.0));
+        assert_eq!(info.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
+        assert_eq!(info.get("azDeg").and_then(Value::as_f64), Some(10.0));
+        let saved = loaded.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

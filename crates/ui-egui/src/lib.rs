@@ -9,7 +9,7 @@ use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_render::{Camera, CentralBody, DisplayFrame, build_map, build_scene_in_frame, map_object_position, object_screen_position_in_frame};
-use stkcraft_scenario::{LengthUnit, ObjectKind, ObjectRef, Propagator, Scenario, TimeFormat};
+use stkcraft_scenario::{Boresight, LengthUnit, ObjectKind, ObjectRef, Propagator, Scenario, SensorFov, TimeFormat};
 use stkcraft_time::{format_julian_date, format_mjd, format_utc, format_utcg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -132,6 +132,48 @@ fn kind_color(kind: ObjectKind) -> [u8; 3] {
     }
 }
 
+#[derive(Clone, Debug)]
+pub enum PendingEdit {
+    Facility { name: String, lat: f64, lon: f64, height: f64, mask: f64 },
+    Target { name: String, lat: f64, lon: f64, height: f64, mask: f64 },
+    Sensor { name: String, rect: bool, half: f64, half_w: f64, half_h: f64, tracking: bool, target: String, az: f64, el: f64 },
+}
+
+#[derive(Clone, Debug)]
+pub struct EditBuffers {
+    lat: f64,
+    lon: f64,
+    height: f64,
+    mask: f64,
+    rect: bool,
+    half: f64,
+    half_w: f64,
+    half_h: f64,
+    tracking: bool,
+    target: String,
+    az: f64,
+    el: f64,
+}
+
+impl Default for EditBuffers {
+    fn default() -> Self {
+        Self {
+            lat: 0.0,
+            lon: 0.0,
+            height: 0.0,
+            mask: 0.0,
+            rect: false,
+            half: 30.0,
+            half_w: 20.0,
+            half_h: 10.0,
+            tracking: false,
+            target: String::new(),
+            az: 0.0,
+            el: 0.0,
+        }
+    }
+}
+
 pub struct StkApp {
     engine: Arc<Mutex<Engine>>,
     playing: bool,
@@ -148,6 +190,9 @@ pub struct StkApp {
     eop_summary: String,
     notes: Vec<String>,
     pending_propagator: Option<(String, Propagator)>,
+    edit: EditBuffers,
+    edit_for: Option<String>,
+    pending_edit: Option<PendingEdit>,
 }
 
 impl StkApp {
@@ -168,6 +213,9 @@ impl StkApp {
             eop_summary: "EOP: not available (M2 engine pending)".to_string(),
             notes: Vec::new(),
             pending_propagator: None,
+            edit: EditBuffers::default(),
+            edit_for: None,
+            pending_edit: None,
         }
     }
 
@@ -323,6 +371,44 @@ impl StkApp {
                 if frame.is_ok() { "ok" } else { "unavailable" },
                 if frame.is_ok() { "" } else { " (M2 engine pending)" }
             ),
+        };
+    }
+
+    fn apply_edit(&mut self, edit: PendingEdit) {
+        let (id, params) = match edit {
+            PendingEdit::Facility { name, lat, lon, height, mask } => {
+                ("facility.set", serde_json::json!({"name": name, "latDeg": lat, "lonDeg": lon, "heightKm": height, "elevationMaskDeg": mask}))
+            }
+            PendingEdit::Target { name, lat, lon, height, mask } => {
+                ("target.set", serde_json::json!({"name": name, "latDeg": lat, "lonDeg": lon, "heightKm": height, "elevationMaskDeg": mask}))
+            }
+            PendingEdit::Sensor { name, rect, half, half_w, half_h, tracking, target, az, el } => {
+                let mut params = serde_json::json!({"name": name});
+                if rect {
+                    params["fovType"] = serde_json::json!("rect");
+                    params["halfWidthDeg"] = serde_json::json!(half_w);
+                    params["halfHeightDeg"] = serde_json::json!(half_h);
+                } else {
+                    params["fovType"] = serde_json::json!("cone");
+                    params["halfAngleDeg"] = serde_json::json!(half);
+                }
+                if tracking {
+                    params["boresight"] = serde_json::json!("tracking");
+                    params["target"] = serde_json::json!(target);
+                } else {
+                    params["boresight"] = serde_json::json!("fixed");
+                    params["azDeg"] = serde_json::json!(az);
+                    params["elDeg"] = serde_json::json!(el);
+                }
+                ("sensor.set", params)
+            }
+        };
+        let Ok(mut engine) = self.engine.lock() else {
+            return;
+        };
+        self.status = match engine.execute(id, &params) {
+            Ok(_) => format!("Applied {id}"),
+            Err(err) => format!("{id} failed: {err}"),
         };
     }
 
@@ -493,6 +579,48 @@ impl StkApp {
         };
         ui.label(egui::RichText::new(format!("{}  ({})", object.name(), object.kind().as_str())).strong());
         ui.separator();
+        if self.edit_for.as_deref() != Some(object.name()) {
+            self.edit_for = Some(object.name().to_string());
+            match object {
+                ObjectRef::Facility(facility) => {
+                    self.edit.lat = facility.lat_deg;
+                    self.edit.lon = facility.lon_deg;
+                    self.edit.height = facility.height_km;
+                    self.edit.mask = facility.elevation_mask_deg;
+                }
+                ObjectRef::Target(target) => {
+                    self.edit.lat = target.lat_deg;
+                    self.edit.lon = target.lon_deg;
+                    self.edit.height = target.height_km;
+                    self.edit.mask = target.elevation_mask_deg;
+                }
+                ObjectRef::Sensor(sensor) => {
+                    match &sensor.fov {
+                        SensorFov::Cone { half_angle_deg } => {
+                            self.edit.rect = false;
+                            self.edit.half = *half_angle_deg;
+                        }
+                        SensorFov::Rectangular { half_width_deg, half_height_deg } => {
+                            self.edit.rect = true;
+                            self.edit.half_w = *half_width_deg;
+                            self.edit.half_h = *half_height_deg;
+                        }
+                    }
+                    match &sensor.boresight {
+                        Boresight::Fixed { az_deg, el_deg } => {
+                            self.edit.tracking = false;
+                            self.edit.az = *az_deg;
+                            self.edit.el = *el_deg;
+                        }
+                        Boresight::Tracking { target } => {
+                            self.edit.tracking = true;
+                            self.edit.target = target.clone();
+                        }
+                    }
+                }
+                ObjectRef::Satellite(_) => {}
+            }
+        }
         match object {
             ObjectRef::Satellite(satellite) => {
                 let orbit = satellite.orbit_summary();
@@ -525,20 +653,95 @@ impl StkApp {
                 };
             }
             ObjectRef::Facility(facility) => {
-                ui.label(format!("latitude: {:.4} deg", facility.lat_deg));
-                ui.label(format!("longitude: {:.4} deg", facility.lon_deg));
                 ui.label(format!("height: {}", format_length(scenario, facility.height_km)));
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.edit.lat).speed(0.001).prefix("lat ").suffix(" deg"));
+                    ui.add(egui::DragValue::new(&mut self.edit.lon).speed(0.001).prefix("lon ").suffix(" deg"));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.edit.height).speed(0.01).prefix("h ").suffix(" km"));
+                    ui.add(egui::DragValue::new(&mut self.edit.mask).speed(0.1).prefix("mask ").suffix(" deg"));
+                });
+                if ui.button("Apply facility").clicked() {
+                    self.pending_edit = Some(PendingEdit::Facility {
+                        name: facility.name.clone(),
+                        lat: self.edit.lat,
+                        lon: self.edit.lon,
+                        height: self.edit.height,
+                        mask: self.edit.mask,
+                    });
+                }
             }
             ObjectRef::Target(target) => {
-                ui.label(format!("latitude: {:.4} deg", target.lat_deg));
-                ui.label(format!("longitude: {:.4} deg", target.lon_deg));
                 ui.label(format!("height: {}", format_length(scenario, target.height_km)));
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.edit.lat).speed(0.001).prefix("lat ").suffix(" deg"));
+                    ui.add(egui::DragValue::new(&mut self.edit.lon).speed(0.001).prefix("lon ").suffix(" deg"));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.edit.height).speed(0.01).prefix("h ").suffix(" km"));
+                    ui.add(egui::DragValue::new(&mut self.edit.mask).speed(0.1).prefix("mask ").suffix(" deg"));
+                });
+                if ui.button("Apply target").clicked() {
+                    self.pending_edit = Some(PendingEdit::Target {
+                        name: target.name.clone(),
+                        lat: self.edit.lat,
+                        lon: self.edit.lon,
+                        height: self.edit.height,
+                        mask: self.edit.mask,
+                    });
+                }
             }
             ObjectRef::Sensor(sensor) => {
                 ui.label(format!("parent: {}", sensor.parent));
-                ui.label(format!("half angle: {:.3} deg", sensor.half_angle_deg));
-                ui.label(format!("azimuth: {:.3} deg", sensor.az_deg));
-                ui.label(format!("elevation: {:.3} deg", sensor.el_deg));
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.edit.rect, false, "Cone");
+                    ui.selectable_value(&mut self.edit.rect, true, "Rectangular");
+                });
+                if self.edit.rect {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut self.edit.half_w).speed(0.1).prefix("half width ").suffix(" deg"));
+                        ui.add(egui::DragValue::new(&mut self.edit.half_h).speed(0.1).prefix("half height ").suffix(" deg"));
+                    });
+                } else {
+                    ui.add(egui::DragValue::new(&mut self.edit.half).speed(0.1).prefix("half angle ").suffix(" deg"));
+                }
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.edit.tracking, false, "Fixed boresight");
+                    ui.selectable_value(&mut self.edit.tracking, true, "Tracking");
+                });
+                if self.edit.tracking {
+                    let targets: Vec<String> = scenario
+                        .satellites
+                        .iter()
+                        .map(|object| object.name.clone())
+                        .chain(scenario.facilities.iter().map(|object| object.name.clone()))
+                        .chain(scenario.targets.iter().map(|object| object.name.clone()))
+                        .collect();
+                    egui::ComboBox::from_id_salt("tracking-target").selected_text(self.edit.target.clone()).show_ui(ui, |ui| {
+                        for name in &targets {
+                            ui.selectable_value(&mut self.edit.target, name.clone(), name);
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut self.edit.az).speed(0.1).prefix("az ").suffix(" deg"));
+                        ui.add(egui::DragValue::new(&mut self.edit.el).speed(0.1).prefix("el ").suffix(" deg"));
+                    });
+                }
+                if ui.button("Apply sensor").clicked() {
+                    self.pending_edit = Some(PendingEdit::Sensor {
+                        name: sensor.name.clone(),
+                        rect: self.edit.rect,
+                        half: self.edit.half,
+                        half_w: self.edit.half_w,
+                        half_h: self.edit.half_h,
+                        tracking: self.edit.tracking,
+                        target: self.edit.target.clone(),
+                        az: self.edit.az,
+                        el: self.edit.el,
+                    });
+                }
             }
         }
         ui.separator();
@@ -776,6 +979,9 @@ impl StkApp {
             });
         });
 
+        if let Some(edit) = self.pending_edit.take() {
+            self.apply_edit(edit);
+        }
         if let Some((name, propagator)) = self.pending_propagator.take() {
             self.set_propagator(&name, propagator);
         }
@@ -925,6 +1131,49 @@ mod tests {
         let satellite = engine.scenario.as_ref().unwrap().satellite("ISS (ZARYA)").unwrap();
         assert_eq!(satellite.propagator, Propagator::Hpop);
         assert!(satellite.hpop.is_some());
+    }
+
+    #[test]
+    fn sensor_edit_updates_engine() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.apply_edit(PendingEdit::Sensor {
+            name: "STATION-SENSOR".to_string(),
+            rect: true,
+            half: 30.0,
+            half_w: 12.0,
+            half_h: 6.0,
+            tracking: true,
+            target: "TARGET-1".to_string(),
+            az: 0.0,
+            el: 0.0,
+        });
+        assert!(app.status.contains("sensor.set"), "{}", app.status);
+        let engine = shared.lock().unwrap();
+        let scenario = engine.scenario.as_ref().unwrap();
+        let sensor = scenario.sensors.iter().find(|sensor| sensor.name == "STATION-SENSOR").unwrap();
+        match sensor.fov {
+            SensorFov::Rectangular { half_width_deg, half_height_deg } => {
+                assert!((half_width_deg - 12.0).abs() < 1e-9);
+                assert!((half_height_deg - 6.0).abs() < 1e-9);
+            }
+            _ => panic!("expected rectangular fov"),
+        }
+        assert!(matches!(&sensor.boresight, Boresight::Tracking { target } if target == "TARGET-1"));
+    }
+
+    #[test]
+    fn facility_edit_updates_engine() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.apply_edit(PendingEdit::Facility { name: "STATION".to_string(), lat: 10.5, lon: 20.5, height: 0.5, mask: 5.0 });
+        assert!(app.status.contains("facility.set"), "{}", app.status);
+        let engine = shared.lock().unwrap();
+        let facility = engine.scenario.as_ref().unwrap().facilities.iter().find(|facility| facility.name == "STATION").unwrap();
+        assert!((facility.lat_deg - 10.5).abs() < 1e-12);
+        assert!((facility.elevation_mask_deg - 5.0).abs() < 1e-12);
     }
 
     #[test]

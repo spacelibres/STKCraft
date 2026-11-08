@@ -364,7 +364,7 @@ fn m1_undo_redo_sequence() {
 }
 
 #[test]
-fn m3_v4_save_load_roundtrip_and_policy() {
+fn m4_v5_save_load_roundtrip_and_policy() {
     let harness = start();
     let path = harness.dir.join("mission.stkcraft");
     let path_text = path.to_string_lossy().to_string();
@@ -393,12 +393,12 @@ fn m3_v4_save_load_roundtrip_and_policy() {
     let saved = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text})));
     assert_eq!(saved.get("ok").and_then(Value::as_bool), Some(true), "save: {saved}");
     let saved_result = saved.get("result").expect("save result");
-    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(4));
+    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(5));
     assert_eq!(saved_result.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert!(saved_result.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(4));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(5));
     assert_eq!(document.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert_eq!(document.get("display").and_then(|d| d.get("lengthUnit")).and_then(Value::as_str), Some("mi"));
     assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(5));
@@ -597,7 +597,7 @@ fn m2_body_frame_eop_and_object_state() {
 }
 
 #[test]
-fn m3_v4_save_load_and_v1_v2_v3_migrations() {
+fn m4_v5_save_load_and_v1_v2_v3_v4_migrations() {
     let harness = start();
     let path = harness.dir.join("m2.stkcraft");
     let path_text = path.to_string_lossy().to_string();
@@ -613,13 +613,13 @@ fn m3_v4_save_load_and_v1_v2_v3_migrations() {
     let response = client.send(&authed(&harness.token, 5, "scenario.save", json!({"path": path_text})));
 
     let saved = payload(&response).clone();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(4));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
     assert_eq!(saved.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(saved.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(saved.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(4));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(5));
     assert_eq!(document.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(document.get("displayFrame").and_then(Value::as_str), Some("ecef"));
 
@@ -706,6 +706,62 @@ fn m3_v4_save_load_and_v1_v2_v3_migrations() {
     assert_eq!(object_count(migrated), 1);
     let propagators = migrated.get("propagators").and_then(Value::as_array).expect("propagators");
     assert_eq!(propagators.first().and_then(|p| p.get("propagator")).and_then(Value::as_str), Some("sgp4"), "v3 migration defaults to SGP4");
+
+    // v4 (M3) fixture: propagator present, sensors only legacy cone/fixed fields, no FOV struct.
+    let v4 = json!({
+        "schemaVersion": 4,
+        "name": "legacy v4",
+        "epochTai": epoch_tai,
+        "startTai": epoch_tai,
+        "stopTai": epoch_tai + 86_400.0 * 7.0,
+        "policyId": policy_id,
+        "policyVersion": 1,
+        "centralBody": "earth",
+        "displayFrame": "icrf",
+        "display": {"lengthUnit": "km", "timeFormat": "iso"},
+        "objects": [
+            {
+                "kind": "satellite",
+                "name": "ISS (ZARYA)",
+                "color": [80, 200, 255],
+                "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"],
+                "propagator": "j2"
+            },
+            {
+                "kind": "facility",
+                "name": "STATION",
+                "color": [80, 200, 255],
+                "latDeg": 10.0,
+                "lonDeg": 20.0,
+                "heightKm": 0.5
+            },
+            {
+                "kind": "sensor",
+                "name": "SENSOR",
+                "color": [80, 200, 255],
+                "parent": "STATION",
+                "halfAngleDeg": 25.0,
+                "azDeg": 30.0,
+                "elDeg": 10.0
+            }
+        ]
+    });
+    let v4_path = harness.dir.join("legacy-v4.stkcraft");
+    std::fs::write(&v4_path, serde_json::to_vec(&v4).expect("v4 json")).expect("write v4");
+    let response = client.send(&authed(&harness.token, 12, "scenario.load", json!({"path": v4_path.to_string_lossy()})));
+    let migrated = payload(&response);
+    assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
+    assert_eq!(object_count(migrated), 3);
+    let propagators = migrated.get("propagators").and_then(Value::as_array).expect("propagators");
+    assert_eq!(propagators.first().and_then(|p| p.get("propagator")).and_then(Value::as_str), Some("j2"), "v4 keeps the propagator");
+    let response = client.send(&authed(&harness.token, 13, "object.list", Value::Null));
+    let list = payload(&response);
+    let sensor = object(list, "SENSOR").expect("migrated sensor");
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("cone"), "legacy halfAngle migrates to cone");
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("halfAngleDeg")).and_then(Value::as_f64), Some(25.0));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("azDeg")).and_then(Value::as_f64), Some(30.0));
+    assert_eq!(object(list, "STATION").and_then(|f| f.get("elevationMaskDeg")).and_then(Value::as_f64), Some(0.0));
 }
 
 #[test]
@@ -876,4 +932,222 @@ fn m3_errors_for_propagator_and_subpoint() {
     assert_eq!(missing_subpoint_name.get("ok").and_then(Value::as_bool), Some(false));
     let unknown_subpoint = client.send(&authed(&harness.token, 14, "object.subpoint", json!({"name": "NOPE"})));
     assert_eq!(unknown_subpoint.get("ok").and_then(Value::as_bool), Some(false));
+}
+
+#[test]
+fn m4_sensor_fov_boresight_facility_and_target() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
+    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
+    client.send(&authed(&harness.token, 3, "object.create.target", json!({"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1})));
+    let response = client.send(&authed(
+        &harness.token,
+        4,
+        "object.create.sensor",
+        json!({"name": "SENSOR-1", "parent": "STATION", "halfAngleDeg": 30.0, "azDeg": 10.0, "elDeg": 5.0}),
+    ));
+    let created = payload(&response);
+    assert_eq!(created.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("cone"));
+    assert_eq!(created.get("fov").and_then(|f| f.get("halfAngleDeg")).and_then(Value::as_f64), Some(30.0));
+    assert_eq!(created.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
+    assert_eq!(created.get("boresight").and_then(|b| b.get("azDeg")).and_then(Value::as_f64), Some(10.0));
+
+    // Rectangular FOV with tracking boresight.
+    let response = client.send(&authed(
+        &harness.token,
+        5,
+        "sensor.set",
+        json!({"name": "SENSOR-1", "fovType": "rect", "halfWidthDeg": 20.0, "halfHeightDeg": 10.0, "boresight": "tracking", "target": "ISS (ZARYA)"}),
+    ));
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "sensor.set: {response}");
+    let sensor = payload(&response);
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(20.0));
+    assert_eq!(sensor.get("halfAngleDeg").and_then(Value::as_f64), Some(20.0), "legacy mirror is the larger half-angle");
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("tracking"));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
+
+    // Only the boresight changes; the rectangular FOV stays.
+    let response =
+        client.send(&authed(&harness.token, 6, "sensor.set", json!({"name": "SENSOR-1", "boresight": "fixed", "azDeg": 40.0, "elDeg": -5.0})));
+    let sensor = payload(&response);
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("azDeg")).and_then(Value::as_f64), Some(40.0));
+
+    // Only the FOV changes; the fixed boresight stays.
+    let response = client.send(&authed(&harness.token, 7, "sensor.set", json!({"name": "SENSOR-1", "fovType": "cone", "halfAngleDeg": 5.0})));
+    let sensor = payload(&response);
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("cone"));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
+
+    // Facility properties and display-unit conversion.
+    let response = client.send(&authed(
+        &harness.token,
+        8,
+        "facility.set",
+        json!({"name": "STATION", "lat": 11.0, "lon": 21.0, "height": 1.2, "elevationMaskDeg": 15.0, "color": [1, 2, 3]}),
+    ));
+    let facility = payload(&response);
+    assert_eq!(facility.get("latDeg").and_then(Value::as_f64), Some(11.0));
+    assert_eq!(facility.get("lonDeg").and_then(Value::as_f64), Some(21.0));
+    assert_eq!(facility.get("heightKm").and_then(Value::as_f64), Some(1.2));
+    assert_eq!(facility.get("elevationMaskDeg").and_then(Value::as_f64), Some(15.0));
+    assert_eq!(facility.get("colorHex").and_then(Value::as_str), Some("#010203"));
+    client.send(&authed(&harness.token, 9, "units.set", json!({"lengthUnit": "mi"})));
+    let response = client.send(&authed(&harness.token, 10, "object.list", Value::Null));
+    let list = payload(&response);
+    let height = object(list, "STATION").and_then(|f| f.get("height")).and_then(Value::as_f64).expect("height mi");
+    assert!((height - 1.2 * 0.621_371_192_237_334).abs() < 1e-6, "height in mi: {height}");
+    assert_eq!(object(list, "STATION").and_then(|f| f.get("elevationMaskDeg")).and_then(Value::as_f64), Some(15.0));
+
+    // Target properties.
+    let response = client.send(&authed(&harness.token, 11, "target.set", json!({"name": "TARGET-1", "lat": -11.0, "elevationMaskDeg": 5.0})));
+    let target = payload(&response);
+    assert_eq!(target.get("latDeg").and_then(Value::as_f64), Some(-11.0));
+    assert_eq!(target.get("elevationMaskDeg").and_then(Value::as_f64), Some(5.0));
+
+    // object.info returns the same detail as object.list for one object.
+    let response = client.send(&authed(&harness.token, 12, "object.info", json!({"name": "SENSOR-1"})));
+    let info = payload(&response);
+    assert_eq!(info.get("kind").and_then(Value::as_str), Some("sensor"));
+    assert_eq!(info.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("cone"));
+    let response = client.send(&authed(&harness.token, 13, "object.info", json!({"name": "STATION"})));
+    assert_eq!(payload(&response).get("elevationMaskDeg").and_then(Value::as_f64), Some(15.0));
+
+    // Tracking a target creates a dependency: removing the target removes the sensor.
+    client.send(&authed(&harness.token, 14, "sensor.set", json!({"name": "SENSOR-1", "boresight": "tracking", "target": "TARGET-1"})));
+    let response = client.send(&authed(&harness.token, 15, "object.remove", json!({"name": "TARGET-1"})));
+    let removed = payload(&response);
+    let names = removed.get("removed").and_then(Value::as_array).expect("removed names");
+    assert!(names.iter().any(|name| name.as_str() == Some("TARGET-1")));
+    assert!(names.iter().any(|name| name.as_str() == Some("SENSOR-1")), "sensor tracking a removed target is removed too");
+    let response = client.send(&authed(&harness.token, 16, "object.list", Value::Null));
+    assert!(object(payload(&response), "SENSOR-1").is_none());
+
+    let response = client.send(&authed(&harness.token, 17, "object.info", json!({"name": "NOPE"})));
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false));
+}
+
+#[test]
+fn m4_v5_sensor_save_load_roundtrip() {
+    let harness = start();
+    let path = harness.dir.join("m4.stkcraft");
+    let path_text = path.to_string_lossy().to_string();
+    let mut client = Client::open(harness.server.port);
+    client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
+    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
+    client.send(&authed(
+        &harness.token,
+        3,
+        "object.create.sensor",
+        json!({"name": "SENSOR", "parent": "STATION", "halfAngleDeg": 20.0, "azDeg": 0.0, "elDeg": 0.0}),
+    ));
+    client.send(&authed(
+        &harness.token,
+        4,
+        "sensor.set",
+        json!({"name": "SENSOR", "fovType": "rect", "halfWidthDeg": 25.0, "halfHeightDeg": 15.0, "boresight": "tracking", "target": "ISS (ZARYA)"}),
+    ));
+    client.send(&authed(&harness.token, 5, "facility.set", json!({"name": "STATION", "elevationMaskDeg": 12.0, "color": [9, 8, 7]})));
+
+    let response = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text.clone()})));
+    let saved = payload(&response);
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(5));
+
+    let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(5));
+    let objects = document.get("objects").and_then(Value::as_array).expect("objects");
+    let sensor = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("SENSOR")).expect("saved sensor");
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(25.0));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("tracking"));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
+    let facility = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("STATION")).expect("saved facility");
+    assert_eq!(facility.get("elevationMaskDeg").and_then(Value::as_f64), Some(12.0));
+
+    let response = client.send(&authed(&harness.token, 7, "scenario.load", json!({"path": path_text})));
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "load: {response}");
+    let loaded = payload(&response);
+    assert_eq!(object_count(loaded), 4);
+    let response = client.send(&authed(&harness.token, 8, "object.list", Value::Null));
+    let list = payload(&response);
+    let sensor = object(list, "SENSOR").expect("loaded sensor");
+    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
+    assert_eq!(sensor.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
+    assert_eq!(object(list, "STATION").and_then(|f| f.get("elevationMaskDeg")).and_then(Value::as_f64), Some(12.0));
+}
+
+#[test]
+fn m4_errors_for_sensor_ground_and_info() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    for (index, (method, params)) in [
+        ("sensor.set", json!({"name": "S", "fovType": "cone", "halfAngleDeg": 10.0})),
+        ("facility.set", json!({"name": "F"})),
+        ("target.set", json!({"name": "T"})),
+        ("object.info", json!({"name": "X"})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let response = client.send(&authed(&harness.token, index as u64 + 1, method, params));
+        assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false), "{method} without scenario");
+        assert_eq!(response.get("error").and_then(|e| e.get("code")).and_then(Value::as_str), Some("command_failed"));
+    }
+    client.send(&authed(&harness.token, 10, "scenario.sample", Value::Null));
+    client.send(&authed(&harness.token, 11, "object.create.facility", json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    client.send(&authed(
+        &harness.token,
+        12,
+        "object.create.sensor",
+        json!({"name": "SENSOR", "parent": "STATION", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}),
+    ));
+
+    let empty = client.send(&authed(&harness.token, 20, "sensor.set", json!({"name": "SENSOR"})));
+    assert_eq!(empty.get("ok").and_then(Value::as_bool), Some(false));
+    let bad_type = client.send(&authed(&harness.token, 21, "sensor.set", json!({"name": "SENSOR", "fovType": "fan"})));
+    assert!(bad_type.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("fovType"));
+    let zero_cone = client.send(&authed(&harness.token, 22, "sensor.set", json!({"name": "SENSOR", "fovType": "cone", "halfAngleDeg": 0.0})));
+    assert!(zero_cone.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("halfAngleDeg"));
+    let wide_cone = client.send(&authed(&harness.token, 23, "sensor.set", json!({"name": "SENSOR", "fovType": "cone", "halfAngleDeg": 200.0})));
+    assert_eq!(wide_cone.get("ok").and_then(Value::as_bool), Some(false));
+    let wide_rect = client.send(&authed(
+        &harness.token,
+        24,
+        "sensor.set",
+        json!({"name": "SENSOR", "fovType": "rect", "halfWidthDeg": 200.0, "halfHeightDeg": 10.0}),
+    ));
+    assert_eq!(wide_rect.get("ok").and_then(Value::as_bool), Some(false));
+    let bad_boresight = client.send(&authed(&harness.token, 25, "sensor.set", json!({"name": "SENSOR", "boresight": "sun"})));
+    assert!(bad_boresight.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("boresight"));
+    let bad_az =
+        client.send(&authed(&harness.token, 26, "sensor.set", json!({"name": "SENSOR", "boresight": "fixed", "azDeg": 400.0, "elDeg": 0.0})));
+    assert!(bad_az.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("azDeg"));
+    let bad_el =
+        client.send(&authed(&harness.token, 27, "sensor.set", json!({"name": "SENSOR", "boresight": "fixed", "azDeg": 0.0, "elDeg": 100.0})));
+    assert!(bad_el.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("elDeg"));
+    let bad_target = client.send(&authed(&harness.token, 28, "sensor.set", json!({"name": "SENSOR", "boresight": "tracking", "target": "NOPE"})));
+    assert!(bad_target.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("unknown object"));
+    let self_target = client.send(&authed(&harness.token, 29, "sensor.set", json!({"name": "SENSOR", "boresight": "tracking", "target": "SENSOR"})));
+    assert!(self_target.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("parent"));
+    let unknown_sensor = client.send(&authed(&harness.token, 30, "sensor.set", json!({"name": "NOPE", "fovType": "cone", "halfAngleDeg": 5.0})));
+    assert_eq!(unknown_sensor.get("ok").and_then(Value::as_bool), Some(false));
+
+    let bad_lat = client.send(&authed(&harness.token, 31, "facility.set", json!({"name": "STATION", "lat": 91.0})));
+    assert!(bad_lat.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("latitude"));
+    let bad_lon = client.send(&authed(&harness.token, 32, "facility.set", json!({"name": "STATION", "lon": 181.0})));
+    assert_eq!(bad_lon.get("ok").and_then(Value::as_bool), Some(false));
+    let bad_height = client.send(&authed(&harness.token, 33, "facility.set", json!({"name": "STATION", "height": -5.0})));
+    assert_eq!(bad_height.get("ok").and_then(Value::as_bool), Some(false));
+    let bad_mask = client.send(&authed(&harness.token, 34, "facility.set", json!({"name": "STATION", "elevationMaskDeg": 91.0})));
+    assert!(bad_mask.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("elevationMaskDeg"));
+    let bad_color = client.send(&authed(&harness.token, 35, "facility.set", json!({"name": "STATION", "color": [300, 0, 0]})));
+    assert_eq!(bad_color.get("ok").and_then(Value::as_bool), Some(false));
+    let unknown_facility = client.send(&authed(&harness.token, 36, "facility.set", json!({"name": "NOPE"})));
+    assert_eq!(unknown_facility.get("ok").and_then(Value::as_bool), Some(false));
+    let bad_target_lat = client.send(&authed(&harness.token, 37, "target.set", json!({"name": "NOPE", "lat": 91.0})));
+    assert_eq!(bad_target_lat.get("ok").and_then(Value::as_bool), Some(false));
+    let empty_info = client.send(&authed(&harness.token, 38, "object.info", json!({})));
+    assert_eq!(empty_info.get("ok").and_then(Value::as_bool), Some(false));
 }

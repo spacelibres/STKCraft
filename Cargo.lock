@@ -1877,6 +1877,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "stkcraft-access"
+version = "0.1.0"
+dependencies = [
+ "stkcraft-frames",
+ "stkcraft-math",
+ "stkcraft-scenario",
+ "stkcraft-time",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "stkcraft-astro"
 version = "0.1.0"
 dependencies = [

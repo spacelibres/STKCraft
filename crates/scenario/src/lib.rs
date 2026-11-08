@@ -20,13 +20,15 @@ use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 use thiserror::Error;
 
 /// Current .stkcraft schema version. v1 (M0), v2 (M1) and v3 (M2) are migrated on load.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 4;
+pub const SCENARIO_SCHEMA_VERSION: u32 = 5;
 /// Schema version of the M0 file, accepted read-only and migrated to v3.
 pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 1;
 /// Schema version of the M1 file, accepted read-only and migrated to v4.
 pub const LEGACY_M1_SCENARIO_SCHEMA_VERSION: u32 = 2;
-/// Schema version of the M2 file, accepted read-only and migrated to v4.
+/// Schema version of the M2 file, accepted read-only and migrated to v5.
 pub const LEGACY_M2_SCENARIO_SCHEMA_VERSION: u32 = 3;
+/// Schema version of the M3 file, accepted read-only and migrated to v5.
+pub const LEGACY_M3_SCENARIO_SCHEMA_VERSION: u32 = 4;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -374,6 +376,7 @@ pub struct Facility {
     pub lat_deg: f64,
     pub lon_deg: f64,
     pub height_km: f64,
+    pub elevation_mask_deg: f64,
     pub color: [u8; 3],
 }
 
@@ -383,17 +386,89 @@ pub struct Target {
     pub lat_deg: f64,
     pub lon_deg: f64,
     pub height_km: f64,
+    pub elevation_mask_deg: f64,
     pub color: [u8; 3],
+}
+
+/// Sensor field of view. Angles are half-angles in degrees.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SensorFov {
+    Cone { half_angle_deg: f64 },
+    Rectangular { half_width_deg: f64, half_height_deg: f64 },
+}
+
+impl SensorFov {
+    pub fn shape(&self) -> &'static str {
+        match self {
+            Self::Cone { .. } => "cone",
+            Self::Rectangular { .. } => "rect",
+        }
+    }
+
+    pub fn half_angle_deg(&self) -> f64 {
+        match self {
+            Self::Cone { half_angle_deg } => *half_angle_deg,
+            Self::Rectangular { half_width_deg, half_height_deg } => half_width_deg.max(*half_height_deg),
+        }
+    }
+}
+
+/// Sensor boresight direction: fixed az/el or tracking another object.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Boresight {
+    Fixed { az_deg: f64, el_deg: f64 },
+    Tracking { target: String },
+}
+
+impl Boresight {
+    pub fn mode(&self) -> &'static str {
+        match self {
+            Self::Fixed { .. } => "fixed",
+            Self::Tracking { .. } => "tracking",
+        }
+    }
+
+    pub fn target(&self) -> Option<&str> {
+        match self {
+            Self::Tracking { target } => Some(target),
+            Self::Fixed { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sensor {
     pub name: String,
     pub parent: String,
+    pub fov: SensorFov,
+    pub boresight: Boresight,
+    pub color: [u8; 3],
+    // Legacy mirrors kept for the renderer/UI (and M0-M3 callers); always synchronised with
+    // fov/boresight by Sensor::new and Scenario::set_sensor.
     pub half_angle_deg: f64,
     pub az_deg: f64,
     pub el_deg: f64,
-    pub color: [u8; 3],
+}
+
+impl Sensor {
+    pub fn new(name: String, parent: String, fov: SensorFov, boresight: Boresight, color: [u8; 3]) -> Self {
+        let half_angle_deg = fov.half_angle_deg();
+        let (az_deg, el_deg) = match &boresight {
+            Boresight::Fixed { az_deg, el_deg } => (*az_deg, *el_deg),
+            Boresight::Tracking { .. } => (0.0, 0.0),
+        };
+        Self { name, parent, fov, boresight, color, half_angle_deg, az_deg, el_deg }
+    }
+
+    fn sync_legacy(&mut self) {
+        self.half_angle_deg = self.fov.half_angle_deg();
+        let (az, el) = match &self.boresight {
+            Boresight::Fixed { az_deg, el_deg } => (*az_deg, *el_deg),
+            Boresight::Tracking { .. } => (0.0, 0.0),
+        };
+        self.az_deg = az;
+        self.el_deg = el;
+    }
 }
 
 /// Read-only view of one object in the tree.
@@ -551,7 +626,7 @@ impl EopFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct V4File {
+struct V5File {
     schema_version: u32,
     name: String,
     epoch_tai: f64,
@@ -567,6 +642,31 @@ struct V4File {
     eop: Option<EopFile>,
     display: DisplaySettings,
     objects: Vec<ObjectFile>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SensorFovFile {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    half_angle_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    half_width_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    half_height_deg: Option<f64>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct BoresightFile {
+    mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    az_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    el_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -595,6 +695,12 @@ struct ObjectFile {
     propagator: Option<Propagator>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hpop: Option<HpopOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    elevation_mask_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fov: Option<SensorFovFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boresight: Option<BoresightFile>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -744,7 +850,7 @@ impl Scenario {
         self.ensure_capacity()?;
         validate_ground_position(lat_deg, lon_deg, height_km)?;
         let color = color.unwrap_or_else(|| self.next_color());
-        self.facilities.push(Facility { name: name.to_string(), lat_deg, lon_deg, height_km, color });
+        self.facilities.push(Facility { name: name.to_string(), lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
         self.facilities.last().ok_or_else(|| ScenarioError::Corrupt("facility disappeared".to_string()))
     }
 
@@ -753,10 +859,11 @@ impl Scenario {
         self.ensure_capacity()?;
         validate_ground_position(lat_deg, lon_deg, height_km)?;
         let color = color.unwrap_or_else(|| self.next_color());
-        self.targets.push(Target { name: name.to_string(), lat_deg, lon_deg, height_km, color });
+        self.targets.push(Target { name: name.to_string(), lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
         self.targets.last().ok_or_else(|| ScenarioError::Corrupt("target disappeared".to_string()))
     }
 
+    /// M0-M3 sensor creation shorthand: cone field of view with a fixed boresight.
     pub fn add_sensor(
         &mut self,
         name: &str,
@@ -766,29 +873,115 @@ impl Scenario {
         el_deg: f64,
         color: Option<[u8; 3]>,
     ) -> Result<&Sensor, ScenarioError> {
+        self.add_sensor_with_fov(name, parent, SensorFov::Cone { half_angle_deg }, Boresight::Fixed { az_deg, el_deg }, color)
+    }
+
+    pub fn add_sensor_with_fov(
+        &mut self,
+        name: &str,
+        parent: &str,
+        fov: SensorFov,
+        boresight: Boresight,
+        color: Option<[u8; 3]>,
+    ) -> Result<&Sensor, ScenarioError> {
         self.ensure_new_name(name)?;
         self.ensure_capacity()?;
         validate_object_name(parent)?;
         if !self.satellites.iter().any(|object| object.name == parent) && !self.facilities.iter().any(|object| object.name == parent) {
             return Err(ScenarioError::InvalidParent(parent.to_string()));
         }
-        validate_sensor_angles(half_angle_deg, az_deg, el_deg)?;
+        validate_fov(&fov)?;
+        validate_boresight(&boresight)?;
+        if let Boresight::Tracking { target } = &boresight {
+            self.validate_tracking_target(target)?;
+        }
         let color = color.unwrap_or_else(|| self.next_color());
-        self.sensors.push(Sensor { name: name.to_string(), parent: parent.to_string(), half_angle_deg, az_deg, el_deg, color });
+        self.sensors.push(Sensor::new(name.to_string(), parent.to_string(), fov, boresight, color));
         self.sensors.last().ok_or_else(|| ScenarioError::Corrupt("sensor disappeared".to_string()))
+    }
+
+    /// Update an existing sensor's FOV and/or boresight (already resolved by the caller).
+    pub fn set_sensor(&mut self, name: &str, fov: SensorFov, boresight: Boresight) -> Result<ObjectInfo, ScenarioError> {
+        validate_fov(&fov)?;
+        validate_boresight(&boresight)?;
+        if let Boresight::Tracking { target } = &boresight {
+            self.validate_tracking_target(target)?;
+        }
+        let sensor = self.sensors.iter_mut().find(|sensor| sensor.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        sensor.fov = fov;
+        sensor.boresight = boresight;
+        sensor.sync_legacy();
+        Ok(object_info_sensor(sensor))
+    }
+
+    pub fn set_facility(
+        &mut self,
+        name: &str,
+        lat_deg: f64,
+        lon_deg: f64,
+        height_km: f64,
+        elevation_mask_deg: f64,
+        color: Option<[u8; 3]>,
+    ) -> Result<ObjectInfo, ScenarioError> {
+        validate_ground_position(lat_deg, lon_deg, height_km)?;
+        validate_elevation_mask(elevation_mask_deg)?;
+        let facility =
+            self.facilities.iter_mut().find(|facility| facility.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        facility.lat_deg = lat_deg;
+        facility.lon_deg = lon_deg;
+        facility.height_km = height_km;
+        facility.elevation_mask_deg = elevation_mask_deg;
+        if let Some(color) = color {
+            facility.color = color;
+        }
+        let info = ObjectInfo { name: facility.name.clone(), kind: ObjectKind::Facility, parent: None, color: facility.color };
+        Ok(info)
+    }
+
+    pub fn set_target(
+        &mut self,
+        name: &str,
+        lat_deg: f64,
+        lon_deg: f64,
+        height_km: f64,
+        elevation_mask_deg: f64,
+        color: Option<[u8; 3]>,
+    ) -> Result<ObjectInfo, ScenarioError> {
+        validate_ground_position(lat_deg, lon_deg, height_km)?;
+        validate_elevation_mask(elevation_mask_deg)?;
+        let target = self.targets.iter_mut().find(|target| target.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        target.lat_deg = lat_deg;
+        target.lon_deg = lon_deg;
+        target.height_km = height_km;
+        target.elevation_mask_deg = elevation_mask_deg;
+        if let Some(color) = color {
+            target.color = color;
+        }
+        let info = ObjectInfo { name: target.name.clone(), kind: ObjectKind::Target, parent: None, color: target.color };
+        Ok(info)
+    }
+
+    fn validate_tracking_target(&self, target: &str) -> Result<(), ScenarioError> {
+        validate_object_name(target)?;
+        match self.object(target).map(ObjectRef::kind) {
+            Some(ObjectKind::Satellite | ObjectKind::Facility | ObjectKind::Target) => Ok(()),
+            Some(ObjectKind::Sensor) => Err(ScenarioError::InvalidParent(target.to_string())),
+            None => Err(ScenarioError::UnknownObject(target.to_string())),
+        }
     }
 
     /// Remove an object; removing a satellite/facility also removes its sensors.
     pub fn remove_object(&mut self, name: &str) -> Result<Vec<ObjectInfo>, ScenarioError> {
         let info = self.object(name).map(ObjectRef::info).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let children: Vec<ObjectInfo> = self.sensors.iter().filter(|sensor| sensor.parent == name).map(object_info_sensor).collect();
+        let children: Vec<ObjectInfo> =
+            self.sensors.iter().filter(|sensor| sensor.parent == name || sensor.boresight.target() == Some(name)).map(object_info_sensor).collect();
         match info.kind {
             ObjectKind::Satellite => self.satellites.retain(|object| object.name != name),
             ObjectKind::Facility => self.facilities.retain(|object| object.name != name),
             ObjectKind::Target => self.targets.retain(|object| object.name != name),
             ObjectKind::Sensor => self.sensors.retain(|object| object.name != name),
         }
-        self.sensors.retain(|sensor| sensor.parent != name);
+        self.sensors.retain(|sensor| sensor.parent != name && sensor.boresight.target() != Some(name));
         let mut removed = Vec::with_capacity(1 + children.len());
         removed.push(info);
         removed.extend(children);
@@ -800,7 +993,7 @@ impl Scenario {
         if self.object(name).map(ObjectRef::kind) != Some(ObjectKind::Satellite) {
             return Err(ScenarioError::UnknownObject(name.to_string()));
         }
-        self.sensors.retain(|sensor| sensor.parent != name);
+        self.sensors.retain(|sensor| sensor.parent != name && sensor.boresight.target() != Some(name));
         let index = self.satellites.iter().position(|object| object.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
         Ok(self.satellites.remove(index))
     }
@@ -841,6 +1034,13 @@ impl Scenario {
             for sensor in &mut self.sensors {
                 if sensor.parent == name {
                     sensor.parent = new_name.to_string();
+                }
+            }
+        }
+        for sensor in &mut self.sensors {
+            if let Boresight::Tracking { target } = &mut sensor.boresight {
+                if target == name {
+                    *target = new_name.to_string();
                 }
             }
         }
@@ -948,6 +1148,7 @@ impl Scenario {
                 lat_deg: Some(facility.lat_deg),
                 lon_deg: Some(facility.lon_deg),
                 height_km: Some(facility.height_km),
+                elevation_mask_deg: Some(facility.elevation_mask_deg),
                 ..ObjectFile::default()
             });
         }
@@ -959,6 +1160,7 @@ impl Scenario {
                 lat_deg: Some(target.lat_deg),
                 lon_deg: Some(target.lon_deg),
                 height_km: Some(target.height_km),
+                elevation_mask_deg: Some(target.elevation_mask_deg),
                 ..ObjectFile::default()
             });
         }
@@ -968,13 +1170,12 @@ impl Scenario {
                 name: sensor.name.clone(),
                 color: sensor.color,
                 parent: Some(sensor.parent.clone()),
-                half_angle_deg: Some(sensor.half_angle_deg),
-                az_deg: Some(sensor.az_deg),
-                el_deg: Some(sensor.el_deg),
+                fov: Some(fov_file(&sensor.fov)),
+                boresight: Some(boresight_file(&sensor.boresight)),
                 ..ObjectFile::default()
             });
         }
-        let file = V4File {
+        let file = V5File {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
             epoch_tai: self.epoch.0,
@@ -1002,8 +1203,8 @@ impl Scenario {
         }
         let peek: VersionPeek = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
         match peek.schema_version {
-            SCENARIO_SCHEMA_VERSION | LEGACY_M2_SCENARIO_SCHEMA_VERSION => {
-                let file: V4File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+            SCENARIO_SCHEMA_VERSION | LEGACY_M3_SCENARIO_SCHEMA_VERSION | LEGACY_M2_SCENARIO_SCHEMA_VERSION => {
+                let file: V5File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
                 Self::from_v3(file)
             }
             LEGACY_M1_SCENARIO_SCHEMA_VERSION => {
@@ -1075,7 +1276,7 @@ impl Scenario {
         )
     }
 
-    fn from_v3(file: V4File) -> Result<Self, ScenarioError> {
+    fn from_v3(file: V5File) -> Result<Self, ScenarioError> {
         let display_frame = Frame::parse(&file.display_frame)?;
         let eop = match file.eop {
             Some(eop) => {
@@ -1136,6 +1337,8 @@ impl Scenario {
             match object.kind.as_str() {
                 "satellite" => {
                     reject_fields(&object, true, false, false, true, false)?;
+                    reject_ground_extras(&object)?;
+                    reject_sensor_extras(&object)?;
                     let tle = object.tle.ok_or_else(|| ScenarioError::Corrupt("satellite is missing tle".to_string()))?;
                     if tle[0].len() > MAX_TLE_LINE_BYTES || tle[1].len() > MAX_TLE_LINE_BYTES {
                         return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
@@ -1155,27 +1358,45 @@ impl Scenario {
                 "facility" => {
                     reject_fields(&object, false, true, false, false, false)?;
                     reject_satellite_fields(&object)?;
+                    reject_sensor_extras(&object)?;
                     let (lat, lon, height) = ground_fields(&object)?;
                     validate_ground_position(lat, lon, height)?;
-                    facilities.push(Facility { name: object.name, lat_deg: lat, lon_deg: lon, height_km: height, color: object.color });
+                    let elevation_mask_deg = object.elevation_mask_deg.unwrap_or(0.0);
+                    validate_elevation_mask(elevation_mask_deg)?;
+                    facilities.push(Facility {
+                        name: object.name,
+                        lat_deg: lat,
+                        lon_deg: lon,
+                        height_km: height,
+                        elevation_mask_deg,
+                        color: object.color,
+                    });
                 }
                 "target" => {
                     reject_fields(&object, false, false, true, false, false)?;
                     reject_satellite_fields(&object)?;
+                    reject_sensor_extras(&object)?;
                     let (lat, lon, height) = ground_fields(&object)?;
                     validate_ground_position(lat, lon, height)?;
-                    targets.push(Target { name: object.name, lat_deg: lat, lon_deg: lon, height_km: height, color: object.color });
+                    let elevation_mask_deg = object.elevation_mask_deg.unwrap_or(0.0);
+                    validate_elevation_mask(elevation_mask_deg)?;
+                    targets.push(Target {
+                        name: object.name,
+                        lat_deg: lat,
+                        lon_deg: lon,
+                        height_km: height,
+                        elevation_mask_deg,
+                        color: object.color,
+                    });
                 }
                 "sensor" => {
                     reject_fields(&object, false, false, false, false, true)?;
                     reject_satellite_fields(&object)?;
-                    let parent = object.parent.ok_or_else(|| ScenarioError::Corrupt("sensor is missing parent".to_string()))?;
+                    reject_ground_extras(&object)?;
+                    let parent = object.parent.clone().ok_or_else(|| ScenarioError::Corrupt("sensor is missing parent".to_string()))?;
                     validate_object_name(&parent)?;
-                    let half = object.half_angle_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing halfAngleDeg".to_string()))?;
-                    let az = object.az_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing azDeg".to_string()))?;
-                    let el = object.el_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing elDeg".to_string()))?;
-                    validate_sensor_angles(half, az, el)?;
-                    sensors.push(Sensor { name: object.name, parent, half_angle_deg: half, az_deg: az, el_deg: el, color: object.color });
+                    let (fov, boresight) = parse_sensor_fields(&object)?;
+                    sensors.push(Sensor::new(object.name, parent, fov, boresight, object.color));
                 }
                 other => return Err(ScenarioError::Corrupt(format!("unknown object kind {other}"))),
             }
@@ -1183,6 +1404,17 @@ impl Scenario {
         for sensor in &sensors {
             if !satellites.iter().any(|object| object.name == sensor.parent) && !facilities.iter().any(|object| object.name == sensor.parent) {
                 return Err(ScenarioError::InvalidParent(sensor.parent.clone()));
+            }
+            if let Boresight::Tracking { target } = &sensor.boresight {
+                let is_valid_kind = satellites.iter().any(|object| object.name == *target)
+                    || facilities.iter().any(|object| object.name == *target)
+                    || targets.iter().any(|object| object.name == *target);
+                if !is_valid_kind {
+                    if sensors.iter().any(|object| object.name == *target) {
+                        return Err(ScenarioError::InvalidParent(target.clone()));
+                    }
+                    return Err(ScenarioError::UnknownObject(target.clone()));
+                }
             }
         }
         Ok(Self {
@@ -1259,6 +1491,22 @@ fn object_info_sensor(sensor: &Sensor) -> ObjectInfo {
     ObjectInfo { name: sensor.name.clone(), kind: ObjectKind::Sensor, parent: Some(sensor.parent.clone()), color: sensor.color }
 }
 
+fn reject_ground_extras(object: &ObjectFile) -> Result<(), ScenarioError> {
+    if object.elevation_mask_deg.is_some() {
+        Err(ScenarioError::Corrupt(format!("unexpected elevationMaskDeg for object {}", object.name)))
+    } else {
+        Ok(())
+    }
+}
+
+fn reject_sensor_extras(object: &ObjectFile) -> Result<(), ScenarioError> {
+    if object.fov.is_some() || object.boresight.is_some() {
+        Err(ScenarioError::Corrupt(format!("unexpected fov/boresight for object {}", object.name)))
+    } else {
+        Ok(())
+    }
+}
+
 fn reject_satellite_fields(object: &ObjectFile) -> Result<(), ScenarioError> {
     if object.propagator.is_some() || object.hpop.is_some() {
         Err(ScenarioError::Corrupt(format!("unexpected satellite field for object {}", object.name)))
@@ -1293,6 +1541,135 @@ fn ground_fields(object: &ObjectFile) -> Result<(f64, f64, f64), ScenarioError> 
     Ok((lat, lon, height))
 }
 
+fn fov_file(fov: &SensorFov) -> SensorFovFile {
+    match fov {
+        SensorFov::Cone { half_angle_deg } => {
+            SensorFovFile { kind: "cone".to_string(), half_angle_deg: Some(*half_angle_deg), ..SensorFovFile::default() }
+        }
+        SensorFov::Rectangular { half_width_deg, half_height_deg } => SensorFovFile {
+            kind: "rect".to_string(),
+            half_width_deg: Some(*half_width_deg),
+            half_height_deg: Some(*half_height_deg),
+            ..SensorFovFile::default()
+        },
+    }
+}
+
+fn boresight_file(boresight: &Boresight) -> BoresightFile {
+    match boresight {
+        Boresight::Fixed { az_deg, el_deg } => {
+            BoresightFile { mode: "fixed".to_string(), az_deg: Some(*az_deg), el_deg: Some(*el_deg), ..BoresightFile::default() }
+        }
+        Boresight::Tracking { target } => BoresightFile { mode: "tracking".to_string(), target: Some(target.clone()), ..BoresightFile::default() },
+    }
+}
+
+fn parse_sensor_fields(object: &ObjectFile) -> Result<(SensorFov, Boresight), ScenarioError> {
+    let has_legacy = object.half_angle_deg.is_some() || object.az_deg.is_some() || object.el_deg.is_some();
+    match (&object.fov, &object.boresight) {
+        (Some(fov), Some(boresight)) => {
+            if has_legacy {
+                return Err(ScenarioError::Corrupt("sensor mixes fov/boresight with legacy halfAngleDeg/azDeg/elDeg".to_string()));
+            }
+            let fov = fov_from_file(fov)?;
+            let boresight = boresight_from_file(boresight)?;
+            Ok((fov, boresight))
+        }
+        (None, None) => {
+            // v4 and older sensors carried a cone half-angle and fixed az/el directly.
+            let half = object.half_angle_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing halfAngleDeg".to_string()))?;
+            let az = object.az_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing azDeg".to_string()))?;
+            let el = object.el_deg.ok_or_else(|| ScenarioError::Corrupt("sensor is missing elDeg".to_string()))?;
+            let fov = SensorFov::Cone { half_angle_deg: half };
+            let boresight = Boresight::Fixed { az_deg: az, el_deg: el };
+            validate_fov(&fov)?;
+            validate_boresight(&boresight)?;
+            Ok((fov, boresight))
+        }
+        _ => Err(ScenarioError::Corrupt("sensor must have both fov and boresight or neither".to_string())),
+    }
+}
+
+fn fov_from_file(file: &SensorFovFile) -> Result<SensorFov, ScenarioError> {
+    match file.kind.to_ascii_lowercase().as_str() {
+        "cone" => {
+            if file.half_width_deg.is_some() || file.half_height_deg.is_some() {
+                return Err(ScenarioError::Corrupt("cone fov must not carry halfWidthDeg/halfHeightDeg".to_string()));
+            }
+            let half = file.half_angle_deg.ok_or_else(|| ScenarioError::Corrupt("cone fov is missing halfAngleDeg".to_string()))?;
+            Ok(SensorFov::Cone { half_angle_deg: half })
+        }
+        "rect" | "rectangular" => {
+            if file.half_angle_deg.is_some() {
+                return Err(ScenarioError::Corrupt("rectangular fov must not carry halfAngleDeg".to_string()));
+            }
+            let half_width_deg = file.half_width_deg.ok_or_else(|| ScenarioError::Corrupt("rectangular fov is missing halfWidthDeg".to_string()))?;
+            let half_height_deg =
+                file.half_height_deg.ok_or_else(|| ScenarioError::Corrupt("rectangular fov is missing halfHeightDeg".to_string()))?;
+            Ok(SensorFov::Rectangular { half_width_deg, half_height_deg })
+        }
+        other => Err(ScenarioError::Corrupt(format!("unknown fov type {other}"))),
+    }
+}
+
+fn boresight_from_file(file: &BoresightFile) -> Result<Boresight, ScenarioError> {
+    match file.mode.to_ascii_lowercase().as_str() {
+        "fixed" => {
+            if file.target.is_some() {
+                return Err(ScenarioError::Corrupt("fixed boresight must not carry target".to_string()));
+            }
+            let az_deg = file.az_deg.ok_or_else(|| ScenarioError::Corrupt("fixed boresight is missing azDeg".to_string()))?;
+            let el_deg = file.el_deg.ok_or_else(|| ScenarioError::Corrupt("fixed boresight is missing elDeg".to_string()))?;
+            Ok(Boresight::Fixed { az_deg, el_deg })
+        }
+        "tracking" => {
+            if file.az_deg.is_some() || file.el_deg.is_some() {
+                return Err(ScenarioError::Corrupt("tracking boresight must not carry azDeg/elDeg".to_string()));
+            }
+            let target = file.target.clone().ok_or_else(|| ScenarioError::Corrupt("tracking boresight is missing target".to_string()))?;
+            Ok(Boresight::Tracking { target })
+        }
+        other => Err(ScenarioError::Corrupt(format!("unknown boresight mode {other}"))),
+    }
+}
+
+fn validate_fov(fov: &SensorFov) -> Result<(), ScenarioError> {
+    match fov {
+        SensorFov::Cone { half_angle_deg } => {
+            if !half_angle_deg.is_finite() || *half_angle_deg <= 0.0 || *half_angle_deg > 180.0 {
+                return Err(ScenarioError::InvalidValue("halfAngleDeg must be finite and within (0, 180]".to_string()));
+            }
+        }
+        SensorFov::Rectangular { half_width_deg, half_height_deg } => {
+            for (name, value) in [("halfWidthDeg", *half_width_deg), ("halfHeightDeg", *half_height_deg)] {
+                if !value.is_finite() || value <= 0.0 || value > 180.0 {
+                    return Err(ScenarioError::InvalidValue(format!("{name} must be finite and within (0, 180]")));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_boresight(boresight: &Boresight) -> Result<(), ScenarioError> {
+    if let Boresight::Fixed { az_deg, el_deg } = boresight {
+        if !az_deg.is_finite() || !(-360.0..=360.0).contains(az_deg) {
+            return Err(ScenarioError::InvalidValue("azDeg must be finite and within [-360, 360]".to_string()));
+        }
+        if !el_deg.is_finite() || !(-90.0..=90.0).contains(el_deg) {
+            return Err(ScenarioError::InvalidValue("elDeg must be finite and within [-90, 90]".to_string()));
+        }
+    }
+    Ok(())
+}
+
+fn validate_elevation_mask(elevation_mask_deg: f64) -> Result<(), ScenarioError> {
+    if !elevation_mask_deg.is_finite() || !(0.0..=90.0).contains(&elevation_mask_deg) {
+        return Err(ScenarioError::InvalidValue("elevationMaskDeg must be finite and within [0, 90]".to_string()));
+    }
+    Ok(())
+}
+
 fn validate_ground_position(lat_deg: f64, lon_deg: f64, height_km: f64) -> Result<(), ScenarioError> {
     if !lat_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
         return Err(ScenarioError::InvalidValue("latitude must be finite and in [-90, 90]".to_string()));
@@ -1302,19 +1679,6 @@ fn validate_ground_position(lat_deg: f64, lon_deg: f64, height_km: f64) -> Resul
     }
     if !height_km.is_finite() || !(-1.0..=100_000.0).contains(&height_km) {
         return Err(ScenarioError::InvalidValue("height must be finite and in [-1, 100000] km".to_string()));
-    }
-    Ok(())
-}
-
-fn validate_sensor_angles(half_angle_deg: f64, az_deg: f64, el_deg: f64) -> Result<(), ScenarioError> {
-    if !half_angle_deg.is_finite() || !(0.0..=180.0).contains(&half_angle_deg) || half_angle_deg == 0.0 {
-        return Err(ScenarioError::InvalidValue("half angle must be finite and in (0, 180]".to_string()));
-    }
-    if !az_deg.is_finite() || !(-360.0..=360.0).contains(&az_deg) {
-        return Err(ScenarioError::InvalidValue("azimuth must be finite and in [-360, 360]".to_string()));
-    }
-    if !el_deg.is_finite() || !(-90.0..=90.0).contains(&el_deg) {
-        return Err(ScenarioError::InvalidValue("elevation must be finite and in [-90, 90]".to_string()));
     }
     Ok(())
 }
@@ -1462,7 +1826,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":4"));
+        assert!(text.contains("\"schemaVersion\":5"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -1475,7 +1839,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_file_is_migrated_to_v4() {
+    fn v1_file_is_migrated_to_v5() {
         let v1 = format!(
             "{{\"schemaVersion\":1,\"name\":\"Legacy\",\"epochTai\":0.0,\"startTai\":0.0,\"stopTai\":60.0,\"satellites\":[{{\"name\":\"LEGACY-SAT\",\"color\":[1,2,3],\"tle\":[\"{}\",\"{}\"]}}]}}",
             l1(),
@@ -1487,7 +1851,7 @@ mod tests {
         assert_eq!(scenario.policy_version, SCENARIO_POLICY_VERSION);
         assert_eq!(scenario.display, DisplaySettings::default());
         let v2 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        assert!(v2.contains("\"schemaVersion\":4"));
+        assert!(v2.contains("\"schemaVersion\":5"));
         assert!(v2.contains("\"kind\":\"satellite\""));
     }
 
@@ -1495,7 +1859,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":4", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":5", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -1630,11 +1994,11 @@ mod m2_tests {
     }
 
     #[test]
-    fn v2_file_migrates_to_v4_defaults() {
+    fn v2_file_migrates_to_v5_defaults() {
         let scenario = Scenario::sample();
         let v3 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
         let v2 = v3
-            .replace("\"schemaVersion\":4", "\"schemaVersion\":2")
+            .replace("\"schemaVersion\":5", "\"schemaVersion\":2")
             .replace("\"propagator\":\"sgp4\",", "")
             .replace("\"centralBody\":\"earth\",", "")
             .replace("\"displayFrame\":\"icrf\",", "")
@@ -1645,7 +2009,7 @@ mod m2_tests {
         assert!(migrated.eop.is_none());
         assert_eq!(migrated.total_objects(), scenario.total_objects());
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":4"));
+        assert!(saved.contains("\"schemaVersion\":5"));
     }
 
     #[test]
@@ -1722,7 +2086,7 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v4_round_trips_propagator_and_hpop() {
+    fn schema_v5_round_trips_propagator_and_hpop() {
         let mut scenario = Scenario::sample();
         let name = satellite(&mut scenario);
         if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
@@ -1732,7 +2096,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":4"));
+        assert!(text.contains("\"schemaVersion\":5"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -1829,7 +2193,7 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v3_file_migrates_to_v4_with_sgp4() {
+    fn schema_v3_file_migrates_to_v5_with_sgp4() {
         let mut scenario = Scenario::sample();
         let name = satellite(&mut scenario);
         if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
@@ -1850,6 +2214,188 @@ mod m3_tests {
             assert!(satellite.hpop.is_none());
         }
         let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
-        assert!(saved.contains("\"schemaVersion\":4"));
+        assert!(saved.contains("\"schemaVersion\":5"));
+    }
+}
+
+#[cfg(test)]
+mod m4_tests {
+    use super::*;
+
+    fn scenario_with_all() -> Scenario {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("STATION", 10.0, 20.0, 0.5, Some([1, 2, 3])).unwrap();
+        scenario.add_target("TARGET-1", -10.0, 30.0, 0.1, None).unwrap();
+        scenario
+            .add_sensor_with_fov(
+                "CONE",
+                "STATION",
+                SensorFov::Cone { half_angle_deg: 45.0 },
+                Boresight::Fixed { az_deg: 10.0, el_deg: 5.0 },
+                Some([4, 5, 6]),
+            )
+            .unwrap();
+        scenario
+            .add_sensor_with_fov(
+                "RECT",
+                "STATION",
+                SensorFov::Rectangular { half_width_deg: 20.0, half_height_deg: 10.0 },
+                Boresight::Tracking { target: "TARGET-1".to_string() },
+                None,
+            )
+            .unwrap();
+        scenario
+    }
+
+    #[test]
+    fn fov_and_boresight_round_trip() {
+        let scenario = scenario_with_all();
+        let bytes = scenario.to_json_bytes().unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"schemaVersion\":5"));
+        assert!(text.contains("\"fov\":{"));
+        assert!(text.contains("\"boresight\":{"));
+        let back = Scenario::from_json_bytes(&bytes).unwrap();
+        let cone = back.sensors.iter().find(|sensor| sensor.name == "CONE").expect("cone");
+        assert_eq!(cone.fov, SensorFov::Cone { half_angle_deg: 45.0 });
+        assert_eq!(cone.boresight, Boresight::Fixed { az_deg: 10.0, el_deg: 5.0 });
+        assert_eq!(cone.half_angle_deg, 45.0);
+        assert_eq!(cone.az_deg, 10.0);
+        let rect = back.sensors.iter().find(|sensor| sensor.name == "RECT").expect("rect");
+        assert_eq!(rect.fov, SensorFov::Rectangular { half_width_deg: 20.0, half_height_deg: 10.0 });
+        assert_eq!(rect.boresight, Boresight::Tracking { target: "TARGET-1".to_string() });
+        assert_eq!(rect.half_angle_deg, 20.0);
+        let station = back.facilities.iter().find(|facility| facility.name == "STATION").expect("station");
+        assert_eq!(station.elevation_mask_deg, 0.0);
+    }
+
+    #[test]
+    fn fov_and_tracking_are_validated() {
+        let mut scenario = scenario_with_all();
+        assert!(
+            scenario
+                .add_sensor_with_fov("BAD1", "STATION", SensorFov::Cone { half_angle_deg: 0.0 }, Boresight::Fixed { az_deg: 0.0, el_deg: 0.0 }, None)
+                .is_err()
+        );
+        assert!(
+            scenario
+                .add_sensor_with_fov(
+                    "BAD2",
+                    "STATION",
+                    SensorFov::Rectangular { half_width_deg: -1.0, half_height_deg: 10.0 },
+                    Boresight::Fixed { az_deg: 0.0, el_deg: 0.0 },
+                    None
+                )
+                .is_err()
+        );
+        assert!(
+            scenario
+                .add_sensor_with_fov(
+                    "BAD3",
+                    "STATION",
+                    SensorFov::Cone { half_angle_deg: 10.0 },
+                    Boresight::Fixed { az_deg: 0.0, el_deg: 91.0 },
+                    None
+                )
+                .is_err()
+        );
+        assert!(
+            scenario
+                .add_sensor_with_fov(
+                    "BAD4",
+                    "STATION",
+                    SensorFov::Cone { half_angle_deg: 10.0 },
+                    Boresight::Tracking { target: "NOPE".to_string() },
+                    None
+                )
+                .is_err()
+        );
+        assert!(
+            scenario
+                .add_sensor_with_fov(
+                    "BAD5",
+                    "STATION",
+                    SensorFov::Cone { half_angle_deg: 10.0 },
+                    Boresight::Tracking { target: "CONE".to_string() },
+                    None
+                )
+                .is_err()
+        );
+        scenario
+            .set_sensor(
+                "CONE",
+                SensorFov::Rectangular { half_width_deg: 5.0, half_height_deg: 4.0 },
+                Boresight::Tracking { target: "TARGET-1".to_string() },
+            )
+            .unwrap();
+        let cone = scenario.sensors.iter().find(|sensor| sensor.name == "CONE").expect("cone");
+        assert_eq!(cone.half_angle_deg, 5.0);
+        assert_eq!(cone.az_deg, 0.0);
+        assert_eq!(cone.boresight.target(), Some("TARGET-1"));
+    }
+
+    #[test]
+    fn facility_and_target_setters_validate() {
+        let mut scenario = scenario_with_all();
+        scenario.set_facility("STATION", 11.0, 21.0, 0.6, 10.0, Some([9, 8, 7])).unwrap();
+        let station = scenario.facilities.iter().find(|facility| facility.name == "STATION").expect("station");
+        assert!((station.lat_deg - 11.0).abs() < 1e-12);
+        assert!((station.elevation_mask_deg - 10.0).abs() < 1e-12);
+        assert_eq!(station.color, [9, 8, 7]);
+        assert!(scenario.set_facility("STATION", 11.0, 21.0, 0.6, 91.0, None).is_err());
+        assert!(scenario.set_target("TARGET-1", 0.0, 0.0, 1.0, 5.0, None).is_ok());
+        assert!(scenario.set_target("NOPE", 0.0, 0.0, 1.0, 0.0, None).is_err());
+    }
+
+    #[test]
+    fn v4_sensor_migrates_to_cone_and_fixed() {
+        let scenario = scenario_with_all();
+        let v5 = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&v5).unwrap();
+        value["schemaVersion"] = serde_json::json!(4);
+        if let Some(objects) = value["objects"].as_array_mut() {
+            for object in objects {
+                if object.get("kind").and_then(serde_json::Value::as_str) == Some("sensor") {
+                    let fov = object.get("fov").cloned().unwrap_or(serde_json::Value::Null);
+                    let boresight = object.get("boresight").cloned().unwrap_or(serde_json::Value::Null);
+                    object["halfAngleDeg"] = fov.get("halfAngleDeg").cloned().unwrap_or(serde_json::Value::Null);
+                    object["azDeg"] = boresight.get("azDeg").cloned().unwrap_or(serde_json::Value::Null);
+                    object["elDeg"] = boresight.get("elDeg").cloned().unwrap_or(serde_json::Value::Null);
+                    if let Some(map) = object.as_object_mut() {
+                        map.remove("fov");
+                        map.remove("boresight");
+                    }
+                } else if matches!(object.get("kind").and_then(serde_json::Value::as_str), Some("facility" | "target")) {
+                    if let Some(map) = object.as_object_mut() {
+                        map.remove("elevationMaskDeg");
+                    }
+                }
+            }
+        }
+        // A v4 file cannot express a tracking boresight, so drop the tracking sensor when
+        // constructing the legacy fixture; the fixed sensor still exercises the migration.
+        if let Some(objects) = value["objects"].as_array_mut() {
+            objects.retain(|object| object.get("name").and_then(serde_json::Value::as_str) != Some("RECT"));
+        }
+        let v4 = serde_json::to_vec(&value).unwrap();
+        let migrated = Scenario::from_json_bytes(&v4).unwrap();
+        let cone = migrated.sensors.iter().find(|sensor| sensor.name == "CONE").expect("cone");
+        assert_eq!(cone.fov, SensorFov::Cone { half_angle_deg: 45.0 });
+        assert_eq!(cone.boresight, Boresight::Fixed { az_deg: 10.0, el_deg: 5.0 });
+        let station = migrated.facilities.iter().find(|facility| facility.name == "STATION").expect("station");
+        assert_eq!(station.elevation_mask_deg, 0.0);
+        let saved = String::from_utf8(migrated.to_json_bytes().unwrap()).unwrap();
+        assert!(saved.contains("\"schemaVersion\":5"));
+    }
+
+    #[test]
+    fn tracking_sensor_follows_rename_and_cascades_on_remove() {
+        let mut scenario = scenario_with_all();
+        scenario.rename_object("TARGET-1", "TARGET-2").unwrap();
+        let rect = scenario.sensors.iter().find(|sensor| sensor.name == "RECT").expect("rect");
+        assert_eq!(rect.boresight.target(), Some("TARGET-2"));
+        let removed = scenario.remove_object("TARGET-2").unwrap();
+        assert!(removed.iter().any(|object| object.name == "RECT"));
+        assert!(scenario.object("RECT").is_none());
     }
 }
