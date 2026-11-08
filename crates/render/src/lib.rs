@@ -3288,8 +3288,13 @@ fn build_generic_scene(
     let scale = f64::from(width.min(height)) * 0.42 / extent.max(spec.radius_km * 2.0);
     let rotation = body_rotation_rad(spec.id, tai, false);
     draw_catalog_globe(&mut scene, spec, camera, width, height, scale, rotation);
+    let spec_is_spice = options.body_position(spec.id).is_some();
     if spec.is_satellite() {
-        scene.notes.push(format!("{}: approximate circular orbit around {}", spec.name, spec.parent.unwrap_or("parent")));
+        if spec_is_spice {
+            scene.notes.push(format!("{}: SPK ephemeris", spec.name));
+        } else {
+            scene.notes.push(format!("{}: approximate circular orbit around {}", spec.name, spec.parent.unwrap_or("parent")));
+        }
         if let Some(parent) = spec.parent.and_then(BodyCatalog::get) {
             let parent_relative = body_heliocentric_position_icrf(parent.id, tai)
                 .map(|position| display_from_icrf(parent_relative_vec(position, central_helio), frame, tai));
@@ -3298,7 +3303,7 @@ fn build_generic_scene(
             }
         }
     } else {
-        scene.notes.push(format!("{}: analytic planet ephemeris", spec.name));
+        scene.notes.push(format!("{}: {}", spec.name, if spec_is_spice { "SPK ephemeris" } else { "analytic planet ephemeris" }));
         if let Ok(sun) = body_position_icrf(EphemBody::Sun, tai) {
             let _ = sun;
             let sun_relative = display_from_icrf(central_helio.scale(-1.0), frame, tai);
@@ -3309,18 +3314,8 @@ fn build_generic_scene(
                 let sun_geo = body_position_with_options("sun", tai, options).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
                 let helio = geo - sun_geo;
                 let relative = display_from_icrf(helio - central_helio, frame, tai);
-                add_body_marker(
-                    &mut scene,
-                    &format!("{} (approx)", child.name),
-                    relative,
-                    child.radius_km,
-                    child.color,
-                    camera,
-                    width,
-                    height,
-                    scale,
-                    false,
-                );
+                let child_label = if options.body_position(child.id).is_some() { child.name.to_string() } else { format!("{} (approx)", child.name) };
+                add_body_marker(&mut scene, &child_label, relative, child.radius_km, child.color, camera, width, height, scale, false);
             }
         }
     }
@@ -3408,7 +3403,7 @@ fn build_sun_scene(scenario: &Scenario, minutes: f64, camera: Camera, frame: Dis
             let relative = display_from_icrf(geo - sun, frame, tai);
             add_body_marker(
                 &mut scene,
-                &format!("{} (approx)", satellite.name),
+                &if options.body_position(satellite.id).is_some() { satellite.name.to_string() } else { format!("{} (approx)", satellite.name) },
                 relative,
                 satellite.radius_km,
                 satellite.color,

@@ -1042,3 +1042,41 @@ fn satellite_set_script_updates_tle_propagator_and_color() {
     assert!(!failed.status.success());
     assert!(stderr(&failed).contains("line 2"), "failing line: {}", stderr(&failed));
 }
+
+#[test]
+fn kernel_trajectory_samples_segments_and_errors() {
+    let path = temp_path("trajectory.bsp");
+    std::fs::write(&path, synthetic_spk()).expect("synthetic spk");
+    let path_text = path.to_string_lossy().to_string();
+    let output = cli(&[
+        "kernel",
+        "--load",
+        &path_text,
+        "--trajectory",
+        "--target",
+        "42",
+        "--center",
+        "0",
+        "--start-et",
+        "-60",
+        "--stop-et",
+        "60",
+        "--step-seconds",
+        "30",
+    ]);
+    assert!(output.status.success(), "kernel trajectory failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let trajectory_line = text.lines().rfind(|line| !line.trim().is_empty()).expect("trajectory line");
+    let trajectory: Value = serde_json::from_str(trajectory_line).expect("trajectory JSON");
+    assert_eq!(trajectory.get("count").and_then(Value::as_u64), Some(5));
+    let samples = trajectory.get("samples").and_then(Value::as_array).expect("samples");
+    assert_eq!(samples.first().and_then(|sample| sample.get("et")).and_then(Value::as_f64), Some(-60.0));
+
+    let output = cli(&["kernel", "--trajectory", "--target", "42"]);
+    assert!(!output.status.success(), "no kernels must fail");
+    assert!(stderr(&output).contains("no SPK kernel loaded"), "clear error: {}", stderr(&output));
+
+    let output = cli(&["kernel", "--trajectory"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("--target"), "missing target: {}", stderr(&output));
+}

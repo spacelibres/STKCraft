@@ -412,6 +412,16 @@
     "requiredParams": []
   },
   {
+    "id": "kernel.trajectory",
+    "label": "SPK Trajectory",
+    "namespace": "kernel",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
     "id": "kernel.orientation",
     "label": "Kernel Orientation",
     "namespace": "kernel",

@@ -49,7 +49,7 @@ fn main() -> anyhow::Result<()> {
         engine.minutes = minutes;
     }
     if let Some(dir) = &args.kernels {
-        load_kernels(&mut engine, dir)?;
+        load_kernels(&mut engine, dir, args.body.as_deref())?;
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
@@ -94,7 +94,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// Load every SPK kernel (.bsp) in a directory, in deterministic filename order.
-fn load_kernels(engine: &mut Engine, dir: &std::path::Path) -> anyhow::Result<()> {
+fn load_kernels(engine: &mut Engine, dir: &std::path::Path, selected: Option<&str>) -> anyhow::Result<()> {
     let entries = std::fs::read_dir(dir).map_err(|error| anyhow::anyhow!("--kernels {}: {error}", dir.display()))?;
     let mut paths: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -104,11 +104,34 @@ fn load_kernels(engine: &mut Engine, dir: &std::path::Path) -> anyhow::Result<()
     if paths.is_empty() {
         return Err(anyhow::anyhow!("--kernels {}: no .bsp files found", dir.display()));
     }
+    let system = selected.unwrap_or("earth").to_ascii_lowercase();
+    let matches_system = |path: &std::path::Path| {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("").to_ascii_lowercase();
+        match system.as_str() {
+            "jupiter" | "io" | "europa" | "ganymede" | "callisto" | "amalthea" | "himalia" => name.contains("jup"),
+            "saturn" | "titan" | "enceladus" | "mimas" | "tethys" | "dione" | "rhea" | "iapetus" | "hyperion" => name.contains("sat"),
+            "mars" => name.contains("mar"),
+            "uranus" | "miranda" | "ariel" | "umbriel" | "titania" | "oberon" => name.contains("ura"),
+            "neptune" | "pluto" | "triton" | "charon" => name.contains("nep"),
+            "moon" | "earth" | "sun" | "mercury" | "venus" => name.contains("de440") || name.contains("de441") || name.contains("moon"),
+            _ => name.contains("de440") || name.contains("de441"),
+        }
+    };
+    let selected_paths: Vec<PathBuf> = paths.iter().filter(|path| matches_system(path)).cloned().collect();
+    let fallback_paths: Vec<PathBuf> = paths
+        .iter()
+        .filter(|path| {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("").to_ascii_lowercase();
+            name.contains("de440") || name.contains("de441")
+        })
+        .cloned()
+        .collect();
+    let candidates = if selected_paths.is_empty() { fallback_paths.clone() } else { selected_paths };
     let et = engine_tai(engine).0;
     let mut loaded = 0usize;
-    for path in &paths {
+    for path in &candidates {
         // Validate in a scratch engine first: one malformed SPK would otherwise make every
-        // kernel.bodies query fail once it is in the shared engine (there is no kernel.unload).
+        // kernel.bodies/trajectory query fail once it is in the shared engine (no kernel.unload).
         let valid = {
             let mut probe = Engine::new();
             probe.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})).is_ok()
@@ -130,9 +153,32 @@ fn load_kernels(engine: &mut Engine, dir: &std::path::Path) -> anyhow::Result<()
             Err(error) => eprintln!("skipped SPK kernel {}: {error}", path.display()),
         }
     }
-    if loaded == 0 {
-        return Err(anyhow::anyhow!("--kernels {}: no usable SPK kernel loaded", dir.display()));
+    if loaded == 0 && !fallback_paths.is_empty() {
+        for path in &fallback_paths {
+            if candidates.iter().any(|candidate| candidate == path) {
+                continue;
+            }
+            let valid = {
+                let mut probe = Engine::new();
+                probe.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})).is_ok()
+                    && probe
+                        .execute("kernel.bodies", &serde_json::json!({"et": et}))
+                        .ok()
+                        .and_then(|value| value.get("bodies").and_then(|bodies| bodies.as_array()).map(|bodies| !bodies.is_empty()))
+                        .unwrap_or(false)
+            };
+            if !valid {
+                continue;
+            }
+            if engine.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})).is_ok() {
+                loaded += 1;
+                println!("loaded fallback SPK kernel {}", path.display());
+            }
+        }
     }
-    println!("loaded {loaded} SPK kernel(s) from {}", dir.display());
+    if loaded == 0 {
+        return Err(anyhow::anyhow!("--kernels {}: no usable SPK kernel for {}", dir.display(), selected.unwrap_or("earth")));
+    }
+    println!("loaded {loaded} SPK kernel(s) for {} from {}", selected.unwrap_or("earth"), dir.display());
     Ok(())
 }

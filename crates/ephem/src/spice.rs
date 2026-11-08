@@ -2,15 +2,18 @@
 //! text PCK/LSK/FK assignments and meta-kernel lists. All parsing is bounded and returns errors.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use stkcraft_math::Vec3;
 use thiserror::Error;
 
 const RECORD_BYTES: usize = 1024;
 const MAX_SUMMARIES: usize = 125;
-const MAX_RECORDS: usize = 100_000;
-const MAX_TABLE_ENTRIES: usize = 100_000;
+const MAX_RECORDS: usize = 4_000_000;
+const MAX_TABLE_ENTRIES: usize = 2_000_000;
 
 #[derive(Debug, Error)]
 pub enum SpiceError {
@@ -34,6 +37,27 @@ pub struct SpkState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpkSample {
+    pub et: f64,
+    pub position_km: Vec3,
+    pub velocity_km_s: Vec3,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpkTrajectory {
+    pub target: i32,
+    pub center: i32,
+    pub frame: i32,
+    pub start_et: f64,
+    pub stop_et: f64,
+    pub step_seconds: f64,
+    pub samples: Vec<SpkSample>,
+}
+
+/// Hard cap for one trajectory request; keeps UI/plot requests bounded.
+pub const MAX_TRAJECTORY_SAMPLES: usize = 100_000;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpkSegment {
     pub start_et: f64,
     pub stop_et: f64,
@@ -45,9 +69,100 @@ pub struct SpkSegment {
     pub end_word: i32,
 }
 
+#[derive(Clone)]
+enum SpkStorage {
+    Owned(Vec<u8>),
+    File(Arc<FileSource>),
+}
+
+struct FileSource {
+    file: Mutex<File>,
+    len: u64,
+}
+
+impl FileSource {
+    fn open(path: &Path) -> Result<Self, SpiceError> {
+        let file = File::open(path).map_err(|error| SpiceError::Io(error.to_string()))?;
+        let len = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len();
+        Ok(Self { file: Mutex::new(file), len })
+    }
+}
+
+impl std::fmt::Debug for FileSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("FileSource").field("len", &self.len).finish()
+    }
+}
+
+impl SpkStorage {
+    fn len(&self) -> u64 {
+        match self {
+            Self::Owned(bytes) => bytes.len() as u64,
+            Self::File(source) => source.len,
+        }
+    }
+
+    fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<(), SpiceError> {
+        let end = offset.checked_add(out.len() as u64).ok_or(SpiceError::Malformed("file offset overflow"))?;
+        if end > self.len() {
+            return Err(SpiceError::Malformed("truncated kernel read"));
+        }
+        match self {
+            Self::Owned(bytes) => {
+                let start = offset as usize;
+                let end = start + out.len();
+                out.copy_from_slice(&bytes[start..end]);
+                Ok(())
+            }
+            Self::File(source) => {
+                let mut file = source.file.lock().map_err(|_| SpiceError::Io("SPK file lock poisoned".to_string()))?;
+                file.seek(SeekFrom::Start(offset)).map_err(|error| SpiceError::Io(error.to_string()))?;
+                file.read_exact(out).map_err(|error| SpiceError::Io(error.to_string()))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn read_bytes(&self, offset: usize, length: usize) -> Result<Vec<u8>, SpiceError> {
+        let mut out = vec![0u8; length];
+        self.read_at(offset as u64, &mut out)?;
+        Ok(out)
+    }
+
+    fn read_i32(&self, offset: usize) -> Result<i32, SpiceError> {
+        let mut bytes = [0u8; 4];
+        self.read_at(offset as u64, &mut bytes)?;
+        Ok(i32::from_le_bytes(bytes))
+    }
+
+    fn read_f64(&self, offset: usize) -> Result<f64, SpiceError> {
+        let mut bytes = [0u8; 8];
+        self.read_at(offset as u64, &mut bytes)?;
+        let value = f64::from_le_bytes(bytes);
+        if value.is_finite() { Ok(value) } else { Err(SpiceError::Malformed("non-finite double")) }
+    }
+
+    fn read_word(&self, word: i32) -> Result<f64, SpiceError> {
+        if word <= 0 {
+            return Err(SpiceError::Malformed("word address out of range"));
+        }
+        let offset = (word as usize - 1).checked_mul(8).ok_or(SpiceError::Malformed("word offset overflow"))?;
+        self.read_f64(offset)
+    }
+}
+
+impl std::fmt::Debug for SpkStorage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Owned(bytes) => formatter.debug_tuple("Owned").field(&bytes.len()).finish(),
+            Self::File(source) => formatter.debug_tuple("File").field(&source.len).finish(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Spk {
-    bytes: Vec<u8>,
+    storage: SpkStorage,
     segments: Vec<SpkSegment>,
 }
 
@@ -153,6 +268,73 @@ fn parse_daf(bytes: &[u8], magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary
     Ok((nd, ni, summaries))
 }
 
+fn parse_daf_source(source: &SpkStorage, magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary>), SpiceError> {
+    let len = source.len();
+    if len < RECORD_BYTES as u64 {
+        return Err(SpiceError::Malformed("file smaller than one DAF record"));
+    }
+    let header = source.read_bytes(0, magic.len())?;
+    if header.as_slice() != magic {
+        return Err(SpiceError::Malformed("unexpected DAF file type"));
+    }
+    let nd = source.read_i32(8)?;
+    let ni = source.read_i32(12)?;
+    if !(0..=124).contains(&nd) || !(2..=250).contains(&ni) {
+        return Err(SpiceError::Malformed("invalid DAF summary sizes"));
+    }
+    let nd = nd as usize;
+    let ni = ni as usize;
+    let summary_size = (nd + ni.div_ceil(2)) * 8;
+    let mut record = source.read_i32(76)?;
+    let mut visited = 0usize;
+    let mut summaries = Vec::new();
+    while record != 0 {
+        visited += 1;
+        if visited > MAX_RECORDS {
+            return Err(SpiceError::Malformed("summary record chain is too long"));
+        }
+        let offset = record_offset(record)?;
+        if offset as u64 + RECORD_BYTES as u64 > len {
+            return Err(SpiceError::Malformed("summary record is truncated"));
+        }
+        let next = source.read_f64(offset)?;
+        let _previous = source.read_f64(offset + 8)?;
+        let count = source.read_f64(offset + 16)?;
+        if !count.is_finite() || count < 0.0 || count > MAX_SUMMARIES as f64 || count.fract() != 0.0 {
+            return Err(SpiceError::Malformed("invalid summary count"));
+        }
+        let count = count as usize;
+        for index in 0..count {
+            let summary = offset + 24 + index * summary_size;
+            if summary as u64 + summary_size as u64 > len {
+                return Err(SpiceError::Malformed("summary is truncated"));
+            }
+            let start_et = source.read_f64(summary)?;
+            let stop_et = source.read_f64(summary + 8)?;
+            let mut ints = Vec::with_capacity(ni);
+            for position in 0..ni {
+                ints.push(source.read_i32(summary + nd * 8 + position * 4)?);
+            }
+            let begin_word = *ints.get(ni - 2).ok_or(SpiceError::Malformed("DAF summary begin word"))?;
+            let end_word = *ints.get(ni - 1).ok_or(SpiceError::Malformed("DAF summary end word"))?;
+            summaries.push(RawSummary { start_et, stop_et, ints, begin_word, end_word });
+        }
+        record = next as i32;
+    }
+    Ok((nd, ni, summaries))
+}
+
+fn validate_words_source(source: &SpkStorage, begin: i32, end: i32) -> Result<(), SpiceError> {
+    if begin <= 0 || end < begin {
+        return Err(SpiceError::Malformed("invalid word range"));
+    }
+    let bytes_end = (end as u64).checked_mul(8).ok_or(SpiceError::Malformed("word range overflow"))?;
+    if bytes_end > source.len() {
+        return Err(SpiceError::Malformed("word range extends past end of file"));
+    }
+    Ok(())
+}
+
 fn validate_words(bytes: &[u8], begin: i32, end: i32) -> Result<(), SpiceError> {
     if begin <= 0 || end < begin {
         return Err(SpiceError::Malformed("invalid word range"));
@@ -166,7 +348,11 @@ fn validate_words(bytes: &[u8], begin: i32, end: i32) -> Result<(), SpiceError> 
 
 impl Spk {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, SpiceError> {
-        let (nd, ni, raw) = parse_daf(&bytes, b"DAF/SPK ")?;
+        Self::from_storage(SpkStorage::Owned(bytes))
+    }
+
+    fn from_storage(storage: SpkStorage) -> Result<Self, SpiceError> {
+        let (nd, ni, raw) = parse_daf_source(&storage, b"DAF/SPK ")?;
         if nd != 2 || ni != 6 {
             return Err(SpiceError::Unsupported("SPK summaries must have ND=2, NI=6"));
         }
@@ -188,14 +374,20 @@ impl Spk {
             });
         }
         for segment in &segments {
-            validate_words(&bytes, segment.begin_word, segment.end_word)?;
+            validate_words_source(&storage, segment.begin_word, segment.end_word)?;
         }
-        Ok(Self { bytes, segments })
+        Ok(Self { storage, segments })
     }
 
+    /// Open a SPK file and read it through a seek/read handle. The file is never loaded into
+    /// memory as a whole; DAF summaries and the record needed for each query are read on demand.
     pub fn from_path(path: &Path) -> Result<Self, SpiceError> {
-        let bytes = std::fs::read(path).map_err(|error| SpiceError::Io(error.to_string()))?;
-        Self::parse(bytes)
+        let source = FileSource::open(path)?;
+        Self::from_storage(SpkStorage::File(Arc::new(source)))
+    }
+
+    pub fn is_file_backed(&self) -> bool {
+        matches!(self.storage, SpkStorage::File(_))
     }
 
     pub fn segments(&self) -> &[SpkSegment] {
@@ -221,6 +413,55 @@ impl Spk {
         self.state_at(target, center, et)
     }
 
+    /// Sample a compact trajectory without reading the whole kernel. Only records needed for
+    /// each sample are touched through the memory map. The sample count is bounded.
+    pub fn trajectory(&self, target: i32, center: i32, start_et: f64, stop_et: f64, step_seconds: f64) -> Result<SpkTrajectory, SpiceError> {
+        self.trajectory_limited(target, center, start_et, stop_et, step_seconds, MAX_TRAJECTORY_SAMPLES)
+    }
+
+    pub fn trajectory_limited(
+        &self,
+        target: i32,
+        center: i32,
+        start_et: f64,
+        stop_et: f64,
+        step_seconds: f64,
+        max_samples: usize,
+    ) -> Result<SpkTrajectory, SpiceError> {
+        if !start_et.is_finite() || !stop_et.is_finite() || !step_seconds.is_finite() {
+            return Err(SpiceError::Malformed("non-finite trajectory bounds"));
+        }
+        if step_seconds <= 0.0 || stop_et < start_et {
+            return Err(SpiceError::Malformed("invalid trajectory interval or step"));
+        }
+        if max_samples == 0 {
+            return Err(SpiceError::Malformed("trajectory sample limit must be positive"));
+        }
+        let count_f = ((stop_et - start_et) / step_seconds).floor() + 1.0;
+        if !count_f.is_finite() || count_f <= 0.0 {
+            return Err(SpiceError::Malformed("invalid trajectory sample count"));
+        }
+        if count_f > max_samples as f64 {
+            return Err(SpiceError::Unsupported("trajectory sample limit exceeded"));
+        }
+        let count = count_f as usize;
+        let mut samples = Vec::with_capacity(count);
+        let mut frame = None;
+        for index in 0..count {
+            let et = start_et + index as f64 * step_seconds;
+            if et > stop_et {
+                break;
+            }
+            let state = self.state_at(target, center, et)?;
+            frame.get_or_insert(state.frame);
+            samples.push(SpkSample { et, position_km: state.position_km, velocity_km_s: state.velocity_km_s });
+        }
+        if samples.is_empty() {
+            return Err(SpiceError::NoSegment { target, center });
+        }
+        Ok(SpkTrajectory { target, center, frame: frame.unwrap_or(0), start_et, stop_et, step_seconds, samples })
+    }
+
     fn evaluate(&self, segment: &SpkSegment, et: f64) -> Result<SpkState, SpiceError> {
         let begin = segment.begin_word;
         let end = segment.end_word;
@@ -228,7 +469,7 @@ impl Spk {
         if count < 3 {
             return Err(SpiceError::Malformed("segment data is too short"));
         }
-        let words = |index: usize| word_f64(&self.bytes, begin + index as i32);
+        let words = |index: usize| self.storage.read_word(begin + index as i32);
         match segment.data_type {
             2 | 3 => self.evaluate_chebyshev(segment, et, 0.0, 0, 0, words, begin, end),
             9 | 13 => {
@@ -1348,6 +1589,49 @@ mod tests {
     }
 
     #[test]
+    fn trajectory_samples_compact_states_and_limits() {
+        let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
+        let spk = Spk::parse(build_cheb_spk(2, &records, -1000.0, 2000.0, 11)).unwrap();
+        let trajectory = spk.trajectory(10, 0, -500.0, 500.0, 100.0).unwrap();
+        assert_eq!(trajectory.samples.len(), 11);
+        assert_eq!(trajectory.samples[0].et, -500.0);
+        assert_eq!(trajectory.samples[10].et, 500.0);
+        assert_eq!(trajectory.samples[0].position_km, Vec3::new(1.0, 4.0, 7.0));
+        assert_eq!(trajectory.frame, 1);
+        assert!(spk.trajectory(10, 0, 0.0, 1.0, 0.0).is_err());
+        assert!(spk.trajectory(10, 0, 10.0, 0.0, 1.0).is_err());
+        assert!(spk.trajectory(10, 0, 0.0, 1.0e9, 0.001).is_err());
+        assert!(spk.trajectory_limited(10, 0, 0.0, 500.0, 100.0, 3).is_err());
+        assert!(spk.trajectory(99, 0, 0.0, 1.0, 1.0).is_err());
+        let outside = spk.trajectory(10, 0, -2000.0, 0.0, 1000.0);
+        assert!(outside.is_err());
+    }
+
+    #[test]
+    fn file_backed_spk_matches_owned_random_access() {
+        let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
+        let bytes = build_cheb_spk(2, &records, -1000.0, 2000.0, 11);
+        let mut path = std::env::temp_dir();
+        path.push(format!("stkcraft-spk-lod-{}.bsp", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let mapped = Spk::from_path(&path).unwrap();
+        assert!(mapped.is_file_backed());
+        let owned = Spk::parse(bytes).unwrap();
+        assert_eq!(mapped.segments(), owned.segments());
+        assert_eq!(mapped.state_at(10, 0, 0.0).unwrap().position_km, owned.state_at(10, 0, 0.0).unwrap().position_km);
+        let trajectory = mapped.trajectory(10, 0, -500.0, 500.0, 100.0).unwrap();
+        assert_eq!(trajectory.samples.len(), 11);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn parsed_spk_is_owned_and_has_no_mapping() {
+        let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
+        let spk = Spk::parse(build_cheb_spk(2, &records, -1000.0, 2000.0, 11)).unwrap();
+        assert!(!spk.is_file_backed());
+    }
+
+    #[test]
     fn type3_has_velocity() {
         let mut records = vec![0.0, 1000.0];
         records.extend([1.0, 0.0, 0.0]);
@@ -1409,6 +1693,29 @@ mod tests {
         }
         assert!(spk.state_at(3, 0, -5.0e9).is_err());
         assert!(spk.state_at(3, 0, 5.0e9).is_err());
+    }
+
+    #[test]
+    #[ignore = "local NAIF kernels are not a CI dependency"]
+    fn local_de440s_and_jup365_trajectory_smoke() {
+        for path in [Path::new("kernels/naif/de440s.bsp"), Path::new("kernels/naif/jup365.bsp")] {
+            if !path.exists() {
+                continue;
+            }
+            let spk = Spk::from_path(path).unwrap();
+            assert!(spk.is_file_backed(), "{} must use random file access", path.display());
+            let Some(segment) = spk.segments().first().copied() else { continue };
+            let span = (segment.stop_et - segment.start_et).max(1.0);
+            let start = segment.start_et + span * 0.25;
+            let stop = segment.start_et + span * 0.75;
+            let step = (stop - start) / 8.0;
+            let trajectory = spk.trajectory(segment.target, segment.center, start, stop, step).unwrap();
+            assert!(trajectory.samples.len() >= 8);
+            for sample in &trajectory.samples {
+                assert!(sample.position_km.norm().is_finite());
+                assert!(sample.velocity_km_s.norm().is_finite());
+            }
+        }
     }
 
     #[test]

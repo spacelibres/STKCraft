@@ -83,6 +83,18 @@ enum Command {
         /// List every loaded SPK segment with its state at --et (or the coverage midpoint).
         #[arg(long)]
         bodies: bool,
+        /// Sample an SPK trajectory for --target/--center.
+        #[arg(long)]
+        trajectory: bool,
+        /// Trajectory start time (seconds past J2000); defaults to the current et or coverage start.
+        #[arg(long = "start-et", allow_hyphen_values = true)]
+        start_et: Option<f64>,
+        /// Trajectory stop time (seconds past J2000); defaults to the segment coverage stop.
+        #[arg(long = "stop-et", allow_hyphen_values = true)]
+        stop_et: Option<f64>,
+        /// Trajectory sample step in seconds (default 60).
+        #[arg(long = "step-seconds", allow_hyphen_values = true)]
+        step_seconds: Option<f64>,
         /// Query an SPK state for this target (requires --et).
         #[arg(long)]
         target: Option<i32>,
@@ -209,8 +221,8 @@ fn main() -> Result<()> {
                 scenario.as_deref(),
             )
         }
-        Command::Kernel { load, list, bodies, target, center, et, body, instrument, frame } => {
-            run_kernel(&load, list, bodies, target, center, et, body, instrument, frame)
+        Command::Kernel { load, list, bodies, trajectory, start_et, stop_et, step_seconds, target, center, et, body, instrument, frame } => {
+            run_kernel(&load, list, bodies, trajectory, start_et, stop_et, step_seconds, target, center, et, body, instrument, frame)
         }
         Command::Standards { mount, status, search, get_path, sha256, limit, page } => {
             run_standards(&mount, status, search.as_deref(), get_path.as_deref(), sha256.as_deref(), limit, page)
@@ -343,6 +355,10 @@ fn run_kernel(
     load: &[std::path::PathBuf],
     list: bool,
     bodies: bool,
+    trajectory: bool,
+    start_et: Option<f64>,
+    stop_et: Option<f64>,
+    step_seconds: Option<f64>,
     target: Option<i32>,
     center: i32,
     et: Option<f64>,
@@ -357,12 +373,14 @@ fn run_kernel(
         println!("{result}");
     }
     let mut queried = false;
-    if let Some(target) = target {
-        let et = et.context("--target requires --et")?;
-        let params = serde_json::json!({"target": target, "center": center, "et": et});
-        let result = engine.execute("kernel.state", &params).context("cannot query the SPK state")?;
-        println!("{result}");
-        queried = true;
+    if !trajectory {
+        if let Some(target) = target {
+            let et = et.context("--target requires --et")?;
+            let params = serde_json::json!({"target": target, "center": center, "et": et});
+            let result = engine.execute("kernel.state", &params).context("cannot query the SPK state")?;
+            println!("{result}");
+            queried = true;
+        }
     }
     if body.is_some() || instrument.is_some() {
         let frame = frame.context("orientation queries require --frame")?;
@@ -376,6 +394,25 @@ fn run_kernel(
             params.insert("body".to_string(), serde_json::json!(body));
         }
         let result = engine.execute("kernel.orientation", &Value::Object(params)).context("cannot query the kernel orientation")?;
+        println!("{result}");
+        queried = true;
+    }
+    if trajectory {
+        let target = target.context("--trajectory requires --target")?;
+        let mut params = serde_json::Map::new();
+        params.insert("target".to_string(), serde_json::json!(target));
+        params.insert("center".to_string(), serde_json::json!(center));
+        let start = start_et.or(et);
+        if let Some(start) = start {
+            params.insert("startEt".to_string(), serde_json::json!(start));
+        }
+        if let Some(stop) = stop_et {
+            params.insert("stopEt".to_string(), serde_json::json!(stop));
+        }
+        if let Some(step) = step_seconds {
+            params.insert("stepSeconds".to_string(), serde_json::json!(step));
+        }
+        let result = engine.execute("kernel.trajectory", &Value::Object(params)).context("cannot sample the SPK trajectory")?;
         println!("{result}");
         queried = true;
     }

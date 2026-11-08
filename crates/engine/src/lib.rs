@@ -4,6 +4,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 mod knowledge;
@@ -156,6 +157,7 @@ impl Engine {
                 CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", run: cmd_kernel_list },
                 CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", run: cmd_kernel_state },
                 CommandSpec { id: "kernel.bodies", label: "SPK Bodies", menu: "Kernel", run: cmd_kernel_bodies },
+                CommandSpec { id: "kernel.trajectory", label: "SPK Trajectory", menu: "Kernel", run: cmd_kernel_trajectory },
                 CommandSpec { id: "kernel.orientation", label: "Kernel Orientation", menu: "Kernel", run: cmd_kernel_orientation },
                 CommandSpec { id: "standards.mount", label: "Mount Standards Library", menu: "Standards", run: cmd_standards_mount },
                 CommandSpec { id: "standards.status", label: "Standards Status", menu: "Standards", run: cmd_standards_status },
@@ -1632,7 +1634,7 @@ fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     }))
 }
 
-const MAX_KERNEL_BYTES: u64 = 1_073_741_824;
+const MAX_KERNEL_BYTES: u64 = 4_294_967_296;
 const MAX_META_KERNELS: usize = 128;
 const MAX_META_DEPTH: u8 = 4;
 
@@ -1703,8 +1705,24 @@ fn read_kernel_file(path: &Path) -> Result<LoadedKernel, EngineError> {
     if metadata.len() > MAX_KERNEL_BYTES {
         return Err(invalid_params(format!("path: kernel is too large ({} bytes, limit {MAX_KERNEL_BYTES})", metadata.len())));
     }
+    // SPK files are opened through the file-backed `Spk::from_path`; other kernel kinds keep the
+    // existing bounded in-memory reader.
+    let mut header = [0u8; 8];
+    let mut read_total = 0usize;
+    let mut file = std::fs::File::open(path).map_err(|error| SpiceError::Io(error.to_string()))?;
+    while read_total < header.len() {
+        let read = file.read(&mut header[read_total..]).map_err(|error| SpiceError::Io(error.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        read_total += read;
+    }
+    let size = metadata.len();
+    if read_total == header.len() && &header == b"DAF/SPK " {
+        let spk = Spk::from_path(path)?;
+        return Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, data: KernelData::Spk(spk) });
+    }
     let bytes = std::fs::read(path).map_err(|error| SpiceError::Io(error.to_string()))?;
-    let size = u64::try_from(bytes.len()).map_err(|_| invalid_params("kernel is too large"))?;
     let data = parse_kernel_bytes(bytes)?;
     Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, data })
 }
@@ -1951,6 +1969,123 @@ fn cmd_kernel_bodies(engine: &mut Engine, params: &Value) -> Result<Value, Engin
         };
     }
     Ok(json!({"count": bodies.len(), "et": et, "bodies": bodies}))
+}
+const MAX_TRAJECTORY_SAMPLES: usize = 10_000;
+
+fn trajectory_coverage(engine: &Engine, target: i32, center: i32) -> (bool, bool, f64, f64) {
+    let mut has_spk = false;
+    let mut has_match = false;
+    let mut start = f64::INFINITY;
+    let mut stop = f64::NEG_INFINITY;
+    for kernel in &engine.kernels {
+        let KernelData::Spk(spk) = &kernel.data else {
+            continue;
+        };
+        has_spk = true;
+        for segment in spk.segments() {
+            if segment.target != target || segment.center != center {
+                continue;
+            }
+            has_match = true;
+            start = start.min(segment.start_et);
+            stop = stop.max(segment.stop_et);
+        }
+    }
+    (has_spk, has_match, start, stop)
+}
+
+fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let target = kernel_integer(params, &["target"])?;
+    let center = match params.get("center") {
+        Some(_) => kernel_integer(params, &["center"])?,
+        None => 0,
+    };
+    let (has_spk, has_match, coverage_start, coverage_stop) = trajectory_coverage(engine, target, center);
+    if !has_spk {
+        return Err(invalid_params("no SPK kernel loaded"));
+    }
+    if !has_match {
+        return Err(invalid_params(format!("no SPK segment for target {target} and center {center}")));
+    }
+    let current_et = engine_tai(engine).0;
+    let default_start = if current_et >= coverage_start && current_et <= coverage_stop { current_et } else { coverage_start };
+    let start_et = match params.get("startEt") {
+        Some(value) => value.as_f64().ok_or_else(|| invalid_params("startEt: expected a finite number"))?,
+        None => default_start,
+    };
+    let stop_et = match params.get("stopEt") {
+        Some(value) => value.as_f64().ok_or_else(|| invalid_params("stopEt: expected a finite number"))?,
+        None => coverage_stop,
+    };
+    let step_seconds = match params.get("stepSeconds").or_else(|| params.get("step")) {
+        Some(value) => value.as_f64().ok_or_else(|| invalid_params("stepSeconds: expected a positive number"))?,
+        None => 60.0,
+    };
+    if !start_et.is_finite() || !stop_et.is_finite() || !step_seconds.is_finite() {
+        return Err(invalid_params("startEt/stopEt/stepSeconds: expected finite numbers"));
+    }
+    if stop_et < start_et {
+        return Err(invalid_params("stopEt: expected a value at or after startEt"));
+    }
+    if step_seconds <= 0.0 {
+        return Err(invalid_params("stepSeconds: expected a positive number"));
+    }
+    let raw_samples = ((stop_et - start_et) / step_seconds).floor() + 1.0;
+    if !raw_samples.is_finite() || raw_samples < 1.0 {
+        return Err(invalid_params("startEt/stopEt/stepSeconds: invalid sampling range"));
+    }
+    let sample_count = usize::try_from(raw_samples as u64).map_err(|_| invalid_params("trajectory sample count is too large"))?;
+    if sample_count > MAX_TRAJECTORY_SAMPLES {
+        return Err(invalid_params(format!("trajectory would need {sample_count} samples (limit {MAX_TRAJECTORY_SAMPLES})")));
+    }
+    let mut samples = Vec::with_capacity(sample_count);
+    let mut frame = 0i32;
+    let mut kernel_name = String::new();
+    for index in 0..sample_count {
+        let et = start_et + index as f64 * step_seconds;
+        let mut state = None;
+        for kernel in &engine.kernels {
+            let KernelData::Spk(spk) = &kernel.data else {
+                continue;
+            };
+            match spk.state_at(target, center, et) {
+                Ok(value) => {
+                    frame = value.frame;
+                    kernel_name = kernel.path.display().to_string();
+                    state = Some(value);
+                    break;
+                }
+                Err(SpiceError::OutOfRange) => continue,
+                Err(SpiceError::NoSegment { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let Some(state) = state else {
+            return Err(invalid_params(format!("et {et} is outside the SPK segment coverage")));
+        };
+        samples.push(json!({
+            "et": et,
+            "x": state.position_km.x,
+            "y": state.position_km.y,
+            "z": state.position_km.z,
+            "vx": state.velocity_km_s.x,
+            "vy": state.velocity_km_s.y,
+            "vz": state.velocity_km_s.z,
+        }));
+    }
+    Ok(json!({
+        "target": target,
+        "center": center,
+        "startEt": start_et,
+        "stopEt": stop_et,
+        "stepSeconds": step_seconds,
+        "count": samples.len(),
+        "frame": frame,
+        "kernel": kernel_name,
+        "unit": "km",
+        "velocityUnit": "km/s",
+        "samples": samples,
+    }))
 }
 fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let et = required_number(params, &["et"])?;
@@ -3219,6 +3354,70 @@ mod tests {
         assert!(engine.execute("satellite.set", &json!({"name": name})).is_err());
         let unchanged = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).expect("satellite");
         assert_eq!(unchanged.tle.line1, original);
+    }
+
+    #[test]
+    fn kernel_trajectory_samples_synthetic_spk() {
+        let dir = temp_dir();
+        let path = dir.join("trajectory.bsp");
+        std::fs::write(&path, synthetic_spk()).unwrap();
+        let mut engine = Engine::new();
+        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        let trajectory =
+            engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "startEt": -60.0, "stopEt": 60.0, "stepSeconds": 30.0})).unwrap();
+        assert_eq!(trajectory.get("count").and_then(Value::as_u64), Some(5));
+        assert_eq!(trajectory.get("frame").and_then(Value::as_i64), Some(1));
+        assert_eq!(trajectory.get("unit").and_then(Value::as_str), Some("km"));
+        let samples = trajectory.get("samples").and_then(Value::as_array).expect("samples");
+        assert_eq!(samples.len(), 5);
+        assert_eq!(samples.first().and_then(|sample| sample.get("et")).and_then(Value::as_f64), Some(-60.0));
+        assert!((samples.first().and_then(|sample| sample.get("x")).and_then(Value::as_f64).unwrap_or(0.0) - 7000.0).abs() < 1e-6);
+        assert_eq!(samples.last().and_then(|sample| sample.get("et")).and_then(Value::as_f64), Some(60.0));
+        assert!((samples.last().and_then(|sample| sample.get("x")).and_then(Value::as_f64).unwrap_or(0.0) - 6900.0).abs() < 1e-6);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn kernel_trajectory_defaults_and_errors() {
+        let mut engine = sample_engine();
+        let dir = temp_dir();
+        let path = dir.join("trajectory.bsp");
+        std::fs::write(&path, synthetic_spk()).unwrap();
+        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        assert!(engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0})).is_ok());
+        let defaults = engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0})).unwrap();
+        assert_eq!(defaults.get("startEt").and_then(Value::as_f64), Some(-60.0));
+        assert_eq!(defaults.get("stopEt").and_then(Value::as_f64), Some(60.0));
+        assert_eq!(defaults.get("stepSeconds").and_then(Value::as_f64), Some(60.0));
+        assert_eq!(defaults.get("count").and_then(Value::as_u64), Some(3));
+
+        assert!(engine.execute("kernel.trajectory", &json!({"center": 0})).is_err());
+        assert!(engine.execute("kernel.trajectory", &json!({"target": 999, "center": 0})).is_err());
+        assert!(engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "stepSeconds": 0.0})).is_err());
+        assert!(engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "startEt": 10.0, "stopEt": 5.0})).is_err());
+        assert!(
+            engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "startEt": -60.0, "stopEt": 60.0, "stepSeconds": 0.001})).is_err()
+        );
+        let outside = engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "startEt": 1000.0, "stopEt": 1000.0}));
+        assert!(outside.is_err());
+        assert!(outside.unwrap_err().to_string().contains("outside"));
+
+        let mut empty = Engine::new();
+        assert!(empty.execute("kernel.trajectory", &json!({"target": 42, "center": 0})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires local kernels/naif/de440s.bsp"]
+    fn kernel_trajectory_de440s_smoke() {
+        let Some(path) = naif_kernel("de440s.bsp") else {
+            return;
+        };
+        let mut engine = Engine::new();
+        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        let trajectory =
+            engine.execute("kernel.trajectory", &json!({"target": 3, "center": 0, "startEt": 0.0, "stopEt": 3600.0, "stepSeconds": 600.0})).unwrap();
+        assert_eq!(trajectory.get("count").and_then(Value::as_u64), Some(7));
     }
     fn standards_fixture() -> PathBuf {
         let dir = temp_dir();
