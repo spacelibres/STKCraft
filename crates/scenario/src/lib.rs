@@ -133,6 +133,32 @@ impl Propagator {
     }
 }
 
+/// HPOP numerical integrator choice, serialised as a lowercase string in schema v4.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HpopIntegrator {
+    #[default]
+    Rk4,
+    Rkf45,
+}
+
+impl HpopIntegrator {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rk4 => "rk4",
+            Self::Rkf45 => "rkf45",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "rk4" => Some(Self::Rk4),
+            "rkf45" | "rkf" | "rkf45_adaptive" => Some(Self::Rkf45),
+            _ => None,
+        }
+    }
+}
+
 /// HPOP force-model options. M3 stores them with the satellite and validates the ranges; the
 /// numerical force model is owned by the astro crate.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -143,11 +169,55 @@ pub struct HpopOptions {
     pub srp: bool,
     pub third_body: bool,
     pub step_seconds: f64,
+    #[serde(default = "default_drag_cd")]
+    pub drag_cd: f64,
+    #[serde(default = "default_srp_cr")]
+    pub srp_cr: f64,
+    #[serde(default = "default_area_m2")]
+    pub area_m2: f64,
+    #[serde(default = "default_mass_kg")]
+    pub mass_kg: f64,
+    #[serde(default)]
+    pub integrator: HpopIntegrator,
+    #[serde(default = "default_rel_tol")]
+    pub rel_tol: f64,
+}
+
+fn default_rel_tol() -> f64 {
+    1e-9
+}
+
+fn default_drag_cd() -> f64 {
+    2.2
+}
+
+fn default_srp_cr() -> f64 {
+    1.5
+}
+
+fn default_area_m2() -> f64 {
+    20.0
+}
+
+fn default_mass_kg() -> f64 {
+    1_000.0
 }
 
 impl Default for HpopOptions {
     fn default() -> Self {
-        Self { gravity_degree: 8, drag: false, srp: false, third_body: false, step_seconds: 60.0 }
+        Self {
+            gravity_degree: 4,
+            drag: false,
+            srp: false,
+            third_body: false,
+            step_seconds: 10.0,
+            drag_cd: default_drag_cd(),
+            srp_cr: default_srp_cr(),
+            area_m2: default_area_m2(),
+            mass_kg: default_mass_kg(),
+            integrator: HpopIntegrator::Rk4,
+            rel_tol: default_rel_tol(),
+        }
     }
 }
 
@@ -167,6 +237,21 @@ impl HpopOptions {
                 Self::MAX_STEP_SECONDS
             )));
         }
+        if !self.drag_cd.is_finite() || !(0.0..=5.0).contains(&self.drag_cd) {
+            return Err(ScenarioError::InvalidValue("dragCd must be finite and within [0, 5]".to_string()));
+        }
+        if !self.srp_cr.is_finite() || !(0.0..=5.0).contains(&self.srp_cr) {
+            return Err(ScenarioError::InvalidValue("srpCr must be finite and within [0, 5]".to_string()));
+        }
+        if !self.area_m2.is_finite() || self.area_m2 <= 0.0 || self.area_m2 > 1_000_000.0 {
+            return Err(ScenarioError::InvalidValue("areaM2 must be finite and within (0, 1000000]".to_string()));
+        }
+        if !self.mass_kg.is_finite() || self.mass_kg <= 0.0 || self.mass_kg > 1_000_000_000.0 {
+            return Err(ScenarioError::InvalidValue("massKg must be finite and within (0, 1000000000]".to_string()));
+        }
+        if !self.rel_tol.is_finite() || !(1e-14..=1e-3).contains(&self.rel_tol) {
+            return Err(ScenarioError::InvalidValue("relTol must be finite and within [1e-14, 1e-3]".to_string()));
+        }
         Ok(())
     }
 
@@ -177,6 +262,15 @@ impl HpopOptions {
             srp: self.srp,
             third_body: self.third_body,
             step_s: self.step_seconds,
+            drag_cd: self.drag_cd,
+            srp_cr: self.srp_cr,
+            area_m2: self.area_m2,
+            mass_kg: self.mass_kg,
+            integrator: match self.integrator {
+                HpopIntegrator::Rk4 => stkcraft_astro::Integrator::Rk4,
+                HpopIntegrator::Rkf45 => stkcraft_astro::Integrator::Rkf45,
+            },
+            rel_tol: self.rel_tol,
         }
     }
 }
@@ -1633,7 +1727,8 @@ mod m3_tests {
         let name = satellite(&mut scenario);
         if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
             satellite.propagator = Propagator::Hpop;
-            satellite.hpop = Some(HpopOptions { gravity_degree: 4, drag: true, srp: false, third_body: true, step_seconds: 45.0 });
+            satellite.hpop =
+                Some(HpopOptions { gravity_degree: 4, drag: true, srp: false, third_body: true, step_seconds: 45.0, ..HpopOptions::default() });
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
@@ -1650,6 +1745,87 @@ mod m3_tests {
         assert!(!hpop.srp);
         assert!(hpop.third_body);
         assert!((hpop.step_seconds - 45.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn hpop_config_defaults_and_round_trip() {
+        let defaults = HpopOptions::default();
+        assert_eq!(defaults.gravity_degree, 4);
+        assert!((defaults.step_seconds - 10.0).abs() < 1e-12);
+        assert!((defaults.drag_cd - 2.2).abs() < 1e-12);
+        assert!((defaults.srp_cr - 1.5).abs() < 1e-12);
+        assert!((defaults.area_m2 - 20.0).abs() < 1e-12);
+        assert!((defaults.mass_kg - 1_000.0).abs() < 1e-12);
+        assert_eq!(defaults.integrator, HpopIntegrator::Rk4);
+        assert!((defaults.rel_tol - 1e-9).abs() < 1e-20);
+        assert!(defaults.validate().is_ok());
+
+        let mut scenario = Scenario::sample();
+        let name = satellite(&mut scenario);
+        let options = HpopOptions {
+            gravity_degree: 8,
+            drag: true,
+            srp: true,
+            third_body: false,
+            step_seconds: 30.0,
+            drag_cd: 2.5,
+            srp_cr: 1.2,
+            area_m2: 12.5,
+            mass_kg: 750.0,
+            integrator: HpopIntegrator::Rkf45,
+            rel_tol: 1e-10,
+        };
+        if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
+            satellite.propagator = Propagator::Hpop;
+            satellite.hpop = Some(options);
+        }
+        let bytes = scenario.to_json_bytes().unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        for key in ["dragCd", "srpCr", "areaM2", "massKg"] {
+            assert!(text.contains(&format!("\"{key}\":")));
+        }
+        let back = Scenario::from_json_bytes(&bytes).unwrap();
+        assert_eq!(back.satellite(&name).unwrap().hpop, Some(options));
+
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        if let Some(hpop) = value["objects"]
+            .as_array_mut()
+            .and_then(|objects| objects.iter_mut().find(|object| object["name"] == name))
+            .and_then(|object| object["hpop"].as_object_mut())
+        {
+            for key in ["dragCd", "srpCr", "areaM2", "massKg", "integrator", "relTol"] {
+                hpop.remove(key);
+            }
+        }
+        let old_v4 = serde_json::to_vec(&value).unwrap();
+        let migrated = Scenario::from_json_bytes(&old_v4).unwrap();
+        let loaded = migrated.satellite(&name).unwrap().hpop.expect("hpop");
+        assert!((loaded.drag_cd - 2.2).abs() < 1e-12);
+        assert!((loaded.srp_cr - 1.5).abs() < 1e-12);
+        assert!((loaded.area_m2 - 20.0).abs() < 1e-12);
+        assert!((loaded.mass_kg - 1_000.0).abs() < 1e-12);
+        assert_eq!(loaded.integrator, HpopIntegrator::Rk4);
+        assert!((loaded.rel_tol - 1e-9).abs() < 1e-20);
+    }
+
+    #[test]
+    fn hpop_physical_parameters_are_range_checked() {
+        for bad in [
+            HpopOptions { drag_cd: -1.0, ..HpopOptions::default() },
+            HpopOptions { drag_cd: 11.0, ..HpopOptions::default() },
+            HpopOptions { srp_cr: -0.1, ..HpopOptions::default() },
+            HpopOptions { srp_cr: 10.5, ..HpopOptions::default() },
+            HpopOptions { area_m2: -1.0, ..HpopOptions::default() },
+            HpopOptions { area_m2: 2_000_000.0, ..HpopOptions::default() },
+            HpopOptions { mass_kg: 0.0, ..HpopOptions::default() },
+            HpopOptions { mass_kg: 2_000_000_000.0, ..HpopOptions::default() },
+            HpopOptions { drag_cd: f64::NAN, ..HpopOptions::default() },
+            HpopOptions { rel_tol: 0.0, ..HpopOptions::default() },
+            HpopOptions { rel_tol: 1e-2, ..HpopOptions::default() },
+            HpopOptions { rel_tol: f64::NAN, ..HpopOptions::default() },
+        ] {
+            assert!(bad.validate().is_err(), "bad options must be rejected: {bad:?}");
+        }
     }
 
     #[test]

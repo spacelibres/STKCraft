@@ -7,7 +7,7 @@
 <p align="center">
   场景、轨道、传感器、访问、覆盖与三维可视化，用开放的格式和可被 Agent 驱动的命令系统完成；用户可导入自有标准资料，内置 DeepSeek 助手。
   Windows、macOS、Linux 提供完整桌面构建；FreeBSD 与 WebAssembly（Web）在 V0.1.0 分别为实验与查看级。<br>
-  <i>当前状态：M2 天体/帧链/星历已完成（日月行星低阶星历、IAU 2006/2000A 最小岁差章动、EOP、帧变换、.stkcraft v3；100+ 测试通过）。</i>
+  <i>当前状态：M3 轨道传播已完成（SGP4/SDP4、TwoBody/J2/J4、HPOP 8x8/阻力/光压/三体、RK4/RKF45、星下点；.stkcraft v4；120+ 测试通过）。</i>
 </p>
 
 <p align="center">

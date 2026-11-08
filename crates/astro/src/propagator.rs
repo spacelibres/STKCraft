@@ -6,6 +6,7 @@ use stkcraft_frames::{Eop, Frame, ecef_to_geodetic, transform};
 use stkcraft_math::{Mat3, Vec3};
 use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 
+use crate::sdp4::Sdp4;
 use crate::sgp4::Sgp4;
 use crate::{AstroError, Tle};
 
@@ -19,9 +20,6 @@ const MAX_HPOP_STEPS: u64 = 200_000;
 const MU_SUN_KM3_S2: f64 = 1.327_124_400_18e11;
 const MU_MOON_KM3_S2: f64 = 4.902_800_066e3;
 const SOLAR_PRESSURE_N_M2: f64 = 4.56e-6;
-const AREA_TO_MASS_M2_KG: f64 = 0.02;
-const DRAG_CD: f64 = 2.2;
-const SRP_CR: f64 = 1.5;
 
 /// Cartesian state in km and km/s. TLE-backed propagators return TEME-like inertial axes;
 /// HPOP integrates in the same inertial axes and uses ICRF third-body positions approximately.
@@ -31,8 +29,13 @@ pub struct State {
     pub velocity_km_s: Vec3,
 }
 
-/// HPOP configuration. Gravity degree 2 uses J2; degree 4 adds a truncated J4 term; degree 8
-/// currently falls back to that J2+J4 placeholder instead of an 8x8 C/S field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Integrator {
+    Rk4,
+    Rkf45,
+}
+
+/// HPOP configuration. Degree 2 is analytic J2; degrees 4 and 8 use the truncated EGM96 C/S field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HpopConfig {
     pub gravity_degree: u8,
@@ -40,11 +43,29 @@ pub struct HpopConfig {
     pub srp: bool,
     pub third_body: bool,
     pub step_s: f64,
+    pub drag_cd: f64,
+    pub srp_cr: f64,
+    pub area_m2: f64,
+    pub mass_kg: f64,
+    pub integrator: Integrator,
+    pub rel_tol: f64,
 }
 
 impl Default for HpopConfig {
     fn default() -> Self {
-        Self { gravity_degree: 4, drag: false, srp: false, third_body: false, step_s: 10.0 }
+        Self {
+            gravity_degree: 4,
+            drag: false,
+            srp: false,
+            third_body: false,
+            step_s: 10.0,
+            drag_cd: 2.2,
+            srp_cr: 1.5,
+            area_m2: 20.0,
+            mass_kg: 1_000.0,
+            integrator: Integrator::Rk4,
+            rel_tol: 1e-9,
+        }
     }
 }
 
@@ -209,32 +230,137 @@ fn tle_epoch_tai(tle: &Tle) -> Result<TaiSeconds, AstroError> {
     Ok(TaiSeconds(base.0 + (tle.epoch_day - 1.0) * 86_400.0))
 }
 
-fn lunisolar_rates(tle: &Tle, a: f64, e: f64, incl: f64, n: f64) -> Result<(f64, f64, f64), AstroError> {
-    let epoch = tle_epoch_tai(tle)?;
-    let sun =
-        stkcraft_ephem::body_position_icrf(stkcraft_ephem::Body::Sun, epoch).map_err(|_| AstroError::Propagation("Sun ephemeris unavailable"))?;
-    let moon =
-        stkcraft_ephem::body_position_icrf(stkcraft_ephem::Body::Moon, epoch).map_err(|_| AstroError::Propagation("Moon ephemeris unavailable"))?;
-    let k_sun = (MU_SUN_KM3_S2 / MU) * (a / sun.norm().max(1.0)).powi(3);
-    let k_moon = (MU_MOON_KM3_S2 / MU) * (a / moon.norm().max(1.0)).powi(3);
-    let k = k_sun + k_moon;
-    let ci = incl.cos();
-    let c2 = ci * ci;
-    let raan = -1.5 * n * k * ci;
-    let argp = 0.75 * n * k * (5.0 * c2 - 1.0);
-    let mean = 0.75 * n * k * (1.0 - e * e).max(0.0).sqrt() * (3.0 * c2 - 1.0);
-    Ok((raan, argp, mean))
+// EGM96 normalized C/S coefficients, degree 8. Source: public EGM96 data (egm96_data.h,
+// zlib licence, M300CO2 mirror); C20 is the EGM96 C20 value. The model is fully normalized.
+const EGM96_C: [[f64; 9]; 9] = [
+    [0.0; 9],
+    [0.0; 9],
+    [0.0, 0.0, -4.841_651_437_908_15e-4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 9.572_54e-7, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, -2.504_3e-7, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 6.853_23e-8, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.482_71e-7, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 9.097_89e-8, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.966_77e-8],
+];
+
+// Tesseral and higher-order terms are filled at runtime from the public table in EGM96_C_EXTRA
+// below to keep the array declarations readable.
+#[allow(clippy::type_complexity)]
+const EGM96_EXTRA: &[(usize, usize, f64, f64)] = &[
+    (2, 1, -1.869_88e-10, 1.195_28e-9),
+    (2, 2, 2.439_14e-6, -1.400_17e-6),
+    (3, 1, 2.029_99e-6, 2.485_13e-7),
+    (3, 2, 9.046_28e-7, -6.190_26e-7),
+    (3, 3, 7.210_73e-7, 1.414_36e-6),
+    (4, 1, -5.363_22e-7, -4.734_4e-7),
+    (4, 2, 3.506_94e-7, 6.626_72e-7),
+    (4, 3, 9.907_72e-7, -2.009_28e-7),
+    (4, 4, -1.885_61e-7, 3.088_53e-7),
+    (5, 1, -6.210_12e-8, -9.442_26e-8),
+    (5, 2, 6.524_38e-7, -3.233_5e-7),
+    (5, 3, -4.519_55e-7, -2.148_47e-7),
+    (5, 4, -2.953_02e-7, 4.966_59e-8),
+    (5, 5, 1.749_72e-7, -6.693_84e-7),
+    (6, 1, -7.608_79e-8, 2.628_91e-8),
+    (6, 2, 4.817_32e-8, -3.737_28e-7),
+    (6, 3, 5.717_31e-8, 9.026_95e-9),
+    (6, 4, -8.621_43e-8, -4.714_08e-7),
+    (6, 5, -2.671_33e-7, -5.364_88e-7),
+    (6, 6, 9.676_16e-9, -2.371_92e-7),
+    (7, 1, 2.798_73e-7, 9.543_37e-8),
+    (7, 2, 3.297_44e-7, 9.306_68e-8),
+    (7, 3, 2.503_99e-7, -2.171_99e-7),
+    (7, 4, -2.751_14e-7, -1.238e-7),
+    (7, 5, 1.937_66e-9, 1.773_78e-8),
+    (7, 6, -3.588_57e-7, 1.517_9e-7),
+    (7, 7, 1.091_85e-9, 2.444_16e-8),
+    (8, 1, 2.334_22e-8, 5.900_6e-8),
+    (8, 2, 8.029_79e-8, 6.541_75e-8),
+    (8, 3, -1.918_78e-8, -8.634_54e-8),
+    (8, 4, -2.446e-7, 7.002_33e-8),
+    (8, 5, -2.553_52e-8, 8.914_62e-8),
+    (8, 6, -6.573_62e-8, 3.092_38e-7),
+    (8, 7, 6.728_12e-8, 7.474_4e-8),
+    (8, 8, -1.240_92e-7, 1.205_33e-7),
+];
+
+fn egm96_coeff(n: usize, m: usize) -> (f64, f64) {
+    let mut c = EGM96_C[n][m];
+    let mut s = 0.0;
+    for &(en, em, ec, es) in EGM96_EXTRA {
+        if en == n && em == m {
+            c = ec;
+            s = es;
+        }
+    }
+    (c, s)
 }
 
-/// Truncated deep-space propagation: J2 secular plus averaged solar/lunar secular rates.
-/// This is deliberately not the full SDP4 resonance and periodic series; see the crate docs.
-fn sdp4_state(tle: &Tle, minutes: f64) -> Result<State, AstroError> {
-    let minutes = finite_minutes(minutes)?;
-    let el = base_elements(tle)?;
-    let j2 = zonal_rates(tle, false)?;
-    let (raan_lp, argp_lp, mean_lp) = lunisolar_rates(tle, el.a, el.e, el.incl, el.n)?;
-    let t = minutes * 60.0;
-    state_from_angles(el.a, el.e, el.incl, el.raan + (j2.raan + raan_lp) * t, el.argp + (j2.argp + argp_lp) * t, el.m0 + (j2.mean + mean_lp) * t)
+fn egm96_accel(r: Vec3, degree: u8) -> Result<Vec3, AstroError> {
+    let max_degree = usize::from(degree.min(8)).max(2);
+    let r2 = r.x * r.x + r.y * r.y + r.z * r.z;
+    let r_mag = r2.sqrt();
+    if !r_mag.is_finite() || r_mag < 1.0 {
+        return Err(AstroError::Propagation("HPOP radius became invalid"));
+    }
+    let x = r.z / r_mag;
+    let cos_phi = (1.0 - x * x).max(0.0).sqrt();
+    let sin_phi = x;
+    let lambda = r.y.atan2(r.x);
+    let (sin_l, cos_l) = lambda.sin_cos();
+    let mut p = [[0.0f64; 9]; 9];
+    let mut dp = [[0.0f64; 9]; 9];
+    p[0][0] = 1.0;
+    let sqrt3 = 3.0f64.sqrt();
+    p[1][0] = sqrt3 * x;
+    dp[1][0] = sqrt3;
+    p[1][1] = sqrt3 * cos_phi;
+    dp[1][1] = -sqrt3 * sin_phi;
+    for n in 2..=max_degree {
+        let nf = n as f64;
+        for m in 0..=n {
+            if m == n {
+                let factor = ((2.0 * nf + 1.0) / (2.0 * nf)).sqrt();
+                p[n][n] = factor * cos_phi * p[n - 1][n - 1];
+                dp[n][n] = factor * (-sin_phi * p[n - 1][n - 1] + cos_phi * dp[n - 1][n - 1]);
+            } else if m + 1 == n {
+                let factor = (2.0 * nf + 1.0).sqrt();
+                p[n][m] = factor * x * p[n - 1][m];
+                dp[n][m] = factor * (p[n - 1][m] + x * dp[n - 1][m]);
+            } else {
+                let mf = m as f64;
+                let a = (((2.0 * nf - 1.0) * (2.0 * nf + 1.0)) / ((nf - mf) * (nf + mf))).sqrt();
+                let b = (((2.0 * nf + 1.0) * (nf + mf - 1.0) * (nf - mf - 1.0)) / ((nf - mf) * (nf + mf) * (2.0 * nf - 3.0))).sqrt();
+                p[n][m] = a * x * p[n - 1][m] - b * p[n - 2][m];
+                dp[n][m] = a * (p[n - 1][m] + x * dp[n - 1][m]) - b * dp[n - 2][m];
+            }
+        }
+    }
+    let mut vr = 0.0;
+    let mut vphi = 0.0;
+    let mut vlam = 0.0;
+    for n in 2..=max_degree {
+        let ratio = (RE_KM / r_mag).powi(n as i32);
+        for m in 0..=n {
+            let (c, s) = egm96_coeff(n, m);
+            let mf = m as f64;
+            let (sin_ml, cos_ml) = (mf * lambda).sin_cos();
+            let harmonic = c * cos_ml + s * sin_ml;
+            let dharmonic = -c * sin_ml + s * cos_ml;
+            vr += (n as f64 + 1.0) * ratio * p[n][m] * harmonic;
+            vphi += ratio * (dp[n][m] * cos_phi) * harmonic;
+            vlam += ratio * p[n][m] * mf * dharmonic;
+        }
+    }
+    let mu_r2 = MU / (r_mag * r_mag);
+    let ar = -mu_r2 * vr;
+    let aphi = mu_r2 * vphi;
+    let alam = if cos_phi.abs() > 1e-9 { mu_r2 * vlam / cos_phi } else { 0.0 };
+    let e_r = Vec3::new(cos_phi * cos_l, cos_phi * sin_l, sin_phi);
+    let e_phi = Vec3::new(-sin_phi * cos_l, -sin_phi * sin_l, cos_phi);
+    let e_lam = Vec3::new(-sin_l, cos_l, 0.0);
+    Ok(e_r.scale(ar) + e_phi.scale(aphi) + e_lam.scale(alam))
 }
 
 fn hpop_accel(r: Vec3, v: Vec3, tai: TaiSeconds, config: &HpopConfig) -> Result<Vec3, AstroError> {
@@ -244,32 +370,20 @@ fn hpop_accel(r: Vec3, v: Vec3, tai: TaiSeconds, config: &HpopConfig) -> Result<
         return Err(AstroError::Propagation("HPOP radius became invalid"));
     }
     let mut acc = r.scale(-MU / (r_mag * r_mag * r_mag));
-    if config.gravity_degree >= 2 {
+    if config.gravity_degree == 2 {
         let z2 = r.z * r.z / r2;
         let factor = -1.5 * J2 * MU * RE_KM * RE_KM / r_mag.powi(5);
         acc = Vec3::new(acc.x + factor * r.x * (1.0 - 5.0 * z2), acc.y + factor * r.y * (1.0 - 5.0 * z2), acc.z + factor * r.z * (3.0 - 5.0 * z2));
-        if config.gravity_degree >= 4 {
-            // Truncated J4 zonal term (no tesseral C/S field). Degree 8 still falls back to
-            // this J2+J4 placeholder until the 8x8 gravity model lands.
-            let z = r.z;
-            let z2 = z * z;
-            let f = 35.0 * z2 * z2 - 30.0 * z2 * r2 + 3.0 * r2 * r2;
-            let c4 = MU * J4 * RE_KM.powi(4) / 8.0;
-            let r9 = r_mag.powi(9);
-            let r11 = r9 * r2;
-            let common = -9.0 * f / r11;
-            acc = Vec3::new(
-                acc.x + c4 * (r.x * ((12.0 * r2 - 60.0 * z2) / r9 + common)),
-                acc.y + c4 * (r.y * ((12.0 * r2 - 60.0 * z2) / r9 + common)),
-                acc.z + c4 * ((140.0 * z2 * z - 48.0 * z * r2) / r9 + common * z),
-            );
-        }
+    } else if config.gravity_degree >= 4 {
+        acc = acc + egm96_accel(r, config.gravity_degree)?;
     }
     if config.drag {
         let altitude_m = ((r_mag - RE_KM) * 1_000.0).max(0.0);
-        let density = 1.225 * (-altitude_m / 8_500.0).exp();
+        let density =
+            if altitude_m <= 200_000.0 { 1.225 * (-altitude_m / 8_500.0).exp() } else { 2.5e-10 * (-(altitude_m - 200_000.0) / 60_000.0).exp() };
         let speed = v.norm();
-        let accel_m_s2 = -0.5 * density * DRAG_CD * AREA_TO_MASS_M2_KG * speed * speed;
+        let area_to_mass = config.area_m2 / config.mass_kg.max(1e-9);
+        let accel_m_s2 = -0.5 * density * config.drag_cd * area_to_mass * speed * speed;
         if accel_m_s2.is_finite() {
             let dv = v.scale(accel_m_s2 / 1_000.0 / speed.max(1e-9));
             acc = acc + dv;
@@ -286,7 +400,8 @@ fn hpop_accel(r: Vec3, v: Vec3, tai: TaiSeconds, config: &HpopConfig) -> Result<
             let in_shadow = projection < 0.0 && perpendicular.norm() < RE_KM;
             if !in_shadow {
                 let to_sat = (r - sun).normalized().ok_or(AstroError::Propagation("invalid SRP direction"))?;
-                let accel_km_s2 = SOLAR_PRESSURE_N_M2 * SRP_CR * AREA_TO_MASS_M2_KG / 1_000.0;
+                let area_to_mass = config.area_m2 / config.mass_kg.max(1e-9);
+                let accel_km_s2 = SOLAR_PRESSURE_N_M2 * config.srp_cr * area_to_mass / 1_000.0;
                 acc = acc + to_sat.scale(accel_km_s2);
             }
         }
@@ -330,6 +445,44 @@ fn rk4_step(r: Vec3, v: Vec3, dt: f64, tai: TaiSeconds, config: &HpopConfig) -> 
     Ok((next_r, next_v))
 }
 
+fn rkf45_step(r: Vec3, v: Vec3, dt: f64, tai: TaiSeconds, config: &HpopConfig) -> Result<((Vec3, Vec3), f64), AstroError> {
+    let t = |offset: f64| TaiSeconds(tai.0 + dt * offset);
+    let acc = |rr: Vec3, vv: Vec3, offset: f64| hpop_accel(rr, vv, t(offset), config);
+    let k1r = v;
+    let k1v = acc(r, v, 0.0)?;
+    let k2r = v + k1v.scale(dt * 0.25);
+    let k2v = acc(r + k1r.scale(dt * 0.25), k2r, 0.25)?;
+    let k3r = v + k1v.scale(dt * 3.0 / 32.0) + k2v.scale(dt * 9.0 / 32.0);
+    let k3v = acc(r + k1r.scale(dt * 3.0 / 32.0) + k2r.scale(dt * 9.0 / 32.0), k3r, 3.0 / 8.0)?;
+    let k4r = v + k1v.scale(dt * 1932.0 / 2197.0) - k2v.scale(dt * 7200.0 / 2197.0) + k3v.scale(dt * 7296.0 / 2197.0);
+    let k4v = acc(r + k1r.scale(dt * 1932.0 / 2197.0) - k2r.scale(dt * 7200.0 / 2197.0) + k3r.scale(dt * 7296.0 / 2197.0), k4r, 12.0 / 13.0)?;
+    let k5r = v + k1v.scale(dt * 439.0 / 216.0) - k2v.scale(dt * 8.0) + k3v.scale(dt * 3680.0 / 513.0) - k4v.scale(dt * 845.0 / 4104.0);
+    let k5v =
+        acc(r + k1r.scale(dt * 439.0 / 216.0) - k2r.scale(dt * 8.0) + k3r.scale(dt * 3680.0 / 513.0) - k4r.scale(dt * 845.0 / 4104.0), k5r, 1.0)?;
+    let k6r = v - k1v.scale(dt * 8.0 / 27.0) + k2v.scale(dt * 2.0) - k3v.scale(dt * 3544.0 / 2565.0) + k4v.scale(dt * 1859.0 / 4104.0)
+        - k5v.scale(dt * 11.0 / 40.0);
+    let k6v = acc(
+        r - k1r.scale(dt * 8.0 / 27.0) + k2r.scale(dt * 2.0) - k3r.scale(dt * 3544.0 / 2565.0) + k4r.scale(dt * 1859.0 / 4104.0)
+            - k5r.scale(dt * 11.0 / 40.0),
+        k6r,
+        0.5,
+    )?;
+    let r4 = r + (k1r.scale(25.0 / 216.0) + k3r.scale(1408.0 / 2565.0) + k4r.scale(2197.0 / 4104.0) - k5r.scale(1.0 / 5.0)).scale(dt);
+    let v4 = v + (k1v.scale(25.0 / 216.0) + k3v.scale(1408.0 / 2565.0) + k4v.scale(2197.0 / 4104.0) - k5v.scale(1.0 / 5.0)).scale(dt);
+    let r5 = r
+        + (k1r.scale(16.0 / 135.0) + k3r.scale(6656.0 / 12825.0) + k4r.scale(28561.0 / 56430.0) - k5r.scale(9.0 / 50.0) + k6r.scale(2.0 / 55.0))
+            .scale(dt);
+    let v5 = v
+        + (k1v.scale(16.0 / 135.0) + k3v.scale(6656.0 / 12825.0) + k4v.scale(28561.0 / 56430.0) - k5v.scale(9.0 / 50.0) + k6v.scale(2.0 / 55.0))
+            .scale(dt);
+    let scale = |a: Vec3, b: Vec3| {
+        let diff = a - b;
+        let mag = a.norm().max(b.norm()).max(1.0);
+        diff.norm() / mag
+    };
+    Ok(((r5, v5), scale(r5, r4).max(scale(v5, v4))))
+}
+
 fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, AstroError> {
     let minutes = finite_minutes(minutes)?;
     if !config.step_s.is_finite() || config.step_s <= 0.0 {
@@ -337,6 +490,21 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, Ast
     }
     if ![2, 4, 8, 0].contains(&config.gravity_degree) {
         return Err(AstroError::Propagation("HPOP gravity degree must be 0, 2, 4 or 8"));
+    }
+    if !config.drag_cd.is_finite() || !(0.0..=5.0).contains(&config.drag_cd) {
+        return Err(AstroError::Propagation("HPOP drag_cd must be finite in 0..=5"));
+    }
+    if !config.srp_cr.is_finite() || !(0.0..=5.0).contains(&config.srp_cr) {
+        return Err(AstroError::Propagation("HPOP srp_cr must be finite in 0..=5"));
+    }
+    if !config.area_m2.is_finite() || !(0.0..=1.0e6).contains(&config.area_m2) || config.area_m2 <= 0.0 {
+        return Err(AstroError::Propagation("HPOP area_m2 must be finite and positive"));
+    }
+    if !config.mass_kg.is_finite() || !(0.0..=1.0e9).contains(&config.mass_kg) || config.mass_kg <= 0.0 {
+        return Err(AstroError::Propagation("HPOP mass_kg must be finite and positive"));
+    }
+    if !config.rel_tol.is_finite() || !(1e-14..=1e-3).contains(&config.rel_tol) {
+        return Err(AstroError::Propagation("HPOP rel_tol must be finite in [1e-14, 1e-3]"));
     }
     let total_seconds = minutes.abs() * 60.0;
     let steps = (total_seconds / config.step_s).ceil();
@@ -354,18 +522,51 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, Ast
     let mut elapsed = 0.0;
     let mut remaining = total_seconds;
     let mut count = 0u64;
-    while remaining > 1e-9 {
-        if count >= MAX_HPOP_STEPS {
-            return Err(AstroError::Propagation("HPOP step limit exceeded"));
+    match config.integrator {
+        Integrator::Rk4 => {
+            while remaining > 1e-9 {
+                if count >= MAX_HPOP_STEPS {
+                    return Err(AstroError::Propagation("HPOP step limit exceeded"));
+                }
+                let span = remaining.min(config.step_s);
+                let dt = span * direction;
+                let tai = TaiSeconds(epoch.0 + elapsed);
+                let (next_r, next_v) = rk4_step(r, v, dt, tai, config)?;
+                r = next_r;
+                v = next_v;
+                elapsed += dt;
+                remaining -= span;
+                count += 1;
+            }
         }
-        let dt = remaining.min(config.step_s) * direction;
-        let tai = TaiSeconds(epoch.0 + elapsed);
-        let (next_r, next_v) = rk4_step(r, v, dt, tai, config)?;
-        r = next_r;
-        v = next_v;
-        elapsed += dt;
-        remaining -= dt.abs();
-        count += 1;
+        Integrator::Rkf45 => {
+            let mut h = config.step_s;
+            while remaining > 1e-9 {
+                if count >= MAX_HPOP_STEPS {
+                    return Err(AstroError::Propagation("HPOP step limit exceeded"));
+                }
+                let span = h.min(remaining).max(1e-3);
+                let dt = span * direction;
+                let tai = TaiSeconds(epoch.0 + elapsed);
+                let ((next_r, next_v), error) = rkf45_step(r, v, dt, tai, config)?;
+                count += 1;
+                if error.is_finite() && error <= 1.0 {
+                    r = next_r;
+                    v = next_v;
+                    elapsed += dt;
+                    remaining -= span;
+                    let grow = (0.9 * error.max(1e-12).powf(-0.2)).clamp(0.2, 2.0);
+                    h = (span * grow).clamp(1e-3, config.step_s);
+                } else {
+                    let shrink = (0.9 * error.max(1e-12).powf(-0.25)).clamp(0.1, 1.0);
+                    let next_h = (span * shrink).max(1e-3);
+                    if next_h >= span {
+                        return Err(AstroError::Propagation("RKF45 cannot meet tolerance"));
+                    }
+                    h = next_h;
+                }
+            }
+        }
     }
     Ok(State { position_km: r, velocity_km_s: v })
 }
@@ -375,7 +576,8 @@ pub fn propagate(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<Sta
     match propagator {
         Propagator::Sgp4 => {
             if tle.period_minutes() >= DEEP_SPACE_PERIOD_MIN {
-                sdp4_state(tle, minutes)
+                let (position_km, velocity_km_s) = Sdp4::from_tle(tle)?.state_km(minutes)?;
+                Ok(State { position_km, velocity_km_s })
             } else {
                 let (position_km, velocity_km_s) = Sgp4::from_tle(tle)?.state_km(minutes)?;
                 Ok(State { position_km, velocity_km_s })
@@ -477,7 +679,7 @@ mod tests {
     #[test]
     fn hpop_central_matches_two_body_and_conserves_energy() {
         let t = tle(CIRC1, CIRC2);
-        let config = HpopConfig { gravity_degree: 0, drag: false, srp: false, third_body: false, step_s: 10.0 };
+        let config = HpopConfig { gravity_degree: 0, drag: false, srp: false, third_body: false, step_s: 10.0, ..HpopConfig::default() };
         let start = propagate(&t, &Propagator::TwoBody, 0.0).unwrap();
         let two = propagate(&t, &Propagator::TwoBody, 60.0).unwrap();
         let hpop = propagate(&t, &Propagator::Hpop(config), 60.0).unwrap();
@@ -492,7 +694,7 @@ mod tests {
     fn hpop_degree4_and_degree8_are_finite() {
         let t = tle(ISS1, ISS2);
         for gravity_degree in [4, 8] {
-            let config = HpopConfig { gravity_degree, drag: false, srp: false, third_body: false, step_s: 10.0 };
+            let config = HpopConfig { gravity_degree, drag: false, srp: false, third_body: false, step_s: 10.0, ..HpopConfig::default() };
             let state = propagate(&t, &Propagator::Hpop(config), 10.0).unwrap();
             assert!(state.position_km.norm().is_finite());
             assert!(state.velocity_km_s.norm().is_finite());
@@ -509,7 +711,7 @@ mod tests {
     #[test]
     fn hpop_with_perturbations_is_finite() {
         let t = tle(ISS1, ISS2);
-        let config = HpopConfig { gravity_degree: 2, drag: true, srp: true, third_body: true, step_s: 10.0 };
+        let config = HpopConfig { gravity_degree: 2, drag: true, srp: true, third_body: true, step_s: 10.0, ..HpopConfig::default() };
         let state = propagate(&t, &Propagator::Hpop(config), 30.0).unwrap();
         let radius = state.position_km.norm();
         assert!(radius.is_finite());
@@ -517,13 +719,77 @@ mod tests {
     }
 
     #[test]
+    fn hpop_j2_only_matches_analytic_j2() {
+        let t = tle(ISS1, ISS2);
+        let config = HpopConfig { gravity_degree: 2, drag: false, srp: false, third_body: false, step_s: 5.0, ..HpopConfig::default() };
+        let hpop = propagate(&t, &Propagator::Hpop(config), 1.0).unwrap();
+        let analytic = propagate(&t, &Propagator::J2, 1.0).unwrap();
+        assert!((hpop.position_km - analytic.position_km).norm() < 0.5, "diff={:?}", hpop.position_km - analytic.position_km);
+    }
+
+    #[test]
+    fn hpop_degree8_converges_and_is_finite() {
+        let t = tle(ISS1, ISS2);
+        let base = HpopConfig { gravity_degree: 4, drag: false, srp: false, third_body: false, step_s: 10.0, ..HpopConfig::default() };
+        let high = HpopConfig { gravity_degree: 8, ..base };
+        let a = propagate(&t, &Propagator::Hpop(base), 30.0).unwrap();
+        let b = propagate(&t, &Propagator::Hpop(high), 30.0).unwrap();
+        assert!(a.position_km.norm().is_finite());
+        assert!(b.position_km.norm().is_finite());
+        assert!((a.position_km - b.position_km).norm() < 100.0, "degree difference too large");
+    }
+
+    #[test]
+    fn hpop_drag_cd_changes_position() {
+        let t = tle(ISS1, ISS2);
+        let base = HpopConfig { gravity_degree: 4, drag: true, srp: false, third_body: false, step_s: 10.0, drag_cd: 0.5, ..HpopConfig::default() };
+        let strong = HpopConfig { drag_cd: 3.0, ..base };
+        let a = propagate(&t, &Propagator::Hpop(base), 120.0).unwrap();
+        let b = propagate(&t, &Propagator::Hpop(strong), 120.0).unwrap();
+        assert!((a.position_km - b.position_km).norm() > 0.0);
+    }
+
+    #[test]
+    fn hpop_srp_area_and_mass_change_position() {
+        let t = tle(ISS1, ISS2);
+        let base = HpopConfig {
+            gravity_degree: 4,
+            drag: false,
+            srp: true,
+            third_body: false,
+            step_s: 10.0,
+            area_m2: 1.0,
+            mass_kg: 1_000.0,
+            ..HpopConfig::default()
+        };
+        let larger = HpopConfig { area_m2: 100.0, ..base };
+        let a = propagate(&t, &Propagator::Hpop(base), 120.0).unwrap();
+        let b = propagate(&t, &Propagator::Hpop(larger), 120.0).unwrap();
+        assert!((a.position_km - b.position_km).norm() > 0.0);
+    }
+
+    #[test]
+    fn hpop_rejects_bad_force_parameters() {
+        let t = tle(ISS1, ISS2);
+        let base = HpopConfig::default();
+        for config in [
+            HpopConfig { drag_cd: -1.0, ..base },
+            HpopConfig { srp_cr: f64::NAN, ..base },
+            HpopConfig { area_m2: 0.0, ..base },
+            HpopConfig { mass_kg: 0.0, ..base },
+        ] {
+            assert!(propagate(&t, &Propagator::Hpop(config), 1.0).is_err());
+        }
+    }
+
+    #[test]
     fn hpop_rejects_bad_steps() {
         let t = tle(ISS1, ISS2);
-        let bad = HpopConfig { gravity_degree: 2, drag: false, srp: false, third_body: false, step_s: 0.0 };
+        let bad = HpopConfig { gravity_degree: 2, drag: false, srp: false, third_body: false, step_s: 0.0, ..HpopConfig::default() };
         assert!(propagate(&t, &Propagator::Hpop(bad), 10.0).is_err());
-        let tiny = HpopConfig { gravity_degree: 2, drag: false, srp: false, third_body: false, step_s: 1e-6 };
+        let tiny = HpopConfig { gravity_degree: 2, drag: false, srp: false, third_body: false, step_s: 1e-6, ..HpopConfig::default() };
         assert!(propagate(&t, &Propagator::Hpop(tiny), 1_000.0).is_err());
-        let bad_degree = HpopConfig { gravity_degree: 3, drag: false, srp: false, third_body: false, step_s: 10.0 };
+        let bad_degree = HpopConfig { gravity_degree: 3, drag: false, srp: false, third_body: false, step_s: 10.0, ..HpopConfig::default() };
         assert!(propagate(&t, &Propagator::Hpop(bad_degree), 10.0).is_err());
     }
 
@@ -534,6 +800,25 @@ mod tests {
         assert!((-std::f64::consts::FRAC_PI_2..=std::f64::consts::FRAC_PI_2).contains(&lat));
         assert!((-std::f64::consts::PI..=std::f64::consts::PI).contains(&lon));
         assert!((300.0..600.0).contains(&alt), "altitude {alt}");
+    }
+
+    #[test]
+    fn hpop_rkf45_matches_rk4() {
+        let t = tle(ISS1, ISS2);
+        let base = HpopConfig { gravity_degree: 2, drag: false, srp: false, third_body: false, step_s: 10.0, ..HpopConfig::default() };
+        let rk4 = propagate(&t, &Propagator::Hpop(base), 20.0).unwrap();
+        let rkf = propagate(&t, &Propagator::Hpop(HpopConfig { integrator: Integrator::Rkf45, rel_tol: 1e-11, ..base }), 20.0).unwrap();
+        assert!((rk4.position_km - rkf.position_km).norm() < 0.1, "rk4 vs rkf45: {}", (rk4.position_km - rkf.position_km).norm());
+        assert!((rk4.velocity_km_s - rkf.velocity_km_s).norm() < 1e-6);
+    }
+
+    #[test]
+    fn hpop_rkf45_rejects_bad_tolerance() {
+        let t = tle(ISS1, ISS2);
+        for rel_tol in [0.0, f64::NAN, 1e-2] {
+            let config = HpopConfig { gravity_degree: 2, integrator: Integrator::Rkf45, rel_tol, ..HpopConfig::default() };
+            assert!(propagate(&t, &Propagator::Hpop(config), 1.0).is_err());
+        }
     }
 
     #[test]
