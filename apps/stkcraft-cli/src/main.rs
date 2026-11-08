@@ -32,6 +32,45 @@ enum Command {
         #[arg(long)]
         script: String,
     },
+    /// Generate an orbit/access/object report, or export a chart.
+    Report {
+        /// Report kind: orbit, access or object.
+        #[arg(long)]
+        kind: String,
+        /// Target object name (required for orbit reports).
+        #[arg(long)]
+        target: Option<String>,
+        /// Access "from" object (access reports without explicit windows).
+        #[arg(long = "from")]
+        from_object: Option<String>,
+        /// Access "to" object (access reports without explicit windows).
+        #[arg(long = "to")]
+        to_object: Option<String>,
+        /// Start of the report time range, in minutes from the scenario epoch.
+        #[arg(long = "start-minutes", default_value_t = 0.0)]
+        start_minutes: f64,
+        /// End of the report time range, in minutes from the scenario epoch.
+        #[arg(long = "stop-minutes")]
+        stop_minutes: Option<f64>,
+        /// Text format: txt or csv (ignored when --chart is set).
+        #[arg(long, default_value = "txt")]
+        format: String,
+        /// Write the report or chart to this file instead of printing it.
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+        /// Export a chart instead: svg or png (requires --out).
+        #[arg(long)]
+        chart: Option<String>,
+        /// Chart width in pixels.
+        #[arg(long, default_value_t = 800)]
+        width: u32,
+        /// Chart height in pixels.
+        #[arg(long, default_value_t = 500)]
+        height: u32,
+        /// Scenario file to load (defaults to the sample scenario).
+        #[arg(long)]
+        scenario: Option<std::path::PathBuf>,
+    },
     /// MCP server (not part of M0).
     Mcp,
 }
@@ -42,6 +81,22 @@ fn main() -> Result<()> {
         Command::Info => info(),
         Command::Render { out, width, height } => render(&out, width, height),
         Command::Run { script } => run_script(&script),
+        Command::Report { kind, target, from_object, to_object, start_minutes, stop_minutes, format, out, chart, width, height, scenario } => {
+            run_report(
+                &kind,
+                target.as_deref(),
+                from_object.as_deref(),
+                to_object.as_deref(),
+                start_minutes,
+                stop_minutes,
+                &format,
+                out.as_deref(),
+                chart.as_deref(),
+                width,
+                height,
+                scenario.as_deref(),
+            )
+        }
         Command::Mcp => mcp(),
     }
 }
@@ -94,6 +149,71 @@ fn run_script(script: &str) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_report(
+    kind: &str,
+    target: Option<&str>,
+    from_object: Option<&str>,
+    to_object: Option<&str>,
+    start_minutes: f64,
+    stop_minutes: Option<f64>,
+    format: &str,
+    out: Option<&Path>,
+    chart: Option<&str>,
+    width: u32,
+    height: u32,
+    scenario: Option<&Path>,
+) -> Result<()> {
+    let mut engine = Engine::new();
+    match scenario {
+        Some(path) => {
+            let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
+            engine.execute("scenario.load", &params).with_context(|| format!("cannot load {}", path.display()))?;
+        }
+        None => {
+            engine.execute("scenario.sample", &Value::Null).context("cannot load the sample scenario")?;
+        }
+    }
+    let mut params = serde_json::Map::new();
+    params.insert("kind".to_string(), serde_json::json!(kind));
+    if let Some(target) = target {
+        params.insert("target".to_string(), serde_json::json!(target));
+    }
+    if let Some(from_object) = from_object {
+        params.insert("from".to_string(), serde_json::json!(from_object));
+    }
+    if let Some(to_object) = to_object {
+        params.insert("to".to_string(), serde_json::json!(to_object));
+    }
+    params.insert("fromMinutes".to_string(), serde_json::json!(start_minutes));
+    if let Some(stop_minutes) = stop_minutes {
+        params.insert("toMinutes".to_string(), serde_json::json!(stop_minutes));
+    }
+    if let Some(chart_format) = chart {
+        let path = out.context("--chart requires --out to name the output file")?;
+        params.insert("format".to_string(), serde_json::json!(chart_format));
+        params.insert("path".to_string(), serde_json::json!(path.to_string_lossy().to_string()));
+        params.insert("width".to_string(), serde_json::json!(width));
+        params.insert("height".to_string(), serde_json::json!(height));
+        let result = engine.execute("report.chart", &Value::Object(params)).with_context(|| format!("cannot export chart to {}", path.display()))?;
+        println!(
+            "wrote {} ({} bytes)",
+            result.get("path").and_then(Value::as_str).unwrap_or_default(),
+            result.get("bytes").and_then(Value::as_u64).unwrap_or_default()
+        );
+        return Ok(());
+    }
+    params.insert("format".to_string(), serde_json::json!(format));
+    if let Some(path) = out {
+        params.insert("path".to_string(), serde_json::json!(path.to_string_lossy().to_string()));
+    }
+    let result = engine.execute("report.generate", &Value::Object(params)).context("cannot generate the report")?;
+    match out {
+        Some(path) => println!("wrote {} ({} bytes)", path.display(), result.get("bytes").and_then(Value::as_u64).unwrap_or_default()),
+        None => print!("{}", result.get("content").and_then(Value::as_str).unwrap_or_default()),
+    }
+    Ok(())
+}
 fn mcp() -> Result<()> {
     bail!("MCP server is not available in M0; use the control channel or `run --script`")
 }

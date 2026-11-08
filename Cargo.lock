@@ -1932,6 +1932,7 @@ dependencies = [
  "stkcraft-access",
  "stkcraft-astro",
  "stkcraft-math",
+ "stkcraft-report",
  "stkcraft-scenario",
  "stkcraft-time",
  "thiserror 2.0.21",
@@ -1942,6 +1943,15 @@ name = "stkcraft-ephem"
 version = "0.1.0"
 dependencies = [
  "stkcraft-frames",
+ "stkcraft-math",
+ "stkcraft-time",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "stkcraft-formats"
+version = "0.1.0"
+dependencies = [
  "stkcraft-math",
  "stkcraft-time",
  "thiserror 2.0.21",
@@ -1966,6 +1976,19 @@ dependencies = [
  "image",
  "stkcraft-astro",
  "stkcraft-ephem",
+ "stkcraft-frames",
+ "stkcraft-math",
+ "stkcraft-scenario",
+ "stkcraft-time",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "stkcraft-report"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "stkcraft-access",
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-scenario",

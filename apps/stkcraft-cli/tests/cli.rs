@@ -318,3 +318,106 @@ fn m5_workflow_access_settings_compute_save_load() {
     assert_eq!(after_load.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
     assert!(after_load.get("count").and_then(Value::as_u64).unwrap_or(0) > 0);
 }
+
+#[test]
+fn report_subcommand_generates_txt_csv_and_files() {
+    let output = cli(&["report", "--kind", "orbit", "--target", "ISS (ZARYA)", "--stop-minutes", "60", "--format", "txt"]);
+    assert!(output.status.success(), "report txt failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("minutes"), "report text: {text}");
+    assert!(text.contains("x_km"));
+
+    let output = cli(&["report", "--kind", "orbit", "--target", "ISS (ZARYA)", "--stop-minutes", "60", "--format", "csv"]);
+    assert!(output.status.success(), "report csv failed: {}", stderr(&output));
+    assert!(stdout(&output).starts_with("minutes,"));
+
+    let path = temp_path("report.csv");
+    let output = cli(&["report", "--kind", "object", "--format", "csv", "--out", path.to_string_lossy().as_ref()]);
+    assert!(output.status.success(), "report file failed: {}", stderr(&output));
+    let stored = std::fs::read_to_string(&path).expect("report file");
+    assert!(stored.starts_with("name,kind,parent"));
+}
+
+#[test]
+fn report_subcommand_exports_svg_and_png_charts() {
+    let svg_path = temp_path("report.svg");
+    let output = cli(&[
+        "report",
+        "--kind",
+        "orbit",
+        "--target",
+        "ISS (ZARYA)",
+        "--stop-minutes",
+        "60",
+        "--chart",
+        "svg",
+        "--out",
+        svg_path.to_string_lossy().as_ref(),
+        "--width",
+        "320",
+        "--height",
+        "200",
+    ]);
+    assert!(output.status.success(), "svg chart failed: {}", stderr(&output));
+    let svg = std::fs::read_to_string(&svg_path).expect("svg file");
+    assert!(svg.starts_with("<svg"));
+
+    let png_path = temp_path("report.png");
+    let output = cli(&[
+        "report",
+        "--kind",
+        "orbit",
+        "--target",
+        "ISS (ZARYA)",
+        "--stop-minutes",
+        "60",
+        "--chart",
+        "png",
+        "--out",
+        png_path.to_string_lossy().as_ref(),
+        "--width",
+        "320",
+        "--height",
+        "200",
+    ]);
+    assert!(output.status.success(), "png chart failed: {}", stderr(&output));
+    let bytes = std::fs::read(&png_path).expect("png file");
+    assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+}
+
+#[test]
+fn report_script_runs_commands() {
+    let path = temp_path("script-report.svg");
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "report.generate", "params": {"kind": "orbit", "target": "ISS (ZARYA)", "fromMinutes": 0.0, "toMinutes": 30.0, "format": "csv"}}),
+        serde_json::json!({"method": "report.chart", "params": {"kind": "orbit", "target": "ISS (ZARYA)", "fromMinutes": 0.0, "toMinutes": 30.0, "format": "svg", "path": path.to_string_lossy(), "width": 320, "height": 200}}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "report script failed: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("minutes,"), "report csv on stdout: {text}");
+    assert!(std::fs::read_to_string(&path).expect("script svg").starts_with("<svg"));
+}
+
+#[test]
+fn report_errors_are_clear() {
+    let output = cli(&["report", "--kind", "bogus"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("kind"), "unknown kind: {}", stderr(&output));
+
+    let output = cli(&["report", "--kind", "orbit", "--target", "NOPE", "--stop-minutes", "60"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("unknown report target"), "unknown target: {}", stderr(&output));
+
+    let output = cli(&["report", "--kind", "orbit", "--target", "ISS (ZARYA)", "--chart", "svg"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("--out"), "chart needs out: {}", stderr(&output));
+
+    let path = temp_path("escape.csv");
+    let escape = path.parent().expect("parent").join("..").join("escape.csv");
+    let output = cli(&["report", "--kind", "object", "--format", "csv", "--out", escape.to_string_lossy().as_ref()]);
+    assert!(!output.status.success(), "path escape must fail");
+    assert!(stderr(&output).contains("path"), "path error: {}", stderr(&output));
+}

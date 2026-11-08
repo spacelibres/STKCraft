@@ -3,10 +3,11 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use stkcraft_access::{AccessConstraint, AccessRequest, compute_access};
+use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
+use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
 use stkcraft_scenario::{
     AccessSettings, Boresight, CentralBody, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, Propagator, SCENARIO_SCHEMA_VERSION,
     Scenario, ScenarioError, SensorFov, TimeFormat,
@@ -39,6 +40,8 @@ pub enum EngineError {
     Scenario(#[from] ScenarioError),
     #[error(transparent)]
     Access(#[from] stkcraft_access::AccessError),
+    #[error(transparent)]
+    Report(#[from] ReportError),
 }
 
 pub type CommandFn = fn(&mut Engine, &Value) -> Result<Value, EngineError>;
@@ -98,6 +101,8 @@ impl Engine {
                 CommandSpec { id: "propagator.set", label: "Set Propagator", menu: "Satellite", run: cmd_propagator_set },
                 CommandSpec { id: "access.settings", label: "Access Settings", menu: "Access", run: cmd_access_settings },
                 CommandSpec { id: "access.compute", label: "Compute Access", menu: "Access", run: cmd_access_compute },
+                CommandSpec { id: "report.generate", label: "Generate Report", menu: "Report", run: cmd_report_generate },
+                CommandSpec { id: "report.chart", label: "Export Chart", menu: "Report", run: cmd_report_chart },
                 CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
                 CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
                 CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
@@ -985,6 +990,167 @@ pub fn engine_tai(engine: &Engine) -> TaiSeconds {
     engine.scenario.as_ref().map(|s| TaiSeconds(s.epoch.0 + engine.minutes * 60.0)).unwrap_or_default()
 }
 
+fn report_kind_name(kind: ReportKind) -> &'static str {
+    match kind {
+        ReportKind::Orbit => "orbit",
+        ReportKind::Access => "access",
+        ReportKind::Object => "object",
+    }
+}
+
+fn report_kind_param(params: &Value) -> Result<ReportKind, EngineError> {
+    let value = string_param(params, "kind")?;
+    match value.to_ascii_lowercase().as_str() {
+        "orbit" => Ok(ReportKind::Orbit),
+        "access" => Ok(ReportKind::Access),
+        "object" => Ok(ReportKind::Object),
+        _ => Err(invalid_params("kind: expected orbit, access or object")),
+    }
+}
+
+fn report_request(engine: &Engine, params: &Value) -> Result<ReportRequest, EngineError> {
+    let scenario = engine.require_scenario()?;
+    let kind = report_kind_param(params)?;
+    let target = params.get("target").and_then(Value::as_str).unwrap_or("").to_string();
+    let from_minutes = optional_number(params, &["fromMinutes"], 0.0)?;
+    let default_stop = (scenario.stop.0 - scenario.epoch.0) / 60.0;
+    let to_minutes = optional_number(params, &["toMinutes"], default_stop)?;
+    Ok(ReportRequest { kind, target, from_minutes, to_minutes })
+}
+
+fn report_format_param(params: &Value, default: &str) -> Result<String, EngineError> {
+    let value = params.get("format").and_then(Value::as_str).unwrap_or(default).to_ascii_lowercase();
+    match value.as_str() {
+        "txt" | "csv" => Ok(value),
+        _ => Err(invalid_params("format: expected txt or csv")),
+    }
+}
+
+fn report_windows(engine: &Engine, params: &Value, request: &ReportRequest) -> Result<Vec<AccessWindow>, EngineError> {
+    if let Some(value) = params.get("windows") {
+        let values = value.as_array().ok_or_else(|| invalid_params("windows: expected an array"))?;
+        let mut windows = Vec::with_capacity(values.len());
+        for value in values {
+            let start = value
+                .get("startMinutes")
+                .or_else(|| value.get("start"))
+                .and_then(Value::as_f64)
+                .ok_or_else(|| invalid_params("windows: startMinutes must be a number"))?;
+            let end = value
+                .get("endMinutes")
+                .or_else(|| value.get("end"))
+                .and_then(Value::as_f64)
+                .ok_or_else(|| invalid_params("windows: endMinutes must be a number"))?;
+            if !start.is_finite() || !end.is_finite() || end < start {
+                return Err(invalid_params("windows: startMinutes/endMinutes must be finite and increasing"));
+            }
+            windows.push(AccessWindow { start_minutes: start, stop_minutes: end });
+        }
+        return Ok(windows);
+    }
+    if request.kind != ReportKind::Access {
+        return Ok(Vec::new());
+    }
+    let scenario = engine.require_scenario()?;
+    let from = string_param(params, "from")?;
+    let to = string_param(params, "to")?;
+    let step_s = optional_number(params, &["stepSeconds"], scenario.access.step_seconds)?;
+    let tolerance_s = optional_number(params, &["toleranceSeconds"], scenario.access.tolerance_seconds)?;
+    let constraints = access_constraints(params)?;
+    let access_request = AccessRequest {
+        from: from.to_string(),
+        to: to.to_string(),
+        start_minutes: request.from_minutes,
+        stop_minutes: request.to_minutes,
+        step_s,
+        tolerance_s,
+        constraints,
+    };
+    Ok(compute_access(scenario, &access_request)?)
+}
+
+fn report_path(params: &Value) -> Result<PathBuf, EngineError> {
+    let path = PathBuf::from(string_param(params, "path")?);
+    stkcraft_scenario::validate_scenario_path(&path)?;
+    Ok(path)
+}
+
+fn write_report_bytes(path: &Path, bytes: &[u8]) -> Result<u64, EngineError> {
+    std::fs::write(path, bytes).map_err(|error| EngineError::InvalidParams(format!("path: cannot write {}: {error}", path.display())))?;
+    u64::try_from(bytes.len()).map_err(|_| invalid_params("report is too large"))
+}
+
+fn report_dimension(params: &Value, key: &str, default: u32) -> Result<u32, EngineError> {
+    match params.get(key) {
+        Some(value) => {
+            let number = value.as_u64().ok_or_else(|| invalid_params(format!("{key}: expected an integer in 1..={MAX_CHART_PIXELS}")))?;
+            if number == 0 || number > u64::from(MAX_CHART_PIXELS) {
+                return Err(invalid_params(format!("{key}: expected an integer in 1..={MAX_CHART_PIXELS}")));
+            }
+            u32::try_from(number).map_err(|_| invalid_params(format!("{key}: expected an integer in 1..={MAX_CHART_PIXELS}")))
+        }
+        None => Ok(default),
+    }
+}
+
+fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let request = report_request(engine, params)?;
+    let format = report_format_param(params, "txt")?;
+    let windows = report_windows(engine, params, &request)?;
+    let scenario = engine.require_scenario()?;
+    let report = generate_report(scenario, &windows, &request)?;
+    let content = match format.as_str() {
+        "csv" => to_csv(&report),
+        _ => to_txt(&report),
+    };
+    let mut result = json!({
+        "kind": report_kind_name(request.kind),
+        "target": request.target,
+        "format": format,
+        "title": report.title,
+        "columns": report.columns,
+        "rows": report.rows,
+        "count": report.rows.len(),
+        "content": content,
+    });
+    if params.get("path").is_some() {
+        let path = report_path(params)?;
+        let bytes = write_report_bytes(&path, content.as_bytes())?;
+        result["path"] = json!(path.display().to_string());
+        result["bytes"] = json!(bytes);
+    }
+    Ok(result)
+}
+
+fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let request = report_request(engine, params)?;
+    let format = string_param(params, "format")?.to_ascii_lowercase();
+    if !matches!(format.as_str(), "svg" | "png") {
+        return Err(invalid_params("format: expected svg or png"));
+    }
+    let width = report_dimension(params, "width", 800)?;
+    let height = report_dimension(params, "height", 500)?;
+    let windows = report_windows(engine, params, &request)?;
+    let scenario = engine.require_scenario()?;
+    let report = generate_report(scenario, &windows, &request)?;
+    let path = report_path(params)?;
+    let bytes = match format.as_str() {
+        "svg" => chart_svg(&report, width, height).into_bytes(),
+        _ => chart_png(&report, width, height)?,
+    };
+    let bytes = write_report_bytes(&path, &bytes)?;
+    Ok(json!({
+        "kind": report_kind_name(request.kind),
+        "format": format,
+        "path": path.display().to_string(),
+        "bytes": bytes,
+        "width": width,
+        "height": height,
+        "title": report.title,
+        "count": report.rows.len(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1284,6 +1450,136 @@ mod tests {
         let set = engine.execute("time.set", &json!({"minutes": 2.5})).unwrap();
         assert_eq!(set.get("minutes").and_then(Value::as_f64), Some(2.5));
         assert!(engine.execute("time.set", &json!({"minutes": "x"})).is_err());
+    }
+
+    #[test]
+    fn report_generate_orbit_txt_csv_and_file() {
+        let mut engine = sample_engine();
+        let name = first_satellite(&engine);
+        let report = engine
+            .execute("report.generate", &json!({"kind": "orbit", "target": name, "fromMinutes": 0.0, "toMinutes": 60.0, "format": "txt"}))
+            .unwrap();
+        assert_eq!(report.get("kind").and_then(Value::as_str), Some("orbit"));
+        assert_eq!(report.get("format").and_then(Value::as_str), Some("txt"));
+        assert_eq!(report.get("count").and_then(Value::as_u64), Some(11));
+        let content = report.get("content").and_then(Value::as_str).unwrap();
+        assert!(content.contains("minutes"));
+        assert!(content.contains("x_km"));
+
+        let csv = engine
+            .execute("report.generate", &json!({"kind": "orbit", "target": name, "fromMinutes": 0.0, "toMinutes": 60.0, "format": "csv"}))
+            .unwrap();
+        let content = csv.get("content").and_then(Value::as_str).unwrap();
+        assert!(content.starts_with("minutes,"));
+
+        let dir = temp_dir();
+        let path = dir.join("orbit.csv");
+        let written = engine
+            .execute(
+                "report.generate",
+                &json!({"kind": "orbit", "target": name, "fromMinutes": 0.0, "toMinutes": 60.0, "format": "csv", "path": path.display().to_string()}),
+            )
+            .unwrap();
+        assert!(written.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
+        let stored = std::fs::read_to_string(&path).unwrap();
+        assert!(stored.starts_with("minutes,"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn report_generate_access_from_windows_and_compute() {
+        let mut engine = sample_engine();
+        let report = engine
+            .execute(
+                "report.generate",
+                &json!({"kind": "access", "windows": [{"startMinutes": 1.0, "endMinutes": 3.0}, {"startMinutes": 5.0, "endMinutes": 6.5}]}),
+            )
+            .unwrap();
+        assert_eq!(report.get("count").and_then(Value::as_u64), Some(2));
+        let rows = report.get("rows").and_then(Value::as_array).unwrap();
+        assert_eq!(rows.first().and_then(|row| row.get(2)).and_then(Value::as_str), Some("2.000"));
+
+        engine.execute("object.create.facility", &json!({"name": "GS", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        let computed = engine
+            .execute(
+                "report.generate",
+                &json!({"kind": "access", "from": "GS", "to": "ISS (ZARYA)", "fromMinutes": 0.0, "toMinutes": 1440.0, "constraints": [{"type": "elevation", "minElevationDeg": 10.0}]}),
+            )
+            .unwrap();
+        assert!(computed.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "computed access windows: {computed}");
+
+        let empty = engine.execute("report.generate", &json!({"kind": "access", "windows": []}));
+        assert!(empty.is_err());
+    }
+
+    #[test]
+    fn report_generate_object_and_errors() {
+        let mut engine = sample_engine();
+        let report = engine.execute("report.generate", &json!({"kind": "object"})).unwrap();
+        assert_eq!(report.get("kind").and_then(Value::as_str), Some("object"));
+        assert_eq!(report.get("count").and_then(Value::as_u64), Some(2));
+
+        assert!(engine.execute("report.generate", &json!({"kind": "bogus"})).is_err());
+        assert!(engine.execute("report.generate", &json!({"kind": "orbit"})).is_err());
+        assert!(engine.execute("report.generate", &json!({"kind": "orbit", "target": "NOPE"})).is_err());
+        assert!(engine.execute("report.generate", &json!({"kind": "object", "format": "xml"})).is_err());
+        assert!(engine.execute("report.generate", &json!({"kind": "object", "windows": "x"})).is_err());
+
+        let dir = temp_dir();
+        let escape = dir.join("..").join("escape.csv");
+        assert!(engine.execute("report.generate", &json!({"kind": "object", "format": "csv", "path": escape.display().to_string()})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn report_chart_svg_and_png() {
+        let mut engine = sample_engine();
+        let name = first_satellite(&engine);
+        let dir = temp_dir();
+        let svg_path = dir.join("orbit.svg");
+        let svg = engine
+            .execute(
+                "report.chart",
+                &json!({"kind": "orbit", "target": name, "fromMinutes": 0.0, "toMinutes": 60.0, "format": "svg", "path": svg_path.display().to_string(), "width": 320, "height": 200}),
+            )
+            .unwrap();
+        assert!(svg.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
+        let content = std::fs::read_to_string(&svg_path).unwrap();
+        assert!(content.starts_with("<svg"));
+
+        let png_path = dir.join("orbit.png");
+        engine
+            .execute(
+                "report.chart",
+                &json!({"kind": "orbit", "target": name, "fromMinutes": 0.0, "toMinutes": 60.0, "format": "png", "path": png_path.display().to_string(), "width": 320, "height": 200}),
+            )
+            .unwrap();
+        let bytes = std::fs::read(&png_path).unwrap();
+        assert_eq!(bytes.get(..8), Some([137, 80, 78, 71, 13, 10, 26, 10].as_slice()));
+
+        assert!(
+            engine
+                .execute("report.chart", &json!({"kind": "orbit", "target": name, "format": "jpg", "path": svg_path.display().to_string()}))
+                .is_err()
+        );
+        assert!(
+            engine
+                .execute(
+                    "report.chart",
+                    &json!({"kind": "orbit", "target": name, "format": "png", "path": png_path.display().to_string(), "width": 0})
+                )
+                .is_err()
+        );
+        assert!(
+            engine
+                .execute(
+                    "report.chart",
+                    &json!({"kind": "orbit", "target": name, "format": "png", "path": png_path.display().to_string(), "width": 5000})
+                )
+                .is_err()
+        );
+        assert!(engine.execute("report.chart", &json!({"kind": "object", "format": "svg"})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 

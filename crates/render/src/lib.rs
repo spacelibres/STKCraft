@@ -28,11 +28,40 @@ pub enum RenderError {
 pub struct Camera {
     pub yaw: f32,
     pub pitch: f32,
+    pub zoom: f32,
+    pub pan_x: f32,
+    pub pan_y: f32,
 }
 
 impl Default for Camera {
     fn default() -> Self {
-        Self { yaw: 0.6, pitch: 0.35 }
+        Self { yaw: 0.6, pitch: 0.35, zoom: 1.0, pan_x: 0.0, pan_y: 0.0 }
+    }
+}
+
+/// Camera/view presets exposed by the UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewPreset {
+    Inertial,
+    EarthFixed,
+    TopDown,
+}
+
+impl ViewPreset {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inertial => "Inertial",
+            Self::EarthFixed => "Earth-fixed",
+            Self::TopDown => "Top-down",
+        }
+    }
+
+    pub fn camera(self) -> Camera {
+        match self {
+            Self::Inertial => Camera { yaw: 0.6, pitch: 0.35, zoom: 1.0, pan_x: 0.0, pan_y: 0.0 },
+            Self::EarthFixed => Camera { yaw: 0.0, pitch: 0.35, zoom: 1.0, pan_x: 0.0, pan_y: 0.0 },
+            Self::TopDown => Camera { yaw: 0.0, pitch: 1.45, zoom: 1.1, pan_x: 0.0, pan_y: 0.0 },
+        }
     }
 }
 
@@ -44,6 +73,27 @@ impl Camera {
         }
         self.yaw = (self.yaw + dx * 0.008).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch + dy * 0.008).clamp(-1.45, 1.45);
+    }
+
+    /// Scroll zoom, clamped to a usable range.
+    pub fn zoom_by(&mut self, amount: f32) {
+        if !amount.is_finite() {
+            return;
+        }
+        self.zoom = (self.zoom * (1.0 + amount).max(0.2)).clamp(0.3, 8.0);
+    }
+
+    /// Pan the projected scene in screen pixels.
+    pub fn pan_by(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        self.pan_x = (self.pan_x + dx).clamp(-4000.0, 4000.0);
+        self.pan_y = (self.pan_y + dy).clamp(-4000.0, 4000.0);
+    }
+
+    pub fn preset(&mut self, preset: ViewPreset) {
+        *self = preset.camera();
     }
 
     pub fn reset(&mut self) {
@@ -91,6 +141,8 @@ pub struct Scene {
     pub lines: Vec<Line>,
     pub points: Vec<Point>,
     pub labels: Vec<Label>,
+    /// Deterministic procedural stars drawn behind the Earth.
+    pub stars: Vec<Point>,
     /// Human-readable status notes produced while building (e.g. unavailable ephemeris).
     pub notes: Vec<String>,
 }
@@ -240,16 +292,53 @@ pub fn project(p: Vec3, camera: Camera, width: u32, height: u32, scale: f64) -> 
     let y1 = p.x * sy + p.y * cy;
     let y2 = y1 * cp - p.z * sp;
     let z2 = y1 * sp + p.z * cp;
-    let cx = width as f64 * 0.5;
-    let cyy = height as f64 * 0.5;
-    ((cx + x1 * scale) as f32, (cyy - y2 * scale) as f32, z2 as f32)
+    let zoom = f64::from(if camera.zoom.is_finite() { camera.zoom } else { 1.0 });
+    let cx = width as f64 * 0.5 + f64::from(if camera.pan_x.is_finite() { camera.pan_x } else { 0.0 });
+    let cyy = height as f64 * 0.5 + f64::from(if camera.pan_y.is_finite() { camera.pan_y } else { 0.0 });
+    ((cx + x1 * scale * zoom) as f32, (cyy - y2 * scale * zoom) as f32, z2 as f32)
 }
 
-fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64) {
+fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>) {
     let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
     let radius = (scale * EARTH_RADIUS_KM) as f32;
     scene.disks.push(Disk { x: cx, y: cy, radius: radius * 1.03, color: [18, 44, 68] });
     scene.disks.push(Disk { x: cx, y: cy, radius, color: [10, 26, 42] });
+
+    if let Some(sun) = sun {
+        for lat_deg in (-80..=80).step_by(10) {
+            let lat = f64::from(lat_deg).to_radians();
+            let mut previous: Option<(Vec3, bool)> = None;
+            for lon_deg in (0..=360).step_by(10) {
+                let lon = f64::from(lon_deg).to_radians();
+                let surface =
+                    Vec3::new(EARTH_RADIUS_KM * lat.cos() * lon.cos(), EARTH_RADIUS_KM * lat.cos() * lon.sin(), EARTH_RADIUS_KM * lat.sin());
+                let night = surface.normalized().is_some_and(|normal| normal.dot(sun) < 0.0);
+                if let Some((previous_point, previous_night)) = previous {
+                    if night && previous_night {
+                        let (ax, ay, _) = project(previous_point, camera, width, height, scale);
+                        let (bx, by, _) = project(surface, camera, width, height, scale);
+                        scene.lines.push(Line { points: vec![(ax, ay), (bx, by)], color: [7, 12, 20], width: 4.0 });
+                    }
+                }
+                previous = Some((surface, night));
+            }
+        }
+        let reference = if sun.z.abs() < 0.9 { Vec3::new(0.0, 0.0, 1.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+        if let Some(u) = sun.cross(reference).normalized() {
+            let v = match sun.cross(u).normalized() {
+                Some(value) => value,
+                None => Vec3::new(0.0, 0.0, 1.0),
+            };
+            let mut points = Vec::new();
+            for i in 0..=180 {
+                let angle = std::f64::consts::TAU * f64::from(i) / 180.0;
+                let point = (u * angle.cos() + v * angle.sin()) * EARTH_RADIUS_KM;
+                let (x, y, _) = project(point, camera, width, height, scale);
+                points.push((x, y));
+            }
+            scene.lines.push(Line { points, color: [96, 148, 96], width: 1.6 });
+        }
+    }
 
     // Parallels, every 30 degrees; the equator is highlighted.
     for lat_deg in -60..=60 {
@@ -623,6 +712,41 @@ fn subpoint_display(scenario: &Scenario, name: &str, frame: DisplayFrame, minute
     Some(display_from_ecef(surface, frame, time_at(scenario, minutes)))
 }
 
+fn splitmix64(mut value: u64) -> u64 {
+    value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = value;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn hash01(seed: u64, index: u64) -> f64 {
+    (splitmix64(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+fn project_direction(direction: Vec3, camera: Camera, width: u32, height: u32) -> (f32, f32) {
+    let (sy, cy) = (f64::from(camera.yaw)).sin_cos();
+    let (sp, cp) = (f64::from(camera.pitch)).sin_cos();
+    let x1 = direction.x * cy - direction.y * sy;
+    let y1 = direction.x * sy + direction.y * cy;
+    let y2 = y1 * cp - direction.z * sp;
+    let size = f64::from(width.min(height)) * 0.5;
+    ((f64::from(width) * 0.5 + x1 * size) as f32, (f64::from(height) * 0.5 - y2 * size) as f32)
+}
+
+fn add_stars(scene: &mut Scene, camera: Camera, width: u32, height: u32) {
+    for index in 0..220 {
+        let theta = std::f64::consts::TAU * hash01(0x51A7, index);
+        let z = 2.0 * hash01(0x7C3B, index) - 1.0;
+        let r = (1.0 - z * z).max(0.0).sqrt();
+        let direction = Vec3::new(r * theta.cos(), r * theta.sin(), z);
+        let (x, y) = project_direction(direction, camera, width, height);
+        let brightness = 90 + (hash01(0x1F2E, index) * 140.0) as u8;
+        let radius = if hash01(0x2D4C, index) > 0.92 { 1.8 } else { 0.9 };
+        scene.stars.push(Point { x, y, radius, color: [brightness, brightness, brightness.saturating_add(12)] });
+    }
+}
+
 /// Build a 3D scene with the default camera, ICRF frame and Earth as the central body.
 pub fn build_scene(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
     build_scene_with_camera(scenario, minutes, Camera::default(), width, height)
@@ -645,7 +769,10 @@ pub fn build_scene_in_frame(
 ) -> Scene {
     let scale = auto_scale(scenario, width, height);
     let mut scene = Scene::default();
-    globe(&mut scene, camera, width, height, scale);
+    let tai = time_at(scenario, minutes);
+    let sun = body_position_icrf(EphemBody::Sun, tai).ok().and_then(|position| display_from_icrf(position, frame, tai).normalized());
+    globe(&mut scene, camera, width, height, scale, sun);
+    add_stars(&mut scene, camera, width, height);
     if body != CentralBody::Earth {
         scene.notes.push(format!("central body {} focus is not available yet; Earth shown", body.as_str()));
     }
@@ -775,6 +902,53 @@ pub fn map_position(lat: f64, lon: f64, width: u32, height: u32) -> (f32, f32) {
 /// Build a 2D ground-track scene (equirectangular) with a 15-degree graticule.
 pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
     let mut scene = Scene::default();
+    let tai = time_at(scenario, minutes);
+    let sun_ecef = body_position_icrf(EphemBody::Sun, tai)
+        .ok()
+        .and_then(|position| {
+            stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &stkcraft_frames::Eop::default())
+                .ok()
+        })
+        .and_then(|direction| direction.normalized());
+    if let Some(sun) = sun_ecef {
+        // Night-side shading: short dark cells where the surface normal faces away from the Sun.
+        for lat_deg in (-80..=80).step_by(10) {
+            let lat = f64::from(lat_deg).to_radians();
+            let mut previous: Option<((f32, f32), bool)> = None;
+            for lon_deg in (0..=360).step_by(10) {
+                let lon = f64::from(lon_deg).to_radians();
+                let normal = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
+                let night = normal.dot(sun) < 0.0;
+                let point = map_position(lat, lon, width, height);
+                if let Some((previous_point, previous_night)) = previous {
+                    if night && previous_night {
+                        scene.lines.push(Line { points: vec![previous_point, point], color: [7, 12, 20], width: 6.0 });
+                    }
+                }
+                previous = Some((point, night));
+            }
+        }
+        // Terminator: surface points where the solar zenith angle is 90 degrees.
+        let mut points: Vec<(f32, f32)> = Vec::new();
+        for lon_deg in (0..=360).step_by(2) {
+            let lon = f64::from(lon_deg).to_radians();
+            if sun.z.abs() < 1e-6 {
+                continue;
+            }
+            let lat = (-(sun.x * lon.cos() + sun.y * lon.sin()) / sun.z).atan();
+            let point = map_position(lat, lon, width, height);
+            if let Some(previous) = points.last().copied() {
+                if (point.0 - previous.0).abs() > width as f32 * 0.5 {
+                    scene.lines.push(Line { points, color: [96, 148, 96], width: 1.6 });
+                    points = Vec::new();
+                }
+            }
+            points.push(point);
+        }
+        if points.len() > 1 {
+            scene.lines.push(Line { points, color: [96, 148, 96], width: 1.6 });
+        }
+    }
     for lon_deg in (0..360).step_by(15) {
         let (x, _) = map_position(0.0, f64::from(lon_deg).to_radians(), width, height);
         let color = if lon_deg == 0 { [54, 132, 186] } else { [26, 42, 58] };
@@ -794,18 +968,28 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
     for sat in &scenario.satellites {
         let mut points = Vec::new();
         let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
-        for i in 0..=240 {
-            let t = minutes + period * f64::from(i) / 240.0;
-            if let Ok(p) = sat.tle.sgp4_position_eci(t).or_else(|_| sat.tle.position_eci(t)) {
-                let (lat, lon, _) =
-                    stkcraft_frames::ecef_to_geodetic(stkcraft_frames::icrf_to_ecef(p, stkcraft_time::TaiSeconds(scenario.epoch.0 + t * 60.0)));
+        let samples = if sat.propagator == Propagator::Hpop { 48 } else { 240 };
+        for i in 0..=samples {
+            let t = minutes + period * f64::from(i) / f64::from(samples);
+            if let Ok(state) = scenario.object_state(&sat.name, stkcraft_frames::Frame::Ecef, t) {
+                let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
                 points.push(map_position(lat, lon, width, height));
             }
         }
-        scene.lines.push(Line { points, color: sat.color, width: 1.4 });
-        if let Ok(p) = sat.tle.sgp4_position_eci(minutes).or_else(|_| sat.tle.position_eci(minutes)) {
-            let (lat, lon, _) =
-                stkcraft_frames::ecef_to_geodetic(stkcraft_frames::icrf_to_ecef(p, stkcraft_time::TaiSeconds(scenario.epoch.0 + minutes * 60.0)));
+        scene.lines.push(Line { points: points.clone(), color: sat.color, width: 1.4 });
+        for (index, point) in points.iter().enumerate() {
+            if index % 12 == 0 {
+                scene.points.push(Point { x: point.0, y: point.1, radius: 1.3, color: [sat.color[0] / 2, sat.color[1] / 2, sat.color[2] / 2] });
+            }
+        }
+        if let Some(first) = points.first().copied() {
+            scene.points.push(Point { x: first.0, y: first.1, radius: 2.5, color: [120, 220, 140] });
+        }
+        if let Some(last) = points.last().copied() {
+            scene.points.push(Point { x: last.0, y: last.1, radius: 2.5, color: [220, 130, 130] });
+        }
+        if let Ok(state) = scenario.object_state(&sat.name, stkcraft_frames::Frame::Ecef, minutes) {
+            let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
             let (x, y) = map_position(lat, lon, width, height);
             scene.points.push(Point { x, y, radius: 4.0, color: sat.color });
             scene.labels.push(Label { x: x + 6.0, y: y - 6.0, text: sat.name.clone(), color: sat.color });
@@ -822,6 +1006,9 @@ pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result
         return Err(RenderError::Size);
     }
     let mut img = RgbaImage::from_pixel(width, height, Rgba([6, 10, 16, 255]));
+    for star in &scene.stars {
+        put(&mut img, star.x.round() as i32, star.y.round() as i32, star.color);
+    }
     for disk in &scene.disks {
         draw_disk(&mut img, disk);
     }
@@ -1045,6 +1232,43 @@ mod tests {
         assert!(!inactive.labels.iter().any(|label| label.text == "ACCESS"));
         let map = build_map_with_access(&scenario, 5.0, 800, 400, Some(&overlay));
         assert!(map.labels.iter().any(|label| label.text == "ACCESS"));
+    }
+
+    #[test]
+    fn stars_are_deterministic_and_camera_controls_work() {
+        let scenario = Scenario::sample();
+        let first = build_scene(&scenario, 0.0, 800, 600);
+        let second = build_scene(&scenario, 0.0, 800, 600);
+        assert_eq!(first.stars.len(), 220);
+        assert_eq!(first.stars.len(), second.stars.len());
+        assert!((first.stars[0].x - second.stars[0].x).abs() < 1e-6);
+        let camera = Camera::default();
+        let projected = project(Vec3::new(6_500.0, 0.0, 0.0), camera, 800, 600, 0.01);
+        let mut zoomed = camera;
+        zoomed.zoom_by(0.5);
+        let zoomed_point = project(Vec3::new(6_500.0, 0.0, 0.0), zoomed, 800, 600, 0.01);
+        assert!(zoomed_point.0 > projected.0);
+        let mut panned = zoomed;
+        panned.pan_by(10.0, 20.0);
+        let panned_point = project(Vec3::new(6_500.0, 0.0, 0.0), panned, 800, 600, 0.01);
+        assert!((panned_point.0 - (zoomed_point.0 + 10.0)).abs() < 1e-3);
+        assert!((panned_point.1 - (zoomed_point.1 + 20.0)).abs() < 1e-3);
+        let mut top = Camera::default();
+        top.preset(ViewPreset::TopDown);
+        assert!(top.pitch > 1.0);
+        top.preset(ViewPreset::Inertial);
+        assert!((top.pitch - 0.35).abs() < 1e-6);
+    }
+
+    #[test]
+    fn terminator_night_shading_and_map_ticks_exist() {
+        let scenario = Scenario::sample();
+        let scene = build_scene(&scenario, 0.0, 800, 600);
+        assert!(scene.lines.iter().any(|line| line.color == [96, 148, 96]));
+        assert!(scene.lines.iter().any(|line| line.color == [7, 12, 20]));
+        let map = build_map(&scenario, 0.0, 800, 400);
+        assert!(map.lines.iter().any(|line| line.color == [96, 148, 96]));
+        assert!(map.points.len() > scenario.satellites.len() * 2);
     }
 
     #[test]

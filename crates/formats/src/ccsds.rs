@@ -1,0 +1,896 @@
+//! CCSDS NDM KVN core (M8): generic KVN blocks and OPM/OMM/OEM messages.
+//!
+//! Policy and bounds:
+//! - Keys are case-insensitive; writers emit uppercase keys and a deterministic field order.
+//! - Unknown keys are retained in ExtraField and re-emitted, so optional extensions survive a
+//!   round trip; COMMENT lines are ignored. Duplicate keys and malformed lines fail with a line
+//!   number.
+//! - Limits: 8 MiB per message, 200k lines, 10k fields per block/segment, 1k OEM segments,
+//!   200k OEM state vectors; numeric values must be finite and within +/-1e18.
+//! - Test messages in this module are synthetic; no standard text is copied.
+
+use crate::FormatError;
+
+pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KvnBlock {
+    pub name: String,
+    pub entries: Vec<(String, String)>,
+}
+
+pub fn parse_kvn(text: &str) -> Result<KvnBlock, FormatError> {
+    if text.len() > MAX_MESSAGE_BYTES {
+        return Err(FormatError::TooLarge);
+    }
+    let mut block = KvnBlock::default();
+    let mut first = true;
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        if first {
+            block.name = line.to_string();
+            first = false;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(FormatError::Parse { line: index + 1, message: "expected key=value".to_string() });
+        };
+        block.entries.push((key.trim().to_string(), value.trim().to_string()));
+    }
+    if block.name.is_empty() {
+        return Err(FormatError::Missing("block name"));
+    }
+    Ok(block)
+}
+
+pub fn write_kvn(block: &KvnBlock) -> String {
+    let mut out = String::new();
+    out.push_str(&block.name);
+    out.push('\n');
+    for (key, value) in &block.entries {
+        out.push_str(&format!("{key} = {value}\n"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_a_block() {
+        let text = "BLOCK\nA = 3.0\nB = 2026-01-01T00:00:00Z\n";
+        let block = parse_kvn(text).unwrap();
+        assert_eq!(block.entries.len(), 2);
+        let again = parse_kvn(&write_kvn(&block)).unwrap();
+        assert_eq!(block, again);
+    }
+
+    #[test]
+    fn rejects_large_or_bad_input() {
+        assert!(parse_kvn(&"x".repeat(MAX_MESSAGE_BYTES + 1)).is_err());
+        assert!(parse_kvn("NAME\nnot a pair").is_err());
+    }
+}
+
+use std::collections::HashSet;
+
+pub const MAX_KVN_LINES: usize = 200_000;
+pub const MAX_FIELDS: usize = 10_000;
+pub const MAX_OEM_SEGMENTS: usize = 1_000;
+pub const MAX_STATE_VECTORS: usize = 200_000;
+pub const MAX_VALUE: f64 = 1.0e18;
+pub const MAX_TEXT: usize = 1_024;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraField {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StateVector {
+    pub epoch: String,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Covariance {
+    pub matrix: [[f64; 6]; 6],
+}
+
+impl Covariance {
+    pub fn zero() -> Self {
+        Self { matrix: [[0.0; 6]; 6] }
+    }
+
+    pub fn get(&self, row: usize, column: usize) -> f64 {
+        self.matrix.get(row).and_then(|row| row.get(column)).copied().unwrap_or(0.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opm {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub object_name: String,
+    pub object_id: Option<String>,
+    pub center_name: String,
+    pub ref_frame: String,
+    pub time_system: String,
+    pub state: StateVector,
+    pub covariance: Option<Covariance>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Omm {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub object_name: String,
+    pub object_id: Option<String>,
+    pub center_name: String,
+    pub ref_frame: String,
+    pub time_system: String,
+    pub epoch: String,
+    pub semi_major_axis_km: f64,
+    pub eccentricity: f64,
+    pub inclination_deg: f64,
+    pub raan_deg: f64,
+    pub arg_pericenter_deg: f64,
+    pub mean_anomaly_deg: f64,
+    pub gm_km3_s2: f64,
+    pub mean_motion_rev_day: Option<f64>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Oem {
+    pub version: String,
+    pub creation_date: String,
+    pub originator: String,
+    pub segments: Vec<OemSegment>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OemSegment {
+    pub object_name: String,
+    pub object_id: Option<String>,
+    pub center_name: String,
+    pub ref_frame: String,
+    pub time_system: String,
+    pub start_time: String,
+    pub stop_time: String,
+    pub interpolation: Option<String>,
+    pub interpolation_degree: Option<u32>,
+    pub states: Vec<StateVector>,
+    pub extra: Vec<ExtraField>,
+}
+
+#[derive(Default)]
+struct OemSegmentBuilder {
+    object_name: Option<String>,
+    object_id: Option<String>,
+    center_name: Option<String>,
+    ref_frame: Option<String>,
+    time_system: Option<String>,
+    start_time: Option<String>,
+    stop_time: Option<String>,
+    interpolation: Option<String>,
+    interpolation_degree: Option<u32>,
+    states: Vec<StateVector>,
+    extra: Vec<ExtraField>,
+    seen: HashSet<String>,
+}
+
+impl OemSegmentBuilder {
+    fn finish(self, line: usize) -> Result<OemSegment, FormatError> {
+        let segment = OemSegment {
+            object_name: required_text(self.object_name, line, "OBJECT_NAME")?,
+            object_id: self.object_id,
+            center_name: required_text(self.center_name, line, "CENTER_NAME")?,
+            ref_frame: required_text(self.ref_frame, line, "REF_FRAME")?,
+            time_system: required_text(self.time_system, line, "TIME_SYSTEM")?,
+            start_time: required_text(self.start_time, line, "START_TIME")?,
+            stop_time: required_text(self.stop_time, line, "STOP_TIME")?,
+            interpolation: self.interpolation,
+            interpolation_degree: self.interpolation_degree,
+            states: self.states,
+            extra: self.extra,
+        };
+        Ok(segment)
+    }
+}
+
+fn ensure_size(text: &str) -> Result<(), FormatError> {
+    if text.len() > MAX_MESSAGE_BYTES { Err(FormatError::TooLarge) } else { Ok(()) }
+}
+
+fn check_line_count(line: usize) -> Result<(), FormatError> {
+    if line > MAX_KVN_LINES { Err(FormatError::Limit("KVN line limit exceeded")) } else { Ok(()) }
+}
+
+fn split_entry(line_number: usize, line: &str) -> Result<(String, String), FormatError> {
+    let (key, value) = line.split_once('=').ok_or_else(|| FormatError::Parse { line: line_number, message: "expected KEY = VALUE".to_string() })?;
+    let mut key = key.trim().to_ascii_uppercase();
+    let value = value.trim().to_string();
+    if key.is_empty() || key.len() > 64 || !key.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+        return Err(FormatError::BadValue { line: line_number, key: "KEY".to_string(), message: "invalid key".to_string() });
+    }
+    if key == "COMMENT" {
+        return Ok((key, value));
+    }
+    if value.len() > MAX_TEXT {
+        return Err(FormatError::Limit("KVN value is too long"));
+    }
+    key.shrink_to_fit();
+    Ok((key, value))
+}
+
+fn text_value(line: usize, key: &str, value: String) -> Result<String, FormatError> {
+    if value.is_empty() {
+        return Err(FormatError::BadValue { line, key: key.to_string(), message: "empty value".to_string() });
+    }
+    Ok(value)
+}
+
+fn number_value(line: usize, key: &str, value: &str) -> Result<f64, FormatError> {
+    let number = value.parse::<f64>().map_err(|_| FormatError::BadValue { line, key: key.to_string(), message: "not a number".to_string() })?;
+    if !number.is_finite() || number.abs() > MAX_VALUE {
+        return Err(FormatError::BadValue { line, key: key.to_string(), message: "non-finite or out of range".to_string() });
+    }
+    Ok(number)
+}
+
+fn required_text(value: Option<String>, line: usize, key: &'static str) -> Result<String, FormatError> {
+    value.ok_or(FormatError::MissingKey { line, key })
+}
+
+fn required_number(value: Option<f64>, line: usize, key: &'static str) -> Result<f64, FormatError> {
+    value.ok_or(FormatError::MissingKey { line, key })
+}
+
+fn epoch_value(line: usize, value: String) -> Result<String, FormatError> {
+    if value.len() < 10 || !value.contains('T') || value.len() > MAX_TEXT {
+        return Err(FormatError::BadValue { line, key: "EPOCH".to_string(), message: "expected an ISO 8601 epoch".to_string() });
+    }
+    Ok(value)
+}
+
+fn check_duplicate(seen: &mut HashSet<String>, key: &str, line: usize) -> Result<(), FormatError> {
+    if !seen.insert(key.to_string()) {
+        return Err(FormatError::DuplicateKey { line, key: key.to_string() });
+    }
+    if seen.len() > MAX_FIELDS {
+        return Err(FormatError::Limit("too many KVN fields"));
+    }
+    Ok(())
+}
+
+fn covariance_key(key: &str) -> Option<(usize, usize)> {
+    const KEYS: [(&str, usize, usize); 21] = [
+        ("CX_X", 0, 0),
+        ("CY_X", 1, 0),
+        ("CY_Y", 1, 1),
+        ("CZ_X", 2, 0),
+        ("CZ_Y", 2, 1),
+        ("CZ_Z", 2, 2),
+        ("CVX_X", 3, 0),
+        ("CVX_Y", 3, 1),
+        ("CVX_Z", 3, 2),
+        ("CVX_VX", 3, 3),
+        ("CVY_X", 4, 0),
+        ("CVY_Y", 4, 1),
+        ("CVY_Z", 4, 2),
+        ("CVY_VX", 4, 3),
+        ("CVY_VY", 4, 4),
+        ("CVZ_X", 5, 0),
+        ("CVZ_Y", 5, 1),
+        ("CVZ_Z", 5, 2),
+        ("CVZ_VX", 5, 3),
+        ("CVZ_VY", 5, 4),
+        ("CVZ_VZ", 5, 5),
+    ];
+    KEYS.iter().find(|(name, _, _)| *name == key).map(|(_, row, column)| (*row, *column))
+}
+
+fn covariance_name(row: usize, column: usize) -> &'static str {
+    const KEYS: [(&str, usize, usize); 21] = [
+        ("CX_X", 0, 0),
+        ("CY_X", 1, 0),
+        ("CY_Y", 1, 1),
+        ("CZ_X", 2, 0),
+        ("CZ_Y", 2, 1),
+        ("CZ_Z", 2, 2),
+        ("CVX_X", 3, 0),
+        ("CVX_Y", 3, 1),
+        ("CVX_Z", 3, 2),
+        ("CVX_VX", 3, 3),
+        ("CVY_X", 4, 0),
+        ("CVY_Y", 4, 1),
+        ("CVY_Z", 4, 2),
+        ("CVY_VX", 4, 3),
+        ("CVY_VY", 4, 4),
+        ("CVZ_X", 5, 0),
+        ("CVZ_Y", 5, 1),
+        ("CVZ_Z", 5, 2),
+        ("CVZ_VX", 5, 3),
+        ("CVZ_VY", 5, 4),
+        ("CVZ_VZ", 5, 5),
+    ];
+    KEYS.iter().find(|(_, r, c)| *r == row && *c == column).map(|(name, _, _)| *name).unwrap_or("CX_X")
+}
+
+fn parse_state_line(line_number: usize, line: &str) -> Result<StateVector, FormatError> {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    if fields.len() != 7 {
+        return Err(FormatError::Parse { line: line_number, message: "state vector needs epoch and six numbers".to_string() });
+    }
+    let epoch = fields.first().copied().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing epoch".to_string() })?;
+    let epoch = epoch_value(line_number, epoch.to_string())?;
+    let mut numbers = [0.0_f64; 6];
+    for (index, value) in fields.iter().skip(1).enumerate() {
+        numbers[index] = number_value(line_number, "STATE", value)?;
+    }
+    Ok(StateVector { epoch, position: [numbers[0], numbers[1], numbers[2]], velocity: [numbers[3], numbers[4], numbers[5]] })
+}
+
+pub fn parse_opm(text: &str) -> Result<Opm, FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut object_name = None;
+    let mut object_id = None;
+    let mut center_name = None;
+    let mut ref_frame = None;
+    let mut time_system = None;
+    let mut epoch = None;
+    let mut position = [None; 3];
+    let mut velocity = [None; 3];
+    let mut covariance = None;
+    let mut extra = Vec::new();
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        let (key, value) = split_entry(line_number, line)?;
+        if key == "COMMENT" {
+            continue;
+        }
+        if first_key {
+            if key != "CCSDS_OPM_VERS" {
+                return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_OPM_VERS header".to_string() });
+            }
+            first_key = false;
+        }
+        check_duplicate(&mut seen, &key, line_number)?;
+        match key.as_str() {
+            "CCSDS_OPM_VERS" => version = Some(text_value(line_number, "CCSDS_OPM_VERS", value)?),
+            "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+            "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+            "OBJECT_NAME" => object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+            "OBJECT_ID" => object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+            "CENTER_NAME" => center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+            "REF_FRAME" => ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
+            "TIME_SYSTEM" => time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+            "EPOCH" => epoch = Some(epoch_value(line_number, value)?),
+            "X" => position[0] = Some(number_value(line_number, "X", &value)?),
+            "Y" => position[1] = Some(number_value(line_number, "Y", &value)?),
+            "Z" => position[2] = Some(number_value(line_number, "Z", &value)?),
+            "VX" => velocity[0] = Some(number_value(line_number, "VX", &value)?),
+            "VY" => velocity[1] = Some(number_value(line_number, "VY", &value)?),
+            "VZ" => velocity[2] = Some(number_value(line_number, "VZ", &value)?),
+            other => {
+                if let Some((row, column)) = covariance_key(other) {
+                    let matrix = covariance.get_or_insert_with(Covariance::zero);
+                    matrix.matrix[row][column] = number_value(line_number, other, &value)?;
+                } else {
+                    extra.push(ExtraField { key: other.to_string(), value });
+                }
+            }
+        }
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_OPM_VERS" });
+    }
+    if let Some(matrix) = covariance.as_mut() {
+        for row in 0..6 {
+            for column in 0..row {
+                matrix.matrix[column][row] = matrix.matrix[row][column];
+            }
+        }
+    }
+    Ok(Opm {
+        version: required_text(version, last_line, "CCSDS_OPM_VERS")?,
+        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+        originator: required_text(originator, last_line, "ORIGINATOR")?,
+        object_name: required_text(object_name, last_line, "OBJECT_NAME")?,
+        object_id,
+        center_name: required_text(center_name, last_line, "CENTER_NAME")?,
+        ref_frame: required_text(ref_frame, last_line, "REF_FRAME")?,
+        time_system: required_text(time_system, last_line, "TIME_SYSTEM")?,
+        state: StateVector {
+            epoch: required_text(epoch, last_line, "EPOCH")?,
+            position: [
+                required_number(position[0], last_line, "X")?,
+                required_number(position[1], last_line, "Y")?,
+                required_number(position[2], last_line, "Z")?,
+            ],
+            velocity: [
+                required_number(velocity[0], last_line, "VX")?,
+                required_number(velocity[1], last_line, "VY")?,
+                required_number(velocity[2], last_line, "VZ")?,
+            ],
+        },
+        covariance,
+        extra,
+    })
+}
+
+pub fn write_opm(opm: &Opm) -> String {
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_OPM_VERS", &opm.version);
+    push_field(&mut out, "CREATION_DATE", &opm.creation_date);
+    push_field(&mut out, "ORIGINATOR", &opm.originator);
+    push_field(&mut out, "OBJECT_NAME", &opm.object_name);
+    if let Some(object_id) = &opm.object_id {
+        push_field(&mut out, "OBJECT_ID", object_id);
+    }
+    push_field(&mut out, "CENTER_NAME", &opm.center_name);
+    push_field(&mut out, "REF_FRAME", &opm.ref_frame);
+    push_field(&mut out, "TIME_SYSTEM", &opm.time_system);
+    push_field(&mut out, "EPOCH", &opm.state.epoch);
+    push_field(&mut out, "X", &format_number(opm.state.position[0]));
+    push_field(&mut out, "Y", &format_number(opm.state.position[1]));
+    push_field(&mut out, "Z", &format_number(opm.state.position[2]));
+    push_field(&mut out, "VX", &format_number(opm.state.velocity[0]));
+    push_field(&mut out, "VY", &format_number(opm.state.velocity[1]));
+    push_field(&mut out, "VZ", &format_number(opm.state.velocity[2]));
+    if let Some(covariance) = &opm.covariance {
+        for row in 0..6 {
+            for column in 0..=row {
+                push_field(&mut out, covariance_name(row, column), &format_number(covariance.matrix[row][column]));
+            }
+        }
+    }
+    push_extra(&mut out, &opm.extra);
+    out
+}
+
+pub fn parse_omm(text: &str) -> Result<Omm, FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut object_name = None;
+    let mut object_id = None;
+    let mut center_name = None;
+    let mut ref_frame = None;
+    let mut time_system = None;
+    let mut epoch = None;
+    let mut semi_major_axis = None;
+    let mut eccentricity = None;
+    let mut inclination = None;
+    let mut raan = None;
+    let mut arg_pericenter = None;
+    let mut mean_anomaly = None;
+    let mut gm = None;
+    let mut mean_motion = None;
+    let mut extra = Vec::new();
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        let (key, value) = split_entry(line_number, line)?;
+        if key == "COMMENT" {
+            continue;
+        }
+        if first_key {
+            if key != "CCSDS_OMM_VERS" {
+                return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_OMM_VERS header".to_string() });
+            }
+            first_key = false;
+        }
+        check_duplicate(&mut seen, &key, line_number)?;
+        match key.as_str() {
+            "CCSDS_OMM_VERS" => version = Some(text_value(line_number, "CCSDS_OMM_VERS", value)?),
+            "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+            "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+            "OBJECT_NAME" => object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+            "OBJECT_ID" => object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+            "CENTER_NAME" => center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+            "REF_FRAME" => ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
+            "TIME_SYSTEM" => time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+            "EPOCH" => epoch = Some(epoch_value(line_number, value)?),
+            "SEMI_MAJOR_AXIS" => semi_major_axis = Some(number_value(line_number, "SEMI_MAJOR_AXIS", &value)?),
+            "ECCENTRICITY" => eccentricity = Some(number_value(line_number, "ECCENTRICITY", &value)?),
+            "INCLINATION" => inclination = Some(number_value(line_number, "INCLINATION", &value)?),
+            "RA_OF_ASC_NODE" => raan = Some(number_value(line_number, "RA_OF_ASC_NODE", &value)?),
+            "ARG_OF_PERICENTER" => arg_pericenter = Some(number_value(line_number, "ARG_OF_PERICENTER", &value)?),
+            "MEAN_ANOMALY" => mean_anomaly = Some(number_value(line_number, "MEAN_ANOMALY", &value)?),
+            "GM" => gm = Some(number_value(line_number, "GM", &value)?),
+            "MEAN_MOTION" => mean_motion = Some(number_value(line_number, "MEAN_MOTION", &value)?),
+            other => extra.push(ExtraField { key: other.to_string(), value }),
+        }
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_OMM_VERS" });
+    }
+    Ok(Omm {
+        version: required_text(version, last_line, "CCSDS_OMM_VERS")?,
+        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+        originator: required_text(originator, last_line, "ORIGINATOR")?,
+        object_name: required_text(object_name, last_line, "OBJECT_NAME")?,
+        object_id,
+        center_name: required_text(center_name, last_line, "CENTER_NAME")?,
+        ref_frame: required_text(ref_frame, last_line, "REF_FRAME")?,
+        time_system: required_text(time_system, last_line, "TIME_SYSTEM")?,
+        epoch: required_text(epoch, last_line, "EPOCH")?,
+        semi_major_axis_km: required_number(semi_major_axis, last_line, "SEMI_MAJOR_AXIS")?,
+        eccentricity: required_number(eccentricity, last_line, "ECCENTRICITY")?,
+        inclination_deg: required_number(inclination, last_line, "INCLINATION")?,
+        raan_deg: required_number(raan, last_line, "RA_OF_ASC_NODE")?,
+        arg_pericenter_deg: required_number(arg_pericenter, last_line, "ARG_OF_PERICENTER")?,
+        mean_anomaly_deg: required_number(mean_anomaly, last_line, "MEAN_ANOMALY")?,
+        gm_km3_s2: required_number(gm, last_line, "GM")?,
+        mean_motion_rev_day: mean_motion,
+        extra,
+    })
+}
+
+pub fn write_omm(omm: &Omm) -> String {
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_OMM_VERS", &omm.version);
+    push_field(&mut out, "CREATION_DATE", &omm.creation_date);
+    push_field(&mut out, "ORIGINATOR", &omm.originator);
+    push_field(&mut out, "OBJECT_NAME", &omm.object_name);
+    if let Some(object_id) = &omm.object_id {
+        push_field(&mut out, "OBJECT_ID", object_id);
+    }
+    push_field(&mut out, "CENTER_NAME", &omm.center_name);
+    push_field(&mut out, "REF_FRAME", &omm.ref_frame);
+    push_field(&mut out, "TIME_SYSTEM", &omm.time_system);
+    push_field(&mut out, "EPOCH", &omm.epoch);
+    push_field(&mut out, "SEMI_MAJOR_AXIS", &format_number(omm.semi_major_axis_km));
+    push_field(&mut out, "ECCENTRICITY", &format_number(omm.eccentricity));
+    push_field(&mut out, "INCLINATION", &format_number(omm.inclination_deg));
+    push_field(&mut out, "RA_OF_ASC_NODE", &format_number(omm.raan_deg));
+    push_field(&mut out, "ARG_OF_PERICENTER", &format_number(omm.arg_pericenter_deg));
+    push_field(&mut out, "MEAN_ANOMALY", &format_number(omm.mean_anomaly_deg));
+    push_field(&mut out, "GM", &format_number(omm.gm_km3_s2));
+    if let Some(mean_motion) = omm.mean_motion_rev_day {
+        push_field(&mut out, "MEAN_MOTION", &format_number(mean_motion));
+    }
+    push_extra(&mut out, &omm.extra);
+    out
+}
+
+pub fn parse_oem(text: &str) -> Result<Oem, FormatError> {
+    ensure_size(text)?;
+    let mut seen = HashSet::new();
+    let mut first_key = true;
+    let mut version = None;
+    let mut creation_date = None;
+    let mut originator = None;
+    let mut header_extra = Vec::new();
+    let mut segments = Vec::new();
+    let mut current: Option<OemSegmentBuilder> = None;
+    let mut in_meta = false;
+    let mut total_states = 0_usize;
+    let mut last_line = 1;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        check_line_count(line_number)?;
+        last_line = line_number;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("COMMENT") {
+            continue;
+        }
+        if line == "META_START" {
+            if in_meta {
+                return Err(FormatError::Parse { line: line_number, message: "nested META_START".to_string() });
+            }
+            if !segments.is_empty() && current.is_none() {
+                // Starting another segment after data is expected; segments already pushed.
+            }
+            in_meta = true;
+            current = Some(OemSegmentBuilder::default());
+            continue;
+        }
+        if line == "META_STOP" {
+            if !in_meta {
+                return Err(FormatError::Parse { line: line_number, message: "META_STOP without META_START".to_string() });
+            }
+            let builder = current.take().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing META_START state".to_string() })?;
+            segments.push(builder.finish(line_number)?);
+            if segments.len() > MAX_OEM_SEGMENTS {
+                return Err(FormatError::Limit("OEM segment limit exceeded"));
+            }
+            in_meta = false;
+            continue;
+        }
+        if in_meta {
+            let (key, value) = split_entry(line_number, line)?;
+            if key == "COMMENT" {
+                continue;
+            }
+            let segment =
+                current.as_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "metadata without META_START".to_string() })?;
+            if !segment.seen.insert(key.clone()) {
+                return Err(FormatError::DuplicateKey { line: line_number, key });
+            }
+            if segment.seen.len() > MAX_FIELDS {
+                return Err(FormatError::Limit("too many KVN fields"));
+            }
+            match key.as_str() {
+                "OBJECT_NAME" => segment.object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+                "OBJECT_ID" => segment.object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+                "CENTER_NAME" => segment.center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+                "REF_FRAME" => segment.ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
+                "TIME_SYSTEM" => segment.time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+                "START_TIME" => segment.start_time = Some(text_value(line_number, "START_TIME", value)?),
+                "STOP_TIME" => segment.stop_time = Some(text_value(line_number, "STOP_TIME", value)?),
+                "INTERPOLATION" => segment.interpolation = Some(text_value(line_number, "INTERPOLATION", value)?),
+                "INTERPOLATION_DEGREE" => {
+                    let degree = number_value(line_number, "INTERPOLATION_DEGREE", &value)?;
+                    if degree < 0.0 || degree > 64.0 || degree.fract() != 0.0 {
+                        return Err(FormatError::BadValue {
+                            line: line_number,
+                            key: "INTERPOLATION_DEGREE".to_string(),
+                            message: "expected an integer in 0..=64".to_string(),
+                        });
+                    }
+                    segment.interpolation_degree = Some(degree as u32);
+                }
+                other => segment.extra.push(ExtraField { key: other.to_string(), value }),
+            }
+            continue;
+        }
+        if line.contains('=') {
+            let (key, value) = split_entry(line_number, line)?;
+            if key == "COMMENT" {
+                continue;
+            }
+            if !segments.is_empty() {
+                return Err(FormatError::Parse { line: line_number, message: "header field after OEM data".to_string() });
+            }
+            if first_key {
+                if key != "CCSDS_OEM_VERS" {
+                    return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_OEM_VERS header".to_string() });
+                }
+                first_key = false;
+            }
+            check_duplicate(&mut seen, &key, line_number)?;
+            match key.as_str() {
+                "CCSDS_OEM_VERS" => version = Some(text_value(line_number, "CCSDS_OEM_VERS", value)?),
+                "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+                "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+                other => header_extra.push(ExtraField { key: other.to_string(), value }),
+            }
+            continue;
+        }
+        if segments.is_empty() {
+            return Err(FormatError::Parse { line: line_number, message: "state vector before any OEM segment".to_string() });
+        }
+        let state = parse_state_line(line_number, line)?;
+        total_states += 1;
+        if total_states > MAX_STATE_VECTORS {
+            return Err(FormatError::Limit("OEM state vector limit exceeded"));
+        }
+        let segment = segments.last_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing OEM segment".to_string() })?;
+        segment.states.push(state);
+    }
+    if in_meta {
+        return Err(FormatError::Parse { line: last_line, message: "META_STOP is missing".to_string() });
+    }
+    if first_key {
+        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_OEM_VERS" });
+    }
+    if segments.is_empty() {
+        return Err(FormatError::MissingKey { line: last_line, key: "OEM segment" });
+    }
+    for segment in &segments {
+        if segment.states.is_empty() {
+            return Err(FormatError::Parse { line: last_line, message: "OEM segment has no state vectors".to_string() });
+        }
+        if segment.start_time.is_empty() || segment.stop_time.is_empty() {
+            return Err(FormatError::Parse { line: last_line, message: "OEM segment is missing start/stop time".to_string() });
+        }
+    }
+    Ok(Oem {
+        version: required_text(version, last_line, "CCSDS_OEM_VERS")?,
+        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+        originator: required_text(originator, last_line, "ORIGINATOR")?,
+        segments,
+        extra: header_extra,
+    })
+}
+
+pub fn write_oem(oem: &Oem) -> String {
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_OEM_VERS", &oem.version);
+    push_field(&mut out, "CREATION_DATE", &oem.creation_date);
+    push_field(&mut out, "ORIGINATOR", &oem.originator);
+    push_extra(&mut out, &oem.extra);
+    for segment in &oem.segments {
+        out.push_str("META_START\n");
+        push_field(&mut out, "OBJECT_NAME", &segment.object_name);
+        if let Some(object_id) = &segment.object_id {
+            push_field(&mut out, "OBJECT_ID", object_id);
+        }
+        push_field(&mut out, "CENTER_NAME", &segment.center_name);
+        push_field(&mut out, "REF_FRAME", &segment.ref_frame);
+        push_field(&mut out, "TIME_SYSTEM", &segment.time_system);
+        push_field(&mut out, "START_TIME", &segment.start_time);
+        push_field(&mut out, "STOP_TIME", &segment.stop_time);
+        if let Some(interpolation) = &segment.interpolation {
+            push_field(&mut out, "INTERPOLATION", interpolation);
+        }
+        if let Some(degree) = segment.interpolation_degree {
+            push_field(&mut out, "INTERPOLATION_DEGREE", &degree.to_string());
+        }
+        push_extra(&mut out, &segment.extra);
+        out.push_str("META_STOP\n");
+        for state in &segment.states {
+            push_state_line(&mut out, state);
+        }
+    }
+    out
+}
+
+fn push_field(out: &mut String, key: &str, value: &str) {
+    out.push_str(key);
+    out.push_str(" = ");
+    out.push_str(value);
+    out.push('\n');
+}
+
+fn push_extra(out: &mut String, extra: &[ExtraField]) {
+    for field in extra {
+        push_field(out, &field.key, &field.value);
+    }
+}
+
+fn format_number(value: f64) -> String {
+    if value == 0.0 { "0.0".to_string() } else { format!("{value}") }
+}
+
+fn push_state_line(out: &mut String, state: &StateVector) {
+    out.push_str(&state.epoch);
+    for value in state.position.iter().chain(state.velocity.iter()) {
+        out.push(' ');
+        out.push_str(&format_number(*value));
+    }
+    out.push('\n');
+}
+
+#[cfg(test)]
+mod ndm_tests {
+    use super::*;
+
+    const OPM: &str = "CCSDS_OPM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT_NAME = SAT-A\nOBJECT_ID = 2026-001A\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nEPOCH = 2026-01-01T00:00:00Z\nX = 7000.0\nY = 10.0\nZ = 20.0\nVX = 0.1\nVY = 7.5\nVZ = 0.2\nCX_X = 1.0\nCY_X = 0.1\nCY_Y = 2.0\nSOLAR_RAD_AREA = 12.5\n";
+
+    const OMM: &str = "CCSDS_OMM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT_NAME = SAT-A\nOBJECT_ID = 2026-001A\nCENTER_NAME = EARTH\nREF_FRAME = TEME\nTIME_SYSTEM = UTC\nEPOCH = 2026-01-01T00:00:00Z\nSEMI_MAJOR_AXIS = 7000.0\nECCENTRICITY = 0.001\nINCLINATION = 51.6\nRA_OF_ASC_NODE = 100.0\nARG_OF_PERICENTER = 90.0\nMEAN_ANOMALY = 270.0\nGM = 398600.4418\nMEAN_MOTION = 15.5\n";
+
+    const OEM: &str = "CCSDS_OEM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nTEST_HEADER = kept\nMETA_START\nOBJECT_NAME = SAT-A\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nINTERPOLATION = LAGRANGE\nINTERPOLATION_DEGREE = 7\nTEST_SEGMENT = kept\nMETA_STOP\n2026-01-01T00:00:00Z 7000.0 0.0 0.0 0.0 7.5 0.0\n2026-01-01T00:01:00Z 7000.0 100.0 0.0 0.0 7.5 0.0\nMETA_START\nOBJECT_NAME = SAT-B\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:02:00Z\nMETA_STOP\n2026-01-01T00:00:00Z 8000.0 0.0 0.0 0.0 7.0 0.0\n";
+
+    #[test]
+    fn opm_round_trip_with_covariance_and_unknown_field() {
+        let opm = parse_opm(OPM).unwrap();
+        assert_eq!(opm.state.position, [7000.0, 10.0, 20.0]);
+        assert_eq!(opm.state.velocity, [0.1, 7.5, 0.2]);
+        let covariance = opm.covariance.as_ref().unwrap();
+        assert_eq!(covariance.get(0, 0), 1.0);
+        assert_eq!(covariance.get(1, 0), 0.1);
+        assert_eq!(covariance.get(0, 1), 0.1);
+        assert_eq!(covariance.get(1, 1), 2.0);
+        assert_eq!(opm.extra.len(), 1);
+        assert_eq!(opm.extra[0].key, "SOLAR_RAD_AREA");
+        let text = write_opm(&opm);
+        assert_eq!(text, write_opm(&opm));
+        assert!(text.contains("SOLAR_RAD_AREA"));
+        let again = parse_opm(&text).unwrap();
+        assert_eq!(again, opm);
+    }
+
+    #[test]
+    fn opm_rejects_bad_values_with_line_numbers() {
+        let bad_number = OPM.replace("X = 7000.0", "X = not-a-number");
+        assert!(matches!(parse_opm(&bad_number), Err(FormatError::BadValue { line, .. }) if line == 10));
+        let duplicate = format!("{OPM}X = 1.0\n");
+        assert!(matches!(parse_opm(&duplicate), Err(FormatError::DuplicateKey { line, .. }) if line == 20));
+        let missing = OPM.replace("OBJECT_NAME = SAT-A\n", "");
+        assert!(matches!(parse_opm(&missing), Err(FormatError::MissingKey { key: "OBJECT_NAME", .. })));
+        assert!(matches!(parse_opm("CCSDS_OMM_VERS = 2.0\n"), Err(FormatError::Parse { line: 1, .. })));
+        assert!(matches!(parse_opm(&"x".repeat(MAX_MESSAGE_BYTES + 1)), Err(FormatError::TooLarge)));
+    }
+
+    #[test]
+    fn omm_round_trip_and_optional_mean_motion() {
+        let omm = parse_omm(OMM).unwrap();
+        assert_eq!(omm.object_name, "SAT-A");
+        assert_eq!(omm.ref_frame, "TEME");
+        assert_eq!(omm.semi_major_axis_km, 7000.0);
+        assert_eq!(omm.eccentricity, 0.001);
+        assert_eq!(omm.mean_motion_rev_day, Some(15.5));
+        let text = write_omm(&omm);
+        assert_eq!(text, write_omm(&omm));
+        assert_eq!(parse_omm(&text).unwrap(), omm);
+
+        let without_motion = OMM.replace("MEAN_MOTION = 15.5\n", "");
+        let parsed = parse_omm(&without_motion).unwrap();
+        assert!(parsed.mean_motion_rev_day.is_none());
+        assert!(write_omm(&parsed).find("MEAN_MOTION").is_none());
+        assert!(matches!(parse_omm(&OMM.replace("ECCENTRICITY = 0.001", "ECCENTRICITY = NaN")), Err(FormatError::BadValue { .. })));
+    }
+
+    #[test]
+    fn oem_round_trip_with_segments_and_unknown_fields() {
+        let oem = parse_oem(OEM).unwrap();
+        assert_eq!(oem.segments.len(), 2);
+        assert_eq!(oem.segments[0].states.len(), 2);
+        assert_eq!(oem.segments[1].states.len(), 1);
+        assert_eq!(oem.segments[0].interpolation_degree, Some(7));
+        assert_eq!(oem.extra.len(), 1);
+        assert_eq!(oem.segments[0].extra.len(), 1);
+        let text = write_oem(&oem);
+        assert_eq!(text, write_oem(&oem));
+        let again = parse_oem(&text).unwrap();
+        assert_eq!(again, oem);
+    }
+
+    #[test]
+    fn oem_rejects_malformed_structure_and_bad_states() {
+        let bad_state = OEM.replace("7000.0 0.0 0.0 0.0 7.5 0.0", "7000.0 0.0 0.0 0.0 7.5");
+        assert!(matches!(parse_oem(&bad_state), Err(FormatError::Parse { .. })));
+        let bad_epoch = OEM.replace("2026-01-01T00:00:00Z 7000.0", "not-an-epoch 7000.0");
+        assert!(matches!(parse_oem(&bad_epoch), Err(FormatError::BadValue { .. })));
+        let missing_stop = OEM.replace("META_STOP\n2026-01-01T00:00:00Z 7000.0 0.0 0.0 0.0 7.5 0.0\n", "");
+        assert!(matches!(parse_oem(&missing_stop), Err(FormatError::Parse { .. })));
+        let state_before_meta =
+            "CCSDS_OEM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\n2026-01-01T00:00:00Z 1.0 2.0 3.0 4.0 5.0 6.0\n";
+        assert!(matches!(parse_oem(state_before_meta), Err(FormatError::Parse { line: 4, .. })));
+        let bad_degree = OEM.replace("INTERPOLATION_DEGREE = 7", "INTERPOLATION_DEGREE = 7.5");
+        assert!(matches!(parse_oem(&bad_degree), Err(FormatError::BadValue { .. })));
+    }
+
+    #[test]
+    fn oem_segment_limit_is_enforced() {
+        let mut text = "CCSDS_OEM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\n".to_string();
+        for index in 0..=MAX_OEM_SEGMENTS {
+            text.push_str(&format!(
+                "META_START\nOBJECT_NAME = S{index}\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nMETA_STOP\n2026-01-01T00:00:00Z 7000.0 0.0 0.0 0.0 7.5 0.0\n"
+            ));
+        }
+        assert!(matches!(parse_oem(&text), Err(FormatError::Limit(_))));
+    }
+
+    #[test]
+    fn kvn_blocks_still_round_trip() {
+        let text = "BLOCK\nA = 1\nB = two\n";
+        let block = parse_kvn(text).unwrap();
+        assert_eq!(parse_kvn(&write_kvn(&block)).unwrap(), block);
+    }
+}

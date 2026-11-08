@@ -1,0 +1,14 @@
+[package]
+name = "stkcraft-formats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+stkcraft-math.workspace = true
+stkcraft-time.workspace = true
+thiserror.workspace = true

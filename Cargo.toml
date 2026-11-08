@@ -8,6 +8,8 @@ members = [
     "crates/astro",
     "crates/scenario",
     "crates/access",
+    "crates/report",
+    "crates/formats",
     "crates/engine",
     "crates/render",
     "crates/ui-egui",
@@ -33,6 +35,8 @@ stkcraft-ephem = { path = "crates/ephem" }
 stkcraft-astro = { path = "crates/astro" }
 stkcraft-scenario = { path = "crates/scenario" }
 stkcraft-access = { path = "crates/access" }
+stkcraft-report = { path = "crates/report" }
+stkcraft-formats = { path = "crates/formats" }
 stkcraft-engine = { path = "crates/engine" }
 stkcraft-render = { path = "crates/render" }
 stkcraft-ui-egui = { path = "crates/ui-egui" }

@@ -2,15 +2,15 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_render::{
-    AccessOverlay, Camera, CentralBody, DisplayFrame, build_map_with_access, build_scene_with_access, map_object_position,
-    object_screen_position_in_frame,
+    AccessOverlay, Camera, CentralBody, DisplayFrame, ViewPreset, build_map_with_access, build_scene_with_access, map_object_position,
+    object_screen_position_in_frame, render_png,
 };
 use stkcraft_scenario::{Boresight, LengthUnit, ObjectKind, ObjectRef, Propagator, Scenario, SensorFov, TimeFormat};
 use stkcraft_time::{format_julian_date, format_mjd, format_utc, format_utcg};
@@ -213,6 +213,7 @@ pub struct StkApp {
     access_windows: Vec<(f64, f64)>,
     access_status: String,
     pending_access_compute: bool,
+    pending_export_png: bool,
 }
 
 impl StkApp {
@@ -253,6 +254,7 @@ impl StkApp {
             access_windows: Vec::new(),
             access_status: "Access: not computed".to_string(),
             pending_access_compute: false,
+            pending_export_png: false,
         }
     }
 
@@ -535,6 +537,38 @@ impl StkApp {
         }
     }
 
+    fn apply_preset(&mut self, preset: ViewPreset) {
+        match preset {
+            ViewPreset::Inertial => self.display_frame = DisplayFrame::Icrf,
+            ViewPreset::EarthFixed => self.display_frame = DisplayFrame::Itrf,
+            ViewPreset::TopDown => {}
+        }
+        self.camera.preset(preset);
+        self.apply_engine_display();
+        self.status = format!("View preset: {} (zoom {:.2})", preset.as_str(), self.camera.zoom);
+    }
+
+    fn export_png_to(&mut self, path: &str, width: u32, height: u32) {
+        let Ok(engine) = self.engine.lock() else {
+            return;
+        };
+        let Some(scenario) = &engine.scenario else {
+            self.status = "Export PNG: no scenario".to_string();
+            return;
+        };
+        let overlay = self.access_overlay();
+        let scene = match self.view {
+            View::Globe => {
+                build_scene_with_access(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, overlay.as_ref(), width, height)
+            }
+            View::Map => build_map_with_access(scenario, engine.minutes, width, height, overlay.as_ref()),
+        };
+        self.status = match render_png(&scene, width, height, Path::new(path)) {
+            Ok(()) => format!("Exported {path} ({width}x{height})"),
+            Err(err) => format!("Export PNG failed: {err}"),
+        };
+    }
+
     fn draw_access(&mut self, ui: &mut egui::Ui) {
         ui.heading("Access");
         let Ok(engine) = self.engine.lock() else {
@@ -614,7 +648,16 @@ impl StkApp {
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::drag());
-        if response.dragged() && self.view == View::Globe {
+        if response.hovered() {
+            let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+            if scroll.abs() > 0.0 {
+                self.camera.zoom_by(scroll * 0.0025);
+            }
+        }
+        if response.dragged_by(egui::PointerButton::Secondary) {
+            let delta = response.drag_delta();
+            self.camera.pan_by(delta.x, delta.y);
+        } else if response.dragged_by(egui::PointerButton::Primary) && self.view == View::Globe {
             let delta = response.drag_delta();
             self.camera.drag(delta.x, delta.y);
         }
@@ -640,6 +683,13 @@ impl StkApp {
             View::Map => build_map_with_access(scenario, engine.minutes, width, height, overlay.as_ref()),
         };
         self.notes = scene.notes.clone();
+        for star in &scene.stars {
+            painter.circle_filled(
+                egui::pos2(rect.min.x + star.x, rect.min.y + star.y),
+                star.radius,
+                Color32::from_rgb(star.color[0], star.color[1], star.color[2]),
+            );
+        }
         for disk in &scene.disks {
             painter.circle_filled(
                 egui::pos2(rect.min.x + disk.x, rect.min.y + disk.y),
@@ -684,7 +734,10 @@ impl StkApp {
             painter.text(
                 egui::pos2(rect.left() + 12.0, rect.bottom() - 8.0),
                 Align2::LEFT_BOTTOM,
-                format!("drag to orbit  yaw {:.2}  pitch {:.2}", self.camera.yaw, self.camera.pitch),
+                format!(
+                    "drag to orbit · right-drag/scroll to pan/zoom  yaw {:.2}  pitch {:.2}  zoom {:.2}",
+                    self.camera.yaw, self.camera.pitch, self.camera.zoom
+                ),
                 FontId::proportional(11.0),
                 Color32::from_rgb(110, 135, 160),
             );
@@ -1032,6 +1085,25 @@ impl StkApp {
                 if self.view == View::Globe && ui.button("Reset camera").clicked() {
                     self.camera.reset();
                 }
+                if ui.button("Zoom -").clicked() {
+                    self.camera.zoom_by(-0.2);
+                }
+                if ui.button("Zoom +").clicked() {
+                    self.camera.zoom_by(0.2);
+                }
+                ui.separator();
+                if ui.button(ViewPreset::Inertial.as_str()).clicked() {
+                    self.apply_preset(ViewPreset::Inertial);
+                }
+                if ui.button(ViewPreset::EarthFixed.as_str()).clicked() {
+                    self.apply_preset(ViewPreset::EarthFixed);
+                }
+                if ui.button(ViewPreset::TopDown.as_str()).clicked() {
+                    self.apply_preset(ViewPreset::TopDown);
+                }
+                if ui.button("Export PNG").clicked() {
+                    self.pending_export_png = true;
+                }
                 ui.separator();
                 ui.menu_button("Edit", |ui| {
                     if ui.add_enabled(can_undo, egui::Button::new("Undo")).clicked() {
@@ -1165,6 +1237,10 @@ impl StkApp {
             });
         });
 
+        if self.pending_export_png {
+            self.pending_export_png = false;
+            self.export_png_to("dist/ui-export.png", 1280, 800);
+        }
         if self.pending_access_compute {
             self.pending_access_compute = false;
             if let (Some(from), Some(to)) = (self.access_from.clone(), self.access_to.clone()) {
@@ -1383,6 +1459,28 @@ mod tests {
         app.compute_access("STATION", "ISS (ZARYA)", 0.0, 2880.0);
         assert!(app.access_status.starts_with("Access:"), "{}", app.access_status);
         assert!(app.access_overlay().is_some());
+    }
+
+    #[test]
+    fn view_presets_zoom_and_png_export() {
+        let engine = engine_with_objects();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.apply_preset(ViewPreset::EarthFixed);
+        assert_eq!(app.display_frame, DisplayFrame::Itrf);
+        assert!(app.status.contains("Earth-fixed"), "{}", app.status);
+        app.camera.zoom_by(0.5);
+        assert!(app.camera.zoom > 1.0);
+        app.camera.pan_by(10.0, -5.0);
+        assert!((app.camera.pan_x - 10.0).abs() < 1e-6);
+        app.apply_preset(ViewPreset::TopDown);
+        assert!(app.camera.pitch > 1.0);
+        let path = std::env::temp_dir().join("stkcraft_m6_export_test.png");
+        let text = path.to_string_lossy().to_string();
+        app.export_png_to(&text, 320, 200);
+        assert!(app.status.contains("Exported"), "{}", app.status);
+        assert!(path.exists());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
