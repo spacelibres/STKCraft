@@ -2133,21 +2133,34 @@ pub fn build_milky_way(scenario: &Scenario, minutes: f64, width: u32, height: u3
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
     let mut image_loaded = false;
-    if let Some(bytes) = textures::texture_bytes("milkyway.jpg") {
-        if let Ok(image) = image::load_from_memory(bytes) {
-            let rgba = image.to_rgba8();
-            scene.images.push(SceneImage {
-                x: 0.0,
-                y: 0.0,
-                width: width as f32,
-                height: height as f32,
-                image_width: rgba.width(),
-                image_height: rgba.height(),
-                rgba: rgba.into_raw(),
-                background: true,
-            });
-            image_loaded = true;
-        }
+    static GALAXY: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> = std::sync::OnceLock::new();
+    if let Some((image_width, image_height, rgba)) = GALAXY
+        .get_or_init(|| {
+            let bytes = textures::texture_bytes("milkyway.jpg")?;
+            let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+            let mut rgba = image;
+            // Deep-sky JPEGs are stored dark; lift them so the galaxy view reads on a monitor.
+            for pixel in rgba.pixels_mut() {
+                for channel in 0..3 {
+                    let value = f32::from(pixel[channel]) / 255.0;
+                    pixel[channel] = ((value.powf(0.78) * 1.55).clamp(0.0, 1.0) * 255.0) as u8;
+                }
+            }
+            Some((rgba.width(), rgba.height(), rgba.into_raw()))
+        })
+        .as_ref()
+    {
+        scene.images.push(SceneImage {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+            image_width: *image_width,
+            image_height: *image_height,
+            rgba: rgba.clone(),
+            background: true,
+        });
+        image_loaded = true;
     }
     if !image_loaded {
         let mut rgba = vec![0_u8; (width * height * 4) as usize];
@@ -2184,6 +2197,13 @@ pub fn build_milky_way(scenario: &Scenario, minutes: f64, width: u32, height: u3
             scene.labels.push(Label { x, y, text: "Sun".to_string(), color: [255, 230, 150] });
         }
     }
+    // Galactic centre (Sgr A*), ICRS RA 266.4168 deg, Dec -29.0078 deg.
+    let ra = 266.4168_f64.to_radians();
+    let dec = -29.0078_f64.to_radians();
+    let centre = Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin());
+    let (gx, gy) = project_direction(centre, Camera::default(), width, height);
+    scene.points.push(Point { x: gx, y: gy, radius: 4.5, color: [255, 200, 120] });
+    scene.labels.push(Label { x: gx, y: gy, text: "Galactic centre".to_string(), color: [255, 210, 150] });
     scene
 }
 
