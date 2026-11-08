@@ -403,119 +403,15 @@ impl AccessSettings {
     }
 }
 
-/// Solar-system parent body of an object. Earth is the default (legacy scenarios).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BodyId {
-    Sun,
-    Mercury,
-    Venus,
-    #[default]
-    Earth,
-    Moon,
-    Mars,
-    Jupiter,
-    Saturn,
-    Uranus,
-    Neptune,
+/// Parent body of an object. The analytical body catalogue lives in `stkcraft-ephem`; the
+/// scenario only stores its name in the project file so old v7 files keep loading.
+pub use stkcraft_ephem::BodyId;
+pub use stkcraft_ephem::{GlobalOrigin, Origin};
+
+/// Lower-case body name used by the JSON project format and command results.
+pub fn body_slug(body: BodyId) -> String {
+    body.name().to_ascii_lowercase()
 }
-
-impl BodyId {
-    pub const ALL: [BodyId; 10] = [
-        BodyId::Sun,
-        BodyId::Mercury,
-        BodyId::Venus,
-        BodyId::Earth,
-        BodyId::Moon,
-        BodyId::Mars,
-        BodyId::Jupiter,
-        BodyId::Saturn,
-        BodyId::Uranus,
-        BodyId::Neptune,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sun => "sun",
-            Self::Mercury => "mercury",
-            Self::Venus => "venus",
-            Self::Earth => "earth",
-            Self::Moon => "moon",
-            Self::Mars => "mars",
-            Self::Jupiter => "jupiter",
-            Self::Saturn => "saturn",
-            Self::Uranus => "uranus",
-            Self::Neptune => "neptune",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|body| body.as_str() == text.trim().to_ascii_lowercase())
-    }
-
-    /// Gravitational parameter in km^3/s^2 (approximate published values).
-    pub const fn mu_km3_s2(self) -> f64 {
-        match self {
-            Self::Sun => 1.327_124_400_18e11,
-            Self::Mercury => 2.203_2e4,
-            Self::Venus => 3.248_59e5,
-            Self::Earth => 3.986_004_418e5,
-            Self::Moon => 4.902_800_1e3,
-            Self::Mars => 4.282_837e4,
-            Self::Jupiter => 1.266_865_34e8,
-            Self::Saturn => 3.793_118_7e7,
-            Self::Uranus => 5.793_939e6,
-            Self::Neptune => 6.836_529e6,
-        }
-    }
-
-    /// Mean radius in km (spherical approximation for ground objects).
-    pub const fn radius_km(self) -> f64 {
-        match self {
-            Self::Sun => 695_700.0,
-            Self::Mercury => 2_439.7,
-            Self::Venus => 6_051.8,
-            Self::Earth => 6_378.137,
-            Self::Moon => 1_737.4,
-            Self::Mars => 3_389.5,
-            Self::Jupiter => 69_911.0,
-            Self::Saturn => 58_232.0,
-            Self::Uranus => 25_362.0,
-            Self::Neptune => 24_622.0,
-        }
-    }
-
-    pub const fn naif_id(self) -> i32 {
-        match self {
-            Self::Sun => 10,
-            Self::Mercury => 1,
-            Self::Venus => 2,
-            Self::Earth => 399,
-            Self::Moon => 301,
-            Self::Mars => 4,
-            Self::Jupiter => 5,
-            Self::Saturn => 6,
-            Self::Uranus => 7,
-            Self::Neptune => 8,
-        }
-    }
-
-    pub(crate) fn ephem_body(self) -> stkcraft_ephem::Body {
-        match self {
-            Self::Sun => stkcraft_ephem::Body::Sun,
-            Self::Mercury => stkcraft_ephem::Body::Mercury,
-            Self::Venus => stkcraft_ephem::Body::Venus,
-            Self::Earth => stkcraft_ephem::Body::Earth,
-            Self::Moon => stkcraft_ephem::Body::Moon,
-            Self::Mars => stkcraft_ephem::Body::Mars,
-            Self::Jupiter => stkcraft_ephem::Body::Jupiter,
-            Self::Saturn => stkcraft_ephem::Body::Saturn,
-            Self::Uranus => stkcraft_ephem::Body::Uranus,
-            Self::Neptune => stkcraft_ephem::Body::Neptune,
-        }
-    }
-}
-
 /// Classical osculating elements for a non-Earth satellite. Angles are degrees and the state is
 /// evaluated in the parent body's inertial ICRF-aligned frame at the scenario epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1421,20 +1317,41 @@ impl Scenario {
     }
     /// Position (km) of an object in the requested frame, using the scenario EOP when present.
     pub fn object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
-        let position = self.position_in_frame(name, frame, minutes)?;
+        self.object_state_in_origin(name, frame, minutes, Origin::Geocentric)
+    }
+
+    /// Object state in a global origin (geocentric default, or heliocentric). Non-ICRF frames
+    /// are only valid for geocentric Earth objects.
+    pub fn object_state_in_origin(&self, name: &str, frame: Frame, minutes: f64, origin: Origin) -> Result<ObjectState, ScenarioError> {
+        let position = self.position_in_frame_in_origin(name, frame, minutes, origin)?;
         let dt_minutes = 0.5 / 60.0;
-        let before = self.position_in_frame(name, frame, minutes - dt_minutes)?;
-        let after = self.position_in_frame(name, frame, minutes + dt_minutes)?;
+        let before = self.position_in_frame_in_origin(name, frame, minutes - dt_minutes, origin)?;
+        let after = self.position_in_frame_in_origin(name, frame, minutes + dt_minutes, origin)?;
         let velocity = (after - before).scale(1.0); // km / s over the 1 s central difference
         let parent_body = self.object(name).map(Self::object_parent_body).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
         Ok(ObjectState { position, velocity, frame, body: self.central_body, parent_body })
     }
 
     fn position_in_frame(&self, name: &str, frame: Frame, minutes: f64) -> Result<Vec3, ScenarioError> {
+        self.position_in_frame_in_origin(name, frame, minutes, Origin::Geocentric)
+    }
+
+    fn position_in_frame_in_origin(&self, name: &str, frame: Frame, minutes: f64, origin: Origin) -> Result<Vec3, ScenarioError> {
         let time = self.time_at(minutes)?;
         let eop = self.eop.clone().unwrap_or_default();
         let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
         let parent_body = Self::object_parent_body(object);
+        if origin == Origin::Ssb {
+            return Err(ScenarioError::InvalidValue("solar-system barycentric origin is not implemented".to_string()));
+        }
+        if origin != Origin::Geocentric {
+            if frame != Frame::Icrf {
+                return Err(ScenarioError::InvalidValue("heliocentric states support only the ICRF frame".to_string()));
+            }
+            // Heliocentric = geocentric ICRF + Earth's heliocentric position (Earth_helio = -Sun_geo).
+            let earth_origin = self.body_origin(BodyId::Earth, origin, minutes)?;
+            return Ok(self.position_in_frame(name, Frame::Icrf, minutes)? + earth_origin);
+        }
         if parent_body != BodyId::Earth {
             if frame != Frame::Icrf {
                 return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".to_string()));
@@ -1500,11 +1417,15 @@ impl Scenario {
         Ok(astro_propagate(&satellite.tle, &propagator, minutes)?.position_km)
     }
 
-    /// Position (km, geocentric ICRF axes) of a parent body at the scenario time.
-    pub fn body_origin_icrf(&self, body: BodyId, minutes: f64) -> Result<Vec3, ScenarioError> {
+    /// Position (km) of a parent body at the scenario time in the requested global origin.
+    pub fn body_origin(&self, body: BodyId, origin: Origin, minutes: f64) -> Result<Vec3, ScenarioError> {
         let time = self.time_at(minutes)?;
-        stkcraft_ephem::body_position_icrf(body.ephem_body(), time)
-            .map_err(|_| ScenarioError::InvalidValue("body position is out of range".to_string()))
+        body.state(origin, time).map(|state| state.position_icrf_km).map_err(|error| ScenarioError::InvalidValue(format!("body position: {error}")))
+    }
+
+    /// Geocentric convenience wrapper used by existing callers.
+    pub fn body_origin_icrf(&self, body: BodyId, minutes: f64) -> Result<Vec3, ScenarioError> {
+        self.body_origin(body, Origin::Geocentric, minutes)
     }
 
     fn time_at(&self, minutes: f64) -> Result<TaiSeconds, ScenarioError> {
@@ -1535,7 +1456,7 @@ impl Scenario {
                 kind: "satellite".to_string(),
                 name: satellite.name.clone(),
                 color: satellite.color,
-                body: Some(satellite.body.as_str().to_string()),
+                body: Some(body_slug(satellite.body)),
                 tle: if satellite.body == BodyId::Earth { Some([satellite.tle.line1.clone(), satellite.tle.line2.clone()]) } else { None },
                 orbit: satellite.elements,
                 spk_target: satellite.spk_target,
@@ -1549,7 +1470,7 @@ impl Scenario {
                 kind: "facility".to_string(),
                 name: facility.name.clone(),
                 color: facility.color,
-                body: Some(facility.body.as_str().to_string()),
+                body: Some(body_slug(facility.body)),
                 lat_deg: Some(facility.lat_deg),
                 lon_deg: Some(facility.lon_deg),
                 height_km: Some(facility.height_km),
@@ -1562,7 +1483,7 @@ impl Scenario {
                 kind: "target".to_string(),
                 name: target.name.clone(),
                 color: target.color,
-                body: Some(target.body.as_str().to_string()),
+                body: Some(body_slug(target.body)),
                 lat_deg: Some(target.lat_deg),
                 lon_deg: Some(target.lon_deg),
                 height_km: Some(target.height_km),
@@ -3035,5 +2956,18 @@ mod body_tests {
         assert_eq!(loaded.satellites[0].body, BodyId::Earth);
         assert_eq!(loaded.satellites[0].elements, None);
         assert!(String::from_utf8(loaded.to_json_bytes().unwrap()).unwrap().contains("\"schemaVersion\":7"));
+    }
+    #[test]
+    fn heliocentric_states_differ_by_the_sun_origin() {
+        let scenario = Scenario::sample();
+        let name = scenario.satellites[0].name.clone();
+        let geo = scenario.object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
+        let helio = scenario.object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Heliocentric).unwrap();
+        let sun_geo = scenario.body_origin(BodyId::Sun, Origin::Geocentric, 0.0).unwrap();
+        assert!(((helio.position - geo.position) + sun_geo).norm() < 1e-9);
+        assert_eq!(helio.parent_body, BodyId::Earth);
+        assert_eq!(geo.parent_body, BodyId::Earth);
+        assert!(scenario.object_state_in_origin(&name, Frame::Ecef, 0.0, Origin::Heliocentric).is_err());
+        assert!(scenario.object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Ssb).is_err());
     }
 }

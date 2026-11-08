@@ -1133,3 +1133,36 @@ fn satellite_set_switches_non_earth_to_earth_with_tle() {
     assert_eq!(earth.get("body").and_then(Value::as_str), Some("earth"));
     assert_eq!(earth.get("orbitType").and_then(Value::as_str), Some("tle"));
 }
+
+#[test]
+fn object_state_origin_geocentric_and_heliocentric() {
+    let requests = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.list"}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "minutes": 0.0}}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "minutes": 0.0, "origin": "heliocentric"}}),
+    ];
+    let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
+    let output = cli(&["run", "--script", &script]);
+    assert!(output.status.success(), "origin script failed: {}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let geo: Value = serde_json::from_str(lines[2]).expect("geo JSON");
+    let helio: Value = serde_json::from_str(lines[3]).expect("helio JSON");
+    assert_eq!(geo.get("origin").and_then(Value::as_str), Some("geocentric"));
+    assert_eq!(helio.get("origin").and_then(Value::as_str), Some("heliocentric"));
+    let dx = helio.get("x").and_then(Value::as_f64).unwrap_or(0.0) - geo.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+    assert!(dx.abs() > 1.0, "heliocentric minus geocentric should include the Sun offset: {dx}");
+
+    let bad = [
+        serde_json::json!({"method": "scenario.sample"}),
+        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "origin": "ssb"}}),
+    ]
+    .iter()
+    .map(|request| serde_json::to_string(request).unwrap())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let failed = cli(&["run", "--script", &bad]);
+    assert!(!failed.status.success());
+    assert!(stderr(&failed).contains("line 2"), "unsupported origin line: {}", stderr(&failed));
+}

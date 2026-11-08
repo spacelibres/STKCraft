@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use image::{Rgba, RgbaImage};
-use stkcraft_ephem::{Body as EphemBody, body_position_icrf};
+use stkcraft_ephem::Origin;
 use stkcraft_frames::gmst;
 use stkcraft_math::Vec3;
 use stkcraft_scenario::{BodyId, Boresight, Propagator, Scenario, SensorFov};
@@ -2332,24 +2332,17 @@ fn display_from_icrf(p: Vec3, frame: DisplayFrame, t: TaiSeconds) -> Vec3 {
 }
 
 fn central_body_id(body: CentralBody) -> Option<BodyId> {
-    match body {
-        CentralBody::Earth => Some(BodyId::Earth),
-        CentralBody::Sun => Some(BodyId::Sun),
-        CentralBody::Mercury => Some(BodyId::Mercury),
-        CentralBody::Venus => Some(BodyId::Venus),
-        CentralBody::Moon => Some(BodyId::Moon),
-        CentralBody::Mars => Some(BodyId::Mars),
-        CentralBody::Jupiter => Some(BodyId::Jupiter),
-        CentralBody::Saturn => Some(BodyId::Saturn),
-        CentralBody::Uranus => Some(BodyId::Uranus),
-        CentralBody::Neptune => Some(BodyId::Neptune),
-        _ => None,
-    }
+    BodyId::parse(body.as_str())
+}
+
+/// Geocentric ICRF position of an analytical body through the ephem origin machinery.
+fn ephem_geocentric(body: BodyId, time: TaiSeconds) -> Option<Vec3> {
+    body.state(Origin::Geocentric, time).ok().map(|state| state.position_icrf_km)
 }
 
 fn central_origin_icrf(scenario: &Scenario, body: CentralBody, minutes: f64) -> Option<Vec3> {
     if let Some(id) = central_body_id(body) {
-        if let Ok(origin) = scenario.body_origin_icrf(id, minutes) {
+        if let Some(origin) = ephem_geocentric(id, time_at(scenario, minutes)) {
             return Some(origin);
         }
     }
@@ -3048,7 +3041,7 @@ fn build_earth_scene(
     };
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
-    let sun = body_position_icrf(EphemBody::Sun, tai).ok().and_then(|position| display_from_icrf(position, frame, tai).normalized());
+    let sun = ephem_geocentric(BodyId::Sun, tai).and_then(|position| display_from_icrf(position, frame, tai).normalized());
     let rotation = body_rotation_rad("earth", tai, frame.is_earth_fixed());
     globe(&mut scene, camera, width, height, scale, sun, rotation);
     add_stars(&mut scene, camera, width, height);
@@ -3281,8 +3274,8 @@ fn draw_earth_orbit(scene: &mut Scene, tai: TaiSeconds, camera: Camera, width: u
     let mut points = Vec::new();
     for index in 0..=180 {
         let day = f64::from(index) * 365.25 / 180.0;
-        if let Ok(earth) = body_position_icrf(EphemBody::Earth, TaiSeconds(tai.0 + day * 86_400.0)) {
-            if let Ok(sun) = body_position_icrf(EphemBody::Sun, TaiSeconds(tai.0 + day * 86_400.0)) {
+        if let Some(earth) = ephem_geocentric(BodyId::Earth, TaiSeconds(tai.0 + day * 86_400.0)) {
+            if let Some(sun) = ephem_geocentric(BodyId::Sun, TaiSeconds(tai.0 + day * 86_400.0)) {
                 let (x, y, _) = project(earth - sun, camera, width, height, scale);
                 points.push((x, y));
             }
@@ -3304,22 +3297,6 @@ fn finish_astronomy_scene(mut scene: Scene, options: &SceneOptions, camera: Came
     scene
 }
 
-fn ephem_body_for(id: &str) -> Option<EphemBody> {
-    match id {
-        "sun" => Some(EphemBody::Sun),
-        "mercury" => Some(EphemBody::Mercury),
-        "venus" => Some(EphemBody::Venus),
-        "earth" => Some(EphemBody::Earth),
-        "mars" => Some(EphemBody::Mars),
-        "jupiter" => Some(EphemBody::Jupiter),
-        "saturn" => Some(EphemBody::Saturn),
-        "uranus" => Some(EphemBody::Uranus),
-        "neptune" => Some(EphemBody::Neptune),
-        "moon" => Some(EphemBody::Moon),
-        _ => None,
-    }
-}
-
 fn approximate_orbit_position(orbit: OrbitApprox, t: TaiSeconds) -> Vec3 {
     let phase = orbit.phase_rad + std::f64::consts::TAU * (t.0 / 86_400.0) / orbit.period_days.max(1e-6);
     let (sin_i, cos_i) = orbit.inclination_rad.sin_cos();
@@ -3338,10 +3315,10 @@ pub fn body_geocentric_position_icrf(id: &str, t: TaiSeconds) -> Option<Vec3> {
         return body.orbit.map(|orbit| parent_position + approximate_orbit_position(orbit, t));
     }
     if body.id == "pluto" {
-        let sun = body_position_icrf(EphemBody::Sun, t).ok()?;
+        let sun = ephem_geocentric(BodyId::Sun, t)?;
         return body.orbit.map(|orbit| approximate_orbit_position(orbit, t) + sun);
     }
-    ephem_body_for(id).and_then(|ephem| body_position_icrf(ephem, t).ok())
+    BodyId::parse(id).and_then(|body| ephem_geocentric(body, t))
 }
 
 /// Heliocentric ICRF position (Sun at the origin).
@@ -3363,7 +3340,7 @@ pub fn body_heliocentric_position_icrf(id: &str, t: TaiSeconds) -> Option<Vec3> 
         return Some(Vec3::new(0.0, 0.0, 0.0));
     }
     let geo = body_geocentric_position_icrf(id, t)?;
-    let sun = body_position_icrf(EphemBody::Sun, t).ok()?;
+    let sun = ephem_geocentric(BodyId::Sun, t)?;
     Some(geo - sun)
 }
 
@@ -3449,8 +3426,7 @@ fn build_generic_scene(
         }
     } else {
         scene.notes.push(format!("{}: {}", spec.name, if spec_is_spice { "SPK ephemeris" } else { "analytic planet ephemeris" }));
-        if let Ok(sun) = body_position_icrf(EphemBody::Sun, tai) {
-            let _ = sun;
+        if ephem_geocentric(BodyId::Sun, tai).is_some() {
             let sun_relative = display_from_icrf(central_helio.scale(-1.0), frame, tai);
             add_body_marker(&mut scene, "Sun", sun_relative, SUN_RADIUS_KM, [255, 220, 120], camera, width, height, scale, false);
         }
@@ -3652,7 +3628,7 @@ pub fn build_milky_way(scenario: &Scenario, minutes: f64, width: u32, height: u3
         scene.notes.push("procedural Milky Way preview used".to_string());
     }
     add_stars(&mut scene, Camera::default(), width, height);
-    if let Ok(sun) = body_position_icrf(EphemBody::Sun, tai) {
+    if let Some(sun) = ephem_geocentric(BodyId::Sun, tai) {
         if let Some(direction) = sun.normalized() {
             let (x, y) = project_direction(direction, Camera::default(), width, height);
             scene.points.push(Point { x, y, radius: 3.5, color: [255, 230, 150] });
@@ -3966,8 +3942,7 @@ pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> 
 pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, height: u32, options: &SceneOptions) -> Scene {
     let mut scene = Scene::default();
     let tai = time_at(scenario, minutes);
-    let sun_ecef = body_position_icrf(EphemBody::Sun, tai)
-        .ok()
+    let sun_ecef = ephem_geocentric(BodyId::Sun, tai)
         .and_then(|position| {
             stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &stkcraft_frames::Eop::default())
                 .ok()

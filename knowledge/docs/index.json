@@ -70,6 +70,11 @@
     "summary": "本文定义 STKCraft 桌面应用与无头会话的**本地控制通道**：通过 TCP 上的 JSON 行（JSON-lines）调用同一张命令注册表，用于 Agent、脚本与外部工具驱动应用。本文是 V0.1.0 的设计基线，不是已实现代码；所有行为、上限与错误码都是 `target`。整体架构见 [architecture.md](architecture.md)，命令行见 [cli.md](cl"
   },
   {
+    "title": "Coordinate systems",
+    "path": "docs/coordinate-systems.md",
+    "summary": "Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for"
+  },
+  {
     "title": "文档语言与正式版本（Documentation）",
     "path": "docs/documentation.md",
     "summary": "STKCraft 的文档分两套：**中文工作文档**给项目 owner、中文评审与 agent 使用，放在仓库根的 `docs/`；**英文正式文档**在 `docs/en/` 按同名文件一一镜像，用于公开提交与发布。两套文档语义一致、结构一致，但英文不是中文的逐字机器翻译——**机器翻译只能当草稿，必须经人工审校才能发布**。"
@@ -163,6 +168,11 @@
     "title": "STKCraft control protocol (Control Protocol)",
     "path": "docs/en/control-protocol.md",
     "summary": "This document defines the **local control channel** of the STKCraft desktop application and headless sessions:"
+  },
+  {
+    "title": "Coordinate systems",
+    "path": "docs/en/coordinate-systems.md",
+    "summary": "Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for"
   },
   {
     "title": "STKCraft roadmap",

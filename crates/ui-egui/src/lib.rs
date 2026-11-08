@@ -20,7 +20,9 @@ use stkcraft_render::{
     build_milky_way_view, build_scene_with_options, build_solar_system, map_object_position, object_screen_position_in_frame, render_png,
     solar_system_body_screen_position,
 };
-use stkcraft_scenario::{BodyId, Boresight, LengthUnit, ObjectKind, ObjectRef, OrbitElements, Propagator, Scenario, SensorFov, TimeFormat};
+use stkcraft_scenario::{
+    BodyId, Boresight, LengthUnit, ObjectKind, ObjectRef, OrbitElements, Propagator, Scenario, SensorFov, TimeFormat, body_slug,
+};
 use stkcraft_time::{format_iso8601, format_julian_date, format_mjd, format_utc, format_utcg};
 
 mod fonts;
@@ -198,18 +200,7 @@ pub fn format_clock(scenario: &Scenario, tai: stkcraft_time::TaiSeconds) -> Stri
 }
 
 fn scenario_body_label(body: BodyId) -> &'static str {
-    match body {
-        BodyId::Sun => "Sun",
-        BodyId::Mercury => "Mercury",
-        BodyId::Venus => "Venus",
-        BodyId::Earth => "Earth",
-        BodyId::Moon => "Moon",
-        BodyId::Mars => "Mars",
-        BodyId::Jupiter => "Jupiter",
-        BodyId::Saturn => "Saturn",
-        BodyId::Uranus => "Uranus",
-        BodyId::Neptune => "Neptune",
-    }
+    body.name()
 }
 
 fn kind_label(language: Language, kind: ObjectKind) -> &'static str {
@@ -2633,20 +2624,20 @@ impl StkApp {
         };
         let (id, params) = match dialog.kind {
             CreateKind::Satellite if dialog.body == BodyId::Earth => {
-                ("object.create.satellite", json!({"name": dialog.name, "body": dialog.body.as_str(), "tle": [dialog.tle1, dialog.tle2]}))
+                ("object.create.satellite", json!({"name": dialog.name, "body": body_slug(dialog.body), "tle": [dialog.tle1, dialog.tle2]}))
             }
             CreateKind::Satellite if dialog.use_spk => {
                 let Ok(spk_target) = dialog.spk_target.trim().parse::<i32>() else {
                     self.status = format!("{}: {} SPK target", self.language.t("Create object"), "SPK target must be an integer");
                     return;
                 };
-                ("object.create.satellite", json!({"name": dialog.name, "body": dialog.body.as_str(), "spkTarget": spk_target}))
+                ("object.create.satellite", json!({"name": dialog.name, "body": body_slug(dialog.body), "spkTarget": spk_target}))
             }
             CreateKind::Satellite => (
                 "object.create.satellite",
                 json!({
                     "name": dialog.name,
-                    "body": dialog.body.as_str(),
+                    "body": body_slug(dialog.body),
                     "orbit": {
                         "semiMajorAxisKm": dialog.sma_km,
                         "eccentricity": dialog.ecc,
@@ -2659,11 +2650,11 @@ impl StkApp {
             ),
             CreateKind::Facility => (
                 "object.create.facility",
-                json!({"name": dialog.name, "body": dialog.body.as_str(), "lat": dialog.lat, "lon": dialog.lon, "height": dialog.height}),
+                json!({"name": dialog.name, "body": body_slug(dialog.body), "lat": dialog.lat, "lon": dialog.lon, "height": dialog.height}),
             ),
             CreateKind::Target => (
                 "object.create.target",
-                json!({"name": dialog.name, "body": dialog.body.as_str(), "lat": dialog.lat, "lon": dialog.lon, "height": dialog.height}),
+                json!({"name": dialog.name, "body": body_slug(dialog.body), "lat": dialog.lat, "lon": dialog.lon, "height": dialog.height}),
             ),
             CreateKind::Sensor => (
                 "object.create.sensor",
@@ -2819,7 +2810,7 @@ impl StkApp {
         };
         let mut params = serde_json::json!({
             "name": draft.name,
-            "body": draft.body.as_str(),
+            "body": body_slug(draft.body),
             "propagator": draft.propagator.as_str(),
         });
         if draft.body == BodyId::Earth {

@@ -21,7 +21,7 @@ use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject}
 use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
 use stkcraft_scenario::{
     AccessSettings, BodyId, Boresight, CentralBody, DisplaySettings, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, OrbitElements,
-    Propagator, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, SensorFov, TimeFormat, default_policy,
+    Origin, Propagator, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, SensorFov, TimeFormat, body_slug, default_policy,
 };
 use stkcraft_standards::{Citation, Library, LibraryError};
 use stkcraft_time::{TaiSeconds, tai_from_utc, utc_from_tai};
@@ -503,10 +503,21 @@ fn tle_lines(params: &Value) -> Result<(&str, &str), EngineError> {
     }
 }
 
+fn origin_param(params: &Value) -> Result<Origin, EngineError> {
+    let text = params.get("origin").and_then(Value::as_str).unwrap_or("geocentric").trim().to_ascii_lowercase();
+    match text.as_str() {
+        "geocentric" | "geo" => Ok(Origin::Geocentric),
+        "heliocentric" | "helio" => Ok(Origin::Heliocentric),
+        "ssb" => Err(invalid_params("origin: solar-system barycentric (SSB) origin is not implemented")),
+        _ => Err(invalid_params("origin: expected geocentric or heliocentric")),
+    }
+}
+
 fn object_body_param(params: &Value) -> Result<BodyId, EngineError> {
     match params.get("body").or_else(|| params.get("parentBody")).and_then(Value::as_str) {
-        Some(text) => BodyId::parse(text)
-            .ok_or_else(|| invalid_params("body: expected sun, mercury, venus, earth, moon, mars, jupiter, saturn, uranus or neptune")),
+        Some(text) => {
+            BodyId::parse(text).ok_or_else(|| invalid_params("body: expected a solar-system body name such as earth, moon, mars or jupiter"))
+        }
         None => Ok(BodyId::Earth),
     }
 }
@@ -594,7 +605,7 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
                 "periodMinutes": orbit.period_minutes,
                 "unit": unit.symbol(),
             });
-            value["body"] = json!(satellite.body.as_str());
+            value["body"] = json!(body_slug(satellite.body));
             value["orbitType"] = json!(if satellite.elements.is_some() {
                 "elements"
             } else if satellite.spk_target.is_some() {
@@ -611,7 +622,7 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             };
         }
         ObjectRef::Facility(facility) => {
-            value["body"] = json!(facility.body.as_str());
+            value["body"] = json!(body_slug(facility.body));
             value["latDeg"] = json!(facility.lat_deg);
             value["lonDeg"] = json!(facility.lon_deg);
             value["heightKm"] = json!(facility.height_km);
@@ -620,7 +631,7 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             value["unit"] = json!(unit.symbol());
         }
         ObjectRef::Target(target) => {
-            value["body"] = json!(target.body.as_str());
+            value["body"] = json!(body_slug(target.body));
             value["latDeg"] = json!(target.lat_deg);
             value["lonDeg"] = json!(target.lon_deg);
             value["heightKm"] = json!(target.height_km);
@@ -1361,6 +1372,10 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     let name = string_param(params, "name")?;
     let scenario = engine.require_scenario()?;
     let frame = if params.get("frame").is_some() || params.get("displayFrame").is_some() { frame_param(params)? } else { scenario.display_frame };
+    let origin = origin_param(params)?;
+    if origin != Origin::Geocentric && frame != Frame::Icrf {
+        return Err(invalid_params("origin: heliocentric states support only the ICRF frame"));
+    }
     let minutes = f64_param(params, "minutes", engine.minutes)?;
     if !minutes.is_finite() {
         return Err(invalid_params("minutes: expected a finite number"));
@@ -1392,20 +1407,26 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
                 let Some((state, kernel)) = found else {
                     return Err(invalid_params(format!("no loaded SPK segment for target {target} and center {center}")));
                 };
-                let origin = scenario.body_origin_icrf(satellite.body, minutes)?;
+                let et = scenario.epoch.0 + minutes * 60.0;
+                let body_state = satellite
+                    .body
+                    .state(origin, stkcraft_time::TaiSeconds(et))
+                    .map_err(|error| invalid_params(format!("parent body state: {error}")))?;
+                let parent_origin = body_state.position_icrf_km;
                 return Ok(json!({
                     "name": name,
                     "frame": "icrf",
                     "body": scenario.central_body.as_str(),
-                    "parentBody": satellite.body.as_str(),
+                    "parentBody": body_slug(satellite.body),
+                    "origin": origin.name(),
                     "global": true,
                     "minutes": minutes,
-                    "x": unit.from_km(origin.x + state.position_km.x),
-                    "y": unit.from_km(origin.y + state.position_km.y),
-                    "z": unit.from_km(origin.z + state.position_km.z),
-                    "vx": unit.from_km(state.velocity_km_s.x),
-                    "vy": unit.from_km(state.velocity_km_s.y),
-                    "vz": unit.from_km(state.velocity_km_s.z),
+                    "x": unit.from_km(parent_origin.x + state.position_km.x),
+                    "y": unit.from_km(parent_origin.y + state.position_km.y),
+                    "z": unit.from_km(parent_origin.z + state.position_km.z),
+                    "vx": unit.from_km(body_state.velocity_icrf_km_s.x + state.velocity_km_s.x),
+                    "vy": unit.from_km(body_state.velocity_icrf_km_s.y + state.velocity_km_s.y),
+                    "vz": unit.from_km(body_state.velocity_icrf_km_s.z + state.velocity_km_s.z),
                     "unit": unit.symbol(),
                     "velocityUnit": format!("{}/s", unit.symbol()),
                     "kernel": kernel,
@@ -1413,13 +1434,14 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
             }
         }
     }
-    let state = scenario.object_state(name, frame, minutes)?;
+    let state = scenario.object_state_in_origin(name, frame, minutes, origin)?;
     Ok(json!({
         "name": name,
         "frame": frame_name(state.frame),
         "body": state.body.as_str(),
-        "parentBody": state.parent_body.as_str(),
-        "global": state.parent_body != BodyId::Earth,
+        "parentBody": body_slug(state.parent_body),
+        "origin": origin.name(),
+        "global": state.parent_body != BodyId::Earth || origin != Origin::Geocentric,
         "minutes": minutes,
         "x": unit.from_km(state.position.x),
         "y": unit.from_km(state.position.y),
@@ -4525,7 +4547,7 @@ mod body_engine_tests {
         assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-TLE", "body": "mars", "line1": "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "line2": "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"})).is_err());
         assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-NO-ORBIT", "body": "mars"})).is_err());
         assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-BAD-ORBIT", "body": "mars", "orbit": {"semiMajorAxisKm": -1.0, "eccentricity": 0.0, "inclinationDeg": 0.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "trueAnomalyDeg": 0.0}})).is_err());
-        assert!(engine.execute("object.create.facility", &json!({"name": "BAD", "body": "pluto", "lat": 0.0, "lon": 0.0, "height": 0.0})).is_err());
+        assert!(engine.execute("object.create.facility", &json!({"name": "BAD", "body": "nibiru", "lat": 0.0, "lon": 0.0, "height": 0.0})).is_err());
         let name = engine
             .execute("scenario.sample", &Value::Null)
             .unwrap()
@@ -4582,5 +4604,23 @@ mod body_engine_tests {
         assert_eq!(satellite.body, BodyId::Earth);
         assert!(satellite.elements.is_none());
         assert!(satellite.tle.line1.starts_with("1 24876U"));
+    }
+    #[test]
+    fn object_state_supports_global_origins() {
+        let mut engine = sample_engine();
+        let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
+        let geo = engine.execute("object.state", &json!({"name": name, "minutes": 0.0})).unwrap();
+        assert_eq!(geo.get("origin").and_then(Value::as_str), Some("geocentric"));
+        let helio = engine.execute("object.state", &json!({"name": name, "minutes": 0.0, "origin": "heliocentric"})).unwrap();
+        assert_eq!(helio.get("origin").and_then(Value::as_str), Some("heliocentric"));
+        assert_eq!(helio.get("global").and_then(Value::as_bool), Some(true));
+        let sun_geo = engine.scenario.as_ref().unwrap().body_origin(BodyId::Sun, Origin::Geocentric, 0.0).unwrap();
+        let dx = helio.get("x").and_then(Value::as_f64).unwrap_or(0.0) - geo.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        let dy = helio.get("y").and_then(Value::as_f64).unwrap_or(0.0) - geo.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+        let dz = helio.get("z").and_then(Value::as_f64).unwrap_or(0.0) - geo.get("z").and_then(Value::as_f64).unwrap_or(0.0);
+        assert!((dx + sun_geo.x).abs() < 1e-6 && (dy + sun_geo.y).abs() < 1e-6 && (dz + sun_geo.z).abs() < 1e-6);
+        assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).is_err());
+        assert!(engine.execute("object.state", &json!({"name": name, "origin": "bogus"})).is_err());
+        assert!(engine.execute("object.state", &json!({"name": name, "origin": "heliocentric", "frame": "ecef"})).is_err());
     }
 }
