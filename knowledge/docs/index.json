@@ -50,6 +50,11 @@
     "summary": "本文保留 V0.1.0 架构设计合同。仓库已有可运行实现，但不能据此宣布全部目标已交付。[全局规划](project-plan.md)记录当前核查的实现边界、偏差与迁移顺序；下文规模、性能和精度仍是历史 estimated/target，未经测量不能改称 measured。已实现的统一渲染路径见 ADR 0008。"
   },
   {
+    "title": "天文与光照精度",
+    "path": "docs/astronomy-accuracy.md",
+    "summary": "任务分析和视觉表现必须共用相同的时间、参考系及天体状态，但画面亮度不是太阳能帆板的入射角或可用功率。当前结果不得视为已验证的高精度任务分析。"
+  },
+  {
     "title": "构建空间管理",
     "path": "docs/build-storage.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
@@ -168,6 +173,11 @@
     "title": "STKCraft architecture (Architecture)",
     "path": "docs/en/architecture.md",
     "summary": "This document retains the V0.1.0 architectural design contract. Runnable implementations now exist; it is not a claim that all design targets are delivered. The [project plan](project-plan.md) records"
+  },
+  {
+    "title": "Astronomy and illumination accuracy",
+    "path": "docs/en/astronomy-accuracy.md",
+    "summary": "Mission analysis and visual presentation must use the same time, reference frame and celestial states, but screen brightness is not a solar-panel incidence angle or power estimate. Current outputs mus"
   },
   {
     "title": "Managing build storage",
@@ -538,6 +548,11 @@
     "title": "ArtCraft 套件集成（suite-integration）",
     "path": "docs/suite-integration.md",
     "summary": "STKCraft 是 **ArtCraft / Craft App Suite** 的成员：它向 ArtCraft Launcher 注册自己（catalog、桌面入口、文件类型），只读发现本机已安装的其它 Craft 应用，并在用户显式触发时与它们协作。套件是**邻居，不是依赖**——STKCraft 不编译、不复制其它应用的代码，不自动安装、不自动启动、不后台传递数据。V0.1.0 只做**注"
+  },
+  {
+    "title": "Astronomy accuracy, solar geometry and PBR implementation plan",
+    "path": "docs/superpowers/plans/2026-11-09-astronomy-lighting-and-pbr.md",
+    "summary": "> Execute incrementally with the executing-plans skill, independent regression tests and a versioned changelog for every verified milestone."
   },
   {
     "title": "Explicit body attitude availability",

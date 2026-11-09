@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.25] - 2026-11-09
+
+### Changes
+
+- Add same-frame, same-epoch geometric Sun direction and incidence calculations that reject invalid or degenerate vectors; body and Saturn-ring rendering no longer invents a light direction when the Sun position is unavailable.
+- Record the present time, body-parameter, solar shadow and PBR limitations, references and validation plan.
+
+### Validation
+
+- Geometric axis cases, translation invariance, invalid input and day/night hemisphere regression tests; full `cargo xtask ci` and versioned local build.
+
+### Limitations
+
+- Default solar ephemeris error has not been independently measured; geometric functions exclude light time, aberration, eclipse and power modelling, so panel-analysis accuracy is not claimed. PBR and an observed Saturn-ring texture remain unimplemented.
+
 ## [0.1.24] - 2026-11-09
 
 ### Changes

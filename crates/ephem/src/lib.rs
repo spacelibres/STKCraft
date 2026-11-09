@@ -7,6 +7,7 @@
 pub mod bodies;
 pub mod catalog;
 pub mod origin;
+pub mod solar;
 pub mod spice;
 pub mod universe;
 

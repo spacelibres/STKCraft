@@ -115,7 +115,8 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
     }
 
     let mut strokes = DrawBatch { texture: None, vertices: Vec::new() };
-    let sun = world.body("sun").map(|body| body.position).unwrap_or(Vec3::ZERO);
+    let sun =
+        world.body("sun").map(|body| body.position).ok_or_else(|| UniverseError::Invalid("Sun position unavailable for illumination".into()))?;
     for body in &world.bodies {
         let delta = body.position - view.eye;
         let depth = delta.dot(view.forward);
@@ -140,7 +141,7 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             } else {
                 20
             };
-            frame.batches.push(body_mesh(body, &view, sun, segments));
+            frame.batches.push(body_mesh(body, &view, sun, segments)?);
             if body.id == camera.target && body.body_to_icrf.is_none() {
                 frame.notes.insert(0, format!("{}: attitude unavailable; surface orientation is not shown", body.name));
             } else if body.id == camera.target && crate::body_style(body.id).is_none_or(|style| style.texture.is_none()) {
@@ -153,7 +154,7 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             }
         }
         if body.id == "saturn" && pixel_radius * extent / radius >= 1.5 {
-            if let Some(rings) = saturn_rings(body, &view, sun) {
+            if let Some(rings) = saturn_rings(body, &view, sun)? {
                 frame.batches.push(rings);
             }
         }
@@ -360,10 +361,12 @@ fn surface(body: &WorldBody, lat: f64, lon: f64, lift: f64) -> (Vec3, Vec3) {
 /// Simplified, depth-tested C/B/A annuli in Saturn's body-fixed equatorial plane.
 /// Radial boundaries: NASA NSSDCA, https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html.
 /// Colors and opacity are illustrative; the Cassini division is left empty.
-fn saturn_rings(body: &WorldBody, view: &CameraView, sun: Vec3) -> Option<DrawBatch> {
-    let rotation = body.body_to_icrf?;
+fn saturn_rings(body: &WorldBody, view: &CameraView, sun: Vec3) -> Result<Option<DrawBatch>, UniverseError> {
+    let Some(rotation) = body.body_to_icrf else { return Ok(None) };
     let normal = rotation.mul_vec(Vec3::new(0.0, 0.0, 1.0));
-    let illumination = (sun - body.position).normalized().map(|direction| normal.dot(direction).abs()).unwrap_or(0.0);
+    let direction = stkcraft_ephem::solar::direction_to_sun(body.position, sun)
+        .map_err(|error| UniverseError::Invalid(format!("{}: Sun direction unavailable: {error}", body.name)))?;
+    let illumination = normal.dot(direction).abs();
     let light = (0.35 + 0.65 * illumination) as f32;
     let bands = [
         (74_658.0, 91_975.0, [155, 141, 122], 0.55),
@@ -385,10 +388,10 @@ fn saturn_rings(body: &WorldBody, view: &CameraView, sun: Vec3) -> Option<DrawBa
             }
         }
     }
-    Some(DrawBatch { texture: None, vertices })
+    Ok(Some(DrawBatch { texture: None, vertices }))
 }
 
-fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> DrawBatch {
+fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> Result<DrawBatch, UniverseError> {
     let lat_segments = segments / 2;
     let mut vertices = Vec::with_capacity((segments * lat_segments * 6) as usize);
     let texture = body.body_to_icrf.and_then(|_| crate::body_style(body.id).and_then(|style| style.texture));
@@ -408,7 +411,9 @@ fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> D
                 let light = if body.id == "sun" {
                     1.0
                 } else {
-                    0.10 + 0.90 * normal.dot((sun - p).normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0))).max(0.0)
+                    let direction = stkcraft_ephem::solar::direction_to_sun(p, sun)
+                        .map_err(|error| UniverseError::Invalid(format!("{}: Sun direction unavailable: {error}", body.name)))?;
+                    0.10 + 0.90 * normal.dot(direction).max(0.0)
                 } as f32;
                 vertices.push(Vertex {
                     clip: view.clip(p),
@@ -419,7 +424,7 @@ fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> D
             }
         }
     }
-    DrawBatch { texture, vertices }
+    Ok(DrawBatch { texture, vertices })
 }
 fn graticule(body: &WorldBody, view: &CameraView, out: &mut DrawBatch, segments: u32) {
     let start = out.vertices.len();
@@ -639,6 +644,27 @@ mod tests {
     use crate::SceneOptions;
     use stkcraft_scenario::Scenario;
     #[test]
+    fn missing_sun_is_not_replaced_with_a_fabricated_light_source() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        world.bodies.retain(|body| body.id != "sun");
+        let error = prepare(&world, &Camera3d::default(), 800, 600, None).unwrap_err();
+        assert!(error.to_string().contains("Sun"));
+    }
+    #[test]
+    fn body_day_and_night_follow_the_same_geometric_sun_direction() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let earth = world.bodies.iter_mut().find(|body| body.id == "earth").unwrap();
+        earth.position = Vec3::ZERO;
+        earth.body_to_icrf = Some(stkcraft_math::Mat3::IDENTITY);
+        let earth = earth.clone();
+        let camera = Camera3d::default();
+        let view = camera.view(&world, 800, 600).unwrap();
+        let mesh = body_mesh(&earth, &view, Vec3::new(150_000_000.0, 0.0, 0.0), 20).unwrap();
+        let at = |u: f32, v: f32| mesh.vertices.iter().find(|vertex| vertex.uv == [u, v]).unwrap().color[0];
+        assert!(at(0.5, 0.5) > 0.99, "subsolar point should face the Sun");
+        assert!((at(0.0, 0.5) - 0.10).abs() < 1e-5, "opposite point should receive only illustrative ambient light");
+    }
+    #[test]
     fn major_planet_orbits_use_their_planet_colors() {
         let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         world.bodies.retain(|body| matches!(body.id, "sun" | "earth" | "mars"));
@@ -829,10 +855,10 @@ mod tests {
     #[test]
     fn visible_crescent_is_pickable_when_its_center_is_occluded() {
         let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
-        world.bodies.retain(|body| body.id == "earth" || body.id == "moon");
+        world.bodies.retain(|body| matches!(body.id, "earth" | "moon" | "sun"));
         world.objects.clear();
         world.paths.clear();
-        for body in &mut world.bodies {
+        for body in world.bodies.iter_mut().filter(|body| body.id != "sun") {
             body.radii = Vec3::new(1.0, 1.0, 1.0);
             body.body_to_icrf = Some(stkcraft_math::Mat3::IDENTITY);
             body.position = Vec3::ZERO;

@@ -1,0 +1,17 @@
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** audit in progress
+
+# Astronomy and illumination accuracy
+
+Mission analysis and visual presentation must use the same time, reference frame and celestial states, but screen brightness is not a solar-panel incidence angle or power estimate. Current outputs must not be treated as validated high-accuracy mission analysis.
+
+| Area | Established current state | Remaining work |
+|---|---|---|
+| Time | Internal time is TAI; the UTC leap-second table is versioned. [CGPM 2026 resolution 5](https://www.bipm.org/en/cgpm-2026/resolution-5) makes continuous UTC effective on 2027-05-20. | Independently verify UTC, TT, TDB, UT1 and polar-motion boundaries, EOP coverage and actual errors. |
+| Body parameters | The catalog currently exposes one radius: Earth uses its equatorial radius, while some other planets use mean radii. | Compare each value to [JPL planetary physical parameters](https://ssd.jpl.nasa.gov/planets/phys_par.html), distinguish radius types, mass and uncertainty, and add three-axis shapes and provenance. |
+| Sun direction | The default solar ephemeris is a low-precision analytical model. A geometric function computes direction and incidence from same-frame, same-epoch observer and Sun positions and rejects missing or invalid inputs. | Measure errors against real ephemerides and independent reference cases; specify light-time and aberration conventions. |
+| Solar occultation and panels | The existing HPOP shadow is a cylindrical Earth-shadow approximation; no independently validated panel-illumination or power model exists. | Implement and validate finite solar extent, umbra/penumbra, attitude and panel incidence. |
+| Rendering | Body brightness uses the geometric direction plus an artistic ambient term; Saturn-ring color, opacity and two-sided lighting are illustrative. The current WGSL material is not PBR. | Implement validated PBR, suitable solar lighting and a redistributable external Saturn-ring texture. |
+
+The geometric incidence angle follows [NAIF's illumination convention](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ilumin_c.html): angle between the outward normal and the direction from the surface to the Sun. The function excludes light-time, aberration, refraction, eclipses and energy models; its accuracy cannot exceed its input positions and attitude.
+
+The execution sequence and acceptance checks are in the [plan](../superpowers/plans/2026-11-09-astronomy-lighting-and-pbr.md).
