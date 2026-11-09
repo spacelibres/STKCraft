@@ -352,6 +352,9 @@ pub async fn render_offscreen(frame: &PreparedFrame, width: u32, height: u32, pa
     for anchor in frame.anchors.iter().filter(|a| a.label_visible) {
         crate::draw_label(&mut image, &crate::Label { x: anchor.label_x, y: anchor.label_y + 8.0, text: anchor.label.clone(), color: anchor.color });
     }
+    for label in &frame.reference_labels {
+        crate::draw_label(&mut image, label);
+    }
     image.save(path)?;
     Ok(())
 }
@@ -451,6 +454,7 @@ mod tests {
         let frame = PreparedFrame {
             batches: vec![triangle(0.1, [1.0, 0.0, 0.0, 1.0]), triangle(0.8, [0.0, 1.0, 0.0, 1.0]), triangle(0.0, [1.0, 1.0, 1.0, -1.0])],
             anchors: Vec::new(),
+            reference_labels: Vec::new(),
             notes: Vec::new(),
             camera: None,
             bodies: Vec::new(),

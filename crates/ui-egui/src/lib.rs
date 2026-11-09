@@ -3524,6 +3524,15 @@ impl StkApp {
                 color,
             );
         }
+        for label in &frame.reference_labels {
+            painter.text(
+                rect.min + egui::vec2(label.x, label.y),
+                Align2::LEFT_BOTTOM,
+                &label.text,
+                FontId::proportional(11.0),
+                Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
+            );
+        }
         let mut note_y = rect.top() + 12.0;
         for note in frame.notes.iter().take(5) {
             painter.text(egui::pos2(rect.left() + 12.0, note_y), Align2::LEFT_TOP, note, FontId::proportional(11.0), tokens.text_dim);

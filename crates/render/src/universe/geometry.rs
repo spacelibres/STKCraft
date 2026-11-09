@@ -34,6 +34,8 @@ pub struct Anchor {
 pub struct PreparedFrame {
     pub batches: Vec<DrawBatch>,
     pub anchors: Vec<Anchor>,
+    /// Name-only references, without a position, ephemeris or picking target.
+    pub reference_labels: Vec<crate::Label>,
     pub notes: Vec<String>,
     pub camera: Option<CameraView>,
     pub bodies: Vec<WorldBody>,
@@ -75,9 +77,13 @@ fn vertex(clip: [f32; 4], rgba: [f32; 4]) -> Vertex {
 
 pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32, selected: Option<&str>) -> Result<PreparedFrame, UniverseError> {
     let view = camera.view(world, width, height)?;
+    let galactic_scale = camera.target == "milky-way" || view.distance > 1e14;
     let mut frame = PreparedFrame {
-        batches: vec![sky(&view)],
+        // The directional sky represents a view from inside the galaxy. Drawing it
+        // around the external overview would put the Milky Way around itself.
+        batches: if galactic_scale { Vec::new() } else { vec![sky(&view)] },
         anchors: Vec::new(),
+        reference_labels: Vec::new(),
         notes: world.notes.clone(),
         camera: Some(view.clone()),
         bodies: world.bodies.clone(),
@@ -85,8 +91,8 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
     // Galactic structure is another LOD in this same geocentric chart, not another scene.
     // Solar-system state never acquires a light-year offset; the distant galactic center
     // is placed relative to this local chart and disappears at mission-analysis scales.
-    if view.distance > 1e14 {
-        galaxy(&mut frame, &view);
+    if galactic_scale {
+        galaxy(&mut frame, &view, world);
     }
 
     let mut strokes = DrawBatch { texture: None, vertices: Vec::new() };
@@ -442,7 +448,7 @@ fn visible(world: &WorldSnapshot, view: &CameraView, p: Vec3, exclude: Option<&s
     }
     true
 }
-fn galaxy(frame: &mut PreparedFrame, view: &CameraView) {
+fn galaxy(frame: &mut PreparedFrame, view: &CameraView, world: &WorldSnapshot) {
     // The user-supplied overview is a flat world-space texture. Its image pixels are
     // illustrative; the mission hierarchy and solar-system chart remain independent.
     frame.notes = vec!["Milky Way — supplied overview image (schematic); solar-system placement approximate".into()];
@@ -455,14 +461,20 @@ fn galaxy(frame: &mut PreparedFrame, view: &CameraView) {
     frame.batches.push(image);
     let mut batch = DrawBatch { texture: None, vertices: Vec::new() };
     let solar = Vec3::ZERO;
-    marker(&mut batch, view, solar, 5.0, [97, 197, 224]);
+    let solar_color = world.body("sun").map(|body| body.color).unwrap_or([255, 220, 120]);
+    marker(&mut batch, view, solar, 5.0, solar_color);
+    // This screen-facing annotation sits on the overview plane. A small reverse-Z
+    // bias keeps the image from cutting it in half without moving its world anchor.
+    for vertex in &mut batch.vertices {
+        vertex.clip[2] *= 1.02;
+    }
     if let Some((x, y, z)) = view.project(solar) {
         frame.anchors.push(Anchor {
             id: "solar-system".into(),
             label: "Solar System".into(),
             x: x as f32,
             y: y as f32,
-            color: [97, 197, 224],
+            color: solar_color,
             radius: 9.0,
             kind: AnchorKind::System,
             depth: z,
@@ -472,6 +484,23 @@ fn galaxy(frame: &mut PreparedFrame, view: &CameraView) {
         });
     }
     frame.batches.push(batch);
+    // These are names, not arbitrarily positioned objects in the mission chart.
+    // In particular, the nebulae below belong inside the Milky Way.
+    if view.width >= 360 && view.height >= 300 {
+        let wide = view.width >= 640;
+        for (x, y, names) in [
+            (20.0, if wide { 60.0 } else { 192.0 }, &["Milky Way nebulae", "Orion Nebula (M42)", "Eagle Nebula (M16)", "Lagoon Nebula (M8)"][..]),
+            (
+                if wide { view.width as f32 - 290.0 } else { 20.0 },
+                60.0,
+                &["Other galaxies", "Andromeda (M31)", "Triangulum (M33)", "Large Magellanic Cloud", "Small Magellanic Cloud"][..],
+            ),
+        ] {
+            for (row, text) in names.iter().enumerate() {
+                frame.reference_labels.push(crate::Label { x, y: y + row as f32 * 22.0, text: (*text).into(), color: [180, 192, 204] });
+            }
+        }
+    }
 }
 
 fn intersect(body: &WorldBody, eye: Vec3, ray: Vec3) -> Option<f64> {
@@ -496,6 +525,37 @@ mod tests {
     use super::*;
     use crate::SceneOptions;
     use stkcraft_scenario::Scenario;
+    #[test]
+    fn galactic_overview_has_no_sky_and_uses_solar_colour() {
+        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("milky-way", &world).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        assert!(!frame.batches.iter().any(|batch| batch.texture == Some("milkyway.jpg")), "galaxy exterior must have a black background");
+        let solar = frame.anchors.iter().find(|a| a.id == "solar-system").unwrap();
+        assert_eq!(solar.color, world.body("sun").unwrap().color);
+        let near = prepare(&world, &Camera3d::default(), 800, 600, None).unwrap();
+        assert!(near.batches.iter().any(|batch| batch.texture == Some("milkyway.jpg")), "near-Earth view retains the directional sky");
+    }
+    #[test]
+    fn galaxy_references_are_names_only_and_do_not_leak_into_near_views() {
+        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("milky-way", &world).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        for name in ["Andromeda (M31)", "Triangulum (M33)", "Orion Nebula (M42)", "Eagle Nebula (M16)", "Lagoon Nebula (M8)"] {
+            assert!(frame.reference_labels.iter().any(|label| label.text == name));
+            assert!(!frame.anchors.iter().any(|anchor| anchor.label == name));
+        }
+        assert!(prepare(&world, &Camera3d::default(), 800, 600, None).unwrap().reference_labels.is_empty());
+        let narrow = prepare(&world, &camera, 360, 300, None).unwrap();
+        assert_eq!(narrow.reference_labels.len(), frame.reference_labels.len());
+        assert!(narrow.reference_labels.iter().all(|label| label.x == 20.0 && label.y < 300.0));
+        // Focusing the galaxy must not restore the sky when zooming into its image.
+        camera.distance_km = 1e13;
+        let close = prepare(&world, &camera, 800, 600, None).unwrap();
+        assert!(!close.batches.iter().any(|batch| batch.texture == Some("milkyway.jpg")));
+    }
     #[test]
     fn galaxy_uses_supplied_image_in_the_world_plane() {
         let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
