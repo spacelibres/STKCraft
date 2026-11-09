@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.34] - 2026-11-09
+
+### Changes
+
+- Restore visible planetary orbit previews when zooming with a planet as the camera focus; orbit visibility no longer depends on the focus name.
+- Clip line segments to the viewport and near plane before expansion to avoid oversized screen geometry at close range. Local builds retain and report an older executable while it is running and retry cleanup on the next build.
+
+### Validation
+
+- Tests cover zoomed-out views focused on all eight planets, other visible orbits, close Saturn views, viewport boundaries and near-plane clipping; full `cargo xtask ci` and a versioned local build.
+
+### Limitations
+
+- Planetary paths remain sourced low-precision analytic previews; a single loaded SPK position does not yet produce a real SPK trajectory. An older Windows executable cannot be removed while running.
+
 ## [0.1.33] - 2026-11-09
 
 ### Changes

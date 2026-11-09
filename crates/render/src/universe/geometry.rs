@@ -294,6 +294,9 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
 
     // Natural orbits and spacecraft tracks share the same vertex projection and depth buffer.
     for body in &world.bodies {
+        if galactic_scale {
+            continue;
+        }
         let Some(spec) = crate::BodyCatalog::get(body.id) else {
             continue;
         };
@@ -306,10 +309,6 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         let Some(parent) = world.body(parent_id) else {
             continue;
         };
-        // A parent-scale orbit does not belong in a local view focused on the child.
-        if !matches!(camera.target.as_str(), "solar-system" | "sun") && camera.target != parent_id {
-            continue;
-        }
         if body.quality == StateQuality::Kernel {
             // A single kernel position cannot establish a trajectory over this period.
             // The view shows only a bounded number of notices; put this data-source
@@ -342,8 +341,9 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         }
         for segment in segments {
             let orbit_color = if spec.is_planet() { body.color } else { [53, 78, 99] };
+            let previous_count = strokes.vertices.len();
             line(&mut strokes, &view, segment.first, segment.last, orbit_color, 1.0);
-            has_analytic_orbit_preview = true;
+            has_analytic_orbit_preview |= strokes.vertices.len() > previous_count;
         }
         if incomplete {
             frame.notes.push(format!("{}: orbit preview incomplete (data or refinement limit)", body.name));
@@ -558,26 +558,42 @@ fn graticule(body: &WorldBody, view: &CameraView, out: &mut DrawBatch, segments:
 fn line(out: &mut DrawBatch, view: &CameraView, a: Vec3, b: Vec3, rgb: [u8; 3], width: f32) {
     line_clip(out, view.clip(a), view.clip(b), view.width, view.height, rgb, width);
 }
-fn line_clip(out: &mut DrawBatch, mut a: [f32; 4], mut b: [f32; 4], w: u32, h: u32, rgb: [u8; 3], width: f32) {
+/// Clip in homogeneous coordinates before expanding a line into screen-width
+/// triangles. This prevents far-offscreen or near-plane endpoints from creating
+/// huge projected quads when the camera is close to a planetary orbit.
+fn clip_segment_to_viewport(a: [f32; 4], b: [f32; 4]) -> Option<([f32; 4], [f32; 4])> {
+    if a.iter().chain(b.iter()).any(|value| !value.is_finite()) {
+        return None;
+    }
+    let a = a.map(f64::from);
+    let b = b.map(f64::from);
+    let planes = |p: [f64; 4]| [p[3] - 1.0001e-6, p[3] + p[0], p[3] - p[0], p[3] + p[1], p[3] - p[1]];
+    let mut first: f64 = 0.0;
+    let mut last: f64 = 1.0;
+    for (fa, fb) in planes(a).into_iter().zip(planes(b)) {
+        if fa < 0.0 && fb < 0.0 {
+            return None;
+        }
+        if (fa < 0.0) != (fb < 0.0) {
+            let crossing = fa / (fa - fb);
+            if fa < 0.0 {
+                first = first.max(crossing);
+            } else {
+                last = last.min(crossing);
+            }
+            if first > last {
+                return None;
+            }
+        }
+    }
+    let point = |t: f64| std::array::from_fn(|index| (a[index] + (b[index] - a[index]) * t) as f32);
+    Some((point(first), point(last)))
+}
+fn line_clip(out: &mut DrawBatch, a: [f32; 4], b: [f32; 4], w: u32, h: u32, rgb: [u8; 3], width: f32) {
     if out.vertices.len() + 6 > MAX_VERTICES {
         return;
     }
-    let near = 1.0001e-6_f32;
-    if a[3] <= near && b[3] <= near {
-        return;
-    }
-    if a[3] <= near || b[3] <= near {
-        let t = ((near - a[3]) / (b[3] - a[3])).clamp(0.0, 1.0);
-        let mut p = [0.0; 4];
-        for (i, v) in p.iter_mut().enumerate() {
-            *v = a[i] + t * (b[i] - a[i]);
-        }
-        if a[3] <= near {
-            a = p;
-        } else {
-            b = p;
-        }
-    }
+    let Some((a, b)) = clip_segment_to_viewport(a, b) else { return };
     let dx = (b[0] / b[3] - a[0] / a[3]) * w as f32;
     let dy = (b[1] / b[3] - a[1] / a[3]) * h as f32;
     let len = dx.hypot(dy);
@@ -789,11 +805,78 @@ mod tests {
         world.paths.clear();
         let mut camera = Camera3d::default();
         camera.focus("sun", &world).unwrap();
+        camera.distance_km = stkcraft_ephem::AU_KM * 7.0;
         let frame = prepare(&world, &camera, 800, 600, None).unwrap();
         for id in ["earth", "mars"] {
             let expected = color(world.body(id).unwrap().color, 1.0);
             let vertices = frame.batches.iter().flat_map(|batch| &batch.vertices).filter(|v| v.color == expected).count();
             assert!(vertices >= 60, "{id} has too few orbit-color vertices: {vertices}");
+        }
+    }
+    #[test]
+    fn planet_focused_views_keep_the_planet_orbit_when_zoomed_out() {
+        let original = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        for id in ["mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune"] {
+            let mut world = original.clone();
+            world.bodies.retain(|body| matches!(body.id, "sun") || body.id == id);
+            world.objects.clear();
+            world.paths.clear();
+            let mut camera = Camera3d::default();
+            camera.focus(id, &world).unwrap();
+            camera.distance_km = (world.body(id).unwrap().position - world.body("sun").unwrap().position).norm() * 2.0;
+            let frame = prepare(&world, &camera, 1200, 800, None).unwrap();
+            let expected = color(world.body(id).unwrap().color, 1.0);
+            let count = frame
+                .batches
+                .iter()
+                .filter(|batch| batch.texture.is_none())
+                .flat_map(|batch| &batch.vertices)
+                .filter(|v| v.color == expected)
+                .count();
+            assert!(count > 48, "{id}: focused view has no orbit vertices ({count})");
+        }
+    }
+    #[test]
+    fn orbit_segments_are_clipped_to_the_visible_viewport() {
+        let mut batch = DrawBatch { texture: None, transparent: false, vertices: Vec::new() };
+        line_clip(&mut batch, [-1000.0, 0.0, 0.001, 1.0], [1000.0, 0.0, 0.001, 1.0], 1200, 800, [255, 255, 255], 1.0);
+        assert_eq!(batch.vertices.len(), 6);
+        for vertex in &batch.vertices {
+            let [x, y, _, w] = vertex.clip;
+            assert!((x / w).abs() <= 1.01 && (y / w).abs() <= 1.01, "unbounded projected line: {:?}", vertex.clip);
+        }
+        let before = batch.vertices.len();
+        line_clip(&mut batch, [3.0, 0.0, 0.001, 1.0], [4.0, 0.2, 0.001, 1.0], 1200, 800, [255, 255, 255], 1.0);
+        assert_eq!(batch.vertices.len(), before, "offscreen lines must not generate geometry");
+        line_clip(&mut batch, [0.0, 0.0, 0.001, -1.0], [0.2, 0.1, 0.001, 1.0], 1200, 800, [255, 255, 255], 1.0);
+        assert_eq!(batch.vertices.len(), before + 6, "a line crossing the near plane remains visible");
+        for vertex in &batch.vertices[before..] {
+            let [x, y, _, w] = vertex.clip;
+            assert!(w > 0.0 && (x / w).abs() <= 1.01 && (y / w).abs() <= 1.01);
+        }
+        let after = batch.vertices.len();
+        line_clip(&mut batch, [f32::NAN, 0.0, 0.001, 1.0], [0.0, 0.0, 0.001, 1.0], 1200, 800, [255, 255, 255], 1.0);
+        assert_eq!(batch.vertices.len(), after, "non-finite endpoints are rejected");
+    }
+    #[test]
+    fn focused_planet_does_not_hide_other_visible_planet_orbits() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        world.objects.clear();
+        world.paths.clear();
+        let mut camera = Camera3d::default();
+        camera.focus("saturn", &world).unwrap();
+        camera.distance_km = 5.5e9;
+        let frame = prepare(&world, &camera, 1200, 800, None).unwrap();
+        for id in ["earth", "mars", "jupiter", "saturn", "uranus"] {
+            let expected = color(world.body(id).unwrap().color, 1.0);
+            let count = frame
+                .batches
+                .iter()
+                .filter(|batch| batch.texture.is_none())
+                .flat_map(|batch| &batch.vertices)
+                .filter(|v| v.color == expected)
+                .count();
+            assert!(count > 48, "{id}: visible orbit was omitted ({count} vertices)");
         }
     }
     #[test]
@@ -833,7 +916,7 @@ mod tests {
         }
     }
     #[test]
-    fn local_saturn_view_does_not_draw_saturns_heliocentric_orbit() {
+    fn local_saturn_view_clips_its_heliocentric_orbit_to_the_screen() {
         let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         world.objects.clear();
         world.paths.clear();
@@ -849,7 +932,27 @@ mod tests {
             .flat_map(|batch| &batch.vertices)
             .filter(|vertex| vertex.color == orbit_color)
             .count();
-        assert_eq!(gold_track, 48, "only Saturn's 16-triangle marker may use this color in a local view");
+        assert!(gold_track > 48, "the planet's orbit should remain visible when it intersects the view");
+        for vertex in
+            frame.batches.iter().filter(|batch| batch.texture.is_none()).flat_map(|batch| &batch.vertices).filter(|v| v.color == orbit_color)
+        {
+            let [x, y, _, w] = vertex.clip;
+            assert!(w > 0.0 && (x / w).abs() <= 1.01 && (y / w).abs() <= 1.01, "orbit geometry escaped the view");
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn saturn_focus_orbit_at_multiple_zoom_levels_renders() {
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        for (label, distance) in [("wide", 5.5e9), ("medium", 3.0e7), ("near", 6.0e5)] {
+            let mut camera = Camera3d::default();
+            camera.focus("saturn", &world).unwrap();
+            camera.distance_km = distance;
+            let path = std::env::temp_dir().join(format!("stkcraft-saturn-focus-{label}.png"));
+            crate::universe::render_png(&world, &camera, 1200, 800, None, &path).unwrap();
+            assert_eq!(image::open(path).unwrap().to_rgba8().dimensions(), (1200, 800));
+        }
     }
     #[test]
     fn projected_orbit_tessellation_meets_pixel_tolerance_and_does_not_bridge_missing_data() {
@@ -953,15 +1056,16 @@ mod tests {
         world.paths.clear();
         let mut camera = Camera3d::default();
         camera.focus("sun", &world).unwrap();
+        camera.distance_km = stkcraft_ephem::AU_KM * 7.0;
         let track_color = color(world.body("mars").unwrap().color, 1.0);
         let count_track =
             |frame: &PreparedFrame| frame.batches.iter().flat_map(|batch| &batch.vertices).filter(|vertex| vertex.color == track_color).count();
         let analytic = prepare(&world, &camera, 800, 600, None).unwrap();
-        assert!(count_track(&analytic) > 0, "analytic Mars should have its preview orbit");
+        assert!(count_track(&analytic) > 48, "analytic Mars should have its preview orbit as well as its marker");
         world.bodies.iter_mut().find(|body| body.id == "mars").unwrap().quality = StateQuality::Kernel;
         world.notes.extend((0..8).map(|index| format!("other note {index}")));
         let kernel = prepare(&world, &camera, 800, 600, None).unwrap();
-        assert_eq!(count_track(&kernel), 0, "an analytic path must not be presented as a kernel trajectory");
+        assert_eq!(count_track(&kernel), 48, "only the Mars marker should remain when no kernel trajectory is available");
         assert!(kernel.notes.iter().take(5).any(|note| note.contains("Mars") && note.contains("orbit") && note.contains("unavailable")));
     }
     #[test]

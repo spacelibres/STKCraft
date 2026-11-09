@@ -64,7 +64,12 @@ try {
         if ($Folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing linked output directory: $($Folder.FullName)" }
         $OldExe = Join-Path $Folder.FullName "$($Folder.Name).exe"
         if (Test-Path -LiteralPath $OldExe -PathType Leaf) {
-            if ($Running -contains $OldExe) { throw "Old executable is running: $OldExe" }
+            if ($Running -contains $OldExe) {
+                # Windows locks running executables. Never stop a user's session;
+                # the next build retries removal after that process exits.
+                Write-Warning "Older executable is still running and was retained: $OldExe"
+                continue
+            }
             Remove-Item -LiteralPath $OldExe -Force
         }
     }
