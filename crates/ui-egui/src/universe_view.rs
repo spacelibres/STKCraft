@@ -28,7 +28,21 @@ impl UniverseView {
     ) -> Result<bool, UniverseError> {
         let Some(state) = &self.state else { return Ok(false) };
         if self.renderer.is_none() {
-            self.renderer = Some(GpuRenderer::new(&state.device, &state.queue)?);
+            match GpuRenderer::new(&state.device, &state.queue) {
+                Ok(renderer) => self.renderer = Some(renderer),
+                Err(UniverseError::ResourcePending(name)) => {
+                    painter.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                    painter.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("Loading resource: {name}"),
+                        egui::FontId::proportional(14.0),
+                        egui::Color32::LIGHT_GRAY,
+                    );
+                    return Ok(true);
+                }
+                Err(error) => return Err(error),
+            }
         }
         let Some(renderer) = &mut self.renderer else { return Ok(false) };
         match renderer.render(&state.device, &state.queue, frame, width, height) {

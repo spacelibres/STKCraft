@@ -161,7 +161,14 @@ fn load_kernels(engine: &mut Engine, dir: &std::path::Path, selected: Option<&st
         })
         .cloned()
         .collect();
-    let candidates = if selected_paths.is_empty() { fallback_paths.clone() } else { selected_paths };
+    // System-specific kernels may not contain every planetary connection needed to
+    // resolve a complete geocentric scene. Load the planetary base alongside them.
+    let mut candidates = fallback_paths;
+    for path in selected_paths {
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    }
     let et = engine_tai(engine).0;
     let mut loaded = 0usize;
     for path in &candidates {
@@ -188,32 +195,30 @@ fn load_kernels(engine: &mut Engine, dir: &std::path::Path, selected: Option<&st
             Err(error) => eprintln!("skipped SPK kernel {}: {error}", path.display()),
         }
     }
-    if loaded == 0 && !fallback_paths.is_empty() {
-        for path in &fallback_paths {
-            if candidates.iter().any(|candidate| candidate == path) {
-                continue;
-            }
-            let valid = {
-                let mut probe = Engine::new();
-                probe.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})).is_ok()
-                    && probe
-                        .execute("kernel.bodies", &serde_json::json!({"et": et}))
-                        .ok()
-                        .and_then(|value| value.get("bodies").and_then(|bodies| bodies.as_array()).map(|bodies| !bodies.is_empty()))
-                        .unwrap_or(false)
-            };
-            if !valid {
-                continue;
-            }
-            if engine.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})).is_ok() {
-                loaded += 1;
-                println!("loaded fallback SPK kernel {}", path.display());
-            }
-        }
-    }
     if loaded == 0 {
         return Err(anyhow::anyhow!("--kernels {}: no usable SPK kernel for {}", dir.display(), selected.unwrap_or("earth")));
     }
     println!("loaded {loaded} SPK kernel(s) for {} from {}", selected.unwrap_or("earth"), dir.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires external NASA DE440s and SAT441 kernels"]
+    fn saturn_kernel_selection_keeps_the_planetary_base() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").canonicalize().unwrap();
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &serde_json::Value::Null).unwrap();
+        load_kernels(&mut engine, &root, Some("saturn")).unwrap();
+        let listed = engine.execute("kernel.list", &serde_json::Value::Null).unwrap().to_string();
+        assert!(listed.contains("sat441.bsp"), "{listed}");
+        assert!(listed.contains("de440s.bsp"), "{listed}");
+        let states = engine.scene_states().unwrap();
+        for id in ["sun", "earth", "saturn", "titan"] {
+            assert!(states.body_positions.contains_key(id), "missing kernel state for {id}");
+        }
+    }
 }

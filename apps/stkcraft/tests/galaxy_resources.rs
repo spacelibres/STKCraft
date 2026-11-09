@@ -6,6 +6,9 @@ fn galaxy_image_is_loaded_from_the_external_user_resource_directory() {
     let assets = root.join("assets");
     let user = assets.join("user");
     std::fs::create_dir_all(&user).unwrap();
+    std::fs::create_dir_all(assets.join("shaders")).unwrap();
+    let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shaders/universe.wgsl");
+    std::fs::copy(shader, assets.join("shaders/universe.wgsl")).unwrap();
     let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([120, 180, 220, 255]));
     image.save(user.join("milky_way.png")).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_stkcraft"))

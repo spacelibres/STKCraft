@@ -3,7 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod textures;
-pub use textures::{TextureError as ResourceError, load_interface_image};
+pub use textures::{TextureError as ResourceError, load_interface_image, load_language_catalog};
 pub mod universe;
 
 use std::collections::HashMap;

@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.33] - 2026-11-09
+
+### Changes
+
+- Move all eight language catalogues and the 3D WGSL shader to separate runtime `assets/` resources, reporting missing, invalid or oversized files; Windows/Linux packaging stages these files and Web loads them asynchronously from the same origin.
+- Add an on-demand script for four NASA/NAIF SPKs with bounded size and pinned SHA-256, verifying rather than overwriting existing files. Load the planetary base together with selected subsystem kernels.
+
+### Validation
+
+- Tests cover custom external roots, missing and damaged files, size limits and real SAT441/DE440s loading; four local kernels match NASA MD5 lists and pinned SHA-256; full `cargo xtask ci` and a versioned local build.
+
+### Limitations
+
+- Direct NASA connections timed out, so transfer was not exercised; Web same-origin loading compiled but was not browser-tested. English source keys and framework default fonts remain in program/dependencies, so full externalization is incomplete; SPK trajectory previews and accuracy validation remain open.
+
 ## [0.1.32] - 2026-11-09
 
 ### Changes

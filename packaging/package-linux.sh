@@ -55,6 +55,11 @@ for name in LICENSE-APACHE LICENSE-MIT NOTICE README.md ATTRIBUTION.md; do
     [[ -f "$REPO_ROOT/$name" ]] || fail "missing repository file: $name"
 done
 [[ -d "$REPO_ROOT/crates/render/assets/textures" ]] || fail "missing external texture directory"
+[[ -d "$REPO_ROOT/assets/i18n" ]] || fail "missing external language catalogues"
+[[ -f "$REPO_ROOT/assets/shaders/universe.wgsl" ]] || fail "missing universe shader resource"
+for code in en zh de es fr ja ko ru; do
+    [[ -f "$REPO_ROOT/assets/i18n/$code.tsv" ]] || fail "missing language catalogue: $code"
+done
 
 VERSION=$(awk '
     /^\[workspace.package\]/ { in_pkg = 1; next }
@@ -156,6 +161,10 @@ cp "$REPO_ROOT/assets/brand/albatross.png" "$STAGE_DIR/assets/brand/"
 cp "$REPO_ROOT"/assets/icons/* "$STAGE_DIR/assets/icons/"
 mkdir -p "$STAGE_DIR/assets/textures"
 cp "$REPO_ROOT"/crates/render/assets/textures/*.jpg "$REPO_ROOT"/crates/render/assets/textures/*.png "$STAGE_DIR/assets/textures/"
+mkdir -p "$STAGE_DIR/assets/i18n"
+cp "$REPO_ROOT"/assets/i18n/*.tsv "$STAGE_DIR/assets/i18n/"
+mkdir -p "$STAGE_DIR/assets/shaders"
+cp "$REPO_ROOT/assets/shaders/universe.wgsl" "$STAGE_DIR/assets/shaders/"
 
 cat > "$STAGE_DIR/BUILD-INFO.txt" <<EOF
 STKCraft $VERSION

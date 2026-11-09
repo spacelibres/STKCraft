@@ -575,6 +575,11 @@
     "summary": "**Goal:** Keep large visual resources outside the executable while preserving a single, explicit resource contract for native and web builds."
   },
   {
+    "title": "External runtime resources implementation plan",
+    "path": "docs/superpowers/plans/2026-11-09-external-runtime-resources.md",
+    "summary": "**Objective:** Keep language catalogues and NAIF scientific data external to the executable, preserving native and Web operation, provenance and bounded loading."
+  },
+  {
     "title": "Orbit data integrity and rendering implementation plan",
     "path": "docs/superpowers/plans/2026-11-09-orbit-data-integrity.md",
     "summary": "> Execute in small verified milestones, including regression tests, versioned changelog and a runnable versioned executable."

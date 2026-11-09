@@ -83,6 +83,13 @@ $InterfaceRoot = Join-Path $RepoRoot "assets"
 foreach ($Path in @("brand/albatross.png", "icons/LICENSE-lucide.txt")) { if (-not (Test-Path -LiteralPath (Join-Path $InterfaceRoot $Path) -PathType Leaf)) { Fail "missing interface resource: $Path" } }
 $TextureRoot = Join-Path $RepoRoot "crates/render/assets/textures"
 if (-not (Test-Path -LiteralPath $TextureRoot -PathType Container)) { Fail "missing external textures: $TextureRoot" }
+$LanguageRoot = Join-Path $RepoRoot "assets/i18n"
+if (-not (Test-Path -LiteralPath $LanguageRoot -PathType Container)) { Fail "missing external language catalogues: $LanguageRoot" }
+$ShaderPath = Join-Path $RepoRoot "assets/shaders/universe.wgsl"
+if (-not (Test-Path -LiteralPath $ShaderPath -PathType Leaf)) { Fail "missing universe shader resource" }
+foreach ($Code in @('en', 'zh', 'de', 'es', 'fr', 'ja', 'ko', 'ru')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $LanguageRoot "$Code.tsv") -PathType Leaf)) { Fail "missing language catalogue: $Code" }
+}
 foreach ($Name in $RequiredFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $Name) -PathType Leaf)) {
         Fail "missing repository file: $Name"
@@ -189,6 +196,12 @@ try {
         New-Item -ItemType Directory -Path $Destination -Force | Out-Null
         Get-ChildItem -LiteralPath (Join-Path $InterfaceRoot $Name) -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Destination }
     }
+    $LanguageDest = Join-Path $StageDir "assets/i18n"
+    New-Item -ItemType Directory -Path $LanguageDest -Force | Out-Null
+    Get-ChildItem -LiteralPath $LanguageRoot -File -Filter '*.tsv' | Copy-Item -Destination $LanguageDest
+    $ShaderDest = Join-Path $StageDir "assets/shaders"
+    New-Item -ItemType Directory -Path $ShaderDest -Force | Out-Null
+    Copy-Item -LiteralPath $ShaderPath -Destination $ShaderDest
 
     $BuildInfo = @(
         "STKCraft $Version",
@@ -244,6 +257,10 @@ try {
                 Fail "generated zip is missing texture $($Texture.Name)"
             }
         }
+        foreach ($Catalog in (Get-ChildItem -LiteralPath $LanguageRoot -File -Filter '*.tsv')) {
+            if ("$PackageName/assets/i18n/$($Catalog.Name)" -notin $Entries) { Fail "generated zip is missing language catalogue $($Catalog.Name)" }
+        }
+        if ("$PackageName/assets/shaders/universe.wgsl" -notin $Entries) { Fail "generated zip is missing universe shader" }
     } finally {
         $Archive.Dispose()
     }

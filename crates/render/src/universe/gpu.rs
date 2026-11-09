@@ -33,6 +33,7 @@ pub struct GpuRenderer {
 
 impl GpuRenderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, UniverseError> {
+        let source = crate::textures::load_universe_shader().map_err(texture_error)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("universe surface texture"),
@@ -60,10 +61,8 @@ impl GpuRenderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("universe shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
-        });
+        let shader = device
+            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("universe shader"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3,
             4 => Float32x3, 5 => Float32x3, 6 => Float32x3, 7 => Float32x2];
         let mut pipeline_descriptor = wgpu::RenderPipelineDescriptor {

@@ -4902,6 +4902,9 @@ impl StkApp {
 
     pub fn show(&mut self, ui: &mut egui::Ui) {
         theme::refresh(ui.ctx());
+        if matches!(self.language.catalog_status(), i18n::CatalogStatus::Loading) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
         let style = ui.ctx().style_of(theme::active());
         ui.set_style((*style).clone());
         self.ensure_brand(ui.ctx());
@@ -5170,6 +5173,10 @@ impl StkApp {
                     let status = if self.status.is_empty() { self.language.t("Status").to_string() } else { self.status.clone() };
                     ui.colored_label(Color32::from_rgb(150, 180, 200), status);
                     ui.separator();
+                    if let i18n::CatalogStatus::Unavailable(error) = self.language.catalog_status() {
+                        ui.colored_label(Tokens::get().warn, format!("Language resource unavailable: {error}"));
+                        ui.separator();
+                    }
                     if let Ok(engine) = self.engine.lock() {
                         if let Some(scenario) = &engine.scenario {
                             ui.label(format!(

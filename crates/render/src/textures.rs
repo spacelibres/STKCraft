@@ -21,17 +21,95 @@ pub(crate) const NAMES: &[&str] = &[
 
 #[derive(Debug, Error)]
 pub enum TextureError {
-    #[error("unknown texture resource: {0}")]
+    #[error("unknown resource: {0}")]
     InvalidName(String),
-    #[error("texture resource unavailable: {0}")]
+    #[error("resource unavailable: {0}")]
     Unavailable(String),
     #[cfg(target_arch = "wasm32")]
-    #[error("texture resource is loading: {0}")]
+    #[error("resource is loading: {0}")]
     Pending(String),
-    #[error("texture resource exceeds 16 MiB: {0}")]
+    #[error("resource exceeds its size limit: {0}")]
     TooLarge(String),
     #[error("texture resource is invalid: {0}")]
     InvalidImage(String),
+    #[error("text resource is invalid: {0}")]
+    InvalidText(String),
+}
+
+const MAX_CATALOG_BYTES: u64 = 1024 * 1024;
+
+fn validate_language_code(code: &str) -> Result<(), TextureError> {
+    if ["en", "zh", "de", "es", "fr", "ja", "ko", "ru"].contains(&code) { Ok(()) } else { Err(TextureError::InvalidName(code.into())) }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_text_file(path: &std::path::Path) -> Result<String, TextureError> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|error| TextureError::Unavailable(format!("{}: {error}", path.display())))?;
+    let metadata = file.metadata().map_err(|error| TextureError::Unavailable(error.to_string()))?;
+    if !metadata.is_file() {
+        return Err(TextureError::Unavailable(format!("{} is not a regular file", path.display())));
+    }
+    if metadata.len() > MAX_CATALOG_BYTES {
+        return Err(TextureError::TooLarge(path.display().to_string()));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_CATALOG_BYTES + 1).read_to_end(&mut bytes).map_err(|error| TextureError::Unavailable(error.to_string()))?;
+    if bytes.len() as u64 > MAX_CATALOG_BYTES {
+        return Err(TextureError::TooLarge(path.display().to_string()));
+    }
+    String::from_utf8(bytes).map_err(|error| TextureError::InvalidText(error.to_string()))
+}
+
+/// Read a language catalogue from the external asset library, never from the binary.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_language_catalog(code: &str) -> Result<String, TextureError> {
+    validate_language_code(code)?;
+    load_native_text(&format!("i18n/{code}.tsv"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_native_text(relative: &str) -> Result<String, TextureError> {
+    if let Some(root) = std::env::var_os("STKCRAFT_ASSETS_DIR") {
+        return read_text_file(&std::path::PathBuf::from(root).join(relative));
+    }
+    let mut roots = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            roots.push(dir.join("assets"));
+            roots.push(dir.join("../Resources/assets"));
+        }
+        for ancestor in exe.ancestors().skip(1).take(8) {
+            if ancestor.join("Cargo.toml").is_file() {
+                roots.push(ancestor.join("assets"));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.join("assets"));
+    }
+    for root in roots {
+        if root.join(relative).is_file() {
+            return read_text_file(&root.join(relative));
+        }
+    }
+    Err(TextureError::Unavailable(format!("{relative}: configure STKCRAFT_ASSETS_DIR or install assets beside the application")))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_language_catalog(code: &str) -> Result<String, TextureError> {
+    validate_language_code(code)?;
+    web::load_text(&format!("i18n/{code}.tsv"), format!("assets/i18n/{code}.tsv"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn load_universe_shader() -> Result<String, TextureError> {
+    load_native_text("shaders/universe.wgsl")
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn load_universe_shader() -> Result<String, TextureError> {
+    web::load_text("shaders/universe.wgsl", "assets/shaders/universe.wgsl".into())
 }
 
 fn validate_name(name: &str) -> Result<(), TextureError> {
@@ -185,11 +263,24 @@ mod web {
     thread_local! { static CACHE: RefCell<HashMap<String, State>> = RefCell::new(HashMap::new()); }
 
     pub fn load(name: &str, url: String) -> Result<image::RgbaImage, TextureError> {
+        load_with(name, url, |bytes| decode_image(name, bytes))
+    }
+
+    pub fn load_text(name: &str, url: String) -> Result<String, TextureError> {
+        load_with(name, url, |bytes| {
+            if bytes.len() as u64 > MAX_CATALOG_BYTES {
+                return Err(TextureError::TooLarge(name.into()));
+            }
+            std::str::from_utf8(bytes).map(str::to_owned).map_err(|error| TextureError::InvalidText(error.to_string()))
+        })
+    }
+
+    fn load_with<T>(name: &str, url: String, decode: impl Fn(&[u8]) -> Result<T, TextureError>) -> Result<T, TextureError> {
         let cached = CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             match cache.get(name) {
                 Some(State::Loading) => Some(Err(TextureError::Pending(name.to_string()))),
-                Some(State::Ready(bytes)) => Some(decode_image(name, bytes)),
+                Some(State::Ready(bytes)) => Some(decode(bytes)),
                 Some(State::Failed(error)) => Some(Err(TextureError::Unavailable(format!("{name}: {error}")))),
                 None => {
                     if cache.values().filter(|state| matches!(state, State::Loading)).count() >= MAX_PENDING {
@@ -276,6 +367,23 @@ mod web {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_language_catalog_is_bounded_and_rejects_invalid_names() {
+        let root = std::env::temp_dir().join(format!("stkcraft-i18n-resource-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("zh.tsv");
+        std::fs::write(&file, "\tPlay\t播放\n").unwrap();
+        assert!(read_text_file(&file).unwrap().contains("播放"));
+        assert!(validate_language_code("../zh").is_err());
+        assert!(read_text_file(&root.join("fr.tsv")).is_err());
+        std::fs::write(&file, [0xff]).unwrap();
+        assert!(matches!(read_text_file(&file), Err(TextureError::InvalidText(_))));
+        std::fs::File::create(&file).unwrap().set_len(MAX_CATALOG_BYTES + 1).unwrap();
+        assert!(matches!(read_text_file(&file), Err(TextureError::TooLarge(_))));
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn interface_images_reject_paths_and_load_actual_external_brand() {

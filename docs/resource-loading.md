@@ -15,3 +15,20 @@ Windows 和 Linux 本地打包脚本把贴图和 `ATTRIBUTION.md` 放进资源�
 ## 修订历史
 
 - 2026-11-09：建立外部资源路径及约束。
+
+多语言目录以 `assets/i18n/<语言代码>.tsv` 外部加载：原生程序使用 `STKCRAFT_ASSETS_DIR` 或程序旁资源目录；开发构建可读取项目目录，Web 从同源路径异步读取。文件最多 1 MiB，必须是 UTF-8、合法且无重复键。目录缺失或损坏时界面提示并显示英文源键；变更在重启后读取。英文源键目前仍在代码中，尚未迁移到纯符号键。
+
+NAIF 星历文件由外部内核目录加载，不编入可执行文件。当前本地 `kernels/naif/` 中的 DE440s、SAT441、JUP365、MAR099 经 [NASA 行星](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/aa_checksums.txt)和 [卫星](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/satellites/aa_checksums.txt) MD5 清单核验一致，并另计算 SHA-256；覆盖、各类内核解析及自动管理仍须逐项验证。
+
+核验记录（2026-11-09；本地文件哈希，MD5 与 NASA 清单一致）：
+
+| File | NASA MD5 | Local SHA-256 |
+|---|---|---|
+| `de440s.bsp` | `3917ee56769db332790c751e2168843d` | `c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2` |
+| `sat441.bsp` | `0d081d7e58504450cf2aa0b151a36b41` | `d7e444a9ba7a52b8f448ff0747030789524d2f0c1212e4e2bd7f5fc3c96444d5` |
+| `jup365.bsp` | `9dcee11a333945310db8b76eb695fc9c` | `dbf016c01ba4d022154838000cf3f06962cf958ddc503a366f7fe8f81495c5cb` |
+| `mar099.bsp` | `46f5740f86ec78b978ab96a82f0e42b7` | `9991e57b196bae1a096acc6e2afc6718102ee420d684695de0f0333064c046bc` |
+
+按需运行 `pwsh -File packaging/get-naif-kernels.ps1 -Kernel de440s.bsp` 下载缺失文件；脚本只允许清单中四个固定 NASA 地址，限制下载字节数并核对固定 SHA-256。已有文件只核验，不覆盖；`-VerifyOnly` 只核验。启动时可用 `--kernels <目录>` 或通过内核面板加载数据，程序不会自动下载。当前网络环境的 NASA 直连请求超时，下载传输路径尚未实际验证。
+
+三维渲染 WGSL 位于外部 `assets/shaders/universe.wgsl`，与语言目录使用相同的原生资源根或 Web 同源路径；缺失、过大或无效时渲染报错。内核和着色器均不是作为二进制嵌入的资源。

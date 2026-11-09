@@ -290,7 +290,7 @@ fn i18n(args: &[String]) -> Result<()> {
 
     const LANGS: &[(&str, &str)] = &[("de", "German"), ("es", "Spanish"), ("fr", "French"), ("ja", "Japanese"), ("ko", "Korean"), ("ru", "Russian")];
     let root = repo_root();
-    let dir = root.join("crates/ui-egui/src/i18n");
+    let dir = root.join("assets/i18n");
     let en_path = dir.join("en.tsv");
     let en_text = fs::read_to_string(&en_path).map_err(|e| format!("{}: {e}", en_path.display()))?;
     let mut entries: Vec<(String, String)> = Vec::new();
@@ -472,7 +472,7 @@ mod i18n_tests {
 
     #[test]
     fn english_catalog_is_present_and_deduplicated() {
-        let path = repo_root().join("crates/ui-egui/src/i18n/en.tsv");
+        let path = repo_root().join("assets/i18n/en.tsv");
         let catalog = read_catalog(&path);
         assert!(catalog.len() > 100);
         assert!(catalog.contains_key("Play"));

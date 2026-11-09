@@ -15,3 +15,20 @@ On native platforms, set `CRAFT_FONTS_DIR` at runtime to the craft-fonts checkou
 ## Revision history
 
 - 2026-11-09: Defined external resource paths and limits.
+
+Language catalogues load externally from `assets/i18n/<language>.tsv`: native applications use `STKCRAFT_ASSETS_DIR` or the installed asset directory, development builds may use the checkout, and Web fetches from the same origin. Files are limited to 1 MiB and must be UTF-8 with valid, unique keys. Missing or damaged files are reported and English source keys are shown; changes are read after restart. English source keys remain in code until migration to symbolic keys.
+
+NAIF ephemerides load from an external kernel directory and are not embedded in the executable. Local DE440s, SAT441, JUP365 and MAR099 were checked against NASA [planetary](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/aa_checksums.txt) and [satellite](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/satellites/aa_checksums.txt) MD5 lists, with SHA-256 also calculated; coverage, kernel-type support and automatic management require further verification.
+
+Verification record (2026-11-09; local file hashes, MD5 matches the NASA lists)：
+
+| File | NASA MD5 | Local SHA-256 |
+|---|---|---|
+| `de440s.bsp` | `3917ee56769db332790c751e2168843d` | `c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2` |
+| `sat441.bsp` | `0d081d7e58504450cf2aa0b151a36b41` | `d7e444a9ba7a52b8f448ff0747030789524d2f0c1212e4e2bd7f5fc3c96444d5` |
+| `jup365.bsp` | `9dcee11a333945310db8b76eb695fc9c` | `dbf016c01ba4d022154838000cf3f06962cf958ddc503a366f7fe8f81495c5cb` |
+| `mar099.bsp` | `46f5740f86ec78b978ab96a82f0e42b7` | `9991e57b196bae1a096acc6e2afc6718102ee420d684695de0f0333064c046bc` |
+
+Run `pwsh -File packaging/get-naif-kernels.ps1 -Kernel de440s.bsp` to download a missing file on demand. The script allows four fixed NASA addresses, bounds transferred bytes and verifies pinned SHA-256. Existing files are verified and never overwritten; `-VerifyOnly` performs no download. Load kernels with `--kernels <directory>` or the kernel panel; the program does not download automatically. Direct NASA connections timed out in the current environment, so the download transfer path has not been exercised.
+
+The 3D WGSL shader is the external `assets/shaders/universe.wgsl`, resolved from the same native asset root or Web same-origin path as language catalogues. Missing, oversized or invalid shader data is reported by the renderer. Neither kernels nor shader files are embedded binary resources.
