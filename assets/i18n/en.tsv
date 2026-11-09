@@ -298,3 +298,21 @@
 	Use the manual SPK fields and expected SHA-256	Use the manual SPK fields and expected SHA-256
 	Verified SPK path	Verified SPK path
 	The path may later point to changed content	The path may later point to changed content
+
+	Dynamical convention	Dynamical convention
+	Choose a dynamical convention	Choose a dynamical convention
+	TT time and TT-scaled geocentric coordinates/GM (Earth only)	TT time and TT-scaled geocentric coordinates/GM (Earth only)
+	TDB time and TDB-scaled barycentric coordinates/GM	TDB time and TDB-scaled barycentric coordinates/GM
+	User-declared convention; source authority is not verified	User-declared convention; source authority is not verified
+	Full GCRS/BCRS relativistic conversion is not implemented	Full GCRS/BCRS relativistic conversion is not implemented
+	TDB element states and trajectories are currently unavailable	TDB element states and trajectories are currently unavailable
+	TT dynamical convention requires an Earth host	TT dynamical convention requires an Earth host
+	Kernel path	Kernel path
+	Kernel load origin	Kernel load origin
+	Managed catalog	Managed catalog
+	Coordinate convention	Coordinate convention
+	Velocity time scale	Velocity time scale
+	No contributing kernels	No contributing kernels
+	Kernel source metadata unavailable	Kernel source metadata unavailable
+	Unverified	Unverified
+	SPK mission object export unavailable until coordinate-scale-aware states are implemented	SPK mission object export unavailable until coordinate-scale-aware states are implemented

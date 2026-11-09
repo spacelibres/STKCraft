@@ -297,3 +297,21 @@
 	Use the manual SPK fields and expected SHA-256	请使用手动 SPK 输入区并填写预期的 SHA-256
 	Verified SPK path	已校验的 SPK 路径
 	The path may later point to changed content	该路径以后可能指向已变化的内容
+
+	Dynamical convention	动力学约定
+	Choose a dynamical convention	请选择动力学约定
+	TT time and TT-scaled geocentric coordinates/GM (Earth only)	TT 时间及 TT 尺度地心坐标/GM（仅地球）
+	TDB time and TDB-scaled barycentric coordinates/GM	TDB 时间及 TDB 尺度质心坐标/GM
+	User-declared convention; source authority is not verified	约定由用户声明；未核实来源权威性
+	Full GCRS/BCRS relativistic conversion is not implemented	完整的 GCRS/BCRS 相对论转换尚未实现
+	TDB element states and trajectories are currently unavailable	TDB 轨道根数的状态和轨迹目前均不可用
+	TT dynamical convention requires an Earth host	TT 动力学约定要求地球为宿主
+	Kernel path	内核路径
+	Kernel load origin	内核加载来源
+	Managed catalog	托管目录
+	Coordinate convention	坐标约定
+	Velocity time scale	速度时间尺度
+	No contributing kernels	无参与计算的内核
+	Kernel source metadata unavailable	内核来源元数据不可用
+	Unverified	未验证
+	SPK mission object export unavailable until coordinate-scale-aware states are implemented	SPK 任务对象的图片导出暂不可用，需先实现区分坐标尺度的状态

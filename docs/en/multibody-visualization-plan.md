@@ -49,3 +49,13 @@ Use a circular orbit, independent NAIF time formula and known GM as a reference,
 ## 0.1.45 progress
 
 The native GUI and control channel verify manually selected SPKs outside the engine lock and commit through the shared command; a changed kernel set rejects stale results. The GUI shows the request's path, digest and source caveat, including that the path may change. Each control service bounds concurrent verification. Web background manual loading, the dynamics time-scale gate above, element exports, solar illumination and non-Earth access remain open.
+
+## Open scene coordinate-scale boundary
+
+`WorldSnapshot` does not yet carry coordinate scale. Solar-system and other views can still place SPK bodies together with geocentric TLEs, facilities and other mission objects. Equal numerical origins do not establish scale compatibility; the precision of these combinations is unverified. The next step is for the state service to expose origin, orientation, time and coordinate scale, with rendering, 2D views, reports and screenshots enforcing the same contract. Combine them only after a transformation is implemented and independently verified; otherwise report unavailable. Geocentric mission views and celestial views should each remain usable, without presenting hiding as a precise conversion. Natural-satellite tracks also need the hash of each sample's actual kernel rather than paths alone.
+
+## 0.1.46 progress
+
+Project schema 10 requires separate explicit dynamics conventions for orbital elements and GM; old schemas are not automatically migrated. Geocentric TT elements can be used with a matching GM binding. TDB elements and SPK mission objects whose general states lack coordinate-scale identity are unavailable for state and export. Native ET SPK queries identify the TDB velocity basis and actual kernel hashes for states or individual samples. When such velocities enter a TAI state, the existing single-term approximation is used; its physical accuracy and date range have not been measured.
+
+This stage does not claim to resolve the scene-scale mixing above, per-sample hashes in natural-satellite view trajectories, full GCRS/BCRS conversion, solar illumination or other open work.

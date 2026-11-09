@@ -52,6 +52,7 @@ pub const SPK_STATE_FRAME_ICRF: i32 = 1;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpkState {
     pub position_km: Vec3,
+    /// Velocity per TDB second, matching the ET argument used by SPK state APIs.
     pub velocity_km_s: Vec3,
     /// Always [`SPK_STATE_FRAME_ICRF`]; the stored SPK J2000 frame is never exposed raw.
     pub frame: i32,
@@ -593,7 +594,8 @@ impl<'a> SpkSet<'a> {
         Err(SpiceError::NoSegment { target, center })
     }
 
-    /// Body state relative to the SSB, composed across every kernel in the set.
+    /// Body state relative to the SSB at a TAI instant, composed across every kernel in the set.
+    /// Velocity is per TAI second using the time crate's unverified single-sine approximation.
     pub fn body_state(&self, body: BodyId, origin: Origin, tai: TaiSeconds) -> Result<BodyState, SpiceError> {
         if origin != Origin::Ssb {
             return Err(SpiceError::Unsupported("SPK set body_state supports only the SSB origin"));
@@ -603,6 +605,11 @@ impl<'a> SpkSet<'a> {
         }
         let et = et_from_tai(tai)?;
         let relative = self.state_between(body.naif_id(), 0, et)?;
+        let tdb_rate = stkcraft_time::tdb_rate_from_tai(tai).map_err(|_| SpiceError::Malformed("TAI time is out of range"))?;
+        let velocity = relative.velocity_km_s.scale(tdb_rate);
+        if !velocity.x.is_finite() || !velocity.y.is_finite() || !velocity.z.is_finite() {
+            return Err(SpiceError::Malformed("non-finite TAI velocity"));
+        }
         let rotation = BodyFrame::body_fixed(body)
             .rotation_from_icrf(tai)
             .map_err(|_| SpiceError::Unsupported("body-fixed attitude is unavailable for this body"))?;
@@ -611,7 +618,7 @@ impl<'a> SpkSet<'a> {
             body,
             origin,
             position_icrf_km: relative.position_km,
-            velocity_icrf_km_s: relative.velocity_km_s,
+            velocity_icrf_km_s: velocity,
             attitude_icrf_to_body: quat_from_rotation(rotation),
             angular_velocity_body_rad_s: Vec3::new(0.0, 0.0, rate),
             parent_chain: body.chain(),
@@ -2246,6 +2253,24 @@ mod tests {
         assert_eq!(state.body, BodyId::Earth);
         assert!((state.attitude_icrf_to_body.norm() - 1.0).abs() < 1e-12);
         assert!(spk_body_state(&spk, BodyId::Earth, Origin::Geocentric, tai).is_err());
+    }
+
+    #[test]
+    fn tai_body_state_converts_spk_velocity_once_and_et_api_stays_unchanged() {
+        let records = [0.0, 100_000.0, 0.0, 1_000_000.0, 0.0, -2_000_000.0, 0.0, 500_000.0];
+        let mut bytes = build_cheb_spk(2, &records, -100_000.0, 200_000.0, records.len());
+        put_i32(&mut bytes, RECORD_BYTES + 40, 399);
+        let spk = Spk::parse(bytes).unwrap();
+        let kernels = [&spk];
+        let set = SpkSet::new(&kernels);
+        let tai = TaiSeconds(0.0);
+        let raw = set.state_between(399, 0, et_from_tai(tai).unwrap()).unwrap();
+        let expected = j2000_to_icrf(Vec3::new(10.0, -20.0, 5.0));
+        assert!((raw.velocity_km_s - expected).norm() < 1e-12);
+        let body = set.body_state(BodyId::Earth, Origin::Ssb, tai).unwrap();
+        assert!((body.position_icrf_km - raw.position_km).norm() < 1e-12);
+        assert!((body.velocity_icrf_km_s - expected.scale(1.000_000_000_329_463)).norm() < 1e-12);
+        assert!((body.velocity_icrf_km_s - raw.velocity_km_s).norm() > 1e-9);
     }
 
     #[test]

@@ -250,6 +250,36 @@ pub fn tdb_from_tai(t: TaiSeconds) -> Result<TaiSeconds, TimeError> {
     tdb_from_tt(tt_from_tai(t)?)
 }
 
+/// Derivative dTDB/dTAI of this crate's single-sine approximation.
+/// Its physical accuracy and valid date range have not been independently verified.
+pub fn tdb_rate_from_tai(tai: TaiSeconds) -> Result<f64, TimeError> {
+    let tt = tt_from_tai(tai)?;
+    let angle = tdb_mean_anomaly_rad(tt);
+    if !angle.is_finite() {
+        return Err(TimeError::OutOfRange);
+    }
+    let angular_rate = 0.985_600_3_f64.to_radians() / 86_400.0;
+    let rate = 1.0 + TDB_MINUS_TT_AMPLITUDE_SECONDS * angle.cos() * angular_rate;
+    finite(TaiSeconds(rate))
+}
+
+/// Signed TDB seconds between two TAI instants, using the same single-sine model.
+/// Its physical accuracy and valid date range have not been independently verified.
+pub fn tdb_elapsed_seconds(start: TaiSeconds, end: TaiSeconds) -> Result<f64, TimeError> {
+    let start_value = finite(start)?;
+    let end_value = finite(end)?;
+    let elapsed = finite(TaiSeconds(end_value - start_value))?;
+    let angle = tdb_mean_anomaly_rad(tt_from_tai(start)?);
+    let half_delta = elapsed * (0.985_600_3_f64.to_radians() / 86_400.0) * 0.5;
+    let midpoint = angle + half_delta;
+    if !angle.is_finite() || !half_delta.is_finite() || !midpoint.is_finite() {
+        return Err(TimeError::OutOfRange);
+    }
+    // The identity avoids subtracting two large absolute TDB readings.
+    let result = elapsed + 2.0 * TDB_MINUS_TT_AMPLITUDE_SECONDS * midpoint.cos() * half_delta.sin();
+    finite(TaiSeconds(result))
+}
+
 // ---------- formats ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -426,6 +456,28 @@ mod tests {
             let delta = tdb.0 - tt.0;
             assert!(delta.abs() <= TDB_MINUS_TT_AMPLITUDE_SECONDS + 1e-12);
         }
+    }
+
+    #[test]
+    fn tdb_rate_and_elapsed_use_the_same_single_sine_model() {
+        // Model-only vectors; independent of the implementation, not a physical accuracy claim.
+        for (tai, expected) in [(0.0, 1.000_000_000_329_463), (15_552_000.0, 0.999_999_999_671_645)] {
+            assert!((tdb_rate_from_tai(TaiSeconds(tai)).unwrap() - expected).abs() < 1e-14);
+        }
+        let start = TaiSeconds(0.0);
+        let end = TaiSeconds(15_552_000.0);
+        assert!((tdb_elapsed_seconds(start, end).unwrap() - 15_552_000.000_245_996).abs() < 2e-9);
+        assert!((tdb_elapsed_seconds(end, start).unwrap() + 15_552_000.000_245_996).abs() < 2e-9);
+        assert!((tdb_elapsed_seconds(start, TaiSeconds(1.0)).unwrap() - 1.000_000_000_329_463).abs() < 1e-14);
+        // NAIF's distinct, more detailed approximation gives 15552000.000245022 s:
+        // https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/time.html
+        // This checks a reference example, not a global bound on either model's error.
+        assert!((tdb_elapsed_seconds(start, end).unwrap() - 15_552_000.000_245_022).abs() < 5e-6);
+        for bad in [f64::NAN, f64::INFINITY, -f64::INFINITY] {
+            assert!(tdb_rate_from_tai(TaiSeconds(bad)).is_err());
+            assert!(tdb_elapsed_seconds(start, TaiSeconds(bad)).is_err());
+        }
+        assert!(tdb_elapsed_seconds(TaiSeconds(-f64::MAX), TaiSeconds(f64::MAX)).is_err());
     }
 
     #[test]

@@ -297,3 +297,21 @@
 	Use the manual SPK fields and expected SHA-256	手動 SPK 欄に想定する SHA-256 を入力してください
 	Verified SPK path	検証済み SPK のパス
 	The path may later point to changed content	後でこのパスが変更された内容を指す可能性があります
+
+	Dynamical convention	力学規約
+	Choose a dynamical convention	力学規約を選択
+	TT time and TT-scaled geocentric coordinates/GM (Earth only)	TT 時間と TT 尺度の地心座標/GM（地球のみ）
+	TDB time and TDB-scaled barycentric coordinates/GM	TDB 時間と TDB 尺度の重心座標/GM
+	User-declared convention; source authority is not verified	規約はユーザーの申告であり、出典の権威は未検証
+	Full GCRS/BCRS relativistic conversion is not implemented	完全な GCRS/BCRS 相対論的変換は未実装
+	TDB element states and trajectories are currently unavailable	TDB 軌道要素の状態と軌跡は現在いずれも利用不可
+	TT dynamical convention requires an Earth host	TT 力学規約には地球を中心天体とする必要があります
+	Kernel path	カーネルのパス
+	Kernel load origin	カーネルの読み込み元
+	Managed catalog	管理カタログ
+	Coordinate convention	座標規約
+	Velocity time scale	速度の時間尺度
+	No contributing kernels	計算に使用されたカーネルなし
+	Kernel source metadata unavailable	カーネル出典のメタデータを利用できません
+	Unverified	未検証
+	SPK mission object export unavailable until coordinate-scale-aware states are implemented	座標尺度を区別する状態が実装されるまで SPK ミッションオブジェクトを出力できません

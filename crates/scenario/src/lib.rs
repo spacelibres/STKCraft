@@ -20,7 +20,7 @@ use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 use thiserror::Error;
 
 /// Current .stkcraft schema version.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 9;
+pub const SCENARIO_SCHEMA_VERSION: u32 = 10;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -423,9 +423,19 @@ pub enum ElementFrame {
     Icrf,
 }
 
+/// Explicit user-declared time parameter and compatible coordinate/GM scaling.
+/// This declaration performs no relativistic conversion or source authentication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DynamicalConvention {
+    GeocentricTtScaled,
+    BarycentricTdbScaled,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct OrbitElements {
+    pub dynamical_convention: DynamicalConvention,
     pub epoch_tai: f64,
     pub frame: ElementFrame,
     pub semi_major_axis_km: f64,
@@ -742,6 +752,7 @@ impl Clone for Scenario {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct GmBinding {
+    pub dynamical_convention: DynamicalConvention,
     pub naif_id: i32,
     pub path: String,
     pub sha256: String,
@@ -753,6 +764,9 @@ pub struct GmBinding {
 
 impl GmBinding {
     pub fn validate(&self) -> Result<f64, ScenarioError> {
+        if self.dynamical_convention == DynamicalConvention::GeocentricTtScaled && self.naif_id != BodyId::Earth.naif_id() {
+            return Err(ScenarioError::InvalidValue("geocentric TT-scaled GM requires Earth host".into()));
+        }
         if self.path.is_empty()
             || self.path.len() > 4096
             || self.sha256.len() != 64
@@ -798,6 +812,28 @@ pub fn validate_gm_bindings(bindings: &[GmBinding]) -> Result<(), ScenarioError>
     Ok(())
 }
 
+/// Check the declared dynamical contract without converting coordinates or constants.
+pub fn validate_element_binding(body: BodyId, elements: &OrbitElements, bindings: &[GmBinding]) -> Result<(), ScenarioError> {
+    if elements.dynamical_convention == DynamicalConvention::GeocentricTtScaled && body != BodyId::Earth {
+        return Err(ScenarioError::InvalidValue("geocentric TT-scaled elements require Earth host".into()));
+    }
+    if let Some(binding) = bindings.iter().find(|binding| binding.naif_id == body.naif_id()) {
+        if binding.dynamical_convention != elements.dynamical_convention {
+            return Err(ScenarioError::InvalidValue("element and GM dynamical conventions differ".into()));
+        }
+    }
+    Ok(())
+}
+
+fn validate_satellite_conventions(satellites: &[Satellite], bindings: &[GmBinding]) -> Result<(), ScenarioError> {
+    for satellite in satellites {
+        if let OrbitSource::Elements(elements) = &satellite.orbit_source {
+            validate_element_binding(satellite.body, elements, bindings)?;
+        }
+    }
+    Ok(())
+}
+
 /// Policy id/version a new scenario stamps from the time crate.
 pub fn default_policy() -> (String, u32) {
     (stkcraft_time::leap_second_policy().0, SCENARIO_POLICY_VERSION)
@@ -833,7 +869,7 @@ impl EopFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct V9File {
+struct V10File {
     schema_version: u32,
     name: String,
     epoch_tai: f64,
@@ -929,6 +965,7 @@ impl Scenario {
         bindings.retain(|item| item.naif_id != binding.naif_id);
         bindings.push(binding);
         validate_gm_bindings(&bindings)?;
+        validate_satellite_conventions(&self.satellites, &bindings)?;
         self.gm_bindings = bindings;
         Ok(())
     }
@@ -1099,6 +1136,7 @@ impl Scenario {
         self.ensure_capacity()?;
         if let Some(elements) = elements.as_ref() {
             elements.validate()?;
+            validate_element_binding(body, elements, &self.gm_bindings)?;
         }
         let orbit_source = match (elements, spk_target) {
             (Some(elements), None) => OrbitSource::Elements(elements),
@@ -1574,6 +1612,7 @@ impl Scenario {
         }
         self.access.validate()?;
         validate_gm_bindings(&self.gm_bindings)?;
+        validate_satellite_conventions(&self.satellites, &self.gm_bindings)?;
         let mut objects = Vec::with_capacity(self.total_objects());
         for satellite in &self.satellites {
             objects.push(ObjectFile {
@@ -1628,7 +1667,7 @@ impl Scenario {
                 ..ObjectFile::default()
             });
         }
-        let file = V9File {
+        let file = V10File {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
             epoch_tai: self.epoch.0,
@@ -1663,11 +1702,11 @@ impl Scenario {
         if peek.schema_version != SCENARIO_SCHEMA_VERSION {
             return Err(ScenarioError::UnsupportedSchema(peek.schema_version));
         }
-        let file: V9File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
-        Self::from_v9(file)
+        let file: V10File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+        Self::from_v10(file)
     }
 
-    fn from_v9(file: V9File) -> Result<Self, ScenarioError> {
+    fn from_v10(file: V10File) -> Result<Self, ScenarioError> {
         let display_frame = Frame::parse(&file.display_frame)?;
         let eop = match file.eop {
             Some(eop) => {
@@ -1823,6 +1862,7 @@ impl Scenario {
                 }
             }
         }
+        validate_satellite_conventions(&satellites, &gm_bindings)?;
         Ok(Self {
             identity: ScenarioIdentity(Arc::new(())),
             name,
@@ -2190,6 +2230,73 @@ pub fn validate_scenario_path(path: &Path) -> Result<(), ScenarioError> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn element_and_gm_require_explicit_dynamical_convention() {
+        let elements = serde_json::json!({"epochTai":0.0,"frame":"icrf","semiMajorAxisKm":7000.0,"eccentricity":0.0,
+            "inclinationDeg":0.0,"raanDeg":0.0,"argPerigeeDeg":0.0,"trueAnomalyDeg":0.0});
+        assert!(serde_json::from_value::<super::OrbitElements>(elements).is_err(), "missing element convention must not be guessed");
+        let binding = serde_json::json!({"naifId":399,"path":"gm.tpc","sha256":"0".repeat(64),"variable":"BODY399_GM",
+            "gmBits":format!("{:016x}", 1.0_f64.to_bits()),"sourceKind":"user-supplied"});
+        assert!(serde_json::from_value::<super::GmBinding>(binding).is_err(), "missing GM convention must not be guessed");
+    }
+
+    #[test]
+    fn convention_contract_rejects_unknown_mismatch_and_non_earth_tt() {
+        use super::{BodyId, DynamicalConvention as Convention, ElementFrame, GmBinding, OrbitElements, Scenario};
+        let make_elements = |convention| OrbitElements {
+            dynamical_convention: convention,
+            epoch_tai: 0.0,
+            frame: ElementFrame::Icrf,
+            semi_major_axis_km: 7000.0,
+            eccentricity: 0.0,
+            inclination_deg: 0.0,
+            raan_deg: 0.0,
+            arg_perigee_deg: 0.0,
+            true_anomaly_deg: 0.0,
+        };
+        let make_binding = |id, convention| GmBinding {
+            dynamical_convention: convention,
+            naif_id: id,
+            path: "gm.tpc".into(),
+            sha256: "0".repeat(64),
+            variable: format!("BODY{id}_GM"),
+            gm_bits: format!("{:016x}", 1.0_f64.to_bits()),
+            source_kind: "user-supplied".into(),
+        };
+        let mut scenario = Scenario::empty("contract");
+        assert!(scenario.add_satellite_orbit("bad", BodyId::Mars, Some(make_elements(Convention::GeocentricTtScaled)), None, None).is_err());
+        assert!(scenario.set_gm_binding(make_binding(499, Convention::GeocentricTtScaled)).is_err());
+        scenario.add_satellite_orbit("earth-orbiter", BodyId::Earth, Some(make_elements(Convention::GeocentricTtScaled)), None, None).unwrap();
+        assert!(scenario.set_gm_binding(make_binding(399, Convention::BarycentricTdbScaled)).is_err());
+        assert!(scenario.gm_bindings.is_empty());
+        scenario.set_gm_binding(make_binding(399, Convention::GeocentricTtScaled)).unwrap();
+        let encoded = scenario.to_json_bytes().unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(saved["schemaVersion"], 10);
+        assert_eq!(saved["gmBindings"][0]["dynamicalConvention"], "geocentricTtScaled");
+        assert!(Scenario::from_json_bytes(&encoded).is_ok());
+        let mut bad = saved.clone();
+        bad["gmBindings"][0]["dynamicalConvention"] = serde_json::json!("barycentricTdbScaled");
+        assert!(Scenario::from_json_bytes(&serde_json::to_vec(&bad).unwrap()).is_err());
+        bad["gmBindings"][0]["dynamicalConvention"] = serde_json::json!("unknown");
+        assert!(Scenario::from_json_bytes(&serde_json::to_vec(&bad).unwrap()).is_err());
+        bad["gmBindings"][0].as_object_mut().unwrap().remove("dynamicalConvention");
+        assert!(Scenario::from_json_bytes(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+
+    #[test]
+    fn all_prior_schemas_are_rejected_without_modifying_input_bytes() {
+        let scenario = super::Scenario::sample();
+        let original: serde_json::Value = serde_json::from_slice(&scenario.to_json_bytes().unwrap()).unwrap();
+        for version in 1..=9 {
+            let mut value = original.clone();
+            value["schemaVersion"] = serde_json::json!(version);
+            let bytes = serde_json::to_vec(&value).unwrap();
+            let before = bytes.clone();
+            assert!(matches!(super::Scenario::from_json_bytes(&bytes), Err(super::ScenarioError::UnsupportedSchema(v)) if v == version));
+            assert_eq!(bytes, before);
+        }
+    }
+    #[test]
     fn schema_8_is_rejected_without_compatibility_migration() {
         let scenario = super::Scenario::sample();
         let mut value: serde_json::Value = serde_json::from_slice(&scenario.to_json_bytes().unwrap()).unwrap();
@@ -2203,6 +2310,7 @@ mod tests {
         for (index, id) in [399, 301, 499, 599].into_iter().enumerate() {
             scenario
                 .set_gm_binding(super::GmBinding {
+                    dynamical_convention: super::DynamicalConvention::BarycentricTdbScaled,
                     naif_id: id,
                     path: format!("pck-{index}.tpc"),
                     sha256: "0".repeat(64),
@@ -2214,6 +2322,7 @@ mod tests {
         }
         let before = scenario.gm_bindings.clone();
         let fifth = super::GmBinding {
+            dynamical_convention: super::DynamicalConvention::BarycentricTdbScaled,
             naif_id: 699,
             path: "fifth.tpc".into(),
             sha256: "0".repeat(64),
@@ -2228,6 +2337,7 @@ mod tests {
     #[test]
     fn elliptical_elements_start_at_the_specified_true_anomaly() {
         let elements = super::OrbitElements {
+            dynamical_convention: super::DynamicalConvention::GeocentricTtScaled,
             epoch_tai: 0.0,
             frame: super::ElementFrame::Icrf,
             semi_major_axis_km: 8_000.0,
@@ -2393,7 +2503,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":9"));
+        assert!(text.contains("\"schemaVersion\":10"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -2481,7 +2591,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":9", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":10", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -2832,7 +2942,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":9"));
+        assert!(text.contains("\"schemaVersion\":10"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -2987,7 +3097,7 @@ mod m4_tests {
         let scenario = scenario_with_all();
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":9"));
+        assert!(text.contains("\"schemaVersion\":10"));
         assert!(text.contains("\"fov\":{"));
         assert!(text.contains("\"boresight\":{"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3155,7 +3265,7 @@ mod m5_tests {
         scenario.access = AccessSettings { step_seconds: 10.0, tolerance_seconds: 0.5 };
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":9"));
+        assert!(text.contains("\"schemaVersion\":10"));
         assert!(text.contains("\"access\":{"));
         assert!(text.contains("\"stepSeconds\":10.0"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3208,6 +3318,7 @@ mod body_tests {
     fn non_earth_objects_round_trip_and_report_global_state() {
         let mut scenario = Scenario::sample();
         let elements = OrbitElements {
+            dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
             epoch_tai: 0.0,
             frame: ElementFrame::Icrf,
             semi_major_axis_km: 8_000.0,
@@ -3228,7 +3339,7 @@ mod body_tests {
 
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":9"));
+        assert!(text.contains("\"schemaVersion\":10"));
         assert!(text.contains("\"body\":\"mars\""));
         assert!(text.contains("\"orbitSource\""));
         let loaded = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3281,6 +3392,7 @@ mod body_tests {
         assert!((fixed.position - expected).norm() < 1e-9);
 
         let elements = OrbitElements {
+            dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
             epoch_tai: 0.0,
             frame: ElementFrame::Icrf,
             semi_major_axis_km: 8_000.0,

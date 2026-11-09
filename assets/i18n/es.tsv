@@ -297,3 +297,21 @@
 	Use the manual SPK fields and expected SHA-256	Use los campos SPK manuales y el SHA-256 esperado
 	Verified SPK path	Ruta SPK verificada
 	The path may later point to changed content	La ruta podría apuntar más tarde a contenido modificado
+
+	Dynamical convention	Convención dinámica
+	Choose a dynamical convention	Seleccione una convención dinámica
+	TT time and TT-scaled geocentric coordinates/GM (Earth only)	Tiempo TT y coordenadas/GM geocéntricos escalados en TT (solo Tierra)
+	TDB time and TDB-scaled barycentric coordinates/GM	Tiempo TDB y coordenadas/GM baricéntricos escalados en TDB
+	User-declared convention; source authority is not verified	Convención declarada por el usuario; autoridad de la fuente no verificada
+	Full GCRS/BCRS relativistic conversion is not implemented	La conversión relativista completa GCRS/BCRS no está implementada
+	TDB element states and trajectories are currently unavailable	Los estados y las trayectorias de elementos TDB no están disponibles actualmente
+	TT dynamical convention requires an Earth host	La convención TT requiere la Tierra como cuerpo central
+	Kernel path	Ruta del núcleo
+	Kernel load origin	Origen de carga del núcleo
+	Managed catalog	Catálogo gestionado
+	Coordinate convention	Convención de coordenadas
+	Velocity time scale	Escala temporal de la velocidad
+	No contributing kernels	Ningún núcleo contribuyente
+	Kernel source metadata unavailable	Metadatos del origen del núcleo no disponibles
+	Unverified	No verificado
+	SPK mission object export unavailable until coordinate-scale-aware states are implemented	La exportación de objetos de misión SPK requiere estados que distingan la escala de coordenadas

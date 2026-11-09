@@ -23,7 +23,7 @@ use stkcraft_render::{
     render_png,
 };
 use stkcraft_scenario::{
-    BodyId, Boresight, LengthUnit, ObjectKind, ObjectRef, OrbitElements, Propagator, Scenario, SensorFov, TimeFormat, body_slug,
+    BodyId, Boresight, DynamicalConvention, LengthUnit, ObjectKind, ObjectRef, OrbitElements, Propagator, Scenario, SensorFov, TimeFormat, body_slug,
 };
 use stkcraft_time::{format_iso8601, format_julian_date, format_mjd, format_utc, format_utcg};
 
@@ -396,6 +396,7 @@ pub struct ScenarioEditDraft {
 
 #[derive(Clone, Debug, Default)]
 pub struct ElementDraft {
+    dynamical_convention: Option<DynamicalConvention>,
     epoch_tai: String,
     sma_km: String,
     ecc: String,
@@ -409,6 +410,7 @@ impl ElementDraft {
     fn from_elements(elements: Option<OrbitElements>) -> Self {
         elements
             .map(|e| Self {
+                dynamical_convention: Some(e.dynamical_convention),
                 epoch_tai: e.epoch_tai.to_string(),
                 sma_km: e.semi_major_axis_km.to_string(),
                 ecc: e.eccentricity.to_string(),
@@ -428,6 +430,7 @@ impl ElementDraft {
                 .ok_or_else(|| format!("{}: {}", language.t(field), language.t("Enter a number")))
         };
         let elements = OrbitElements {
+            dynamical_convention: self.dynamical_convention.ok_or_else(|| language.t("Choose a dynamical convention").to_string())?,
             epoch_tai: number(&self.epoch_tai, "Epoch: TAI seconds since 2000-01-01T00:00:00 UTC")?,
             frame: stkcraft_scenario::ElementFrame::Icrf,
             semi_major_axis_km: number(&self.sma_km, "Semi-major axis")?,
@@ -446,10 +449,18 @@ impl ElementDraft {
         elements.validate().map_err(|_| language.t("Invalid value").to_string())?;
         Ok(elements)
     }
+    fn parse_for_body(&self, language: Language, body: BodyId) -> Result<OrbitElements, String> {
+        let elements = self.parse(language)?;
+        if elements.dynamical_convention == DynamicalConvention::GeocentricTtScaled && body != BodyId::Earth {
+            return Err(language.t("TT dynamical convention requires an Earth host").to_string());
+        }
+        Ok(elements)
+    }
     fn draw(&mut self, ui: &mut egui::Ui, language: Language, id: &str, gm_bound: bool) {
         ui.label(language.t("Epoch: TAI seconds since 2000-01-01T00:00:00 UTC"));
         ui.text_edit_singleline(&mut self.epoch_tai);
         ui.label(format!("{}: ICRF", language.t("Frame")));
+        draw_dynamical_convention(ui, language, (id, "elements-convention"), &mut self.dynamical_convention);
         ui.label(language.t(if gm_bound {
             "GM source bound; interactive view uses a PCK snapshot"
         } else {
@@ -469,6 +480,29 @@ impl ElementDraft {
                 ui.end_row();
             }
         });
+    }
+}
+
+fn draw_dynamical_convention(
+    ui: &mut egui::Ui,
+    language: Language,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    selection: &mut Option<DynamicalConvention>,
+) {
+    let label = |value| match value {
+        DynamicalConvention::GeocentricTtScaled => "TT time and TT-scaled geocentric coordinates/GM (Earth only)",
+        DynamicalConvention::BarycentricTdbScaled => "TDB time and TDB-scaled barycentric coordinates/GM",
+    };
+    ui.label(language.t("Dynamical convention"));
+    egui::ComboBox::from_id_salt(id).selected_text(language.t(selection.map_or("Choose a dynamical convention", label))).show_ui(ui, |ui| {
+        for value in [DynamicalConvention::GeocentricTtScaled, DynamicalConvention::BarycentricTdbScaled] {
+            ui.selectable_value(selection, Some(value), language.t(label(value)));
+        }
+    });
+    ui.label(language.t("User-declared convention; source authority is not verified"));
+    ui.label(language.t("Full GCRS/BCRS relativistic conversion is not implemented"));
+    if *selection == Some(DynamicalConvention::BarycentricTdbScaled) {
+        ui.label(language.t("TDB element states and trajectories are currently unavailable"));
     }
 }
 
@@ -787,6 +821,7 @@ pub struct StkApp {
     kernel_center: i32,
     kernel_gm_body: i32,
     kernel_gm_sha256: String,
+    kernel_gm_convention: Option<DynamicalConvention>,
     kernel_et: f64,
     language: Language,
     palette_open: bool,
@@ -922,6 +957,7 @@ impl StkApp {
             kernel_center: 0,
             kernel_gm_body: 399,
             kernel_gm_sha256: String::new(),
+            kernel_gm_convention: None,
             kernel_et: 0.0,
             language: Language::from_env(),
             palette_open: false,
@@ -1510,6 +1546,14 @@ impl StkApp {
             );
             return;
         }
+        if scenario.satellites.iter().any(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Spk(_))) {
+            self.status = format!(
+                "{}: {}",
+                self.language.t("Export PNG"),
+                self.language.t("SPK mission object export unavailable until coordinate-scale-aware states are implemented")
+            );
+            return;
+        }
         options.label_avoidance = true;
         options.map_body = Some(self.central_body.body_id().to_string());
         options.body_trajectories = self.body_trajectories.clone();
@@ -1877,23 +1921,68 @@ impl StkApp {
         match engine.execute("kernel.state", &params) {
             Ok(result) => {
                 let number = |key: &str| result.get(key).and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+                let Some(sources) = result.get("kernels").and_then(serde_json::Value::as_array) else {
+                    self.kernel_state_text.clear();
+                    self.kernel_status = self.language.t("Kernel source metadata unavailable").to_string();
+                    return;
+                };
+                let mut source_text = Vec::with_capacity(sources.len());
+                for source in sources {
+                    let Some((path, hash, origin)) = source
+                        .get("path")
+                        .and_then(serde_json::Value::as_str)
+                        .zip(source.get("sha256").and_then(serde_json::Value::as_str))
+                        .zip(source.get("loadOrigin").and_then(serde_json::Value::as_str))
+                        .map(|((path, hash), origin)| (path, hash, origin))
+                    else {
+                        self.kernel_state_text.clear();
+                        self.kernel_status = self.language.t("Kernel source metadata unavailable").to_string();
+                        return;
+                    };
+                    let origin_label = match origin {
+                        "user-supplied" => self.language.t("User-supplied source"),
+                        "managed-catalog" => self.language.t("Managed catalog"),
+                        _ => origin,
+                    };
+                    source_text.push(format!(
+                        "{}: {path}\nSHA-256: {hash}\n{}: {origin_label} ({origin})",
+                        self.language.t("Kernel path"),
+                        self.language.t("Kernel load origin")
+                    ));
+                }
+                let Some((coordinate_convention, velocity_scale)) = result
+                    .get("coordinateConvention")
+                    .and_then(serde_json::Value::as_str)
+                    .zip(result.get("velocityTimeScale").and_then(serde_json::Value::as_str))
+                else {
+                    self.kernel_state_text.clear();
+                    self.kernel_status = self.language.t("Kernel source metadata unavailable").to_string();
+                    return;
+                };
+                let sources = if source_text.is_empty() { self.language.t("No contributing kernels").to_string() } else { source_text.join("\n") };
+                let coordinate_label = if coordinate_convention == "unverified" {
+                    format!("{} ({coordinate_convention})", self.language.t("Unverified"))
+                } else {
+                    coordinate_convention.to_string()
+                };
                 self.kernel_state_text = format!(
-                    "target {} center {} et {:.3}\nframe {} kernel {}\nx {:.6} y {:.6} z {:.6} km\nvx {:.9} vy {:.9} vz {:.9} km/s",
+                    "target {} center {} et {:.3}\nframe {}\nx {:.6} y {:.6} z {:.6} km\nvx {:.9} vy {:.9} vz {:.9} km/s\n{}: {}\n{}: {}\n{}\n{}",
                     result.get("target").and_then(serde_json::Value::as_i64).unwrap_or(0),
                     result.get("center").and_then(serde_json::Value::as_i64).unwrap_or(0),
                     number("et"),
                     result.get("frame").and_then(serde_json::Value::as_i64).unwrap_or(0),
-                    result
-                        .get("kernels")
-                        .and_then(serde_json::Value::as_array)
-                        .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect::<Vec<_>>().join(", "))
-                        .unwrap_or_default(),
                     number("x"),
                     number("y"),
                     number("z"),
                     number("vx"),
                     number("vy"),
-                    number("vz")
+                    number("vz"),
+                    self.language.t("Coordinate convention"),
+                    coordinate_label,
+                    self.language.t("Velocity time scale"),
+                    velocity_scale,
+                    sources,
+                    self.language.t("SHA-256 confirms content identity, not the source's authority")
                 );
                 self.kernel_status = self.language.t("Kernel state: ok").to_string();
             }
@@ -1905,7 +1994,15 @@ impl StkApp {
     }
 
     fn bind_kernel_gm(&mut self) {
-        let params = serde_json::json!({"body": self.kernel_gm_body, "path": self.kernel_path, "sha256": self.kernel_gm_sha256});
+        let Some(convention) = self.kernel_gm_convention else {
+            self.kernel_status = self.language.t("Choose a dynamical convention").to_string();
+            return;
+        };
+        if convention == DynamicalConvention::GeocentricTtScaled && self.kernel_gm_body != 399 {
+            self.kernel_status = self.language.t("TT dynamical convention requires an Earth host").to_string();
+            return;
+        }
+        let params = serde_json::json!({"body": self.kernel_gm_body, "path": self.kernel_path, "sha256": self.kernel_gm_sha256, "dynamicalConvention": convention});
         let Ok(mut engine) = self.engine.lock() else { return };
         match engine.execute("kernel.bind_gm", &params) {
             Ok(result) => {
@@ -2010,6 +2107,7 @@ impl StkApp {
             ui.label("SHA-256");
             ui.add(egui::TextEdit::singleline(&mut self.kernel_gm_sha256).desired_width(300.0));
         });
+        draw_dynamical_convention(ui, self.language, "gm-convention", &mut self.kernel_gm_convention);
         ui.horizontal(|ui| {
             ui.label(self.language.t("Host NAIF ID"));
             ui.add(egui::DragValue::new(&mut self.kernel_gm_body).range(-1_000_000..=1_000_000));
@@ -2030,7 +2128,7 @@ impl StkApp {
                 self.query_kernel();
             }
         });
-        ui.add(egui::TextEdit::multiline(&mut self.kernel_state_text).desired_rows(4).desired_width(f32::INFINITY).interactive(false));
+        ui.add(egui::TextEdit::multiline(&mut self.kernel_state_text).desired_rows(8).desired_width(f32::INFINITY).interactive(false));
     }
 
     fn filtered_commands(&self) -> Vec<(String, String, String)> {
@@ -2959,7 +3057,7 @@ impl StkApp {
                 ("object.create.satellite", json!({"name": dialog.name, "body": body_slug(dialog.body), "spkTarget": spk_target}))
             }
             CreateKind::Satellite => {
-                let elements = match dialog.elements.parse(self.language) {
+                let elements = match dialog.elements.parse_for_body(self.language, dialog.body) {
                     Ok(elements) => elements,
                     Err(error) => {
                         self.status = format!("{}: {error}", self.language.t("Create object"));
@@ -3130,7 +3228,7 @@ impl StkApp {
             };
             params["spkTarget"] = json!(spk_target);
         } else {
-            let elements = match draft.elements.parse(self.language) {
+            let elements = match draft.elements.parse_for_body(self.language, draft.body) {
                 Ok(elements) => elements,
                 Err(error) => {
                     let mut draft = draft;
@@ -5885,6 +5983,7 @@ mod tests {
                 "Probe",
                 stkcraft_scenario::BodyId::Mars,
                 Some(stkcraft_scenario::OrbitElements {
+                    dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
                     epoch_tai: epoch,
                     frame: stkcraft_scenario::ElementFrame::Icrf,
                     semi_major_axis_km: 4000.0,
@@ -5905,6 +6004,29 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[test]
+    fn interactive_export_rejects_spk_satellite_and_sensor_without_overwriting() {
+        let mut engine = engine_with_objects();
+        let scenario = engine.scenario.as_mut().unwrap();
+        scenario.add_satellite_orbit("SPK-PROBE", BodyId::Earth, None, Some(42), None).unwrap();
+        scenario.add_sensor("SPK-SENSOR", "SPK-PROBE", 30.0, 45.0, 10.0, None).unwrap();
+        let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+        app.language = Language::En;
+        let path = std::env::temp_dir().join(format!("stkcraft-spk-export-{}.png", std::process::id()));
+        let original = b"existing image contents";
+        std::fs::write(&path, original).unwrap();
+        for view in [View::Globe, View::SolarSystem, View::Map, View::Orbit2d] {
+            app.view = view;
+            app.export_png_to(&path.to_string_lossy(), 320, 200);
+            assert!(std::fs::read(&path).unwrap() == original, "{view:?} overwrote an existing file");
+            assert!(
+                app.status.contains("SPK mission object export unavailable until coordinate-scale-aware states are implemented"),
+                "{view:?}: {}",
+                app.status
+            );
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn verified_element_orbit_appears_after_background_validation() {
@@ -5914,8 +6036,9 @@ mod tests {
         scenario
             .add_satellite_orbit(
                 "Probe",
-                stkcraft_scenario::BodyId::Mars,
+                stkcraft_scenario::BodyId::Earth,
                 Some(stkcraft_scenario::OrbitElements {
+                    dynamical_convention: DynamicalConvention::GeocentricTtScaled,
                     epoch_tai: epoch,
                     frame: stkcraft_scenario::ElementFrame::Icrf,
                     semi_major_axis_km: 4000.0,
@@ -5930,12 +6053,12 @@ mod tests {
             )
             .unwrap();
         let path = std::env::temp_dir().join(format!("stkcraft-ui-gm-{}.tpc", std::process::id()));
-        std::fs::write(&path, b"KPL/PCK\n\\begindata\nBODY499_GM = 4000\n").unwrap();
+        std::fs::write(&path, b"KPL/PCK\n\\begindata\nBODY399_GM = 4000\n").unwrap();
         engine
             .execute(
                 "kernel.bind_gm",
-                &serde_json::json!({"body":499,"path":path,
-            "sha256":"4094f625fbb0b86fc43cd8f8436666dcbc435d11ede14c7923552c7ee1cd17ac"}),
+                &serde_json::json!({"body":399,"path":path,
+            "sha256":"7688ef7b857c3e97aa5f75fa191ca215279d5c85b947a122f61cb480a2c0ad51","dynamicalConvention":"geocentricTtScaled"}),
             )
             .unwrap();
         let shared = Arc::new(Mutex::new(engine));
@@ -5951,7 +6074,7 @@ mod tests {
             if let Ok(world) = app.world_for_view(&engine) {
                 visible = world.objects.iter().any(|object| object.id == "Probe")
                     && world.paths.iter().any(|path| path.object_id.as_deref() == Some("Probe"))
-                    && stkcraft_render::orbit2d::build(&world, "mars", 800, 400, 1.0)
+                    && stkcraft_render::orbit2d::build(&world, "earth", 800, 400, 1.0)
                         .is_ok_and(|scene| scene.labels.iter().any(|label| label.text == "Probe"));
             }
             if visible {
@@ -6068,6 +6191,29 @@ mod tests {
         assert_eq!(app.kernel_status, app.language.t("Use the manual SPK fields and expected SHA-256"));
         assert_eq!(shared.lock().unwrap().kernel_generation(), 1);
         assert!(app.kernel_state_text.is_empty());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn kernel_state_panel_displays_actual_source_and_scale_metadata() {
+        const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let managed = manual_spk_fixture("query-unused-managed");
+        let prepared = Engine::prepare_verified_spk(&managed, HASH).unwrap();
+        shared.lock().unwrap().install_verified_spk(prepared).unwrap();
+        let path = manual_spk_fixture("query-source");
+        shared.lock().unwrap().execute("kernel.load", &json!({"path":path,"sha256":HASH})).unwrap();
+        let mut app = StkApp::new(shared);
+        app.language = Language::En;
+        app.kernel_target = 42;
+        app.kernel_center = 0;
+        app.query_kernel();
+        assert!(app.kernel_state_text.contains("query-source"), "{}", app.kernel_state_text);
+        assert!(app.kernel_state_text.contains(HASH), "{}", app.kernel_state_text);
+        assert!(app.kernel_state_text.contains("user-supplied"), "{}", app.kernel_state_text);
+        assert!(app.kernel_state_text.contains("TDB"), "{}", app.kernel_state_text);
+        assert!(app.kernel_state_text.contains("unverified"), "{}", app.kernel_state_text);
+        assert!(!app.kernel_state_text.contains("query-unused-managed"), "{}", app.kernel_state_text);
     }
 
     #[test]
@@ -6205,6 +6351,15 @@ mod tests {
             "Use the manual SPK fields and expected SHA-256",
             "Verified SPK path",
             "The path may later point to changed content",
+            "Kernel path",
+            "Kernel load origin",
+            "Managed catalog",
+            "Coordinate convention",
+            "Velocity time scale",
+            "No contributing kernels",
+            "Kernel source metadata unavailable",
+            "Unverified",
+            "SPK mission object export unavailable until coordinate-scale-aware states are implemented",
         ];
         for language in ["en", "zh", "ko", "ja", "de", "es", "fr", "ru"] {
             let text = std::fs::read_to_string(root.join(format!("{language}.tsv"))).unwrap();
@@ -6216,6 +6371,38 @@ mod tests {
                         let _context = cols.next()?;
                         let source = cols.next()?;
                         let translated = cols.next()?;
+                        (source == key).then_some(translated)
+                    })
+                    .collect();
+                assert_eq!(values.len(), 1, "{language}: missing or duplicate {key}");
+                assert!(!values[0].trim().is_empty(), "{language}: empty {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn dynamical_convention_messages_exist_in_all_external_language_catalogs() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/i18n");
+        let keys = [
+            "Dynamical convention",
+            "Choose a dynamical convention",
+            "TT time and TT-scaled geocentric coordinates/GM (Earth only)",
+            "TDB time and TDB-scaled barycentric coordinates/GM",
+            "User-declared convention; source authority is not verified",
+            "Full GCRS/BCRS relativistic conversion is not implemented",
+            "TDB element states and trajectories are currently unavailable",
+            "TT dynamical convention requires an Earth host",
+        ];
+        for language in ["en", "zh", "ko", "ja", "de", "es", "fr", "ru"] {
+            let text = std::fs::read_to_string(root.join(format!("{language}.tsv"))).unwrap();
+            for key in keys {
+                let values: Vec<_> = text
+                    .lines()
+                    .filter_map(|line| {
+                        let mut columns = line.split('\t');
+                        let _context = columns.next()?;
+                        let source = columns.next()?;
+                        let translated = columns.next()?;
                         (source == key).then_some(translated)
                     })
                     .collect();
@@ -6408,6 +6595,7 @@ Orbit determination reference text",
             body: BodyId::Mars,
             use_tle: false,
             elements: ElementDraft {
+                dynamical_convention: Some(DynamicalConvention::BarycentricTdbScaled),
                 epoch_tai: "0".into(),
                 sma_km: "5000".into(),
                 ecc: "0.01".into(),
@@ -6458,6 +6646,7 @@ Orbit determination reference text",
             body: BodyId::Mars,
             use_tle: false,
             elements: ElementDraft {
+                dynamical_convention: Some(DynamicalConvention::BarycentricTdbScaled),
                 epoch_tai: "0".into(),
                 sma_km: "5000".into(),
                 ecc: "0.01".into(),
@@ -6493,6 +6682,7 @@ Orbit determination reference text",
     #[test]
     fn element_draft_requires_each_field_and_preserves_explicit_zeros() {
         let complete = ElementDraft {
+            dynamical_convention: Some(DynamicalConvention::BarycentricTdbScaled),
             epoch_tai: "0".into(),
             sma_km: "5000".into(),
             ecc: "0".into(),
@@ -6515,6 +6705,54 @@ Orbit determination reference text",
             }
             assert!(draft.parse(Language::En).is_err(), "field {missing} must be entered");
         }
+    }
+
+    #[test]
+    fn explicit_dynamical_convention_is_required_for_elements_and_gm_binding() {
+        let mut draft = ElementDraft {
+            epoch_tai: "0".into(),
+            sma_km: "7000".into(),
+            ecc: "0".into(),
+            inc_deg: "0".into(),
+            raan_deg: "0".into(),
+            argp_deg: "0".into(),
+            ta_deg: "0".into(),
+            ..ElementDraft::default()
+        };
+        assert!(draft.parse(Language::En).unwrap_err().contains("dynamical convention"));
+        draft.dynamical_convention = Some(DynamicalConvention::GeocentricTtScaled);
+        assert!(draft.parse_for_body(Language::En, BodyId::Mars).is_err());
+        let elements = draft.parse_for_body(Language::En, BodyId::Earth).unwrap();
+        assert_eq!(ElementDraft::from_elements(Some(elements)).dynamical_convention, draft.dynamical_convention);
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.language = Language::En;
+        let before = shared.lock().unwrap().scenario.as_ref().unwrap().gm_bindings.clone();
+        app.bind_kernel_gm();
+        assert!(app.kernel_status.contains("dynamical convention"));
+        assert_eq!(shared.lock().unwrap().scenario.as_ref().unwrap().gm_bindings, before);
+        app.kernel_gm_body = 499;
+        app.kernel_gm_convention = Some(DynamicalConvention::GeocentricTtScaled);
+        app.bind_kernel_gm();
+        assert!(app.kernel_status.contains("Earth host"));
+        assert_eq!(shared.lock().unwrap().scenario.as_ref().unwrap().gm_bindings, before);
+    }
+
+    #[test]
+    fn gm_binding_sends_the_users_explicit_convention() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let path = std::env::temp_dir().join(format!("stkcraft-ui-explicit-gm-{}.tpc", std::process::id()));
+        let bytes = b"KPL/PCK\n\\begindata\nBODY499_GM = 4000\n";
+        std::fs::write(&path, bytes).unwrap();
+        app.kernel_path = path.to_string_lossy().into_owned();
+        app.kernel_gm_body = 499;
+        app.kernel_gm_sha256 = "4094f625fbb0b86fc43cd8f8436666dcbc435d11ede14c7923552c7ee1cd17ac".into();
+        app.kernel_gm_convention = Some(DynamicalConvention::BarycentricTdbScaled);
+        app.bind_kernel_gm();
+        let engine = shared.lock().unwrap();
+        let binding = engine.scenario.as_ref().unwrap().gm_bindings.iter().find(|binding| binding.naif_id == 499).unwrap();
+        assert_eq!(binding.dynamical_convention, DynamicalConvention::BarycentricTdbScaled);
     }
 
     #[test]

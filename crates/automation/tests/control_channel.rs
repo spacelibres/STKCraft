@@ -148,6 +148,34 @@ fn scenario_sample_state_and_screenshot() {
 }
 
 #[test]
+fn screenshot_rejects_spk_satellites_and_sensors_without_overwriting() {
+    for with_sensor in [false, true] {
+        let harness = start();
+        let mut client = Client::open(harness.server.port);
+        assert_eq!(client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null))["ok"], true);
+        let created =
+            client.send(&authed(&harness.token, 2, "object.create.satellite", json!({"name":"SPK-PROBE", "body":"earth", "spkTarget":-42})));
+        assert_eq!(created["ok"], true, "{created}");
+        if with_sensor {
+            let sensor = client.send(&authed(
+                &harness.token,
+                3,
+                "object.create.sensor",
+                json!({"name":"SPK-SENSOR", "parent":"SPK-PROBE", "halfAngleDeg":10.0, "azDeg":0.0, "elDeg":0.0}),
+            ));
+            assert_eq!(sensor["ok"], true, "{sensor}");
+        }
+        let shot = harness.dir.join("existing.png");
+        std::fs::write(&shot, b"existing content").unwrap();
+        let result = client.send(&authed(&harness.token, 4, "ui.screenshot", json!({"path":shot, "width":320, "height":200})));
+        assert_eq!(result["ok"], false, "{result}");
+        assert_eq!(result["error"]["code"], "screenshot_failed");
+        assert!(result["error"]["message"].as_str().unwrap().contains("SPK"));
+        assert_eq!(std::fs::read(&shot).unwrap(), b"existing content");
+    }
+}
+
+#[test]
 fn bad_json_empty_and_oversized_lines_do_not_crash() {
     let harness = start();
     let mut client = Client::open(harness.server.port);
@@ -393,12 +421,12 @@ fn m4_v5_save_load_roundtrip_and_policy() {
     let saved = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text})));
     assert_eq!(saved.get("ok").and_then(Value::as_bool), Some(true), "save: {saved}");
     let saved_result = saved.get("result").expect("save result");
-    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(10));
     assert_eq!(saved_result.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert!(saved_result.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(10));
     assert_eq!(document.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert_eq!(document.get("display").and_then(|d| d.get("lengthUnit")).and_then(Value::as_str), Some("mi"));
     assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(5));
@@ -600,7 +628,7 @@ fn m2_body_frame_eop_and_object_state() {
 }
 
 #[test]
-fn schema_v9_roundtrip_and_legacy_rejection_preserves_files() {
+fn schema_v10_roundtrip_and_legacy_rejection_preserves_files() {
     let harness = start();
     let path = harness.dir.join("m2.stkcraft");
     let path_text = path.to_string_lossy().to_string();
@@ -615,13 +643,13 @@ fn schema_v9_roundtrip_and_legacy_rejection_preserves_files() {
     let response = client.send(&authed(&harness.token, 5, "scenario.save", json!({"path": path_text})));
 
     let saved = payload(&response).clone();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
     assert_eq!(saved.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(saved.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(saved.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(10));
     assert_eq!(document.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(document.get("displayFrame").and_then(Value::as_str), Some("ecef"));
 
@@ -633,14 +661,43 @@ fn schema_v9_roundtrip_and_legacy_rejection_preserves_files() {
     assert_eq!(loaded.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(loaded.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
-    for version in 1..=7 {
+    for version in 1..=9 {
         let path = harness.dir.join(format!("legacy-{version}.stkcraft"));
-        let bytes = serde_json::to_vec(&json!({"schemaVersion":version})).unwrap();
+        let mut legacy = if version == 9 { document.clone() } else { json!({}) };
+        legacy["schemaVersion"] = json!(version);
+        let bytes = serde_json::to_vec(&legacy).unwrap();
         std::fs::write(&path, &bytes).unwrap();
         let response = client.send(&authed(&harness.token, 9 + version, "scenario.load", json!({"path":path.to_string_lossy()})));
         assert_eq!(response.get("error").and_then(|error| error.get("code")).and_then(Value::as_str), Some("command_failed"));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
+}
+
+#[test]
+fn element_and_gm_commands_require_explicit_dynamical_convention() {
+    let harness = start();
+    let mut client = Client::open(harness.server.port);
+    client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
+    let path = harness.dir.join("earth-gm.tpc");
+    std::fs::write(&path, b"KPL/PCK\n\\begindata\nBODY399_GM = 400000\n").unwrap();
+    let mut gm = json!({"body":399,"path":path,"sha256":"f12046bf3079da01a213d6b6e050a114088fbe1436971beb7b4762dde4883f7d"});
+    let rejected = client.send(&authed(&harness.token, 2, "kernel.bind_gm", gm.clone()));
+    assert_eq!(rejected["ok"], false);
+    assert!(rejected["error"]["message"].as_str().unwrap().contains("dynamicalConvention"));
+    gm["dynamicalConvention"] = json!("geocentricTtScaled");
+    assert_eq!(client.send(&authed(&harness.token, 3, "kernel.bind_gm", gm))["ok"], true);
+
+    let mut satellite = json!({"name":"EARTH-ELEMENT", "body":"earth", "orbit":{
+        "epochTai":0.0, "frame":"icrf", "semiMajorAxisKm":7000.0, "eccentricity":0.0,
+        "inclinationDeg":0.0, "raanDeg":0.0, "argPerigeeDeg":0.0, "trueAnomalyDeg":0.0
+    }});
+    let rejected = client.send(&authed(&harness.token, 4, "object.create.satellite", satellite.clone()));
+    assert_eq!(rejected["ok"], false);
+    assert!(rejected["error"]["message"].as_str().unwrap().contains("dynamicalConvention"));
+    satellite["orbit"]["dynamicalConvention"] = json!("geocentricTtScaled");
+    let accepted = client.send(&authed(&harness.token, 5, "object.create.satellite", satellite));
+    assert_eq!(accepted["ok"], true, "{accepted}");
+    assert_eq!(accepted["result"]["elements"]["dynamicalConvention"], "geocentricTtScaled");
 }
 
 #[test]
@@ -932,10 +989,10 @@ fn m4_v5_sensor_save_load_roundtrip() {
 
     let response = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(10));
     let objects = document.get("objects").and_then(Value::as_array).expect("objects");
     let sensor = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("SENSOR")).expect("saved sensor");
     assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
@@ -1121,9 +1178,9 @@ fn m5_v6_access_settings_save_load() {
 
     let response = client.send(&authed(&harness.token, 4, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(10));
     assert_eq!(document.get("access").and_then(|a| a.get("stepSeconds")).and_then(Value::as_f64), Some(15.0));
     assert_eq!(document.get("access").and_then(|a| a.get("toleranceSeconds")).and_then(Value::as_f64), Some(0.25));
 

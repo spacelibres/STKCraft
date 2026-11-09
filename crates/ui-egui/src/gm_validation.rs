@@ -23,6 +23,7 @@ mod tests {
         let satellite = scenario.satellites.first_mut().unwrap();
         satellite.body = BodyId::Mars;
         satellite.orbit_source = OrbitSource::Elements(OrbitElements {
+            dynamical_convention: stkcraft_scenario::DynamicalConvention::BarycentricTdbScaled,
             epoch_tai: scenario.epoch.0,
             frame: ElementFrame::Icrf,
             semi_major_axis_km: 4000.0,
@@ -34,6 +35,7 @@ mod tests {
         });
         scenario
             .set_gm_binding(stkcraft_scenario::GmBinding {
+                dynamical_convention: stkcraft_scenario::DynamicalConvention::BarycentricTdbScaled,
                 naif_id: 499,
                 path: "missing.tpc".into(),
                 sha256: "0".repeat(64),
@@ -65,6 +67,7 @@ mod tests {
         let scenario = engine.scenario.as_mut().unwrap();
         scenario
             .set_gm_binding(stkcraft_scenario::GmBinding {
+                dynamical_convention: stkcraft_scenario::DynamicalConvention::BarycentricTdbScaled,
                 naif_id: 499,
                 path: "missing.tpc".into(),
                 sha256: "0".repeat(64),

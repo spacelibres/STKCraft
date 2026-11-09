@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.46] - 2026-11-09
+
+### Changes
+
+- Orbital elements and external PCK GM bindings require separate explicit user-declared dynamics conventions; missing or incompatible declarations are rejected. Project schema 10 rejects older schemas without overwriting the original file.
+- Add TDB/TAI elapsed-time conversion using the existing single-term approximation and convert velocity bases at applicable SPK state boundaries; raw SPK queries by ET retain velocities per TDB second. Paths requiring unimplemented coordinate-scale transformations report unavailable.
+
+### Validation
+
+- Use independent time-formula references, synthetic SPKs and orbit vectors to check elapsed time, velocity bases, source conventions, rejected paths and preservation of old files; run the full workspace quality gate and inspect the UI.
+
+### Limitations
+
+- TDB conversion uses a single-term approximation whose physical accuracy and valid date range have not been independently measured. A user-declared GM convention does not establish source authority. Full relativistic GCRS/BCRS conversion is not implemented. General mission states do not yet carry coordinate scale, so general state, mission views and related exports for TDB elements and SPK spacecraft are unavailable. Natural-satellite SPK navigation retains its own data path.
+- Natural-satellite tracks currently identify source paths but do not carry the hash used for every sample in view data. Solar-system and other views may still show SPK bodies together with geocentric mission objects without a completed coordinate-scale conversion or isolation; their combined precision is not verified. The architecture and reproducible provenance remain open.
+- Old-schema projects cannot be opened directly. Non-Earth access, solar illumination accuracy and other open work remain in the implementation plan.
+
 ## [0.1.45] - 2026-11-09
 
 ### Changes

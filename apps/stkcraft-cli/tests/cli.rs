@@ -134,7 +134,7 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
     assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
 
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
     assert!(saved.get("policyId").and_then(Value::as_str).is_some());
 
     let list: Value = serde_json::from_str(lines[8]).expect("list json");
@@ -196,7 +196,7 @@ fn m2_workflow_body_frame_eop_state_save_load_info() {
     assert_eq!(state.get("frame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(state.get("body").and_then(Value::as_str), Some("moon"));
     let saved: Value = serde_json::from_str(lines[5]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
     let info: Value = serde_json::from_str(lines[7]).expect("info json");
     assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("ecef"));
@@ -233,7 +233,7 @@ fn m3_workflow_propagator_state_subpoint_save_load_info() {
     assert!((-90.0..=90.0).contains(&lat));
     assert!((-180.0..=180.0).contains(&lon));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
     let info: Value = serde_json::from_str(lines[6]).expect("info json");
     assert!(
         info.get("propagators")
@@ -276,7 +276,7 @@ fn m4_workflow_sensor_facility_save_load_object_info() {
     let facility: Value = serde_json::from_str(lines[5]).expect("facility.set json");
     assert_eq!(facility.get("elevationMaskDeg").and_then(Value::as_f64), Some(15.0));
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
     let loaded: Value = serde_json::from_str(lines[8]).expect("loaded object.info json");
     assert_eq!(loaded.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(20.0));
     assert_eq!(loaded.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
@@ -309,7 +309,7 @@ fn m5_workflow_access_settings_compute_save_load() {
     assert!(access.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "access windows: {access}");
     assert!(access.get("windows").and_then(Value::as_array).map(|windows| !windows.is_empty()).unwrap_or(false));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
     let after_load: Value = serde_json::from_str(lines[6]).expect("access after load json");
     assert_eq!(after_load.get("stepSeconds").and_then(Value::as_f64), Some(30.0), "settings survive save/load");
     assert_eq!(after_load.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
@@ -1160,7 +1160,7 @@ fn kernel_trajectory_samples_segments_and_errors() {
 fn cross_body_objects_script() {
     let requests = [
         serde_json::json!({"method": "scenario.sample"}),
-        serde_json::json!({"method": "object.create.satellite", "params": {"name": "MARS-ORBITER", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai": 0.0, "frame": "icrf", "trueAnomalyDeg": 10.0}}}),
+        serde_json::json!({"method": "object.create.satellite", "params": {"name": "MARS-ORBITER", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai": 0.0, "frame": "icrf", "dynamicalConvention": "barycentricTdbScaled", "trueAnomalyDeg": 10.0}}}),
         serde_json::json!({"method": "object.create.facility", "params": {"name": "MARS-BASE", "body": "mars", "lat": 10.0, "lon": 20.0, "height": 0.5}}),
         serde_json::json!({"method": "object.list"}),
     ];
@@ -1175,6 +1175,7 @@ fn cross_body_objects_script() {
     assert_eq!(satellite.get("orbitType").and_then(Value::as_str), Some("elements"));
     assert_eq!(satellite["elements"]["epochTai"], 0.0);
     assert_eq!(satellite["elements"]["frame"], "icrf");
+    assert_eq!(satellite["elements"]["dynamicalConvention"], "barycentricTdbScaled");
     let list: Value = serde_json::from_str(lines[3]).expect("list JSON");
     assert_eq!(
         list.get("objects")
@@ -1190,7 +1191,7 @@ fn cross_body_objects_script() {
 fn satellite_set_switches_non_earth_to_earth_with_tle() {
     let requests = [
         serde_json::json!({"method": "scenario.sample"}),
-        serde_json::json!({"method": "satellite.set", "params": {"name": "ISS (ZARYA)", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai": 0.0, "frame": "icrf", "trueAnomalyDeg": 10.0}}}),
+        serde_json::json!({"method": "satellite.set", "params": {"name": "ISS (ZARYA)", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai": 0.0, "frame": "icrf", "dynamicalConvention": "barycentricTdbScaled", "trueAnomalyDeg": 10.0}}}),
         serde_json::json!({"method": "satellite.set", "params": {"name": "ISS (ZARYA)", "body": "earth", "tle1": "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999", "tle2": "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12345"}}),
     ];
     let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
@@ -1207,12 +1208,11 @@ fn satellite_set_switches_non_earth_to_earth_with_tle() {
 }
 
 #[test]
-fn object_state_origin_geocentric_and_heliocentric() {
+fn object_state_geocentric_succeeds_and_unimplemented_global_origins_fail() {
     let requests = [
         serde_json::json!({"method": "scenario.sample"}),
         serde_json::json!({"method": "object.list"}),
         serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "minutes": 0.0}}),
-        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "minutes": 0.0, "origin": "heliocentric"}}),
     ];
     let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
     let output = cli(&["run", "--script", &script]);
@@ -1220,23 +1220,20 @@ fn object_state_origin_geocentric_and_heliocentric() {
     let text = stdout(&output);
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
     let geo: Value = serde_json::from_str(lines[2]).expect("geo JSON");
-    let helio: Value = serde_json::from_str(lines[3]).expect("helio JSON");
     assert_eq!(geo.get("origin").and_then(Value::as_str), Some("geocentric"));
-    assert_eq!(helio.get("origin").and_then(Value::as_str), Some("heliocentric"));
-    let dx = helio.get("x").and_then(Value::as_f64).unwrap_or(0.0) - geo.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-    assert!(dx.abs() > 1.0, "heliocentric minus geocentric should include the Sun offset: {dx}");
-
-    let bad = [
-        serde_json::json!({"method": "scenario.sample"}),
-        serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "origin": "ssb"}}),
-    ]
-    .iter()
-    .map(|request| serde_json::to_string(request).unwrap())
-    .collect::<Vec<_>>()
-    .join("\n");
-    let failed = cli(&["run", "--script", &bad]);
-    assert!(!failed.status.success());
-    assert!(stderr(&failed).contains("line 2"), "unsupported origin line: {}", stderr(&failed));
+    for origin in ["ssb", "heliocentric"] {
+        let bad = [
+            serde_json::json!({"method": "scenario.sample"}),
+            serde_json::json!({"method": "object.state", "params": {"name": "ISS (ZARYA)", "origin": origin}}),
+        ]
+        .iter()
+        .map(|request| serde_json::to_string(request).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+        let failed = cli(&["run", "--script", &bad]);
+        assert!(!failed.status.success());
+        assert!(stderr(&failed).contains("geocentric to barycentric"), "unsupported {origin}: {}", stderr(&failed));
+    }
 }
 
 #[test]

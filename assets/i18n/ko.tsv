@@ -297,3 +297,21 @@
 	Use the manual SPK fields and expected SHA-256	수동 SPK 입력란과 예상 SHA-256을 사용하세요
 	Verified SPK path	검증된 SPK 경로
 	The path may later point to changed content	이 경로는 나중에 변경된 내용을 가리킬 수 있습니다
+
+	Dynamical convention	동역학 규약
+	Choose a dynamical convention	동역학 규약 선택
+	TT time and TT-scaled geocentric coordinates/GM (Earth only)	TT 시간 및 TT 척도 지구중심 좌표/GM (지구 전용)
+	TDB time and TDB-scaled barycentric coordinates/GM	TDB 시간 및 TDB 척도 질량중심 좌표/GM
+	User-declared convention; source authority is not verified	사용자가 선언한 규약이며 출처의 권위는 검증되지 않음
+	Full GCRS/BCRS relativistic conversion is not implemented	완전한 GCRS/BCRS 상대론적 변환은 구현되지 않음
+	TDB element states and trajectories are currently unavailable	TDB 궤도 요소의 상태와 궤적은 현재 모두 사용할 수 없음
+	TT dynamical convention requires an Earth host	TT 동역학 규약에는 지구가 중심 천체여야 함
+	Kernel path	커널 경로
+	Kernel load origin	커널 로드 출처
+	Managed catalog	관리 카탈로그
+	Coordinate convention	좌표 규약
+	Velocity time scale	속도 시간 척도
+	No contributing kernels	계산에 사용된 커널 없음
+	Kernel source metadata unavailable	커널 출처 메타데이터를 사용할 수 없음
+	Unverified	미검증
+	SPK mission object export unavailable until coordinate-scale-aware states are implemented	좌표 척도를 구분하는 상태가 구현될 때까지 SPK 임무 객체 내보내기를 사용할 수 없음

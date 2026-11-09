@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn element_track_uses_supplied_period_and_resolved_states() {
-        use stkcraft_scenario::{BodyId, ElementFrame, ObjectState, OrbitElements, OrbitSource};
+        use stkcraft_scenario::{BodyId, DynamicalConvention, ElementFrame, ObjectState, OrbitElements, OrbitSource};
         let mut scenario = Scenario::sample();
         scenario.satellites.truncate(1);
         scenario.facilities.clear();
@@ -262,6 +262,7 @@ mod tests {
         sat.orbit_source = OrbitSource::Elements(OrbitElements {
             epoch_tai: scenario.epoch.0,
             frame: ElementFrame::Icrf,
+            dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
             semi_major_axis_km: 1000.0,
             eccentricity: 0.0,
             inclination_deg: 0.0,

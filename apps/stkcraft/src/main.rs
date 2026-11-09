@@ -64,6 +64,7 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
+        stkcraft_automation::ensure_screenshot_mission_supported(&scenario).map_err(anyhow::Error::msg)?;
         let focus = args.body.as_deref().unwrap_or("earth").to_ascii_lowercase();
         let host = if focus == "solar-system" { "sun" } else { focus.as_str() };
         let mut hosts = vec![host];

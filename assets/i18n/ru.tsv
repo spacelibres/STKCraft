@@ -297,3 +297,21 @@
 	Use the manual SPK fields and expected SHA-256	Используйте поля ручного SPK и ожидаемый SHA-256
 	Verified SPK path	Проверенный путь SPK
 	The path may later point to changed content	Впоследствии путь может указывать на изменённые данные
+
+	Dynamical convention	Динамическое соглашение
+	Choose a dynamical convention	Выберите динамическое соглашение
+	TT time and TT-scaled geocentric coordinates/GM (Earth only)	Время TT и геоцентрические координаты/GM в масштабе TT (только Земля)
+	TDB time and TDB-scaled barycentric coordinates/GM	Время TDB и барицентрические координаты/GM в масштабе TDB
+	User-declared convention; source authority is not verified	Соглашение указано пользователем; авторитетность источника не проверена
+	Full GCRS/BCRS relativistic conversion is not implemented	Полное релятивистское преобразование GCRS/BCRS не реализовано
+	TDB element states and trajectories are currently unavailable	Состояния и траектории по элементам TDB сейчас недоступны
+	TT dynamical convention requires an Earth host	Соглашение TT требует Землю в качестве центрального тела
+	Kernel path	Путь к ядру
+	Kernel load origin	Источник загрузки ядра
+	Managed catalog	Управляемый каталог
+	Coordinate convention	Соглашение о координатах
+	Velocity time scale	Шкала времени скорости
+	No contributing kernels	Нет использованных ядер
+	Kernel source metadata unavailable	Метаданные источника ядра недоступны
+	Unverified	Не проверено
+	SPK mission object export unavailable until coordinate-scale-aware states are implemented	Экспорт объектов миссии SPK недоступен до реализации состояний с учётом масштаба координат

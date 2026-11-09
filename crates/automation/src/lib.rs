@@ -325,13 +325,21 @@ fn dispatch_with_spk_prepare(
     }
 }
 
-fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<(), String> {
-    if let Some(parent) = Path::new(path).parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|err| format!("cannot create screenshot directory: {err}"))?;
-        }
+/// SPK mission states and their attached sensors cannot yet be drawn with
+/// coordinate-scale-aware provenance. Refuse export rather than omit them.
+pub fn ensure_screenshot_mission_supported(scenario: &stkcraft_scenario::Scenario) -> Result<(), String> {
+    if let Some(satellite) = scenario.satellites.iter().find(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Spk(_))) {
+        return Err(format!(
+            "screenshot unavailable: SPK satellite {} and its sensors require coordinate-scale-aware mission states",
+            satellite.name
+        ));
     }
+    Ok(())
+}
+
+fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<(), String> {
     let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
+    ensure_screenshot_mission_supported(guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?)?;
     let states = guard.scene_states().map_err(|err| err.to_string())?;
     let epoch = stkcraft_engine::engine_tai(&guard).0;
     let generation = guard.kernel_generation();
@@ -358,6 +366,8 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         ..stkcraft_render::SceneOptions::new()
     };
     let scenario = guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?;
+    // Scenario objects can change while the lock is released for sampling.
+    ensure_screenshot_mission_supported(scenario)?;
     let world = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
         scenario,
         guard.minutes,
@@ -377,6 +387,11 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         }
     }
     drop(guard);
+    if let Some(parent) = Path::new(path).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|err| format!("cannot create screenshot directory: {err}"))?;
+        }
+    }
     stkcraft_render::universe::render_png(&world, &stkcraft_render::universe::Camera3d::default(), width, height, None, Path::new(path))
         .map_err(|err| err.to_string())
 }
