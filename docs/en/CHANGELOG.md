@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.43] - 2026-11-09
+
+### Changes
+
+- Integrate NAIF into the main application design: Web and standalone clients share a compute contract, local or remote Rust backends perform heavy computation, and frontends handle interaction, playback and rendering.
+- Define mandatory baseline resources, on-demand kernel blocks, scientific snapshots/preparation barriers, cancellation, reconnection, idempotency, persistent artifacts, input synchronization and permission isolation; distinguish compute from data distribution.
+- Align architecture and foundation-first planning, supersede optional-NAIF/default-analytical and obsolete Web assumptions, and add bilingual runtime design with staged acceptance.
+
+### Validation
+
+- `cargo xtask docs` passes with 47 English counterparts; bilingual sections, contract identifiers, local links, UTF-8 and Markdown fences pass static checks.
+- Review against current schema 8 definitions, layering and control-channel/WASM boundaries; `git diff --check` passes.
+- `cargo xtask ci` passes (format, Clippy, workspace tests, formulas/knowledge, WASM, docs, layers, assets and version records); ignored external-kernel and adapter-specific GPU tests are not additionally enabled.
+
+### Limitations
+
+- Design and version records only. Remote endpoints, background tasks and a complete browser application are not implemented or runtime-accepted; this iteration does not establish performance, numerical accuracy or STK parity. No runtime behavior or project-format migration changes.
+- New English text awaits human review; no data/service downloads, deletion, deployment or publication occur.
+
 ## [0.1.42] - 2026-11-09
 
 ### Changes

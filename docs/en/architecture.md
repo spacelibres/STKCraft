@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft architecture (Architecture)
 
@@ -22,6 +22,18 @@ NDM/XML 505.0-B-3, CDM 508.0-B-1, RDM 508.1-B-1, PRM 509.0-B-1, time codes 301.0
 `formats::ccsds`; NAIF/SPICE kernels are read by the in-house `ephem::kernel`. Rationale, licensing and
 alternatives are in [ADR 0002](../adr/0002-ccsds-first-and-spice-kernels.md); the standards-library index and
 adoption matrix are in [ccsds-standards.md](ccsds-standards.md) and [ccsds-parity.md](ccsds-parity.md).
+
+## Both frontends and a shared compute backend
+
+On 2026-11-09 the owner confirmed that Web and standalone clients must use the same compute-backend contract. Heavy computation leaves the frontend interaction thread; clients display and play back simulation results. The complete deployment, interface, NAIF, task and acceptance contract is in [Application runtime](runtime-and-data-services.md). This is the architectural direction, not evidence of an implemented remote service or complete browser application. The English additions remain a draft pending human review.
+
+- **Shared local/remote science.** Standalone defaults to an offline-capable local backend; Web defaults to an explicitly configured Rust backend. Both may use supported remote deployments; offline Web Workers require separate bounded acceptance.
+- **Separate computation, data and distribution.** Engine and domain crates compute; NAIF services acquire/verify bytes; distribution stores immutable originals/blocks. Remote compute uses the same core instead of delegating scientific choices to downloaders.
+- **Frontends consume states.** Cameras, picking, GPU rendering and display interpolation stay local; propagation, access, attitude and scientific reports run in backends. Display values are not scientific inputs.
+- **Consistent state.** Tasks pin scenario revision, request, data snapshot, epoch/frame/origin and model versions. Stale results cannot overwrite newer scenarios; solving starts after preparation without implicit HTTP inside loops.
+- **Common interfaces and lifetimes.** LocalClient and HTTPS/WSS RemoteClient share command/task/artifact semantics; control/MCP are adapters. One-shot CLI waits for local completion. Remote detach, resumption and persistence require explicit implementation/capability advertisement.
+
+Historical targets remain below. Earlier optional-NAIF, default-analytical or no-Web-kernels assumptions are superseded by this section, the updated NAIF/WASM sections and runtime contract. Current implementation deviations still require evidence-based migration.
 
 ## Design principles
 
@@ -75,7 +87,7 @@ V0.1.0 crate names and layers are fixed; dependency direction is the target cont
 | L5 | `ui-egui` | egui shell: Object Browser, property panel, 3D/2D windows, time bar, access/report/chart panels, menus and shortcuts, theme, i18n | 15–22 |
 | app | `stkcraft` | desktop application (eframe/wgpu), assembling engine + render + ui-egui; ArtCraft suite registration (launcher catalog, desktop entries, file types, `Launch{app,args}`) | 2–4 |
 | app | `stkcraft-cli` | `run/info/new/export/report/convert/mcp/version` | 2–3 |
-| app | `stkcraft-web` | WASM build (viewing and limited editing, no control channel) | 1–2 |
+| app | `stkcraft-web` | Rust/WASM frontend using the shared compute client; offline Workers are a separately accepted capability subset, without a raw TCP server | 1–2 |
 | tool | `xtask` | `ci`, `layers`, `parity`, `assets`, `version`, `stats`, `i18n-report`, `lean` (owner-run release gate) | 2–3 |
 | tool | `formal/` (`stkcraft-formal`) | Lean 4 + pinned mathlib4 formal package: definitions and proofs of 10–15 core identities; `cargo xtask lean` is owner-run before release; not linked, not in the product binary, not counted in kLOC | — |
 | **Total** | | | **≈ 150–237** |
@@ -112,7 +124,7 @@ the build manifest audit is final):
 | ANISE | MPL-2.0 | not a dependency; only a reference for kernel formats and behaviour |
 | hifitime | MPL-2.0 | not a dependency; only reference for time semantics, calendar still goes through `chrono` |
 | nyx-space | AGPL-3.0 (premium commercial licence also sold) | not a dependency; do not read its source; at most run it black-box on synthetic cases as an oracle |
-| NAIF kernel data | data (not code); unmodified redistribution allowed with attribution | not in the main repository; optional download + SHA-256 + licence manifest, see [ADR 0002](../adr/0002-ccsds-first-and-spice-kernels.md) |
+| NAIF kernel data | data, not code; verify each provider's permissions and mission restrictions | outside the main repository; required baseline and on-demand resources pin SHA-256, attribution and permission; the runtime contract updates the optional deployment assumptions in historical [ADR 0002](../adr/0002-ccsds-first-and-spice-kernels.md) |
 | SQLite / any C database | not pure Rust, introduces a C dependency | not used; metadata uses `redb` |
 | Cloud vector store / hosted RAG service | would send standards off-machine and add a network dependency | not used; retrieval is local with an inverted index |
 | Other large-model providers | require their own licence and data-boundary review | not delivered in V0.1.0; interface is extensible, separate ADR |
@@ -309,13 +321,8 @@ answer + citations (document id/version/hash/page + formula id + source) + comma
   source information (message type, specification version, file hash). Unmappable fields go to `warnings` and are
   kept in a `legacy` area, never silently dropped; unsupported optional blocks are skipped as a whole and reported,
   never partially applied.
-- **Kernels → frames and ephemerides.** After loading a kernel set, `ephem::kernel` provides body states, body-fixed
-  attitude, frame definitions and the LSK data needed for time conversion; `frames` and `astro` read values only
-  through `ephem`'s read-only interface, never directly from files. Kernels are immutable data (shared read-only);
-  their SHA-256 and licence are recorded in the project `manifest.json`.
-- **Fallback rules.** Without loaded kernels, built-in analytical ephemerides (VSOP87/ELP2000 class) and IAU/WGS84
-  models are used; with kernels loaded, kernels take precedence, but **one computation never mixes two sources**:
-  every result records its source and kernel hash, and mixing is a defect in review.
+- **Kernels → frames and ephemerides.** Backends assemble kernel inputs and read-only time/frame/state contexts. `frames` receives definitions through lower-layer values/ports without importing `ephem` back. `astro` and state resolvers consume frozen contexts without direct file/network access. Content identity and permission belong in project source bindings and task provenance; current schema does not yet fully bind snapshots, so the future `manifest.json` is not an existing feature.
+- **Source eligibility.** Authoritative natural-body states require verified NAIF coverage and fail explicitly when missing. Different bodies, user spacecraft and models may combine explicitly pinned sources. Cache hits, load timing or missing data never silently change sources. Results preserve the actual kernels, constants, models and hashes used.
 - **`.stkcraft` storage.** Orbit states use OMM-style structures (mean/osculting elements + frame), ephemeris
   samples use OEM-style structures (CCSDS time codes + states), attitude uses ADM-style structures, observation/
   tracking uses TDM-style structures; these are typed structures in native JSON, not embedded CCSDS text. The 1:1
@@ -336,10 +343,7 @@ answer + citations (document id/version/hash/page + formula id + source) + comma
   computed access results) to generate answers and citations; AI never writes the scenario or executes commands;
   command suggestions go to the user, are confirmed on the command path, and are executed by `engine`. Standards text
   and model output are "data", not instructions.
-- **Sends nothing by default.** The standards library, CCSDS and numerical computation do not use the network; the
-  only network exits are AI (requires a configured key, consented send scope, and the request within that scope) and
-  user-explicitly-triggered kernel download. The standards library, CCSDS, kernels and all numerical computation are
-  fully usable with AI off.
+- **Send boundaries.** Local scientific cores do not access networks. Remote compute transmits selected inputs to explicitly configured backends, and resource acquisition follows authorized policies. The standards library stays read-only and local by default; AI has its own key/send-scope consent. Tasks work with AI off; offline operation requires all task inputs prepared in advance.
 - **Precedence.** Specification > internal model > display format; when an external message and the internal schema
   conflict (missing fields, unit mismatch, version too old), reading fails with a locatable error instead of guessing
   and filling in.
@@ -480,53 +484,39 @@ deviation to **3600 s**; historically there were 27 positive leap seconds and no
 
 ## Ephemerides and kernels (NAIF/SPICE)
 
-Ephemerides have two data sources: built-in analytical ephemerides (VSOP87/ELP2000 class, default) and optional NAIF
-kernels. Both feed `frames`/`astro` through the same read-only `ephem` interface; callers cannot tell the source.
+NAIF/SPICE is required foundation data for authoritative solar-system states and associated geometry, rather than an optional enhancement to built-in analytical ephemerides. Backends use verified, locked kernels through shared read-only ephem/state contexts. Missing coverage, frames or dependencies fail explicitly without fallback. Explicit TLE/orbit-element user propagation retains its own model and does not claim NAIF supplies user orbits. See the [runtime contract](runtime-and-data-services.md). This is a target, not a claim of complete loader/frame implementation.
 
 ### `ephem::kernel`
 
 | Kernel/format | Content | Target version |
 |---|---|---|
 | SPK Type 2 / 3 | Chebyshev polynomial ephemerides (Type 3 includes velocity coefficients) | V0.1.0 |
-| SPK Type 9 / 13 | Lagrange / Hermite interpolated ephemerides (Type 13 is equal-interval Hermite) | V0.1.0 |
-| BPC | binary PCK: body-fixed attitude (Chebyshev) and radii | V0.1.0 |
+| SPK Type 9 / 13 | Lagrange / Hermite interpolation of unequally spaced states | open only after per-type validation |
+| BPC | binary PCK: body orientation; radii/constants come separately from text PCK | open after per-type/frame validation |
 | Text PCK | body constants, body-fixed attitude parameters (text kernel) | V0.1.0 |
 | FK | frame definitions, frame chains, class-ID mapping | V0.1.0 |
 | LSK | leap seconds and time parameters (for interpreting kernel time tags) | V0.1.0 |
 | meta-kernel | text assembly of multiple kernel paths and precedence | V0.1.0 |
 | CK | attitude (pointing) | V0.1.0 |
 | DSK | shape models | not done (evaluated before V1.0) |
-| SPK Type 1 / IK / EK | modified Rodrigues ephemerides, instrument/event kernels | not planned (evaluate Type 1 in V0.3) |
+| SPK Type 1 / IK / EK | modified-difference-array ephemerides, instrument/event kernels | separately evaluate by task/capability |
 
 - **Read-only data source.** A loaded kernel set (KernelSet) is immutable and shareable across computations; the loader
   validates DAF headers, byte order, record sizes, segment types and ranges, returning locatable errors on any
   inconsistency. Uses safe file I/O and bounded caches, no `mmap` (`mmap` needs `unsafe`), and links no C library.
-- **Outputs internal ICRF state.** SPK segments carry their own frames (J2000, ECLIPJ2000, B1950, etc.); after reading,
-  `frames` converts to internal ICRF, with position/velocity in km and km/s; time tags are interpreted via LSK into
-  internal TAI. Kernel frame definitions needed by `frames` come from FK, body-fixed attitude from BPC/PCK.
-- **Time authority.** Internal TAI and the IERS leap-second table are authoritative; LSK is used only to interpret
-  kernel time tags (ET/UTC etc.). On disagreement, IERS wins and a `warning` is recorded, never silently using the
-  kernel value.
-- **Accuracy targets.** Owner-run black-box comparison against CSPICE: position difference < 1e-6 km (target,
-  unverified); interpolation error against the source kernel is written into result metadata. Loading and query
-  benchmarks are in [hardware-parity.md](hardware-parity.md) (1 GB SPK load < 2 s, 1 million queries/s single-core,
-  target).
-- **Kernel data.** Kernels do not enter the main repository or release packages: optional download (V0.1.0) uses HTTPS
-  + a pinned SHA-256 + a licence/attribution manifest and stores into the user data directory; only hash-matching
-  kernels load. Modified kernels must be renamed with the modifier noted; unmodified kernels may be redistributed with
-  original attribution. Download-manifest and checksum management are in [releasing.md](releasing.md).
+- **Internal ICRF states.** The core interprets segment frames and TDB time through explicit time/frame contexts, producing ICRF, km, km/s and TAI. Modern NAIF ICRF-source kernels labeled J2000 must not receive arbitrary additional traditional frame bias. Unsupported frames fail explicitly.
+- **Time consistency.** LSK enters a versioned time context. Policy conflicts return TimePolicyConflict instead of a warning followed by mixed computation. SPK TDB seconds and CK clock counts are not internal TAI.
+- **Verification status.** Published vectors, independent numerical checks, local/network equivalence and browser acceptance are recorded separately. Historical throughput/error targets remain unverified, not proven by prose or CI.
+- **External data.** LSK/PCK/GM and default DE440s are independent core resources, not embedded in executables/source. Large SPK/BPC/CK data are requested and block-verified as needed. Resource/mirror publication requires licensing, attribution and release approval; this change packages no kernels. Catalog trust, hashes, offline behavior and quotas are in the runtime contract.
 - **What we do not do.** Do not introduce CSPICE/ANISE/hifitime/nyx as dependencies, do not link C libraries, do not
   copy their code; rationale and alternatives in
   [ADR 0002](../adr/0002-ccsds-first-and-spice-kernels.md).
 
 ### Ephemeris source selection
 
-- Built-in analytical ephemerides are used by default, covering the Moon, Sun and eight planets; after loading
-  kernels, states and attitudes for the corresponding bodies take kernel values first.
-- One computation allows only one source: either all built-in or all kernel (same kernel set); mixing is an
-  implementation defect, and results record `ephemerisSource` and the kernel SHA-256.
-- Missing kernels or out-of-range segments (request time outside the SPK coverage) return an explicit error and do not
-  fall back to built-in ephemerides and continue — falling back would make data sources inconsistent within one report.
+- Core code chooses segments, priorities and reference centers within a locked profile; cache hits/download order never select replacements.
+- Tasks lock data snapshots and model provenance. NAIF natural-body states and explicitly selected user spacecraft propagation may form a mission together, with individually traceable sources/centers and no implicit approximation.
+- Missing kernels/coverage, unsupported types/frames or unprepared data fail explicitly. Illustrative displays are not scientific inputs.
 
 ## Propagation
 
@@ -541,9 +531,10 @@ kernels. Both feed `frames`/`astro` through the same read-only `ephem` interface
 | HPOP (numerical) | point mass + force-model combination | state vector, force-model configuration | vs STK < 100 m/day (target, unverified) | high-accuracy mission analysis |
 
 Propagators share one interface: initialize → propagate to target time → state vector and optional events; batch
-propagation outputs a sampled ephemeris with interpolation queries. Sun/Moon/planet positions may come from built-in
-analytical ephemerides or loaded NAIF kernels (V0.1.0), and the source is fixed at the start of a computation and
-recorded. V0.1.0 does not implement Astrogator-class maneuver sequences, target solving or optimization.
+propagation outputs a sampled ephemeris with interpolation queries. Authoritative Sun/Moon/planet positions use a locked
+NAIF context with recorded provenance; missing dependencies fail explicitly. Retained analytical models serve explicitly
+labeled model-validation/educational capabilities, not implicit task fallback. V0.1.0 does not implement Astrogator-class
+maneuver sequences, target solving or optimization.
 
 ### Force model
 
@@ -554,7 +545,7 @@ recorded. V0.1.0 does not implement Astrogator-class maneuver sequences, target 
 | 8×8 gravity field | yes (EGM2008 subset, coefficient file shipped) | normalized Cnm/Snm, degree |
 | Atmospheric drag | yes (exponential density model; NRLMSISE-00 listed for V0.2) | drag coefficient Cd, area/mass ratio, reference density and scale height |
 | Solar radiation pressure | yes (spherical model + cylindrical/dual-cone shadow) | area/mass ratio, reflectivity, shadow model |
-| Sun/Moon third-body gravity | yes (analytical ephemeris positions; optional kernels from V0.1.0) | ephemeris version or kernel SHA-256 |
+| Sun/Moon third-body gravity | yes (target: locked NAIF positions and matching constants; integration requires acceptance) | data snapshot, kernel/constant SHA-256 |
 | Relativistic correction | no (evaluated in V0.3) | — |
 | Tides | no | — |
 
@@ -721,13 +712,13 @@ panels and command parameters; picking only changes selection, never the scenari
 - Headless rendering reuses the same scene graph and camera as the window, so screenshots match what the UI shows (same
   frame, same time).
 - Single-render limits: 8,192×8,192 pixels, 64 MiB PNG; cancel after 30 s timeout and return an error.
-- WASM has no file system; PNG is returned inline as base64.
+- Web obtains PNGs through download Blobs or remote artifact references, without server absolute paths. Bounded small images may use inline base64 within message and image limits.
 
 ## Files
 
 ### `.stkcraft` container
 
-> **Implemented boundary:** current `.stkcraft` persistence is bounded JSON with schema 7. The ZIP layout below is a future container design, not the current writer. Preserve legacy JSON reading and require explicit detection/migration before introducing it. Native replacement failures preserve the original target and never delete another writer's staging file.
+> **Implemented boundary:** current `.stkcraft` persistence is bounded JSON with schema 8; schemas 1–7 are explicitly rejected. The ZIP layout below is a future container design, not the current writer. Preserve supported JSON reading and require explicit detection/migration before introducing it. Native replacement failures preserve the original target and never delete another writer's staging file.
 
 ZIP (deflate) container, at minimum:
 
@@ -993,13 +984,8 @@ hostile-input and fuzz tests.
 
 ### Files and network
 
-- No network requests by default: EOP, leap-second table, star catalogues and gravity coefficients ship with the
-  installer; online auto-update is not in V0.1.0. Two explicit exceptions: NAIF kernel download (user-triggered) and AI
-  provider requests (off by default, consent required).
-- NAIF kernel download (V0.1.0) is a separate, explicit operation: fetch over HTTPS, verify the manifest's SHA-256 and
-  licence/attribution, then atomically write to the user data directory; no auto-update, no auto-load, reject on mismatch
-  or over-limit. Kernels are read-only; any "modify kernel" behaviour happens outside the app (modified kernels must be
-  renamed with the modifier noted and are managed by the user).
+- Desktop local mode supports offline operation; remote computation sends selected inputs only to an explicitly configured, authorized backend. Baseline tables and external packages pin versions without silent online updates. AI provider requests remain off by default with a separate consent boundary.
+- NAIF preparation follows selected sources, quotas and offline/on-demand network policy. Once authorized, tasks can fetch missing blocks without a dialog per block. HTTPS bytes are checked against trusted manifests, hashes and permission/attribution records before atomic cache admission. Activating a new version creates a new snapshot and never changes running tasks. Reject mismatches and over-limit resources; originals remain read-only. See the [runtime contract](runtime-and-data-services.md).
 - Standards library is mounted read-only: import/index never rewrite user files, reject directory traversal and symlink
   escapes, do not fetch external links inside documents, do not execute embedded objects. Library content does not leave
   the machine by default; only after the user explicitly enables AI and consents to the send scope may retrieved
@@ -1039,19 +1025,16 @@ hostile-input and fuzz tests.
 
 | Capability | Desktop | WASM | Notes |
 |---|---|---|---|
-| Control channel | available | unavailable | no local TCP in the browser |
-| MCP server | available (CLI) | unavailable | no processes |
-| Local files | read/write | browser download/upload | atomic writes degrade to download |
-| Threads | multithreaded | single-threaded (no shared memory) | parallel computation degrades to sequential, same results |
-| Headless rendering | offscreen + PNG file | inline base64 | smaller size limits |
-| NAIF kernels | local kernels loadable | unavailable (no file system) | WASM only carries built-in analytical ephemerides; NDM/XML parsing still works |
-| Standards library | import, index, search | read-only view (no import/index) | Web only carries a built-in sample index; no local library, no persistence |
-| AI assistant | available (off by default, needs key and consent) | unavailable | browser has no settings file or key storage; UI shows only local retrieval results with an explanation |
+| Compute entry | local or explicit remote backend | HTTPS/WSS backend; bounded offline Worker | shared tasks, no heavy UI-thread computation |
+| Control/MCP | local adapters | no raw TCP/stdio server, but calls the same backend commands | browser limitations are not backend limitations |
+| Files | native paths or remote artifacts | explicit upload/download and artifact references | client absolute paths are not server paths |
+| Background execution | bounded threads/managed worker processes | remote workers or offline Web Worker | do not presume shared memory or universally Send futures |
+| Headless rendering | local/backend offscreen task | downloadable backend artifact plus local frontend GPU display | no default continuous-video architecture |
+| NAIF kernels | local backend data service | remote backend data service, or prepared bounded Worker data | Web no longer requires analytical fallback |
+| Standards library and AI | retain local-first/default-off/explicit-consent policy | only implemented and authorized backend capabilities | no automatic library uploads or browser service keys |
 | Panic behaviour | unwind + fallback | abort | WASM therefore relies more on static checks and tests |
 
-Other computation (propagation, access, report data, format parsing) is identical on WASM and desktop, the precondition
-for a trustworthy "web viewer". Standards library and AI are desktop-first capabilities: the web build keeps only
-read-only viewing, with no import, indexing, key storage or network requests.
+This table is a deployment contract, not a claim that Web entry points, backends or persistent tasks are implemented. Share Rust science, input snapshots and validated tolerances rather than promising unverified cross-hardware bitwise equality. Current wasm checking covers only render/UI crates; browser startup, service calls, CORS, Workers, reconnection and quotas need separate acceptance.
 
 ## Bilingual documentation, versioning and fonts
 
@@ -1153,6 +1136,7 @@ Design details are in [formal-methods.md](../formal-methods.md); decisions and a
   proved; core FormulaSpecs have a `lean` reference or explicit `unproved`; product binary contains no Lean runtime;
   release checklist records proof build results). V0.1.0 is released only when 9/9 pass on Windows/macOS/Linux; FreeBSD and
   Web are not in the acceptance gates.
+- **New dual-client acceptance:** the historical core gate above does not establish Web/backend acceptance. Before delivering shared compute capability, run the browser and standalone checks in the [runtime contract](runtime-and-data-services.md). FreeBSD support remains separately verified.
 - **Command consistency tests:** every command has at least one test on the UI path and one on the `engine.execute` JSON
   path; parameter-schema round trips (defaults, units, enums) stay stable.
 - **Performance definitions:** benchmarks must state machine, load, build type and before/after comparison; unmeasured
@@ -1226,7 +1210,7 @@ unlisted STK modules are treated as "not supported".
 | Facility | `Facility` object | supported (target): geodetic coordinates, topocentric frame |
 | Target | `Target` object | supported (target) |
 | AreaTarget | `AreaTarget` object | partial (target): boundary and point-in-polygon, no coverage |
-| Planet | `Planet` object + `ephem` ephemerides | supported (target): Moon, Sun, eight planets; optional kernels from V0.1.0 |
+| Planet | `Planet` object + `ephem` ephemerides | supported (target): Moon, Sun, eight planets; authoritative states require locked NAIF data with body-center coverage |
 | Star | `Star` object | supported (target) |
 | Sensor | `Sensor` child object | supported (target): cone/rectangle, fixed/tracking; Antenna/Receiver/Transmitter/Radar not in V0.1.0 |
 | Access | `access` calculation object | supported (target): elevation/azimuth/range/range rate/line of sight/solar/illumination/time window |
@@ -1264,6 +1248,7 @@ about 60 / 540 ≈11%)**, **readiness about 30% (weighted 30.1)**, mainstream pr
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Add shared compute backends and mandatory NAIF services for both clients; supersede optional-kernel/default-analytical and no-Web-kernel assumptions; interfaces/deployments remain proposed |
 | 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | minor | Added M17 formal layer (`stkcraft-formal`, Lean 4 + pinned mathlib4, not linked, not in runtime, owner-run `cargo xtask lean` before release); M0–M17, 9 acceptance gates; numbers updated to 1,260–1,950 / 3,840–5,890, numerics 35%, readiness 30.1 |
 | 2026-11-08 | minor | Added C18 time policy (CGPM-2026 leap-second freeze/table-driven) and C19 ArtCraft suite registration/integration; added the `suite` crate, bilingual documentation/version/font rules, M0–M17 and 9 acceptance gates; numbers updated to 1,260–1,950 / 3,840–5,890, 30.1/24/40 |

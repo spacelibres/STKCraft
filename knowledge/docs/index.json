@@ -305,6 +305,11 @@
     "summary": "Celestial textures are files separate from the executable. On native platforms, `STKCRAFT_ASSETS_DIR`, if set at runtime, selects its `textures/` subdirectory. Otherwise the application searches `asse"
   },
   {
+    "title": "Application runtime: compute backends, NAIF services and both frontends",
+    "path": "docs/en/runtime-and-data-services.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** Owner-approved architectural direction; the contracts and deployments below remain proposed, not implem"
+  },
+  {
     "title": "User standards library (Standards Library)",
     "path": "docs/en/standards-library.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
@@ -548,6 +553,11 @@
     "title": "STKCraft 版本规划（roadmap）",
     "path": "docs/roadmap.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "主程序：计算后台、NAIF 数据服务与双端前端",
+    "path": "docs/runtime-and-data-services.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 用户确认架构方向；以下接口与部署合同为 proposed，尚未实现或验收。英文镜像为待人工审校草稿。"
   },
   {
     "title": "用户资料库（Standards Library）",

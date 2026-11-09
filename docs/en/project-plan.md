@@ -6,6 +6,8 @@ This plan follows repository code, the Cargo dependency graph and git history in
 
 ## 1. Product boundary and tradeoffs
 
+On 2026-11-09 the owner additionally confirmed that Web and standalone clients must share a compute-backend contract: heavy tasks leave the frontend, which owns interaction and simulation-result display, with NAIF as required foundation data. This direction is incorporated into the [main architecture](architecture.md) and [application runtime contract](runtime-and-data-services.md). Services/protocols remain proposed, not implemented. The foundation-first sequence remains in force; section 7 defines integration and acceptance.
+
 The product connects celestial navigation, satellite/spacecraft modelling, orbit design, analysis and planning in one mission system. The Milky Way, Solar System, planets and natural satellites share a navigation hierarchy. Catalog membership does not imply usable gravitational parameters, attitude or mission ephemerides.
 
 | Keep | Consolidate or migrate | Retire or defer |
@@ -94,8 +96,27 @@ Numerical gates use public vectors or independent calculations. GUI gates inspec
 
 Chinese and English retain the same states, limitations and dates. See the detailed [design review](design-review.md). Current docs checking proves counterpart presence, not semantic or numerical review. See [versioning-and-changelog.md](versioning-and-changelog.md).
 
+## 7. Shared backends and NAIF integration for both clients
+
+Scientific core, local NAIF services, remote distribution and frontend display have distinct ownership. The core may run in a local backend, remote Rust service or validated bounded WASM Worker. Keeping science in the system does not mean computing on the frontend main thread. Compute services and original-data distribution are separate roles.
+
+| Phase | Required contract | Acceptance boundary |
+|---|---|---|
+| P1b shared scientific state | Fixed time/frame/model/data contexts, NAIF core/task readiness, no silent fallback and reused resolver | Identical inputs/snapshots across access/reports/rendering; reject missing dependencies before solving |
+| P2 entry/frontend consolidation | Remove catalog/data ownership from UI/render; LocalClient, nonblocking tasks and common compute API | Offline standalone operation; responsive UI/control during heavy work, without solver-held UI locks |
+| P2 remote access for both clients | Headless Rust server composition, HTTPS/WSS adapters and shared commands/tasks/artifacts | Equivalent submissions from both clients, with traceable versions/revisions/provenance and validated numerical tolerances |
+| P3 planning and simulation display | Preparation barrier, versioned time chunks, separate playback/science, cancellation and result commit | Stale tasks cannot overwrite current scenarios; display interpolation is not analysis input; seek requests a new window |
+| Resources/recovery throughout | Trusted blocks, quotas/offline leases, idempotency, event resumption and explicit persistence capabilities | No duplicate expensive tasks; resynchronize after disconnect; no assumed survival after CLI/browser exit |
+
+Standalone defaults to its packaged local backend. Web defaults to an explicitly configured remote backend, not approximate ephemerides merely because browsers lack raw TCP or a large native filesystem. Offline Worker profiles require separate acceptance; existing wasm crate checking is not complete browser runtime validation.
+
+Scenarios persist selected profiles, source bindings and snapshot references. Native schema/I/O currently reside in scenario; add migrations at their actual location without an unrelated whole-format move. Explicit source changes participate in dirty/undo; downloads/progress do not edit scenarios. Camera/playback state changes neither dynamical ownership nor scientific models.
+
+New modules preserve directed layers; command/object descriptions derive from CommandSpec/schema. Deployment, public release and service provisioning retain existing owner approval requirements. This iteration defines contracts without starting remote services, downloading kernels or deleting files. English additions are engineering drafts pending human review.
+
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Integrate owner-approved shared backends for Web/standalone, heavy-compute/display separation, required NAIF services and phased acceptance; implementations remain proposed |
 | 2026-11-09 | major | Owner-approved foundation-first order, repository evidence, ownership, retirement sequence and acceptance; per-iteration changelog governance |
