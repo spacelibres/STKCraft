@@ -24,6 +24,9 @@ control-token-*.txt
 # Downloaded NAIF/SPICE kernels (optional, verified by checksum)
 /kernels/
 
+# Owner-provided resources stay local until their redistribution terms are established.
+/assets/user/
+
 # Local NAIF/SPICE sample kernels (also under /kernels/)
 /docs/naif/
 

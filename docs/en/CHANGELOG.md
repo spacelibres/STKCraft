@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.22] - 2026-11-09
+
+### Changes
+
+- Move the owner's galaxy overview to the external `assets/user/milky_way.png` resource. Native and Web use the same resource layout; the program no longer searches the project or executable root. The user file is Git-ignored and not automatically packaged.
+
+### Validation
+
+- A native integration test verifies the configured resource directory and rejection of the old root path; the moved image retained its SHA-256 and the galaxy offscreen image was inspected. Full `cargo xtask ci` passed.
+
+### Limitations
+
+- The owner's image source and SPDX licence remain unconfirmed, so it is not a redistributable project asset; browser runtime loading still needs validation.
+
 ## [0.1.21] - 2026-11-09
 
 ### Changes

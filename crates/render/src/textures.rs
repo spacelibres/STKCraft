@@ -131,7 +131,7 @@ pub fn load_texture(name: &str) -> Result<image::RgbaImage, TextureError> {
 
 #[cfg(target_arch = "wasm32")]
 pub fn load_web_galaxy() -> Result<image::RgbaImage, TextureError> {
-    web::load("milky_way.png", "assets/milky_way.png".to_string())
+    web::load("milky_way.png", "assets/user/milky_way.png".to_string())
 }
 
 #[cfg(target_arch = "wasm32")]

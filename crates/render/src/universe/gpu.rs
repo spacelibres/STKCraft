@@ -359,19 +359,28 @@ pub async fn render_offscreen(frame: &PreparedFrame, width: u32, height: u32, pa
 
 #[cfg(not(target_arch = "wasm32"))]
 fn load_user_galaxy() -> Result<image::RgbaImage, UniverseError> {
-    let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("milky_way.png"));
+    if let Some(root) = std::env::var_os("STKCRAFT_ASSETS_DIR") {
+        return read_user_image(&std::path::PathBuf::from(root).join("user/milky_way.png"));
     }
+    let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
-        for dir in exe.ancestors().skip(1).take(3) {
-            candidates.push(dir.join("milky_way.png"));
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("assets/user/milky_way.png"));
+            candidates.push(dir.join("../Resources/assets/user/milky_way.png"));
         }
+        for dir in exe.ancestors().skip(1).take(6) {
+            if dir.join("Cargo.toml").is_file() {
+                candidates.push(dir.join("assets/user/milky_way.png"));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("assets/user/milky_way.png"));
     }
     let path = candidates
         .iter()
         .find(|path| path.is_file())
-        .ok_or_else(|| UniverseError::Invalid("milky_way.png not found beside the application or in the project root".into()))?;
+        .ok_or_else(|| UniverseError::Invalid("user galaxy image unavailable: place it at assets/user/milky_way.png".into()))?;
     read_user_image(path)
 }
 #[cfg(target_arch = "wasm32")]

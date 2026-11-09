@@ -48,9 +48,9 @@ These are not shipped assets, but they need a licence note all the same.
 
 ## Local user-supplied galaxy overview
 
-`milky_way.png` in the project root (or beside the native executable) is a user-supplied,
+`assets/user/milky_way.png` in the project resources (or under the configured external resource root) is a user-supplied,
 read-only local texture. The owner authorized its use and redistribution in the development
 conversation; its original author, source and SPDX licence have not been supplied. It is
 therefore not copied into the packaged texture assets or committed as a redistributable
 project asset. The native renderer loads it locally with file-size, image-size and allocation
-limits and preserves the image colours and alpha. For a browser deployment the owner may separately provide the image as `assets/milky_way.png` on the same origin; it is not packaged automatically.
+limits and preserves the image colours and alpha. For a browser deployment the owner may separately provide the image as `assets/user/milky_way.png` on the same origin; it is not packaged automatically.
