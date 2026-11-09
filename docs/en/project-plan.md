@@ -4,6 +4,9 @@
 
 This plan follows repository code, the Cargo dependency graph and git history inspected on 2026-11-09. The owner approved unifying foundations before expanding features. It supersedes claims that implementation is zero, that completing M0–M17 implies release readiness, and that feature counts alone should advance intermediate versions. Existing targets, gap identifiers and historical records remain traceable. Percentages, performance and accuracy without new measurements remain `unverified`.
 
+
+**Active design alignment:** [design-realignment.md](design-realignment.md) records A01–A12 corrections and implementation handoff. Preserve approved scope and foundation-first order; historical full-conformance labels, format mappings and browser limits cannot override the scientific-exchange/runtime contracts. This chat refines documentation; parallel source changes remain independently reviewed and verified.
+
 ## 1. Product boundary and tradeoffs
 
 The owner further requires scientific exchange for every model to use applicable CCSDS Blue Books and official schemas, withdrawing default custom Protobuf/DYN science formats while preserving native NAIF originals. Record unmapped models as standards gaps without conformance claims. See [scientific exchange](scientific-data-exchange.md) for revisions, propagation/interpolation distinctions and both clients. This design constraint does not mark unverified capabilities complete.
@@ -76,7 +79,8 @@ Break each row into verified internal iterations, each with PATCH and changelog.
 | P0a governance, 0.1.6 | versioning tool, policies, changelogs, entry documents, this plan | Real version mutation; regressions for missing records, bad arguments, downgrade, overflow and failed lock refresh; bilingual version/date agreement; consistent current-state statements | All subsequent commits |
 | P0b executable gates and dependency inversion | xtask, engine/AI assembly, workspace manifests | Complete workspace/target/build/dev graph checking with failing reverse-dependency fixtures; no engine dependency on L4 provider implementations; real WASM/skills/parity checks or explicit unavailable gates | P1 and intermediate-version review |
 | P1a identity and host | ephem catalogs/bodies/universe, scenario, format migrations | Unique IDs, acyclic hierarchy, separate host/focus/origin; old projects retain states and hosts; unsupported capability rejected | P1b, multibody spacecraft missions |
-| P1b state service | engine state entry, scenario propagation, WorldSnapshot, access/report | Same object/TAI/frame/origin gives matching inputs in CLI/control/GUI/PNG/reports/access; independent tests for kernels, fallback policy and moon host chains | P2 and planning |
+| P1b state service | engine state entry, scenario propagation, WorldSnapshot, access/report | Same object/TAI/frame/origin gives matching inputs in CLI/control/GUI/PNG/reports/access; independent tests for kernel coverage/failure, explicit source selection and moon host chains | P2 and planning |
+| P1b/P3 scientific exchange | existing formats::ccsds/XML paths and state inputs | Pin clauses/schema/options for the messages actually used; distinguish valid, unsupported, unready and lossy conversions; retain the approved family/direction scope | Scientific import/export and planning built on these paths |
 | P2 command/display consolidation | engine domains, UI panels, knowledge pack, legacy consumers | Same commands agree across interfaces; retain 2D before removing old 3D production calls; navigation never changes mission data; actual GPU/PNG verification | Stable external workflows |
 | P3 satellite/spacecraft planning loop | initial conditions, mission segments, maneuvers, constraints, persistence/replay/reporting | Reproducible modelling-to-propagation-to-constraints-to-display-to-reopen/export loop; reference scenarios before additional models | Next feature scope |
 | P4 expansion | Coverage/Calculation Objects, deeper Astrogator, RF/Radar, EOIR, OD | Separate design, data contract and public-reference acceptance per capability; owner prioritizes | No advance promises of versions or completion percentages |
@@ -120,6 +124,7 @@ New modules preserve directed layers; command/object descriptions derive from Co
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-09 | major | Require Blue Book scientific exchange, preserve NAIF originals and explicit standards gaps, and withdraw default custom science formats |
 | 2026-11-09 | major | Integrate owner-approved shared backends for Web/standalone, heavy-compute/display separation, required NAIF services and phased acceptance; implementations remain proposed |
 | 2026-11-09 | major | Owner-approved foundation-first order, repository evidence, ownership, retirement sequence and acceptance; per-iteration changelog governance |

@@ -4,10 +4,12 @@
   <b>航天任务分析与空间态势；一个开源、净室、纯 Rust 的 Ansys STK 对标软件。</b>
 </p>
 
+当前方向与代码交接见[设计校准](docs/design-realignment.md)、[全局规划](docs/project-plan.md)、[科学交换](docs/scientific-data-exchange.md)和[统一后台](docs/runtime-and-data-services.md)。历史里程碑和百分比不代表当前完成证据。
+
 <p align="center">
   场景、轨道、传感器、访问、覆盖与三维可视化，用开放的格式和可被 Agent 驱动的命令系统完成；用户可导入自有标准资料，内置 DeepSeek 助手。
-  Windows、macOS、Linux 提供完整桌面构建；FreeBSD 与 WebAssembly（Web）在 V0.1.0 分别为实验与查看级。<br>
-  <i>当前状态：M0–M17 全部里程碑完成（本地构建、测试、英文文档、Lean 形式化）；尚未发布正式版本。</i>
+  目标覆盖原生桌面与 Web，两端共用科学后台合同；离线 Web 为单独验收的能力子集。<br>
+  <i>当前阶段：基础统一。已有可运行实现；科学符合性、双端工作流及平台/发布验收尚未全部完成。</i>
 </p>
 
 <p align="center">

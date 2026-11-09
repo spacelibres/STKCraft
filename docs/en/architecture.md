@@ -25,6 +25,9 @@ adoption matrix are in [ccsds-standards.md](ccsds-standards.md) and [ccsds-parit
 
 The complete corpus research map is in the [CCSDS guide](ccsds-library-guide.md) and [family catalog](ccsds-document-catalog.md): 496 PDFs map to 245 actual numbers and 255 number-color series. Scope review does not certify current editions or implementation conformance. Scientific messages, mission services, link protocols, metadata and preservation remain distinct layers; the research catalog does not expand approved delivery scope.
 
+
+**Current correction baseline:** [design realignment](design-realignment.md) records conflicts A01–A12. The approved scientific-exchange and runtime contracts govern active work. Version labels and estimated tables below are historical targets, not current implementation/conformance claims.
+
 ## Both frontends and a shared compute backend
 
 On 2026-11-09 the owner confirmed that Web and standalone clients must use the same compute-backend contract. Heavy computation leaves the frontend interaction thread; clients display and play back simulation results. The complete deployment, interface, NAIF, task and acceptance contract is in [Application runtime](runtime-and-data-services.md). This is the architectural direction, not evidence of an implemented remote service or complete browser application. The English additions remain a draft pending human review.
@@ -48,8 +51,7 @@ Historical targets remain below. Earlier optional-NAIF, default-analytical or no
    is the topmost swappable shell. Headless mode is not a degraded mode; it is the same engine path.
 3. **Everything is a command.** Every user-visible action registers as a `CommandSpec`; menus, shortcuts, the
    command line, CLI, control channel and MCP all use the same command table with consistent behaviour.
-4. **One internal unit system.** Time is TAI seconds only; coordinates are ICRF Cartesian (km, km/s); angles are
-   radians; display units are a scenario property and conversion happens only in the display layer.
+4. **Explicit scientific context.** Computation views use TAI with a named epoch, ICRF km/km/s and radians. Parsing, scale/frame/unit conversion and output are scientific boundaries too. Preserve source frame/origin, units, representations and associations; cached computation views do not replace originals.
 5. **Never crash.** Production code forbids `unwrap`, `expect`, `panic!` and `unsafe`; input is treated as hostile;
    the engine boundary falls back to `catch_unwind`. This rule outranks feature work.
 6. **Public specifications first (CCSDS-first).** External orbit/attitude/tracking data uses the CCSDS NDM family as
@@ -272,15 +274,16 @@ object types.
 
 ### Internal representation of time and coordinates
 
-| Concept | Internal representation | Notes |
+| Concept | Actual code or design contract | Boundary |
 |---|---|---|
-| Instant (Tempo) | TAI whole seconds (i64) + fractional seconds (f64, [-1, 1) s) since J2000.0 TAI | covers 1600–2400; sub-second accuracy better than 1 µs (target); UTC/GPS derived only at boundaries |
-| Duration | seconds (f64) + optional whole-second component | no calendar-month arithmetic; calendar addition only in display/input via `chrono` |
-| Interval | `[start, end)` half-open | shared by access intervals, object lifetimes, scenario ranges |
-| Time scales | TAI, UTC, GPS, TT, UT1 | internally only TAI; the rest derived in the conversion layer, leap-second table versioned |
-| State vector | ICRF position (km) + velocity (km/s), f64 | shared by all propagation, access and visibility computations |
-| Geodetic coordinates | WGS84 latitude/longitude/ellipsoid height (rad, m) | display often in degrees; terrain height not supported in V0.1.0 |
-| Attitude | quaternion of body relative to reference frame + angular rate | V0.1.0 only simple attitude modes, no attitude dynamics |
+| Instant | `time::TaiSeconds(f64)`; zero is the `2000-01-01T00:00:00 UTC` instant, labeled `00:00:32 TAI` | Not J2000 TT/TDB or TAI midnight; representation/epoch changes require migration and tests; no implemented split i64/subsecond claim |
+| Duration/interval | Seconds with declared units; endpoint rules belong to each API/profile | Do not impose one half-open interpretation on all sources; calendar arithmetic uses chrono |
+| Time scales | Internal TAI; derive UTC/GPS/TT/TDB/UT1 using pinned policy/data | Validate code, scale, epoch, accuracy and policy separately |
+| State computation view | f64 ICRF km and km/s with explicit origin/provenance | Retain source representation; transform rates, covariance and metadata as required |
+| Geodetic data | Units declared per field and explicitly converted | Not all bodies use WGS84; meters are not kilometers |
+| Attitude | Preserve standard representation, frame direction, time and rates with appropriate computation views | APM/AEM/ACM are not one quaternion array; accept capabilities individually |
+
+See [design realignment](design-realignment.md) for source/snapshot evidence. This documentation correction changes no production time policy, representation or native schema.
 
 ## Data flow and specification baseline
 
@@ -295,7 +298,7 @@ CCSDS NDM family (OPM/OMM/OEM/OCM, AEM/APM/ACM, TDM, NDM-XML, time codes, CDM/RD
 scenario object model (Satellite orbit/attitude, Facility coordinates, Sensor FOV, …)
    │
    ▼
-.stkcraft (project.json: CCSDS-aligned structures + native metadata + provenance)
+.stkcraft (actual native JSON; scientific originals/products and provenance; successor container separately designed)
 
 NAIF kernel set (SPK, BPC/text PCK, FK, LSK, CK, meta-kernel; no DSK)
    │  ephem::kernel: DAF parsing, segment index, interpolation; read-only, SHA-256 pinned
@@ -321,16 +324,10 @@ answer + citations (document id/version/hash/page + formula id + source) + comma
 - **Specification sources.** Implementation follows the local read-only library `docs/ccsds_standards/` (PDFs not
   committed; index and 496 checksum lines in [ccsds-standards.md](ccsds-standards.md)); only document numbers,
   titles, clause numbers and self-written summaries are cited, never copied text, tables or examples.
-- **NDM → object model.** All NDM parsing happens only in `formats::ccsds`; `scenario` receives typed objects and
-  source information (message type, specification version, file hash). Unmappable fields go to `warnings` and are
-  kept in a `legacy` area, never silently dropped; unsupported optional blocks are skipped as a whole and reported,
-  never partially applied.
+- **NDM → domain values.** `formats::ccsds` preserves standard semantics and original provenance, creating computation views for selected messages/profiles. Separate validity, support and readiness. Retain source and report unsupported content; do not silently drop it and compute or promise arbitrary unknown blocks round-trip through legacy storage.
 - **Kernels → frames and ephemerides.** Backends assemble kernel inputs and read-only time/frame/state contexts. `frames` receives definitions through lower-layer values/ports without importing `ephem` back. `astro` and state resolvers consume frozen contexts without direct file/network access. Content identity and permission belong in project source bindings and task provenance; current schema does not yet fully bind snapshots, so the future `manifest.json` is not an existing feature.
 - **Source eligibility.** Authoritative natural-body states require verified NAIF coverage and fail explicitly when missing. Different bodies, user spacecraft and models may combine explicitly pinned sources. Cache hits, load timing or missing data never silently change sources. Results preserve the actual kernels, constants, models and hashes used.
-- **`.stkcraft` storage.** Orbit states use OMM-style structures (mean/osculting elements + frame), ephemeris
-  samples use OEM-style structures (CCSDS time codes + states), attitude uses ADM-style structures, observation/
-  tracking uses TDM-style structures; these are typed structures in native JSON, not embedded CCSDS text. The 1:1
-  import/export mapping is done by `formats::ccsds`, and the specification version is written into the manifest.
+- **`.stkcraft` storage.** The project retains software organization and explicit scientific source/product references. Internal values are not a parallel exchange standard. Distinguish OPM instantaneous states, OMM mean elements, OEM samples and OCM blocks rather than calling them OMM-style JSON. Declare preservation, transformation and sampling separately; no unproved blanket 1:1 mapping. Source defines the native writer/schema; ZIP manifests remain a separate proposal.
 - **User standards → standards → validation/AI.** Standards import, hashing, metadata and text extraction happen only
   in `standards`; the library is mounted read-only and never modifies user files. Reports and scenarios reference
   "document id + version + SHA-256 + page" through provenance, and mark `unverified` when the document cannot be
@@ -348,9 +345,7 @@ answer + citations (document id/version/hash/page + formula id + source) + comma
   command suggestions go to the user, are confirmed on the command path, and are executed by `engine`. Standards text
   and model output are "data", not instructions.
 - **Send boundaries.** Local scientific cores do not access networks. Remote compute transmits selected inputs to explicitly configured backends, and resource acquisition follows authorized policies. The standards library stays read-only and local by default; AI has its own key/send-scope consent. Tasks work with AI off; offline operation requires all task inputs prepared in advance.
-- **Precedence.** Specification > internal model > display format; when an external message and the internal schema
-  conflict (missing fields, unit mismatch, version too old), reading fails with a locatable error instead of guessing
-  and filling in.
+- **Validation responsibility.** Validate scientific boundaries against pinned standards and accept declared implemented scope. An insufficient native model does not make a valid message invalid. Distinguish unknown fields, missing required information, unsupported representations, limits and unready computation without invented defaults.
 
 ## Formula library, knowledge pack and skills
 
@@ -722,7 +717,7 @@ panels and command parameters; picking only changes selection, never the scenari
 
 ### `.stkcraft` container
 
-> **Implemented boundary:** current `.stkcraft` persistence is bounded JSON with schema 8; schemas 1–7 are explicitly rejected. The ZIP layout below is a future container design, not the current writer. Preserve supported JSON reading and require explicit detection/migration before introducing it. Native replacement failures preserve the original target and never delete another writer's staging file.
+> **Current implementation boundary:** Native persistence is bounded JSON. `scenario::SCENARIO_SCHEMA_VERSION` and the identified snapshot tests define its schema: the documentation baseline is 8, while parallel commit `3abb5e5` uses 9; see [design realignment](design-realignment.md). ZIP below is a successor proposal, not the current writer or a migration adopted here. Failed replacement preserves the original and other writers’ temporary files.
 
 ZIP (deflate) container, at minimum:
 
@@ -736,22 +731,17 @@ ZIP (deflate) container, at minimum:
 Writes use atomic replacement: write the staging file in the same directory, fsync, then rename over the target; a crash
 never leaves half a project. On read, validate: entry count ≤ 1,024, single-entry decompression ≤ 256 MiB, total
 decompression ≤ 1 GiB, absolute paths and `..` forbidden, symlink entries forbidden; validation failure is an error,
-never a partial load. `schemaVersion` is an integer, currently 1.
+never a partial load. The successor container schema is not adopted; illustrative layout numbers are not the current native schema.
 
 ### CCSDS-aligned storage
 
-`project.json` is not arbitrary JSON: object states use CCSDS-aligned typed structures (OMM-style orbit elements,
-OEM-style ephemeris samples, ADM-style attitude, TDM-style observations), time uses 301.0-B-4 time-code semantics, and
-unit/frame field names correspond to NDM. The benefit is near-unambiguous import/export mapping; the cost is a stricter
-internal structure than "custom fields" — unknown fields go into a `legacy` area instead of being dropped.
-`ccsdsProfileVersion` records the set of specification versions the project uses and is upgraded with `schemaVersion`
-during migration.
+Scientific exchange uses applicable standard payloads or product references. Projects retain editing organization, source bindings, task settings and views. Internal values implement standard semantics without claiming native JSON is equivalent to all messages. Preserve source revisions, hashes, representations and conversion/loss records; a profile string alone proves no losslessness. Native changes require separate schema design and verification.
 
 ### `formats::ccsds` (NDM family)
 
-| Submodule | Coverage | V0.1.0 status |
+| Target logical group | Coverage | Historical planned direction, not implementation status |
 |---|---|---|
-| `odm` | OPM / OMM / OEM (CCSDS 502.0-B-3) | full read/write (V0.1.0) |
+| `odm` | OPM / OMM / OEM / OCM (CCSDS 502.0-B-3) | read/write target, per-message/block acceptance |
 | `adm` | AEM / APM / ACM (CCSDS 504.0-B-2) | read/write (V0.1.0) |
 | `tdm` | Tracking Data Message (CCSDS 503.0-B-2) | read/write (V0.1.0) |
 | `ndm_xml` | NDM/XML unified container (CCSDS 505.0-B-3) | read/write (V0.1.0) |
@@ -760,13 +750,8 @@ during migration.
 | `common` | types, units, validation, error locations, version metadata | V0.1.0 |
 | RDM / PRM | 508.1-B-1 / 509.0-B-1 | read-only (V0.1.0) |
 
-- **One data model, two encodings.** KVN text and XML parse into the same internal types; the input encoding does not
-  change object semantics, and output chooses the encoding requested by the caller. Round trips do not guarantee
-  byte-for-byte equality, but guarantee semantic and required-field equality.
-- **XML schema-driven.** Element/attribute-to-internal-field mapping is driven by an in-code mapping table (organized
-  from 505.0-B-3 XML schema semantics and manually reviewed); the table declares required/optional, ordering, enums,
-  units and repetition counts; no XSD is loaded at runtime and no schema-validation library is introduced, avoiding
-  extra dependencies and uncontrolled parsing cost.
+- **Select encodings per message.** Use only encodings allowed by the corresponding standard/revision and verified in the implementation. Shared semantic types do not imply identical KVN/XML structure/options or universal lossless round trips.
+- **Official schema baseline.** Pin the official XSD set associated with 505.0-B-3, imports/includes, registry values and hashes as external offline/on-demand resources. Traceably generated validation rules are possible but require cross-checks; manual tables are not official-schema conformance evidence. Validate structure and scientific semantics separately. Existing handwritten bounded XML reading is not thereby complete XSD validation.
 - **Limits and error locations.** Single message 64 MiB, XML depth 64, elements 1,000,000, attribute/text value 4 KiB,
   KVN line 4,096 bytes; exceeding a limit reports `limit_exceeded` with line/column/element path and NDM document id.
   Parsers do not panic, do not recurse unbounded, and do not allocate unbounded memory based on message content.
@@ -779,8 +764,7 @@ during migration.
 - On read, check the integer `schemaVersion` first: equal to current loads directly; less than current migrates
   stepwise through the registered chain (1→2→…), each step with its own test and fixture; greater than current is
   rejected with a "saved by a newer version" error.
-- Migration only completes structure and semantics, never guesses values: missing required properties use defaults and
-  record a migration log; unmappable fields stay in the `legacy` area and are written back on save.
+- Migration uses only defaults allowed by the standard or explicit versioned project rules and records them. Missing required scientific information is rejected or marked unready; arbitrary unknown data is not promised lossless legacy round-trip.
 - Unknown fields are preserved on read where possible and written back on save (forward compatibility), but files with
   a higher schemaVersion are rejected as a whole.
 
@@ -1252,6 +1236,7 @@ about 60 / 540 ≈11%)**, **readiness about 30% (weighted 30.1)**, mainstream pr
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-09 | major | Require applicable Blue Book scientific exchange, remove default custom binary/Protobuf science formats, retain NAIF originals and include OCM |
 | 2026-11-09 | major | Add shared compute backends and mandatory NAIF services for both clients; supersede optional-kernel/default-analytical and no-Web-kernel assumptions; interfaces/deployments remain proposed |
 | 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |

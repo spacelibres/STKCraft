@@ -1,6 +1,6 @@
 # File formats and interoperability fidelity
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 This document answers: **what STKCraft can read, what it can write, how faithful the read/write is, and why
 we can say it read it correctly.** It expands [target-app-parity.md](target-app-parity.md) in the "files and
@@ -10,6 +10,9 @@ CCSDS NDM-family read/write (ODM/ADM/TDM/NDM-XML/time codes; CDM/RDM/PRM read-on
 kernel family (SPK 2/3/9/13, BPC/text PCK, FK, LSK, CK, meta-kernel; DSK not done); V0.2.0 keeps only
 deepening/verification and XFDU export evaluation. Baseline **Ansys STK 13.1.0 (2026 R1)**; design-phase status
 and effort are **target / estimated**.
+
+
+**Active correction:** [design realignment](design-realignment.md) supersedes conflicting completion/fidelity claims below. Historical counts/effort need reassessment after adding OCM; they are not current measured totals. Actual native storage is JSON with the integrated code schema (documentation snapshot 8, parallel `3abb5e5` schema 9), not the proposed ZIP container. Standard validity, supported scope and readiness are separate.
 
 ## Conclusions and numbers
 
@@ -33,7 +36,7 @@ remain for later versions, and `.vdf` is not done.
 Baseline **Ansys STK 13.1.0 (2026 R1)**; format judgements come from public specifications and STK
 DevKit/public help, **never from reading STK installation contents**. Sources fall into six groups:
 
-1. **CCSDS local standards library**: `docs/ccsds_standards/` (496 PDFs, 244 document numbers, 524.9 MB,
+1. **CCSDS local standards library**: `docs/ccsds_standards/` (496 PDFs, 245 document numbers / 255 series, 524.9 MiB,
    read-only, not in git); index/checksums in [ccsds-standards.md](ccsds-standards.md), adoption matrix and
    C0–C4 grades in [ccsds-parity.md](ccsds-parity.md). Only document numbers and self-written summaries are cited.
 2. **CCSDS blue books**: 301.0-B-4 time codes, 502.0-B-3 ODM, 503.0-B-2 TDM, 504.0-B-2 ADM, 505.0-B-3 NDM/XML,
@@ -54,7 +57,7 @@ DevKit/public help, **never from reading STK installation contents**. Sources fa
 
 ## Native format `.stkcraft` (V0.1.0 hardening)
 
-> **Current versus target:** current persistence is bounded JSON (schema 7). The following ZIP container is a proposed successor requiring format detection and backward JSON-read migration tests. It is not implemented by the current writer. Save failures retain the previous project; temporary files are cleaned only after ownership was acquired.
+> **Current storage:** bounded JSON; the integrated source constant and tests define schema support. ZIP below remains a successor proposal, not a writer or migration adopted here.
 
 Native project file: ZIP container + versioned JSON + assets + preview. V0.1.0 hardens four things: **schema and
 migration** (integer major, stepwise migration, old-file fixtures, reject future versions), **atomic writes**
@@ -162,7 +165,7 @@ default), with no promise of full fidelity.
 
 ## CCSDS NDM-family matrix
 
-V0.1.0 delivers the full family: ODM (OPM/OMM/OEM), ADM (AEM/APM/ACM), TDM, NDM/XML and 301.0-B-4 time-code
+V0.1.0 delivers the full family: ODM (OPM/OMM/OEM/OCM), ADM (AEM/APM/ACM), TDM, NDM/XML and 301.0-B-4 time-code
 read/write, plus CDM/RDM/PRM read-only. Specification details, C0–C4 grades and the test plan are in
 [ccsds-parity.md](ccsds-parity.md); the local library index is in [ccsds-standards.md](ccsds-standards.md).
 **No standard text/examples are copied**: test samples are synthetic. V0.1.0 effort in this matrix **89–141**,
@@ -171,8 +174,9 @@ V0.2.0 deepening **12–19**.
 | Message/format | Direction | Specification | Fidelity | Risks and notes | Effort | Target version |
 |---|---|---|---|---|---|---|
 | OEM | read/write | 502.0-B-3 | partial | position/velocity, UTC, covariance read; version header and time-system enum | 7–10 | V0.1.0 |
-| OMM | read | 502.0-B-3 | partial | mean elements → SGP4, bound to TEME/SGP4 theory | 5–8 | V0.1.0 |
+| OMM | read/write target | 502.0-B-3 | pending clause acceptance | Match declared mean-element theory; do not assume every message means TEME/SGP4 | historical estimate 5–8; reassess | historical V0.1.0 scope |
 | OPM | read/write | 502.0-B-3 | partial | single-point orbit parameters | 8–12 | V0.1.0 |
+| OCM | read/write target | 502.0-B-3 | pending clause acceptance | Trajectory/physical/covariance/maneuver/perturbation/OD blocks; validity is not readiness | not estimated in old table; reassess by clauses | historical V0.1.0 scope |
 | ADM (AEM/APM/ACM) | read/write | 504.0-B-2 | partial | quaternions/Euler angles/rates, reference frame and interpolation | 16–26 | V0.1.0 |
 | TDM | read/write | 503.0-B-2 | partial | range/range-rate/tracking data | 8–12 | V0.1.0 |
 | NDM/XML (read) | read | 505.0-B-3 | partial | XML form; shares the field model with text NDM | 5–8 | V0.1.0 |
@@ -182,12 +186,9 @@ V0.2.0 deepening **12–19**.
 | RDM | read | 508.1-B-1 | partial | re-entry/lifetime data exchange | 5–9 | V0.1.0 |
 | PRM | read | 509.0-B-1 | partial | pointing-request exchange | 5–8 | V0.1.0 |
 | NDM conformance test suite | test | 500.x green books + blue books | — | synthetic family samples, per-field assertions, negative cases | 8–12 | V0.1.0 |
-| NDM deepening and cross-validation | read/write | blue books | partial | XML Schema, third-party comparison, binary time codes, atypical messages | 12–19 | V0.2.0 |
+| NDM deepening and cross-validation | read/write | blue books | partial | Additional profile/option depth and independent checks; required official-schema validation is not deferred | 12–19 | V0.2.0 |
 
-ODM's OPM/OMM/OEM share a header (version, creation time, ORIGINATOR) and a META section; ADM's AEM/APM/ACM share
-the ATTITUDE structure; TDM is organized by observation sections; NDM/XML is the XML representation of the same
-message family (505.0-B-3 specifies only the XML envelope and field mapping). Output always states `REF_FRAME` and
-`TIME_SYSTEM` and never fabricates covariance/uncertainty.
+ODM messages have distinct structural and content requirements; do not assume every member uses the same META section. APM/AEM/ACM have distinct blocks and semantics. Select encodings and required fields by message/revision; preserve frame direction, scale, origin, units and associations. NDM/XML requires the pinned official schemas plus scientific semantic validation, not merely a common envelope or handwritten field table.
 
 ## NAIF/SPICE kernel matrix
 
@@ -198,7 +199,7 @@ specification source. V0.1.0 effort in this matrix **48–74**, V0.2.0 deepening
 
 | Kernel type | Content | Fidelity | Risks and notes | Effort | Target version |
 |---|---|---|---|---|---|
-| SPK (Type 2/3) | Chebyshev position (velocity via polynomial derivative/differencing), DAF binary | partial | types 1/8/12/14/15 evaluation deferred to V0.2 | 22–34 | V0.1.0 |
+| SPK (Type 2/3) | Type 2 position Chebyshev with analytic velocity; Type 3 separate position/velocity coefficients | per-type acceptance pending | Check DAF, scale, frame and coverage; do not substitute finite differences for source semantics | historical estimate 22–34 | historical V0.1.0 scope |
 | SPK (Type 9/13) | Lagrange/Hermite position and velocity | partial | non-uniform nodes and high-order interpolation stability | (included above) | V0.1.0 |
 | BPC/PCK (binary + text) | body orientation, shape/constants | partial | frame-name mapping and time system (TDB/TT) | 8–12 | V0.1.0 |
 | FK (text) | frame definitions, class/frame IDs, relative relations | partial | frame-chain recursion and precedence | 3–4 | V0.1.0 |
@@ -270,7 +271,7 @@ V0.1.0 acceptance is split into blocking/non-blocking; every judgement requires 
 |---|---|---|---|
 | 1 | `.stkcraft` save/reopen | objects/time/units/access intervals/tolerances/views field-by-field equal; target bytes unchanged on crash | blocking |
 | 2 | STK `.sc` import | directory sniffing correct; object tree/time/properties/derivable orbits mapped; unknown items reported item by item; fidelity grades; no write-back, no panic | blocking |
-| 3 | NDM family | OPM/OMM/OEM/ADM/TDM/NDM-XML/time codes round-trip consistently; CDM/RDM/PRM fields complete; negative cases fail cleanly | blocking |
+| 3 | NDM family | OPM/OMM/OEM/OCM/ADM/TDM/NDM-XML/time codes round-trip consistently; CDM/RDM/PRM fields complete; negative cases fail cleanly | blocking |
 | 4 | SPICE kernel family | SPK 2/3/9/13, BPC/text PCK, FK, LSK, CK, meta-kernel load/query correctly; corrupt/over-limit files rejected | blocking |
 | 5 | TLE and CSV | Vallado test set passes; column names/units/time format/row count/values consistent | blocking |
 | 6 | Hostile input | at least one fixture per limit; error returned and no panic | blocking |
@@ -288,7 +289,7 @@ silently**.
 
 | Quantity | Internal | File | Notes |
 |---|---|---|---|
-| Time | TAI seconds (since J2000) | ISO 8601/UTCG; CCSDS `TIME_SYSTEM` (UTC/TAI/GPS/TT/TDB) | leap-second table versioned; TDB via LSK/kernel time scales |
+| Time | TaiSeconds f64 since the 2000-01-01T00:00:00 UTC instant | ISO 8601/UTCG; CCSDS `TIME_SYSTEM` (UTC/TAI/GPS/TT/TDB) | leap-second table versioned; TDB via LSK/kernel time scales |
 | Position/velocity | km, km/s (ICRF) | km, km/s; SP3 velocity dm/s; SPK units declared by the kernel | conversion only at format/kernel boundaries |
 | Angles | rad | deg (TLE/NDM/sensors/reports) | conversion centralized in one place |
 | Attitude | quaternions | AEM quaternions/Euler angles/rates; STK `.a` keyword groups | interpolation order per file declaration |
@@ -326,6 +327,7 @@ silently**.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-08 | minor | Review revision (fourth round): read-only STK `.sc` scenario-folder import promoted to V0.1.0 (directory sniffing/object tree/time/properties/derivable orbits/per-item unknown reporting/no write-back/fidelity grading; the former V0.6 full import downgraded to deepening); `.stkcraft` hardening (schema/migration/atomic writes/hostile input); clarified that CCSDS has no project standard and XFDU 661.0-B-1 is only a V0.2 export-packaging candidate; files dimension 40%; three matrices total V0.1.0 218–340, full 459–727, consistent with the FF section of gaps.md |
 | 2026-11-08 | minor | Third round: V0.1.0 covers the full CCSDS NDM family and full SPICE kernel family; files dimension 36%; matrix totals 173–270 / 406–649 |
 | 2026-11-08 | major | Initial version: target STK 13.1.0 (2026 R1 baseline); native `.stkcraft`; format matrix; `.sc` read-only strategy, corpus plan, interoperability acceptance, unit rules |

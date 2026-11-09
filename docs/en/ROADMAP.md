@@ -4,6 +4,9 @@
 
 > **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
+
+Current corrections and handoff are recorded in [design realignment](design-realignment.md). The scientific-exchange/runtime contracts govern current work; old M0–M17 tables and percentages remain historical targets, with no new completion or effort claim.
+
 ## Active execution order
 
 Foundation review fixes and counterexamples are recorded in [design-review.md](design-review.md). Native save preservation, layer enforcement, AI injection and real WASM/skills gates are implemented; common mission-state migration remains next.
@@ -24,7 +27,7 @@ hardware, localization, CCSDS conformance and the local standards library are co
 
 ## Headline numbers (V0.1.0 target, target)
 
-> There is no runnable implementation yet; the numbers below are **V0.1.0 delivery targets**, not measurements.
+> Runnable code exists; the numbers below remain historical **V0.1.0 delivery targets**, not current measurements.
 > Replace them with measurements after delivery and record the method in
 > [docs/target-app-parity.md](target-app-parity.md#goals-and-measurement-methods).
 
@@ -179,6 +182,7 @@ Ordered by priority; estimates and exit criteria are in [docs/roadmap.md](docs-r
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | minor | owner confirmed the formal-layer boundary, V0.1.0 proof scope and quarterly upgrade policy; V0.1.0 scope frozen |
 | 2026-11-08 | major | Math library adopts mathlib4/Lean 4 as the formal layer; numbers recomputed (1,260–1,950, 3,840–5,890, numerics 35%, 30.1), M0–M17, 9 acceptance gates |

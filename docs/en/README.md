@@ -4,13 +4,13 @@
   <b>Space mission analysis and space situational awareness; an open-source, clean-room, pure-Rust Ansys STK alternative.</b>
 </p>
 
+Current direction and implementation handoff: [design realignment](design-realignment.md), [project plan](project-plan.md), [scientific exchange](scientific-data-exchange.md) and [shared backends](runtime-and-data-services.md). Historical milestone labels and percentages are not current completion evidence.
+
 <p align="center">
   Scenarios, orbits, sensors, access, coverage and 3D visualization, built with open formats and an agent-drivable
   command system; users can import their own standards material and use the built-in DeepSeek assistant.
-  Windows, macOS and Linux get full desktop builds; FreeBSD and WebAssembly (Web) are experimental/viewing-level in
-  V0.1.0.<br>
-  <i>Current state: M11 standards library complete (PDF/text indexing, standards.* commands, CLI); M12 AI skeleton +
-  HTTP provider, M13 mathlib gate and M14 knowledge skeleton are in place.</i>
+  Target platforms are native desktops and Web. Both use the shared scientific backend contract; offline Web is a separately accepted capability subset.<br>
+  <i>Current state: foundation unification. Executable implementations exist; scientific conformance, dual-client workflows and platform/release acceptance remain incomplete.</i>
 </p>
 
 <p align="center">

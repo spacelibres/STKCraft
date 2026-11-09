@@ -8,6 +8,9 @@ The owner requires scientific exchange to use applicable CCSDS Blue Book message
 
 A backend is an execution boundary, not necessarily a public server. The standalone application defaults to its packaged local backend. Web defaults to an explicitly configured remote backend; both clients may use the same supported remote deployment. An offline Web Worker is a bounded deployment profile, not an unverified promise of server-scale capability.
 
+
+**Delivery boundary:** [design realignment](design-realignment.md) distinguishes local scientific readiness, shared client/server contracts and advanced distribution. Full local originals are a supported design path; implementing a signed block service is not required before verifying the local workflow. Concrete endpoints, new crates and process placement remain proposed.
+
 ## 1. Four roles and their ownership
 
 | Role | Owns | Does not own |
@@ -72,7 +75,7 @@ Authoritative solar-system states and associated geometry use a selected, verifi
 
 | Data | Preparation |
 |---|---|
-| Trusted catalog, identities/capabilities, LSK, text PCK and matching GM | Read during core initialization; the scientific core interprets time/constants |
+| Pinned catalog, identity/capability definitions and selected LSK/PCK/GM inputs | Read the resources required by the chosen time/constant profile; scientific semantics belong to the core. Signed distribution catalogs apply when that remote mode is adopted. |
 | DE440s base SPK | Default local/server profiles supply an approximately 31.2 MiB external base resource, verified and indexed before advertising the corresponding readiness |
 | Mission FK/SCLK/IK | Prepare for the selected mission, not all missions at startup |
 | Large SPK/BPC/CK and later supported DSK | Acquire records/blocks for target, origin, frame and time requirements |
@@ -86,7 +89,7 @@ Reading LSK/PCK/FK does not prove correct integration with time/frames. Conflict
 1. Submit a versioned command, parameters, request/session IDs and expectedRevision for scenario edits. Credentials belong to transport, not scenario parameters.
 2. The backend checks session permissions/revision and freezes scenario, model parameters and content references.
 3. Core planners resolve NAIF/time/frame dependencies. Missing catalogs/definitions/indexes return NeedsPlanningInputs; authorized preparation retrieves them before bounded replanning. Pure planning never implicitly accesses the network.
-4. Once planning inputs exist, freeze scientific planId and data snapshotId; resource services prepare exact numerical blocks and retain leases.
+4. Once planning inputs exist, freeze scientific planId and data snapshotId; resource services prepare the required originals or exact numerical blocks and retain leases.
 5. Run scientific computation after the preparation barrier. Integrators, event refinement and access loops do not issue HTTP. Requests outside declared time envelopes require an explicit extended plan rather than an in-place source change.
 6. Publish verifiable state chunks or artifacts with evaluator/software version, scenario revision, dataSnapshotId, epoch/frame/origin, units and quality.
 7. Frontends display only results matching their current request/revision. Camera movement and playback pause do not rerun scientific solvers.
@@ -148,11 +151,11 @@ Remote deployments persist JobSpec, status and immutable artifact references and
 
 ## 10. Data blocks and trust
 
-The initial transport uses 1 MiB original-byte blocks with a shorter final block, preserving original order. Trusted manifests fix each block SHA-256; a whole-file hash does not authenticate a partial download. Catalog authenticity and numerical/format validity are checked separately.
+Byte-block delivery is an advanced acquisition mode, not a prerequisite for a local scientific workflow. Start with verified full originals and bounded local reading/caching; add precise byte retrieval when measured storage/latency warrants it. Block size is a configurable protocol choice (1 MiB was an earlier example), not a CCSDS/NAIF scientific requirement. If partial retrieval is used, trusted per-block hashes and original order are required; whole-file hashes do not authenticate partial downloads.
 
 Signed catalogs are a proposed STKCraft distribution feature, not a claim that NAIF already provides these signed/block manifests. Clients use provisioned or explicitly configured trust roots and verify signatures, catalog version and expiry against rollback. Explicitly pinning an old project snapshot differs from silent rollback. Key rotation/revocation require recovery rules; a hash from the same download URL alone does not establish source trust.
 
-On-demand large BSP service requires more than a download URL:
+Large BSPs may be consumed as complete local originals, verified full-file resource caches, or precisely retrieved original byte blocks. Only the third mode requires the following block-service structures. Ordinary Web display can consume backend scientific products without acquiring raw BSPs:
 
 | Layer | Contents/use |
 |---|---|
@@ -192,7 +195,7 @@ Public NAIF blocks may be shared by digest. Private orbits/projects/uploaded ker
 2. Move catalog/resources from render/UI into the data service; add executable jobs and LocalClient so UI does not hold locks during heavy work.
 3. Add compute-api, a headless server composition and remote adapters; both clients invoke the same tasks.
 4. Add versioned view chunks, playback, cancellation, idempotency, event resumption and persistent artifacts.
-5. Complete trusted block distribution and browser runtime validation; accept offline Worker capabilities separately by type/budget.
+5. Validate real browser runtime behavior; evolve trusted byte-block distribution independently according to measured needs, with offline Worker acceptance by type/budget.
 
 Each verified iteration follows PATCH, bilingual changelogs and required quality gates. Publication, deployment and service-resource provisioning follow existing owner approval rules. This document starts no service, uploads no scenario, and downloads/deletes no data.
 
@@ -223,5 +226,6 @@ Current code still has UI-owned kernel management, mutable engine state and inco
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-09 | major | Use applicable Blue Book scientific payloads and withdraw the default custom binary-state layout; preserve separate control envelopes and memory/GPU implementation values |
 | 2026-11-09 | major | Record the owner-approved shared-backend direction for both clients, mandatory NAIF services, display/science boundaries and deployment/acceptance contracts; implementation remains proposed |

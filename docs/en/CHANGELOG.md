@@ -4,6 +4,26 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.46] - 2026-11-09
+
+### Changes
+
+- Add bilingual design realignment with A01–A12 drift evidence, active-document authority, scientific/backend boundaries, phased acceptance and a documentation/code handoff.
+- Correct architecture, planning, exchange, file/platform matrices and ADR 0002: remove blanket native-JSON/CCSDS equivalence and schema bypass, include OCM and distinct ADM semantics, separate remote-backed Web from offline budgets, and make byte-block infrastructure independent of the local scientific workflow.
+- Align actual TaiSeconds epoch/type, distinguish documentation schema 8 from parallel code snapshot 3abb5e5 schema 9, and remove contradictory entry-point completion claims while retaining approved family/direction scope and historical estimates.
+
+### Validation
+
+- `cargo xtask docs` passes with 51 English counterparts. Verify 28 documentation-only edits, local file links, UTF-8/fences, preserved architecture sections/principles, A01–A12 bilingual mapping and retired-assumption scans; `git diff --check` passes.
+- Inspect efed3d1/3abb5e5 definitions read-only and check SPK Type 2/3/13 semantics against NAIF required reading; application code and the parallel workspace are not modified.
+
+- `cargo xtask ci` passes: formatting, Clippy, workspace tests, formula/knowledge checks, real WASM compilation, docs, layers, assets and version history. External-kernel/specific GPU ignored tests were not enabled; 776 local links across 30 edited Markdown documents and generated knowledge Markdown were checked.
+
+### Limitations
+
+- Documentation/contracts only, apart from required version metadata and generated knowledge. No native schema migration, parser, numerical algorithm, network service or distribution protocol is implemented here. Owner-specified time policy is unchanged.
+- Local CI cannot certify parallel unmerged code, full standards conformance, numerical accuracy, external-kernel or actual browser/platform acceptance. English remains a draft pending human review; reconcile branch versions and actual schema at integration.
+
 ## [0.1.45] - 2026-11-09
 
 ### Changes

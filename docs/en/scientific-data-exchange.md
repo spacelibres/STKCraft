@@ -33,7 +33,7 @@ Cross-client commands carry standard scientific payloads or artifact references 
 
 NAIF/SPICE remains the core original-data source. Preserve, verify, index and evaluate its read-only native kernels instead of converting every file to obtain a common extension. When exchanging derived ephemerides/attitudes, backends emit applicable CCSDS messages and report coverage, representation and accuracy changes. SPK, CK, PCK, FK, LSK, SCLK, IK and DSK support is declared individually; admission to storage does not imply evaluation support.
 
-Project organization, task status, cache indexes, content identity, authentication and GPU buffers are implementation information, not automatically CCSDS scientific fields. Review applicable service/packaging standards first; necessary additions stay separate from scientific payloads and preserve their meanings. This iteration leaves current `.stkcraft` schema 8 unchanged and does not describe it as a CCSDS project format.
+Project organization, task status, cache indexes, content identity, authentication and GPU buffers are implementation information, not automatically CCSDS scientific fields. Review applicable service/packaging standards first; necessary additions stay separate from scientific payloads and preserve their meanings. Native `.stkcraft` schema follows the integrated production constant and verified migration rules; this design defines no replacement schema or CCSDS project format. See [design realignment](design-realignment.md) for parallel snapshots.
 
 ## 4. Propagation and evaluation contracts
 
@@ -69,4 +69,5 @@ This iteration changes design constraints only. It implements/runs no new parser
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-09 | major | Adopt Blue Book scientific exchange, preserve original NAIF inputs, withdraw default custom Protobuf, and include OCM and clause-level acceptance |

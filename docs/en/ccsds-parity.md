@@ -4,7 +4,10 @@
 
 **Current owner constraint, 2026-11-09:** scientific exchange for every model uses applicable Blue Book formats and official schemas, preserving original NAIF inputs without default custom Protobuf/DYN science formats. See [scientific exchange](scientific-data-exchange.md). Local ODM 502.0-B-3 reading adds the previously omitted OCM. Historical release targets and project-defined levels below are planning, not implementation evidence or official CCSDS conformance levels. Link actual support to clauses, applicable ICS and tests.
 
-This document answers three questions: which CCSDS standards STKCraft adopts, how deep each adoption is, and how we prove reads and writes are correct. The CCSDS-first exchange baseline is the NDM family; **from V0.1.0 the full NDM family is in delivery scope**, and from V0.2.0 only deepening and validation follow. The local standards-library size, gaps and management rules are in [`ccsds-standards.md`](ccsds-standards.md); the user standards library, validation profiles and citation provenance are in [`standards-library.md`](../standards-library.md); the files/interoperability system, corpus plan and acceptance are in [`file-format-parity.md`](file-format-parity.md); module placement is in [`architecture.md`](architecture.md). Historical delivery planning remains below; directions, levels, tests and version mappings are **target / estimated**, not statements of current complete implementation or measurement.
+This document answers three questions: which CCSDS standards STKCraft adopts, how deep each adoption is, and how we prove reads and writes are correct. The CCSDS-first exchange baseline is the NDM family; The approved NDM family scope retains its historical V0.1.0 target; current delivery order and acceptance follow the active plan, with mandatory profile requirements verified before advertising support. The local standards-library size, gaps and management rules are in [`ccsds-standards.md`](ccsds-standards.md); the user standards library, validation profiles and citation provenance are in [`standards-library.md`](../standards-library.md); the files/interoperability system, corpus plan and acceptance are in [`file-format-parity.md`](file-format-parity.md); module placement is in [`architecture.md`](architecture.md). Historical delivery planning remains below; directions, levels, tests and version mappings are **target / estimated**, not statements of current complete implementation or measurement.
+
+
+**Current acceptance boundary:** Historical dates and C0–C4 rows are plans. [Design realignment](design-realignment.md) requires individual clause/schema/readiness evidence and distinguishes existing entry points from approved exposure. The corpus guide is an applicability map, not proof of complete implementation.
 
 ## CCSDS-first: the NDM family as exchange baseline
 
@@ -12,7 +15,7 @@ STKCraft's external navigation, attitude and tracking data exchange uses the CCS
 
 Internal Rust computation values directly carry standard meanings using existing TAI, ICRF km/km/s and radian conventions; these values implement standards rather than defining parallel exchange. `formats::ccsds` owns reading/writing, with necessary time/frame/unit transformations through domain modules. Standard validity, scientific readiness and evaluator support are separate. Callers do not duplicate OEM/TDM/XML parsers or repeatedly translate science into custom JSON/Protobuf models.
 
-**V0.1.0 delivers the full NDM family, not split across releases:** ODM (OPM/OMM/OEM/OCM) read/write, ADM (AEM/APM/ACM) read/write, TDM read/write, NDM/XML read/write, time codes 301.0-B-4 read/write, CDM/RDM/PRM read-only — all in V0.1.0. From V0.2.0 no new CCSDS message families are added; only optional-field coverage, cross-version, oracle and C4 clause-matrix deepening and validation.
+**Approved family/direction scope:** ODM OPM/OMM/OEM/OCM, ADM AEM/APM/ACM, TDM, NDM/XML and time codes retain their planned read/write scope; CDM/RDM/PRM retain the approved read-only product scope. V0.1.0 labels are historical targets. Acceptance is per revision, encoding, field/option and scientific behavior; no full-family completion follows from a function name, subset round trip or CI. Later optional-field work cannot defer requirements mandatory for an advertised supported profile.
 
 | Message family | Specification (document) | Messages | Internal mapping | Direction | Version |
 |---|---|---|---|---|---|
@@ -26,9 +29,9 @@ Internal Rust computation values directly carry standard meanings using existing
 | Time code | 301.0-B-4 | ASCII Time Code A/B | time-code/time-system mapping | read/write | V0.1.0 |
 | Green Books | 500.0-G-4, 500.1-G-2, 500.2-G-3 | Navigation definitions, Delta-DOR performance and message overview | design reference | reference (C1) | throughout |
 
-**Write-direction principle: write only fields we can guarantee.** Reads must map fully to the internal model or be explicitly rejected; writes only include fields that actually exist and never fabricate covariance, maneuvers, uncertainty or events. CDM, RDM and PRM are read-only in V0.1.0: their input depends on conjunction, re-entry and pointing analysis results, and writing would promise models we do not have; reading is field mapping and rejection paths, needs no analysis results, so it ships with the other NDM messages.
+**Read/write scope.** Write only existing verified information, with declared conversion/loss behavior. CDM/RDM/PRM stay read-only in the approved product scope; this is a scope decision, not a theorem that serialization requires implementing every analysis algorithm. Existing writer entry points do not change approved exposure or establish conformance; verify imported/derived sources and clauses separately.
 
-The internal implementation order remains "read before write, text before XML, ODM before others", but that is implementation order, not delivery versions: the external promise is one V0.1.0 full family. That way V0.1.0-exported OEM/OPM plus attitude, tracking and conjunction files can be consumed completely in the same first release.
+Implementation follows the [project plan](project-plan.md) and [design realignment](design-realignment.md): review current paths and scientific semantics before building dependent features. Keep approved family scope without treating historical version labels as acceptance or expanding to all CCSDS protocols.
 
 Non-CCSDS external formats are not in the NDM baseline: TLE, SP3 and NAIF/SPICE kernels (`.bsp`, `.tpc`, `.tf`, `.tls`, `.ck`) are managed by their own parsers; NAIF/SPICE kernels are also V0.1.0 delivery, read by `ephem::kernel`, with matrices and corpus in [file-format-parity.md](file-format-parity.md). STK's `.e`, `.a`, `.vd` are read-only imports; failure is an error, no write-back.
 
@@ -53,26 +56,11 @@ Write rules: after 2027-05-20 use the frozen table and never produce second 60; 
 
 **This does not change the full-NDM V0.1.0 conclusion**: 301.0-B-4 remains V0.1.0 read/write at C2/C3; the leap-second freeze is an implementation constraint on the time module and time-code table, not a new message family or version scope. Tests cover the 2016-12-31 historical leap second, 2027-05-19/20 boundary, post-freeze 23:59:60 rejection, and time-code round trips.
 
-## CCSDS has no engineering/project standard
+## CCSDS has no engineering/project standard?
 
-The CCSDS specification system defines **messages, data-unit packaging, time and formats**, and **does not define an engineering/project model standard**: there is no standard format for "scenario/object tree/properties/task sequences". Engineering/project formats are tool-defined — STK uses `.sc` scenario folders (no public schema), STKCraft uses `.stkcraft`. This section states that fact and the XFDU boundary, avoiding mistaking a message standard for an engineering standard or claiming "a CCSDS project format".
+The complete-corpus review did not identify a Blue Book specifying all STKCraft project/editor state. This is not a claim that CCSDS lacks object, resource, device or planning models: COM, FRM, EDS and planning publications address relevant parts. Map each applicable model before identifying remaining product-specific state.
 
-| Standard/format | Nature | Relation to engineering model | Decision |
-|---|---|---|---|
-| NDM (ODM/ADM/TDM/CDM/RDM/PRM/NDM-XML) | message standard | data content for one exchange; does not describe object trees, properties or tasks | external data exchange baseline; V0.1.0 full family read/write or read-only (above) |
-| XFDU (661.0-B-1, XML Formatted Data Unit) | data-unit packaging standard | packages data objects, metadata and content into a data unit; defines no engineering objects/properties/commands | export/archive packaging candidate only, evaluated in V0.2.0; C1; does not replace `.stkcraft` |
-| Time codes (301.0-B-4) | time representation standard | only time codes, not an engineering model | V0.1.0 read/write |
-| `.stkcraft` | project-native engineering format | scenario, object tree, properties, units, access results, view state | native save format; V0.1.0 hardens schema/migration/atomic writes/hostile input |
-| STK `.sc` / `.sa` | STK proprietary engineering format | scenario folder + per-object files, no public schema | V0.1.0 read-only import (directory sniffing, per-item reporting, no write-back); no full-fidelity promise |
-
-**Decisions:**
-
-1. **NDM for exchange, not as an engineering model.** Do not assemble OEM/OPM messages into an engineering format and do not claim "saving scenarios with CCSDS".
-2. **XFDU only as an export/archive candidate.** If V0.2.0 evaluation finds a need for unified archive/export packaging, XFDU may be an outer-container candidate; it will not become a scenario/object model or change `.stkcraft`'s native status. V0.1.0 implements no XFDU read/write, no XML Schema validation, and does not put XFDU into project files.
-3. **`.stkcraft` remains the native engineering format.** Save/reopen/migration/atomic writes and import/export closure live in the native format; switching to XFDU requires a separate ADR and compatibility/migration plan, not a side change this round.
-4. **This does not change the full-NDM V0.1.0 conclusion.** 661.0 is a reference (C1), not V0.1.0 delivery, and does not affect NDM C2/C3 and test gates.
-
-Engineering-format implementation and `.sc` import fidelity grades are in [file-format-parity.md](file-format-parity.md); the project-format decision is ADR-0004 (created this round, recording read-only STK `.sc` import, native `.stkcraft` and the XFDU boundary).
+NDM governs scientific payloads; XFDU governs packaging; neither alone defines the whole project. `.stkcraft` remains native organization with standard scientific payloads/references. XFDU is still only an export/archive packaging candidate, not an adopted project-format replacement. The decision not to implement XFDU schema validation does not disable required NDM/XML validation. No native migration or new product direction is adopted here. See [design realignment](design-realignment.md) and [file formats](file-format-parity.md).
 
 ## Adoption matrix for 17 applicable standards
 
@@ -215,6 +203,7 @@ Relation to file-dimension numbers: V0.1.0's "files and interoperability" dimens
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-09 | major | Linked complete corpus applicability research; corrected 431.1 and Delta-DOR identities/titles and the 228 remaining-number count; implementation scope unchanged |
 | 2026-11-09 | major | Require native Blue Book scientific exchange, include OCM and distinguish standard semantics from implementation; historical targets/project levels are not conformance evidence |
 | 2026-11-08 | major | Fifth round: 301.0-B-4 time codes and ADM/TDM time tags follow the CGPM-2026 freeze table — no leap seconds from 2027-05-20, TAI−UTC=37 s, historical leap seconds (including 2016-12-31 23:59:60) still parse; cites specific `leap-seconds.md` sections; adds field-level check (ASCII A/B 3.5.1 and Annex A 60/58 ranges, standard unrevised); tests and V0.1.0 gate synchronized; full-NDM V0.1.0 conclusion unchanged |

@@ -1,8 +1,11 @@
 # 文件格式与互操作保真度
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 本文回答：**STKCraft 能读什么、能写什么、读写成什么样，以及凭什么说它读对了。** 它是 [target-app-parity.md](target-app-parity.md) 在“文件与互操作”维度（权重 12%）的展开，也是 [gaps.md](gaps.md#文件格式) 中 FF 行的依据。**V0.1.0 交付**：自有 `.stkcraft`（加固）、**STK `.sc` 场景目录只读导入**、CCSDS NDM 全族读写（ODM/ADM/TDM/NDM-XML/时间码；CDM/RDM/PRM 只读）、NAIF/SPICE 内核全族（SPK 2/3/9/13、BPC/文本 PCK、FK、LSK、CK、meta-kernel；DSK 不做）；V0.2.0 只留深化/验证与 XFDU 导出评估。目标基线 **Ansys STK 13.1.0（2026 R1）**；设计期状态与工时都是 **target / estimated**。
+
+
+**当前校准：** 与[设计校准](design-realignment.md)冲突的完整性/保真度表述已失效。下列旧计数和工时在补入 OCM 后需要重评，不是当前实测总量。实际原生存储为源码定义的 JSON（文档快照为 8，并行 `3abb5e5` 为 9），不是候选 ZIP 容器；标准合法、支持范围和计算就绪分开判断。
 
 ## 结论与数字
 
@@ -20,8 +23,8 @@
 
 目标基线 **Ansys STK 13.1.0（2026 R1 基线）**；格式判断来自公开规范与 STK DevKit/公开帮助，**不读取 STK 安装目录内容**。来源分六类：
 
-1. **CCSDS 本地规范库**：`docs/ccsds_standards/`（496 份 PDF、244 个文档号、524.9 MB，只读、不入 git）；索引/校验和见 [ccsds-standards.md](ccsds-standards.md)，采纳矩阵与 C0–C4 等级见 [ccsds-parity.md](ccsds-parity.md)。只引用文档号与自写摘要。
-2. **CCSDS 蓝皮书**：301.0-B-4 时间码、502.0-B-3 ODM、503.0-B-2 TDM、504.0-B-2 ADM、505.0-B-3 NDM/XML、508.0-B-1 CDM、508.1-B-1 RDM、509.0-B-1 PRM；绿皮书 500.0-G-4/500.1-G-2/500.2-G-3 作定义参考；**661.0-B-1 XFDU 仅作导出封装候选**。**CCSDS 没有工程/项目标准**——它定义消息、数据、时间与封装，不定义场景/对象模型；工程格式由 `.stkcraft` 与 STK `.sc` 导入承担。
+1. **CCSDS 本地规范库**：`docs/ccsds_standards/`（496 份 PDF、245 个文档号、255 系列、524.9 MiB，只读、不入 git）；索引/校验和见 [ccsds-standards.md](ccsds-standards.md)，采纳矩阵与 C0–C4 等级见 [ccsds-parity.md](ccsds-parity.md)。只引用文档号与自写摘要。
+2. **CCSDS 蓝皮书**：301.0-B-4 时间码、502.0-B-3 ODM、503.0-B-2 TDM、504.0-B-2 ADM、505.0-B-3 NDM/XML、508.0-B-1 CDM、508.1-B-1 RDM、509.0-B-1 PRM；绿皮书 500.0-G-4/500.1-G-2/500.2-G-3 作定义参考；**661.0-B-1 XFDU 仅作导出封装候选**。**本轮尚未确认覆盖 STKCraft 完整项目的 schema**；CCSDS 的 COM/FRM/EDS 等已有部分对象模型，须按用途分别映射；工程格式由 `.stkcraft` 与 STK `.sc` 导入承担。
 3. **NAIF/SPICE 公开文档**：SPK/PCK/FK/LSK/CK/DSK 的 required-reading 与 kernels 说明；内核可下载，未修改可再分发（保留署名），修改后换名注明。
 4. **IGS 与通用规范**：SP3-d；WGS84、IERS、IAU 2006/2000A；ZIP APPNOTE 6.3、JSON RFC 8259、ISO 8601、XML 1.0、glTF 2.0、3D Tiles。
 5. **STK DevKit 公开文档**（只读语义，不抄文本）：`.sc` 场景文件夹、`.sa` 对象文件、`.a`/`.e`/`.vd`/`.int` 外部文件、影像/地形清单、`.vdf`=Visual Data File。
@@ -29,7 +32,7 @@
 
 ## 原生格式 `.stkcraft`（V0.1.0 加固）
 
-> **当前与目标分开：** 当前持久化是受限 JSON（schema 7）；以下 ZIP 容器是候选后继方案，须有格式识别及旧 JSON 读取迁移测试，不能视为当前 writer 已实现。保存失败保留旧工程，临时文件只在本次成功创建并拥有后清理。
+> **当前与目标分开：** 原生为受限 JSON，实际 schema 支持由合并后源码常量及测试定义。下列 ZIP 为候选后继方案，不是本轮采用的 writer 或迁移；不以默认值恢复缺失科学数据。
 
 自有项目文件：ZIP 容器 + 版本化 JSON + assets + preview。V0.1.0 加固四件事：**schema/迁移**（整数 major、逐级迁移、旧文件 fixture、未来版本拒绝）、**原子写入**（同目录 staging → fsync → 原子替换，manifest 最后写）、**敌对输入**（大小/条目/压缩比/JSON 深度/路径/符号链接上限，硬拒绝不截断）、**可检查**（manifest + project sha256）。与 [architecture.md](architecture.md#stkcraft-容器) 一致，数字以本节为准。
 
@@ -106,13 +109,14 @@ V0.1.0 的导入是**只读、尽力而为、保真分级**，四步：**目录�
 
 ## CCSDS NDM 族矩阵
 
-V0.1.0 交付全族：ODM（OPM/OMM/OEM）、ADM（AEM/APM/ACM）、TDM、NDM/XML、时间码 301.0-B-4 读写，以及 CDM/RDM/PRM 只读。规范细节、C0–C4 等级与测试计划见 [ccsds-parity.md](ccsds-parity.md)；本地库索引见 [ccsds-standards.md](ccsds-standards.md)。**不复制标准正文/示例**：测试样本自造。本矩阵 V0.1.0 工时 **89–141**，V0.2.0 深化 **12–19**。
+V0.1.0 交付全族：ODM（OPM/OMM/OEM/OCM）、ADM（AEM/APM/ACM）、TDM、NDM/XML、时间码 301.0-B-4 读写，以及 CDM/RDM/PRM 只读。规范细节、C0–C4 等级与测试计划见 [ccsds-parity.md](ccsds-parity.md)；本地库索引见 [ccsds-standards.md](ccsds-standards.md)。**不复制标准正文/示例**：测试样本自造。本矩阵 V0.1.0 工时 **89–141**，V0.2.0 深化 **12–19**。
 
 | 消息/格式 | 方向 | 规范 | 保真度 | 风险与说明 | 工时 | 目标版本 |
 |---|---|---|---|---|---|---|
 | OEM | 读/写 | 502.0-B-3 | 部分 | 位置/速度、UTC、协方差读；版本头与时间系统枚举 | 7–10 | V0.1.0 |
-| OMM | 读 | 502.0-B-3 | 部分 | 平均根数 → SGP4，绑定 TEME/SGP4 理论 | 5–8 | V0.1.0 |
+| OMM | 读写目标 | 502.0-B-3 | 待条款验收 | 匹配所声明平均根数理论；不能把全部消息默认成 TEME/SGP4 | 历史估算 5–8，待重评 | 历史 V0.1.0 范围 |
 | OPM | 读/写 | 502.0-B-3 | 部分 | 单点轨道参数 | 8–12 | V0.1.0 |
+| OCM | 读写目标 | 502.0-B-3 | 待条款验收 | 轨迹/物理/协方差/机动/摄动/定轨各块；合法不等于可计算 | 旧表未单列，按条款重评 | 历史 V0.1.0 范围 |
 | ADM（AEM/APM/ACM） | 读/写 | 504.0-B-2 | 部分 | 四元数/欧拉角/角速度、参考系与插值 | 16–26 | V0.1.0 |
 | TDM | 读/写 | 503.0-B-2 | 部分 | 测距/测速/跟踪数据 | 8–12 | V0.1.0 |
 | NDM/XML（读） | 读 | 505.0-B-3 | 部分 | XML 形态；与文本 NDM 共享字段模型 | 5–8 | V0.1.0 |
@@ -122,9 +126,9 @@ V0.1.0 交付全族：ODM（OPM/OMM/OEM）、ADM（AEM/APM/ACM）、TDM、NDM/XM
 | RDM | 读 | 508.1-B-1 | 部分 | 再入/寿命分析数据交换 | 5–9 | V0.1.0 |
 | PRM | 读 | 509.0-B-1 | 部分 | 指向请求交换 | 5–8 | V0.1.0 |
 | NDM 一致性测试套件 | 测试 | 500.x 绿皮书 + 各蓝皮书 | — | 自造全族样本、逐字段断言、负向用例 | 8–12 | V0.1.0 |
-| NDM 深化与交叉验证 | 读/写 | 各蓝皮书 | 部分 | XML Schema、第三方对照、二进制时间码、非典型 message | 12–19 | V0.2.0 |
+| NDM 深化与交叉验证 | 读/写 | 各蓝皮书 | 部分 | 增加 profile/选项深度与独立对照；已采用范围必需的官方 schema 验证不后延 | 12–19 | V0.2.0 |
 
-ODM 的 OPM/OMM/OEM 共享头部（版本、创建时间、ORIGINATOR）与 META 段；ADM 的 AEM/APM/ACM 共享 ATTITUDE 结构；TDM 以观测段组织；NDM/XML 是同一消息族的 XML 表示（505.0-B-3 只规定 XML 外壳与字段映射）。写出一律声明 `REF_FRAME` 与 `TIME_SYSTEM`，不伪造协方差/不确定度。
+ODM 的各消息有不同结构和内容要求，不能推论全部成员都有同一种 META 段；APM/AEM/ACM 也有各自块与语义。编码及必需字段按所选消息/修订判断，保留框架方向、时标、原点、单位和关联。NDM/XML 必须依据固定官方 schema 及科学语义验证，不仅是共同外壳或手写字段表。
 
 ## NAIF/SPICE 内核矩阵
 
@@ -132,7 +136,7 @@ ODM 的 OPM/OMM/OEM 共享头部（版本、创建时间、ORIGINATOR）与 META
 
 | 内核类型 | 内容 | 保真度 | 风险与说明 | 工时 | 目标版本 |
 |---|---|---|---|---|---|
-| SPK（Type 2/3） | Chebyshev 位置（速度由多项式导数/差分），DAF 二进制 | 部分 | 类型 1/8/12/14/15 等评估留 V0.2 | 22–34 | V0.1.0 |
+| SPK（Type 2/3） | Type 2 位置 Chebyshev（速度为解析导数）；Type 3 独立位置/速度系数 | 待各类型验收 | DAF、时标、框架与覆盖分别核查；不以数值差分替代源语义 | 历史估算 22–34 | 历史 V0.1.0 范围 |
 | SPK（Type 9/13） | Lagrange/Hermite 位置与速度 | 部分 | 不等距节点与高次插值稳定性 | （含上行） | V0.1.0 |
 | BPC/PCK（二进制 + 文本） | 天体定向、形状/常数 | 部分 | 帧名映射与时间系统（TDB/TT） | 8–12 | V0.1.0 |
 | FK（文本） | 参考系定义、类/帧 ID、相对关系 | 部分 | 帧链递归与优先级 | 3–4 | V0.1.0 |
@@ -187,7 +191,7 @@ V0.1.0 验收分阻断/非阻断；所有判定都要求可重复的 fixture。
 |---|---|---|---|
 | 1 | `.stkcraft` 保存/重开 | 对象/时间/单位/访问区间/容差/视图逐字段相等；崩溃目标不变 | 阻断 |
 | 2 | STK `.sc` 导入 | 目录嗅探正确；对象树/时间/属性/可推导轨道映射；未知项逐项报告；保真分级；不写回、不 panic | 阻断 |
-| 3 | NDM 全族 | OPM/OMM/OEM/ADM/TDM/NDM-XML/时间码往返一致；CDM/RDM/PRM 字段完整；负向用例干净报错 | 阻断 |
+| 3 | NDM 全族 | OPM/OMM/OEM/OCM/ADM/TDM/NDM-XML/时间码往返一致；CDM/RDM/PRM 字段完整；负向用例干净报错 | 阻断 |
 | 4 | SPICE 内核全族 | SPK 2/3/9/13、BPC/文本 PCK、FK、LSK、CK、meta-kernel 加载/查询正确；损坏/超限即拒绝 | 阻断 |
 | 5 | TLE 与 CSV | Vallado 测试集通过；列名/单位/时间格式/行数/数值一致 | 阻断 |
 | 6 | 敌对输入 | 每个限制至少一个 fixture，返回错误且无 panic | 阻断 |
@@ -202,7 +206,7 @@ V0.2.0 只做深化与验证：NDM XML Schema/第三方对照/二进制时间码
 
 | 量 | 内部 | 文件 | 说明 |
 |---|---|---|---|
-| 时间 | TAI 秒（自 J2000） | ISO 8601/UTCG；CCSDS `TIME_SYSTEM`（UTC/TAI/GPS/TT/TDB） | 闰秒表版本化；TDB 经 LSK/内核时标 |
+| 时间 | TaiSeconds f64；自 2000-01-01T00:00:00 UTC 瞬间 | ISO 8601/UTCG；CCSDS `TIME_SYSTEM`（UTC/TAI/GPS/TT/TDB） | 闰秒表版本化；TDB 经 LSK/内核时标 |
 | 位置/速度 | km、km/s（ICRF） | km、km/s；SP3 速度 dm/s；SPK 单位由内核声明 | 转换只在格式/内核边界 |
 | 角度 | rad | deg（TLE/NDM/传感器/报告） | 转换集中在一处 |
 | 姿态 | 四元数 | AEM 四元数/欧拉角/角速度；STK `.a` 关键字组 | 插值阶数按文件声明 |
@@ -229,6 +233,7 @@ V0.2.0 只做深化与验证：NDM XML Schema/第三方对照/二进制时间码
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | major | 按全库研究校准有效合同，区分目标/代码快照/双端后台/科学验收；偏移证据见 design-realignment |
 | 2026-11-08 | minor | 评审修订（第四轮）：STK `.sc` 场景目录只读导入升级到 V0.1.0（目录嗅探/对象树/时间/属性/可推导轨道/未知项逐项报告/不写回/保真分级；原 V0.6 完整导入降级为深化）；`.stkcraft` 加固（schema/迁移/原子写/敌对输入）；明确 CCSDS 无工程标准、XFDU 661.0-B-1 仅 V0.2 导出封装候选；文件维度 40%；三张矩阵合计 V0.1.0 218–340、全量 459–727，与 gaps.md FF 节一致 |
 | 2026-11-08 | minor | 第三轮：V0.1.0 覆盖 CCSDS NDM 全族与 SPICE 内核全族；文件维度 36%；矩阵合计 173–270 / 406–649 |
 | 2026-11-08 | major | 初版：目标 STK 13.1.0（2026 R1 基线）；原生 `.stkcraft`；格式矩阵；`.sc` 只读策略、语料计划、互操作验收、单位规则 |

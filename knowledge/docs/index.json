@@ -100,6 +100,11 @@
     "summary": "Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for"
   },
   {
+    "title": "设计校准：标准、科学核心与双端后台",
+    "path": "docs/design-realignment.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 用户确认方向下的文档纠偏；实现须由代码迭代逐项验收。英文为待人工审校草稿。"
+  },
+  {
     "title": "设计与路线审查：基础一致性",
     "path": "docs/design-review.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Scope:** architecture, roadmap, persistence, AI boundaries and verification"
@@ -235,6 +240,11 @@
     "summary": "Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for"
   },
   {
+    "title": "Design realignment: standards, scientific core and shared backends",
+    "path": "docs/en/design-realignment.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** documentation correction within owner-approved direction; implementation requires separate acceptance. "
+  },
+  {
     "title": "Design and roadmap review: foundation consistency",
     "path": "docs/en/design-review.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Scope:** architecture, roadmap, persistence, AI boundaries and verification"
@@ -252,7 +262,7 @@
   {
     "title": "File formats and interoperability fidelity",
     "path": "docs/en/file-format-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "Formal methods: Lean 4 + mathlib4 (Formal Methods)",
@@ -267,7 +277,7 @@
   {
     "title": "Performance and hardware parity (hardware-parity)",
     "path": "docs/en/hardware-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "STKCraft knowledge pack and object skills",
@@ -367,7 +377,7 @@
   {
     "title": "文件格式与互操作保真度",
     "path": "docs/file-format-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "形式化方法：Lean 4 + mathlib4（Formal Methods）",
@@ -382,7 +392,7 @@
   {
     "title": "性能与硬件对标（hardware-parity）",
     "path": "docs/hardware-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "STKCraft 知识包与对象技能（Knowledge Pack & Object Skills）",
