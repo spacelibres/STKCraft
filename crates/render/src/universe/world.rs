@@ -175,21 +175,21 @@ impl WorldSnapshot {
             if position.is_none() {
                 continue;
             }
-            if sat.spk_target.is_some() {
+            if sat.orbit_source.spk_target().is_some() {
                 continue;
             }
             if result.paths.len() >= 128 {
                 continue;
             }
-            let period = if let Some(elements) = sat.elements {
-                std::f64::consts::TAU * (elements.semi_major_axis_km.powi(3) / sat.body.mu_km3_s2()).sqrt() / 60.0
-            } else {
-                sat.tle.period_minutes()
+            let Some(tle) = sat.orbit_source.tle() else {
+                result.notes.push(format!("{}: track unavailable without verified host GM", sat.name));
+                continue;
             };
+            let period = tle.period_minutes();
             if !period.is_finite() || period <= 0.0 {
                 continue;
             }
-            let samples = if sat.propagator == Propagator::Hpop { 48 } else { 180 };
+            let samples = if sat.orbit_source.tle_model().is_some_and(|(propagator, _)| propagator == Propagator::Hpop) { 48 } else { 180 };
             let mut points = Vec::new();
             let host_now = result.body(&sat.body.name().to_ascii_lowercase()).map(|b| b.position);
             for i in 0..=samples {

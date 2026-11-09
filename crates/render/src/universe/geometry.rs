@@ -1151,7 +1151,7 @@ mod tests {
     #[test]
     fn kernel_relative_spacecraft_composes_with_the_resolved_host() {
         let mut scenario = Scenario::sample();
-        scenario.satellites[0].spk_target = Some(-1001);
+        scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Spk(-1001);
         let name = scenario.satellites[0].name.clone();
         let shift = Vec3::new(10_000.0, 20_000.0, 30_000.0);
         let offset = Vec3::new(7000.0, 50.0, -10.0);
@@ -1177,7 +1177,7 @@ mod tests {
     #[test]
     fn missing_selected_kernel_never_silently_uses_another_trajectory() {
         let mut scenario = Scenario::sample();
-        scenario.satellites[0].spk_target = Some(-1001);
+        scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Spk(-1001);
         let name = scenario.satellites[0].name.clone();
         let world = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
         assert!(!world.objects.iter().any(|o| o.id == name));

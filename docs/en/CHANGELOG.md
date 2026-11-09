@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.42] - 2026-11-09
+
+### Changes
+
+- Satellites use mutually exclusive TLE, orbital-elements or SPK sources. Propagator and HPOP configuration belong to TLE sources; synthetic non-Earth TLEs, placeholder propagators and obsolete state fallbacks are removed. SPK-only satellites no longer expose fabricated orbital summaries.
+- Orbital elements require an explicit host, TAI epoch, ICRF frame and individual values. Unknown fields, conflicting sources and implicit host changes are rejected; new UI text is loaded from external language resources.
+- Validate the complete scenario against the new format before saving, preventing projects with conflicting sources or hosts from replacing readable files.
+- Project schema 8 uses a single tagged `orbitSource`; versions 1–7 are rejected without modifying the original file and are no longer automatically migrated.
+
+### Validation
+
+- Tests cover the three sources, Earth SPK, rejected conflicts and invalid inputs, element epoch/frame, and unchanged files after rejecting older schemas; external DE440s and SAT441 check Saturn satellite states and trajectories.
+- Verify required orbital-element inputs and the eight external language catalogs, and run the full workspace quality gate.
+
+### Limitations
+
+- Element propagation is unavailable for all hosts until a verified host-body GM is bound. SPK and Earth TLE states continue to use their own sources. Old-schema projects cannot be opened directly and no conversion tool is currently provided.
+- Scenario files do not yet bind kernel identity and hashes; dynamic English trajectory notices are not fully localized, and time and illumination accuracy require independent verification.
+
 ## [0.1.41] - 2026-11-09
 
 ### Changes

@@ -266,3 +266,8 @@
 	window(s)	창
 	Access: not computed	접근: 계산되지 않음
 	unavailable	데이터 없음
+	Element propagation unavailable until host GM is verified	중심 천체의 중력 매개변수 GM이 확인될 때까지 궤도 요소 전파를 사용할 수 없습니다
+	Elements	궤도 요소
+	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	기준 시각: 2000-01-01T00:00:00 UTC부터의 TAI 초
+	Enter a number	숫자를 입력하세요
+	Invalid value	유효하지 않은 값

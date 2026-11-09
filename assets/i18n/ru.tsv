@@ -266,3 +266,8 @@
 	window(s)	окон
 	Access: not computed	Доступ: не вычислен
 	unavailable	данные недоступны
+	Element propagation unavailable until host GM is verified	Расчёт по элементам недоступен до проверки GM центрального тела
+	Elements	Орбитальные элементы
+	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	Эпоха: секунды TAI с 2000-01-01T00:00:00 UTC
+	Enter a number	Введите число
+	Invalid value	Недопустимое значение

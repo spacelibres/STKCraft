@@ -267,3 +267,8 @@
 	window(s)	window(s)
 	Access: not computed	Access: not computed
 	unavailable	unavailable
+	Element propagation unavailable until host GM is verified	Element propagation unavailable until host GM is verified
+	Elements	Orbital elements
+	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC
+	Enter a number	Enter a number
+	Invalid value	Invalid value

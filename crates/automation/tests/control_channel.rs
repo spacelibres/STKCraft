@@ -393,12 +393,12 @@ fn m4_v5_save_load_roundtrip_and_policy() {
     let saved = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text})));
     assert_eq!(saved.get("ok").and_then(Value::as_bool), Some(true), "save: {saved}");
     let saved_result = saved.get("result").expect("save result");
-    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(7));
+    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(8));
     assert_eq!(saved_result.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert!(saved_result.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(7));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(8));
     assert_eq!(document.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert_eq!(document.get("display").and_then(|d| d.get("lengthUnit")).and_then(Value::as_str), Some("mi"));
     assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(5));
@@ -407,7 +407,7 @@ fn m4_v5_save_load_roundtrip_and_policy() {
         .and_then(Value::as_array)
         .and_then(|objects| objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some(satellite.as_str())))
         .expect("satellite object");
-    assert_eq!(satellite_document.get("propagator").and_then(Value::as_str), Some("j2"));
+    assert_eq!(satellite_document.get("orbitSource").and_then(|source| source.get("propagator")).and_then(Value::as_str), Some("j2"));
 
     // Mutate the live scenario, then load the saved file and compare.
     client.send(&authed(&harness.token, 7, "object.remove", json!({"name": "STATION"})));
@@ -600,15 +600,14 @@ fn m2_body_frame_eop_and_object_state() {
 }
 
 #[test]
-fn m5_v6_save_load_and_v1_v2_v3_v4_v5_migrations() {
+fn schema_v8_roundtrip_and_legacy_rejection_preserves_files() {
     let harness = start();
     let path = harness.dir.join("m2.stkcraft");
     let path_text = path.to_string_lossy().to_string();
     let mut client = Client::open(harness.server.port);
     let response = client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
     let sample = payload(&response);
-    let epoch_tai = sample.get("epochTai").and_then(Value::as_f64).expect("epochTai");
-    let policy_id = sample.get("policyId").and_then(Value::as_str).expect("policyId").to_string();
+    assert!(sample.get("epochTai").and_then(Value::as_f64).is_some());
     client.send(&authed(&harness.token, 2, "body.set", json!({"body": "moon"})));
     client.send(&authed(&harness.token, 3, "frame.set", json!({"frame": "ecef"})));
     client.send(&authed(&harness.token, 4, "eop.set", json!({"ut1MinusUtcS": -0.2, "xpArcsec": 0.1, "ypArcsec": -0.05})));
@@ -616,13 +615,13 @@ fn m5_v6_save_load_and_v1_v2_v3_v4_v5_migrations() {
     let response = client.send(&authed(&harness.token, 5, "scenario.save", json!({"path": path_text})));
 
     let saved = payload(&response).clone();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(7));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
     assert_eq!(saved.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(saved.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(saved.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(7));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(8));
     assert_eq!(document.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(document.get("displayFrame").and_then(Value::as_str), Some("ecef"));
 
@@ -634,196 +633,14 @@ fn m5_v6_save_load_and_v1_v2_v3_v4_v5_migrations() {
     assert_eq!(loaded.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(loaded.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
-    // v2 (M1) fixture: no centralBody/displayFrame/EOP, migrated with defaults.
-    let v2 = json!({
-        "schemaVersion": 2,
-        "name": "legacy v2",
-        "epochTai": epoch_tai,
-        "startTai": epoch_tai,
-        "stopTai": epoch_tai + 86_400.0 * 7.0,
-        "policyId": policy_id,
-        "policyVersion": 1,
-        "display": {"lengthUnit": "km", "timeFormat": "iso"},
-        "objects": [{
-            "kind": "satellite",
-            "name": "ISS (ZARYA)",
-            "color": [80, 200, 255],
-            "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"]
-        }]
-    });
-    let v2_path = harness.dir.join("legacy-v2.stkcraft");
-    std::fs::write(&v2_path, serde_json::to_vec(&v2).expect("v2 json")).expect("write v2");
-    let response = client.send(&authed(&harness.token, 9, "scenario.load", json!({"path": v2_path.to_string_lossy()})));
-    let migrated = payload(&response);
-    assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
-    assert_eq!(migrated.get("displayFrame").and_then(Value::as_str), Some("icrf"));
-    assert!(migrated.get("eop").map(Value::is_null).unwrap_or(false));
-    assert_eq!(object_count(migrated), 1);
-
-    // v1 (M0) fixture: satellites only, migrated with defaults.
-    let v1 = json!({
-        "schemaVersion": 1,
-        "name": "legacy v1",
-        "epochTai": epoch_tai,
-        "startTai": epoch_tai,
-        "stopTai": epoch_tai + 86_400.0 * 7.0,
-        "satellites": [{
-            "name": "ISS (ZARYA)",
-            "color": [80, 200, 255],
-            "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"]
-        }]
-    });
-    let v1_path = harness.dir.join("legacy-v1.stkcraft");
-    std::fs::write(&v1_path, serde_json::to_vec(&v1).expect("v1 json")).expect("write v1");
-    let response = client.send(&authed(&harness.token, 10, "scenario.load", json!({"path": v1_path.to_string_lossy()})));
-    let migrated = payload(&response);
-    assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
-    assert_eq!(migrated.get("displayFrame").and_then(Value::as_str), Some("icrf"));
-    assert_eq!(object_count(migrated), 1);
-
-    // v3 (M2) fixture: centralBody/displayFrame/EOP present, satellites without propagator.
-    let v3 = json!({
-        "schemaVersion": 3,
-        "name": "legacy v3",
-        "epochTai": epoch_tai,
-        "startTai": epoch_tai,
-        "stopTai": epoch_tai + 86_400.0 * 7.0,
-        "policyId": policy_id,
-        "policyVersion": 1,
-        "centralBody": "earth",
-        "displayFrame": "icrf",
-        "display": {"lengthUnit": "km", "timeFormat": "iso"},
-        "objects": [{
-            "kind": "satellite",
-            "name": "ISS (ZARYA)",
-            "color": [80, 200, 255],
-            "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"]
-        }]
-    });
-    let v3_path = harness.dir.join("legacy-v3.stkcraft");
-    std::fs::write(&v3_path, serde_json::to_vec(&v3).expect("v3 json")).expect("write v3");
-    let response = client.send(&authed(&harness.token, 11, "scenario.load", json!({"path": v3_path.to_string_lossy()})));
-    let migrated = payload(&response);
-    assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
-    assert_eq!(migrated.get("displayFrame").and_then(Value::as_str), Some("icrf"));
-    assert_eq!(object_count(migrated), 1);
-    let propagators = migrated.get("propagators").and_then(Value::as_array).expect("propagators");
-    assert_eq!(propagators.first().and_then(|p| p.get("propagator")).and_then(Value::as_str), Some("sgp4"), "v3 migration defaults to SGP4");
-
-    // v4 (M3) fixture: propagator present, sensors only legacy cone/fixed fields, no FOV struct.
-    let v4 = json!({
-        "schemaVersion": 4,
-        "name": "legacy v4",
-        "epochTai": epoch_tai,
-        "startTai": epoch_tai,
-        "stopTai": epoch_tai + 86_400.0 * 7.0,
-        "policyId": policy_id,
-        "policyVersion": 1,
-        "centralBody": "earth",
-        "displayFrame": "icrf",
-        "display": {"lengthUnit": "km", "timeFormat": "iso"},
-        "objects": [
-            {
-                "kind": "satellite",
-                "name": "ISS (ZARYA)",
-                "color": [80, 200, 255],
-                "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"],
-                "propagator": "j2"
-            },
-            {
-                "kind": "facility",
-                "name": "STATION",
-                "color": [80, 200, 255],
-                "latDeg": 10.0,
-                "lonDeg": 20.0,
-                "heightKm": 0.5
-            },
-            {
-                "kind": "sensor",
-                "name": "SENSOR",
-                "color": [80, 200, 255],
-                "parent": "STATION",
-                "halfAngleDeg": 25.0,
-                "azDeg": 30.0,
-                "elDeg": 10.0
-            }
-        ]
-    });
-    let v4_path = harness.dir.join("legacy-v4.stkcraft");
-    std::fs::write(&v4_path, serde_json::to_vec(&v4).expect("v4 json")).expect("write v4");
-    let response = client.send(&authed(&harness.token, 12, "scenario.load", json!({"path": v4_path.to_string_lossy()})));
-    let migrated = payload(&response);
-    assert_eq!(migrated.get("centralBody").and_then(Value::as_str), Some("earth"));
-    assert_eq!(object_count(migrated), 3);
-    let propagators = migrated.get("propagators").and_then(Value::as_array).expect("propagators");
-    assert_eq!(propagators.first().and_then(|p| p.get("propagator")).and_then(Value::as_str), Some("j2"), "v4 keeps the propagator");
-    let response = client.send(&authed(&harness.token, 13, "object.list", Value::Null));
-    let list = payload(&response);
-    let sensor = object(list, "SENSOR").expect("migrated sensor");
-    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("cone"), "legacy halfAngle migrates to cone");
-    assert_eq!(sensor.get("fov").and_then(|f| f.get("halfAngleDeg")).and_then(Value::as_f64), Some(25.0));
-    assert_eq!(sensor.get("boresight").and_then(|b| b.get("mode")).and_then(Value::as_str), Some("fixed"));
-    assert_eq!(sensor.get("boresight").and_then(|b| b.get("azDeg")).and_then(Value::as_f64), Some(30.0));
-    assert_eq!(object(list, "STATION").and_then(|f| f.get("elevationMaskDeg")).and_then(Value::as_f64), Some(0.0));
-
-    // v5 (M4) fixture: FOV/boresight present, no access settings.
-    let v5 = json!({
-        "schemaVersion": 5,
-        "name": "legacy v5",
-        "epochTai": epoch_tai,
-        "startTai": epoch_tai,
-        "stopTai": epoch_tai + 86_400.0 * 7.0,
-        "policyId": policy_id,
-        "policyVersion": 1,
-        "centralBody": "earth",
-        "displayFrame": "icrf",
-        "display": {"lengthUnit": "km", "timeFormat": "iso"},
-        "objects": [
-            {
-                "kind": "satellite",
-                "name": "ISS (ZARYA)",
-                "color": [80, 200, 255],
-                "tle": ["1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"],
-                "propagator": "j2"
-            },
-            {
-                "kind": "facility",
-                "name": "STATION",
-                "color": [80, 200, 255],
-                "latDeg": 0.0,
-                "lonDeg": 0.0,
-                "heightKm": 0.0
-            },
-            {
-                "kind": "sensor",
-                "name": "SENSOR",
-                "color": [80, 200, 255],
-                "parent": "STATION",
-                "fov": {"type": "rect", "halfWidthDeg": 10.0, "halfHeightDeg": 5.0},
-                "boresight": {"mode": "fixed", "azDeg": 0.0, "elDeg": 90.0}
-            }
-        ]
-    });
-    let v5_path = harness.dir.join("legacy-v5.stkcraft");
-    std::fs::write(&v5_path, serde_json::to_vec(&v5).expect("v5 json")).expect("write v5");
-    let response = client.send(&authed(&harness.token, 14, "scenario.load", json!({"path": v5_path.to_string_lossy()})));
-    let migrated = payload(&response);
-    assert_eq!(object_count(migrated), 3);
-    let response = client.send(&authed(&harness.token, 15, "object.list", Value::Null));
-    let list = payload(&response);
-    let sensor = object(list, "SENSOR").expect("migrated v5 sensor");
-    assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
-    assert_eq!(sensor.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(10.0));
-    // v5 has no access settings: v6 defaults are step 60 s and tolerance 1 s.
-    let response = client.send(&authed(
-        &harness.token,
-        16,
-        "access.compute",
-        json!({"from": "STATION", "to": "ISS (ZARYA)", "startMinutes": 0.0, "stopMinutes": 1.0}),
-    ));
-    let access = payload(&response);
-    assert_eq!(access.get("stepSeconds").and_then(Value::as_f64), Some(60.0));
-    assert_eq!(access.get("toleranceSeconds").and_then(Value::as_f64), Some(1.0));
+    for version in 1..=7 {
+        let path = harness.dir.join(format!("legacy-{version}.stkcraft"));
+        let bytes = serde_json::to_vec(&json!({"schemaVersion":version})).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let response = client.send(&authed(&harness.token, 9 + version, "scenario.load", json!({"path":path.to_string_lossy()})));
+        assert_eq!(response.get("error").and_then(|error| error.get("code")).and_then(Value::as_str), Some("command_failed"));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
 }
 
 #[test]
@@ -1115,10 +932,10 @@ fn m4_v5_sensor_save_load_roundtrip() {
 
     let response = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(7));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(7));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(8));
     let objects = document.get("objects").and_then(Value::as_array).expect("objects");
     let sensor = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("SENSOR")).expect("saved sensor");
     assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
@@ -1304,9 +1121,9 @@ fn m5_v6_access_settings_save_load() {
 
     let response = client.send(&authed(&harness.token, 4, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(7));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(7));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(8));
     assert_eq!(document.get("access").and_then(|a| a.get("stepSeconds")).and_then(Value::as_f64), Some(15.0));
     assert_eq!(document.get("access").and_then(|a| a.get("toleranceSeconds")).and_then(Value::as_f64), Some(0.25));
 

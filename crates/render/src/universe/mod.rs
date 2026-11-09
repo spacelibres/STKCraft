@@ -200,8 +200,10 @@ mod tests {
     fn hpop_track_uses_the_same_resolved_mission_state() {
         let mut scenario = stkcraft_scenario::Scenario::sample();
         scenario.satellites.truncate(1);
-        scenario.satellites[0].propagator = stkcraft_scenario::Propagator::Hpop;
-        scenario.satellites[0].hpop = Some(stkcraft_scenario::HpopOptions::default());
+        if let stkcraft_scenario::OrbitSource::Tle { propagator, hpop, .. } = &mut scenario.satellites[0].orbit_source {
+            *propagator = stkcraft_scenario::Propagator::Hpop;
+            *hpop = Some(stkcraft_scenario::HpopOptions::default());
+        }
         let satellite = &scenario.satellites[0];
         let world = scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
         let object = world.objects.iter().find(|object| object.id == satellite.name).unwrap();

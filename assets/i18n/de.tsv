@@ -266,3 +266,8 @@
 	window(s)	Fenster
 	Access: not computed	Zugriff: nicht berechnet
 	unavailable	nicht verfügbar
+	Element propagation unavailable until host GM is verified	Die Bahnfortschreibung aus Elementen ist erst nach Prüfung des GM des Zentralkörpers verfügbar
+	Elements	Bahnelemente
+	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	Epoche: TAI-Sekunden seit 2000-01-01T00:00:00 UTC
+	Enter a number	Eine Zahl eingeben
+	Invalid value	Ungültiger Wert

@@ -266,3 +266,8 @@
 	window(s)	ウィンドウ
 	Access: not computed	アクセス: 未計算
 	unavailable	データなし
+	Element propagation unavailable until host GM is verified	中心天体の重力定数 GM が確認されるまで、軌道要素の伝播は利用できません
+	Elements	軌道要素
+	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	元期：2000-01-01T00:00:00 UTC からの TAI 秒数
+	Enter a number	数値を入力してください
+	Invalid value	無効な値

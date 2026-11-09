@@ -27,3 +27,9 @@ PCK constants are not yet integrated across dynamics, body surfaces and all disp
 The native UI uses an external catalog to verify and load DE440s and the selected Mars, Jupiter or Saturn satellite kernel in the background as focus changes. It reports missing entries, missing files and hash mismatches; command-line screenshots use the same catalog. Manually loaded kernels take priority over managed kernels. Non-Earth access explicitly returns unavailable to prevent use of Earth geometry.
 
 This replaces the 0.1.40 limitation that kernel loading always requires explicit selection. PCK dynamics, scenario kernel binding, verified data for other systems, Web support and remaining acceptance work remain open. Non-Earth orbits still contain synthetic TLE mirrors and state paths that bypass the shared service; these old designs must be removed while migrating propagation, reports, rendering and project format together.
+
+## 0.1.42 progress
+
+Satellite orbit sources are mutually exclusive; synthetic TLE mirrors and placeholder propagators have been removed. Project schema 8 uses tagged `orbitSource` and rejects older formats without modifying the original file. Elements explicitly carry their host, TAI epoch and ICRF frame; propagation is unavailable for all hosts until the host-body GM is bound and verified. TLE and SPK states continue through their respective data paths.
+
+Reproducible PCK parameter snapshots and element propagation, scenario binding to external kernels and hashes, and removal of remaining paths that bypass the shared state service remain open. Non-Earth access is still unavailable. Solar illumination, verified kernels for other systems, localization of dynamic trajectory notices, Web and cross-platform acceptance also remain open.

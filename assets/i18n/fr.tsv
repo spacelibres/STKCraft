@@ -266,3 +266,8 @@
 	window(s)	fenêtres
 	Access: not computed	Accès : non calculé
 	unavailable	indisponible
+	Element propagation unavailable until host GM is verified	La propagation des éléments est indisponible tant que le GM du corps central n'est pas vérifié
+	Elements	Éléments orbitaux
+	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	Époque : secondes TAI écoulées depuis 2000-01-01T00:00:00 UTC
+	Enter a number	Saisissez un nombre
+	Invalid value	Valeur invalide

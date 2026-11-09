@@ -166,7 +166,13 @@ pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
     let mut rows = Vec::new();
     for body in BodyId::ALL {
         for satellite in scenario.satellites.iter().filter(|satellite| satellite.body == body) {
-            rows.push(TreeRow { name: satellite.name.clone(), kind: ObjectKind::Satellite, depth: 0, propagator: Some(satellite.propagator), body });
+            rows.push(TreeRow {
+                name: satellite.name.clone(),
+                kind: ObjectKind::Satellite,
+                depth: 0,
+                propagator: satellite.orbit_source.tle_model().map(|(propagator, _)| propagator),
+                body,
+            });
             for sensor in scenario.sensors.iter().filter(|sensor| sensor.parent == satellite.name) {
                 rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 1, propagator: None, body });
             }
@@ -384,6 +390,80 @@ pub struct ScenarioEditDraft {
     pub error: String,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ElementDraft {
+    epoch_tai: String,
+    sma_km: String,
+    ecc: String,
+    inc_deg: String,
+    raan_deg: String,
+    argp_deg: String,
+    ta_deg: String,
+}
+
+impl ElementDraft {
+    fn from_elements(elements: Option<OrbitElements>) -> Self {
+        elements
+            .map(|e| Self {
+                epoch_tai: e.epoch_tai.to_string(),
+                sma_km: e.semi_major_axis_km.to_string(),
+                ecc: e.eccentricity.to_string(),
+                inc_deg: e.inclination_deg.to_string(),
+                raan_deg: e.raan_deg.to_string(),
+                argp_deg: e.arg_perigee_deg.to_string(),
+                ta_deg: e.true_anomaly_deg.to_string(),
+            })
+            .unwrap_or_default()
+    }
+    fn parse(&self, language: Language) -> Result<OrbitElements, String> {
+        let number = |text: &str, field: &'static str| {
+            text.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| format!("{}: {}", language.t(field), language.t("Enter a number")))
+        };
+        let elements = OrbitElements {
+            epoch_tai: number(&self.epoch_tai, "Epoch: TAI seconds since 2000-01-01T00:00:00 UTC")?,
+            frame: stkcraft_scenario::ElementFrame::Icrf,
+            semi_major_axis_km: number(&self.sma_km, "Semi-major axis")?,
+            eccentricity: number(&self.ecc, "Eccentricity")?,
+            inclination_deg: number(&self.inc_deg, "Inclination")?,
+            raan_deg: number(&self.raan_deg, "RAAN")?,
+            arg_perigee_deg: number(&self.argp_deg, "Argument of perigee")?,
+            true_anomaly_deg: number(&self.ta_deg, "True anomaly")?,
+        };
+        if elements.semi_major_axis_km <= 0.0 {
+            return Err(format!("{}: {}", language.t("Semi-major axis"), language.t("Invalid value")));
+        }
+        if !(0.0..1.0).contains(&elements.eccentricity) {
+            return Err(format!("{}: {}", language.t("Eccentricity"), language.t("Invalid value")));
+        }
+        elements.validate().map_err(|_| language.t("Invalid value").to_string())?;
+        Ok(elements)
+    }
+    fn draw(&mut self, ui: &mut egui::Ui, language: Language, id: &str) {
+        ui.label(language.t("Epoch: TAI seconds since 2000-01-01T00:00:00 UTC"));
+        ui.text_edit_singleline(&mut self.epoch_tai);
+        ui.label(format!("{}: ICRF", language.t("Frame")));
+        ui.label(language.t("Element propagation unavailable until host GM is verified"));
+        egui::Grid::new(id).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+            for (label, unit, value) in [
+                ("Semi-major axis", "km", &mut self.sma_km),
+                ("Eccentricity", "", &mut self.ecc),
+                ("Inclination", "deg", &mut self.inc_deg),
+                ("RAAN", "deg", &mut self.raan_deg),
+                ("Argument of perigee", "deg", &mut self.argp_deg),
+                ("True anomaly", "deg", &mut self.ta_deg),
+            ] {
+                ui.label(if unit.is_empty() { language.t(label).to_string() } else { format!("{} ({unit})", language.t(label)) });
+                ui.text_edit_singleline(value);
+                ui.end_row();
+            }
+        });
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SatelliteEditDraft {
     pub name: String,
@@ -391,15 +471,28 @@ pub struct SatelliteEditDraft {
     pub tle2: String,
     pub propagator: Propagator,
     pub body: BodyId,
-    pub sma_km: f64,
-    pub ecc: f64,
-    pub inc_deg: f64,
-    pub raan_deg: f64,
-    pub argp_deg: f64,
-    pub ta_deg: f64,
+    pub elements: ElementDraft,
     pub spk_target: String,
     pub use_spk: bool,
+    pub use_tle: bool,
     pub error: String,
+}
+
+impl SatelliteEditDraft {
+    fn from_satellite(satellite: &stkcraft_scenario::Satellite) -> Self {
+        Self {
+            name: satellite.name.clone(),
+            tle1: satellite.orbit_source.tle().map(|tle| tle.line1.clone()).unwrap_or_default(),
+            tle2: satellite.orbit_source.tle().map(|tle| tle.line2.clone()).unwrap_or_default(),
+            propagator: satellite.orbit_source.tle_model().map(|(propagator, _)| propagator).unwrap_or(Propagator::Sgp4),
+            body: satellite.body,
+            elements: ElementDraft::from_elements(satellite.orbit_source.elements()),
+            spk_target: satellite.orbit_source.spk_target().map(|target| target.to_string()).unwrap_or_default(),
+            use_spk: satellite.orbit_source.spk_target().is_some(),
+            use_tle: satellite.orbit_source.tle().is_some(),
+            error: String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -569,14 +662,10 @@ pub struct CreateDialog {
     pub az: f64,
     pub el: f64,
     pub body: BodyId,
-    pub sma_km: f64,
-    pub ecc: f64,
-    pub inc_deg: f64,
-    pub raan_deg: f64,
-    pub argp_deg: f64,
-    pub ta_deg: f64,
+    pub elements: ElementDraft,
     pub spk_target: String,
     pub use_spk: bool,
+    pub use_tle: bool,
 }
 
 impl CreateDialog {
@@ -594,14 +683,10 @@ impl CreateDialog {
             az: 0.0,
             el: 0.0,
             body: BodyId::Earth,
-            sma_km: 7000.0,
-            ecc: 0.01,
-            inc_deg: 0.0,
-            raan_deg: 0.0,
-            argp_deg: 0.0,
-            ta_deg: 0.0,
+            elements: ElementDraft::default(),
             spk_target: String::new(),
             use_spk: false,
+            use_tle: true,
         }
     }
 }
@@ -946,6 +1031,7 @@ impl StkApp {
                     let mut dialog = CreateDialog::new(CreateKind::Satellite);
                     dialog.name = "MARS-NEW".to_string();
                     dialog.body = BodyId::Mars;
+                    dialog.use_tle = false;
                     app.create_dialog = Some(dialog);
                 }
                 "tools" => app.active_tab = RightTab::Tools,
@@ -970,78 +1056,6 @@ impl StkApp {
                     app.tools_tab = ToolsTab::Knowledge;
                 }
                 "welcome" => app.view = View::Globe,
-                "mars-objects" => {
-                    {
-                        let Ok(mut engine) = app.engine.lock() else {
-                            return app;
-                        };
-                        let _ = engine.execute(
-                            "object.create.satellite",
-                            &json!({
-                                "name": "MARS-ORBITER",
-                                "body": "mars",
-                                "orbit": {
-                                    "semiMajorAxisKm": 5000.0,
-                                    "eccentricity": 0.01,
-                                    "inclinationDeg": 25.0,
-                                    "raanDeg": 40.0,
-                                    "argPerigeeDeg": 10.0,
-                                    "trueAnomalyDeg": 5.0,
-                                }
-                            }),
-                        );
-                        let _ = engine.execute(
-                            "object.create.facility",
-                            &json!({
-                                "name": "MARS-BASE",
-                                "body": "mars",
-                                "lat": 4.5,
-                                "lon": 137.0,
-                                "height": 0.0,
-                            }),
-                        );
-                    }
-                    app.set_central_body(CentralBody::Mars);
-                    app.view = View::Globe;
-                    app.selected = Some("MARS-ORBITER".to_string());
-                }
-                "mars-bodyfixed" => {
-                    {
-                        let Ok(mut engine) = app.engine.lock() else {
-                            return app;
-                        };
-                        let _ = engine.execute(
-                            "object.create.satellite",
-                            &json!({
-                                "name": "MARS-ORBITER",
-                                "body": "mars",
-                                "orbit": {
-                                    "semiMajorAxisKm": 5000.0,
-                                    "eccentricity": 0.01,
-                                    "inclinationDeg": 25.0,
-                                    "raanDeg": 40.0,
-                                    "argPerigeeDeg": 10.0,
-                                    "trueAnomalyDeg": 5.0,
-                                }
-                            }),
-                        );
-                        let _ = engine.execute(
-                            "object.create.facility",
-                            &json!({
-                                "name": "MARS-BASE",
-                                "body": "mars",
-                                "lat": 4.5,
-                                "lon": 137.0,
-                                "height": 0.0,
-                            }),
-                        );
-                    }
-                    app.set_central_body(CentralBody::Mars);
-                    app.display_frame = DisplayFrame::BodyFixed;
-                    app.apply_engine_display();
-                    app.view = View::Globe;
-                    app.selected = Some("MARS-ORBITER".to_string());
-                }
                 "about" => app.about_open = true,
                 "scenario-edit" => app.open_scenario_edit(),
                 "satellite-edit" | "edit-satellite" => {
@@ -2805,31 +2819,26 @@ impl StkApp {
             return;
         };
         let (id, params) = match dialog.kind {
-            CreateKind::Satellite if dialog.body == BodyId::Earth => {
+            CreateKind::Satellite if dialog.use_tle => {
                 ("object.create.satellite", json!({"name": dialog.name, "body": body_slug(dialog.body), "tle": [dialog.tle1, dialog.tle2]}))
             }
             CreateKind::Satellite if dialog.use_spk => {
                 let Ok(spk_target) = dialog.spk_target.trim().parse::<i32>() else {
-                    self.status = format!("{}: {} SPK target", self.language.t("Create object"), "SPK target must be an integer");
+                    self.status = format!("{}: {}", self.language.t("Create object"), self.language.t("SPK target must be an integer"));
                     return;
                 };
                 ("object.create.satellite", json!({"name": dialog.name, "body": body_slug(dialog.body), "spkTarget": spk_target}))
             }
-            CreateKind::Satellite => (
-                "object.create.satellite",
-                json!({
-                    "name": dialog.name,
-                    "body": body_slug(dialog.body),
-                    "orbit": {
-                        "semiMajorAxisKm": dialog.sma_km,
-                        "eccentricity": dialog.ecc,
-                        "inclinationDeg": dialog.inc_deg,
-                        "raanDeg": dialog.raan_deg,
-                        "argPerigeeDeg": dialog.argp_deg,
-                        "trueAnomalyDeg": dialog.ta_deg,
+            CreateKind::Satellite => {
+                let elements = match dialog.elements.parse(self.language) {
+                    Ok(elements) => elements,
+                    Err(error) => {
+                        self.status = format!("{}: {error}", self.language.t("Create object"));
+                        return;
                     }
-                }),
-            ),
+                };
+                ("object.create.satellite", json!({"name": dialog.name, "body": body_slug(dialog.body), "orbit":elements}))
+            }
             CreateKind::Facility => (
                 "object.create.facility",
                 json!({"name": dialog.name, "body": body_slug(dialog.body), "lat": dialog.lat, "lon": dialog.lon, "height": dialog.height}),
@@ -2968,30 +2977,7 @@ impl StkApp {
         let Some(satellite) = scenario.satellites.iter().find(|satellite| satellite.name == name) else {
             return;
         };
-        let elements = satellite.elements.unwrap_or(OrbitElements {
-            semi_major_axis_km: 7000.0,
-            eccentricity: 0.01,
-            inclination_deg: 0.0,
-            raan_deg: 0.0,
-            arg_perigee_deg: 0.0,
-            true_anomaly_deg: 0.0,
-        });
-        self.satellite_edit = Some(SatelliteEditDraft {
-            name: satellite.name.clone(),
-            tle1: satellite.tle.line1.clone(),
-            tle2: satellite.tle.line2.clone(),
-            propagator: satellite.propagator,
-            body: satellite.body,
-            sma_km: elements.semi_major_axis_km,
-            ecc: elements.eccentricity,
-            inc_deg: elements.inclination_deg,
-            raan_deg: elements.raan_deg,
-            argp_deg: elements.arg_perigee_deg,
-            ta_deg: elements.true_anomaly_deg,
-            spk_target: satellite.spk_target.map(|target| target.to_string()).unwrap_or_default(),
-            use_spk: satellite.spk_target.is_some() && satellite.elements.is_none(),
-            error: String::new(),
-        });
+        self.satellite_edit = Some(SatelliteEditDraft::from_satellite(satellite));
     }
 
     fn save_satellite_edit(&mut self) {
@@ -3001,9 +2987,9 @@ impl StkApp {
         let mut params = serde_json::json!({
             "name": draft.name,
             "body": body_slug(draft.body),
-            "propagator": draft.propagator.as_str(),
         });
-        if draft.body == BodyId::Earth {
+        if draft.use_tle {
+            params["propagator"] = json!(draft.propagator.as_str());
             params["tle1"] = json!(draft.tle1);
             params["tle2"] = json!(draft.tle2);
         } else if draft.use_spk {
@@ -3015,14 +3001,16 @@ impl StkApp {
             };
             params["spkTarget"] = json!(spk_target);
         } else {
-            params["orbit"] = json!({
-                "semiMajorAxisKm": draft.sma_km,
-                "eccentricity": draft.ecc,
-                "inclinationDeg": draft.inc_deg,
-                "raanDeg": draft.raan_deg,
-                "argPerigeeDeg": draft.argp_deg,
-                "trueAnomalyDeg": draft.ta_deg,
-            });
+            let elements = match draft.elements.parse(self.language) {
+                Ok(elements) => elements,
+                Err(error) => {
+                    let mut draft = draft;
+                    draft.error = error;
+                    self.satellite_edit = Some(draft);
+                    return;
+                }
+            };
+            params["orbit"] = json!(elements);
         }
         let result = {
             let Ok(mut engine) = self.engine.lock() else {
@@ -3130,49 +3118,45 @@ impl StkApp {
                         }
                     });
                 });
-                if draft.body == BodyId::Earth {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(draft.use_tle, "TLE").clicked() {
+                        draft.use_tle = true;
+                        draft.use_spk = false;
+                    }
+                    if ui.selectable_label(!draft.use_tle && !draft.use_spk, self.language.t("Elements")).clicked() {
+                        draft.use_tle = false;
+                        draft.use_spk = false;
+                    }
+                    if ui.selectable_label(draft.use_spk, "SPK").clicked() {
+                        draft.use_tle = false;
+                        draft.use_spk = true;
+                    }
+                });
+                if draft.use_tle {
                     ui.label(self.language.t("TLE line 1"));
                     ui.add(egui::TextEdit::singleline(&mut draft.tle1).font(egui::FontId::monospace(12.0)).desired_width(f32::INFINITY));
                     ui.label(self.language.t("TLE line 2"));
                     ui.add(egui::TextEdit::singleline(&mut draft.tle2).font(egui::FontId::monospace(12.0)).desired_width(f32::INFINITY));
                 } else {
-                    ui.checkbox(&mut draft.use_spk, self.language.t("Use SPK target"));
                     if draft.use_spk {
                         ui.horizontal(|ui| {
                             ui.label(self.language.t("SPK target"));
                             ui.add(egui::TextEdit::singleline(&mut draft.spk_target).desired_width(120.0));
                         });
                     } else {
-                        egui::Grid::new("satellite-edit-orbit-fields").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                            ui.label(self.language.t("Semi-major axis"));
-                            ui.add(egui::DragValue::new(&mut draft.sma_km).speed(10.0));
-                            ui.end_row();
-                            ui.label(self.language.t("Eccentricity"));
-                            ui.add(egui::DragValue::new(&mut draft.ecc).speed(0.001).range(0.0..=0.999));
-                            ui.end_row();
-                            ui.label(self.language.t("Inclination"));
-                            ui.add(egui::DragValue::new(&mut draft.inc_deg).speed(0.1));
-                            ui.end_row();
-                            ui.label(self.language.t("RAAN"));
-                            ui.add(egui::DragValue::new(&mut draft.raan_deg).speed(0.1));
-                            ui.end_row();
-                            ui.label(self.language.t("Argument of perigee"));
-                            ui.add(egui::DragValue::new(&mut draft.argp_deg).speed(0.1));
-                            ui.end_row();
-                            ui.label(self.language.t("True anomaly"));
-                            ui.add(egui::DragValue::new(&mut draft.ta_deg).speed(0.1));
-                            ui.end_row();
-                        });
+                        draft.elements.draw(ui, self.language, "satellite-edit-orbit-fields");
                     }
                 }
-                ui.horizontal(|ui| {
-                    ui.label(self.language.t("Propagator"));
-                    egui::ComboBox::from_id_salt("satellite-propagator").selected_text(draft.propagator.as_str()).show_ui(ui, |ui| {
-                        for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
-                            ui.selectable_value(&mut draft.propagator, candidate, candidate.as_str());
-                        }
+                if draft.use_tle {
+                    ui.horizontal(|ui| {
+                        ui.label(self.language.t("Propagator"));
+                        egui::ComboBox::from_id_salt("satellite-propagator").selected_text(draft.propagator.as_str()).show_ui(ui, |ui| {
+                            for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
+                                ui.selectable_value(&mut draft.propagator, candidate, candidate.as_str());
+                            }
+                        });
                     });
-                });
+                }
                 if !draft.error.is_empty() {
                     ui.colored_label(Color32::from_rgb(235, 120, 120), &draft.error);
                 }
@@ -4130,68 +4114,58 @@ impl StkApp {
         match object {
             ObjectRef::Satellite(satellite) => {
                 if ui.button(self.language.t("Edit satellite")).clicked() {
-                    let elements = satellite.elements.unwrap_or(OrbitElements {
-                        semi_major_axis_km: 7000.0,
-                        eccentricity: 0.01,
-                        inclination_deg: 0.0,
-                        raan_deg: 0.0,
-                        arg_perigee_deg: 0.0,
-                        true_anomaly_deg: 0.0,
-                    });
-                    self.satellite_edit = Some(SatelliteEditDraft {
-                        name: satellite.name.clone(),
-                        tle1: satellite.tle.line1.clone(),
-                        tle2: satellite.tle.line2.clone(),
-                        propagator: satellite.propagator,
-                        body: satellite.body,
-                        sma_km: elements.semi_major_axis_km,
-                        ecc: elements.eccentricity,
-                        inc_deg: elements.inclination_deg,
-                        raan_deg: elements.raan_deg,
-                        argp_deg: elements.arg_perigee_deg,
-                        ta_deg: elements.true_anomaly_deg,
-                        spk_target: satellite.spk_target.map(|target| target.to_string()).unwrap_or_default(),
-                        use_spk: satellite.spk_target.is_some() && satellite.elements.is_none(),
-                        error: String::new(),
-                    });
+                    self.satellite_edit = Some(SatelliteEditDraft::from_satellite(satellite));
                 }
                 ui.label(format!("{}: {}", self.language.t("Body"), scenario_body_label(satellite.body)));
-                let orbit_type = if satellite.elements.is_some() {
+                let orbit_type = if satellite.orbit_source.elements().is_some() {
                     "Elements"
-                } else if satellite.spk_target.is_some() {
+                } else if satellite.orbit_source.spk_target().is_some() {
                     "SPK"
                 } else {
                     "TLE"
                 };
-                ui.label(format!("{}: {orbit_type}", self.language.t("Orbit type")));
-                let orbit = satellite.orbit_summary();
-                ui.label(format!("{}: {:.3} deg", self.language.t("Inclination"), orbit.inclination_deg));
-                ui.label(format!("{}: {:.3} deg", self.language.t("RAAN"), orbit.raan_deg));
-                ui.label(format!("{}: {:.6}", self.language.t("Eccentricity"), orbit.eccentricity));
-                ui.label(format!("{}: {:.3} min", self.language.t("Period"), orbit.period_minutes));
-                ui.label(format!("{}: {}", self.language.t("Semi-major axis"), format_length(scenario, orbit.semi_major_axis_km)));
+                ui.label(format!("{}: {}", self.language.t("Orbit type"), self.language.t(orbit_type)));
+                if let Some(orbit) = satellite.orbit_summary() {
+                    ui.label(format!("{}: {:.3} deg", self.language.t("Inclination"), orbit.inclination_deg));
+                    ui.label(format!("{}: {:.3} deg", self.language.t("RAAN"), orbit.raan_deg));
+                    ui.label(format!("{}: {:.6}", self.language.t("Eccentricity"), orbit.eccentricity));
+                    ui.label(format!("{}: {:.3} min", self.language.t("Period"), orbit.period_minutes));
+                    ui.label(format!("{}: {}", self.language.t("Semi-major axis"), format_length(scenario, orbit.semi_major_axis_km)));
+                } else if let Some(elements) = satellite.orbit_source.elements() {
+                    ui.label(format!("{}: {}", self.language.t("Semi-major axis"), format_length(scenario, elements.semi_major_axis_km)));
+                    ui.label(format!("{}: {:.6}", self.language.t("Eccentricity"), elements.eccentricity));
+                    ui.label(format!("{}: {:.3} deg", self.language.t("Inclination"), elements.inclination_deg));
+                    ui.label(format!("{}: {:.3} deg", self.language.t("RAAN"), elements.raan_deg));
+                    ui.label(format!("{}: {}", self.language.t("Epoch: TAI seconds since 2000-01-01T00:00:00 UTC"), elements.epoch_tai));
+                    ui.label(format!("{}: ICRF", self.language.t("Frame")));
+                    ui.label(self.language.t("unavailable"));
+                } else {
+                    ui.label(self.language.t("unavailable"));
+                }
                 if let Ok(position) = scenario.state_eci(&satellite.name, engine.minutes) {
                     ui.label(format!("{}: {}", self.language.t("Radius"), format_length(scenario, position.norm())));
                 }
                 ui.separator();
-                ui.label(format!("{}: {}", self.language.t("Propagator"), satellite.propagator.as_str()));
-                let mut propagator = satellite.propagator;
-                egui::ComboBox::from_id_salt("Propagator").selected_text(propagator.as_str()).show_ui(ui, |ui| {
-                    for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
-                        ui.selectable_value(&mut propagator, candidate, candidate.as_str());
+                if let Some((current_propagator, hpop)) = satellite.orbit_source.tle_model() {
+                    ui.label(format!("{}: {}", self.language.t("Propagator"), current_propagator.as_str()));
+                    let mut propagator = current_propagator;
+                    egui::ComboBox::from_id_salt("Propagator").selected_text(propagator.as_str()).show_ui(ui, |ui| {
+                        for candidate in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
+                            ui.selectable_value(&mut propagator, candidate, candidate.as_str());
+                        }
+                    });
+                    if propagator != current_propagator {
+                        self.pending_propagator = Some((satellite.name.clone(), propagator));
                     }
-                });
-                if propagator != satellite.propagator {
-                    self.pending_propagator = Some((satellite.name.clone(), propagator));
+                    match hpop {
+                        Some(hpop) => ui.label(format!(
+                            "HPOP: degree {}, drag {}, srp {}, 3rd body {}, step {:.1} s",
+                            hpop.gravity_degree, hpop.drag, hpop.srp, hpop.third_body, hpop.step_seconds
+                        )),
+                        None if current_propagator == Propagator::Hpop => ui.label("HPOP: defaults (degree 8, step 60 s)"),
+                        None => ui.label(self.language.t("HPOP: not configured")),
+                    };
                 }
-                match satellite.hpop {
-                    Some(hpop) => ui.label(format!(
-                        "HPOP: degree {}, drag {}, srp {}, 3rd body {}, step {:.1} s",
-                        hpop.gravity_degree, hpop.drag, hpop.srp, hpop.third_body, hpop.step_seconds
-                    )),
-                    None if satellite.propagator == Propagator::Hpop => ui.label("HPOP: defaults (degree 8, step 60 s)"),
-                    None => ui.label(self.language.t("HPOP: not configured")),
-                };
             }
             ObjectRef::Facility(facility) => {
                 ui.label(format!("{}: {}", self.language.t("Body"), scenario_body_label(facility.body)));
@@ -4662,39 +4636,33 @@ impl StkApp {
                                 }
                             });
                         });
-                        if dialog.body == BodyId::Earth {
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(dialog.use_tle, "TLE").clicked() {
+                                dialog.use_tle = true;
+                                dialog.use_spk = false;
+                            }
+                            if ui.selectable_label(!dialog.use_tle && !dialog.use_spk, self.language.t("Elements")).clicked() {
+                                dialog.use_tle = false;
+                                dialog.use_spk = false;
+                            }
+                            if ui.selectable_label(dialog.use_spk, "SPK").clicked() {
+                                dialog.use_tle = false;
+                                dialog.use_spk = true;
+                            }
+                        });
+                        if dialog.use_tle {
                             ui.label(self.language.t("TLE line 1"));
                             ui.add(egui::TextEdit::singleline(&mut dialog.tle1).font(egui::FontId::monospace(12.0)).desired_width(f32::INFINITY));
                             ui.label(self.language.t("TLE line 2"));
                             ui.add(egui::TextEdit::singleline(&mut dialog.tle2).font(egui::FontId::monospace(12.0)).desired_width(f32::INFINITY));
                         } else {
-                            ui.checkbox(&mut dialog.use_spk, self.language.t("Use SPK target"));
                             if dialog.use_spk {
                                 ui.horizontal(|ui| {
                                     ui.label(self.language.t("SPK target"));
                                     ui.add(egui::TextEdit::singleline(&mut dialog.spk_target).desired_width(120.0));
                                 });
                             } else {
-                                egui::Grid::new("create-orbit-fields").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                                    ui.label(self.language.t("Semi-major axis"));
-                                    ui.add(egui::DragValue::new(&mut dialog.sma_km).speed(10.0));
-                                    ui.end_row();
-                                    ui.label(self.language.t("Eccentricity"));
-                                    ui.add(egui::DragValue::new(&mut dialog.ecc).speed(0.001).range(0.0..=0.999));
-                                    ui.end_row();
-                                    ui.label(self.language.t("Inclination"));
-                                    ui.add(egui::DragValue::new(&mut dialog.inc_deg).speed(0.1));
-                                    ui.end_row();
-                                    ui.label(self.language.t("RAAN"));
-                                    ui.add(egui::DragValue::new(&mut dialog.raan_deg).speed(0.1));
-                                    ui.end_row();
-                                    ui.label(self.language.t("Argument of perigee"));
-                                    ui.add(egui::DragValue::new(&mut dialog.argp_deg).speed(0.1));
-                                    ui.end_row();
-                                    ui.label(self.language.t("True anomaly"));
-                                    ui.add(egui::DragValue::new(&mut dialog.ta_deg).speed(0.1));
-                                    ui.end_row();
-                                });
+                                dialog.elements.draw(ui, self.language, "create-orbit-fields");
                             }
                         }
                     }
@@ -5632,8 +5600,8 @@ mod tests {
         assert!(app.status.contains("hpop"), "{}", app.status);
         let engine = shared.lock().unwrap();
         let satellite = engine.scenario.as_ref().unwrap().satellite("ISS (ZARYA)").unwrap();
-        assert_eq!(satellite.propagator, Propagator::Hpop);
-        assert!(satellite.hpop.is_some());
+        assert_eq!(satellite.orbit_source.tle_model().unwrap().0, Propagator::Hpop);
+        assert!(satellite.orbit_source.tle_model().unwrap().1.is_some());
     }
 
     #[test]
@@ -5962,12 +5930,16 @@ Orbit determination reference text",
             kind: CreateKind::Satellite,
             name: "MARS-ORBITER".to_string(),
             body: BodyId::Mars,
-            sma_km: 5000.0,
-            ecc: 0.01,
-            inc_deg: 25.0,
-            raan_deg: 40.0,
-            argp_deg: 10.0,
-            ta_deg: 5.0,
+            use_tle: false,
+            elements: ElementDraft {
+                epoch_tai: "0".into(),
+                sma_km: "5000".into(),
+                ecc: "0.01".into(),
+                inc_deg: "25".into(),
+                raan_deg: "40".into(),
+                argp_deg: "10".into(),
+                ta_deg: "5".into(),
+            },
             ..CreateDialog::new(CreateKind::Satellite)
         });
         app.apply_create_dialog();
@@ -5975,7 +5947,7 @@ Orbit determination reference text",
             let engine = shared.lock().unwrap();
             let satellite = engine.scenario.as_ref().unwrap().satellites.iter().find(|satellite| satellite.name == "MARS-ORBITER").unwrap();
             assert_eq!(satellite.body, BodyId::Mars);
-            assert!(satellite.elements.is_some());
+            assert!(satellite.orbit_source.elements().is_some());
         }
         app.create_dialog = Some(CreateDialog {
             kind: CreateKind::Facility,
@@ -6008,33 +5980,126 @@ Orbit determination reference text",
             kind: CreateKind::Satellite,
             name: "MARS-ORBITER".to_string(),
             body: BodyId::Mars,
-            sma_km: 5000.0,
-            ecc: 0.01,
-            inc_deg: 25.0,
-            raan_deg: 40.0,
-            argp_deg: 10.0,
-            ta_deg: 5.0,
+            use_tle: false,
+            elements: ElementDraft {
+                epoch_tai: "0".into(),
+                sma_km: "5000".into(),
+                ecc: "0.01".into(),
+                inc_deg: "25".into(),
+                raan_deg: "40".into(),
+                argp_deg: "10".into(),
+                ta_deg: "5".into(),
+            },
             ..CreateDialog::new(CreateKind::Satellite)
         });
         app.apply_create_dialog();
         app.selected = Some("MARS-ORBITER".to_string());
         app.open_satellite_edit();
         assert_eq!(app.satellite_edit.as_ref().unwrap().body, BodyId::Mars);
-        app.satellite_edit.as_mut().unwrap().inc_deg = 30.0;
+        app.satellite_edit.as_mut().unwrap().elements.inc_deg = "30".into();
         app.save_satellite_edit();
         {
             let engine = shared.lock().unwrap();
             let satellite = engine.scenario.as_ref().unwrap().satellites.iter().find(|satellite| satellite.name == "MARS-ORBITER").unwrap();
             assert_eq!(satellite.body, BodyId::Mars);
-            assert!((satellite.elements.unwrap().inclination_deg - 30.0).abs() < 1e-9);
+            assert!((satellite.orbit_source.elements().unwrap().inclination_deg - 30.0).abs() < 1e-9);
         }
         app.open_satellite_edit();
         let draft = app.satellite_edit.as_mut().unwrap();
         draft.body = BodyId::Earth;
+        draft.use_tle = true;
         draft.tle1 = "not a tle".to_string();
         draft.tle2 = "not a tle".to_string();
         app.save_satellite_edit();
         assert!(app.satellite_edit.as_ref().is_some_and(|draft| !draft.error.is_empty()));
+    }
+
+    #[test]
+    fn element_draft_requires_each_field_and_preserves_explicit_zeros() {
+        let complete = ElementDraft {
+            epoch_tai: "0".into(),
+            sma_km: "5000".into(),
+            ecc: "0".into(),
+            inc_deg: "0".into(),
+            raan_deg: "0".into(),
+            argp_deg: "0".into(),
+            ta_deg: "0".into(),
+        };
+        assert!(complete.parse(Language::En).is_ok());
+        for missing in 0..7 {
+            let mut draft = complete.clone();
+            match missing {
+                0 => draft.epoch_tai.clear(),
+                1 => draft.sma_km.clear(),
+                2 => draft.ecc.clear(),
+                3 => draft.inc_deg.clear(),
+                4 => draft.raan_deg.clear(),
+                5 => draft.argp_deg.clear(),
+                _ => draft.ta_deg.clear(),
+            }
+            assert!(draft.parse(Language::En).is_err(), "field {missing} must be entered");
+        }
+    }
+
+    #[test]
+    fn create_elements_requires_all_six_inputs() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let before = shared.lock().unwrap().scenario.as_ref().unwrap().to_json_bytes().unwrap();
+        app.create_dialog = Some(CreateDialog {
+            kind: CreateKind::Satellite,
+            name: "MISSING-ELEMENTS".into(),
+            body: BodyId::Mars,
+            use_tle: false,
+            elements: ElementDraft { epoch_tai: "0".into(), sma_km: "5000".into(), ..ElementDraft::default() },
+            ..CreateDialog::new(CreateKind::Satellite)
+        });
+        app.apply_create_dialog();
+        assert_eq!(shared.lock().unwrap().scenario.as_ref().unwrap().to_json_bytes().unwrap(), before);
+    }
+
+    #[test]
+    fn changing_tle_to_elements_requires_all_six_inputs() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let name = shared.lock().unwrap().scenario.as_ref().unwrap().satellites[0].name.clone();
+        let before = shared.lock().unwrap().scenario.as_ref().unwrap().to_json_bytes().unwrap();
+        app.selected = Some(name);
+        app.open_satellite_edit();
+        let draft = app.satellite_edit.as_mut().unwrap();
+        draft.use_tle = false;
+        draft.use_spk = false;
+        draft.elements.epoch_tai = "0".into();
+        draft.elements.sma_km = "5000".into();
+        app.save_satellite_edit();
+        assert_eq!(shared.lock().unwrap().scenario.as_ref().unwrap().to_json_bytes().unwrap(), before);
+    }
+
+    #[test]
+    fn earth_spk_creation_and_edit_keep_the_explicit_source() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.create_dialog = Some(CreateDialog {
+            kind: CreateKind::Satellite,
+            name: "SPK-EARTH".to_string(),
+            body: BodyId::Earth,
+            use_tle: false,
+            use_spk: true,
+            spk_target: "-12345".to_string(),
+            ..CreateDialog::new(CreateKind::Satellite)
+        });
+        app.apply_create_dialog();
+        app.selected = Some("SPK-EARTH".to_string());
+        app.open_satellite_edit();
+        let draft = app.satellite_edit.as_mut().unwrap();
+        assert!(draft.use_spk && !draft.use_tle);
+        draft.spk_target = "-12346".to_string();
+        app.save_satellite_edit();
+        assert!(app.satellite_edit.is_none());
+        let engine = shared.lock().unwrap();
+        let satellite = engine.scenario.as_ref().unwrap().satellite("SPK-EARTH").unwrap();
+        assert_eq!(satellite.orbit_source.spk_target(), Some(-12346));
+        assert!(satellite.orbit_summary().is_none());
     }
 
     #[test]
@@ -6393,7 +6458,7 @@ Orbit determination reference text",
         let path2 = dir.join("save-as.stkcraft");
         let shared = Arc::new(Mutex::new(engine_with_objects()));
         let mut app = StkApp::new(Arc::clone(&shared));
-        let tle = shared.lock().unwrap().scenario.as_ref().unwrap().satellites[0].tle.clone();
+        let tle = shared.lock().unwrap().scenario.as_ref().unwrap().satellites[0].orbit_source.tle().unwrap().clone();
         app.create_dialog = Some(CreateDialog {
             kind: CreateKind::Satellite,
             name: "FLOW-SAT".to_string(),
@@ -6421,7 +6486,10 @@ Orbit determination reference text",
         let mut reopened = StkApp::new(Arc::clone(&shared2));
         reopened.open_path(&path1);
         assert!(shared2.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_some(), "{}", reopened.status);
-        assert_eq!(shared2.lock().unwrap().scenario.as_ref().unwrap().satellite("FLOW-SAT").unwrap().propagator, Propagator::J2);
+        assert_eq!(
+            shared2.lock().unwrap().scenario.as_ref().unwrap().satellite("FLOW-SAT").unwrap().orbit_source.tle_model().unwrap().0,
+            Propagator::J2
+        );
         assert!(reopened.recent_projects.iter().any(|entry| entry == &path1.to_string_lossy().to_string()));
         reopened.open_path(&path2);
         assert!(shared2.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_some());
@@ -6645,7 +6713,11 @@ Orbit determination reference text",
         let (name, line1, line2) = {
             let engine = shared.lock().unwrap();
             let satellite = engine.scenario.as_ref().unwrap().satellites.first().unwrap();
-            (satellite.name.clone(), satellite.tle.line1.clone(), satellite.tle.line2.clone())
+            (
+                satellite.name.clone(),
+                satellite.orbit_source.tle().map(|tle| tle.line1.clone()).unwrap_or_default(),
+                satellite.orbit_source.tle().map(|tle| tle.line2.clone()).unwrap_or_default(),
+            )
         };
         let mut app = StkApp::new(Arc::clone(&shared));
         app.selected = Some(name.clone());
@@ -6662,7 +6734,7 @@ Orbit determination reference text",
         {
             let engine = shared.lock().unwrap();
             let satellite = engine.scenario.as_ref().unwrap().satellites.iter().find(|satellite| satellite.name == name).unwrap();
-            assert_eq!(satellite.propagator, Propagator::J2);
+            assert_eq!(satellite.orbit_source.tle_model().unwrap().0, Propagator::J2);
         }
         assert!(app.dirty);
         assert!(app.satellite_edit.is_none());

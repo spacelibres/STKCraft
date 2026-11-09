@@ -440,6 +440,8 @@ mod tests {
         scenario.add_facility_on_body("MARS-BASE", BodyId::Mars, 0.0, 0.0, 0.0, None).unwrap();
         scenario.add_target_on_body("MARS-TARGET", BodyId::Mars, 0.0, 0.0, 0.0, None).unwrap();
         let elements = OrbitElements {
+            epoch_tai: 0.0,
+            frame: stkcraft_scenario::ElementFrame::Icrf,
             semi_major_axis_km: 4000.0,
             eccentricity: 0.0,
             inclination_deg: 0.0,

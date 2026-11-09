@@ -1069,9 +1069,9 @@ pub fn build_map_with_options(
     for sat in &scenario.satellites {
         let selected = options.selected.as_deref() == Some(sat.name.as_str());
         let mut points = Vec::new();
-        let period = sat.tle.period_minutes();
-        let samples = if sat.propagator == Propagator::Hpop { 48 } else { 240 };
-        if sat.spk_target.is_some() {
+        let period = sat.orbit_source.tle().map_or(f64::NAN, |tle| tle.period_minutes());
+        let samples = if sat.orbit_source.tle_model().is_some_and(|(propagator, _)| propagator == Propagator::Hpop) { 48 } else { 240 };
+        if sat.orbit_source.spk_target().is_some() {
             scene.notes.push(format!("{}: SPK ground track unavailable", sat.name));
         } else if period.is_finite() && period > 0.0 {
             for i in 0..=samples {
@@ -1428,7 +1428,7 @@ mod tests {
         scenario.facilities.clear();
         scenario.targets.clear();
         scenario.sensors.clear();
-        scenario.satellites[0].spk_target = Some(-42);
+        scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Spk(-42);
         let name = scenario.satellites[0].name.clone();
         let resolve = |_: &str, frame, _: f64| {
             Ok(stkcraft_scenario::ObjectState {

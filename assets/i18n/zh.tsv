@@ -266,3 +266,8 @@
 	window(s)	窗口
 	Access: not computed	可见性：未计算
 	unavailable	数据不可用
+	Element propagation unavailable until host GM is verified	宿主天体的引力参数 GM 核实之前，无法传播轨道根数
+	Elements	轨道根数
+	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	历元：自 2000-01-01T00:00:00 UTC 起的 TAI 秒数
+	Enter a number	请输入数字
+	Invalid value	数值无效

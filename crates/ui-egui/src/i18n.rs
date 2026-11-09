@@ -189,6 +189,17 @@ mod tests {
         let en = CATALOGS.iter().find(|catalog| catalog.code == "en").expect("en catalog");
         let english = en.entries().expect("en catalog");
         assert!(!english.is_empty(), "en.tsv must not be empty");
+        for key in [
+            "Elements",
+            "Epoch: TAI seconds since 2000-01-01T00:00:00 UTC",
+            "Frame",
+            "Enter a number",
+            "Invalid value",
+            "Element propagation unavailable until host GM is verified",
+            "SPK target must be an integer",
+        ] {
+            assert!(english.contains_key(key), "orbital-source text missing from external catalog: {key}");
+        }
         for catalog in CATALOGS.iter().filter(|catalog| catalog.code != "auto") {
             let entries = catalog.entries().expect("external catalog");
             assert_eq!(entries.len(), english.len(), "{} must have exactly the en key set", catalog.code);
