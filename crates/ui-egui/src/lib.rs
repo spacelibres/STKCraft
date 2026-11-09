@@ -1397,7 +1397,7 @@ impl StkApp {
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        let Ok(info) = engine.execute("scenario.info", &Default::default()) else {
+        let Ok(info) = engine.scenario_display_snapshot() else {
             return;
         };
         if let Some(value) = info.get("centralBody").and_then(serde_json::Value::as_str) {
@@ -6058,6 +6058,31 @@ mod tests {
         app.open_path(&path);
         assert!(app.status.contains(&app.language.t("Open…").to_string()), "{}", app.status);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn display_refresh_does_not_log_background_scenario_queries() {
+        let dir = std::env::temp_dir().join(format!("stkcraft-ui-poll-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut engine = Engine::new();
+        engine.set_diagnostics(stkcraft_engine::diagnostics::Diagnostics::open(&dir).unwrap());
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        for _ in 0..10 {
+            app.sync_engine_display();
+        }
+        shared.lock().unwrap().execute("scenario.sample", &Default::default()).unwrap();
+        for _ in 0..10 {
+            app.sync_engine_display();
+        }
+        let mut content = String::new();
+        for level in ["debug", "info", "warn", "error"] {
+            for entry in std::fs::read_dir(dir.join(level)).unwrap() {
+                content.push_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap());
+            }
+        }
+        assert!(!content.contains("scenario.info"), "background reads must not masquerade as user commands");
+        assert!(content.contains("scenario.sample"));
     }
 
     #[test]

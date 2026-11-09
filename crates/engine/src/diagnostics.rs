@@ -1,4 +1,5 @@
 //! Local, bounded diagnostic records. Parameters, paths and object names are never recorded.
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const FILE_COUNT: u64 = 3;
 const MAX_RECORD_BYTES: usize = 128 * 1024;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Debug,
     Info,
@@ -36,12 +37,17 @@ pub struct Diagnostics(Arc<Mutex<Writer>>);
 struct Writer {
     directory: PathBuf,
     session: String,
-    file: File,
-    slot: u64,
-    bytes: u64,
+    streams: BTreeMap<Level, Stream>,
     sequence: u64,
     last_scene: Option<String>,
     last_visualization: Option<String>,
+}
+
+#[derive(Debug)]
+struct Stream {
+    file: File,
+    slot: u64,
+    bytes: u64,
 }
 
 impl Diagnostics {
@@ -49,10 +55,11 @@ impl Diagnostics {
     pub fn open(directory: &Path) -> io::Result<Self> {
         fs::create_dir_all(directory)?;
         let session = format!("{}-{}", Utc::now().format("%Y%m%dT%H%M%S%.9fZ"), std::process::id());
-        let path = directory.join(format!("{session}-0.jsonl"));
-        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        for level in [Level::Debug, Level::Info, Level::Warn, Level::Error] {
+            fs::create_dir_all(directory.join(level.as_str().to_ascii_lowercase()))?;
+        }
         let mut writer =
-            Writer { directory: directory.to_path_buf(), session, file, slot: 0, bytes: 0, sequence: 0, last_scene: None, last_visualization: None };
+            Writer { directory: directory.to_path_buf(), session, streams: BTreeMap::new(), sequence: 0, last_scene: None, last_visualization: None };
         writer.write(Level::Info, "session.start", json!({"version": env!("CARGO_PKG_VERSION"), "schema": 1}))?;
         Ok(Self(Arc::new(Mutex::new(writer))))
     }
@@ -115,17 +122,25 @@ impl Writer {
         if line.len() > MAX_RECORD_BYTES {
             return Err(io::Error::other("diagnostic record exceeds size limit"));
         }
-        if self.bytes.saturating_add(line.len() as u64) > MAX_FILE_BYTES {
-            let slot = (self.slot + 1) % FILE_COUNT;
-            let path = self.directory.join(format!("{}-{slot}.jsonl", self.session));
-            self.file = OpenOptions::new().write(true).create(true).truncate(true).open(path)?;
-            self.slot = slot;
-            self.bytes = 0;
+        let directory = self.directory.join(level.as_str().to_ascii_lowercase());
+        let session = &self.session;
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.streams.entry(level) {
+            let path = directory.join(format!("{session}-0.jsonl"));
+            let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+            entry.insert(Stream { file, slot: 0, bytes: 0 });
         }
-        self.file.write_all(&line)?;
-        self.file.flush()?;
+        let stream = self.streams.get_mut(&level).ok_or_else(|| io::Error::other("log stream unavailable"))?;
+        if stream.bytes.saturating_add(line.len() as u64) > MAX_FILE_BYTES {
+            let slot = (stream.slot + 1) % FILE_COUNT;
+            let path = directory.join(format!("{session}-{slot}.jsonl"));
+            stream.file = OpenOptions::new().write(true).create(true).truncate(true).open(path)?;
+            stream.slot = slot;
+            stream.bytes = 0;
+        }
+        stream.file.write_all(&line)?;
+        stream.file.flush()?;
         self.sequence = next;
-        self.bytes += line.len() as u64;
+        stream.bytes += line.len() as u64;
         Ok(())
     }
 }
@@ -141,10 +156,35 @@ mod tests {
         std::env::temp_dir().join(format!("stkcraft-diagnostics-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
     }
 
+    fn read_records(dir: &Path) -> Vec<Value> {
+        let mut records = Vec::new();
+        for level in ["debug", "info", "warn", "error"] {
+            for entry in fs::read_dir(dir.join(level)).unwrap() {
+                let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+                records.extend(text.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()));
+            }
+        }
+        records.sort_by_key(|item| item["sequence"].as_u64().unwrap());
+        records
+    }
+
     #[test]
     fn default_log_directory_is_next_to_executable() {
         let executable = std::env::current_exe().unwrap();
         assert_eq!(Diagnostics::default_directory().unwrap(), executable.parent().unwrap().join("logs"));
+    }
+
+    #[test]
+    fn severities_are_written_to_separate_directories() {
+        let dir = directory();
+        let log = Diagnostics::open(&dir).unwrap();
+        for level in [Level::Debug, Level::Info, Level::Warn, Level::Error] {
+            log.record(level, "test.directory", json!({"function":"test", "output":42}));
+            let files: Vec<_> = fs::read_dir(dir.join(level.as_str().to_ascii_lowercase())).unwrap().map(|item| item.unwrap().path()).collect();
+            assert_eq!(files.len(), 1);
+            let records: Vec<Value> = fs::read_to_string(&files[0]).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+            assert!(records.iter().any(|item| item["level"] == level.as_str() && item["fields"]["output"] == 42));
+        }
     }
 
     #[test]
@@ -154,8 +194,7 @@ mod tests {
         for level in [Level::Debug, Level::Info, Level::Warn, Level::Error] {
             log.record(level, "test.severity", json!({}));
         }
-        let path = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
-        let records: Vec<Value> = fs::read_to_string(path).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let records = read_records(&dir);
         assert_eq!(records.iter().map(|item| item["level"].as_str().unwrap()).collect::<Vec<_>>(), ["INFO", "DEBUG", "INFO", "WARN", "ERROR"]);
     }
 
@@ -168,11 +207,10 @@ mod tests {
         engine.execute("scenario.sample", &Value::Null).unwrap();
         assert!(engine.execute("secret-command-text", &json!({"token":"private-token"})).is_err());
         assert!(engine.execute("kernel.load", &json!({"path":"private-token"})).is_err());
-        let path = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
-        let content = fs::read_to_string(path).unwrap();
+        let records = read_records(&dir);
+        let content = serde_json::to_string(&records).unwrap();
         assert!(!content.contains("private-token"));
         assert!(!content.contains("secret-command-text"));
-        let records: Vec<Value> = content.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(records.len(), 4);
         assert_eq!(records[1]["fields"]["command"], "scenario.sample");
         assert_eq!(records[2]["fields"]["error_class"], "unknown_command");
@@ -189,9 +227,7 @@ mod tests {
         let mut engine = crate::Engine::new();
         engine.set_diagnostics(log);
         engine.record_screenshot_refusal("mars", "sun");
-        let path = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
-        let content = fs::read_to_string(path).unwrap();
-        let records: Vec<Value> = content.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let records = read_records(&dir);
         assert_eq!(records[1]["event"], "screenshot.refused");
         assert_eq!(records[1]["fields"]["reason"], "incompatible_analytic_body");
         assert_eq!(records[1]["fields"]["body"], "mars");
@@ -203,11 +239,12 @@ mod tests {
     fn rotation_is_bounded_and_records_remain_valid_json() {
         let dir = directory();
         let log = Diagnostics::open(&dir).unwrap();
+        log.record(Level::Debug, "test", json!({"index":-1}));
         for index in 0..5 {
-            log.0.lock().unwrap().bytes = MAX_FILE_BYTES;
+            log.0.lock().unwrap().streams.get_mut(&Level::Debug).unwrap().bytes = MAX_FILE_BYTES;
             log.record(Level::Debug, "test", json!({"index":index}));
         }
-        let files: Vec<_> = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+        let files: Vec<_> = fs::read_dir(dir.join("debug")).unwrap().map(|entry| entry.unwrap().path()).collect();
         assert_eq!(files.len(), FILE_COUNT as usize);
         for path in files {
             for line in fs::read_to_string(path).unwrap().lines() {
@@ -237,12 +274,15 @@ mod tests {
         crate::time_fixture::load(&mut engine);
         engine.scene_states().unwrap();
         engine.scene_body_trajectories("earth").unwrap();
-        let path = fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
-        let records: Vec<Value> = fs::read_to_string(path).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let records = read_records(&dir);
         let scene = records.iter().find(|record| record["event"] == "scene.snapshot").unwrap();
         assert_eq!(scene["fields"]["origin"], "earth");
+        assert_eq!(scene["fields"]["function"], "Engine::scene_states_inner");
+        assert!(scene["fields"]["body_positions"].is_array());
         assert!(scene["fields"]["no_kernel_state"].as_array().unwrap().iter().any(|value| value == "moon"));
         let track = records.iter().find(|record| record["event"] == "trajectory.sample").unwrap();
+        assert_eq!(track["level"], "DEBUG");
+        assert_eq!(track["fields"]["function"], "BodyTrajectoryQuery::sample_inner");
         assert_eq!(track["fields"]["host"], "earth");
         assert!(track["fields"]["epoch_et_tdb"].is_number());
         assert!(track["fields"]["unavailable"].as_array().unwrap().iter().any(|value| value["body"] == "moon" && value["reason"].is_string()));

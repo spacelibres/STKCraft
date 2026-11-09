@@ -303,20 +303,35 @@ impl BodyTrajectoryQuery {
                                 .filter_map(|path| self.kernels.iter().find(|(name, _)| name == path))
                                 .filter_map(|(_, spk)| spk.verified_sha256())
                                 .collect();
+                            let indices = [0, track.samples.len() / 2, track.samples.len().saturating_sub(1)];
+                            let sample_values: Vec<_> = indices
+                                .iter()
+                                .filter_map(|index| {
+                                    track.samples.get(*index).map(
+                                        |sample| json!({"index":index,"et_tdb_s":sample.et,"position_km":sample.position_km.map(|p| [p.x,p.y,p.z])}),
+                                    )
+                                })
+                                .collect();
                             json!({"body":track.body_id,"start_et":track.start_et,"stop_et":track.stop_et,
                             "samples":track.samples.len(),"gaps":track.samples.iter().filter(|sample| sample.position_km.is_none()).count(),
-                            "source_sha256":hashes,"source_resolution":"trajectory aggregate; not per sample"})
+                            "representative_samples":sample_values,"source_sha256":hashes,"source_resolution":"trajectory aggregate; not per sample"})
                         })
                         .collect();
                     let missing: Vec<_> = batch.unavailable.iter().map(|item| json!({"body":item.body_id,"reason":item.reason})).collect();
                     log.record(
-                        if batch.unavailable.is_empty() && !batch.trajectories.iter().any(|track| track.samples.iter().any(|sample| sample.position_km.is_none())) { diagnostics::Level::Debug } else { diagnostics::Level::Warn },
+                        diagnostics::Level::Debug,
                         "trajectory.sample",
-                        json!({"host":batch.host_id,"epoch_tai":self.epoch_tai.parts().ok(),"epoch_et_tdb":batch.epoch_et,
+                        json!({"function":"BodyTrajectoryQuery::sample_inner","host":batch.host_id,"epoch_tai":self.epoch_tai.parts().ok(),"epoch_et_tdb":batch.epoch_et,
                         "time_kernel":{"sha256":self.time_source.sha256,"load_origin":self.time_source.load_origin},
                         "kernel_generation":self.kernel_generation,"scenario_revision":self.scenario_revision,"frame":"ICRF","origin":"host","units":"km",
                         "tracks":tracks,"unavailable":missing}),
                     );
+                    if !batch.unavailable.is_empty()
+                        || batch.trajectories.iter().any(|track| track.samples.iter().any(|sample| sample.position_km.is_none()))
+                    {
+                        log.record(diagnostics::Level::Warn, "trajectory.incomplete", json!({"function":"BodyTrajectoryQuery::sample_inner", "host":batch.host_id,
+                            "epoch_et_tdb":batch.epoch_et, "unavailable":missing, "gap_count":batch.trajectories.iter().map(|track| track.samples.iter().filter(|sample| sample.position_km.is_none()).count()).sum::<usize>()}));
+                    }
                 }
                 Err(error) => log.record(
                     diagnostics::Level::Error,
@@ -612,6 +627,35 @@ impl Engine {
         self.diagnostics = Some(diagnostics);
     }
 
+    /// Read UI state without treating a per-frame refresh as a user command.
+    pub fn scenario_display_snapshot(&mut self) -> Result<Value, EngineError> {
+        cmd_scenario_info(self, &Value::Null)
+    }
+
+    /// Record catalog identifiers and a controlled reason, never the user's kernel directory.
+    pub fn record_managed_kernel_failure(&self, kernel: &str, sha256: &str, reason: &'static str) {
+        if let Some(log) = &self.diagnostics {
+            let fields = json!({
+            "function":"ManagedKernels::update", "kernel": kernel, "expected_sha256": sha256, "reason": reason,
+                "kernel_generation": self.kernel_generation(), "scenario_revision": self.scenario_revision,
+            });
+            log.record(diagnostics::Level::Debug, "kernel.managed_failure", fields.clone());
+            log.record(diagnostics::Level::Error, "kernel.managed_failure", fields);
+        }
+    }
+
+    /// Record a verified catalog load without exposing its local directory.
+    pub fn record_managed_kernel_loaded(&self, kernel: &str, sha256: &str) {
+        if let Some(log) = &self.diagnostics {
+            let fields = json!({
+            "function":"ManagedKernels::update", "kernel": kernel, "sha256": sha256, "kernel_generation": self.kernel_generation(),
+                "scenario_revision": self.scenario_revision,
+            });
+            log.record(diagnostics::Level::Debug, "kernel.managed_loaded", fields.clone());
+            log.record(diagnostics::Level::Info, "kernel.managed_loaded", fields);
+        }
+    }
+
     /// Catalog identities only: project names and screenshot paths are not logged.
     pub fn record_screenshot_refusal(&self, body: &'static str, kernel_parent: &'static str) {
         if let Some(log) = &self.diagnostics {
@@ -715,10 +759,17 @@ impl Engine {
                 "origin": match kernel.origin { KernelLoadOrigin::Manual => "user-supplied", KernelLoadOrigin::Managed => "managed-catalog" }})
                 })
                 .collect();
-            let signature = format!("{}:{}:{available:?}", self.scenario_revision, self.kernel_generation());
+            // Refresh numeric evidence when simulation time crosses a minute boundary,
+            // while avoiding a duplicate snapshot on every rendered frame.
+            let minute = epoch_tai.parts().ok().map(|parts| parts.seconds.div_euclid(60));
+            let signature = format!("{}:{}:{minute:?}:{available:?}", self.scenario_revision, self.kernel_generation());
+            let positions: Vec<_> = available
+                .iter()
+                .filter_map(|body| states.body_positions.get(body).map(|p| json!({"body":body,"position_km":[p.x,p.y,p.z]})))
+                .collect();
             log.scene(
                 signature,
-                json!({"epoch_tai":epoch_tai.parts().ok(),"epoch_et_tdb":states.epoch_et,"frame":"ICRF","origin":"earth",
+                json!({"function":"Engine::scene_states_inner", "time_function":"Engine::spice_et", "epoch_tai":epoch_tai.parts().ok(),"epoch_et_tdb":states.epoch_et,"frame":"ICRF","origin":"earth", "body_positions":positions,
                 "units":"km","time_model":self.kernel_time_model().ok().map(|source| json!({"model":"NAIF LSK ET/TDB", "sha256":source.sha256,"origin":source.load_origin,"physical_accuracy":"unverified"})),"scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation(),
                 "kernels":kernels,"available_bodies":available,"no_kernel_state":missing}),
             );

@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.52] - 2026-11-10
+
+### Changes
+
+- Split logs into `logs/debug`, `logs/info`, `logs/warn`, and `logs/error` beside the executable; DEBUG records core function names, epochs, body positions and representative trajectory samples.
+- Stop treating per-frame UI state reads as commands or reporting the absence of a scenario as repeated errors. Record managed-kernel load success and categorized missing-file, permission, verification and loading failures with digests, without user directories.
+
+### Validation
+
+- Regression tests cover repeated UI reads and missing-kernel diagnostics; the actual application log is checked as documented.
+
+### Limitations
+
+- Error categories do not yet cover every failure detail; WASM, lighting, crashes and per-sample trajectory provenance remain incomplete.
+
 ## [0.1.51] - 2026-11-10
 
 ### Changes

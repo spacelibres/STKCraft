@@ -47,13 +47,16 @@ fn files_for_focus<'a>(entries: &'a [Entry], focus: &str) -> Vec<&'a str> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+type WorkerResult = Result<stkcraft_engine::VerifiedSpk, (&'static str, String)>;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub struct ManagedKernels {
     root: std::path::PathBuf,
     entries: Vec<Entry>,
     attempted: std::collections::BTreeSet<String>,
     failures: std::collections::BTreeMap<String, String>,
     signatures: std::collections::BTreeMap<String, Option<(u64, Option<std::time::SystemTime>)>>,
-    worker: Option<(String, std::sync::mpsc::Receiver<Result<stkcraft_engine::VerifiedSpk, String>>)>,
+    worker: Option<(String, std::sync::mpsc::Receiver<WorkerResult>)>,
     pub status: Option<String>,
 }
 
@@ -87,13 +90,22 @@ impl ManagedKernels {
                 Ok(result) => {
                     let name = name.clone();
                     self.worker = None;
-                    let result = result.and_then(|kernel| engine.install_verified_spk(kernel).map_err(|error| error.to_string()));
-                    if let Err(error) = result {
+                    let result =
+                        result.and_then(|kernel| engine.install_verified_spk(kernel).map_err(|error| ("installation_failed", error.to_string())));
+                    if let Err((reason, error)) = result {
+                        if let Some(entry) = self.entries.iter().find(|entry| entry.file == name) {
+                            engine.record_managed_kernel_failure(&entry.file, &entry.sha256, reason);
+                        }
                         self.failures.insert(name, error);
+                    } else if let Some(entry) = self.entries.iter().find(|entry| entry.file == name) {
+                        engine.record_managed_kernel_loaded(&entry.file, &entry.sha256);
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if let Some(entry) = self.entries.iter().find(|entry| entry.file == *name) {
+                        engine.record_managed_kernel_failure(&entry.file, &entry.sha256, "worker_disconnected");
+                    }
                     self.failures.insert(name.clone(), "kernel loading worker stopped".into());
                     self.worker = None;
                 }
@@ -139,19 +151,30 @@ impl ManagedKernels {
         let resolved = match path.canonicalize() {
             Ok(path) if path.starts_with(&self.root) => path,
             Ok(_) => {
+                engine.record_managed_kernel_failure(&entry.file, &entry.sha256, "path_outside_kernel_directory");
                 self.failures.insert(entry.file, "kernel path escapes its configured directory".into());
                 ctx.request_repaint();
                 return;
             }
             Err(error) => {
+                let reason = match error.kind() {
+                    std::io::ErrorKind::NotFound => "file_not_found",
+                    std::io::ErrorKind::PermissionDenied => "permission_denied",
+                    _ => "path_resolution_failed",
+                };
+                engine.record_managed_kernel_failure(&entry.file, &entry.sha256, reason);
                 self.failures.insert(entry.file, format!("{}: {error}", path.display()));
                 ctx.request_repaint();
                 return;
             }
         };
         if entry.group == "time" {
-            if let Err(error) = engine.install_verified_lsk(&resolved, &entry.sha256) {
-                self.failures.insert(entry.file, error.to_string());
+            match engine.install_verified_lsk(&resolved, &entry.sha256) {
+                Ok(()) => engine.record_managed_kernel_loaded(&entry.file, &entry.sha256),
+                Err(error) => {
+                    engine.record_managed_kernel_failure(&entry.file, &entry.sha256, managed_kernel_error(&error));
+                    self.failures.insert(entry.file, error.to_string());
+                }
             }
             ctx.request_repaint();
             return;
@@ -160,7 +183,8 @@ impl ManagedKernels {
         let repaint = ctx.clone();
         let name = entry.file.clone();
         match std::thread::Builder::new().name("stkcraft-naif-loader".into()).spawn(move || {
-            let result = stkcraft_engine::Engine::prepare_verified_spk(&resolved, &entry.sha256).map_err(|error| error.to_string());
+            let result = stkcraft_engine::Engine::prepare_verified_spk(&resolved, &entry.sha256)
+                .map_err(|error| (managed_kernel_error(&error), error.to_string()));
             let _ = sender.send(result);
             repaint.request_repaint();
         }) {
@@ -170,9 +194,25 @@ impl ManagedKernels {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
             Err(error) => {
+                if let Some(entry) = self.entries.iter().find(|entry| entry.file == name) {
+                    engine.record_managed_kernel_failure(&entry.file, &entry.sha256, "worker_start_failed");
+                }
                 self.failures.insert(name, format!("kernel loader: {error}"));
             }
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn managed_kernel_error(error: &stkcraft_engine::EngineError) -> &'static str {
+    use stkcraft_engine::EngineError;
+    use stkcraft_ephem::spice::SpiceError;
+    match error {
+        EngineError::Spice(SpiceError::Integrity(_)) => "integrity_check_failed",
+        EngineError::Spice(SpiceError::Malformed(_)) => "malformed_kernel",
+        EngineError::Spice(SpiceError::Unsupported(_)) => "unsupported_kernel",
+        EngineError::Spice(SpiceError::Io(_)) => "kernel_io_failed",
+        _ => "kernel_load_failed",
     }
 }
 
@@ -245,6 +285,25 @@ mod tests {
         assert!(error.contains("naif0012.tls"), "{error}");
         assert_eq!(engine.kernel_generation(), 0);
         std::fs::remove_dir(&root).unwrap();
+    }
+
+    #[test]
+    fn missing_managed_kernel_emits_actionable_log_without_directory() {
+        let root = std::env::temp_dir().join(format!("stkcraft-kernel-log-{}", std::process::id()));
+        let logs = root.join("logs");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut engine = stkcraft_engine::Engine::new();
+        engine.set_diagnostics(stkcraft_engine::diagnostics::Diagnostics::open(&logs).unwrap());
+        let mut manager = ManagedKernels::new(root.clone()).unwrap();
+        manager.update(&mut engine, "earth", &egui::Context::default());
+        let file = std::fs::read_dir(logs.join("error")).unwrap().next().unwrap().unwrap().path();
+        let content = std::fs::read_to_string(file).unwrap();
+        let events: Vec<serde_json::Value> = content.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let failure = events.iter().find(|event| event["event"] == "kernel.managed_failure").unwrap();
+        assert_eq!(failure["level"], "ERROR");
+        assert_eq!(failure["fields"]["reason"], "file_not_found");
+        assert_eq!(failure["fields"]["kernel"], "naif0012.tls");
+        assert!(!content.contains(&root.to_string_lossy().to_string()));
     }
 
     #[test]
