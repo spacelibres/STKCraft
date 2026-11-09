@@ -221,6 +221,23 @@ impl BodyId {
             Self::Charon => 606.0,
         }
     }
+    /// Equatorial and polar radii (km) of the reference ellipsoid for each major planet.
+    /// NAIF pck00011, based on the IAU 2015 report, except Earth uses WGS84 to
+    /// match the existing geodetic frame chain. This is not a terrain model.
+    /// https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc
+    pub const fn reference_ellipsoid_km(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Mercury => Some((2440.53, 2438.26)),
+            Self::Venus => Some((6051.8, 6051.8)),
+            Self::Earth => Some((stkcraft_math::WGS84_A_KM, stkcraft_math::WGS84_A_KM * (1.0 - stkcraft_math::WGS84_F))),
+            Self::Mars => Some((3396.19, 3376.20)),
+            Self::Jupiter => Some((71_492.0, 66_854.0)),
+            Self::Saturn => Some((60_268.0, 54_364.0)),
+            Self::Uranus => Some((25_559.0, 24_973.0)),
+            Self::Neptune => Some((24_764.0, 24_341.0)),
+            _ => None,
+        }
+    }
     pub const fn mu_km3_s2(self) -> f64 {
         match self {
             Self::Sun => 1.327_124_4e11,
@@ -547,6 +564,24 @@ mod tests {
             stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Itrf, vector, time, &stkcraft_frames::Eop::default())
                 .unwrap();
         assert!((actual - expected).norm() < 1e-12);
+    }
+    #[test]
+    fn planet_reference_ellipsoids_match_naif_pck_and_wgs84() {
+        let expected = [
+            (BodyId::Mercury, 2440.53, 2438.26),
+            (BodyId::Venus, 6051.8, 6051.8),
+            (BodyId::Earth, 6378.137, 6_356.752_314_245),
+            (BodyId::Mars, 3396.19, 3376.20),
+            (BodyId::Jupiter, 71492.0, 66854.0),
+            (BodyId::Saturn, 60268.0, 54364.0),
+            (BodyId::Uranus, 25559.0, 24973.0),
+            (BodyId::Neptune, 24764.0, 24341.0),
+        ];
+        for (body, equatorial, polar) in expected {
+            let (a, b) = body.reference_ellipsoid_km().unwrap();
+            assert!((a - equatorial).abs() < 1e-8 && (b - polar).abs() < 1e-8, "{body:?}: {a} {b}");
+        }
+        assert!(BodyId::Phobos.reference_ellipsoid_km().is_none());
     }
     #[test]
     fn parent_chain_path_records_root_to_body() {

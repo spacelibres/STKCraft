@@ -129,13 +129,13 @@ impl WorldSnapshot {
             } else {
                 body.body_id().and_then(|id| BodyFrame::body_fixed(id).rotation_from_icrf(time).ok()).map(Mat3::transpose)
             };
-            let r = body.radius_km;
+            let (equatorial, polar) = body.body_id().and_then(|id| id.reference_ellipsoid_km()).unwrap_or((body.radius_km, body.radius_km));
             result.bodies.push(WorldBody {
                 id: body.id,
                 name: body.name,
                 parent: body.parent,
                 position: state.position_km,
-                radii: Vec3::new(r, r, if body.id == "earth" { 6_356.752_314_245 } else { r }),
+                radii: Vec3::new(equatorial, equatorial, polar),
                 body_to_icrf,
                 quality: state.quality,
                 color: crate::body_style(body.id).map(|s| s.color).unwrap_or([170, 180, 195]),

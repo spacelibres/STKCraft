@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.29] - 2026-11-09
+
+### Changes
+
+- Add equatorial and polar reference radii for the eight planets using NASA/NAIF IAU data, retaining WGS84 for Earth. The 3D surface, non-Earth ground objects and default near-circular orbit share these reference shapes.
+
+### Validation
+
+- Eight-planet constants, Saturn equatorial and polar height, and ground-object/rendered-surface consistency tests; full `cargo xtask ci` and a versioned local build.
+
+### Limitations
+
+- Gas-planet ellipsoids are reference shapes; masses, gravitational parameters, natural-satellite triaxial shapes and attitudes still need individual verification. This does not establish validation of all celestial parameters.
+
 ## [0.1.28] - 2026-11-09
 
 ### Changes

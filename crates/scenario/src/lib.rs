@@ -1354,10 +1354,12 @@ impl Scenario {
     }
 
     fn surface_offset(body: BodyId, lat_deg: f64, lon_deg: f64, height_km: f64) -> Vec3 {
-        let radius = body.radius_km() + height_km;
         let lat = lat_deg.to_radians();
         let lon = lon_deg.to_radians();
-        Vec3::new(radius * lat.cos() * lon.cos(), radius * lat.cos() * lon.sin(), radius * lat.sin())
+        let (a, b) = body.reference_ellipsoid_km().unwrap_or((body.radius_km(), body.radius_km()));
+        let e2 = 1.0 - b * b / (a * a);
+        let n = a / (1.0 - e2 * lat.sin().powi(2)).sqrt();
+        Vec3::new((n + height_km) * lat.cos() * lon.cos(), (n + height_km) * lat.cos() * lon.sin(), (n * (1.0 - e2) + height_km) * lat.sin())
     }
     /// Position (km) of an object in the requested frame, using the scenario EOP when present.
     pub fn object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
@@ -2039,7 +2041,7 @@ fn parse_object_body(text: Option<&str>) -> Result<BodyId, ScenarioError> {
 
 fn synthetic_tle(name: &str, body: BodyId, elements: Option<OrbitElements>) -> Tle {
     let elements = elements.unwrap_or(OrbitElements {
-        semi_major_axis_km: body.radius_km() + 1_000.0,
+        semi_major_axis_km: body.reference_ellipsoid_km().map_or(body.radius_km(), |(equatorial, _)| equatorial) + 1_000.0,
         eccentricity: 0.0,
         inclination_deg: 0.0,
         raan_deg: 0.0,
@@ -2687,6 +2689,16 @@ mod m2_tests {
     }
 
     #[test]
+    fn non_earth_sites_follow_the_reference_ellipsoid() {
+        let equator = Scenario::surface_offset(BodyId::Saturn, 0.0, 0.0, 0.0);
+        let north = Scenario::surface_offset(BodyId::Saturn, 90.0, 0.0, 0.0);
+        assert!((equator.x - 60_268.0).abs() < 1e-9);
+        assert!((north.z - 54_364.0).abs() < 1e-9);
+        let elevated = Scenario::surface_offset(BodyId::Saturn, 90.0, 0.0, 0.5);
+        assert!((elevated.z - 54_364.5).abs() < 1e-9);
+    }
+
+    #[test]
     fn facility_ecef_state_round_trips() {
         let mut scenario = Scenario::sample();
         scenario.add_facility("FAC", 10.0, 20.0, 0.5, None).unwrap();
@@ -3315,6 +3327,7 @@ mod body_tests {
         let fixed = mars.object_state_body_fixed("MARS-ORBITER", 0.0).unwrap();
         assert!((fixed.position - expected).norm() < 1e-9);
         let base = mars.object_state_body_fixed("MARS-BASE", 0.0).unwrap();
-        assert!((base.position.norm() - (BodyId::Mars.radius_km() + 0.5)).abs() < 1e-6);
+        let expected_base = Scenario::surface_offset(BodyId::Mars, 10.0, 20.0, 0.5);
+        assert!((base.position - expected_base).norm() < 1e-6);
     }
 }

@@ -745,6 +745,17 @@ mod tests {
         }
     }
     #[test]
+    fn saturn_site_and_rendered_surface_share_the_reference_ellipsoid() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility_on_body("SATURN-SITE", stkcraft_ephem::BodyId::Saturn, 35.0, 42.0, 0.0, None).unwrap();
+        let world = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let saturn = world.body("saturn").unwrap();
+        assert_eq!(saturn.radii, Vec3::new(60_268.0, 60_268.0, 54_364.0));
+        let site = world.objects.iter().find(|object| object.id == "SATURN-SITE").unwrap();
+        let (surface_point, _) = surface(saturn, 35.0_f64.to_radians(), 42.0_f64.to_radians(), 0.0);
+        assert!((site.position - surface_point).norm() < 1e-6);
+    }
+    #[test]
     fn saturn_ring_texture_uses_radial_coordinates() {
         let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
