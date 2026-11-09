@@ -442,7 +442,9 @@ pub fn build_textured_globe_at(body_id: &str, camera: Camera, width: u32, height
             rgba[index] = (f32::from(base[0]) * (1.0 + band) * brightness).clamp(0.0, 255.0) as u8;
             rgba[index + 1] = (f32::from(base[1]) * (1.0 + band) * brightness).clamp(0.0, 255.0) as u8;
             rgba[index + 2] = (f32::from(base[2]) * (1.0 + band) * brightness).clamp(0.0, 255.0) as u8;
-            let rim = if d2 > 0.93 { ((d2 - 0.93) / 0.07).clamp(0.0, 1.0) * 0.55 } else { 0.0 };
+            // Keep the texture opaque to the geometric limb; a wide transparent rim made the
+            // textured globe look like a smaller sphere than the graticule.
+            let rim = if d2 > 0.985 { ((d2 - 0.985) / 0.015).clamp(0.0, 1.0) * 0.35 } else { 0.0 };
             rgba[index + 3] = ((1.0 - rim) * 255.0) as u8;
         }
     }
