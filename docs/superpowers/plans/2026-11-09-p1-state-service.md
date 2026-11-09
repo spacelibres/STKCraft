@@ -31,4 +31,10 @@
 - [x] Compose bounded analytic host chains with kernel-resolved ancestors, including velocity and selected SPK spacecraft; label the mixed source.
 - [x] Run the full workspace gate; commit after the final documentation and diff checks. Natural satellites without task ephemerides and other global origins remain explicitly unavailable or incomplete.
 
+## Next deliverable: natural satellite hosts and orbital initial conditions
+
+- [x] Reproduce and correct the true/mean anomaly error with independent elliptical-orbit checks.
+- [x] Compose user-defined host-relative satellite orbits with a natural satellite's selected, directly geocentric SPK state; verify refusal without a kernel and preserve unsupported Earth-fixed behavior.
+- [x] Run full checks; commit after the final documentation and diff checks. Relative SPK host chains, surface attitude and complete provenance remain future work.
+
 The remaining P1/P2/P3 work follows the acceptance requirements in `docs/project-plan.md`; completing these deliverables does not claim those stages are complete.

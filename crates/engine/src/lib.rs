@@ -1565,7 +1565,29 @@ impl Engine {
 
     fn analytic_object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
         let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        let mut state = scenario.object_state(name, frame, minutes)?;
+        let mut state = match scenario.object_state(name, frame, minutes) {
+            Ok(state) => state,
+            Err(original) => {
+                let Some(ObjectRef::Satellite(satellite)) = scenario.object(name) else { return Err(original) };
+                if frame != Frame::Icrf || satellite.body == BodyId::Earth || satellite.spk_target.is_some() {
+                    return Err(original);
+                }
+                let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+                // The fallback is only for a host with no analytic mission state;
+                // unrelated propagation errors must not be hidden by a kernel.
+                if !tai.0.is_finite() || satellite.body.state(Origin::Geocentric, tai).is_ok() {
+                    return Err(original);
+                }
+                let Some(host) = self.kernel_host_state(satellite.body, tai)? else { return Err(original) };
+                let (position, velocity) = scenario.host_relative_orbit_state(name, minutes)?;
+                let position = host.position_km + position;
+                let velocity = host.velocity_km_s + velocity;
+                if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+                    return Err(ScenarioError::InvalidValue("non-finite composed host state".into()));
+                }
+                return Ok(ObjectState { position, velocity, frame, body: scenario.central_body, parent_body: satellite.body });
+            }
+        };
         if frame != Frame::Icrf || state.parent_body == BodyId::Earth {
             return Ok(state);
         }
@@ -5202,6 +5224,48 @@ mod body_engine_tests {
             assert!((velocity - expected_velocity).norm() < 1e-6);
         }
         std::fs::remove_file(probe_path).unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn kernel_backed_natural_moon_supports_user_defined_spacecraft_orbit() {
+        let mut engine = sample_engine();
+        let name = engine.require_scenario().unwrap().satellites.first().unwrap().name.clone();
+        engine
+            .require_scenario_mut()
+            .unwrap()
+            .configure_satellite_orbit(
+                &name,
+                BodyId::Phobos,
+                Some(OrbitElements {
+                    semi_major_axis_km: 100.0,
+                    eccentricity: 0.0,
+                    inclination_deg: 0.0,
+                    raan_deg: 0.0,
+                    arg_perigee_deg: 0.0,
+                    true_anomaly_deg: 0.0,
+                }),
+                None,
+            )
+            .unwrap();
+        assert!(engine.mission_state(&name, Frame::Icrf, 0.0).is_err(), "a schematic moon position must not be used");
+        let path = std::env::temp_dir().join(format!("stkcraft-phobos-host-{}.bsp", std::process::id()));
+        std::fs::write(&path, synthetic_spk_edge(401, 399, 1000.0, 2000.0, 3000.0)).unwrap();
+        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        let state = engine.mission_state(&name, Frame::Icrf, 0.0).unwrap();
+        let expected = stkcraft_math::Vec3::new(1100.0, 2000.0, 3000.0);
+        let speed = (BodyId::Phobos.mu_km3_s2() / 100.0).sqrt();
+        assert!((state.position - expected).norm() < 0.001);
+        assert!((state.velocity - stkcraft_math::Vec3::new(0.0, speed, 0.0)).norm() < 1e-8);
+        let command = engine.execute("object.state", &json!({"name":name, "frame":"icrf"})).unwrap();
+        assert_eq!(command["parentBody"], "phobos");
+        assert!((command["x"].as_f64().unwrap() - state.position.x).abs() < 1e-8);
+        let report =
+            engine.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0, "format":"csv"})).unwrap();
+        assert!(report["content"].as_str().unwrap().contains("1100.000"));
+        let scene = engine.scene_states().unwrap();
+        assert!((scene.body_positions.get("phobos").unwrap().to_owned() - stkcraft_math::Vec3::new(1000.0, 2000.0, 3000.0)).norm() < 0.001);
+        assert!(engine.mission_state(&name, Frame::Ecef, 0.0).is_err());
         std::fs::remove_file(path).unwrap();
     }
 

@@ -1364,6 +1364,23 @@ impl Scenario {
         self.object_state_in_origin(name, frame, minutes, Origin::Geocentric)
     }
 
+    /// User-defined non-Earth Kepler orbit relative to its host in ICRF axes.
+    /// This contains no host ephemeris or origin translation.
+    pub fn host_relative_orbit_state(&self, name: &str, minutes: f64) -> Result<(Vec3, Vec3), ScenarioError> {
+        let satellite = self.satellite(name)?;
+        if satellite.body == BodyId::Earth || satellite.spk_target.is_some() {
+            return Err(ScenarioError::InvalidValue(format!("{name}: no selected host-relative elements")));
+        }
+        let elements = satellite.elements.ok_or_else(|| ScenarioError::NoState(name.to_string()))?;
+        elements.validate()?;
+        let time = self.time_at(minutes)?;
+        let (position, velocity) = orbital_elements_state(&elements, satellite.body.mu_km3_s2(), time.0 - self.epoch.0)?;
+        if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue(format!("{name}: non-finite host-relative orbit state")));
+        }
+        Ok((position, velocity))
+    }
+
     /// Object state in a global origin (geocentric default, or heliocentric). Non-ICRF frames
     /// are only valid for geocentric Earth objects.
     pub fn object_state_in_origin(&self, name: &str, frame: Frame, minutes: f64, origin: Origin) -> Result<ObjectState, ScenarioError> {
@@ -1450,7 +1467,7 @@ impl Scenario {
                     let Some(elements) = satellite.elements else {
                         return Err(ScenarioError::NoState(name.to_string()));
                     };
-                    orbital_elements_state(&elements, parent_body.mu_km3_s2(), time.0 - self.epoch.0).0
+                    orbital_elements_state(&elements, parent_body.mu_km3_s2(), time.0 - self.epoch.0)?.0
                 }
                 ObjectRef::Facility(facility) => BodyFrame::body_fixed(parent_body)
                     .transform_to_icrf(Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km), time)
@@ -1497,7 +1514,7 @@ impl Scenario {
                 return Err(ScenarioError::NoState(satellite.name.clone()));
             };
             let time = self.time_at(minutes)?;
-            return Ok(orbital_elements_state(&elements, satellite.body.mu_km3_s2(), time.0 - self.epoch.0).0);
+            return Ok(orbital_elements_state(&elements, satellite.body.mu_km3_s2(), time.0 - self.epoch.0)?.0);
         }
         let propagator = match satellite.propagator {
             Propagator::Sgp4 => stkcraft_astro::Propagator::Sgp4,
@@ -2046,22 +2063,58 @@ fn synthetic_tle(name: &str, body: BodyId, elements: Option<OrbitElements>) -> T
     }
 }
 
-fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f64) -> (Vec3, Vec3) {
+fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f64) -> Result<(Vec3, Vec3), ScenarioError> {
+    elements.validate()?;
+    if !mu.is_finite() || mu <= 0.0 || !elapsed_seconds.is_finite() {
+        return Err(ScenarioError::InvalidValue("invalid orbit parameters or elapsed time".into()));
+    }
     let a = elements.semi_major_axis_km;
     let e = elements.eccentricity;
     let mean_motion = (mu / a.powi(3)).sqrt();
-    let mean_anomaly = elements.true_anomaly_deg.to_radians() + mean_motion * elapsed_seconds;
+    if !mean_motion.is_finite() || mean_motion <= 0.0 {
+        return Err(ScenarioError::InvalidValue("orbit mean motion is not finite and positive".into()));
+    }
+    // Convert the supplied true anomaly to eccentric and then mean anomaly at
+    // the epoch before advancing it: JPL Mission Planning Guide, Eqs. 7-49–51.
+    let true_anomaly = elements.true_anomaly_deg.to_radians();
+    let eccentric_at_epoch = ((1.0 - e * e).sqrt() * true_anomaly.sin()).atan2(e + true_anomaly.cos());
+    let raw_mean = eccentric_at_epoch - e * eccentric_at_epoch.sin() + mean_motion * elapsed_seconds;
+    if !raw_mean.is_finite() {
+        return Err(ScenarioError::InvalidValue("orbit mean anomaly is not finite".into()));
+    }
+    let mut mean_anomaly = raw_mean % std::f64::consts::TAU;
+    if mean_anomaly > std::f64::consts::PI {
+        mean_anomaly -= std::f64::consts::TAU;
+    } else if mean_anomaly < -std::f64::consts::PI {
+        mean_anomaly += std::f64::consts::TAU;
+    }
+    // Kepler's elliptic equation is monotone. Keep every Newton step inside
+    // its root bracket so high-eccentricity cases cannot diverge silently.
+    let (mut lo, mut hi) = (-std::f64::consts::PI, std::f64::consts::PI);
     let mut ecc_anom = mean_anomaly;
-    for _ in 0..50 {
-        let step = (ecc_anom - e * ecc_anom.sin() - mean_anomaly) / (1.0 - e * ecc_anom.cos());
-        ecc_anom -= step;
-        if step.abs() < 1e-14 {
+    for _ in 0..80 {
+        let residual = ecc_anom - e * ecc_anom.sin() - mean_anomaly;
+        if residual == 0.0 {
             break;
         }
+        if residual > 0.0 {
+            hi = ecc_anom
+        } else {
+            lo = ecc_anom
+        }
+        if hi - lo < 1e-14 {
+            ecc_anom = (lo + hi) * 0.5;
+            break;
+        }
+        let candidate = ecc_anom - residual / (1.0 - e * ecc_anom.cos());
+        ecc_anom = if candidate > lo && candidate < hi { candidate } else { (lo + hi) * 0.5 };
     }
     let xv = a * (ecc_anom.cos() - e);
     let yv = a * (1.0 - e * e).max(0.0).sqrt() * ecc_anom.sin();
     let radius = a * (1.0 - e * ecc_anom.cos());
+    if !radius.is_finite() || radius <= 0.0 {
+        return Err(ScenarioError::InvalidValue("orbit radius is not finite and positive".into()));
+    }
     let factor = (mu * a).sqrt() / radius;
     let vx = -factor * ecc_anom.sin();
     let vy = factor * (1.0 - e * e).max(0.0).sqrt() * ecc_anom.cos();
@@ -2078,7 +2131,11 @@ fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f6
             so * si * x + co * si * y,
         )
     };
-    (rotate(xv, yv), rotate(vx, vy))
+    let (position, velocity) = (rotate(xv, yv), rotate(vx, vy));
+    if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+        return Err(ScenarioError::InvalidValue("orbit state is not finite".into()));
+    }
+    Ok((position, velocity))
 }
 fn parse_sensor_fields(object: &ObjectFile) -> Result<(SensorFov, Boresight), ScenarioError> {
     let has_legacy = object.half_angle_deg.is_some() || object.az_deg.is_some() || object.el_deg.is_some();
@@ -2273,6 +2330,55 @@ pub fn validate_scenario_path(path: &Path) -> Result<(), ScenarioError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn elliptical_elements_start_at_the_specified_true_anomaly() {
+        let elements = super::OrbitElements {
+            semi_major_axis_km: 8_000.0,
+            eccentricity: 0.5,
+            inclination_deg: 0.0,
+            raan_deg: 0.0,
+            arg_perigee_deg: 0.0,
+            true_anomaly_deg: 90.0,
+        };
+        let mu = 398_600.441_8;
+        let (position, velocity) = super::orbital_elements_state(&elements, mu, 0.0).unwrap();
+        // Independent conic and vis-viva component equations for nu = 90 degrees.
+        let p = elements.semi_major_axis_km * (1.0 - elements.eccentricity.powi(2));
+        let scale = (mu / p).sqrt();
+        assert!((position.x).abs() < 1e-8 && (position.y - p).abs() < 1e-8, "{position:?}");
+        assert!((velocity.x + scale).abs() < 1e-10 && (velocity.y - elements.eccentricity * scale).abs() < 1e-10, "{velocity:?}");
+        let e0 = (1.0_f64 - 0.5_f64.powi(2)).sqrt().atan2(0.5);
+        let mean0 = e0 - 0.5 * e0.sin();
+        let elapsed = (std::f64::consts::PI - mean0) / (mu / elements.semi_major_axis_km.powi(3)).sqrt();
+        let (apoapsis, _) = super::orbital_elements_state(&elements, mu, elapsed).unwrap();
+        assert!((apoapsis.x + 12_000.0).abs() < 1e-8 && apoapsis.y.abs() < 1e-8, "{apoapsis:?}");
+        for eccentricity in [0.0_f64, 0.5, 0.99, 0.999] {
+            for anomaly in [0.1_f64, 90.0, 179.0, 270.0, 359.9] {
+                let elements = super::OrbitElements { eccentricity, true_anomaly_deg: anomaly, ..elements };
+                let (position, _) = super::orbital_elements_state(&elements, mu, 0.0).unwrap();
+                let angle = anomaly.to_radians();
+                let radius = elements.semi_major_axis_km * (1.0 - eccentricity * eccentricity) / (1.0 + eccentricity * angle.cos());
+                let expected = super::Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.0);
+                assert!((position - expected).norm() < 1e-6, "e={eccentricity} nu={anomaly}: {position:?} != {expected:?}");
+            }
+        }
+        for eccentricity in [0.9_f64, 0.99, 0.999, 0.999_999] {
+            let elements = super::OrbitElements { eccentricity, true_anomaly_deg: 0.0, ..elements };
+            let mean_motion = (mu / elements.semi_major_axis_km.powi(3)).sqrt();
+            for mean in [0.001_f64, std::f64::consts::PI / 200.0, 0.05, 0.1, 0.2, 1.0, 2.0, 3.0] {
+                let (position, _) = super::orbital_elements_state(&elements, mu, mean / mean_motion).unwrap();
+                let eccentric = (position.y / (elements.semi_major_axis_km * (1.0 - eccentricity * eccentricity).sqrt()))
+                    .atan2(position.x / elements.semi_major_axis_km + eccentricity);
+                assert!(
+                    (eccentric - eccentricity * eccentric.sin() - mean).abs() < 1e-10,
+                    "Kepler residual for e={eccentricity} M={mean}: {eccentric}"
+                );
+            }
+        }
+        let tiny = super::OrbitElements { semi_major_axis_km: 1e-300, ..elements };
+        assert!(super::orbital_elements_state(&tiny, mu, 1.0).is_err());
+        assert!(super::orbital_elements_state(&elements, mu, f64::NAN).is_err());
+    }
     use super::*;
 
     #[test]

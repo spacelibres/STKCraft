@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.13] - 2026-11-09
+
+### Changes
+
+- Correct elliptical orbit propagation that treated the initial true anomaly as a mean anomaly: convert through eccentric and mean anomaly before advancing in time.
+- Keep Kepler iteration inside a root bracket to avoid high-eccentricity divergence; return errors for unrepresentable orbit parameters.
+- A natural satellite with a direct geocentric SPK state can host a user-defined orbit; the engine composes the kernel host state and host-relative orbit and still rejects missing kernels.
+
+### Validation
+
+- Independent conic equations verify initial positions in multiple quadrants and eccentricities up to 0.999, and propagation from the specified true anomaly to apoapsis; Kepler residuals are checked up to eccentricity 0.999999 along with invalid input. The angular relationships follow [JPL Mission Planning Guide, Chapter 7](https://spsweb.fltops.jpl.nasa.gov/portaldataops/mpg/MPG_Docs/MPG%20Book/Release/Chapter7-OrbitalMechanics.pdf), Eqs. 7-49–51.
+- A synthetic Phobos kernel compares circular-orbit position/velocity, command, report and scene host, and verifies missing kernels and Earth-fixed requests are rejected.
+- Full `cargo xtask ci`: 564 passed, 7 ignored, including WASM, layering and knowledge checks.
+
+### Limitations
+
+- The natural-satellite host SPK must currently resolve to Earth in the kernel graph; body-fixed surface facilities and non-Earth fixed access are outside this iteration. Schematic catalog orbits are still not mission ephemerides; SPK track lines and complete provenance/accuracy labels remain.
+
 ## [0.1.12] - 2026-11-09
 
 ### Changes
