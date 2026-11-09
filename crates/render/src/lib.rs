@@ -1659,6 +1659,9 @@ fn add_access_3d(
     let scale = if body == CentralBody::Earth { auto_scale(scenario, width, height) } else { central_scale(scenario, body, width, height) };
     let Some(from) = object_position(scenario, &access.from, frame, minutes, body) else { return };
     let Some(to) = object_position(scenario, &access.to, frame, minutes, body) else { return };
+    if occluded_by_central_body(from, camera, width, height, scale, body) || occluded_by_central_body(to, camera, width, height, scale, body) {
+        return;
+    }
     let (fx, fy, _) = project(from, camera, width, height, scale);
     let (tx, ty, _) = project(to, camera, width, height, scale);
     scene.lines.push(Line { points: vec![(fx, fy), (tx, ty)], color: access.color, width: 2.0 });
