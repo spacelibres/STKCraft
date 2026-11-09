@@ -545,6 +545,11 @@
     "summary": "**Goal:** Close the P1 state/host gap where missing body orientation silently becomes an identity rotation in 3D, making a body-fixed view and sensor geometry look valid."
   },
   {
+    "title": "Celestial rendering and ArtCraft resources",
+    "path": "docs/superpowers/plans/2026-11-09-celestial-and-artcraft-visuals.md",
+    "summary": "**Goal:** Address the five owner requests using one world/camera pipeline and external resources, while preserving source and licence information."
+  },
+  {
     "title": "Bound AI test-server waits",
     "path": "docs/superpowers/plans/2026-11-09-ci-test-server.md",
     "summary": "**Goal:** Prevent the local HTTP fixture from hanging the workspace quality gate when a client does not connect."

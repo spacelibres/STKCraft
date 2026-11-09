@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.21] - 2026-11-09
+
+### Changes
+
+- Draw Saturn's principal C, B and A rings with the Cassini division in the body-fixed equatorial plane, using the same depth buffer as the planet; the default view fits the rings. Ring radii follow NASA data; colors and opacity are illustrative.
+- Color the eight major planets' analytic preview tracks using their body colors; unavailable kernel trajectories remain explicitly unavailable.
+
+### Validation
+
+- Tests cover Saturn's equatorial plane, ring boundaries and default framing, and planet orbit colors. A native offscreen image was inspected and full `cargo xtask ci` passed.
+
+### Limitations
+
+- Fine ring structures, shadows and measured textures are not yet modeled; this does not affect mission dynamics.
+
 ## [0.1.20] - 2026-11-09
 
 ### Changes

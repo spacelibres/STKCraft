@@ -17,6 +17,7 @@ const PLANET_PERIODS: &[(&str, f64)] = &[
 ];
 
 pub const MAX_VERTICES: usize = 1_500_000;
+pub(super) const SATURN_RING_OUTER_KM: f64 = 136_780.0;
 #[derive(Clone, Debug)]
 pub struct Vertex {
     pub clip: [f32; 4],
@@ -119,15 +120,16 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         let delta = body.position - view.eye;
         let depth = delta.dot(view.forward);
         let radius = body.radii.x;
-        if depth + radius <= view.near {
+        let extent = if body.id == "saturn" && body.body_to_icrf.is_some() { SATURN_RING_OUTER_KM } else { radius };
+        if depth + extent <= view.near {
             continue;
         }
         let pixel_radius = radius / (depth.max(radius) * view.tan_half_fov) * f64::from(height) * 0.5;
         let center = delta.dot(view.right).abs();
-        if center > depth.max(0.0) * view.tan_half_fov * f64::from(width) / f64::from(height) + radius * 2.0 {
+        if center > depth.max(0.0) * view.tan_half_fov * f64::from(width) / f64::from(height) + extent * 2.0 {
             continue;
         }
-        if delta.dot(view.up).abs() > depth.max(0.0) * view.tan_half_fov + radius * 2.0 {
+        if delta.dot(view.up).abs() > depth.max(0.0) * view.tan_half_fov + extent * 2.0 {
             continue;
         }
         if pixel_radius >= 1.5 {
@@ -148,6 +150,11 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             }
             if body.id == camera.target && body.body_to_icrf.is_some() && pixel_radius > 55.0 {
                 graticule(body, &view, &mut strokes, segments);
+            }
+        }
+        if body.id == "saturn" && pixel_radius * extent / radius >= 1.5 {
+            if let Some(rings) = saturn_rings(body, &view, sun) {
+                frame.batches.push(rings);
             }
         }
         let clip = view.clip(body.position);
@@ -221,7 +228,8 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             if let (Ok(state), Ok(host)) = (stkcraft_ephem::universe::position(body.id, t), stkcraft_ephem::universe::position(parent_id, t)) {
                 let position = state.position_km - host.position_km + parent.position;
                 if let Some(last) = previous {
-                    line(&mut strokes, &view, last, position, [53, 78, 99], 1.0);
+                    let orbit_color = if spec.is_planet() { body.color } else { [53, 78, 99] };
+                    line(&mut strokes, &view, last, position, orbit_color, 1.0);
                 }
                 previous = Some(position);
             }
@@ -348,6 +356,38 @@ fn surface(body: &WorldBody, lat: f64, lon: f64, lift: f64) -> (Vec3, Vec3) {
     let rotation = body.body_to_icrf.unwrap_or(stkcraft_math::Mat3::IDENTITY);
     (body.position + rotation.mul_vec(p), rotation.mul_vec(normal))
 }
+
+/// Simplified, depth-tested C/B/A annuli in Saturn's body-fixed equatorial plane.
+/// Radial boundaries: NASA NSSDCA, https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html.
+/// Colors and opacity are illustrative; the Cassini division is left empty.
+fn saturn_rings(body: &WorldBody, view: &CameraView, sun: Vec3) -> Option<DrawBatch> {
+    let rotation = body.body_to_icrf?;
+    let normal = rotation.mul_vec(Vec3::new(0.0, 0.0, 1.0));
+    let illumination = (sun - body.position).normalized().map(|direction| normal.dot(direction).abs()).unwrap_or(0.0);
+    let light = (0.35 + 0.65 * illumination) as f32;
+    let bands = [
+        (74_658.0, 91_975.0, [155, 141, 122], 0.55),
+        (91_975.0, 117_507.0, [210, 195, 164], 0.92),
+        (122_340.0, SATURN_RING_OUTER_KM, [184, 169, 143], 0.85),
+    ];
+    let mut vertices = Vec::with_capacity(bands.len() * 96 * 6);
+    for (inner, outer, rgb, alpha) in bands {
+        let mut rgba = color(rgb, alpha);
+        for channel in &mut rgba[..3] {
+            *channel *= light;
+        }
+        for segment in 0..96 {
+            let a = std::f64::consts::TAU * f64::from(segment) / 96.0;
+            let b = std::f64::consts::TAU * f64::from(segment + 1) / 96.0;
+            let point = |radius: f64, angle: f64| body.position + rotation.mul_vec(Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.0));
+            for position in [point(inner, a), point(outer, a), point(outer, b), point(inner, a), point(outer, b), point(inner, b)] {
+                vertices.push(vertex(view.clip(position), rgba));
+            }
+        }
+    }
+    Some(DrawBatch { texture: None, vertices })
+}
+
 fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> DrawBatch {
     let lat_segments = segments / 2;
     let mut vertices = Vec::with_capacity((segments * lat_segments * 6) as usize);
@@ -599,6 +639,50 @@ mod tests {
     use crate::SceneOptions;
     use stkcraft_scenario::Scenario;
     #[test]
+    fn major_planet_orbits_use_their_planet_colors() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        world.bodies.retain(|body| matches!(body.id, "sun" | "earth" | "mars"));
+        world.objects.clear();
+        world.paths.clear();
+        let mut camera = Camera3d::default();
+        camera.focus("sun", &world).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        for id in ["earth", "mars"] {
+            let expected = color(world.body(id).unwrap().color, 1.0);
+            let vertices = frame.batches.iter().flat_map(|batch| &batch.vertices).filter(|v| v.color == expected).count();
+            assert!(vertices >= 60, "{id} has too few orbit-color vertices: {vertices}");
+        }
+    }
+    #[test]
+    fn saturn_rings_follow_the_equatorial_plane_and_documented_radii() {
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let saturn = world.body("saturn").unwrap();
+        let rotation = saturn.body_to_icrf.unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("saturn", &world).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        let view = frame.camera.as_ref().unwrap();
+        for angle in (0..360).step_by(5) {
+            let a = f64::from(angle).to_radians();
+            let point = saturn.position + rotation.mul_vec(Vec3::new(136_780.0 * a.cos(), 136_780.0 * a.sin(), 0.0));
+            let (x, y, _) = view.project(point).unwrap();
+            assert!((10.0..790.0).contains(&x) && (10.0..590.0).contains(&y), "Saturn rings must fit the default view");
+        }
+        // NASA's C/B/A boundaries and Cassini gap, in kilometres from Saturn's centre.
+        for radius in [74_658.0, 91_975.0, 117_507.0, 122_340.0, 136_780.0] {
+            let expected = view.clip(saturn.position + rotation.mul_vec(Vec3::new(radius, 0.0, 0.0)));
+            assert!(
+                frame
+                    .batches
+                    .iter()
+                    .filter(|batch| batch.texture.is_none())
+                    .flat_map(|batch| &batch.vertices)
+                    .any(|vertex| { vertex.clip.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-5) }),
+                "missing Saturn ring boundary at {radius} km"
+            );
+        }
+    }
+    #[test]
     fn unknown_attitude_never_implies_a_surface_orientation() {
         let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
@@ -624,7 +708,7 @@ mod tests {
         world.paths.clear();
         let mut camera = Camera3d::default();
         camera.focus("sun", &world).unwrap();
-        let track_color = color([53, 78, 99], 1.0);
+        let track_color = color(world.body("mars").unwrap().color, 1.0);
         let count_track =
             |frame: &PreparedFrame| frame.batches.iter().flat_map(|batch| &batch.vertices).filter(|vertex| vertex.color == track_color).count();
         let analytic = prepare(&world, &camera, 800, 600, None).unwrap();

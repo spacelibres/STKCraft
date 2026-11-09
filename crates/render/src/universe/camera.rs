@@ -33,7 +33,9 @@ impl Camera3d {
             self.yaw = 3.0 * std::f64::consts::FRAC_PI_2;
             self.pitch = 1.15;
         }
-        self.distance_km = radius * 4.0;
+        // The default framing must include Saturn's rings as well as the globe.
+        let extent = if id == "saturn" { radius.max(super::geometry::SATURN_RING_OUTER_KM) } else { radius };
+        self.distance_km = extent * 4.0;
         self.minimum_distance = world.body(id).map(|body| body.radii.x * 1.02).unwrap_or(1e-8);
         self.offset = Vec3::ZERO;
         Ok(())
