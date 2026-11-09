@@ -262,7 +262,7 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
     let mut engine = configured_engine();
     engine.execute("scenario.sample", &serde_json::Value::Null)?;
     let states = engine.scene_states()?;
-    let options = SceneOptions { body_positions: states.body_positions, object_offsets: states.object_offsets, ..SceneOptions::new() };
+    let options = SceneOptions { body_positions: states.body_positions, ..SceneOptions::new() };
     let scenario = engine.scenario.as_ref().context("no sample scenario")?;
     let world = WorldSnapshot::build_with_resolvers(
         scenario,

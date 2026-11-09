@@ -527,7 +527,7 @@ mod tests {
     use stkcraft_scenario::Scenario;
     #[test]
     fn galactic_overview_has_no_sky_and_uses_solar_colour() {
-        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
         camera.focus("milky-way", &world).unwrap();
         let frame = prepare(&world, &camera, 800, 600, None).unwrap();
@@ -539,7 +539,7 @@ mod tests {
     }
     #[test]
     fn galaxy_references_are_names_only_and_do_not_leak_into_near_views() {
-        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
         camera.focus("milky-way", &world).unwrap();
         let frame = prepare(&world, &camera, 800, 600, None).unwrap();
@@ -558,7 +558,7 @@ mod tests {
     }
     #[test]
     fn galaxy_uses_supplied_image_in_the_world_plane() {
-        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
         camera.focus("milky-way", &world).unwrap();
         let frame = prepare(&world, &camera, 800, 600, None).unwrap();
@@ -578,9 +578,22 @@ mod tests {
         let name = scenario.satellites[0].name.clone();
         let shift = Vec3::new(10_000.0, 20_000.0, 30_000.0);
         let offset = Vec3::new(7000.0, 50.0, -10.0);
-        let mut options = SceneOptions::new().with_body_position("earth", shift);
-        options.object_offsets.insert(name.clone(), offset);
-        let world = WorldSnapshot::build(&scenario, 0.0, &options).unwrap();
+        let options = SceneOptions::new().with_body_position("earth", shift);
+        let objects = |object: &str, frame, minutes| {
+            if object == name {
+                Ok(stkcraft_scenario::ObjectState {
+                    position: shift + offset,
+                    velocity: Vec3::ZERO,
+                    frame,
+                    body: scenario.central_body,
+                    parent_body: stkcraft_ephem::BodyId::Earth,
+                })
+            } else {
+                scenario.object_state(object, frame, minutes)
+            }
+        };
+        let hosts = |body, minutes| if body == stkcraft_ephem::BodyId::Earth { Ok(shift) } else { scenario.body_origin_icrf(body, minutes) };
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &options, &objects, &hosts).unwrap();
         assert!((world.objects.iter().find(|o| o.id == name).unwrap().position - shift - offset).norm() < 1e-9);
     }
 
@@ -589,14 +602,14 @@ mod tests {
         let mut scenario = Scenario::sample();
         scenario.satellites[0].spk_target = Some(-1001);
         let name = scenario.satellites[0].name.clone();
-        let world = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let world = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
         assert!(!world.objects.iter().any(|o| o.id == name));
         assert!(world.notes.iter().any(|note| note.contains(&name) && note.contains("SPK")));
     }
 
     #[test]
     fn visible_crescent_is_pickable_when_its_center_is_occluded() {
-        let mut world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         world.bodies.retain(|body| body.id == "earth" || body.id == "moon");
         world.objects.clear();
         world.paths.clear();
@@ -620,10 +633,18 @@ mod tests {
     #[test]
     fn kernel_host_moves_attached_objects_and_descendant_bodies_together() {
         let scenario = Scenario::sample();
-        let base = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let base = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
         let shift = Vec3::new(10_000.0, 20_000.0, 30_000.0);
         let options = SceneOptions::new().with_body_position("earth", shift);
-        let moved = WorldSnapshot::build(&scenario, 0.0, &options).unwrap();
+        let objects = |name: &str, frame, minutes| {
+            let mut state = scenario.object_state(name, frame, minutes)?;
+            if state.parent_body == stkcraft_ephem::BodyId::Earth {
+                state.position = state.position + shift;
+            }
+            Ok(state)
+        };
+        let hosts = |body, minutes| if body == stkcraft_ephem::BodyId::Earth { Ok(shift) } else { scenario.body_origin_icrf(body, minutes) };
+        let moved = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &options, &objects, &hosts).unwrap();
         let a = &base.objects[0];
         let b = moved.objects.iter().find(|o| o.id == a.id).unwrap();
         assert!((b.position - a.position - shift).norm() < 1e-6, "hosted mission objects detached from kernel center");
@@ -637,15 +658,15 @@ mod tests {
     fn world_sensor_fov_is_physical_geometry() {
         let mut scenario = Scenario::sample();
         scenario.add_facility("Site", 0.0, 0.0, 0.0, None).unwrap();
-        let base = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let base = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
         scenario.add_sensor("Cone", "Site", 15.0, 0.0, 90.0, None).unwrap();
-        let world = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let world = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
         assert!(world.paths.len() > base.paths.len(), "sensor volume must use depth-tested world geometry");
     }
 
     #[test]
     fn planet_occludes_back_objects_but_not_front_objects() {
-        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let view = Camera3d::default().view(&world, 800, 600).unwrap();
         let earth = world.body("earth").unwrap();
         assert!(!visible(&world, &view, earth.position + view.forward * 8000.0, None));
@@ -654,7 +675,7 @@ mod tests {
 
     #[test]
     fn earth_surface_and_grid_share_wgs84() {
-        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let earth = world.body("earth").unwrap();
         for (lat, lon) in [(0.0_f64, 0.0_f64), (45.0, 90.0), (-33.0, 155.0), (90.0, 0.0)] {
             let (p, _) = surface(earth, lat.to_radians(), lon.to_radians(), 0.0);
@@ -664,7 +685,7 @@ mod tests {
     }
     #[test]
     fn selection_and_depth_share_rendered_objects() {
-        let mut world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let camera = Camera3d::default();
         let view = camera.view(&world, 800, 600).unwrap();
         let mut spacecraft = world.objects.iter().find(|o| o.kind == AnchorKind::Satellite).unwrap().clone();

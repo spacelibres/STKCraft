@@ -501,24 +501,11 @@ pub struct SceneOptions {
     pub frame_selected: bool,
     /// Exact ICRF body positions (geocentric km) supplied by an SPK-backed engine or UI.
     pub body_positions: HashMap<String, Vec3>,
-    /// Same-epoch geocentric ICRF mission states supplied by the engine, including SPK spacecraft.
-    pub object_positions: HashMap<String, Vec3>,
-    /// Kernel spacecraft offsets in the same ICRF axes, relative to the physical host.
-    pub object_offsets: HashMap<String, Vec3>,
 }
 
 impl SceneOptions {
     pub fn new() -> Self {
-        Self {
-            selected: None,
-            label_avoidance: true,
-            scale_and_axes: true,
-            axes: false,
-            frame_selected: false,
-            body_positions: HashMap::new(),
-            object_positions: HashMap::new(),
-            object_offsets: HashMap::new(),
-        }
+        Self { selected: None, label_avoidance: true, scale_and_axes: true, axes: false, frame_selected: false, body_positions: HashMap::new() }
     }
 
     pub fn selected(mut self, name: impl Into<String>) -> Self {

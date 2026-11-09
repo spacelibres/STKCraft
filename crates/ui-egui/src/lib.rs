@@ -238,17 +238,12 @@ fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
     }
 }
 
-pub fn universe_scene_options(
-    engine: &mut Engine,
-    _cached_positions: &std::collections::HashMap<String, Vec3>,
-    selected: Option<String>,
-) -> SceneOptions {
+pub fn universe_scene_options(engine: &mut Engine, selected: Option<String>) -> Result<SceneOptions, stkcraft_engine::EngineError> {
     let mut options = SceneOptions { selected, ..SceneOptions::default() };
-    if let Ok(states) = engine.scene_states() {
-        options.body_positions = states.body_positions;
-        options.object_offsets = states.object_offsets;
+    if engine.scenario.is_some() {
+        options.body_positions = engine.scene_states()?.body_positions;
     }
-    options
+    Ok(options)
 }
 
 fn scene_image_key(image: &SceneImage) -> u64 {
@@ -1352,7 +1347,13 @@ impl StkApp {
     fn focus_universe(&mut self, id: &str) -> bool {
         let result = {
             let Ok(mut engine) = self.engine.lock() else { return false };
-            let options = universe_scene_options(&mut engine, &self.spice_positions, self.selected.clone());
+            let options = match universe_scene_options(&mut engine, self.selected.clone()) {
+                Ok(options) => options,
+                Err(error) => {
+                    self.status = format!("Scene: {error}");
+                    return false;
+                }
+            };
             let preview = Scenario::sample();
             let scenario = engine.scenario.as_ref().unwrap_or(&preview);
             let world = if engine.scenario.is_some() {
@@ -1364,7 +1365,13 @@ impl StkApp {
                     &|body, minutes| engine.mission_host_position(body, minutes),
                 )
             } else {
-                WorldSnapshot::build(scenario, engine.minutes, &options)
+                WorldSnapshot::build_with_resolvers(
+                    scenario,
+                    engine.minutes,
+                    &options,
+                    &|name, frame, t| scenario.object_state(name, frame, t),
+                    &|body, t| scenario.body_origin_icrf(body, t),
+                )
             };
             world.and_then(|world| self.universe.camera.focus(id, &world))
         };
@@ -1693,7 +1700,13 @@ impl StkApp {
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        let mut options = universe_scene_options(&mut engine, &self.spice_positions, self.selected.clone());
+        let mut options = match universe_scene_options(&mut engine, self.selected.clone()) {
+            Ok(options) => options,
+            Err(error) => {
+                self.status = format!("Export PNG: {error}");
+                return;
+            }
+        };
         let Some(scenario) = &engine.scenario else {
             self.status = "Export PNG: no scenario".to_string();
             return;
@@ -3445,7 +3458,13 @@ impl StkApp {
         }
         let world = {
             let Ok(mut engine) = self.engine.lock() else { return };
-            let options = universe_scene_options(&mut engine, &self.spice_positions, self.selected.clone());
+            let options = match universe_scene_options(&mut engine, self.selected.clone()) {
+                Ok(options) => options,
+                Err(error) => {
+                    painter.text(rect.center(), Align2::CENTER_CENTER, error.to_string(), FontId::proportional(15.0), tokens.warn);
+                    return;
+                }
+            };
             let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
                 let mut scenario = Scenario::sample();
                 scenario.satellites.clear();
@@ -3466,7 +3485,13 @@ impl StkApp {
                     &|body, minutes| engine.mission_host_position(body, minutes),
                 )
             } else {
-                WorldSnapshot::build(&scenario, engine.minutes, &options)
+                WorldSnapshot::build_with_resolvers(
+                    &scenario,
+                    engine.minutes,
+                    &options,
+                    &|name, frame, t| scenario.object_state(name, frame, t),
+                    &|body, t| scenario.body_origin_icrf(body, t),
+                )
             }
         };
         let mut world = match world {
@@ -5335,7 +5360,14 @@ mod tests {
         app.display_frame = DisplayFrame::Itrf;
         let mut projections = Vec::new();
         for minutes in [0.0, 360.0] {
-            let world = WorldSnapshot::build(&scenario, minutes, &SceneOptions::new()).unwrap();
+            let world = WorldSnapshot::build_with_resolvers(
+                &scenario,
+                minutes,
+                &SceneOptions::new(),
+                &|name, frame, t| scenario.object_state(name, frame, t),
+                &|body, t| scenario.body_origin_icrf(body, t),
+            )
+            .unwrap();
             app.universe.camera.set_reference(app.display_frame, &world).unwrap();
             let site = world.objects.iter().find(|object| object.id == "REFERENCE-SITE").unwrap();
             let point = app.universe.camera.view(&world, 800, 600).unwrap().project(site.position).unwrap();
@@ -6337,7 +6369,7 @@ Orbit determination reference text",
         let mut engine = engine_with_objects();
         for minutes in [0.0, 5.0] {
             engine.minutes = minutes;
-            let options = universe_scene_options(&mut engine, &std::collections::HashMap::new(), None);
+            let options = universe_scene_options(&mut engine, None).unwrap();
             let scenario = engine.scenario.as_ref().unwrap();
             let world = WorldSnapshot::build_with_resolvers(
                 scenario,
@@ -6362,7 +6394,14 @@ Orbit determination reference text",
         let mut app = StkApp::new(Arc::clone(&shared));
         app.view = View::Galaxy;
         let scenario = shared.lock().unwrap().scenario.clone().unwrap();
-        let world = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let world = WorldSnapshot::build_with_resolvers(
+            &scenario,
+            0.0,
+            &SceneOptions::new(),
+            &|name, frame, t| scenario.object_state(name, frame, t),
+            &|body, t| scenario.body_origin_icrf(body, t),
+        )
+        .unwrap();
         app.universe.camera.focus("milky-way", &world).unwrap();
         let frame = universe::prepare(&world, &app.universe.camera, 800, 600, None).unwrap();
         assert!(!frame.batches.is_empty());

@@ -16,6 +16,13 @@ pub use stkcraft_ephem::spice::et_from_tai;
 pub use stkcraft_ephem::universe::StateQuality;
 pub use stkcraft_ephem::universe::{NodeKind, node, nodes};
 
+#[cfg(test)]
+fn scenario_snapshot(scenario: &stkcraft_scenario::Scenario, minutes: f64, options: &crate::SceneOptions) -> Result<WorldSnapshot, UniverseError> {
+    WorldSnapshot::build_with_resolvers(scenario, minutes, options, &|name, frame, t| scenario.object_state(name, frame, t), &|body, t| {
+        scenario.body_origin_icrf(body, t)
+    })
+}
+
 #[derive(Debug, Error)]
 pub enum UniverseError {
     #[error("invalid scene: {0}")]
@@ -47,6 +54,16 @@ mod tests {
     use crate::SceneOptions;
     use stkcraft_math::Vec3;
     use stkcraft_scenario::Scenario;
+
+    #[test]
+    fn snapshot_rejects_a_body_override_that_disagrees_with_the_host_state() {
+        let scenario = Scenario::sample();
+        let name = scenario.satellites[0].name.clone();
+        let options = SceneOptions::new().with_body_position("earth", Vec3::new(1000.0, 0.0, 0.0));
+        let world = scenario_snapshot(&scenario, 0.0, &options).unwrap();
+        assert!(!world.objects.iter().any(|object| object.id == name));
+        assert!(world.notes.iter().any(|note| note.contains("host position")));
+    }
 
     #[test]
     fn resolved_world_uses_shared_object_and_host_states_for_every_track_sample() {
@@ -111,7 +128,7 @@ mod tests {
 
     #[test]
     fn overview_presets_do_not_impose_physical_zoom_walls() {
-        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let world = scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
         camera.focus("solar-system", &world).unwrap();
         camera.dolly(100.0);
@@ -120,7 +137,7 @@ mod tests {
 
     #[test]
     fn camera_projection_and_ray_share_one_world() {
-        let snapshot = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let snapshot = scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
         camera.focus("earth", &snapshot).unwrap();
         let view = camera.view(&snapshot, 800, 600).unwrap();
@@ -133,7 +150,7 @@ mod tests {
 
     #[test]
     fn all_focus_presets_use_the_same_camera_and_physical_hierarchy() {
-        let snapshot = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let snapshot = scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
         for id in ["milky-way", "solar-system", "sun", "earth", "moon", "jupiter", "titan"] {
             camera.focus(id, &snapshot).unwrap();

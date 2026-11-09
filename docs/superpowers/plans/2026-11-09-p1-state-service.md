@@ -37,4 +37,10 @@
 - [x] Compose user-defined host-relative satellite orbits with a natural satellite's selected, directly geocentric SPK state; verify refusal without a kernel and preserve unsupported Earth-fixed behavior.
 - [x] Run full checks; commit after the final documentation and diff checks. Relative SPK host chains, surface attitude and complete provenance remain future work.
 
+## Remove faulty legacy paths
+
+- [x] Reproduce and remove the legacy 3D snapshot's independent propagation and implicit rebasing. All 3D snapshot callers now provide explicit state resolvers.
+- [x] Remove the unused JSON spacecraft-state bypass and reject malformed body kernels instead of silently falling back in the scene.
+- [x] Run full checks; commit after final documentation and diff checks. Migrate 2D state consumers, then remove the old software 3D builder and any helpers no longer required; do not retain compatibility paths for their own sake.
+
 The remaining P1/P2/P3 work follows the acceptance requirements in `docs/project-plan.md`; completing these deliverables does not claim those stages are complete.

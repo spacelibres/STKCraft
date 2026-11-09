@@ -86,10 +86,6 @@ fn check_host_position(
 }
 
 impl WorldSnapshot {
-    pub fn build(scenario: &Scenario, minutes: f64, options: &SceneOptions) -> Result<Self, UniverseError> {
-        Self::build_internal(scenario, minutes, options, None)
-    }
-
     /// Consume geocentric ICRF mission and host states supplied by the session.
     pub fn build_with_resolvers(
         scenario: &Scenario,
@@ -97,15 +93,6 @@ impl WorldSnapshot {
         options: &SceneOptions,
         objects: &StateResolver<'_>,
         hosts: &HostPositionResolver<'_>,
-    ) -> Result<Self, UniverseError> {
-        Self::build_internal(scenario, minutes, options, Some((objects, hosts)))
-    }
-
-    fn build_internal(
-        scenario: &Scenario,
-        minutes: f64,
-        options: &SceneOptions,
-        resolvers: Option<(&StateResolver<'_>, &HostPositionResolver<'_>)>,
     ) -> Result<Self, UniverseError> {
         if !minutes.is_finite() {
             return Err(UniverseError::Invalid("non-finite time".into()));
@@ -158,34 +145,14 @@ impl WorldSnapshot {
             return Err(UniverseError::Invalid("scene object limit is 4096".into()));
         }
         for sat in &scenario.satellites {
-            let position = if let Some((objects, hosts)) = resolvers {
+            let position =
                 match check_host_position(&result, hosts, sat.body, minutes).and_then(|()| resolved_object(objects, &sat.name, sat.body, minutes)) {
                     Ok(state) => Some(state.position),
                     Err(error) => {
                         result.notes.push(format!("{}: {error}", sat.name));
                         None
                     }
-                }
-            } else {
-                options
-                    .object_offsets
-                    .get(&sat.name)
-                    .and_then(|offset| result.body(&sat.body.name().to_ascii_lowercase()).map(|host| host.position + *offset))
-                    .or_else(|| options.object_positions.get(&sat.name).copied())
-                    .or_else(|| {
-                        if sat.spk_target.is_some() {
-                            None
-                        } else {
-                            scenario
-                                .object_state(&sat.name, stkcraft_frames::Frame::Icrf, minutes)
-                                .ok()
-                                .map(|state| rebase(&result, state.position, state.parent_body, time))
-                        }
-                    })
-            };
-            if position.is_none() && sat.spk_target.is_some() && resolvers.is_none() {
-                result.notes.push(format!("{}: selected SPK trajectory unavailable", sat.name));
-            }
+                };
             if let Some(position) = position {
                 result.objects.push(WorldObject {
                     id: sat.name.clone(),
@@ -195,7 +162,7 @@ impl WorldSnapshot {
                     kind: AnchorKind::Satellite,
                 });
             }
-            if position.is_none() && resolvers.is_some() {
+            if position.is_none() {
                 continue;
             }
             if sat.spk_target.is_some() {
@@ -217,20 +184,11 @@ impl WorldSnapshot {
             let host_now = result.body(&sat.body.name().to_ascii_lowercase()).map(|b| b.position);
             for i in 0..=samples {
                 let sample_minutes = minutes + period * f64::from(i) / f64::from(samples);
-                let state = if let Some((objects, _)) = resolvers {
-                    resolved_object(objects, &sat.name, sat.body, sample_minutes)
-                } else {
-                    scenario.object_state(&sat.name, stkcraft_frames::Frame::Icrf, sample_minutes)
-                };
+                let state = resolved_object(objects, &sat.name, sat.body, sample_minutes);
                 if let Ok(state) = state {
                     // Plot an osculating track about the host at this frame's epoch; never
                     // translate the host twice or mix sample epochs in a surface transform.
-                    let sample_time = TaiSeconds(scenario.epoch.0 + sample_minutes * 60.0);
-                    let host_then = if let Some((_, hosts)) = resolvers {
-                        hosts(sat.body, sample_minutes).ok()
-                    } else {
-                        stkcraft_ephem::universe::position(&sat.body.name().to_ascii_lowercase(), sample_time).ok().map(|state| state.position_km)
-                    };
+                    let host_then = hosts(sat.body, sample_minutes).ok();
                     if let (Some(now), Some(then)) = (host_now, host_then)
                         && super::camera::finite(then)
                     {
@@ -241,7 +199,7 @@ impl WorldSnapshot {
                     }
                 }
             }
-            if resolvers.is_some() && points.len() != samples as usize + 1 {
+            if points.len() != samples as usize + 1 {
                 result.notes.push(format!("{}: track state unavailable", sat.name));
             } else if points.len() > 1 {
                 result.paths.push(Path3d { points, color: sat.color, width: 1.7 });
@@ -253,21 +211,16 @@ impl WorldSnapshot {
             .map(|o| (&o.name, o.body, o.color, AnchorKind::Facility))
             .chain(scenario.targets.iter().map(|o| (&o.name, o.body, o.color, AnchorKind::Target)))
         {
-            let state = if let Some((objects, hosts)) = resolvers {
-                check_host_position(&result, hosts, body, minutes).and_then(|()| resolved_object(objects, name, body, minutes))
-            } else {
-                scenario.object_state(name, stkcraft_frames::Frame::Icrf, minutes)
-            };
+            let state = check_host_position(&result, hosts, body, minutes).and_then(|()| resolved_object(objects, name, body, minutes));
             match state {
                 Ok(state) => result.objects.push(WorldObject {
                     id: name.clone(),
                     parent: body.name().to_ascii_lowercase(),
-                    position: if resolvers.is_some() { state.position } else { rebase(&result, state.position, state.parent_body, time) },
+                    position: state.position,
                     color,
                     kind,
                 }),
-                Err(error) if resolvers.is_some() => result.notes.push(format!("{name}: {error}")),
-                Err(_) => {}
+                Err(error) => result.notes.push(format!("{name}: {error}")),
             }
         }
         for sensor in &scenario.sensors {
@@ -397,12 +350,4 @@ fn body_position(id: &str, time: TaiSeconds, options: &SceneOptions, depth: usiz
         state.position_km = state.position_km - analytic.position_km + resolved.position_km;
     }
     Some(state)
-}
-fn rebase(world: &WorldSnapshot, global: Vec3, host: stkcraft_ephem::BodyId, time: TaiSeconds) -> Vec3 {
-    let id = host.name().to_ascii_lowercase();
-    if let (Some(body), Ok(analytic)) = (world.body(&id), stkcraft_ephem::universe::position(&id, time)) {
-        global - analytic.position_km + body.position
-    } else {
-        global
-    }
 }

@@ -273,13 +273,9 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
             std::fs::create_dir_all(parent).map_err(|err| format!("cannot create screenshot directory: {err}"))?;
         }
     }
-    let mut guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
+    let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
     let states = guard.scene_states().map_err(|err| err.to_string())?;
-    let options = stkcraft_render::SceneOptions {
-        body_positions: states.body_positions,
-        object_offsets: states.object_offsets,
-        ..stkcraft_render::SceneOptions::new()
-    };
+    let options = stkcraft_render::SceneOptions { body_positions: states.body_positions, ..stkcraft_render::SceneOptions::new() };
     let scenario = guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?;
     let world = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
         scenario,

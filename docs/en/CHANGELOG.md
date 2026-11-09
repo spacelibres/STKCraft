@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.14] - 2026-11-09
+
+### Changes
+
+- Remove the old 3D snapshot entry point, its independent propagation, automatic rebasing and object-position override tables; 3D callers must supply mission and host states explicitly.
+- Remove the scene bypass that serialized spacecraft states to JSON and extracted positions again. Malformed body kernels no longer silently fall back to analytic 3D scenes; UI and export report the error.
+
+### Validation
+
+- A regression first reproduced the legacy erroneous rebase; after migration, inconsistent host states do not render incorrect positions and malformed kernels do not silently fall back. Existing 3D and UI tests pass.
+- Generated and inspected a 3D offscreen PNG to confirm the scene still renders after cleanup.
+- Full `cargo xtask ci`: 565 passed, 7 ignored, including WASM, layering and knowledge checks.
+
+### Limitations
+
+- Cleanup is incomplete: the old software 3D builder and 2D map still calculate states independently. Migrate actual 2D callers first, then delete unneeded legacy paths; this removal does not claim the repository is entirely free of old defects.
+
 ## [0.1.13] - 2026-11-09
 
 ### Changes

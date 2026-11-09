@@ -58,7 +58,7 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
-        let options = stkcraft_ui_egui::universe_scene_options(&mut engine, &std::collections::HashMap::new(), None);
+        let options = stkcraft_ui_egui::universe_scene_options(&mut engine, None)?;
         let world = if engine.scenario.is_some() {
             WorldSnapshot::build_with_resolvers(
                 &scenario,
@@ -68,7 +68,13 @@ fn main() -> anyhow::Result<()> {
                 &|body, minutes| engine.mission_host_position(body, minutes),
             )?
         } else {
-            WorldSnapshot::build(&scenario, engine.minutes, &options)?
+            WorldSnapshot::build_with_resolvers(
+                &scenario,
+                engine.minutes,
+                &options,
+                &|name, frame, t| scenario.object_state(name, frame, t),
+                &|body, t| scenario.body_origin_icrf(body, t),
+            )?
         };
         let mut camera = Camera3d::default();
         if let Some(body) = &args.body {
