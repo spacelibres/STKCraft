@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.36] - 2026-11-09
+
+### Changes
+
+- Make the scenario tree, properties and tools, and time/status movable and resizable windows that start closed and can be toggled from the top toolbar, View menu, or command palette. Tool menu actions open their corresponding page.
+
+### Validation
+
+- Test the initial state and independent window toggles, as well as tools, access and report pages; inspect Chinese screenshots of the default canvas and tools window.
+
+### Limitations
+
+- Multi-body 2D views and natural-satellite trajectories from real SPK data are not yet implemented. Existing body parameters, time and units still require source and accuracy verification.
+
 ## [0.1.35] - 2026-11-09
 
 ### Changes

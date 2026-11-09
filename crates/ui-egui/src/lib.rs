@@ -963,6 +963,9 @@ pub struct StkApp {
     ui_screenshot_requested: bool,
     ui_screenshot_frames: u32,
     active_tab: RightTab,
+    tree_window_open: bool,
+    tools_window_open: bool,
+    time_window_open: bool,
     tools_tab: ToolsTab,
     create_dialog: Option<CreateDialog>,
     rename_target: Option<String>,
@@ -1098,6 +1101,9 @@ impl StkApp {
             ui_screenshot_requested: false,
             ui_screenshot_frames: 0,
             active_tab: RightTab::Properties,
+            tree_window_open: false,
+            tools_window_open: false,
+            time_window_open: false,
             tools_tab: ToolsTab::Import,
             create_dialog: None,
             rename_target: None,
@@ -1146,6 +1152,9 @@ impl StkApp {
         app.standards_status = app.language.t("Standards: not mounted").to_string();
         app.knowledge_status = app.language.t("Knowledge: idle").to_string();
         if let Ok(state) = std::env::var("STKCRAFT_UI_STATE") {
+            if state.starts_with("tools") || state.starts_with("access-panel") || state == "report-panel" {
+                app.tools_window_open = true;
+            }
             match state.as_str() {
                 "create-satellite" => {
                     let mut dialog = CreateDialog::new(CreateKind::Satellite);
@@ -2127,6 +2136,26 @@ impl StkApp {
     }
 
     fn run_command(&mut self, id: &str) {
+        match id {
+            "ui.window.tree" => {
+                self.tree_window_open = !self.tree_window_open;
+                return;
+            }
+            "ui.window.tools" => {
+                if self.tools_window_open && self.active_tab == RightTab::Properties {
+                    self.tools_window_open = false;
+                } else {
+                    self.active_tab = RightTab::Properties;
+                    self.tools_window_open = true;
+                }
+                return;
+            }
+            "ui.window.time" => {
+                self.time_window_open = !self.time_window_open;
+                return;
+            }
+            _ => {}
+        }
         if let Some(id) = id.strip_prefix("view.focus.") {
             self.view = View::Globe;
             self.applied_view = View::Globe;
@@ -4405,6 +4434,7 @@ impl StkApp {
         }
         if ui.button(self.language.t("Import STK .sc")).clicked() {
             self.active_tab = RightTab::Tools;
+            self.tools_window_open = true;
             self.tools_tab = ToolsTab::Import;
             ui.close();
         }
@@ -4448,6 +4478,17 @@ impl StkApp {
     }
 
     fn view_menu_ui(&mut self, ui: &mut egui::Ui) {
+        for (id, label, open) in [
+            ("ui.window.tree", "Scenario tree", self.tree_window_open),
+            ("ui.window.tools", "Properties", self.tools_window_open),
+            ("ui.window.time", "Time", self.time_window_open),
+        ] {
+            if ui.selectable_label(open, self.language.t(label)).clicked() {
+                self.run_command(id);
+                ui.close();
+            }
+        }
+        ui.separator();
         if ui.selectable_label(self.view == View::SolarSystem, self.language.t("Solar System")).clicked() {
             self.run_command("view.solar_system");
         }
@@ -4528,6 +4569,7 @@ impl StkApp {
         ui.separator();
         if ui.button(self.language.t("Scenario properties")).clicked() {
             self.active_tab = RightTab::Properties;
+            self.tools_window_open = true;
             ui.close();
         }
         if ui.button(self.language.t("Edit scenario")).clicked() {
@@ -4541,9 +4583,13 @@ impl StkApp {
     }
 
     fn tools_menu_ui(&mut self, ui: &mut egui::Ui) {
-        ui.selectable_value(&mut self.active_tab, RightTab::Access, self.language.t("Access"));
-        ui.selectable_value(&mut self.active_tab, RightTab::Report, self.language.t("Report"));
-        ui.selectable_value(&mut self.active_tab, RightTab::Tools, self.language.t("Tools"));
+        for tab in [RightTab::Access, RightTab::Report, RightTab::Tools] {
+            if ui.selectable_label(self.active_tab == tab, self.language.t(tab.as_key())).clicked() {
+                self.active_tab = tab;
+                self.tools_window_open = true;
+                ui.close();
+            }
+        }
         ui.separator();
         for (tab, key) in [
             (ToolsTab::Import, "Import STK .sc"),
@@ -4554,6 +4600,7 @@ impl StkApp {
         ] {
             if ui.button(self.language.t(key)).clicked() {
                 self.active_tab = RightTab::Tools;
+                self.tools_window_open = true;
                 self.tools_tab = tab;
                 ui.close();
             }
@@ -5088,131 +5135,163 @@ impl StkApp {
                     if icons::button(ui, icons::Icon::Target, 18.0, self.language.t("Reset camera")).clicked() {
                         self.reset_universe_camera();
                     }
+                    if icons::button(ui, icons::Icon::View, 18.0, self.language.t("Scenario tree")).clicked() {
+                        self.run_command("ui.window.tree");
+                    }
+                    if icons::button(ui, icons::Icon::Selected, 18.0, self.language.t("Properties")).clicked() {
+                        self.run_command("ui.window.tools");
+                    }
+                    if icons::button(ui, icons::Icon::Time, 18.0, self.language.t("Time")).clicked() {
+                        self.run_command("ui.window.time");
+                    }
                     if icons::button(ui, icons::Icon::Settings, 18.0, self.language.t("Tools")).clicked() {
                         self.active_tab = RightTab::Tools;
+                        self.tools_window_open = true;
                     }
                 });
             },
         );
 
-        if has_scenario {
-            egui::Panel::left("tree").frame(egui::Frame::NONE.fill(Tokens::get().panel)).default_size(220.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.draw_tree(ui);
+        if self.tree_window_open {
+            let mut open = self.tree_window_open;
+            egui::Window::new(self.language.t("Scenario tree"))
+                .id(egui::Id::unique("tree-window"))
+                .open(&mut open)
+                .default_pos(egui::pos2(12.0, 100.0))
+                .default_size(egui::vec2(260.0, 400.0))
+                .show(ui.ctx(), |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        self.draw_tree(ui);
+                    });
                 });
-            });
-            egui::Panel::right("right").frame(egui::Frame::NONE.fill(Tokens::get().panel)).default_size(360.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for tab in RightTab::ALL {
-                        ui.selectable_value(&mut self.active_tab, tab, self.language.t(tab.as_key()));
-                    }
-                });
-                ui.separator();
-                {
-                    let style = ui.style_mut();
-                    style.spacing.scroll.floating = false;
-                    style.spacing.scroll.bar_width = 10.0;
-                    style.spacing.scroll.bar_inner_margin = 2.0;
-                    style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(95, 125, 155);
-                    style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(120, 165, 205);
-                    style.visuals.extreme_bg_color = Color32::from_rgb(28, 36, 46);
-                }
-                let mut right_scroll = egui::ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                    .id_salt("right-scroll");
-                if let Some(offset) = self.right_scroll_offset {
-                    right_scroll = right_scroll.vertical_scroll_offset(offset);
-                }
-                right_scroll.show(ui, |ui| match self.active_tab {
-                    RightTab::Properties => {
-                        self.draw_properties(ui);
-                        ui.separator();
-                        self.draw_legend(ui);
-                    }
-                    RightTab::Access => self.draw_access(ui),
-                    RightTab::Report => self.draw_report(ui),
-                    RightTab::Tools => {
-                        ui.horizontal_wrapped(|ui| {
-                            for tab in ToolsTab::ALL {
-                                ui.selectable_value(&mut self.tools_tab, tab, self.language.t(tab.label_key()));
-                            }
-                        });
-                        ui.separator();
-                        match self.tools_tab {
-                            ToolsTab::Import => self.draw_import(ui),
-                            ToolsTab::Kernels => self.draw_kernels(ui),
-                            ToolsTab::Ai => self.draw_ai(ui),
-                            ToolsTab::Standards => self.draw_standards(ui),
-                            ToolsTab::Knowledge => self.draw_knowledge(ui),
+            self.tree_window_open = open;
+        }
+        if self.tools_window_open {
+            let mut open = self.tools_window_open;
+            egui::Window::new(self.language.t(self.active_tab.as_key()))
+                .id(egui::Id::unique("tools-window"))
+                .open(&mut open)
+                .default_pos(egui::pos2(720.0, 100.0))
+                .default_size(egui::vec2(360.0, 450.0))
+                .show(ui.ctx(), |ui| {
+                    ui.horizontal(|ui| {
+                        for tab in RightTab::ALL {
+                            ui.selectable_value(&mut self.active_tab, tab, self.language.t(tab.as_key()));
                         }
+                    });
+                    ui.separator();
+                    {
+                        let style = ui.style_mut();
+                        style.spacing.scroll.floating = false;
+                        style.spacing.scroll.bar_width = 10.0;
+                        style.spacing.scroll.bar_inner_margin = 2.0;
+                        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(95, 125, 155);
+                        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(120, 165, 205);
+                        style.visuals.extreme_bg_color = Color32::from_rgb(28, 36, 46);
                     }
+                    let mut right_scroll = egui::ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                        .id_salt("right-scroll");
+                    if let Some(offset) = self.right_scroll_offset {
+                        right_scroll = right_scroll.vertical_scroll_offset(offset);
+                    }
+                    right_scroll.show(ui, |ui| match self.active_tab {
+                        RightTab::Properties => {
+                            self.draw_properties(ui);
+                            ui.separator();
+                            self.draw_legend(ui);
+                        }
+                        RightTab::Access => self.draw_access(ui),
+                        RightTab::Report => self.draw_report(ui),
+                        RightTab::Tools => {
+                            ui.horizontal_wrapped(|ui| {
+                                for tab in ToolsTab::ALL {
+                                    ui.selectable_value(&mut self.tools_tab, tab, self.language.t(tab.label_key()));
+                                }
+                            });
+                            ui.separator();
+                            match self.tools_tab {
+                                ToolsTab::Import => self.draw_import(ui),
+                                ToolsTab::Kernels => self.draw_kernels(ui),
+                                ToolsTab::Ai => self.draw_ai(ui),
+                                ToolsTab::Standards => self.draw_standards(ui),
+                                ToolsTab::Knowledge => self.draw_knowledge(ui),
+                            }
+                        }
+                    });
                 });
-            });
+            self.tools_window_open = open;
         }
 
-        egui::Panel::bottom("time-status").frame(egui::Frame::NONE.fill(Tokens::get().chrome_dark).inner_margin(egui::Margin::symmetric(6, 3))).show(
-            ui,
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(self.language.t("Time"));
-                    let visuals = ui.visuals_mut();
-                    visuals.widgets.inactive.bg_fill = Color32::from_rgb(38, 58, 78);
-                    visuals.widgets.hovered.bg_fill = Color32::from_rgb(58, 88, 118);
-                    visuals.selection.bg_fill = Color32::from_rgb(78, 138, 198);
-                    let mut minutes = self.engine.lock().map(|engine| engine.minutes).unwrap_or(range.0);
-                    let slider_width = (ui.available_width() - 180.0).max(120.0);
-                    if ui.add_sized([slider_width, 18.0], egui::Slider::new(&mut minutes, range.0..=range.1).show_value(false)).changed() {
-                        if let Ok(mut engine) = self.engine.lock() {
-                            engine.minutes = minutes;
+        if self.time_window_open {
+            let mut open = self.time_window_open;
+            egui::Window::new(self.language.t("Time"))
+                .id(egui::Id::unique("time-window"))
+                .open(&mut open)
+                .default_pos(egui::pos2(300.0, 110.0))
+                .default_width(520.0)
+                .show(ui.ctx(), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(self.language.t("Time"));
+                        let visuals = ui.visuals_mut();
+                        visuals.widgets.inactive.bg_fill = Color32::from_rgb(38, 58, 78);
+                        visuals.widgets.hovered.bg_fill = Color32::from_rgb(58, 88, 118);
+                        visuals.selection.bg_fill = Color32::from_rgb(78, 138, 198);
+                        let mut minutes = self.engine.lock().map(|engine| engine.minutes).unwrap_or(range.0);
+                        let slider_width = (ui.available_width() - 180.0).max(120.0);
+                        if ui.add_sized([slider_width, 18.0], egui::Slider::new(&mut minutes, range.0..=range.1).show_value(false)).changed() {
+                            if let Ok(mut engine) = self.engine.lock() {
+                                engine.minutes = minutes;
+                            }
                         }
-                    }
-                    ui.label(if self.dirty { format!("● {}", self.language.t("Unsaved")) } else { String::new() });
-                });
-                ui.horizontal_wrapped(|ui| {
-                    let status = if self.status.is_empty() { self.language.t("Status").to_string() } else { self.status.clone() };
-                    ui.colored_label(Color32::from_rgb(150, 180, 200), status);
-                    ui.separator();
-                    if let i18n::CatalogStatus::Unavailable(error) = self.language.catalog_status() {
-                        ui.colored_label(Tokens::get().warn, format!("Language resource unavailable: {error}"));
+                        ui.label(if self.dirty { format!("● {}", self.language.t("Unsaved")) } else { String::new() });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        let status = if self.status.is_empty() { self.language.t("Status").to_string() } else { self.status.clone() };
+                        ui.colored_label(Color32::from_rgb(150, 180, 200), status);
                         ui.separator();
-                    }
-                    if let Ok(engine) = self.engine.lock() {
-                        if let Some(scenario) = &engine.scenario {
-                            ui.label(format!(
-                                "{}: {}",
-                                self.language.t("Objects"),
-                                scenario.satellites.len() + scenario.facilities.len() + scenario.targets.len() + scenario.sensors.len()
-                            ));
+                        if let i18n::CatalogStatus::Unavailable(error) = self.language.catalog_status() {
+                            ui.colored_label(Tokens::get().warn, format!("Language resource unavailable: {error}"));
                             ui.separator();
                         }
-                    }
-                    if let Some(selected) = &self.selected {
-                        ui.label(format!("{}: {selected}", self.language.t("Selected")));
-                        ui.separator();
-                    }
-                    ui.label(&self.spice_status);
-
-                    ui.separator();
-
-                    if let Ok(engine) = self.engine.lock() {
-                        if let Some(scenario) = &engine.scenario {
-                            ui.label(format_clock(scenario, engine_tai(&engine)));
+                        if let Ok(engine) = self.engine.lock() {
+                            if let Some(scenario) = &engine.scenario {
+                                ui.label(format!(
+                                    "{}: {}",
+                                    self.language.t("Objects"),
+                                    scenario.satellites.len() + scenario.facilities.len() + scenario.targets.len() + scenario.sensors.len()
+                                ));
+                                ui.separator();
+                            }
                         }
-                    }
+                        if let Some(selected) = &self.selected {
+                            ui.label(format!("{}: {selected}", self.language.t("Selected")));
+                            ui.separator();
+                        }
+                        ui.label(&self.spice_status);
 
-                    ui.separator();
+                        ui.separator();
 
-                    ui.label(self.language.t("Ctrl+K command palette"));
-                    ui.separator();
-                    if ui.button(self.language.t("Keyboard shortcuts")).clicked() {
-                        self.shortcuts_open = true;
-                    }
-                    ui.separator();
-                    ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
+                        if let Ok(engine) = self.engine.lock() {
+                            if let Some(scenario) = &engine.scenario {
+                                ui.label(format_clock(scenario, engine_tai(&engine)));
+                            }
+                        }
+
+                        ui.separator();
+
+                        ui.label(self.language.t("Ctrl+K command palette"));
+                        ui.separator();
+                        if ui.button(self.language.t("Keyboard shortcuts")).clicked() {
+                            self.shortcuts_open = true;
+                        }
+                        ui.separator();
+                        ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
+                    });
                 });
-            },
-        );
+            self.time_window_open = open;
+        }
 
         egui::CentralPanel::default().show(ui, |ui| {
             if has_scenario || self.central_body_override || matches!(self.view, View::SolarSystem | View::Galaxy) {
@@ -6148,6 +6227,7 @@ Orbit determination reference text",
         let input =
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
         app.active_tab = RightTab::Access;
+        app.tools_window_open = true;
         let (from, to) = {
             let engine = shared.lock().unwrap();
             let scenario = engine.scenario.as_ref().unwrap();
@@ -6174,6 +6254,21 @@ Orbit determination reference text",
     }
 
     #[test]
+    fn auxiliary_windows_start_closed_and_are_independently_toggleable() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(shared);
+        assert!(!app.tree_window_open);
+        assert!(!app.tools_window_open);
+        assert!(!app.time_window_open);
+        app.run_command("ui.window.tree");
+        app.run_command("ui.window.tools");
+        app.run_command("ui.window.time");
+        assert!(app.tree_window_open && app.tools_window_open && app.time_window_open);
+        app.run_command("ui.window.tree");
+        assert!(!app.tree_window_open && app.tools_window_open && app.time_window_open);
+    }
+
+    #[test]
     fn audit_states_render_and_expose_key_controls() {
         let shared = Arc::new(Mutex::new(engine_with_objects()));
         let mut app = StkApp::new(Arc::clone(&shared));
@@ -6192,6 +6287,7 @@ Orbit determination reference text",
 
         app.satellite_edit = None;
         app.active_tab = RightTab::Access;
+        app.tools_window_open = true;
         let (from, to) = {
             let engine = shared.lock().unwrap();
             let scenario = engine.scenario.as_ref().unwrap();
@@ -6274,6 +6370,7 @@ Orbit determination reference text",
         app.standards_query = "access".to_string();
         app.knowledge_query = "satellite".to_string();
         app.active_tab = RightTab::Tools;
+        app.tools_window_open = true;
         let ctx = egui::Context::default();
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() };
         for tab in ToolsTab::ALL {

@@ -4,6 +4,9 @@ pub fn navigation_commands() -> Vec<(String, String, String)> {
         ("view.galaxy".into(), "Milky Way".into(), "View".into()),
         ("view.solar_system".into(), "Solar System".into(), "View".into()),
         ("view.solar_inner".into(), "Inner Solar System".into(), "View".into()),
+        ("ui.window.tree".into(), "Scenario tree".into(), "View".into()),
+        ("ui.window.tools".into(), "Properties".into(), "View".into()),
+        ("ui.window.time".into(), "Time".into(), "View".into()),
     ];
     for node in stkcraft_render::universe::nodes() {
         let label = node.body.map(|body| body.name.to_string()).unwrap_or_else(|| node.id.to_string());

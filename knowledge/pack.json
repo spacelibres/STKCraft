@@ -4,12 +4,12 @@
   "generatedAt": "2026-11-08T00:00:00Z",
   "generator": {
     "name": "stkcraft-knowledge",
-    "version": "0.1.35"
+    "version": "0.1.36"
   },
-  "appVersion": "0.1.35",
+  "appVersion": "0.1.36",
   "apiVersion": 1,
   "compatible": {
-    "minAppVersion": "0.1.35",
+    "minAppVersion": "0.1.36",
     "maxApiVersion": 1
   },
   "sources": {
