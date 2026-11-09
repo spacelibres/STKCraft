@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.8] - 2026-11-09
+
+### Changes
+
+- Scenario calculations no longer silently fall back to stored TLE/orbital elements for an SPK-selected satellite or its sensors; they report that a kernel-aware service is required.
+- Access and orbit reports no longer emit results from the wrong source; reports retain the underlying state failure for a clear SPK diagnostic.
+
+### Validation
+
+- Regression tests reproduced the erroneous fallback and lost report diagnostic before verifying rejection for satellites, sensors, access and reports.
+- Full `cargo xtask ci`: 552 passed, 7 ignored, including WASM, layering and knowledge-pack checks.
+
+### Limitations
+
+- This iteration prevents incorrect results; access and reports do not yet consume available SPK states. The P1 unified state service and identity migration remain incomplete.
+
 ## [0.1.7] - 2026-11-09
 
 ### Changes

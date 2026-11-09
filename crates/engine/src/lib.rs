@@ -3064,6 +3064,18 @@ mod tests {
     }
 
     #[test]
+    fn access_and_orbit_report_never_use_a_saved_tle_for_an_spk_satellite() {
+        let mut engine = sample_engine();
+        let name = first_satellite(&engine);
+        engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().spk_target = Some(-4321);
+        engine.execute("object.create.facility", &json!({"name":"GS", "lat":0.0, "lon":0.0, "height":0.0})).unwrap();
+        let access = engine.execute("access.compute", &json!({"from":"GS", "to":name, "startMinutes":0.0, "stopMinutes":1.0})).unwrap_err();
+        assert!(access.to_string().contains("SPK"), "{access}");
+        let report = engine.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0})).unwrap_err();
+        assert!(report.to_string().contains("SPK"), "{report}");
+    }
+
+    #[test]
     fn report_generate_access_from_windows_and_compute() {
         let mut engine = sample_engine();
         let report = engine

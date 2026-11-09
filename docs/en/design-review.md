@@ -52,7 +52,7 @@ Full `cargo xtask ci`: 550 passed, 7 ignored, with real WASM, generated knowledg
 
 Remaining business migrations are explicit:
 
-1. G05: WorldSnapshot still propagates/rebases; one mission-state service must connect display, reporting and access with independent numerical tests.
+1. G05: WorldSnapshot still propagates/rebases; one mission-state service must connect display, reporting and access with independent numerical tests. Version 0.1.8 first prevents silent SPK fallback in access, reports and sensors; these entry points still need kernel-state integration and currently report unavailability.
 2. G06: compatibility enums, navigation nodes, BodyId and catalog capabilities require migration while retaining old-file reads; renaming types alone is not unification.
 3. Retire old 3D APIs after migrating 2D consumers. ZIP containers, signing, platform/device acceptance and STK oracle measurements have separate gates and are not claimed delivered.
 

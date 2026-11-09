@@ -8,7 +8,7 @@ use std::io::Cursor;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use stkcraft_access::AccessWindow;
 use stkcraft_frames::Frame;
-use stkcraft_scenario::{ObjectRef, Scenario};
+use stkcraft_scenario::{ObjectRef, Scenario, ScenarioError};
 use thiserror::Error;
 
 pub const MAX_REPORT_ROWS: usize = 10_000;
@@ -20,6 +20,8 @@ pub enum ReportError {
     UnknownTarget(String),
     #[error("object {0} has no state")]
     NoState(String),
+    #[error("object {target} has no state: {source}")]
+    State { target: String, source: ScenarioError },
     #[error("report has no rows")]
     Empty,
     #[error("invalid report request: {0}")]
@@ -86,7 +88,8 @@ fn orbit_report(scenario: &Scenario, request: &ReportRequest) -> Result<Report, 
     let samples = 10usize;
     for index in 0..=samples {
         let t = request.from_minutes + (request.to_minutes - request.from_minutes) * index as f64 / samples as f64;
-        let state = scenario.object_state(&request.target, Frame::Icrf, t).map_err(|_| ReportError::NoState(request.target.clone()))?;
+        let state =
+            scenario.object_state(&request.target, Frame::Icrf, t).map_err(|source| ReportError::State { target: request.target.clone(), source })?;
         report.rows.push(vec![
             format!("{t:.3}"),
             format!("{:.3}", state.position.x),

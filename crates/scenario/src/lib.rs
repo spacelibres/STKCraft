@@ -1400,6 +1400,11 @@ impl Scenario {
         let time = self.time_at(minutes)?;
         let eop = self.eop.clone().unwrap_or_default();
         let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        // Scenario has no kernel graph. An explicitly selected SPK must be
+        // resolved by a kernel-aware service; stored TLE/elements are not a fallback.
+        if matches!(object, ObjectRef::Satellite(satellite) if satellite.spk_target.is_some()) {
+            return Err(ScenarioError::InvalidValue(format!("{name}: selected SPK state requires a kernel-aware service")));
+        }
         if let ObjectRef::Sensor(sensor) = object {
             let host = self.object(&sensor.parent).ok_or_else(|| ScenarioError::InvalidParent(sensor.parent.clone()))?;
             // Only a satellite or facility may host a sensor, bounding attachment traversal to one step.
@@ -2254,6 +2259,19 @@ pub fn validate_scenario_path(path: &Path) -> Result<(), ScenarioError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_spk_never_falls_back_to_the_saved_tle_or_sensor_parent() {
+        let mut scenario = Scenario::sample();
+        let satellite = scenario.satellites.first_mut().unwrap();
+        let name = satellite.name.clone();
+        satellite.spk_target = Some(-4321);
+        scenario.add_sensor("SPK_SENSOR", &name, 30.0, 0.0, 0.0, None).unwrap();
+        for object in [name.as_str(), "SPK_SENSOR"] {
+            let error = scenario.object_state(object, Frame::Icrf, 0.0).unwrap_err().to_string();
+            assert!(error.contains("SPK"), "missing explicit SPK diagnostic: {error}");
+        }
+    }
     use std::path::PathBuf;
 
     fn temp_dir() -> PathBuf {
