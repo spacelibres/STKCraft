@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.24] - 2026-11-09
+
+### Changes
+
+- Add a local Windows build workflow with the workspace version in the executable and directory names. After verifying the new binary, remove older executables managed by the workflow and the Cargo release cache while preserving user resources.
+
+### Validation
+
+- Run the local build script and verify the reported version, external resources and old executable cleanup; full `cargo xtask ci`.
+
+### Limitations
+
+- Cargo still names transient intermediate outputs; equivalent local build workflows for other platforms are not yet implemented.
+
 ## [0.1.23] - 2026-11-09
 
 ### Changes

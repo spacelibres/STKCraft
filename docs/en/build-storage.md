@@ -4,6 +4,10 @@
 
 Rust's `target` includes dependencies, test executables, incremental caches and debug symbols; it is not the size of the final application. Development and test profiles disable incremental compilation and debug symbols by default to limit long-term disk use. Rebuilds may be slower and stack traces less informative. Release builds retain Cargo's default optimization: a local comparison produced smaller binaries with size optimization but noticeably slowed one orbit-computation sample. Panic unwinding remains enabled for session crash recovery; do not switch to abort merely to reduce size.
 
+## Local Windows executable
+
+Run `pwsh -File packaging/build-local-windows.ps1`. The script reads the workspace version, writes `dist/local/stkcraft-<version>/stkcraft-<version>.exe` with separate resources, and checks the reported version. After validation it removes only older executables managed by this workflow and cleans the Cargo release cache; it preserves user resources in older folders. It reports an error if an old executable is running or cleanup fails. Unset a different `CARGO_TARGET_DIR` first. Cargo still names its transient intermediate output; that is not the delivered executable.
+
 ## Enable debugging when needed
 
 Enable debug information for the command being investigated, then return to the default. PowerShell:
@@ -33,7 +37,7 @@ cargo clean --release --dry-run
 cargo clean --release
 ```
 
-For an isolated temporary target directory, inspect with `cargo clean --target-dir <directory> --dry-run` before cleaning. Confirm it is a disposable Cargo target directory; never point this option at the project root or a user data directory. Build caches are not automatically deleted while the application runs. Measure binary size, build time and runtime performance separately on each platform; the profile does not guarantee them.
+For an isolated temporary target directory, inspect with `cargo clean --target-dir <directory> --dry-run` before cleaning. Confirm it is a disposable Cargo target directory; never point this option at the project root or a user data directory. The local Windows build script cleans its release cache after validation; clean other builds as needed. Measure binary size, build time and runtime performance separately on each platform; the profile does not guarantee them.
 
 ## Revision history
 
