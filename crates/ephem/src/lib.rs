@@ -25,6 +25,9 @@ pub const AU_KM: f64 = 149_597_870.7;
 pub const EARTH_RADIUS_KM: f64 = 6_371.0;
 const DEG: f64 = std::f64::consts::PI / 180.0;
 const J2000_OBLIQUITY_DEG: f64 = 23.439_291_1;
+// JPL's short-range planetary fit is published for 1800 through 2050.
+const PLANET_FIT_START_CENTURIES: f64 = -1.999_958_932_238_193;
+const PLANET_FIT_END_CENTURIES: f64 = 0.509_993_155_373_032_1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Body {
@@ -55,6 +58,23 @@ fn centuries_tt(t: TaiSeconds) -> Result<f64, EphemError> {
         return Err(EphemError::OutOfRange);
     }
     Ok(tc)
+}
+
+/// A full-period preview window containing the requested epoch, within the fit's
+/// published interval. The safety margin also permits the state's central-difference
+/// velocity evaluations at either endpoint. This is an approximate historical/future
+/// trajectory, not a closed osculating orbit or a high-precision ephemeris.
+pub fn analytic_planet_preview_interval(time: TaiSeconds, period_seconds: f64) -> Result<(TaiSeconds, TaiSeconds), EphemError> {
+    let to_tai = |centuries: f64| {
+        centuries * 36_525.0 * 86_400.0 + 43_200.0 - f64::from(stkcraft_time::TAI_EPOCH_OFFSET) - stkcraft_time::TT_MINUS_TAI_SECONDS
+    };
+    let start = to_tai(PLANET_FIT_START_CENTURIES) + 1.0;
+    let end = to_tai(PLANET_FIT_END_CENTURIES) - 1.0;
+    if !time.0.is_finite() || !period_seconds.is_finite() || period_seconds <= 0.0 || period_seconds > end - start || time.0 < start || time.0 > end {
+        return Err(EphemError::OutOfRange);
+    }
+    let window_start = (time.0 - period_seconds * 0.5).clamp(start, end - period_seconds);
+    Ok((TaiSeconds(window_start), TaiSeconds(window_start + period_seconds)))
 }
 
 fn ecliptic_to_equatorial(v: Vec3, obliquity_rad: f64) -> Vec3 {
@@ -167,9 +187,7 @@ fn planet_elements(body: Body) -> Option<([f64; 6], [f64; 6])> {
 fn heliocentric_ecliptic(body: Body, tc: f64) -> Result<Vec3, EphemError> {
     // JPL's table 1 is fitted for 1800 through 2050; extrapolating it silently
     // would present unsupported planetary positions as scientific data.
-    const START: f64 = -1.999_958_932_238_193;
-    const END_EXCLUSIVE: f64 = 0.509_993_155_373_032_1;
-    if !(START..END_EXCLUSIVE).contains(&tc) {
+    if !(PLANET_FIT_START_CENTURIES..PLANET_FIT_END_CENTURIES).contains(&tc) {
         return Err(EphemError::OutOfRange);
     }
     let (base, rate) = planet_elements(body).ok_or(EphemError::NotAvailable(body))?;
@@ -295,5 +313,22 @@ mod tests {
         for tc in [-1.999_958_932_238_193, 0.0, 0.509_993_155_373_032] {
             assert!(heliocentric_ecliptic(Body::Saturn, tc).is_ok());
         }
+    }
+
+    #[test]
+    fn preview_window_respects_fit_bounds_and_contains_current_epoch() {
+        for body_period_days in [87.969, 10_759.22, 60_189.0] {
+            for time in [TaiSeconds(-5_000_000_000.0), TaiSeconds(800_000_000.0), TaiSeconds(1_500_000_000.0)] {
+                let duration = body_period_days * 86_400.0;
+                let (start, end) = analytic_planet_preview_interval(time, duration).unwrap();
+                assert!(start.0 <= time.0 && end.0 >= time.0);
+                assert!((end.0 - start.0 - duration).abs() < 1e-6);
+                assert!(centuries_tt(TaiSeconds(start.0 - 0.5)).unwrap() >= PLANET_FIT_START_CENTURIES);
+                assert!(centuries_tt(TaiSeconds(end.0 + 0.5)).unwrap() < PLANET_FIT_END_CENTURIES);
+            }
+        }
+        assert!(analytic_planet_preview_interval(TaiSeconds(f64::NAN), 100.0).is_err());
+        assert!(analytic_planet_preview_interval(TaiSeconds(800_000_000.0), f64::INFINITY).is_err());
+        assert!(analytic_planet_preview_interval(TaiSeconds(800_000_000.0), -1.0).is_err());
     }
 }

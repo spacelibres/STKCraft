@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.32] - 2026-11-09
+
+### Changes
+
+- Fix truncated Saturn, Uranus and Neptune tracks in the solar-system overview by choosing a full-period preview window containing the current epoch and staying within the JPL analytic fit's validity interval.
+- Identify the preview as approximate historical/predicted states over about one orbital period, not a high-precision ephemeris or strictly closed instantaneous orbit.
+
+### Validation
+
+- Reproduced the missing 2026 tracks; tested all eight planetary previews, the 2049 boundary, model validity and invalid inputs; full `cargo xtask ci` and a versioned local build.
+
+### Limitations
+
+- Analytic previews remain low-accuracy approximations, not observed tracks; precision positions and mission analysis still require suitable, validated ephemerides.
+
 ## [0.1.31] - 2026-11-09
 
 ### Changes

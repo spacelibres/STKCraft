@@ -187,6 +187,7 @@ fn vertex(clip: [f32; 4], rgba: [f32; 4]) -> Vertex {
 }
 
 pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32, selected: Option<&str>) -> Result<PreparedFrame, UniverseError> {
+    let mut has_analytic_orbit_preview = false;
     for body in &world.bodies {
         if body.body_to_icrf.is_none() && (body.radii.x != body.radii.y || body.radii.x != body.radii.z) {
             return Err(UniverseError::Invalid(format!("{}: attitude required for an asymmetric shape", body.name)));
@@ -316,21 +317,40 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             frame.notes.insert(0, format!("{}: kernel orbit preview unavailable", body.name));
             continue;
         }
+        let period_seconds = period_days * 86_400.0;
+        let Ok((start, end)) = stkcraft_ephem::analytic_planet_preview_interval(world.time, period_seconds) else {
+            frame.notes.push(format!("{}: orbit preview unavailable (outside analytic data coverage)", body.name));
+            continue;
+        };
         let sample = |fraction: f64| {
-            let t = stkcraft_time::TaiSeconds(world.time.0 + period_days * 86400.0 * fraction);
+            let t = stkcraft_time::TaiSeconds(start.0 + (end.0 - start.0) * fraction);
             let state = stkcraft_ephem::universe::position(body.id, t).ok()?;
             let host = stkcraft_ephem::universe::position(parent_id, t).ok()?;
             let position = state.position_km - host.position_km + parent.position;
             super::camera::finite(position).then_some(position)
         };
-        let (segments, incomplete) = adaptive_trajectory(&view, 0.0, 1.0, &sample);
+        // Always sample the current epoch: the marker and its preview share a state.
+        let current = ((world.time.0 - start.0) / (end.0 - start.0)).clamp(0.0, 1.0);
+        let mut segments = Vec::new();
+        let mut incomplete = false;
+        for (first, last) in [(0.0, current), (current, 1.0)] {
+            if last > first {
+                let (part, partial) = adaptive_trajectory(&view, first, last, &sample);
+                segments.extend(part);
+                incomplete |= partial;
+            }
+        }
         for segment in segments {
             let orbit_color = if spec.is_planet() { body.color } else { [53, 78, 99] };
             line(&mut strokes, &view, segment.first, segment.last, orbit_color, 1.0);
+            has_analytic_orbit_preview = true;
         }
         if incomplete {
             frame.notes.push(format!("{}: orbit preview incomplete (data or refinement limit)", body.name));
         }
+    }
+    if has_analytic_orbit_preview {
+        frame.notes.push("Planetary orbit previews: approximate states across one period".into());
     }
     for path in &world.paths {
         for pair in path.points.windows(2) {
@@ -774,6 +794,42 @@ mod tests {
             let expected = color(world.body(id).unwrap().color, 1.0);
             let vertices = frame.batches.iter().flat_map(|batch| &batch.vertices).filter(|v| v.color == expected).count();
             assert!(vertices >= 60, "{id} has too few orbit-color vertices: {vertices}");
+        }
+    }
+    #[test]
+    fn solar_overview_shows_complete_planet_paths_at_the_sample_epoch() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        world.objects.clear();
+        world.paths.clear();
+        let mut camera = Camera3d::default();
+        camera.focus("solar-system", &world).unwrap();
+        let frame = prepare(&world, &camera, 1200, 800, None).unwrap();
+        for body in ["Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"] {
+            assert!(!frame.notes.iter().any(|note| note.contains(body) && note.contains("orbit preview incomplete")), "{body}: {:?}", frame.notes);
+        }
+        for id in ["saturn", "uranus", "neptune"] {
+            let expected = color(world.body(id).unwrap().color, 1.0);
+            let vertices = frame
+                .batches
+                .iter()
+                .filter(|batch| batch.texture.is_none())
+                .flat_map(|batch| &batch.vertices)
+                .filter(|v| v.color == expected)
+                .count();
+            assert!(vertices > 200, "{id} trajectory was truncated: {vertices} colored vertices");
+        }
+    }
+    #[test]
+    fn outer_planet_previews_stay_inside_the_model_near_2050() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites.clear();
+        scenario.epoch = stkcraft_time::utc_date(2049, 12, 1).and_then(stkcraft_time::tai_from_utc).unwrap();
+        let world = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("solar-system", &world).unwrap();
+        let frame = prepare(&world, &camera, 1200, 800, None).unwrap();
+        for body in ["Saturn", "Uranus", "Neptune"] {
+            assert!(!frame.notes.iter().any(|note| note.contains(body) && note.contains("orbit preview incomplete")), "{body}: {:?}", frame.notes);
         }
     }
     #[test]

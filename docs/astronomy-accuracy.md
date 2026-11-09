@@ -25,3 +25,5 @@ PBR 基础依据 [Khronos glTF 2.0 材质规范](https://registry.khronos.org/gl
 示例场景的 ISS 和 GPS BIIR-5 采用 2026-11-09 获取的 [CelesTrak ISS GP 数据](https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=TLE)和 [GPS GP 数据](https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=tle)快照，历元均为 2026-11-08；场景名称标注历史 TLE。链接提供动态数据，仓库保存的两行元素为当日快照，并经校验和测试。SGP4 是由历史轨道根数推算的近似轨迹，不是实测轨迹或实时位置，离历元越远误差可能越大。演示中的地面站、传感器和目标参数仍是示例配置，不代表真实设施或设备。
 
 地面投影接口统一输出经纬度角度；可见性计算在局部坐标变换前转换为弧度。该修复消除了卫星与地面站之间的单位混用，但不等于可见性算法已完成全面精度验收。
+
+行星轨道预览覆盖包含当前时刻的约一个公转周期，采样窗口限制在解析模型的有效期内；窗口通常包含历史和未来的近似状态。它不保证严格闭合，不是实测轨迹，也不应作为精密任务预测。
