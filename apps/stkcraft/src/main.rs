@@ -43,7 +43,7 @@ struct Args {
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let mut engine = Engine::new();
-    let log_dir = stkcraft_engine::diagnostics::Diagnostics::default_directory();
+    let log_dir = stkcraft_engine::diagnostics::Diagnostics::default_directory()?;
     let diagnostics = stkcraft_engine::diagnostics::Diagnostics::open(&log_dir)?;
     eprintln!("STKCraft diagnostics: {}", log_dir.display());
     engine.set_diagnostics(diagnostics);

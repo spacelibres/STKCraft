@@ -97,7 +97,7 @@
   {
     "title": "运行诊断记录",
     "path": "docs/diagnostics.md",
-    "summary": "原生桌面程序和 CLI 将结构化 JSON Lines 写到本机日志目录。Windows 默认位置是 `%LOCALAPPDATA%/STKCraft/logs`；Linux 和其他系统依次使用 `XDG_STATE_HOME/stkcraft/logs`、`~/.local/state/stkcraft/logs`。可用 `STKCRAFT_LOG_DIR` 指定目录。桌面程序无法创建日志时启动"
+    "summary": "原生桌面程序和 CLI 将结构化 JSON Lines 写到可执行文件所在目录的 `logs/`。写入目录不可用时桌面程序启动失败，CLI 写 stderr 并继续；日志不会自动上传。"
   },
   {
     "title": "文档语言与正式版本（Documentation）",
@@ -227,7 +227,7 @@
   {
     "title": "Runtime diagnostics",
     "path": "docs/en/diagnostics.md",
-    "summary": "The native desktop app and CLI write local JSON Lines records. On Windows the default is `%LOCALAPPDATA%/STKCraft/logs`; elsewhere the directory is `XDG_STATE_HOME/stkcraft/logs` or `~/.local/state/st"
+    "summary": "Native desktop and CLI applications write structured JSON Lines to the `logs/` directory beside the executable. The desktop application fails to start if the directory cannot be written; the CLI repor"
   },
   {
     "title": "STKCraft roadmap",

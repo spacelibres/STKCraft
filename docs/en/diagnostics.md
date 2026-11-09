@@ -1,8 +1,8 @@
 # Runtime diagnostics
 
-The native desktop app and CLI write local JSON Lines records. On Windows the default is `%LOCALAPPDATA%/STKCraft/logs`; elsewhere the directory is `XDG_STATE_HOME/stkcraft/logs` or `~/.local/state/stkcraft/logs`. `STKCRAFT_LOG_DIR` overrides it. The desktop app fails to start if it cannot create the log; the CLI reports the error on stderr and continues. Write failures go to stderr. Logs are never uploaded automatically.
+Native desktop and CLI applications write structured JSON Lines to the `logs/` directory beside the executable. The desktop application fails to start if the directory cannot be written; the CLI reports to stderr and continues. Logs are never uploaded automatically.
 
-Each process creates a separate session. Records carry version, session, sequence, UTC and event type. Each session rotates across three files of at most 10 MiB each. Old sessions are not removed automatically; users may clean them up. Missing sequence numbers can indicate rotation or write failure. These records are not a tamper-evident audit chain.
+Each record has a `level`: DEBUG for detailed snapshots, INFO for normal operations, WARN for recoverable missing data or refusal, and ERROR for failures. Each process creates a separate session. Records carry version, session, sequence, UTC and event type. Each session rotates across three files of at most 10 MiB each. Old sessions are not removed automatically; users may clean them up. Missing sequence numbers can indicate rotation or write failure. These records are not a tamper-evident audit chain.
 
 - `command.finish`: registered command, result, error category, duration, scenario revision and kernel generation; excludes parameters, object names, tokens, AI text and file paths.
 - `scene.snapshot` / `scene.error`: kernel hashes, catalog bodies with and without kernel states, TAI as integer seconds and nanoseconds, double-precision ET, axes, origin, units, and the selected LSK hash, origin and unverified model accuracy. Identical scene results are not recorded on every frame; command records also include the exact current TAI.

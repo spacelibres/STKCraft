@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.51] - 2026-11-10
+
+### Changes
+
+- Write logs to `logs` beside the executable, removing environment-variable and user-directory fallbacks; each structured record has a DEBUG, INFO, WARN or ERROR level.
+
+### Validation
+
+- Regression tests cover the executable-relative directory and all four severity levels.
+
+### Limitations
+
+- The desktop application cannot create logs or start if its installation directory is not writable. Logging coverage gaps remain; see the diagnostics documentation.
+
 ## [0.1.50] - 2026-11-10
 
 ### Changes

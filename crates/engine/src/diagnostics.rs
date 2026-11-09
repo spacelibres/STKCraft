@@ -11,6 +11,24 @@ const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const FILE_COUNT: u64 = 3;
 const MAX_RECORD_BYTES: usize = 128 * 1024;
 
+#[derive(Clone, Copy, Debug)]
+pub enum Level {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+impl Level {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Debug => "DEBUG",
+            Self::Info => "INFO",
+            Self::Warn => "WARN",
+            Self::Error => "ERROR",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Diagnostics(Arc<Mutex<Writer>>);
 
@@ -35,30 +53,20 @@ impl Diagnostics {
         let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         let mut writer =
             Writer { directory: directory.to_path_buf(), session, file, slot: 0, bytes: 0, sequence: 0, last_scene: None, last_visualization: None };
-        writer.write("session.start", json!({"version": env!("CARGO_PKG_VERSION"), "schema": 1}))?;
+        writer.write(Level::Info, "session.start", json!({"version": env!("CARGO_PKG_VERSION"), "schema": 1}))?;
         Ok(Self(Arc::new(Mutex::new(writer))))
     }
 
-    pub fn default_directory() -> PathBuf {
-        if let Some(dir) = std::env::var_os("STKCRAFT_LOG_DIR") {
-            return PathBuf::from(dir);
-        }
-        if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
-            return PathBuf::from(dir).join("STKCraft").join("logs");
-        }
-        if let Some(dir) = std::env::var_os("XDG_STATE_HOME") {
-            return PathBuf::from(dir).join("stkcraft").join("logs");
-        }
-        if let Some(dir) = std::env::var_os("HOME") {
-            return PathBuf::from(dir).join(".local/state/stkcraft/logs");
-        }
-        std::env::temp_dir().join("STKCraft/logs")
+    pub fn default_directory() -> io::Result<PathBuf> {
+        let executable = std::env::current_exe()?;
+        let parent = executable.parent().ok_or_else(|| io::Error::other("executable has no parent directory"))?;
+        Ok(parent.join("logs"))
     }
 
     /// Only call with explicitly selected, non-sensitive fields, never raw command parameters or errors.
-    pub fn record(&self, event: &'static str, fields: Value) {
+    pub fn record(&self, level: Level, event: &'static str, fields: Value) {
         if let Ok(mut writer) = self.0.lock() {
-            if let Err(error) = writer.write(event, fields) {
+            if let Err(error) = writer.write(level, event, fields) {
                 eprintln!("STKCraft diagnostic log write failed: {error}");
             }
         } else {
@@ -72,7 +80,7 @@ impl Diagnostics {
             if writer.last_scene.as_ref() == Some(&signature) {
                 return;
             }
-            if let Err(error) = writer.write("scene.snapshot", fields) {
+            if let Err(error) = writer.write(Level::Debug, "scene.snapshot", fields) {
                 eprintln!("STKCraft diagnostic log write failed: {error}");
             } else {
                 writer.last_scene = Some(signature);
@@ -85,7 +93,11 @@ impl Diagnostics {
             if writer.last_visualization.as_ref() == Some(&signature) {
                 return;
             }
-            if let Err(error) = writer.write("visualization.snapshot", fields) {
+            if let Err(error) = writer.write(
+                if fields["notices"].as_array().is_some_and(|items| !items.is_empty()) { Level::Warn } else { Level::Debug },
+                "visualization.snapshot",
+                fields,
+            ) {
                 eprintln!("STKCraft diagnostic log write failed: {error}");
             } else {
                 writer.last_visualization = Some(signature);
@@ -95,9 +107,9 @@ impl Diagnostics {
 }
 
 impl Writer {
-    fn write(&mut self, event: &'static str, fields: Value) -> io::Result<()> {
+    fn write(&mut self, level: Level, event: &'static str, fields: Value) -> io::Result<()> {
         let next = self.sequence.saturating_add(1);
-        let record = json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),"session":self.session,"sequence":next,"utc":Utc::now().to_rfc3339(),"event":event,"fields":fields});
+        let record = json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),"session":self.session,"sequence":next,"utc":Utc::now().to_rfc3339(),"event":event,"level":level.as_str(),"fields":fields});
         let mut line = serde_json::to_vec(&record).map_err(io::Error::other)?;
         line.push(b'\n');
         if line.len() > MAX_RECORD_BYTES {
@@ -127,6 +139,24 @@ mod tests {
 
     fn directory() -> PathBuf {
         std::env::temp_dir().join(format!("stkcraft-diagnostics-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
+    }
+
+    #[test]
+    fn default_log_directory_is_next_to_executable() {
+        let executable = std::env::current_exe().unwrap();
+        assert_eq!(Diagnostics::default_directory().unwrap(), executable.parent().unwrap().join("logs"));
+    }
+
+    #[test]
+    fn records_explicit_severity_levels() {
+        let dir = directory();
+        let log = Diagnostics::open(&dir).unwrap();
+        for level in [Level::Debug, Level::Info, Level::Warn, Level::Error] {
+            log.record(level, "test.severity", json!({}));
+        }
+        let path = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        let records: Vec<Value> = fs::read_to_string(path).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(records.iter().map(|item| item["level"].as_str().unwrap()).collect::<Vec<_>>(), ["INFO", "DEBUG", "INFO", "WARN", "ERROR"]);
     }
 
     #[test]
@@ -175,7 +205,7 @@ mod tests {
         let log = Diagnostics::open(&dir).unwrap();
         for index in 0..5 {
             log.0.lock().unwrap().bytes = MAX_FILE_BYTES;
-            log.record("test", json!({"index":index}));
+            log.record(Level::Debug, "test", json!({"index":index}));
         }
         let files: Vec<_> = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
         assert_eq!(files.len(), FILE_COUNT as usize);

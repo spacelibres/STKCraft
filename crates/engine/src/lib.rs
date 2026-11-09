@@ -310,6 +310,7 @@ impl BodyTrajectoryQuery {
                         .collect();
                     let missing: Vec<_> = batch.unavailable.iter().map(|item| json!({"body":item.body_id,"reason":item.reason})).collect();
                     log.record(
+                        if batch.unavailable.is_empty() && !batch.trajectories.iter().any(|track| track.samples.iter().any(|sample| sample.position_km.is_none())) { diagnostics::Level::Debug } else { diagnostics::Level::Warn },
                         "trajectory.sample",
                         json!({"host":batch.host_id,"epoch_tai":self.epoch_tai.parts().ok(),"epoch_et_tdb":batch.epoch_et,
                         "time_kernel":{"sha256":self.time_source.sha256,"load_origin":self.time_source.load_origin},
@@ -318,6 +319,7 @@ impl BodyTrajectoryQuery {
                     );
                 }
                 Err(error) => log.record(
+                    diagnostics::Level::Error,
                     "trajectory.error",
                     json!({"host":self.host_id,"epoch_tai":self.epoch_tai.parts().ok(),"epoch_et_tdb":self.epoch_et,
                     "kernel_generation":self.kernel_generation,"error_class":error_class(error),"details":safe_error_details(error)}),
@@ -614,6 +616,7 @@ impl Engine {
     pub fn record_screenshot_refusal(&self, body: &'static str, kernel_parent: &'static str) {
         if let Some(log) = &self.diagnostics {
             log.record(
+                diagnostics::Level::Warn,
                 "screenshot.refused",
                 json!({"reason":"incompatible_analytic_body", "body":body, "kernel_parent":kernel_parent,
                 "scenario_revision":self.scenario_revision, "kernel_generation":self.kernel_generation(),
@@ -657,6 +660,7 @@ impl Engine {
         if let Err(error) = &result {
             if let Some(log) = &self.diagnostics {
                 log.record(
+                    diagnostics::Level::Error,
                     "scene.error",
                     json!({"error_class":error_class(error), "details":safe_error_details(error), "kernel_generation":self.kernel_generation()}),
                 );
@@ -725,7 +729,11 @@ impl Engine {
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, EngineError> {
         let Some(spec) = self.commands.iter().find(|command| command.id == id).cloned() else {
             if let Some(log) = &self.diagnostics {
-                log.record("command.finish", json!({"command":"unknown","result":"error","error_class":"unknown_command"}));
+                log.record(
+                    diagnostics::Level::Error,
+                    "command.finish",
+                    json!({"command":"unknown","result":"error","error_class":"unknown_command"}),
+                );
             }
             return Err(EngineError::UnknownCommand(id.to_string()));
         };
@@ -759,6 +767,7 @@ impl Engine {
             #[cfg(target_arch = "wasm32")]
             let elapsed_ms: Option<u128> = None;
             log.record(
+                if result.is_ok() { diagnostics::Level::Info } else { diagnostics::Level::Error },
                 "command.finish",
                 json!({"command":spec.id,"result":if result.is_ok() { "ok" } else { "error" },
                 "error_class":result.as_ref().err().map(error_class),"details":result.as_ref().err().map(safe_error_details),"elapsed_ms":elapsed_ms,
