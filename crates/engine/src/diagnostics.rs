@@ -39,6 +39,7 @@ struct Writer {
     session: String,
     streams: BTreeMap<Level, Stream>,
     sequence: u64,
+    debug_enabled: bool,
     last_scene: Option<String>,
     last_visualization: Option<String>,
 }
@@ -53,13 +54,24 @@ struct Stream {
 impl Diagnostics {
     /// Create a separate session log to avoid concurrent processes overwriting each other.
     pub fn open(directory: &Path) -> io::Result<Self> {
+        Self::open_with_debug(directory, false)
+    }
+
+    pub fn open_with_debug(directory: &Path, debug_enabled: bool) -> io::Result<Self> {
         fs::create_dir_all(directory)?;
         let session = format!("{}-{}", Utc::now().format("%Y%m%dT%H%M%S%.9fZ"), std::process::id());
         for level in [Level::Debug, Level::Info, Level::Warn, Level::Error] {
             fs::create_dir_all(directory.join(level.as_str().to_ascii_lowercase()))?;
         }
-        let mut writer =
-            Writer { directory: directory.to_path_buf(), session, streams: BTreeMap::new(), sequence: 0, last_scene: None, last_visualization: None };
+        let mut writer = Writer {
+            directory: directory.to_path_buf(),
+            session,
+            streams: BTreeMap::new(),
+            sequence: 0,
+            debug_enabled,
+            last_scene: None,
+            last_visualization: None,
+        };
         writer.write(Level::Info, "session.start", json!({"version": env!("CARGO_PKG_VERSION"), "schema": 1}))?;
         Ok(Self(Arc::new(Mutex::new(writer))))
     }
@@ -73,6 +85,9 @@ impl Diagnostics {
     /// Only call with explicitly selected, non-sensitive fields, never raw command parameters or errors.
     pub fn record(&self, level: Level, event: &'static str, fields: Value) {
         if let Ok(mut writer) = self.0.lock() {
+            if level == Level::Debug && !writer.debug_enabled {
+                return;
+            }
             if let Err(error) = writer.write(level, event, fields) {
                 eprintln!("STKCraft diagnostic log write failed: {error}");
             }
@@ -84,6 +99,9 @@ impl Diagnostics {
     /// Avoid emitting one identical scene record on every UI frame.
     pub fn scene(&self, signature: String, fields: Value) {
         if let Ok(mut writer) = self.0.lock() {
+            if !writer.debug_enabled {
+                return;
+            }
             if writer.last_scene.as_ref() == Some(&signature) {
                 return;
             }
@@ -100,11 +118,11 @@ impl Diagnostics {
             if writer.last_visualization.as_ref() == Some(&signature) {
                 return;
             }
-            if let Err(error) = writer.write(
-                if fields["notices"].as_array().is_some_and(|items| !items.is_empty()) { Level::Warn } else { Level::Debug },
-                "visualization.snapshot",
-                fields,
-            ) {
+            let level = if fields["notices"].as_array().is_some_and(|items| !items.is_empty()) { Level::Warn } else { Level::Debug };
+            if level == Level::Debug && !writer.debug_enabled {
+                return;
+            }
+            if let Err(error) = writer.write(level, "visualization.snapshot", fields) {
                 eprintln!("STKCraft diagnostic log write failed: {error}");
             } else {
                 writer.last_visualization = Some(signature);
@@ -175,9 +193,38 @@ mod tests {
     }
 
     #[test]
+    fn debug_records_are_enabled_only_in_explicit_test_mode() {
+        let normal_dir = directory();
+        let normal = Diagnostics::open(&normal_dir).unwrap();
+        normal.record(Level::Debug, "function.result", json!({"function":"test", "result":1}));
+        normal.record(Level::Warn, "test.warning", json!({}));
+        assert!(fs::read_dir(normal_dir.join("debug")).unwrap().next().is_none());
+        assert_eq!(read_records(&normal_dir).iter().filter(|v| v["event"] == "test.warning").count(), 1);
+        let debug_dir = directory();
+        let debug = Diagnostics::open_with_debug(&debug_dir, true).unwrap();
+        debug.record(Level::Debug, "function.result", json!({"function":"test", "result":1}));
+        assert_eq!(read_records(&debug_dir).iter().filter(|v| v["event"] == "function.result").count(), 1);
+    }
+
+    #[test]
+    fn kernel_state_trace_records_safe_numeric_inputs_and_failure() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
+        assert!(engine.execute("kernel.state", &json!({"target":399,"center":10,"et":42.5,"token":"secret"})).is_err());
+        let records = read_records(&dir);
+        let trace = records.iter().find(|record| record["event"] == "function.result").unwrap();
+        assert_eq!(trace["fields"]["function"], "cmd_kernel_state");
+        assert_eq!(trace["fields"]["input"]["target"], 399);
+        assert_eq!(trace["fields"]["input"]["et_tdb_s"], 42.5);
+        assert_eq!(trace["fields"]["result"], "error");
+        assert!(!serde_json::to_string(&records).unwrap().contains("secret"));
+    }
+
+    #[test]
     fn severities_are_written_to_separate_directories() {
         let dir = directory();
-        let log = Diagnostics::open(&dir).unwrap();
+        let log = Diagnostics::open_with_debug(&dir, true).unwrap();
         for level in [Level::Debug, Level::Info, Level::Warn, Level::Error] {
             log.record(level, "test.directory", json!({"function":"test", "output":42}));
             let files: Vec<_> = fs::read_dir(dir.join(level.as_str().to_ascii_lowercase())).unwrap().map(|item| item.unwrap().path()).collect();
@@ -190,7 +237,7 @@ mod tests {
     #[test]
     fn records_explicit_severity_levels() {
         let dir = directory();
-        let log = Diagnostics::open(&dir).unwrap();
+        let log = Diagnostics::open_with_debug(&dir, true).unwrap();
         for level in [Level::Debug, Level::Info, Level::Warn, Level::Error] {
             log.record(level, "test.severity", json!({}));
         }
@@ -201,7 +248,7 @@ mod tests {
     #[test]
     fn command_records_do_not_include_parameters_or_unknown_command_text() {
         let dir = directory();
-        let log = Diagnostics::open(&dir).unwrap();
+        let log = Diagnostics::open_with_debug(&dir, true).unwrap();
         let mut engine = crate::Engine::new();
         engine.set_diagnostics(log);
         engine.execute("scenario.sample", &Value::Null).unwrap();
@@ -223,7 +270,7 @@ mod tests {
     #[test]
     fn screenshot_refusal_records_structured_catalog_reason_without_paths() {
         let dir = directory();
-        let log = Diagnostics::open(&dir).unwrap();
+        let log = Diagnostics::open_with_debug(&dir, true).unwrap();
         let mut engine = crate::Engine::new();
         engine.set_diagnostics(log);
         engine.record_screenshot_refusal("mars", "sun");
@@ -238,7 +285,7 @@ mod tests {
     #[test]
     fn rotation_is_bounded_and_records_remain_valid_json() {
         let dir = directory();
-        let log = Diagnostics::open(&dir).unwrap();
+        let log = Diagnostics::open_with_debug(&dir, true).unwrap();
         log.record(Level::Debug, "test", json!({"index":-1}));
         for index in 0..5 {
             log.0.lock().unwrap().streams.get_mut(&Level::Debug).unwrap().bytes = MAX_FILE_BYTES;
@@ -269,7 +316,7 @@ mod tests {
     fn missing_kernel_trajectory_is_recorded_with_epoch_and_reason() {
         let dir = directory();
         let mut engine = crate::Engine::new();
-        engine.set_diagnostics(Diagnostics::open(&dir).unwrap());
+        engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
         engine.execute("scenario.sample", &Value::Null).unwrap();
         crate::time_fixture::load(&mut engine);
         engine.scene_states().unwrap();

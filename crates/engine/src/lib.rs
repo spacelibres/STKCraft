@@ -813,12 +813,26 @@ impl Engine {
             self.hidden_objects.retain(|name| names.contains(name));
         }
         if let Some(log) = &self.diagnostics {
+            if id == "kernel.state" {
+                let output = result.as_ref().ok();
+                log.record(
+                    diagnostics::Level::Debug,
+                    "function.result",
+                    json!({
+                        "function":"cmd_kernel_state", "input":{"target":params.get("target").and_then(Value::as_i64),
+                            "center":params.get("center").and_then(Value::as_i64), "et_tdb_s":params.get("et").and_then(Value::as_f64)},
+                        "result":if result.is_ok() {"ok"} else {"error"}, "error_class":result.as_ref().err().map(error_class),
+                        "output":output.map(|value| json!({"position_km":[value["x"],value["y"],value["z"]],
+                            "velocity_km_s":[value["vx"],value["vy"],value["vz"]], "velocity_scale":"TDB", "frame":value["frame"]}))
+                    }),
+                );
+            }
             #[cfg(not(target_arch = "wasm32"))]
             let elapsed_ms = Some(started.elapsed().as_millis());
             #[cfg(target_arch = "wasm32")]
             let elapsed_ms: Option<u128> = None;
             log.record(
-                if result.is_ok() { diagnostics::Level::Info } else { diagnostics::Level::Error },
+                if result.is_err() { diagnostics::Level::Error } else if resets_history || is_history_mutation(id) || id == "kernel.load" { diagnostics::Level::Info } else { diagnostics::Level::Debug },
                 "command.finish",
                 json!({"command":spec.id,"result":if result.is_ok() { "ok" } else { "error" },
                 "error_class":result.as_ref().err().map(error_class),"details":result.as_ref().err().map(safe_error_details),"elapsed_ms":elapsed_ms,

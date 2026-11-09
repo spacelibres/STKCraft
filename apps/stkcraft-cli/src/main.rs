@@ -1,5 +1,6 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -13,9 +14,14 @@ use stkcraft_render::{
 #[derive(Parser, Debug)]
 #[command(name = "stkcraft-cli", version, about = "STKCraft headless CLI (M0)")]
 struct Args {
+    /// Enable verbose diagnostic traces for testing.
+    #[arg(long, global = true)]
+    debug_log: bool,
     #[command(subcommand)]
     command: Command,
 }
+
+static DEBUG_LOG: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug)]
 enum KernelLoad {
@@ -234,6 +240,7 @@ enum Command {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    DEBUG_LOG.store(args.debug_log, Ordering::Relaxed);
     match args.command {
         Command::Info => info(),
         Command::Render { out, width, height } => render(&out, width, height),
@@ -979,7 +986,8 @@ fn mcp() -> Result<()> {
 
 fn configured_engine() -> Engine {
     let mut engine = Engine::new();
-    let log = stkcraft_engine::diagnostics::Diagnostics::default_directory().and_then(|dir| stkcraft_engine::diagnostics::Diagnostics::open(&dir));
+    let log = stkcraft_engine::diagnostics::Diagnostics::default_directory()
+        .and_then(|dir| stkcraft_engine::diagnostics::Diagnostics::open_with_debug(&dir, DEBUG_LOG.load(Ordering::Relaxed)));
     match log {
         Ok(diagnostics) => engine.set_diagnostics(diagnostics),
         Err(error) => eprintln!("STKCraft diagnostic log unavailable: {error}"),

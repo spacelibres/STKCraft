@@ -293,7 +293,7 @@ mod tests {
         let logs = root.join("logs");
         std::fs::create_dir_all(&root).unwrap();
         let mut engine = stkcraft_engine::Engine::new();
-        engine.set_diagnostics(stkcraft_engine::diagnostics::Diagnostics::open(&logs).unwrap());
+        engine.set_diagnostics(stkcraft_engine::diagnostics::Diagnostics::open_with_debug(&logs, true).unwrap());
         let mut manager = ManagedKernels::new(root.clone()).unwrap();
         manager.update(&mut engine, "earth", &egui::Context::default());
         let file = std::fs::read_dir(logs.join("error")).unwrap().next().unwrap().unwrap().path();

@@ -97,7 +97,7 @@
   {
     "title": "运行诊断记录",
     "path": "docs/diagnostics.md",
-    "summary": "原生桌面程序和 CLI 将结构化 JSON Lines 写到可执行文件所在目录的 `logs/debug/`、`logs/info/`、`logs/warn/` 和 `logs/error/`。写入目录不可用时桌面程序启动失败，CLI 写 stderr 并继续；日志不会自动上传。"
+    "summary": "原生桌面程序和 CLI 将结构化 JSON Lines 写到可执行文件所在目录的 `logs/debug/`、`logs/info/`、`logs/warn/` 和 `logs/error/`。DEBUG 默认关闭，原生桌面或 CLI 使用 `--debug-log` 启用测试跟踪；WARN、ERROR 始终启用。写入目录不可用时桌面程序启动失败，CLI 写 stderr 并继续；日志不会自动上传"
   },
   {
     "title": "文档语言与正式版本（Documentation）",
@@ -227,7 +227,7 @@
   {
     "title": "Runtime diagnostics",
     "path": "docs/en/diagnostics.md",
-    "summary": "Native desktop and CLI applications write structured JSON Lines to `logs/debug/`, `logs/info/`, `logs/warn/` and `logs/error/` beside the executable. The desktop application fails to start if the dire"
+    "summary": "Native desktop and CLI applications write structured JSON Lines to `logs/debug/`, `logs/info/`, `logs/warn/` and `logs/error/` beside the executable. DEBUG is disabled by default; pass `--debug-log` t"
   },
   {
     "title": "STKCraft roadmap",

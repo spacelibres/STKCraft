@@ -12,6 +12,9 @@ use stkcraft_ui_egui::{StkApp, install_appearance};
 #[derive(Parser, Debug)]
 #[command(name = "stkcraft", version, about = "STKCraft — space mission analysis (M0 vertical slice)")]
 struct Args {
+    /// Enable verbose diagnostic traces for testing.
+    #[arg(long)]
+    debug_log: bool,
     #[arg(long)]
     sample: bool,
     #[arg(long)]
@@ -44,7 +47,7 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let mut engine = Engine::new();
     let log_dir = stkcraft_engine::diagnostics::Diagnostics::default_directory()?;
-    let diagnostics = stkcraft_engine::diagnostics::Diagnostics::open(&log_dir)?;
+    let diagnostics = stkcraft_engine::diagnostics::Diagnostics::open_with_debug(&log_dir, args.debug_log)?;
     eprintln!("STKCraft diagnostics: {}", log_dir.display());
     engine.set_diagnostics(diagnostics);
     engine.set_ai_http_factory(stkcraft_ai::http_provider);

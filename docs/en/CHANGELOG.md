@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.53] - 2026-11-10
+
+### Changes
+
+- Disable DEBUG by default; `--debug-log` enables test records in desktop and CLI. WARN and ERROR remain enabled; INFO covers key scenario, object and kernel changes.
+- Trace selected numeric inputs and outputs of kernel-state queries without logging arbitrary parameters or secrets.
+
+### Validation
+
+- Regression tests cover the DEBUG switch, retained warnings, kernel-query inputs and failures, and exclusion of sensitive parameters.
+
+### Limitations
+
+- Function-wide tracing is incomplete; multiple lower-level crates lack a shared logging interface. See runtime diagnostics.
+
 ## [0.1.52] - 2026-11-10
 
 ### Changes
