@@ -350,13 +350,20 @@ pub struct Scene {
 pub struct SceneOptions {
     pub selected: Option<String>,
     pub label_avoidance: bool,
+    /// Requested host for a 2D map; absent means the Earth map.
+    pub map_body: Option<String>,
     /// Exact ICRF body positions (geocentric km) supplied by an SPK-backed engine or UI.
     pub body_positions: HashMap<String, Vec3>,
 }
 
 impl SceneOptions {
     pub fn new() -> Self {
-        Self { selected: None, label_avoidance: true, body_positions: HashMap::new() }
+        Self { selected: None, label_avoidance: true, map_body: None, body_positions: HashMap::new() }
+    }
+
+    pub fn with_map_body(mut self, id: impl Into<String>) -> Self {
+        self.map_body = Some(id.into());
+        self
     }
 
     /// Replace a catalog body position with an exact SPK-derived geocentric ICRF position.
@@ -988,6 +995,10 @@ pub fn build_map_with_options(
     hosts: &universe::HostPositionResolver<'_>,
 ) -> Scene {
     let mut scene = Scene::default();
+    if let Some(body) = options.map_body.as_deref().filter(|body| !body.eq_ignore_ascii_case("earth")) {
+        scene.notes.push(format!("{body}: 2D map unavailable"));
+        return scene;
+    }
     match map_background(width, height) {
         Ok(background) => scene.images.push(background),
         #[cfg(target_arch = "wasm32")]
@@ -1384,6 +1395,25 @@ mod tests {
         build_map_with_access(scenario, minutes, width, height, access, &|name, frame, t| scenario.object_state(name, frame, t), &|body, t| {
             scenario.body_origin_icrf(body, t)
         })
+    }
+
+    #[test]
+    fn non_earth_map_never_displays_earth_data() {
+        let scenario = Scenario::sample();
+        let options = SceneOptions::new().with_map_body("mars");
+        let scene = build_map_with_options(
+            &scenario,
+            0.0,
+            800,
+            400,
+            &options,
+            &|name, frame, time| scenario.object_state(name, frame, time),
+            &|body, time| scenario.body_origin_icrf(body, time),
+        );
+        assert!(scene.images.is_empty());
+        assert!(scene.lines.is_empty());
+        assert!(scene.points.is_empty());
+        assert!(scene.notes.iter().any(|note| note.contains("mars") && note.contains("unavailable")));
     }
 
     #[test]

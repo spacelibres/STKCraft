@@ -1726,6 +1726,7 @@ impl StkApp {
             return;
         };
         options.label_avoidance = true;
+        options.map_body = Some(self.central_body.body_id().to_string());
         self.frame_selected = false;
         #[cfg(not(target_arch = "wasm32"))]
         let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
@@ -2206,9 +2207,11 @@ impl StkApp {
             format!("Theme: {} ({:?})", self.theme_pref.as_str(), theme::active()),
             match fonts::status() {
                 Some(status) => format!(
-                    "Fonts: ui={} · cjk={} · craft-fonts={} ({})",
+                    "Fonts: ui={} · chinese={} · japanese={} · korean={} · craft-fonts={} ({})",
                     status.ui.as_deref().unwrap_or("none"),
                     status.cjk.as_deref().unwrap_or("none"),
+                    status.japanese.as_deref().unwrap_or("none"),
+                    status.korean.as_deref().unwrap_or("none"),
                     status.external,
                     if let Some(error) = &status.error {
                         format!("error: {error}")
@@ -3699,6 +3702,17 @@ impl StkApp {
         if rect.width() < 2.0 || rect.height() < 2.0 {
             return;
         }
+        // Earth ground positions and access overlays cannot describe another host.
+        if self.central_body != CentralBody::Earth {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                format!("{} · {}", self.body_label(self.central_body), self.language.t("unavailable")),
+                FontId::proportional(16.0),
+                Tokens::get().warn,
+            );
+            return;
+        }
         let Ok(engine) = self.engine.lock() else {
             return;
         };
@@ -3734,7 +3748,12 @@ impl StkApp {
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
         let overlay = self.access_overlay();
-        let options = SceneOptions { selected: self.selected.clone(), label_avoidance: true, ..SceneOptions::default() };
+        let options = SceneOptions {
+            selected: self.selected.clone(),
+            label_avoidance: true,
+            map_body: Some(self.central_body.body_id().to_string()),
+            ..SceneOptions::default()
+        };
         self.frame_selected = false;
         let resolve = |name: &str, frame, t| {
             if engine.scenario.is_some() { engine.mission_state(name, frame, t) } else { scenario.object_state(name, frame, t) }

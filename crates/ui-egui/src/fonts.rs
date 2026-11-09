@@ -11,6 +11,8 @@ const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
 pub struct FontStatus {
     pub ui: Option<String>,
     pub cjk: Option<String>,
+    pub japanese: Option<String>,
+    pub korean: Option<String>,
     pub external: usize,
     pub error: Option<String>,
     pub families: Vec<String>,
@@ -49,6 +51,28 @@ pub fn install(ctx: &Context) -> bool {
             for family in [FontFamily::Proportional, FontFamily::Monospace] {
                 if let Some(list) = fonts.families.get_mut(&family) {
                     list.push("stkcraft-system-cjk".to_string());
+                }
+            }
+            added += 1;
+        }
+    }
+
+    // A Chinese face is not evidence that Korean Hangul or Japanese kana exist.
+    // Keep each system fallback external and verify representative script glyphs.
+    for (key, candidates, required, slot) in [
+        ("stkcraft-system-japanese", system_japanese_candidates(), &['あ', 'カ'][..], &mut status.japanese),
+        ("stkcraft-system-korean", system_korean_candidates(), &['한', '글'][..], &mut status.korean),
+    ] {
+        if let Some((path, bytes)) = first_system_font(&candidates, required) {
+            let display = path.display().to_string();
+            *slot = Some(display.clone());
+            if status.cjk.as_deref() == Some(display.as_str()) || fonts.font_data.values().any(|data| data.bytes() == bytes.as_slice()) {
+                continue;
+            }
+            fonts.font_data.insert(key.to_string(), FontData::from_owned(bytes).into());
+            for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                if let Some(list) = fonts.families.get_mut(&family) {
+                    list.push(key.to_string());
                 }
             }
             added += 1;
@@ -203,6 +227,41 @@ fn system_cjk_candidates() -> Vec<PathBuf> {
     .collect()
 }
 
+fn system_japanese_candidates() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        let fonts = windows_fonts_dir();
+        return ["YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"].iter().map(|name| fonts.join(name)).collect();
+    }
+    if cfg!(target_os = "macos") {
+        return ["/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"].iter().map(PathBuf::from).collect();
+    }
+    ["/usr/share/fonts/opentype/noto/NotoSansCJKjp-Regular.otf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"]
+        .iter()
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn system_korean_candidates() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        let fonts = windows_fonts_dir();
+        return ["malgun.ttf", "gulim.ttc", "batang.ttc"].iter().map(|name| fonts.join(name)).collect();
+    }
+    if cfg!(target_os = "macos") {
+        return ["/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/Supplemental/AppleGothic.ttf"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+    }
+    [
+        "/usr/share/fonts/opentype/noto/NotoSansCJKkr-Regular.otf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect()
+}
+
 fn windows_fonts_dir() -> PathBuf {
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:/Windows".to_string());
     Path::new(&windir).join("Fonts")
@@ -242,6 +301,25 @@ fn first_system_font(candidates: &[PathBuf], required: &[char]) -> Option<(PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn installed_system_fonts_render_korean_japanese_and_chinese() {
+        if !windows_fonts_dir().join("malgun.ttf").exists() || !windows_fonts_dir().join("YuGothR.ttc").exists() {
+            return;
+        }
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
+            ctx.fonts_mut(|fonts| {
+                let font = egui::FontId::proportional(14.0);
+                for text in ["한국어", "日本語", "简体中文"] {
+                    assert!(fonts.has_glyphs(&font, text), "missing glyphs for {text}");
+                }
+            });
+        });
+        output.textures_delta.clear();
+    }
 
     #[cfg(windows)]
     #[test]

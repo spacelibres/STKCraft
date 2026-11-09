@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.38] - 2026-11-09
+
+### Changes
+
+- Find and validate separate Korean and Japanese system fallback fonts; a Chinese face is no longer assumed to cover Hangul. Fonts remain system or external resources.
+- Until multi-body 2D views are implemented, report a non-Earth map as unavailable instead of displaying Earth's imagery, ground objects or access links. PNG output also omits the Earth map.
+
+### Validation
+
+- Reproduce missing Korean glyphs, then check representative Korean, Japanese and Chinese glyphs and inspect a Korean UI screenshot. Add a regression test excluding Earth imagery and geometry from a non-Earth map.
+
+### Limitations
+
+- Actual multi-body 2D views and natural-satellite SPK trajectories remain unfinished. Coverage depends on installed external fonts; macOS, Linux, Web and all glyphs have not been validated at runtime.
+
 ## [0.1.37] - 2026-11-09
 
 ### Changes
