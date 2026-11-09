@@ -2397,45 +2397,36 @@ fn cmd_kernel_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     if !et.is_finite() {
         return Err(invalid_params("et: expected a finite number"));
     }
-    let mut has_spk = false;
-    let mut out_of_range = false;
-    for kernel in &engine.kernels {
-        if let KernelData::Spk(spk) = &kernel.data {
-            has_spk = true;
-            match spk.state_at(target, center, et) {
-                Ok(state) => {
-                    return Ok(json!({
-                        "target": target,
-                        "center": center,
-                        "et": et,
-                        "frame": state.frame,
-                        "x": state.position_km.x,
-                        "y": state.position_km.y,
-                        "z": state.position_km.z,
-                        "vx": state.velocity_km_s.x,
-                        "vy": state.velocity_km_s.y,
-                        "vz": state.velocity_km_s.z,
-                        "unit": "km",
-                        "velocityUnit": "km/s",
-                        "kernel": kernel.path.display().to_string(),
-                    }));
-                }
-                Err(SpiceError::OutOfRange) => out_of_range = true,
-                Err(SpiceError::NoSegment { .. }) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-    if !has_spk {
+    let loaded: Vec<(&LoadedKernel, &Spk)> = engine
+        .kernels
+        .iter()
+        .filter_map(|kernel| match &kernel.data {
+            KernelData::Spk(spk) => Some((kernel, spk)),
+            _ => None,
+        })
+        .collect();
+    if loaded.is_empty() {
         return Err(invalid_params("no SPK kernel loaded"));
     }
-    if out_of_range {
-        return Err(invalid_params("et is outside the SPK segment coverage"));
-    }
-    Err(invalid_params(format!("no SPK segment for target {target} and center {center}")))
+    let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
+    let (state, sources) = SpkSet::new(&spks).state_between_with_sources(target, center, et).map_err(|error| match error {
+        SpiceError::NoSegment { .. } => {
+            invalid_params(format!("no SPK state for target {target} and center {center} at et {et}; data may be outside coverage"))
+        }
+        other => other.into(),
+    })?;
+    let names: Vec<String> = sources.iter().filter_map(|index| loaded.get(*index)).map(|(kernel, _)| kernel.path.display().to_string()).collect();
+    Ok(json!({
+        "target": target, "center": center, "et": et, "frame": state.frame,
+        "x": state.position_km.x, "y": state.position_km.y, "z": state.position_km.z,
+        "vx": state.velocity_km_s.x, "vy": state.velocity_km_s.y, "vz": state.velocity_km_s.z,
+        "unit": "km", "velocityUnit": "km/s", "kernels": names,
+    }))
 }
 
 fn cmd_kernel_bodies(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    // A hostile kernel can contain many segments; bound the response and file reads.
+    const MAX_LISTED_SEGMENTS: usize = 10_000;
     let et = match params.get("et") {
         Some(value) => {
             let number = value.as_f64().ok_or_else(|| invalid_params("et: expected a finite number"))?;
@@ -2447,14 +2438,13 @@ fn cmd_kernel_bodies(engine: &mut Engine, params: &Value) -> Result<Value, Engin
         None => None,
     };
     let mut has_spk = false;
-    let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut bodies = Vec::new();
     for kernel in &engine.kernels {
         let KernelData::Spk(spk) = &kernel.data else {
             continue;
         };
         has_spk = true;
-        for segment in spk.segments() {
+        for (segment_index, segment) in spk.segments().iter().enumerate() {
             let sample_et = match et {
                 Some(value) => {
                     if value < segment.start_et || value > segment.stop_et {
@@ -2464,14 +2454,10 @@ fn cmd_kernel_bodies(engine: &mut Engine, params: &Value) -> Result<Value, Engin
                 }
                 None => (segment.start_et + segment.stop_et) * 0.5,
             };
-            let key = format!(
-                "{}:{}:{}:{}:{:.9}:{:.9}",
-                segment.target, segment.center, segment.frame, segment.data_type, segment.start_et, segment.stop_et
-            );
-            if !seen.insert(key) {
-                continue;
+            if bodies.len() >= MAX_LISTED_SEGMENTS {
+                return Err(invalid_params("SPK segment listing limit exceeded"));
             }
-            let state = spk.state_at(segment.target, segment.center, sample_et)?;
+            let state = spk.segment_state(segment_index, sample_et)?;
             bodies.push(json!({
                 "target": segment.target,
                 "center": segment.center,
@@ -2537,8 +2523,8 @@ fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Result<Value, E
     if !has_spk {
         return Err(invalid_params("no SPK kernel loaded"));
     }
-    if !has_match {
-        return Err(invalid_params(format!("no SPK segment for target {target} and center {center}")));
+    if !has_match && (params.get("startEt").is_none() || params.get("stopEt").is_none()) {
+        return Err(invalid_params("composed SPK trajectories require explicit startEt and stopEt"));
     }
     let start_et = match params.get("startEt") {
         Some(value) => value.as_f64().ok_or_else(|| invalid_params("startEt: expected a finite number"))?,
@@ -2577,30 +2563,33 @@ fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Result<Value, E
         return Err(invalid_params(format!("trajectory would need {sample_count} samples (limit {MAX_TRAJECTORY_SAMPLES})")));
     }
     let mut samples = Vec::with_capacity(sample_count);
+    let loaded: Vec<(&LoadedKernel, &Spk)> = engine
+        .kernels
+        .iter()
+        .filter_map(|kernel| match &kernel.data {
+            KernelData::Spk(spk) => Some((kernel, spk)),
+            _ => None,
+        })
+        .collect();
+    let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
+    let set = SpkSet::new(&spks);
     let mut frame = 0i32;
-    let mut kernel_name = String::new();
+    let mut names: Vec<String> = Vec::new();
     for index in 0..sample_count {
         let et = start_et + index as f64 * step_seconds;
-        let mut state = None;
-        for kernel in &engine.kernels {
-            let KernelData::Spk(spk) = &kernel.data else {
-                continue;
-            };
-            match spk.state_at(target, center, et) {
-                Ok(value) => {
-                    frame = value.frame;
-                    kernel_name = kernel.path.display().to_string();
-                    state = Some(value);
-                    break;
+        let (state, sources) = set.state_between_with_sources(target, center, et).map_err(|error| match error {
+            SpiceError::NoSegment { .. } => invalid_params(format!("et {et} is outside the SPK state coverage")),
+            other => other.into(),
+        })?;
+        frame = state.frame;
+        for source in sources {
+            if let Some((kernel, _)) = loaded.get(source) {
+                let name = kernel.path.display().to_string();
+                if !names.contains(&name) {
+                    names.push(name);
                 }
-                Err(SpiceError::OutOfRange) => continue,
-                Err(SpiceError::NoSegment { .. }) => {}
-                Err(error) => return Err(error.into()),
             }
         }
-        let Some(state) = state else {
-            return Err(invalid_params(format!("et {et} is outside the SPK segment coverage")));
-        };
         samples.push(json!({
             "et": et,
             "x": state.position_km.x,
@@ -2619,7 +2608,7 @@ fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Result<Value, E
         "stepSeconds": step_seconds,
         "count": samples.len(),
         "frame": frame,
-        "kernel": kernel_name,
+        "kernels": names,
         "unit": "km",
         "velocityUnit": "km/s",
         "samples": samples,
@@ -3540,7 +3529,7 @@ mod tests {
         engine.execute("kernel.load", &json!({"path": synthetic_path.display().to_string()})).unwrap();
         let unknown = engine.execute("kernel.state", &json!({"target": 999, "center": 0, "et": 0.0}));
         assert!(unknown.is_err());
-        assert!(unknown.unwrap_err().to_string().contains("no SPK segment"));
+        assert!(unknown.unwrap_err().to_string().contains("no SPK state"));
         let outside = engine.execute("kernel.state", &json!({"target": 42, "center": 0, "et": 1.0e12}));
         assert!(outside.is_err());
         assert!(outside.unwrap_err().to_string().contains("outside"));
@@ -3757,7 +3746,7 @@ mod tests {
     }
 
     #[test]
-    fn kernel_bodies_lists_segments_and_dedupes() {
+    fn kernel_bodies_lists_each_segment_with_its_source() {
         let mut engine = Engine::new();
         assert!(engine.execute("kernel.bodies", &Value::Null).is_err());
         let dir = temp_dir();
@@ -3769,7 +3758,7 @@ mod tests {
         engine.execute("kernel.load", &json!({"path": second.display().to_string()})).unwrap();
 
         let bodies = engine.execute("kernel.bodies", &json!({"et": 0.0})).unwrap();
-        assert_eq!(bodies.get("count").and_then(Value::as_u64), Some(1), "duplicate segments are deduped: {bodies}");
+        assert_eq!(bodies.get("count").and_then(Value::as_u64), Some(2), "each source must remain visible: {bodies}");
         let body = bodies.get("bodies").and_then(Value::as_array).and_then(|bodies| bodies.first()).expect("body");
         assert_eq!(body.get("target").and_then(Value::as_i64), Some(42));
         assert_eq!(body.get("center").and_then(Value::as_i64), Some(0));
@@ -3780,7 +3769,7 @@ mod tests {
         assert!(body.get("kernel").and_then(Value::as_str).unwrap_or_default().ends_with("first.bsp"));
 
         let without_et = engine.execute("kernel.bodies", &Value::Null).unwrap();
-        assert_eq!(without_et.get("count").and_then(Value::as_u64), Some(1));
+        assert_eq!(without_et.get("count").and_then(Value::as_u64), Some(2));
         let outside = engine.execute("kernel.bodies", &json!({"et": 1000.0}));
         assert!(outside.is_err());
         assert!(outside.unwrap_err().to_string().contains("outside"));
@@ -5353,6 +5342,52 @@ mod body_engine_tests {
         assert!(engine.execute("object.state", &json!({"name":"PROBE","frame":"bodyfixed"})).is_err());
         std::fs::remove_file(local).unwrap();
         std::fs::remove_file(host).unwrap();
+    }
+
+    #[test]
+    fn kernel_queries_respect_priority_and_compose_sources() {
+        let mut engine = Engine::new();
+        let dir = std::env::temp_dir().join(format!("stkcraft-priority-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, target, center, x) in [("old.bsp", 42, 0, 10.0), ("new.bsp", 42, 3, 30.0), ("parent.bsp", 3, 0, 40.0)] {
+            let path = dir.join(name);
+            std::fs::write(&path, synthetic_spk_edge(target, center, x, 0.0, 0.0)).unwrap();
+            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        }
+        let state = engine.execute("kernel.state", &json!({"target": 42, "center": 0, "et": 0.0})).unwrap();
+        assert!((state["x"].as_f64().unwrap() - 70.0).abs() < 1e-6);
+        assert_eq!(state["kernels"].as_array().unwrap().len(), 2);
+        let trajectory =
+            engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "startEt": 0.0, "stopEt": 10.0, "stepSeconds": 10.0})).unwrap();
+        assert!((trajectory["samples"][0]["x"].as_f64().unwrap() - 70.0).abs() < 1e-6);
+        assert_eq!(trajectory["kernels"].as_array().unwrap().len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires local NAIF de440s.bsp and sat441.bsp"]
+    fn local_saturn_titan_state_matches_scene_and_sampled_trajectory() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif");
+        let base = root.join("de440s.bsp");
+        let saturn = root.join("sat441.bsp");
+        assert!(base.is_file() && saturn.is_file(), "local NAIF kernels are required");
+        let mut engine = sample_engine();
+        for path in [base, saturn] {
+            let path = path.canonicalize().unwrap();
+            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        }
+        let et = stkcraft_ephem::spice::et_from_tai(engine_tai(&engine)).unwrap();
+        let state = engine.execute("kernel.state", &json!({"target": 606, "center": 699, "et": et})).unwrap();
+        let expected = stkcraft_math::Vec3::new(state["x"].as_f64().unwrap(), state["y"].as_f64().unwrap(), state["z"].as_f64().unwrap());
+        let scene = engine.scene_states().unwrap();
+        let relative = scene.body_positions["titan"] - scene.body_positions["saturn"];
+        assert!((relative - expected).norm() < 1e-5);
+        assert!((1.0e6..1.5e6).contains(&relative.norm()));
+        let track = engine
+            .execute("kernel.trajectory", &json!({"target": 606, "center": 699, "startEt": et, "stopEt": et + 3600.0, "stepSeconds": 3600.0}))
+            .unwrap();
+        assert_eq!(track["count"].as_u64(), Some(2));
+        assert!((track["samples"][0]["x"].as_f64().unwrap() - expected.x).abs() < 1e-5);
     }
 
     #[test]

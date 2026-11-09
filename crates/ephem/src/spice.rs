@@ -68,6 +68,9 @@ pub struct SpkTrajectory {
 pub const MAX_TRAJECTORY_SAMPLES: usize = 100_000;
 /// Maximum number of SPK segment edges composed for one `state_between` query.
 pub const MAX_GRAPH_DEPTH: usize = 8;
+/// Bound memory and graph traversal for hostile kernels with many distinct targets.
+const MAX_GRAPH_TARGETS: usize = 100_000;
+const MAX_GRAPH_VISITS: usize = 4096;
 /// Seconds from the `TaiSeconds` epoch to the SPICE J2000 TDB epoch.
 // TDB readings share the TAI timeline's epoch at 2000-01-01 00:00 UTC,
 // when the corresponding TAI clock read 00:00:32.
@@ -387,11 +390,29 @@ impl<'a> SpkSet<'a> {
     /// reversed edges are both usable; edges outside their coverage are skipped; a missing path
     /// returns `SpiceError::NoSegment`.
     pub fn state_between(&self, target: i32, center: i32, et: f64) -> Result<SpkState, SpiceError> {
+        self.state_between_with_sources(target, center, et).map(|(state, _)| state)
+    }
+
+    /// State and contributing kernel indices, in path order, for provenance.
+    pub fn state_between_with_sources(&self, target: i32, center: i32, et: f64) -> Result<(SpkState, Vec<usize>), SpiceError> {
         if !et.is_finite() {
             return Err(SpiceError::Malformed("non-finite query time"));
         }
         if target == center {
-            return Ok(SpkState { position_km: Vec3::ZERO, velocity_km_s: Vec3::ZERO, frame: SPK_STATE_FRAME_ICRF });
+            return Ok((SpkState { position_km: Vec3::ZERO, velocity_km_s: Vec3::ZERO, frame: SPK_STATE_FRAME_ICRF }, Vec::new()));
+        }
+        // NAIF selects one highest-priority covering segment per target before
+        // composing the graph; a later segment can change that target's center.
+        let mut selected = std::collections::BTreeMap::new();
+        for (kernel_index, kernel) in self.kernels.iter().enumerate() {
+            for (segment_index, segment) in kernel.segments.iter().enumerate() {
+                if et >= segment.start_et && et <= segment.stop_et {
+                    if selected.len() >= MAX_GRAPH_TARGETS && !selected.contains_key(&segment.target) {
+                        return Err(SpiceError::Malformed("SPK target limit exceeded"));
+                    }
+                    selected.insert(segment.target, (kernel_index, segment_index));
+                }
+            }
         }
         let mut visited: BTreeSet<i32> = BTreeSet::new();
         let mut queue: VecDeque<(i32, GraphPath)> = VecDeque::new();
@@ -401,6 +422,7 @@ impl<'a> SpkSet<'a> {
             if current == target {
                 let mut position = Vec3::ZERO;
                 let mut velocity = Vec3::ZERO;
+                let mut sources = Vec::new();
                 for (kernel_index, segment_index, sign) in path {
                     let kernel = self.kernels.get(kernel_index).ok_or(SpiceError::Malformed("SPK kernel index out of range"))?;
                     let segment = kernel.segments.get(segment_index).ok_or(SpiceError::Malformed("SPK segment index out of range"))?;
@@ -408,31 +430,34 @@ impl<'a> SpkSet<'a> {
                     let factor = f64::from(sign);
                     position = position + state.position_km.scale(factor);
                     velocity = velocity + state.velocity_km_s.scale(factor);
+                    if !sources.contains(&kernel_index) {
+                        sources.push(kernel_index);
+                    }
                 }
-                return Ok(SpkState { position_km: position, velocity_km_s: velocity, frame: SPK_STATE_FRAME_ICRF });
+                return Ok((SpkState { position_km: position, velocity_km_s: velocity, frame: SPK_STATE_FRAME_ICRF }, sources));
             }
             if path.len() >= MAX_GRAPH_DEPTH {
                 continue;
             }
-            for (kernel_index, kernel) in self.kernels.iter().enumerate() {
-                for (segment_index, segment) in kernel.segments.iter().enumerate() {
-                    if et < segment.start_et || et > segment.stop_et {
-                        continue;
-                    }
-                    let (next, sign) = if segment.center == current {
-                        (segment.target, 1)
-                    } else if segment.target == current {
-                        (segment.center, -1)
-                    } else {
-                        continue;
-                    };
-                    if !visited.insert(next) {
-                        continue;
-                    }
-                    let mut next_path = path.clone();
-                    next_path.push((kernel_index, segment_index, sign));
-                    queue.push_back((next, next_path));
+            for &(kernel_index, segment_index) in selected.values() {
+                let Some(kernel) = self.kernels.get(kernel_index) else { continue };
+                let Some(segment) = kernel.segments.get(segment_index) else { continue };
+                let (next, sign) = if segment.center == current {
+                    (segment.target, 1)
+                } else if segment.target == current {
+                    (segment.center, -1)
+                } else {
+                    continue;
+                };
+                if !visited.insert(next) {
+                    continue;
                 }
+                if visited.len() > MAX_GRAPH_VISITS {
+                    return Err(SpiceError::Malformed("SPK graph traversal limit exceeded"));
+                }
+                let mut next_path = path.clone();
+                next_path.push((kernel_index, segment_index, sign));
+                queue.push_back((next, next_path));
             }
         }
         Err(SpiceError::NoSegment { target, center })
@@ -511,18 +536,30 @@ impl Spk {
         &self.segments
     }
 
+    /// Inspect one explicitly identified segment, without priority selection.
+    pub fn segment_state(&self, index: usize, et: f64) -> Result<SpkState, SpiceError> {
+        if !et.is_finite() {
+            return Err(SpiceError::Malformed("non-finite query time"));
+        }
+        let segment = self.segments.get(index).ok_or(SpiceError::Malformed("SPK segment index out of range"))?;
+        if et < segment.start_et || et > segment.stop_et {
+            return Err(SpiceError::OutOfRange);
+        }
+        self.evaluate(segment, et)
+    }
+
     pub fn state_at(&self, target: i32, center: i32, et: f64) -> Result<SpkState, SpiceError> {
         if !et.is_finite() {
             return Err(SpiceError::Malformed("non-finite query time"));
         }
-        let mut matching = self.segments.iter().filter(|segment| segment.target == target && segment.center == center);
-        let mut found_any = false;
-        for segment in matching.by_ref() {
-            found_any = true;
-            if et >= segment.start_et && et <= segment.stop_et {
-                return self.evaluate(segment, et);
+        if let Some(segment) = self.segments.iter().rev().find(|segment| segment.target == target && et >= segment.start_et && et <= segment.stop_et)
+        {
+            if segment.center != center {
+                return Err(SpiceError::NoSegment { target, center });
             }
+            return self.evaluate(segment, et);
         }
+        let found_any = self.segments.iter().any(|segment| segment.target == target && segment.center == center);
         if found_any { Err(SpiceError::OutOfRange) } else { Err(SpiceError::NoSegment { target, center }) }
     }
 
@@ -1885,6 +1922,25 @@ mod tests {
         let deeper = Spk::parse(build_spk_graph(&[(9, 10, 1.0, 0.0, 0.0)])).unwrap();
         let depth_too_deep = [&left, &right, &deeper];
         assert!(matches!(SpkSet::new(&depth_too_deep).state_between(1, 10, 0.0), Err(SpiceError::NoSegment { .. })));
+    }
+
+    #[test]
+    fn spk_states_respect_later_segment_and_kernel_priority() {
+        // NAIF SPK Required Reading, Data Precedence and Segment Order and Priority.
+        let first = Spk::parse(build_spk_graph(&[(42, 0, 10.0, 0.0, 0.0), (42, 0, 20.0, 0.0, 0.0)])).unwrap();
+        let expected = j2000_to_icrf(Vec3::new(20.0, 0.0, 0.0));
+        assert!((first.state_at(42, 0, 0.0).unwrap().position_km - expected).norm() < 1e-9);
+        let later = Spk::parse(build_spk_graph(&[(42, 3, 30.0, 0.0, 0.0), (3, 0, 40.0, 0.0, 0.0)])).unwrap();
+        let set = [&first, &later];
+        let expected = j2000_to_icrf(Vec3::new(70.0, 0.0, 0.0));
+        assert!((SpkSet::new(&set).state_between(42, 0, 0.0).unwrap().position_km - expected).norm() < 1e-9);
+        let shadow = Spk::parse(build_spk_graph(&[(42, 0, 10.0, 0.0, 0.0), (42, 3, 30.0, 0.0, 0.0)])).unwrap();
+        assert!(matches!(shadow.state_at(42, 0, 0.0), Err(SpiceError::NoSegment { .. })));
+        assert!(matches!(shadow.state_between(42, 0, 0.0), Err(SpiceError::NoSegment { .. })));
+        let mut limited_bytes = build_spk_graph(&[(42, 0, 10.0, 0.0, 0.0), (42, 0, 20.0, 0.0, 0.0)]);
+        put_f64(&mut limited_bytes, RECORD_BYTES + 24 + 40, 100.0);
+        let limited = Spk::parse(limited_bytes).unwrap();
+        assert!((limited.state_at(42, 0, 0.0).unwrap().position_km - j2000_to_icrf(Vec3::new(10.0, 0.0, 0.0))).norm() < 1e-9);
     }
 
     #[test]

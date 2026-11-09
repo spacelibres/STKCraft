@@ -276,276 +276,6 @@ fn scene_image_texture(image: &SceneImage) -> egui::ColorImage {
     egui::ColorImage::default()
 }
 
-#[derive(Clone, Debug)]
-struct SpiceTrack {
-    id: String,
-    samples: Vec<(f64, Vec3)>,
-}
-
-fn spice_lod_status(bodies: usize, step_seconds: f64, analytic: bool) -> String {
-    let base = format!("SPICE LOD · {bodies} bodies · step {}s", step_seconds as i64);
-    if analytic { format!("{base} · analytic") } else { base }
-}
-
-fn spice_lod_step(zoom: f32) -> f64 {
-    if zoom >= 8.0 {
-        10.0
-    } else if zoom >= 2.0 {
-        60.0
-    } else {
-        600.0
-    }
-}
-
-fn spice_sample_position(samples: &[(f64, Vec3)], et: f64) -> Option<Vec3> {
-    let first = samples.first()?;
-    if et <= first.0 {
-        return Some(first.1);
-    }
-    for pair in samples.windows(2) {
-        let (start_t, start) = pair[0];
-        let (end_t, end) = pair[1];
-        if et >= start_t && et <= end_t {
-            let span = end_t - start_t;
-            let fraction = if span.abs() > f64::EPSILON { (et - start_t) / span } else { 0.0 };
-            return Some(start + (end - start).scale(fraction));
-        }
-    }
-    samples.last().map(|(_, position)| *position)
-}
-
-fn spice_lod_specs(central: CentralBody, step_seconds: f64) -> Vec<&'static stkcraft_render::BodySpec> {
-    let Some(spec) = BodyCatalog::get(central.body_id()) else {
-        return Vec::new();
-    };
-    let mut specs = vec![spec];
-    if let Some(parent) = spec.parent.and_then(BodyCatalog::get) {
-        specs.push(parent);
-        if let Some(grandparent) = parent.parent.and_then(BodyCatalog::get) {
-            specs.push(grandparent);
-        }
-    }
-    for child in BodyCatalog::children(spec.id) {
-        if step_seconds < 600.0 || child.radius_km >= 500.0 {
-            specs.push(child);
-        }
-    }
-    specs.sort_by_key(|spec| spec.id);
-    specs.dedup_by_key(|spec| spec.id);
-    specs
-}
-
-/// Sample the selected system with kernel.trajectory, then resolve each requested body to
-/// geocentric ICRF. Even the discovery query runs only when the system/step/time bucket changes.
-fn fetch_spice_lod(engine: &mut Engine, central: CentralBody, et: f64, step_seconds: f64) -> Result<(Vec<SpiceTrack>, Vec<i32>), String> {
-    use std::collections::{HashMap, HashSet};
-    let result = engine.execute("kernel.bodies", &serde_json::json!({"et": et})).map_err(|error| error.to_string())?;
-    let bodies = result.get("bodies").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
-    let mut segments: HashMap<i32, Vec<(i32, f64, f64)>> = HashMap::new();
-    for body in &bodies {
-        let (Some(target), Some(center)) =
-            (body.get("target").and_then(serde_json::Value::as_i64), body.get("center").and_then(serde_json::Value::as_i64))
-        else {
-            continue;
-        };
-        let (Ok(target), Ok(center)) = (i32::try_from(target), i32::try_from(center)) else {
-            continue;
-        };
-        let start = body.get("startEt").and_then(serde_json::Value::as_f64).unwrap_or(f64::MIN);
-        let stop = body.get("stopEt").and_then(serde_json::Value::as_f64).unwrap_or(f64::MAX);
-        segments.entry(target).or_default().push((center, start, stop));
-    }
-    let centers: HashMap<i32, i32> = segments
-        .iter()
-        .filter_map(|(target, entries)| {
-            entries.iter().find(|(_, start, stop)| et >= *start && et <= *stop).or_else(|| entries.first()).map(|(center, _, _)| (*target, *center))
-        })
-        .collect();
-    let specs = spice_lod_specs(central, step_seconds);
-    let mut requested: Vec<i32> = specs.iter().map(|spec| spec.naif_id).collect();
-    for naif in [10, 399, 3] {
-        if !requested.contains(&naif) {
-            requested.push(naif);
-        }
-    }
-    let mut index = 0usize;
-    while index < requested.len() {
-        if let Some(center) = centers.get(&requested[index]).copied() {
-            if center != 0 && !requested.contains(&center) {
-                requested.push(center);
-            }
-        }
-        index += 1;
-    }
-    requested.truncate(24);
-    let start_et = et;
-    let stop_et = et + 2.0 * step_seconds;
-    let mut raw: HashMap<i32, Vec<(f64, Vec3)>> = HashMap::new();
-    for target in &requested {
-        let center = centers.get(target).copied().unwrap_or(0);
-        let params = serde_json::json!({
-            "target": target,
-            "center": center,
-            "startEt": start_et,
-            "stopEt": stop_et,
-            "stepSeconds": step_seconds,
-        });
-        let Ok(trajectory) = engine.execute("kernel.trajectory", &params) else {
-            continue;
-        };
-        let Some(samples) = trajectory.get("samples").and_then(serde_json::Value::as_array) else {
-            continue;
-        };
-        let mut values = Vec::new();
-        for sample in samples {
-            let (Some(time), Some(x), Some(y), Some(z)) = (
-                sample.get("et").and_then(serde_json::Value::as_f64),
-                sample.get("x").and_then(serde_json::Value::as_f64),
-                sample.get("y").and_then(serde_json::Value::as_f64),
-                sample.get("z").and_then(serde_json::Value::as_f64),
-            ) else {
-                continue;
-            };
-            if time.is_finite() && x.is_finite() && y.is_finite() && z.is_finite() {
-                values.push((time, Vec3::new(x, y, z)));
-            }
-        }
-        if !values.is_empty() {
-            raw.insert(*target, values);
-        }
-    }
-    if raw.is_empty() {
-        return Ok((Vec::new(), requested));
-    }
-    let time_span = 2.0 * step_seconds;
-    let sample_count = 3usize;
-    fn resolve_ssb(
-        target: i32,
-        et: f64,
-        raw: &HashMap<i32, Vec<(f64, Vec3)>>,
-        centers: &HashMap<i32, i32>,
-        cache: &mut HashMap<i32, Option<Vec3>>,
-        visiting: &mut HashSet<i32>,
-        depth: u8,
-    ) -> Option<Vec3> {
-        if target == 0 {
-            return Some(Vec3::new(0.0, 0.0, 0.0));
-        }
-        if let Some(cached) = cache.get(&target) {
-            return *cached;
-        }
-        if depth > 16 || !visiting.insert(target) {
-            return None;
-        }
-        let center = *centers.get(&target)?;
-        let relative = spice_sample_position(raw.get(&target)?, et)?;
-        let answer =
-            if center == 0 { Some(relative) } else { resolve_ssb(center, et, raw, centers, cache, visiting, depth + 1).map(|base| relative + base) };
-        visiting.remove(&target);
-        cache.insert(target, answer);
-        answer
-    }
-    let mut tracks: HashMap<String, Vec<(f64, Vec3)>> = HashMap::new();
-    let mut track_specs: Vec<&'static stkcraft_render::BodySpec> = specs.clone();
-    for id in ["sun", "earth"] {
-        if let Some(spec) = BodyCatalog::get(id) {
-            if !track_specs.iter().any(|existing| existing.id == spec.id) {
-                track_specs.push(spec);
-            }
-        }
-    }
-    for index in 0..sample_count {
-        let time = et + index as f64 * (time_span / 2.0);
-        let mut cache = HashMap::new();
-        let mut visiting = HashSet::new();
-        let Some(earth_ssb) = resolve_ssb(399, time, &raw, &centers, &mut cache, &mut visiting, 0) else {
-            continue;
-        };
-        for spec in &track_specs {
-            let mut visiting = HashSet::new();
-            let Some(position) = resolve_ssb(spec.naif_id, time, &raw, &centers, &mut cache, &mut visiting, 0) else {
-                continue;
-            };
-            tracks.entry(spec.id.to_string()).or_default().push((time, position - earth_ssb));
-        }
-    }
-    let mut output = Vec::new();
-    for spec in track_specs {
-        if let Some(samples) = tracks.remove(spec.id) {
-            if !samples.is_empty() && output.len() < 24 {
-                output.push(SpiceTrack { id: spec.id.to_string(), samples });
-            }
-        }
-    }
-    Ok((output, requested))
-}
-
-#[cfg(test)]
-fn spice_positions_from_bodies(bodies: &[serde_json::Value]) -> std::collections::HashMap<String, Vec3> {
-    use std::collections::{HashMap, HashSet};
-    let mut segments: HashMap<i32, Vec<(i32, Vec3)>> = HashMap::new();
-    for body in bodies {
-        let Some(target) = body.get("target").and_then(serde_json::Value::as_i64) else { continue };
-        let Some(center) = body.get("center").and_then(serde_json::Value::as_i64) else { continue };
-        let (Some(x), Some(y), Some(z)) = (
-            body.get("x").and_then(serde_json::Value::as_f64),
-            body.get("y").and_then(serde_json::Value::as_f64),
-            body.get("z").and_then(serde_json::Value::as_f64),
-        ) else {
-            continue;
-        };
-        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-            continue;
-        }
-        let Ok(target) = i32::try_from(target) else { continue };
-        let Ok(center) = i32::try_from(center) else { continue };
-        segments.entry(target).or_default().push((center, Vec3::new(x, y, z)));
-    }
-    // Resolve solar-system-barycentre-relative positions first. Segments may target a planet
-    // barycentre (1..9), a body relative to its barycentre (399/301), or a moon relative to a
-    // planet. Earth's SSB position is then subtracted to obtain geocentric ICRF positions.
-    fn resolve_ssb(
-        target: i32,
-        segments: &HashMap<i32, Vec<(i32, Vec3)>>,
-        cache: &mut HashMap<i32, Option<Vec3>>,
-        visiting: &mut HashSet<i32>,
-        depth: u8,
-    ) -> Option<Vec3> {
-        if let Some(cached) = cache.get(&target) {
-            return *cached;
-        }
-        if depth > 16 || !visiting.insert(target) {
-            return None;
-        }
-        let mut answer = None;
-        if let Some(entries) = segments.get(&target) {
-            for (center, relative) in entries {
-                let base = if *center == 0 { Some(Vec3::new(0.0, 0.0, 0.0)) } else { resolve_ssb(*center, segments, cache, visiting, depth + 1) };
-                if let Some(base) = base {
-                    answer = Some(*relative + base);
-                    break;
-                }
-            }
-        }
-        visiting.remove(&target);
-        cache.insert(target, answer);
-        answer
-    }
-    let mut cache = HashMap::new();
-    let mut visiting = HashSet::new();
-    let Some(earth_ssb) = resolve_ssb(399, &segments, &mut cache, &mut visiting, 0) else {
-        return HashMap::new();
-    };
-    let mut positions = HashMap::new();
-    for spec in BodyCatalog::all() {
-        let mut visiting = HashSet::new();
-        if let Some(position) = resolve_ssb(spec.naif_id, &segments, &mut cache, &mut visiting, 0) {
-            positions.insert(spec.id.to_string(), position - earth_ssb);
-        }
-    }
-    positions
-}
-
 #[cfg(test)]
 fn solar_system_rows() -> Vec<(CentralBody, usize, Option<String>)> {
     let mut rows = Vec::new();
@@ -989,12 +719,7 @@ pub struct StkApp {
     pending_body: Option<CentralBody>,
     spice_positions: std::collections::HashMap<String, Vec3>,
     spice_status: String,
-    spice_cache_key: String,
-    spice_tracks: Vec<SpiceTrack>,
-    spice_requests: u64,
-    spice_cache_hits: u64,
-    spice_requested: Vec<i32>,
-    spice_step_seconds: f64,
+    spice_error: Option<String>,
     scenario_edit: Option<ScenarioEditDraft>,
     satellite_edit: Option<SatelliteEditDraft>,
 }
@@ -1127,12 +852,7 @@ impl StkApp {
             pending_body: None,
             spice_positions: std::collections::HashMap::new(),
             spice_status: "Ephemeris: analytic".to_string(),
-            spice_cache_key: String::new(),
-            spice_tracks: Vec::new(),
-            spice_requests: 0,
-            spice_cache_hits: 0,
-            spice_requested: Vec::new(),
-            spice_step_seconds: 600.0,
+            spice_error: None,
             scenario_edit: None,
             satellite_edit: None,
         };
@@ -2027,7 +1747,6 @@ impl StkApp {
         };
         self.refresh_kernels();
         self.kernel_status = status;
-        self.spice_cache_key.clear();
     }
 
     fn query_kernel(&mut self) {
@@ -2040,11 +1759,15 @@ impl StkApp {
                 let number = |key: &str| result.get(key).and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
                 self.kernel_state_text = format!(
                     "target {} center {} et {:.3}\nframe {} kernel {}\nx {:.6} y {:.6} z {:.6} km\nvx {:.9} vy {:.9} vz {:.9} km/s",
-                    result.get("Target").and_then(serde_json::Value::as_i64).unwrap_or(0),
+                    result.get("target").and_then(serde_json::Value::as_i64).unwrap_or(0),
                     result.get("center").and_then(serde_json::Value::as_i64).unwrap_or(0),
                     number("et"),
-                    result.get("Frame").and_then(serde_json::Value::as_i64).unwrap_or(0),
-                    result.get("kernel").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    result.get("frame").and_then(serde_json::Value::as_i64).unwrap_or(0),
+                    result
+                        .get("kernels")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_default(),
                     number("x"),
                     number("y"),
                     number("z"),
@@ -3517,14 +3240,12 @@ impl StkApp {
             self.reset_universe_camera();
         }
         let world = {
-            let Ok(mut engine) = self.engine.lock() else { return };
-            let options = match universe_scene_options(&mut engine, self.selected.clone()) {
-                Ok(options) => options,
-                Err(error) => {
-                    painter.text(rect.center(), Align2::CENTER_CENTER, error.to_string(), FontId::proportional(15.0), tokens.warn);
-                    return;
-                }
-            };
+            let Ok(engine) = self.engine.lock() else { return };
+            if let Some(error) = &self.spice_error {
+                painter.text(rect.center(), Align2::CENTER_CENTER, error, FontId::proportional(15.0), tokens.warn);
+                return;
+            }
+            let options = SceneOptions { selected: self.selected.clone(), body_positions: self.spice_positions.clone(), ..SceneOptions::default() };
             let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
                 let mut scenario = Scenario::sample();
                 scenario.satellites.clear();
@@ -3917,50 +3638,27 @@ impl StkApp {
     }
 
     fn refresh_spice_positions(&mut self) {
-        let step_seconds = spice_lod_step(self.camera.zoom);
-        self.spice_step_seconds = step_seconds;
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
-        };
-        let et = match universe::et_from_tai(engine_tai(&engine)) {
-            Ok(et) => et,
-            Err(error) => {
-                self.spice_status = error.to_string();
-                return;
-            }
-        };
-        let bucket = (et / step_seconds).floor() as i64;
-        let key = format!("{}:{}:{bucket}", self.central_body.body_id(), step_seconds as i64);
-        if self.spice_cache_key == key && !self.spice_tracks.is_empty() {
-            self.spice_cache_hits = self.spice_cache_hits.saturating_add(1);
-            self.spice_positions = self
-                .spice_tracks
-                .iter()
-                .filter_map(|track| spice_sample_position(&track.samples, et).map(|position| (track.id.clone(), position)))
-                .collect();
-            let analytic = !self.spice_positions.contains_key(self.central_body.body_id());
-            self.spice_status = spice_lod_status(self.spice_positions.len(), step_seconds, analytic);
+        let Ok(engine) = self.engine.lock() else { return };
+        if engine.scenario.is_none() {
+            self.spice_positions.clear();
+            self.spice_status = "Ephemeris: analytic".to_string();
+            self.spice_error = None;
             return;
         }
-        match fetch_spice_lod(&mut engine, self.central_body, et, step_seconds) {
-            Ok((tracks, requested)) => {
-                self.spice_requests = self.spice_requests.saturating_add(requested.len() as u64);
-                self.spice_requested = requested;
-                self.spice_tracks = tracks;
-                self.spice_cache_key = key;
-                self.spice_positions = self
-                    .spice_tracks
-                    .iter()
-                    .filter_map(|track| spice_sample_position(&track.samples, et).map(|position| (track.id.clone(), position)))
-                    .collect();
-                let analytic = self.spice_positions.is_empty() || !self.spice_positions.contains_key(self.central_body.body_id());
-                self.spice_status = spice_lod_status(self.spice_positions.len(), step_seconds, analytic);
+        match engine.scene_states() {
+            Ok(states) => {
+                self.spice_positions = states.body_positions;
+                self.spice_error = None;
+                self.spice_status = if self.spice_positions.is_empty() {
+                    "Ephemeris: analytic".to_string()
+                } else {
+                    format!("SPICE: {} bodies", self.spice_positions.len())
+                };
             }
-            Err(_) => {
-                self.spice_tracks.clear();
+            Err(error) => {
                 self.spice_positions.clear();
-                self.spice_cache_key = key;
-                self.spice_status = spice_lod_status(0, step_seconds, true);
+                self.spice_status = format!("SPICE: {error}");
+                self.spice_error = Some(error.to_string());
             }
         }
     }
@@ -4974,13 +4672,13 @@ impl StkApp {
         let style = ui.ctx().style_of(theme::active());
         ui.set_style((*style).clone());
         self.ensure_brand(ui.ctx());
-        self.refresh_spice_positions();
         self.sync_engine_display();
         if self.playing {
             let dt = ui.ctx().input(|input| input.stable_dt) as f64;
             self.advance(dt);
             ui.ctx().request_repaint();
         }
+        self.refresh_spice_positions();
         let wants_keyboard = ui.ctx().egui_wants_keyboard_input();
         let (ctrl, undo_key, redo_key, redo_shift_key, palette_key, save_key, open_key, new_key) = ui.ctx().input(|input| {
             let ctrl = input.modifiers.command || input.modifiers.ctrl;
@@ -6586,24 +6284,6 @@ Orbit determination reference text",
     }
 
     #[test]
-    fn synthetic_spk_segments_resolve_to_geocentric_positions() {
-        let bodies = vec![
-            serde_json::json!({"target":399,"center":0,"x":1.0e8,"y":0.0,"z":0.0}),
-            serde_json::json!({"target":10,"center":0,"x":2.0e8,"y":0.0,"z":0.0}),
-            serde_json::json!({"target":301,"center":399,"x":384_400.0,"y":0.0,"z":0.0}),
-            serde_json::json!({"target":599,"center":0,"x":6.0e8,"y":0.0,"z":0.0}),
-            serde_json::json!({"target":501,"center":599,"x":421_700.0,"y":0.0,"z":0.0}),
-        ];
-        let positions = spice_positions_from_bodies(&bodies);
-        assert!(positions.contains_key("earth"));
-        assert!((positions["earth"].norm() - 0.0).abs() < 1e-6);
-        assert!((positions["sun"].x - 1.0e8).abs() < 1.0);
-        assert!((positions["jupiter"].x - (6.0e8 - 1.0e8)).abs() < 1.0);
-        assert!((positions["io"].x - ((6.0e8 - 1.0e8) + 421_700.0)).abs() < 1.0);
-        assert!((positions["moon"].x - 384_400.0).abs() < 1.0);
-    }
-
-    #[test]
     fn spice_refresh_falls_back_without_kernels_and_loads_local_spk_when_available() {
         let engine = engine_with_objects();
         let shared = Arc::new(Mutex::new(engine));
@@ -6621,64 +6301,22 @@ Orbit determination reference text",
             }
             app.refresh_spice_positions();
             assert!(!app.spice_positions.is_empty(), "{}", app.spice_status);
+            assert_eq!(app.spice_positions, shared.lock().unwrap().scene_states().unwrap().body_positions);
             assert!(app.spice_status.contains("SPICE"), "{}", app.spice_status);
             assert!(app.spice_positions.contains_key("moon"));
             assert!(app.spice_positions["moon"].norm() > 300_000.0);
             assert!(app.spice_positions.contains_key("earth"));
+            app.playing = true;
+            let ctx = egui::Context::default();
+            let input =
+                egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+            });
+            output.textures_delta.clear();
+            assert_eq!(app.spice_positions, shared.lock().unwrap().scene_states().unwrap().body_positions);
         }
     }
-    #[test]
-    fn spice_lod_step_follows_zoom() {
-        assert_eq!(spice_lod_step(1.0), 600.0);
-        assert_eq!(spice_lod_step(3.0), 60.0);
-        assert_eq!(spice_lod_step(8.0), 10.0);
-        assert_eq!(spice_lod_step(20.0), 10.0);
-    }
-
-    #[test]
-    fn spice_lod_far_view_skips_small_moons_but_near_view_requests_children() {
-        let far = spice_lod_specs(CentralBody::Jupiter, 600.0);
-        let near = spice_lod_specs(CentralBody::Jupiter, 10.0);
-        assert!(near.len() > far.len());
-        assert!(far.iter().all(|spec| spec.id == "jupiter" || spec.parent != Some("jupiter") || spec.radius_km >= 500.0));
-        assert!(near.iter().any(|spec| spec.parent == Some("jupiter") && spec.radius_km < 500.0));
-        assert!(far.iter().all(|spec| spec.id != "io" || spec.radius_km >= 500.0));
-    }
-
-    #[test]
-    fn spice_lod_cache_hits_and_requests_only_the_current_system() {
-        let engine = engine_with_objects();
-        let shared = Arc::new(Mutex::new(engine));
-        let mut app = StkApp::new(Arc::clone(&shared));
-        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let spk = manifest.join("../../kernels/naif/de440s.bsp");
-        if !spk.is_file() {
-            return;
-        }
-        let spk = spk.canonicalize().unwrap_or(spk);
-        {
-            let mut engine = shared.lock().unwrap();
-            engine.execute("kernel.load", &serde_json::json!({"path": spk.to_string_lossy()})).unwrap();
-        }
-        app.central_body = CentralBody::Earth;
-        app.camera.zoom = 1.0;
-        app.refresh_spice_positions();
-        assert!(!app.spice_tracks.is_empty(), "{}", app.spice_status);
-        assert!(app.spice_status.contains("SPICE LOD"), "{}", app.spice_status);
-        assert!(app.spice_status.contains("step 600s"), "{}", app.spice_status);
-        assert!(app.spice_tracks.len() <= 24);
-        assert!(app.spice_requested.iter().all(|naif| [3, 10, 301, 399].contains(naif)), "{:?}", app.spice_requested);
-        let first_requests = app.spice_requests;
-        app.refresh_spice_positions();
-        assert_eq!(app.spice_requests, first_requests);
-        assert!(app.spice_cache_hits >= 1);
-        app.camera.zoom = 8.0;
-        app.refresh_spice_positions();
-        assert_eq!(app.spice_step_seconds, 10.0);
-        assert!(app.spice_requests > first_requests);
-        assert!(app.spice_status.contains("step 10s"), "{}", app.spice_status);
-    }
-
     #[test]
     fn solar_system_tree_nests_moons_under_their_parents() {
         let rows = solar_system_rows();

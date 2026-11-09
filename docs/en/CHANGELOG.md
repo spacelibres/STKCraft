@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.39] - 2026-11-09
+
+### Changes
+
+- Select each target's highest-priority covering SPK segment according to NAIF before composing cross-kernel states. State and trajectory queries report their contributing kernel list; explicit segment listings retain individual sources.
+- Remove the UI's separate SPK segment selection, interpolation and center-chain reconstruction. The UI and 3D scene consume the same engine states at the same epoch, advancing time before querying during playback.
+
+### Validation
+
+- Synthetic SPK tests cover later-loaded kernels, later segments, masking across different centers and coverage boundaries, and exercise cross-kernel state and trajectory commands. Local NASA DE440s/SAT441 data verify that Titan's state relative to Saturn and sampled trajectory agree with the scene.
+
+### Limitations
+
+- Multi-body 2D and displayed natural-satellite orbit lines remain unfinished. Composed trajectories without a direct segment require explicit start and stop times. Full body parameter and numerical accuracy certification remains incomplete.
+
 ## [0.1.38] - 2026-11-09
 
 ### Changes
