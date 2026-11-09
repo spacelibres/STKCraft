@@ -3,6 +3,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod textures;
+#[cfg(not(target_arch = "wasm32"))]
+pub use textures::load_kernel_catalog;
 pub use textures::{TextureError as ResourceError, load_interface_image, load_language_catalog};
 pub mod orbit2d;
 pub mod universe;

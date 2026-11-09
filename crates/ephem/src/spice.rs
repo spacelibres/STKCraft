@@ -528,6 +528,12 @@ impl Spk {
         Self::from_storage(SpkStorage::File(Arc::new(source)))
     }
 
+    /// Retain the same open file that a caller has inspected, without reopening its path.
+    pub fn from_file(file: File) -> Result<Self, SpiceError> {
+        let len = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len();
+        Self::from_storage(SpkStorage::File(Arc::new(FileSource { file: Mutex::new(file), len })))
+    }
+
     pub fn is_file_backed(&self) -> bool {
         matches!(self.storage, SpkStorage::File(_))
     }

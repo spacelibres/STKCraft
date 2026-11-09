@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use stkcraft_automation::start;
-use stkcraft_engine::{Engine, engine_tai};
+use stkcraft_engine::Engine;
 use stkcraft_render::universe::{self, Camera3d, WorldSnapshot};
 use stkcraft_scenario::Scenario;
 use stkcraft_ui_egui::{StkApp, install_appearance};
@@ -52,8 +52,15 @@ fn main() -> anyhow::Result<()> {
     if let Some(minutes) = args.minutes {
         engine.minutes = minutes;
     }
-    if let Some(dir) = &args.kernels {
-        load_kernels(&mut engine, dir, args.body.as_deref())?;
+    if args.screenshot.is_some() {
+        if let Some(dir) = &args.kernels {
+            let focus = match args.body.as_deref() {
+                Some("solar-system") => "sun",
+                Some(body) => body,
+                None => "earth",
+            };
+            stkcraft_ui_egui::load_focused_kernels(&mut engine, dir, focus).map_err(anyhow::Error::msg)?;
+        }
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
@@ -109,6 +116,9 @@ fn main() -> anyhow::Result<()> {
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let mut app = StkApp::new(shared);
+    if let Some(dir) = args.kernels.clone().or_else(default_kernel_directory) {
+        app.set_kernel_directory(dir);
+    }
     if let Some(body) = args.body.as_deref() {
         app.set_focus(body);
     }
@@ -134,78 +144,18 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Load every SPK kernel (.bsp) in a directory, in deterministic filename order.
-fn load_kernels(engine: &mut Engine, dir: &std::path::Path, selected: Option<&str>) -> anyhow::Result<()> {
-    let entries = std::fs::read_dir(dir).map_err(|error| anyhow::anyhow!("--kernels {}: {error}", dir.display()))?;
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.is_file() && path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("bsp")))
-        .collect();
-    paths.sort();
-    if paths.is_empty() {
-        return Err(anyhow::anyhow!("--kernels {}: no .bsp files found", dir.display()));
+fn default_kernel_directory() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("STKCRAFT_KERNEL_DIR") {
+        return Some(PathBuf::from(path));
     }
-    let system = selected.unwrap_or("earth").to_ascii_lowercase();
-    let matches_system = |path: &std::path::Path| {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("").to_ascii_lowercase();
-        match system.as_str() {
-            "jupiter" | "io" | "europa" | "ganymede" | "callisto" | "amalthea" | "himalia" => name.contains("jup"),
-            "saturn" | "titan" | "enceladus" | "mimas" | "tethys" | "dione" | "rhea" | "iapetus" | "hyperion" => name.contains("sat"),
-            "mars" => name.contains("mar"),
-            "uranus" | "miranda" | "ariel" | "umbriel" | "titania" | "oberon" => name.contains("ura"),
-            "neptune" | "pluto" | "triton" | "charon" => name.contains("nep"),
-            "moon" | "earth" | "sun" | "mercury" | "venus" => name.contains("de440") || name.contains("de441") || name.contains("moon"),
-            _ => name.contains("de440") || name.contains("de441"),
-        }
-    };
-    let selected_paths: Vec<PathBuf> = paths.iter().filter(|path| matches_system(path)).cloned().collect();
-    let fallback_paths: Vec<PathBuf> = paths
-        .iter()
-        .filter(|path| {
-            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("").to_ascii_lowercase();
-            name.contains("de440") || name.contains("de441")
-        })
-        .cloned()
-        .collect();
-    // System-specific kernels may not contain every planetary connection needed to
-    // resolve a complete geocentric scene. Load the planetary base alongside them.
-    let mut candidates = fallback_paths;
-    for path in selected_paths {
-        if !candidates.contains(&path) {
-            candidates.push(path);
-        }
+    let mut bases = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        bases.push(cwd);
     }
-    let et = stkcraft_render::universe::et_from_tai(engine_tai(engine))?;
-    let mut loaded = 0usize;
-    for path in &candidates {
-        // Validate in a scratch engine first: one malformed SPK would otherwise make every
-        // kernel.bodies/trajectory query fail once it is in the shared engine (no kernel.unload).
-        let valid = {
-            let mut probe = Engine::new();
-            probe.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})).is_ok()
-                && probe
-                    .execute("kernel.bodies", &serde_json::json!({"et": et}))
-                    .ok()
-                    .and_then(|value| value.get("bodies").and_then(|bodies| bodies.as_array()).map(|bodies| !bodies.is_empty()))
-                    .unwrap_or(false)
-        };
-        if !valid {
-            eprintln!("skipped SPK kernel {}: kernel.bodies validation failed", path.display());
-            continue;
-        }
-        match engine.execute("kernel.load", &serde_json::json!({"path": path.to_string_lossy()})) {
-            Ok(_) => {
-                loaded += 1;
-                println!("loaded SPK kernel {}", path.display());
-            }
-            Err(error) => eprintln!("skipped SPK kernel {}: {error}", path.display()),
-        }
+    if let Ok(exe) = std::env::current_exe() {
+        bases.extend(exe.ancestors().skip(1).take(6).map(std::path::Path::to_path_buf));
     }
-    if loaded == 0 {
-        return Err(anyhow::anyhow!("--kernels {}: no usable SPK kernel for {}", dir.display(), selected.unwrap_or("earth")));
-    }
-    println!("loaded {loaded} SPK kernel(s) for {} from {}", selected.unwrap_or("earth"), dir.display());
-    Ok(())
+    bases.into_iter().map(|base| base.join("kernels/naif")).find(|path| path.is_dir())
 }
 
 #[cfg(test)]
@@ -218,7 +168,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").canonicalize().unwrap();
         let mut engine = Engine::new();
         engine.execute("scenario.sample", &serde_json::Value::Null).unwrap();
-        load_kernels(&mut engine, &root, Some("saturn")).unwrap();
+        stkcraft_ui_egui::load_focused_kernels(&mut engine, &root, "saturn").unwrap();
         let listed = engine.execute("kernel.list", &serde_json::Value::Null).unwrap().to_string();
         assert!(listed.contains("sat441.bsp"), "{listed}");
         assert!(listed.contains("de440s.bsp"), "{listed}");

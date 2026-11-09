@@ -29,6 +29,6 @@ NAIF 星历文件由外部内核目录加载，不编入可执行文件。当前
 | `jup365.bsp` | `9dcee11a333945310db8b76eb695fc9c` | `dbf016c01ba4d022154838000cf3f06962cf958ddc503a366f7fe8f81495c5cb` |
 | `mar099.bsp` | `46f5740f86ec78b978ab96a82f0e42b7` | `9991e57b196bae1a096acc6e2afc6718102ee420d684695de0f0333064c046bc` |
 
-按需运行 `pwsh -File packaging/get-naif-kernels.ps1 -Kernel de440s.bsp` 下载缺失文件；脚本只允许清单中四个固定 NASA 地址，限制下载字节数并核对固定 SHA-256。已有文件只核验，不覆盖；`-VerifyOnly` 只核验。启动时可用 `--kernels <目录>` 或通过内核面板加载数据，程序不会自动下载。当前网络环境的 NASA 直连请求超时，下载传输路径尚未实际验证。
+按需运行 `pwsh -File packaging/get-naif-kernels.ps1 -Kernel de440s.bsp` 下载缺失文件；脚本只允许清单中四个固定 NASA 地址，限制下载字节数并核对固定 SHA-256。已有文件只核验，不覆盖；`-VerifyOnly` 只核验。原生界面从外部 `assets/naif/kernels.tsv` 读取文件清单，按焦点后台核验并加载；通过 `--kernels <目录>` 或 `STKCRAFT_KERNEL_DIR` 指定数据目录，未指定时查找工作目录或程序上级目录中的 `kernels/naif`。程序不会自动下载。托管文件按路径排序，手动加载的内核优先；文件缺失或哈希不符时提示，不提供伪造的数据。目录清单目前只覆盖上表四种内核。当前网络环境的 NASA 直连请求超时，下载传输路径尚未实际验证。
 
 三维渲染 WGSL 位于外部 `assets/shaders/universe.wgsl`，与语言目录使用相同的原生资源根或 Web 同源路径；缺失、过大或无效时渲染报错。内核和着色器均不是作为二进制嵌入的资源。

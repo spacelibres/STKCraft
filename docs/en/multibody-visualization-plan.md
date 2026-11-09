@@ -21,3 +21,9 @@
 The engine now samples host-relative SPK trajectories, shared by the ICRF XY 2D view and 3D scene; the window is estimated from instantaneous motion and segment boundaries conservatively create gaps. Text PCK queries expose radii and GM with file hashes, and nautical miles use `nmi`. Local DE440s, SAT441 and PCK data were checked in part, and the Saturn 2D and 3D views inspected.
 
 PCK constants are not yet integrated across dynamics, body surfaces and all displays; file hashes are not checked against a trusted manifest. Kernels require explicit loading: `--kernels` preloads the selected system and planetary base, and switching systems does not automatically load other satellite data. Background trajectory sampling is unavailable on the web; dense 2D labels may overlap. Time accuracy, solar illumination, all parameters, other platforms and all languages still require the individual validation above. This stage does not complete the plan.
+
+## 0.1.41 progress
+
+The native UI uses an external catalog to verify and load DE440s and the selected Mars, Jupiter or Saturn satellite kernel in the background as focus changes. It reports missing entries, missing files and hash mismatches; command-line screenshots use the same catalog. Manually loaded kernels take priority over managed kernels. Non-Earth access explicitly returns unavailable to prevent use of Earth geometry.
+
+This replaces the 0.1.40 limitation that kernel loading always requires explicit selection. PCK dynamics, scenario kernel binding, verified data for other systems, Web support and remaining acceptance work remain open. Non-Earth orbits still contain synthetic TLE mirrors and state paths that bypass the shared service; these old designs must be removed while migrating propagation, reports, rendering and project format together.

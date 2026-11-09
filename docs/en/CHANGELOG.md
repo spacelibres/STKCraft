@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.41] - 2026-11-09
+
+### Changes
+
+- Manage DE440s, MAR099, JUP365 and SAT441 with an external catalog and file SHA-256. The native UI verifies and loads files in the background for the focused body, reporting missing files and failed hashes. Command-line screenshots use the same catalog, replacing filename-based kernel guesses.
+- Reject access calculations for non-Earth hosted objects and sensors instead of applying Earth ECEF geometry to them.
+- Refocus a natural satellite when its missing ephemeris finishes loading. Managed kernel priority is deterministic by path; manually loaded kernels retain higher priority.
+- Clear trajectory sampling throttles when the kernel set changes, avoiding missing paths after loading; retry verification when a missing or changed file appears.
+
+### Validation
+
+- Synthetic SPK tests cover file hashes, isolated preparation and deterministic priority; external DE440s and SAT441 exercise switching focus from Earth to Titan. Access tests cover mixed hosts, sensors and tracking targets.
+- Inspect the native Saturn view using external real kernels without a `--kernels` argument.
+
+### Limitations
+
+- The automatic catalog currently covers the planetary base and Mars, Jupiter and Saturn satellite kernels; other systems require verified data. Manually loaded kernels can override managed kernels, and scenario files do not yet pin kernel and constant provenance. Non-Earth access is not implemented.
+
 ## [0.1.40] - 2026-11-09
 
 ### Changes

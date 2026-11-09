@@ -276,6 +276,12 @@ impl Engine {
         self.kernels.len()
     }
 
+    /// Whether the same external file is already loaded, including a manually loaded kernel.
+    pub fn has_kernel_path(&self, path: &Path) -> bool {
+        let Ok(path) = path.canonicalize() else { return false };
+        self.kernels.iter().any(|kernel| kernel.path.canonicalize().ok().as_ref() == Some(&path))
+    }
+
     /// Snapshot file-backed kernels and the exact scenario epoch for sampling without holding the engine lock.
     pub fn prepare_body_trajectories(&self, host_id: &str) -> Result<BodyTrajectoryQuery, EngineError> {
         let scenario = self.require_scenario()?;
@@ -2358,6 +2364,14 @@ struct LoadedKernel {
     data: KernelData,
 }
 
+/// A bounded, hash-verified file-backed SPK prepared without locking an engine.
+pub struct VerifiedSpk {
+    path: PathBuf,
+    bytes: u64,
+    sha256: String,
+    spk: Spk,
+}
+
 impl LoadedKernel {
     fn kind(&self) -> &'static str {
         match self.data {
@@ -2464,6 +2478,60 @@ fn read_kernel_file(path: &Path) -> Result<LoadedKernel, EngineError> {
 }
 
 impl Engine {
+    /// Verify and parse the same open file. The file remains external and file-backed.
+    pub fn prepare_verified_spk(path: &Path, expected: &str) -> Result<VerifiedSpk, EngineError> {
+        if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(invalid_params("SPK SHA-256 must contain exactly 64 hexadecimal digits"));
+        }
+        let path = path.canonicalize().map_err(|error| SpiceError::Io(error.to_string()))?;
+        let mut file = std::fs::File::open(&path).map_err(|error| SpiceError::Io(error.to_string()))?;
+        let metadata = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?;
+        if !metadata.is_file() || metadata.len() > MAX_KERNEL_BYTES {
+            return Err(invalid_params("SPK is not a regular file or exceeds the size limit"));
+        }
+        let mut hasher = Sha256::new();
+        let mut remaining = metadata.len();
+        let mut buffer = [0u8; 65536];
+        while remaining > 0 {
+            let limit = usize::try_from(remaining.min(buffer.len() as u64)).map_err(|_| invalid_params("invalid SPK size"))?;
+            let read = file.read(&mut buffer[..limit]).map_err(|error| SpiceError::Io(error.to_string()))?;
+            if read == 0 {
+                return Err(invalid_params("SPK changed while verifying"));
+            }
+            hasher.update(&buffer[..read]);
+            remaining -= read as u64;
+        }
+        let mut extra = [0u8; 1];
+        if file.read(&mut extra).map_err(|error| SpiceError::Io(error.to_string()))? != 0 {
+            return Err(invalid_params("SPK changed while verifying"));
+        }
+        let sha256 = format!("{:x}", hasher.finalize());
+        if !sha256.eq_ignore_ascii_case(expected) {
+            return Err(invalid_params(format!("SPK SHA-256 mismatch: {}", path.display())));
+        }
+        let spk = Spk::from_file(file)?;
+        Ok(VerifiedSpk { path, bytes: metadata.len(), sha256, spk })
+    }
+
+    /// Install a prepared kernel once; a duplicate is not silently re-prioritized.
+    pub fn install_verified_spk(&mut self, prepared: VerifiedSpk) -> Result<(), EngineError> {
+        for kernel in &self.kernels {
+            if kernel.path.canonicalize().ok().as_ref() == Some(&prepared.path) {
+                return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
+            }
+        }
+        let insert_at = self
+            .kernels
+            .iter()
+            .position(|kernel| !matches!(kernel.data, KernelData::Spk(_)) || kernel.text_sha256.is_none() || kernel.path > prepared.path)
+            .unwrap_or(self.kernels.len());
+        self.kernels.insert(
+            insert_at,
+            LoadedKernel { path: prepared.path, bytes: prepared.bytes, text_sha256: Some(prepared.sha256), data: KernelData::Spk(prepared.spk) },
+        );
+        Ok(())
+    }
+
     /// Resolve PCK constants independently by variable, preserving their source.
     pub fn body_constants(&self, naif_id: i32) -> Result<BodyConstants, EngineError> {
         let radii_name = format!("BODY{naif_id}_RADII");
@@ -2615,6 +2683,9 @@ fn kernel_json(kernel: &LoadedKernel) -> Value {
         "bytes": kernel.bytes,
         "segments": kernel_segments(kernel),
     });
+    if let Some(sha256) = &kernel.text_sha256 {
+        entry["sha256"] = json!(sha256);
+    }
     if let KernelData::Meta(meta) = &kernel.data {
         let base = kernel.path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         entry["kernelPaths"] = json!(meta.kernel_paths);
@@ -4029,6 +4100,46 @@ mod tests {
         let outside = engine.execute("kernel.bodies", &json!({"et": 1000.0}));
         assert!(outside.is_err());
         assert!(outside.unwrap_err().to_string().contains("outside"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn verified_spk_preparation_is_isolated_and_rejects_changed_bytes() {
+        let dir = temp_dir();
+        let path = dir.join("verified.bsp");
+        let data = synthetic_spk();
+        std::fs::write(&path, &data).unwrap();
+        let expected = format!("{:x}", Sha256::digest(&data));
+        let mut engine = Engine::new();
+        assert!(Engine::prepare_verified_spk(&path, &"0".repeat(64)).is_err());
+        assert_eq!(engine.kernel_generation(), 0);
+        let prepared = Engine::prepare_verified_spk(&path, &expected).unwrap();
+        assert_eq!(engine.kernel_generation(), 0, "preparation must not mutate the engine");
+        engine.install_verified_spk(prepared).unwrap();
+        assert_eq!(engine.kernel_generation(), 1);
+        let list = engine.execute("kernel.list", &Value::Null).unwrap();
+        assert_eq!(list["kernels"][0]["sha256"], expected);
+        let state = engine.execute("kernel.state", &json!({"target":42,"center":0,"et":0.0})).unwrap();
+        assert!((state["x"].as_f64().unwrap() - 6950.0).abs() < 1.0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn verified_spk_order_is_independent_of_installation_order() {
+        let dir = temp_dir();
+        let data = synthetic_spk();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let first = dir.join("a.bsp");
+        let second = dir.join("b.bsp");
+        std::fs::write(&first, &data).unwrap();
+        std::fs::write(&second, &data).unwrap();
+        let mut engine = Engine::new();
+        engine.install_verified_spk(Engine::prepare_verified_spk(&second, &digest).unwrap()).unwrap();
+        engine.install_verified_spk(Engine::prepare_verified_spk(&first, &digest).unwrap()).unwrap();
+        let list = engine.execute("kernel.list", &Value::Null).unwrap();
+        assert!(list["kernels"][0]["path"].as_str().unwrap().ends_with("a.bsp"));
+        assert!(list["kernels"][1]["path"].as_str().unwrap().ends_with("b.bsp"));
+        assert_eq!(engine.kernel_generation(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

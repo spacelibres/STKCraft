@@ -29,7 +29,7 @@ foreach ($code in @('en', 'zh', 'de', 'es', 'fr', 'ja', 'ko', 'ru')) {
     if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "assets/i18n/$code.tsv") -PathType Leaf)) { throw "Missing language catalogue: $code" }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'assets/shaders/universe.wgsl') -PathType Leaf)) { throw 'Missing universe shader resource.' }
-foreach ($name in @('brand', 'icons', 'textures', 'user', 'i18n', 'shaders')) {
+foreach ($name in @('brand', 'icons', 'textures', 'user', 'i18n', 'shaders', 'naif')) {
     New-Item -ItemType Directory -Path (Join-Path $ResourceRoot $name) -Force | Out-Null
 }
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'assets/brand/albatross.png') -Destination (Join-Path $ResourceRoot 'brand') -Force
@@ -37,6 +37,7 @@ Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'assets/icons') -File | Copy-Ite
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates/render/assets/textures') -File | Where-Object { $_.Extension -in @('.jpg', '.png') } | Copy-Item -Destination (Join-Path $ResourceRoot 'textures') -Force
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'assets/i18n') -File -Filter '*.tsv' | Copy-Item -Destination (Join-Path $ResourceRoot 'i18n') -Force
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'assets/shaders/universe.wgsl') -Destination (Join-Path $ResourceRoot 'shaders') -Force
+Copy-Item -LiteralPath (Join-Path $RepoRoot 'assets/naif/kernels.tsv') -Destination (Join-Path $ResourceRoot 'naif') -Force
 $Galaxy = Join-Path $RepoRoot 'assets/user/milky_way.png'
 $LocalGalaxy = Join-Path $ResourceRoot 'user/milky_way.png'
 if (Test-Path -LiteralPath $Galaxy -PathType Leaf) {

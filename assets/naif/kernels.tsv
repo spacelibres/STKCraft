@@ -1,0 +1,5 @@
+# Group, external SPK filename, SHA-256; see docs/resource-loading.md for NASA sources.
+sun	de440s.bsp	c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2
+mars	mar099.bsp	9991e57b196bae1a096acc6e2afc6718102ee420d684695de0f0333064c046bc
+jupiter	jup365.bsp	dbf016c01ba4d022154838000cf3f06962cf958ddc503a366f7fe8f81495c5cb
+saturn	sat441.bsp	d7e444a9ba7a52b8f448ff0747030789524d2f0c1212e4e2bd7f5fc3c96444d5

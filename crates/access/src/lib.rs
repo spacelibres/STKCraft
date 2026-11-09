@@ -6,7 +6,7 @@
 
 use stkcraft_frames::{Frame, ecef_to_enu, ecef_to_geodetic, enu_to_ecef};
 use stkcraft_math::Vec3;
-use stkcraft_scenario::{Boresight, ObjectRef, Scenario, ScenarioError, SensorFov, StateResolver, resolve_checked};
+use stkcraft_scenario::{BodyId, Boresight, ObjectRef, Scenario, ScenarioError, SensorFov, StateResolver, resolve_checked};
 use thiserror::Error;
 
 const MAX_SAMPLES: u64 = 1_000_000;
@@ -24,6 +24,8 @@ pub enum AccessError {
     InvalidConstraint(&'static str),
     #[error("tracking target {0} is missing")]
     TrackingTargetMissing(String),
+    #[error("access unavailable for non-Earth host of object {0}: the current geometry uses Earth ECEF and ellipsoid")]
+    NonEarthHost(String),
     #[error("access request exceeds the sample limit")]
     TooManySamples,
     #[error(transparent)]
@@ -107,7 +109,10 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64, resolver: &StateResolv
                 elevation_mask_deg: parent.elevation_mask_deg,
             })
         }
-        ObjectRef::Satellite(_) => {
+        ObjectRef::Satellite(satellite) => {
+            if satellite.body != BodyId::Earth {
+                return Err(AccessError::NonEarthHost(name.to_string()));
+            }
             let state = resolve_checked(resolver, name, Frame::Ecef, minutes)?;
             let (lat, lon, _) = ecef_to_geodetic(state.position);
             Ok(Point {
@@ -120,6 +125,9 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64, resolver: &StateResolv
             })
         }
         ObjectRef::Facility(facility) => {
+            if facility.body != BodyId::Earth {
+                return Err(AccessError::NonEarthHost(name.to_string()));
+            }
             let state = resolve_checked(resolver, name, Frame::Ecef, minutes)?;
             let (lat, lon, _) = scenario.object_subpoint(name, minutes)?;
             Ok(Point {
@@ -132,6 +140,9 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64, resolver: &StateResolv
             })
         }
         ObjectRef::Target(target) => {
+            if target.body != BodyId::Earth {
+                return Err(AccessError::NonEarthHost(name.to_string()));
+            }
             let state = resolve_checked(resolver, name, Frame::Ecef, minutes)?;
             let (lat, lon, _) = scenario.object_subpoint(name, minutes)?;
             Ok(Point {
@@ -384,6 +395,7 @@ pub fn compute_access_with_resolver(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stkcraft_scenario::OrbitElements;
 
     const ISS: &str = "ISS (ZARYA)";
 
@@ -420,6 +432,42 @@ mod tests {
             tolerance_s: 0.5,
             constraints,
         }
+    }
+
+    #[test]
+    fn non_earth_hosts_are_rejected_even_if_resolver_returns_earth_frame() {
+        let mut scenario = facility_below_iss();
+        scenario.add_facility_on_body("MARS-BASE", BodyId::Mars, 0.0, 0.0, 0.0, None).unwrap();
+        scenario.add_target_on_body("MARS-TARGET", BodyId::Mars, 0.0, 0.0, 0.0, None).unwrap();
+        let elements = OrbitElements {
+            semi_major_axis_km: 4000.0,
+            eccentricity: 0.0,
+            inclination_deg: 0.0,
+            raan_deg: 0.0,
+            arg_perigee_deg: 0.0,
+            true_anomaly_deg: 0.0,
+        };
+        scenario.add_satellite_orbit("MARS-SAT", BodyId::Mars, Some(elements), None, None).unwrap();
+        scenario.add_sensor("MARS-SENSOR", "MARS-BASE", 5.0, 0.0, 0.0, None).unwrap();
+        scenario.add_sensor("MARS-SAT-SENSOR", "MARS-SAT", 5.0, 0.0, 0.0, None).unwrap();
+        // A resolver can return a valid-looking ECEF state even for another body's object.
+        let resolver = |_: &str, frame: Frame, minutes: f64| scenario.object_state(ISS, frame, minutes);
+        for (from, to) in [("MARS-BASE", "MARS-TARGET"), ("GS", "MARS-SAT"), ("MARS-SAT", "GS"), ("MARS-SENSOR", "GS"), ("GS", "MARS-SAT-SENSOR")] {
+            let error = compute_access_with_resolver(&scenario, &request(from, to, Vec::new()), &resolver).unwrap_err();
+            assert!(error.to_string().contains("non-Earth"), "{from} -> {to}: {error}");
+        }
+    }
+
+    #[test]
+    fn non_earth_tracking_target_is_rejected() {
+        let mut scenario = facility_below_iss();
+        scenario.add_target_on_body("MARS-TARGET", BodyId::Mars, 0.0, 0.0, 0.0, None).unwrap();
+        scenario
+            .add_sensor_with_fov("S", "GS", SensorFov::Cone { half_angle_deg: 10.0 }, Boresight::Tracking { target: "MARS-TARGET".into() }, None)
+            .unwrap();
+        let resolver = |_: &str, frame: Frame, minutes: f64| scenario.object_state(ISS, frame, minutes);
+        let error = compute_access_with_resolver(&scenario, &request("S", ISS, vec![AccessConstraint::Tracking]), &resolver).unwrap_err();
+        assert!(error.to_string().contains("non-Earth"), "{error}");
     }
 
     fn sensor_pointing_at(scenario: &Scenario, from: &str, target: &str) -> (f64, f64) {

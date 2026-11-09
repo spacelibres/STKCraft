@@ -85,6 +85,10 @@ impl TrajectoryCache {
         if self.generation != Some(generation) {
             self.batches.clear();
             self.generation = Some(generation);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.last_request = None;
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(worker) = &self.worker {
@@ -153,6 +157,9 @@ impl TrajectoryCache {
                     }
                     Err(error) => self.status = Some(format!("SPK trajectory: {error}")),
                 }
+            } else {
+                // A stale or out-of-range window must be retried even when the UI is otherwise idle.
+                ctx.request_repaint_after(std::time::Duration::from_secs(2));
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -197,5 +204,15 @@ mod tests {
         batch.trajectories[0].samples.insert(2, BodyTrajectorySample { et: 2.0, position_km: None });
         let gap = rebase(&batch, 3.0, &positions);
         assert!(gap.trajectories.is_empty(), "a cached gap must not be bridged");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn kernel_generation_change_clears_stale_sampling_throttle() {
+        let mut cache = TrajectoryCache { generation: Some(99), last_request: Some((vec!["saturn".into()], 0.0)), ..Default::default() };
+        let engine = stkcraft_engine::Engine::new();
+        let ctx = egui::Context::default();
+        cache.update(&engine, &[], 0.0, &HashMap::new(), &ctx);
+        assert!(cache.last_request.is_none(), "a changed kernel set must allow immediate resampling");
     }
 }

@@ -28,6 +28,9 @@ use stkcraft_scenario::{
 use stkcraft_time::{format_iso8601, format_julian_date, format_mjd, format_utc, format_utcg};
 
 mod fonts;
+mod managed_kernels;
+#[cfg(not(target_arch = "wasm32"))]
+pub use managed_kernels::load_focused_kernels;
 mod theme;
 mod trajectories;
 
@@ -630,6 +633,7 @@ pub struct StkApp {
     camera: Camera,
     universe: UniverseView,
     pending_focus: Option<String>,
+    pending_body_focus: Option<String>,
     applied_view: View,
     selected: Option<String>,
     frame_selected: bool,
@@ -740,6 +744,8 @@ pub struct StkApp {
     spice_error: Option<String>,
     spice_epoch: Option<f64>,
     trajectory_cache: trajectories::TrajectoryCache,
+    #[cfg(not(target_arch = "wasm32"))]
+    managed_kernels: Option<managed_kernels::ManagedKernels>,
     body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectories>,
     scenario_edit: Option<ScenarioEditDraft>,
     satellite_edit: Option<SatelliteEditDraft>,
@@ -755,6 +761,7 @@ impl StkApp {
             camera: Camera::default(),
             universe: UniverseView::default(),
             pending_focus: None,
+            pending_body_focus: None,
             applied_view: View::Globe,
             selected: None,
             frame_selected: false,
@@ -877,6 +884,8 @@ impl StkApp {
             spice_error: None,
             spice_epoch: None,
             trajectory_cache: trajectories::TrajectoryCache::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            managed_kernels: None,
             body_trajectories: Vec::new(),
             scenario_edit: None,
             satellite_edit: None,
@@ -1094,7 +1103,9 @@ impl StkApp {
         self.central_body = body;
         self.central_body_override = true;
         self.camera.reset();
-        if self.focus_universe(body.body_id()) {
+        let focused = self.focus_universe(body.body_id());
+        self.pending_body_focus = (!focused).then(|| body.body_id().to_string());
+        if focused {
             self.status = format!("Body: {} · camera focus", self.body_label(body));
         }
     }
@@ -1146,6 +1157,15 @@ impl StkApp {
     /// Navigate without changing scenario metadata or its time/propagation settings.
     pub fn set_focus(&mut self, id: &str) {
         self.run_command(&format!("view.focus.{}", id.to_ascii_lowercase()));
+    }
+
+    /// Configure the external NAIF directory; files are verified and loaded on demand.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_kernel_directory(&mut self, path: std::path::PathBuf) {
+        match managed_kernels::ManagedKernels::new(path) {
+            Ok(manager) => self.managed_kernels = Some(manager),
+            Err(error) => self.status = format!("Kernel catalog: {error}"),
+        }
     }
 
     fn reset_universe_camera(&mut self) {
@@ -1943,10 +1963,12 @@ impl StkApp {
             if let Some(body) = CentralBody::from_id(id) {
                 self.central_body = body;
             }
-            self.focus_universe(id);
+            let focused = self.focus_universe(id);
+            self.pending_body_focus = (!focused).then(|| id.to_string());
             return;
         }
         if matches!(id, "view.solar_system" | "view.solar_inner" | "view.galaxy") {
+            self.pending_body_focus = None;
             self.view = if id == "view.galaxy" { View::Galaxy } else { View::SolarSystem };
             self.applied_view = self.view;
             self.camera.reset();
@@ -3451,15 +3473,25 @@ impl StkApp {
     }
 
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let rect = ui.available_rect_before_wrap();
         if self.view == View::Orbit2d {
             self.draw_orbit2d_canvas(ui);
-            return;
-        }
-        if self.view != View::Map {
+        } else if self.view != View::Map {
             self.draw_universe_canvas(ui);
-            return;
+        } else {
+            self.draw_map_canvas(ui);
         }
-        self.draw_map_canvas(ui);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(status) = self.managed_kernels.as_ref().and_then(|manager| manager.status.as_ref()) {
+            ui.painter_at(rect).text(
+                rect.left_bottom() + egui::vec2(8.0, -8.0),
+                Align2::LEFT_BOTTOM,
+                status,
+                FontId::proportional(11.0),
+                Tokens::get().warn,
+            );
+        }
     }
 
     fn draw_orbit2d_canvas(&mut self, ui: &mut egui::Ui) {
@@ -4880,7 +4912,25 @@ impl StkApp {
             self.advance(dt);
             ui.ctx().request_repaint();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(manager) = &mut self.managed_kernels {
+            if let Ok(mut engine) = self.engine.lock() {
+                if engine.scenario.is_some() {
+                    let focus = if self.view == View::SolarSystem { "sun" } else { self.central_body.body_id() };
+                    manager.update(&mut engine, focus, ui.ctx());
+                }
+            }
+        }
         self.refresh_spice_positions();
+        if let Some(id) = self.pending_body_focus.clone() {
+            if self.spice_positions.contains_key(&id) && self.focus_universe(&id) {
+                self.pending_body_focus = None;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(status) = self.managed_kernels.as_ref().and_then(|manager| manager.status.as_ref()) {
+            self.spice_status = format!("{} · {}", self.spice_status, status);
+        }
         self.refresh_body_trajectories(ui.ctx());
         let wants_keyboard = ui.ctx().egui_wants_keyboard_input();
         let (ctrl, undo_key, redo_key, redo_shift_key, palette_key, save_key, open_key, new_key) = ui.ctx().input(|input| {
@@ -5308,7 +5358,14 @@ impl StkApp {
             self.ui_screenshot_start = Some(ctx.input(|input| input.time));
         }
         let elapsed = self.ui_screenshot_start.map(|start| ctx.input(|input| input.time) - start).unwrap_or(0.0);
-        if !self.ui_screenshot_requested && self.ui_screenshot_frames >= 3 && (!self.trajectory_cache.is_pending() || elapsed >= 15.0) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let kernel_loading = self.managed_kernels.as_ref().is_some_and(|manager| manager.is_pending());
+        #[cfg(target_arch = "wasm32")]
+        let kernel_loading = false;
+        if !self.ui_screenshot_requested
+            && self.ui_screenshot_frames >= 3
+            && ((!self.trajectory_cache.is_pending() && !kernel_loading) || elapsed >= 60.0)
+        {
             if let Some(path) = self.ui_screenshot.clone() {
                 self.ui_screenshot_requested = true;
                 let ctx_for_close = ctx.clone();
@@ -5418,6 +5475,15 @@ mod tests {
         let last = projections.last().unwrap();
         assert!((first.0 - last.0).abs() < 1e-6, "fixed-site horizontal projection moved");
         assert!((first.1 - last.1).abs() < 1e-6, "fixed-site vertical projection moved");
+    }
+
+    #[test]
+    fn focus_on_missing_satellite_waits_for_its_ephemeris() {
+        let mut app = StkApp::new(Arc::new(Mutex::new(engine_with_objects())));
+        app.set_focus("titan");
+        assert_eq!(app.pending_body_focus.as_deref(), Some("titan"));
+        app.set_focus("earth");
+        assert!(app.pending_body_focus.is_none(), "a new focus cancels the pending one");
     }
 
     #[test]

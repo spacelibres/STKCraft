@@ -68,6 +68,12 @@ pub fn load_language_catalog(code: &str) -> Result<String, TextureError> {
     load_native_text(&format!("i18n/{code}.tsv"))
 }
 
+/// Read the external, hash-pinned NAIF kernel catalog.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_kernel_catalog() -> Result<String, TextureError> {
+    load_native_text("naif/kernels.tsv")
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn load_native_text(relative: &str) -> Result<String, TextureError> {
     if let Some(root) = std::env::var_os("STKCRAFT_ASSETS_DIR") {
