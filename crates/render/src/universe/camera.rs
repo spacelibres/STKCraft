@@ -29,6 +29,10 @@ impl Camera3d {
     pub fn focus(&mut self, id: &str, world: &WorldSnapshot) -> Result<(), UniverseError> {
         let (_, radius) = world.focus(id)?;
         self.target = id.to_owned();
+        if id == "milky-way" {
+            self.yaw = 3.0 * std::f64::consts::FRAC_PI_2;
+            self.pitch = 1.15;
+        }
         self.distance_km = radius * 4.0;
         self.minimum_distance = world.body(id).map(|body| body.radii.x * 1.02).unwrap_or(1e-8);
         self.offset = Vec3::ZERO;

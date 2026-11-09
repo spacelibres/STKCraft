@@ -14,12 +14,12 @@ The original architecture called for a wgpu scene graph. The earlier implementat
 - Surface sites follow their host attitude; sensors inherit their parent's host and state. Kernel center overrides rebase local mission offsets and unresolved descendant centers.
 - WorldSnapshot, Camera3d, PreparedFrame and GpuRenderer serve both the window and native offscreen output. Finite geometry shares perspective projection, a floating origin, reverse depth and ray/ellipsoid picking.
 - Earth uses WGS84. Texture UVs, graticules and sites share geographical parameters; graticule samples follow mesh edges to avoid incompatible curvature approximations.
-- The galactic structure is distant LOD in the same local solar-system chart. Near-Earth calculations never acquire a light-year translation. Procedural arms are structural illustration, not a galactic dynamics model or stellar ephemeris; near views use a directional sky environment.
+- The galactic structure is distant LOD in the same local solar-system chart. Near-Earth calculations never acquire a light-year translation. The user-provided local `milky_way.png` is a world-space overview texture, not a galactic dynamics model or stellar ephemeris; near views use a directional sky environment.
 - UI handles presentation and navigation. Globe, SolarSystem and Galaxy are focus presets with analysis panels retained. Geographic maps keep their separate cartographic projection. Legacy software scene APIs remain for existing callers and historical regressions; application 3D paths and CLI/control PNG export use the unified pipeline.
 
 ## Data and dependencies
 
-Galactic overview scale follows the order of magnitude in [ESA's Guide to our galaxy](https://www.esa.int/Science_Exploration/Space_Science/Gaia/Guide_to_our_galaxy). The solar galactocentric distance uses 8178 pc from [GRAVITY 2019, A&A 625 L10](https://doi.org/10.1051/0004-6361/201935656). No external artwork or article text is copied; spiral shapes are not measured positions.
+Galactic overview scale follows the order of magnitude in [ESA's Guide to our galaxy](https://www.esa.int/Science_Exploration/Space_Science/Gaia/Guide_to_our_galaxy). The solar galactocentric distance uses 8178 pc from [GRAVITY 2019, A&A 625 L10](https://doi.org/10.1051/0004-6361/201935656). No external artwork or article text is copied; the image is illustrative, not a source of measured positions.
 
 wgpu 30 matches eframe 0.37; pollster 0.4 is native-only for offscreen waiting. MIT/Apache-2.0 options are selected, including permissive options of multiply licensed transitive dependencies. Optional features with only non-allowlisted licensing are not enabled. No new imagery or fonts are added.
 

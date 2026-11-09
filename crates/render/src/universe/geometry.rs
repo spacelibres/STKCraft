@@ -443,24 +443,17 @@ fn visible(world: &WorldSnapshot, view: &CameraView, p: Vec3, exclude: Option<&s
     true
 }
 fn galaxy(frame: &mut PreparedFrame, view: &CameraView) {
-    // Procedural structural overview. No sampled stars or spiral artwork are asserted to
-    // be ephemerides. Mission positions remain in the local solar-system chart.
-    frame.notes = vec!["Milky Way — schematic structure; solar-system placement approximate; not a galactic propagation model".into()];
-    let mut batch = DrawBatch { texture: None, vertices: Vec::new() };
-    for arm in 0..4 {
-        let mut prev = None;
-        for i in 0..=240 {
-            let f = f64::from(i) / 240.0;
-            let angle = f * std::f64::consts::TAU * 1.3 + f64::from(arm) * std::f64::consts::FRAC_PI_2;
-            let r = GALAXY_RADIUS * (0.08 + f * 0.92);
-            let p = super::world::galactic_center() + Vec3::new(r * angle.cos(), r * angle.sin(), 0.0);
-            if let Some(last) = prev {
-                line(&mut batch, view, last, p, [73, 119, 155], 3.0);
-            }
-            prev = Some(p);
-        }
+    // The user-supplied overview is a flat world-space texture. Its image pixels are
+    // illustrative; the mission hierarchy and solar-system chart remain independent.
+    frame.notes = vec!["Milky Way — supplied overview image (schematic); solar-system placement approximate".into()];
+    let center = super::world::galactic_center();
+    let mut image = DrawBatch { texture: Some("milky_way.png"), vertices: Vec::with_capacity(6) };
+    for (u, v) in [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0), (1.0, 0.0), (0.0, 0.0)] {
+        let position = center + Vec3::new((u - 0.5) * 2.0 * GALAXY_RADIUS, (0.5 - v) * 2.0 * GALAXY_RADIUS, 0.0);
+        image.vertices.push(Vertex { clip: view.clip(position), uv: [u as f32, v as f32], color: [1.0; 4], direction: [0.0; 3] });
     }
-    marker(&mut batch, view, super::world::galactic_center(), 10.0, [235, 192, 110]);
+    frame.batches.push(image);
+    let mut batch = DrawBatch { texture: None, vertices: Vec::new() };
     let solar = Vec3::ZERO;
     marker(&mut batch, view, solar, 5.0, [97, 197, 224]);
     if let Some((x, y, z)) = view.project(solar) {
@@ -503,6 +496,21 @@ mod tests {
     use super::*;
     use crate::SceneOptions;
     use stkcraft_scenario::Scenario;
+    #[test]
+    fn galaxy_uses_supplied_image_in_the_world_plane() {
+        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("milky-way", &world).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        let image = frame.batches.iter().find(|batch| batch.texture == Some("milky_way.png")).expect("user galaxy image");
+        assert_eq!(image.vertices.len(), 6, "one textured world plane replaces procedural spiral strokes");
+        assert!(image.vertices.iter().all(|vertex| vertex.color == [1.0; 4]));
+        assert!(frame.anchors.iter().any(|anchor| anchor.id == "solar-system"));
+        camera.orbit(45.0, 20.0);
+        let rotated = prepare(&world, &camera, 800, 600, None).unwrap();
+        let other = rotated.batches.iter().find(|batch| batch.texture == Some("milky_way.png")).unwrap();
+        assert_ne!(image.vertices[0].clip, other.vertices[0].clip);
+    }
     #[test]
     fn kernel_relative_spacecraft_composes_with_the_resolved_host() {
         let mut scenario = Scenario::sample();

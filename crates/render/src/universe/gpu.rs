@@ -156,8 +156,12 @@ impl GpuRenderer {
         if self.textures.contains_key(name) {
             return Ok(());
         }
-        let bytes = crate::textures::texture_bytes(name).ok_or_else(|| UniverseError::Invalid(format!("unknown embedded texture: {name}")))?;
-        let image = image::load_from_memory(bytes)?.to_rgba8();
+        let image = if name == "milky_way.png" {
+            load_user_galaxy()?
+        } else {
+            let bytes = crate::textures::texture_bytes(name).ok_or_else(|| UniverseError::Invalid(format!("unknown embedded texture: {name}")))?;
+            image::load_from_memory(bytes)?.to_rgba8()
+        };
         self.upload_texture(device, queue, name, image.width(), image.height(), image.as_raw())
     }
 
@@ -352,6 +356,49 @@ pub async fn render_offscreen(frame: &PreparedFrame, width: u32, height: u32, pa
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn load_user_galaxy() -> Result<image::RgbaImage, UniverseError> {
+    let mut candidates = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("milky_way.png"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors().skip(1).take(3) {
+            candidates.push(dir.join("milky_way.png"));
+        }
+    }
+    let path = candidates
+        .iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| UniverseError::Invalid("milky_way.png not found beside the application or in the project root".into()))?;
+    read_user_image(path)
+}
+#[cfg(target_arch = "wasm32")]
+fn load_user_galaxy() -> Result<image::RgbaImage, UniverseError> {
+    Err(UniverseError::Invalid("milky_way.png is a local user texture; not bundled into this browser build".into()))
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn read_user_image(path: &std::path::Path) -> Result<image::RgbaImage, UniverseError> {
+    use std::io::Read;
+    const MAX_BYTES: u64 = 16 * 1024 * 1024;
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > MAX_BYTES {
+        return Err(UniverseError::Invalid("galaxy texture exceeds 16 MiB".into()));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(UniverseError::Invalid("galaxy texture exceeds 16 MiB".into()));
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    Ok(reader.decode()?.to_rgba8())
+}
+
 fn validate_extent(width: u32, height: u32, max_dimension: u32) -> Result<(), UniverseError> {
     // Cap color + depth + readback allocations even on adapters allowing huge textures.
     if width == 0 || height == 0 || width > max_dimension || height > max_dimension || u64::from(width) * u64::from(height) > 16_777_216 {
@@ -363,6 +410,22 @@ fn validate_extent(width: u32, height: u32, max_dimension: u32) -> Result<(), Un
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn local_texture_preserves_rgba_and_rejects_oversized_input() {
+        let path = std::env::temp_dir().join(format!("stkcraft-local-texture-{}.png", std::process::id()));
+        let rgba = image::RgbaImage::from_raw(1, 1, vec![12, 34, 56, 78]).unwrap();
+        rgba.save(&path).unwrap();
+        assert_eq!(read_user_image(&path).unwrap().get_pixel(0, 0).0, [12, 34, 56, 78]);
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(16 * 1024 * 1024 + 1).unwrap();
+        drop(file);
+        assert!(read_user_image(&path).unwrap_err().to_string().contains("16 MiB"));
+        image::RgbaImage::new(4097, 1).save(&path).unwrap();
+        assert!(read_user_image(&path).is_err());
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn rejects_empty_oversized_and_excessive_render_targets() {

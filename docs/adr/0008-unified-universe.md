@@ -14,12 +14,12 @@
 - 地面站随属主 body-fixed 姿态旋转；传感器继承其 parent 的属主与状态。精确星历覆盖后，附属对象及未被覆盖的子天体按属主局部偏移重基准。
 - render::universe 的 WorldSnapshot、Camera3d、PreparedFrame、GpuRenderer 同时服务窗口和原生离屏导出。有限距离对象共用透视投影、浮动原点、反向深度和几何；拾取沿同一相机射线求椭球交点。
 - 地球采用 WGS84 椭球；贴图 UV、经纬网与地面站共用地理参数。经纬线的采样与球面网格边匹配，避免不同曲率近似产生深度闪烁。
-- 银河结构是同一局部太阳系坐标图中的远方 LOD；不会给近地任务状态叠加光年尺度平移。银河鸟瞰的旋臂为自绘结构示意，不提供银河动力学或恒星星历；近景天空是方向环境。
+- 银河结构是同一局部太阳系坐标图中的远方 LOD；不会给近地任务状态叠加光年尺度平移。银河鸟瞰使用用户提供的本地 `milky_way.png` 平面贴图，不提供银河动力学或恒星星历；近景天空是方向环境。
 - UI 只适配 GPU 目标和交互；Globe/SolarSystem/Galaxy 是聚焦预设，分析侧栏不因观察尺度消失。二维地图继续使用制图投影。旧软件 scene API 保留给既有调用者与历史回归，但应用的三维生产路径及 CLI/control PNG 已迁移。
 
 ## 数据及依赖
 
-银河示意尺度依据 [ESA Guide to our galaxy](https://www.esa.int/Science_Exploration/Space_Science/Gaia/Guide_to_our_galaxy) 的数量级；太阳到银心距离采用 [GRAVITY 2019, A&A 625 L10](https://doi.org/10.1051/0004-6361/201935656) 的 8178 pc。没有复制其图片、艺术素材或文章内容；旋臂不声称实测位置。
+银河示意尺度依据 [ESA Guide to our galaxy](https://www.esa.int/Science_Exploration/Space_Science/Gaia/Guide_to_our_galaxy) 的数量级；太阳到银心距离采用 [GRAVITY 2019, A&A 625 L10](https://doi.org/10.1051/0004-6361/201935656) 的 8178 pc。没有复制其图片、艺术素材或文章内容；贴图内的旋臂不声称实测位置。
 
 新增直接依赖 wgpu 30 与既有 eframe 0.37 保持一致，pollster 0.4 仅用于原生离屏等待，均选择 MIT/Apache-2.0 许可。可多重授权的传递依赖选择其 MIT 或 Apache-2.0 选项；不启用仅有 BSL/Zlib 等非白名单授权的可选依赖功能。没有新图像或字体资产。
 

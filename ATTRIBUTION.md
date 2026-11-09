@@ -45,3 +45,12 @@ These are not shipped assets, but they need a licence note all the same.
    came from a dependency or an archive).
 4. Never add an asset whose licence is outside the Craft allowlist (see `AGENTS.md`).
 5. Add the row in the same change that adds the file; `cargo xtask assets` enforces it.
+
+## Local user-supplied galaxy overview
+
+`milky_way.png` in the project root (or beside the native executable) is a user-supplied,
+read-only local texture. The owner authorized its use and redistribution in the development
+conversation; its original author, source and SPDX licence have not been supplied. It is
+therefore not copied into the embedded texture assets or committed as a redistributable
+project asset. The native renderer loads it locally with file-size, image-size and allocation
+limits and preserves the image colours and alpha. Browser builds do not receive the local file.
