@@ -222,6 +222,35 @@ mod tests {
     }
 
     #[test]
+    fn spice_time_trace_records_exact_input_and_numeric_output() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
+        crate::time_fixture::load(&mut engine);
+        let epoch = stkcraft_time::Epoch::from_tai_nanoseconds(37);
+        let et = engine.spice_et(epoch).unwrap();
+        let records = read_records(&dir);
+        let trace = records.iter().find(|record| record["event"] == "function.spice_et").unwrap();
+        assert_eq!(trace["fields"]["function"], "Engine::spice_et");
+        assert_eq!(trace["fields"]["input"]["epoch_tai"]["nanoseconds"], 37);
+        assert_eq!(trace["fields"]["output"]["et_tdb_s"].as_f64(), Some(et));
+        assert!(trace["fields"]["input"]["lsk_sha256"].is_string());
+    }
+
+    #[test]
+    fn spice_time_trace_records_missing_lsk_without_inventing_output() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
+        assert!(engine.spice_et(stkcraft_time::Epoch::default()).is_err());
+        let records = read_records(&dir);
+        let trace = records.iter().find(|record| record["event"] == "function.spice_et").unwrap();
+        assert!(trace["fields"]["input"]["lsk_sha256"].is_null());
+        assert!(trace["fields"]["output"]["et_tdb_s"].is_null());
+        assert!(trace["fields"]["output"]["error_class"].is_string());
+    }
+
+    #[test]
     fn severities_are_written_to_separate_directories() {
         let dir = directory();
         let log = Diagnostics::open_with_debug(&dir, true).unwrap();

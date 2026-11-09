@@ -250,6 +250,11 @@
     "summary": "STKCraft's mathematics has two layers: **runtime numerical implementations** (pure Rust, `stkcraft-mathlib`) and **formal specifications/proofs** (Lean 4 + [mathlib4](https://github.com/leanprover-com"
   },
   {
+    "title": "Function trace coverage plan",
+    "path": "docs/en/function-tracing-plan.md",
+    "summary": "> 2026-11-10 · In progress, not complete. The Function diagnostics rule in `AGENTS.md` is mandatory for new functions."
+  },
+  {
     "title": "STKCraft gap list",
     "path": "docs/en/gaps.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
@@ -358,6 +363,11 @@
     "title": "形式化方法：Lean 4 + mathlib4（Formal Methods）",
     "path": "docs/formal-methods.md",
     "summary": "STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-mathlib`）与**形式化规范/证明**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，`stkcraft-formal`）。mathlib4 是形式化数学库，不是数值库，也没有可被 Rust 直接调用的运行时—"
+  },
+  {
+    "title": "函数日志覆盖计划",
+    "path": "docs/function-tracing-plan.md",
+    "summary": "> 2026-11-10 · 实施中，尚未完成。`AGENTS.md` 中的 Function diagnostics rule 是新函数的强制规则。"
   },
   {
     "title": "STKCraft 缺口清单",

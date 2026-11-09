@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.54] - 2026-11-10
+
+### Changes
+
+- Require verifiable DEBUG input, output or error contracts for new and modified production functions in the rules, including units, provenance, redaction and const-function boundaries.
+- Trace TAI input, LSK digest and ET output or error category for `Engine::spice_et` in test mode.
+
+### Validation
+
+- Regression tests cover exact inputs and outputs using a synthetic LSK fixture and errors when no LSK is loaded.
+
+### Limitations
+
+- Project-wide function tracing and the automated coverage gate remain incomplete; many runtime functions are not covered. See the tracing coverage plan.
+
 ## [0.1.53] - 2026-11-10
 
 ### Changes

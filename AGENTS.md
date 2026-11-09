@@ -286,3 +286,10 @@ Never infer parity from native CI. Follow the active project plan before selecti
 - Don't add or change CI in a feature or fix PR. If the existing workflows can't build or test a
   change, link an existing craft-common-actions issue or PR, or open a new issue, or a PR only for
   a small fix that is safe for every app and does not increase CI time.
+
+## Function diagnostics rule
+
+- Every new or changed production function must have a DEBUG trace contract naming the function and recording its relevant inputs, result or error, with units, time scale, frame and source identity where applicable. Add a regression test that exercises success and failure when both are possible. Do not call this requirement satisfied by an unrelated high-level snapshot.
+- DEBUG is opt-in via `--debug-log`; normal operation retains INFO for significant object and node changes, WARN for recoverable issues, and ERROR for failures. Use the executable-relative `logs/debug`, `logs/info`, `logs/warn`, `logs/error` directories.
+- Do not log secrets, tokens, credentials, AI text, raw untrusted documents, or unrestricted paths. Explicitly whitelist useful numerical values, cap records and work, and keep logging failures from causing recursion or panics. Preserve WASM and dependency layering. Const functions and logger internals cannot perform ordinary runtime I/O: document and test a traced runtime call boundary instead; do not pretend those functions were individually traced.
+- Existing functions are not exempt: use the tracked coverage inventory and migration plan, and report uninstrumented functions honestly. Until an automated coverage gate is implemented, code review must verify this requirement; do not claim the gate exists.

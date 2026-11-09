@@ -500,7 +500,22 @@ impl Engine {
 
     /// ET is derived from the selected external LSK, never an implicit built-in approximation.
     pub fn spice_et(&self, epoch: Epoch) -> Result<f64, EngineError> {
-        Ok(self.kernel_time_model()?.model.et_from_epoch(epoch)?)
+        let (result, sha256) = match self.kernel_time_model() {
+            Ok(source) => (source.model.et_from_epoch(epoch).map_err(EngineError::from), Some(source.sha256)),
+            Err(error) => (Err(error), None),
+        };
+        if let Some(log) = &self.diagnostics {
+            log.record(
+                diagnostics::Level::Debug,
+                "function.spice_et",
+                json!({
+                    "function":"Engine::spice_et",
+                    "input":{"epoch_tai":epoch.parts().ok(), "lsk_sha256":sha256},
+                    "output":{"et_tdb_s":result.as_ref().ok(), "error_class":result.as_ref().err().map(error_class)}
+                }),
+            );
+        }
+        result
     }
 
     /// Whether the same external file is already loaded, including a manually loaded kernel.
