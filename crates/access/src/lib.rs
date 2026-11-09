@@ -125,7 +125,7 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64, resolver: &StateResolv
             Ok(Point {
                 position: state.position,
                 boresight: None,
-                lat_lon: Some((lat, lon)),
+                lat_lon: Some((lat.to_radians(), lon.to_radians())),
                 fov: None,
                 tracking: false,
                 elevation_mask_deg: Some(facility.elevation_mask_deg),
@@ -137,7 +137,7 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64, resolver: &StateResolv
             Ok(Point {
                 position: state.position,
                 boresight: None,
-                lat_lon: Some((lat, lon)),
+                lat_lon: Some((lat.to_radians(), lon.to_radians())),
                 fov: None,
                 tracking: false,
                 elevation_mask_deg: Some(target.elevation_mask_deg),
@@ -390,7 +390,7 @@ mod tests {
     fn facility_below_iss() -> Scenario {
         let mut scenario = Scenario::sample();
         let (lat, lon, _) = scenario.object_subpoint(ISS, 0.0).unwrap();
-        scenario.add_facility("GS", lat.to_degrees(), lon.to_degrees(), 0.0, None).unwrap();
+        scenario.add_facility("GS", lat, lon, 0.0, None).unwrap();
         scenario
     }
 
@@ -426,7 +426,7 @@ mod tests {
         let from_state = scenario.object_state(from, Frame::Ecef, 0.0).unwrap();
         let target_state = scenario.object_state(target, Frame::Ecef, 0.0).unwrap();
         let (lat, lon, _) = scenario.object_subpoint(from, 0.0).unwrap();
-        let enu = ecef_to_enu(target_state.position - from_state.position, lat, lon);
+        let enu = ecef_to_enu(target_state.position - from_state.position, lat.to_radians(), lon.to_radians());
         let az = enu.x.atan2(enu.y).to_degrees();
         let el = enu.z.atan2(enu.x.hypot(enu.y)).to_degrees();
         (az, el)
@@ -512,9 +512,9 @@ mod tests {
     fn elevation_mask_filters_access() {
         let mut low = facility_below_iss();
         let (lat, lon, _) = low.object_subpoint(ISS, 0.0).unwrap();
-        low.set_facility("GS", lat.to_degrees(), lon.to_degrees(), 0.0, 0.0, None).unwrap();
+        low.set_facility("GS", lat, lon, 0.0, 0.0, None).unwrap();
         let mut high = low.clone();
-        high.set_facility("GS", lat.to_degrees(), lon.to_degrees(), 0.0, 89.0, None).unwrap();
+        high.set_facility("GS", lat, lon, 0.0, 89.0, None).unwrap();
         let low_windows = compute_access(&low, &request("GS", ISS, Vec::new())).unwrap();
         let high_windows = compute_access(&high, &request("GS", ISS, Vec::new())).unwrap();
         let duration = |windows: &[AccessWindow]| windows.iter().map(|w| w.stop_minutes - w.start_minutes).sum::<f64>();

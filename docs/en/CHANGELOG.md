@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.31] - 2026-11-09
+
+### Changes
+
+- Replace invented sample ISS and GPS elements with CelesTrak historical TLE snapshots dated 2026-11-08, mark the epoch in scenario names, and require explicit orbital data when creating an Earth satellite.
+- Correct mixed degree/radian units in subpoints and access geometry: subpoints expose degrees and local-frame transforms consume radians.
+
+### Validation
+
+- Regression tests cover source data and scenario epoch, TLE checksums, rejection of empty input and interactive workflows; full `cargo xtask ci` and a versioned local build.
+
+### Limitations
+
+- SGP4 predicts from historical elements rather than live observations; demo ground stations, sensors and targets remain example configurations. Body parameters, solar-light accuracy and remaining illustrative displays remain under audit.
+
 ## [0.1.30] - 2026-11-09
 
 ### Changes

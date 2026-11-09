@@ -1531,7 +1531,7 @@ mod tests {
     fn access_link_is_drawn_inside_windows_only() {
         let scenario = Scenario::sample();
         let overlay =
-            AccessOverlay { from: "ISS (ZARYA)".to_string(), to: "GPS BIIR-2".to_string(), windows: vec![(0.0, 10.0)], color: [110, 220, 255] };
+            AccessOverlay { from: "ISS (ZARYA)".to_string(), to: "GPS BIIR-5".to_string(), windows: vec![(0.0, 10.0)], color: [110, 220, 255] };
         let map = test_map_with_access(&scenario, 5.0, 800, 400, Some(&overlay));
         assert!(map.labels.iter().any(|label| label.text == "ACCESS"));
         let inactive = test_map_with_access(&scenario, 20.0, 800, 400, Some(&overlay));
@@ -1580,7 +1580,7 @@ mod tests {
         assert!(map.labels.iter().any(|label| label.text == "Beijing"));
         let overlay = AccessOverlay {
             from: "ISS (ZARYA)".to_string(),
-            to: "GPS BIIR-2".to_string(),
+            to: "GPS BIIR-5".to_string(),
             windows: vec![(0.0, 10.0), (20.0, 30.0)],
             color: [110, 220, 255],
         };

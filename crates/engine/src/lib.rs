@@ -724,7 +724,7 @@ fn cmd_scenario_new(engine: &mut Engine, params: &Value) -> Result<Value, Engine
 
 fn cmd_scenario_demo(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
     let mut scenario = Scenario::sample();
-    scenario.name = "Demo Scenario".to_string();
+    scenario.name = "Demo Scenario (historical TLE: 2026-11-08)".to_string();
     let satellite = scenario
         .satellites
         .first()
@@ -3709,11 +3709,11 @@ mod tests {
     fn scenario_demo_adds_stations_target_sensor_and_access_settings() {
         let mut engine = sample_engine();
         let sample = engine.execute("scenario.info", &Value::Null).unwrap();
-        assert_eq!(sample.get("name").and_then(Value::as_str), Some("Sample Scenario"));
+        assert_eq!(sample.get("name").and_then(Value::as_str), Some("Sample Scenario (historical TLE: 2026-11-08)"));
         assert_eq!(sample.get("objectCount").and_then(Value::as_u64), Some(2));
 
         let demo = engine.execute("scenario.demo", &Value::Null).unwrap();
-        assert_eq!(demo.get("name").and_then(Value::as_str), Some("Demo Scenario"));
+        assert_eq!(demo.get("name").and_then(Value::as_str), Some("Demo Scenario (historical TLE: 2026-11-08)"));
         assert_eq!(demo.get("objectCount").and_then(Value::as_u64), Some(6));
         let names = demo.get("objects").and_then(Value::as_array).expect("objects");
         for name in ["ISS (ZARYA)", "Goldstone", "Madrid", "Target-A", "Goldstone Sensor"] {
@@ -3747,7 +3747,7 @@ mod tests {
         assert_eq!(access.get("stepSeconds").and_then(Value::as_f64), Some(30.0));
 
         let sample_again = engine.execute("scenario.sample", &Value::Null).unwrap();
-        assert_eq!(sample_again.get("name").and_then(Value::as_str), Some("Sample Scenario"));
+        assert_eq!(sample_again.get("name").and_then(Value::as_str), Some("Sample Scenario (historical TLE: 2026-11-08)"));
         assert_eq!(sample_again.get("objectCount").and_then(Value::as_u64), Some(2));
     }
 
@@ -4697,7 +4697,7 @@ mod m9_tests {
                 .any(|item| item.get("kind").and_then(Value::as_str) == Some("workbook"))
         );
         let info = engine.execute("scenario.info", &Value::Null).unwrap();
-        assert_eq!(info.get("name").and_then(Value::as_str), Some("Sample Scenario"));
+        assert_eq!(info.get("name").and_then(Value::as_str), Some("Sample Scenario (historical TLE: 2026-11-08)"));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -4732,7 +4732,7 @@ mod m9_tests {
         engine.execute("scenario.sample", &Value::Null).unwrap();
         assert!(engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string(), "import": true})).is_err());
         let info = engine.execute("scenario.info", &Value::Null).unwrap();
-        assert_eq!(info.get("name").and_then(Value::as_str), Some("Sample Scenario"));
+        assert_eq!(info.get("name").and_then(Value::as_str), Some("Sample Scenario (historical TLE: 2026-11-08)"));
         assert!(engine.execute("scenario.import.sc", &json!({"path": dir.join("missing").display().to_string()})).is_err());
         assert!(engine.execute("scenario.import.sc", &json!({})).is_err());
         let report = engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string()})).unwrap();

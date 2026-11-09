@@ -884,16 +884,18 @@ impl Scenario {
     }
 
     pub fn sample() -> Self {
-        let epoch = utc_date(2026, 1, 1).and_then(tai_from_utc).unwrap_or_default();
+        // Historical public GP elements retrieved from CelesTrak on 2026-11-09.
+        // They are an example at the listed epoch, not live satellite positions.
+        let epoch = utc_date(2026, 11, 8).and_then(tai_from_utc).unwrap_or_default();
         let iss = Tle::parse(
             "ISS (ZARYA)",
-            "1 25544U 98067A   26001.00000000  .00016717  00000-0  30000-3 0  9997",
-            "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12343",
+            "1 25544U 98067A   26312.17541007  .00012511  00000+0  23266-3 0  9990",
+            "2 25544  51.6320 307.5621 0007219   1.6306 358.4705 15.49256954594075",
         );
         let gps = Tle::parse(
-            "GPS BIIR-2",
-            "1 24876U 97035A   26001.00000000  .00000000  00000-0  00000-0 0  9990",
-            "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12342",
+            "GPS BIIR-5",
+            "1 26407U 00040A   26312.06320080  .00000016  00000+0  00000+0 0  9991",
+            "2 26407  54.8263 209.4537 0115269 305.0011 182.1874  2.00558916192833",
         );
         let mut satellites = Vec::new();
         if let Ok(tle) = iss {
@@ -922,7 +924,7 @@ impl Scenario {
         }
         let (policy_id, policy_version) = default_policy();
         Self {
-            name: "Sample Scenario".to_string(),
+            name: "Sample Scenario (historical TLE: 2026-11-08)".to_string(),
             epoch,
             start: epoch,
             stop: TaiSeconds(epoch.0 + 7.0 * 86_400.0),
@@ -1498,11 +1500,13 @@ impl Scenario {
         }
     }
     /// Geodetic subpoint (latitude, longitude, altitude km) at minutes after the epoch.
+    /// Geodetic latitude and longitude in degrees, and height in kilometres.
     pub fn object_subpoint(&self, name: &str, minutes: f64) -> Result<(f64, f64, f64), ScenarioError> {
         match self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))? {
             ObjectRef::Satellite(_) => {
                 let ecef = self.position_in_frame(name, Frame::Ecef, minutes)?;
-                Ok(stkcraft_frames::ecef_to_geodetic(ecef))
+                let (lat, lon, height) = stkcraft_frames::ecef_to_geodetic(ecef);
+                Ok((lat.to_degrees(), lon.to_degrees(), height))
             }
             ObjectRef::Facility(facility) => Ok((facility.lat_deg, facility.lon_deg, facility.height_km)),
             ObjectRef::Target(target) => Ok((target.lat_deg, target.lon_deg, target.height_km)),
@@ -2429,6 +2433,18 @@ mod tests {
     }
 
     #[test]
+    fn sample_real_satellites_use_documented_historical_tles_near_scenario_epoch() {
+        let scenario = Scenario::sample();
+        let iss = scenario.satellite("ISS (ZARYA)").unwrap();
+        let gps = scenario.satellite("GPS BIIR-5").unwrap();
+        assert!(iss.tle.line1.contains("26312.17541007"));
+        assert!(gps.tle.line1.contains("26312.06320080"));
+        assert!(gps.tle.line1.starts_with("1 26407"));
+        let expected = utc_date(2026, 11, 8).and_then(tai_from_utc).unwrap();
+        assert_eq!(scenario.epoch, expected);
+    }
+
+    #[test]
     fn object_tree_has_kinds_and_parents() {
         let scenario = sample_with_all();
         let objects = scenario.objects();
@@ -2625,7 +2641,7 @@ mod m2_tests {
         for satellite in &scenario.satellites {
             Tle::parse_strict(&satellite.name, &satellite.tle.line1, &satellite.tle.line2).unwrap();
             assert_eq!(satellite.tle.epoch_year, 2026);
-            assert_eq!(satellite.tle.epoch_day, 1.0);
+            assert!((312.0..313.0).contains(&satellite.tle.epoch_day));
         }
     }
 
@@ -2827,6 +2843,10 @@ mod m3_tests {
         let scenario = Scenario::sample();
         let name = scenario.satellites.first().map(|satellite| satellite.name.clone()).unwrap_or_default();
         let (lat, lon, alt) = scenario.object_subpoint(&name, 1.0).unwrap();
+        let ecef = scenario.position_in_frame(&name, Frame::Ecef, 1.0).unwrap();
+        let (expected_lat, expected_lon, _) = stkcraft_frames::ecef_to_geodetic(ecef);
+        assert!((lat - expected_lat.to_degrees()).abs() < 1e-10);
+        assert!((lon - expected_lon.to_degrees()).abs() < 1e-10);
         assert!((-90.0..=90.0).contains(&lat));
         assert!((-180.0..=180.0).contains(&lon));
         assert!(alt > 100.0 && alt < 10_000.0, "altitude {alt}");

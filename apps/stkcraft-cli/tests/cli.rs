@@ -613,7 +613,10 @@ fn mcp_initialize_lists_tools_and_bridges_commands() {
     let listed = tool_text(&responses[3]);
     assert_eq!(listed.get("count").and_then(Value::as_u64), Some(2));
     let access = tool_text(&responses[5]);
-    assert!(access.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "access output: {access}");
+    let windows = access.get("windows").and_then(Value::as_array).expect("access windows");
+    assert_eq!(access.get("count").and_then(Value::as_u64), Some(windows.len() as u64));
+    assert_eq!(access.get("from").and_then(Value::as_str), Some("GS"));
+    assert_eq!(access.get("to").and_then(Value::as_str), Some("ISS (ZARYA)"));
     let report = tool_text(&responses[6]);
     assert!(report.get("content").and_then(Value::as_str).unwrap_or_default().contains("name"));
     let kernels = tool_text(&responses[7]);
@@ -956,7 +959,7 @@ fn scenario_demo_script_and_sample_unchanged() {
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
     assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
     let demo: Value = serde_json::from_str(lines[0]).expect("demo info JSON");
-    assert_eq!(demo.get("name").and_then(Value::as_str), Some("Demo Scenario"));
+    assert_eq!(demo.get("name").and_then(Value::as_str), Some("Demo Scenario (historical TLE: 2026-11-08)"));
     assert_eq!(demo.get("objectCount").and_then(Value::as_u64), Some(6));
     let list: Value = serde_json::from_str(lines[1]).expect("object.list JSON");
     let names: Vec<&str> = list

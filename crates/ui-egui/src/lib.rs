@@ -837,8 +837,8 @@ impl CreateDialog {
             lat: 0.0,
             lon: 0.0,
             height: 0.0,
-            tle1: "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999".to_string(),
-            tle2: "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345".to_string(),
+            tle1: String::new(),
+            tle2: String::new(),
             parent: String::new(),
             half: 30.0,
             az: 0.0,
@@ -5993,8 +5993,17 @@ Orbit determination reference text",
         assert_eq!(Language::Ko.t("Save As"), "다른 이름으로 저장");
         assert_eq!(Language::Ru.t("Save As"), "Сохранить как");
         let dialog = CreateDialog::new(CreateKind::Satellite);
-        assert!(dialog.tle1.chars().count() > 60);
-        assert!(dialog.tle2.chars().count() > 60);
+        assert!(dialog.tle1.is_empty(), "a new satellite must not acquire invented orbital data");
+        assert!(dialog.tle2.is_empty(), "a new satellite must not acquire invented orbital data");
+    }
+
+    #[test]
+    fn new_earth_satellite_requires_an_explicit_tle() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        app.create_dialog = Some(CreateDialog { name: "NO-DATA".into(), ..CreateDialog::new(CreateKind::Satellite) });
+        app.apply_create_dialog();
+        assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NO-DATA").is_none());
     }
 
     #[test]
@@ -6284,8 +6293,14 @@ Orbit determination reference text",
         let path2 = dir.join("save-as.stkcraft");
         let shared = Arc::new(Mutex::new(engine_with_objects()));
         let mut app = StkApp::new(Arc::clone(&shared));
-        app.create_dialog =
-            Some(CreateDialog { kind: CreateKind::Satellite, name: "FLOW-SAT".to_string(), ..CreateDialog::new(CreateKind::Satellite) });
+        let tle = shared.lock().unwrap().scenario.as_ref().unwrap().satellites[0].tle.clone();
+        app.create_dialog = Some(CreateDialog {
+            kind: CreateKind::Satellite,
+            name: "FLOW-SAT".to_string(),
+            tle1: tle.line1,
+            tle2: tle.line2,
+            ..CreateDialog::new(CreateKind::Satellite)
+        });
         app.apply_create_dialog();
         assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_some());
         app.selected = Some("FLOW-SAT".to_string());
