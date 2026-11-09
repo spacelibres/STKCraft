@@ -24,7 +24,7 @@ Internal Rust computation values directly carry standard meanings using existing
 | RDM | 508.1-B-1 | re-entry data message | re-entry event | read | V0.1.0 |
 | PRM | 509.0-B-1 | pointing request message | pointing requests | read | V0.1.0 |
 | Time code | 301.0-B-4 | ASCII Time Code A/B | time-code/time-system mapping | read/write | V0.1.0 |
-| Green Books | 500.0-G-4, 500.1-G-2, 500.2-G-3 | NDM definitions, performance and overview | design reference | reference (C1) | throughout |
+| Green Books | 500.0-G-4, 500.1-G-2, 500.2-G-3 | Navigation definitions, Delta-DOR performance and message overview | design reference | reference (C1) | throughout |
 
 **Write-direction principle: write only fields we can guarantee.** Reads must map fully to the internal model or be explicitly rejected; writes only include fields that actually exist and never fabricate covariance, maneuvers, uncertainty or events. CDM, RDM and PRM are read-only in V0.1.0: their input depends on conjunction, re-entry and pointing analysis results, and writing would promise models we do not have; reading is field mapping and rejection paths, needs no analysis results, so it ships with the other NDM messages.
 
@@ -76,35 +76,35 @@ Engineering-format implementation and `.sc` import fidelity grades are in [file-
 
 ## Adoption matrix for 17 applicable standards
 
-The 17 rows correspond one-to-one with the applicable-standards table in [ccsds-standards.md](ccsds-standards.md#applicable-standards); titles, latest revisions and dates come from the same data source (PDF first-page heuristic extraction, kept as-is, some titles incomplete such as 500.1 and 505.0). Levels are the internal C0–C4 depth grading defined below. The version column lists only actions added or completed in that version; `—` means not involved. The "out of scope" column includes V0.3.0/V0.4.0 reference use and never-implemented items. **All read/write and read-only actions for the 8 NDM implementation standards (301.0, 502.0, 503.0, 504.0, 505.0, 508.0, 508.1, 509.0) are in V0.1.0; V0.2.0/V0.5.0/V0.6.0 "deepening/validation" adds no read/write actions.** Test methods are in [conformance test plan](#conformance-test-plan).
+The 17 rows correspond one-to-one with the applicable-standards table in [ccsds-standards.md](ccsds-standards.md#applicable-standards); bibliographic information was rechecked by the 2026-11-09 corpus audit. Local reading baselines are not official latest-edition claims; see the [guide](ccsds-library-guide.md) for purposes and edition roles. Levels are the internal C0–C4 depth grading defined below. The version column lists only actions added or completed in that version; `—` means not involved. The "out of scope" column includes V0.3.0/V0.4.0 reference use and never-implemented items. **All read/write and read-only actions for the 8 NDM implementation standards (301.0, 502.0, 503.0, 504.0, 505.0, 508.0, 508.1, 509.0) are in V0.1.0; V0.2.0/V0.5.0/V0.6.0 "deepening/validation" adds no read/write actions.** Test methods are in [conformance test plan](#conformance-test-plan).
 
 | Document | Title | Module | Direction | Level | V0.1.0 | V0.2.0 | V0.5.0 | V0.6.0 | Out of scope | Test method |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 301.0 | TIME CODE FORMATS | `time` + `formats::ccsds::timecode` | read/write | C2/C3 | read/write (including CGPM-2026 freeze table) | deepening/validation | — | — | — | synthetic time codes + historical leap second/2027 freeze boundary + round trip |
 | 500.0 | NAVIGATION DATA— DEFINITIONS AND CONVENTIONS | reference | reference | C1 | reference | reference | reference | reference | — | clause/term comparison review (no code) |
-| 500.1 | TECHNICAL CHARACTERISTICS AND PERFORMANCE | reference | reference | C1 | reference | reference | reference | reference | — | performance/capacity assumption review (no code) |
-| 500.2 | MESSAGES OVERVIEW | reference | reference | C1 | reference | reference | reference | reference | — | message-family mapping review (no code) |
+| 500.1 | DELTA-DOR— TECHNICAL CHARACTERISTICS AND PERFORMANCE | reference | reference | C1 | reference | reference | reference | reference | — | Delta-DOR characteristics/performance review (no code) |
+| 500.2 | NAVIGATION DATA MESSAGES OVERVIEW | reference | reference | C1 | reference | reference | reference | reference | — | message-family mapping review (no code) |
 | 502.0 | ORBIT DATA MESSAGES | `formats::ccsds::odm` | read/write | C3 | OPM/OMM/OEM/OCM full read/write | deepening/validation | — | — | — | synthetic OPM/OMM/OEM/OCM + round trip + independent parser |
 | 503.0 | TRACKING DATA MESSAGE | `formats::ccsds::tdm` | read/write | C3 | read/write | deepening/validation | — | — | — | synthetic TDM + round trip + independent parser |
 | 504.0 | ATTITUDE DATA MESSAGES | `formats::ccsds::adm` | read/write | C3 | read/write | deepening/validation | — | — | — | synthetic AEM/APM/ACM + round trip + independent parser |
-| 505.0 | FOR NAVIGATION DATA MESSAGES | `formats::ccsds::ndm_xml` | read/write | C2/C3 | read/write | deepening/validation | — | — | — | synthetic XML + depth/entity/negative samples + round trip |
+| 505.0 | XML SPECIFICATION FOR NAVIGATION DATA MESSAGES | `formats::ccsds::ndm_xml` | read/write | C2/C3 | read/write | deepening/validation | — | — | — | synthetic XML + depth/entity/negative samples + round trip |
 | 508.0 | CONJUNCTION DATA MESSAGE | `formats::ccsds::cdm` | read | C2 | read | deepening/validation | deepening (conjunction analysis) | — | — | synthetic CDM + field mapping + negative samples |
 | 508.1 | RE-ENTRY DATA MESSAGE | `formats::ccsds::rdm` | read | C2 | read | deepening/validation | — | deepening (re-entry analysis) | — | synthetic RDM + field mapping + negative samples |
 | 509.0 | POINTING REQUEST MESSAGE | `formats::ccsds::prm` | read | C2 | read | deepening/validation | — | deepening (pointing analysis) | — | synthetic PRM + field mapping + negative samples |
-| 661.0 | UNIT (XFDU) STRUCTURE AND CONSTRUCTION RULES | export/archive packaging reference | reference | C1 | — | evaluation (export/archive packaging) | — | — | no engineering model; does not replace `.stkcraft` | structure/packaging comparison review (no code) |
-| 401.0 | MODULATION SYSTEMS— EARTH STATIONS AND SPACECRAFT | RF/communications reference | reference | C1 | — | — | — | — | V0.4.0 reference; no read/write | terminology/model comparison review (no code) |
+| 661.0 | XML FORMATTED DATA UNIT (XFDU) STRUCTURE AND CONSTRUCTION RULES | export/archive packaging reference | reference | C1 | — | evaluation (export/archive packaging) | — | — | no engineering model; does not replace `.stkcraft` | structure/packaging comparison review (no code) |
+| 401.0 | RADIO FREQUENCY AND MODULATION SYSTEMS— PART 1 EARTH STATIONS AND SPACECRAFT | RF/communications reference | reference | C1 | — | — | — | — | V0.4.0 reference; no read/write | terminology/model comparison review (no code) |
 | 414.1 | PSEUDO-NOISE (PN) RANGING SYSTEMS | RF/communications reference | reference | C1 | — | — | — | — | V0.4.0 reference; no read/write | ranging-model comparison review (no code) |
-| 431.0 | MODULATION PROTOCOL | RF/communications reference | reference | C1 | — | — | — | — | V0.4.0 reference; no read/write | modulation-protocol terminology review (no code) |
-| 506.1 | DELTA-DOR RAW DATA EXCHANGE | OD reference | reference | C1 | — | — | reference | — | V0.5.0 reference; no read/write | observation-model comparison review (no code) |
-| 320.0 | CODE ASSIGNMENT CONTROL PROCEDURES | scenario metadata | reference | C1 | reference | reference | reference | reference | — | scenario-identifier field check (no code) |
+| 431.1 | VARIABLE CODED MODULATION PROTOCOL | RF/communications reference | reference | C1 | — | — | — | — | V0.4.0 reference; no read/write | modulation-protocol terminology review (no code) |
+| 506.1 | DELTA-DOR RAW DATA EXCHANGE FORMAT | OD reference | reference | C1 | — | — | reference | — | V0.5.0 reference; no read/write | observation-model comparison review (no code) |
+| 320.0 | CCSDS SPACECRAFT IDENTIFICATION FIELD CODE ASSIGNMENT CONTROL PROCEDURES | scenario metadata | reference | C1 | reference | reference | reference | reference | — | scenario-identifier field check (no code) |
 
 Table notes:
 
 - `C2/C3` means the same document reaches C2 for reading and C3 for writing, not a vague intermediate level; only 301.0 and 505.0 have `C2/C3`.
-- The 17 applicable standards have no C4 and no C0; C0 is used for the 227 document numbers outside this matrix (not adopted, indexed only).
+- The 17 applicable standards have no C4 and no C0; C0 is used for the 228 document numbers outside this matrix (not adopted, indexed only).
 - Direction "read" does not mean "parses all optional fields"; optional fields are read under C2 rules or explicitly recorded as "ignored", never silently dropped.
-- 500.1 and 505.0 titles are kept as in the data source; the former lacks a subject and the latter lacks "XML SPECIFICATION"; do not fill them in (see [ccsds-standards.md](ccsds-standards.md#244-document-number-table) notes).
-- 500.0, 500.1, 500.2 and 320.0 are C1 references producing no code; 401.0, 414.1, 431.0 reference V0.4.0 and 506.1 references V0.5.0, none entering NDM delivery promises.
+- The complete 500.1 title identifies Delta-DOR performance, not generic propagator performance; 505.0 now has its complete XML specification title. See the [catalog](ccsds-document-catalog.md) for purposes and review limits.
+- 500.0, 500.1, 500.2 and 320.0 are C1 references producing no code; 401.0, 414.1, 431.1 reference V0.4.0 and 506.1 references V0.5.0, none entering NDM delivery promises.
 - 661.0 (XFDU) is a data-unit packaging standard, not an engineering/project standard; only a V0.2.0 export/archive packaging candidate (C1), not V0.1.0, not a replacement for `.stkcraft`; see [CCSDS has no engineering/project standard](#ccsds-has-no-engineeringproject-standard).
 
 ## Conformance levels C0–C4
@@ -113,8 +113,8 @@ C0–C4 are STKCraft internal adoption-depth levels, **not CCSDS official certif
 
 | Level | Name | Code commitment | Minimum evidence | Currently applies |
 |---|---|---|---|---|
-| C0 | not adopted / indexed only | no code, no parse, no write; appears only in the index | none | the other 227 document numbers |
-| C1 | reference | design review, terminology/model comparison only; no file read/write | document number and clause citations; terminology/model mapping review record | 500.0, 500.1, 500.2, 320.0, 661.0, 401.0, 414.1, 431.0, 506.1 |
+| C0 | not adopted / indexed only | no code, no parse, no write; appears only in the index | none | the other 228 document numbers |
+| C1 | reference | design review, terminology/model comparison only; no file read/write | document number and clause citations; terminology/model mapping review record | 500.0, 500.1, 500.2, 320.0, 661.0, 401.0, 414.1, 431.1, 506.1 |
 | C2 | read-only | parse and map to the internal model; unknown/invalid input explicitly rejected; no write-back | minimum legal, full-field, boundary and negative samples; input limits; no panic | 508.0, 508.1, 509.0 (all V0.1.0); 301.0 and 505.0 read paths included in C3 |
 | C3 | read/write | bidirectional on top of C2; written files readable by independent parsers; field-by-field round trip | C2 evidence + round trip + independent parser + numerical consistency with internal model | 301.0, 502.0, 503.0, 504.0, 505.0 (all V0.1.0) |
 | C4 | full conformance | clause-by-clause mandatory and optional coverage, error handling, cross-version; third-party interop; release gate | clause matrix + third-party interop record + regression + release-gate evidence | none currently; upgrade needs owner scheduling |
@@ -215,6 +215,7 @@ Relation to file-dimension numbers: V0.1.0's "files and interoperability" dimens
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Linked complete corpus applicability research; corrected 431.1 and Delta-DOR identities/titles and the 228 remaining-number count; implementation scope unchanged |
 | 2026-11-09 | major | Require native Blue Book scientific exchange, include OCM and distinguish standard semantics from implementation; historical targets/project levels are not conformance evidence |
 | 2026-11-08 | major | Fifth round: 301.0-B-4 time codes and ADM/TDM time tags follow the CGPM-2026 freeze table — no leap seconds from 2027-05-20, TAI−UTC=37 s, historical leap seconds (including 2016-12-31 23:59:60) still parse; cites specific `leap-seconds.md` sections; adds field-level check (ASCII A/B 3.5.1 and Annex A 60/58 ranges, standard unrevised); tests and V0.1.0 gate synchronized; full-NDM V0.1.0 conclusion unchanged |
 | 2026-11-08 | major | Fourth round: added "CCSDS has no engineering/project standard" — NDM is a message standard, XFDU (661.0-B-1) only a V0.2.0 export/archive packaging candidate, `.stkcraft` remains native engineering format; applicable matrix adds 661.0 reference row (C1), C0/counts synchronized; files dimension target 40%; full-NDM V0.1.0 conclusion unchanged |

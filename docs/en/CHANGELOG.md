@@ -4,6 +4,26 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.45] - 2026-11-09
+
+### Changes
+
+- Audit hashes/text and review family scopes, purposes and project applicability for all 496 local CCSDS PDFs. Add bilingual analysis guides, a 245-number purpose catalog, a 255-number/color-series inventory and per-file CSV/JSON metadata.
+- Correct cover identities for 141.10, 356.0, 230.1, 431.1 and decimal draft issues. Separate historical notices, standalone corrections, translations, scans and unauthorized internal drafts; withdraw heuristic current-status claims.
+- Link the research map to architecture and adoption records, separating navigation content, mission services, links, device metadata, preservation and on-demand loading. Correct 500.1 to specialist Delta-DOR performance guidance.
+
+### Validation
+
+- Recheck all 496 original PDF SHA-256 values against the unchanged manifest. Verify 42,245 pages, 550,388,221 bytes, 245 numbers, 255 series, 19 functional groups, CSV/JSON coverage, reading pages and bilingual section counts.
+- `cargo xtask docs` passes with 50 English counterparts; `git diff --check` passes.
+
+- `cargo xtask ci` passes: formatting, Clippy, workspace tests, formula/knowledge checks, real WASM compilation, documentation, layers, assets and version history. External-kernel and specific GPU tests remained ignored. All 226 local links in the 10 owned documents were checked.
+
+### Limitations
+
+- Corpus review covers bibliography, scope and applicability; text extraction is not clause-by-clause reading/certification of all 42,245 pages. Two historical scans were not fully OCRed. The official all-publications page returned 429 and was not retried; exhaustive current-status verification remains open.
+- Derived research artifacts, documentation and version only; no original-standard modification/redistribution, runtime format, parser, scientific algorithm or approved scope change. English remains a draft pending human review; no data migration.
+
 ## [0.1.44] - 2026-11-09
 
 ### Changes

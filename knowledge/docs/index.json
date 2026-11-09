@@ -60,6 +60,16 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
   },
   {
+    "title": "CCSDS 全库逐系列用途目录",
+    "path": "docs/ccsds-document-catalog.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** corpus scope and applicability audit; not conformance certification"
+  },
+  {
+    "title": "CCSDS 全库分析与 STKCraft 采纳指南",
+    "path": "docs/ccsds-library-guide.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 完整本地库的书目、范围与适用性审计；核心导航条款另列。不是全库逐条符合性认证。英文镜像待人工审校。"
+  },
+  {
     "title": "CCSDS 采纳矩阵与一致性计划（CCSDS Adoption & Conformance）",
     "path": "docs/ccsds-parity.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
@@ -67,7 +77,7 @@
   {
     "title": "CCSDS 本地规范库索引（CCSDS Standards Library Index）",
     "path": "docs/ccsds-standards.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** read-only local snapshot; current official editions not exhaustively checked"
   },
   {
     "title": "STKCraft 命令行（CLI）",
@@ -185,6 +195,16 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
   },
   {
+    "title": "CCSDS document-family catalog",
+    "path": "docs/en/ccsds-document-catalog.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** corpus scope and applicability audit; not conformance certification"
+  },
+  {
+    "title": "CCSDS corpus analysis and STKCraft adoption guide",
+    "path": "docs/en/ccsds-library-guide.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** complete local-corpus bibliographic, scope and applicability audit; selected navigation clauses reviewe"
+  },
+  {
     "title": "CCSDS adoption matrix and conformance plan",
     "path": "docs/en/ccsds-parity.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
@@ -192,7 +212,7 @@
   {
     "title": "CCSDS local standards library index",
     "path": "docs/en/ccsds-standards.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** read-only local snapshot; current official editions not exhaustively checked"
   },
   {
     "title": "STKCraft command line (CLI)",

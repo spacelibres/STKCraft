@@ -23,6 +23,8 @@ NDM/XML 505.0-B-3, CDM 508.0-B-1, RDM 508.1-B-1, PRM 509.0-B-1, time codes 301.0
 alternatives are in [ADR 0002](../adr/0002-ccsds-first-and-spice-kernels.md); the standards-library index and
 adoption matrix are in [ccsds-standards.md](ccsds-standards.md) and [ccsds-parity.md](ccsds-parity.md).
 
+The complete corpus research map is in the [CCSDS guide](ccsds-library-guide.md) and [family catalog](ccsds-document-catalog.md): 496 PDFs map to 245 actual numbers and 255 number-color series. Scope review does not certify current editions or implementation conformance. Scientific messages, mission services, link protocols, metadata and preservation remain distinct layers; the research catalog does not expand approved delivery scope.
+
 ## Both frontends and a shared compute backend
 
 On 2026-11-09 the owner confirmed that Web and standalone clients must use the same compute-backend contract. Heavy computation leaves the frontend interaction thread; clients display and play back simulation results. The complete deployment, interface, NAIF, task and acceptance contract is in [Application runtime](runtime-and-data-services.md). This is the architectural direction, not evidence of an implemented remote service or complete browser application. The English additions remain a draft pending human review.

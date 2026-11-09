@@ -10,6 +10,8 @@ V0.1.0 在原有 C1–C10 之上增加 **C11 CCSDS 全面合规、C12 NAIF/SPICE
 
 外部数据交换遵循 **CCSDS-first**：NDM 族（ODM 502.0-B-3、ADM 504.0-B-2、TDM 503.0-B-2、NDM/XML 505.0-B-3、CDM 508.0-B-1、RDM 508.1-B-1、PRM 509.0-B-1、时间码 301.0-B-4）统一经 `formats::ccsds` 读写；NAIF/SPICE 内核经 `ephem::kernel` 自研读取。依据、许可与替代方案见 [ADR 0002](adr/0002-ccsds-first-and-spice-kernels.md)；规范库索引与采纳矩阵见 [ccsds-standards.md](ccsds-standards.md) 与 [ccsds-parity.md](ccsds-parity.md)。
 
+全库研究地图见[CCSDS 分析指南](ccsds-library-guide.md)与[逐系列用途目录](ccsds-document-catalog.md)：496 份 PDF 对应 245 个实际编号、255 个编号颜色系列。范围审查不证明现行性或实现符合性；科学消息、任务服务、链路协议、元数据和归档分层处理，不因资料齐备扩大交付承诺。
+
 ## 双端前端与统一计算后台
 
 用户于 2026-11-09 确认：Web 与独立程序必须调用同一计算后台契约，重计算离开前端交互线程，前端负责显示与仿真结果播放。完整的部署、接口、NAIF 数据、任务和验收合同见[主程序运行时设计](runtime-and-data-services.md)。这是当前架构方向，不是已实现远端服务或完整浏览器程序的声明。
