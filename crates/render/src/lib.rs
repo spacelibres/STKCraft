@@ -968,6 +968,22 @@ fn view_direction(direction: Vec3, camera: Camera) -> Vec3 {
     Vec3::new(x1, y2, z2)
 }
 
+fn push_visible_arc(scene: &mut Scene, points: Vec<(f32, f32, f32)>, color: [u8; 3], width: f32) {
+    let mut run: Vec<(f32, f32)> = Vec::new();
+    for (x, y, depth) in points {
+        if depth >= 0.0 {
+            run.push((x, y));
+        } else if run.len() > 1 {
+            scene.lines.push(Line { points: std::mem::take(&mut run), color, width });
+        } else {
+            run.clear();
+        }
+    }
+    if run.len() > 1 {
+        scene.lines.push(Line { points: run, color, width });
+    }
+}
+
 fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64, sun: Option<Vec3>, rotation: f64) {
     let (cx, cy, _) = project(Vec3::new(0.0, 0.0, 0.0), camera, width, height, scale);
     let radius = (scale * EARTH_RADIUS_KM * f64::from(camera.zoom)) as f32;
@@ -978,24 +994,6 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
     }
 
     if let Some(sun) = sun {
-        for lat_deg in (-80..=80).step_by(10) {
-            let lat = f64::from(lat_deg).to_radians();
-            let mut previous: Option<(Vec3, bool)> = None;
-            for lon_deg in (0..=360).step_by(10) {
-                let lon = f64::from(lon_deg).to_radians() + rotation;
-                let surface =
-                    Vec3::new(EARTH_RADIUS_KM * lat.cos() * lon.cos(), EARTH_RADIUS_KM * lat.cos() * lon.sin(), EARTH_RADIUS_KM * lat.sin());
-                let night = surface.normalized().is_some_and(|normal| normal.dot(sun) < 0.0);
-                if let Some((previous_point, previous_night)) = previous {
-                    if night && previous_night {
-                        let (ax, ay, _) = project(previous_point, camera, width, height, scale);
-                        let (bx, by, _) = project(surface, camera, width, height, scale);
-                        scene.lines.push(Line { points: vec![(ax, ay), (bx, by)], color: [24, 38, 52], width: 1.0 });
-                    }
-                }
-                previous = Some((surface, night));
-            }
-        }
         let reference = if sun.z.abs() < 0.9 { Vec3::new(0.0, 0.0, 1.0) } else { Vec3::new(1.0, 0.0, 0.0) };
         if let Some(u) = sun.cross(reference).normalized() {
             let v = match sun.cross(u).normalized() {
@@ -1006,10 +1004,10 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
             for i in 0..=180 {
                 let angle = std::f64::consts::TAU * f64::from(i) / 180.0;
                 let point = (u * angle.cos() + v * angle.sin()) * EARTH_RADIUS_KM;
-                let (x, y, _) = project(point, camera, width, height, scale);
-                points.push((x, y));
+                let (x, y, depth) = project(point, camera, width, height, scale);
+                points.push((x, y, depth));
             }
-            scene.lines.push(Line { points, color: [96, 148, 96], width: 1.6 });
+            push_visible_arc(scene, points, [96, 148, 96], 1.6);
         }
     }
 
@@ -1023,11 +1021,11 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
         for i in 0..=120 {
             let lon = std::f64::consts::TAU * f64::from(i) / 120.0 + rotation;
             let p = Vec3::new(EARTH_RADIUS_KM * lat.cos() * lon.cos(), EARTH_RADIUS_KM * lat.cos() * lon.sin(), EARTH_RADIUS_KM * lat.sin());
-            let (x, y, _) = project(p, camera, width, height, scale);
-            pts.push((x, y));
+            let (x, y, depth) = project(p, camera, width, height, scale);
+            pts.push((x, y, depth));
         }
         let (color, width_px) = if lat_deg == 0 { ([54, 132, 186], 1.6) } else { ([26, 62, 90], 1.0) };
-        scene.lines.push(Line { points: pts, color, width: width_px });
+        push_visible_arc(scene, pts, color, width_px);
     }
 
     // Meridians, every 30 degrees; the prime meridian is highlighted.
@@ -1040,11 +1038,11 @@ fn globe(scene: &mut Scene, camera: Camera, width: u32, height: u32, scale: f64,
         for i in 0..=90 {
             let lat = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * f64::from(i) / 90.0;
             let p = Vec3::new(EARTH_RADIUS_KM * lat.cos() * lon.cos(), EARTH_RADIUS_KM * lat.cos() * lon.sin(), EARTH_RADIUS_KM * lat.sin());
-            let (x, y, _) = project(p, camera, width, height, scale);
-            pts.push((x, y));
+            let (x, y, depth) = project(p, camera, width, height, scale);
+            pts.push((x, y, depth));
         }
         let (color, width_px) = if lon_deg == 0 { ([54, 132, 186], 1.4) } else { ([24, 55, 82], 1.0) };
-        scene.lines.push(Line { points: pts, color, width: width_px });
+        push_visible_arc(scene, pts, color, width_px);
     }
 
     if let Some(sun) = sun {
@@ -3225,7 +3223,7 @@ mod tests {
         let scenario = Scenario::sample();
         let scene = build_scene(&scenario, 0.0, 800, 600);
         assert!(scene.lines.iter().any(|line| line.color == [96, 148, 96]));
-        assert!(scene.lines.iter().any(|line| line.color == [24, 38, 52]));
+        assert!(scene.lines.iter().any(|line| line.color == [26, 62, 90]));
         let map = build_map(&scenario, 0.0, 800, 400);
         assert!(map.lines.iter().any(|line| line.color == [96, 148, 96]));
         assert!(map.points.len() > scenario.satellites.len() * 2);
