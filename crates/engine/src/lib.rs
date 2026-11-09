@@ -8,6 +8,7 @@ use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod diagnostics;
 mod knowledge;
 
 pub use knowledge::{KnowledgeCheckReport, KnowledgeWriteReport, check_knowledge_files, write_knowledge_files};
@@ -47,6 +48,14 @@ const MAX_UNDO: usize = 50;
 #[derive(Clone, Debug, Default)]
 pub struct SceneStates {
     pub body_positions: HashMap<String, stkcraft_math::Vec3>,
+}
+
+/// Identity used to reject results from an obsolete scenario or kernel set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SceneRevision {
+    scenario: stkcraft_scenario::ScenarioIdentity,
+    revision: u64,
+    kernel_generation: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +116,41 @@ pub enum EngineError {
     Knowledge(#[from] stkcraft_knowledge::KnowledgeError),
 }
 
+fn error_class(error: &EngineError) -> &'static str {
+    match error {
+        EngineError::UnknownCommand(_) => "unknown_command",
+        EngineError::InvalidParams(_) => "invalid_params",
+        EngineError::StaleKernelLoad => "stale_kernel_load",
+        EngineError::NoScenario => "no_scenario",
+        EngineError::NothingToUndo => "nothing_to_undo",
+        EngineError::NothingToRedo => "nothing_to_redo",
+        EngineError::Time(_) => "time",
+        EngineError::Scenario(_) => "scenario",
+        EngineError::Access(_) => "access",
+        EngineError::Report(_) => "report",
+        EngineError::StkSc(_) => "stk_import",
+        EngineError::Spice(SpiceError::Io(_)) => "kernel_io",
+        EngineError::Spice(SpiceError::Integrity(_)) => "kernel_integrity",
+        EngineError::Spice(SpiceError::Malformed(_)) => "kernel_malformed",
+        EngineError::Spice(SpiceError::Unsupported(_)) => "kernel_unsupported",
+        EngineError::Spice(SpiceError::OutOfRange) => "kernel_out_of_range",
+        EngineError::Spice(SpiceError::NoSegment { .. }) => "kernel_missing_segment",
+        EngineError::Standards(_) => "standards",
+        EngineError::Ai(_) => "ai",
+        EngineError::Knowledge(_) => "knowledge",
+    }
+}
+
+fn safe_error_details(error: &EngineError) -> Value {
+    match error {
+        EngineError::Spice(SpiceError::Integrity(reason) | SpiceError::Malformed(reason) | SpiceError::Unsupported(reason)) => {
+            json!({"reason":reason})
+        }
+        EngineError::Spice(SpiceError::NoSegment { target, center }) => json!({"target_naif_id":target,"center_naif_id":center}),
+        _ => Value::Null,
+    }
+}
+
 /// Provider selected for `ai.ask`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AiProvider {
@@ -151,6 +195,7 @@ pub struct Engine {
     ai_http_factory: Option<HttpProviderFactory>,
     knowledge: Option<stkcraft_knowledge::KnowledgePack>,
     hidden_objects: BTreeSet<String>,
+    diagnostics: Option<diagnostics::Diagnostics>,
 }
 
 /// One operation's immutable view of its externally verified GM bindings.
@@ -224,11 +269,51 @@ pub struct BodyTrajectoryQuery {
     pub epoch_et: f64,
     /// Monotonic while the engine only supports insertion of loaded kernels.
     pub kernel_generation: usize,
+    pub scenario_revision: u64,
     kernels: Vec<(String, Spk)>,
+    diagnostics: Option<diagnostics::Diagnostics>,
 }
 
 impl BodyTrajectoryQuery {
     pub fn sample(&self) -> Result<BodyTrajectories, EngineError> {
+        let result = self.sample_inner();
+        if let Some(log) = &self.diagnostics {
+            match &result {
+                Ok(batch) => {
+                    let tracks: Vec<_> = batch
+                        .trajectories
+                        .iter()
+                        .map(|track| {
+                            let hashes: Vec<_> = track
+                                .sources
+                                .iter()
+                                .filter_map(|path| self.kernels.iter().find(|(name, _)| name == path))
+                                .filter_map(|(_, spk)| spk.verified_sha256())
+                                .collect();
+                            json!({"body":track.body_id,"start_et":track.start_et,"stop_et":track.stop_et,
+                            "samples":track.samples.len(),"gaps":track.samples.iter().filter(|sample| sample.position_km.is_none()).count(),
+                            "source_sha256":hashes,"source_resolution":"trajectory aggregate; not per sample"})
+                        })
+                        .collect();
+                    let missing: Vec<_> = batch.unavailable.iter().map(|item| json!({"body":item.body_id,"reason":item.reason})).collect();
+                    log.record(
+                        "trajectory.sample",
+                        json!({"host":batch.host_id,"epoch_et_tdb":batch.epoch_et,
+                        "kernel_generation":self.kernel_generation,"scenario_revision":self.scenario_revision,"frame":"ICRF","origin":"host","units":"km",
+                        "tracks":tracks,"unavailable":missing}),
+                    );
+                }
+                Err(error) => log.record(
+                    "trajectory.error",
+                    json!({"host":self.host_id,"epoch_et_tdb":self.epoch_et,
+                    "kernel_generation":self.kernel_generation,"error_class":error_class(error),"details":safe_error_details(error)}),
+                ),
+            }
+        }
+        result
+    }
+
+    fn sample_inner(&self) -> Result<BodyTrajectories, EngineError> {
         const SAMPLES: usize = 129;
         const MAX_CHILDREN: usize = 256;
         const MAX_BOUNDARIES: usize = 200_000;
@@ -348,6 +433,14 @@ impl Engine {
         self.kernels.len()
     }
 
+    pub fn scene_revision(&self) -> Option<SceneRevision> {
+        self.scenario.as_ref().map(|scenario| SceneRevision {
+            scenario: scenario.identity(),
+            revision: self.scenario_revision,
+            kernel_generation: self.kernel_generation(),
+        })
+    }
+
     /// Whether the same external file is already loaded, including a manually loaded kernel.
     pub fn has_kernel_path(&self, path: &Path) -> bool {
         let Ok(path) = path.canonicalize() else { return false };
@@ -370,7 +463,14 @@ impl Engine {
                 kernels.push((kernel.path.display().to_string(), spk.clone()));
             }
         }
-        Ok(BodyTrajectoryQuery { host_id: host.id.to_string(), epoch_et, kernel_generation: self.kernels.len(), kernels })
+        Ok(BodyTrajectoryQuery {
+            host_id: host.id.to_string(),
+            epoch_et,
+            kernel_generation: self.kernels.len(),
+            scenario_revision: self.scenario_revision,
+            kernels,
+            diagnostics: self.diagnostics.clone(),
+        })
     }
 
     pub fn scene_body_trajectories(&self, host_id: &str) -> Result<BodyTrajectories, EngineError> {
@@ -455,6 +555,35 @@ impl Engine {
             ai_http_factory: None,
             knowledge: None,
             hidden_objects: BTreeSet::new(),
+            diagnostics: None,
+        }
+    }
+
+    pub fn set_diagnostics(&mut self, diagnostics: diagnostics::Diagnostics) {
+        self.diagnostics = Some(diagnostics);
+    }
+
+    /// Record only catalog identities and aggregate counts; never log project object names.
+    pub fn record_visualization(
+        &self,
+        view: &'static str,
+        focus: &'static str,
+        counts: [usize; 3],
+        notices: &[(&'static str, &'static str)],
+        note_count: usize,
+    ) {
+        if let Some(log) = &self.diagnostics {
+            let [bodies, objects, paths] = counts;
+            let signature =
+                format!("{view}:{focus}:{bodies}:{objects}:{paths}:{notices:?}:{note_count}:{}:{}", self.scenario_revision, self.kernel_generation());
+            let warnings: Vec<_> =
+                notices.iter().map(|(body, parent)| json!({"reason":"incompatible_analytic_body", "body":body, "kernel_parent":parent})).collect();
+            log.visualization(
+                signature,
+                json!({"view":view,"focus":focus,"epoch_tai_s":engine_tai(self).0,
+                "scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation(),
+                "bodies":bodies,"objects":objects,"paths":paths,"notices":warnings,"unstructured_note_count":note_count}),
+            );
         }
     }
 
@@ -465,6 +594,19 @@ impl Engine {
     /// Resolve the same kernel graph and epoch for UI, CLI and control-channel
     /// scenes. Spacecraft states are resolved through `mission_state` directly.
     pub fn scene_states(&self) -> Result<SceneStates, EngineError> {
+        let result = self.scene_states_inner();
+        if let Err(error) = &result {
+            if let Some(log) = &self.diagnostics {
+                log.record(
+                    "scene.error",
+                    json!({"error_class":error_class(error), "details":safe_error_details(error), "kernel_generation":self.kernel_generation()}),
+                );
+            }
+        }
+        result
+    }
+
+    fn scene_states_inner(&self) -> Result<SceneStates, EngineError> {
         let scenario = self.require_scenario()?;
         let tai = TaiSeconds(scenario.epoch.0 + self.minutes * 60.0);
         let et = stkcraft_ephem::spice::et_from_tai(tai)?;
@@ -492,11 +634,40 @@ impl Engine {
                 }
             }
         }
+        if let Some(log) = &self.diagnostics {
+            let mut available: Vec<_> = states.body_positions.keys().cloned().collect();
+            available.sort();
+            let missing: Vec<_> =
+                stkcraft_ephem::BodyCatalog::all().iter().filter(|body| !states.body_positions.contains_key(body.id)).map(|body| body.id).collect();
+            let kernels: Vec<_> = self
+                .kernels
+                .iter()
+                .map(|kernel| {
+                    json!({"kind":kernel.kind(),"sha256":kernel.text_sha256,
+                "origin": match kernel.origin { KernelLoadOrigin::Manual => "user-supplied", KernelLoadOrigin::Managed => "managed-catalog" }})
+                })
+                .collect();
+            let signature = format!("{}:{}:{available:?}", self.scenario_revision, self.kernel_generation());
+            log.scene(
+                signature,
+                json!({"epoch_tai_s":tai.0,"epoch_et_tdb":et,"frame":"ICRF","origin":"earth",
+                "units":"km","time_model":"single-sine TDB approximation; accuracy unverified","scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation(),
+                "kernels":kernels,"available_bodies":available,"no_kernel_state":missing}),
+            );
+        }
         Ok(states)
     }
 
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, EngineError> {
-        let spec = self.commands.iter().find(|command| command.id == id).cloned().ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+        let Some(spec) = self.commands.iter().find(|command| command.id == id).cloned() else {
+            if let Some(log) = &self.diagnostics {
+                log.record("command.finish", json!({"command":"unknown","result":"error","error_class":"unknown_command"}));
+            }
+            return Err(EngineError::UnknownCommand(id.to_string()));
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        #[allow(clippy::disallowed_methods)]
+        let started = std::time::Instant::now();
         let resets_history = matches!(id, "scenario.new" | "scenario.sample" | "scenario.demo" | "scenario.load");
         let snapshot = if is_history_mutation(id) { self.scenario.clone() } else { None };
         let result = (spec.run)(self, params);
@@ -517,6 +688,18 @@ impl Engine {
         if result.is_ok() {
             let names: BTreeSet<String> = self.scenario.as_ref().map(|scenario| scenario.object_names().into_iter().collect()).unwrap_or_default();
             self.hidden_objects.retain(|name| names.contains(name));
+        }
+        if let Some(log) = &self.diagnostics {
+            #[cfg(not(target_arch = "wasm32"))]
+            let elapsed_ms = Some(started.elapsed().as_millis());
+            #[cfg(target_arch = "wasm32")]
+            let elapsed_ms: Option<u128> = None;
+            log.record(
+                "command.finish",
+                json!({"command":spec.id,"result":if result.is_ok() { "ok" } else { "error" },
+                "error_class":result.as_ref().err().map(error_class),"details":result.as_ref().err().map(safe_error_details),"elapsed_ms":elapsed_ms,
+                "scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation()}),
+            );
         }
         result
     }

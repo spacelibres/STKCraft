@@ -71,7 +71,7 @@ P1 要建立的单一状态服务是目标设计，当前代码尚未全部迁�
 |---|---|---|---|
 | P0a 版本与文档治理（0.1.6） | `xtask/src/versioning.rs`、版本文档、CHANGELOG、根入口和本规划 | 升版是真实操作；缺记录/错误参数/回退/溢出/锁刷新失败有回归；中英记录版本和日期一致；当前状态不再互相矛盾 | 所有后续提交遵守这套迭代规则 |
 | P0b 可执行验收与依赖倒置 | `xtask/src/main.rs`、engine/ai 装配、workspace manifests | 全部 workspace/target/build/dev 依赖按合同检查；故意反向依赖必失败；engine 不再依赖 L4 provider 实现；WASM/skills/parity 有真实检查或明确不可用门 | P1 状态迁移；中期版本评审 |
-| P1a 身份与属主 | ephem catalog/bodies/universe、scenario、formats 兼容迁移 | ID 唯一、层级无环、属主/焦点/原点分离；旧项目往返保持数值与属主；不支持能力明确拒绝 | P1b 与飞船多天体任务 |
+| P1a 身份与属主 | ephem catalog/bodies/universe、scenario、formats | ID 唯一、层级无环、属主/焦点/原点分离；旧 schema 明确拒绝且原文件不变；不支持能力明确拒绝 | P1b 与飞船多天体任务 |
 | P1b 状态服务 | engine 状态入口、scenario 传播、render WorldSnapshot、access/report | 同一对象/TAI/frame/origin 的 CLI、control、GUI/PNG、报告、访问输入相同；内核覆盖/失效、解析回退规则、自然卫星属主链有独立数值测试 | P2 清理与规划计算 |
 | P2 命令与显示收口 | engine 命令域、UI 面板、知识包、legacy render 调用者 | 同命令多入口结果一致；2D 行为保留后移除旧 3D 生产调用；缩放/旋转不改变任务数据；GPU 与 PNG 实测验证 | 对外稳定工作流 |
 | P3 卫星/飞船规划闭环 | 轨道初值、任务段、机动和约束、保存/重放/报告 | 从建模到传播、约束、轨迹显示、保存重开、导出形成同一可复现流程；先有参考案例再扩大模型 | 下一轮能力范围 |

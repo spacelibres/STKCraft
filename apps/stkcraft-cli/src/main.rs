@@ -972,6 +972,11 @@ fn mcp() -> Result<()> {
 
 fn configured_engine() -> Engine {
     let mut engine = Engine::new();
+    let log_dir = stkcraft_engine::diagnostics::Diagnostics::default_directory();
+    match stkcraft_engine::diagnostics::Diagnostics::open(&log_dir) {
+        Ok(diagnostics) => engine.set_diagnostics(diagnostics),
+        Err(error) => eprintln!("STKCraft diagnostic log unavailable: {error}"),
+    }
     engine.set_ai_http_factory(stkcraft_ai::http_provider);
     engine
 }

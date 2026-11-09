@@ -3760,6 +3760,27 @@ impl StkApp {
                 &|body, minutes| scenario.body_origin_icrf(body, minutes),
             )
         }?;
+        let notices: Vec<_> = result
+            .notices
+            .iter()
+            .map(|notice| match notice {
+                stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id } => (*body_id, *kernel_parent_id),
+            })
+            .collect();
+        let view = match self.view {
+            View::SolarSystem => "solar-system",
+            View::Globe => "globe",
+            View::Orbit2d => "orbit-2d",
+            View::Map => "map",
+            View::Galaxy => "galaxy",
+        };
+        engine.record_visualization(
+            view,
+            self.central_body.body_id(),
+            [result.bodies.len(), result.objects.len(), result.paths.len()],
+            &notices,
+            result.notes.len(),
+        );
         Ok(result)
     }
 

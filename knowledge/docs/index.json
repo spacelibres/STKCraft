@@ -95,6 +95,11 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Scope:** architecture, roadmap, persistence, AI boundaries and verification"
   },
   {
+    "title": "运行诊断记录",
+    "path": "docs/diagnostics.md",
+    "summary": "原生桌面程序和 CLI 将结构化 JSON Lines 写到本机日志目录。Windows 默认位置是 `%LOCALAPPDATA%/STKCraft/logs`；Linux 和其他系统依次使用 `XDG_STATE_HOME/stkcraft/logs`、`~/.local/state/stkcraft/logs`。可用 `STKCRAFT_LOG_DIR` 指定目录。桌面程序无法创建日志时启动"
+  },
+  {
     "title": "文档语言与正式版本（Documentation）",
     "path": "docs/documentation.md",
     "summary": "STKCraft 的文档分两套：**中文工作文档**给项目 owner、中文评审与 agent 使用，放在仓库根的 `docs/`；**英文正式文档**在 `docs/en/` 按同名文件一一镜像，用于公开提交与发布。两套文档语义一致、结构一致，但英文不是中文的逐字机器翻译——**机器翻译只能当草稿，必须经人工审校才能发布**。"
@@ -218,6 +223,11 @@
     "title": "Design and roadmap review: foundation consistency",
     "path": "docs/en/design-review.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Scope:** architecture, roadmap, persistence, AI boundaries and verification"
+  },
+  {
+    "title": "Runtime diagnostics",
+    "path": "docs/en/diagnostics.md",
+    "summary": "The native desktop app and CLI write local JSON Lines records. On Windows the default is `%LOCALAPPDATA%/STKCraft/logs`; elsewhere the directory is `XDG_STATE_HOME/stkcraft/logs` or `~/.local/state/st"
   },
   {
     "title": "STKCraft roadmap",

@@ -45,14 +45,14 @@ fn rebase(batch: &BodyTrajectories, epoch_et: f64, positions: &HashMap<String, V
 
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
-    generation: usize,
+    revision: Option<stkcraft_engine::SceneRevision>,
     receiver: std::sync::mpsc::Receiver<Result<Vec<BodyTrajectories>, String>>,
 }
 
 /// One bounded background worker; stale kernel generations are never reused.
 #[derive(Default)]
 pub struct TrajectoryCache {
-    generation: Option<usize>,
+    revision: Option<stkcraft_engine::SceneRevision>,
     batches: HashMap<String, BodyTrajectories>,
     #[cfg(not(target_arch = "wasm32"))]
     worker: Option<Worker>,
@@ -81,10 +81,10 @@ impl TrajectoryCache {
         positions: &HashMap<String, Vec3>,
         ctx: &egui::Context,
     ) -> Vec<BodyTrajectories> {
-        let generation = engine.kernel_generation();
-        if self.generation != Some(generation) {
+        let revision = engine.scene_revision();
+        if self.revision != revision {
             self.batches.clear();
-            self.generation = Some(generation);
+            self.revision = revision.clone();
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.last_request = None;
@@ -94,10 +94,10 @@ impl TrajectoryCache {
         if let Some(worker) = &self.worker {
             match worker.receiver.try_recv() {
                 Ok(result) => {
-                    let worker_generation = worker.generation;
+                    let worker_revision = worker.revision.clone();
                     self.worker = None;
                     match result {
-                        Ok(batches) if worker_generation == generation => {
+                        Ok(batches) if worker_revision == revision => {
                             for batch in batches {
                                 self.batches.insert(batch.host_id.clone(), batch);
                             }
@@ -148,7 +148,7 @@ impl TrajectoryCache {
                             repaint.request_repaint();
                         }) {
                             Ok(_) => {
-                                self.worker = Some(Worker { generation, receiver });
+                                self.worker = Some(Worker { revision, receiver });
                                 self.last_request = Some((missing, now));
                                 self.status = Some("SPK trajectories: sampling".into());
                             }
@@ -209,8 +209,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn kernel_generation_change_clears_stale_sampling_throttle() {
-        let mut cache = TrajectoryCache { generation: Some(99), last_request: Some((vec!["saturn".into()], 0.0)), ..Default::default() };
-        let engine = stkcraft_engine::Engine::new();
+        let mut engine = stkcraft_engine::Engine::new();
+        engine.execute("scenario.sample", &serde_json::Value::Null).unwrap();
+        let mut cache = TrajectoryCache { revision: engine.scene_revision(), last_request: Some((vec!["saturn".into()], 0.0)), ..Default::default() };
+        engine.execute("scenario.sample", &serde_json::Value::Null).unwrap();
         let ctx = egui::Context::default();
         cache.update(&engine, &[], 0.0, &HashMap::new(), &ctx);
         assert!(cache.last_request.is_none(), "a changed kernel set must allow immediate resampling");

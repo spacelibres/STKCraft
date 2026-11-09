@@ -68,7 +68,7 @@ Progress fragments are parallel work inputs, not substitutes for version changel
 
 Publication remains human-approved. Main uses PRs; release branches, signing/notarization, checksums and artifacts follow [releasing.md](releasing.md). Unimplemented shared release automation remains a target. External release notes summarize verified changelogs, merged PRs and measured parity deltas with human review; never publish unreviewed translation or unverified prose.
 
-Project schemaVersion is independent: increment only for format changes, with old-file migrations, rejection of too-new schemas and preservation of originals on failure. PATCH does not inherently establish compatibility; record interface/file/unit/numerical changes explicitly. Formula/knowledge/skill versions retain their provenance and drift requirements; product increments do not replace checks.
+Project schemaVersion is independent: increment only for format changes; as requested by the owner, reject old and too-new schemas, preserve originals on failure, and test these cases. PATCH does not inherently establish compatibility; record interface/file/unit/numerical changes explicitly. Formula/knowledge/skill versions retain their provenance and drift requirements; product increments do not replace checks.
 
 ## Retained release and identity contracts
 

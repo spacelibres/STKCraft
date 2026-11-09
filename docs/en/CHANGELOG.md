@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.49] - 2026-11-10
+
+### Changes
+
+- Add local structured desktop and CLI diagnostics for command results, kernel identities, body states, trajectory sampling and unavailable scene content, without command parameters, paths, secrets or project object names.
+- Guard background trajectory caches and control screenshots with scenario identity, revision and kernel generation so replacing a scenario at the same epoch does not reuse stale results. Correct conflicting old-project compatibility requirements in the plan.
+
+### Validation
+
+- Engine regression tests cover parameter privacy, rotation and scenario replacement at the same epoch; UI cache coverage checks retry-throttle invalidation after replacement.
+
+### Limitations
+
+- Natural-satellite source identities are aggregated across each track, not proven per sample. Diagnostics do not yet cover every background load, render, WASM, illumination and crash path. Old sessions are not removed automatically. Unified coordinate scaling, numerical certification and accurate solar illumination remain incomplete.
+
 ## [0.1.48] - 2026-11-10
 
 ### Changes
