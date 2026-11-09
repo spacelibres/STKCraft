@@ -19,4 +19,10 @@
 - [x] Rebase position and velocity using a valid host kernel state, keep analytic fallback for a missing segment, and reject a malformed selected host state.
 - [x] Verify the full workspace. Commit after the final documentation and diff checks; the rendering implementation, indirect catalog hosts, other origins and complete provenance remain outstanding.
 
+## Next deliverable: 3D scene consumers
+
+- [x] Feed the 3D scene engine object and host states at each sample epoch in GUI, CLI and control PNG paths.
+- [x] Reject frame, host and displayed-host mismatches; avoid bridging missing trajectory samples. Compare multiple epochs and inspect an offscreen image.
+- [x] Run the full workspace gate; commit after the final documentation and diff checks. Retain outstanding 2D/legacy, indirect hosts, SPK tracks and provenance work.
+
 The remaining P1/P2/P3 work follows the acceptance requirements in `docs/project-plan.md`; completing these deliverables does not claim those stages are complete.

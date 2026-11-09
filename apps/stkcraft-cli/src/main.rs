@@ -264,7 +264,13 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
     let states = engine.scene_states()?;
     let options = SceneOptions { body_positions: states.body_positions, object_offsets: states.object_offsets, ..SceneOptions::new() };
     let scenario = engine.scenario.as_ref().context("no sample scenario")?;
-    let world = WorldSnapshot::build(scenario, 0.0, &options)?;
+    let world = WorldSnapshot::build_with_resolvers(
+        scenario,
+        0.0,
+        &options,
+        &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+        &|body, minutes| engine.mission_host_position(body, minutes),
+    )?;
     universe::render_png(&world, &Camera3d::default(), width, height, None, out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("wrote {}", out.display());
     Ok(())

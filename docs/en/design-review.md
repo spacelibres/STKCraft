@@ -52,7 +52,7 @@ Full `cargo xtask ci`: 550 passed, 7 ignored, with real WASM, generated knowledg
 
 Remaining business migrations are explicit:
 
-1. G05: In 0.1.9 SPK satellite states, tracks, sensors, access and reports share the kernel graph, with coverage-boundary and frame tests. WorldSnapshot still propagates/rebases; source/accuracy labeling and cross-view consistency remain incomplete. Synthetic tests do not establish measured mission accuracy.
+1. G05: In 0.1.9–0.1.11 analysis and the main 3D entry points consume engine mission states, with frame and host checks. Legacy scene/2D interfaces, indirect host chains, SPK track lines and source/accuracy labeling remain to be unified. Synthetic tests do not establish measured mission accuracy.
 2. G06: compatibility enums, navigation nodes, BodyId and catalog capabilities require migration while retaining old-file reads; renaming types alone is not unification.
 3. Retire old 3D APIs after migrating 2D consumers. ZIP containers, signing, platform/device acceptance and STK oracle measurements have separate gates and are not claimed delivered.
 

@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.11] - 2026-11-09
+
+### Changes
+
+- The GUI 3D scene and CLI/control PNG use engine mission states and host states at each sample epoch; tracks are drawn around the current host without a second translation.
+- 3D state resolution rejects wrong frames, wrong hosts and mismatches between displayed and mission host positions; missing track samples are not bridged and the scene reports unavailability.
+
+### Validation
+
+- Compare scene objects with engine states at two epochs; a synthetic moving host verifies all track samples and coordinate composition, including wrong frames, hosts and missing states.
+- Generated and visually inspected an offscreen 3D PNG through the CLI.
+- Full `cargo xtask ci`: 561 passed, 7 ignored, including WASM, layering and knowledge checks.
+
+### Limitations
+
+- P1 is incomplete: the legacy scene interface and 2D path still calculate independently; indirect host chains, heliocentric states, provenance/accuracy and SPK track lines remain. Objects are hidden with a notice when host positions disagree.
+
 ## [0.1.10] - 2026-11-09
 
 ### Changes

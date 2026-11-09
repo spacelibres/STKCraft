@@ -49,6 +49,67 @@ mod tests {
     use stkcraft_scenario::Scenario;
 
     #[test]
+    fn resolved_world_uses_shared_object_and_host_states_for_every_track_sample() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites.truncate(1);
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        let name = scenario.satellites[0].name.clone();
+        let object = |name: &str, frame, minutes: f64| {
+            let mut state = scenario.object_state(name, frame, minutes)?;
+            state.position = Vec3::new(7000.0 + minutes * 10.0, minutes, 0.0);
+            Ok(state)
+        };
+        let host = |_: stkcraft_ephem::BodyId, minutes: f64| Ok(Vec3::new(minutes * 10.0, 0.0, 0.0));
+        let options = SceneOptions::new().with_body_position("earth", Vec3::new(20.0, 0.0, 0.0));
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 2.0, &options, &object, &host).unwrap();
+        assert_eq!(world.objects.iter().find(|o| o.id == name).unwrap().position, Vec3::new(7020.0, 2.0, 0.0));
+        let track = world.paths.first().unwrap();
+        assert!(track.points.len() > 2);
+        assert!(track.points.iter().all(|point| (point.x - 7020.0).abs() < 1e-8));
+        assert!(track.points.last().unwrap().y > track.points.first().unwrap().y);
+    }
+
+    #[test]
+    fn resolved_world_does_not_draw_wrong_frames_or_bridge_missing_track_states() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites.truncate(1);
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        let name = scenario.satellites[0].name.clone();
+        let host = |_: stkcraft_ephem::BodyId, _: f64| Ok(Vec3::ZERO);
+        let wrong_frame = |name: &str, _, minutes: f64| scenario.object_state(name, stkcraft_frames::Frame::Ecef, minutes);
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &wrong_frame, &host).unwrap();
+        assert!(!world.objects.iter().any(|object| object.id == name));
+        assert!(world.notes.iter().any(|note| note.contains("frame")));
+        let wrong_host = |name: &str, frame, minutes: f64| {
+            let mut state = scenario.object_state(name, frame, minutes)?;
+            state.parent_body = stkcraft_ephem::BodyId::Mars;
+            Ok(state)
+        };
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &wrong_host, &host).unwrap();
+        assert!(!world.objects.iter().any(|object| object.id == name));
+        assert!(world.notes.iter().any(|note| note.contains("host")));
+        let shifted_host = |_: stkcraft_ephem::BodyId, _: f64| Ok(Vec3::new(100.0, 0.0, 0.0));
+        let valid = |name: &str, frame, minutes: f64| scenario.object_state(name, frame, minutes);
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &valid, &shifted_host).unwrap();
+        assert!(!world.objects.iter().any(|object| object.id == name));
+        assert!(world.notes.iter().any(|note| note.contains("host position")));
+        let gap = |name: &str, frame, minutes: f64| {
+            if minutes > 1.0 && minutes < 10.0 {
+                return Err(stkcraft_scenario::ScenarioError::InvalidValue("missing sample".into()));
+            }
+            scenario.object_state(name, frame, minutes)
+        };
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &gap, &host).unwrap();
+        assert!(world.objects.iter().any(|object| object.id == name));
+        assert!(world.paths.is_empty());
+        assert!(world.notes.iter().any(|note| note.contains("track")));
+    }
+
+    #[test]
     fn overview_presets_do_not_impose_physical_zoom_walls() {
         let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();

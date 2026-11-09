@@ -1476,12 +1476,7 @@ fn kernel_state(
 }
 
 impl Engine {
-    fn analytic_object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
-        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        let mut state = scenario.object_state(name, frame, minutes)?;
-        if frame != Frame::Icrf || state.parent_body == BodyId::Earth {
-            return Ok(state);
-        }
+    fn kernel_host_state(&self, body: BodyId, tai: TaiSeconds) -> Result<Option<SpkState>, ScenarioError> {
         let spks: Vec<&Spk> = self
             .kernels
             .iter()
@@ -1491,19 +1486,47 @@ impl Engine {
             })
             .collect();
         if spks.is_empty() {
-            return Ok(state);
+            return Ok(None);
         }
-        let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
         let et = stkcraft_ephem::spice::et_from_tai(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
-        let host = match SpkSet::new(&spks).state_between(state.parent_body.naif_id(), 399, et) {
+        let host = match SpkSet::new(&spks).state_between(body.naif_id(), 399, et) {
             Ok(host) => host,
-            // A kernel graph with no segment for the host keeps the existing analytic ephemeris.
-            Err(SpiceError::NoSegment { .. }) => return Ok(state),
+            // Missing coverage preserves the existing analytic host ephemeris.
+            Err(SpiceError::NoSegment { .. }) => return Ok(None),
             Err(error) => return Err(ScenarioError::InvalidValue(format!("host kernel state: {error}"))),
         };
         if [host.position_km, host.velocity_km_s].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
             return Err(ScenarioError::InvalidValue("non-finite host kernel state".into()));
         }
+        Ok(Some(host))
+    }
+
+    /// Geocentric ICRF position of a task host at the requested scenario time.
+    pub fn mission_host_position(&self, body: BodyId, minutes: f64) -> Result<stkcraft_math::Vec3, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+        if !minutes.is_finite() || !tai.0.is_finite() {
+            return Err(ScenarioError::InvalidValue("non-finite state epoch".into()));
+        }
+        if body == BodyId::Earth {
+            return Ok(stkcraft_math::Vec3::ZERO);
+        }
+        if let Some(host) = self.kernel_host_state(body, tai)? {
+            return Ok(host.position_km);
+        }
+        body.state(Origin::Geocentric, tai)
+            .map(|state| state.position_icrf_km)
+            .map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))
+    }
+
+    fn analytic_object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let mut state = scenario.object_state(name, frame, minutes)?;
+        if frame != Frame::Icrf || state.parent_body == BodyId::Earth {
+            return Ok(state);
+        }
+        let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+        let Some(host) = self.kernel_host_state(state.parent_body, tai)? else { return Ok(state) };
         let analytic_host =
             state.parent_body.state(Origin::Geocentric, tai).map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))?;
         state.position = state.position - analytic_host.position_icrf_km + host.position_km;

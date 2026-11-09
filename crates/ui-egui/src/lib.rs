@@ -1355,7 +1355,18 @@ impl StkApp {
             let options = universe_scene_options(&mut engine, &self.spice_positions, self.selected.clone());
             let preview = Scenario::sample();
             let scenario = engine.scenario.as_ref().unwrap_or(&preview);
-            WorldSnapshot::build(scenario, engine.minutes, &options).and_then(|world| self.universe.camera.focus(id, &world))
+            let world = if engine.scenario.is_some() {
+                WorldSnapshot::build_with_resolvers(
+                    scenario,
+                    engine.minutes,
+                    &options,
+                    &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                    &|body, minutes| engine.mission_host_position(body, minutes),
+                )
+            } else {
+                WorldSnapshot::build(scenario, engine.minutes, &options)
+            };
+            world.and_then(|world| self.universe.camera.focus(id, &world))
         };
         if let Err(err) = result {
             self.status = format!("Focus {id}: {err}");
@@ -1696,7 +1707,14 @@ impl StkApp {
         if self.view != View::Map {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                self.status = match WorldSnapshot::build(scenario, engine.minutes, &options).and_then(|mut world| {
+                self.status = match WorldSnapshot::build_with_resolvers(
+                    scenario,
+                    engine.minutes,
+                    &options,
+                    &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                    &|body, minutes| engine.mission_host_position(body, minutes),
+                )
+                .and_then(|mut world| {
                     if let Some(access) = &overlay {
                         world.add_access(&access.from, &access.to, access.color)?;
                     }
@@ -3439,7 +3457,17 @@ impl StkApp {
             for name in &self.hidden {
                 let _ = scenario.remove_object(name);
             }
-            WorldSnapshot::build(&scenario, engine.minutes, &options)
+            if engine.scenario.is_some() {
+                WorldSnapshot::build_with_resolvers(
+                    &scenario,
+                    engine.minutes,
+                    &options,
+                    &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                    &|body, minutes| engine.mission_host_position(body, minutes),
+                )
+            } else {
+                WorldSnapshot::build(&scenario, engine.minutes, &options)
+            }
         };
         let mut world = match world {
             Ok(world) => world,
@@ -6302,6 +6330,29 @@ Orbit determination reference text",
             stkcraft_scenario::CentralBody::Earth | stkcraft_scenario::CentralBody::Moon | stkcraft_scenario::CentralBody::Sun
         ));
         assert_ne!(engine.scenario.as_ref().unwrap().central_body.as_str(), "jupiter");
+    }
+
+    #[test]
+    fn scene_objects_match_engine_states_at_multiple_times() {
+        let mut engine = engine_with_objects();
+        for minutes in [0.0, 5.0] {
+            engine.minutes = minutes;
+            let options = universe_scene_options(&mut engine, &std::collections::HashMap::new(), None);
+            let scenario = engine.scenario.as_ref().unwrap();
+            let world = WorldSnapshot::build_with_resolvers(
+                scenario,
+                minutes,
+                &options,
+                &|name, frame, t| engine.mission_state(name, frame, t),
+                &|body, t| engine.mission_host_position(body, t),
+            )
+            .unwrap();
+            for object in &world.objects {
+                let state = engine.mission_state(&object.id, stkcraft_scenario::Frame::Icrf, minutes).unwrap();
+                assert!((object.position - state.position).norm() < 1e-8, "{}", object.id);
+            }
+            assert!(!world.paths.is_empty());
+        }
     }
 
     #[test]

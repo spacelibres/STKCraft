@@ -281,7 +281,14 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         ..stkcraft_render::SceneOptions::new()
     };
     let scenario = guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?;
-    let world = stkcraft_render::universe::WorldSnapshot::build(scenario, guard.minutes, &options).map_err(|err| err.to_string())?;
+    let world = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
+        scenario,
+        guard.minutes,
+        &options,
+        &|name, frame, minutes| guard.mission_state(name, frame, minutes),
+        &|body, minutes| guard.mission_host_position(body, minutes),
+    )
+    .map_err(|err| err.to_string())?;
     drop(guard);
     stkcraft_render::universe::render_png(&world, &stkcraft_render::universe::Camera3d::default(), width, height, None, Path::new(path))
         .map_err(|err| err.to_string())
