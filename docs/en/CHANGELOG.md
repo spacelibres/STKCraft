@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.35] - 2026-11-09
+
+### Changes
+
+- Remove the obsolete switch that disabled system fonts and check glyph coverage before selecting a Chinese fallback face.
+
+### Validation
+
+- Reproduce and verify the missing Chinese fallback with the old switch in an isolated process; check Chinese font selection and external font manifests.
+
+### Limitations
+
+- A usable external or system font is still required. The switch's actual state in the reported screenshot is unknown, and cross-platform glyph coverage for all languages remains unverified.
+
 ## [0.1.34] - 2026-11-09
 
 ### Changes

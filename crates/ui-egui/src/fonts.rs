@@ -24,13 +24,12 @@ pub fn status() -> Option<FontStatus> {
 
 /// Install the font stack. Returns true when at least one extra face was added.
 pub fn install(ctx: &Context) -> bool {
-    let force_craft = std::env::var_os("STKCRAFT_FONT_FORCE_CRAFT").is_some();
     let mut fonts = FontDefinitions::default();
     let mut added = 0usize;
     let mut status = FontStatus::default();
 
-    if !force_craft {
-        if let Some((path, bytes)) = first_system_font(&system_ui_candidates()) {
+    {
+        if let Some((path, bytes)) = first_system_font(&system_ui_candidates(), &[]) {
             status.ui = Some(path.display().to_string());
             fonts.font_data.insert("stkcraft-system-ui".to_string(), FontData::from_owned(bytes).into());
             if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
@@ -43,8 +42,8 @@ pub fn install(ctx: &Context) -> bool {
         }
     }
 
-    if !force_craft {
-        if let Some((path, bytes)) = first_system_font(&system_cjk_candidates()) {
+    {
+        if let Some((path, bytes)) = first_system_font(&system_cjk_candidates(), &['中', '文']) {
             status.cjk = Some(path.display().to_string());
             fonts.font_data.insert("stkcraft-system-cjk".to_string(), FontData::from_owned(bytes).into());
             for family in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -209,7 +208,7 @@ fn windows_fonts_dir() -> PathBuf {
     Path::new(&windir).join("Fonts")
 }
 
-fn first_system_font(candidates: &[PathBuf]) -> Option<(PathBuf, Vec<u8>)> {
+fn first_system_font(candidates: &[PathBuf], required: &[char]) -> Option<(PathBuf, Vec<u8>)> {
     use std::io::Read as _;
     for path in candidates {
         if let Ok(metadata) = std::fs::metadata(path) {
@@ -225,9 +224,14 @@ fn first_system_font(candidates: &[PathBuf]) -> Option<(PathBuf, Vec<u8>)> {
             continue;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if ttf_parser::Face::parse(&bytes, 0).is_err() {
-            continue;
+        {
+            let Ok(face) = ttf_parser::Face::parse(&bytes, 0) else { continue };
+            if required.iter().any(|character| face.glyph_index(*character).is_none()) {
+                continue;
+            }
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = required;
         if !bytes.is_empty() {
             return Some((path.clone(), bytes));
         }
@@ -238,6 +242,43 @@ fn first_system_font(candidates: &[PathBuf]) -> Option<(PathBuf, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn chinese_system_fallback_survives_legacy_font_override() {
+        const CHILD: &str = "STKCRAFT_FONT_FALLBACK_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let ctx = egui::Context::default();
+            install(&ctx);
+            let status = status().expect("font status");
+            assert!(status.cjk.is_some(), "the system CJK face must remain available");
+            return;
+        }
+        if first_system_font(&system_cjk_candidates(), &['中', '文']).is_none() {
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "fonts::tests::chinese_system_fallback_survives_legacy_font_override", "--nocapture"])
+            .env(CHILD, "1")
+            .env("STKCRAFT_FONT_FORCE_CRAFT", "1")
+            .output()
+            .expect("run isolated font test");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cjk_selection_skips_a_latin_only_font() {
+        let latin = windows_fonts_dir().join("segoeui.ttf");
+        let cjk = windows_fonts_dir().join("msyh.ttc");
+        if !latin.exists() || !cjk.exists() {
+            return;
+        }
+        let (chosen, bytes) = first_system_font(&[latin, cjk.clone()], &['中', '文']).expect("Chinese system font");
+        assert_eq!(chosen, cjk);
+        let face = ttf_parser::Face::parse(&bytes, 0).expect("font face");
+        assert!(face.glyph_index('中').is_some());
+    }
 
     #[test]
     fn install_is_idempotent_and_never_panics() {
@@ -256,7 +297,7 @@ mod tests {
         std::fs::write(dir.join("fonts/manifest.txt"), "Example|Regular|fonts/invalid.ttf|Latn\n").expect("write manifest");
         std::fs::write(dir.join("fonts/invalid.ttf"), b"not a font").expect("write invalid font");
         assert!(external_fonts(&dir).is_err());
-        if let Some((_, bytes)) = first_system_font(&system_ui_candidates()) {
+        if let Some((_, bytes)) = first_system_font(&system_ui_candidates(), &[]) {
             std::fs::write(dir.join("fonts/valid.ttf"), bytes).expect("write font fixture");
             std::fs::write(dir.join("fonts/manifest.txt"), "Example|Regular|fonts/valid.ttf|Latn\n").expect("write manifest");
             let faces = external_fonts(&dir).expect("load valid external font");
