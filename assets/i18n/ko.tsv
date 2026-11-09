@@ -271,3 +271,18 @@
 	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	기준 시각: 2000-01-01T00:00:00 UTC부터의 TAI 초
 	Enter a number	숫자를 입력하세요
 	Invalid value	유효하지 않은 값
+	Host NAIF ID	중심 천체 NAIF ID
+	Bind host GM	중심 천체 GM 연결
+	Host GM bound	중심 천체 GM 연결됨
+	Host GM binding failed	중심 천체 GM 연결 실패
+	PCK binding unavailable	PCK 연결을 사용할 수 없음
+	User-supplied source	사용자 제공 데이터 출처
+	Interactive element export unavailable pending background PCK verification	백그라운드 PCK 검증 전에는 궤도 요소 내보내기를 사용할 수 없습니다
+	Bind a host GM source before element propagation	궤도 요소 전파 전에 중심 천체 GM 데이터를 연결하세요
+	Refresh PCK verification	PCK 검증 새로고침
+	Source file may have changed	원본 파일이 변경되었을 수 있음
+	PCK snapshot unavailable or pending	PCK 스냅샷을 사용할 수 없거나 검증 중
+	Current source file state not checked	원본 파일의 현재 상태를 확인하지 않음
+	GM source bound; interactive view uses a PCK snapshot	GM 데이터 연결됨; 대화형 보기는 PCK 스냅샷 사용
+	PCK snapshot checked at	PCK 스냅샷 검사 시각
+	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	화면에서 수동 SPK 로드를 사용할 수 없습니다. CLI에서 SHA-256으로 독립적으로 로드하고 조회하세요

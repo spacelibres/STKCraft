@@ -271,3 +271,18 @@
 	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	Époque : secondes TAI écoulées depuis 2000-01-01T00:00:00 UTC
 	Enter a number	Saisissez un nombre
 	Invalid value	Valeur invalide
+	Host NAIF ID	ID NAIF du corps central
+	Bind host GM	Associer le GM central
+	Host GM bound	GM central associé
+	Host GM binding failed	Échec de l’association du GM central
+	PCK binding unavailable	Association PCK indisponible
+	User-supplied source	Source fournie par l’utilisateur
+	Interactive element export unavailable pending background PCK verification	Export des éléments indisponible avant la vérification PCK en arrière-plan
+	Bind a host GM source before element propagation	Associez une source GM centrale avant la propagation des éléments
+	Refresh PCK verification	Actualiser la vérification PCK
+	Source file may have changed	Le fichier source a pu changer
+	PCK snapshot unavailable or pending	Instantané PCK indisponible ou en cours
+	Current source file state not checked	État actuel du fichier source non vérifié
+	GM source bound; interactive view uses a PCK snapshot	Source GM associée ; la vue interactive utilise un instantané PCK
+	PCK snapshot checked at	Instant de contrôle PCK
+	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	Chargement manuel SPK indisponible dans l’interface ; chargez et interrogez le fichier séparément dans le CLI avec SHA-256

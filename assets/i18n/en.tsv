@@ -272,3 +272,18 @@
 	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC
 	Enter a number	Enter a number
 	Invalid value	Invalid value
+	Host NAIF ID	Host NAIF ID
+	Bind host GM	Bind host GM
+	Host GM bound	Host GM bound
+	Host GM binding failed	Host GM binding failed
+	PCK binding unavailable	PCK binding unavailable
+	User-supplied source	User-supplied source
+	Interactive element export unavailable pending background PCK verification	Interactive element export unavailable pending background PCK verification
+	Bind a host GM source before element propagation	Bind a host GM source before element propagation
+	Refresh PCK verification	Refresh PCK verification
+	Source file may have changed	Source file may have changed
+	PCK snapshot unavailable or pending	PCK snapshot unavailable or pending
+	Current source file state not checked	Current source file state not checked
+	GM source bound; interactive view uses a PCK snapshot	GM source bound; interactive view uses a PCK snapshot
+	PCK snapshot checked at	PCK snapshot checked at
+	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256

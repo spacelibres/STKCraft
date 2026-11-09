@@ -28,6 +28,7 @@ use stkcraft_scenario::{
 use stkcraft_time::{format_iso8601, format_julian_date, format_mjd, format_utc, format_utcg};
 
 mod fonts;
+mod gm_validation;
 mod managed_kernels;
 #[cfg(not(target_arch = "wasm32"))]
 pub use managed_kernels::load_focused_kernels;
@@ -258,6 +259,8 @@ pub fn universe_scene_options(engine: &mut Engine, selected: Option<String>) -> 
     let mut options = SceneOptions { selected, ..SceneOptions::default() };
     if engine.scenario.is_some() {
         options.body_positions = engine.scene_states()?.body_positions;
+        options.orbit_periods_minutes = engine.mission_orbit_periods();
+        options.orbit_gm_sources = engine.mission_orbit_gm_bindings();
     }
     Ok(options)
 }
@@ -442,11 +445,15 @@ impl ElementDraft {
         elements.validate().map_err(|_| language.t("Invalid value").to_string())?;
         Ok(elements)
     }
-    fn draw(&mut self, ui: &mut egui::Ui, language: Language, id: &str) {
+    fn draw(&mut self, ui: &mut egui::Ui, language: Language, id: &str, gm_bound: bool) {
         ui.label(language.t("Epoch: TAI seconds since 2000-01-01T00:00:00 UTC"));
         ui.text_edit_singleline(&mut self.epoch_tai);
         ui.label(format!("{}: ICRF", language.t("Frame")));
-        ui.label(language.t("Element propagation unavailable until host GM is verified"));
+        ui.label(language.t(if gm_bound {
+            "GM source bound; interactive view uses a PCK snapshot"
+        } else {
+            "Bind a host GM source before element propagation"
+        }));
         egui::Grid::new(id).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
             for (label, unit, value) in [
                 ("Semi-major axis", "km", &mut self.sma_km),
@@ -769,10 +776,13 @@ pub struct StkApp {
     stk_import_status: String,
     kernel_path: String,
     kernel_list_text: String,
+    kernel_list_generation: Option<usize>,
     kernel_state_text: String,
     kernel_status: String,
     kernel_target: i32,
     kernel_center: i32,
+    kernel_gm_body: i32,
+    kernel_gm_sha256: String,
     kernel_et: f64,
     language: Language,
     palette_open: bool,
@@ -829,6 +839,7 @@ pub struct StkApp {
     spice_error: Option<String>,
     spice_epoch: Option<f64>,
     trajectory_cache: trajectories::TrajectoryCache,
+    gm_validation: gm_validation::GmValidationCache,
     #[cfg(not(target_arch = "wasm32"))]
     managed_kernels: Option<managed_kernels::ManagedKernels>,
     body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectories>,
@@ -897,10 +908,13 @@ impl StkApp {
             stk_import_status: "STK import: idle".to_string(),
             kernel_path: String::new(),
             kernel_list_text: "No kernels loaded".to_string(),
+            kernel_list_generation: None,
             kernel_state_text: String::new(),
             kernel_status: "Kernels: idle".to_string(),
             kernel_target: 0,
             kernel_center: 0,
+            kernel_gm_body: 399,
+            kernel_gm_sha256: String::new(),
             kernel_et: 0.0,
             language: Language::from_env(),
             palette_open: false,
@@ -969,6 +983,7 @@ impl StkApp {
             spice_error: None,
             spice_epoch: None,
             trajectory_cache: trajectories::TrajectoryCache::default(),
+            gm_validation: gm_validation::GmValidationCache::default(),
             #[cfg(not(target_arch = "wasm32"))]
             managed_kernels: None,
             body_trajectories: Vec::new(),
@@ -1131,33 +1146,8 @@ impl StkApp {
 
     fn focus_universe(&mut self, id: &str) -> bool {
         let result = {
-            let Ok(mut engine) = self.engine.lock() else { return false };
-            let options = match universe_scene_options(&mut engine, self.selected.clone()) {
-                Ok(options) => options,
-                Err(error) => {
-                    self.status = format!("Scene: {error}");
-                    return false;
-                }
-            };
-            let preview = Scenario::sample();
-            let scenario = engine.scenario.as_ref().unwrap_or(&preview);
-            let world = if engine.scenario.is_some() {
-                WorldSnapshot::build_with_resolvers(
-                    scenario,
-                    engine.minutes,
-                    &options,
-                    &|name, frame, minutes| engine.mission_state(name, frame, minutes),
-                    &|body, minutes| engine.mission_host_position(body, minutes),
-                )
-            } else {
-                WorldSnapshot::build_with_resolvers(
-                    scenario,
-                    engine.minutes,
-                    &options,
-                    &|name, frame, t| scenario.object_state(name, frame, t),
-                    &|body, t| scenario.body_origin_icrf(body, t),
-                )
-            };
+            let Ok(engine) = self.engine.lock() else { return false };
+            let world = self.world_for_view(&engine);
             world.and_then(|world| self.universe.camera.focus(id, &world))
         };
         if let Err(err) = result {
@@ -1505,6 +1495,14 @@ impl StkApp {
             self.status = "Export PNG: no scenario".to_string();
             return;
         };
+        if scenario.satellites.iter().any(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))) {
+            self.status = format!(
+                "{}: {}",
+                self.language.t("Export PNG"),
+                self.language.t("Interactive element export unavailable pending background PCK verification")
+            );
+            return;
+        }
         options.label_avoidance = true;
         options.map_body = Some(self.central_body.body_id().to_string());
         options.body_trajectories = self.body_trajectories.clone();
@@ -1516,7 +1514,7 @@ impl StkApp {
                 scenario,
                 engine.minutes,
                 &options,
-                &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                &|name, frame, minutes| engine.interactive_mission_state(name, frame, minutes),
                 &|body, minutes| engine.mission_host_position(body, minutes),
             );
             self.status = match world
@@ -1547,7 +1545,7 @@ impl StkApp {
                     scenario,
                     engine.minutes,
                     &options,
-                    &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                    &|name, frame, minutes| engine.interactive_mission_state(name, frame, minutes),
                     &|body, minutes| engine.mission_host_position(body, minutes),
                 )
                 .and_then(|mut world| {
@@ -1574,7 +1572,7 @@ impl StkApp {
             width,
             height,
             &options,
-            &|name, frame, t| engine.mission_state(name, frame, t),
+            &|name, frame, t| engine.interactive_mission_state(name, frame, t),
             &|body, t| engine.mission_host_position(body, t),
         );
         for (index, note) in scene.notes.iter().take(4).enumerate() {
@@ -1802,7 +1800,7 @@ impl StkApp {
         match engine.execute("kernel.list", &serde_json::Value::Null) {
             Ok(result) => {
                 let mut lines = Vec::new();
-                if let Some(kernels) = result.get("SPICE Kernels").and_then(serde_json::Value::as_array) {
+                if let Some(kernels) = result.get("kernels").and_then(serde_json::Value::as_array) {
                     for kernel in kernels {
                         let path = kernel.get("path").and_then(serde_json::Value::as_str).unwrap_or("");
                         let kind = kernel.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
@@ -1814,13 +1812,22 @@ impl StkApp {
                 self.kernel_list_text = if lines.is_empty() { self.language.t("No kernels loaded").to_string() } else { lines.join("\n") };
                 self.kernel_status =
                     format!("{}: {}", self.language.t("Kernels"), result.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0));
+                self.kernel_list_generation = Some(engine.kernel_generation());
             }
             Err(err) => self.kernel_status = format!("{}: {err}", self.language.t("Kernel list failed")),
         }
     }
 
+    fn refresh_kernels_if_changed(&mut self) {
+        let generation = self.engine.lock().ok().map(|engine| engine.kernel_generation());
+        if generation.is_some() && generation != self.kernel_list_generation {
+            self.refresh_kernels();
+        }
+    }
+
     fn load_kernel(&mut self) {
-        let params = serde_json::json!({"path": self.kernel_path});
+        // Non-SPK expectation rejects a renamed SPK before hashing a potentially huge file on the UI thread.
+        let params = serde_json::json!({"path": self.kernel_path, "expectedKind": "non-spk"});
         let status = {
             let Ok(mut engine) = self.engine.lock() else {
                 return;
@@ -1832,6 +1839,10 @@ impl StkApp {
                     result.get("path").and_then(serde_json::Value::as_str).unwrap_or(""),
                     result.get("kind").and_then(serde_json::Value::as_str).unwrap_or("?")
                 ),
+                Err(err) if err.to_string().contains("SPK requires an explicit SHA-256") => self
+                    .language
+                    .t("Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256")
+                    .to_string(),
                 Err(err) => format!("{}: {err}", self.language.t("Kernel load failed")),
             }
         };
@@ -1874,6 +1885,24 @@ impl StkApp {
         }
     }
 
+    fn bind_kernel_gm(&mut self) {
+        let params = serde_json::json!({"body": self.kernel_gm_body, "path": self.kernel_path, "sha256": self.kernel_gm_sha256});
+        let Ok(mut engine) = self.engine.lock() else { return };
+        match engine.execute("kernel.bind_gm", &params) {
+            Ok(result) => {
+                self.dirty = true;
+                self.kernel_status = format!(
+                    "{} · {}: {} · {}",
+                    self.language.t("Host GM bound"),
+                    self.language.t("User-supplied source"),
+                    result.get("variable").and_then(serde_json::Value::as_str).unwrap_or(""),
+                    result.get("sha256").and_then(serde_json::Value::as_str).unwrap_or("")
+                );
+            }
+            Err(error) => self.kernel_status = format!("{}: {error}", self.language.t("Host GM binding failed")),
+        }
+    }
+
     fn draw_import(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("Import STK .sc"));
         ui.horizontal(|ui| {
@@ -1896,6 +1925,9 @@ impl StkApp {
 
     fn draw_kernels(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("SPICE Kernels"));
+        ui.label(
+            self.language.t("Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256"),
+        );
         ui.horizontal(|ui| {
             ui.label(self.language.t("Path"));
             ui.add(egui::TextEdit::singleline(&mut self.kernel_path).desired_width(200.0));
@@ -1907,6 +1939,32 @@ impl StkApp {
             }
         });
         ui.label(&self.kernel_status);
+        ui.horizontal(|ui| {
+            if ui.button(self.language.t("Refresh PCK verification")).clicked() {
+                self.gm_validation.invalidate();
+            }
+            if let Some(snapshot) = self.gm_validation.snapshot() {
+                ui.label(format!(
+                    "{}: {} · {}",
+                    self.language.t("PCK snapshot checked at"),
+                    snapshot.checked_utc(),
+                    self.language.t("Source file may have changed")
+                ));
+            } else {
+                ui.label(self.language.t("PCK snapshot unavailable or pending"));
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("SHA-256");
+            ui.add(egui::TextEdit::singleline(&mut self.kernel_gm_sha256).desired_width(300.0));
+        });
+        ui.horizontal(|ui| {
+            ui.label(self.language.t("Host NAIF ID"));
+            ui.add(egui::DragValue::new(&mut self.kernel_gm_body).range(-1_000_000..=1_000_000));
+            if ui.button(self.language.t("Bind host GM")).clicked() {
+                self.bind_kernel_gm();
+            }
+        });
         egui::ScrollArea::vertical().max_height(90.0).id_salt("kernel-list").show(ui, |ui| {
             ui.add(egui::TextEdit::multiline(&mut self.kernel_list_text).desired_rows(3).desired_width(f32::INFINITY).interactive(false));
         });
@@ -1951,6 +2009,12 @@ impl StkApp {
 
     fn run_command(&mut self, id: &str) {
         match id {
+            "kernel.bind_gm" => {
+                self.active_tab = RightTab::Tools;
+                self.tools_tab = ToolsTab::Kernels;
+                self.tools_window_open = true;
+                return;
+            }
             "ui.window.tree" => {
                 self.tree_window_open = !self.tree_window_open;
                 return;
@@ -2679,12 +2743,25 @@ impl StkApp {
             engine.execute("scenario.load", &json!({"path": path.to_string_lossy()}))
         };
         match result {
-            Ok(_) => {
+            Ok(info) => {
                 self.select_first_satellite();
                 self.dirty = false;
                 self.save_path = path.to_string_lossy().to_string();
                 self.remember_recent(path);
                 self.status = format!("{} {}", self.language.t("Open…"), path.display());
+                if let Some(bindings) = info.get("gmBindings").and_then(serde_json::Value::as_array) {
+                    let failures: Vec<String> = bindings
+                        .iter()
+                        .filter_map(|binding| {
+                            let status = binding.get("status")?.as_str()?;
+                            (!status.starts_with("last check: content matched;"))
+                                .then(|| format!("{}: {status}", binding.get("variable").and_then(serde_json::Value::as_str).unwrap_or("?")))
+                        })
+                        .collect();
+                    if !failures.is_empty() {
+                        self.status = format!("{}: {}", self.language.t("PCK binding unavailable"), failures.join("; "));
+                    }
+                }
             }
             Err(err) => self.status = format!("{}: {err}", self.language.t("Open…")),
         }
@@ -3101,6 +3178,12 @@ impl StkApp {
         let cancel_label = self.language.t("Cancel").to_string();
         let mut save = false;
         let mut cancel = false;
+        let gm_ids: Vec<i32> = self
+            .engine
+            .lock()
+            .ok()
+            .and_then(|engine| engine.scenario.as_ref().map(|scenario| scenario.gm_bindings.iter().map(|binding| binding.naif_id).collect()))
+            .unwrap_or_default();
         egui::Window::new(title)
             .collapsible(false)
             .resizable(true)
@@ -3144,7 +3227,7 @@ impl StkApp {
                             ui.add(egui::TextEdit::singleline(&mut draft.spk_target).desired_width(120.0));
                         });
                     } else {
-                        draft.elements.draw(ui, self.language, "satellite-edit-orbit-fields");
+                        draft.elements.draw(ui, self.language, "satellite-edit-orbit-fields", gm_ids.contains(&draft.body.naif_id()));
                     }
                 }
                 if draft.use_tle {
@@ -3420,10 +3503,14 @@ impl StkApp {
     }
 
     fn world_for_view(&self, engine: &Engine) -> Result<WorldSnapshot, universe::UniverseError> {
+        let verified = self.gm_validation.snapshot();
+        let mission = verified.and_then(|snapshot| engine.mission_snapshot_from_validation(snapshot).ok());
         let options = SceneOptions {
             selected: self.selected.clone(),
             body_positions: self.spice_positions.clone(),
             body_trajectories: self.body_trajectories.clone(),
+            orbit_periods_minutes: mission.as_ref().map_or_else(|| engine.mission_orbit_periods(), |mission| mission.orbit_periods()),
+            orbit_gm_sources: mission.as_ref().map_or_else(|| engine.mission_orbit_gm_bindings(), |mission| mission.orbit_gm_bindings()),
             ..SceneOptions::default()
         };
         let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
@@ -3437,12 +3524,16 @@ impl StkApp {
         for name in &self.hidden {
             let _ = scenario.remove_object(name);
         }
-        if engine.scenario.is_some() {
+        let result = if engine.scenario.is_some() {
             WorldSnapshot::build_with_resolvers(
                 &scenario,
                 engine.minutes,
                 &options,
-                &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                &|name, frame, minutes| {
+                    mission
+                        .as_ref()
+                        .map_or_else(|| engine.interactive_mission_state(name, frame, minutes), |mission| mission.mission_state(name, frame, minutes))
+                },
                 &|body, minutes| engine.mission_host_position(body, minutes),
             )
         } else {
@@ -3453,11 +3544,11 @@ impl StkApp {
                 &|name, frame, minutes| scenario.object_state(name, frame, minutes),
                 &|body, minutes| scenario.body_origin_icrf(body, minutes),
             )
-        }
+        }?;
+        Ok(result)
     }
 
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
-        #[cfg(not(target_arch = "wasm32"))]
         let rect = ui.available_rect_before_wrap();
         if self.view == View::Orbit2d {
             self.draw_orbit2d_canvas(ui);
@@ -3465,6 +3556,23 @@ impl StkApp {
             self.draw_universe_canvas(ui);
         } else {
             self.draw_map_canvas(ui);
+        }
+        if let Some(snapshot) = self.gm_validation.snapshot() {
+            if self.engine.lock().ok().is_some_and(|engine| engine.mission_snapshot_from_validation(snapshot).is_ok()) {
+                ui.painter_at(rect).text(
+                    rect.left_top() + egui::vec2(8.0, 8.0),
+                    Align2::LEFT_TOP,
+                    format!(
+                        "{}: {} · {} · {}",
+                        self.language.t("PCK snapshot checked at"),
+                        snapshot.checked_utc(),
+                        self.language.t("User-supplied source"),
+                        self.language.t("Current source file state not checked")
+                    ),
+                    FontId::proportional(11.0),
+                    Tokens::get().warn,
+                );
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(status) = self.managed_kernels.as_ref().and_then(|manager| manager.status.as_ref()) {
@@ -3648,15 +3756,22 @@ impl StkApp {
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
         let overlay = self.access_overlay();
+        let mission = self.gm_validation.snapshot().and_then(|snapshot| engine.mission_snapshot_from_validation(snapshot).ok());
         let options = SceneOptions {
             selected: self.selected.clone(),
             label_avoidance: true,
             map_body: Some(self.central_body.body_id().to_string()),
+            orbit_periods_minutes: mission.as_ref().map_or_else(|| engine.mission_orbit_periods(), |mission| mission.orbit_periods()),
+            orbit_gm_sources: mission.as_ref().map_or_else(|| engine.mission_orbit_gm_bindings(), |mission| mission.orbit_gm_bindings()),
             ..SceneOptions::default()
         };
         self.frame_selected = false;
         let resolve = |name: &str, frame, t| {
-            if engine.scenario.is_some() { engine.mission_state(name, frame, t) } else { scenario.object_state(name, frame, t) }
+            if engine.scenario.is_some() {
+                mission.as_ref().map_or_else(|| engine.interactive_mission_state(name, frame, t), |mission| mission.mission_state(name, frame, t))
+            } else {
+                scenario.object_state(name, frame, t)
+            }
         };
         let hosts = |body, t| {
             if engine.scenario.is_some() { engine.mission_host_position(body, t) } else { scenario.body_origin_icrf(body, t) }
@@ -4142,8 +4257,13 @@ impl StkApp {
                 } else {
                     ui.label(self.language.t("unavailable"));
                 }
-                if let Ok(position) = scenario.state_eci(&satellite.name, engine.minutes) {
-                    ui.label(format!("{}: {}", self.language.t("Radius"), format_length(scenario, position.norm())));
+                let mission = self.gm_validation.snapshot().and_then(|snapshot| engine.mission_snapshot_from_validation(snapshot).ok());
+                let state = mission.as_ref().map_or_else(
+                    || engine.interactive_mission_state(&satellite.name, stkcraft_scenario::Frame::Icrf, engine.minutes),
+                    |mission| mission.mission_state(&satellite.name, stkcraft_scenario::Frame::Icrf, engine.minutes),
+                );
+                if let (Ok(state), Ok(host)) = (state, engine.mission_host_position(satellite.body, engine.minutes)) {
+                    ui.label(format!("{}: {}", self.language.t("Radius"), format_length(scenario, (state.position - host).norm())));
                 }
                 ui.separator();
                 if let Some((current_propagator, hpop)) = satellite.orbit_source.tle_model() {
@@ -4614,6 +4734,12 @@ impl StkApp {
                     .unwrap_or_default()
             })
             .unwrap_or_default();
+        let gm_ids: Vec<i32> = self
+            .engine
+            .lock()
+            .ok()
+            .and_then(|engine| engine.scenario.as_ref().map(|scenario| scenario.gm_bindings.iter().map(|binding| binding.naif_id).collect()))
+            .unwrap_or_default();
         egui::Window::new(title)
             .collapsible(false)
             .resizable(true)
@@ -4662,7 +4788,7 @@ impl StkApp {
                                     ui.add(egui::TextEdit::singleline(&mut dialog.spk_target).desired_width(120.0));
                                 });
                             } else {
-                                dialog.elements.draw(ui, self.language, "create-orbit-fields");
+                                dialog.elements.draw(ui, self.language, "create-orbit-fields", gm_ids.contains(&dialog.body.naif_id()));
                             }
                         }
                     }
@@ -4888,6 +5014,10 @@ impl StkApp {
                     manager.update(&mut engine, focus, ui.ctx());
                 }
             }
+        }
+        self.refresh_kernels_if_changed();
+        if let Ok(engine) = self.engine.lock() {
+            self.gm_validation.update(&engine, ui.ctx());
         }
         self.refresh_spice_positions();
         if let Some(id) = self.pending_body_focus.clone() {
@@ -5690,6 +5820,94 @@ mod tests {
     }
 
     #[test]
+    fn interactive_export_rejects_unavailable_element_state() {
+        let mut engine = engine_with_objects();
+        let scenario = engine.scenario.as_mut().unwrap();
+        let epoch = scenario.epoch.0;
+        scenario
+            .add_satellite_orbit(
+                "Probe",
+                stkcraft_scenario::BodyId::Mars,
+                Some(stkcraft_scenario::OrbitElements {
+                    epoch_tai: epoch,
+                    frame: stkcraft_scenario::ElementFrame::Icrf,
+                    semi_major_axis_km: 4000.0,
+                    eccentricity: 0.0,
+                    inclination_deg: 0.0,
+                    raan_deg: 0.0,
+                    arg_perigee_deg: 0.0,
+                    true_anomaly_deg: 0.0,
+                }),
+                None,
+                None,
+            )
+            .unwrap();
+        let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+        let path = std::env::temp_dir().join(format!("stkcraft-unavailable-export-{}.png", std::process::id()));
+        app.export_png_to(&path.to_string_lossy(), 320, 200);
+        assert!(app.status.contains(app.language.t("Interactive element export unavailable pending background PCK verification")));
+        assert!(!path.exists());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn verified_element_orbit_appears_after_background_validation() {
+        let mut engine = engine_with_objects();
+        let scenario = engine.scenario.as_mut().unwrap();
+        let epoch = scenario.epoch.0;
+        scenario
+            .add_satellite_orbit(
+                "Probe",
+                stkcraft_scenario::BodyId::Mars,
+                Some(stkcraft_scenario::OrbitElements {
+                    epoch_tai: epoch,
+                    frame: stkcraft_scenario::ElementFrame::Icrf,
+                    semi_major_axis_km: 4000.0,
+                    eccentricity: 0.0,
+                    inclination_deg: 0.0,
+                    raan_deg: 0.0,
+                    arg_perigee_deg: 0.0,
+                    true_anomaly_deg: 0.0,
+                }),
+                None,
+                None,
+            )
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("stkcraft-ui-gm-{}.tpc", std::process::id()));
+        std::fs::write(&path, b"KPL/PCK\n\\begindata\nBODY499_GM = 4000\n").unwrap();
+        engine
+            .execute(
+                "kernel.bind_gm",
+                &serde_json::json!({"body":499,"path":path,
+            "sha256":"4094f625fbb0b86fc43cd8f8436666dcbc435d11ede14c7923552c7ee1cd17ac"}),
+            )
+            .unwrap();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let context = egui::Context::default();
+        let mut visible = false;
+        for _ in 0..500 {
+            let mut output = context.run_ui(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+            });
+            output.textures_delta.clear();
+            let engine = shared.lock().unwrap();
+            if let Ok(world) = app.world_for_view(&engine) {
+                visible = world.objects.iter().any(|object| object.id == "Probe")
+                    && world.paths.iter().any(|path| path.object_id.as_deref() == Some("Probe"))
+                    && stkcraft_render::orbit2d::build(&world, "mars", 800, 400, 1.0)
+                        .is_ok_and(|scene| scene.labels.iter().any(|label| label.text == "Probe"));
+            }
+            if visible {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(visible, "a validated user-supplied GM should produce the element state and track");
+        assert!(app.focus_universe("Probe"));
+    }
+
+    #[test]
     fn report_panel_generates_previews_exports_and_reports_errors() {
         let engine = engine_with_objects();
         let shared = Arc::new(Mutex::new(engine));
@@ -5782,7 +6000,57 @@ mod tests {
         assert!(app.kernel_status.contains("failed"), "{}", app.kernel_status);
         app.query_kernel();
         assert!(app.kernel_status.contains("failed"), "{}", app.kernel_status);
+        let path = std::env::temp_dir().join(format!("stkcraft-panel-{}.tpc", std::process::id()));
+        std::fs::write(&path, "KPL/PCK\n\\begindata\nBODY499_GM = 4000\n").unwrap();
+        app.kernel_path = path.to_string_lossy().into_owned();
+        app.load_kernel();
+        assert!(app.kernel_list_text.contains("pck") && app.kernel_list_text.contains("stkcraft-panel-"), "{}", app.kernel_list_text);
+        let renamed_spk = std::env::temp_dir().join(format!("stkcraft-panel-renamed-{}.dat", std::process::id()));
+        std::fs::write(&renamed_spk, b"DAF/SPK ").unwrap();
+        app.kernel_path = renamed_spk.to_string_lossy().into_owned();
+        app.load_kernel();
+        assert_eq!(
+            app.kernel_status,
+            app.language.t("Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256")
+        );
+        assert_eq!(shared.lock().unwrap().kernel_generation(), 1);
         assert!(app.kernel_state_text.is_empty());
+    }
+
+    #[test]
+    fn kernel_panel_tracks_managed_kernel_installation() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let context = egui::Context::default();
+        let mut output = context.run_ui(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+        assert_eq!(app.kernel_list_text, app.language.t("No kernels loaded"));
+        let mut bytes = vec![0_u8; 9 * 1024];
+        bytes[..8].copy_from_slice(b"DAF/SPK ");
+        for (offset, value) in [(8, 2_i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1041)] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for (offset, value) in [(1040, 1.0_f64), (1048, -60.0), (1056, 60.0)] {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        for (index, value) in
+            [0.0_f64, 1.0, 2.0, -60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0, 60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0].into_iter().enumerate()
+        {
+            let offset = 8192 + index * 8;
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        let path = std::env::temp_dir().join(format!("stkcraft-managed-panel-{}.bsp", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let prepared = Engine::prepare_verified_spk(&path, "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22").unwrap();
+        shared.lock().unwrap().install_verified_spk(prepared).unwrap();
+        let mut output = context.run_ui(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+        });
+        output.textures_delta.clear();
+        assert!(app.kernel_list_text.contains("stkcraft-managed-panel-"), "{}", app.kernel_list_text);
+        assert!(app.kernel_status.contains('1'), "{}", app.kernel_status);
     }
 
     #[test]
@@ -6589,12 +6857,12 @@ Orbit determination reference text",
                 scenario,
                 minutes,
                 &options,
-                &|name, frame, t| engine.mission_state(name, frame, t),
+                &|name, frame, t| engine.interactive_mission_state(name, frame, t),
                 &|body, t| engine.mission_host_position(body, t),
             )
             .unwrap();
             for object in &world.objects {
-                let state = engine.mission_state(&object.id, stkcraft_scenario::Frame::Icrf, minutes).unwrap();
+                let state = engine.interactive_mission_state(&object.id, stkcraft_scenario::Frame::Icrf, minutes).unwrap();
                 assert!((object.position - state.position).norm() < 1e-8, "{}", object.id);
             }
             assert!(!world.paths.is_empty());
@@ -6644,7 +6912,15 @@ Orbit determination reference text",
             let spk = spk.canonicalize().unwrap_or(spk);
             {
                 let mut engine = shared.lock().unwrap();
-                engine.execute("kernel.load", &serde_json::json!({"path": spk.to_string_lossy()})).unwrap();
+                engine
+                    .execute(
+                        "kernel.load",
+                        &serde_json::json!({
+                            "path": spk.to_string_lossy(),
+                            "sha256": "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2"
+                        }),
+                    )
+                    .unwrap();
             }
             app.refresh_spice_positions();
             assert!(!app.spice_positions.is_empty(), "{}", app.spice_status);

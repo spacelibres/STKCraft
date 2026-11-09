@@ -210,6 +210,12 @@
       "requiredParams": []
     },
     {
+      "id": "kernel.bind_gm",
+      "label": "Bind Host GM",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
       "id": "kernel.state",
       "label": "SPK State",
       "readOnly": true,
@@ -360,5 +366,5 @@
       "path": "docs/target-app-parity.md"
     }
   ],
-  "contentHash": "1de8f4e16dc5"
+  "contentHash": "77d74c1ac497"
 }

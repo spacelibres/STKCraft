@@ -393,12 +393,12 @@ fn m4_v5_save_load_roundtrip_and_policy() {
     let saved = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text})));
     assert_eq!(saved.get("ok").and_then(Value::as_bool), Some(true), "save: {saved}");
     let saved_result = saved.get("result").expect("save result");
-    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(9));
     assert_eq!(saved_result.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert!(saved_result.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(9));
     assert_eq!(document.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert_eq!(document.get("display").and_then(|d| d.get("lengthUnit")).and_then(Value::as_str), Some("mi"));
     assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(5));
@@ -600,7 +600,7 @@ fn m2_body_frame_eop_and_object_state() {
 }
 
 #[test]
-fn schema_v8_roundtrip_and_legacy_rejection_preserves_files() {
+fn schema_v9_roundtrip_and_legacy_rejection_preserves_files() {
     let harness = start();
     let path = harness.dir.join("m2.stkcraft");
     let path_text = path.to_string_lossy().to_string();
@@ -615,13 +615,13 @@ fn schema_v8_roundtrip_and_legacy_rejection_preserves_files() {
     let response = client.send(&authed(&harness.token, 5, "scenario.save", json!({"path": path_text})));
 
     let saved = payload(&response).clone();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
     assert_eq!(saved.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(saved.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(saved.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(9));
     assert_eq!(document.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(document.get("displayFrame").and_then(Value::as_str), Some("ecef"));
 
@@ -932,10 +932,10 @@ fn m4_v5_sensor_save_load_roundtrip() {
 
     let response = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(9));
     let objects = document.get("objects").and_then(Value::as_array).expect("objects");
     let sensor = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("SENSOR")).expect("saved sensor");
     assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
@@ -1121,9 +1121,9 @@ fn m5_v6_access_settings_save_load() {
 
     let response = client.send(&authed(&harness.token, 4, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(9));
     assert_eq!(document.get("access").and_then(|a| a.get("stepSeconds")).and_then(Value::as_f64), Some(15.0));
     assert_eq!(document.get("access").and_then(|a| a.get("toleranceSeconds")).and_then(Value::as_f64), Some(0.25));
 

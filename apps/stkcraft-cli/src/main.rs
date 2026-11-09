@@ -17,6 +17,31 @@ struct Args {
     command: Command,
 }
 
+#[derive(Clone, Debug)]
+enum KernelLoad {
+    VerifiedSpk { path: String, sha256: String },
+    File { path: String },
+}
+
+impl std::str::FromStr for KernelLoad {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        const ERROR: &str = "invalid load specification; use spk:<SHA256>:<PATH> or file:<PATH>";
+        if let Some(path) = value.strip_prefix("file:") {
+            return if path.is_empty() { Err(ERROR.into()) } else { Ok(Self::File { path: path.into() }) };
+        }
+        if let Some(spec) = value.strip_prefix("spk:") {
+            let (sha256, path) = spec.split_once(':').ok_or_else(|| ERROR.to_string())?;
+            if path.is_empty() || sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(ERROR.into());
+            }
+            return Ok(Self::VerifiedSpk { path: path.into(), sha256: sha256.into() });
+        }
+        Err(ERROR.into())
+    }
+}
+
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Print version, crates and registered commands.
@@ -76,9 +101,10 @@ enum Command {
     },
     /// Load and query SPICE kernels (SPK/PCK/CK/LSK/FK/meta).
     Kernel {
-        /// Kernel files to load (repeatable).
-        #[arg(long = "load", value_name = "PATH")]
-        load: Vec<std::path::PathBuf>,
+        /// Load in order: spk:<SHA256>:<PATH> or file:<PATH> for non-SPK kernels.
+        /// The supplied SHA-256 checks content identity, not source authority.
+        #[arg(long = "load", value_name = "SPEC")]
+        load: Vec<KernelLoad>,
         /// Print the loaded kernel list.
         #[arg(long)]
         list: bool,
@@ -262,13 +288,19 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
     let mut engine = configured_engine();
     engine.execute("scenario.sample", &serde_json::Value::Null)?;
     let states = engine.scene_states()?;
-    let options = SceneOptions { body_positions: states.body_positions, ..SceneOptions::new() };
+    let mission = engine.mission_snapshot();
+    let options = SceneOptions {
+        body_positions: states.body_positions,
+        orbit_periods_minutes: mission.orbit_periods(),
+        orbit_gm_sources: mission.orbit_gm_bindings(),
+        ..SceneOptions::new()
+    };
     let scenario = engine.scenario.as_ref().context("no sample scenario")?;
     let world = WorldSnapshot::build_with_resolvers(
         scenario,
         0.0,
         &options,
-        &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+        &|name, frame, minutes| mission.mission_state(name, frame, minutes),
         &|body, minutes| engine.mission_host_position(body, minutes),
     )?;
     universe::render_png(&world, &Camera3d::default(), width, height, None, out).with_context(|| format!("cannot write {}", out.display()))?;
@@ -364,7 +396,7 @@ fn run_report(
 }
 #[allow(clippy::too_many_arguments)]
 fn run_kernel(
-    load: &[std::path::PathBuf],
+    load: &[KernelLoad],
     list: bool,
     bodies: bool,
     trajectory: bool,
@@ -379,9 +411,12 @@ fn run_kernel(
     frame: Option<i32>,
 ) -> Result<()> {
     let mut engine = configured_engine();
-    for path in load {
-        let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
-        let result = engine.execute("kernel.load", &params).with_context(|| format!("cannot load kernel {}", path.display()))?;
+    for request in load {
+        let (path, params) = match request {
+            KernelLoad::VerifiedSpk { path, sha256 } => (path, serde_json::json!({"path": path, "sha256": sha256, "expectedKind": "spk"})),
+            KernelLoad::File { path } => (path, serde_json::json!({"path": path, "expectedKind": "non-spk"})),
+        };
+        let result = engine.execute("kernel.load", &params).with_context(|| format!("cannot load kernel {path}"))?;
         println!("{result}");
     }
     let mut queried = false;

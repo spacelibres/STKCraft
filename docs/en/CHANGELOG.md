@@ -4,6 +4,40 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.44] - 2026-11-09
+
+### Changes
+
+- Refresh the kernel panel when the background kernel set changes, avoiding an empty list after trajectories begin using a loaded kernel.
+
+### Validation
+
+- Simulate background installation of a verified SPK and check that the panel updates from empty to the actual kernel without refreshing repeatedly when the set is unchanged.
+
+### Limitations
+
+- A running older Windows program cannot be forcibly replaced; a later build removes its executable after it exits. Other open limitations are listed under 0.1.43.
+
+## [0.1.43] - 2026-11-09
+
+### Changes
+
+- Orbital elements use an explicitly bound external text PCK host gravitational parameter. The binding records its NAIF ID, variable, path, SHA-256 and value. The caller provides the expected hash; matching bytes establish content identity, not publisher identity.
+- A calculation, report or sampling batch shares one verified parameter snapshot, and independent operations verify again. Managed SPK queries authenticate the blocks they read to detect in-place changes.
+- Manual SPK loading requires an expected SHA-256 and verifies the same open file handle. Meta-kernels are read as metadata without implicitly loading children. Non-SPK binary kernel reads have a memory limit; the CLI checks actual file types and preserves load order.
+- DAF summary chains are checked for cycles and bounded by record and total summary counts. A session limits kernel count and estimated resource weight, preserving the existing set on rejection.
+- Project schema 9 stores parameter bindings and rejects schemas 1–8 without changing the original file.
+
+### Validation
+
+- Synthetic orbit, PCK and SPK tests cover bindings, source conflicts, modified data, host-relative states, reports and snapshots; external NAIF data also checks selected constants and ephemerides.
+- Run the workspace quality gate and inspect the versioned native application and external language resources.
+
+### Limitations
+
+- Moving a gravitational-parameter file requires rebinding it; a hash does not establish NASA authorship. Scenarios do not yet pin all kernel sources, and analytic host-state accuracy remains unverified. Element orbits use a two-body approximation and TAI time differences; their consistency and error relative to the selected GM source's time scale have not been independently verified.
+- Old-schema projects cannot be opened directly. Element-orbit UI PNG, batch-track and chart exports are unavailable. Manual SPK loading is unavailable in the UI; CLI queries run in a separate session. Non-Earth access, solar illumination accuracy, localization of dynamic notices and cross-platform acceptance remain open.
+
 ## [0.1.42] - 2026-11-09
 
 ### Changes

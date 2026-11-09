@@ -271,3 +271,18 @@
 	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	Epoche: TAI-Sekunden seit 2000-01-01T00:00:00 UTC
 	Enter a number	Eine Zahl eingeben
 	Invalid value	Ungültiger Wert
+	Host NAIF ID	NAIF-ID des Zentralkörpers
+	Bind host GM	GM des Zentralkörpers zuordnen
+	Host GM bound	GM des Zentralkörpers zugeordnet
+	Host GM binding failed	GM-Zuordnung fehlgeschlagen
+	PCK binding unavailable	PCK-Zuordnung nicht verfügbar
+	User-supplied source	Vom Benutzer bereitgestellte Quelle
+	Interactive element export unavailable pending background PCK verification	Elementexport bis zur PCK-Prüfung im Hintergrund nicht verfügbar
+	Bind a host GM source before element propagation	Vor der Elementfortpflanzung eine GM-Quelle zuordnen
+	Refresh PCK verification	PCK-Prüfung aktualisieren
+	Source file may have changed	Quelldatei wurde möglicherweise geändert
+	PCK snapshot unavailable or pending	PCK-Snapshot nicht verfügbar oder in Prüfung
+	Current source file state not checked	Aktueller Zustand der Quelldatei nicht geprüft
+	GM source bound; interactive view uses a PCK snapshot	GM-Quelle zugeordnet; interaktive Ansicht verwendet PCK-Snapshot
+	PCK snapshot checked at	PCK-Snapshot geprüft um
+	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	Manuelles SPK-Laden in der Oberfläche nicht verfügbar; in der CLI separat mit SHA-256 laden und abfragen

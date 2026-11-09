@@ -81,13 +81,21 @@ pub fn build(world: &WorldSnapshot, host_id: &str, width: u32, height: u32, zoom
     }
     scene.notes.push(format!("{} · ICRF XY · {:.3} km/pixel · markers not to scale", host.name, 1.0 / scale));
     if !world.paths.iter().any(|path| path.host_id.as_deref() == Some(host_id)) {
-        scene.notes.push(format!("{host_id}: no orbit trajectories available; load covered SPK kernels"));
+        scene.notes.push(format!("{host_id}: no orbit trajectories available"));
     }
     scene.notes.extend(
         world
             .notes
             .iter()
-            .filter(|note| note.contains("SPK samples") || note.contains("trajectory unavailable") || note.contains("trajectories unavailable"))
+            .filter(|note| {
+                note.contains("SPK samples")
+                    || note.contains("trajectory unavailable")
+                    || note.contains("trajectories unavailable")
+                    || note.contains("host GM")
+                    || note.contains("PCK GM")
+                    || note.contains("PCK verification")
+                    || note.contains("two-body orbit")
+            })
             .cloned(),
     );
     Ok(scene)
@@ -130,6 +138,24 @@ mod tests {
     use super::*;
     use crate::universe::{Path3d, StateQuality, WorldBody};
     use stkcraft_math::Vec3;
+
+    #[test]
+    fn element_gm_failure_is_not_misreported_as_an_spk_requirement() {
+        let scenario = stkcraft_scenario::Scenario::sample();
+        let mut world = WorldSnapshot::build_with_resolvers(
+            &scenario,
+            0.0,
+            &crate::SceneOptions::new(),
+            &|name, frame, t| scenario.object_state(name, frame, t),
+            &|body, t| scenario.body_origin_icrf(body, t),
+        )
+        .unwrap();
+        world.paths.clear();
+        world.notes.push("Probe: interactive element state unavailable pending background PCK verification".into());
+        let scene = build(&world, "earth", 800, 400, 1.0).unwrap();
+        assert!(scene.notes.iter().any(|note| note.contains("PCK verification")));
+        assert!(!scene.notes.iter().any(|note| note.contains("load covered SPK")));
+    }
 
     #[test]
     fn projection_is_host_centered_equal_scale_and_does_not_join_gaps() {

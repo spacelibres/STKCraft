@@ -29,6 +29,10 @@ NAIF 星历文件由外部内核目录加载，不编入可执行文件。当前
 | `jup365.bsp` | `9dcee11a333945310db8b76eb695fc9c` | `dbf016c01ba4d022154838000cf3f06962cf958ddc503a366f7fe8f81495c5cb` |
 | `mar099.bsp` | `46f5740f86ec78b978ab96a82f0e42b7` | `9991e57b196bae1a096acc6e2afc6718102ee420d684695de0f0333064c046bc` |
 
-按需运行 `pwsh -File packaging/get-naif-kernels.ps1 -Kernel de440s.bsp` 下载缺失文件；脚本只允许清单中四个固定 NASA 地址，限制下载字节数并核对固定 SHA-256。已有文件只核验，不覆盖；`-VerifyOnly` 只核验。原生界面从外部 `assets/naif/kernels.tsv` 读取文件清单，按焦点后台核验并加载；通过 `--kernels <目录>` 或 `STKCRAFT_KERNEL_DIR` 指定数据目录，未指定时查找工作目录或程序上级目录中的 `kernels/naif`。程序不会自动下载。托管文件按路径排序，手动加载的内核优先；文件缺失或哈希不符时提示，不提供伪造的数据。目录清单目前只覆盖上表四种内核。当前网络环境的 NASA 直连请求超时，下载传输路径尚未实际验证。
+按需运行 `pwsh -File packaging/get-naif-kernels.ps1 -Kernel de440s.bsp` 下载缺失文件；脚本只允许清单中四个固定 NASA 地址，限制下载字节数并核对固定 SHA-256。已有文件只核验，不覆盖；`-VerifyOnly` 只核验。原生界面从外部 `assets/naif/kernels.tsv` 读取文件清单，按焦点后台核验并加载；通过 `--kernels <目录>` 或 `STKCRAFT_KERNEL_DIR` 指定数据目录，未指定时查找工作目录或程序上级目录中的 `kernels/naif`。程序不会自动下载。托管文件按路径排序，手动加载的内核优先；文件缺失或哈希不符时提示，不提供伪造的数据。目录清单目前只覆盖上表四种内核。脚本的实际下载传输路径尚未验证。
 
 三维渲染 WGSL 位于外部 `assets/shaders/universe.wgsl`，与语言目录使用相同的原生资源根或 Web 同源路径；缺失、过大或无效时渲染报错。内核和着色器均不是作为二进制嵌入的资源。
+
+2026-11-09 对照 [NAIF 的 gm_de440.tpc](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/gm_de440.tpc) 原始文件：本地 `kernels/naif/gm_de440.tpc` 的 SHA-256 为 `924ddf4fb9ead9fe8a1aa55780bcabde40b09d00065d58226e24b68d8092f140`，与当时下载的文件一致。该文件包含不同来源的参数，不能把每个条目都称为 DE440 测量。绑定宿主 GM 时必须填写相应 NAIF 编号、文件路径和预期 SHA-256；摘要核对文件内容，不能单独证明来源机构。
+
+CLI 的 `kernel --load` 支持按顺序重复传入 `spk:<SHA-256>:<路径>` 或 `file:<路径>`；SPK 必须使用前一种形式，内容类型按文件头检查。元内核只作为清单读取，子文件需要分别指定并加载。CLI 与图形界面是独立会话；图形界面暂不支持手动加载 SPK，目录清单中的托管内核仍按需后台加载。

@@ -27,9 +27,8 @@ use stkcraft_report::{
     MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate_with_resolver as generate_report, to_csv, to_txt,
 };
 use stkcraft_scenario::{
-    AccessSettings, BodyId, Boresight, CentralBody, DisplaySettings, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, ObjectState,
+    AccessSettings, BodyId, Boresight, CentralBody, Eop, Frame, GmBinding, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, ObjectState,
     OrbitElements, OrbitSource, Origin, Propagator, SCENARIO_SCHEMA_VERSION, Satellite, Scenario, ScenarioError, SensorFov, TimeFormat, body_slug,
-    default_policy,
 };
 use stkcraft_standards::{Citation, Library, LibraryError};
 use stkcraft_time::{TaiSeconds, tai_from_utc, utc_from_tai};
@@ -137,6 +136,8 @@ pub struct Engine {
     undo_stack: Vec<Scenario>,
     redo_stack: Vec<Scenario>,
     kernels: Vec<LoadedKernel>,
+    verified_gm: HashMap<i32, (GmBinding, Result<f64, String>)>,
+    scenario_revision: u64,
     standards: Option<Library>,
     ai_config: AiConfig,
     ai_provider: AiProvider,
@@ -144,6 +145,70 @@ pub struct Engine {
     ai_http_factory: Option<HttpProviderFactory>,
     knowledge: Option<stkcraft_knowledge::KnowledgePack>,
     hidden_objects: BTreeSet<String>,
+}
+
+/// One operation's immutable view of its externally verified GM bindings.
+pub struct MissionSnapshot<'a> {
+    engine: &'a Engine,
+    gm: HashMap<i32, (GmBinding, Result<f64, String>)>,
+}
+
+/// Identity of an interactive validation request; includes bindings and scenario instance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GmValidationKey {
+    revision: u64,
+    kernel_generation: usize,
+    scenario_identity: stkcraft_scenario::ScenarioIdentity,
+    epoch_bits: u64,
+    bindings: Vec<GmBinding>,
+}
+
+pub struct GmValidationTask {
+    key: GmValidationKey,
+}
+
+/// Immutable content-verified GM values. The timestamp records verification, not file freshness.
+pub struct ValidatedGm {
+    key: GmValidationKey,
+    gm: HashMap<i32, (GmBinding, Result<f64, String>)>,
+    checked_utc: String,
+}
+
+impl GmValidationTask {
+    pub fn key(&self) -> &GmValidationKey {
+        &self.key
+    }
+    pub fn validate(self) -> ValidatedGm {
+        let gm = verify_gm_bindings(&self.key.bindings);
+        ValidatedGm { key: self.key, gm, checked_utc: Utc::now().to_rfc3339() }
+    }
+}
+
+impl ValidatedGm {
+    pub fn key(&self) -> &GmValidationKey {
+        &self.key
+    }
+    pub fn checked_utc(&self) -> &str {
+        &self.checked_utc
+    }
+}
+
+impl MissionSnapshot<'_> {
+    pub fn mission_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        self.engine.mission_state_with_gm(name, frame, minutes, &self.gm)
+    }
+
+    pub fn mission_host_position(&self, body: BodyId, minutes: f64) -> Result<stkcraft_math::Vec3, ScenarioError> {
+        self.engine.mission_host_position(body, minutes)
+    }
+
+    pub fn orbit_periods(&self) -> HashMap<String, f64> {
+        self.engine.orbit_periods_with_gm(&self.gm)
+    }
+
+    pub fn orbit_gm_bindings(&self) -> HashMap<String, GmBinding> {
+        self.engine.orbit_gm_bindings_with_gm(&self.gm)
+    }
 }
 
 /// An immutable file-backed SPK snapshot for background trajectory sampling.
@@ -348,6 +413,7 @@ impl Engine {
                 CommandSpec { id: "kernel.load", label: "Load SPICE Kernel", menu: "Kernel", run: cmd_kernel_load },
                 CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", run: cmd_kernel_list },
                 CommandSpec { id: "kernel.constants", label: "Body Kernel Constants", menu: "Kernel", run: cmd_kernel_constants },
+                CommandSpec { id: "kernel.bind_gm", label: "Bind Host GM", menu: "Kernel", run: cmd_kernel_bind_gm },
                 CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", run: cmd_kernel_state },
                 CommandSpec { id: "kernel.bodies", label: "SPK Bodies", menu: "Kernel", run: cmd_kernel_bodies },
                 CommandSpec { id: "kernel.trajectory", label: "SPK Trajectory", menu: "Kernel", run: cmd_kernel_trajectory },
@@ -372,6 +438,8 @@ impl Engine {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             kernels: Vec::new(),
+            verified_gm: HashMap::new(),
+            scenario_revision: 0,
             standards: None,
             ai_config: AiConfig::default(),
             ai_provider: AiProvider::Mock,
@@ -425,6 +493,9 @@ impl Engine {
         let snapshot = if is_history_mutation(id) { self.scenario.clone() } else { None };
         let result = (spec.run)(self, params);
         if result.is_ok() {
+            if resets_history || is_history_mutation(id) || matches!(id, "edit.undo" | "edit.redo" | "kernel.load") {
+                self.scenario_revision = self.scenario_revision.saturating_add(1);
+            }
             if resets_history {
                 self.reset_history();
                 self.hidden_objects.clear();
@@ -494,6 +565,7 @@ fn is_history_mutation(id: &str) -> bool {
             | "facility.set"
             | "target.set"
             | "access.settings"
+            | "kernel.bind_gm"
     )
 }
 
@@ -1070,6 +1142,13 @@ fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<Value, Engi
         "policyVersion": scenario.policy_version,
         "lengthUnit": scenario.display.length_unit.symbol(),
         "timeFormat": scenario.display.time_format.as_str(),
+        "gmBindings": scenario.gm_bindings.iter().map(|binding| {
+            let status = engine.verified_gm.get(&binding.naif_id)
+                .filter(|(verified, _)| verified == binding)
+                .map(|(_, result)| match result { Ok(_) => "last check: content matched; user-supplied source; revalidated before use".to_string(), Err(error) => format!("last check: {error}") })
+                .unwrap_or_else(|| "unverified".to_string());
+            json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"sourceKind":"user-supplied","status":status})
+        }).collect::<Vec<_>>(),
         "canUndo": engine.can_undo(),
         "canRedo": engine.can_redo(),
     }))
@@ -1215,6 +1294,9 @@ fn cmd_object_delete(engine: &mut Engine, params: &Value) -> Result<Value, Engin
 
 fn cmd_propagate_track(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
+    if element_satellite(engine.require_scenario()?, name).is_some() {
+        return Err(invalid_params("element track export unavailable: per-sample source provenance is not yet provided"));
+    }
     let minutes = f64_param(params, "minutes", DEFAULT_TRACK_MINUTES)?;
     let step = f64_param(params, "step", DEFAULT_TRACK_STEP_MINUTES)?;
     if !minutes.is_finite() || !(0.0..=MAX_TRACK_MINUTES).contains(&minutes) {
@@ -1230,13 +1312,14 @@ fn cmd_propagate_track(engine: &mut Engine, params: &Value) -> Result<Value, Eng
     let sample_count = raw_samples.floor() as usize;
     let scenario = engine.require_scenario()?;
     let unit = scenario.display.length_unit;
+    let mission = engine.mission_snapshot();
     let mut points = Vec::with_capacity(sample_count);
     for index in 0..sample_count {
         let track_minutes = index as f64 * step;
         if track_minutes > minutes + 1e-9 {
             break;
         }
-        let position = engine.mission_state(name, Frame::Icrf, track_minutes)?.position;
+        let position = mission.mission_state(name, Frame::Icrf, track_minutes)?.position;
         points.push(json!({
             "minutes": track_minutes,
             "x": unit.from_km(position.x),
@@ -1267,7 +1350,9 @@ fn cmd_scenario_save(engine: &mut Engine, params: &Value) -> Result<Value, Engin
 fn cmd_scenario_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let path = PathBuf::from(string_param(params, "path")?);
     let scenario = Scenario::load_from_path(&path)?;
+    let verified_gm = verify_gm_snapshot(&scenario);
     engine.scenario = Some(scenario);
+    engine.verified_gm = verified_gm;
     engine.minutes = 0.0;
     cmd_scenario_info(engine, &Value::Null)
 }
@@ -1392,24 +1477,10 @@ fn scenario_from_import(report: &ImportReport) -> Result<(Scenario, usize, Vec<S
     }
     let epoch = imported.epoch.as_ref().and_then(|time| time.tai_seconds).unwrap_or(start).min(start);
     let name = if stkcraft_scenario::validate_object_name(&imported.name).is_ok() { imported.name.clone() } else { "Imported Scenario".to_string() };
-    let (policy_id, policy_version) = default_policy();
-    let mut scenario = Scenario {
-        name,
-        epoch: TaiSeconds(epoch),
-        start: TaiSeconds(start),
-        stop: TaiSeconds(stop),
-        policy_id,
-        policy_version,
-        central_body: CentralBody::Earth,
-        display_frame: Frame::Icrf,
-        eop: None,
-        display: DisplaySettings::default(),
-        access: AccessSettings::default(),
-        satellites: Vec::new(),
-        facilities: Vec::new(),
-        targets: Vec::new(),
-        sensors: Vec::new(),
-    };
+    let mut scenario = Scenario::empty(&name);
+    scenario.epoch = TaiSeconds(epoch);
+    scenario.start = TaiSeconds(start);
+    scenario.stop = TaiSeconds(stop);
     let mut issues = Vec::new();
     for object in &report.objects {
         if !object.importable {
@@ -1635,6 +1706,155 @@ fn kernel_state(
 }
 
 impl Engine {
+    fn refresh_gm_bindings(&mut self) {
+        self.verified_gm = self.scenario.as_ref().map(verify_gm_snapshot).unwrap_or_default();
+    }
+
+    fn contains_unverified_spk(&self) -> bool {
+        self.kernels.iter().any(|kernel| matches!(&kernel.data, KernelData::Spk(spk) if spk.verified_sha256().is_none()))
+    }
+
+    fn element_host_state(&self, body: BodyId, tai: TaiSeconds) -> Result<(SpkState, String), ScenarioError> {
+        let (host, source) = self.resolved_host_state(body, tai, 0)?;
+        if source == "analytic" {
+            return Ok((host, "analytic (approximate; accuracy unverified)".into()));
+        }
+        if source != "kernel" || self.contains_unverified_spk() {
+            return Err(ScenarioError::InvalidValue("element host source is unavailable or the SPK graph contains unverified files".into()));
+        }
+        let loaded: Vec<_> = self
+            .kernels
+            .iter()
+            .filter_map(|kernel| match &kernel.data {
+                KernelData::Spk(spk) => Some((kernel, spk)),
+                _ => None,
+            })
+            .collect();
+        let spks: Vec<_> = loaded.iter().map(|(_, spk)| *spk).collect();
+        let et = stkcraft_ephem::spice::et_from_tai(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
+        let (_, indices) = SpkSet::new(&spks)
+            .state_between_with_sources(body.naif_id(), 399, et)
+            .map_err(|error| ScenarioError::InvalidValue(format!("host source: {error}")))?;
+        let mut sources = Vec::new();
+        for index in indices {
+            let (kernel, spk) = loaded.get(index).ok_or_else(|| ScenarioError::InvalidValue("invalid host SPK source index".into()))?;
+            let hash = spk.verified_sha256().ok_or_else(|| ScenarioError::InvalidValue("host SPK is unverified".into()))?;
+            sources.push(format!("{}#sha256={hash}", kernel.path.display()));
+        }
+        if sources.is_empty() {
+            return Err(ScenarioError::InvalidValue("host SPK source is unavailable".into()));
+        }
+        Ok((host, format!("kernel:{}", sources.join(";"))))
+    }
+
+    pub fn mission_snapshot(&self) -> MissionSnapshot<'_> {
+        MissionSnapshot { engine: self, gm: self.scenario.as_ref().map(verify_gm_snapshot).unwrap_or_default() }
+    }
+
+    pub fn prepare_gm_validation(&self) -> Result<GmValidationTask, EngineError> {
+        let scenario = self.require_scenario()?;
+        stkcraft_scenario::validate_gm_bindings(&scenario.gm_bindings)?;
+        if self.scenario_revision == u64::MAX {
+            return Err(invalid_params("scenario revision exhausted; interactive GM validation unavailable"));
+        }
+        Ok(GmValidationTask {
+            key: GmValidationKey {
+                revision: self.scenario_revision,
+                kernel_generation: self.kernel_generation(),
+                scenario_identity: scenario.identity(),
+                epoch_bits: scenario.epoch.0.to_bits(),
+                bindings: scenario.gm_bindings.clone(),
+            },
+        })
+    }
+
+    pub fn mission_snapshot_from_validation<'a>(&'a self, validated: &ValidatedGm) -> Result<MissionSnapshot<'a>, EngineError> {
+        let key = self.prepare_gm_validation()?.key;
+        if key != validated.key {
+            return Err(invalid_params("PCK validation belongs to a previous scenario or kernel generation"));
+        }
+        Ok(MissionSnapshot { engine: self, gm: validated.gm.clone() })
+    }
+
+    fn verified_host_gm_with(&self, body: BodyId, gm: &HashMap<i32, (GmBinding, Result<f64, String>)>) -> Result<f64, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let binding = scenario
+            .gm_bindings
+            .iter()
+            .find(|binding| binding.naif_id == body.naif_id())
+            .ok_or_else(|| ScenarioError::InvalidValue(format!("{}: verified host GM is unavailable", body.name())))?;
+        let (_, result) = gm
+            .get(&body.naif_id())
+            .filter(|(verified, _)| verified == binding)
+            .ok_or_else(|| ScenarioError::InvalidValue(format!("{}: PCK GM binding is unverified", body.name())))?;
+        result.as_ref().copied().map_err(|error| ScenarioError::InvalidValue(format!("{}: PCK GM unavailable: {error}", body.name())))
+    }
+
+    /// The same validated model used by mission_state supplies track sampling periods.
+    pub fn mission_orbit_period_minutes(&self, name: &str) -> Result<f64, ScenarioError> {
+        self.orbit_period_with_gm(name, &self.mission_snapshot().gm)
+    }
+
+    fn orbit_period_with_gm(&self, name: &str, gm: &HashMap<i32, (GmBinding, Result<f64, String>)>) -> Result<f64, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let sat = scenario.satellite(name)?;
+        let period = match &sat.orbit_source {
+            OrbitSource::Tle { tle, .. } => tle.period_minutes(),
+            OrbitSource::Elements(elements) => {
+                elements.validate()?;
+                std::f64::consts::TAU * (elements.semi_major_axis_km.powi(3) / self.verified_host_gm_with(sat.body, gm)?).sqrt() / 60.0
+            }
+            OrbitSource::Spk(_) => return Err(ScenarioError::InvalidValue("SPK orbit period is unavailable".into())),
+        };
+        if !period.is_finite() || period <= 0.0 {
+            return Err(ScenarioError::InvalidValue("invalid orbit period".into()));
+        }
+        Ok(period)
+    }
+
+    pub fn mission_orbit_periods(&self) -> HashMap<String, f64> {
+        self.orbit_periods_with_gm(&HashMap::new())
+    }
+
+    fn orbit_periods_with_gm(&self, gm: &HashMap<i32, (GmBinding, Result<f64, String>)>) -> HashMap<String, f64> {
+        self.scenario
+            .as_ref()
+            .map(|scenario| {
+                scenario
+                    .satellites
+                    .iter()
+                    .filter_map(|satellite| self.orbit_period_with_gm(&satellite.name, gm).ok().map(|period| (satellite.name.clone(), period)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn mission_orbit_gm_bindings(&self) -> HashMap<String, GmBinding> {
+        HashMap::new()
+    }
+
+    fn orbit_gm_bindings_with_gm(&self, gm: &HashMap<i32, (GmBinding, Result<f64, String>)>) -> HashMap<String, GmBinding> {
+        self.scenario
+            .as_ref()
+            .map(|scenario| {
+                scenario
+                    .satellites
+                    .iter()
+                    .filter_map(|satellite| {
+                        if !matches!(satellite.orbit_source, OrbitSource::Elements(_)) || self.verified_host_gm_with(satellite.body, gm).is_err() {
+                            return None;
+                        }
+                        scenario
+                            .gm_bindings
+                            .iter()
+                            .find(|binding| binding.naif_id == satellite.body.naif_id())
+                            .map(|binding| (satellite.name.clone(), binding.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn kernel_host_state(&self, body: BodyId, tai: TaiSeconds) -> Result<Option<SpkState>, ScenarioError> {
         let spks: Vec<&Spk> = self
             .kernels
@@ -1743,6 +1963,34 @@ impl Engine {
 
     /// Resolve a geocentric object state for every consumer at the requested epoch.
     pub fn mission_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        self.mission_snapshot().mission_state(name, frame, minutes)
+    }
+
+    /// Interactive rendering is fail-closed until external PCK verification is asynchronous.
+    pub fn interactive_mission_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        if let Some(scenario) = &self.scenario {
+            let object = scenario.object(name);
+            let satellite = match object {
+                Some(ObjectRef::Satellite(satellite)) => Some(satellite),
+                Some(ObjectRef::Sensor(sensor)) => scenario.satellite(&sensor.parent).ok(),
+                _ => None,
+            };
+            if satellite.is_some_and(|satellite| matches!(satellite.orbit_source, OrbitSource::Elements(_))) {
+                return Err(ScenarioError::InvalidValue(format!(
+                    "{name}: interactive element state unavailable pending background PCK verification"
+                )));
+            }
+        }
+        self.mission_state_with_gm(name, frame, minutes, &HashMap::new())
+    }
+
+    fn mission_state_with_gm(
+        &self,
+        name: &str,
+        frame: Frame,
+        minutes: f64,
+        gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
+    ) -> Result<ObjectState, ScenarioError> {
         let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
         let object = scenario.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.into()))?;
         if let ObjectRef::Sensor(sensor) = object {
@@ -1750,11 +1998,29 @@ impl Engine {
             if !matches!(parent, ObjectRef::Satellite(_) | ObjectRef::Facility(_)) {
                 return Err(ScenarioError::InvalidParent(sensor.parent.clone()));
             }
-            return self.mission_state(&sensor.parent, frame, minutes);
+            return self.mission_state_with_gm(&sensor.parent, frame, minutes, gm);
         }
         let ObjectRef::Satellite(satellite) = object else {
             return self.analytic_object_state(name, frame, minutes);
         };
+        if let OrbitSource::Elements(elements) = &satellite.orbit_source {
+            if frame != Frame::Icrf || !minutes.is_finite() {
+                return Err(ScenarioError::InvalidValue("element states require finite time and ICRF frame".into()));
+            }
+            let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+            if !tai.0.is_finite() {
+                return Err(ScenarioError::InvalidValue("non-finite state epoch".into()));
+            }
+            let gm = self.verified_host_gm_with(satellite.body, gm)?;
+            let (relative_position, relative_velocity) = stkcraft_scenario::orbital_elements_state(elements, gm, tai.0 - elements.epoch_tai)?;
+            let (host, _) = self.element_host_state(satellite.body, tai)?;
+            let position = host.position_km + relative_position;
+            let velocity = host.velocity_km_s + relative_velocity;
+            if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+                return Err(ScenarioError::InvalidValue("non-finite composed element state".into()));
+            }
+            return Ok(ObjectState { position, velocity, frame, body: scenario.central_body, parent_body: satellite.body });
+        }
         let Some(target) = satellite.orbit_source.spk_target() else {
             return self.analytic_object_state(name, frame, minutes);
         };
@@ -1796,9 +2062,20 @@ impl Engine {
     }
 }
 
+fn element_satellite<'a>(scenario: &'a Scenario, name: &str) -> Option<&'a Satellite> {
+    let satellite = match scenario.object(name)? {
+        ObjectRef::Satellite(satellite) => satellite,
+        ObjectRef::Sensor(sensor) => scenario.satellite(&sensor.parent).ok()?,
+        _ => return None,
+    };
+    matches!(satellite.orbit_source, OrbitSource::Elements(_)).then_some(satellite)
+}
+
 fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
     let scenario = engine.require_scenario()?;
+    let element_owner = element_satellite(scenario, name);
+    let mission = engine.mission_snapshot();
     let frame_text = params.get("frame").or_else(|| params.get("displayFrame")).and_then(Value::as_str).map(|text| text.trim().to_ascii_lowercase());
     let body_fixed = matches!(frame_text.as_deref(), Some("bodyfixed" | "body_fixed" | "body-fixed"));
     let frame = if body_fixed {
@@ -1854,7 +2131,7 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         let (position, velocity) = if frame == Frame::Icrf {
             (global.position_km, global.velocity_km_s)
         } else {
-            let state = engine.mission_state(name, frame, minutes)?;
+            let state = mission.mission_state(name, frame, minutes)?;
             (state.position, state.velocity)
         };
         return Ok(json!({
@@ -1870,6 +2147,9 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         }));
     }
     if origin == Origin::Ssb {
+        if engine.contains_unverified_spk() && element_owner.is_some() {
+            return Err(invalid_params("SSB element state unavailable: SPK graph contains unverified files"));
+        }
         if frame != Frame::Icrf {
             return Err(invalid_params("origin: SSB states support only the ICRF frame"));
         }
@@ -1886,8 +2166,8 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         }
         let earth_ssb =
             SpkSet::new(&spks).body_state(BodyId::Earth, Origin::Ssb, tai).map_err(|error| invalid_params(format!("origin ssb: {error}")))?;
-        let geo = scenario.object_state_in_origin(name, Frame::Icrf, minutes, Origin::Geocentric)?;
-        return Ok(json!({
+        let geo = mission.mission_state(name, Frame::Icrf, minutes)?;
+        let mut result = json!({
             "name": name,
             "frame": "icrf",
             "body": scenario.central_body.as_str(),
@@ -1903,14 +2183,39 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
             "vz": unit.from_km(geo.velocity.z + earth_ssb.velocity_icrf_km_s.z),
             "unit": unit.symbol(),
             "velocityUnit": format!("{}/s", unit.symbol()),
-        }));
+        });
+        if let Some(satellite) = element_owner
+            && let Some(binding) = mission.orbit_gm_bindings().get(&satellite.name)
+        {
+            result["gmSource"] = json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"gm":binding.validate()?,"unit":"km**3/s**2","sourceKind":"user-supplied","integrity":"content-matched"});
+            let (_, host_source) = engine.element_host_state(satellite.body, tai)?;
+            result["orbitModel"] = json!({"type":"two-body","perturbations":"none","elementEpochTai":satellite.orbit_source.elements().map(|v| v.epoch_tai),"hostStateSource":host_source,"originSource":"verified SPK graph"});
+            result["availableSpkGraph"] = json!(
+                engine
+                    .kernels
+                    .iter()
+                    .filter_map(|kernel| match &kernel.data {
+                        KernelData::Spk(spk) => spk.verified_sha256().map(|hash| json!({"path":kernel.path,"sha256":hash})),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            );
+        }
+        return Ok(result);
     }
     let state = if origin == Origin::Geocentric {
-        engine.mission_state(name, frame, minutes)?
+        mission.mission_state(name, frame, minutes)?
     } else {
-        scenario.object_state_in_origin(name, frame, minutes, origin)?
+        let mut state = mission.mission_state(name, Frame::Icrf, minutes)?;
+        let (sun, source) = engine.resolved_host_state(BodyId::Sun, tai, 0)?;
+        if source != "analytic" && engine.contains_unverified_spk() && element_owner.is_some() {
+            return Err(invalid_params("heliocentric element state unavailable: SPK graph contains unverified files"));
+        }
+        state.position = state.position - sun.position_km;
+        state.velocity = state.velocity - sun.velocity_km_s;
+        state
     };
-    Ok(json!({
+    let mut result = json!({
         "name": name,
         "frame": frame_name(state.frame),
         "body": state.body.as_str(),
@@ -1926,7 +2231,15 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         "vz": unit.from_km(state.velocity.z),
         "unit": unit.symbol(),
         "velocityUnit": format!("{}/s", unit.symbol()),
-    }))
+    });
+    if let Some(satellite) = element_owner
+        && let Some(binding) = mission.orbit_gm_bindings().get(&satellite.name)
+    {
+        result["gmSource"] = json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"gm":binding.validate()?,"unit":"km**3/s**2","sourceKind":"user-supplied","integrity":"content-matched"});
+        let (_, host_source) = engine.element_host_state(satellite.body, tai)?;
+        result["orbitModel"] = json!({"type":"two-body","perturbations":"none","elementEpochTai":satellite.orbit_source.elements().map(|v| v.epoch_tai),"hostStateSource":host_source});
+    }
+    Ok(result)
 }
 
 fn cmd_object_subpoint(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -2086,7 +2399,8 @@ fn cmd_access_compute(engine: &mut Engine, params: &Value) -> Result<Value, Engi
     let tolerance_s = optional_number(params, &["toleranceSeconds", "tolerance"], scenario.access.tolerance_seconds)?;
     let constraints = access_constraints(params)?;
     let request = AccessRequest { from: from.to_string(), to: to.to_string(), start_minutes, stop_minutes, step_s, tolerance_s, constraints };
-    let windows = compute_access_with_resolver(scenario, &request, &|name, frame, minutes| engine.mission_state(name, frame, minutes))?;
+    let mission = engine.mission_snapshot();
+    let windows = compute_access_with_resolver(scenario, &request, &|name, frame, minutes| mission.mission_state(name, frame, minutes))?;
     let windows = windows.iter().map(|window| json!({"startMinutes": window.start_minutes, "endMinutes": window.stop_minutes})).collect::<Vec<_>>();
     Ok(json!({
         "from": from,
@@ -2134,6 +2448,7 @@ fn cmd_edit_undo(engine: &mut Engine, _params: &Value) -> Result<Value, EngineEr
     let previous = engine.undo_stack.pop().ok_or(EngineError::NothingToUndo)?;
     push_limited(&mut engine.redo_stack, current);
     engine.scenario = Some(previous);
+    engine.refresh_gm_bindings();
     let info = cmd_scenario_info(engine, &Value::Null)?;
     Ok(json!({"undone": true, "canUndo": engine.can_undo(), "canRedo": engine.can_redo(), "info": info}))
 }
@@ -2143,6 +2458,7 @@ fn cmd_edit_redo(engine: &mut Engine, _params: &Value) -> Result<Value, EngineEr
     let next = engine.redo_stack.pop().ok_or(EngineError::NothingToRedo)?;
     push_limited(&mut engine.undo_stack, current);
     engine.scenario = Some(next);
+    engine.refresh_gm_bindings();
     let info = cmd_scenario_info(engine, &Value::Null)?;
     Ok(json!({"redone": true, "canUndo": engine.can_undo(), "canRedo": engine.can_redo(), "info": info}))
 }
@@ -2188,7 +2504,7 @@ fn report_format_param(params: &Value, default: &str) -> Result<String, EngineEr
     }
 }
 
-fn report_windows(engine: &Engine, params: &Value, request: &ReportRequest) -> Result<Vec<AccessWindow>, EngineError> {
+fn report_windows(engine: &Engine, mission: &MissionSnapshot<'_>, params: &Value, request: &ReportRequest) -> Result<Vec<AccessWindow>, EngineError> {
     if let Some(value) = params.get("windows") {
         let values = value.as_array().ok_or_else(|| invalid_params("windows: expected an array"))?;
         let mut windows = Vec::with_capacity(values.len());
@@ -2228,7 +2544,7 @@ fn report_windows(engine: &Engine, params: &Value, request: &ReportRequest) -> R
         tolerance_s,
         constraints,
     };
-    Ok(compute_access_with_resolver(scenario, &access_request, &|name, frame, minutes| engine.mission_state(name, frame, minutes))?)
+    Ok(compute_access_with_resolver(scenario, &access_request, &|name, frame, minutes| mission.mission_state(name, frame, minutes))?)
 }
 
 fn report_path(params: &Value) -> Result<PathBuf, EngineError> {
@@ -2258,9 +2574,59 @@ fn report_dimension(params: &Value, key: &str, default: u32) -> Result<u32, Engi
 fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let request = report_request(engine, params)?;
     let format = report_format_param(params, "txt")?;
-    let windows = report_windows(engine, params, &request)?;
+    let mission = engine.mission_snapshot();
+    let windows = report_windows(engine, &mission, params, &request)?;
     let scenario = engine.require_scenario()?;
-    let report = generate_report(scenario, &windows, &request, &|name, frame, minutes| engine.mission_state(name, frame, minutes))?;
+    let mut report = generate_report(scenario, &windows, &request, &|name, frame, minutes| mission.mission_state(name, frame, minutes))?;
+    let gm_source = if request.kind == ReportKind::Orbit { mission.orbit_gm_bindings().remove(&request.target) } else { None };
+    if let Some(binding) = gm_source.as_ref() {
+        let satellite = scenario.satellite(&request.target)?;
+        let OrbitSource::Elements(elements) = satellite.orbit_source else {
+            return Err(invalid_params("missing element model"));
+        };
+        report.columns.extend(
+            [
+                "frame",
+                "origin",
+                "parent_body",
+                "parent_state_source",
+                "orbit_model",
+                "element_epoch_tai_s",
+                "perturbations",
+                "gm_naif_id",
+                "gm_variable",
+                "gm_sha256",
+                "gm_bits",
+                "gm_value",
+                "gm_unit",
+                "gm_path",
+                "gm_source_kind",
+            ]
+            .into_iter()
+            .map(str::to_string),
+        );
+        for (index, row) in report.rows.iter_mut().enumerate() {
+            let minutes = request.from_minutes + (request.to_minutes - request.from_minutes) * index as f64 / 10.0;
+            let (_, host_source) = engine.element_host_state(satellite.body, TaiSeconds(scenario.epoch.0 + minutes * 60.0))?;
+            row.extend([
+                "ICRF".into(),
+                "geocentric".into(),
+                body_slug(satellite.body),
+                host_source,
+                "two-body".into(),
+                elements.epoch_tai.to_string(),
+                "none".into(),
+                binding.naif_id.to_string(),
+                binding.variable.clone(),
+                binding.sha256.clone(),
+                binding.gm_bits.clone(),
+                binding.validate()?.to_string(),
+                "km**3/s**2".into(),
+                binding.path.clone(),
+                "user-supplied".into(),
+            ]);
+        }
+    }
     let content = match format.as_str() {
         "csv" => to_csv(&report),
         _ => to_txt(&report),
@@ -2275,6 +2641,9 @@ fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result<Value, Eng
         "count": report.rows.len(),
         "content": content,
     });
+    if let Some(binding) = gm_source {
+        result["gmSource"] = json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"gm":binding.validate()?,"unit":"km**3/s**2","sourceKind":"user-supplied","integrity":"content-matched"});
+    }
     if params.get("path").is_some() {
         let path = report_path(params)?;
         let bytes = write_report_bytes(&path, content.as_bytes())?;
@@ -2292,9 +2661,13 @@ fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     }
     let width = report_dimension(params, "width", 800)?;
     let height = report_dimension(params, "height", 500)?;
-    let windows = report_windows(engine, params, &request)?;
+    let mission = engine.mission_snapshot();
+    if request.kind == ReportKind::Orbit && mission.orbit_gm_bindings().contains_key(&request.target) {
+        return Err(invalid_params("element chart export unavailable: the chart format does not yet preserve GM provenance"));
+    }
+    let windows = report_windows(engine, &mission, params, &request)?;
     let scenario = engine.require_scenario()?;
-    let report = generate_report(scenario, &windows, &request, &|name, frame, minutes| engine.mission_state(name, frame, minutes))?;
+    let report = generate_report(scenario, &windows, &request, &|name, frame, minutes| mission.mission_state(name, frame, minutes))?;
     let path = report_path(params)?;
     let bytes = match format.as_str() {
         "svg" => chart_svg(&report, width, height).into_bytes(),
@@ -2315,8 +2688,41 @@ fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Value, Engine
 
 const MAX_KERNEL_BYTES: u64 = 4_294_967_296;
 const MAX_TEXT_KERNEL_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_META_KERNELS: usize = 128;
-const MAX_META_DEPTH: u8 = 4;
+const MAX_BINARY_KERNEL_MEMORY_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_LOADED_KERNELS: usize = 64;
+// This is a conservative accounting budget, not a measurement of allocator use.
+// Parsing overhead, platform allocations and other crates may consume more memory.
+const MAX_KERNEL_RESIDENT_WEIGHT: u64 = 256 * 1024 * 1024;
+
+fn kernel_resident_weight(kernel: &LoadedKernel) -> Result<u64, EngineError> {
+    let payload = match &kernel.data {
+        KernelData::Spk(spk) => {
+            let summaries = u64::try_from(spk.segments().len()).map_err(|_| invalid_params("kernel accounting overflow"))?;
+            // Charge the maximum 4 GiB SPK block index irrespective of mutable file metadata.
+            summaries
+                .checked_mul(2 * std::mem::size_of::<stkcraft_ephem::spice::SpkSegment>() as u64)
+                .and_then(|summary| (2u64 * 1024 * 1024).checked_add(summary))
+        }
+        KernelData::BinaryPck(_) | KernelData::Ck(_) => kernel.bytes.checked_mul(2),
+        KernelData::TextPck { .. } | KernelData::Lsk(_) | KernelData::Fk(_) | KernelData::Meta(_) => kernel.bytes.checked_mul(8),
+    }
+    .ok_or_else(|| invalid_params("kernel accounting overflow"))?;
+    payload.checked_add(4096).ok_or_else(|| invalid_params("kernel accounting overflow"))
+}
+
+fn check_kernel_capacity(existing: &[LoadedKernel], candidate: &LoadedKernel) -> Result<(), EngineError> {
+    if existing.len() >= MAX_LOADED_KERNELS {
+        return Err(invalid_params("loaded kernel count limit exceeded"));
+    }
+    let mut total = kernel_resident_weight(candidate)?;
+    for kernel in existing {
+        total = total.checked_add(kernel_resident_weight(kernel)?).ok_or_else(|| invalid_params("kernel accounting overflow"))?;
+    }
+    if total > MAX_KERNEL_RESIDENT_WEIGHT {
+        return Err(invalid_params("loaded kernel memory budget exceeded"));
+    }
+    Ok(())
+}
 
 enum KernelData {
     Spk(Spk),
@@ -2328,7 +2734,14 @@ enum KernelData {
     Meta(MetaKernel),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KernelLoadOrigin {
+    Manual,
+    Managed,
+}
+
 struct LoadedKernel {
+    origin: KernelLoadOrigin,
     path: PathBuf,
     bytes: u64,
     text_sha256: Option<String>,
@@ -2358,7 +2771,7 @@ impl LoadedKernel {
 
 fn parse_kernel_bytes(bytes: Vec<u8>) -> Result<KernelData, EngineError> {
     if bytes.starts_with(b"DAF/SPK ") {
-        return Ok(KernelData::Spk(Spk::parse(bytes)?));
+        return Err(invalid_params("SPK requires a verified file-backed source"));
     }
     if bytes.starts_with(b"DAF/PCK ") {
         return Ok(KernelData::BinaryPck(BinaryPck::parse(bytes)?));
@@ -2407,19 +2820,21 @@ fn parse_kernel_bytes(bytes: Vec<u8>) -> Result<KernelData, EngineError> {
     Err(SpiceError::Unsupported("kernel type is not recognised").into())
 }
 
-fn read_kernel_file(path: &Path) -> Result<LoadedKernel, EngineError> {
-    let metadata = std::fs::metadata(path).map_err(|error| SpiceError::Io(error.to_string()))?;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KernelExpectation {
+    Any,
+    Spk,
+    NonSpk,
+}
+
+fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&str>) -> Result<LoadedKernel, EngineError> {
+    let mut file = std::fs::File::open(path).map_err(|error| SpiceError::Io(error.to_string()))?;
+    let metadata = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?;
     if !metadata.is_file() {
-        return Err(invalid_params(format!("path: kernel is not a file: {}", path.display())));
+        return Err(invalid_params("path: kernel must be a regular file"));
     }
-    if metadata.len() > MAX_KERNEL_BYTES {
-        return Err(invalid_params(format!("path: kernel is too large ({} bytes, limit {MAX_KERNEL_BYTES})", metadata.len())));
-    }
-    // SPK files are opened through the file-backed `Spk::from_path`; other kernel kinds keep the
-    // existing bounded in-memory reader.
     let mut header = [0u8; 8];
     let mut read_total = 0usize;
-    let mut file = std::fs::File::open(path).map_err(|error| SpiceError::Io(error.to_string()))?;
     while read_total < header.len() {
         let read = file.read(&mut header[read_total..]).map_err(|error| SpiceError::Io(error.to_string()))?;
         if read == 0 {
@@ -2427,25 +2842,157 @@ fn read_kernel_file(path: &Path) -> Result<LoadedKernel, EngineError> {
         }
         read_total += read;
     }
-    let size = metadata.len();
-    if read_total == header.len() && &header == b"DAF/SPK " {
-        let spk = Spk::from_path(path)?;
-        return Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, text_sha256: None, data: KernelData::Spk(spk) });
+    let is_spk = read_total == header.len() && &header == b"DAF/SPK ";
+    if is_spk {
+        if expected == KernelExpectation::NonSpk {
+            return Err(invalid_params("SPK requires an explicit SHA-256"));
+        }
+        let expected_sha = sha256.ok_or_else(|| invalid_params("SPK requires an explicit SHA-256"))?;
+        if metadata.len() > MAX_KERNEL_BYTES {
+            return Err(invalid_params("SPK exceeds size limit"));
+        }
+        let spk = Spk::from_verified_file(file, expected_sha)?;
+        let hash = spk.verified_sha256().ok_or_else(|| invalid_params("SPK verification identity unavailable"))?.to_string();
+        let verified_bytes = spk.byte_len();
+        return Ok(LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: path.to_path_buf(),
+            bytes: verified_bytes,
+            text_sha256: Some(hash),
+            data: KernelData::Spk(spk),
+        });
+    }
+    if expected == KernelExpectation::Spk {
+        return Err(invalid_params("expected SPK file, but content is not SPK"));
+    }
+    if sha256.is_some() {
+        return Err(invalid_params("SHA-256 parameter is only supported for SPK files"));
     }
     let binary = header.starts_with(b"DAF/");
-    if !binary && size > MAX_TEXT_KERNEL_BYTES {
-        return Err(invalid_params("text kernel exceeds 16 MiB limit"));
+    let limit = if binary { MAX_BINARY_KERNEL_MEMORY_BYTES } else { MAX_TEXT_KERNEL_BYTES };
+    if metadata.len() > limit {
+        return Err(invalid_params(format!("kernel exceeds memory limit of {limit} bytes")));
     }
     file.rewind().map_err(|error| SpiceError::Io(error.to_string()))?;
     let mut bytes = Vec::new();
-    let limit = if binary { MAX_KERNEL_BYTES } else { MAX_TEXT_KERNEL_BYTES };
     file.take(limit + 1).read_to_end(&mut bytes).map_err(|error| SpiceError::Io(error.to_string()))?;
     if bytes.len() as u64 > limit {
-        return Err(invalid_params("kernel exceeds size limit"));
+        return Err(invalid_params("kernel exceeds memory limit"));
     }
+    let size = bytes.len() as u64;
     let text_sha256 = (!binary).then(|| format!("{:x}", Sha256::digest(&bytes)));
     let data = parse_kernel_bytes(bytes)?;
-    Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, text_sha256, data })
+    Ok(LoadedKernel { origin: KernelLoadOrigin::Manual, path: path.to_path_buf(), bytes: size, text_sha256, data })
+}
+
+struct GmPckFile {
+    sha256: String,
+    parsed: TextPck,
+    names: BTreeSet<String>,
+}
+
+fn read_gm_pck(path: &Path) -> Result<GmPckFile, EngineError> {
+    stkcraft_scenario::validate_scenario_path(path)?;
+    let file = std::fs::File::open(path).map_err(|error| invalid_params(format!("PCK unavailable {}: {error}", path.display())))?;
+    let metadata = file.metadata().map_err(|error| invalid_params(format!("PCK metadata: {error}")))?;
+    if !metadata.is_file() || metadata.len() > MAX_TEXT_KERNEL_BYTES {
+        return Err(invalid_params("PCK must be a regular text file no larger than 16 MiB"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_TEXT_KERNEL_BYTES + 1).read_to_end(&mut bytes).map_err(|error| invalid_params(format!("PCK read: {error}")))?;
+    if bytes.len() as u64 > MAX_TEXT_KERNEL_BYTES {
+        return Err(invalid_params("PCK exceeds 16 MiB"));
+    }
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let KernelData::TextPck { parsed, names } = parse_kernel_bytes(bytes)? else {
+        return Err(invalid_params("expected a text PCK"));
+    };
+    Ok(GmPckFile { sha256, parsed, names })
+}
+
+fn gm_from_pck(file: &GmPckFile, id: i32) -> Result<f64, EngineError> {
+    let variable = format!("BODY{id}_GM");
+    if !file.names.contains(&variable) {
+        return Err(invalid_params(format!("PCK missing {variable}")));
+    }
+    let values = file.parsed.array(&variable).ok_or_else(|| invalid_params(format!("{variable}: expected numeric GM")))?;
+    let [gm] = values else { return Err(invalid_params(format!("{variable}: expected one value"))) };
+    if !gm.is_finite() || *gm <= 0.0 {
+        return Err(invalid_params(format!("{variable}: expected finite positive GM")));
+    }
+    Ok(*gm)
+}
+
+fn read_pck_gm(path: &Path, id: i32) -> Result<(String, f64), EngineError> {
+    let file = read_gm_pck(path)?;
+    Ok((file.sha256.clone(), gm_from_pck(&file, id)?))
+}
+
+fn verify_gm_snapshot(scenario: &Scenario) -> HashMap<i32, (GmBinding, Result<f64, String>)> {
+    verify_gm_bindings(&scenario.gm_bindings)
+}
+
+fn verify_gm_bindings(bindings: &[GmBinding]) -> HashMap<i32, (GmBinding, Result<f64, String>)> {
+    let mut files: HashMap<&str, Result<GmPckFile, String>> = HashMap::new();
+    let mut results = HashMap::new();
+    if bindings.len() > 32 {
+        return results;
+    }
+    for binding in bindings.iter().take(32) {
+        if results.contains_key(&binding.naif_id) {
+            return HashMap::new();
+        }
+        if !files.contains_key(binding.path.as_str()) && files.len() >= 4 {
+            results.insert(binding.naif_id, (binding.clone(), Err("too many PCK files".into())));
+            continue;
+        }
+        let file = files.entry(binding.path.as_str()).or_insert_with(|| read_gm_pck(Path::new(&binding.path)).map_err(|error| error.to_string()));
+        let value = match file {
+            Ok(file) => binding.validate().map_err(|error| error.to_string()).and_then(|expected| {
+                if !file.sha256.eq_ignore_ascii_case(&binding.sha256) {
+                    return Err(format!("PCK SHA-256 mismatch for {}", binding.variable));
+                }
+                let gm = gm_from_pck(file, binding.naif_id).map_err(|error| error.to_string())?;
+                if gm.to_bits() != expected.to_bits() {
+                    return Err(format!("PCK GM mismatch for {}", binding.variable));
+                }
+                Ok(gm)
+            }),
+            Err(error) => Err(error.clone()),
+        };
+        results.insert(binding.naif_id, (binding.clone(), value));
+    }
+    results
+}
+
+fn cmd_kernel_bind_gm(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    engine.require_scenario()?;
+    let id = kernel_integer(params, &["body"])?;
+    let path = PathBuf::from(string_param(params, "path")?);
+    let path = std::fs::canonicalize(&path).map_err(|error| invalid_params(format!("PCK path: {error}")))?;
+    let path_text = path.to_str().ok_or_else(|| invalid_params("PCK path is not Unicode"))?.to_string();
+    let (sha256, gm) = read_pck_gm(&path, id)?;
+    let expected = string_param(params, "sha256")?;
+    if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(invalid_params("sha256: expected a 64-digit hexadecimal string"));
+    }
+    if !sha256.eq_ignore_ascii_case(expected) {
+        return Err(invalid_params("PCK SHA-256 does not match requested identity"));
+    }
+    let binding = GmBinding {
+        naif_id: id,
+        path: path_text,
+        sha256,
+        variable: format!("BODY{id}_GM"),
+        gm_bits: format!("{:016x}", gm.to_bits()),
+        source_kind: "user-supplied".into(),
+    };
+    binding.validate()?;
+    engine.require_scenario_mut()?.set_gm_binding(binding.clone())?;
+    engine.verified_gm.insert(id, (binding.clone(), Ok(gm)));
+    Ok(
+        json!({"body":id,"variable":binding.variable,"path":binding.path,"sha256":binding.sha256,"gm":gm,"gmBits":binding.gm_bits,"unit":"km**3/s**2","sourceKind":"user-supplied","integrity":"content-matched"}),
+    )
 }
 
 impl Engine {
@@ -2455,33 +3002,15 @@ impl Engine {
             return Err(invalid_params("SPK SHA-256 must contain exactly 64 hexadecimal digits"));
         }
         let path = path.canonicalize().map_err(|error| SpiceError::Io(error.to_string()))?;
-        let mut file = std::fs::File::open(&path).map_err(|error| SpiceError::Io(error.to_string()))?;
+        let file = std::fs::File::open(&path).map_err(|error| SpiceError::Io(error.to_string()))?;
         let metadata = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?;
         if !metadata.is_file() || metadata.len() > MAX_KERNEL_BYTES {
             return Err(invalid_params("SPK is not a regular file or exceeds the size limit"));
         }
-        let mut hasher = Sha256::new();
-        let mut remaining = metadata.len();
-        let mut buffer = [0u8; 65536];
-        while remaining > 0 {
-            let limit = usize::try_from(remaining.min(buffer.len() as u64)).map_err(|_| invalid_params("invalid SPK size"))?;
-            let read = file.read(&mut buffer[..limit]).map_err(|error| SpiceError::Io(error.to_string()))?;
-            if read == 0 {
-                return Err(invalid_params("SPK changed while verifying"));
-            }
-            hasher.update(&buffer[..read]);
-            remaining -= read as u64;
-        }
-        let mut extra = [0u8; 1];
-        if file.read(&mut extra).map_err(|error| SpiceError::Io(error.to_string()))? != 0 {
-            return Err(invalid_params("SPK changed while verifying"));
-        }
-        let sha256 = format!("{:x}", hasher.finalize());
-        if !sha256.eq_ignore_ascii_case(expected) {
-            return Err(invalid_params(format!("SPK SHA-256 mismatch: {}", path.display())));
-        }
-        let spk = Spk::from_file(file)?;
-        Ok(VerifiedSpk { path, bytes: metadata.len(), sha256, spk })
+        let spk = Spk::from_verified_file(file, expected)?;
+        let sha256 = spk.verified_sha256().ok_or_else(|| invalid_params("SPK verification identity unavailable"))?.to_string();
+        let bytes = spk.byte_len();
+        Ok(VerifiedSpk { path, bytes, sha256, spk })
     }
 
     /// Install a prepared kernel once; a duplicate is not silently re-prioritized.
@@ -2491,15 +3020,20 @@ impl Engine {
                 return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
             }
         }
+        let candidate = LoadedKernel {
+            origin: KernelLoadOrigin::Managed,
+            path: prepared.path,
+            bytes: prepared.bytes,
+            text_sha256: Some(prepared.sha256),
+            data: KernelData::Spk(prepared.spk),
+        };
+        check_kernel_capacity(&self.kernels, &candidate)?;
         let insert_at = self
             .kernels
             .iter()
-            .position(|kernel| !matches!(kernel.data, KernelData::Spk(_)) || kernel.text_sha256.is_none() || kernel.path > prepared.path)
+            .position(|kernel| kernel.origin == KernelLoadOrigin::Manual || kernel.path > candidate.path)
             .unwrap_or(self.kernels.len());
-        self.kernels.insert(
-            insert_at,
-            LoadedKernel { path: prepared.path, bytes: prepared.bytes, text_sha256: Some(prepared.sha256), data: KernelData::Spk(prepared.spk) },
-        );
+        self.kernels.insert(insert_at, candidate);
         Ok(())
     }
 
@@ -2541,28 +3075,18 @@ impl Engine {
         Ok(result)
     }
 
-    fn insert_kernel(&mut self, path: &Path, depth: u8) -> Result<&'static str, EngineError> {
+    fn insert_kernel(&mut self, path: &Path, expected: KernelExpectation, sha256: Option<&str>) -> Result<&'static str, EngineError> {
+        let path = path.canonicalize().map_err(|error| SpiceError::Io(error.to_string()))?;
         if self.kernels.iter().any(|kernel| kernel.path == path) {
-            let existing = self.kernels.iter().find(|kernel| kernel.path == path).map(LoadedKernel::kind).unwrap_or("unknown");
-            return Ok(existing);
+            return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
         }
-        let loaded = read_kernel_file(path)?;
+        if self.kernels.len() >= MAX_LOADED_KERNELS {
+            return Err(invalid_params("loaded kernel count limit exceeded"));
+        }
+        let loaded = read_kernel_file(&path, expected, sha256)?;
+        check_kernel_capacity(&self.kernels, &loaded)?;
         let kind = loaded.kind();
-        let meta_paths = match &loaded.data {
-            KernelData::Meta(meta) => {
-                let base = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-                meta.resolve(base).into_iter().take(MAX_META_KERNELS).collect::<Vec<_>>()
-            }
-            _ => Vec::new(),
-        };
         self.kernels.push(loaded);
-        if depth < MAX_META_DEPTH {
-            for reference in meta_paths {
-                if reference.is_file() {
-                    let _ = self.insert_kernel(&reference, depth + 1);
-                }
-            }
-        }
         Ok(kind)
     }
 }
@@ -2591,11 +3115,29 @@ fn optional_kernel_integer(params: &Value, key: &str) -> Result<Option<i32>, Eng
 fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let path = PathBuf::from(string_param(params, "path")?);
     stkcraft_scenario::validate_scenario_path(&path)?;
-    if !path.is_file() {
-        return Err(invalid_params(format!("path: kernel file not found: {}", path.display())));
+    let expected = match params.get("expectedKind") {
+        None => KernelExpectation::Any,
+        Some(Value::String(value)) if value == "spk" => KernelExpectation::Spk,
+        Some(Value::String(value)) if value == "non-spk" => KernelExpectation::NonSpk,
+        Some(_) => return Err(invalid_params("expectedKind: expected spk or non-spk")),
+    };
+    let sha256 = match params.get("sha256") {
+        None => None,
+        Some(Value::String(value)) if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) => Some(value.as_str()),
+        Some(_) => return Err(invalid_params("sha256: expected a 64-digit hexadecimal string")),
+    };
+    let kind = engine.insert_kernel(&path, expected, sha256)?;
+    let mut result = json!({"path": path.display().to_string(), "kind": kind, "count": engine.kernels.len()});
+    if kind == "meta" {
+        result["mode"] = json!("metadata-only");
+        result["childrenLoaded"] = json!(false);
     }
-    let kind = engine.insert_kernel(&path, 0)?;
-    Ok(json!({"path": path.display().to_string(), "kind": kind, "count": engine.kernels.len()}))
+    if kind == "spk" {
+        result["sha256"] = json!(sha256);
+        result["integrity"] = json!("content-matched");
+        result["sourceKind"] = json!("user-supplied");
+    }
+    Ok(result)
 }
 
 fn kernel_segments(kernel: &LoadedKernel) -> Value {
@@ -2651,6 +3193,7 @@ fn kernel_json(kernel: &LoadedKernel) -> Value {
     let mut entry = json!({
         "path": kernel.path.display().to_string(),
         "kind": kernel.kind(),
+        "loadOrigin": match kernel.origin { KernelLoadOrigin::Manual => "user-supplied", KernelLoadOrigin::Managed => "managed-catalog" },
         "bytes": kernel.bytes,
         "segments": kernel_segments(kernel),
     });
@@ -3218,6 +3761,29 @@ fn cmd_ai_ask(engine: &mut Engine, params: &Value) -> Result<Value, EngineError>
 }
 
 #[cfg(test)]
+fn fixture_kernel_params(path: &Path) -> Value {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).unwrap();
+    let mut header = [0u8; 8];
+    let count = file.read(&mut header).unwrap();
+    if count == 8 && &header == b"DAF/SPK " {
+        let mut hasher = Sha256::new();
+        hasher.update(header);
+        let mut buffer = [0u8; 65536];
+        loop {
+            let read = file.read(&mut buffer).unwrap();
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        json!({"path":path.display().to_string(), "sha256":format!("{:x}", hasher.finalize())})
+    } else {
+        json!({"path":path.display().to_string()})
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
@@ -3489,7 +4055,7 @@ mod tests {
         std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-        let unknown_version = text.replace("\"schemaVersion\":8", "\"schemaVersion\":99");
+        let unknown_version = text.replace("\"schemaVersion\":9", "\"schemaVersion\":99");
         std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 
@@ -3708,7 +4274,7 @@ mod tests {
             return;
         };
         let mut engine = Engine::new();
-        let loaded = engine.execute("kernel.load", &json!({"path": spk_path.display().to_string()})).unwrap();
+        let loaded = engine.execute("kernel.load", &fixture_kernel_params((spk_path.display().to_string()).as_ref())).unwrap();
         assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("spk"));
         let list = engine.execute("kernel.list", &Value::Null).unwrap();
         assert_eq!(list.get("count").and_then(Value::as_u64), Some(1));
@@ -3721,7 +4287,7 @@ mod tests {
         let Some(pck_path) = naif_kernel("moon_pa_de440_200625.bpc") else {
             return;
         };
-        engine.execute("kernel.load", &json!({"path": pck_path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((pck_path.display().to_string()).as_ref())).unwrap();
         let list = engine.execute("kernel.list", &Value::Null).unwrap();
         let kernels = list.get("kernels").and_then(Value::as_array).unwrap();
         let pck = kernels.iter().find(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("pck")).expect("pck kernel");
@@ -3744,7 +4310,7 @@ mod tests {
         let path = dir.join("synthetic.bsp");
         std::fs::write(&path, synthetic_spk()).unwrap();
         let mut engine = Engine::new();
-        let loaded = engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        let loaded = engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("spk"));
         let list = engine.execute("kernel.list", &Value::Null).unwrap();
         let segment = list
@@ -3765,6 +4331,59 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn kernel_count_limit_rejects_manual_and_prepared_install_atomically() {
+        let dir = temp_dir();
+        let text_path = dir.join("extra.tls");
+        std::fs::write(&text_path, "KPL/LSK\n\\begindata\nDELTET/DELTA_T_A = 32.184\n").unwrap();
+        let spk_path = dir.join("prepared.bsp");
+        let bytes = synthetic_spk();
+        std::fs::write(&spk_path, &bytes).unwrap();
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let prepared = Engine::prepare_verified_spk(&spk_path, &hash).unwrap();
+        let mut engine = Engine::new();
+        for index in 0..64 {
+            engine.kernels.push(LoadedKernel {
+                origin: KernelLoadOrigin::Manual,
+                path: dir.join(format!("existing-{index}")),
+                bytes: 1,
+                text_sha256: None,
+                data: KernelData::Lsk(()),
+            });
+        }
+        assert!(engine.execute("kernel.load", &json!({"path":text_path})).is_err());
+        assert_eq!(engine.kernels.len(), 64);
+        assert!(engine.install_verified_spk(prepared).is_err());
+        assert_eq!(engine.kernels.len(), 64);
+    }
+
+    #[test]
+    fn kernel_memory_budget_rejects_overflow_and_leaves_collection_intact() {
+        let dir = temp_dir();
+        let path = dir.join("extra.tls");
+        std::fs::write(&path, "KPL/LSK\n\\begindata\nDELTET/DELTA_T_A = 32.184\n").unwrap();
+        let mut engine = Engine::new();
+        engine.kernels.push(LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: dir.join("prior"),
+            bytes: MAX_KERNEL_RESIDENT_WEIGHT,
+            text_sha256: None,
+            data: KernelData::Lsk(()),
+        });
+        let before = engine.kernels.len();
+        let error = engine.execute("kernel.load", &json!({"path":path})).unwrap_err();
+        assert!(error.to_string().contains("memory budget"));
+        assert_eq!(engine.kernels.len(), before);
+        let overflow = LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: dir.join("overflow"),
+            bytes: u64::MAX,
+            text_sha256: None,
+            data: KernelData::Lsk(()),
+        };
+        assert!(check_kernel_capacity(&[], &overflow).is_err());
+    }
+
+    #[test]
     fn kernel_text_and_meta_files_load() {
         let dir = temp_dir();
         let fk_path = dir.join("frames.tf");
@@ -3772,22 +4391,24 @@ mod tests {
         let lsk_path = dir.join("leapseconds.tls");
         std::fs::write(&lsk_path, "KPL/LSK\n\n\\begindata\nDELTET/DELTA_T_A = 32.184\n").unwrap();
         let mut engine = Engine::new();
-        let loaded = engine.execute("kernel.load", &json!({"path": fk_path.display().to_string()})).unwrap();
+        let loaded = engine.execute("kernel.load", &fixture_kernel_params((fk_path.display().to_string()).as_ref())).unwrap();
         assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("fk"));
         let lsk_name = lsk_path.display().to_string();
         let meta_path = dir.join("mission.tm");
         std::fs::write(&meta_path, format!("KPL/MK\n\n\\begindata\nKERNELS_TO_LOAD = ( '{lsk_name}' )\n")).unwrap();
-        let loaded = engine.execute("kernel.load", &json!({"path": meta_path.display().to_string()})).unwrap();
+        let loaded = engine.execute("kernel.load", &fixture_kernel_params((meta_path.display().to_string()).as_ref())).unwrap();
         assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("meta"));
         let list = engine.execute("kernel.list", &Value::Null).unwrap();
         let kernels = list.get("kernels").and_then(Value::as_array).unwrap();
         assert!(kernels.iter().any(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("fk")));
         assert!(kernels.iter().any(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("meta")));
-        assert!(kernels.iter().any(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("lsk")), "meta-kernel references are loaded");
+        assert_eq!(loaded["mode"], "metadata-only");
+        assert!(!kernels.iter().any(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("lsk")));
         let count = kernels.len();
-        engine.execute("kernel.load", &json!({"path": lsk_path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((lsk_path.display().to_string()).as_ref())).unwrap();
         let list = engine.execute("kernel.list", &Value::Null).unwrap();
-        assert_eq!(list.get("count").and_then(Value::as_u64), Some(count as u64), "duplicate loads are skipped");
+        assert_eq!(list.get("count").and_then(Value::as_u64), Some(count as u64 + 1));
+        assert!(engine.execute("kernel.load", &json!({"path": lsk_path.display().to_string()})).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3819,7 +4440,7 @@ mod tests {
 
         let synthetic_path = dir.join("synthetic.bsp");
         std::fs::write(&synthetic_path, synthetic_spk()).unwrap();
-        engine.execute("kernel.load", &json!({"path": synthetic_path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((synthetic_path.display().to_string()).as_ref())).unwrap();
         let unknown = engine.execute("kernel.state", &json!({"target": 999, "center": 0, "et": 0.0}));
         assert!(unknown.is_err());
         assert!(unknown.unwrap_err().to_string().contains("no SPK state"));
@@ -4047,8 +4668,8 @@ mod tests {
         let second = dir.join("second.bsp");
         std::fs::write(&first, synthetic_spk()).unwrap();
         std::fs::write(&second, synthetic_spk()).unwrap();
-        engine.execute("kernel.load", &json!({"path": first.display().to_string()})).unwrap();
-        engine.execute("kernel.load", &json!({"path": second.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((first.display().to_string()).as_ref())).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((second.display().to_string()).as_ref())).unwrap();
 
         let bodies = engine.execute("kernel.bodies", &json!({"et": 0.0})).unwrap();
         assert_eq!(bodies.get("count").and_then(Value::as_u64), Some(2), "each source must remain visible: {bodies}");
@@ -4088,6 +4709,25 @@ mod tests {
         let state = engine.execute("kernel.state", &json!({"target":42,"center":0,"et":0.0})).unwrap();
         assert!((state["x"].as_f64().unwrap() - 6950.0).abs() < 1.0);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn managed_install_never_overrides_an_existing_manual_spk() {
+        let dir = temp_dir();
+        let manual = dir.join("a-manual.bsp");
+        let managed = dir.join("z-managed.bsp");
+        let first = synthetic_spk();
+        let mut second = first.clone();
+        push_f64(&mut second, 8192 + 24 + 8, 8000.0);
+        push_f64(&mut second, 8192 + 24 + 7 * 8 + 8, 7900.0);
+        std::fs::write(&manual, &first).unwrap();
+        std::fs::write(&managed, &second).unwrap();
+        let mut engine = Engine::new();
+        engine.execute("kernel.load", &fixture_kernel_params(&manual)).unwrap();
+        let prepared = Engine::prepare_verified_spk(&managed, &format!("{:x}", Sha256::digest(&second))).unwrap();
+        engine.install_verified_spk(prepared).unwrap();
+        let state = engine.execute("kernel.state", &json!({"target":42,"center":0,"et":0.0})).unwrap();
+        assert!((state["x"].as_f64().unwrap() - 6950.0).abs() < 1.0, "manual must retain priority: {state}");
     }
 
     #[test]
@@ -4184,13 +4824,13 @@ mod tests {
         std::fs::write(&first, "KPL/PCK\n\\begindata\nBODY399_GM = 398600.5\nBODY399_RADII = ( 3 2 1 )\n").unwrap();
         std::fs::write(&second, "KPL/PCK\n\\begindata\nBODY399_GM = 398601.5\n").unwrap();
         let mut engine = Engine::new();
-        engine.execute("kernel.load", &json!({"path":first.display().to_string()})).unwrap();
-        engine.execute("kernel.load", &json!({"path":second.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((first.display().to_string()).as_ref())).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((second.display().to_string()).as_ref())).unwrap();
         let constants = engine.body_constants(399).unwrap();
         assert_eq!(constants.radii.as_ref().unwrap().radii_km, [3.0, 2.0, 1.0]);
         assert_eq!(constants.gm.as_ref().unwrap().gm_km3_s2, 398601.5);
-        assert_eq!(constants.radii.as_ref().unwrap().source.path, first);
-        assert_eq!(constants.gm.as_ref().unwrap().source.path, second);
+        assert_eq!(constants.radii.as_ref().unwrap().source.path, first.canonicalize().unwrap());
+        assert_eq!(constants.gm.as_ref().unwrap().source.path, second.canonicalize().unwrap());
         assert_eq!(constants.gm.as_ref().unwrap().source.sha256, "3cce2cae75a3d790c08372be108bed74e3a4cec02411fdbfcd248823fc0d4f64");
         assert_eq!(constants.radii.as_ref().unwrap().source.sha256, "e5c807b973eda1a15dabdb42d06023ab2063da5513700326dd8ec8aea360e9ad");
         let result = engine.execute("kernel.constants", &json!({"body":399})).unwrap();
@@ -4210,8 +4850,8 @@ mod tests {
             std::fs::write(&valid, "KPL/PCK\n\\begindata\nBODY399_RADII = ( 4 3 2 )\n").unwrap();
             std::fs::write(&path, format!("KPL/PCK\n\\begindata\nBODY399_RADII = {value}\n")).unwrap();
             let mut engine = Engine::new();
-            engine.execute("kernel.load", &json!({"path":valid.display().to_string()})).unwrap();
-            engine.execute("kernel.load", &json!({"path":path.display().to_string()})).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((valid.display().to_string()).as_ref())).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
             assert!(engine.body_constants(399).is_err(), "{value}");
             std::fs::remove_dir_all(dir).unwrap();
         }
@@ -4230,7 +4870,7 @@ mod tests {
             let path = dir.join("bad-gm.tpc");
             std::fs::write(&path, format!("KPL/PCK\n\\begindata\nBODY399_GM = {value}\n")).unwrap();
             let mut engine = Engine::new();
-            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
             assert!(engine.body_constants(399).is_err(), "{value}");
             std::fs::remove_dir_all(dir).unwrap();
         }
@@ -4250,7 +4890,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").canonicalize().unwrap();
         let mut engine = Engine::new();
         for file in ["pck00011.tpc", "gm_de440.tpc"] {
-            engine.execute("kernel.load", &json!({"path":root.join(file).display().to_string()})).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((root.join(file).display().to_string()).as_ref())).unwrap();
         }
         let earth = engine.body_constants(399).unwrap();
         assert!((earth.gm.as_ref().unwrap().gm_km3_s2 - 398_600.435_507_022_66).abs() < 1e-9);
@@ -4259,12 +4899,29 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires external NAIF gm_de440.tpc"]
+    fn local_mars_gm_binding_matches_pinned_naif_bytes() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif/gm_de440.tpc");
+        let mut engine = sample_engine();
+        let result = engine
+            .execute(
+                "kernel.bind_gm",
+                &json!({"path":path,"body":499,
+            "sha256":"924ddf4fb9ead9fe8a1aa55780bcabde40b09d00065d58226e24b68d8092f140"}),
+            )
+            .unwrap();
+        assert_eq!(result["variable"], "BODY499_GM");
+        assert!((result["gm"].as_f64().unwrap() - 4.282837362069909E+04).abs() < 1e-9);
+        assert_eq!(engine.verified_host_gm_with(BodyId::Mars, &engine.mission_snapshot().gm).unwrap().to_bits(), 4.282837362069909E+04_f64.to_bits());
+    }
+
+    #[test]
     fn kernel_trajectory_samples_synthetic_spk() {
         let dir = temp_dir();
         let path = dir.join("trajectory.bsp");
         std::fs::write(&path, synthetic_spk()).unwrap();
         let mut engine = Engine::new();
-        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         let trajectory =
             engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "startEt": -60.0, "stopEt": 60.0, "stepSeconds": 30.0})).unwrap();
         assert_eq!(trajectory.get("count").and_then(Value::as_u64), Some(5));
@@ -4285,7 +4942,7 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("trajectory.bsp");
         std::fs::write(&path, synthetic_spk()).unwrap();
-        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         assert!(engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0})).unwrap_err().to_string().contains("outside SPK coverage"));
         let defaults = engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "startEt": -60.0})).unwrap();
         assert_eq!(defaults.get("startEt").and_then(Value::as_f64), Some(-60.0));
@@ -4318,7 +4975,7 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("trajectory-time.bsp");
         std::fs::write(&path, synthetic_spk()).unwrap();
-        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         let trajectory = engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "stepSeconds": 10.0})).unwrap();
         let start = trajectory.get("startEt").and_then(Value::as_f64).unwrap();
         assert!((start - 20.0).abs() < 1e-6, "expected ET 20, got {start}");
@@ -4332,7 +4989,7 @@ mod tests {
             return;
         };
         let mut engine = Engine::new();
-        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         let trajectory =
             engine.execute("kernel.trajectory", &json!({"target": 3, "center": 0, "startEt": 0.0, "stopEt": 3600.0, "stepSeconds": 600.0})).unwrap();
         assert_eq!(trajectory.get("count").and_then(Value::as_u64), Some(7));
@@ -4711,14 +5368,14 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v8_round_trips_and_v3_is_rejected() {
+    fn schema_v9_round_trips_and_v3_is_rejected() {
         let dir = temp_dir();
         let path = dir.join("m3.stkcraft");
         let mut engine = sample();
         let name = satellite(&engine);
         engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 4, "stepSeconds": 45.0})).unwrap();
         let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
         let mut loaded = Engine::new();
         loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
         assert_eq!(
@@ -5442,7 +6099,7 @@ mod body_engine_tests {
         // not require a kernel state before the segment starts.
         push_f64(&mut kernel, 1048, et - 0.1);
         std::fs::write(&path, kernel).unwrap();
-        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path).as_ref())).unwrap();
         let state = engine.execute("object.state", &json!({"name":name, "frame":"icrf", "origin":"geocentric"})).unwrap();
         assert!((state["x"].as_f64().unwrap() - 7000.0).abs() < 1e-6);
         let satellite = engine.execute("satellite.state", &json!({"name":name, "minutes":0.0})).unwrap();
@@ -5479,7 +6136,7 @@ mod body_engine_tests {
         push_f64(&mut moving, 8192 + 24 + 5 * 8, 7.0);
         push_f64(&mut moving, 8192 + 24 + 7 * 8 + 5 * 8, 7.0);
         std::fs::write(&moving_path, moving).unwrap();
-        engine.execute("kernel.load", &json!({"path":moving_path})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((moving_path).as_ref())).unwrap();
         engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-44);
         let fixed = engine.mission_state(&name, Frame::Ecef, 0.0).unwrap();
         let scenario = engine.require_scenario().unwrap();
@@ -5521,6 +6178,225 @@ mod body_engine_tests {
     }
 
     #[test]
+    fn gm_validation_rejects_unbounded_or_invalid_public_bindings_before_copy() {
+        let mut engine = sample_engine();
+        let binding = GmBinding {
+            naif_id: 399,
+            path: "C:/pck.tpc".into(),
+            sha256: "a".repeat(64),
+            variable: "BODY399_GM".into(),
+            gm_bits: format!("{:016x}", 398600.0_f64.to_bits()),
+            source_kind: "user-supplied".into(),
+        };
+        engine.scenario.as_mut().unwrap().gm_bindings = vec![binding.clone(); 33];
+        assert!(engine.prepare_gm_validation().is_err());
+        let mut invalid = binding.clone();
+        invalid.sha256 = "invalid".into();
+        engine.scenario.as_mut().unwrap().gm_bindings = vec![invalid];
+        assert!(engine.prepare_gm_validation().is_err());
+        let mut paths = Vec::new();
+        for (index, id) in [10, 199, 299, 399, 499].into_iter().enumerate() {
+            let mut item = binding.clone();
+            item.naif_id = id;
+            item.variable = format!("BODY{id}_GM");
+            item.path = format!("C:/kernel-{index}.tpc");
+            paths.push(item);
+        }
+        engine.scenario.as_mut().unwrap().gm_bindings = paths;
+        assert!(engine.prepare_gm_validation().is_err());
+    }
+
+    #[test]
+    fn gm_validation_rejects_scenario_replacement_with_identical_contents() {
+        let mut engine = sample_engine();
+        let old = engine.prepare_gm_validation().unwrap().validate();
+        assert!(engine.mission_snapshot_from_validation(&old).is_ok());
+        engine.scenario = engine.scenario.clone();
+        assert!(engine.mission_snapshot_from_validation(&old).is_err());
+    }
+
+    #[test]
+    fn multiple_hosts_share_one_external_pck_identity() {
+        let dir = std::env::temp_dir().join(format!("stkcraft-gm-multiple-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("multi.tpc");
+        let bytes = b"KPL/PCK\n\\begindata\nBODY499_GM = 4000\nBODY699_GM = 9000\n";
+        std::fs::write(&path, bytes).unwrap();
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let mut engine = sample_engine();
+        for id in [499, 699] {
+            engine.execute("kernel.bind_gm", &json!({"body":id,"path":path,"sha256":hash})).unwrap();
+        }
+        let snapshot = engine.mission_snapshot();
+        assert_eq!(engine.verified_host_gm_with(BodyId::Mars, &snapshot.gm).unwrap(), 4000.0);
+        assert_eq!(engine.verified_host_gm_with(BodyId::Saturn, &snapshot.gm).unwrap(), 9000.0);
+    }
+
+    #[test]
+    fn element_state_rejects_unverified_or_modified_host_spk() {
+        let mut engine = sample_engine();
+        let epoch = engine.require_scenario().unwrap().epoch.0;
+        let name = engine.require_scenario().unwrap().satellites[0].name.clone();
+        let sat = engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap();
+        sat.body = BodyId::Mars;
+        sat.orbit_source = OrbitSource::Elements(OrbitElements {
+            epoch_tai: epoch,
+            frame: stkcraft_scenario::ElementFrame::Icrf,
+            semi_major_axis_km: 1000.0,
+            eccentricity: 0.0,
+            inclination_deg: 0.0,
+            raan_deg: 0.0,
+            arg_perigee_deg: 0.0,
+            true_anomaly_deg: 0.0,
+        });
+        let dir = std::env::temp_dir().join(format!("stkcraft-gm-spk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pck = dir.join("gm.tpc");
+        let pck_bytes = b"KPL/PCK\n\\begindata\nBODY499_GM = 4000\n";
+        std::fs::write(&pck, pck_bytes).unwrap();
+        engine.execute("kernel.bind_gm", &json!({"body":499,"path":pck,"sha256":format!("{:x}", Sha256::digest(pck_bytes))})).unwrap();
+        engine.require_scenario_mut().unwrap().add_sensor("PROBE-SENSOR", &name, 5.0, 0.0, 0.0, None).unwrap();
+        let spk_path = dir.join("host.bsp");
+        let spk_bytes = synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0);
+        std::fs::write(&spk_path, &spk_bytes).unwrap();
+        let mut unverified = sample_engine();
+        unverified.scenario = engine.scenario.clone();
+        assert!(unverified.execute("kernel.load", &json!({"path":spk_path})).unwrap_err().to_string().contains("SHA-256"));
+        assert_eq!(unverified.execute("kernel.list", &Value::Null).unwrap()["count"], 0);
+        let spk = Engine::prepare_verified_spk(&spk_path, &format!("{:x}", Sha256::digest(&spk_bytes))).unwrap();
+        engine.install_verified_spk(spk).unwrap();
+        assert!(engine.mission_state(&name, Frame::Icrf, 0.0).is_ok());
+        let mut changed = spk_bytes;
+        changed[8192 + 24] ^= 1;
+        std::fs::write(&spk_path, changed).unwrap();
+        assert!(engine.mission_state(&name, Frame::Icrf, 0.0).is_err());
+    }
+
+    #[test]
+    fn bound_pck_gm_drives_elements_independently_of_kernel_load_order_and_survives_reload() {
+        let mut engine = sample_engine();
+        let epoch = engine.require_scenario().unwrap().epoch.0;
+        let name = engine.require_scenario().unwrap().satellites[0].name.clone();
+        let sat = engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap();
+        sat.body = BodyId::Mars;
+        sat.orbit_source = OrbitSource::Elements(OrbitElements {
+            epoch_tai: epoch,
+            frame: stkcraft_scenario::ElementFrame::Icrf,
+            semi_major_axis_km: 1000.0,
+            eccentricity: 0.0,
+            inclination_deg: 0.0,
+            raan_deg: 0.0,
+            arg_perigee_deg: 0.0,
+            true_anomaly_deg: 0.0,
+        });
+        let dir = std::env::temp_dir().join(format!("stkcraft-gm-binding-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("gm-a.tpc");
+        let second = dir.join("gm-b.tpc");
+        let project = dir.join("bound.stkcraft");
+        std::fs::write(&first, "KPL/PCK\n\\begindata\nBODY499_GM = 4000\n").unwrap();
+        std::fs::write(&second, "KPL/PCK\n\\begindata\nBODY499_GM = 9000\n").unwrap();
+        assert!(engine.mission_state(&name, Frame::Icrf, 0.0).is_err());
+        let first_hash = format!("{:x}", Sha256::digest(std::fs::read(&first).unwrap()));
+        assert!(engine.execute("kernel.bind_gm", &json!({"body":499,"path":first})).is_err());
+        engine.execute("kernel.bind_gm", &json!({"body":499,"path":first,"sha256":first_hash})).unwrap();
+        engine.require_scenario_mut().unwrap().add_sensor("PROBE-SENSOR", &name, 5.0, 0.0, 0.0, None).unwrap();
+        let sensor_state = engine.execute("object.state", &json!({"name":"PROBE-SENSOR", "frame":"icrf"})).unwrap();
+        assert_eq!(sensor_state["gmSource"]["variable"], "BODY499_GM");
+        assert!(engine.execute("propagate.track", &json!({"name":name,"minutes":1.0,"step":1.0})).is_err());
+        assert!(engine.interactive_mission_state(&name, Frame::Icrf, 0.0).unwrap_err().to_string().contains("background PCK verification"));
+        let bound_before = engine.scenario.as_ref().unwrap().gm_bindings.clone();
+        for invalid in [json!(null), json!(7), json!("not-a-hash")] {
+            assert!(engine.execute("kernel.bind_gm", &json!({"body":499,"path":first,"sha256":invalid})).is_err());
+            assert_eq!(engine.scenario.as_ref().unwrap().gm_bindings, bound_before);
+        }
+        assert!(
+            engine
+                .execute(
+                    "kernel.bind_gm",
+                    &json!({"body":499,"path":second,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"})
+                )
+                .is_err()
+        );
+        assert_eq!(engine.scenario.as_ref().unwrap().gm_bindings, bound_before);
+        let snapshot = engine.mission_snapshot();
+        let before = snapshot.mission_state(&name, Frame::Icrf, 0.0).unwrap();
+        std::fs::write(&first, "KPL/PCK\n\\begindata\nBODY499_GM = 5000\n").unwrap();
+        let stable = snapshot.mission_state(&name, Frame::Icrf, 0.0).unwrap();
+        assert_eq!(before.position, stable.position);
+        assert!(engine.mission_state(&name, Frame::Icrf, 0.0).unwrap_err().to_string().contains("SHA-256 mismatch"));
+        drop(snapshot);
+        let undo = engine.execute("edit.undo", &json!({})).unwrap();
+        assert!(undo["info"]["gmBindings"].as_array().unwrap().is_empty());
+        let redo = engine.execute("edit.redo", &json!({})).unwrap();
+        assert!(redo["info"]["gmBindings"][0]["status"].as_str().unwrap().contains("SHA-256 mismatch"));
+        std::fs::write(&first, "KPL/PCK\n\\begindata\nBODY499_GM = 4000\n").unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((second).as_ref())).unwrap();
+        let elapsed = 250.0 * std::f64::consts::PI;
+        let tai = TaiSeconds(epoch + elapsed);
+        let host = engine.resolved_host_state(BodyId::Mars, tai, 0).unwrap().0;
+        let state = engine.mission_state(&name, Frame::Icrf, elapsed / 60.0).unwrap();
+        let relative = state.position - host.position_km;
+        let velocity = state.velocity - host.velocity_km_s;
+        assert!((relative - stkcraft_math::Vec3::new(0.0, 1000.0, 0.0)).norm() < 1e-5, "{relative:?}");
+        assert!((velocity - stkcraft_math::Vec3::new(-2.0, 0.0, 0.0)).norm() < 1e-8, "{velocity:?}");
+        engine.execute("scenario.save", &json!({"path":project})).unwrap();
+        let mut reopened = Engine::new();
+        reopened.execute("kernel.load", &fixture_kernel_params((second).as_ref())).unwrap();
+        reopened.execute("scenario.load", &json!({"path":project})).unwrap();
+        let restored = reopened.mission_state(&name, Frame::Icrf, elapsed / 60.0).unwrap();
+        assert!((restored.position - state.position).norm() < 1e-6);
+        assert!((reopened.mission_orbit_period_minutes(&name).unwrap() - 1000.0 * std::f64::consts::PI / 60.0).abs() < 1e-10);
+        let report = reopened.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0,"toMinutes":1.0})).unwrap();
+        let state_response = reopened.execute("object.state", &json!({"name":name, "frame":"icrf"})).unwrap();
+        assert_eq!(report["gmSource"], state_response["gmSource"]);
+        assert!(report["content"].as_str().unwrap().contains(report["gmSource"]["sha256"].as_str().unwrap()));
+        assert!(
+            reopened
+                .execute(
+                    "report.chart",
+                    &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0,
+            "format":"png", "path":dir.join("chart.png")})
+                )
+                .unwrap_err()
+                .to_string()
+                .contains("provenance")
+        );
+        let heliocentric = reopened.execute("object.state", &json!({"name":name, "frame":"icrf", "origin":"heliocentric"})).unwrap();
+        assert_eq!(heliocentric["gmSource"], state_response["gmSource"]);
+        let sun = reopened.resolved_host_state(BodyId::Sun, TaiSeconds(epoch), 0).unwrap().0.position_km;
+        assert!((heliocentric["x"].as_f64().unwrap() - state_response["x"].as_f64().unwrap() + sun.x).abs() < 1e-5);
+        assert!(
+            reopened
+                .execute("object.state", &json!({"name":name, "frame":"icrf", "origin":"ssb"}))
+                .unwrap_err()
+                .to_string()
+                .contains("loaded SPK kernel")
+        );
+        assert!(reopened.execute("access.compute", &json!({"from":"Goldstone","to":name,"startMinutes":0.0,"stopMinutes":1.0})).is_err());
+        let mut bad_document: Value = serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+        bad_document["gmBindings"][0]["gmBits"] = json!(format!("{:016x}", 5000.0_f64.to_bits()));
+        let mismatch = dir.join("mismatch.stkcraft");
+        std::fs::write(&mismatch, serde_json::to_vec(&bad_document).unwrap()).unwrap();
+        let mut mismatched = Engine::new();
+        let info = mismatched.execute("scenario.load", &json!({"path":mismatch})).unwrap();
+        assert!(info["gmBindings"][0]["status"].as_str().unwrap().contains("GM mismatch"));
+        assert!(mismatched.mission_state(&name, Frame::Icrf, 0.0).is_err());
+        bad_document["gmBindings"][0]["path"] = json!(dir.join("missing.tpc"));
+        let missing = dir.join("missing.stkcraft");
+        std::fs::write(&missing, serde_json::to_vec(&bad_document).unwrap()).unwrap();
+        let mut absent = Engine::new();
+        let info = absent.execute("scenario.load", &json!({"path":missing})).unwrap();
+        assert!(info["gmBindings"][0]["status"].as_str().unwrap().contains("unavailable"));
+        assert!(absent.mission_state(&name, Frame::Icrf, 0.0).is_err());
+        std::fs::write(&first, "KPL/PCK\n\\begindata\nBODY499_GM = 5000\n").unwrap();
+        let mut tampered = Engine::new();
+        let info = tampered.execute("scenario.load", &json!({"path":project})).unwrap();
+        assert!(info["gmBindings"][0]["status"].as_str().unwrap().contains("SHA-256 mismatch"));
+        assert!(tampered.mission_state(&name, Frame::Icrf, 0.0).is_err());
+    }
+
+    #[test]
     fn surface_states_follow_kernel_host_and_elements_require_verified_gm() {
         let mut engine = sample_engine();
         let satellite_name = engine.require_scenario().unwrap().satellites.first().unwrap().name.clone();
@@ -5543,7 +6419,7 @@ mod body_engine_tests {
         assert!(engine.mission_state(&satellite_name, Frame::Icrf, 0.0).unwrap_err().to_string().contains("verified host GM is unavailable"));
         let path = std::env::temp_dir().join(format!("stkcraft-mars-host-{}.bsp", std::process::id()));
         std::fs::write(&path, synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0)).unwrap();
-        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path).as_ref())).unwrap();
         let scenario = engine.scenario.as_ref().unwrap();
         for minutes in [0.0, 2.0] {
             let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
@@ -5570,7 +6446,7 @@ mod body_engine_tests {
         let mut bytes = synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0);
         push_f64(&mut bytes, 8192 + 24 + 8, f64::NAN);
         std::fs::write(&path, bytes).unwrap();
-        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path).as_ref())).unwrap();
         assert!(engine.mission_state("MARS-BASE", Frame::Icrf, 0.0).is_err());
         assert!(engine.scene_states().is_err(), "invalid kernel data must not silently become an analytic scene");
         std::fs::remove_file(path).unwrap();
@@ -5597,7 +6473,7 @@ mod body_engine_tests {
             .unwrap();
         let path = std::env::temp_dir().join(format!("stkcraft-sun-parent-{}.bsp", std::process::id()));
         std::fs::write(&path, synthetic_spk_edge(10, 399, 1000.0, 2000.0, 3000.0)).unwrap();
-        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path).as_ref())).unwrap();
         let scenario = engine.scenario.as_ref().unwrap();
         for minutes in [0.0, 2.0] {
             let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
@@ -5610,7 +6486,7 @@ mod body_engine_tests {
         }
         let probe_path = std::env::temp_dir().join(format!("stkcraft-sun-parent-probe-{}.bsp", std::process::id()));
         std::fs::write(&probe_path, synthetic_spk_edge(-42, 499, 8000.0, 0.0, 0.0)).unwrap();
-        engine.execute("kernel.load", &json!({"path":probe_path})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((probe_path).as_ref())).unwrap();
         engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-42);
         for minutes in [0.0, 2.0] {
             let host = engine.mission_host_position(BodyId::Mars, minutes).unwrap();
@@ -5652,7 +6528,7 @@ mod body_engine_tests {
         assert!(engine.mission_state(&name, Frame::Icrf, 0.0).is_err(), "a schematic moon position must not be used");
         let path = std::env::temp_dir().join(format!("stkcraft-phobos-host-{}.bsp", std::process::id()));
         std::fs::write(&path, synthetic_spk_edge(401, 399, 1000.0, 2000.0, 3000.0)).unwrap();
-        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path).as_ref())).unwrap();
         assert!(engine.mission_state(&name, Frame::Icrf, 0.0).is_err());
         assert!(
             engine.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0, "format":"csv"})).is_err()
@@ -5680,10 +6556,10 @@ mod body_engine_tests {
         let host = std::env::temp_dir().join(format!("stkcraft-probe-host-{}.bsp", std::process::id()));
         std::fs::write(&local, probe).unwrap();
         std::fs::write(&host, synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0)).unwrap();
-        engine.execute("kernel.load", &json!({"path":local})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((local).as_ref())).unwrap();
         let analytic = engine.execute("object.state", &json!({"name":"PROBE"})).unwrap();
         assert_eq!(analytic["parentSource"], "analytic");
-        engine.execute("kernel.load", &json!({"path":host})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((host).as_ref())).unwrap();
         let global = engine.execute("object.state", &json!({"name":"PROBE"})).unwrap();
         assert_eq!(global["parentSource"], "kernel");
         let spks: Vec<_> = engine
@@ -5734,7 +6610,7 @@ mod body_engine_tests {
         push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
         push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
         std::fs::write(&path, bytes).unwrap();
-        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         let tracks = engine.scene_body_trajectories("earth").unwrap();
         let moon = tracks.trajectories.iter().find(|track| track.body_id == "moon").unwrap();
         assert_eq!(moon.host_id, "earth");
@@ -5759,7 +6635,7 @@ mod body_engine_tests {
             push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
             push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
             std::fs::write(&path, bytes).unwrap();
-            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
             if name == "early.bsp" {
                 snapshot = Some(engine.prepare_body_trajectories("earth").unwrap());
             }
@@ -5792,7 +6668,7 @@ mod body_engine_tests {
             push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
             push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
             std::fs::write(&path, bytes).unwrap();
-            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         }
         let batch = engine.scene_body_trajectories("earth").unwrap();
         let moon = batch.trajectories.iter().find(|track| track.body_id == "moon").unwrap();
@@ -5820,7 +6696,7 @@ mod body_engine_tests {
         let mut engine = sample_engine();
         for name in ["de440s.bsp", "sat441.bsp"] {
             let path = root.join(name).canonicalize().expect("local kernel is required");
-            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         }
         let tracks = engine.scene_body_trajectories("saturn").unwrap();
         let titan = tracks
@@ -5973,7 +6849,7 @@ mod body_engine_tests {
         for (name, target, center, x) in [("old.bsp", 42, 0, 10.0), ("new.bsp", 42, 3, 30.0), ("parent.bsp", 3, 0, 40.0)] {
             let path = dir.join(name);
             std::fs::write(&path, synthetic_spk_edge(target, center, x, 0.0, 0.0)).unwrap();
-            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         }
         let state = engine.execute("kernel.state", &json!({"target": 42, "center": 0, "et": 0.0})).unwrap();
         assert!((state["x"].as_f64().unwrap() - 70.0).abs() < 1e-6);
@@ -5995,7 +6871,7 @@ mod body_engine_tests {
         let mut engine = sample_engine();
         for path in [base, saturn] {
             let path = path.canonicalize().unwrap();
-            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+            engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         }
         let et = stkcraft_ephem::spice::et_from_tai(engine_tai(&engine)).unwrap();
         let state = engine.execute("kernel.state", &json!({"target": 606, "center": 699, "et": et})).unwrap();
@@ -6019,9 +6895,9 @@ mod body_engine_tests {
         let second = std::env::temp_dir().join(format!("stkcraft-ssb-b-{}.bsp", std::process::id()));
         std::fs::write(&first, synthetic_spk_edge(399, 301, 1000.0, 0.0, 0.0)).unwrap();
         std::fs::write(&second, synthetic_spk_edge(301, 0, 500.0, 0.0, 0.0)).unwrap();
-        engine.execute("kernel.load", &json!({"path": first.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((first.display().to_string()).as_ref())).unwrap();
         assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).is_err());
-        engine.execute("kernel.load", &json!({"path": second.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((second.display().to_string()).as_ref())).unwrap();
         let ssb = engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).unwrap();
         assert_eq!(ssb.get("origin").and_then(Value::as_str), Some("ssb"));
         assert_eq!(ssb.get("global").and_then(Value::as_bool), Some(true));
@@ -6038,7 +6914,7 @@ mod body_engine_tests {
 
         let path = std::env::temp_dir().join(format!("stkcraft-ssb-{}.bsp", std::process::id()));
         std::fs::write(&path, synthetic_spk_earth_ssb()).unwrap();
-        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         let geo = engine.execute("object.state", &json!({"name": name, "minutes": 0.0})).unwrap();
         let ssb = engine.execute("object.state", &json!({"name": name, "minutes": 0.0, "origin": "ssb"})).unwrap();
         assert_eq!(ssb.get("origin").and_then(Value::as_str), Some("ssb"));

@@ -60,6 +60,8 @@ pub struct WorldSnapshot {
     pub paths: Vec<Path3d>,
     /// Validated, source-tagged host-relative samples shared with the 2D view.
     pub body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectory>,
+    /// Verified GM identities for element tracks keyed by spacecraft name.
+    pub orbit_gm_sources: std::collections::HashMap<String, stkcraft_scenario::GmBinding>,
     pub notes: Vec<String>,
 }
 /// Geocentric ICRF host position at minutes after the scenario epoch.
@@ -114,6 +116,7 @@ impl WorldSnapshot {
             objects: Vec::new(),
             paths: Vec::new(),
             body_trajectories: Vec::new(),
+            orbit_gm_sources: std::collections::HashMap::new(),
             notes: Vec::new(),
         };
         let eop = scenario.eop.clone().unwrap_or_default();
@@ -181,11 +184,14 @@ impl WorldSnapshot {
             if result.paths.len() >= 128 {
                 continue;
             }
-            let Some(tle) = sat.orbit_source.tle() else {
-                result.notes.push(format!("{}: track unavailable without verified host GM", sat.name));
-                continue;
+            let period = match (sat.orbit_source.tle(), options.orbit_periods_minutes.get(&sat.name)) {
+                (Some(tle), _) => tle.period_minutes(),
+                (None, Some(period)) => *period,
+                (None, None) => {
+                    result.notes.push(format!("{}: track unavailable without verified host GM", sat.name));
+                    continue;
+                }
             };
-            let period = tle.period_minutes();
             if !period.is_finite() || period <= 0.0 {
                 continue;
             }
@@ -212,6 +218,12 @@ impl WorldSnapshot {
             if points.len() != samples as usize + 1 {
                 result.notes.push(format!("{}: track state unavailable", sat.name));
             } else if points.len() > 1 {
+                if let Some(source) = options.orbit_gm_sources.get(&sat.name) {
+                    result.orbit_gm_sources.insert(sat.name.clone(), source.clone());
+                    result
+                        .notes
+                        .push(format!("{}: two-body orbit, no perturbations; user-supplied {} SHA-256 {}", sat.name, source.variable, source.sha256));
+                }
                 result.paths.push(Path3d {
                     points,
                     color: sat.color,

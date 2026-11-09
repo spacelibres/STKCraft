@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
 use thiserror::Error;
 
 /// Current .stkcraft schema version.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 8;
+pub const SCENARIO_SCHEMA_VERSION: u32 = 9;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -683,7 +684,18 @@ impl Satellite {
 }
 
 #[derive(Clone, Debug)]
+pub struct ScenarioIdentity(Arc<()>);
+
+impl PartialEq for ScenarioIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for ScenarioIdentity {}
+
+#[derive(Debug)]
 pub struct Scenario {
+    identity: ScenarioIdentity,
     pub name: String,
     pub epoch: TaiSeconds,
     pub start: TaiSeconds,
@@ -695,10 +707,95 @@ pub struct Scenario {
     pub eop: Option<Eop>,
     pub display: DisplaySettings,
     pub access: AccessSettings,
+    pub gm_bindings: Vec<GmBinding>,
     pub satellites: Vec<Satellite>,
     pub facilities: Vec<Facility>,
     pub targets: Vec<Target>,
     pub sensors: Vec<Sensor>,
+}
+
+impl Clone for Scenario {
+    fn clone(&self) -> Self {
+        Self {
+            identity: ScenarioIdentity(Arc::new(())),
+            name: self.name.clone(),
+            epoch: self.epoch,
+            start: self.start,
+            stop: self.stop,
+            policy_id: self.policy_id.clone(),
+            policy_version: self.policy_version,
+            central_body: self.central_body,
+            display_frame: self.display_frame,
+            eop: self.eop.clone(),
+            display: self.display,
+            access: self.access,
+            gm_bindings: self.gm_bindings.clone(),
+            satellites: self.satellites.clone(),
+            facilities: self.facilities.clone(),
+            targets: self.targets.clone(),
+            sensors: self.sensors.clone(),
+        }
+    }
+}
+
+/// Immutable identity of the exact external PCK variable used by a host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GmBinding {
+    pub naif_id: i32,
+    pub path: String,
+    pub sha256: String,
+    pub variable: String,
+    pub source_kind: String,
+    /// Binary64 bit pattern encoded as 16 hexadecimal digits, in km^3/s^2.
+    pub gm_bits: String,
+}
+
+impl GmBinding {
+    pub fn validate(&self) -> Result<f64, ScenarioError> {
+        if self.path.is_empty()
+            || self.path.len() > 4096
+            || self.sha256.len() != 64
+            || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            || self.variable != format!("BODY{}_GM", self.naif_id)
+            || self.source_kind != "user-supplied"
+            || self.gm_bits.len() != 16
+        {
+            return Err(ScenarioError::Corrupt("invalid PCK GM binding identity".into()));
+        }
+        let bits = u64::from_str_radix(&self.gm_bits, 16).map_err(|_| ScenarioError::Corrupt("invalid PCK GM bit pattern".into()))?;
+        let gm = f64::from_bits(bits);
+        if !gm.is_finite() || gm <= 0.0 {
+            return Err(ScenarioError::Corrupt("PCK GM must be finite and positive".into()));
+        }
+        Ok(gm)
+    }
+}
+
+/// Validate externally supplied GM binding identities and resource bounds.
+pub fn validate_gm_bindings(bindings: &[GmBinding]) -> Result<(), ScenarioError> {
+    const MAX_GM_BINDINGS: usize = 32;
+    const MAX_GM_FILES: usize = 4;
+    if bindings.len() > MAX_GM_BINDINGS {
+        return Err(ScenarioError::Corrupt("too many host GM bindings".into()));
+    }
+    let mut ids = HashSet::new();
+    let mut paths = HashSet::new();
+    for binding in bindings {
+        binding.validate()?;
+        validate_scenario_path(Path::new(&binding.path))?;
+        if !stkcraft_ephem::BodyCatalog::all().iter().any(|body| body.naif_id == binding.naif_id) {
+            return Err(ScenarioError::Corrupt("unsupported GM host NAIF ID".into()));
+        }
+        paths.insert(&binding.path);
+        if paths.len() > MAX_GM_FILES {
+            return Err(ScenarioError::Corrupt("too many distinct PCK files".into()));
+        }
+        if !ids.insert(binding.naif_id) {
+            return Err(ScenarioError::Corrupt("duplicate PCK GM body binding".into()));
+        }
+    }
+    Ok(())
 }
 
 /// Policy id/version a new scenario stamps from the time crate.
@@ -736,7 +833,7 @@ impl EopFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct V8File {
+struct V9File {
     schema_version: u32,
     name: String,
     epoch_tai: f64,
@@ -753,6 +850,7 @@ struct V8File {
     display: DisplaySettings,
     #[serde(default)]
     access: AccessSettings,
+    gm_bindings: Vec<GmBinding>,
     objects: Vec<ObjectFile>,
 }
 
@@ -822,11 +920,24 @@ struct VersionPeek {
 }
 
 impl Scenario {
+    /// An opaque identity retained by the caller; clones and loaded scenarios receive new identities.
+    pub fn identity(&self) -> ScenarioIdentity {
+        self.identity.clone()
+    }
+    pub fn set_gm_binding(&mut self, binding: GmBinding) -> Result<(), ScenarioError> {
+        let mut bindings = self.gm_bindings.clone();
+        bindings.retain(|item| item.naif_id != binding.naif_id);
+        bindings.push(binding);
+        validate_gm_bindings(&bindings)?;
+        self.gm_bindings = bindings;
+        Ok(())
+    }
     /// A blank scenario: no satellites, facilities, targets or sensors.
     pub fn empty(name: &str) -> Self {
         let epoch = utc_date(2026, 1, 1).and_then(tai_from_utc).unwrap_or_default();
         let (policy_id, policy_version) = default_policy();
         Self {
+            identity: ScenarioIdentity(Arc::new(())),
             name: name.to_string(),
             epoch,
             start: epoch,
@@ -838,6 +949,7 @@ impl Scenario {
             eop: None,
             display: DisplaySettings::default(),
             access: AccessSettings::default(),
+            gm_bindings: Vec::new(),
             satellites: Vec::new(),
             facilities: Vec::new(),
             targets: Vec::new(),
@@ -878,6 +990,7 @@ impl Scenario {
         }
         let (policy_id, policy_version) = default_policy();
         Self {
+            identity: ScenarioIdentity(Arc::new(())),
             name: "Sample Scenario (historical TLE: 2026-11-08)".to_string(),
             epoch,
             start: epoch,
@@ -889,6 +1002,7 @@ impl Scenario {
             eop: None,
             display: DisplaySettings::default(),
             access: AccessSettings::default(),
+            gm_bindings: Vec::new(),
             satellites,
             facilities: Vec::new(),
             targets: Vec::new(),
@@ -1459,6 +1573,7 @@ impl Scenario {
             eop.validate()?;
         }
         self.access.validate()?;
+        validate_gm_bindings(&self.gm_bindings)?;
         let mut objects = Vec::with_capacity(self.total_objects());
         for satellite in &self.satellites {
             objects.push(ObjectFile {
@@ -1513,7 +1628,7 @@ impl Scenario {
                 ..ObjectFile::default()
             });
         }
-        let file = V8File {
+        let file = V9File {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
             epoch_tai: self.epoch.0,
@@ -1526,6 +1641,7 @@ impl Scenario {
             eop: self.eop.as_ref().map(|eop| EopFile::from_eop(eop.clone())),
             display: self.display,
             access: self.access,
+            gm_bindings: self.gm_bindings.clone(),
             objects,
         };
         let bytes = serde_json::to_vec(&file).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
@@ -1547,11 +1663,11 @@ impl Scenario {
         if peek.schema_version != SCENARIO_SCHEMA_VERSION {
             return Err(ScenarioError::UnsupportedSchema(peek.schema_version));
         }
-        let file: V8File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
-        Self::from_v8(file)
+        let file: V9File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+        Self::from_v9(file)
     }
 
-    fn from_v8(file: V8File) -> Result<Self, ScenarioError> {
+    fn from_v9(file: V9File) -> Result<Self, ScenarioError> {
         let display_frame = Frame::parse(&file.display_frame)?;
         let eop = match file.eop {
             Some(eop) => {
@@ -1573,6 +1689,7 @@ impl Scenario {
             eop,
             file.display,
             file.access,
+            file.gm_bindings,
             file.objects,
         )
     }
@@ -1590,6 +1707,7 @@ impl Scenario {
         eop: Option<Eop>,
         display: DisplaySettings,
         access: AccessSettings,
+        gm_bindings: Vec<GmBinding>,
         objects: Vec<ObjectFile>,
     ) -> Result<Self, ScenarioError> {
         validate_object_name(&name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
@@ -1599,6 +1717,7 @@ impl Scenario {
             eop.validate()?;
         }
         access.validate()?;
+        validate_gm_bindings(&gm_bindings)?;
         if objects.len() > MAX_OBJECTS {
             return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
         }
@@ -1705,6 +1824,7 @@ impl Scenario {
             }
         }
         Ok(Self {
+            identity: ScenarioIdentity(Arc::new(())),
             name,
             epoch,
             start,
@@ -1716,6 +1836,7 @@ impl Scenario {
             eop,
             display,
             access,
+            gm_bindings,
             satellites,
             facilities,
             targets,
@@ -1829,8 +1950,7 @@ fn parse_object_body(text: Option<&str>) -> Result<BodyId, ScenarioError> {
     }
 }
 
-#[cfg(test)]
-fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f64) -> Result<(Vec3, Vec3), ScenarioError> {
+pub fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f64) -> Result<(Vec3, Vec3), ScenarioError> {
     elements.validate()?;
     if !mu.is_finite() || mu <= 0.0 || !elapsed_seconds.is_finite() {
         return Err(ScenarioError::InvalidValue("invalid orbit parameters or elapsed time".into()));
@@ -1885,20 +2005,12 @@ fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f6
     let factor = (mu * a).sqrt() / radius;
     let vx = -factor * ecc_anom.sin();
     let vy = factor * (1.0 - e * e).max(0.0).sqrt() * ecc_anom.cos();
-    let omega = elements.arg_perigee_deg.to_radians();
-    let node = elements.raan_deg.to_radians();
-    let inclination = elements.inclination_deg.to_radians();
-    let (so, co) = omega.sin_cos();
-    let (sn, cn) = node.sin_cos();
-    let (si, ci) = inclination.sin_cos();
-    let rotate = |x: f64, y: f64| {
-        Vec3::new(
-            (cn * co - sn * so * ci) * x + (-cn * so - sn * co * ci) * y,
-            (sn * co + cn * so * ci) * x + (-sn * so + cn * co * ci) * y,
-            so * si * x + co * si * y,
-        )
-    };
-    let (position, velocity) = (rotate(xv, yv), rotate(vx, vy));
+    let rotation = stkcraft_frames::perifocal_to_icrf(
+        elements.raan_deg.to_radians(),
+        elements.inclination_deg.to_radians(),
+        elements.arg_perigee_deg.to_radians(),
+    );
+    let (position, velocity) = (rotation.mul_vec(Vec3::new(xv, yv, 0.0)), rotation.mul_vec(Vec3::new(vx, vy, 0.0)));
     if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
         return Err(ScenarioError::InvalidValue("orbit state is not finite".into()));
     }
@@ -2078,6 +2190,42 @@ pub fn validate_scenario_path(path: &Path) -> Result<(), ScenarioError> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn schema_8_is_rejected_without_compatibility_migration() {
+        let scenario = super::Scenario::sample();
+        let mut value: serde_json::Value = serde_json::from_slice(&scenario.to_json_bytes().unwrap()).unwrap();
+        value["schemaVersion"] = serde_json::json!(8);
+        assert!(matches!(super::Scenario::from_json_bytes(&serde_json::to_vec(&value).unwrap()), Err(super::ScenarioError::UnsupportedSchema(8))));
+    }
+
+    #[test]
+    fn gm_binding_caps_distinct_files_and_preserves_previous_entries() {
+        let mut scenario = super::Scenario::sample();
+        for (index, id) in [399, 301, 499, 599].into_iter().enumerate() {
+            scenario
+                .set_gm_binding(super::GmBinding {
+                    naif_id: id,
+                    path: format!("pck-{index}.tpc"),
+                    sha256: "0".repeat(64),
+                    variable: format!("BODY{id}_GM"),
+                    gm_bits: format!("{:016x}", 1.0_f64.to_bits()),
+                    source_kind: "user-supplied".into(),
+                })
+                .unwrap();
+        }
+        let before = scenario.gm_bindings.clone();
+        let fifth = super::GmBinding {
+            naif_id: 699,
+            path: "fifth.tpc".into(),
+            sha256: "0".repeat(64),
+            variable: "BODY699_GM".into(),
+            gm_bits: format!("{:016x}", 1.0_f64.to_bits()),
+            source_kind: "user-supplied".into(),
+        };
+        assert!(scenario.set_gm_binding(fifth).unwrap_err().to_string().contains("too many distinct"));
+        assert_eq!(scenario.gm_bindings, before);
+    }
+
+    #[test]
     fn elliptical_elements_start_at_the_specified_true_anomaly() {
         let elements = super::OrbitElements {
             epoch_tai: 0.0,
@@ -2245,7 +2393,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":8"));
+        assert!(text.contains("\"schemaVersion\":9"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -2333,7 +2481,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":8", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":9", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -2672,7 +2820,7 @@ mod m3_tests {
     }
 
     #[test]
-    fn schema_v8_round_trips_propagator_and_hpop() {
+    fn schema_v9_round_trips_propagator_and_hpop() {
         let mut scenario = Scenario::sample();
         let name = satellite(&mut scenario);
         if let Some(satellite) = scenario.satellites.iter_mut().find(|satellite| satellite.name == name) {
@@ -2684,7 +2832,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":8"));
+        assert!(text.contains("\"schemaVersion\":9"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -2839,7 +2987,7 @@ mod m4_tests {
         let scenario = scenario_with_all();
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":8"));
+        assert!(text.contains("\"schemaVersion\":9"));
         assert!(text.contains("\"fov\":{"));
         assert!(text.contains("\"boresight\":{"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3007,7 +3155,7 @@ mod m5_tests {
         scenario.access = AccessSettings { step_seconds: 10.0, tolerance_seconds: 0.5 };
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":8"));
+        assert!(text.contains("\"schemaVersion\":9"));
         assert!(text.contains("\"access\":{"));
         assert!(text.contains("\"stepSeconds\":10.0"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3080,7 +3228,7 @@ mod body_tests {
 
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":8"));
+        assert!(text.contains("\"schemaVersion\":9"));
         assert!(text.contains("\"body\":\"mars\""));
         assert!(text.contains("\"orbitSource\""));
         let loaded = Scenario::from_json_bytes(&bytes).unwrap();

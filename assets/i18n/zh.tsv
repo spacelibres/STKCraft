@@ -271,3 +271,18 @@
 	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	历元：自 2000-01-01T00:00:00 UTC 起的 TAI 秒数
 	Enter a number	请输入数字
 	Invalid value	数值无效
+	Host NAIF ID	宿主天体 NAIF 编号
+	Bind host GM	绑定宿主引力参数
+	Host GM bound	宿主引力参数已绑定
+	Host GM binding failed	宿主引力参数绑定失败
+	PCK binding unavailable	PCK 绑定不可用
+	User-supplied source	用户提供的数据源
+	Interactive element export unavailable pending background PCK verification	后台 PCK 校验完成前，元素轨道交互导出不可用
+	Bind a host GM source before element propagation	传播轨道元素前请先绑定宿主 GM 数据源
+	Refresh PCK verification	重新校验 PCK
+	Source file may have changed	源文件可能已变化
+	PCK snapshot unavailable or pending	PCK 快照不可用或正在校验
+	Current source file state not checked	未检查源文件当前状态
+	GM source bound; interactive view uses a PCK snapshot	已绑定 GM 数据源；交互视图使用 PCK 校验快照
+	PCK snapshot checked at	PCK 快照检查时间
+	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	界面暂不支持手动加载 SPK；可在 CLI 中使用 SHA-256 独立加载并查询

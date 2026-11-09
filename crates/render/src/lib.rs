@@ -359,11 +359,22 @@ pub struct SceneOptions {
     pub body_positions: HashMap<String, Vec3>,
     /// Source-tagged SPK samples relative to each body's dynamical host.
     pub body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectories>,
+    /// Periods computed by the mission resolver using the selected dynamics model.
+    pub orbit_periods_minutes: HashMap<String, f64>,
+    pub orbit_gm_sources: HashMap<String, stkcraft_scenario::GmBinding>,
 }
 
 impl SceneOptions {
     pub fn new() -> Self {
-        Self { selected: None, label_avoidance: true, map_body: None, body_positions: HashMap::new(), body_trajectories: Vec::new() }
+        Self {
+            selected: None,
+            label_avoidance: true,
+            map_body: None,
+            body_positions: HashMap::new(),
+            body_trajectories: Vec::new(),
+            orbit_periods_minutes: HashMap::new(),
+            orbit_gm_sources: HashMap::new(),
+        }
     }
 
     pub fn with_map_body(mut self, id: impl Into<String>) -> Self {
@@ -1069,7 +1080,12 @@ pub fn build_map_with_options(
     for sat in &scenario.satellites {
         let selected = options.selected.as_deref() == Some(sat.name.as_str());
         let mut points = Vec::new();
-        let period = sat.orbit_source.tle().map_or(f64::NAN, |tle| tle.period_minutes());
+        let period = sat
+            .orbit_source
+            .tle()
+            .map(|tle| tle.period_minutes())
+            .or_else(|| options.orbit_periods_minutes.get(&sat.name).copied())
+            .unwrap_or(f64::NAN);
         let samples = if sat.orbit_source.tle_model().is_some_and(|(propagator, _)| propagator == Propagator::Hpop) { 48 } else { 240 };
         if sat.orbit_source.spk_target().is_some() {
             scene.notes.push(format!("{}: SPK ground track unavailable", sat.name));
@@ -1086,7 +1102,7 @@ pub fn build_map_with_options(
                 }
             }
         } else {
-            scene.notes.push(format!("{}: invalid ground track period", sat.name));
+            scene.notes.push(format!("{}: ground track unavailable; no verified orbit period", sat.name));
         }
         let color = if selected { [250, 248, 236] } else { sat.color };
         let line_width = if selected { 2.6 } else { 1.4 };

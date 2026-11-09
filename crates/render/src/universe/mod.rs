@@ -250,6 +250,47 @@ mod tests {
     }
 
     #[test]
+    fn element_track_uses_supplied_period_and_resolved_states() {
+        use stkcraft_scenario::{BodyId, ElementFrame, ObjectState, OrbitElements, OrbitSource};
+        let mut scenario = Scenario::sample();
+        scenario.satellites.truncate(1);
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        let sat = &mut scenario.satellites[0];
+        sat.body = BodyId::Mars;
+        sat.orbit_source = OrbitSource::Elements(OrbitElements {
+            epoch_tai: scenario.epoch.0,
+            frame: ElementFrame::Icrf,
+            semi_major_axis_km: 1000.0,
+            eccentricity: 0.0,
+            inclination_deg: 0.0,
+            raan_deg: 0.0,
+            arg_perigee_deg: 0.0,
+            true_anomaly_deg: 0.0,
+        });
+        let name = sat.name.clone();
+        let host = |body, minutes| scenario.body_origin_icrf(body, minutes);
+        let objects = |_: &str, frame, minutes: f64| {
+            let angle = 0.002 * minutes * 60.0;
+            Ok(ObjectState {
+                position: host(BodyId::Mars, minutes)? + Vec3::new(1000.0 * angle.cos(), 1000.0 * angle.sin(), 0.0),
+                velocity: Vec3::ZERO,
+                frame,
+                body: scenario.central_body,
+                parent_body: BodyId::Mars,
+            })
+        };
+        let mut options = SceneOptions::new();
+        options.orbit_periods_minutes.insert(name.clone(), 1000.0 * std::f64::consts::PI / 60.0);
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &options, &objects, &host).unwrap();
+        let path = world.paths.iter().find(|path| path.object_id.as_deref() == Some(&name)).unwrap();
+        assert_eq!(path.points.len(), 181);
+        let center = world.body("mars").unwrap().position;
+        assert!((path.points[45] - center - Vec3::new(0.0, 1000.0, 0.0)).norm() < 1e-5);
+    }
+
+    #[test]
     fn resolved_world_does_not_draw_wrong_frames_or_bridge_missing_track_states() {
         let mut scenario = Scenario::sample();
         scenario.satellites.truncate(1);

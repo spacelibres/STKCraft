@@ -6,6 +6,12 @@
 
 use std::fmt;
 use stkcraft_math::{Mat3, Vec3};
+
+/// Rotation from an orbit's perifocal axes into its ICRF-aligned reference axes.
+/// Angles are right ascension of ascending node, inclination and argument of periapsis, in radians.
+pub fn perifocal_to_icrf(node: f64, inclination: f64, periapsis: f64) -> Mat3 {
+    Mat3::rot_z(node).mul_mat(Mat3::rot_x(inclination)).mul_mat(Mat3::rot_z(periapsis))
+}
 use stkcraft_time::{TaiSeconds, tai_minus_utc, utc_date, utc_from_tai};
 
 pub const EARTH_ROTATION_RAD_S: f64 = 7.292_115_0e-5;

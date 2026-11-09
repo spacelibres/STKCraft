@@ -70,13 +70,16 @@ fn main() -> anyhow::Result<()> {
         if let Some(parent) = stkcraft_render::BodyCatalog::get(host).and_then(|body| body.parent) {
             hosts.push(parent);
         }
-        let options = stkcraft_ui_egui::universe_scene_options_with_tracks(&mut engine, None, &hosts)?;
+        let mut options = stkcraft_ui_egui::universe_scene_options_with_tracks(&mut engine, None, &hosts)?;
+        let mission = engine.mission_snapshot();
+        options.orbit_periods_minutes = mission.orbit_periods();
+        options.orbit_gm_sources = mission.orbit_gm_bindings();
         let world = if engine.scenario.is_some() {
             WorldSnapshot::build_with_resolvers(
                 &scenario,
                 engine.minutes,
                 &options,
-                &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                &|name, frame, minutes| mission.mission_state(name, frame, minutes),
                 &|body, minutes| engine.mission_host_position(body, minutes),
             )?
         } else {
@@ -88,6 +91,20 @@ fn main() -> anyhow::Result<()> {
                 &|body, t| scenario.body_origin_icrf(body, t),
             )?
         };
+        for satellite in &scenario.satellites {
+            if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))
+                && (!world.objects.iter().any(|object| object.id == satellite.name)
+                    || !world.paths.iter().any(|path| path.object_id.as_deref() == Some(satellite.name.as_str())))
+            {
+                let reason = world
+                    .notes
+                    .iter()
+                    .find(|note| note.contains(&satellite.name))
+                    .cloned()
+                    .unwrap_or_else(|| "element orbit track unavailable".into());
+                anyhow::bail!("screenshot unavailable: {reason}");
+            }
+        }
         let mut camera = Camera3d::default();
         if let Some(body) = &args.body {
             camera.focus(&body.to_ascii_lowercase(), &world)?;

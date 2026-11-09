@@ -134,7 +134,7 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
     assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
 
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
     assert!(saved.get("policyId").and_then(Value::as_str).is_some());
 
     let list: Value = serde_json::from_str(lines[8]).expect("list json");
@@ -196,7 +196,7 @@ fn m2_workflow_body_frame_eop_state_save_load_info() {
     assert_eq!(state.get("frame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(state.get("body").and_then(Value::as_str), Some("moon"));
     let saved: Value = serde_json::from_str(lines[5]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
     let info: Value = serde_json::from_str(lines[7]).expect("info json");
     assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("ecef"));
@@ -233,7 +233,7 @@ fn m3_workflow_propagator_state_subpoint_save_load_info() {
     assert!((-90.0..=90.0).contains(&lat));
     assert!((-180.0..=180.0).contains(&lon));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
     let info: Value = serde_json::from_str(lines[6]).expect("info json");
     assert!(
         info.get("propagators")
@@ -276,7 +276,7 @@ fn m4_workflow_sensor_facility_save_load_object_info() {
     let facility: Value = serde_json::from_str(lines[5]).expect("facility.set json");
     assert_eq!(facility.get("elevationMaskDeg").and_then(Value::as_f64), Some(15.0));
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
     let loaded: Value = serde_json::from_str(lines[8]).expect("loaded object.info json");
     assert_eq!(loaded.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(20.0));
     assert_eq!(loaded.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
@@ -309,7 +309,7 @@ fn m5_workflow_access_settings_compute_save_load() {
     assert!(access.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "access windows: {access}");
     assert!(access.get("windows").and_then(Value::as_array).map(|windows| !windows.is_empty()).unwrap_or(false));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(8));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(9));
     let after_load: Value = serde_json::from_str(lines[6]).expect("access after load json");
     assert_eq!(after_load.get("stepSeconds").and_then(Value::as_f64), Some(30.0), "settings survive save/load");
     assert_eq!(after_load.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
@@ -465,11 +465,83 @@ fn naif_kernel(name: &str) -> Option<PathBuf> {
     if path.is_file() { std::fs::canonicalize(&path).ok() } else { None }
 }
 
+// Hashes are for this test's synthetic byte fixtures, not an assertion of external provenance.
+const SYNTHETIC_SPK_SHA256: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+const SECOND_SPK_SHA256: &str = "1255100c6eb60360cbf9e9da52aab7e2a1b7883162b874be1f421d0004a6a938";
+
+fn spk_load_spec(path: &std::path::Path, hash: &str) -> String {
+    format!("spk:{hash}:{}", path.display())
+}
+
+#[test]
+fn kernel_load_specs_preserve_mixed_order_and_spk_priority() {
+    let root = temp_path("directory with spaces");
+    std::fs::create_dir_all(&root).unwrap();
+    let first = root.join("z-first.bsp");
+    let second = root.join("a-last.bsp");
+    let pck = root.join("params.tpc");
+    let mut second_bytes = synthetic_spk();
+    push_f64(&mut second_bytes, 8224, 8000.0);
+    push_f64(&mut second_bytes, 8280, 7900.0);
+    std::fs::write(&first, synthetic_spk()).unwrap();
+    std::fs::write(&second, second_bytes).unwrap();
+    std::fs::write(&pck, "KPL/PCK\n\\begindata\nBODY499_GM = 42828.0\n").unwrap();
+    let a = spk_load_spec(&first, SYNTHETIC_SPK_SHA256);
+    let b = format!("file:{}", pck.display());
+    let c = spk_load_spec(&second, SECOND_SPK_SHA256);
+    let output = cli(&["kernel", "--load", &a, "--load", &b, "--load", &c, "--target", "42", "--center", "0", "--et", "0", "--list"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let lines: Vec<Value> = stdout(&output).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let list = lines.last().unwrap()["kernels"].as_array().unwrap();
+    assert_eq!(list.len(), 3);
+    assert!(list[0]["path"].as_str().unwrap().ends_with("z-first.bsp"));
+    assert!(list[1]["path"].as_str().unwrap().ends_with("params.tpc"));
+    assert!(list[2]["path"].as_str().unwrap().ends_with("a-last.bsp"));
+    let state = &lines[lines.len() - 2];
+    assert!((state["x"].as_f64().unwrap() - 7950.0).abs() < 1.0, "later SPK must win: {state}");
+}
+
+#[test]
+fn kernel_load_rejects_bad_specs_and_wrong_hash() {
+    for spec in ["", "plain.bsp", "unknown:foo", "file:", "spk:abc:path", "spk:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz:path"]
+    {
+        let output = cli(&["kernel", "--load", spec]);
+        assert!(!output.status.success(), "invalid spec accepted: {spec}");
+        assert!(stderr(&output).contains("load specification"), "clear input error: {}", stderr(&output));
+    }
+    let path = temp_path("hash mismatch.bsp");
+    std::fs::write(&path, synthetic_spk()).unwrap();
+    let spec = spk_load_spec(&path, &"0".repeat(64));
+    let output = cli(&["kernel", "--load", &spec]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).to_ascii_lowercase().contains("sha-256"), "must report integrity failure: {}", stderr(&output));
+}
+
+#[test]
+fn spk_spec_rejects_non_spk_file() {
+    let path = temp_path("wrong-type.tpc");
+    std::fs::write(&path, "KPL/PCK\n\\begindata\nBODY499_GM = 42828.0\n").unwrap();
+    let spec = spk_load_spec(&path, &"0".repeat(64));
+    let output = cli(&["kernel", "--load", &spec, "--list"]);
+    assert!(!output.status.success(), "SPK specification must reject a text PCK");
+    assert!(stderr(&output).to_ascii_lowercase().contains("spk"));
+}
+
+#[test]
+fn kernel_file_spec_cannot_bypass_spk_hash() {
+    let path = temp_path("unverified.bsp");
+    std::fs::write(&path, synthetic_spk()).unwrap();
+    let spec = format!("file:{}", path.display());
+    let output = cli(&["kernel", "--load", &spec, "--list"]);
+    assert!(!output.status.success(), "SPK must not load through the non-SPK file spec");
+    assert!(stderr(&output).to_ascii_lowercase().contains("sha"), "explicit hash requirement: {}", stderr(&output));
+}
+
 #[test]
 fn kernel_load_list_and_state() {
     let path = temp_path("synthetic.bsp");
     std::fs::write(&path, synthetic_spk()).expect("synthetic spk");
-    let path_text = path.to_string_lossy().to_string();
+    let path_text = spk_load_spec(&path, SYNTHETIC_SPK_SHA256);
     let output = cli(&["kernel", "--load", &path_text, "--list"]);
     assert!(output.status.success(), "kernel list failed: {}", stderr(&output));
     let text = stdout(&output);
@@ -487,7 +559,7 @@ fn kernel_orientation_with_local_pck() {
     let Some(pck_path) = naif_kernel("moon_pa_de440_200625.bpc") else {
         return;
     };
-    let path = pck_path.to_string_lossy().to_string();
+    let path = format!("file:{}", pck_path.display());
     let output = cli(&["kernel", "--load", &path, "--list"]);
     assert!(output.status.success(), "pck list failed: {}", stderr(&output));
     let text = stdout(&output);
@@ -521,7 +593,7 @@ fn kernel_script_and_errors() {
     assert!(stdout(&output).contains("\"count\":0"));
 
     let missing = temp_path("missing.bsp");
-    let output = cli(&["kernel", "--load", missing.to_string_lossy().as_ref(), "--list"]);
+    let output = cli(&["kernel", "--load", &format!("file:{}", missing.display()), "--list"]);
     assert!(!output.status.success());
     assert!(stderr(&output).contains("kernel"), "load error: {}", stderr(&output));
 
@@ -529,7 +601,7 @@ fn kernel_script_and_errors() {
     std::fs::write(&spk_path, synthetic_spk()).expect("synthetic spk");
     let path = spk_path.to_string_lossy().to_string();
     let requests = [
-        serde_json::json!({"method": "kernel.load", "params": {"path": path}}),
+        serde_json::json!({"method": "kernel.load", "params": {"path": path, "sha256": SYNTHETIC_SPK_SHA256}}),
         serde_json::json!({"method": "kernel.state", "params": {"target": 42, "center": 0, "et": 0.0}}),
     ];
     let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
@@ -990,7 +1062,7 @@ fn scenario_demo_script_and_sample_unchanged() {
 fn kernel_bodies_lists_segments_and_errors() {
     let path = temp_path("bodies.bsp");
     std::fs::write(&path, synthetic_spk()).expect("synthetic spk");
-    let path_text = path.to_string_lossy().to_string();
+    let path_text = spk_load_spec(&path, SYNTHETIC_SPK_SHA256);
     let output = cli(&["kernel", "--load", &path_text, "--bodies", "--et", "0"]);
     assert!(output.status.success(), "kernel bodies failed: {}", stderr(&output));
     let text = stdout(&output);
@@ -1050,7 +1122,7 @@ fn satellite_set_script_updates_tle_propagator_and_color() {
 fn kernel_trajectory_samples_segments_and_errors() {
     let path = temp_path("trajectory.bsp");
     std::fs::write(&path, synthetic_spk()).expect("synthetic spk");
-    let path_text = path.to_string_lossy().to_string();
+    let path_text = spk_load_spec(&path, SYNTHETIC_SPK_SHA256);
     let output = cli(&[
         "kernel",
         "--load",

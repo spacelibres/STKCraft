@@ -271,3 +271,18 @@
 	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	元期：2000-01-01T00:00:00 UTC からの TAI 秒数
 	Enter a number	数値を入力してください
 	Invalid value	無効な値
+	Host NAIF ID	中心天体の NAIF ID
+	Bind host GM	中心天体の GM を関連付け
+	Host GM bound	中心天体の GM を関連付けました
+	Host GM binding failed	中心天体の GM の関連付けに失敗
+	PCK binding unavailable	PCK の関連付けを利用できません
+	User-supplied source	ユーザー提供のデータ源
+	Interactive element export unavailable pending background PCK verification	バックグラウンドの PCK 検証が完了するまで軌道要素の出力は利用できません
+	Bind a host GM source before element propagation	軌道要素の伝播前に中心天体の GM データ源を関連付けてください
+	Refresh PCK verification	PCK 検証を更新
+	Source file may have changed	元ファイルは変更された可能性があります
+	PCK snapshot unavailable or pending	PCK スナップショットは利用不可または検証中
+	Current source file state not checked	元ファイルの現在の状態は未確認
+	GM source bound; interactive view uses a PCK snapshot	GM データ源を関連付け済み。対話表示は PCK スナップショットを使用
+	PCK snapshot checked at	PCK スナップショットの検査時刻
+	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	画面では SPK を手動読み込みできません。CLI で SHA-256 を指定して独立して読み込み、照会できます

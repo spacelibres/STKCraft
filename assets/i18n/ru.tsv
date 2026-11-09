@@ -271,3 +271,18 @@
 	Epoch: TAI seconds since 2000-01-01T00:00:00 UTC	Эпоха: секунды TAI с 2000-01-01T00:00:00 UTC
 	Enter a number	Введите число
 	Invalid value	Недопустимое значение
+	Host NAIF ID	NAIF ID центрального тела
+	Bind host GM	Привязать GM центрального тела
+	Host GM bound	GM центрального тела привязан
+	Host GM binding failed	Не удалось привязать GM центрального тела
+	PCK binding unavailable	Привязка PCK недоступна
+	User-supplied source	Источник предоставлен пользователем
+	Interactive element export unavailable pending background PCK verification	Экспорт элементов недоступен до фоновой проверки PCK
+	Bind a host GM source before element propagation	Перед распространением элементов привяжите источник GM центрального тела
+	Refresh PCK verification	Обновить проверку PCK
+	Source file may have changed	Исходный файл мог измениться
+	PCK snapshot unavailable or pending	Снимок PCK недоступен или проверяется
+	Current source file state not checked	Текущее состояние исходного файла не проверено
+	GM source bound; interactive view uses a PCK snapshot	Источник GM привязан; интерактивный вид использует снимок PCK
+	PCK snapshot checked at	Время проверки снимка PCK
+	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	Ручная загрузка SPK в интерфейсе недоступна; загрузите и запросите файл отдельно в CLI с SHA-256

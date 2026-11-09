@@ -291,9 +291,12 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
     if stkcraft_engine::engine_tai(&guard).0 != epoch || guard.kernel_generation() != generation {
         return Err("scenario time or loaded kernels changed while sampling; retry screenshot".into());
     }
+    let mission = guard.mission_snapshot();
     let options = stkcraft_render::SceneOptions {
         body_positions: states.body_positions,
         body_trajectories: trajectories,
+        orbit_periods_minutes: mission.orbit_periods(),
+        orbit_gm_sources: mission.orbit_gm_bindings(),
         ..stkcraft_render::SceneOptions::new()
     };
     let scenario = guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?;
@@ -301,10 +304,20 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         scenario,
         guard.minutes,
         &options,
-        &|name, frame, minutes| guard.mission_state(name, frame, minutes),
+        &|name, frame, minutes| mission.mission_state(name, frame, minutes),
         &|body, minutes| guard.mission_host_position(body, minutes),
     )
     .map_err(|err| err.to_string())?;
+    for satellite in &scenario.satellites {
+        if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))
+            && (!world.objects.iter().any(|object| object.id == satellite.name)
+                || !world.paths.iter().any(|path| path.object_id.as_deref() == Some(satellite.name.as_str())))
+        {
+            let reason =
+                world.notes.iter().find(|note| note.contains(&satellite.name)).cloned().unwrap_or_else(|| "element orbit track unavailable".into());
+            return Err(format!("screenshot unavailable: {reason}"));
+        }
+    }
     drop(guard);
     stkcraft_render::universe::render_png(&world, &stkcraft_render::universe::Camera3d::default(), width, height, None, Path::new(path))
         .map_err(|err| err.to_string())

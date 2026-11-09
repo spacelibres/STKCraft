@@ -1,12 +1,14 @@
 //! SPICE kernel readers (M8): DAF summary parsing, SPK type 2/3/9/13 position queries,
 //! text PCK/LSK/FK assignments and meta-kernel lists. All parsing is bounded and returns errors.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use sha2::{Digest, Sha256};
 use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
 use stkcraft_time::{TaiSeconds, tai_from_tdb, tdb_from_tai};
@@ -18,12 +20,21 @@ use thiserror::Error;
 const RECORD_BYTES: usize = 1024;
 const MAX_SUMMARIES: usize = 125;
 const MAX_RECORDS: usize = 4_000_000;
+// Bound allocation and work independently of the maximum valid DAF record address.
+const MAX_DAF_SUMMARIES: usize = 65_536;
+const MAX_SUMMARY_RECORDS: usize = 65_536;
 const MAX_TABLE_ENTRIES: usize = 2_000_000;
+/// File-backed verification hashes at most 4 GiB in 64 KiB blocks.
+const MAX_VERIFIED_SPK_BYTES: u64 = 4_294_967_296;
+const VERIFIED_BLOCK_BYTES: usize = 65_536;
+const MAX_VERIFIED_BLOCKS: usize = 65_536;
 
 #[derive(Debug, Error)]
 pub enum SpiceError {
     #[error("I/O error: {0}")]
     Io(String),
+    #[error("SPK file integrity failure: {0}")]
+    Integrity(&'static str),
     #[error("malformed SPICE kernel: {0}")]
     Malformed(&'static str),
     #[error("unsupported SPICE feature: {0}")]
@@ -97,13 +108,54 @@ enum SpkStorage {
 struct FileSource {
     file: Mutex<File>,
     len: u64,
+    verified: Option<VerifiedBlocks>,
+}
+
+struct VerifiedBlocks {
+    sha256: String,
+    hashes: Vec<[u8; 32]>,
 }
 
 impl FileSource {
     fn open(path: &Path) -> Result<Self, SpiceError> {
         let file = File::open(path).map_err(|error| SpiceError::Io(error.to_string()))?;
         let len = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len();
-        Ok(Self { file: Mutex::new(file), len })
+        Ok(Self { file: Mutex::new(file), len, verified: None })
+    }
+
+    fn from_verified_file(mut file: File, expected: &str) -> Result<Self, SpiceError> {
+        if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(SpiceError::Integrity("expected SHA-256 must be 64 hexadecimal digits"));
+        }
+        let metadata = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?;
+        let len = metadata.len();
+        if !metadata.is_file() || len == 0 || len > MAX_VERIFIED_SPK_BYTES {
+            return Err(SpiceError::Integrity("SPK must be a non-empty regular file no larger than 4 GiB"));
+        }
+        let count = len.div_ceil(VERIFIED_BLOCK_BYTES as u64) as usize;
+        if count > MAX_VERIFIED_BLOCKS {
+            return Err(SpiceError::Integrity("SPK block count exceeds limit"));
+        }
+        file.seek(SeekFrom::Start(0)).map_err(|error| SpiceError::Io(error.to_string()))?;
+        let mut full = Sha256::new();
+        let mut hashes = Vec::with_capacity(count);
+        let mut buffer = vec![0u8; VERIFIED_BLOCK_BYTES];
+        let mut remaining = len;
+        while remaining > 0 {
+            let size = remaining.min(VERIFIED_BLOCK_BYTES as u64) as usize;
+            file.read_exact(&mut buffer[..size]).map_err(|_| SpiceError::Integrity("file truncated while verifying"))?;
+            full.update(&buffer[..size]);
+            hashes.push(Sha256::digest(&buffer[..size]).into());
+            remaining -= size as u64;
+        }
+        if file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len() != len {
+            return Err(SpiceError::Integrity("file length changed while verifying"));
+        }
+        let actual = format!("{:x}", full.finalize());
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(SpiceError::Integrity("SHA-256 mismatch"));
+        }
+        Ok(Self { file: Mutex::new(file), len, verified: Some(VerifiedBlocks { sha256: actual, hashes }) })
     }
 }
 
@@ -133,6 +185,10 @@ impl SpkStorage {
                 out.copy_from_slice(&bytes[start..end]);
                 Ok(())
             }
+            Self::File(source) if source.verified.is_some() => {
+                let mut cache = None;
+                read_verified_at(source, offset, out, &mut cache)
+            }
             Self::File(source) => {
                 let mut file = source.file.lock().map_err(|_| SpiceError::Io("SPK file lock poisoned".to_string()))?;
                 file.seek(SeekFrom::Start(offset)).map_err(|error| SpiceError::Io(error.to_string()))?;
@@ -141,26 +197,85 @@ impl SpkStorage {
             }
         }
     }
+}
 
-    fn read_bytes(&self, offset: usize, length: usize) -> Result<Vec<u8>, SpiceError> {
-        let mut out = vec![0u8; length];
-        self.read_at(offset as u64, &mut out)?;
-        Ok(out)
+// The bounded cache belongs to one parsing/evaluation operation, never to the open file:
+// a later state query must read and authenticate the relevant disk blocks again.
+type VerifiedCache = Option<(u64, Vec<u8>)>;
+
+fn read_verified_at(source: &FileSource, offset: u64, out: &mut [u8], cache: &mut VerifiedCache) -> Result<(), SpiceError> {
+    let verified = source.verified.as_ref().ok_or(SpiceError::Integrity("source is not verified"))?;
+    let end = offset.checked_add(out.len() as u64).ok_or(SpiceError::Malformed("file offset overflow"))?;
+    if end > source.len {
+        return Err(SpiceError::Malformed("truncated kernel read"));
     }
+    let mut file = source.file.lock().map_err(|_| SpiceError::Io("SPK file lock poisoned".to_string()))?;
+    if file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len() != source.len {
+        return Err(SpiceError::Integrity("file length changed"));
+    }
+    let mut cursor = offset;
+    let mut written = 0usize;
+    while cursor < end {
+        let block = cursor / VERIFIED_BLOCK_BYTES as u64;
+        if cache.as_ref().is_none_or(|(index, _)| *index != block) {
+            let start = block * VERIFIED_BLOCK_BYTES as u64;
+            let size = (source.len - start).min(VERIFIED_BLOCK_BYTES as u64) as usize;
+            let mut bytes = vec![0u8; size];
+            file.seek(SeekFrom::Start(start)).map_err(|error| SpiceError::Io(error.to_string()))?;
+            file.read_exact(&mut bytes).map_err(|_| SpiceError::Integrity("file truncated while reading a block"))?;
+            let actual: [u8; 32] = Sha256::digest(&bytes).into();
+            let expected = verified.hashes.get(block as usize).ok_or(SpiceError::Integrity("block index out of range"))?;
+            if &actual != expected {
+                return Err(SpiceError::Integrity("file block SHA-256 mismatch"));
+            }
+            *cache = Some((block, bytes));
+        }
+        let (_, bytes) = cache.as_ref().ok_or(SpiceError::Integrity("verified block unavailable"))?;
+        let within = (cursor % VERIFIED_BLOCK_BYTES as u64) as usize;
+        let count = (end - cursor).min((bytes.len() - within) as u64) as usize;
+        out[written..written + count].copy_from_slice(&bytes[within..within + count]);
+        cursor += count as u64;
+        written += count;
+    }
+    Ok(())
+}
 
+struct CachedSpkReader<'a> {
+    storage: &'a SpkStorage,
+    cache: RefCell<VerifiedCache>,
+}
+impl<'a> CachedSpkReader<'a> {
+    fn new(storage: &'a SpkStorage) -> Self {
+        Self { storage, cache: RefCell::new(None) }
+    }
+    fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<(), SpiceError> {
+        match self.storage {
+            SpkStorage::File(source) if source.verified.is_some() => {
+                let mut cache = self.cache.try_borrow_mut().map_err(|_| SpiceError::Integrity("verified read cache is already borrowed"))?;
+                if let Some((index, bytes)) = cache.as_ref() {
+                    let block = offset / VERIFIED_BLOCK_BYTES as u64;
+                    let within = (offset % VERIFIED_BLOCK_BYTES as u64) as usize;
+                    if *index == block && within.checked_add(out.len()).is_some_and(|end| end <= bytes.len()) {
+                        out.copy_from_slice(&bytes[within..within + out.len()]);
+                        return Ok(());
+                    }
+                }
+                read_verified_at(source, offset, out, &mut cache)
+            }
+            _ => self.storage.read_at(offset, out),
+        }
+    }
     fn read_i32(&self, offset: usize) -> Result<i32, SpiceError> {
-        let mut bytes = [0u8; 4];
+        let mut bytes = [0; 4];
         self.read_at(offset as u64, &mut bytes)?;
         Ok(i32::from_le_bytes(bytes))
     }
-
     fn read_f64(&self, offset: usize) -> Result<f64, SpiceError> {
-        let mut bytes = [0u8; 8];
+        let mut bytes = [0; 8];
         self.read_at(offset as u64, &mut bytes)?;
         let value = f64::from_le_bytes(bytes);
         if value.is_finite() { Ok(value) } else { Err(SpiceError::Malformed("non-finite double")) }
     }
-
     fn read_word(&self, word: i32) -> Result<f64, SpiceError> {
         if word <= 0 {
             return Err(SpiceError::Malformed("word address out of range"));
@@ -223,6 +338,29 @@ struct RawSummary {
     end_word: i32,
 }
 
+fn check_summary_record(visited: &mut HashSet<i32>, record: i32, total: usize, count: usize, summary_size: usize) -> Result<(), SpiceError> {
+    if !visited.insert(record) {
+        return Err(SpiceError::Malformed("summary record cycle"));
+    }
+    if visited.len() > MAX_SUMMARY_RECORDS {
+        return Err(SpiceError::Malformed("summary record chain is too long"));
+    }
+    if count.checked_mul(summary_size).and_then(|size| size.checked_add(24)).is_none_or(|end| end > RECORD_BYTES) {
+        return Err(SpiceError::Malformed("summaries exceed record boundary"));
+    }
+    if total.checked_add(count).is_none_or(|size| size > MAX_DAF_SUMMARIES) {
+        return Err(SpiceError::Malformed("too many DAF summaries"));
+    }
+    Ok(())
+}
+
+fn next_summary_record(next: f64) -> Result<i32, SpiceError> {
+    if !next.is_finite() || next.fract() != 0.0 || next < 0.0 || next > f64::from(i32::MAX) {
+        return Err(SpiceError::Malformed("next record out of range"));
+    }
+    Ok(next as i32)
+}
+
 fn parse_daf(bytes: &[u8], magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary>), SpiceError> {
     if bytes.len() < RECORD_BYTES {
         return Err(SpiceError::Malformed("file smaller than one DAF record"));
@@ -239,13 +377,9 @@ fn parse_daf(bytes: &[u8], magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary
     let ni = ni as usize;
     let summary_size = (nd + ni.div_ceil(2)) * 8;
     let mut record = read_i32(bytes, 76)?;
-    let mut visited = 0usize;
+    let mut visited = HashSet::new();
     let mut summaries = Vec::new();
     while record != 0 {
-        visited += 1;
-        if visited > MAX_RECORDS {
-            return Err(SpiceError::Malformed("summary record chain is too long"));
-        }
         let offset = record_offset(record)?;
         if offset + RECORD_BYTES > bytes.len() {
             return Err(SpiceError::Malformed("summary record is truncated"));
@@ -257,6 +391,7 @@ fn parse_daf(bytes: &[u8], magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary
             return Err(SpiceError::Malformed("invalid summary count"));
         }
         let count = count as usize;
+        check_summary_record(&mut visited, record, summaries.len(), count, summary_size)?;
         for index in 0..count {
             let summary = offset + 24 + index * summary_size;
             if summary + summary_size > bytes.len() {
@@ -278,67 +413,62 @@ fn parse_daf(bytes: &[u8], magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary
             }
             summaries.push(RawSummary { start_et, stop_et, ints, begin_word, end_word });
         }
-        let next = next as i64;
-        if next < 0 || next > i32::MAX as i64 {
-            return Err(SpiceError::Malformed("next record out of range"));
-        }
-        record = next as i32;
+        record = next_summary_record(next)?;
     }
     Ok((nd, ni, summaries))
 }
 
 fn parse_daf_source(source: &SpkStorage, magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary>), SpiceError> {
+    let reader = CachedSpkReader::new(source);
     let len = source.len();
     if len < RECORD_BYTES as u64 {
         return Err(SpiceError::Malformed("file smaller than one DAF record"));
     }
-    let header = source.read_bytes(0, magic.len())?;
+    let mut header = vec![0; magic.len()];
+    reader.read_at(0, &mut header)?;
     if header.as_slice() != magic {
         return Err(SpiceError::Malformed("unexpected DAF file type"));
     }
-    let nd = source.read_i32(8)?;
-    let ni = source.read_i32(12)?;
+    let nd = reader.read_i32(8)?;
+    let ni = reader.read_i32(12)?;
     if !(0..=124).contains(&nd) || !(2..=250).contains(&ni) {
         return Err(SpiceError::Malformed("invalid DAF summary sizes"));
     }
     let nd = nd as usize;
     let ni = ni as usize;
     let summary_size = (nd + ni.div_ceil(2)) * 8;
-    let mut record = source.read_i32(76)?;
-    let mut visited = 0usize;
+    let mut record = reader.read_i32(76)?;
+    let mut visited = HashSet::new();
     let mut summaries = Vec::new();
     while record != 0 {
-        visited += 1;
-        if visited > MAX_RECORDS {
-            return Err(SpiceError::Malformed("summary record chain is too long"));
-        }
         let offset = record_offset(record)?;
         if offset as u64 + RECORD_BYTES as u64 > len {
             return Err(SpiceError::Malformed("summary record is truncated"));
         }
-        let next = source.read_f64(offset)?;
-        let _previous = source.read_f64(offset + 8)?;
-        let count = source.read_f64(offset + 16)?;
+        let next = reader.read_f64(offset)?;
+        let _previous = reader.read_f64(offset + 8)?;
+        let count = reader.read_f64(offset + 16)?;
         if !count.is_finite() || count < 0.0 || count > MAX_SUMMARIES as f64 || count.fract() != 0.0 {
             return Err(SpiceError::Malformed("invalid summary count"));
         }
         let count = count as usize;
+        check_summary_record(&mut visited, record, summaries.len(), count, summary_size)?;
         for index in 0..count {
             let summary = offset + 24 + index * summary_size;
             if summary as u64 + summary_size as u64 > len {
                 return Err(SpiceError::Malformed("summary is truncated"));
             }
-            let start_et = source.read_f64(summary)?;
-            let stop_et = source.read_f64(summary + 8)?;
+            let start_et = reader.read_f64(summary)?;
+            let stop_et = reader.read_f64(summary + 8)?;
             let mut ints = Vec::with_capacity(ni);
             for position in 0..ni {
-                ints.push(source.read_i32(summary + nd * 8 + position * 4)?);
+                ints.push(reader.read_i32(summary + nd * 8 + position * 4)?);
             }
             let begin_word = *ints.get(ni - 2).ok_or(SpiceError::Malformed("DAF summary begin word"))?;
             let end_word = *ints.get(ni - 1).ok_or(SpiceError::Malformed("DAF summary end word"))?;
             summaries.push(RawSummary { start_et, stop_et, ints, begin_word, end_word });
         }
-        record = next as i32;
+        record = next_summary_record(next)?;
     }
     Ok((nd, ni, summaries))
 }
@@ -531,7 +661,34 @@ impl Spk {
     /// Retain the same open file that a caller has inspected, without reopening its path.
     pub fn from_file(file: File) -> Result<Self, SpiceError> {
         let len = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len();
-        Self::from_storage(SpkStorage::File(Arc::new(FileSource { file: Mutex::new(file), len })))
+        Self::from_storage(SpkStorage::File(Arc::new(FileSource { file: Mutex::new(file), len, verified: None })))
+    }
+
+    /// Open one external file, pin its supplied SHA-256, and authenticate each block
+    /// before returning bytes from it. File contents are not read into memory as a whole.
+    pub fn from_verified_path(path: &Path, expected_sha256: &str) -> Result<Self, SpiceError> {
+        let file = File::open(path).map_err(|error| SpiceError::Io(error.to_string()))?;
+        Self::from_verified_file(file, expected_sha256)
+    }
+
+    /// Verify and retain this same open handle; path replacement cannot redirect reads.
+    pub fn from_verified_file(file: File, expected_sha256: &str) -> Result<Self, SpiceError> {
+        let source = FileSource::from_verified_file(file, expected_sha256)?;
+        Self::from_storage(SpkStorage::File(Arc::new(source)))
+    }
+
+    /// The verified full-file identity, or None for unverified and memory-backed sources.
+    pub fn verified_sha256(&self) -> Option<&str> {
+        match &self.storage {
+            SpkStorage::File(source) => source.verified.as_ref().map(|verified| verified.sha256.as_str()),
+            SpkStorage::Owned(_) => None,
+        }
+    }
+
+    /// Length captured from the opened source. For verified files this is the length hashed;
+    /// it does not establish that the path still refers to the same file or remains unchanged.
+    pub fn byte_len(&self) -> u64 {
+        self.storage.len()
     }
 
     pub fn is_file_backed(&self) -> bool {
@@ -639,7 +796,8 @@ impl Spk {
         if count < 3 {
             return Err(SpiceError::Malformed("segment data is too short"));
         }
-        let words = |index: usize| self.storage.read_word(begin + index as i32);
+        let reader = CachedSpkReader::new(&self.storage);
+        let words = |index: usize| reader.read_word(begin + index as i32);
         let state = match segment.data_type {
             2 | 3 => self.evaluate_chebyshev(segment, et, 0.0, 0, 0, words, begin, end),
             9 | 13 => {
@@ -1721,6 +1879,86 @@ mod tests {
         bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
 
+    // Each record can hold 25 SPK summaries, with no segment payload required for DAF parsing.
+    fn summary_chain(count: usize) -> Vec<u8> {
+        let records = count.div_ceil(25).max(1);
+        let mut bytes = vec![0; (records + 1) * RECORD_BYTES];
+        bytes[..8].copy_from_slice(b"DAF/SPK ");
+        put_i32(&mut bytes, 8, 2);
+        put_i32(&mut bytes, 12, 6);
+        put_i32(&mut bytes, 76, 2);
+        for index in 0..records {
+            let offset = (index + 1) * RECORD_BYTES;
+            let n = (count - index * 25).min(25);
+            put_f64(&mut bytes, offset, if index + 1 == records { 0.0 } else { (index + 3) as f64 });
+            put_f64(&mut bytes, offset + 16, n as f64);
+            for item in 0..n {
+                let summary = offset + 24 + item * 40;
+                put_f64(&mut bytes, summary, -1.0);
+                put_f64(&mut bytes, summary + 8, 1.0);
+                put_i32(&mut bytes, summary + 32, 1);
+                put_i32(&mut bytes, summary + 36, 1);
+            }
+        }
+        bytes
+    }
+
+    fn check_summary_parsers(bytes: &[u8], expected: Result<usize, &str>) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "stkcraft-daf-bounds-{}-{}.bsp",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::write(&path, bytes).unwrap();
+        let file = SpkStorage::File(Arc::new(FileSource::open(&path).unwrap()));
+        let owned = SpkStorage::Owned(bytes.to_vec());
+        let check = |result: Result<(usize, usize, Vec<RawSummary>), SpiceError>| match expected {
+            Ok(count) => assert_eq!(result.unwrap().2.len(), count),
+            Err(reason) => assert!(matches!(result, Err(SpiceError::Malformed(message)) if message == reason)),
+        };
+        check(parse_daf(bytes, b"DAF/SPK "));
+        check(parse_daf_source(&owned, b"DAF/SPK "));
+        check(parse_daf_source(&file, b"DAF/SPK "));
+        drop(file);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn daf_summary_chain_rejects_cycles() {
+        let mut bytes = summary_chain(0);
+        put_f64(&mut bytes, RECORD_BYTES, 2.0);
+        check_summary_parsers(&bytes, Err("summary record cycle"));
+        let mut bytes = summary_chain(26);
+        put_f64(&mut bytes, 2 * RECORD_BYTES, 2.0);
+        check_summary_parsers(&bytes, Err("summary record cycle"));
+    }
+
+    #[test]
+    fn daf_summary_chain_caps_total_summaries() {
+        let bytes = summary_chain(65_537);
+        check_summary_parsers(&bytes, Err("too many DAF summaries"));
+    }
+
+    #[test]
+    fn daf_summary_chain_accepts_multiple_records() {
+        check_summary_parsers(&summary_chain(26), Ok(26));
+        check_summary_parsers(&summary_chain(65_536), Ok(65_536));
+    }
+
+    #[test]
+    fn daf_summary_chain_rejects_invalid_links_and_record_overrun() {
+        for next in [-1.0, 2.5, f64::NAN, f64::INFINITY] {
+            let mut bytes = summary_chain(0);
+            put_f64(&mut bytes, RECORD_BYTES, next);
+            let error = if next.is_finite() { "next record out of range" } else { "non-finite double" };
+            check_summary_parsers(&bytes, Err(error));
+        }
+        let mut bytes = summary_chain(26);
+        put_f64(&mut bytes, RECORD_BYTES + 16, 26.0);
+        check_summary_parsers(&bytes, Err("summaries exceed record boundary"));
+    }
+
     fn j2000_to_icrf(v: Vec3) -> Vec3 {
         stkcraft_frames::transform(Frame::J2000, Frame::Icrf, v, TaiSeconds(0.0), &Eop::default()).unwrap_or(v)
     }
@@ -2150,6 +2388,103 @@ mod tests {
         let trajectory = mapped.trajectory(10, 0, -500.0, 500.0, 100.0).unwrap();
         assert_eq!(trajectory.samples.len(), 11);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn verified_spk_length_records_the_opened_snapshot() {
+        let bytes = build_cheb_spk(2, &[0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0], -1000.0, 2000.0, 11);
+        let path = std::env::temp_dir().join(format!("stkcraft-spk-length-{}.bsp", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let verified = Spk::from_verified_path(&path, &digest).unwrap();
+        assert_eq!(verified.byte_len(), bytes.len() as u64);
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(1024).unwrap();
+        assert_eq!(verified.byte_len(), bytes.len() as u64, "the snapshot length does not claim current path freshness");
+        drop(verified);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn file_backed_state_detects_same_size_in_place_mutation() {
+        use std::io::{Seek, SeekFrom, Write};
+        let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
+        let bytes = build_cheb_spk(2, &records, -1000.0, 2000.0, 11);
+        let path = std::env::temp_dir().join(format!("stkcraft-spk-integrity-{}.bsp", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&bytes));
+        let spk = Spk::from_verified_path(&path, &sha).unwrap();
+        assert_eq!(spk.verified_sha256(), Some(sha.as_str()));
+        assert_eq!(spk.state_at(10, 0, 0.0).unwrap(), Spk::parse(bytes).unwrap().state_at(10, 0, 0.0).unwrap());
+        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.seek(SeekFrom::Start((3 * RECORD_BYTES + 16) as u64)).unwrap();
+        file.write_all(&2.0_f64.to_le_bytes()).unwrap();
+        file.flush().unwrap();
+        assert!(spk.state_at(10, 0, 0.0).is_err(), "same-size in-place change must be rejected");
+        drop(spk);
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn verified_spk_rejects_bad_identity_and_later_truncation() {
+        let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
+        let bytes = build_cheb_spk(2, &records, -1000.0, 2000.0, 11);
+        let path = std::env::temp_dir().join(format!("stkcraft-spk-bad-identity-{}.bsp", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&bytes));
+        assert!(Spk::from_verified_path(&path, "bad").is_err());
+        assert!(Spk::from_verified_path(&path, &"0".repeat(64)).is_err());
+        let file = File::open(&path).unwrap();
+        let spk = Spk::from_verified_file(file, &sha).unwrap();
+        assert!(spk.is_file_backed());
+        assert!(Spk::from_path(&path).unwrap().verified_sha256().is_none());
+        assert!(Spk::parse(bytes.clone()).unwrap().verified_sha256().is_none());
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(512).unwrap();
+        assert!(matches!(spk.state_at(10, 0, 0.0), Err(SpiceError::Integrity(_))));
+        assert!(Spk::from_verified_path(&path, &sha).is_err());
+        drop(spk);
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn verified_reads_authenticate_every_block_across_boundary() {
+        use std::io::{Seek, SeekFrom, Write};
+        let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
+        let mut bytes = build_cheb_spk(2, &records, -1000.0, 2000.0, 11);
+        bytes.resize(VERIFIED_BLOCK_BYTES + 200, 0x5a);
+        let path = std::env::temp_dir().join(format!("stkcraft-spk-boundary-{}.bsp", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&bytes));
+        let spk = Spk::from_verified_path(&path, &sha).unwrap();
+        let mut output = [0; 32];
+        spk.storage.read_at((VERIFIED_BLOCK_BYTES - 16) as u64, &mut output).unwrap();
+        assert_eq!(&output[..], &bytes[VERIFIED_BLOCK_BYTES - 16..VERIFIED_BLOCK_BYTES + 16]);
+        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.seek(SeekFrom::Start((VERIFIED_BLOCK_BYTES + 1) as u64)).unwrap();
+        file.write_all(&[0x33]).unwrap();
+        file.flush().unwrap();
+        assert!(matches!(spk.storage.read_at((VERIFIED_BLOCK_BYTES - 16) as u64, &mut output), Err(SpiceError::Integrity(_))));
+        drop(spk);
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires local NAIF de440s.bsp"]
+    fn verified_de440s_state_matches_unverified_file() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif/de440s.bsp");
+        let expected = "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2";
+        let verified = Spk::from_verified_path(&path, expected).unwrap();
+        let ordinary = Spk::from_path(&path).unwrap();
+        let et = et_from_tai(TaiSeconds(800_000_000.0)).unwrap();
+        for index in 0..180 {
+            let sample_et = et + f64::from(index) * 60.0;
+            let a = verified.state_between(399, 0, sample_et).unwrap();
+            let b = ordinary.state_between(399, 0, sample_et).unwrap();
+            assert_eq!(a, b);
+        }
     }
 
     #[test]

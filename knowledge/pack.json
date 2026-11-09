@@ -1,26 +1,26 @@
 {
   "schemaVersion": 1,
-  "knowledgeVersion": 24,
+  "knowledgeVersion": 25,
   "generatedAt": "2026-11-08T00:00:00Z",
   "generator": {
     "name": "stkcraft-knowledge",
-    "version": "0.1.42"
+    "version": "0.1.44"
   },
-  "appVersion": "0.1.42",
+  "appVersion": "0.1.44",
   "apiVersion": 1,
   "compatible": {
-    "minAppVersion": "0.1.42",
+    "minAppVersion": "0.1.44",
     "maxApiVersion": 1
   },
   "sources": {
-    "commands": "19739e20a36db88353c871144e89122259ada8fa5be592c08aa27384204d7110",
+    "commands": "a61b05cfb0f6ff8457c1270c92a4b996bedc58c462fd0ca0f2780a13ff265687",
     "objects": "2caedb8dcb01d22926c5d40cc202f4f40290e30117a05a1f8f4fc0d3ece70e18",
-    "skills": "7f17374a17e188b99f0d4563fa5e83f7f6abe530d4b8d4d393f9bbce672415d0",
+    "skills": "eb45792b584b3515154890ed8aef36cf94112f378434cefd2c297e059145a461",
     "formulas": "1954abaf1928229e7bbc54a4fea5989af7b570bd6f65b506c4a52983f10e2a40",
     "docs": "17a64eb1d18b140cb8bf5f5b6bc230b24aaa57fc480aab88305012c44a9a5ec5"
   },
   "counts": {
-    "commands": 57,
+    "commands": 58,
     "objects": 12,
     "skills": 12,
     "formulas": 18,

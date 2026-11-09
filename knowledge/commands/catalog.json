@@ -402,6 +402,16 @@
     "requiredParams": []
   },
   {
+    "id": "kernel.bind_gm",
+    "label": "Bind Host GM",
+    "namespace": "kernel",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
     "id": "kernel.state",
     "label": "SPK State",
     "namespace": "kernel",
