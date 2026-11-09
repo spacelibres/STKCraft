@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.44] - 2026-11-09
+
+### Changes
+
+- Record the owner-approved CCSDS Blue Book exchange rule in architecture, planning, runtime and adoption documents: use applicable standard messages and official schemas, withdrawing default custom Protobuf/DYN or binary scientific-state formats.
+- Preserve native NAIF originals, computation values and task-control boundaries. Deliver scientific artifacts as valid standard messages/segments with shared Web/standalone reading and semantic validation.
+- Include previously omitted OCM, distinguish standard validity, scientific readiness and evaluator capability, and require clause/ICS/test evidence for conformance claims.
+
+### Validation
+
+- `cargo xtask docs` passes with 48 English counterparts. Bilingual structure, message families, local links, UTF-8 and removal of the old binary-layout contract pass static checks.
+- `git diff --check` passes; design references use the pinned local CCSDS documents already reviewed against the corpus manifest.
+- `cargo xtask ci` passes: format, Clippy, workspace tests, formulas/knowledge, WASM, docs, layers, assets and version records; ignored external-kernel and adapter-specific GPU tests are not additionally enabled.
+
+### Limitations
+
+- Design constraints/version records only: no new message reader/writer, solver, schema validator or backend service implementation. No runtime behavior or file-format migration changes; full-family conformance and scientific accuracy are not established.
+- New English text awaits human review. No kernel downloads, user-data deletion, service deployment or resource publication.
+
 ## [0.1.43] - 2026-11-09
 
 ### Changes

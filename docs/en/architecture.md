@@ -37,6 +37,8 @@ Historical targets remain below. Earlier optional-NAIF, default-analytical or no
 
 ## Design principles
 
+**Owner-confirmed exchange constraint, 2026-11-09:** scientific exchange for every model uses applicable CCSDS Blue Book definitions, formats and official schemas, without parallel scientific standards or a default Protobuf/DYN intermediary. Preserve native NAIF originals; computation/display implement standard meanings. See [scientific exchange](scientific-data-exchange.md) for unmapped models, service/implementation boundaries and conformance evidence. This constraint does not establish implemented full-family support.
+
 1. **Clean room.** Implement only from public specifications, public test vectors and black-box observation of STK;
    never read, disassemble or copy STK code, assets, strings or help text. Rules in
    [ADR 0001](../adr/0001-clean-room-and-open-standards.md).
@@ -155,7 +157,7 @@ suite registration are all within V0.1.0 acceptance.
 | Number | Capability | V0.1.0 delivery |
 |---|---|---|
 | C1–C10 | Core system (original scope) | scenario and time, central bodies/frames/ephemerides, propagation, facilities/sensors, access, 3D/2D, reports, files and interoperability, automation, platforms; see the respective chapters |
-| C11 | Full CCSDS compliance | V0.1.0 read/write for the full NDM family: ODM (OPM/OMM/OEM), ADM (AEM/APM/ACM), TDM, NDM/XML (read/write), time codes 301.0-B-4; CDM/RDM/PRM read-only; conformance suite and negative cases; all parsing via `formats::ccsds` |
+| C11 | Full CCSDS compliance | V0.1.0 read/write for the full NDM family: ODM (OPM/OMM/OEM/OCM), ADM (AEM/APM/ACM), TDM, NDM/XML (read/write), time codes 301.0-B-4; CDM/RDM/PRM read-only; conformance suite and negative cases; all parsing via `formats::ccsds` |
 | C12 | NAIF/SPICE kernels | V0.1.0 delivers in-house reading of SPK Type 2/3/9/13, BPC/text PCK, FK, LSK, CK and meta-kernel; kernel download/verification/attribution; no DSK (evaluated before V1.0) |
 | C13 | User standards library | local read-only library (PDF, plain text/Markdown, XML/XSD, CCSDS KVN, JSON/JSON Schema); SHA-256, metadata, text extraction, full-text index, source/licence/version provenance; used for conformance checking, report citations and AI corpus; sends nothing by default |
 | C14 | Large-model integration (DeepSeek) | OpenAI-compatible provider; RAG (standards library + scenario summary); answers carry citations (document id/version/hash/page); command suggestions require user confirmation; off by default, explicit consent; clear degradation without a key/offline |
@@ -285,7 +287,7 @@ converges in `scenario`/`frames`/`astro`; channels are independent: with the sta
 AI off, CCSDS, kernels and numerical computation still work.
 
 ```text
-CCSDS NDM family (OPM/OMM/OEM, AEM/APM/ACM, TDM, NDM-XML, time codes, CDM/RDM/PRM read-only)
+CCSDS NDM family (OPM/OMM/OEM/OCM, AEM/APM/ACM, TDM, NDM-XML, time codes, CDM/RDM/PRM read-only)
    │  formats::ccsds: lexical/semantic validation, schema mapping, error locations
    ▼
 scenario object model (Satellite orbit/attitude, Facility coordinates, Sensor FOV, …)
@@ -1235,7 +1237,7 @@ unlisted STK modules are treated as "not supported".
 | `.vd` (Vector Data File) | `formats` (V0.2.0 planned) | not supported (V0.2.0 plans import/export) |
 | `.sc` scenario folder (`.sc` + per-object `.sa` etc. + Workbook) | `formats` read-only import | read-only support (target): directory sniffing, object tree/time/properties/derivable orbits; unknown-item report; fidelity grades A–D; no write-back |
 | Formula library / knowledge pack / object skills (no built-in STK equivalent) | `mathlib` + `knowledge` | supported (target): C15/C16; AI consumes read-only and does not auto-execute |
-| CCSDS NDM family (OPM/OMM/OEM/ADM/TDM/NDM-XML/time codes) | `formats::ccsds` | supported (target): full-family read/write + CDM/RDM/PRM read-only in V0.1.0 |
+| CCSDS NDM family (OPM/OMM/OEM/OCM/ADM/TDM/NDM-XML/time codes) | `formats::ccsds` | supported (target): full-family read/write + CDM/RDM/PRM read-only in V0.1.0 |
 | User standards library + AI assistant (no built-in STK equivalent) | `standards` + `ai` | supported (target): C13/C14; off by default, AI does not auto-execute |
 | Formal proofs (no STK equivalent) | `formal/` (`stkcraft-formal`, Lean 4 + mathlib4) | supported (target): M17; development-time proofs, not in the product runtime |
 
@@ -1248,6 +1250,7 @@ about 60 / 540 ≈11%)**, **readiness about 30% (weighted 30.1)**, mainstream pr
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Require applicable Blue Book scientific exchange, remove default custom binary/Protobuf science formats, retain NAIF originals and include OCM |
 | 2026-11-09 | major | Add shared compute backends and mandatory NAIF services for both clients; supersede optional-kernel/default-analytical and no-Web-kernel assumptions; interfaces/deployments remain proposed |
 | 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | minor | Added M17 formal layer (`stkcraft-formal`, Lean 4 + pinned mathlib4, not linked, not in runtime, owner-run `cargo xtask lean` before release); M0–M17, 9 acceptance gates; numbers updated to 1,260–1,950 / 3,840–5,890, numerics 35%, readiness 30.1 |

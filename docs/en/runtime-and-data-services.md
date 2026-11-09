@@ -4,6 +4,8 @@
 
 This runtime contract extends the [main architecture](architecture.md) within the [foundation-first plan](project-plan.md). Web and standalone STKCraft clients must call the same compute interface. Propagation, ephemerides, attitude, access, events, batch analysis and scientific report generation execute in a compute backend. Frontends own interaction, view state, result playback and GPU rendering.
 
+The owner requires scientific exchange to use applicable CCSDS Blue Book messages and official schemas without a default custom Protobuf/DYN science format. Task/resource control contracts stay separate from standard payloads. The [scientific exchange rule](scientific-data-exchange.md) supersedes earlier custom binary-state layout assumptions below.
+
 A backend is an execution boundary, not necessarily a public server. The standalone application defaults to its packaged local backend. Web defaults to an explicitly configured remote backend; both clients may use the same supported remote deployment. An offline Web Worker is a bounded deployment profile, not an unverified promise of server-scale capability.
 
 ## 1. Four roles and their ownership
@@ -110,7 +112,7 @@ These are proposed endpoints, not implemented services. Existing localhost JSON-
 
 Handshake metadata includes protocolVersion, backendId, commands/capabilities, formats/types, task/result limits, software version and session/artifact retention. Unsupported capabilities fail explicitly rather than being simulated in the client.
 
-Control messages bound size, nesting and object counts. Large state blocks use a versioned binary layout with explicit endianness, f64 values, time encoding, units and gap masks. Scientific values reject NaN/Inf; missing data uses typed states. Decompression bounds compressed and expanded sizes to prevent unbounded allocation from a small response.
+Control messages bound size, nesting and object counts. Scientific artifacts use message/segment forms permitted by applicable Blue Books, without a default custom binary-state record. Standard readers preserve numbers, time/frame/origin, units and missing-value semantics before building memory views; missing models/data never become zeros. Decompression bounds compressed and expanded sizes to prevent unbounded allocation from a small response.
 
 File arguments distinguish native paths and remote artifact IDs. Client absolute paths must not be interpreted as server paths, and servers must not read arbitrary submitted paths. Uploads/synchronization include only explicitly selected task inputs, never automatically the standards library, other projects or secret settings.
 
@@ -128,7 +130,7 @@ One-shot CLI defaults to waiting for local tasks before exit. Remote detach is a
 
 Separate backend simulation time, frontend playback time and wall-clock time. Scientific epochs follow the system TAI contract. Browser timers advance display cursors, not physical orbit solutions.
 
-Backends supply time chunks containing f64 position/velocity, required attitude, object identities, units, frame/origin, valid intervals, breaks/gaps, provenance and snapshotId. Frontends build GPU geometry and may interpolate for display within explicit intervals. They must not connect across maneuvers, coverage gaps or source changes, or use interpolated display values to generate scientific reports, access results or new orbits.
+Backends supply time-window ephemeris/attitude artifacts valid under the chosen standard/profile, preserving object, time/frame/origin, units, coverage, interpolation and discontinuity semantics. Artifact references carry task/revision/snapshot identity instead of inventing scientific fields inside standard messages. Shared Rust standard readers build f64 memory views and GPU geometry. Display interpolation stays within explicit intervals, never bridges maneuvers/gaps/source changes and never supplies scientific reports, access or new orbits.
 
 Seeking an unprepared interval requests another view window. Playback/camera interactions are local view operations; editing objects, propagators or scientific time ranges uses backend scenario commands. Display sampling and integration step size are independent settings.
 
@@ -221,4 +223,5 @@ Current code still has UI-owned kernel management, mutable engine state and inco
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Use applicable Blue Book scientific payloads and withdraw the default custom binary-state layout; preserve separate control envelopes and memory/GPU implementation values |
 | 2026-11-09 | major | Record the owner-approved shared-backend direction for both clients, mandatory NAIF services, display/science boundaries and deployment/acceptance contracts; implementation remains proposed |

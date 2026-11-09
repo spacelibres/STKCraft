@@ -24,6 +24,8 @@ V0.1.0 在原有 C1–C10 之上增加 **C11 CCSDS 全面合规、C12 NAIF/SPICE
 
 ## 设计原则
 
+**2026-11-09 用户确认的交换约束：** 所有模型的科学数据交换采用适用 CCSDS 蓝皮书的原生定义、格式和官方 schema；不另造平行科学标准或默认 Protobuf/DYN 式中间层。NAIF 原件保留其自身格式，计算与显示是标准语义的软件实现。标准映射缺口、服务/实现信息和符合性边界见[科学数据交换](scientific-data-exchange.md)，本约束不构成全族已经实现的声明。
+
 1. **净室（clean room）。** 只依据公开规范、公开测试向量与对 STK 的黑盒观察实现；不读取、不反汇编、不复制 STK 的代码、资源、字符串与帮助文本。规则见 [ADR 0001](adr/0001-clean-room-and-open-standards.md)。
 2. **分层与可替换 UI。** 计算与文档模型不依赖任何 GUI 库；`ui-egui` 是最上层的可替换外壳（swappable shell）。无头模式不是降级模式，而是同一条引擎路径。
 3. **一切皆命令（everything is a command）。** 每个用户可见动作注册为一条 `CommandSpec`；菜单、快捷键、命令行、CLI、控制通道与 MCP 走同一张命令表，行为一致。
@@ -114,7 +116,7 @@ V0.1.0 是"核心系统 + CCSDS 全面合规 + NAIF/SPICE 内核 + 用户资料�
 | 编号 | 能力 | V0.1.0 交付内容 |
 |---|---|---|
 | C1–C10 | 核心系统（原范围） | 场景与时间、中央天体/坐标/星历、传播、设施/传感器、访问、3D/2D、报告、文件与互操作、自动化、平台；见各章 |
-| C11 | CCSDS 全面合规 | NDM 全族 V0.1.0 读写：ODM（OPM/OMM/OEM）、ADM（AEM/APM/ACM）、TDM、NDM/XML（读写）、时间码 301.0-B-4；CDM/RDM/PRM 只读；一致性套件与负向用例；所有解析经 `formats::ccsds` |
+| C11 | CCSDS 全面合规 | NDM 全族 V0.1.0 读写：ODM（OPM/OMM/OEM/OCM）、ADM（AEM/APM/ACM）、TDM、NDM/XML（读写）、时间码 301.0-B-4；CDM/RDM/PRM 只读；一致性套件与负向用例；所有解析经 `formats::ccsds` |
 | C12 | NAIF/SPICE 内核 | V0.1.0 交付 SPK Type 2/3/9/13、BPC/文本 PCK、FK、LSK、CK、meta-kernel 的自研读取；内核下载/校验/署名；DSK 不做（V1.0 前评估） |
 | C13 | 用户资料库 | 本地只读库（PDF、纯文本/Markdown、XML/XSD、CCSDS KVN、JSON/JSON Schema）；SHA-256、元数据、文本抽取、全文索引、来源/许可/版本 provenance；用于一致性校验、报告引用与 AI 语料；默认不外发 |
 | C14 | 大模型接入（DeepSeek） | OpenAI 兼容 provider；RAG（资料库 + 场景摘要）；回答附引用（文档号/版本/哈希/页码）；命令建议必须用户确认；默认关闭、显式同意；无 key/离线明确降级 |
@@ -216,7 +218,7 @@ STK 的挂件对象包括 Antenna、Sensor、Receiver、Transmitter、Radar、At
 数据从外部规范、用户资料、公式/知识包与 AI 进入内部模型，在 `scenario` / `frames` / `astro` 汇合；通道之间互不依赖：资料库、知识包与 AI 关闭时，CCSDS、内核与数值计算照常工作。
 
 ```text
-CCSDS NDM 族（OPM/OMM/OEM、AEM/APM/ACM、TDM、NDM-XML、时间码、CDM/RDM/PRM 只读）
+CCSDS NDM 族（OPM/OMM/OEM/OCM、AEM/APM/ACM、TDM、NDM-XML、时间码、CDM/RDM/PRM 只读）
    │  formats::ccsds：词法/语义校验、schema 映射、错误定位
    ▼
 scenario 对象模型（Satellite 轨道/姿态，Facility 坐标，Sensor 视场，…）
@@ -888,7 +890,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 | `.vd`（Vector Data File） | `formats`（V0.2.0 计划） | 不支持（V0.2.0 计划导入导出） |
 | `.sc` 场景目录（`.sc` + 每对象 `.sa` 等 + Workbook） | `formats` 只读导入 | 支持只读（target）：目录嗅探、对象树/时间/属性/可推导轨道；未知项报告；保真分级 A–D；不写回 |
 | 公式库 / 知识包 / 对象 skills（STK 无对应内置能力） | `mathlib` + `knowledge` | 支持（target）：C15/C16；AI 只读消费、不自动执行 |
-| CCSDS NDM 族（OPM/OMM/OEM/ADM/TDM/NDM-XML/时间码） | `formats::ccsds` | 支持（target）：V0.1.0 全族读写 + CDM/RDM/PRM 只读 |
+| CCSDS NDM 族（OPM/OMM/OEM/OCM/ADM/TDM/NDM-XML/时间码） | `formats::ccsds` | 支持（target）：V0.1.0 全族读写 + CDM/RDM/PRM 只读 |
 | 用户资料库 + AI 助手（STK 无对应内置能力） | `standards` + `ai` | 支持（target）：C13/C14；默认关闭、AI 不自动执行 |
 | 形式化证明（STK 无对应） | `formal/`（`stkcraft-formal`，Lean 4 + mathlib4） | 支持（target）：M17；开发期证明，不进入产品运行时 |
 
@@ -898,6 +900,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | major | 确立适用蓝皮书的原生科学交换，排除默认自有二进制/Protobuf 科学格式，保留 NAIF 原件并补 OCM |
 | 2026-11-09 | major | 纳入双端统一计算后台与 NAIF 必需数据服务；修订可选内核/解析默认和 Web 无内核的旧合同，接口及部署保持 proposed |
 | 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | minor | 新增 M17 形式化层（`stkcraft-formal`，Lean 4 + pinned mathlib4，不链接、不进运行时、发布前 owner-run `cargo xtask lean`）；M0–M17、9 条验收门；数字更新为 1,260–1,950 / 3,840–5,890、数值 35%、就绪度 30.1 |

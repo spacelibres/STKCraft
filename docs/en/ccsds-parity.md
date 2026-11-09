@@ -1,20 +1,22 @@
 # CCSDS adoption matrix and conformance plan
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
-This document answers three questions: which CCSDS standards STKCraft adopts, how deep each adoption is, and how we prove reads and writes are correct. The CCSDS-first exchange baseline is the NDM family; **from V0.1.0 the full NDM family is in delivery scope**, and from V0.2.0 only deepening and validation follow. The local standards-library size, gaps and management rules are in [`ccsds-standards.md`](ccsds-standards.md); the user standards library, validation profiles and citation provenance are in [`standards-library.md`](../standards-library.md); the files/interoperability system, corpus plan and acceptance are in [`file-format-parity.md`](file-format-parity.md); module placement is in [`architecture.md`](architecture.md). The project is in the design-planning phase: product code does not yet read or write any CCSDS file; directions, levels, test methods and version mapping below are **target / estimated**, not measured.
+**Current owner constraint, 2026-11-09:** scientific exchange for every model uses applicable Blue Book formats and official schemas, preserving original NAIF inputs without default custom Protobuf/DYN science formats. See [scientific exchange](scientific-data-exchange.md). Local ODM 502.0-B-3 reading adds the previously omitted OCM. Historical release targets and project-defined levels below are planning, not implementation evidence or official CCSDS conformance levels. Link actual support to clauses, applicable ICS and tests.
+
+This document answers three questions: which CCSDS standards STKCraft adopts, how deep each adoption is, and how we prove reads and writes are correct. The CCSDS-first exchange baseline is the NDM family; **from V0.1.0 the full NDM family is in delivery scope**, and from V0.2.0 only deepening and validation follow. The local standards-library size, gaps and management rules are in [`ccsds-standards.md`](ccsds-standards.md); the user standards library, validation profiles and citation provenance are in [`standards-library.md`](../standards-library.md); the files/interoperability system, corpus plan and acceptance are in [`file-format-parity.md`](file-format-parity.md); module placement is in [`architecture.md`](architecture.md). Historical delivery planning remains below; directions, levels, tests and version mappings are **target / estimated**, not statements of current complete implementation or measurement.
 
 ## CCSDS-first: the NDM family as exchange baseline
 
 STKCraft's external navigation, attitude and tracking data exchange uses the CCSDS **NDM (Navigation Data Messages) family** as the sole specification baseline. The reason is not "the standard is more authoritative" but that it writes time systems, frames, units, required/optional fields and version numbers as decidable clauses, making conformance tests and third-party interoperability feasible; STK's `.e`, `.a`, `.vd` are proprietary keyword formats, imported read-only experimentally and not an exchange promise.
 
-The internal model stays ours: TAI seconds, ICRF km and km/s, radians. CCSDS text is parsed or serialized only at the `formats::ccsds` boundary; time-system, frame and unit conversion happen only there. Callers must not write their own OEM/TDM/XML parsers; this is the [architecture.md](architecture.md) layering requirement and the "never crash" input boundary.
+Internal Rust computation values directly carry standard meanings using existing TAI, ICRF km/km/s and radian conventions; these values implement standards rather than defining parallel exchange. `formats::ccsds` owns reading/writing, with necessary time/frame/unit transformations through domain modules. Standard validity, scientific readiness and evaluator support are separate. Callers do not duplicate OEM/TDM/XML parsers or repeatedly translate science into custom JSON/Protobuf models.
 
-**V0.1.0 delivers the full NDM family, not split across releases:** ODM (OPM/OMM/OEM) read/write, ADM (AEM/APM/ACM) read/write, TDM read/write, NDM/XML read/write, time codes 301.0-B-4 read/write, CDM/RDM/PRM read-only — all in V0.1.0. From V0.2.0 no new CCSDS message families are added; only optional-field coverage, cross-version, oracle and C4 clause-matrix deepening and validation.
+**V0.1.0 delivers the full NDM family, not split across releases:** ODM (OPM/OMM/OEM/OCM) read/write, ADM (AEM/APM/ACM) read/write, TDM read/write, NDM/XML read/write, time codes 301.0-B-4 read/write, CDM/RDM/PRM read-only — all in V0.1.0. From V0.2.0 no new CCSDS message families are added; only optional-field coverage, cross-version, oracle and C4 clause-matrix deepening and validation.
 
 | Message family | Specification (document) | Messages | Internal mapping | Direction | Version |
 |---|---|---|---|---|---|
-| ODM | 502.0-B-3 | OPM, OMM, OEM | orbit states and mean elements | full read/write | V0.1.0 |
+| ODM | 502.0-B-3 | OPM, OMM, OEM, OCM | states, mean elements and comprehensive trajectory/physical/covariance/maneuver/perturbation/estimation data | read/write target with per-message/block acceptance; not an implementation claim | historical V0.1.0 target |
 | ADM | 504.0-B-2 | AEM, APM, ACM | attitude (quaternions, Euler angles, rates) | read/write | V0.1.0 |
 | TDM | 503.0-B-2 | tracking data message | measurements (range, range rate, angles, etc.) | read/write | V0.1.0 |
 | NDM/XML | 505.0-B-3 | XML envelope | message envelope and namespaces | read/write | V0.1.0 |
@@ -82,7 +84,7 @@ The 17 rows correspond one-to-one with the applicable-standards table in [ccsds-
 | 500.0 | NAVIGATION DATA— DEFINITIONS AND CONVENTIONS | reference | reference | C1 | reference | reference | reference | reference | — | clause/term comparison review (no code) |
 | 500.1 | TECHNICAL CHARACTERISTICS AND PERFORMANCE | reference | reference | C1 | reference | reference | reference | reference | — | performance/capacity assumption review (no code) |
 | 500.2 | MESSAGES OVERVIEW | reference | reference | C1 | reference | reference | reference | reference | — | message-family mapping review (no code) |
-| 502.0 | ORBIT DATA MESSAGES | `formats::ccsds::odm` | read/write | C3 | OPM/OMM/OEM full read/write | deepening/validation | — | — | — | synthetic OPM/OMM/OEM + round trip + independent parser |
+| 502.0 | ORBIT DATA MESSAGES | `formats::ccsds::odm` | read/write | C3 | OPM/OMM/OEM/OCM full read/write | deepening/validation | — | — | — | synthetic OPM/OMM/OEM/OCM + round trip + independent parser |
 | 503.0 | TRACKING DATA MESSAGE | `formats::ccsds::tdm` | read/write | C3 | read/write | deepening/validation | — | — | — | synthetic TDM + round trip + independent parser |
 | 504.0 | ATTITUDE DATA MESSAGES | `formats::ccsds::adm` | read/write | C3 | read/write | deepening/validation | — | — | — | synthetic AEM/APM/ACM + round trip + independent parser |
 | 505.0 | FOR NAVIGATION DATA MESSAGES | `formats::ccsds::ndm_xml` | read/write | C2/C3 | read/write | deepening/validation | — | — | — | synthetic XML + depth/entity/negative samples + round trip |
@@ -119,7 +121,7 @@ C0–C4 are STKCraft internal adoption-depth levels, **not CCSDS official certif
 
 Notes:
 
-- Levels apply to **document numbers**, not every chapter of a PDF; e.g. 502.0 C3 covers the OPM/OMM/OEM field set we implement; unimplemented optional fields are rejected or ignored and recorded under C2 rules.
+- Levels apply to **document numbers**, not every chapter of a PDF; e.g. 502.0 C3 covers the OPM/OMM/OEM/OCM field set we implement; unimplemented optional fields are rejected or ignored and recorded under C2 rules.
 - External wording only says "implemented at C3 for 502.0-B-3", never "compliant with CCSDS" or "CCSDS-certified"; the latter has no basis.
 - Level-upgrade thresholds are in [conformance test plan](#conformance-test-plan) and [version mapping](#version-mapping); without evidence, keep the level.
 - **Putting the full family into V0.1.0 does not change level thresholds**: C2/C3 evidence is still delivered all at once in V0.1.0 acceptance gates; V0.2.0 deepening does not automatically upgrade to C4.
@@ -171,7 +173,7 @@ Rules:
 
 | Version | CCSDS conformance gate | Evidence |
 |---|---|---|
-| V0.1.0 | conformance suite and negative cases; 301.0-B-4 read/write (including CGPM-2026 freeze table); 502.0-B-3 OPM/OMM/OEM full read/write; 503.0-B-2 full read/write; 504.0-B-2 full read/write; 505.0-B-3 read/write; 508.0-B-1 read; 508.1-B-1 read; 509.0-B-1 read | all C2/C3 evidence + negative samples + independent parser + no panic; samples for all 8 implementation standards in the repository; 2016 historical leap second, 2027-05-19/20 boundary, post-freeze 23:59:60 rejection tests pass |
+| V0.1.0 | conformance suite and negative cases; 301.0-B-4 read/write (including CGPM-2026 freeze table); 502.0-B-3 OPM/OMM/OEM/OCM full read/write; 503.0-B-2 full read/write; 504.0-B-2 full read/write; 505.0-B-3 read/write; 508.0-B-1 read; 508.1-B-1 read; 509.0-B-1 read | all C2/C3 evidence + negative samples + independent parser + no panic; samples for all 8 implementation standards in the repository; 2016 historical leap second, 2027-05-19/20 boundary, post-freeze 23:59:60 rejection tests pass |
 | V0.2.0 | deepening/validation: optional-field coverage, cross-version, oracle records, C4 clause-matrix pre-study; XFDU export/archive packaging evaluation (C1, no engineering model); no new message families | new oracle records; C4 pre-study conclusion; XFDU evaluation conclusion (separate ADR if adopted); full regression green |
 | V0.5.0 | CDM deepening: reading linked with OD/conjunction analysis; writing still not done | CDM field mapping and negative-sample regression; analysis-link tests |
 | V0.6.0 | RDM/PRM deepening: reading linked with re-entry/pointing analysis; writing still not done | RDM/PRM field mapping and negative-sample regression; analysis-link tests |
@@ -183,7 +185,7 @@ CCSDS conformance tests are part of the release gate; do not release without pas
 
 | Version | CCSDS delivery (this document's scope) | Not in that version |
 |---|---|---|
-| **V0.1.0** | conformance suite and negative cases; 301.0-B-4 read/write (including CGPM-2026 freeze table); 502.0-B-3 OPM/OMM/OEM full read/write; 503.0-B-2 read/write; 504.0-B-2 read/write; 505.0-B-3 read/write; 508.0-B-1 read; 508.1-B-1 read; 509.0-B-1 read | no NDM-family gaps; XFDU (V0.2.0 evaluation); C4 |
+| **V0.1.0** | conformance suite and negative cases; 301.0-B-4 read/write (including CGPM-2026 freeze table); 502.0-B-3 OPM/OMM/OEM/OCM full read/write; 503.0-B-2 read/write; 504.0-B-2 read/write; 505.0-B-3 read/write; 508.0-B-1 read; 508.1-B-1 read; 509.0-B-1 read | no NDM-family gaps; XFDU (V0.2.0 evaluation); C4 |
 | **V0.2.0** | deepening/validation: optional fields, cross-version, oracle records, C4 clause-matrix pre-study; XFDU export/archive packaging evaluation (C1, no engineering model); no new message families | new CCSDS message families; C4 |
 | **V0.5.0** | CDM reading linked with OD/conjunction analysis (deepening); CDM writing still not done | RDM/PRM deepening; CDM write; C4 |
 | **V0.6.0** | RDM/PRM reading linked with re-entry/pointing analysis (deepening); writing still not done | CDM write; C4 |
@@ -213,6 +215,7 @@ Relation to file-dimension numbers: V0.1.0's "files and interoperability" dimens
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Require native Blue Book scientific exchange, include OCM and distinguish standard semantics from implementation; historical targets/project levels are not conformance evidence |
 | 2026-11-08 | major | Fifth round: 301.0-B-4 time codes and ADM/TDM time tags follow the CGPM-2026 freeze table — no leap seconds from 2027-05-20, TAI−UTC=37 s, historical leap seconds (including 2016-12-31 23:59:60) still parse; cites specific `leap-seconds.md` sections; adds field-level check (ASCII A/B 3.5.1 and Annex A 60/58 ranges, standard unrevised); tests and V0.1.0 gate synchronized; full-NDM V0.1.0 conclusion unchanged |
 | 2026-11-08 | major | Fourth round: added "CCSDS has no engineering/project standard" — NDM is a message standard, XFDU (661.0-B-1) only a V0.2.0 export/archive packaging candidate, `.stkcraft` remains native engineering format; applicable matrix adds 661.0 reference row (C1), C0/counts synchronized; files dimension target 40%; full-NDM V0.1.0 conclusion unchanged |
 | 2026-11-08 | major | Third round: full NDM family moved into V0.1.0 (ODM full read/write, ADM/TDM/NDM-XML full read/write, time codes, CDM/RDM/PRM read-only); from V0.2.0 only deepening/validation; matrix version columns, test gates, C0–C4 applicability and version mapping synchronized; adds standards-library/validation-profile cross-links; files dimension target 36% |

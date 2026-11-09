@@ -6,6 +6,8 @@ This plan follows repository code, the Cargo dependency graph and git history in
 
 ## 1. Product boundary and tradeoffs
 
+The owner further requires scientific exchange for every model to use applicable CCSDS Blue Books and official schemas, withdrawing default custom Protobuf/DYN science formats while preserving native NAIF originals. Record unmapped models as standards gaps without conformance claims. See [scientific exchange](scientific-data-exchange.md) for revisions, propagation/interpolation distinctions and both clients. This design constraint does not mark unverified capabilities complete.
+
 On 2026-11-09 the owner additionally confirmed that Web and standalone clients must share a compute-backend contract: heavy tasks leave the frontend, which owns interaction and simulation-result display, with NAIF as required foundation data. This direction is incorporated into the [main architecture](architecture.md) and [application runtime contract](runtime-and-data-services.md). Services/protocols remain proposed, not implemented. The foundation-first sequence remains in force; section 7 defines integration and acceptance.
 
 The product connects celestial navigation, satellite/spacecraft modelling, orbit design, analysis and planning in one mission system. The Milky Way, Solar System, planets and natural satellites share a navigation hierarchy. Catalog membership does not imply usable gravitational parameters, attitude or mission ephemerides.
@@ -118,5 +120,6 @@ New modules preserve directed layers; command/object descriptions derive from Co
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Require Blue Book scientific exchange, preserve NAIF originals and explicit standards gaps, and withdraw default custom science formats |
 | 2026-11-09 | major | Integrate owner-approved shared backends for Web/standalone, heavy-compute/display separation, required NAIF services and phased acceptance; implementations remain proposed |
 | 2026-11-09 | major | Owner-approved foundation-first order, repository evidence, ownership, retirement sequence and acceptance; per-iteration changelog governance |

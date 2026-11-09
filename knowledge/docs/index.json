@@ -62,7 +62,7 @@
   {
     "title": "CCSDS 采纳矩阵与一致性计划（CCSDS Adoption & Conformance）",
     "path": "docs/ccsds-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "CCSDS 本地规范库索引（CCSDS Standards Library Index）",
@@ -187,7 +187,7 @@
   {
     "title": "CCSDS adoption matrix and conformance plan",
     "path": "docs/en/ccsds-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "CCSDS local standards library index",
@@ -308,6 +308,11 @@
     "title": "Application runtime: compute backends, NAIF services and both frontends",
     "path": "docs/en/runtime-and-data-services.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** Owner-approved architectural direction; the contracts and deployments below remain proposed, not implem"
+  },
+  {
+    "title": "Scientific exchange: CCSDS Blue Books and original NAIF data",
+    "path": "docs/en/scientific-data-exchange.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** Owner-approved design constraint; individual readers, writers, solvers and services still require imple"
   },
   {
     "title": "User standards library (Standards Library)",
@@ -558,6 +563,11 @@
     "title": "主程序：计算后台、NAIF 数据服务与双端前端",
     "path": "docs/runtime-and-data-services.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 用户确认架构方向；以下接口与部署合同为 proposed，尚未实现或验收。英文镜像为待人工审校草稿。"
+  },
+  {
+    "title": "科学数据交换：CCSDS 蓝皮书与 NAIF 原件",
+    "path": "docs/scientific-data-exchange.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 用户确认的设计约束；具体读写、传播和服务能力仍须逐项实现/验证。英文镜像为待人工审校草稿。"
   },
   {
     "title": "用户资料库（Standards Library）",
