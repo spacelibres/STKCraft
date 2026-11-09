@@ -1,0 +1,42 @@
+# 构建空间管理
+
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees
+
+Rust 的 `target` 包含依赖、测试程序、增量缓存和调试符号，不等于最终应用大小。开发和测试配置默认关闭增量编译和调试符号，以控制长期占用；重复编译可能较慢，堆栈符号也较少。发布构建保留 Cargo 默认优化：本机对比中，体积优化配置虽然更小，却使一项轨道计算样本明显变慢。项目保留 panic unwind，不能为缩小体积改为 abort，否则会破坏会话崩溃恢复。
+
+## 按需调试
+
+在需要定位问题时，仅对当前命令打开调试信息；完成后恢复默认设置。PowerShell：
+
+```powershell
+$env:CARGO_PROFILE_DEV_DEBUG = '1'
+cargo build -p stkcraft
+Remove-Item Env:CARGO_PROFILE_DEV_DEBUG
+```
+
+macOS、Linux 或 FreeBSD shell：
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=1 cargo build -p stkcraft
+```
+
+测试程序使用 `CARGO_PROFILE_TEST_DEBUG=1`。若确需增量编译，可单次设置 `CARGO_INCREMENTAL=1`；它会覆盖配置并重新增加缓存。变量说明见 [Cargo 环境变量](https://doc.rust-lang.org/cargo/reference/environment-variables.html)。
+
+## 清理编译缓存
+
+先确认没有编译在运行，并备份需要保留的构建输出。`cargo clean` 会删除对应目录中的可执行文件及其构建结果，下一次编译需要重建；不要将用户项目、内核或唯一副本放在 `target`。
+
+```sh
+cargo clean --profile dev --dry-run
+cargo clean --profile dev
+cargo clean --release --dry-run
+cargo clean --release
+```
+
+单独的临时目标目录可用 `cargo clean --target-dir <目录> --dry-run` 查看，再清理；确认路径是可丢弃的 Cargo 目标目录，不要对项目根目录或用户数据目录使用该参数。程序不会自动删除构建缓存，应按需要手动清理。跨平台二进制大小、构建时间和运行速度应分别实测，不由本配置保证。
+
+## Revision history
+
+| Date | Change | Summary |
+|---|---|---|
+| 2026-11-09 | major | 记录空间受限构建配置、按需调试与 Cargo 清理方法 |

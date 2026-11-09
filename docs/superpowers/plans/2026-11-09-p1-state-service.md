@@ -43,4 +43,16 @@
 - [x] Remove the unused JSON spacecraft-state bypass and reject malformed body kernels instead of silently falling back in the scene.
 - [x] Run full checks; commit after final documentation and diff checks. Migrate 2D state consumers, then remove the old software 3D builder and any helpers no longer required; do not retain compatibility paths for their own sake.
 
+## Migrate Earth map state consumers
+
+- [x] Require mission/host state providers for 2D positions, tracks, sensor markers, picking and access overlays; reject wrong frame/host and report missing data.
+- [x] Remove fabricated sensor footprint and unused direction map; avoid connecting across missing samples or the map seam. Inspect an offscreen 2D image.
+- [x] Run full checks; commit after final documentation and diff checks. Remove the obsolete software 3D builder and dead helpers next; implement real footprints and bounded SPK tracks as separately verified capabilities.
+
+## Build storage control
+
+- [x] Measure and clean disposable historical Cargo artifacts while retaining current executables.
+- [x] Disable default development/test debug information and incremental caching; measure a clean build and compare release size and a propagation workload before choosing release optimization.
+- [x] Recheck the final configuration and remove dedicated validation targets with Cargo; commit after the final documentation and diff checks.
+
 The remaining P1/P2/P3 work follows the acceptance requirements in `docs/project-plan.md`; completing these deliverables does not claim those stages are complete.

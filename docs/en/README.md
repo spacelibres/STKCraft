@@ -199,6 +199,7 @@ Translation coverage: all public documents under `docs/` now have an English mir
 | [typography-and-style.md](typography-and-style.md) | craft-fonts, sizes/monospaced digits, icons/brand colours, unified document and code format |
 | [suite-integration.md](suite-integration.md) | ArtCraft suite integration: launcher catalog, cross-app MCP/control channels, security boundary |
 | [mathlib.md](mathlib.md) | math formula public library: FormulaSpec, source rules, tests and used_by, release policy |
+| [build-storage.md](build-storage.md) | build cache, disk-space controls and opt-in debugging |
 | [formal-methods.md](formal-methods.md) | mathlib4/Lean 4 formal layer: core identities, proof gate, licensing and honest boundaries |
 | [knowledge-and-skills.md](knowledge-and-skills.md) | system knowledge pack and object skills: one skill per object, AI reads the pack first |
 | [standards-library.md](standards-library.md) | user standards library: formats, metadata, index, provenance, security and licensing |

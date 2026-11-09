@@ -10,7 +10,7 @@ pub use gpu::GpuRenderer;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use thiserror::Error;
-pub use world::{AnchorKind, Path3d, WorldBody, WorldObject, WorldSnapshot};
+pub use world::{AnchorKind, HostPositionResolver, Path3d, WorldBody, WorldObject, WorldSnapshot};
 
 pub use stkcraft_ephem::spice::et_from_tai;
 pub use stkcraft_ephem::universe::StateQuality;

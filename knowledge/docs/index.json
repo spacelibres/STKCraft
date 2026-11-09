@@ -50,6 +50,11 @@
     "summary": "本文保留 V0.1.0 架构设计合同。仓库已有可运行实现，但不能据此宣布全部目标已交付。[全局规划](project-plan.md)记录当前核查的实现边界、偏差与迁移顺序；下文规模、性能和精度仍是历史 estimated/target，未经测量不能改称 measured。已实现的统一渲染路径见 ADR 0008。"
   },
   {
+    "title": "构建空间管理",
+    "path": "docs/build-storage.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
+  },
+  {
     "title": "CCSDS 采纳矩阵与一致性计划（CCSDS Adoption & Conformance）",
     "path": "docs/ccsds-parity.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
@@ -163,6 +168,11 @@
     "title": "STKCraft architecture (Architecture)",
     "path": "docs/en/architecture.md",
     "summary": "This document retains the V0.1.0 architectural design contract. Runnable implementations now exist; it is not a claim that all design targets are delivered. The [project plan](project-plan.md) records"
+  },
+  {
+    "title": "Managing build storage",
+    "path": "docs/en/build-storage.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
   },
   {
     "title": "CCSDS adoption matrix and conformance plan",

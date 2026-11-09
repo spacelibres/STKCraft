@@ -153,6 +153,7 @@ L5  ui-egui                                  egui 壳（可替换）
 | [ROADMAP.md](ROADMAP.md) | 一页摘要：阶段、对标数字、V0.1.0 里程碑、后续工作 |
 | [docs/roadmap.md](docs/roadmap.md) | 里程碑 M0–M17、9 条验收门、V0.2.0–V1.0.0 版本阶梯、Beta 检查表 |
 | [docs/architecture.md](docs/architecture.md) | 分层、数据模型、时间/坐标、传播、访问、渲染、文件、自动化、安全 |
+| [docs/build-storage.md](docs/build-storage.md) | 构建缓存、空间控制及按需调试 |
 | [docs/target-app-parity.md](docs/target-app-parity.md) | 对标方法与权重、十维度、十三领域、受众模型、工时校准 |
 | [docs/parity-checklist.md](docs/parity-checklist.md) | STK 菜单/命令目录口径与 V0.1.0 命中清单（M0 起自动生成） |
 | [docs/ui-parity.md](docs/ui-parity.md) | 界面布局与交互对照：对象浏览器、3D/2D 窗口、时间条、访问工具、报告 |

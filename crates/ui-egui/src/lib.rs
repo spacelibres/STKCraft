@@ -1745,7 +1745,18 @@ impl StkApp {
             }
             return;
         }
-        let scene = build_map_with_options(scenario, engine.minutes, width, height, &options);
+        let mut scene = build_map_with_options(
+            scenario,
+            engine.minutes,
+            width,
+            height,
+            &options,
+            &|name, frame, t| engine.mission_state(name, frame, t),
+            &|body, t| engine.mission_host_position(body, t),
+        );
+        for (index, note) in scene.notes.iter().take(4).enumerate() {
+            scene.labels.push(stkcraft_render::Label { x: 8.0, y: 16.0 + index as f32 * 13.0, text: note.clone(), color: [235, 185, 95] });
+        }
         self.status = match render_png(&scene, width, height, Path::new(path)) {
             Ok(()) => format!("Exported {path} ({width}x{height})"),
             Err(err) => format!("Export PNG failed: {err}"),
@@ -3682,11 +3693,16 @@ impl StkApp {
             label_avoidance: true,
             scale_and_axes: true,
             frame_selected: self.frame_selected,
-            body_positions: self.spice_positions.clone(),
             ..SceneOptions::default()
         };
         self.frame_selected = false;
-        let scene = build_map_with_options(scenario, engine.minutes, width, height, &options);
+        let resolve = |name: &str, frame, t| {
+            if engine.scenario.is_some() { engine.mission_state(name, frame, t) } else { scenario.object_state(name, frame, t) }
+        };
+        let hosts = |body, t| {
+            if engine.scenario.is_some() { engine.mission_host_position(body, t) } else { scenario.body_origin_icrf(body, t) }
+        };
+        let scene = build_map_with_options(scenario, engine.minutes, width, height, &options, &resolve, &hosts);
         let mut textures: Vec<(egui::TextureId, egui::Rect, bool)> = Vec::new();
         for image in &scene.images {
             if image.image_width == 0 || image.image_height == 0 || image.rgba.len() < 4 {
@@ -3749,7 +3765,7 @@ impl StkApp {
             painter.circle_filled(center, point.radius, color);
             painter.circle_stroke(center, point.radius + 1.5, Stroke::new(1.0, Color32::from_rgb(235, 245, 255)));
         }
-        let selected_position = self.selected.as_deref().and_then(|name| map_object_position(scenario, name, engine.minutes, width, height));
+        let selected_position = self.selected.as_deref().and_then(|name| map_object_position(name, engine.minutes, width, height, &resolve).ok());
         let mut seen_labels: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let astronomy = !matches!(self.central_body, CentralBody::Earth | CentralBody::Moon | CentralBody::Sun) && self.view == View::Globe;
         let close_view = self.camera.zoom >= 1.5;
@@ -3791,9 +3807,9 @@ impl StkApp {
             );
         }
         if let Some(access) = overlay.as_ref().filter(|access| access.active_at(engine.minutes)) {
-            let from = map_object_position(scenario, &access.from, engine.minutes, width, height);
-            let to = map_object_position(scenario, &access.to, engine.minutes, width, height);
-            if let (Some(from), Some(to)) = (from, to) {
+            let from = map_object_position(&access.from, engine.minutes, width, height, &resolve);
+            let to = map_object_position(&access.to, engine.minutes, width, height, &resolve);
+            if let (Ok(from), Ok(to)) = (from, to) {
                 let color = Color32::from_rgb(access.color[0], access.color[1], access.color[2]);
                 painter.line_segment(
                     [egui::pos2(rect.min.x + from.0, rect.min.y + from.1), egui::pos2(rect.min.x + to.0, rect.min.y + to.1)],
@@ -3809,10 +3825,19 @@ impl StkApp {
             }
         }
         if let Some(name) = self.selected.as_deref() {
-            let position = map_object_position(scenario, name, engine.minutes, width, height);
-            if let Some((x, y)) = position {
+            let position = map_object_position(name, engine.minutes, width, height, &resolve);
+            if let Ok((x, y)) = position {
                 painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
             }
+        }
+        for (index, note) in scene.notes.iter().take(4).enumerate() {
+            painter.text(
+                rect.min + egui::vec2(8.0, 8.0 + index as f32 * 15.0),
+                Align2::LEFT_TOP,
+                note,
+                FontId::proportional(11.0),
+                Color32::from_rgb(235, 185, 95),
+            );
         }
         if empty_mission {
             let card = egui::Rect::from_center_size(rect.center(), egui::vec2(540.0, 96.0));

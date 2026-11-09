@@ -25,7 +25,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.14"
+version = "0.1.15"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -68,6 +68,16 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 anyhow = "1"
 semver = "1.0.28"
 toml_edit = "0.25.19"
+
+# The default debug profile produced tens of GiB of PDBs and incremental cache.
+# Developers can opt in to symbols per command with CARGO_PROFILE_DEV_DEBUG=1.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

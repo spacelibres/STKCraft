@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.15] - 2026-11-09
+
+### Changes
+
+- The 2D map, picking, access links and export now use explicit mission and Sun state queries; non-Earth hosts are not projected as Earth coordinates.
+- Remove the invented fixed-scale sensor footprint, unused direction map and old 3D demonstration; the map shows sensor positions and reports unavailable footprints.
+- Split ground tracks at the map seam and do not connect missing samples; SPK ground tracks without a trustworthy period are explicitly unavailable.
+- Disable debug information and incremental caches by default for development/tests; retain default release optimization and panic unwinding. Add storage and opt-in debugging guidance.
+
+### Validation
+
+- Tests cover selected SPK state, incorrect hosts, missing samples, sensor notices and the map seam; render and UI targeted tests pass, and an offscreen 2D PNG was generated and inspected.
+- Full `cargo xtask ci`: 567 passed, 7 ignored, including WASM, layering and knowledge checks. One clean Windows build used 2.53 GiB for development artifacts and 0.15 GiB for WASM checks; sizes vary by toolchain and build variants.
+- Compared default and size-optimized release configurations from the same source; the latter slowed one orbit-propagation sample, so default optimization was retained. The default Windows release application ran and rendered offscreen.
+
+### Limitations
+
+- Physical sensor ground coverage and SPK ground tracks remain unavailable. The old software 3D builder still needs removal; complete provenance/accuracy and non-Earth fixed analysis remain outstanding. Disabling incremental compilation may slow rebuilds; release size and performance need platform-specific measurement.
+
 ## [0.1.14] - 2026-11-09
 
 ### Changes

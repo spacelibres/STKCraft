@@ -1157,25 +1157,6 @@ fn perpendicular_basis(direction: Vec3) -> (Vec3, Vec3) {
     (u, v)
 }
 
-fn target_subpoint(scenario: &Scenario, name: &str, minutes: f64) -> Option<(f64, f64)> {
-    if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == name) {
-        return Some((facility.lat_deg, facility.lon_deg));
-    }
-    if let Some(target) = scenario.targets.iter().find(|target| target.name == name) {
-        return Some((target.lat_deg, target.lon_deg));
-    }
-    satellite_subpoint(scenario, name, minutes).map(|(lat, lon, _)| (lat, lon))
-}
-
-fn initial_bearing_deg(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let (s1, c1) = lat1.to_radians().sin_cos();
-    let (s2, c2) = lat2.to_radians().sin_cos();
-    let dl = (lon2 - lon1).to_radians();
-    let y = dl.sin() * c2;
-    let x = c1 * s2 - s1 * c2 * dl.cos();
-    y.atan2(x).to_degrees().rem_euclid(360.0)
-}
-
 fn satellite_subpoint(scenario: &Scenario, name: &str, minutes: f64) -> Option<(f64, f64, Vec3)> {
     let state = scenario.object_state(name, stkcraft_frames::Frame::Ecef, minutes).ok()?;
     let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
@@ -1329,66 +1310,47 @@ fn ground_objects_3d(
     }
 }
 
-fn destination(lat: f64, lon: f64, bearing_deg: f64, radius_deg: f64) -> (f64, f64) {
-    let bearing = bearing_deg.to_radians();
-    let radius = radius_deg.to_radians();
-    let (slat, clat) = lat.sin_cos();
-    let (sr, cr) = radius.sin_cos();
-    let lat2 = (slat * cr + clat * sr * bearing.cos()).clamp(-1.0, 1.0).asin();
-    let lon2 = lon + (bearing.sin() * sr * clat).atan2(cr - slat * lat2.sin());
-    (lat2, lon2)
-}
-
-fn sensor_fov_2d(scene: &mut Scene, scenario: &Scenario, sensor: &stkcraft_scenario::Sensor, minutes: f64, width: u32, height: u32) {
-    let facility = scenario.facilities.iter().find(|facility| facility.name == sensor.parent);
-    let (lat_deg, lon_deg) = if let Some(facility) = facility {
-        (facility.lat_deg, facility.lon_deg)
-    } else if let Some((lat, lon, _)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
-        (lat, lon)
-    } else {
-        return;
-    };
-    let bearing = match &sensor.boresight {
-        Boresight::Fixed { az_deg, .. } => *az_deg,
-        Boresight::Tracking { target } => {
-            let Some((target_lat, target_lon)) = target_subpoint(scenario, target, minutes) else { return };
-            initial_bearing_deg(lat_deg, lon_deg, target_lat, target_lon)
+fn sensor_fov_2d(
+    scene: &mut Scene,
+    sensor: &stkcraft_scenario::Sensor,
+    minutes: f64,
+    width: u32,
+    height: u32,
+    resolver: &stkcraft_scenario::StateResolver<'_>,
+) {
+    let origin = match map_object_position(&sensor.name, minutes, width, height, resolver) {
+        Ok(value) => value,
+        Err(error) => {
+            scene.notes.push(format!("{}: {error}", sensor.name));
+            return;
         }
     };
-    let half = match &sensor.fov {
-        SensorFov::Cone { half_angle_deg } => *half_angle_deg,
-        SensorFov::Rectangular { half_width_deg, .. } => *half_width_deg,
-    }
-    .clamp(0.0, 89.0);
-    let span = (half * 0.6).clamp(2.0, 25.0);
-    let origin = map_position(lat_deg.to_radians(), lon_deg.to_radians(), width, height);
-    let steps = 12;
-    let mut arc = Vec::new();
-    for i in 0..=steps {
-        let az = bearing - half + 2.0 * half * f64::from(i) / f64::from(steps);
-        let (lat, lon) = destination(lat_deg.to_radians(), lon_deg.to_radians(), az, span);
-        arc.push(map_position(lat, lon, width, height));
-    }
-    scene.lines.push(Line { points: vec![origin, arc.first().copied().unwrap_or(origin)], color: sensor.color, width: 1.0 });
-    scene.lines.push(Line { points: vec![origin, arc.last().copied().unwrap_or(origin)], color: sensor.color, width: 1.0 });
-    scene.lines.push(Line { points: arc, color: sensor.color, width: 1.0 });
     scene.points.push(Point { x: origin.0, y: origin.1, radius: 2.5, color: sensor.color });
     scene.labels.push(Label { x: origin.0, y: origin.1, text: sensor.name.clone(), color: sensor.color });
+    scene.notes.push(format!("{}: ground footprint unavailable", sensor.name));
 }
 
-fn ground_objects_2d(scene: &mut Scene, scenario: &Scenario, minutes: f64, width: u32, height: u32) {
+fn ground_objects_2d(scene: &mut Scene, scenario: &Scenario, minutes: f64, width: u32, height: u32, resolver: &stkcraft_scenario::StateResolver<'_>) {
     for facility in &scenario.facilities {
-        let (x, y) = map_position(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), width, height);
-        scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
-        scene.labels.push(Label { x, y, text: facility.name.clone(), color: facility.color });
+        match map_object_position(&facility.name, minutes, width, height, resolver) {
+            Ok((x, y)) => {
+                scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
+                scene.labels.push(Label { x, y, text: facility.name.clone(), color: facility.color });
+            }
+            Err(error) => scene.notes.push(format!("{}: {error}", facility.name)),
+        }
     }
     for target in &scenario.targets {
-        let (x, y) = map_position(target.lat_deg.to_radians(), target.lon_deg.to_radians(), width, height);
-        scene.points.push(Point { x, y, radius: 3.5, color: target.color });
-        scene.labels.push(Label { x, y, text: target.name.clone(), color: target.color });
+        match map_object_position(&target.name, minutes, width, height, resolver) {
+            Ok((x, y)) => {
+                scene.points.push(Point { x, y, radius: 3.5, color: target.color });
+                scene.labels.push(Label { x, y, text: target.name.clone(), color: target.color });
+            }
+            Err(error) => scene.notes.push(format!("{}: {error}", target.name)),
+        }
     }
     for sensor in &scenario.sensors {
-        sensor_fov_2d(scene, scenario, sensor, minutes, width, height);
+        sensor_fov_2d(scene, sensor, minutes, width, height, resolver);
     }
 }
 
@@ -1442,27 +1404,27 @@ pub fn object_screen_position_in_frame(
 }
 
 /// Screen position of any object in the 2D map view.
-pub fn map_object_position(scenario: &Scenario, name: &str, minutes: f64, width: u32, height: u32) -> Option<(f32, f32)> {
-    if let Some(satellite) = scenario.satellites.iter().find(|satellite| satellite.name == name) {
-        let state = scenario.object_state(&satellite.name, stkcraft_frames::Frame::Ecef, minutes).ok()?;
-        let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
-        return Some(map_position(lat, lon, width, height));
+fn map_geodetic(name: &str, minutes: f64, resolver: &stkcraft_scenario::StateResolver<'_>) -> Result<(f64, f64), stkcraft_scenario::ScenarioError> {
+    let state = stkcraft_scenario::resolve_checked(resolver, name, stkcraft_frames::Frame::Ecef, minutes)?;
+    if state.parent_body != BodyId::Earth {
+        return Err(stkcraft_scenario::ScenarioError::InvalidValue(format!("{name}: Earth map requires an Earth host")));
     }
-    if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == name) {
-        return Some(map_position(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), width, height));
+    let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
+    if !lat.is_finite() || !lon.is_finite() {
+        return Err(stkcraft_scenario::ScenarioError::InvalidValue(format!("{name}: invalid map coordinates")));
     }
-    if let Some(target) = scenario.targets.iter().find(|target| target.name == name) {
-        return Some(map_position(target.lat_deg.to_radians(), target.lon_deg.to_radians(), width, height));
-    }
-    if let Some(sensor) = scenario.sensors.iter().find(|sensor| sensor.name == name) {
-        if let Some(facility) = scenario.facilities.iter().find(|facility| facility.name == sensor.parent) {
-            return Some(map_position(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), width, height));
-        }
-        if let Some((lat, lon, _)) = satellite_subpoint(scenario, &sensor.parent, minutes) {
-            return Some(map_position(lat.to_radians(), lon.to_radians(), width, height));
-        }
-    }
-    None
+    Ok((lat, lon))
+}
+
+pub fn map_object_position(
+    name: &str,
+    minutes: f64,
+    width: u32,
+    height: u32,
+    resolver: &stkcraft_scenario::StateResolver<'_>,
+) -> Result<(f32, f32), stkcraft_scenario::ScenarioError> {
+    let (lat, lon) = map_geodetic(name, minutes, resolver)?;
+    Ok(map_position(lat, lon, width, height))
 }
 
 fn subpoint_display(scenario: &Scenario, name: &str, frame: DisplayFrame, minutes: f64) -> Option<Vec3> {
@@ -1689,16 +1651,16 @@ pub fn build_scene_with_access(
     scene
 }
 
-fn add_access_2d(scene: &mut Scene, scenario: &Scenario, minutes: f64, access: &AccessOverlay, width: u32, height: u32) {
+fn add_access_2d(scene: &mut Scene, minutes: f64, access: &AccessOverlay, width: u32, height: u32, resolver: &stkcraft_scenario::StateResolver<'_>) {
     if !access.active_at(minutes) {
         return;
     }
-    let Some(from) = scenario.object_state(&access.from, stkcraft_frames::Frame::Ecef, minutes).ok() else { return };
-    let Some(to) = scenario.object_state(&access.to, stkcraft_frames::Frame::Ecef, minutes).ok() else { return };
-    let (from_lat, from_lon, _) = stkcraft_frames::ecef_to_geodetic(from.position);
-    let (to_lat, to_lon, _) = stkcraft_frames::ecef_to_geodetic(to.position);
-    let (fx, fy) = map_position(from_lat, from_lon, width, height);
-    let (tx, ty) = map_position(to_lat, to_lon, width, height);
+    let from = map_object_position(&access.from, minutes, width, height, resolver);
+    let to = map_object_position(&access.to, minutes, width, height, resolver);
+    let (Ok((fx, fy)), Ok((tx, ty))) = (from, to) else {
+        scene.notes.push("access endpoints unavailable on Earth map".into());
+        return;
+    };
     scene.lines.push(Line { points: vec![(fx, fy), (tx, ty)], color: access.color, width: 2.0 });
     scene.points.push(Point { x: fx, y: fy, radius: 3.5, color: access.color });
     scene.points.push(Point { x: tx, y: ty, radius: 3.5, color: access.color });
@@ -1706,10 +1668,18 @@ fn add_access_2d(scene: &mut Scene, scenario: &Scenario, minutes: f64, access: &
 }
 
 /// Build the 2D map plus an access link when the current time is inside an access window.
-pub fn build_map_with_access(scenario: &Scenario, minutes: f64, width: u32, height: u32, access: Option<&AccessOverlay>) -> Scene {
-    let mut scene = build_map(scenario, minutes, width, height);
+pub fn build_map_with_access(
+    scenario: &Scenario,
+    minutes: f64,
+    width: u32,
+    height: u32,
+    access: Option<&AccessOverlay>,
+    resolver: &stkcraft_scenario::StateResolver<'_>,
+    hosts: &universe::HostPositionResolver<'_>,
+) -> Scene {
+    let mut scene = build_map(scenario, minutes, width, height, resolver, hosts);
     if let Some(access) = access {
-        add_access_2d(&mut scene, scenario, minutes, access, width, height);
+        add_access_2d(&mut scene, minutes, access, width, height, resolver);
         add_access_timeline(&mut scene, access, minutes, width, height);
         layout_labels(&mut scene, width, height, None);
     }
@@ -2516,99 +2486,44 @@ fn map_background(width: u32, height: u32) -> Option<SceneImage> {
     Some(SceneImage { x, y, width: w, height: h, image_width: 1024, image_height: 512, rgba: rgba.clone(), background: true })
 }
 
-/// Build a 2D ground-track scene (equirectangular) with a 15-degree graticule.
-/// 2D map for the current central body. Earth keeps the equirectangular map; other bodies
-/// have no Earth surface to map, so objects are shown as direction markers around the body.
-pub fn build_map_for_body(scenario: &Scenario, minutes: f64, width: u32, height: u32, body: CentralBody, options: &SceneOptions) -> Scene {
-    build_map_for_body_frame(scenario, minutes, width, height, body, DisplayFrame::Icrf, options)
-}
-
-/// 2D map/direction view with an explicit display frame. Earth keeps the geographic map for all
-/// frames; other bodies use central-body-fixed direction markers when BodyFixed/ITRF is selected.
-#[allow(clippy::too_many_arguments)]
-pub fn build_map_for_body_frame(
+pub fn build_map(
     scenario: &Scenario,
     minutes: f64,
     width: u32,
     height: u32,
-    body: CentralBody,
-    frame: DisplayFrame,
-    options: &SceneOptions,
+    resolver: &stkcraft_scenario::StateResolver<'_>,
+    hosts: &universe::HostPositionResolver<'_>,
 ) -> Scene {
-    if body == CentralBody::Earth {
-        return build_map_with_options(scenario, minutes, width, height, options);
-    }
-    let mut scene = Scene::default();
-    let camera = Camera::default();
-    let spec = BodyCatalog::get(body.body_id());
-    scene.points.push(Point {
-        x: width as f32 * 0.5,
-        y: height as f32 * 0.5,
-        radius: 5.0,
-        color: spec.and_then(|spec| body_style(spec.id)).map(|style| style.color).unwrap_or([120, 150, 180]),
-    });
-    scene.labels.push(Label {
-        x: width as f32 * 0.5,
-        y: height as f32 * 0.5,
-        text: format!("{} ({} direction view)", body.as_str(), frame.as_str()),
-        color: [220, 230, 240],
-    });
-    scene.notes.push(format!(
-        "2D geographic map needs Earth surface coordinates; showing {} directions in {} instead",
-        body.as_str(),
-        frame.as_str()
-    ));
-    let mut add = |name: &str, color: [u8; 3]| {
-        if let Some(relative) = object_position(scenario, name, frame, minutes, body) {
-            if let Some(direction) = relative.normalized() {
-                let (x, y) = project_direction(direction, camera, width, height);
-                scene.points.push(Point { x, y, radius: 3.5, color });
-                scene.labels.push(Label { x, y, text: format!("{name} {}", format_distance(relative.norm())), color });
-            }
-        }
-    };
-    for satellite in &scenario.satellites {
-        add(&satellite.name, satellite.color);
-    }
-    for facility in &scenario.facilities {
-        add(&facility.name, facility.color);
-    }
-    for target in &scenario.targets {
-        add(&target.name, target.color);
-    }
-    layout_labels_with_context(&mut scene, width, height, options.selected.as_deref(), None);
-    scene
-}
-
-pub fn build_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
-    build_map_with_options(scenario, minutes, width, height, &SceneOptions::new())
+    build_map_with_options(scenario, minutes, width, height, &SceneOptions::new(), resolver, hosts)
 }
 
 /// Build the 2D map with selection highlighting and label layout options.
-pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, height: u32, options: &SceneOptions) -> Scene {
+pub fn build_map_with_options(
+    scenario: &Scenario,
+    minutes: f64,
+    width: u32,
+    height: u32,
+    options: &SceneOptions,
+    resolver: &stkcraft_scenario::StateResolver<'_>,
+    hosts: &universe::HostPositionResolver<'_>,
+) -> Scene {
     let mut scene = Scene::default();
     if let Some(background) = map_background(width, height) {
         scene.images.push(background);
     }
     let tai = time_at(scenario, minutes);
-    let sun_ecef = ephem_geocentric(BodyId::Sun, tai)
-        .and_then(|position| {
-            stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &scenario_eop(scenario)).ok()
-        })
-        .and_then(|direction| direction.normalized());
-    if let Some(sun) = sun_ecef {
-        for lat_deg in (-80..=80).step_by(10) {
-            let lat = f64::from(lat_deg).to_radians();
-            let mut previous: Option<((f32, f32), bool)> = None;
-            for lon_deg in (0..=360).step_by(10) {
-                let lon = f64::from(lon_deg).to_radians();
-                let normal = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
-                let night = normal.dot(sun) < 0.0;
-                let point = map_position(lat, lon, width, height);
-                let _ = (previous, night);
-                previous = Some((point, night));
-            }
+    let sun_ecef = match hosts(BodyId::Sun, minutes) {
+        Ok(position) => {
+            stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &scenario_eop(scenario))
+                .ok()
+                .and_then(|direction| direction.normalized())
         }
+        Err(error) => {
+            scene.notes.push(format!("Sun state unavailable: {error}"));
+            None
+        }
+    };
+    if let Some(sun) = sun_ecef {
         let mut points: Vec<(f32, f32)> = Vec::new();
         for lon_deg in (0..=360).step_by(2) {
             let lon = f64::from(lon_deg).to_radians();
@@ -2628,6 +2543,8 @@ pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, hei
         if points.len() > 1 {
             scene.lines.push(Line { points, color: [96, 148, 96], width: 1.6 });
         }
+    } else {
+        scene.notes.push("Sun direction unavailable on Earth map".into());
     }
     for lon_deg in (0..360).step_by(15) {
         let (x, _) = map_position(0.0, f64::from(lon_deg).to_radians(), width, height);
@@ -2650,20 +2567,41 @@ pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, hei
     for sat in &scenario.satellites {
         let selected = options.selected.as_deref() == Some(sat.name.as_str());
         let mut points = Vec::new();
-        let period = sat.tle.period_minutes().clamp(10.0, 2000.0);
+        let period = sat.tle.period_minutes();
         let samples = if sat.propagator == Propagator::Hpop { 48 } else { 240 };
-        for i in 0..=samples {
-            let t = minutes + period * f64::from(i) / f64::from(samples);
-            if let Ok(state) = scenario.object_state(&sat.name, stkcraft_frames::Frame::Ecef, t) {
-                let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
-                points.push(map_position(lat, lon, width, height));
+        if sat.spk_target.is_some() {
+            scene.notes.push(format!("{}: SPK ground track unavailable", sat.name));
+        } else if period.is_finite() && period > 0.0 {
+            for i in 0..=samples {
+                let t = minutes + period * f64::from(i) / f64::from(samples);
+                match map_object_position(&sat.name, t, width, height, resolver) {
+                    Ok(point) => points.push(point),
+                    Err(error) => {
+                        points.clear();
+                        scene.notes.push(format!("{}: ground track unavailable: {error}", sat.name));
+                        break;
+                    }
+                }
             }
+        } else {
+            scene.notes.push(format!("{}: invalid ground track period", sat.name));
         }
-        scene.lines.push(Line {
-            points: points.clone(),
-            color: if selected { [250, 248, 236] } else { sat.color },
-            width: if selected { 2.6 } else { 1.4 },
-        });
+        let color = if selected { [250, 248, 236] } else { sat.color };
+        let line_width = if selected { 2.6 } else { 1.4 };
+        let mut part = Vec::new();
+        for point in &points {
+            if part.last().is_some_and(|previous: &(f32, f32)| (previous.0 - point.0).abs() > map_viewport(width, height).2 * 0.5) {
+                if part.len() > 1 {
+                    scene.lines.push(Line { points: std::mem::take(&mut part), color, width: line_width });
+                } else {
+                    part.clear();
+                }
+            }
+            part.push(*point);
+        }
+        if part.len() > 1 {
+            scene.lines.push(Line { points: part, color, width: line_width });
+        }
         for (index, point) in points.iter().enumerate() {
             if index % 12 == 0 {
                 scene.points.push(Point { x: point.0, y: point.1, radius: 1.3, color: [sat.color[0] / 2, sat.color[1] / 2, sat.color[2] / 2] });
@@ -2675,17 +2613,23 @@ pub fn build_map_with_options(scenario: &Scenario, minutes: f64, width: u32, hei
         if let Some(last) = points.last().copied() {
             scene.points.push(Point { x: last.0, y: last.1, radius: 2.5, color: [220, 130, 130] });
         }
-        if let Ok(state) = scenario.object_state(&sat.name, stkcraft_frames::Frame::Ecef, minutes) {
-            let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
-            let (x, y) = map_position(lat, lon, width, height);
-            scene.points.push(Point { x, y, radius: if selected { 5.6 } else { 4.0 }, color: if selected { [250, 248, 236] } else { sat.color } });
-            if selected {
-                scene.points.push(Point { x, y, radius: 8.0, color: [120, 190, 240] });
+        match map_object_position(&sat.name, minutes, width, height, resolver) {
+            Ok((x, y)) => {
+                scene.points.push(Point {
+                    x,
+                    y,
+                    radius: if selected { 5.6 } else { 4.0 },
+                    color: if selected { [250, 248, 236] } else { sat.color },
+                });
+                if selected {
+                    scene.points.push(Point { x, y, radius: 8.0, color: [120, 190, 240] });
+                }
+                scene.labels.push(Label { x, y, text: sat.name.clone(), color: if selected { [250, 248, 236] } else { sat.color } });
             }
-            scene.labels.push(Label { x, y, text: sat.name.clone(), color: if selected { [250, 248, 236] } else { sat.color } });
+            Err(error) => scene.notes.push(format!("{}: {error}", sat.name)),
         }
     }
-    ground_objects_2d(&mut scene, scenario, minutes, width, height);
+    ground_objects_2d(&mut scene, scenario, minutes, width, height, resolver);
     add_cities_2d(&mut scene, width, height);
     if options.label_avoidance {
         layout_labels(&mut scene, width, height, options.selected.as_deref());
@@ -3021,6 +2965,101 @@ fn put(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3]) {
 mod tests {
     use super::*;
 
+    fn test_map(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
+        build_map(scenario, minutes, width, height, &|name, frame, t| scenario.object_state(name, frame, t), &|body, t| {
+            scenario.body_origin_icrf(body, t)
+        })
+    }
+
+    fn test_map_with_access(scenario: &Scenario, minutes: f64, width: u32, height: u32, access: Option<&AccessOverlay>) -> Scene {
+        build_map_with_access(scenario, minutes, width, height, access, &|name, frame, t| scenario.object_state(name, frame, t), &|body, t| {
+            scenario.body_origin_icrf(body, t)
+        })
+    }
+
+    #[test]
+    fn map_uses_selected_kernel_states_and_rejects_non_earth_hosts() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites.truncate(1);
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        scenario.satellites[0].spk_target = Some(-42);
+        let name = scenario.satellites[0].name.clone();
+        let resolve = |_: &str, frame, _: f64| {
+            Ok(stkcraft_scenario::ObjectState {
+                position: stkcraft_frames::geodetic_to_ecef(0.0, 0.0, 400.0),
+                velocity: Vec3::ZERO,
+                frame,
+                body: scenario.central_body,
+                parent_body: BodyId::Earth,
+            })
+        };
+        let hosts = |body, t| scenario.body_origin_icrf(body, t);
+        let scene = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new(), &resolve, &hosts);
+        let expected = map_position(0.0, 0.0, 800, 400);
+        assert!(scene.labels.iter().any(|label| label.text == name));
+        assert!(scene.points.iter().any(|point| (point.x - expected.0).abs() < 1e-3 && (point.y - expected.1).abs() < 1e-3));
+        assert_eq!(map_object_position(&name, 0.0, 800, 400, &resolve).unwrap(), expected);
+        let wrong_host = |name: &str, frame, t| {
+            let mut state = resolve(name, frame, t)?;
+            state.parent_body = BodyId::Mars;
+            Ok(state)
+        };
+        let scene = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new(), &wrong_host, &hosts);
+        assert!(!scene.labels.iter().any(|label| label.text == name));
+        assert!(scene.notes.iter().any(|note| note.contains("Earth")));
+    }
+
+    #[test]
+    fn map_omits_incomplete_ground_tracks_and_fabricated_sensor_footprints() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites.truncate(1);
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        let name = scenario.satellites[0].name.clone();
+        scenario.add_sensor("SENSOR", &name, 20.0, 0.0, 0.0, None).unwrap();
+        let resolve = |name: &str, frame, t: f64| {
+            if name != "SENSOR" && t > 1.0 && t < 10.0 {
+                return Err(stkcraft_scenario::ScenarioError::InvalidValue("sample missing".into()));
+            }
+            scenario.object_state(name, frame, t)
+        };
+        let hosts = |body, t| scenario.body_origin_icrf(body, t);
+        let scene = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new(), &resolve, &hosts);
+        assert!(scene.labels.iter().any(|label| label.text == name));
+        assert!(scene.labels.iter().any(|label| label.text == "SENSOR"));
+        assert!(!scene.lines.iter().any(|line| line.color == scenario.satellites[0].color));
+        assert!(scene.notes.iter().any(|note| note.contains("ground track unavailable")));
+        assert!(scene.notes.iter().any(|note| note.contains("ground footprint unavailable")));
+    }
+
+    #[test]
+    fn ground_track_does_not_connect_across_the_map_seam() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites.truncate(1);
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        let resolver = |_: &str, frame, t: f64| {
+            Ok(stkcraft_scenario::ObjectState {
+                position: stkcraft_frames::geodetic_to_ecef(0.0, if t < 1.0 { 179.0_f64.to_radians() } else { -179.0_f64.to_radians() }, 400.0),
+                velocity: Vec3::ZERO,
+                frame,
+                body: scenario.central_body,
+                parent_body: BodyId::Earth,
+            })
+        };
+        let hosts = |body, t| scenario.body_origin_icrf(body, t);
+        let scene = build_map_with_options(&scenario, 0.0, 1600, 300, &SceneOptions::new(), &resolver, &hosts);
+        let track: Vec<_> = scene.lines.iter().filter(|line| line.color == scenario.satellites[0].color).collect();
+        assert!(!track.is_empty());
+        for line in track {
+            assert!(line.points.windows(2).all(|pair| (pair[0].0 - pair[1].0).abs() <= map_viewport(1600, 300).2 * 0.5));
+        }
+    }
+
     #[test]
     fn builds_scene_with_lines_points_labels_and_disk() {
         let s = Scenario::sample();
@@ -3063,7 +3102,7 @@ mod tests {
     #[test]
     fn map_has_earth_background_image() {
         let scenario = Scenario::sample();
-        let map = build_map(&scenario, 0.0, 800, 400);
+        let map = test_map(&scenario, 0.0, 800, 400);
         let background = map.images.iter().find(|image| image.background).expect("map background");
         assert_eq!((background.width, background.height), (800.0, 400.0));
         assert_eq!((background.image_width, background.image_height), (1024, 512));
@@ -3073,7 +3112,7 @@ mod tests {
     #[test]
     fn map_has_graticule_and_ground_track() {
         let s = Scenario::sample();
-        let scene = build_map(&s, 10.0, 800, 400);
+        let scene = test_map(&s, 10.0, 800, 400);
         assert!(scene.lines.len() > 24);
         assert!(!scene.points.is_empty());
         assert!(scene.labels.len() > 10);
@@ -3095,11 +3134,11 @@ mod tests {
         for name in ["STATION", "TARGET-1", "STATION-SENSOR", "ISS (ZARYA)"] {
             assert!(object_screen_position(&scenario, name, 0.0, Camera::default(), 800, 600).is_some());
         }
-        let map = build_map(&scenario, 0.0, 800, 400);
+        let map = test_map(&scenario, 0.0, 800, 400);
         assert!(map.points.len() >= scenario.total_objects());
         assert!(map.labels.len() >= scenario.total_objects());
         for name in ["STATION", "TARGET-1", "STATION-SENSOR", "ISS (ZARYA)"] {
-            assert!(map_object_position(&scenario, name, 0.0, 800, 400).is_some());
+            assert!(map_object_position(name, 0.0, 800, 400, &|name, frame, t| scenario.object_state(name, frame, t)).is_ok());
         }
     }
 
@@ -3156,7 +3195,7 @@ mod tests {
         assert!(scene.labels.iter().any(|label| label.text == "CONE"));
         assert!(scene.labels.iter().any(|label| label.text == "RECT"));
         assert!(scene.lines.len() > 30);
-        let map = build_map(&scenario, 0.0, 800, 400);
+        let map = test_map(&scenario, 0.0, 800, 400);
         assert!(map.labels.iter().any(|label| label.text == "CONE"));
         assert!(map.labels.iter().any(|label| label.text == "RECT"));
         assert!(map.lines.len() > 30);
@@ -3171,7 +3210,7 @@ mod tests {
         assert!(active.labels.iter().any(|label| label.text == "ACCESS"));
         let inactive = build_scene_with_access(&scenario, 20.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Earth, Some(&overlay), 800, 600);
         assert!(!inactive.labels.iter().any(|label| label.text == "ACCESS"));
-        let map = build_map_with_access(&scenario, 5.0, 800, 400, Some(&overlay));
+        let map = test_map_with_access(&scenario, 5.0, 800, 400, Some(&overlay));
         assert!(map.labels.iter().any(|label| label.text == "ACCESS"));
     }
 
@@ -3207,7 +3246,7 @@ mod tests {
         let scene = build_scene(&scenario, 0.0, 800, 600);
         assert!(scene.lines.iter().any(|line| line.color == [96, 148, 96]));
         assert!(scene.lines.iter().any(|line| line.color == [26, 62, 90]));
-        let map = build_map(&scenario, 0.0, 800, 400);
+        let map = test_map(&scenario, 0.0, 800, 400);
         assert!(map.lines.iter().any(|line| line.color == [96, 148, 96]));
         assert!(map.points.len() > scenario.satellites.len() * 2);
     }
@@ -3281,7 +3320,7 @@ mod tests {
     #[test]
     fn map_labels_do_not_overlap() {
         let scenario = Scenario::sample();
-        let scene = build_map(&scenario, 0.0, 900, 450);
+        let scene = test_map(&scenario, 0.0, 900, 450);
         let boxes: Vec<(f32, f32, f32, f32)> = scene.labels.iter().map(label_box).collect();
         for (index, left) in boxes.iter().enumerate() {
             for right in boxes.iter().skip(index + 1) {
@@ -3352,7 +3391,7 @@ mod tests {
     #[test]
     fn map_cities_and_access_timeline_exist() {
         let scenario = Scenario::sample();
-        let map = build_map(&scenario, 0.0, 900, 450);
+        let map = test_map(&scenario, 0.0, 900, 450);
         assert!(map.labels.iter().any(|label| label.text == "Beijing"));
         let overlay = AccessOverlay {
             from: "ISS (ZARYA)".to_string(),
@@ -3360,7 +3399,7 @@ mod tests {
             windows: vec![(0.0, 10.0), (20.0, 30.0)],
             color: [110, 220, 255],
         };
-        let active = build_map_with_access(&scenario, 5.0, 900, 450, Some(&overlay));
+        let active = test_map_with_access(&scenario, 5.0, 900, 450, Some(&overlay));
         assert!(active.labels.iter().any(|label| label.text == "ACCESS WINDOWS"));
         assert!(active.lines.iter().any(|line| line.width >= 4.0));
     }
@@ -3483,7 +3522,7 @@ mod tests {
         let scene =
             build_scene_with_options(&scenario, 0.0, Camera::default(), DisplayFrame::Itrf, CentralBody::Earth, &SceneOptions::new(), 800, 600);
         assert!(!scene.points.is_empty());
-        let map = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new());
+        let map = test_map(&scenario, 0.0, 800, 400);
         assert!(!map.lines.is_empty());
     }
 
@@ -3649,24 +3688,6 @@ mod tests {
             mars_fixed.points.iter().map(|point| (point.x, point.y)).collect::<Vec<_>>(),
             mars_icrf.points.iter().map(|point| (point.x, point.y)).collect::<Vec<_>>()
         );
-        let map = build_map_for_body_frame(&scenario, 0.0, 700, 350, CentralBody::Mars, DisplayFrame::BodyFixed, &options);
-        assert!(map.notes.iter().any(|note| note.contains("Body-fixed")));
-        assert!(map.labels.iter().any(|label| label.text.contains("MARS-BASE")));
-    }
-
-    #[test]
-    fn non_earth_map_is_direction_view_and_access_uses_global_positions() {
-        let scenario = multi_body_scenario();
-        let options = SceneOptions::new();
-        let mars_map = build_map_for_body(&scenario, 0.0, 900, 450, CentralBody::Mars, &options);
-        assert!(mars_map.notes.iter().any(|note| note.contains("direction")));
-        assert!(mars_map.labels.iter().any(|label| label.text.contains("MARS-BASE")));
-        let earth_map = build_map_for_body(&scenario, 0.0, 900, 450, CentralBody::Earth, &options);
-        assert!(earth_map.lines.iter().any(|line| line.color == [54, 132, 186]));
-        let overlay =
-            AccessOverlay { from: "MARS-ORBITER".to_string(), to: "MARS-BASE".to_string(), windows: vec![(-10.0, 10.0)], color: [110, 220, 255] };
-        let access = build_scene_with_access(&scenario, 0.0, Camera::default(), DisplayFrame::Icrf, CentralBody::Mars, Some(&overlay), 900, 600);
-        assert!(access.labels.iter().any(|label| label.text == "ACCESS"));
     }
 
     #[test]
