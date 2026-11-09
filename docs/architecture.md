@@ -1,8 +1,8 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft 架构（Architecture）
 
-本文描述 STKCraft **V0.1.0 设计基线**，不是已实现代码。文中所有代码规模（kLOC）、性能数字与精度指标都是 `estimated`（设计期估计）或 `target`（交付目标），没有一项是 `measured`（实测）；当前实现为 0%。架构决策的边界与合规依据见 [ADR 0001](adr/0001-clean-room-and-open-standards.md)；对标数字的测量方法见 [target-app-parity.md](target-app-parity.md)；工作清单见 [gaps.md](gaps.md)；里程碑与交付顺序见 [roadmap.md](roadmap.md)。
+本文保留 V0.1.0 架构设计合同。仓库已有可运行实现，但不能据此宣布全部目标已交付。[全局规划](project-plan.md)记录当前核查的实现边界、偏差与迁移顺序；下文规模、性能和精度仍是历史 estimated/target，未经测量不能改称 measured。已实现的统一渲染路径见 ADR 0008。
 
 本文与接口文档配套：控制通道见 [control-protocol.md](control-protocol.md)，命令行见 [cli.md](cli.md)，MCP 见 [mcp.md](mcp.md)，文件格式见 [file-format-parity.md](file-format-parity.md)，用户资料库见 [standards-library.md](standards-library.md)，AI 助手见 [ai.md](ai.md)。
 
@@ -24,7 +24,7 @@ V0.1.0 在原有 C1–C10 之上增加 **C11 CCSDS 全面合规、C12 NAIF/SPICE
 
 ## 分层与 crate
 
-V0.1.0 的 crate 名与层次固定，`cargo xtask layers` 强制依赖方向。总规模约 **150–237 kLOC（estimated，不含形式化层）**。
+V0.1.0 的 crate 名与层次固定，依赖方向是合同目标；当前 `cargo xtask layers` 有漏检（全局规划 G03/G04），修复前不能作为合规证明。总规模约 **150–237 kLOC（estimated，不含形式化层）**。
 
 | 层 | crate | 职责 | V0.1.0 预估规模（kLOC，estimated） |
 |---|---|---|---:|
@@ -757,7 +757,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 
 - **中文是工作语言，英文是发布语言。** 根文档与 `docs/` 以简体中文为主，供 owner 使用；公开提交与发布必须有英文正式版：`docs/en/` 镜像、人工审校、术语表与固定评审人，CI 检查两套文档齐全且状态行/Revision history 同步。机器翻译只能作为草稿，不能直接发布。
 - **版本唯一来源。** workspace 根 Cargo.toml 的 `[workspace.package] version` 是唯一版本来源；`cargo xtask version` 打印，`cargo xtask version set X.Y.Z[-pre]` 修改；About、`--version`、release 构建都读它。发布流程：main 升版本 → push 到 release 分支 → CI 构建全平台签名产物 → 创建/更新 draft GitHub Release（名如 `STKCraft v<version>`，RC 用 `X.Y.Z-rc.N`），维护者 publish。
-- **变更记录。** 没有手写 CHANGELOG.md；release notes 由合并的 PR 生成并附 `git diff v<prev> v<this> -- docs/parity-checklist.md` 的 parity delta；进度日志用 `docs/progress.d/` 片段（RFC-0017）。禁止手写或机器直译发布说明。
+- **变更记录。** 每个内部迭代维护 CHANGELOG.md；release notes 由合并的 PR 生成并附 `git diff v<prev> v<this> -- docs/parity-checklist.md` 的 parity delta；进度日志用 `docs/progress.d/` 片段（RFC-0017）。禁止手写或机器直译发布说明。
 - **产物与标识。** 产物命名 `<app>-<version>-<platform>-<arch>.<ext>` + `SHA256SUMS.txt`；app id 按 ArtCraft 规则为 `ai.storyteller.<app>`（STKCraft 的最终 id 以 [versioning-and-changelog.md](versioning-and-changelog.md) 为准），套件 bundle 为 `io.stkcraft.app`；文件类型在 Info.plist/WiX/MIME 注册。
 - **字体。** 来自 `storytold/craft-fonts` 的可选构建输入 `CRAFT_FONTS_DIR`，不是 Cargo 依赖；manifest 记录 family/style/file/scripts/licence/SHA-256/pinned source，许可 OFL-1.1；本仓库不放字体文件，无字体时回退系统字体；CJK 由可选简体中文 manifest 提供。
 - **统一格式与代码风格。** 文档用统一状态行、Revision history、量化表格与相对链接；代码格式 `rustfmt max_width=150`、`use_small_heuristics=Max`，clippy 在测试中允许 unwrap、WASM 上禁用会 trap 的时钟 API。细节见 [documentation.md](documentation.md) 与 [typography-and-style.md](typography-and-style.md)。
@@ -809,7 +809,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 | 性能基准 | 传播、访问、渲染、加载，记录机器与版本 | 每次发布记录 |
 | STK 对照 | 数值/行为差异，owner 运行 STK 许可环境 | 不进 CI，结果写入 [target-app-parity.md](target-app-parity.md) |
 
-- **core gate（V0.1.0 验收门，9 条）：** ① 场景→卫星→传播→显示（时间动画正确）；② 设施/传感器→访问→报告/图表；③ 保存→重开→导出（数值与视图一致）；④ Agent/CLI/MCP 无头全流程，四条通道行为一致；⑤ CCSDS/NAIF 互操作（NDM 全族读写往返一致、时间码正确；SPK/PCK/FK/LSK/CK/meta 加载与查询正确；损坏/超限输入干净报错）；⑥ 资料库 + DeepSeek（导入用户标准资料→索引/哈希/版本正确→助手回答引用文档号与哈希；无 key/离线明确降级；AI 不自动执行命令）；⑦ 工程格式 + 公式 + 知识/技能（STK `.sc` 导入给出逐项保真报告；`.stkcraft` 往返一致；mathlib 每个公式有出处/测试/使用点；每个对象 skill 与 CommandSpec 一致，AI 可回答并引用）；⑧ 时间政策 + 双语文档 + 版本/变更记录 + 字体/格式 + 套件注册（2027-05-20 前后测试、无 `23:59:60`；英文正式文档完整且人工审校；release notes 由合并 PR 生成并附 parity delta、无手写 CHANGELOG.md；字体取自 craft-fonts、无字体入库、格式检查通过；launcher catalog/桌面入口/文件类型注册通过）；⑨ 形式化层（`stkcraft-formal` 在 pinned mathlib4 上 `lake build` 通过；10–15 个核心恒等式 proved；核心 FormulaSpec 有 `lean` 引用或显式 `unproved`；产品二进制不含 Lean 运行时；发布检查表记录证明构建结果）。9/9 在 Windows/macOS/Linux 通过才算 V0.1.0；FreeBSD 与 Web 不计入验收门。
+- **core gate（V0.1.0 验收门，9 条）：** ① 场景→卫星→传播→显示（时间动画正确）；② 设施/传感器→访问→报告/图表；③ 保存→重开→导出（数值与视图一致）；④ Agent/CLI/MCP 无头全流程，四条通道行为一致；⑤ CCSDS/NAIF 互操作（NDM 全族读写往返一致、时间码正确；SPK/PCK/FK/LSK/CK/meta 加载与查询正确；损坏/超限输入干净报错）；⑥ 资料库 + DeepSeek（导入用户标准资料→索引/哈希/版本正确→助手回答引用文档号与哈希；无 key/离线明确降级；AI 不自动执行命令）；⑦ 工程格式 + 公式 + 知识/技能（STK `.sc` 导入给出逐项保真报告；`.stkcraft` 往返一致；mathlib 每个公式有出处/测试/使用点；每个对象 skill 与 CommandSpec 一致，AI 可回答并引用）；⑧ 时间政策 + 双语文档 + 版本/变更记录 + 字体/格式 + 套件注册（2027-05-20 前后测试、无 `23:59:60`；英文正式文档完整且人工审校；release notes 由合并 PR 生成并附 parity delta、每个内部迭代维护 CHANGELOG.md；字体取自 craft-fonts、无字体入库、格式检查通过；launcher catalog/桌面入口/文件类型注册通过）；⑨ 形式化层（`stkcraft-formal` 在 pinned mathlib4 上 `lake build` 通过；10–15 个核心恒等式 proved；核心 FormulaSpec 有 `lean` 引用或显式 `unproved`；产品二进制不含 Lean 运行时；发布检查表记录证明构建结果）。9/9 在 Windows/macOS/Linux 通过才算 V0.1.0；FreeBSD 与 Web 不计入验收门。
 - **命令一致性测试：** 每条命令至少在 UI 路径与 `engine.execute` JSON 路径各有一个测试；参数 schema 往返（默认值、单位、枚举）保持稳定。
 - **性能口径：** 基准必须写机器、负载、构建类型与前后对比；未实测的数字在本套文档中一律标 `target` 或 `estimated`。
 - **CCSDS 一致性套件：** 每个 NDM 类型都有正向、边界与负向用例；消息全部自造，官方示例只做等价重写，不复制原文；错误必须能定位到行/列/元素路径。一致性级别与采纳矩阵见 [ccsds-parity.md](ccsds-parity.md)。
@@ -821,7 +821,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 - **生成物门禁：** `cargo xtask mathlib`、`xtask skills`、`xtask knowledge` 是 CI 的一部分；任何公式/对象/命令改动必须同步注册表与生成物，否则 CI 失败。
 - **闰秒边界测试：** 2016-12-31 历史闰秒、2027-05-19/20 冻结边界、冻结后不出现 `23:59:60`；CCSDS 时间码/ADM/TDM/NAIF LSK 使用同一张表。
 - **双语发布门：** 中文工作文档与 `docs/en/` 正式文档必须同时存在、状态行与 Revision history 同步、英文经人工审校；CI 只检查完整性，不把机器翻译当审校。
-- **版本与变更记录门：** 版本只来自 workspace Cargo.toml；release notes 来自合并 PR + parity delta，禁止手写 CHANGELOG.md 或机器直译。
+- **版本与变更记录门：** 版本只来自 workspace Cargo.toml；release notes 来自合并 PR + parity delta，必须维护内部迭代 CHANGELOG.md 或机器直译。
 - **字体与套件门：** craft-fonts 是可选输入、仓库无字体文件；launcher catalog/桌面入口/文件类型注册检查通过，且不自动安装或启动其他应用。
 - **形式化门：** `cargo xtask lean` 是**发布前 owner-run** 门，不进共享 CI（house rule 11；mathlib4 构建成本不适合每次 PR）。CI 只检查 `formal/` 清单、pinned commit 与 FormulaSpec 引用一致；产品构建不链接 Lean，发布检查表记录证明构建结果。
 - **形式化诚实性：** 只有 `proofStatus=proved` 的恒等式可以在文档/报告中称"已形式化证明"；`unproved`/`not-formalizable` 必须保留原状态，不得用"证明了核心算法"这类表述。
@@ -883,6 +883,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | minor | 新增 M17 形式化层（`stkcraft-formal`，Lean 4 + pinned mathlib4，不链接、不进运行时、发布前 owner-run `cargo xtask lean`）；M0–M17、9 条验收门；数字更新为 1,260–1,950 / 3,840–5,890、数值 35%、就绪度 30.1 |
 | 2026-11-08 | minor | 新增 C18 时间政策（CGPM-2026 闰秒冻结/表驱动）与 C19 ArtCraft 套件注册/互联；新增 `suite` crate、双语文档/版本/字体规则、M0–M17 与 9 条验收门；数字更新为 1,260–1,950 / 3,840–5,890、30.1/24/40 |
 | 2026-11-08 | minor | 范围更新：新增 C15 mathlib、C16 knowledge/skills、C17 STK 工程只读导入；新增 `mathlib`/`knowledge` crate 与数据流；该轮数字口径已被第五轮取代 |

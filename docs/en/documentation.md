@@ -1,10 +1,16 @@
 # Documentation language and formal versions (Documentation)
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 STKCraft has two document sets: **Chinese working documents** for the owner, Chinese reviewers and agents, under the repository-root `docs/`; **English formal documents** mirrored one-to-one by filename under `docs/en/`, used for public submission and release. The two sets have the same semantics and structure, but English is not a word-for-word machine translation — **machine translation is a draft only and must be human-reviewed before publication**.
 
 Current state (2026-11-08): `docs/` contains Chinese working documents, `docs/en/` is being created, and `cargo xtask docs` does not exist yet. English formal documents and the bilingual gate are **target**, delivered by M15 (82–128 agent-hours, estimated; review effort separate), and V0.1.0 gate 8 requires both sets complete with human-reviewed English. This document defines the target rules; before M15 is complete, do not claim English formal documents are available. Document format and code format in [typography-and-style.md](typography-and-style.md); versioning and release notes in [versioning-and-changelog.md](../versioning-and-changelog.md); release gates and in-package doc links in [releasing.md](releasing.md); terminology and localization in [localization-parity.md](localization-parity.md); contributor credit in [contributors.md](contributors.md).
+
+## Current facts and policy ownership
+
+The active [project plan](project-plan.md) defines phase, ownership, known architectural deviations and acceptance order. [Version policy](versioning-and-changelog.md) governs every verified internal iteration and the committed changelog. Root CHANGELOG.md maps to docs/en/CHANGELOG.md; the conventional uppercase filename is an exception to kebab-case names. The docs gate checks counterparts for README, ROADMAP, AGENTS, SECURITY and CHANGELOG, plus top-level docs and ADRs. It currently checks file presence, not semantic equivalence, status-line equality, anchors or human review. Do not report those planned validations as passed.
+
+Use proposed/implemented/verified/unavailable to separate intended behavior, source implementation, executed evidence and unsupported capability. Historical target tables remain historical until individually reassessed; code/test counts do not establish measured parity.
 
 ## Responsibilities of the two document sets
 
@@ -16,7 +22,7 @@ Current state (2026-11-08): `docs/` contains Chinese working documents, `docs/en
 - Chinese is the **working language**, English the **release language**. Chinese working docs answer "what is the design now"; English formal docs answer "what is promised externally"; they must not evolve independently.
 - Both sets are committed to the repository; no build-time translation and no generation inside release packages. Installers and Release links point to English formal docs; Chinese docs ship with the repository.
 - English must be **as detailed as Chinese**: not a summary, not omitting limits and risks, not translating only good news. English may be shorter only through language efficiency, never by dropping information.
-- Documentation covers the `docs/` tree only. Root `README.md`, `ROADMAP.md`, `AGENTS.md`, `SECURITY.md`, `NOTICE` and `ATTRIBUTION.md` are maintained by the Lead; their English versions are also release deliverables, with placement determined by the Lead's maintenance rules; they are not part of the `docs/en/` one-to-one mirror check but are part of the release gate.
+- Documentation covers the `docs/` tree only. Root `README.md`, `ROADMAP.md`, `AGENTS.md`, `SECURITY.md`, `NOTICE` and `ATTRIBUTION.md` are maintained by the Lead; their English versions are also release deliverables, with placement determined by the Lead's maintenance rules; README/ROADMAP/AGENTS/SECURITY/CHANGELOG are checked for counterpart presence, while other root material remains subject to release review.
 - V0.1.0 promises only Chinese and English; other languages are evaluated after V0.3.0 and are outside this document.
 
 ## Directory, mirror and filenames
@@ -168,11 +174,12 @@ Machine translation (general services or LLM translation) is a **draft tool** in
 - **Are examples and commands translated?** No, preserved byte-for-byte; explanations go outside code blocks. Identifiers, numbers, units and document numbers likewise.
 - **Can English be shorter than Chinese?** Language can be more compact, but facts, limits, numbers and labels cannot be missing; missing information is a defect.
 - **Who reviews?** One non-translator bilingual reviewer per document; two for sensitive docs; the release manager confirms coverage only, not a substitute for review.
-- **What about root README etc.?** Maintained by the Lead; English versions are also release deliverables; path/naming follows typography-and-style.md, and this document's `docs/en/` mirror rules do not cover them.
+- **What about root README etc.?** Maintained by the Lead; English versions are also release deliverables; path/naming follows typography-and-style.md, and the implemented root counterpart checks listed above apply.
 - **What if Chinese and English disagree?** Treat as a defect: confirm the fact, fix both sets, update status lines/revision history if needed; do not keep two versions of the truth.
 
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | major | Rewrite: Chinese working vs English formal document responsibilities, `docs/en/` 1:1 mirror and exceptions, translation and human-review flow, status-line/revision-history sync, semantic consistency and untranslated content, machine-translation boundaries, reviewers and credit, CI/release gates, docs/changelog relationship, suite/fonts/format references, acceptance and effort, FAQ |

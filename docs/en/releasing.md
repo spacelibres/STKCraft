@@ -1,27 +1,18 @@
 # Releasing STKCraft (releasing)
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
-This document describes STKCraft's version policy, release artifacts, signing and notarization, CI workflows, release notes, release checklist and rollback. CI calls `storytold/craft-common-actions` exclusively; this repository adds no jobs of its own (see [AGENTS.md](AGENTS.md)). The design phase has no GitHub Release, no `release` branch, no signing keys and no build artifacts; all flows are V0.1.0 targets, with keys and accounts provided by the owner. Licensing and distribution rules for the CCSDS library and SPICE kernels are in [ccsds-parity.md](ccsds-parity.md) and [ADR-0002](../adr/0002-ccsds-first-and-spice-kernels.md).
+This document retains the intended publication, artifact, signing and rollback contract. Local packaging scripts exist; shared release automation and cross-platform acceptance are not established by that fact. Current internal iteration policy is authoritative in [versioning-and-changelog.md](versioning-and-changelog.md), and implementation order is in [project-plan.md](project-plan.md). Publication still requires explicit human approval.
 
 ## Version policy
 
-Use SemVer 0.x: `MAJOR.MINOR.PATCH`, pre-releases with `-rc.N`.
+The authoritative [version policy](versioning-and-changelog.md) follows the owner's 2026-11-09 decision: PATCH for every verified internal iteration, MINOR for accepted intermediate milestones and MAJOR for accepted major baselines. Lower components reset when a higher one advances. Each iteration commits a bilingual CHANGELOG with code and version; internal increments never publish automatically.
 
-- `MAJOR` stays 0, meaning CLI, control channel, MCP tools and file formats are not frozen; V1.0.0 promises stable interfaces.
-- `MINOR`: feature versions (0.1 → 0.2 → …), may include backward-incompatible interface changes; every MINOR must include upgrade notes.
-- `PATCH`: bug and security fixes, no interface or file-format changes.
-- Pre-release: `0.1.0-rc.1`, verification only, no file-format compatibility promise; marked pre-release when published.
+Use `cargo xtask version bump patch|minor|major`, or `version set X.Y.Z-rc.N` for an explicit candidate. Tooling requires the target record in both logs and refreshes Cargo.lock offline with rollback on failure. Product versions, schema versions and build metadata are separate. Format/interface changes require explicit impact and migration tests regardless of product PATCH/MINOR.
 
-**V0.1.0 definition**: core system C1–C14 delivered (including full CCSDS, NAIF/SPICE kernels, user standards library, DeepSeek, mathlib, knowledge/skills, read-only STK `.sc` import, time policy, English formal docs, version/fonts/format, suite registration and the formal layer); 9 acceptance-gate workflows pass on Windows, macOS and Linux; no panic/crash; SGP4 matches the reference implementation; startup < 2 s; 1,000 satellites × 7 days × 60 s SGP4 < 10 s (single 8-core machine); standards index and retrieval targets met, AI no-key/offline degradation reproducible, mathlib source/test/used_by complete, skills match CommandSpec, STK import reports per item and never writes back, leap-second policy boundary tests pass, English docs complete and human-reviewed, fonts and suite registration pass, formal layer `lake build` passes and 10–15 identities proved. Gate details in [roadmap.md](docs-roadmap.md#v010-core-system-acceptance-gates).
+Before publication, complete the applicable foundation/planning acceptance in the [project plan](project-plan.md), platform verification, migration/hostile-input/numerical checks, human English review and the signing/artifact checklist below. Historical V0.1.0 scope is a design baseline, not proof of release readiness from a current internal version number.
 
-The version has one source: the root workspace package version. `cargo xtask version` prints it, `cargo xtask version set X.Y.Z[-pre]` changes it and syncs the lockfile; app/CLI `--version` and the About window read the same field, and release builds embed commit (`STKCRAFT_BUILD_SHA`) and build date (`STKCRAFT_BUILD_DATE`). Never write another version in packaging scripts.
-
-File-format schema version is independent: `.stkcraft`'s `manifest.schemaVersion` is an integer, incremented only on format changes, with migration delivered in a MINOR. PATCH must not change schema; if it must, bump MINOR and provide migration/rollback notes.
-
-0.x compatibility: scenario files guarantee "new versions open old files" (migration failures produce diagnosable errors and never damage originals); CLI/control-channel/MCP changes are listed in release notes; V1.0.0 follows SemVer strictly. The `Target: Ansys STK 13.1.0 (2026 R1 baseline)` line is the document benchmark, not an STK version; STKCraft versions evolve independently.
-
-Changelog rules (ArtCraft, details in [versioning-and-changelog.md](../versioning-and-changelog.md)): **no committed CHANGELOG.md**. Release notes are generated from merged PRs plus the parity delta from `git diff v<prev> v<this> -- docs/parity-checklist.md`; the progress log uses RFC-0017 `docs/progress.d/` fragments. The changelog template is fixed as Features / Fixes / Performance / Docs / Parity delta / Known gaps / Security; hand-written or machine-translated release notes are forbidden, and unmeasured performance/accuracy must not be written as met.
+External release notes summarize verified CHANGELOG records, merged PRs and measured parity deltas with human review. Progress fragments are supplementary inputs. Unimplemented release automation remains a target. Never publish unreviewed translations or unmeasured accuracy/performance claims.
 
 ## Release artifacts table
 
@@ -239,7 +230,7 @@ The release manager executes in order; agents do not create `release` branches, 
 11. Suite registration: confirm launcher catalog entry, desktop entries and file types (`.stkcraft`/TLE/OEM/`.sc`) are correct; run `appstreamcli validate --no-net packaging/linux/io.stkcraft.app.metainfo.xml` and confirm AppStream id matches bundle id with 0 errors; fragments are in `packaging/` (fragment-level checks until wired); read-only discovery works; cross-app calls disabled (V0.2).
 12. Package-content check: confirm packages contain no CCSDS PDFs, SPICE kernel binaries, user data/index, model weights, font files or API keys; `SHA256SUMS.txt` covers release artifacts only.
 13. Keys and permissions: confirm signing secrets, `release` environment and branch rules, sonarcloud token; confirm CI and packaging environments have no DeepSeek API key.
-14. Release-notes draft: generated from merged PRs and `docs/progress.d/` fragments with parity delta; fixed template (Features/Fixes/Performance/Docs/Parity delta/Known gaps/Security); confirm no hand-written CHANGELOG.md and no machine translation.
+14. Release-notes draft: generated from merged PRs and `docs/progress.d/` fragments with parity delta; fixed template (Features/Fixes/Performance/Docs/Parity delta/Known gaps/Security); confirm a committed CHANGELOG.md for every internal iteration and no machine translation.
 15. Trigger build: fast-forward `main` to `release` and push, triggering the release workflow; record run id.
 16. Wait for all green: all jobs pass; check every `::warning::`; any "unsigned" warning means that platform must not be released.
 17. Verify macOS: download dmg, `spctl -a -vvv -t install` shows Notarized Developer ID; app opens without Gatekeeper; run acceptance-gate workflow 1 and verify standards import, AI no-key degradation, STK import sample, font fallback.
@@ -256,7 +247,7 @@ The release manager executes in order; agents do not create `release` branches, 
 Rollback triggers (any one): high install failure rate, startup crash, scenario data corruption, signing/notarization failure, systematic numerical errors in propagation/coordinates/access, wrong leap-second policy (23:59:60 after freeze or wrong offset), wrong formula source/test or skills inconsistent with commands, STK import writes back/corrupts user files, missing English docs or accidentally published machine translation, font licence/fallback errors, wrong suite registration, formal-proof status inconsistent with reality, licensing/compliance issues, AI key leakage or standards sent without consent, release package containing user data/kernels/standards library. After release, do not "patch over" the same version.
 
 - **Withdrawal**: the owner decides whether to mark a Release withdrawn or delete assets; published tags are never overwritten. Release notes remain with a withdrawal note pointing to the last usable version. Packages containing standards library/kernels/user data, AI key leakage, wrong kernel-manifest checksums, mathlib source errors or STK import write-back are handled as withdrawals and fixed first.
-- **Hotfix**: branch from `release`, bump PATCH (e.g. 0.1.1), run the full checklist (signing, notarization, install/uninstall verification equally mandatory), publish a new PATCH; a hotfix must not change file-format schema.
+- **Hotfix**: branch from `release`, bump PATCH (e.g. 0.1.1), run the full checklist (signing, notarization, install/uninstall verification equally mandatory), publish a new PATCH; schema-affecting hotfixes require migration/rollback notes and renewed acceptance.
 - **Roll back to previous version**: keep previous artifact links and SHA256; users download the older version from Releases; if the older version is also broken, follow hotfix flow; never "silently replace".
 - **Serious security issue**: follow [SECURITY.md](SECURITY.md); if needed, withdraw artifacts, announce, then fix; never hide impact scope.
 - **Rollback verification**: after withdrawal/hotfix, re-run affected acceptance workflows and performance baselines; write cause, affected versions and fix version into release notes and the stability group in [gaps.md](gaps.md).
@@ -266,6 +257,7 @@ Rollback triggers (any one): high install failure rate, startup crash, scenario 
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | minor | Added AppStream metainfo fragment (`packaging/linux/io.stkcraft.app.metainfo.xml`: id/name/summary/description/categories/urls/developer/provides/releases 0.1.0); releasing adds install paths, desktop/MIME/AppStream/WiX validation matrix, M16 wiring steps and known gaps |
 | 2026-11-08 | minor | Added desktop and file-type registration fragments (Linux desktop/MIME, macOS Info.plist, Windows WiX fragment; app id `io.stkcraft.app`, display name `STKCraft`, `.stkcraft`/`.tle`/`.oem`/`.sc`; no build, no signing) with validation and limits |
 | 2026-11-08 | minor | Added local unsigned packaging scripts in packaging/ (Windows portable zip, Linux tar.gz; version and SHA/date injection, dry-run, error handling); release artifact table adds usage notes |

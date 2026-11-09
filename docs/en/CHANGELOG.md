@@ -1,0 +1,90 @@
+# STKCraft changelog
+
+Every verified internal iteration is recorded here. Version components mean major product milestone / intermediate milestone / internal iteration. A record does not imply publication; formal releases require separate human acceptance. See [version policy](versioning-and-changelog.md) and the [Chinese record](../../CHANGELOG.md).
+
+Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
+
+## [0.1.6] - 2026-11-09
+
+### Changes
+
+- Establish the owner-approved [foundation-first project plan](project-plan.md): ownership, state contract, existing deviations, migration/retirement order and phased acceptance.
+- Define PATCH for each verified internal iteration, MINOR for intermediate acceptance and MAJOR for major acceptance. Separate internal increments from publication.
+- Implement `cargo xtask version bump patch|minor|major`, `version set` and bilingual `changelog --check`, integrated with the existing local CI entry; restore files on failed lock refresh.
+- Align repository and documentation policies, removing changelog prohibitions and bugfix-only PATCH restrictions; mark old progress/parity tables as design baselines requiring reassessment.
+- Accept Windows CRLF in generated mathlib documentation checks while continuing to reject actual catalog content drift.
+
+### Validation
+
+- Three regressions reproduced the old CLI's silent acceptance of invalid arguments before passing; tests cover increments, overflow, missing/duplicate/empty/drifting records, downgrade and lock rollback.
+- `cargo xtask ci`: 543 passed, 7 ignored; render/UI WASM checks and native GUI/CLI builds passed.
+- Actual CLI smoke checks accepted valid records and rejected invalid versions, reuse and unknown log options; key plan/policy/changelog link targets were verified.
+
+### Limitations
+
+- Planned migrations are not claimed complete. Ineffective layer checking, engine-to-AI inversion, incomplete state consolidation and absent WASM/parity/skills gates are tracked in P0/P1.
+- Tooling compares bilingual versions/dates; semantic review, platform acceptance and publication require separate verification.
+
+## [0.1.5] - 2026-11-09
+
+### Changes
+
+- Remove the directional sky from the galactic overview, clear exterior to black, use Sun color for the Solar System marker and group other-galaxy/Milky-Way-nebula names.
+- Source commit: `85c2b76`. Retrospective record, not a publication claim.
+
+### Validation
+
+- Historical delivery: 534 passed, 7 ignored in full checks; render/UI WASM, window and PNG verification passed. Individual historical checkouts were not rerun this iteration.
+
+## [0.1.4] - 2026-11-09
+
+### Changes
+
+- Replace generated galactic arms with local user `milky_way.png`, preserving the world plane and shared camera.
+- Source commit: `a91946d`. The texture remains local user data, outside repository and release bundles.
+
+### Validation
+
+- Historical delivery: 532 passed, 7 ignored in full checks; WASM, window and offscreen image verification passed. Retrospective entry, not an individual rerun.
+
+## [0.1.3] - 2026-11-09
+
+### Changes
+
+- Unify celestial navigation, mission epoch/host composition and depth-tested 3D rendering; GUI and native PNG share a rendering path.
+- Source commit: `1fb75e2`. Shared presentation does not mean all business-state production already resides in the engine.
+
+### Validation
+
+- Git confirms version and commit; original delivery records contain historical testing/visual checks. No individual checkout rerun or retrospective numerical/platform certification is claimed here.
+
+## [0.1.2] - 2026-11-08
+
+### Changes
+
+- Preserve and integrate scenario/satellite editors during Solar System browsing changes. Source commit: `10a4dd3`, retrospectively recorded.
+
+### Validation
+
+- `git show` confirms workspace version and commit content; original test results are not invented.
+
+## [0.1.1] - 2026-11-08
+
+### Changes
+
+- Scenario/satellite editing, recent projects and tool localization. Source commit: `d89b0da`, retrospectively recorded.
+
+### Validation
+
+- `git show` confirms workspace version and commit content; original test results are not invented.
+
+## [0.1.0] - 2026-11-08
+
+### Changes
+
+- Initial workspace and propagation/display/control vertical slice, followed by baseline development. Multiple commits shared this version; this does not establish acceptance of all targets.
+- Historical reference range: `dcd2c5b` through `5a9d5d6`. Baseline summary, not a released-tag claim.
+
+### Validation
+
+- Git confirms the version and implementation exist; full product acceptance and STK numerical parity were not remeasured for this retrospective record.

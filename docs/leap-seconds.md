@@ -1,8 +1,8 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft 闰秒政策（Leap Seconds）
 
-本文定义 STKCraft 的**唯一闰秒政策**：闰秒是随应用版本发布的**数据**，不是算法。第 28 届国际计量大会（CGPM）决定自 2027-05-20 起停止插入闰秒，并把 UTC 与 UT1 的最大允许偏差放宽到 3600 s；此后 UTC 不再出现 `23:59:60`，历史闰秒仍可解析。政策计入 V0.1.0 的 **M1（场景、时间与对象模型，63–87 agent-hours，estimated）**；V0.1.0 剩余 **1,260–1,950 agent-hours**。本文是设计基线：行为、错误码与测试矩阵都是 `target`，性能与工时是 `estimated`，没有一项是 `measured`；当前实现 0%。
+本文定义 STKCraft 的**唯一闰秒政策**：闰秒是随应用版本发布的**数据**，不是算法。第 28 届国际计量大会（CGPM）决定自 2027-05-20 起停止插入闰秒，并把 UTC 与 UT1 的最大允许偏差放宽到 3600 s；此后 UTC 不再出现 `23:59:60`，历史闰秒仍可解析。政策计入 V0.1.0 的 **M1（场景、时间与对象模型，63–87 agent-hours，estimated）**；V0.1.0 剩余 **1,260–1,950 agent-hours**。本文是设计基线：行为、错误码与测试矩阵都是 `target`，性能与工时是 `estimated`，没有一项是 `measured`；当前实现与剩余验收见[全局规划](project-plan.md)。
 
 相关文档：决策与替代方案见 [ADR 0006](adr/0006-leap-second-policy.md)；时间在架构中的位置、内部 TAI 表示与输入上限见 [architecture.md](architecture.md)；CCSDS 时间码与 NDM 时间标签见 [ccsds-parity.md](ccsds-parity.md)；文件清单里记录的闰秒表版本见 [file-format-parity.md](file-format-parity.md)；公式出处见 [mathlib.md](mathlib.md)；知识包与 AI 引用见 [knowledge-and-skills.md](knowledge-and-skills.md) 与 [ai.md](ai.md)；里程碑、缺口与大盘数字见 [roadmap.md](roadmap.md)、[gaps.md](gaps.md) 与 [../ROADMAP.md](../ROADMAP.md)。
 
@@ -293,5 +293,6 @@ UTC 的现代闰秒机制从 1972-01-01 起算：当日 `TAI − UTC = 10 s` 作
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 移除实现为零的过期表述；当前验收状态依全局规划 |
 | 2026-11-08 | major | 初版：时间标尺关系、1972 年以来 27 次闰秒表、CGPM-2026 决定（2027-05-20 冻结、UTC–UT1 ≤ 3600 s、机构为 CGPM）、版本化政策数据与冻结语义、解析/格式化规则与错误码、17 项测试矩阵与 GPS/TT/TDB 对照、对 CCSDS 时间码/ADM/TDM/LSK/EOP 的影响、AI 与知识包引用、不写定制算法的理由、量化目标与待核实边界 |
 | 2026-11-08 | minor | 补 CCSDS 301.0-B-4 字段层核对结论：ASCII A/B 允许闰秒秒值、二进制 CCS 正闰秒 `60` / 负闰秒 `58`；冻结后拒绝 `23:59:60` 为运行时政策而非标准字段改变 |

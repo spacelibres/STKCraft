@@ -1,13 +1,8 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft architecture (Architecture)
 
-This document describes the **V0.1.0 design baseline** for STKCraft, not implemented code. All code sizes (kLOC),
-performance numbers and accuracy figures here are `estimated` (design-phase estimates) or `target` (delivery
-targets); none is `measured`. Architecture decision boundaries and compliance rationale are in
-[ADR 0001](../adr/0001-clean-room-and-open-standards.md); the parity measurement method is in
-[target-app-parity.md](target-app-parity.md); the work list is in [gaps.md](gaps.md); milestones and
-delivery order are in [roadmap.md](docs-roadmap.md).
+This document retains the V0.1.0 architectural design contract. Runnable implementations now exist; it is not a claim that all design targets are delivered. The [project plan](project-plan.md) records inspected implementation boundaries, existing deviations and migration order. Sizes, performance and accuracy below remain historical estimated/target values until measured. ADR 0008 describes the implemented unified rendering path.
 
 This document pairs with the interface documents: control channel in [control-protocol.md](../control-protocol.md),
 command line in [cli.md](../cli.md), MCP in [mcp.md](../mcp.md), file formats in
@@ -54,7 +49,7 @@ adoption matrix are in [ccsds-standards.md](ccsds-standards.md) and [ccsds-parit
 
 ## Layers and crates
 
-V0.1.0 crate names and layers are fixed; `cargo xtask layers` enforces dependency direction. Total size is about
+V0.1.0 crate names and layers are fixed; dependency direction is the target contract; the current layers checker has omissions (project-plan G03/G04) and does not establish conformance. Total size is about
 **150–237 kLOC (estimated, excluding the formal layer)**.
 
 | Layer | Crate | Responsibility | V0.1.0 estimated size (kLOC, estimated) |
@@ -1078,7 +1073,7 @@ read-only viewing, with no import, indexing, key storage or network requests.
   builds all read it. Release flow: bump on main → push to the release branch → CI builds signed artifacts for all
   platforms → create/update a draft GitHub Release (named like `STKCraft v<version>`, RCs use `X.Y.Z-rc.N`), which a
   maintainer publishes.
-- **Changelog.** No hand-written CHANGELOG.md; release notes are generated from merged PRs plus the parity delta from
+- **Changelog.** Commit CHANGELOG.md for every verified internal iteration; release notes are generated from merged PRs plus the parity delta from
   `git diff v<prev> v<this> -- docs/parity-checklist.md`; the progress log uses `docs/progress.d/` fragments
   (RFC-0017). Hand-written or machine-translated release notes are forbidden.
 - **Artifacts and identifiers.** Artifact naming `<app>-<version>-<platform>-<arch>.<ext>` + `SHA256SUMS.txt`; app id
@@ -1162,8 +1157,7 @@ Design details are in [formal-methods.md](../formal-methods.md); decisions and a
   (STK `.sc` import gives a per-item fidelity report; `.stkcraft` round trips; every mathlib formula has source/test/
   use site; every object skill matches CommandSpec, AI can answer with citations); ⑧ time policy + bilingual docs +
   versioning/changelog + fonts/format + suite registration (tests before/after 2027-05-20, no `23:59:60`; English formal
-  docs complete and human-reviewed; release notes generated from merged PRs with parity delta, no hand-written
-  CHANGELOG.md; fonts from craft-fonts, no committed fonts, format checks pass; launcher catalog/desktop entries/file-type
+  docs complete and human-reviewed; release notes generated from merged PRs with parity delta, a committed CHANGELOG.md for every internal iteration; fonts from craft-fonts, no committed fonts, format checks pass; launcher catalog/desktop entries/file-type
   registration pass); ⑨ formal layer (`stkcraft-formal` passes `lake build` on pinned mathlib4; 10–15 core identities
   proved; core FormulaSpecs have a `lean` reference or explicit `unproved`; product binary contains no Lean runtime;
   release checklist records proof build results). V0.1.0 is released only when 9/9 pass on Windows/macOS/Linux; FreeBSD and
@@ -1197,7 +1191,7 @@ Design details are in [formal-methods.md](../formal-methods.md); decisions and a
   Revision history in sync, English human-reviewed; CI checks completeness only and does not treat machine translation as
   review.
 - **Versioning and changelog gate:** version comes only from the workspace Cargo.toml; release notes come from merged PRs +
-  parity delta; hand-written CHANGELOG.md or machine translation is forbidden.
+  parity delta; each internal iteration requires a committed CHANGELOG.md; unreviewed machine translation must not be published.
 - **Fonts and suite gate:** craft-fonts is an optional input and the repository has no font files; launcher catalog/desktop
   entries/file-type registration checks pass, and no other app is auto-installed or launched.
 - **Formal gate:** `cargo xtask lean` is a **pre-release owner-run** gate, not in shared CI (house rule 11; the mathlib4
@@ -1279,6 +1273,7 @@ about 60 / 540 ≈11%)**, **readiness about 30% (weighted 30.1)**, mainstream pr
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | minor | Added M17 formal layer (`stkcraft-formal`, Lean 4 + pinned mathlib4, not linked, not in runtime, owner-run `cargo xtask lean` before release); M0–M17, 9 acceptance gates; numbers updated to 1,260–1,950 / 3,840–5,890, numerics 35%, readiness 30.1 |
 | 2026-11-08 | minor | Added C18 time policy (CGPM-2026 leap-second freeze/table-driven) and C19 ArtCraft suite registration/integration; added the `suite` crate, bilingual documentation/version/font rules, M0–M17 and 9 acceptance gates; numbers updated to 1,260–1,950 / 3,840–5,890, 30.1/24/40 |
 | 2026-11-08 | minor | Scope update: added C15 mathlib, C16 knowledge/skills, C17 read-only STK project import; added `mathlib`/`knowledge` crates and data flow; that round's numbers were superseded by the fifth round |

@@ -18,7 +18,7 @@
   <img alt="Runs on macOS, Windows, Linux, FreeBSD and the web" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20BSD%20%C2%B7%20Web-14a3c7?style=flat-square">
   <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0b6f88?style=flat-square">
   <img alt="Agent-drivable over MCP" src="https://img.shields.io/badge/agents-MCP-14a3c7?style=flat-square">
-  <img alt="Status: design stage" src="https://img.shields.io/badge/status-design%20stage-f07a3a?style=flat-square">
+  <img alt="Status: foundation unification" src="https://img.shields.io/badge/status-foundation%20unification-f07a3a?style=flat-square">
 </p>
 
 <p align="center">
@@ -33,10 +33,7 @@
 </p>
 
 > [!IMPORTANT]
-> **This is a design plan, not working software.** The repository currently contains design-phase planning
-> documents; the first line of code starts at the [M0 skeleton](docs-roadmap.md#m0-skeleton-and-vertical-slice). Every capability
-> described here is a `target`; parity percentages are V0.1.0 delivery targets, not measured values — current
-> implementation is 0%.
+> **Runnable implementation exists; foundations are being unified.** Follow the [project plan](project-plan.md) before expanding features. The capability tables and percentages below retain historical design targets, not measured product completion. See the [changelog](CHANGELOG.md) for verified iterations; one implementation commit does not establish full release acceptance.
 >
 > **Documentation language:** the working documents are Simplified Chinese; filenames, status lines and
 > command/protocol/crate identifiers keep the English Craft-standard form. Document structure and section order
@@ -103,7 +100,7 @@ Astrogator, Coverage, RF and later modules remain for later versions. The full s
 | User standards library | import PDF/text/XML/KVN/JSON Schema; SHA-256, metadata, full-text index, provenance; local-first, read-only, sends nothing by default |
 | Large model (DeepSeek) | RAG Q&A (citing document id/version/hash), command suggestions requiring user confirmation; off by default, offline degradation |
 | Automation | command registry; local control channel (token authentication); CLI; MCP server (including skills/knowledge resources); headless computation |
-| Time and version compliance | CGPM-2026 leap-second freeze, table-driven, boundary tests; single version source + release branch + release notes generated from merged PRs (no hand-written CHANGELOG) |
+| Time and version compliance | CGPM-2026 leap-second freeze, table-driven, boundary tests; single version source + release branch + release notes generated from merged PRs (a committed CHANGELOG for every internal iteration) |
 | English formal documentation | Chinese working documents + `docs/en/` English mirror, human review before release, CI checks both sets |
 | Fonts and unified format | optional craft-fonts input (OFL, no committed fonts), sizes/monospaced digits/icons/brand colours, document and code format (rustfmt/clippy) |
 | ArtCraft suite | launcher catalog/desktop entries/file-type registration; read-only discovery and user-triggered cross-app calls (MCP/control channel), deepened in V0.2 |
@@ -194,7 +191,9 @@ Translation coverage: all public documents under `docs/` now have an English mir
 | [ccsds-parity.md](ccsds-parity.md) | CCSDS adoption matrix and conformance plan: NDM/ADM/TDM/CDM, time codes, tests and version correspondence |
 | [ccsds-standards.md](ccsds-standards.md) | local CCSDS standards-library index: 496 documents, 244 document numbers, SHA-256 checksums |
 | [leap-seconds.md](leap-seconds.md) | leap-second policy: CGPM-2026, 2027-05-20 freeze, table-driven behaviour and boundary tests |
-| [versioning-and-changelog.md](versioning-and-changelog.md) | ArtCraft version rules, release notes generated from merged PRs, no hand-written CHANGELOG |
+| [versioning-and-changelog.md](versioning-and-changelog.md) | Owner-defined iteration/intermediate/major versions, per-iteration changelogs and publication separation |
+| [project-plan.md](project-plan.md) | Foundation-first ownership, known deviations, migration/retirement sequence and acceptance |
+| [CHANGELOG.md](CHANGELOG.md) | Verified internal iteration history and explicit limits |
 | [documentation.md](documentation.md) | Chinese working documents + English formal documents and the translation/review flow |
 | [typography-and-style.md](typography-and-style.md) | craft-fonts, sizes/monospaced digits, icons/brand colours, unified document and code format |
 | [suite-integration.md](suite-integration.md) | ArtCraft suite integration: launcher catalog, cross-app MCP/control channels, security boundary |

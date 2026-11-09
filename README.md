@@ -15,7 +15,7 @@
   <img alt="Runs on macOS, Windows, Linux, FreeBSD and the web" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20BSD%20%C2%B7%20Web-14a3c7?style=flat-square">
   <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0b6f88?style=flat-square">
   <img alt="Agent-drivable over MCP" src="https://img.shields.io/badge/agents-MCP-14a3c7?style=flat-square">
-  <img alt="Status: design stage" src="https://img.shields.io/badge/status-design%20stage-f07a3a?style=flat-square">
+  <img alt="Status: foundation unification" src="https://img.shields.io/badge/status-foundation%20unification-f07a3a?style=flat-square">
 </p>
 
 <p align="center">
@@ -30,9 +30,7 @@
 </p>
 
 > [!IMPORTANT]
-> **这是设计规划书，不是已经能用的软件。** 仓库当前只包含设计阶段的规划文档；第一行代码从
-> [M0 骨架](docs/roadmap.md#m0-骨架与垂直切片)开始。文中所有能力都是 `target`（目标），
-> 对标百分比是 V0.1.0 交付目标而不是当前实测值——产品级实现仍在进行（M13 mathlib 18 条公式为 public，运行时代码持续交付）。
+> **已有可运行实现，目前先统一基础。** 按[全局规划](docs/project-plan.md)完成共同状态、属主、坐标与验收后，再扩展功能。下列能力表和百分比保留历史设计目标，不是当前实测完成率；已验证迭代见 [CHANGELOG](CHANGELOG.md)，实现提交不等于全产品发布验收。
 >
 > **文档语言：** 正文为简体中文；文件名、状态行、命令/协议/crate 标识符保持 Craft 标准的英文形式。
 > 文档结构与章节顺序遵循 [storytold](https://github.com/storytold) Craft 系列，英文规范术语在括号中保留。
@@ -79,7 +77,7 @@ V0.1.0 是**核心系统版本**：把"建场景—建对象—传播—访问�
 | 用户资料库 | 导入 PDF/文本/XML/KVN/JSON Schema；SHA-256、元数据、全文索引、provenance；local-first、只读、默认不外发 |
 | 大模型（DeepSeek） | RAG 问答（引用文档号/版本/哈希）、命令建议需用户确认；默认关闭、可离线降级 |
 | 自动化 | 命令注册表；本地控制通道（token 鉴权）；CLI；MCP server（含 skills/知识资源）；无头计算 |
-| 时间与版本合规 | CGPM-2026 闰秒冻结、表驱动、边界测试；版本唯一来源 + release 分支 + 合并 PR 生成 release notes（无手写 CHANGELOG） |
+| 时间与版本合规 | CGPM-2026 闰秒冻结、表驱动、边界测试；版本唯一来源 + release 分支 + 合并 PR 生成 release notes（每个内部迭代维护 CHANGELOG） |
 | 英文正式文档 | 中文工作文档 + `docs/en/` 英文镜像，发布前人工审校，CI 检查两套齐全 |
 | 字体与统一格式 | craft-fonts 可选输入（OFL，无字体入库）、字号/等宽数字/图标/品牌色、文档与代码格式（rustfmt/clippy） |
 | ArtCraft 套件 | launcher catalog/桌面入口/文件类型注册；只读发现与用户触发的跨应用调用（MCP/控制通道），V0.2 深化 |
@@ -163,7 +161,9 @@ L5  ui-egui                                  egui 壳（可替换）
 | [docs/ccsds-parity.md](docs/ccsds-parity.md) | CCSDS 采纳矩阵与一致性计划：NDM/ADM/TDM/CDM、时间码、测试与版本对应 |
 | [docs/ccsds-standards.md](docs/ccsds-standards.md) | 本地 CCSDS 规范库索引：496 份文档、244 个文档号、SHA-256 校验和 |
 | [docs/leap-seconds.md](docs/leap-seconds.md) | 闰秒政策：CGPM-2026、2027-05-20 冻结、表驱动与边界测试 |
-| [docs/versioning-and-changelog.md](docs/versioning-and-changelog.md) | ArtCraft 版本规则、release notes 由合并 PR 生成、无手写 CHANGELOG |
+| [docs/versioning-and-changelog.md](docs/versioning-and-changelog.md) | 用户确定的内部/中期/大版本规程，每轮 CHANGELOG 与独立发布流程 |
+| [docs/project-plan.md](docs/project-plan.md) | 基础优先的职责、已知偏差、迁移/淘汰顺序与验收 |
+| [CHANGELOG.md](CHANGELOG.md) | 已验证内部迭代记录与限制 |
 | [docs/documentation.md](docs/documentation.md) | 中文工作文档 + 英文正式文档（docs/en）与翻译审校流程 |
 | [docs/typography-and-style.md](docs/typography-and-style.md) | craft-fonts、字号/等宽数字、图标/品牌色、文档与代码统一格式 |
 | [docs/suite-integration.md](docs/suite-integration.md) | ArtCraft 套件互联：launcher catalog、跨应用 MCP/控制通道、安全边界 |

@@ -1,8 +1,8 @@
 # STKCraft gap list
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
-This file is the **complete list of known gaps** between STKCraft and **Ansys STK 13.1.0 (2026 R1 baseline)**, one gap per row, ordered by id and priority; it is also the work list: agents pick work from the top rows of each section, then check [top 20 priorities](#top-20-priorities). The project is in the design-planning phase with implementation at 0. V0.1.0 adds **the mathlib4/Lean 4 formal layer (two-layer mathematics: Rust numerical runtime + Lean proofs)** on top of the existing scope; all effort, accuracy and performance numbers are **estimated / target**.
+This file retains the 2026-11-08 gap design baseline with 218 stable identifiers. Runnable implementation now exists. Rows await evidence-based reassessment; open does not mean no code exists. Current priorities, known structural gaps and acceptance order are in the [project plan](project-plan.md). Percentages and effort totals below are historical target/estimated values, not measured current completion or remaining effort.
 
 ## How to read this list
 
@@ -292,7 +292,7 @@ Platform weight 3%, V0.1.0 target 60%: four desktop platforms runnable, Web view
 
 ## Ecosystem and automation
 
-Ecosystem/automation weight 5%, V0.1.0 target 55%: commands/channels/CLI/MCP, kernel download, standards/AI command groups, single version source, release notes (PR-generated + parity delta, no hand-written CHANGELOG.md), launcher suite registration; V0.2 cross-app calls, shared store, release automation. See [versioning-and-changelog.md](../versioning-and-changelog.md) and [suite-integration.md](../suite-integration.md).
+Ecosystem/automation weight 5%, V0.1.0 target 55%: commands/channels/CLI/MCP, kernel download, standards/AI command groups, single version source, release notes (PR-generated + parity delta, a committed CHANGELOG.md for every internal iteration), launcher suite registration; V0.2 cross-app calls, shared store, release automation. See [versioning-and-changelog.md](../versioning-and-changelog.md) and [suite-integration.md](../suite-integration.md).
 
 | ID | Gap | Impact | Basis/evidence | Effort | Target | Status |
 |---|---|---|---|---|---|---|
@@ -300,7 +300,7 @@ Ecosystem/automation weight 5%, V0.1.0 target 55%: commands/channels/CLI/MCP, ke
 | E11 | No NAIF kernel download/validation/licence-manifest flow (SHA-256, attribution, version pin; binaries not in the main repo) | kernel sources untraceable; licence risk | NAIF kernel rules; [file-format-parity.md](file-format-parity.md#naifspice-kernel-matrix); V0.1.0 | 4–7 | V0.1.0 | planned |
 | E12 | AI/standards command groups not wired into the unified command table and CLI/MCP (import, index, Q&A, consent) | automation channels lack new capability; four entries inconsistent | [standards-library.md](../standards-library.md), [ai.md](../ai.md); V0.1.0 | 8–12 | V0.1.0 | planned |
 | E13 | No single-version-source flow (workspace root `[workspace.package] version`; xtask version/set; About/--version/release all read it) | version drift; releases non-reproducible | [versioning-and-changelog.md](../versioning-and-changelog.md); V0.1.0 | 7–11 | V0.1.0 | open |
-| E14 | No release-notes generation (merged PRs + `git diff v<prev> v<this> -- docs/parity-checklist.md` parity delta; no hand-written CHANGELOG.md) | release notes hand-written/machine-translated, unauditable | [versioning-and-changelog.md](../versioning-and-changelog.md); V0.1.0 | 5–11 | V0.1.0 | open |
+| E14 | No release-notes generation (merged PRs + `git diff v<prev> v<this> -- docs/parity-checklist.md` parity delta; a committed CHANGELOG.md for every internal iteration) | release notes hand-written/machine-translated, unauditable | [versioning-and-changelog.md](../versioning-and-changelog.md); V0.1.0 | 5–11 | V0.1.0 | open |
 | E15 | No ArtCraft launcher suite registration (catalog id/display name/brand colour/repo/bundle/former ids, desktop entries, file-type registration; V0.1.0 registration and read-only discovery) | STKCraft absent from the suite catalog; can't launch/associate from launcher | [suite-integration.md](../suite-integration.md); V0.1.0 | 8–12 | V0.1.0 | open |
 | E2 | No scripting language/batch scripts (`.script`-style flows) | repetitive flows manual | [cli.md](../cli.md); V0.2.0 | 12–20 | V0.2.0 | planned |
 | E8 | Limited MCP tool/resource coverage (7 tools, scenario-tree resource) | limited agent driving | [mcp.md](../mcp.md); V0.2.0 | 6–10 | V0.2.0 | planned |
@@ -429,5 +429,6 @@ After verification, update affected rows, statuses and [Revision history](#revis
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | minor | Review revision (sixth round): added mathlib4/Lean 4 formal-layer gaps ML12–ML18 (`stkcraft-formal` Lean 4 package + pinned mathlib4, 10–15 core-identity proofs, FormulaSpec lean/proofStatus, `cargo xtask lean` pre-release owner-run gate, Lean build/cache management, upgrade maintenance, proof-status display and honest boundary); numerical dimension target 35%; V0.1.0 rows 1,260–1,950, full 3,840–5,890; 218 rows |
 | 2026-11-08 | minor | Fifth round: leap-second freeze policy, English formal docs, version/changelog, fonts/typography, ArtCraft suite integration; 211 rows (old effort definitions obsolete) |

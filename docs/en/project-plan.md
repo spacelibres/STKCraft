@@ -1,0 +1,101 @@
+# STKCraft project unification plan
+
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** owner-approved foundation-first sequence
+
+This plan follows repository code, the Cargo dependency graph and git history inspected on 2026-11-09. The owner approved unifying foundations before expanding features. It supersedes claims that implementation is zero, that completing M0–M17 implies release readiness, and that feature counts alone should advance intermediate versions. Existing targets, gap identifiers and historical records remain traceable. Percentages, performance and accuracy without new measurements remain `unverified`.
+
+## 1. Product boundary and tradeoffs
+
+The product connects celestial navigation, satellite/spacecraft modelling, orbit design, analysis and planning in one mission system. The Milky Way, Solar System, planets and natural satellites share a navigation hierarchy. Catalog membership does not imply usable gravitational parameters, attitude or mission ephemerides.
+
+| Keep | Consolidate or migrate | Retire or defer |
+|---|---|---|
+| Existing Rust mathematics, time, frame, propagation and access implementations with independent reference tests | Distinct celestial identity, dynamical host, coordinate origin and viewing focus, queried consistently | Per-view positions, propagation fallbacks and host decisions |
+| `ephem::universe` hierarchy and `render::universe` GPU pipeline | Engine-owned mission states at one epoch, consumed by rendering, reporting and access | New callers of legacy software 3D APIs; remove legacy 3D after preserving its 2D consumers |
+| Native/WASM, CLI/control/MCP, read-only STK/CCSDS/SPICE inputs | Generate UI/knowledge/interface descriptions from commands; preserve backward-read migrations | Scenario edits bypassing commands; treating schematic galaxy artwork as dynamics |
+| Local user `milky_way.png`, black galactic exterior and Sun-colored marker | Explicit provenance and accuracy for schematic display versus physical states | Fabricated ephemerides and name lists presented as positioned objects |
+| AI off by default, read-only libraries, confirmation for suggested commands | Service interfaces between optional AI implementations and the engine | Expanding AI, Coverage, RF/Radar, EOIR or OD before foundation acceptance |
+
+Inner/outer Solar System are camera-range presets or catalog groups, never separate systems, physical states or propagation rules. Galactic navigation remains explicitly schematic when measured states are unavailable; near-Earth states do not acquire light-year translations.
+
+## 2. Confirmed problems and evidence
+
+This is a repository structure and documentation consistency audit, not numerical certification of every algorithm.
+
+| ID | Source evidence | Decision |
+|---|---|---|
+| G01 | Original `version()` in `xtask/src/main.rs` only printed; invalid set/bump succeeded | Implement real increments and changelog checks this iteration, with regressions first reproducing the old behavior |
+| G02 | Root roadmap says complete, gaps say implementation zero, English statements differ | Correct current phase; retain historical rows for evidence-based reassessment, without inventing 218 closed gaps |
+| G03 | `layers` reads `math/Cargo.toml` instead of `crates/math`; its registry omits crates | `layers: ok` does not establish architectural conformance; fix graph checking and add counterexamples in P0 |
+| G04 | Cargo graph has L3 engine depending on L4 ai; engine imports HttpProvider implementations | Extract service ports and assemble above the engine; do not renumber layers to hide the inversion |
+| G05 | `Engine::scene_states` primarily supplies kernel overrides; `WorldSnapshot::build` still calls Scenario propagation and rebases/falls back | Shared display exists, shared business-state service is incomplete; consolidate in P1 |
+| G06 | Body, BodyId, BodyCatalog, UniverseNode and three-value scenario::CentralBody coexist; ObjectState also has parent_body | Distinguish compatibility enums, stable identities, navigation nodes and physical capabilities; replace implicit conversions gradually |
+| G07 | Legacy render root approximately 3,708 lines, engine root 4,989, UI root 6,539 | Split responsibilities and migrate consumers; line counts are an inspection snapshot, not a quality score or justification for wholesale rewriting |
+| G08 | CI does not invoke WASM/parity/skills; those commands return unavailable; docs mostly checks file presence | Green means only executed checks passed; implement real gates in P0, retaining explicit unavailable results |
+| G09 | Version policy prohibits CHANGELOG while mathlib/knowledge require it | Commit version and bilingual changelog for every verified internal iteration; publication approval stays separate |
+
+## 3. Module ownership
+
+This is the intended dependency contract; G03/G04 identify existing departures.
+
+| Layer | Crates and interfaces | Keep and adjust |
+|---|---|---|
+| L0 | math: algebra; time: TAI/calendar; frames: transformations | Preserve algorithms/reference vectors; callers do not implement alternate physical rotations or calendars |
+| L0 | ephem: identity, physical parameters, ephemeris/attitude, quality/source; astro: host-relative propagation | Separate catalog, capability and states; explicit epoch/frame/origin/km/km/s; unavailable is an error/state |
+| L0 | mathlib: sourced/tested/used formula registry | Retain registry and Lean references; internal increments do not imply new accuracy or proofs |
+| L1 | scenario: persistent mission objects/hosts/units/settings; access: constraints and intervals | Separate compatibility mappings from runtime identity; access consumes common state queries |
+| L2 | render: camera/LOD/grid/depth/picking/primitives; report: result formatting | Move business propagation/fallback out of rendering; GUI and PNG share states, primitives and labels |
+| L2 | knowledge: generated read-only command/schema/formula/document pack | No parallel handwritten capability catalog; executable drift checks |
+| L3 | formats: bounded boundary parsing; standards: local read-only material/provenance; engine: commands/session orchestration | Separate command domains and state services; test migrations independently from algorithms; remove upper-layer provider dependencies |
+| L4 | automation: protocol adapters; ai: optional retrieval/inference/providers; suite capabilities retain their boundary | Assemble services above the engine; do not bypass command confirmation or launch other applications automatically |
+| L5 / apps | ui-egui: interaction/presentation; stkcraft/stkcraft-cli: composition roots | Scenario changes through commands; no entry-point-specific mission algorithms |
+| Tooling | xtask/formal/packaging | Separate from mission runtime; accurately label Lean/signing/device checks as owner-run |
+
+## 4. Common state contract
+
+The P1 service is a target design, not a completed migration. Each state must identify object, dynamical host, absolute TAI epoch, frame, origin, position/velocity, units, source and quality. Structural nodes do not automatically acquire mass, inertia or a propagator.
+
+Order: read scenario, resolve epoch/host, choose explicit kernel/analytic/propagation source, transform through frames, emit mission state, then consume it in rendering/access/reports. Cache keys include object, epoch, model parameters, kernel version, EOP and frame/origin, rather than only object name or camera scale.
+
+- Changing focus does not change mission host, units or saved orbit.
+- Missing selected kernel states stay unavailable rather than silently switching propagators.
+- Preserve inertial/body-fixed labels and transform once; origin translation and axis rotation are distinct.
+- Surface objects inherit body attitude; sensors inherit parent states; natural satellites and spacecraft share host semantics.
+- Reject analyses with unsupported physical capability instead of substituting zero coordinates, default mass or image scale.
+
+## 5. Dependency order and acceptance
+
+Break each row into verified internal iterations, each with PATCH and changelog. Intermediate-version acceptance depends on evidence rather than commit counts.
+
+| Phase | Scope | Acceptance | Blocks |
+|---|---|---|---|
+| P0a governance, this iteration | versioning tool, policies, changelogs, entry documents, this plan | Real version mutation; regressions for missing records, bad arguments, downgrade, overflow and failed lock refresh; bilingual version/date agreement; consistent current-state statements | All subsequent commits |
+| P0b executable gates and dependency inversion | xtask, engine/AI assembly, workspace manifests | Complete workspace/target/build/dev graph checking with failing reverse-dependency fixtures; no engine dependency on L4 provider implementations; real WASM/skills/parity checks or explicit unavailable gates | P1 and intermediate-version review |
+| P1a identity and host | ephem catalogs/bodies/universe, scenario, format migrations | Unique IDs, acyclic hierarchy, separate host/focus/origin; old projects retain states and hosts; unsupported capability rejected | P1b, multibody spacecraft missions |
+| P1b state service | engine state entry, scenario propagation, WorldSnapshot, access/report | Same object/TAI/frame/origin gives matching inputs in CLI/control/GUI/PNG/reports/access; independent tests for kernels, fallback policy and moon host chains | P2 and planning |
+| P2 command/display consolidation | engine domains, UI panels, knowledge pack, legacy consumers | Same commands agree across interfaces; retain 2D before removing old 3D production calls; navigation never changes mission data; actual GPU/PNG verification | Stable external workflows |
+| P3 satellite/spacecraft planning loop | initial conditions, mission segments, maneuvers, constraints, persistence/replay/reporting | Reproducible modelling-to-propagation-to-constraints-to-display-to-reopen/export loop; reference scenarios before additional models | Next feature scope |
+| P4 expansion | Coverage/Calculation Objects, deeper Astrogator, RF/Radar, EOIR, OD | Separate design, data contract and public-reference acceptance per capability; owner prioritizes | No advance promises of versions or completion percentages |
+
+Numerical gates use public vectors or independent calculations. GUI gates inspect real images. File gates cover hostile input and migrations. Automation gates compare entry points. Local CI does not replace cross-platform, accuracy, signing or release acceptance.
+
+## 6. Documentation sources of truth
+
+| Source | Purpose | Update rule |
+|---|---|---|
+| Root Cargo.toml | Current product version | Tool-controlled; crates inherit, Cargo updates lock |
+| CHANGELOG.md and docs/en/CHANGELOG.md | Per-iteration changes, validation and limits | Same commit as code/version; label retrospective records |
+| ROADMAP.md and this plan | Phase, dependency order, decisions and acceptance | Evidence-based, not inferred from checked-off historical tasks |
+| architecture and ADRs | Contracts, known deviations and rationale | Distinguish proposed, implemented and verified; avoid duplicated policy |
+| gaps and parity documents | Stable gap IDs and evidence | Original 218 rows await reassessment; completion requires references, never bulk done |
+| Commands/schema/mathlib/knowledge | Capability and interface definitions | Generate from code rather than parallel handwritten catalogs |
+| progress.d | Parallel progress inputs | Not a substitute for changelogs; unavailable joiners are not described as working |
+| releasing | Publication, signing, artifacts and human approval | Internal PATCH creates no tag/Release; human-reviewed external notes summarize verified records |
+
+Chinese and English retain the same states, limitations and dates. Current docs checking proves counterpart presence, not semantic or numerical review. See [versioning-and-changelog.md](versioning-and-changelog.md).
+
+## Revision history
+
+| Date | Change | Summary |
+|---|---|---|
+| 2026-11-09 | major | Owner-approved foundation-first order, repository evidence, ownership, retirement sequence and acceptance; per-iteration changelog governance |

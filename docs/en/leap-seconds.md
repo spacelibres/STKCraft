@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft leap-second policy (Leap Seconds)
 
@@ -9,7 +9,7 @@ deviation to 3600 s; from then on UTC no longer has `23:59:60`, while historical
 parse. The policy is part of V0.1.0 **M1 (scenario, time and object model, 63–87 agent-hours,
 estimated)**; V0.1.0 remaining work is **1,260–1,950 agent-hours**. This document is a design baseline:
 behaviour, error codes and the test matrix are `target`, performance and effort are `estimated`, and
-nothing is `measured`; current implementation is 0%.
+the following acceptance claims require recorded evidence; current implementation and acceptance are tracked in the [project plan](project-plan.md).
 
 Related documents: the decision and alternatives are in [ADR 0006](../adr/0006-leap-second-policy.md);
 time's place in the architecture, internal TAI representation and input limits are in
@@ -243,7 +243,7 @@ branches. CCSDS time codes, ADM/TDM time tags and user input share the same rule
 ## Test matrix
 
 All cases run in CI (the time-system suite under `cargo test`) and are labelled **target**: they will be
-executed item by item at V0.1.0 delivery with evidence; current implementation is 0%, not measured.
+executed item by item at V0.1.0 delivery with evidence; implementation exists, while product-level acceptance requires recorded evidence.
 
 | # | Case | Expectation | Expected result |
 |---:|---|---|---|
@@ -457,5 +457,6 @@ settled:
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Remove obsolete zero-implementation claims; current acceptance follows the project plan |
 | 2026-11-08 | major | Initial version: time-scale relationships, 27 leap seconds since 1972, the CGPM-2026 decision (2027-05-20 freeze, UTC–UT1 ≤ 3600 s, CGPM as the body), versioned policy data and freeze semantics, parse/format rules and error codes, 17-item test matrix and GPS/TT/TDB comparison, impact on CCSDS time codes/ADM/TDM/LSK/EOP, AI and knowledge-pack citations, reasons for not writing a custom algorithm, quantitative targets and open boundaries |
 | 2026-11-08 | minor | Added the CCSDS 301.0-B-4 field-level check: ASCII A/B allows leap-second values, binary CCS positive `60` / negative `58`; rejecting `23:59:60` after the freeze is a runtime policy, not a change to the standard's field range |

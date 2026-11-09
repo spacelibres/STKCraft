@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft 数学公式库（mathlib）
 
@@ -63,7 +63,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 | `crates/mathlib/tests/vectors/` | 测试向量数据与来源说明，每份向量有出处与许可记录 | 手写 + 公开数据 |
 | `crates/mathlib/tests/` | 公式测试、属性测试、容差断言 | 手写 |
 | `formal/` | Lean 4 形式化包（`stkcraft-formal`），pinned mathlib4 | 手写证明，不计入产品 kLOC |
-| `crates/mathlib/` 版本记录 | 版本、公式新增/弃用、行为变化由 release notes 生成（无手写 CHANGELOG.md） | 生成 |
+| `crates/mathlib/` 版本记录 | 版本、公式新增/弃用、行为变化记录在内部迭代 CHANGELOG.md | 每轮维护 |
 | `docs/mathlib.md` | 本文；公式目录区块由 `cargo xtask mathlib --write-docs` 生成 | 混合 |
 | `knowledge/mathlib/` | 生成的知识包注册表（见 [knowledge-and-skills.md](knowledge-and-skills.md)） | 生成 |
 
@@ -381,5 +381,6 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | major | 初版：mathlib 公共库定位、FormulaSpec 字段表与完整示例、八个域的示例公式目录（全部示例，待实现）、出处规范与不复制原文边界、`cargo xtask mathlib` 门禁（ML-01–ML-12）、报告/UI 出处显示、知识包与 AI 引用接口、版本与发布/提升策略 |
 | 2026-11-08 | major | 采用 mathlib4/Lean 4 形式化层：运行时库更名 `stkcraft-mathlib`、FormulaSpec 增 `lean`/`proofStatus`、新增形式化字段说明与 M17、数字更新为 1,260–1,950 / 3,840–5,890、数值 35% |

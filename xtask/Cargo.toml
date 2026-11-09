@@ -15,3 +15,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 stkcraft-ai.workspace = true
+chrono.workspace = true
+semver.workspace = true
+toml_edit.workspace = true

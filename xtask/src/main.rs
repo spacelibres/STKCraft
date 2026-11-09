@@ -1,8 +1,12 @@
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use stkcraft_ai::Message;
+
+mod versioning;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -30,7 +34,11 @@ fn main() {
 fn run() -> Result<()> {
     let command = std::env::args().nth(1).unwrap_or_else(|| "help".to_string());
     let args: Vec<String> = std::env::args().skip(2).collect();
-    match command.as_str() {
+    dispatch(&command, &args)
+}
+
+fn dispatch(command: &str, args: &[String]) -> Result<()> {
+    match command {
         "ci" => {
             fmt_check()?;
             clippy()?;
@@ -39,6 +47,7 @@ fn run() -> Result<()> {
             docs()?;
             layers()?;
             assets()?;
+            versioning::check(&repo_root())?;
             println!("xtask ci: ok");
             Ok(())
         }
@@ -47,18 +56,23 @@ fn run() -> Result<()> {
         "test" => test(),
         "layers" => layers(),
         "assets" => assets(),
-        "version" => version(),
-        "knowledge" => {
-            let args: Vec<String> = std::env::args().skip(2).collect();
-            knowledge(&args)
+        "version" => versioning::run(&repo_root(), args),
+        "changelog" => {
+            if !args.is_empty() && args != ["--check"] {
+                return Err("usage: cargo xtask changelog [--check]".into());
+            }
+            versioning::check(&repo_root())
         }
-        "i18n" => i18n(&args),
-        "mathlib" => mathlib(&args),
+        "knowledge" => knowledge(args),
+        "i18n" => i18n(args),
+        "mathlib" => mathlib(args),
         "docs" => docs(),
         "lean" => lean(),
         "parity" | "wasm" | "skills" => Err(format!("{command} is not available yet (planned)")),
         _ => {
-            println!("xtask ci|fmt|clippy|test|layers|assets|version|mathlib [--check|--write-docs]|i18n [de es fr ja ko ru ...]");
+            println!(
+                "xtask ci|fmt|clippy|test|layers|assets|version [bump patch|minor|major|set X.Y.Z[-rc.N]]|changelog [--check]|mathlib [--check|--write-docs]|i18n [de es fr ja ko ru ...]"
+            );
             Ok(())
         }
     }
@@ -124,6 +138,7 @@ fn docs() -> Result<()> {
         ("ROADMAP.md", "docs/en/ROADMAP.md"),
         ("AGENTS.md", "docs/en/AGENTS.md"),
         ("SECURITY.md", "docs/en/SECURITY.md"),
+        ("CHANGELOG.md", "docs/en/CHANGELOG.md"),
     ];
     for (source, english) in root_pairs {
         if root.join(source).is_file() {
@@ -259,27 +274,6 @@ fn mathlib(args: &[String]) -> Result<()> {
         .status()
         .map_err(|error| format!("cannot run mathlib gate: {error}"))?;
     if status.success() { Ok(()) } else { Err("mathlib gate failed".to_string()) }
-}
-
-fn version() -> Result<()> {
-    let text = fs::read_to_string(repo_root().join("Cargo.toml")).map_err(|e| e.to_string())?;
-    let mut in_package = false;
-    for line in text.lines() {
-        if line.trim() == "[workspace.package]" {
-            in_package = true;
-            continue;
-        }
-        if in_package && line.starts_with('[') {
-            break;
-        }
-        if in_package {
-            if let Some(value) = line.strip_prefix("version = ") {
-                println!("{}", value.trim().trim_matches('"'));
-                return Ok(());
-            }
-        }
-    }
-    Err("workspace version not found".to_string())
 }
 
 /// Fill missing rows in the UI language catalogs using DeepSeek. English strings in en.tsv are the
@@ -420,6 +414,28 @@ fn parse_translations(reply: &str, expected: usize) -> Vec<Option<String>> {
         }
     }
     translations
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    // Exercise the actual dispatcher without an integration-test binary target:
+    // Cargo would relink the running xtask.exe on Windows during workspace tests.
+    #[test]
+    fn invalid_version_set_is_rejected_instead_of_silently_printing_the_version() {
+        assert!(dispatch("version", &["set".into(), "not-a-version".into()]).is_err());
+    }
+
+    #[test]
+    fn invalid_bump_level_is_rejected() {
+        assert!(dispatch("version", &["bump".into(), "unexpected".into()]).is_err());
+    }
+
+    #[test]
+    fn changelog_check_rejects_unknown_options() {
+        assert!(dispatch("changelog", &["--invalid".into()]).is_err());
+    }
 }
 
 #[cfg(test)]

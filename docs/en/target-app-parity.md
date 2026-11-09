@@ -1,10 +1,10 @@
 # Target-app parity: STKCraft vs Ansys STK 13.1.0
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 This document is the authoritative parity assessment: how far STK still is from STKCraft, where V0.1.0 lands, how the numbers are measured, and how many agent-hours remain. [ROADMAP.md](ROADMAP.md) is the summary, [gaps.md](gaps.md) the work list; deep checklists are in [parity-checklist.md](parity-checklist.md), [ui-parity.md](ui-parity.md), [file-format-parity.md](file-format-parity.md), [hardware-parity.md](hardware-parity.md), [localization-parity.md](localization-parity.md); milestones are in [roadmap.md](docs-roadmap.md).
 
-**Current implementation is 0.** The repository is in the design-planning phase: no binary, command registry or renderer. Therefore, except for the "current implementation" row, no score is `measured` — every percentage is `target` (V0.1.0 delivery target) or `estimated` (calculated from the weights and discounts here). `measured` appears only in "Goals and measurement methods", which states how targets become measurements after delivery and how CI and owner-run oracles divide the work.
+**Implementation exists; current parity is unverified.** The repository has native/CLI entry points, commands and renderers. This assessment retains the 2026-11-08 target/estimated baseline; no current score or remaining-effort estimate has been remeasured. Follow the [project plan](project-plan.md) for foundation acceptance, then replace individual targets with evidence rather than inferring completion from implementation or test counts.
 
 This page answers three questions that cannot replace one another:
 
@@ -346,6 +346,7 @@ Conversely, what may be claimed (and only as target): the object model and workf
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | major | Sixth-round scope update: added C19 formal layer (Lean 4 + pinned mathlib4, `stkcraft-formal`, 10–15 core identities, FormulaSpec `lean`/`proofStatus`, `cargo xtask lean` owner-run release gate, not linked/bundled); numerical dimension 33%→35%, readiness 29.87→30.11 (≈30%), V0.1.0 1,260–1,950, full 3,840–5,890; M17 60–100, raw 1,810–2,780, V0.2 ladder includes formal expansion; capability boundaries add proof scope/runtime/CI rows |
 | 2026-11-08 | major | Fifth-round scope update: added leap-second policy (CGPM-2026, 2027-05-20 freeze, data-table driven, no custom algorithm), English formal docs (M15), version/font/format and ArtCraft suite registration (M16); Headline becomes readiness ≈30% (29.87), mainstream ≈24% (24.50), essentials ≈40% (40.07), V0.1.0 1,260–1,950, full 3,840–5,890; ten dimensions: numerics 33, UI 23, ecosystem 55; M1 adds leap-second policy 63–87; raw effort 1,720–2,640; ladder V0.2 480–680; capability boundaries add leap-second/English docs/suite rows |
 | 2026-11-08 | major | Fourth-round scope update: V0.1.0 adds C15 project format (read-only STK `.sc` import + fidelity report, `.stkcraft` hardening), C16 mathlib, C17 knowledge + object skills; those numbers were superseded by the fifth round (C18 time policy, C19 suite, English docs, version/font/format) |

@@ -1,27 +1,18 @@
 # 发布 STKCraft（releasing）
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
-本文件描述 STKCraft 的版本号策略、发布产物、签名与公证、CI 工作流、发布说明、发布检查表与回滚流程。CI 全部调用 `storytold/craft-common-actions`，本仓库不新增自有 job（见 [AGENTS.md](../AGENTS.md)）。设计阶段没有 GitHub Release、没有 `release` 分支、没有签名密钥、没有构建产物；本文所有流程是 V0.1.0 的目标流程，其中密钥与账号由 owner 提供。CCSDS 规范库与 SPICE 内核数据的许可与分发规则见 [ccsds-parity.md](ccsds-parity.md)、[ADR-0002](adr/0002-ccsds-first-and-spice-kernels.md)。
+本文保留正式发布、产物、签名和回滚的目标合同。本地打包脚本已经存在，但这不证明共享发布自动化与跨平台验收已完成。内部迭代规则以[版本文档](versioning-and-changelog.md)为准，实施顺序见[全局规划](project-plan.md)。发布仍须明确人工批准。
 
 ## 版本号策略
 
-采用 SemVer（语义化版本）的 0.x 形式：`MAJOR.MINOR.PATCH`，预发布加 `-rc.N`。
+唯一规则源是[版本控制与变更记录](versioning-and-changelog.md)。按用户 2026-11-09 的决定，PATCH 用于每个已验证内部迭代，MINOR 用于已验收中期里程碑，MAJOR 用于已验收大版本；高位递增时低位归零。每轮提交双语 CHANGELOG、代码和版本，内部迭代不会自动发布。
 
-- `MAJOR` 固定为 0，表示 CLI、控制通道、MCP 工具与文件格式尚未冻结；V1.0.0 才承诺稳定接口。
-- `MINOR`：功能版本（0.1 → 0.2 → …），可以包含不向后兼容的接口变更；每次 MINOR 必须写升级注意。
-- `PATCH`：缺陷修复与安全修复，不改变接口与文件格式。
-- 预发布：`0.1.0-rc.1` 形式，仅供验证，不承诺文件格式兼容；发布时标记为 pre-release。
+使用 `cargo xtask version bump patch|minor|major`，明确候选版本用 `version set X.Y.Z-rc.N`。工具先检查两份目标记录，再离线刷新 Cargo.lock，失败恢复。产品版本、文件 schema 和构建元数据独立；格式/接口变化无论发生在 PATCH 还是 MINOR，都必须明确记录影响并提供迁移测试。
 
-**V0.1.0 的定义**：核心系统 C1–C14 交付（含 CCSDS 全族、NAIF/SPICE 内核、用户资料库、DeepSeek、mathlib、knowledge/skills、STK `.sc` 只读导入、时间政策、英文正式文档、版本/字体/格式、套件注册与形式化层）；9 条验收门工作流在 Windows、macOS、Linux 全部通过；无 panic/崩溃；SGP4 与参考实现一致性测试通过；启动 < 2 s；1,000 颗卫星 × 7 天 × 60 s 步长 SGP4 传播 < 10 s（单机 8 核）；资料库索引与检索达标、AI 无 key/离线降级可复现、mathlib 出处/测试/used_by 完整、skills 与 CommandSpec 一致、STK 导入逐项报告且不写回、闰秒政策边界测试通过、英文文档完整且人工审校、字体与套件注册通过、形式化层 `lake build` 通过且 10–15 个恒等式 proved。验收门细节见 [roadmap.md](roadmap.md#v010-核心系统验收门)。
+正式发布前完成[全局规划](project-plan.md)中相应的基础/规划验收、平台验证、迁移/敌对输入/数值测试、英文人工审校以及下列签名与产物检查。旧 V0.1.0 范围保留为设计基线，不能从当前内部版本号推导发布就绪。
 
-版本号只有一个来源：根 workspace 的包版本字段。`cargo xtask version` 打印当前版本，`cargo xtask version set X.Y.Z[-pre]` 修改并同步锁文件；应用与 CLI 的 `--version`、About 窗口都读同一字段，并在发布构建中嵌入 commit（`STKCRAFT_BUILD_SHA`）与构建日期（`STKCRAFT_BUILD_DATE`）。不在打包脚本里另写版本号。
-
-文件格式的 schema 版本独立于产品版本：`.stkcraft` 的 `manifest.schemaVersion` 是整数，只有格式变化才递增，迁移随 MINOR 交付。产品 PATCH 不得改变 schema；确需改变时升 MINOR 并提供迁移与回退说明。
-
-0.x 期间的兼容承诺：场景文件保证"新版本能打开旧版本文件"（迁移失败要给出可诊断错误，不损坏原文件）；CLI、控制通道、MCP 的接口变更在发布说明中列出；V1.0.0 后按 SemVer 严格执行。文档中的 `Target: Ansys STK 13.1.0（2026 R1 基线）` 是文档对标基线，不是 STK 版本号；STKCraft 的版本独立演进。
-
-变更记录规则（ArtCraft 口径，详见 [versioning-and-changelog.md](versioning-and-changelog.md)）：**没有提交到仓库的 CHANGELOG.md**。release notes 由合并的 PR 生成，再附 `git diff v<prev> v<this> -- docs/parity-checklist.md` 的 parity delta；进度日志用 RFC-0017 的 `docs/progress.d/` 片段。changelog 模板固定为 Features / Fixes / Performance / Docs / Parity delta / Known gaps / Security；禁止手写或机器直译发布说明，未实测的性能与精度不得写成已达标。
+对外 release notes 从已验证 CHANGELOG、合并 PR 和实测 parity delta 整理并人工审校；进度片段只作补充。未实现的发布自动化继续作为 target。禁止直接发布机翻或未经测量的精度/性能声明。
 
 ## 发布产物表
 
@@ -242,7 +233,7 @@ RFC-0017 的进度片段放在 `docs/progress.d/`（格式见 [docs/progress.d/R
 11. 套件注册：确认 launcher catalog 条目、桌面入口、文件类型（`.stkcraft`/TLE/OEM/`.sc`）注册正确；运行 `appstreamcli validate --no-net packaging/linux/io.stkcraft.app.metainfo.xml` 并确认 AppStream id 与 bundle id 一致、0 error；注册片段在 `packaging/`（未接线前只做片段校验）；只读发现可用；跨应用调用未启用（V0.2）。
 12. 包内容检查：确认发布包不含 CCSDS PDF、SPICE 内核二进制、用户资料/索引、模型权重、字体文件或任何 API key；`SHA256SUMS.txt` 只覆盖发布产物。
 13. 密钥与权限：确认签名 secrets 齐全、`release` environment 与分支规则生效、sonarcloud token 可用；CI 与打包环境没有 DeepSeek API key。
-14. 发布说明草稿：由合并 PR 与 `docs/progress.d/` 片段生成，附 parity delta；使用固定模板（Features/Fixes/Performance/Docs/Parity delta/Known gaps/Security）；确认无手写 CHANGELOG.md、无机器直译。
+14. 发布说明草稿：由合并 PR 与 `docs/progress.d/` 片段生成，附 parity delta；使用固定模板（Features/Fixes/Performance/Docs/Parity delta/Known gaps/Security）；确认每个内部迭代维护 CHANGELOG.md、无机器直译。
 15. 触发构建：把 `main` 快进到 `release` 并推送，触发 release 工作流；记录 run id。
 16. 等待全绿：所有 job 通过；逐条检查 `::warning::`，任何"未签名"告警都意味着不能发布该平台。
 17. 验证 macOS：下载 dmg，`spctl -a -vvv -t install` 显示 Notarized Developer ID；打开 app 无 Gatekeeper 提示；跑验收门工作流 1，并验证资料库导入、AI 无 key 降级、STK 导入示例、字体回退。
@@ -259,7 +250,7 @@ RFC-0017 的进度片段放在 `docs/progress.d/`（格式见 [docs/progress.d/R
 回滚判定（任一即触发）：安装失败率高、启动崩溃、场景数据损坏、签名/公证失效、传播/坐标/访问出现系统性数值错误、闰秒政策错误（冻结后仍出现 23:59:60 或偏移错误）、公式出处/测试错误或 skills 与命令不一致、STK 导入写回/损坏用户文件、英文文档缺失或机器翻译误发、字体许可/回退错误、套件注册错误、形式化证明状态与实际不符、许可或合规问题、AI key 泄露或资料被未经同意外发、发布包误含用户资料/内核/规范库。发布后发现问题，不在原版本上"打补丁覆盖"。
 
 - **撤回**：由 owner 决定是否把 Release 标记为"已撤回"或删除资产；GitHub 上已发布的 tag 不覆盖。发布说明保留并加撤回说明，指向可用的上一版。发布包误含规范库/内核/用户资料、AI key 泄露、内核清单校验和错误、mathlib 出处错误或 STK 导入写回，同样按撤回处理并优先修复。
-- **热修**：从 `release` 切 hotfix 分支，PATCH 升版（例如 0.1.1），走完整检查表（签名、公证、安装/卸载验证一样不能省），发布新 PATCH；热修不得改变文件格式 schema。
+- **热修**：从 `release` 切 hotfix 分支，PATCH 升版（例如 0.1.1），走完整检查表（签名、公证、安装/卸载验证一样不能省），发布新 PATCH；热修如涉及 schema 必须提供迁移与回退说明，重新完成相应验收。
 - **回滚到上一版**：保留上一版的产物链接与 SHA256；用户可从 Releases 页面下载旧版；若旧版也有问题，按热修流程处理，不做"静默替换"。
 - **严重安全问题**：按 [SECURITY.md](../SECURITY.md) 的流程处理；必要时先撤下产物、再发公告、再修复；不隐瞒影响范围。
 - **回滚验证**：撤回或热修后重跑受影响的验收门工作流与性能基准；把事故原因、影响版本、修复版本写入发布说明与 [gaps.md](gaps.md) 的稳定性分组。
@@ -268,6 +259,7 @@ RFC-0017 的进度片段放在 `docs/progress.d/`（格式见 [docs/progress.d/R
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | minor | Windows 便携打包补 `CRAFT_FONTS_DIR`/`-FontsDir` 传递、`BUILD-INFO.txt` 字体行、zip 条目自检与 `<zip>.sha256`；releasing 补字体/SHA256/包内容说明 |
 | 2026-11-08 | minor | 新增 AppStream metainfo 片段（`packaging/linux/io.stkcraft.app.metainfo.xml`：id/name/summary/description/categories/urls/developer/provides/releases 0.1.0）；releasing 补安装路径、desktop/MIME/AppStream/WiX 校验矩阵与 M16 接线步骤、已知缺口 |
 | 2026-11-08 | minor | 新增桌面与文件类型注册片段（Linux desktop/MIME、macOS Info.plist、Windows WiX fragment；app id `io.stkcraft.app`、显示名 `STKCraft`、`.stkcraft`/`.tle`/`.oem`/`.sc`；不构建、不签名）并补校验与限制说明 |

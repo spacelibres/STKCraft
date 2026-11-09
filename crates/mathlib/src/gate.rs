@@ -242,7 +242,9 @@ pub fn replace_generated_block(document: &str, block: &str) -> Result<String, St
 pub fn check_docs(registry: &Registry, document: &str) -> Result<(), String> {
     let existing = extract_catalog_block(document)?;
     let expected = generated_catalog_block(registry);
-    if existing == expected {
+    // Git may check Markdown out with CRLF on Windows. Compare catalog content,
+    // preserving drift detection without mistaking platform newlines for changes.
+    if existing.replace("\r\n", "\n") == expected {
         return Ok(());
     }
     let actual_lines = existing.lines().count();
@@ -275,6 +277,14 @@ mod tests {
         for id in registry.ids() {
             assert!(first.contains(id), "generated block missing {id}");
         }
+    }
+
+    #[test]
+    fn generated_catalog_accepts_windows_line_endings_without_allowing_content_drift() {
+        let registry = valid_registry();
+        let block = generated_catalog_block(&registry).replace('\n', "\r\n");
+        assert!(check_docs(&registry, &block).is_ok());
+        assert!(check_docs(&registry, &block.replace("public", "planned")).is_err());
     }
 
     #[test]

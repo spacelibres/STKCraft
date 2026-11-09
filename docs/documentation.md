@@ -1,10 +1,16 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # 文档语言与正式版本（Documentation）
 
 STKCraft 的文档分两套：**中文工作文档**给项目 owner、中文评审与 agent 使用，放在仓库根的 `docs/`；**英文正式文档**在 `docs/en/` 按同名文件一一镜像，用于公开提交与发布。两套文档语义一致、结构一致，但英文不是中文的逐字机器翻译——**机器翻译只能当草稿，必须经人工审校才能发布**。
 
 当前实现状态（2026-11-08）：`docs/` 全部是中文工作文档，`docs/en/` 尚未创建，`cargo xtask docs` 尚不存在。英文正式文档与双语门禁是 **target**，由 M15 交付（82–128 agent-hours，estimated；审校人力另计），V0.1.0 第 8 条验收门要求两套齐全且英文经人工审校。本文定义目标规则；在 M15 完成前，不得声称英文正式文档已可用。文档格式与代码格式见 [typography-and-style.md](typography-and-style.md)；版本与发布说明见 [versioning-and-changelog.md](versioning-and-changelog.md)；发布门与安装包内文档链接见 [releasing.md](releasing.md)；术语与本地化见 [localization-parity.md](localization-parity.md)；贡献署名见 [contributors.md](contributors.md)。
+
+## 当前事实与规则归属
+
+[全局规划](project-plan.md)负责阶段、职责、已知架构偏差和验收顺序；[版本规程](versioning-and-changelog.md)负责每轮内部迭代及已提交变更记录。根 CHANGELOG.md 对应 docs/en/CHANGELOG.md，惯例大写文件名是 kebab-case 的明确例外。当前 docs 门检查 README、ROADMAP、AGENTS、SECURITY、CHANGELOG 以及顶层 docs/ADR 的镜像文件存在；尚不检查语义、状态行相等、锚点或人工审校，不能把目标校验写成已通过。
+
+用 proposed/implemented/verified/unavailable 分别表示设计、代码实现、已执行证据与不支持能力。历史目标表在逐项复核前保留历史身份，不能从代码或测试数量推导实测对标率。
 
 ## 两套文档的职责
 
@@ -16,7 +22,7 @@ STKCraft 的文档分两套：**中文工作文档**给项目 owner、中文评�
 - 中文是**工作语言**，英文是**发布语言**。中文工作文档回答“现在设计成什么样”，英文正式文档回答“对外承诺什么”；两者不能各自演化。
 - 两套都提交到仓库，不靠构建期翻译、不在发布包里现生成；安装包与 Release 链接指向英文正式文档，中文文档随仓库提供。
 - 英文版必须与中文版**同等详细**：不能是摘要、不能省略限制与风险、不能只翻译“好消息”。英文比中文短，只能短在语言效率，不能短在信息。
-- 文档只覆盖 `docs/` 树。根目录的 `README.md`、`ROADMAP.md`、`AGENTS.md`、`SECURITY.md`、`NOTICE`、`ATTRIBUTION.md` 由 Lead 维护，其英文版本同样是发布交付物，具体放置由 Lead 按其维护规则确定；它们不纳入 `docs/en/` 的一一镜像检查，但纳入发布门禁。
+- 文档只覆盖 `docs/` 树。根目录的 `README.md`、`ROADMAP.md`、`AGENTS.md`、`SECURITY.md`、`NOTICE`、`ATTRIBUTION.md` 由 Lead 维护，其英文版本同样是发布交付物，具体放置由 Lead 按其维护规则确定；其中 README/ROADMAP/AGENTS/SECURITY/CHANGELOG 已纳入镜像存在性检查，其余纳入发布审校。
 - V0.1.0 只承诺中英两套；其它语言在 V0.3.0 之后按需评估，不在本文范围。
 
 ## 目录、镜像与文件名
@@ -175,4 +181,5 @@ STKCraft 的文档分两套：**中文工作文档**给项目 owner、中文评�
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | major | 重写：中文工作文档/英文正式文档职责、`docs/en/` 1:1 镜像与例外、翻译与人工审校流程、状态行与修订历史同步、语义一致与不翻译清单、机器翻译边界、评审人与署名、CI/release 门禁、文档与 changelog 关系、套件/字体/格式引用、验收与工时、常见问题 |

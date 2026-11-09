@@ -1,10 +1,10 @@
 # UI parity: STKCraft vs Ansys STK 13.1.0
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 Part of [target-app-parity.md](target-app-parity.md). This document compares STKCraft and Ansys STK **UI layout and interaction**: object tree, property panel, 3D/2D windows, time control, access tools, report manager, menus and status bar, plus the five V0.1.0 panels STK does not have (AI assistant, user standards library, formula browser, knowledge/skills, suite). The authoritative assessment is [target-app-parity.md](target-app-parity.md); the score here is its "UI/UX fidelity" row (weight 10%, V0.1.0 target 23%). Work items are U and F rows in [gaps.md](gaps.md); AI/standards are in [ai.md](../ai.md) and [standards-library.md](../standards-library.md); formulas/skills in [mathlib.md](../mathlib.md) and [knowledge-and-skills.md](../knowledge-and-skills.md); fonts/suite in [typography-and-style.md](../typography-and-style.md) and [suite-integration.md](../suite-integration.md).
 
-**Current implementation is 0.** The design phase has no panels, renderer or command registry; all scores are `target`/`estimated`, none `measured`. The measurement section explains how to replace them after delivery.
+**Implementation exists; this is a historical design baseline.** Panels, command registries and unified renderers are present. Scores below remain target/estimated pending new measurements. Current structural deviations and acceptance order are in the [project plan](project-plan.md); screenshots and test counts do not establish parity.
 
 **One-sentence conclusion (estimated): UI/UX fidelity ≈ 23% (16 areas weighted 22.99).** V0.1.0 has the object tree, property panel, 3D/2D windows, time bar, access tools, reports, and five extension panels: AI assistant, user standards library, formula browser, knowledge & skills, ArtCraft suite; fonts and typography follow craft-fonts rules. But most are "operable" rather than "smooth": no view saving, no multi-window sync, no Analysis Workbench, first-version context menus and shortcuts. Every interaction item has an explicit status (done / partial / deferred); no unverifiable phrases such as "basically usable".
 
@@ -284,6 +284,7 @@ Role in the total: UI/UX weight 10%, contributing 0.10 × 23 = **2.3 points** to
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Distinguish implemented UI from historical design targets; link foundation acceptance |
 | 2026-11-08 | major | Sixth-round scope update: formula browser adds read-only proof status (`proofStatus` proved/unproved/not-formalizable + Lean theorem reference; panel does not run Lean); acceptance adds proof-status path and pass criterion 6; gaps add proof read-only and drift detection; area weights unchanged (22.99≈23%) |
 | 2026-11-08 | major | Fifth-round scope update: added suite panel (read-only catalog + explicit launch) and font/typography rules (craft-fonts optional input, OFL, system fallback, tabular figures, unified format); 16-area weights recomputed (22.99 ≈ 23%, contributing 2.3 points to readiness); acceptance adds font/suite paths and 8 criteria; gaps add 4 typography/suite rows |
 | 2026-11-08 | major | Fourth-round scope update: added formula browser and knowledge/skills panel; that round's 14-area/22% definition was superseded by the fifth round's 16-area 22.99≈23%; added formula/skill offline acceptance and skills validation; visuals add formula citation blocks and skill cards; gaps add formula typography, source checks and skills repair guidance |

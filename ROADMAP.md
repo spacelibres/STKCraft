@@ -1,9 +1,12 @@
 # STKCraft roadmap
 
-**Stage: implementation（M0–M17 全部完成 2026-11-08；V0.1.0 尚未发布）** · next: 发布评审；
-V0.1.0 核心系统 **≈ 1,260–1,950 agent-hours** 之外；实现持续交付（见各里程碑 commit）。
+**Stage: foundation unification（基础统一）** · next: 可执行验收门、统一身份/属主与任务状态服务。已有可运行实现；全产品验收尚未完成，原 M0–M17 勾选不能代表发布就绪。
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+
+## 当前执行顺序
+
+按用户确认的[全局规划](docs/project-plan.md)执行：P0 版本文档与验收门 → P1 身份/属主/状态 → P2 命令与显示收口 → P3 飞船规划 → P4 扩展。版本遵循[三段规则](docs/versioning-and-changelog.md)，每个已验证内部迭代升 PATCH 并更新 [CHANGELOG](CHANGELOG.md)。以下估计、里程碑与百分比保留为 2026-11-08 设计基线，待逐项复核，不作为当前完成率、剩余工时或发布声明。
 
 STKCraft 对标 **Ansys STK**（Systems Tool Kit）：场景—轨道—传感器—访问—覆盖—报告的分析闭环、
 可核查的数值精度，以及 STK 的对象模型与工作流。同时做 STK 没有的事：开放格式、跨平台原生
@@ -163,6 +166,7 @@ STK 13.1.0 的界面语言以英文为主（公开资料未给出完整语言包
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | minor | owner 确认形式化层边界、V0.1.0 证明范围与季度升级策略；V0.1.0 范围冻结 |
 | 2026-11-08 | major | 数学库采用 mathlib4/Lean 4 作为形式化层；数字重算（1,260–1,950、3,840–5,890、数值 35%、30.1），M0–M17，9 条验收门 |
 | 2026-11-08 | major | 加入闰秒新政策、英文正式文档、版本/changelog/字体/格式、ArtCraft 套件注册；数字重算（17/24/30/24/40，1,260–1,950，3,840–5,890），M0–M17，9 条验收门 |

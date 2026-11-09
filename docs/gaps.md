@@ -1,8 +1,8 @@
 # STKCraft 缺口清单
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
-本文件是 STKCraft 对 **Ansys STK 13.1.0（2026 R1 基线）** 的**全部已知缺口清单**，一行一个缺口，按编号与优先级排列；它同时是工作清单：agent 从这里挑活，先做各节靠前的行，再看[优先级前 20](#优先级前-20)。当前是设计规划阶段，实现为 0。V0.1.0 范围在既有全部范围之上增加 **mathlib4/Lean 4 形式化层（双层数学：Rust 数值运行时 + Lean 证明）**；所有工时、精度与性能数字都是 **estimated / target**。
+本文保留 2026-11-08 的缺口设计基线与 218 个稳定编号。当前已有可运行实现；表格待按证据逐项复核，open 不表示对应功能完全没有代码。当前优先级、已确认结构问题和验收顺序以[全局规划](project-plan.md)为准；下列百分比与工时合计为历史 target/estimated，不是当前实测完成率或剩余工作量。
 
 ## 怎么读这份清单
 
@@ -292,7 +292,7 @@ UI/UX 占 10% 权重，V0.1.0 目标 23%：界面地基、资料库/AI 面板、
 
 ## 生态与自动化
 
-生态与自动化占 5% 权重，V0.1.0 目标 55%：命令/通道/CLI/MCP、内核下载、资料库/AI 命令组、版本唯一来源、release notes（PR 生成 + parity delta，无手写 CHANGELOG.md）、launcher 套件注册；V0.2 跨应用调用、共享 store、发布自动化。详见 [versioning-and-changelog.md](versioning-and-changelog.md) 与 [suite-integration.md](suite-integration.md)。
+生态与自动化占 5% 权重，V0.1.0 目标 55%：命令/通道/CLI/MCP、内核下载、资料库/AI 命令组、版本唯一来源、release notes（PR 生成 + parity delta，每个内部迭代维护 CHANGELOG.md）、launcher 套件注册；V0.2 跨应用调用、共享 store、发布自动化。详见 [versioning-and-changelog.md](versioning-and-changelog.md) 与 [suite-integration.md](suite-integration.md)。
 
 | ID | 缺口 | 影响 | 依据/证据 | 工时（agent-hours） | 目标版本 | 状态 |
 |---|---|---|---|---|---|---|
@@ -300,7 +300,7 @@ UI/UX 占 10% 权重，V0.1.0 目标 23%：界面地基、资料库/AI 面板、
 | E11 | 无 NAIF 内核下载/校验/许可清单流程（SHA-256、署名、版本 pin；二进制不入主仓库） | 内核来源不可追溯；许可风险 | NAIF 内核规则；[file-format-parity.md](file-format-parity.md#naifspice-内核矩阵)；V0.1.0 | 4–7 | V0.1.0 | planned |
 | E12 | AI/资料库命令组未接入统一命令表与 CLI/MCP（导入、索引、问答、consent） | 自动化通道缺新能力；四条入口不一致 | [standards-library.md](standards-library.md)、[ai.md](ai.md)；V0.1.0 | 8–12 | V0.1.0 | planned |
 | E13 | 无版本唯一来源流程（workspace 根 Cargo.toml 的 [workspace.package] version；xtask version/set；About/--version/release 均读它） | 版本号漂移；发布不可复现 | [versioning-and-changelog.md](versioning-and-changelog.md)；V0.1.0 | 7–11 | V0.1.0 | open |
-| E14 | 无 release notes 生成（由合并 PR 生成 + `git diff v<prev> v<this> -- docs/parity-checklist.md` 的 parity delta；无手写 CHANGELOG.md） | 发布说明靠手写/机翻，不可审计 | [versioning-and-changelog.md](versioning-and-changelog.md)；V0.1.0 | 5–11 | V0.1.0 | open |
+| E14 | 无 release notes 生成（由合并 PR 生成 + `git diff v<prev> v<this> -- docs/parity-checklist.md` 的 parity delta；每个内部迭代维护 CHANGELOG.md） | 发布说明靠手写/机翻，不可审计 | [versioning-and-changelog.md](versioning-and-changelog.md)；V0.1.0 | 5–11 | V0.1.0 | open |
 | E15 | 无 ArtCraft launcher 套件注册（catalog id/显示名/品牌色/repo/bundle/former ids、桌面入口、文件类型注册；V0.1.0 注册与只读发现） | STKCraft 不在套件目录里；无法从 launcher 启动/关联文件 | [suite-integration.md](suite-integration.md)；V0.1.0 | 8–12 | V0.1.0 | open |
 | E2 | 无脚本语言/批处理脚本（`.script` 式流程） | 重复流程要手工点 | [cli.md](cli.md)；V0.2.0 | 12–20 | V0.2.0 | planned |
 | E8 | MCP 工具/资源覆盖面有限（仅 7 个工具、场景树资源） | Agent 驱动能力受限 | [mcp.md](mcp.md)；V0.2.0 | 6–10 | V0.2.0 | planned |
@@ -428,5 +428,6 @@ AI 功能占 2% 权重，V0.1.0 目标 55%：DeepSeek provider、RAG（资料库
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | minor | 评审修订（第六轮）：新增 mathlib4/Lean 4 形式化层缺口 ML12–ML18（`stkcraft-formal` Lean 4 包 + pinned mathlib4、10–15 条核心恒等式证明、FormulaSpec 的 lean/proofStatus、`cargo xtask lean` 发布前 owner-run 门、Lean 构建/缓存管理、升级维护、证明状态展示与诚实边界）；数值维度目标 35%；V0.1.0 逐行 1,260–1,950、全量 3,840–5,890；218 行 |
 | 2026-11-08 | minor | 第五轮：闰秒冻结政策、英文正式文档、版本/changelog、字体/排版、ArtCraft 套件互联；211 行（旧口径工时已作废） |

@@ -1,9 +1,12 @@
 # STKCraft roadmap
 
-**Stage: implementation (M11 complete 2026-11-08; M12–M14 in progress)** · next: M12 AI integration;
-V0.1.0 core system **≈ 1,260–1,950 agent-hours** beyond the current state; current implementation is 0.
+**Stage: foundation unification** · next: executable gates, common identity/host and mission-state service. Existing runnable code is not evidence of completed product acceptance.
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+
+## Active execution order
+
+Follow the owner-approved [project plan](project-plan.md): P0 governance/gates → P1 identity/host/state → P2 command/display consolidation → P3 spacecraft planning → P4 expansion. Product increments follow the [version policy](versioning-and-changelog.md); every verified internal iteration has a PATCH and [changelog](CHANGELOG.md). The following estimates, milestone tables and percentages retain the 2026-11-08 design baseline pending evidence-based reassessment; they are not current measurements or a release claim.
 
 STKCraft targets **Ansys STK** (Systems Tool Kit): the scenario–orbit–sensor–access–coverage–report analysis loop,
 verifiable numerical accuracy, and STK's object model and workflows. It also does what STK does not: open formats,
@@ -174,6 +177,7 @@ Ordered by priority; estimates and exit criteria are in [docs/roadmap.md](docs-r
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Align active owner version/changelog policy and foundation-first current-state boundaries; preserve earlier design records |
 | 2026-11-08 | minor | owner confirmed the formal-layer boundary, V0.1.0 proof scope and quarterly upgrade policy; V0.1.0 scope frozen |
 | 2026-11-08 | major | Math library adopts mathlib4/Lean 4 as the formal layer; numbers recomputed (1,260–1,950, 3,840–5,890, numerics 35%, 30.1), M0–M17, 9 acceptance gates |
 | 2026-11-08 | major | Added the new leap-second policy, English formal documentation, versioning/changelog/fonts/format, ArtCraft suite registration; numbers recomputed (17/24/30/24/40, 1,260–1,950, 3,840–5,890), M0–M17, 9 acceptance gates |

@@ -1,6 +1,8 @@
 # STKCraft 版本规划（roadmap）
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+
+> **历史设计基线：** 以下里程碑标签和功能版本阶梯保留 2026-11-08 记录，尚未重新验收。实际执行顺序以[全局规划](project-plan.md)为准，内部迭代依[版本规程](versioning-and-changelog.md)。表中的完成标签不能作为产品验收结论。
 
 本文件是 STKCraft 的版本规划详情：当前焦点、V0.1.0 的 M0–M17 里程碑与 9 条验收门、V0.2.0–V1.0.0 的版本阶梯、进入 Beta 前的检查表与维护规则。一页摘要见 [ROADMAP.md](../ROADMAP.md)；对标见 [target-app-parity.md](target-app-parity.md)；缺口见 [gaps.md](gaps.md)；分层见 [architecture.md](architecture.md)；时间政策见 [leap-seconds.md](leap-seconds.md)；版本/变更见 [versioning-and-changelog.md](versioning-and-changelog.md)；文档见 [documentation.md](documentation.md)；字体排版见 [typography-and-style.md](typography-and-style.md)；套件见 [suite-integration.md](suite-integration.md)；mathlib 与形式化见 [mathlib.md](mathlib.md)、[formal-methods.md](formal-methods.md)；知识包见 [knowledge-and-skills.md](knowledge-and-skills.md)。
 
@@ -41,7 +43,7 @@
 | M13 mathlib（`stkcraft-mathlib`）（**完成** 2026-11-08） | 纯 Rust 公共库；FormulaSpec（id、符号/LaTeX、出处、假设与范围、单位、实现路径、测试、used_by、`lean` 引用、`proofStatus`）；覆盖数值/时间/坐标/轨道/访问/传感器/覆盖/统计；`cargo xtask mathlib` 校验并生成 `docs/mathlib.md`；报告/UI 可审计 | 未开始 | 65–105 | 每个公开公式有 FormulaSpec、出处、测试与 used_by；mathlib 校验 CI 通过；目录无漂移 |
 | M14 knowledge + 对象 skills（**完成** 2026-11-08） | `knowledge` 包：命令目录、对象 schema、mathlib、时间政策、skills、套件 apps、文档索引；12 个对象 skills 由 CommandSpec/schema 生成校验；MCP 只读；离线可检索 | 未开始 | 70–105 | 12 个 skills 与 CommandSpec/schema 一致；知识包可检索；AI 可引用公式、证明状态、时间政策与 skill；离线可用 |
 | M15 英文正式文档（**完成** 2026-11-08） | docs/en/ 镜像正式文档；术语表统一；人工审校与评审人；CI 检查中英两套齐全、无缺页、状态行/修订历史同步；机器翻译不得直接发布 | 未开始 | 82–128 | 英文文档 100% 覆盖且人工审校；CI 文档检查通过；术语一致 |
-| M16 版本/变更记录/字体/格式 + 套件注册（**完成** 2026-11-08） | 版本唯一来源与 xtask version；release 分支/draft/RC；release notes 由合并 PR 生成 + parity delta；无手写 CHANGELOG.md；craft-fonts（CRAFT_FONTS_DIR、manifest、OFL、不入库、系统回退）；统一格式；launcher catalog、桌面入口、文件类型注册 | 未开始 | 30–50 | 版本与 release notes 规则可执行；无 CHANGELOG.md；字体 manifest 校验通过；launcher 注册与只读发现通过 |
+| M16 版本/变更记录/字体/格式 + 套件注册（**完成** 2026-11-08） | 版本唯一来源与 xtask version；release 分支/draft/RC；release notes 由合并 PR 生成 + parity delta；每个内部迭代维护 CHANGELOG.md；craft-fonts（CRAFT_FONTS_DIR、manifest、OFL、不入库、系统回退）；统一格式；launcher catalog、桌面入口、文件类型注册 | 未开始 | 30–50 | 版本与 release notes 规则可执行；双语 CHANGELOG.md；字体 manifest 校验通过；launcher 注册与只读发现通过 |
 | M17 mathlib4 / Lean 4 形式化层（**完成** 2026-11-08） | `stkcraft-formal` 包（Lean 4，pinned mathlib4 commit）；10 至 15 个核心恒等式：旋转/四元数复合、坐标变换、开普勒方程根唯一性（0≤e<1）、大地坐标/椭球、区间算术、数值方法基本性质；FormulaSpec 的 `lean`/`proofStatus`；`cargo xtask lean` 发布前 owner-run 门；证明清单与升级策略 | 未开始 | 60–100 | `lake build` 在 pinned mathlib4 上通过；10 至 15 个恒等式 proved；核心 FormulaSpec 有 `lean` 引用或显式 unproved；产品二进制不含 Lean 运行时；发布检查表记录证明结果 |
 | **合计** | | | **1,260–1,950** | 逐行相加：低 1,260，高 1,950 |
 
@@ -73,7 +75,7 @@ V0.1.0 只看 9 条端到端工作流在 Windows、macOS、Linux 三平台全部
 | 5 | CCSDS/NAIF 互操作 | NDM 全族读写往返一致、时间码正确；SPK/PCK/FK/LSK/CK/meta 加载与查询正确；损坏/超限输入干净报错 |
 | 6 | 资料库 + DeepSeek | 导入用户标准资料 → 索引/哈希/版本正确 → AI 回答引用文档号与哈希；无 key/离线明确降级；AI 不自动执行命令 |
 | 7 | 工程格式 + 公式 + 知识/技能 | STK `.sc` 导入给出逐项保真报告；`.stkcraft` 往返一致；mathlib 每个公式有出处/测试/使用点；每个对象 skill 与 CommandSpec 一致，AI 可回答并引用 |
-| 8 | 时间政策、双语文档、版本/字体/套件 | 闰秒政策自动生效（2027-05-20 前后测试、无 23:59:60）；英文正式文档完整且人工审校；release notes 由合并 PR 生成并附 parity delta（无手写 CHANGELOG.md）；字体取自 craft-fonts（无字体入库）、格式检查通过；launcher catalog/桌面入口/文件类型注册通过 |
+| 8 | 时间政策、双语文档、版本/字体/套件 | 闰秒政策自动生效（2027-05-20 前后测试、无 23:59:60）；英文正式文档完整且人工审校；release notes 由合并 PR 生成并附 parity delta（每个内部迭代维护 CHANGELOG.md）；字体取自 craft-fonts（无字体入库）、格式检查通过；launcher catalog/桌面入口/文件类型注册通过 |
 | 9 | 形式化层 | `stkcraft-formal` 在 pinned mathlib4 上 `lake build` 通过；10–15 个核心恒等式 proved；每条核心 FormulaSpec 有 `lean` 引用或显式 `unproved`；产品二进制不含 Lean 运行时；发布检查表记录证明构建结果 |
 
 整体通过标准：9/9 在三平台通过；无 panic/崩溃；SGP4 与参考实现一致；启动 < 2 s；1,000 颗 × 7 天 × 60 s SGP4 传播 < 10 s（8 核）；NDM 往返、内核查询、资料库索引、AI 降级、mathlib 校验与 skills 一致性、闰秒边界、英文文档与套件注册、形式化证明均通过。
@@ -124,7 +126,7 @@ V0.1.0 的“达标”必须可测量，不能靠观感：
 | 资料库索引基准 | 1,000 页 PDF 索引时间、索引体积、检索 p95、索引重建与损坏输入 | M11 前不存在 |
 | AI 评估 | mock provider 下 RAG 引用正确率、无 key/离线降级、命令建议需确认、key/日志安全；真实请求只在 owner 环境 | M12 前不存在；模型与端点待核实 |
 | 英文文档检查 | docs/en 与中文一一对应、状态行/修订历史同步、术语一致；CI 检查缺页与死链（`cargo xtask docs`） | M15 前不存在 |
-| changelog 生成检查 | release notes 由合并 PR + `docs/progress.d/` 片段生成，附 parity delta；无手写 CHANGELOG.md；模板字段齐全 | M16 前不存在 |
+| changelog 生成检查 | release notes 由合并 PR + `docs/progress.d/` 片段生成，附 parity delta；每个内部迭代维护 CHANGELOG.md；模板字段齐全 | M16 前不存在 |
 | 字体与格式检查 | craft-fonts manifest 的 family/style/scripts/licence/SHA-256；无字体回退系统字体；状态行/表格/命名检查 | M16 前不存在 |
 | launcher 启动基准 | launcher catalog 加载、Detect、Launch{app,args}、文件类型注册与只读发现 | M16 前不存在 |
 | 无头 benchmark | 传播颗/秒、访问对象对/秒、帧率、加载与内存；JSON 记录 commit/硬件/场景 | **M0 前不存在** |
@@ -190,6 +192,7 @@ Beta 沿用 Craft 系列：就绪度 ≈ 75%，主流工作流可用，打开/�
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | minor | 第六轮设计更新：新增 M17 mathlib4/Lean 4 形式化层（60–100），M0–M17 合计 1,260–1,950；验收门扩为 9 条（第 9 条形式化层）；V0.1.0 后 2,580–3,940、全量 3,840–5,890；测量方法补形式化证明检查；README/文档清单加 formal-methods.md、ADR-0007 |
 | 2026-11-08 | minor | 第五轮设计更新：加入时间政策、英文正式文档、版本/变更记录/字体/格式、ArtCraft 套件注册；M0–M17（1,260–1,950）；9 条验收门；V0.2 480–680；阶梯 2,580–3,940 |
 | 2026-11-08 | minor | 第四轮设计更新：加入 mathlib、knowledge/skills、STK `.sc` 只读导入；M0–M14（1,080–1,660）；7 条验收门；V0.2 420–580 |

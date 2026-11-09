@@ -1,10 +1,10 @@
 # UI parity: STKCraft vs Ansys STK 13.1.0
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 Part of [target-app-parity.md](target-app-parity.md)。本文对照 STKCraft 与 Ansys STK 的**界面布局与交互**：对象树、属性面板、3D/2D 窗口、时间控制、访问工具、报告管理器、菜单与状态栏，加上 STK 没有的五个 V0.1.0 面板（AI 助手、用户资料库、公式浏览器、知识与技能、套件）。评估的权威文件是 [target-app-parity.md](target-app-parity.md)；本文的分值就是其十维度表中"UI/UX 保真"一行（权重 10%，V0.1.0 目标 23%）。工作条目见 [gaps.md](gaps.md) 的 U 类与 F 类，AI/资料库见 [ai.md](ai.md)、[standards-library.md](standards-library.md)，公式与技能见 [mathlib.md](mathlib.md)、[knowledge-and-skills.md](knowledge-and-skills.md)，字体与套件见 [typography-and-style.md](typography-and-style.md)、[suite-integration.md](suite-integration.md)。
 
-**当前实现为 0。** 设计期没有面板、没有渲染器、没有命令注册表；本文所有分数都是 `target`/`estimated`，没有 `measured`。测量方法一节说明交付后如何换成实测。
+**已有实现；本文保留历史设计基线。** 当前已有界面、命令注册表与统一渲染管线；下列分数继续作为 target/estimated，待重新测量。当前结构偏差与验收顺序见[全局规划](project-plan.md)，截图或测试数量不能推导对标完成率。
 
 **一句话结论（estimated）：UI/UX 保真 ≈ 23%（16 个区域加权 22.99）。** V0.1.0 有对象树、属性面板、3D/2D 窗口、时间条、访问工具、报告，以及五个扩展面板：AI 助手、用户资料库、公式浏览器、知识与技能、ArtCraft 套件；字体与排版按 craft-fonts 规则落地。但大多仍是"能操作"而不是"顺手"：没有视图保存、没有多窗口同步、没有 Analysis Workbench、上下文菜单与快捷键是首版。交互清单里每一条都有明确状态（做到 / 部分 / 推后），不写"基本可用"这类无法验收的话。
 
@@ -283,6 +283,7 @@ Part of [target-app-parity.md](target-app-parity.md)。本文对照 STKCraft 与
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 区分已有界面实现与历史设计目标；以基础规划验收为准 |
 | 2026-11-08 | major | 第六轮范围更新：公式浏览器新增只读证明状态（`proofStatus` proved/unproved/not-formalizable + Lean 定理引用，面板不运行 Lean）；验收补证明状态路径与通过标准第 6 条；缺口补证明只读与漂移检测 2 行；UI 区域权重不变（22.99≈23%） |
 | 2026-11-08 | major | 第五轮范围更新：新增套件面板（只读 catalog + 显式启动）与字体/排版规范（craft-fonts 可选输入、OFL、系统回退、等宽数字、统一格式）；16 区域权重重算（加权 22.99 ≈ 23%，对就绪度贡献 2.3 点）；验收补字体与套件路径、通过标准 8 条；缺口补排版与套件 4 行 |
 | 2026-11-08 | major | 第四轮范围更新：新增公式浏览器与知识/技能面板；该轮 14 区域与 22% 口径已被第五轮 16 区域、22.99≈23% 取代；新增公式/技能离线验收与 skills 校验；视觉补公式引用块与技能卡片；缺口补公式排版、出处核对、skills 修复引导等 4 行 |

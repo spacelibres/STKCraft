@@ -62,6 +62,7 @@ Siblings with the same conventions: `../cadcraft` (AutoCAD-class), `../gridcraft
 `../wordcraft` (Word-class), `../pdfcraft` (Acrobat-class).
 
 ## Start every session here
+Read the active foundation-first plan, version policy and latest changelog as well as the roadmap/gap baseline.
 Read [`ROADMAP.md`](ROADMAP.md) and [`docs/gaps.md`](gaps.md). `plan/` is an optional
 gitignored notebook (status, execution notes, `plan/stk/*`). Do not ask for it and do not stop
 when it is absent. Licence choices stay inside the house-rules allowlist.
@@ -194,11 +195,16 @@ Two V0.1.0 capabilities are user-data driven, so they get their own rules.
 
 ## Versions, documentation and the ArtCraft suite
 
-- **Version rules follow ArtCraft.** The single source is `[workspace.package] version`; `cargo xtask
-  version set` changes it; a push to `release` builds the signed artifacts and a **draft** release named
-  `STKCraft v<version>` (RCs use `X.Y.Z-rc.N`). There is **no committed CHANGELOG.md**: release notes are
-  generated from merged pull requests plus the parity delta, and the progress log uses
-  `docs/progress.d/` fragments (RFC-0017). Never hand-write or machine-translate a release note.
+- **Owner version policy (2026-11-09).** `[workspace.package] version` is the only product
+  version source. Every verified internal iteration (feature, fix, refactor, docs or tooling)
+  increments PATCH; accepted intermediate milestones increment MINOR and reset PATCH; accepted
+  major milestones increment MAJOR and reset MINOR/PATCH. Continue existing versions; never
+  renumber, downgrade or reuse. Use `cargo xtask version bump patch|minor|major` or `version set`.
+  Every iteration commits `CHANGELOG.md` and `docs/en/CHANGELOG.md` with the version and changes,
+  recording actual validation, limitations and migration effects. Run `cargo xtask changelog
+  --check` and required checks before committing. Internal versions do not create a tag/Release
+  or publish artifacts. This owner policy supersedes earlier no-CHANGELOG, bugfix-only PATCH
+  and separate-version-PR requirements. Publication still needs explicit human approval.
 - **Fonts come from `storytold/craft-fonts`.** It is an optional build input (`CRAFT_FONTS_DIR`), never a
   Cargo dependency and never a font file in this repo; the default is the system font with the craft-fonts
   manifest when present. Licences are OFL-1.1 and recorded in `ATTRIBUTION.md`. Icons are drawn in code;

@@ -1,10 +1,10 @@
 # Target-app parity: STKCraft vs Ansys STK 13.1.0
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 本文是对标评估的权威文件：STK 距 STKCraft 有多远、V0.1.0 交付到哪一步、数字怎么量、还剩多少 agent-hours。[ROADMAP.md](../ROADMAP.md) 是摘要，[gaps.md](gaps.md) 是工作清单，深度检查表见 [parity-checklist.md](parity-checklist.md)、[ui-parity.md](ui-parity.md)、[file-format-parity.md](file-format-parity.md)、[hardware-parity.md](hardware-parity.md)、[localization-parity.md](localization-parity.md)；里程碑在 [roadmap.md](roadmap.md)。
 
-**当前实现为 0。** 仓库处在设计规划书阶段：没有二进制、命令注册表与渲染器。因此除"当前实现"一行外没有任何 `measured` 分数——所有百分比都是 `target`（V0.1.0 交付目标）或 `estimated`（按本文权重与折扣估算）。`measured` 只出现在"目标与测量方法"一节，那里写明交付后如何把 target 换成 measured，以及 CI 与 owner-run oracle 的分工。
+**已有实现，当前对标分数为 unverified。** 仓库已有原生/CLI 入口、命令和渲染器。本文保留 2026-11-08 的 target/estimated 评估基线，本轮没有重测当前分数或剩余工时。按[全局规划](project-plan.md)完成基础验收后，再以逐项证据替换目标，不能从代码存在或测试数量推导对标完成率。
 
 本页回答三个不能互相替代的问题：
 
@@ -345,6 +345,7 @@ STK 允许**观察**，不允许**读取**——测量最容易越界的地方�
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | major | 第六轮范围更新：新增 C19 形式化层（Lean 4 + pinned mathlib4，`stkcraft-formal`，10–15 个核心恒等式，FormulaSpec 增 `lean`/`proofStatus`，`cargo xtask lean` owner-run 发布门，不链接/不捆绑）；数值维度 33%→35%、就绪度 29.87→30.11（≈30%）、V0.1.0 1,260–1,950、全量 3,840–5,890；M17 60–100、原始 1,810–2,780、阶梯 V0.2 含形式化扩展；能力边界补证明范围/运行时/CI 三条 |
 | 2026-11-08 | major | 第五轮范围更新：新增闰秒政策（CGPM-2026，2027-05-20 冻结、数据表驱动、不写定制算法）、英文正式文档（M15）、版本/字体/格式与 ArtCraft 套件注册（M16）；Headline 改为就绪度 ≈30%（29.87）、主流 ≈24%（24.50）、基础 ≈40%（40.07）、V0.1.0 1,260–1,950、全量 3,840–5,890；十维度数值 33、UI 23、生态 55；M1 加闰秒政策 63–87；工时原始 1,720–2,640；阶梯 V0.2 480–680；能力边界补闰秒/英文文档/套件三条 |
 | 2026-11-08 | major | 第四轮范围更新：V0.1.0 增加 C15 工程格式（STK `.sc` 只读导入 + 保真报告、`.stkcraft` 加固）、C16 mathlib、C17 knowledge + 对象 skills；该轮数字已被第五轮取代（C18 时间政策、C19 套件、英文文档、版本/字体/格式） |
