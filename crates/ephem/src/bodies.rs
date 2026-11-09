@@ -4,7 +4,6 @@
 
 use std::fmt;
 
-use stkcraft_frames::gmst;
 use stkcraft_math::{Mat3, Quat, Vec3};
 use stkcraft_time::TaiSeconds;
 
@@ -446,12 +445,22 @@ fn iau_pole(body: BodyId) -> Option<IauPole> {
 }
 fn body_fixed_rotation(body: BodyId, time: TaiSeconds) -> Result<Mat3, BodyError> {
     if body == BodyId::Earth {
-        return Ok(Mat3::rot_z(-gmst(time)));
+        // This low-level frame has no EOP input; callers with measured EOP must
+        // use the frames crate directly instead of treating zero as an observation.
+        let mut axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)];
+        for axis in &mut axes {
+            *axis =
+                stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Itrf, *axis, time, &stkcraft_frames::Eop::default())
+                    .map_err(|_| BodyError::OutOfRange)?;
+        }
+        return Ok(Mat3 { m: [[axes[0].x, axes[1].x, axes[2].x], [axes[0].y, axes[1].y, axes[2].y], [axes[0].z, axes[1].z, axes[2].z]] });
     }
     let pole = iau_pole(body).ok_or(BodyError::Unsupported("IAU rotation is not implemented for this body"))?;
-    let w = pole.w0_deg.to_radians() + pole.w_rate_deg_per_day.to_radians() * (time.0 / 86_400.0);
+    // NAIF PCK orientation arguments are TDB days since 2000-01-01 12:00 TDB.
+    let et = crate::spice::et_from_tai(time).map_err(|_| BodyError::OutOfRange)?;
+    let w = pole.w0_deg.to_radians() + pole.w_rate_deg_per_day.to_radians() * (et / 86_400.0);
     let body_to_icrf =
-        Mat3::rot_z(w).mul_mat(Mat3::rot_x((90.0 - pole.dec_deg).to_radians())).mul_mat(Mat3::rot_z((90.0 + pole.ra_deg).to_radians()));
+        Mat3::rot_z((90.0 + pole.ra_deg).to_radians()).mul_mat(Mat3::rot_x((90.0 - pole.dec_deg).to_radians())).mul_mat(Mat3::rot_z(w));
     Ok(body_to_icrf.transpose())
 }
 pub(crate) fn quat_from_rotation(matrix: Mat3) -> Quat {
@@ -503,6 +512,41 @@ mod tests {
         }
         assert!(BodyFrame::enu(BodyId::Earth, 91.0, 0.0).rotation_from_icrf(time).is_err());
         assert!(BodyFrame::body_fixed(BodyId::Earth).rotation_from_icrf(TaiSeconds(f64::NAN)).is_err());
+    }
+    #[test]
+    fn mars_prime_meridian_uses_j2000_tdb_as_its_reference_epoch() {
+        // NAIF PCK convention: W=W0+rate*d with d in TDB days since J2000.
+        let tai = stkcraft_time::tai_from_tdb(TaiSeconds(43_200.0 - 32.0)).unwrap();
+        let actual = body_fixed_rotation(BodyId::Mars, tai).unwrap();
+        let expected = Mat3::rot_z((90.0_f64 + 317.269).to_radians())
+            .mul_mat(Mat3::rot_x((90.0_f64 - 54.432).to_radians()))
+            .mul_mat(Mat3::rot_z(176.630_f64.to_radians()))
+            .transpose();
+        for row in 0..3 {
+            for col in 0..3 {
+                assert!((actual.m[row][col] - expected.m[row][col]).abs() < 1e-10);
+            }
+        }
+    }
+    #[test]
+    fn mars_pole_matches_iau_right_ascension_and_declination() {
+        let ra = 317.269_f64.to_radians();
+        let dec = 54.432_f64.to_radians();
+        let expected = Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin());
+        for time in [TaiSeconds(0.0), TaiSeconds(86_400.0)] {
+            let pole = body_fixed_rotation(BodyId::Mars, time).unwrap().transpose().mul_vec(Vec3::new(0.0, 0.0, 1.0));
+            assert!((pole - expected).norm() < 1e-10, "pole {pole:?} expected {expected:?}");
+        }
+    }
+    #[test]
+    fn earth_body_fixed_uses_the_shared_frame_chain_with_default_eop() {
+        let time = TaiSeconds(0.0);
+        let vector = Vec3::new(1.0, 2.0, 3.0);
+        let actual = body_fixed_rotation(BodyId::Earth, time).unwrap().mul_vec(vector);
+        let expected =
+            stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Itrf, vector, time, &stkcraft_frames::Eop::default())
+                .unwrap();
+        assert!((actual - expected).norm() < 1e-12);
     }
     #[test]
     fn parent_chain_path_records_root_to_body() {

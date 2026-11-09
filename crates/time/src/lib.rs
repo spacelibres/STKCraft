@@ -65,6 +65,10 @@ const LEAPS: &[(i64, i32)] = &[
 pub enum TimeError {
     #[error("timestamp out of range")]
     OutOfRange,
+    #[error("UTC is before the supported 1972 leap-second table")]
+    BeforeUtcTable,
+    #[error("UTC leap second is not in the published table")]
+    InvalidLeapSecond,
     #[error("unsupported leap-second policy version {0}")]
     PolicyNewer(u32),
 }
@@ -99,42 +103,70 @@ pub fn leap_second_policy() -> (String, i64, i32) {
 }
 
 /// TAI-UTC offset for a UTC unix timestamp, using the frozen policy after 2027-05-20.
-pub fn tai_minus_utc(unix: i64) -> i32 {
-    if unix >= FROZEN_AFTER_UNIX {
-        return FROZEN_OFFSET;
+pub fn tai_minus_utc(unix: i64) -> Result<i32, TimeError> {
+    if unix < 63_072_000 {
+        return Err(TimeError::BeforeUtcTable);
     }
-    // Before 1972 UTC used fractional offsets; M0 clamps to the 1972 baseline (10 s).
+    if unix >= FROZEN_AFTER_UNIX {
+        return Ok(FROZEN_OFFSET);
+    }
     let mut offset = 10;
     for (at, value) in LEAPS {
         if unix >= *at {
             offset = *value;
         }
     }
-    offset
+    Ok(offset)
 }
 
 fn finite(t: TaiSeconds) -> Result<f64, TimeError> {
     if t.0.is_finite() { Ok(t.0) } else { Err(TimeError::OutOfRange) }
 }
 
-pub fn tai_from_utc(dt: DateTime<Utc>) -> TaiSeconds {
+pub fn tai_from_utc(dt: DateTime<Utc>) -> Result<TaiSeconds, TimeError> {
     let unix = dt.timestamp();
-    TaiSeconds((unix - TAI_EPOCH_UNIX) as f64 + f64::from(tai_minus_utc(unix) - TAI_EPOCH_OFFSET))
+    let offset = tai_minus_utc(unix)?;
+    let nanos = dt.timestamp_subsec_nanos();
+    if nanos >= 1_000_000_000 && !LEAPS.iter().any(|(at, next_offset)| unix.checked_add(1) == Some(*at) && *next_offset == offset + 1) {
+        return Err(TimeError::InvalidLeapSecond);
+    }
+    let seconds = unix.checked_sub(TAI_EPOCH_UNIX).ok_or(TimeError::OutOfRange)?;
+    Ok(TaiSeconds(seconds as f64 + f64::from(offset - TAI_EPOCH_OFFSET) + f64::from(nanos) * 1e-9))
 }
 
 pub fn utc_from_tai(t: TaiSeconds) -> Result<DateTime<Utc>, TimeError> {
-    if !t.0.is_finite() {
+    if !t.0.is_finite() || t.0.abs() > 10_000_000_000_000.0 {
         return Err(TimeError::OutOfRange);
     }
-    let approx = TAI_EPOCH_UNIX as f64 + t.0;
-    let mut unix = approx.round() as i64;
-    for _ in 0..4 {
-        let candidate = TAI_EPOCH_UNIX as f64 + t.0 - f64::from(tai_minus_utc(unix) - TAI_EPOCH_OFFSET);
-        unix = candidate.round() as i64;
+    let mut previous_offset = 10;
+    for (at, offset) in LEAPS.iter().skip(1) {
+        let leap_start = (at - TAI_EPOCH_UNIX) as f64 + f64::from(previous_offset - TAI_EPOCH_OFFSET);
+        if t.0 >= leap_start && t.0 < leap_start + 1.0 {
+            let fraction = ((t.0 - leap_start) * 1e9).round() as u32;
+            if fraction >= 1_000_000_000 {
+                return Utc.timestamp_opt(*at, 0).single().ok_or(TimeError::OutOfRange);
+            }
+            return Utc.timestamp_opt(at - 1, 1_000_000_000 + fraction).single().ok_or(TimeError::OutOfRange);
+        }
+        previous_offset = *offset;
     }
-    let nanos = ((TAI_EPOCH_UNIX as f64 + t.0 - f64::from(tai_minus_utc(unix) - TAI_EPOCH_OFFSET) - unix as f64) * 1e9).round() as i64;
+    let first = (63_072_000_i64 - TAI_EPOCH_UNIX) as f64 + f64::from(10 - TAI_EPOCH_OFFSET);
+    if t.0 < first {
+        return Err(TimeError::BeforeUtcTable);
+    }
+    let mut offset = 10;
+    for (at, value) in LEAPS {
+        let transition = (at - TAI_EPOCH_UNIX) as f64 + f64::from(*value - TAI_EPOCH_OFFSET);
+        if t.0 >= transition {
+            offset = *value;
+        }
+    }
+    let whole = t.0.floor() as i64;
+    let nanos = ((t.0 - whole as f64) * 1e9).round() as i64;
+    let unix =
+        TAI_EPOCH_UNIX.checked_add(whole).and_then(|value| value.checked_sub(i64::from(offset - TAI_EPOCH_OFFSET))).ok_or(TimeError::OutOfRange)?;
     let base = Utc.timestamp_opt(unix, 0).single().ok_or(TimeError::OutOfRange)?;
-    Ok(base + Duration::nanoseconds(nanos.clamp(0, 999_999_999)))
+    base.checked_add_signed(Duration::nanoseconds(nanos)).ok_or(TimeError::OutOfRange)
 }
 
 pub fn utc_date(year: i32, month: u32, day: u32) -> Result<DateTime<Utc>, TimeError> {
@@ -155,7 +187,7 @@ pub fn tai_from_utc_ordinal(year: i32, day: f64) -> Result<TaiSeconds, TimeError
     let nanos = (day.fract() * 86_400.0 * 1e9).round() as i64;
     let instant = midnight.checked_add_signed(Duration::nanoseconds(nanos)).ok_or(TimeError::OutOfRange)?;
     let utc = Utc.from_utc_datetime(&instant);
-    Ok(TaiSeconds(tai_from_utc(utc).0 + f64::from(utc.timestamp_subsec_nanos()) * 1e-9))
+    tai_from_utc(utc)
 }
 
 // ---------- TT, GPS, TDB (all derived from TAI; never stored) ----------
@@ -169,7 +201,7 @@ pub fn tai_from_tt(tt: TaiSeconds) -> Result<TaiSeconds, TimeError> {
 }
 
 pub fn tt_from_utc(dt: DateTime<Utc>) -> Result<TaiSeconds, TimeError> {
-    tt_from_tai(tai_from_utc(dt))
+    tt_from_tai(tai_from_utc(dt)?)
 }
 
 pub fn utc_from_tt(tt: TaiSeconds) -> Result<DateTime<Utc>, TimeError> {
@@ -192,7 +224,7 @@ pub fn gps_epoch_tai() -> TaiSeconds {
 
 fn tdb_mean_anomaly_rad(tt: TaiSeconds) -> f64 {
     // Simplified Earth mean anomaly: g = 357.53 deg + 0.9856003 deg * days since J2000 TT.
-    let days = tt.0 / 86_400.0 - 0.5;
+    let days = (tt.0 + f64::from(TAI_EPOCH_OFFSET)) / 86_400.0 - 0.5;
     (357.53 + 0.985_600_3 * days).to_radians()
 }
 
@@ -276,6 +308,30 @@ pub fn minutes_to_seconds(minutes: f64) -> f64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn utc_fractional_seconds_survive_both_conversion_directions() {
+        for text in ["2000-01-01T00:00:00.125Z", "2000-01-01T00:00:00.750Z", "1999-12-31T23:59:59.750Z", "2026-11-09T12:34:56.875Z"] {
+            let utc = DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc);
+            let restored = utc_from_tai(tai_from_utc(utc).unwrap()).unwrap();
+            let error_ns = (restored - utc).num_nanoseconds().unwrap().abs();
+            assert!(error_ns <= 1_000, "{text}: restored {restored}, error {error_ns} ns");
+        }
+        assert!((utc_from_tai(TaiSeconds(0.75)).unwrap().timestamp_subsec_nanos() as i64 - 750_000_000).abs() <= 1_000);
+    }
+
+    #[test]
+    fn leap_seconds_are_validated_and_round_trip_without_aliasing() {
+        let parse = |text| DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc);
+        let before = tai_from_utc(parse("2016-12-31T23:59:59Z")).unwrap();
+        let leap = tai_from_utc(parse("2016-12-31T23:59:60.5Z")).unwrap();
+        let after = tai_from_utc(parse("2017-01-01T00:00:00Z")).unwrap();
+        assert!((leap.0 - before.0 - 1.5).abs() < 1e-6);
+        assert!((after.0 - leap.0 - 0.5).abs() < 1e-6);
+        assert_eq!(utc_from_tai(leap).unwrap(), parse("2016-12-31T23:59:60.5Z"));
+        assert!(tai_from_utc(parse("2027-12-31T23:59:60Z")).is_err());
+        assert!(tai_from_utc(parse("1971-12-31T00:00:00Z")).is_err());
+    }
+
     fn unix_at(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> i64 {
         let date = NaiveDate::from_ymd_opt(year, month, day).unwrap();
         let dt = date.and_hms_opt(hour, minute, second).unwrap();
@@ -284,9 +340,9 @@ mod tests {
 
     #[test]
     fn leap_offsets_are_versioned() {
-        assert_eq!(tai_minus_utc(0), 10);
-        assert_eq!(tai_minus_utc(1_483_228_800), 37);
-        assert_eq!(tai_minus_utc(FROZEN_AFTER_UNIX), 37);
+        assert!(tai_minus_utc(0).is_err());
+        assert_eq!(tai_minus_utc(1_483_228_800).unwrap(), 37);
+        assert_eq!(tai_minus_utc(FROZEN_AFTER_UNIX).unwrap(), 37);
     }
 
     #[test]
@@ -298,23 +354,23 @@ mod tests {
     #[test]
     fn round_trip_utc() {
         let dt = utc_date(2026, 11, 8).unwrap();
-        let tai = tai_from_utc(dt);
+        let tai = tai_from_utc(dt).unwrap();
         let back = utc_from_tai(tai).unwrap();
         assert_eq!(back, dt);
     }
 
     #[test]
     fn freeze_is_after_2027_05_20() {
-        assert_eq!(tai_minus_utc(FROZEN_AFTER_UNIX - 1), 37);
-        assert_eq!(tai_minus_utc(FROZEN_AFTER_UNIX + 86_400 * 365), 37);
+        assert_eq!(tai_minus_utc(FROZEN_AFTER_UNIX - 1).unwrap(), 37);
+        assert_eq!(tai_minus_utc(FROZEN_AFTER_UNIX + 86_400 * 365).unwrap(), 37);
     }
 
     #[test]
     fn freeze_boundaries_do_not_add_leaps() {
         for (year, month, day) in [(2027, 5, 19), (2027, 5, 20), (2027, 5, 21)] {
             let unix = unix_at(year, month, day, 0, 0, 0);
-            assert_eq!(tai_minus_utc(unix), FROZEN_OFFSET);
-            let tai = tai_from_utc(utc_date(year, month, day).unwrap());
+            assert_eq!(tai_minus_utc(unix).unwrap(), FROZEN_OFFSET);
+            let tai = tai_from_utc(utc_date(year, month, day).unwrap()).unwrap();
             let back = utc_from_tai(tai).unwrap();
             assert_eq!(back, utc_date(year, month, day).unwrap());
         }
@@ -326,16 +382,16 @@ mod tests {
             let date = if hour == 23 { NaiveDate::from_ymd_opt(2016, 12, 31).unwrap() } else { NaiveDate::from_ymd_opt(2017, 1, 1).unwrap() };
             let dt = date.and_hms_opt(hour, minute, second).unwrap();
             let utc = Utc.from_utc_datetime(&dt);
-            let back = utc_from_tai(tai_from_utc(utc)).unwrap();
+            let back = utc_from_tai(tai_from_utc(utc).unwrap()).unwrap();
             assert_eq!(back, utc);
         }
     }
 
     #[test]
     fn historical_leap_2016_last_second() {
-        assert_eq!(tai_minus_utc(unix_at(2016, 12, 31, 23, 59, 59)), 36);
-        assert_eq!(tai_minus_utc(unix_at(2017, 1, 1, 0, 0, 0)), 37);
-        assert_eq!(tai_minus_utc(unix_at(2017, 1, 2, 0, 0, 0)), 37);
+        assert_eq!(tai_minus_utc(unix_at(2016, 12, 31, 23, 59, 59)).unwrap(), 36);
+        assert_eq!(tai_minus_utc(unix_at(2017, 1, 1, 0, 0, 0)).unwrap(), 37);
+        assert_eq!(tai_minus_utc(unix_at(2017, 1, 2, 0, 0, 0)).unwrap(), 37);
     }
 
     #[test]
@@ -355,8 +411,8 @@ mod tests {
     #[test]
     fn gps_epoch_is_january_6_1980() {
         assert_eq!(utc_date(1980, 1, 6).unwrap().timestamp(), GPS_EPOCH_UNIX);
-        assert_eq!(tai_minus_utc(GPS_EPOCH_UNIX), 19);
-        assert!((tai_from_utc(utc_date(1980, 1, 6).unwrap()).0 - GPS_EPOCH_TAI_SECONDS).abs() < 1e-9);
+        assert_eq!(tai_minus_utc(GPS_EPOCH_UNIX).unwrap(), 19);
+        assert!((tai_from_utc(utc_date(1980, 1, 6).unwrap()).unwrap().0 - GPS_EPOCH_TAI_SECONDS).abs() < 1e-9);
         assert_eq!(gps_epoch_tai().0, GPS_EPOCH_TAI_SECONDS);
     }
 
@@ -384,10 +440,10 @@ mod tests {
     #[test]
     fn formats_at_freeze_boundary() {
         let dt = NaiveDate::from_ymd_opt(2027, 5, 19).unwrap().and_hms_opt(23, 59, 59).unwrap();
-        let tai = tai_from_utc(Utc.from_utc_datetime(&dt));
+        let tai = tai_from_utc(Utc.from_utc_datetime(&dt)).unwrap();
         assert_eq!(format_time(tai, TimeFormat::UtcG).unwrap(), "2027-05-19 23:59:59.000");
         let dt = NaiveDate::from_ymd_opt(2027, 5, 20).unwrap().and_hms_opt(0, 0, 0).unwrap();
-        let tai = tai_from_utc(Utc.from_utc_datetime(&dt));
+        let tai = tai_from_utc(Utc.from_utc_datetime(&dt)).unwrap();
         assert_eq!(format_time(tai, TimeFormat::UtcG).unwrap(), "2027-05-20 00:00:00.000");
     }
 

@@ -762,21 +762,21 @@ fn parse_scenario_epoch(value: &Value) -> Result<TaiSeconds, EngineError> {
         }
         Value::String(text) => {
             if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
-                return Ok(tai_from_utc(parsed.with_timezone(&Utc)));
+                return Ok(tai_from_utc(parsed.with_timezone(&Utc))?);
             }
             for format in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"] {
                 if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
-                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)));
+                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
                 }
             }
             for format in ["%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S%.fZ", "%Y-%m-%d"] {
                 if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
-                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)));
+                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
                 }
             }
             if let Ok(date) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
                 if let Some(naive) = date.and_hms_opt(0, 0, 0) {
-                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)));
+                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
                 }
             }
             Err(invalid_params("epoch: expected an ISO 8601 UTC date/time or TAI seconds"))
@@ -3610,6 +3610,13 @@ mod tests {
         let missing = check_knowledge_files(&root).unwrap();
         assert!(missing.missing.iter().any(|path| path == "skills/index.json"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scenario_epoch_preserves_subseconds_and_rejects_invalid_leaps() {
+        let epoch = parse_scenario_epoch(&json!("2000-01-01T00:00:00.750Z")).unwrap();
+        assert!((epoch.0 - 0.75).abs() < 1e-9);
+        assert!(parse_scenario_epoch(&json!("2027-12-31T23:59:60Z")).is_err());
     }
 
     #[test]

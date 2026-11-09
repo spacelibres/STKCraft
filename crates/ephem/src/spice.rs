@@ -69,7 +69,9 @@ pub const MAX_TRAJECTORY_SAMPLES: usize = 100_000;
 /// Maximum number of SPK segment edges composed for one `state_between` query.
 pub const MAX_GRAPH_DEPTH: usize = 8;
 /// Seconds from the `TaiSeconds` epoch to the SPICE J2000 TDB epoch.
-pub const J2000_TDB_OFFSET_SECONDS: f64 = 43_200.0;
+// TDB readings share the TAI timeline's epoch at 2000-01-01 00:00 UTC,
+// when the corresponding TAI clock read 00:00:32.
+pub const J2000_TDB_OFFSET_SECONDS: f64 = 43_200.0 - 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpkSegment {
@@ -1828,7 +1830,7 @@ mod tests {
     #[test]
     fn spk_body_state_uses_ssb_and_tdb_epoch() {
         let spk = Spk::parse(build_spk_graph(&[(399, 0, 1.0, 2.0, 3.0)])).unwrap();
-        let tai = stkcraft_time::tai_from_tdb(TaiSeconds(43_200.0)).unwrap();
+        let tai = stkcraft_time::tai_from_tdb(TaiSeconds(J2000_TDB_OFFSET_SECONDS)).unwrap();
         let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, tai).unwrap();
         assert_eq!(state.origin, Origin::Ssb);
         let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 2.0, 3.0), tai, &Eop::default()).unwrap();
@@ -1836,6 +1838,13 @@ mod tests {
         assert_eq!(state.body, BodyId::Earth);
         assert!((state.attitude_icrf_to_body.norm() - 1.0).abs() < 1e-12);
         assert!(spk_body_state(&spk, BodyId::Earth, Origin::Geocentric, tai).is_err());
+    }
+
+    #[test]
+    fn j2000_utc_noon_has_the_correct_ephemeris_time_offset() {
+        // At UTC noon, TAI-UTC=32 s and TT-TAI=32.184 s; TDB-TT is under 2 ms.
+        let et = et_from_tai(TaiSeconds(43_200.0)).unwrap();
+        assert!((et - 64.184).abs() < 0.002, "ET at UTC noon: {et}");
     }
 
     #[test]

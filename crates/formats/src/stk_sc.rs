@@ -389,7 +389,7 @@ fn parse_tai(raw: &str) -> Option<f64> {
         return None;
     }
     if let Ok(parsed) = DateTime::parse_from_rfc3339(trimmed) {
-        return Some(stkcraft_time::tai_from_utc(parsed.with_timezone(&Utc)).0);
+        return stkcraft_time::tai_from_utc(parsed.with_timezone(&Utc)).ok().map(|time| time.0);
     }
     let cleaned = trimmed.trim_end_matches('Z').trim();
     for format in [
@@ -406,7 +406,7 @@ fn parse_tai(raw: &str) -> Option<f64> {
         "%d %B %Y %H:%M:%S",
     ] {
         if let Ok(naive) = NaiveDateTime::parse_from_str(cleaned, format) {
-            return Some(stkcraft_time::tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)).0);
+            return stkcraft_time::tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)).ok().map(|time| time.0);
         }
     }
     None

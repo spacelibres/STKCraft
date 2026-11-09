@@ -629,12 +629,12 @@ mod tests {
         let mut elements = tle(ISS1, ISS2);
         elements.epoch_year = 2015;
         elements.epoch_day = 182.5;
-        let expected = tai_from_utc(utc_date(2015, 7, 1).unwrap()).0 + 43_200.0;
+        let expected = tai_from_utc(utc_date(2015, 7, 1).unwrap()).unwrap().0 + 43_200.0;
         assert_eq!(tle_epoch_tai(&elements).unwrap(), TaiSeconds(expected));
         elements.epoch_day = 366.0;
         assert!(tle_epoch_tai(&elements).is_err(), "a common year has no ordinal day 366");
         elements.epoch_year = 2016;
-        assert_eq!(tle_epoch_tai(&elements).unwrap(), tai_from_utc(utc_date(2016, 12, 31).unwrap()));
+        assert_eq!(tle_epoch_tai(&elements).unwrap(), tai_from_utc(utc_date(2016, 12, 31).unwrap()).unwrap());
         elements.epoch_day = f64::NAN;
         assert!(tle_epoch_tai(&elements).is_err());
     }

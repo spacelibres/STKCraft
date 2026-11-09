@@ -11,7 +11,8 @@ use stkcraft_time::{TaiSeconds, tai_minus_utc, utc_date, utc_from_tai};
 pub const EARTH_ROTATION_RAD_S: f64 = 7.292_115_0e-5;
 pub const J2000_JD: f64 = 2_451_545.0;
 /// Julian Date of TaiSeconds(0) (2000-01-01T00:00:00 UTC).
-const JD_AT_TAI_ZERO: f64 = 2_451_544.5;
+// TaiSeconds zero is 2000-01-01 00:00 UTC, when TAI read 00:00:32.
+const JD_AT_TAI_ZERO: f64 = 2_451_544.5 + 32.0 / 86_400.0;
 const TAU: f64 = std::f64::consts::TAU;
 const ARCSEC_TO_RAD: f64 = std::f64::consts::PI / (180.0 * 3600.0);
 /// IAU 2006/2000 frame-bias components, ERFA bi00 / IERS Conventions (2010).
@@ -243,7 +244,7 @@ pub fn tai_ut1(t: TaiSeconds, eop: &Eop) -> Result<TaiSeconds, FrameError> {
         return Err(FrameError::NonFinite);
     }
     let dt = utc_from_tai(t).map_err(|_| FrameError::TimeOutOfRange)?;
-    let tai_utc = f64::from(tai_minus_utc(dt.timestamp()));
+    let tai_utc = f64::from(tai_minus_utc(dt.timestamp()).map_err(|_| FrameError::TimeOutOfRange)?);
     Ok(TaiSeconds(t.0 - tai_utc + eop.ut1_minus_utc_s))
 }
 
@@ -267,7 +268,7 @@ pub fn gast(t: TaiSeconds, eop: &Eop) -> Result<f64, FrameError> {
 }
 
 fn centuries_tt(t: TaiSeconds) -> f64 {
-    (t.0 + TT_MINUS_TAI - 43_200.0) / (86_400.0 * 36_525.0)
+    (t.0 + f64::from(stkcraft_time::TAI_EPOCH_OFFSET) + TT_MINUS_TAI - 43_200.0) / (86_400.0 * 36_525.0)
 }
 
 fn mean_obliquity_rad(t: TaiSeconds) -> f64 {
@@ -491,9 +492,19 @@ mod tests {
     #[test]
     fn gmst_at_j2000_noon() {
         // 2000-01-01T12:00 UT1: GMST = 280.46061837 deg.
-        let g = gmst(TaiSeconds(43_200.0));
+        let g = gmst(TaiSeconds(43_200.0 - 32.0));
         let expected = 280.460_618_37_f64.to_radians();
         assert!((g - expected).abs() < 1e-9, "gmst={g} expected={expected}");
+    }
+
+    #[test]
+    fn earth_rotation_uses_utc_epoch_with_its_actual_tai_offset() {
+        // At the internal epoch UTC is 2000-01-01 00:00:00 and TAI-UTC is 32 s.
+        // With UT1-UTC=0, the UT1 Julian date is 2451544.5.
+        let time = TaiSeconds(0.0);
+        let actual_gmst = (gast(time, &Eop::default()).unwrap() - equation_of_equinoxes(time)).rem_euclid(TAU);
+        let expected_gmst = gmst_from_jd_ut1(2_451_544.5);
+        assert!((actual_gmst - expected_gmst).abs() < 5e-9, "{actual_gmst} vs {expected_gmst}");
     }
 
     #[test]

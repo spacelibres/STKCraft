@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.26] - 2026-11-09
+
+### Changes
+
+- Correct fractional UTC/TAI conversion, historical leap-second round trips and invalid leap-second validation; reject UTC before the supported 1972 data table.
+- Correct the 32-second J2000/Earth-rotation/SPICE reference offset, planetary rotation epoch and pole matrix order; Earth body-fixed coordinates use the shared frame chain.
+
+### Validation
+
+- Regression tests for fractional seconds, real and invalid leap seconds, UTC J2000, SPICE time, Mars pole and the Earth frame chain; full `cargo xtask ci` and versioned local build.
+
+### Limitations
+
+- Errors of the analytical solar ephemeris, approximate TDB and truncated planetary attitude models remain unmeasured against authoritative ephemerides; default EOP is not an observation. Panel analysis and PBR remain to be implemented.
+
 ## [0.1.25] - 2026-11-09
 
 ### Changes

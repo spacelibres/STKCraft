@@ -862,7 +862,7 @@ struct VersionPeek {
 impl Scenario {
     /// A blank scenario: no satellites, facilities, targets or sensors.
     pub fn empty(name: &str) -> Self {
-        let epoch = utc_date(2026, 1, 1).map(tai_from_utc).unwrap_or_default();
+        let epoch = utc_date(2026, 1, 1).and_then(tai_from_utc).unwrap_or_default();
         let (policy_id, policy_version) = default_policy();
         Self {
             name: name.to_string(),
@@ -884,7 +884,7 @@ impl Scenario {
     }
 
     pub fn sample() -> Self {
-        let epoch = utc_date(2026, 1, 1).map(tai_from_utc).unwrap_or_default();
+        let epoch = utc_date(2026, 1, 1).and_then(tai_from_utc).unwrap_or_default();
         let iss = Tle::parse(
             "ISS (ZARYA)",
             "1 25544U 98067A   26001.00000000  .00016717  00000-0  30000-3 0  9997",
@@ -2639,7 +2639,7 @@ mod m2_tests {
             )
             .unwrap();
         // This synthetic TLE's epoch is independently known: 2024-01-01 12:00 UTC.
-        scenario.epoch = TaiSeconds(tai_from_utc(utc_date(2024, 1, 1).unwrap()).0 + 43_200.0);
+        scenario.epoch = TaiSeconds(tai_from_utc(utc_date(2024, 1, 1).unwrap()).unwrap().0 + 43_200.0);
         for propagator in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
             scenario.satellites[0].propagator = propagator;
             let first = scenario.object_state("SYNTHETIC", Frame::Icrf, 30.0).unwrap();

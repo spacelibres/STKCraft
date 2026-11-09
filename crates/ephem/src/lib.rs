@@ -50,7 +50,7 @@ pub enum EphemError {
 
 fn centuries_tt(t: TaiSeconds) -> Result<f64, EphemError> {
     let tt = tt_from_tai(t).map_err(|_| EphemError::OutOfRange)?;
-    let tc = (tt.0 - 43_200.0) / (86_400.0 * 36_525.0);
+    let tc = (tt.0 + f64::from(stkcraft_time::TAI_EPOCH_OFFSET) - 43_200.0) / (86_400.0 * 36_525.0);
     if !tc.is_finite() || tc.abs() > 100.0 {
         return Err(EphemError::OutOfRange);
     }
