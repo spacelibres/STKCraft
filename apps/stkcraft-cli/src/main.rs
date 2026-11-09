@@ -242,7 +242,7 @@ fn main() -> Result<()> {
 fn info() -> Result<()> {
     println!("STKCraft {}", env!("CARGO_PKG_VERSION"));
     println!("crates: math/time/frames/astro/scenario/engine/render/ui-egui/automation");
-    let engine = Engine::new();
+    let engine = configured_engine();
     let ids: Vec<&str> = engine.commands().iter().map(|command| command.id).collect();
     println!("commands: {}", ids.join(", "));
     println!("control channel: start the desktop app with --control PORT (token file lives in the settings directory)");
@@ -259,7 +259,7 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
             std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
         }
     }
-    let mut engine = Engine::new();
+    let mut engine = configured_engine();
     engine.execute("scenario.sample", &serde_json::Value::Null)?;
     let states = engine.scene_states()?;
     let options = SceneOptions { body_positions: states.body_positions, object_offsets: states.object_offsets, ..SceneOptions::new() };
@@ -271,7 +271,7 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
 }
 
 fn run_script(script: &str) -> Result<()> {
-    let mut engine = Engine::new();
+    let mut engine = configured_engine();
     let mut executed = 0usize;
     for (index, raw) in script.lines().enumerate() {
         let line = raw.trim();
@@ -306,7 +306,7 @@ fn run_report(
     height: u32,
     scenario: Option<&Path>,
 ) -> Result<()> {
-    let mut engine = Engine::new();
+    let mut engine = configured_engine();
     match scenario {
         Some(path) => {
             let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
@@ -372,7 +372,7 @@ fn run_kernel(
     instrument: Option<i32>,
     frame: Option<i32>,
 ) -> Result<()> {
-    let mut engine = Engine::new();
+    let mut engine = configured_engine();
     for path in load {
         let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
         let result = engine.execute("kernel.load", &params).with_context(|| format!("cannot load kernel {}", path.display()))?;
@@ -738,7 +738,7 @@ fn run_standards(
     limit: usize,
     page: Option<u32>,
 ) -> Result<()> {
-    let mut engine = Engine::new();
+    let mut engine = configured_engine();
     for path in mount {
         let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
         let result = engine.execute("standards.mount", &params).with_context(|| format!("cannot mount standards library {}", path.display()))?;
@@ -783,7 +783,7 @@ fn run_ai(
     enable_http: bool,
     endpoint: Option<&str>,
 ) -> Result<()> {
-    let mut engine = Engine::new();
+    let mut engine = configured_engine();
     if let Some(path) = standards {
         let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
         engine.execute("standards.mount", &params).with_context(|| format!("cannot mount standards library {}", path.display()))?;
@@ -834,7 +834,7 @@ fn run_knowledge(
     check: bool,
     limit: usize,
 ) -> Result<()> {
-    let mut engine = Engine::new();
+    let mut engine = configured_engine();
     let root = root.unwrap_or_else(|| Path::new("knowledge"));
     if write {
         let report = stkcraft_engine::write_knowledge_files(root).context("cannot write the knowledge pack")?;
@@ -898,7 +898,7 @@ fn mcp() -> Result<()> {
     let mut reader = BufReader::new(stdin.lock());
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
-    let mut engine = Engine::new();
+    let mut engine = configured_engine();
     while let Some(bytes) = read_mcp_message(&mut reader)? {
         if bytes == b"__MCP_OVERSIZED__" {
             let response = mcp_error(Value::Null, -32600, format!("request exceeds {MAX_MCP_MESSAGE_BYTES} bytes"));
@@ -927,4 +927,10 @@ fn mcp() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn configured_engine() -> Engine {
+    let mut engine = Engine::new();
+    engine.set_ai_http_factory(stkcraft_ai::http_provider);
+    engine
 }

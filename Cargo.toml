@@ -5,6 +5,7 @@ members = [
     "crates/mathlib",
     "crates/knowledge",
     "crates/ai",
+    "crates/ai-api",
     "crates/time",
     "crates/frames",
     "crates/ephem",
@@ -24,7 +25,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -36,6 +37,7 @@ stkcraft-math = { path = "crates/math" }
 stkcraft-mathlib = { path = "crates/mathlib" }
 stkcraft-knowledge = { path = "crates/knowledge" }
 stkcraft-ai = { path = "crates/ai" }
+stkcraft-ai-api = { path = "crates/ai-api" }
 stkcraft-time = { path = "crates/time" }
 stkcraft-frames = { path = "crates/frames" }
 stkcraft-ephem = { path = "crates/ephem" }

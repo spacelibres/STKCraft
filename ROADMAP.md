@@ -6,6 +6,8 @@
 
 ## 当前执行顺序
 
+基础设计的逐项缺陷、修复与反例见[设计审查](docs/design-review.md)。原生保存保护、分层约束、AI 依赖注入和真实 WASM/skills 门已实现；下一步继续统一任务状态。
+
 按用户确认的[全局规划](docs/project-plan.md)执行：P0 版本文档与验收门 → P1 身份/属主/状态 → P2 命令与显示收口 → P3 飞船规划 → P4 扩展。版本遵循[三段规则](docs/versioning-and-changelog.md)，每个已验证内部迭代升 PATCH 并更新 [CHANGELOG](CHANGELOG.md)。以下估计、里程碑与百分比保留为 2026-11-08 设计基线，待逐项复核，不作为当前完成率、剩余工时或发布声明。
 
 STKCraft 对标 **Ansys STK**（Systems Tool Kit）：场景—轨道—传感器—访问—覆盖—报告的分析闭环、

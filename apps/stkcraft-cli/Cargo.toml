@@ -13,6 +13,7 @@ name = "stkcraft-cli"
 path = "src/main.rs"
 
 [dependencies]
+stkcraft-ai.workspace = true
 stkcraft-time.workspace = true
 stkcraft-scenario.workspace = true
 stkcraft-engine.workspace = true

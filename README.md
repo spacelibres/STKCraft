@@ -163,6 +163,7 @@ L5  ui-egui                                  egui 壳（可替换）
 | [docs/leap-seconds.md](docs/leap-seconds.md) | 闰秒政策：CGPM-2026、2027-05-20 冻结、表驱动与边界测试 |
 | [docs/versioning-and-changelog.md](docs/versioning-and-changelog.md) | 用户确定的内部/中期/大版本规程，每轮 CHANGELOG 与独立发布流程 |
 | [docs/project-plan.md](docs/project-plan.md) | 基础优先的职责、已知偏差、迁移/淘汰顺序与验收 |
+| [docs/design-review.md](docs/design-review.md) | 设计/路线缺陷、修复、反例证据与剩余验收 |
 | [CHANGELOG.md](CHANGELOG.md) | 已验证内部迭代记录与限制 |
 | [docs/documentation.md](docs/documentation.md) | 中文工作文档 + 英文正式文档（docs/en）与翻译审校流程 |
 | [docs/typography-and-style.md](docs/typography-and-style.md) | craft-fonts、字号/等宽数字、图标/品牌色、文档与代码统一格式 |

@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft AI 助手（AI Assistant）
 
@@ -24,6 +24,16 @@ V0.1.0 只交付 **DeepSeek** 一个 provider；其余 provider 通过同一契�
 - 不承诺 DeepSeek 之外 provider 的兼容性；OpenAI 兼容是契约形态，不是对所有厂商的背书。
 
 ## 架构位置
+
+已实现的依赖方向是 `engine (L3) → ai-api (L3) ← ai (L4)`。ai-api 提供配置/provider/consent/RAG 公共契约，ai 实现 HTTP，原生 GUI/CLI 在装配入口注册。直接嵌入 Engine 的 HTTP 调用者必须明确注册：
+
+```rust
+let mut engine = stkcraft_engine::Engine::new();
+engine.set_ai_http_factory(stkcraft_ai::http_provider);
+```
+
+注册不发送请求、不启用 AI、也不授予 consent。未注册时 HTTP 明确不可用，本地 mock 默认行为继续保留。既有 provider 类型由 stkcraft-ai 重导出；下表 craft-ai-core 接入仍是设计目标，不是当前运行时依赖。
+
 
 | 组件 | 职责 | 备注 |
 |---|---|---|
@@ -237,6 +247,7 @@ provider 契约（由 craft-ai-core 定义）要求实现：发起请求、流�
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | minor | 记录已实现的 AI 服务依赖倒置与嵌入引擎的明确注册规程 |
 | 2026-11-08 | minor | 知识包新增闰秒政策（CGPM-2026 冻结）与 ArtCraft 套件 apps 目录；AI 可解释时间政策与应用能力，跨应用发现只读、启动/调用须用户确认；数字更新为 1,260–1,950 / 3,840–5,890 |
 | 2026-11-08 | minor | 新增系统知识包与对象 skills：AI 先读 system.knowledge、按 skill 回答、公式/skill 引用、schema 双重校验、知识包只读暴露与无 AI 时人类检索 |
 | 2026-11-08 | major | 初版：AI 助手定位、provider 契约（DeepSeek/OpenAI 兼容）、RAG 与引用、命令建议与确认、consent/隐私、离线降级、错误码、测试与成本限流 |

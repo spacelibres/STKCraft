@@ -6,22 +6,33 @@ use std::process::Command;
 
 use stkcraft_ai::Message;
 
+mod architecture;
 mod versioning;
 
 type Result<T> = std::result::Result<T, String>;
 
 const CRATE_LEVELS: &[(&str, u32)] = &[
-    ("math", 0),
-    ("time", 0),
-    ("frames", 0),
-    ("astro", 0),
-    ("scenario", 1),
-    ("render", 2),
-    ("engine", 3),
-    ("automation", 4),
-    ("ui-egui", 5),
+    ("crates/math", 0),
+    ("crates/time", 0),
+    ("crates/frames", 0),
+    ("crates/ephem", 0),
+    ("crates/astro", 0),
+    ("crates/mathlib", 0),
+    ("crates/scenario", 1),
+    ("crates/access", 1),
+    ("crates/render", 2),
+    ("crates/report", 2),
+    ("crates/knowledge", 2),
+    ("crates/formats", 3),
+    ("crates/standards", 3),
+    ("crates/ai-api", 3),
+    ("crates/engine", 3),
+    ("crates/ai", 4),
+    ("crates/automation", 4),
+    ("crates/ui-egui", 5),
     ("apps/stkcraft", 6),
     ("apps/stkcraft-cli", 6),
+    ("xtask", 6),
 ];
 
 fn main() {
@@ -38,12 +49,17 @@ fn run() -> Result<()> {
 }
 
 fn dispatch(command: &str, args: &[String]) -> Result<()> {
+    if ["ci", "fmt", "clippy", "test", "layers", "assets", "docs", "lean", "wasm"].contains(&command) && !args.is_empty() {
+        return Err(format!("{command} does not accept arguments"));
+    }
     match command {
         "ci" => {
             fmt_check()?;
             clippy()?;
             test()?;
             mathlib(&["--check".to_string()])?;
+            knowledge(&["--check".into()])?;
+            wasm()?;
             docs()?;
             layers()?;
             assets()?;
@@ -68,13 +84,21 @@ fn dispatch(command: &str, args: &[String]) -> Result<()> {
         "mathlib" => mathlib(args),
         "docs" => docs(),
         "lean" => lean(),
-        "parity" | "wasm" | "skills" => Err(format!("{command} is not available yet (planned)")),
-        _ => {
+        "wasm" => wasm(),
+        "skills" => {
+            if !args.is_empty() && args != ["--check"] {
+                return Err("usage: cargo xtask skills [--check]".into());
+            }
+            knowledge(&["--check".into()])
+        }
+        "parity" => Err("parity oracle measurements are not available; native test success is not STK parity".into()),
+        "help" | "--help" | "-h" => {
             println!(
-                "xtask ci|fmt|clippy|test|layers|assets|version [bump patch|minor|major|set X.Y.Z[-rc.N]]|changelog [--check]|mathlib [--check|--write-docs]|i18n [de es fr ja ko ru ...]"
+                "xtask ci|fmt|clippy|test|layers|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]]|changelog [--check]|mathlib [--check|--write-docs]|i18n [de es fr ja ko ru ...]"
             );
             Ok(())
         }
+        _ => Err(format!("unknown or unavailable xtask command: {command}; use help")),
     }
 }
 
@@ -94,6 +118,10 @@ fn clippy() -> Result<()> {
 }
 fn test() -> Result<()> {
     cargo(&["test", "--workspace"])
+}
+
+fn wasm() -> Result<()> {
+    cargo(&["check", "-p", "stkcraft-render", "-p", "stkcraft-ui-egui", "--target", "wasm32-unknown-unknown"])
 }
 
 fn lean() -> Result<()> {
@@ -209,29 +237,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn layers() -> Result<()> {
-    let root = repo_root();
-    for (dir, level) in CRATE_LEVELS {
-        let manifest = root.join(dir).join("Cargo.toml");
-        let Ok(text) = fs::read_to_string(&manifest) else {
-            continue;
-        };
-        for line in text.lines() {
-            if let Some(rest) = line.split("path = \"../").nth(1) {
-                if let Some(dep) = rest.split('"').next() {
-                    if let Some((_, dep_level)) = CRATE_LEVELS.iter().find(|(name, _)| *name == dep) {
-                        if dep_level > level {
-                            return Err(format!("layer violation: {dir} (L{level}) depends on {dep} (L{dep_level})"));
-                        }
-                    }
-                }
-            }
-        }
-        if *level < 5 && text.contains("egui") {
-            return Err(format!("layer violation: {dir} below L5 depends on egui"));
-        }
-    }
-    println!("layers: ok");
-    Ok(())
+    architecture::check(&repo_root())
 }
 
 fn assets() -> Result<()> {
@@ -419,6 +425,20 @@ fn parse_translations(reply: &str, expected: usize) -> Vec<Option<String>> {
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+
+    #[test]
+    fn missing_gates_and_unknown_commands_must_not_report_success() {
+        assert!(dispatch("progress", &[]).is_err());
+        assert!(dispatch("release-notes", &[]).is_err());
+        assert!(dispatch("not-a-command", &[]).is_err());
+    }
+
+    #[test]
+    fn layer_registry_points_to_existing_workspace_manifests() {
+        for (dir, _) in CRATE_LEVELS {
+            assert!(repo_root().join(dir).join("Cargo.toml").is_file(), "unexamined crate path: {dir}");
+        }
+    }
 
     // Exercise the actual dispatcher without an integration-test binary target:
     // Cargo would relink the running xtask.exe on Windows during workspace tests.

@@ -4,6 +4,26 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.7] - 2026-11-09
+
+### Changes
+
+- Complete the [detailed design/roadmap review](design-review.md), correcting contradictory L0/knowledge dependencies, mixed M0–M17 states and current JSON versus proposed ZIP boundaries.
+- Fix save failures deleting the previous project or another writer's staging file; isolate staging names per process and preserve existing data on replacement failure.
+- Enforce real layering across 21 workspace packages and normal/dev/build/target/renamed edges; reject unknown packages and forbidden lower-layer GUI/GPU dependencies.
+- Add L3 ai-api contracts and remove the engine's L4 HTTP dependency; GUI/CLI inject services and HTTP/privacy integration tests reside at L4. Embedded Engine HTTP callers must explicitly register a factory; default mock behavior remains.
+- Include real WASM and generated knowledge/skills drift checks in CI; unknown/unimplemented tools now fail rather than print help with success. STK oracle parity remains explicitly unavailable.
+
+### Validation
+
+- Reproduce failing regressions for layer paths, implicit engine HTTP, both save-loss paths and unknown tools before fixes; use local synthetic HTTP servers for behavior/key privacy checks.
+- Full `cargo xtask ci`: 550 passed, 7 ignored, including real WASM, knowledge/skills, layering, documentation and changelog checks; native GUI/CLI builds passed and both report 0.1.7.
+
+### Limitations
+
+- Shared mission-state services, identity compatibility migration and legacy 3D retirement retain P1/P2 acceptance. No format or numerical model changes this iteration.
+- Local user imagery, real AI accounts, platform devices, signing and STK oracle measurements are outside this delivery.
+
 ## [0.1.6] - 2026-11-09
 
 ### Changes

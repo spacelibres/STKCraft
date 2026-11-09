@@ -193,6 +193,7 @@ Translation coverage: all public documents under `docs/` now have an English mir
 | [leap-seconds.md](leap-seconds.md) | leap-second policy: CGPM-2026, 2027-05-20 freeze, table-driven behaviour and boundary tests |
 | [versioning-and-changelog.md](versioning-and-changelog.md) | Owner-defined iteration/intermediate/major versions, per-iteration changelogs and publication separation |
 | [project-plan.md](project-plan.md) | Foundation-first ownership, known deviations, migration/retirement sequence and acceptance |
+| [design-review.md](design-review.md) | Detailed architecture/roadmap defects, fixes, counterexamples and remaining acceptance |
 | [CHANGELOG.md](CHANGELOG.md) | Verified internal iteration history and explicit limits |
 | [documentation.md](documentation.md) | Chinese working documents + English formal documents and the translation/review flow |
 | [typography-and-style.md](typography-and-style.md) | craft-fonts, sizes/monospaced digits, icons/brand colours, unified document and code format |

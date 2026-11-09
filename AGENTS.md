@@ -110,14 +110,14 @@ People plan missions with STKCraft; a crash loses a scenario. **This outranks fe
 - **Programmatic calls never open dialogs.** `engine.execute` runs the JSON form with defaults;
   only menu/toolbar invocation starts the interactive prompt sequence.
 - **Layering** is enforced by `cargo xtask layers`: L0 `math`, `time`, `frames`, `ephem`, `astro`,
-  `mathlib` → L1 `scenario`, `access` → L2 `render`, `report`, `knowledge` → L3 `formats`, `standards`, `engine` →
+  `mathlib` → L1 `scenario`, `access` → L2 `render`, `report`, `knowledge` → L3 `formats`, `standards`, `ai-api`, `engine` →
   L4 `automation`, `ai`, `suite` → L5 `ui-egui` → apps. Nothing below L5 depends on egui/eframe/winit/rfd;
   `render` may use wgpu but never egui. **The UI crate is swappable.**
 - **The UI is thin**: panels read engine state and act through `app.run(id, params)` /
   `app.start(id)` / `app.cmdline(text)`. Colours come from `theme::Tokens`.
 - **Rust only** (no handwritten JS/TS). **Never break wasm** (`cargo xtask wasm`).
 - **Quality gates** before every commit: `cargo xtask ci` (fmt, clippy `-D warnings`, tests,
-  assets, layers, wasm, parity). Commit after every feature arc that builds.
+  assets, layers, WASM and generated knowledge/skills checks). STK oracle parity is a separate unavailable/owner-run measurement, never inferred from CI. Commit after every verified iteration with its version and changelog.
 
 ## Standards and source material
 
@@ -265,7 +265,8 @@ milestones `docs/roadmap.md`, deep checklists `docs/ui-parity.md`,
 `docs/file-format-parity.md`, `docs/hardware-parity.md`, `docs/localization-parity.md`. PRs don't
 edit these docs: name the affected rows in the PR description, and maintainers update the rows,
 status lines and revision history in batches, which keeps open PRs from conflicting.
-`cargo xtask parity` regenerates the menu-breadth checklist in `docs/parity-checklist.md`.
+`cargo xtask parity` currently returns unavailable: STK oracle measurements are not implemented.
+Never infer parity from native CI. Follow the active project plan before selecting historical gap rows.
 
 ## Contributor credits (About window)
 - About ▸ Contributors are compiled into the binary from `contributors/contributors.json` (commit

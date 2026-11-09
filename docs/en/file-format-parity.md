@@ -54,6 +54,8 @@ DevKit/public help, **never from reading STK installation contents**. Sources fa
 
 ## Native format `.stkcraft` (V0.1.0 hardening)
 
+> **Current versus target:** current persistence is bounded JSON (schema 7). The following ZIP container is a proposed successor requiring format detection and backward JSON-read migration tests. It is not implemented by the current writer. Save failures retain the previous project; temporary files are cleaned only after ownership was acquired.
+
 Native project file: ZIP container + versioned JSON + assets + preview. V0.1.0 hardens four things: **schema and
 migration** (integer major, stepwise migration, old-file fixtures, reject future versions), **atomic writes**
 (same-directory staging → fsync → atomic replace, manifest written last), **hostile input** (limits on size,

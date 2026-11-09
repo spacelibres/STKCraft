@@ -26,7 +26,7 @@ Use `X.Y.Z-rc.N` only for explicit release candidates, with positive N. Advance/
 2. Reproduce regressions, implement and perform focused validation.
 3. Prepend the next version to CHANGELOG.md and docs/en/CHANGELOG.md with changes, actual validation, limits and migration effects; no empty shells or placeholders.
 4. Run `cargo xtask version bump patch`. Use minor/major after an explicit milestone decision; use set for a specific candidate. Tooling checks bilingual records first, edits the manifest and refreshes Cargo.lock offline, restoring both files on failure.
-5. Run `cargo xtask changelog --check`, `cargo xtask ci` and relevant real WASM/GPU/numerical/file checks. Report only executed results; CI omissions are tracked as G08 and do not become passed checks when CI is green.
+5. Run `cargo xtask changelog --check`, `cargo xtask ci` and relevant real WASM/GPU/numerical/file checks. Report only executed results; CI now includes real WASM compilation and generated knowledge/skills drift checks; unavailable STK oracle measurements remain separate.
 6. Review code/docs/version/changelog together and commit after validation. Main still changes through PRs. Internal increments create no tags, Releases or uploads automatically.
 
 ```text
@@ -38,7 +38,7 @@ cargo xtask version set 0.2.0-rc.1
 cargo xtask changelog --check
 ```
 
-These version/log commands are implemented. Missing progress/release-notes/wasm/parity/skills capabilities are not implemented merely because older design documents describe them; use execution results and the project plan.
+Version/log commands, wasm compilation and skills checking are implemented. Knowledge outputs must be regenerated before checks when source documents change. Progress/release-notes aggregation and STK parity oracle measurement remain unavailable; consult actual execution and the project plan.
 
 ## Changelog contract
 

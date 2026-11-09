@@ -1894,27 +1894,8 @@ impl Scenario {
         let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         let name = path.file_name().ok_or_else(|| ScenarioError::PathEscape(path.display().to_string()))?;
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let temp = parent.join(format!(".{}.{}.tmp", name.to_string_lossy(), counter));
-        let write_result = (|| -> Result<(), ScenarioError> {
-            let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            drop(file);
-            match fs::rename(&temp, path) {
-                Ok(()) => Ok(()),
-                // Windows cannot rename over an existing file; replace it as a second step.
-                Err(_) if path.exists() => {
-                    fs::remove_file(path)?;
-                    fs::rename(&temp, path)?;
-                    Ok(())
-                }
-                Err(err) => Err(ScenarioError::Io(err)),
-            }
-        })();
-        if write_result.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        write_result?;
+        let temp = parent.join(format!(".{}.{}.{}.tmp", name.to_string_lossy(), std::process::id(), counter));
+        write_scenario_bytes(&temp, path, &bytes)?;
         Ok(size)
     }
 
@@ -2233,6 +2214,29 @@ pub fn validate_object_name(name: &str) -> Result<(), ScenarioError> {
     Ok(())
 }
 
+fn write_scenario_bytes(temp: &Path, path: &Path, bytes: &[u8]) -> Result<(), ScenarioError> {
+    // Ownership starts only after create_new succeeds. Never remove another
+    // writer's staging file when name creation fails or a stale path exists.
+    let mut file = OpenOptions::new().write(true).create_new(true).open(temp)?;
+    let result = (|| -> Result<(), ScenarioError> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        commit_scenario_file(temp, path, |from, to| fs::rename(from, to)).map_err(ScenarioError::Io)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
+fn commit_scenario_file(temp: &Path, path: &Path, mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    // std::fs::rename replaces existing files on supported native platforms.
+    // If it fails, never delete the saved project to retry: a second failure
+    // would destroy the only valid copy. The caller can report the original error.
+    rename(temp, path)
+}
+
 /// Reject empty, unnamed and parent-directory paths before any file is touched.
 pub fn validate_scenario_path(path: &Path) -> Result<(), ScenarioError> {
     if path.as_os_str().is_empty() || path.file_name().is_none() {
@@ -2399,6 +2403,32 @@ mod tests {
 
         let bad_policy = text.replace("\"policyVersion\":1", "\"policyVersion\":0");
         assert!(matches!(Scenario::from_json_bytes(bad_policy.as_bytes()), Err(ScenarioError::Corrupt(_))));
+    }
+
+    #[test]
+    fn failed_staging_must_not_remove_another_writers_temporary_file() {
+        let dir = temp_dir();
+        let old = dir.join("shared.stkcraft");
+        let temp = dir.join("shared.tmp");
+        fs::write(&old, b"saved").unwrap();
+        fs::write(&temp, b"another writer").unwrap();
+        assert!(write_scenario_bytes(&temp, &old, b"replacement").is_err());
+        assert_eq!(fs::read(&temp).ok().as_deref(), Some(b"another writer".as_slice()));
+        assert_eq!(fs::read(&old).unwrap(), b"saved");
+    }
+
+    #[test]
+    fn failed_save_commit_preserves_the_previous_project() {
+        let dir = temp_dir();
+        let old = dir.join("previous.stkcraft");
+        let temp = dir.join("pending.tmp");
+        let saved = b"previous saved project";
+        fs::write(&old, saved).unwrap();
+        fs::write(&temp, b"new project").unwrap();
+        let result = commit_scenario_file(&temp, &old, |_, _| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)));
+        assert!(result.is_err());
+        assert_eq!(fs::read(&old).ok().as_deref(), Some(saved.as_slice()), "failed replacement must preserve the old project");
+        assert_eq!(fs::read(&temp).unwrap(), b"new project");
     }
 
     #[test]

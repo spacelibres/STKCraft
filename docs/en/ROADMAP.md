@@ -6,6 +6,8 @@
 
 ## Active execution order
 
+Foundation review fixes and counterexamples are recorded in [design-review.md](design-review.md). Native save preservation, layer enforcement, AI injection and real WASM/skills gates are implemented; common mission-state migration remains next.
+
 Follow the owner-approved [project plan](project-plan.md): P0 governance/gates → P1 identity/host/state → P2 command/display consolidation → P3 spacecraft planning → P4 expansion. Product increments follow the [version policy](versioning-and-changelog.md); every verified internal iteration has a PATCH and [changelog](CHANGELOG.md). The following estimates, milestone tables and percentages retain the 2026-11-08 design baseline pending evidence-based reassessment; they are not current measurements or a release claim.
 
 STKCraft targets **Ansys STK** (Systems Tool Kit): the scenario–orbit–sensor–access–coverage–report analysis loop,

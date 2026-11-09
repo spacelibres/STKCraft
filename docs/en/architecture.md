@@ -49,7 +49,7 @@ adoption matrix are in [ccsds-standards.md](ccsds-standards.md) and [ccsds-parit
 
 ## Layers and crates
 
-V0.1.0 crate names and layers are fixed; dependency direction is the target contract; the current layers checker has omissions (project-plan G03/G04) and does not establish conformance. Total size is about
+V0.1.0 crate names and layers are fixed; dependency direction is the target contract; the current layers checker validates all 21 registered workspace packages and their declared dependency kinds/targets (review D01/D02). Total size is about
 **150–237 kLOC (estimated, excluding the formal layer)**.
 
 | Layer | Crate | Responsibility | V0.1.0 estimated size (kLOC, estimated) |
@@ -67,6 +67,7 @@ V0.1.0 crate names and layers are fixed; dependency direction is the target cont
 | L2 | `knowledge` | system knowledge pack: command catalog (CommandSpec), object schemas, mathlib registry, skills registry, time policy and suite apps catalog, documentation index; generates versioned JSON and a searchable index; single source of truth shared by human search and AI; generated at build time, read-only at runtime | 6–9 |
 | L3 | `formats` | `.stkcraft` container (native, schema migration, atomic writes), TLE/OEM/SP3/CSV read/write, read-only `.sc` scenario-folder import (fidelity grades A–D, unknown-item report, no write-back), XFDU export evaluation; `ccsds` submodule: full NDM family (ODM/ADM/TDM/CDM/RDM/PRM/NDM-XML/time codes) schema-driven read/write with error locations | 12–17 |
 | L3 | `standards` | user standards library: PDF/text/XML/KVN/JSON Schema import, SHA-256, metadata, text extraction, inverted index (redb), source/licence/version provenance, retrieval interface; read-only, local-first, sends nothing by default | 8–12 |
+| L3 | `ai-api` | Provider/configuration/consent/RAG contracts without HTTP implementations; engine-facing injection port | — |
 | L3 | `engine` | Session, command registry, command language, time controller, undo/redo, selection, validation, background jobs, headless execution | 12–18 |
 | L4 | `automation` | control-channel server, MCP server, CLI bridge, script execution; depends only on `engine` and below, not on `ui-egui` | 5–8 |
 | L4 | `ai` | AI assistant: provider abstraction (`craft-ai-core` contract), DeepSeek client, RAG retrieval (standards + scenario summary), citation assembly, command suggestions, consent and jobs; off by default, never auto-executes, does not depend on `ui-egui` | 7–11 |
@@ -79,19 +80,7 @@ V0.1.0 crate names and layers are fixed; dependency direction is the target cont
 | tool | `formal/` (`stkcraft-formal`) | Lean 4 + pinned mathlib4 formal package: definitions and proofs of 10–15 core identities; `cargo xtask lean` is owner-run before release; not linked, not in the product binary, not counted in kLOC | — |
 | **Total** | | | **≈ 150–237** |
 
-**Dependency direction.** Among L0 crates only `math` may be depended on by other L0 crates; `mathlib` depends only
-on `time`/`math`/`serde`, not on `frames`/`astro`/`scenario`, to avoid cycles, while
-`frames`/`astro`/`access`/`ephem` may depend on it for formula implementations and the registry. L1 depends on L0;
-L2 depends on L0/L1; L3 depends on L0–L2 (`standards` additionally depends on `craft-pdf` and `formats` read-only
-parsing; `knowledge` depends on read-only schemas and the command catalog from `scenario`/`engine` and on the
-`mathlib` registry, not on `ui-egui`); L4 depends on `engine` and `formats` (`ai` also depends on `standards`,
-`knowledge` and `craft-ai-core`, and calls `engine` read-only); L5 depends on L0–L4; apps depend on L5 (or L4 for
-CLI/Web). The following dependencies are forbidden: `time`/`math`/`frames`/`ephem`/`astro` depending on
-egui, winit, wgpu or rfd; `engine` depending on `ui-egui`; `standards`/`ai`/`knowledge` depending on `ui-egui`;
-L0–L2 depending on `standards`/`ai`/`knowledge`. `render` is the only non-GUI crate allowed to use wgpu; `suite`
-depends only on read-only interfaces from `automation`/`engine` and platform file associations, not on `ui-egui`;
-there are only two network exits: `ai` (gated by consent) and kernel download (`ephem::kernel`, explicitly triggered
-by the user).
+**Dependency direction.** Lower layers never depend on higher layers; same-layer dependencies must remain acyclic. L0 follows math/time→frames→ephem→astro, with mathlib's sourced formulas kept independent from scenario/UI. L2 knowledge consumes descriptions supplied by callers, never imports L3 engine to discover commands. L3 ai-api owns provider/configuration/consent/RAG contracts; L3 engine depends on that contract, and L4 ai implements HTTP. Application composition roots register provider factories explicitly. All normal/dev/build/target and renamed declarations are checked through Cargo metadata; unknown workspace packages fail. GUI dependencies below L5 are prohibited, and render alone may use wgpu below L5. Cargo rejects cycles. See [design review](design-review.md) for inspected boundaries and [project plan](project-plan.md) for pending state-service migration.
 
 ## Dependencies and licences
 
@@ -737,6 +726,8 @@ panels and command parameters; picking only changes selection, never the scenari
 ## Files
 
 ### `.stkcraft` container
+
+> **Implemented boundary:** current `.stkcraft` persistence is bounded JSON with schema 7. The ZIP layout below is a future container design, not the current writer. Preserve legacy JSON reading and require explicit detection/migration before introducing it. Native replacement failures preserve the original target and never delete another writer's staging file.
 
 ZIP (deflate) container, at minimum:
 

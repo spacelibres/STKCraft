@@ -26,7 +26,7 @@
 2. 先补回归并复现问题，再实现和进行针对性验证。
 3. 在根 `CHANGELOG.md` 与 `docs/en/CHANGELOG.md` 最前方写下一版本的记录，包含变化、实际验证、限制和迁移影响；不留空壳或占位文字。
 4. 执行 `cargo xtask version bump patch`。阶段升版需明确决定后用 `minor`/`major`；特定候选版本用 `version set`。工具先核对双语记录，再修改 manifest 并离线刷新 Cargo.lock；失败恢复 manifest 和 lock。
-5. 执行 `cargo xtask changelog --check`、`cargo xtask ci` 及本轮相关的真实 WASM/GPU/数值/文件检查；仅记录实际运行结果。当前 ci 未覆盖的门见全局规划 G08，不能因为 ci 绿就声称它们通过。
+5. 执行 `cargo xtask changelog --check`、`cargo xtask ci` 及本轮相关的真实 WASM/GPU/数值/文件检查；仅记录实际运行结果。当前 ci 已执行真实 WASM 和生成知识/skills 漂移检查；STK oracle 等不可用的测量门仍单独记录，不能从 ci 绿推导通过。
 6. 审查代码、文档、版本与 CHANGELOG 的同一提交，验证通过再提交。合入 main 仍经 PR；普通内部迭代不自动创建 tag、Release 或上传产物。
 
 ```text
@@ -38,7 +38,7 @@ cargo xtask version set 0.2.0-rc.1
 cargo xtask changelog --check
 ```
 
-上述版本/日志命令已实现。`cargo xtask progress`、`release-notes`、`wasm`、`parity`、`skills` 的缺失能力不能依据旧设计描述视为已实现；实际状态以执行结果及全局规划为准。
+版本/日志、wasm 编译和 skills 检查入口已实现；文档或定义变更后须先重新生成知识产物。progress/release-notes 合并器和 STK parity oracle 测量仍不可用，状态以执行结果及全局规划为准。
 
 ## CHANGELOG 合同
 

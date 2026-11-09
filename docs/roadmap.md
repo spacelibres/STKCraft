@@ -23,28 +23,28 @@
 
 ## V0.1.0 核心系统里程碑
 
-范围是 C1–C14 加上 mathlib、knowledge/skills、STK 工程导入、时间政策、英文正式文档、版本/字体/格式、套件注册与形式化层。下表为净估计（已扣除共享 crate 复用与并行/设计期降级约 30%）；状态只有**设计中**与**未开始**。
+范围是 C1–C14 加上 mathlib、knowledge/skills、STK 工程导入、时间政策、英文正式文档、版本/字体/格式、套件注册与形式化层。下表为净估计（已扣除共享 crate 复用与并行/设计期降级约 30%）；状态区分实现记录与完整验收；代码或资料存在不代表出口判据已全部满足。
 
 | 里程碑 | 范围 | 状态 | 估计（agent-hours） | 出口判据 |
 |---|---|---|---:|---|
-| M0 骨架与垂直切片（**完成** 2026-11-08） | workspace 分层 crate；xtask 的 ci/layers/wasm/assets/parity/version/mathlib/skills；CommandSpec；空壳 UI；控制通道/CLI/MCP 骨架；`.stkcraft` 最小读写；垂直切片：场景 → TLE 卫星 → SGP4 → 3D 轨道线与 2D 星下点 → 截图 | 设计中 | 40–60 | `cargo xtask ci` 全绿；四平台启动 < 2 s；垂直切片可截图；parity 目录首次生成 |
-| M1 场景、时间（含闰秒政策）与对象模型（**完成** 2026-11-08） | 场景新建/打开/保存；历元、起止、步长、单位制；UTC/TAI/GPS/TT 与闰秒；版本化表 + 冻结标记（CGPM-2026，2027-05-20，37 s）；时间格式；时间控制；对象树与撤销 | 未开始 | 63–87 | 历史闰秒与 2027-05-19/20 边界通过；冻结后无 23:59:60；对象树与属性面板可用 |
-| M2 天体、坐标系与星历（**完成** 2026-11-08） | 地球/月球/太阳/八大行星；ICRF/J2000、GCRF、ITRF/Fixed、TOD、MOD、TEME、固连、站心 NED/ENU、本体、自定义链；IAU 2006/2000A、EOP、GMST/GAST；坐标互转；VSOP87/ELP2000 解析星历 | 未开始 | 75–110 | 与 IERS/IAU 公开测试值比对通过；坐标链可组合并记录精度 |
-| M3 传播（**完成** 2026-11-08） | TwoBody、J2、J4、SGP4/SDP4、数值 HPOP（点质量 + J2–J4/8×8 重力场、阻力、光压、日月三体；RK4/RKF45/DP）；星下点；SGP4 参考测试集与数值回归 | 未开始 | 80–125 | SGP4 与 Vallado 测试集一致；TwoBody/J2 误差在项目精度口径内；1,000 颗 × 7 天 × 60 s < 10 s |
-| M4 设施、目标与传感器（**完成** 2026-11-08） | Facility（大地坐标、椭球/地形高度）、Target、AreaTarget（基础）；Sensor（圆锥/矩形视场、视轴固定/跟踪、地面/星载）；视场几何与覆盖轮廓；克隆与校验 | 未开始 | 40–65 | 设施/目标/传感器可创建并保存；视场几何与独立计算一致 |
-| M5 访问（**完成** 2026-11-08） | 自适应采样 + 事件细化；约束：仰角、方位角、距离、距离变化率、视线、太阳高度角、光照/地影、时间窗；区间对象与报告表；访问图表；2D/3D 链路 | 未开始 | 55–90 | 区间边界与 0.1 s 暴力采样一致；容差写入场景；报告/图表可导出 |
-| M6 3D/2D 可视化（**完成** 2026-11-08） | wgpu 地球、程序化/公有领域纹理、星空；轨道线、星下点、图标（代码绘制）、视场、访问连线、昼夜；相机；2D 地图；时间条与拾取 | 未开始 | 75–110 | 100 条轨道 ≥ 60 fps、1,000 条 ≥ 30 fps（target）；拾取与相机测试通过 |
-| M7 报告与图表（**完成** 2026-11-08） | 对象/轨道/访问报告（TXT/CSV）；模板与列选择；时间序列图表（SVG/PNG）；UI/CLI/MCP 共用命令；预置报告集；标注 provenance、公式出处、证明状态与时间政策版本 | 未开始 | 30–47 | 报告数值与访问/传播结果一致；导出可重新导入；引用可追溯 |
-| M8 CCSDS NDM 全面、NAIF/SPICE 内核与一致性测试（**完成** 2026-11-08） | NDM 全族读写（OPM/OMM/OEM、ADM、TDM、NDM/XML、时间码），CDM/RDM/PRM 只读；一致性套件与负向用例；SPK 2/3/9/13、BPC/文本 PCK、FK、LSK、CK、meta-kernel 读取；内核清单、SHA-256 与署名 | 未开始 | 155–235 | NDM 全族往返一致、时间码正确；内核加载/查询正确；损坏/超限干净报错；套件通过 |
-| M9 STK 工程格式与 `.stkcraft` 加固（**完成** 2026-11-08） | `.sc` 场景文件夹只读导入：目录嗅探、对象树/时间/属性、可推导轨道；保真分级与未知项逐项报告；不写回、不崩溃；`.stkcraft` schema 迁移、原子写、敌对输入上限；XFDU 记为 V0.2 候选 | 未开始 | 45–70 | `.sc` 导入产出逐项保真报告；`.stkcraft` 往返一致；损坏/敌对输入干净报错；确认不写回 |
-| M10 自动化、UI 壳、i18n 与发布（**完成** 2026-11-08） | 控制通道（token）、CLI、MCP、无头计算；UI 壳收尾；i18n 与 zh-Hans 首批；四平台打包、Web 查看、签名/公证；发布脚本与文档 | 未开始 | 85–135 | 9 条验收门全过；三平台安装包可安装/卸载；CI 走共享工作流 |
-| M11 用户资料库（**完成** 2026-11-08） | 本地只读库；PDF 文本抽取（扫描件无文本层报告）、文本/Markdown、XML/XSD、KVN、JSON Schema；SHA-256/元数据/来源/许可/版本；`redb` + 倒排索引；资料库面板；默认不外发 | 未开始 | 100–155 | 哈希/版本/许可正确；索引可重建；只读不改用户文件；不可再分发标记生效；检索 p95 达标 |
-| M12 AI/DeepSeek（**完成** 2026-11-08） | `ai` crate；DeepSeek（OpenAI 兼容 HTTP，流式可选）；基于资料库、场景摘要、公式、证明状态、skills、时间政策与套件 apps 的 RAG；回答附文档号/版本/哈希/页码与公式 id；命令建议需确认、不自动执行；默认关闭、显式同意、key 0600、日志不含 key | 未开始 | 110–173 | 可问答并附引用；无 key/离线明确降级；AI 不自动执行；key/日志安全测试通过；mock 覆盖 |
-| M13 mathlib（`stkcraft-mathlib`）（**完成** 2026-11-08） | 纯 Rust 公共库；FormulaSpec（id、符号/LaTeX、出处、假设与范围、单位、实现路径、测试、used_by、`lean` 引用、`proofStatus`）；覆盖数值/时间/坐标/轨道/访问/传感器/覆盖/统计；`cargo xtask mathlib` 校验并生成 `docs/mathlib.md`；报告/UI 可审计 | 未开始 | 65–105 | 每个公开公式有 FormulaSpec、出处、测试与 used_by；mathlib 校验 CI 通过；目录无漂移 |
-| M14 knowledge + 对象 skills（**完成** 2026-11-08） | `knowledge` 包：命令目录、对象 schema、mathlib、时间政策、skills、套件 apps、文档索引；12 个对象 skills 由 CommandSpec/schema 生成校验；MCP 只读；离线可检索 | 未开始 | 70–105 | 12 个 skills 与 CommandSpec/schema 一致；知识包可检索；AI 可引用公式、证明状态、时间政策与 skill；离线可用 |
-| M15 英文正式文档（**完成** 2026-11-08） | docs/en/ 镜像正式文档；术语表统一；人工审校与评审人；CI 检查中英两套齐全、无缺页、状态行/修订历史同步；机器翻译不得直接发布 | 未开始 | 82–128 | 英文文档 100% 覆盖且人工审校；CI 文档检查通过；术语一致 |
-| M16 版本/变更记录/字体/格式 + 套件注册（**完成** 2026-11-08） | 版本唯一来源与 xtask version；release 分支/draft/RC；release notes 由合并 PR 生成 + parity delta；每个内部迭代维护 CHANGELOG.md；craft-fonts（CRAFT_FONTS_DIR、manifest、OFL、不入库、系统回退）；统一格式；launcher catalog、桌面入口、文件类型注册 | 未开始 | 30–50 | 版本与 release notes 规则可执行；双语 CHANGELOG.md；字体 manifest 校验通过；launcher 注册与只读发现通过 |
-| M17 mathlib4 / Lean 4 形式化层（**完成** 2026-11-08） | `stkcraft-formal` 包（Lean 4，pinned mathlib4 commit）；10 至 15 个核心恒等式：旋转/四元数复合、坐标变换、开普勒方程根唯一性（0≤e<1）、大地坐标/椭球、区间算术、数值方法基本性质；FormulaSpec 的 `lean`/`proofStatus`；`cargo xtask lean` 发布前 owner-run 门；证明清单与升级策略 | 未开始 | 60–100 | `lake build` 在 pinned mathlib4 上通过；10 至 15 个恒等式 proved；核心 FormulaSpec 有 `lean` 引用或显式 unproved；产品二进制不含 Lean 运行时；发布检查表记录证明结果 |
+| M0 骨架与垂直切片 | workspace 分层 crate；xtask 的 ci/layers/wasm/assets/parity/version/mathlib/skills；CommandSpec；空壳 UI；控制通道/CLI/MCP 骨架；`.stkcraft` 最小读写；垂直切片：场景 → TLE 卫星 → SGP4 → 3D 轨道线与 2D 星下点 → 截图 | 有实现/资料记录；完整验收待核 | 40–60 | `cargo xtask ci` 全绿；四平台启动 < 2 s；垂直切片可截图；parity 目录首次生成 |
+| M1 场景、时间（含闰秒政策）与对象模型 | 场景新建/打开/保存；历元、起止、步长、单位制；UTC/TAI/GPS/TT 与闰秒；版本化表 + 冻结标记（CGPM-2026，2027-05-20，37 s）；时间格式；时间控制；对象树与撤销 | 有实现/资料记录；完整验收待核 | 63–87 | 历史闰秒与 2027-05-19/20 边界通过；冻结后无 23:59:60；对象树与属性面板可用 |
+| M2 天体、坐标系与星历 | 地球/月球/太阳/八大行星；ICRF/J2000、GCRF、ITRF/Fixed、TOD、MOD、TEME、固连、站心 NED/ENU、本体、自定义链；IAU 2006/2000A、EOP、GMST/GAST；坐标互转；VSOP87/ELP2000 解析星历 | 有实现/资料记录；完整验收待核 | 75–110 | 与 IERS/IAU 公开测试值比对通过；坐标链可组合并记录精度 |
+| M3 传播 | TwoBody、J2、J4、SGP4/SDP4、数值 HPOP（点质量 + J2–J4/8×8 重力场、阻力、光压、日月三体；RK4/RKF45/DP）；星下点；SGP4 参考测试集与数值回归 | 有实现/资料记录；完整验收待核 | 80–125 | SGP4 与 Vallado 测试集一致；TwoBody/J2 误差在项目精度口径内；1,000 颗 × 7 天 × 60 s < 10 s |
+| M4 设施、目标与传感器 | Facility（大地坐标、椭球/地形高度）、Target、AreaTarget（基础）；Sensor（圆锥/矩形视场、视轴固定/跟踪、地面/星载）；视场几何与覆盖轮廓；克隆与校验 | 有实现/资料记录；完整验收待核 | 40–65 | 设施/目标/传感器可创建并保存；视场几何与独立计算一致 |
+| M5 访问 | 自适应采样 + 事件细化；约束：仰角、方位角、距离、距离变化率、视线、太阳高度角、光照/地影、时间窗；区间对象与报告表；访问图表；2D/3D 链路 | 有实现/资料记录；完整验收待核 | 55–90 | 区间边界与 0.1 s 暴力采样一致；容差写入场景；报告/图表可导出 |
+| M6 3D/2D 可视化 | wgpu 地球、程序化/公有领域纹理、星空；轨道线、星下点、图标（代码绘制）、视场、访问连线、昼夜；相机；2D 地图；时间条与拾取 | 有实现/资料记录；完整验收待核 | 75–110 | 100 条轨道 ≥ 60 fps、1,000 条 ≥ 30 fps（target）；拾取与相机测试通过 |
+| M7 报告与图表 | 对象/轨道/访问报告（TXT/CSV）；模板与列选择；时间序列图表（SVG/PNG）；UI/CLI/MCP 共用命令；预置报告集；标注 provenance、公式出处、证明状态与时间政策版本 | 有实现/资料记录；完整验收待核 | 30–47 | 报告数值与访问/传播结果一致；导出可重新导入；引用可追溯 |
+| M8 CCSDS NDM 全面、NAIF/SPICE 内核与一致性测试 | NDM 全族读写（OPM/OMM/OEM、ADM、TDM、NDM/XML、时间码），CDM/RDM/PRM 只读；一致性套件与负向用例；SPK 2/3/9/13、BPC/文本 PCK、FK、LSK、CK、meta-kernel 读取；内核清单、SHA-256 与署名 | 有实现/资料记录；完整验收待核 | 155–235 | NDM 全族往返一致、时间码正确；内核加载/查询正确；损坏/超限干净报错；套件通过 |
+| M9 STK 工程格式与 `.stkcraft` 加固 | `.sc` 场景文件夹只读导入：目录嗅探、对象树/时间/属性、可推导轨道；保真分级与未知项逐项报告；不写回、不崩溃；`.stkcraft` schema 迁移、原子写、敌对输入上限；XFDU 记为 V0.2 候选 | 有实现/资料记录；完整验收待核 | 45–70 | `.sc` 导入产出逐项保真报告；`.stkcraft` 往返一致；损坏/敌对输入干净报错；确认不写回 |
+| M10 自动化、UI 壳、i18n 与发布 | 控制通道（token）、CLI、MCP、无头计算；UI 壳收尾；i18n 与 zh-Hans 首批；四平台打包、Web 查看、签名/公证；发布脚本与文档 | 有实现/资料记录；完整验收待核 | 85–135 | 9 条验收门全过；三平台安装包可安装/卸载；CI 走共享工作流 |
+| M11 用户资料库 | 本地只读库；PDF 文本抽取（扫描件无文本层报告）、文本/Markdown、XML/XSD、KVN、JSON Schema；SHA-256/元数据/来源/许可/版本；`redb` + 倒排索引；资料库面板；默认不外发 | 有实现/资料记录；完整验收待核 | 100–155 | 哈希/版本/许可正确；索引可重建；只读不改用户文件；不可再分发标记生效；检索 p95 达标 |
+| M12 AI/DeepSeek | `ai` crate；DeepSeek（OpenAI 兼容 HTTP，流式可选）；基于资料库、场景摘要、公式、证明状态、skills、时间政策与套件 apps 的 RAG；回答附文档号/版本/哈希/页码与公式 id；命令建议需确认、不自动执行；默认关闭、显式同意、key 0600、日志不含 key | 有实现/资料记录；完整验收待核 | 110–173 | 可问答并附引用；无 key/离线明确降级；AI 不自动执行；key/日志安全测试通过；mock 覆盖 |
+| M13 mathlib（`stkcraft-mathlib`） | 纯 Rust 公共库；FormulaSpec（id、符号/LaTeX、出处、假设与范围、单位、实现路径、测试、used_by、`lean` 引用、`proofStatus`）；覆盖数值/时间/坐标/轨道/访问/传感器/覆盖/统计；`cargo xtask mathlib` 校验并生成 `docs/mathlib.md`；报告/UI 可审计 | 有实现/资料记录；完整验收待核 | 65–105 | 每个公开公式有 FormulaSpec、出处、测试与 used_by；mathlib 校验 CI 通过；目录无漂移 |
+| M14 knowledge + 对象 skills | `knowledge` 包：命令目录、对象 schema、mathlib、时间政策、skills、套件 apps、文档索引；12 个对象 skills 由 CommandSpec/schema 生成校验；MCP 只读；离线可检索 | 有实现/资料记录；完整验收待核 | 70–105 | 12 个 skills 与 CommandSpec/schema 一致；知识包可检索；AI 可引用公式、证明状态、时间政策与 skill；离线可用 |
+| M15 英文正式文档 | docs/en/ 镜像正式文档；术语表统一；人工审校与评审人；CI 检查中英两套齐全、无缺页、状态行/修订历史同步；机器翻译不得直接发布 | 有实现/资料记录；完整验收待核 | 82–128 | 英文文档 100% 覆盖且人工审校；CI 文档检查通过；术语一致 |
+| M16 版本/变更记录/字体/格式 + 套件注册 | 版本唯一来源与 xtask version；release 分支/draft/RC；release notes 由合并 PR 生成 + parity delta；每个内部迭代维护 CHANGELOG.md；craft-fonts（CRAFT_FONTS_DIR、manifest、OFL、不入库、系统回退）；统一格式；launcher catalog、桌面入口、文件类型注册 | 有实现/资料记录；完整验收待核 | 30–50 | 版本与 release notes 规则可执行；双语 CHANGELOG.md；字体 manifest 校验通过；launcher 注册与只读发现通过 |
+| M17 mathlib4 / Lean 4 形式化层 | `stkcraft-formal` 包（Lean 4，pinned mathlib4 commit）；10 至 15 个核心恒等式：旋转/四元数复合、坐标变换、开普勒方程根唯一性（0≤e<1）、大地坐标/椭球、区间算术、数值方法基本性质；FormulaSpec 的 `lean`/`proofStatus`；`cargo xtask lean` 发布前 owner-run 门；证明清单与升级策略 | 有实现/资料记录；完整验收待核 | 60–100 | `lake build` 在 pinned mathlib4 上通过；10 至 15 个恒等式 proved；核心 FormulaSpec 有 `lean` 引用或显式 unproved；产品二进制不含 Lean 运行时；发布检查表记录证明结果 |
 | **合计** | | | **1,260–1,950** | 逐行相加：低 1,260，高 1,950 |
 
 上表合计 1,260–1,950（逐行相加：低 1,260，高 1,950）。不含 owner 人工时间：STK 黑盒/oracle、签名密钥、DeepSeek 账号、英文审校、Lean/mathlib4 首次构建都不计时。里程碑重叠（M8 星历与 M2、M12 检索与 M14、M15 文档与各内容、M17 定义与 M13）按主归属只计一次。

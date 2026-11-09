@@ -26,17 +26,17 @@
 |---|---|---|
 | G01 | `xtask/src/main.rs` 原 `version()` 只读取版本；无效 `version set`/`bump` 曾返回成功 | 本轮实现真实升版和变更记录检查；回归测试先复现旧行为 |
 | G02 | 根 `ROADMAP.md` 的“全部完成”、`docs/gaps.md` 的“实现为 0”和英文版本互相冲突 | 本轮统一当前阶段；历史表作为待重评基线，不伪造 218 条已关闭 |
-| G03 | `xtask/src/main.rs::layers` 读取 `math/Cargo.toml` 等路径，实际目录为 `crates/math`；注册表也未覆盖全部 crate | 当前 `layers: ok` 不能证明分层正确；P0 修复真实依赖检查并补反例测试 |
-| G04 | Cargo 图显示 L3 `engine` 直接依赖 L4 `ai`；引擎导入 `HttpProvider` 等实现 | 按既定层级提取服务端口、在上层装配；不能靠改层级编号掩盖依赖倒置 |
+| G03 | 原分层检查使用错误目录且漏注册 | **0.1.7 已修复**：21 个真实 workspace 包，覆盖全部声明类型/target/改名；反向依赖反例测试 |
+| G04 | engine 直接构造上层 HTTP 实现 | **0.1.7 已修复**：L3 ai-api 契约，上层注入 L4 实现，原生入口装配，HTTP 集成测试迁至 L4 |
 | G05 | `Engine::scene_states` 主要提供内核覆盖；`WorldSnapshot::build` 仍调用 `Scenario::object_state`、重基准和星历回退 | 画面统一已存在，业务状态服务尚未统一；P1 收拢，禁止三条输出各算一遍 |
 | G06 | `ephem::Body`、`BodyId`、`BodyCatalog`、`UniverseNode` 与 `scenario::CentralBody` 并存；后者仅 Earth/Sun/Moon，`ObjectState` 又携带 `parent_body` | 区分兼容枚举、稳定身份、导航节点和物理参数能力；逐步由显式类型取代隐式转换 |
 | G07 | `render/src/lib.rs` 约 3,708 行，仍有软件 scene/render API；`engine/src/lib.rs` 约 4,989 行，UI 主文件约 6,539 行 | 按职责拆分及迁移调用者；行数是检查点快照，不是重写理由或质量分数 |
-| G08 | `xtask ci` 未调用 WASM/parity/skills；对应命令返回 not available；`docs` 主要检查英文文件是否存在 | 全绿仅代表已执行检查；P0 补真实入口和覆盖，未实现门不能写成已通过 |
+| G08 | 原 CI 未执行 WASM/skills，docs 仅检查镜像存在 | **0.1.7 已接通现有门**：真实 WASM 编译、知识/skills 漂移纳入 CI；STK oracle 和语义审校仍单列 |
 | G09 | 版本文档禁止 CHANGELOG，而 mathlib/knowledge 文档要求它 | 本轮统一为每个已验证内部迭代提交版本和双语 CHANGELOG；发布审批保持独立 |
 
 ## 3. 模块的唯一职责
 
-以下是目标依赖合同；G03/G04 说明现状尚未完全满足它。
+以下是目标依赖合同；G03/G04 的分层漏检与 AI 依赖倒置已在 0.1.7 修复；其余业务迁移仍按阶段验收。
 
 | 层 | crate / 输入输出 | 保留与调整 |
 |---|---|---|
@@ -46,7 +46,7 @@
 | L1 | `scenario`：持久化任务对象、属主关系、单位与计算设置；`access`：消费状态的约束与区间求解 | 文件兼容映射与运行时身份分离；访问使用统一状态查询 |
 | L2 | `render`：相机、LOD、网格、遮挡、选择、图元；`report`：消费结果并格式化 | 移出渲染侧的业务传播/回退；GUI 与 PNG 共用图元、状态、标签 |
 | L2 | `knowledge`：由命令/schema/公式/文档生成的只读知识包 | 不手写第二套能力定义；漂移用可执行检查阻止 |
-| L3 | `formats`：边界读写和有上限的解析；`standards`：本地只读资料及出处；`engine`：命令与会话编排 | 引擎分出命令域和状态服务；序列化迁移与算法分别测试；禁用上层 provider 依赖 |
+| L3 | `formats`：边界读写和有上限的解析；`ai-api`：AI 服务契约；`standards`：本地只读资料及出处；`engine`：命令与会话编排 | 引擎分出命令域和状态服务；序列化迁移与算法分别测试；禁用上层 provider 依赖 |
 | L4 | `automation`：协议适配；`ai`：可选检索/推理/provider；套件能力沿现有边界 | 在上层装配服务；不通过 AI 绕开命令确认或自动启动其它应用 |
 | L5 / apps | `ui-egui`：交互与呈现；`stkcraft` / `stkcraft-cli`：装配入口 | 通过命令改变场景；不同入口不携带各自的任务算法 |
 | tooling | `xtask` / `formal` / `packaging` | 开发与发布工具独立于任务运行时；Lean、签名和实机验收如实标记 owner-run |
@@ -69,7 +69,7 @@ P1 要建立的单一状态服务是目标设计，当前代码尚未全部迁�
 
 | 阶段 | 文件/接口范围 | 完成条件 | 阻塞下游 |
 |---|---|---|---|
-| P0a 版本与文档治理（本轮） | `xtask/src/versioning.rs`、版本文档、CHANGELOG、根入口和本规划 | 升版是真实操作；缺记录/错误参数/回退/溢出/锁刷新失败有回归；中英记录版本和日期一致；当前状态不再互相矛盾 | 所有后续提交遵守这套迭代规则 |
+| P0a 版本与文档治理（0.1.6） | `xtask/src/versioning.rs`、版本文档、CHANGELOG、根入口和本规划 | 升版是真实操作；缺记录/错误参数/回退/溢出/锁刷新失败有回归；中英记录版本和日期一致；当前状态不再互相矛盾 | 所有后续提交遵守这套迭代规则 |
 | P0b 可执行验收与依赖倒置 | `xtask/src/main.rs`、engine/ai 装配、workspace manifests | 全部 workspace/target/build/dev 依赖按合同检查；故意反向依赖必失败；engine 不再依赖 L4 provider 实现；WASM/skills/parity 有真实检查或明确不可用门 | P1 状态迁移；中期版本评审 |
 | P1a 身份与属主 | ephem catalog/bodies/universe、scenario、formats 兼容迁移 | ID 唯一、层级无环、属主/焦点/原点分离；旧项目往返保持数值与属主；不支持能力明确拒绝 | P1b 与飞船多天体任务 |
 | P1b 状态服务 | engine 状态入口、scenario 传播、render WorldSnapshot、access/report | 同一对象/TAI/frame/origin 的 CLI、control、GUI/PNG、报告、访问输入相同；内核覆盖/失效、解析回退规则、自然卫星属主链有独立数值测试 | P2 清理与规划计算 |
@@ -92,7 +92,7 @@ P1 要建立的单一状态服务是目标设计，当前代码尚未全部迁�
 | `docs/progress.d/` | 并行工作进度材料 | 不替代每个版本的 CHANGELOG；未实现的合并器不写成可用 |
 | `docs/releasing.md` | 对外发布、签名、产物和人工审批 | 内部 PATCH 不自动创建 tag/Release；对外说明由已验证记录整理并人工审校 |
 
-中文与英文说明保持相同的状态、限制和日期。当前 docs 检查只证明配套文件存在；语义和数字审校尚不能由该检查代替。版本治理详见 [versioning-and-changelog.md](versioning-and-changelog.md)。
+中文与英文说明保持相同的状态、限制和日期。本轮详细审查及修复见[设计审查](design-review.md)。当前 docs 检查只证明配套文件存在；语义和数字审校尚不能由该检查代替。版本治理详见 [versioning-and-changelog.md](versioning-and-changelog.md)。
 
 ## Revision history
 

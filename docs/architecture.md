@@ -24,7 +24,7 @@ V0.1.0 在原有 C1–C10 之上增加 **C11 CCSDS 全面合规、C12 NAIF/SPICE
 
 ## 分层与 crate
 
-V0.1.0 的 crate 名与层次固定，依赖方向是合同目标；当前 `cargo xtask layers` 有漏检（全局规划 G03/G04），修复前不能作为合规证明。总规模约 **150–237 kLOC（estimated，不含形式化层）**。
+V0.1.0 的 crate 名与层次固定，依赖方向是合同目标；`cargo xtask layers` 已检查全部 21 个真实 workspace 包及声明依赖（审查 D01/D02）。总规模约 **150–237 kLOC（estimated，不含形式化层）**。
 
 | 层 | crate | 职责 | V0.1.0 预估规模（kLOC，estimated） |
 |---|---|---|---:|
@@ -41,6 +41,7 @@ V0.1.0 的 crate 名与层次固定，依赖方向是合同目标；当前 `carg
 | L2 | `knowledge` | 系统知识包：命令目录（CommandSpec）、对象 schema、mathlib 注册表、skills 注册表、时间政策与套件 apps 目录、文档索引；生成版本化 JSON 与可检索索引；人类检索与 AI 共用的单一事实源；生成在构建期，运行期只读 | 6–9 |
 | L3 | `formats` | `.stkcraft` 容器（原生、schema 迁移、原子写）、TLE/OEM/SP3/CSV 读写、`.sc` 场景目录只读导入（保真分级 A–D、未知项报告、不写回）、XFDU 导出评估；`ccsds` 子模块：NDM 全族（ODM/ADM/TDM/CDM/RDM/PRM/NDM-XML/时间码）schema 驱动读写与错误定位 | 12–17 |
 | L3 | `standards` | 用户资料库：PDF/文本/XML/KVN/JSON Schema 导入、SHA-256、元数据、文本抽取、倒排索引（redb）、来源/许可/版本 provenance、检索接口；只读、local-first、默认不外发 | 8–12 |
+| L3 | `ai-api` | Provider/config/consent/RAG 契约，不含 HTTP 实现；引擎可注入的服务端口 | — |
 | L3 | `engine` | Session、命令注册表、命令语言、时间控制器、撤销/重做、选择、校验、后台计算作业、无头执行 | 12–18 |
 | L4 | `automation` | 控制通道服务器、MCP server、CLI 桥、脚本执行；只依赖 `engine` 及以下，不依赖 `ui-egui` | 5–8 |
 | L4 | `ai` | AI 助手：provider 抽象（`craft-ai-core` 契约）、DeepSeek 客户端、RAG 检索（standards + 场景摘要）、引用组装、命令建议、consent 与作业；默认关闭，不自动执行，不依赖 `ui-egui` | 7–11 |
@@ -53,7 +54,7 @@ V0.1.0 的 crate 名与层次固定，依赖方向是合同目标；当前 `carg
 | tool | `formal/`（`stkcraft-formal`） | Lean 4 + pinned mathlib4 形式化包：定义与证明 10–15 个核心恒等式；`cargo xtask lean` 在发布前 owner-run；不链接、不进产品二进制、不计 kLOC | — |
 | **合计** | | | **≈ 150–237** |
 
-**依赖方向。** L0 之间只允许 `math` 被其余 L0 依赖；`mathlib` 只依赖 `time`/`math`/`serde`，不依赖 `frames`/`astro`/`scenario`，避免循环，`frames`/`astro`/`access`/`ephem` 可依赖它获取公式实现与注册表。L1 依赖 L0；L2 依赖 L0/L1；L3 依赖 L0–L2（`standards` 额外依赖 `craft-pdf` 与 `formats` 的只读解析；`knowledge` 依赖 `scenario`/`engine` 的只读 schema 与命令目录、`mathlib` 注册表，不依赖 `ui-egui`）；L4 依赖 `engine`、`formats`（`ai` 另依赖 `standards`、`knowledge` 与 `craft-ai-core`，只读调用 `engine`）；L5 依赖 L0–L4；apps 依赖 L5（或 L4，用于 CLI/Web）。以下依赖一律禁止：`time`/`math`/`frames`/`ephem`/`astro` 依赖 egui、winit、wgpu、rfd；`engine` 依赖 `ui-egui`；`standards`/`ai`/`knowledge` 依赖 `ui-egui`；L0–L2 依赖 `standards`/`ai`/`knowledge`。`render` 是唯一允许 `wgpu` 的非 GUI crate；`suite` 只依赖 `automation`/`engine` 的只读接口与平台文件关联，不依赖 `ui-egui`；网络出口只有两个：`ai`（受 consent 闸门）与内核下载（`ephem::kernel`，需用户显式触发）。
+**依赖方向。** 下层不能依赖上层；同层依赖必须无环。L0 的基础链是 math/time→frames→ephem→astro，mathlib 的有来源公式保持与 scenario/UI 独立。L2 knowledge 接收调用方传入的描述数据，不能为了发现命令反向导入 L3 engine。L3 ai-api 提供 provider/config/consent/RAG 契约，L3 engine 仅依赖契约，L4 ai 实现 HTTP，由应用装配入口明确注册工厂。真实 Cargo metadata 检查所有 normal/dev/build/target 与改名依赖；未知 workspace 包不能静默漏检。L5 以下禁止 GUI 依赖，仅 render 可使用 wgpu。Cargo 拒绝依赖环。已核对边界见[设计审查](design-review.md)，状态服务迁移见[全局规划](project-plan.md)。
 
 ## 依赖与许可
 
@@ -533,6 +534,8 @@ GPU id pass：把对象 id 编码到离屏附件，读回单像素；无 GPU 时
 ## 文件
 
 ### `.stkcraft` 容器
+
+> **当前实现边界：** 现有 `.stkcraft` 为受限 JSON、schema 7。下列 ZIP 布局是未来容器设计，不是当前 writer；引入前必须保留旧 JSON 读取并完成格式识别/迁移验收。原生替换失败保留原文件，也不清理其它写入者的临时文件。
 
 ZIP（deflate）容器，最少包含：
 

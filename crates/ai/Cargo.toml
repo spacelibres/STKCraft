@@ -9,10 +9,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-serde.workspace = true
+stkcraft-ai-api.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
-stkcraft-standards = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq.workspace = true
+
+[dev-dependencies]
+stkcraft-standards.workspace = true
+stkcraft-engine.workspace = true

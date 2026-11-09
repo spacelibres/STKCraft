@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft AI assistant (AI Assistant)
 
@@ -35,6 +35,16 @@ leap-second policy and suite apps belong to C18/C19.
 - No compatibility promise for providers other than DeepSeek; OpenAI compatibility is the contract shape, not an endorsement of every vendor.
 
 ## Architectural position
+
+The implemented dependency direction is `engine (L3) → ai-api (L3) ← ai (L4)`. ai-api defines shared configuration/provider/consent/RAG contracts; ai implements HTTP. Native GUI/CLI composition registers the implementation. Embedded Engine HTTP clients must register it explicitly:
+
+```rust
+let mut engine = stkcraft_engine::Engine::new();
+engine.set_ai_http_factory(stkcraft_ai::http_provider);
+```
+
+Registration performs no request and does not enable AI or grant consent. Without registration HTTP remains unavailable, while the local mock default continues to work. Existing public provider types remain re-exported from stkcraft-ai; craft-ai-core integration below remains a design target rather than a current runtime dependency.
+
 
 | Component | Responsibility | Notes |
 |---|---|---|
@@ -260,6 +270,7 @@ retry count) and never the key.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | minor | Document implemented AI service inversion and explicit embedded-engine registration |
 | 2026-11-08 | minor | Knowledge pack gains the leap-second policy (CGPM-2026 freeze) and the ArtCraft suite apps catalogue; AI can explain the time policy and app capabilities, cross-app discovery is read-only and launch/call requires user confirmation; numbers updated to 1,260–1,950 / 3,840–5,890 |
 | 2026-11-08 | minor | Added system knowledge pack and object skills: AI reads system.knowledge first, answers by skill, formula/skill citations, dual schema validation, read-only pack exposure and human search without AI |
 | 2026-11-08 | major | Initial version: AI assistant positioning, provider contract (DeepSeek/OpenAI-compatible), RAG and citations, command suggestions and confirmation, consent/privacy, offline degradation, error codes, testing and cost limits |

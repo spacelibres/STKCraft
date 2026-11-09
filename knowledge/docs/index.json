@@ -35,6 +35,11 @@
     "summary": "- **状态：** 已接受（2026-11-08）；owner 已确认三点（形式化层边界、V0.1.0 只证 10–15 条、mathlib4/Lean 季度升级）"
   },
   {
+    "title": "ADR 0008：统一天体层级与三维管线",
+    "path": "docs/adr/0008-unified-universe.md",
+    "summary": "日期：2026-11-09。状态：已采纳。"
+  },
+  {
     "title": "STKCraft AI 助手（AI Assistant）",
     "path": "docs/ai.md",
     "summary": "AI 助手（C14）是 STKCraft 的可选能力：基于用户资料库、系统知识包与当前场景上下文回答工程问题、解释计算结果、给出可核验的引用，并把建议落成\"命令建议\"交给用户确认。它默认关闭、默认不外发任何内容，也绝不自动执行命令。数据来源与校验依据见 [standards-library.md](standards-library.md)，系统知识包与对象 skills 见 [knowledge"
@@ -42,7 +47,7 @@
   {
     "title": "STKCraft 架构（Architecture）",
     "path": "docs/architecture.md",
-    "summary": "本文描述 STKCraft **V0.1.0 设计基线**，不是已实现代码。文中所有代码规模（kLOC）、性能数字与精度指标都是 `estimated`（设计期估计）或 `target`（交付目标），没有一项是 `measured`（实测）；当前实现为 0%。架构决策的边界与合规依据见 [ADR 0001](adr/0001-clean-room-and-open-standards.md)；对标"
+    "summary": "本文保留 V0.1.0 架构设计合同。仓库已有可运行实现，但不能据此宣布全部目标已交付。[全局规划](project-plan.md)记录当前核查的实现边界、偏差与迁移顺序；下文规模、性能和精度仍是历史 estimated/target，未经测量不能改称 measured。已实现的统一渲染路径见 ADR 0008。"
   },
   {
     "title": "CCSDS 采纳矩阵与一致性计划（CCSDS Adoption & Conformance）",
@@ -75,6 +80,11 @@
     "summary": "Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for"
   },
   {
+    "title": "设计与路线审查：基础一致性",
+    "path": "docs/design-review.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Scope:** architecture, roadmap, persistence, AI boundaries and verification"
+  },
+  {
     "title": "文档语言与正式版本（Documentation）",
     "path": "docs/documentation.md",
     "summary": "STKCraft 的文档分两套：**中文工作文档**给项目 owner、中文评审与 agent 使用，放在仓库根的 `docs/`；**英文正式文档**在 `docs/en/` 按同名文件一一镜像，用于公开提交与发布。两套文档语义一致、结构一致，但英文不是中文的逐字机器翻译——**机器翻译只能当草稿，必须经人工审校才能发布**。"
@@ -85,6 +95,11 @@
     "summary": "These apply in every Craft repository. A later rule may be stricter, not weaker. The source is `standards/house-rules-core.md` in `storytold/craft-contrib`. Propose changes there, not in a copy."
   },
   {
+    "title": "STKCraft changelog",
+    "path": "docs/en/CHANGELOG.md",
+    "summary": "Every verified internal iteration is recorded here. Version components mean major product milestone / intermediate milestone / internal iteration. A record does not imply publication; formal releases "
+  },
+  {
     "title": "README.md",
     "path": "docs/en/README.md",
     "summary": "- **We target the workflow, not a screenshot.** The baseline is **Ansys STK 13.1.0 (2026 R1 baseline)**. STK's value"
@@ -92,7 +107,7 @@
   {
     "title": "STKCraft roadmap",
     "path": "docs/en/ROADMAP.md",
-    "summary": "**Stage: implementation (M11 complete 2026-11-08; M12–M14 in progress)** · next: M12 AI integration;"
+    "summary": "**Stage: foundation unification** · next: executable gates, common identity/host and mission-state service. Existing runnable code is not evidence of completed product acceptance."
   },
   {
     "title": "Security policy",
@@ -135,6 +150,11 @@
     "summary": "- **Status:** Accepted (2026-11-08); the owner confirmed three points (formal-layer boundary, V0.1.0 proves only 10–15 identities, quarterly mathlib4/Lean upgrades)"
   },
   {
+    "title": "ADR 0008: Unified celestial hierarchy and 3D pipeline",
+    "path": "docs/en/adr/0008-unified-universe.md",
+    "summary": "Date: 2026-11-09. Status: accepted."
+  },
+  {
     "title": "STKCraft AI assistant (AI Assistant)",
     "path": "docs/en/ai.md",
     "summary": "The AI assistant (C14) is an optional STKCraft capability: it answers engineering questions from the user standards"
@@ -142,7 +162,7 @@
   {
     "title": "STKCraft architecture (Architecture)",
     "path": "docs/en/architecture.md",
-    "summary": "This document describes the **V0.1.0 design baseline** for STKCraft, not implemented code. All code sizes (kLOC),"
+    "summary": "This document retains the V0.1.0 architectural design contract. Runnable implementations now exist; it is not a claim that all design targets are delivered. The [project plan](project-plan.md) records"
   },
   {
     "title": "CCSDS adoption matrix and conformance plan",
@@ -175,6 +195,11 @@
     "summary": "Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for"
   },
   {
+    "title": "Design and roadmap review: foundation consistency",
+    "path": "docs/en/design-review.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Scope:** architecture, roadmap, persistence, AI boundaries and verification"
+  },
+  {
     "title": "STKCraft roadmap",
     "path": "docs/en/docs-roadmap.md",
     "summary": "> **Filename note:** this is the English mirror of `docs/roadmap.md`. It is stored as `docs-roadmap.md` because `docs/en/ROADMAP.md` (the mirror of the root `ROADMAP.md`) already exists and Windows/ma"
@@ -182,7 +207,7 @@
   {
     "title": "Documentation language and formal versions (Documentation)",
     "path": "docs/en/documentation.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "File formats and interoperability fidelity",
@@ -197,7 +222,7 @@
   {
     "title": "STKCraft gap list",
     "path": "docs/en/gaps.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "Performance and hardware parity (hardware-parity)",
@@ -237,12 +262,17 @@
   {
     "title": "Progress-log fragments",
     "path": "docs/en/progress.d/README.md",
-    "summary": "This folder holds one fragment per pull request that changes the progress log, following"
+    "summary": "Each verified internal iteration must also update the product version and bilingual CHANGELOG. These fragments are supplementary progress inputs, not version records."
+  },
+  {
+    "title": "STKCraft project unification plan",
+    "path": "docs/en/project-plan.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** owner-approved foundation-first sequence"
   },
   {
     "title": "Releasing STKCraft (releasing)",
     "path": "docs/en/releasing.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "User standards library (Standards Library)",
@@ -257,7 +287,7 @@
   {
     "title": "Target-app parity: STKCraft vs Ansys STK 13.1.0",
     "path": "docs/en/target-app-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "Fonts and unified format (typography-and-style)",
@@ -267,12 +297,12 @@
   {
     "title": "UI parity: STKCraft vs Ansys STK 13.1.0",
     "path": "docs/en/ui-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
-    "title": "Versioning and changelog (Versioning & Changelog)",
+    "title": "Versioning and changelog",
     "path": "docs/en/versioning-and-changelog.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** active owner policy"
   },
   {
     "title": "文件格式与互操作保真度",
@@ -287,7 +317,7 @@
   {
     "title": "STKCraft 缺口清单",
     "path": "docs/gaps.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "性能与硬件对标（hardware-parity）",
@@ -462,17 +492,22 @@
   {
     "title": "Progress-log fragments",
     "path": "docs/progress.d/README.md",
-    "summary": "This folder holds one fragment per pull request that changes the progress log, following"
+    "summary": "Each verified internal iteration must also update the product version and bilingual CHANGELOG. These fragments are supplementary progress inputs, not version records."
+  },
+  {
+    "title": "STKCraft 全局统一规划",
+    "path": "docs/project-plan.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** owner-approved foundation-first sequence"
   },
   {
     "title": "发布 STKCraft（releasing）",
     "path": "docs/releasing.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "STKCraft 版本规划（roadmap）",
     "path": "docs/roadmap.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "用户资料库（Standards Library）",
@@ -485,9 +520,14 @@
     "summary": "STKCraft 是 **ArtCraft / Craft App Suite** 的成员：它向 ArtCraft Launcher 注册自己（catalog、桌面入口、文件类型），只读发现本机已安装的其它 Craft 应用，并在用户显式触发时与它们协作。套件是**邻居，不是依赖**——STKCraft 不编译、不复制其它应用的代码，不自动安装、不自动启动、不后台传递数据。V0.1.0 只做**注"
   },
   {
+    "title": "Version and documentation governance implementation plan",
+    "path": "docs/superpowers/plans/2026-11-09-version-governance.md",
+    "summary": "> **For agentic workers:** Use executing-plans to implement these tasks in order. The owner approved foundation unification before feature expansion on 2026-11-09."
+  },
+  {
     "title": "Target-app parity: STKCraft vs Ansys STK 13.1.0",
     "path": "docs/target-app-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "字体与统一格式（typography-and-style）",
@@ -497,11 +537,11 @@
   {
     "title": "UI parity: STKCraft vs Ansys STK 13.1.0",
     "path": "docs/ui-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
-    "title": "版本控制与变更记录（Versioning & Changelog）",
+    "title": "版本控制与变更记录",
     "path": "docs/versioning-and-changelog.md",
-    "summary": "本文件是 STKCraft 版本号、发布标识、变更记录与发布说明的规则源，按 ArtCraft 套件的统一版本规则编写。三条结论先放在前面：**版本只有一个来源**；**仓库不提交 `CHANGELOG.md`**；**每次发布的说明由已合并的 PR 与 parity 变更生成**。目的不是省事，而是让版本号、发布说明与代码始终对应同一个 commit 与 tag，避免维护一份会漂移的累积记录。"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** active owner policy"
   }
 ]

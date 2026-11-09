@@ -18,3 +18,4 @@ stkcraft-ai.workspace = true
 chrono.workspace = true
 semver.workspace = true
 toml_edit.workspace = true
+serde_json.workspace = true

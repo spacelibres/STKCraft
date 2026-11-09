@@ -26,17 +26,17 @@ This is a repository structure and documentation consistency audit, not numerica
 |---|---|---|
 | G01 | Original `version()` in `xtask/src/main.rs` only printed; invalid set/bump succeeded | Implement real increments and changelog checks this iteration, with regressions first reproducing the old behavior |
 | G02 | Root roadmap says complete, gaps say implementation zero, English statements differ | Correct current phase; retain historical rows for evidence-based reassessment, without inventing 218 closed gaps |
-| G03 | `layers` reads `math/Cargo.toml` instead of `crates/math`; its registry omits crates | `layers: ok` does not establish architectural conformance; fix graph checking and add counterexamples in P0 |
-| G04 | Cargo graph has L3 engine depending on L4 ai; engine imports HttpProvider implementations | Extract service ports and assemble above the engine; do not renumber layers to hide the inversion |
+| G03 | Original layer checker skipped wrong paths and incomplete registrations | **Fixed in 0.1.7:** 21 real workspace packages, all declaration kinds/targets and renamed dependencies; failing reverse-edge fixtures |
+| G04 | Engine directly constructed upper-layer HTTP providers | **Fixed in 0.1.7:** L3 ai-api contracts, injected L4 implementations, native application wiring and moved HTTP integration tests |
 | G05 | `Engine::scene_states` primarily supplies kernel overrides; `WorldSnapshot::build` still calls Scenario propagation and rebases/falls back | Shared display exists, shared business-state service is incomplete; consolidate in P1 |
 | G06 | Body, BodyId, BodyCatalog, UniverseNode and three-value scenario::CentralBody coexist; ObjectState also has parent_body | Distinguish compatibility enums, stable identities, navigation nodes and physical capabilities; replace implicit conversions gradually |
 | G07 | Legacy render root approximately 3,708 lines, engine root 4,989, UI root 6,539 | Split responsibilities and migrate consumers; line counts are an inspection snapshot, not a quality score or justification for wholesale rewriting |
-| G08 | CI does not invoke WASM/parity/skills; those commands return unavailable; docs mostly checks file presence | Green means only executed checks passed; implement real gates in P0, retaining explicit unavailable results |
+| G08 | CI omitted WASM/skills and docs checks only establish counterpart presence | **0.1.7 corrected existing gates:** actual WASM compilation and generated knowledge/skills drift in CI; STK oracle and semantic document review remain separate |
 | G09 | Version policy prohibits CHANGELOG while mathlib/knowledge require it | Commit version and bilingual changelog for every verified internal iteration; publication approval stays separate |
 
 ## 3. Module ownership
 
-This is the intended dependency contract; G03/G04 identify existing departures.
+This is the intended dependency contract; G03/G04 were fixed in 0.1.7; remaining business migrations retain separate acceptance.
 
 | Layer | Crates and interfaces | Keep and adjust |
 |---|---|---|
@@ -46,7 +46,7 @@ This is the intended dependency contract; G03/G04 identify existing departures.
 | L1 | scenario: persistent mission objects/hosts/units/settings; access: constraints and intervals | Separate compatibility mappings from runtime identity; access consumes common state queries |
 | L2 | render: camera/LOD/grid/depth/picking/primitives; report: result formatting | Move business propagation/fallback out of rendering; GUI and PNG share states, primitives and labels |
 | L2 | knowledge: generated read-only command/schema/formula/document pack | No parallel handwritten capability catalog; executable drift checks |
-| L3 | formats: bounded boundary parsing; standards: local read-only material/provenance; engine: commands/session orchestration | Separate command domains and state services; test migrations independently from algorithms; remove upper-layer provider dependencies |
+| L3 | ai-api: AI service contracts; formats: bounded boundary parsing; standards: local read-only material/provenance; engine: commands/session orchestration | Separate command domains and state services; test migrations independently from algorithms; remove upper-layer provider dependencies |
 | L4 | automation: protocol adapters; ai: optional retrieval/inference/providers; suite capabilities retain their boundary | Assemble services above the engine; do not bypass command confirmation or launch other applications automatically |
 | L5 / apps | ui-egui: interaction/presentation; stkcraft/stkcraft-cli: composition roots | Scenario changes through commands; no entry-point-specific mission algorithms |
 | Tooling | xtask/formal/packaging | Separate from mission runtime; accurately label Lean/signing/device checks as owner-run |
@@ -69,7 +69,7 @@ Break each row into verified internal iterations, each with PATCH and changelog.
 
 | Phase | Scope | Acceptance | Blocks |
 |---|---|---|---|
-| P0a governance, this iteration | versioning tool, policies, changelogs, entry documents, this plan | Real version mutation; regressions for missing records, bad arguments, downgrade, overflow and failed lock refresh; bilingual version/date agreement; consistent current-state statements | All subsequent commits |
+| P0a governance, 0.1.6 | versioning tool, policies, changelogs, entry documents, this plan | Real version mutation; regressions for missing records, bad arguments, downgrade, overflow and failed lock refresh; bilingual version/date agreement; consistent current-state statements | All subsequent commits |
 | P0b executable gates and dependency inversion | xtask, engine/AI assembly, workspace manifests | Complete workspace/target/build/dev graph checking with failing reverse-dependency fixtures; no engine dependency on L4 provider implementations; real WASM/skills/parity checks or explicit unavailable gates | P1 and intermediate-version review |
 | P1a identity and host | ephem catalogs/bodies/universe, scenario, format migrations | Unique IDs, acyclic hierarchy, separate host/focus/origin; old projects retain states and hosts; unsupported capability rejected | P1b, multibody spacecraft missions |
 | P1b state service | engine state entry, scenario propagation, WorldSnapshot, access/report | Same object/TAI/frame/origin gives matching inputs in CLI/control/GUI/PNG/reports/access; independent tests for kernels, fallback policy and moon host chains | P2 and planning |
@@ -92,7 +92,7 @@ Numerical gates use public vectors or independent calculations. GUI gates inspec
 | progress.d | Parallel progress inputs | Not a substitute for changelogs; unavailable joiners are not described as working |
 | releasing | Publication, signing, artifacts and human approval | Internal PATCH creates no tag/Release; human-reviewed external notes summarize verified records |
 
-Chinese and English retain the same states, limitations and dates. Current docs checking proves counterpart presence, not semantic or numerical review. See [versioning-and-changelog.md](versioning-and-changelog.md).
+Chinese and English retain the same states, limitations and dates. See the detailed [design review](design-review.md). Current docs checking proves counterpart presence, not semantic or numerical review. See [versioning-and-changelog.md](versioning-and-changelog.md).
 
 ## Revision history
 

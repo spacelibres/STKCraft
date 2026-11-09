@@ -29,6 +29,8 @@
 
 ## 原生格式 `.stkcraft`（V0.1.0 加固）
 
+> **当前与目标分开：** 当前持久化是受限 JSON（schema 7）；以下 ZIP 容器是候选后继方案，须有格式识别及旧 JSON 读取迁移测试，不能视为当前 writer 已实现。保存失败保留旧工程，临时文件只在本次成功创建并拥有后清理。
+
 自有项目文件：ZIP 容器 + 版本化 JSON + assets + preview。V0.1.0 加固四件事：**schema/迁移**（整数 major、逐级迁移、旧文件 fixture、未来版本拒绝）、**原子写入**（同目录 staging → fsync → 原子替换，manifest 最后写）、**敌对输入**（大小/条目/压缩比/JSON 深度/路径/符号链接上限，硬拒绝不截断）、**可检查**（manifest + project sha256）。与 [architecture.md](architecture.md#stkcraft-容器) 一致，数字以本节为准。
 
 ### 容器结构

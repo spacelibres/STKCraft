@@ -44,6 +44,7 @@ struct Args {
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let mut engine = Engine::new();
+    engine.set_ai_http_factory(stkcraft_ai::http_provider);
     if args.sample {
         engine.execute("scenario.sample", &serde_json::Value::Null)?;
     } else if args.demo {
