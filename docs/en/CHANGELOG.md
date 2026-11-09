@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.50] - 2026-11-10
+
+### Changes
+
+- Store scenario and orbit initial epochs as integer TAI seconds and nanoseconds; project schema 11 rejects older formats. Commands accept UTC text, exact decimal TAI text or seconds/nanoseconds objects, rejecting lossy JSON floating-point epochs.
+- Record structured reasons and scene identity when headless or control screenshots reject incompatible celestial sources.
+- Engine, diagnostics and caches use exact epochs; TLE propagation subtracts epochs before converting the duration to floating point. SPK scene states and trajectories derive ET from an external LSK with leap-table and SHA-256 verification; the CLI accepts verified text kernels.
+
+### Validation
+
+- Tests cover historical leap seconds, the UTC freeze boundary, TT/GPS scales, nanosecond persistence and TLE durations, a published NAIF ET example, and real NAIF LSK loading and integrity checks.
+
+### Limitations
+
+- Time is not yet unified: frames, analytic ephemerides, parts of propagation and rendering still use old floating-point epochs, and non-Earth attitude still uses the old single-term TDB approximation. UTC retains a built-in leap table. Physical model accuracy and range, EOP provenance and CCSDS time codes need further validation; see the [time plan](time-system-plan.md). Diagnostics still have coverage gaps, documented in [runtime diagnostics](diagnostics.md).
+
 ## [0.1.49] - 2026-11-10
 
 ### Changes

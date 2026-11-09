@@ -20,6 +20,7 @@ struct Args {
 #[derive(Clone, Debug)]
 enum KernelLoad {
     VerifiedSpk { path: String, sha256: String },
+    VerifiedText { path: String, sha256: String },
     File { path: String },
 }
 
@@ -27,16 +28,20 @@ impl std::str::FromStr for KernelLoad {
     type Err = String;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
-        const ERROR: &str = "invalid load specification; use spk:<SHA256>:<PATH> or file:<PATH>";
+        const ERROR: &str = "invalid load specification; use spk:<SHA256>:<PATH>, text:<SHA256>:<PATH> or file:<PATH>";
         if let Some(path) = value.strip_prefix("file:") {
             return if path.is_empty() { Err(ERROR.into()) } else { Ok(Self::File { path: path.into() }) };
         }
-        if let Some(spec) = value.strip_prefix("spk:") {
+        if let Some((is_spk, spec)) = value.strip_prefix("spk:").map(|s| (true, s)).or_else(|| value.strip_prefix("text:").map(|s| (false, s))) {
             let (sha256, path) = spec.split_once(':').ok_or_else(|| ERROR.to_string())?;
             if path.is_empty() || sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(ERROR.into());
             }
-            return Ok(Self::VerifiedSpk { path: path.into(), sha256: sha256.into() });
+            return if is_spk {
+                Ok(Self::VerifiedSpk { path: path.into(), sha256: sha256.into() })
+            } else {
+                Ok(Self::VerifiedText { path: path.into(), sha256: sha256.into() })
+            };
         }
         Err(ERROR.into())
     }
@@ -101,7 +106,7 @@ enum Command {
     },
     /// Load and query SPICE kernels (SPK/PCK/CK/LSK/FK/meta).
     Kernel {
-        /// Load in order: spk:<SHA256>:<PATH> or file:<PATH> for non-SPK kernels.
+        /// Load in order: spk:<SHA256>:<PATH>, text:<SHA256>:<PATH>, or file:<PATH>.
         /// The supplied SHA-256 checks content identity, not source authority.
         #[arg(long = "load", value_name = "SPEC")]
         load: Vec<KernelLoad>,
@@ -291,6 +296,7 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
     let mission = engine.mission_snapshot();
     let options = SceneOptions {
         body_positions: states.body_positions,
+        epoch_et: states.epoch_et,
         orbit_periods_minutes: mission.orbit_periods(),
         orbit_gm_sources: mission.orbit_gm_bindings(),
         ..SceneOptions::new()
@@ -414,6 +420,7 @@ fn run_kernel(
     for request in load {
         let (path, params) = match request {
             KernelLoad::VerifiedSpk { path, sha256 } => (path, serde_json::json!({"path": path, "sha256": sha256, "expectedKind": "spk"})),
+            KernelLoad::VerifiedText { path, sha256 } => (path, serde_json::json!({"path": path, "sha256": sha256, "expectedKind": "non-spk"})),
             KernelLoad::File { path } => (path, serde_json::json!({"path": path, "expectedKind": "non-spk"})),
         };
         let result = engine.execute("kernel.load", &params).with_context(|| format!("cannot load kernel {path}"))?;

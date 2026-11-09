@@ -917,7 +917,7 @@ mod tests {
     fn outer_planet_previews_stay_inside_the_model_near_2050() {
         let mut scenario = Scenario::sample();
         scenario.satellites.clear();
-        scenario.epoch = stkcraft_time::utc_date(2049, 12, 1).and_then(stkcraft_time::tai_from_utc).unwrap();
+        scenario.epoch = stkcraft_time::utc_date(2049, 12, 1).and_then(stkcraft_time::Epoch::from_utc).unwrap();
         let world = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
         camera.focus("solar-system", &world).unwrap();

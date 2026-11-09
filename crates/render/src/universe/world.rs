@@ -55,6 +55,7 @@ pub struct Path3d {
 pub struct WorldSnapshot {
     pub eop: stkcraft_frames::Eop,
     pub time: TaiSeconds,
+    pub epoch_et: Option<f64>,
     pub bodies: Vec<WorldBody>,
     pub objects: Vec<WorldObject>,
     pub paths: Vec<Path3d>,
@@ -107,13 +108,18 @@ impl WorldSnapshot {
         if !minutes.is_finite() {
             return Err(UniverseError::Invalid("non-finite time".into()));
         }
-        let time = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+        let time = scenario
+            .epoch
+            .checked_add(stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0).map_err(|error| UniverseError::Invalid(error.to_string()))?)
+            .map_err(|error| UniverseError::Invalid(error.to_string()))?;
+        let time = TaiSeconds(time.tai_seconds_f64());
         if !time.0.is_finite() {
             return Err(UniverseError::Invalid("time out of range".into()));
         }
         let mut result = Self {
             eop: scenario.eop.clone().unwrap_or_default(),
             time,
+            epoch_et: options.epoch_et,
             bodies: Vec::new(),
             objects: Vec::new(),
             paths: Vec::new(),
@@ -308,7 +314,7 @@ impl WorldSnapshot {
 fn add_body_trajectories(world: &mut WorldSnapshot, trajectories: &stkcraft_ephem::trajectory::BodyTrajectories) {
     const MAX_TRAJECTORIES: usize = 256;
     const MAX_SAMPLES: usize = 8193;
-    let Ok(epoch_et) = stkcraft_ephem::spice::et_from_tai(world.time) else {
+    let Some(epoch_et) = world.epoch_et.filter(|value| value.is_finite()) else {
         world.notes.push("SPK trajectories unavailable: invalid scene time".into());
         return;
     };
@@ -569,7 +575,7 @@ mod tests {
         let scenario = Scenario::sample();
         let world = scene(&scenario, &SceneOptions::new());
         for id in ["earth", "moon", "sun", "mars"] {
-            let expected = stkcraft_ephem::universe::position(id, scenario.epoch).unwrap();
+            let expected = stkcraft_ephem::universe::position(id, TaiSeconds(scenario.epoch.tai_seconds_f64())).unwrap();
             let body = world.body(id).unwrap();
             assert_eq!(body.position, expected.position_km, "{id}");
             assert_eq!(body.quality, StateQuality::Analytic);

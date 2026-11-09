@@ -12,7 +12,6 @@ use std::path::Path;
 use thiserror::Error;
 pub use world::{AnchorKind, HostPositionResolver, Path3d, WorldBody, WorldObject, WorldSnapshot};
 
-pub use stkcraft_ephem::spice::et_from_tai;
 pub use stkcraft_ephem::universe::StateQuality;
 pub use stkcraft_ephem::universe::{NodeKind, node, nodes};
 
@@ -63,11 +62,13 @@ mod tests {
         scenario.facilities.clear();
         scenario.targets.clear();
         scenario.sensors.clear();
-        let et = et_from_tai(scenario.epoch).unwrap();
+        let et =
+            stkcraft_time::SpiceTimeModel::new(32.184, 0.001657, 0.01671, 6.239996, 1.99096871e-7).unwrap().et_from_epoch(scenario.epoch).unwrap();
         let host = Vec3::new(100_000_000.0, 200_000_000.0, 0.0);
         let relative = Vec3::new(10_000.0, 20_000.0, 0.0);
         let sample = |dt, position_km| BodyTrajectorySample { et: et + dt, position_km };
         let mut options = crate::SceneOptions::new().with_body_position("saturn", host).with_body_position("titan", host + relative);
+        options.epoch_et = Some(et);
         options.body_trajectories.push(BodyTrajectories {
             host_id: "saturn".into(),
             epoch_et: et,
@@ -260,7 +261,7 @@ mod tests {
         let sat = &mut scenario.satellites[0];
         sat.body = BodyId::Mars;
         sat.orbit_source = OrbitSource::Elements(OrbitElements {
-            epoch_tai: scenario.epoch.0,
+            epoch_tai: scenario.epoch,
             frame: ElementFrame::Icrf,
             dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
             semi_major_axis_km: 1000.0,

@@ -421,12 +421,12 @@ fn m4_v5_save_load_roundtrip_and_policy() {
     let saved = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text})));
     assert_eq!(saved.get("ok").and_then(Value::as_bool), Some(true), "save: {saved}");
     let saved_result = saved.get("result").expect("save result");
-    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(10));
+    assert_eq!(saved_result.get("schemaVersion").and_then(Value::as_u64), Some(11));
     assert_eq!(saved_result.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert!(saved_result.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(10));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(11));
     assert_eq!(document.get("policyId").and_then(Value::as_str), Some(policy_id.as_str()));
     assert_eq!(document.get("display").and_then(|d| d.get("lengthUnit")).and_then(Value::as_str), Some("mi"));
     assert_eq!(document.get("objects").and_then(Value::as_array).map(Vec::len), Some(5));
@@ -635,7 +635,7 @@ fn schema_v10_roundtrip_and_legacy_rejection_preserves_files() {
     let mut client = Client::open(harness.server.port);
     let response = client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
     let sample = payload(&response);
-    assert!(sample.get("epochTai").and_then(Value::as_f64).is_some());
+    assert!(sample.get("epochTai").and_then(|value| value.get("nanoseconds")).and_then(Value::as_u64).is_some());
     client.send(&authed(&harness.token, 2, "body.set", json!({"body": "moon"})));
     client.send(&authed(&harness.token, 3, "frame.set", json!({"frame": "ecef"})));
     client.send(&authed(&harness.token, 4, "eop.set", json!({"ut1MinusUtcS": -0.2, "xpArcsec": 0.1, "ypArcsec": -0.05})));
@@ -643,13 +643,13 @@ fn schema_v10_roundtrip_and_legacy_rejection_preserves_files() {
     let response = client.send(&authed(&harness.token, 5, "scenario.save", json!({"path": path_text})));
 
     let saved = payload(&response).clone();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(11));
     assert_eq!(saved.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(saved.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert_eq!(saved.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(10));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(11));
     assert_eq!(document.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(document.get("displayFrame").and_then(Value::as_str), Some("ecef"));
 
@@ -688,7 +688,7 @@ fn element_and_gm_commands_require_explicit_dynamical_convention() {
     assert_eq!(client.send(&authed(&harness.token, 3, "kernel.bind_gm", gm))["ok"], true);
 
     let mut satellite = json!({"name":"EARTH-ELEMENT", "body":"earth", "orbit":{
-        "epochTai":0.0, "frame":"icrf", "semiMajorAxisKm":7000.0, "eccentricity":0.0,
+        "epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf", "semiMajorAxisKm":7000.0, "eccentricity":0.0,
         "inclinationDeg":0.0, "raanDeg":0.0, "argPerigeeDeg":0.0, "trueAnomalyDeg":0.0
     }});
     let rejected = client.send(&authed(&harness.token, 4, "object.create.satellite", satellite.clone()));
@@ -989,10 +989,10 @@ fn m4_v5_sensor_save_load_roundtrip() {
 
     let response = client.send(&authed(&harness.token, 6, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(11));
 
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(10));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(11));
     let objects = document.get("objects").and_then(Value::as_array).expect("objects");
     let sensor = objects.iter().find(|object| object.get("name").and_then(Value::as_str) == Some("SENSOR")).expect("saved sensor");
     assert_eq!(sensor.get("fov").and_then(|f| f.get("type")).and_then(Value::as_str), Some("rect"));
@@ -1178,9 +1178,9 @@ fn m5_v6_access_settings_save_load() {
 
     let response = client.send(&authed(&harness.token, 4, "scenario.save", json!({"path": path_text.clone()})));
     let saved = payload(&response);
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(11));
     let document: Value = serde_json::from_slice(&std::fs::read(&path).expect("saved file")).expect("saved json");
-    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(10));
+    assert_eq!(document.get("schemaVersion").and_then(Value::as_u64), Some(11));
     assert_eq!(document.get("access").and_then(|a| a.get("stepSeconds")).and_then(Value::as_f64), Some(15.0));
     assert_eq!(document.get("access").and_then(|a| a.get("toleranceSeconds")).and_then(Value::as_f64), Some(0.25));
 

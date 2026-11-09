@@ -10,6 +10,9 @@ use std::sync::Arc;
 
 pub mod diagnostics;
 mod knowledge;
+#[cfg(test)]
+#[path = "../tests/support/time_fixture.rs"]
+mod time_fixture;
 
 pub use knowledge::{KnowledgeCheckReport, KnowledgeWriteReport, check_knowledge_files, write_knowledge_files};
 use std::time::Duration;
@@ -34,7 +37,7 @@ use stkcraft_scenario::{
     body_slug,
 };
 use stkcraft_standards::{Citation, Library, LibraryError};
-use stkcraft_time::{TaiSeconds, tai_from_utc, utc_from_tai};
+use stkcraft_time::{Epoch, TaiSeconds, TimeSpan};
 use thiserror::Error;
 
 const DEFAULT_TRACK_MINUTES: f64 = 60.0;
@@ -48,6 +51,7 @@ const MAX_UNDO: usize = 50;
 #[derive(Clone, Debug, Default)]
 pub struct SceneStates {
     pub body_positions: HashMap<String, stkcraft_math::Vec3>,
+    pub epoch_et: Option<f64>,
 }
 
 /// Identity used to reject results from an obsolete scenario or kernel set.
@@ -62,6 +66,13 @@ pub struct SceneRevision {
 pub struct KernelConstantSource {
     pub path: PathBuf,
     pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct KernelTimeModel {
+    pub model: stkcraft_time::SpiceTimeModel,
+    pub sha256: String,
+    pub load_origin: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -210,7 +221,7 @@ pub struct GmValidationKey {
     revision: u64,
     kernel_generation: usize,
     scenario_identity: stkcraft_scenario::ScenarioIdentity,
-    epoch_bits: u64,
+    epoch_nanoseconds: i128,
     bindings: Vec<GmBinding>,
 }
 
@@ -266,6 +277,8 @@ impl MissionSnapshot<'_> {
 #[derive(Clone, Debug)]
 pub struct BodyTrajectoryQuery {
     pub host_id: String,
+    pub epoch_tai: Epoch,
+    pub time_source: KernelTimeModel,
     pub epoch_et: f64,
     /// Monotonic while the engine only supports insertion of loaded kernels.
     pub kernel_generation: usize,
@@ -298,14 +311,15 @@ impl BodyTrajectoryQuery {
                     let missing: Vec<_> = batch.unavailable.iter().map(|item| json!({"body":item.body_id,"reason":item.reason})).collect();
                     log.record(
                         "trajectory.sample",
-                        json!({"host":batch.host_id,"epoch_et_tdb":batch.epoch_et,
+                        json!({"host":batch.host_id,"epoch_tai":self.epoch_tai.parts().ok(),"epoch_et_tdb":batch.epoch_et,
+                        "time_kernel":{"sha256":self.time_source.sha256,"load_origin":self.time_source.load_origin},
                         "kernel_generation":self.kernel_generation,"scenario_revision":self.scenario_revision,"frame":"ICRF","origin":"host","units":"km",
                         "tracks":tracks,"unavailable":missing}),
                     );
                 }
                 Err(error) => log.record(
                     "trajectory.error",
-                    json!({"host":self.host_id,"epoch_et_tdb":self.epoch_et,
+                    json!({"host":self.host_id,"epoch_tai":self.epoch_tai.parts().ok(),"epoch_et_tdb":self.epoch_et,
                     "kernel_generation":self.kernel_generation,"error_class":error_class(error),"details":safe_error_details(error)}),
                 ),
             }
@@ -433,12 +447,43 @@ impl Engine {
         self.kernels.len()
     }
 
+    pub fn current_epoch(&self) -> Result<Epoch, EngineError> {
+        let scenario = self.require_scenario()?;
+        Ok(scenario.epoch.checked_add(TimeSpan::from_seconds_f64(self.minutes * 60.0)?)?)
+    }
+
     pub fn scene_revision(&self) -> Option<SceneRevision> {
         self.scenario.as_ref().map(|scenario| SceneRevision {
             scenario: scenario.identity(),
             revision: self.scenario_revision,
             kernel_generation: self.kernel_generation(),
         })
+    }
+
+    /// Select the highest-priority loaded LSK only when its leap table agrees with
+    /// the application's UTC policy. A hash identifies bytes, not their publisher.
+    pub fn kernel_time_model(&self) -> Result<KernelTimeModel, EngineError> {
+        for kernel in self.kernels.iter().rev() {
+            if let KernelData::Lsk(lsk) = &kernel.data {
+                if !lsk.matches_utc_policy() {
+                    return Err(invalid_params("LSK leap table differs from the active UTC policy"));
+                }
+                return Ok(KernelTimeModel {
+                    model: lsk.time_model()?,
+                    sha256: kernel.text_sha256.clone().ok_or_else(|| invalid_params("LSK identity unavailable"))?,
+                    load_origin: match kernel.origin {
+                        KernelLoadOrigin::Manual => "user-supplied",
+                        KernelLoadOrigin::Managed => "managed-catalog",
+                    },
+                });
+            }
+        }
+        Err(invalid_params("LSK time model is unavailable"))
+    }
+
+    /// ET is derived from the selected external LSK, never an implicit built-in approximation.
+    pub fn spice_et(&self, epoch: Epoch) -> Result<f64, EngineError> {
+        Ok(self.kernel_time_model()?.model.et_from_epoch(epoch)?)
     }
 
     /// Whether the same external file is already loaded, including a manually loaded kernel.
@@ -449,9 +494,9 @@ impl Engine {
 
     /// Snapshot file-backed kernels and the exact scenario epoch for sampling without holding the engine lock.
     pub fn prepare_body_trajectories(&self, host_id: &str) -> Result<BodyTrajectoryQuery, EngineError> {
-        let scenario = self.require_scenario()?;
-        let tai = TaiSeconds(scenario.epoch.0 + self.minutes * 60.0);
-        let epoch_et = stkcraft_ephem::spice::et_from_tai(tai)?;
+        let epoch_tai = self.current_epoch()?;
+        let time_source = self.kernel_time_model()?;
+        let epoch_et = time_source.model.et_from_epoch(epoch_tai)?;
         let host = stkcraft_ephem::BodyCatalog::get(host_id).ok_or_else(|| invalid_params("unknown trajectory host"))?;
         let mut kernels = Vec::new();
         for kernel in &self.kernels {
@@ -465,6 +510,8 @@ impl Engine {
         }
         Ok(BodyTrajectoryQuery {
             host_id: host.id.to_string(),
+            epoch_tai,
+            time_source,
             epoch_et,
             kernel_generation: self.kernels.len(),
             scenario_revision: self.scenario_revision,
@@ -563,6 +610,18 @@ impl Engine {
         self.diagnostics = Some(diagnostics);
     }
 
+    /// Catalog identities only: project names and screenshot paths are not logged.
+    pub fn record_screenshot_refusal(&self, body: &'static str, kernel_parent: &'static str) {
+        if let Some(log) = &self.diagnostics {
+            log.record(
+                "screenshot.refused",
+                json!({"reason":"incompatible_analytic_body", "body":body, "kernel_parent":kernel_parent,
+                "scenario_revision":self.scenario_revision, "kernel_generation":self.kernel_generation(),
+                "epoch_tai":self.current_epoch().ok().and_then(|epoch| epoch.parts().ok())}),
+            );
+        }
+    }
+
     /// Record only catalog identities and aggregate counts; never log project object names.
     pub fn record_visualization(
         &self,
@@ -580,7 +639,7 @@ impl Engine {
                 notices.iter().map(|(body, parent)| json!({"reason":"incompatible_analytic_body", "body":body, "kernel_parent":parent})).collect();
             log.visualization(
                 signature,
-                json!({"view":view,"focus":focus,"epoch_tai_s":engine_tai(self).0,
+                json!({"view":view,"focus":focus,"epoch_tai":self.current_epoch().ok().and_then(|epoch| epoch.parts().ok()),
                 "scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation(),
                 "bodies":bodies,"objects":objects,"paths":paths,"notices":warnings,"unstructured_note_count":note_count}),
             );
@@ -607,9 +666,7 @@ impl Engine {
     }
 
     fn scene_states_inner(&self) -> Result<SceneStates, EngineError> {
-        let scenario = self.require_scenario()?;
-        let tai = TaiSeconds(scenario.epoch.0 + self.minutes * 60.0);
-        let et = stkcraft_ephem::spice::et_from_tai(tai)?;
+        let epoch_tai = self.current_epoch()?;
         let mut states = SceneStates::default();
         {
             let spks: Vec<&Spk> = self
@@ -620,8 +677,15 @@ impl Engine {
                     _ => None,
                 })
                 .collect();
+            let et = match self.spice_et(epoch_tai) {
+                Ok(value) => Some(value),
+                Err(error) if !spks.is_empty() => return Err(error),
+                Err(_) => None,
+            };
+            states.epoch_et = et;
             let set = SpkSet::new(&spks);
             for body in stkcraft_ephem::BodyCatalog::all().iter().filter(|_| !spks.is_empty()) {
+                let et = et.ok_or_else(|| invalid_params("LSK time model unavailable"))?;
                 match set.state_between(body.naif_id, 399, et) {
                     Ok(state) => {
                         if [state.position_km, state.velocity_km_s].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
@@ -650,8 +714,8 @@ impl Engine {
             let signature = format!("{}:{}:{available:?}", self.scenario_revision, self.kernel_generation());
             log.scene(
                 signature,
-                json!({"epoch_tai_s":tai.0,"epoch_et_tdb":et,"frame":"ICRF","origin":"earth",
-                "units":"km","time_model":"single-sine TDB approximation; accuracy unverified","scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation(),
+                json!({"epoch_tai":epoch_tai.parts().ok(),"epoch_et_tdb":states.epoch_et,"frame":"ICRF","origin":"earth",
+                "units":"km","time_model":self.kernel_time_model().ok().map(|source| json!({"model":"NAIF LSK ET/TDB", "sha256":source.sha256,"origin":source.load_origin,"physical_accuracy":"unverified"})),"scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation(),
                 "kernels":kernels,"available_bodies":available,"no_kernel_state":missing}),
             );
         }
@@ -698,7 +762,7 @@ impl Engine {
                 "command.finish",
                 json!({"command":spec.id,"result":if result.is_ok() { "ok" } else { "error" },
                 "error_class":result.as_ref().err().map(error_class),"details":result.as_ref().err().map(safe_error_details),"elapsed_ms":elapsed_ms,
-                "scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation()}),
+                "epoch_tai":self.current_epoch().ok().and_then(|epoch| epoch.parts().ok()),"scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation()}),
             );
         }
         result
@@ -1041,7 +1105,7 @@ fn optional_orbit_elements(params: &Value) -> Result<Option<OrbitElements>, Engi
             _ => return Err(invalid_params("orbit.frame: expected icrf")),
         };
         let elements = OrbitElements {
-            epoch_tai: number("epochTai")?,
+            epoch_tai: parse_scenario_epoch(object.get("epochTai").ok_or_else(|| invalid_params("epochTai: required"))?)?,
             frame,
             dynamical_convention: dynamical_convention(value, "orbit.dynamicalConvention")?,
             semi_major_axis_km: number("semiMajorAxisKm")?,
@@ -1132,20 +1196,14 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
     value
 }
 
-fn format_time(scenario: &Scenario, tai: TaiSeconds) -> Result<String, EngineError> {
-    let utc = utc_from_tai(tai)?;
-    match scenario.display.time_format {
-        TimeFormat::Iso => Ok(utc.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()),
-        TimeFormat::UtcG => Ok(utc.format("%Y-%m-%d %H:%M:%S%.3f").to_string()),
-        TimeFormat::Jd => {
-            let seconds = utc.timestamp() as f64 + f64::from(utc.timestamp_subsec_nanos()) / 1_000_000_000.0;
-            Ok(format!("{:.8}", 2_440_587.5 + seconds / 86_400.0))
-        }
-        TimeFormat::Mjd => {
-            let seconds = utc.timestamp() as f64 + f64::from(utc.timestamp_subsec_nanos()) / 1_000_000_000.0;
-            Ok(format!("{:.8}", 2_440_587.5 + seconds / 86_400.0 - 2_400_000.5))
-        }
-    }
+fn format_time(scenario: &Scenario, epoch: Epoch) -> Result<String, EngineError> {
+    let format = match scenario.display.time_format {
+        TimeFormat::Iso => stkcraft_time::TimeFormat::Iso8601,
+        TimeFormat::UtcG => stkcraft_time::TimeFormat::UtcG,
+        TimeFormat::Jd => stkcraft_time::TimeFormat::JulianDate,
+        TimeFormat::Mjd => stkcraft_time::TimeFormat::Mjd,
+    };
+    Ok(stkcraft_time::format_epoch(epoch, format)?)
 }
 
 fn cmd_scenario_new(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -1186,37 +1244,34 @@ fn cmd_scenario_sample(engine: &mut Engine, _params: &Value) -> Result<Value, En
     cmd_scenario_info(engine, &Value::Null)
 }
 
-fn parse_scenario_epoch(value: &Value) -> Result<TaiSeconds, EngineError> {
+fn parse_scenario_epoch(value: &Value) -> Result<Epoch, EngineError> {
     match value {
-        Value::Number(number) => {
-            let seconds = number.as_f64().ok_or_else(|| invalid_params("epoch: expected a finite TAI second value"))?;
-            if !seconds.is_finite() {
-                return Err(invalid_params("epoch: expected a finite TAI second value"));
-            }
-            Ok(TaiSeconds(seconds))
-        }
+        Value::Object(_) => serde_json::from_value(value.clone()).map_err(|_| invalid_params("epoch: invalid TAI seconds and nanoseconds")),
         Value::String(text) => {
+            if let Ok(epoch) = Epoch::from_tai_seconds_decimal(text) {
+                return Ok(epoch);
+            }
             if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
-                return Ok(tai_from_utc(parsed.with_timezone(&Utc))?);
+                return Ok(Epoch::from_utc(parsed.with_timezone(&Utc))?);
             }
             for format in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"] {
                 if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
-                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
+                    return Ok(Epoch::from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
                 }
             }
             for format in ["%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S%.fZ", "%Y-%m-%d"] {
                 if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
-                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
+                    return Ok(Epoch::from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
                 }
             }
             if let Ok(date) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
                 if let Some(naive) = date.and_hms_opt(0, 0, 0) {
-                    return Ok(tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
+                    return Ok(Epoch::from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))?);
                 }
             }
-            Err(invalid_params("epoch: expected an ISO 8601 UTC date/time or TAI seconds"))
+            Err(invalid_params("epoch: expected ISO 8601 UTC, decimal TAI seconds, or seconds/nanoseconds object"))
         }
-        _ => Err(invalid_params("epoch: expected an ISO 8601 UTC date/time or TAI seconds")),
+        _ => Err(invalid_params("epoch: expected ISO 8601 UTC, decimal TAI seconds, or seconds/nanoseconds object")),
     }
 }
 
@@ -1288,7 +1343,7 @@ fn cmd_scenario_set(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         scenario.epoch = epoch;
     }
     if let Some(minutes) = duration {
-        scenario.stop = TaiSeconds(scenario.start.0 + minutes * 60.0);
+        scenario.stop = scenario.start.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
     }
     if let Some(body) = central_body {
         scenario.central_body = body;
@@ -1299,7 +1354,7 @@ fn cmd_scenario_set(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     if let Some(format) = time_format {
         scenario.display.time_format = format;
     }
-    if !scenario.start.0.is_finite() || !scenario.stop.0.is_finite() || scenario.start.0 > scenario.stop.0 {
+    if scenario.start > scenario.stop {
         return Err(EngineError::Scenario(stkcraft_scenario::ScenarioError::Corrupt("scenario time range is invalid".to_string())));
     }
     if epoch_changed {
@@ -1329,10 +1384,10 @@ fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<Value, Engi
     Ok(json!({
         "name": scenario.name,
         "epoch": epoch,
-        "epochTai": scenario.epoch.0,
-        "startTai": scenario.start.0,
-        "stopTai": scenario.stop.0,
-        "durationMinutes": (scenario.stop.0 - scenario.start.0) / 60.0,
+        "epochTai": scenario.epoch.parts()?,
+        "startTai": scenario.start.parts()?,
+        "stopTai": scenario.stop.parts()?,
+        "durationMinutes": scenario.stop.duration_since(scenario.start)?.seconds_f64() / 60.0,
         "objects": scenario.object_names(),
         "objectCount": scenario.total_objects(),
         "minutes": engine.minutes,
@@ -1684,9 +1739,9 @@ fn scenario_from_import(report: &ImportReport) -> Result<(Scenario, usize, Vec<S
     let epoch = imported.epoch.as_ref().and_then(|time| time.tai_seconds).unwrap_or(start).min(start);
     let name = if stkcraft_scenario::validate_object_name(&imported.name).is_ok() { imported.name.clone() } else { "Imported Scenario".to_string() };
     let mut scenario = Scenario::empty(&name);
-    scenario.epoch = TaiSeconds(epoch);
-    scenario.start = TaiSeconds(start);
-    scenario.stop = TaiSeconds(stop);
+    scenario.epoch = Epoch::from_tai_seconds_f64(epoch)?;
+    scenario.start = Epoch::from_tai_seconds_f64(start)?;
+    scenario.stop = Epoch::from_tai_seconds_f64(stop)?;
     let mut issues = Vec::new();
     for object in &report.objects {
         if !object.importable {
@@ -1866,8 +1921,8 @@ fn cmd_eop_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError
 }
 
 /// Resolve the explicitly selected spacecraft kernel through the same graph and epoch.
-fn spk_state_wrt_tai(mut state: SpkState, tai: TaiSeconds) -> Result<SpkState, EngineError> {
-    let rate = stkcraft_time::tdb_rate_from_tai(tai)?;
+fn spk_state_wrt_tai(engine: &Engine, mut state: SpkState, tai: Epoch) -> Result<SpkState, EngineError> {
+    let rate = engine.kernel_time_model()?.model.rate_from_epoch(tai)?;
     state.velocity_km_s = state.velocity_km_s.scale(rate);
     Ok(state)
 }
@@ -1877,7 +1932,7 @@ fn kernel_state(
     satellite: &Satellite,
     target: i32,
     origin: Origin,
-    tai: TaiSeconds,
+    tai: Epoch,
 ) -> Result<(SpkState, SpkState, Vec<Value>), EngineError> {
     let loaded: Vec<_> = engine
         .kernels
@@ -1888,10 +1943,13 @@ fn kernel_state(
         })
         .collect();
     let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
+    if spks.is_empty() {
+        return Err(invalid_params("no SPK kernel loaded"));
+    }
     let set = SpkSet::new(&spks);
-    let et = stkcraft_ephem::spice::et_from_tai(tai)?;
+    let et = engine.spice_et(tai)?;
     let (relative, mut sources) = set.state_between_with_sources(target, satellite.body.naif_id(), et)?;
-    let relative = spk_state_wrt_tai(relative, tai)?;
+    let relative = spk_state_wrt_tai(engine, relative, tai)?;
     let center = match origin {
         Origin::Geocentric => 399,
         Origin::Heliocentric => 10,
@@ -1900,7 +1958,7 @@ fn kernel_state(
     // A missing SPK path cannot be replaced by an analytically positioned host:
     // its coordinate scaling has not been established as BCRS-compatible.
     let (global, global_sources) = set.state_between_with_sources(target, center, et)?;
-    let global = spk_state_wrt_tai(global, tai)?;
+    let global = spk_state_wrt_tai(engine, global, tai)?;
     sources.extend(global_sources);
     sources.sort_unstable();
     sources.dedup();
@@ -1923,7 +1981,7 @@ impl Engine {
         self.kernels.iter().any(|kernel| matches!(&kernel.data, KernelData::Spk(spk) if spk.verified_sha256().is_none()))
     }
 
-    fn element_host_state(&self, body: BodyId, tai: TaiSeconds) -> Result<(SpkState, String), ScenarioError> {
+    fn element_host_state(&self, body: BodyId, tai: Epoch) -> Result<(SpkState, String), ScenarioError> {
         let (host, source) = self.resolved_host_state(body, tai, 0)?;
         if body == BodyId::Earth {
             return Ok((host, "identity (Earth geocentric origin)".into()));
@@ -1943,7 +2001,7 @@ impl Engine {
             })
             .collect();
         let spks: Vec<_> = loaded.iter().map(|(_, spk)| *spk).collect();
-        let et = stkcraft_ephem::spice::et_from_tai(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
+        let et = self.spice_et(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
         let (_, indices) = SpkSet::new(&spks)
             .state_between_with_sources(body.naif_id(), 399, et)
             .map_err(|error| ScenarioError::InvalidValue(format!("host source: {error}")))?;
@@ -1974,7 +2032,7 @@ impl Engine {
                 revision: self.scenario_revision,
                 kernel_generation: self.kernel_generation(),
                 scenario_identity: scenario.identity(),
-                epoch_bits: scenario.epoch.0.to_bits(),
+                epoch_nanoseconds: scenario.epoch.tai_nanoseconds(),
                 bindings: scenario.gm_bindings.clone(),
             },
         })
@@ -2083,7 +2141,7 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn kernel_host_state(&self, body: BodyId, tai: TaiSeconds) -> Result<Option<SpkState>, ScenarioError> {
+    fn kernel_host_state(&self, body: BodyId, tai: Epoch) -> Result<Option<SpkState>, ScenarioError> {
         let spks: Vec<&Spk> = self
             .kernels
             .iter()
@@ -2095,9 +2153,9 @@ impl Engine {
         if spks.is_empty() {
             return Ok(None);
         }
-        let et = stkcraft_ephem::spice::et_from_tai(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
+        let et = self.spice_et(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
         let host = match SpkSet::new(&spks).state_between(body.naif_id(), 399, et) {
-            Ok(host) => spk_state_wrt_tai(host, tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?,
+            Ok(host) => spk_state_wrt_tai(self, host, tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?,
             // Missing coverage preserves the existing analytic host ephemeris.
             Err(SpiceError::NoSegment { .. }) => return Ok(None),
             Err(error) => return Err(ScenarioError::InvalidValue(format!("host kernel state: {error}"))),
@@ -2108,7 +2166,7 @@ impl Engine {
         Ok(Some(host))
     }
 
-    fn resolved_host_state(&self, body: BodyId, tai: TaiSeconds, depth: usize) -> Result<(SpkState, &'static str), ScenarioError> {
+    fn resolved_host_state(&self, body: BodyId, tai: Epoch, depth: usize) -> Result<(SpkState, &'static str), ScenarioError> {
         if depth >= 16 {
             return Err(ScenarioError::InvalidValue("host hierarchy exceeds depth limit".into()));
         }
@@ -2125,7 +2183,9 @@ impl Engine {
         if let Some(host) = self.kernel_host_state(body, tai)? {
             return Ok((host, "kernel"));
         }
-        let analytic = body.state(Origin::Geocentric, tai).map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))?;
+        let analytic = body
+            .state(Origin::Geocentric, TaiSeconds(tai.tai_seconds_f64()))
+            .map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))?;
         let state = SpkState {
             position_km: analytic.position_icrf_km,
             velocity_km_s: analytic.velocity_icrf_km_s,
@@ -2157,10 +2217,7 @@ impl Engine {
     /// Analytic fallback is approximate and its accuracy is unverified.
     pub fn mission_host_position(&self, body: BodyId, minutes: f64) -> Result<stkcraft_math::Vec3, ScenarioError> {
         let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
-        if !minutes.is_finite() || !tai.0.is_finite() {
-            return Err(ScenarioError::InvalidValue("non-finite state epoch".into()));
-        }
+        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
         self.resolved_host_state(body, tai, 0).map(|(state, _)| state.position_km)
     }
 
@@ -2170,7 +2227,7 @@ impl Engine {
         if state.parent_body == BodyId::Earth {
             return Ok(state);
         }
-        let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
         let (_, source) = self.resolved_host_state(state.parent_body, tai, 0)?;
         if source == "analytic" {
             return Ok(state);
@@ -2231,10 +2288,7 @@ impl Engine {
             if frame != Frame::Icrf || !minutes.is_finite() {
                 return Err(ScenarioError::InvalidValue("element states require finite time and ICRF frame".into()));
             }
-            let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
-            if !tai.0.is_finite() {
-                return Err(ScenarioError::InvalidValue("non-finite state epoch".into()));
-            }
+            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
             let gm = self.verified_element_gm_with(satellite, elements, gm)?;
             if elements.dynamical_convention == DynamicalConvention::BarycentricTdbScaled {
                 // ObjectState carries no BCRS/GCRS spatial-scale identity; publishing
@@ -2243,7 +2297,9 @@ impl Engine {
                     "TDB-scaled elements unavailable until coordinate-scale-aware states are implemented".into(),
                 ));
             }
-            let (relative_position, relative_velocity) = stkcraft_scenario::orbital_elements_state(elements, gm, tai.0 - elements.epoch_tai)?;
+            let current = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+            let elapsed = current.duration_since(elements.epoch_tai)?.seconds_f64();
+            let (relative_position, relative_velocity) = stkcraft_scenario::orbital_elements_state(elements, gm, elapsed)?;
             let (host, _) = self.element_host_state(satellite.body, tai)?;
             let position = host.position_km + relative_position;
             let velocity = host.velocity_km_s + relative_velocity;
@@ -2331,12 +2387,13 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
             "velocityUnit": format!("{}/s", unit.symbol()),
         }));
     }
-    let tai = stkcraft_time::TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+    let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
 
     if let Some(ObjectRef::Satellite(satellite)) = scenario.object(name)
         && let Some(target) = satellite.orbit_source.spk_target()
     {
         let (global, relative, sources) = kernel_state(engine, satellite, target, origin, tai)?;
+        let time_source = engine.kernel_time_model()?;
         let (position, velocity) = if frame == Frame::Icrf {
             (global.position_km, global.velocity_km_s)
         } else {
@@ -2354,7 +2411,8 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
             "parentSource":"kernel", "source":"kernel", "kernels":sources,
             "unit":unit.symbol(), "velocityUnit":format!("{}/s",unit.symbol()), "velocityTimeScale":"TAI",
             "coordinateConvention":"unverified",
-            "timeConversionModel":"single-term TDB-TT approximation; accuracy unverified"
+            "timeConversionModel":"NAIF LSK ET/TDB approximation; physical accuracy unverified",
+            "timeKernel":{"sha256":time_source.sha256,"loadOrigin":time_source.load_origin}
         }));
     }
     let state = mission.mission_state(name, frame, minutes)?;
@@ -2381,7 +2439,7 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     {
         result["gmSource"] = json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"gm":binding.validate()?,"unit":"km**3/s**2","sourceKind":"user-supplied","dynamicalConvention":binding.dynamical_convention,"integrity":"content-matched"});
         let (_, host_source) = engine.element_host_state(satellite.body, tai)?;
-        result["orbitModel"] = json!({"type":"two-body","perturbations":"none","elementEpochTai":satellite.orbit_source.elements().map(|v| v.epoch_tai),"dynamicalConvention":binding.dynamical_convention,"timeConversionModel":if binding.dynamical_convention == DynamicalConvention::BarycentricTdbScaled { "single-term TDB-TT approximation; accuracy unverified" } else { "TT-TAI fixed offset" },"hostStateSource":host_source});
+        result["orbitModel"] = json!({"type":"two-body","perturbations":"none","elementEpochTai":satellite.orbit_source.elements().and_then(|v| v.epoch_tai.parts().ok()),"dynamicalConvention":binding.dynamical_convention,"timeConversionModel":if binding.dynamical_convention == DynamicalConvention::BarycentricTdbScaled { "TDB-scaled elements unavailable" } else { "TT-TAI fixed offset" },"hostStateSource":host_source});
     } else {
         let (_, source) = engine.resolved_host_state(state.parent_body, tai, 0)?;
         result["parentSource"] = json!(source);
@@ -2542,7 +2600,7 @@ fn cmd_access_compute(engine: &mut Engine, params: &Value) -> Result<Value, Engi
     let from = string_param(params, "from")?;
     let to = string_param(params, "to")?;
     let scenario = engine.require_scenario()?;
-    let default_stop = (scenario.stop.0 - scenario.epoch.0) / 60.0;
+    let default_stop = scenario.stop.duration_since(scenario.epoch)?.seconds_f64() / 60.0;
     let start_minutes = optional_number(params, &["startMinutes", "start"], 0.0)?;
     let stop_minutes = optional_number(params, &["stopMinutes", "stop"], default_stop)?;
     let step_s = optional_number(params, &["stepSeconds", "step"], scenario.access.step_seconds)?;
@@ -2615,7 +2673,7 @@ fn cmd_edit_redo(engine: &mut Engine, _params: &Value) -> Result<Value, EngineEr
 
 /// TAI seconds represented by the engine clock (scenario epoch + minutes).
 pub fn engine_tai(engine: &Engine) -> TaiSeconds {
-    engine.scenario.as_ref().map(|s| TaiSeconds(s.epoch.0 + engine.minutes * 60.0)).unwrap_or_default()
+    engine.scenario.as_ref().map(|s| TaiSeconds(s.epoch.tai_seconds_f64() + engine.minutes * 60.0)).unwrap_or_default()
 }
 
 fn report_kind_name(kind: ReportKind) -> &'static str {
@@ -2641,7 +2699,7 @@ fn report_request(engine: &Engine, params: &Value) -> Result<ReportRequest, Engi
     let kind = report_kind_param(params)?;
     let target = params.get("target").and_then(Value::as_str).unwrap_or("").to_string();
     let from_minutes = optional_number(params, &["fromMinutes"], 0.0)?;
-    let default_stop = (scenario.stop.0 - scenario.epoch.0) / 60.0;
+    let default_stop = scenario.stop.duration_since(scenario.epoch)?.seconds_f64() / 60.0;
     let to_minutes = optional_number(params, &["toMinutes"], default_stop)?;
     Ok(ReportRequest { kind, target, from_minutes, to_minutes })
 }
@@ -2760,7 +2818,8 @@ fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result<Value, Eng
         );
         for (index, row) in report.rows.iter_mut().enumerate() {
             let minutes = request.from_minutes + (request.to_minutes - request.from_minutes) * index as f64 / 10.0;
-            let (_, host_source) = engine.element_host_state(satellite.body, TaiSeconds(scenario.epoch.0 + minutes * 60.0))?;
+            let (_, host_source) =
+                engine.element_host_state(satellite.body, scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?)?;
             row.extend([
                 "ICRF".into(),
                 "geocentric".into(),
@@ -2777,7 +2836,7 @@ fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result<Value, Eng
                 "TAI".into(),
                 match binding.dynamical_convention {
                     DynamicalConvention::GeocentricTtScaled => "TT-TAI fixed offset",
-                    DynamicalConvention::BarycentricTdbScaled => "single-term TDB-TT approximation; accuracy unverified",
+                    DynamicalConvention::BarycentricTdbScaled => "TDB-scaled elements unavailable",
                 }
                 .into(),
                 binding.naif_id.to_string(),
@@ -2893,7 +2952,7 @@ enum KernelData {
     BinaryPck(BinaryPck),
     TextPck { parsed: TextPck, names: BTreeSet<String> },
     Ck(Ck),
-    Lsk(()),
+    Lsk(Lsk),
     Fk(()),
     Meta(MetaKernel),
 }
@@ -2971,8 +3030,7 @@ fn parse_kernel_bytes(bytes: Vec<u8>) -> Result<KernelData, EngineError> {
         return Ok(KernelData::Meta(MetaKernel::parse(&text)?));
     }
     if head.contains("KPL/LSK") {
-        Lsk::parse(&text)?;
-        return Ok(KernelData::Lsk(()));
+        return Ok(KernelData::Lsk(Lsk::parse(&text)?));
     }
     if head.contains("KPL/FK") {
         Fk::parse(&text)?;
@@ -3051,9 +3109,6 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
     if expected == KernelExpectation::Spk {
         return Err(invalid_params("expected SPK file, but content is not SPK"));
     }
-    if sha256.is_some() {
-        return Err(invalid_params("SHA-256 parameter is only supported for SPK files"));
-    }
     let binary = header.starts_with(b"DAF/");
     let limit = if binary { MAX_BINARY_KERNEL_MEMORY_BYTES } else { MAX_TEXT_KERNEL_BYTES };
     if metadata.len() > limit {
@@ -3068,6 +3123,14 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
     let size = bytes.len() as u64;
     let text_sha256 = (!binary).then(|| format!("{:x}", Sha256::digest(&bytes)));
     let data = parse_kernel_bytes(bytes)?;
+    if matches!(data, KernelData::Lsk(_)) && sha256.is_none() {
+        return Err(invalid_params("LSK requires an explicit SHA-256"));
+    }
+    if let Some(expected) = sha256 {
+        if !text_sha256.as_ref().is_some_and(|actual| actual.eq_ignore_ascii_case(expected)) {
+            return Err(SpiceError::Integrity("text kernel SHA-256 mismatch").into());
+        }
+    }
     Ok(LoadedKernel { origin: KernelLoadOrigin::Manual, path: path.to_path_buf(), bytes: size, text_sha256, data })
 }
 
@@ -3259,6 +3322,40 @@ impl Engine {
         Ok(())
     }
 
+    /// Load a small, externally stored LSK only after checking its pinned bytes and UTC policy.
+    pub fn install_verified_lsk(&mut self, path: &Path, expected_sha256: &str) -> Result<(), EngineError> {
+        if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(invalid_params("invalid LSK SHA-256"));
+        }
+        let path = path.canonicalize().map_err(|error| SpiceError::Io(error.to_string()))?;
+        if self.kernels.iter().any(|kernel| kernel.path == path) {
+            return Err(invalid_params("kernel already loaded"));
+        }
+        let mut candidate = read_kernel_file(&path, KernelExpectation::NonSpk, Some(expected_sha256))?;
+        if candidate.bytes > 1024 * 1024 {
+            return Err(invalid_params("LSK exceeds managed size limit"));
+        }
+        if !candidate.text_sha256.as_ref().is_some_and(|actual| actual.eq_ignore_ascii_case(expected_sha256)) {
+            return Err(SpiceError::Integrity("LSK SHA-256 mismatch").into());
+        }
+        let KernelData::Lsk(lsk) = &candidate.data else {
+            return Err(invalid_params("expected LSK kernel"));
+        };
+        if !lsk.matches_utc_policy() {
+            return Err(invalid_params("LSK leap table differs from the active UTC policy"));
+        }
+        lsk.time_model()?;
+        candidate.origin = KernelLoadOrigin::Managed;
+        check_kernel_capacity(&self.kernels, &candidate)?;
+        let insert_at = self
+            .kernels
+            .iter()
+            .position(|kernel| kernel.origin == KernelLoadOrigin::Manual || kernel.path > candidate.path)
+            .unwrap_or(self.kernels.len());
+        self.kernels.insert(insert_at, candidate);
+        Ok(())
+    }
+
     /// Resolve PCK constants independently by variable, preserving their source.
     pub fn body_constants(&self, naif_id: i32) -> Result<BodyConstants, EngineError> {
         let radii_name = format!("BODY{naif_id}_RADII");
@@ -3386,7 +3483,7 @@ fn kernel_load_result(path: &Path, kind: &str, count: usize, sha256: Option<&str
         result["mode"] = json!("metadata-only");
         result["childrenLoaded"] = json!(false);
     }
-    if kind == "spk" {
+    if sha256.is_some() {
         result["sha256"] = json!(sha256);
         result["integrity"] = json!("content-matched");
         result["sourceKind"] = json!("user-supplied");
@@ -3636,7 +3733,7 @@ fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Result<Value, E
     let start_et = match params.get("startEt") {
         Some(value) => value.as_f64().ok_or_else(|| invalid_params("startEt: expected a finite number"))?,
         None if engine.scenario.is_some() => {
-            let current_et = stkcraft_ephem::spice::et_from_tai(engine_tai(engine))?;
+            let current_et = engine.spice_et(engine.current_epoch()?)?;
             if current_et < coverage_start || current_et > coverage_stop {
                 return Err(invalid_params("scenario epoch is outside SPK coverage; supply startEt explicitly"));
             }
@@ -4038,7 +4135,7 @@ fn fixture_kernel_params(path: &Path) -> Value {
     let mut file = std::fs::File::open(path).unwrap();
     let mut header = [0u8; 8];
     let count = file.read(&mut header).unwrap();
-    if count == 8 && &header == b"DAF/SPK " {
+    if count == 8 && (&header == b"DAF/SPK " || header.starts_with(b"KPL/LSK")) {
         let mut hasher = Sha256::new();
         hasher.update(header);
         let mut buffer = [0u8; 65536];
@@ -4049,7 +4146,8 @@ fn fixture_kernel_params(path: &Path) -> Value {
             }
             hasher.update(&buffer[..read]);
         }
-        json!({"path":path.display().to_string(), "sha256":format!("{:x}", hasher.finalize())})
+        json!({"path":path.display().to_string(), "sha256":format!("{:x}", hasher.finalize()),
+            "expectedKind":if &header == b"DAF/SPK " { "spk" } else { "non-spk" }})
     } else {
         json!({"path":path.display().to_string()})
     }
@@ -4327,7 +4425,7 @@ mod tests {
         std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-        let unknown_version = text.replace("\"schemaVersion\":10", "\"schemaVersion\":99");
+        let unknown_version = text.replace("\"schemaVersion\":11", "\"schemaVersion\":99");
         std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
         assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 
@@ -4619,7 +4717,7 @@ mod tests {
                 path: dir.join(format!("existing-{index}")),
                 bytes: 1,
                 text_sha256: None,
-                data: KernelData::Lsk(()),
+                data: KernelData::Lsk(Lsk::default()),
             });
         }
         assert!(engine.execute("kernel.load", &json!({"path":text_path})).is_err());
@@ -4639,10 +4737,10 @@ mod tests {
             path: dir.join("prior"),
             bytes: MAX_KERNEL_RESIDENT_WEIGHT,
             text_sha256: None,
-            data: KernelData::Lsk(()),
+            data: KernelData::Lsk(Lsk::default()),
         });
         let before = engine.kernels.len();
-        let error = engine.execute("kernel.load", &json!({"path":path})).unwrap_err();
+        let error = engine.execute("kernel.load", &fixture_kernel_params(&path)).unwrap_err();
         assert!(error.to_string().contains("memory budget"));
         assert_eq!(engine.kernels.len(), before);
         let overflow = LoadedKernel {
@@ -4650,7 +4748,7 @@ mod tests {
             path: dir.join("overflow"),
             bytes: u64::MAX,
             text_sha256: None,
-            data: KernelData::Lsk(()),
+            data: KernelData::Lsk(Lsk::default()),
         };
         assert!(check_kernel_capacity(&[], &overflow).is_err());
     }
@@ -4795,7 +4893,7 @@ mod tests {
     #[test]
     fn scenario_epoch_preserves_subseconds_and_rejects_invalid_leaps() {
         let epoch = parse_scenario_epoch(&json!("2000-01-01T00:00:00.750Z")).unwrap();
-        assert!((epoch.0 - 0.75).abs() < 1e-9);
+        assert_eq!(epoch.tai_nanoseconds(), 750_000_000);
         assert!(parse_scenario_epoch(&json!("2027-12-31T23:59:60Z")).is_err());
     }
 
@@ -5050,7 +5148,7 @@ mod tests {
                 path: dir.join(format!("existing-{index}")),
                 bytes: 1,
                 text_sha256: None,
-                data: KernelData::Lsk(()),
+                data: KernelData::Lsk(Lsk::default()),
             });
         }
         let prepared = full.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
@@ -5065,7 +5163,7 @@ mod tests {
             path: dir.join("existing-budget"),
             bytes: MAX_KERNEL_RESIDENT_WEIGHT,
             text_sha256: None,
-            data: KernelData::Lsk(()),
+            data: KernelData::Lsk(Lsk::default()),
         });
         let prepared = over_budget.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
         assert!(over_budget.finish_manual_spk_load(prepared).unwrap_err().to_string().contains("memory budget"));
@@ -5335,6 +5433,7 @@ mod tests {
     #[test]
     fn kernel_trajectory_defaults_and_errors() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         let dir = temp_dir();
         let path = dir.join("trajectory.bsp");
         std::fs::write(&path, synthetic_spk()).unwrap();
@@ -5365,8 +5464,9 @@ mod tests {
     #[test]
     fn kernel_trajectory_default_start_uses_the_scenario_epoch_in_spice_et() {
         let mut engine = sample_engine();
-        let tai = stkcraft_time::tai_from_tdb(TaiSeconds(stkcraft_ephem::spice::J2000_TDB_OFFSET_SECONDS + 20.0)).unwrap();
-        engine.scenario.as_mut().unwrap().epoch = tai;
+        crate::time_fixture::load(&mut engine);
+        let epoch = engine.kernel_time_model().unwrap().model.epoch_from_et(20.0).unwrap();
+        engine.scenario.as_mut().unwrap().epoch = epoch;
         engine.minutes = 0.0;
         let dir = temp_dir();
         let path = dir.join("trajectory-time.bsp");
@@ -5771,7 +5871,7 @@ mod m3_tests {
         let name = satellite(&engine);
         engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 4, "stepSeconds": 45.0})).unwrap();
         let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(10));
+        assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(11));
         let mut loaded = Engine::new();
         loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
         assert_eq!(
@@ -6284,7 +6384,7 @@ mod body_engine_tests {
         let satellite = engine
             .execute(
                 "object.create.satellite",
-                &json!({"name": "MARS-ORBITER", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai":0.0, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 10.0}}),
+                &json!({"name": "MARS-ORBITER", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 10.0}}),
             )
             .unwrap();
         assert_eq!(satellite.get("body").and_then(Value::as_str), Some("mars"));
@@ -6303,7 +6403,7 @@ mod body_engine_tests {
         let updated = engine
             .execute(
                 "satellite.set",
-                &json!({"name": "MARS-ORBITER", "orbit": {"semiMajorAxisKm": 9000.0, "eccentricity": 0.01, "inclinationDeg": 10.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "epochTai":0.0, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 0.0}}),
+                &json!({"name": "MARS-ORBITER", "orbit": {"semiMajorAxisKm": 9000.0, "eccentricity": 0.01, "inclinationDeg": 10.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 0.0}}),
             )
             .unwrap();
         assert_eq!(updated.get("body").and_then(Value::as_str), Some("mars"));
@@ -6314,11 +6414,11 @@ mod body_engine_tests {
     #[test]
     fn body_and_orbit_validation_is_enforced() {
         let mut engine = sample_engine();
-        assert!(engine.execute("object.create.satellite", &json!({"name": "EARTH-ORBIT", "body":"earth", "orbit": {"semiMajorAxisKm": 7000.0, "eccentricity": 0.0, "inclinationDeg": 0.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "epochTai":0.0, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 0.0}})).is_ok());
+        assert!(engine.execute("object.create.satellite", &json!({"name": "EARTH-ORBIT", "body":"earth", "orbit": {"semiMajorAxisKm": 7000.0, "eccentricity": 0.0, "inclinationDeg": 0.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 0.0}})).is_ok());
         assert!(engine.execute("object.state", &json!({"name": "EARTH-ORBIT"})).is_err());
         assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-TLE", "body": "mars", "line1": "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999", "line2": "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345"})).is_err());
         assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-NO-ORBIT", "body": "mars"})).is_err());
-        assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-BAD-ORBIT", "body": "mars", "orbit": {"semiMajorAxisKm": -1.0, "eccentricity": 0.0, "inclinationDeg": 0.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "epochTai":0.0, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 0.0}})).is_err());
+        assert!(engine.execute("object.create.satellite", &json!({"name": "MARS-BAD-ORBIT", "body": "mars", "orbit": {"semiMajorAxisKm": -1.0, "eccentricity": 0.0, "inclinationDeg": 0.0, "raanDeg": 0.0, "argPerigeeDeg": 0.0, "epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 0.0}})).is_err());
         assert!(engine.execute("object.create.facility", &json!({"name": "BAD", "body": "nibiru", "lat": 0.0, "lon": 0.0, "height": 0.0})).is_err());
         let name = engine
             .execute("scenario.sample", &Value::Null)
@@ -6349,7 +6449,7 @@ mod body_engine_tests {
                 &json!({
                     "name": name,
                     "body": "mars",
-                    "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai":0.0, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 10.0}
+                    "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 10.0}
                 }),
             )
             .unwrap();
@@ -6474,6 +6574,7 @@ mod body_engine_tests {
     #[test]
     fn spk_is_shared_by_object_state_orbit_report_and_access() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         let name = engine.require_scenario().unwrap().satellites.first().unwrap().name.clone();
         engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-42);
         let scenario = engine.require_scenario().unwrap();
@@ -6481,7 +6582,7 @@ mod body_engine_tests {
             Frame::Icrf,
             Frame::Ecef,
             stkcraft_math::Vec3::new(7000.0, 0.0, 0.0),
-            scenario.epoch,
+            TaiSeconds(scenario.epoch.tai_seconds_f64()),
             &scenario.eop.clone().unwrap_or_default(),
         )
         .unwrap();
@@ -6489,8 +6590,8 @@ mod body_engine_tests {
         engine.execute("object.create.facility", &json!({"name":"GS", "lat":lat.to_degrees(), "lon":lon.to_degrees(), "height":0.0})).unwrap();
         let path = std::env::temp_dir().join(format!("stkcraft-state-service-{}.bsp", std::process::id()));
         let mut kernel = synthetic_spk_edge(-42, 399, 7000.0, 0.0, 0.0);
-        let tai = engine.require_scenario().unwrap().epoch;
-        let et = stkcraft_ephem::spice::et_from_tai(tai).unwrap();
+        let tai = TaiSeconds(engine.require_scenario().unwrap().epoch.tai_seconds_f64());
+        let et = engine.spice_et(Epoch::from_tai_seconds_f64(tai.0).unwrap()).unwrap();
         // The sample starts only 0.1 s inside coverage; velocity conversion must
         // not require a kernel state before the segment starts.
         push_f64(&mut kernel, 1048, et - 0.1);
@@ -6532,7 +6633,7 @@ mod body_engine_tests {
         engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-44);
         assert!(engine.mission_state(&name, Frame::Ecef, 0.0).is_err());
         let moving_state = engine.execute("object.state", &json!({"name":name, "frame":"icrf"})).unwrap();
-        let rate = stkcraft_time::tdb_rate_from_tai(tai).unwrap();
+        let rate = engine.kernel_time_model().unwrap().model.rate_from_epoch(engine.current_epoch().unwrap()).unwrap();
         assert!((moving_state["vy"].as_f64().unwrap() - 7.0 * rate).abs() < 1e-12);
         engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-43);
         assert!(engine.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0})).is_err());
@@ -6636,7 +6737,7 @@ mod body_engine_tests {
             .execute(
                 "object.create.satellite",
                 &json!({"name":"TDB-PROBE","body":"earth","orbit":{
-                    "epochTai":0.0,"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","semiMajorAxisKm":1000.0,
+                    "epochTai":{"seconds":0,"nanoseconds":0},"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","semiMajorAxisKm":1000.0,
                     "eccentricity":0.0,"inclinationDeg":0.0,"raanDeg":0.0,"argPerigeeDeg":0.0,"trueAnomalyDeg":0.0
                 }}),
             )
@@ -6671,13 +6772,14 @@ mod body_engine_tests {
     #[test]
     fn element_state_rejects_unverified_or_modified_host_spk() {
         let mut engine = sample_engine();
-        let epoch = engine.require_scenario().unwrap().epoch.0;
+        crate::time_fixture::load(&mut engine);
+        let epoch = engine.require_scenario().unwrap().epoch.tai_seconds_f64();
         let name = engine.require_scenario().unwrap().satellites[0].name.clone();
         let sat = engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap();
         sat.body = BodyId::Mars;
         sat.orbit_source = OrbitSource::Elements(OrbitElements {
             dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
-            epoch_tai: epoch,
+            epoch_tai: stkcraft_time::Epoch::from_tai_seconds_f64(epoch).unwrap(),
             frame: stkcraft_scenario::ElementFrame::Icrf,
             semi_major_axis_km: 1000.0,
             eccentricity: 0.0,
@@ -6708,24 +6810,24 @@ mod body_engine_tests {
         let spk = Engine::prepare_verified_spk(&spk_path, &format!("{:x}", Sha256::digest(&spk_bytes))).unwrap();
         engine.install_verified_spk(spk).unwrap();
         assert!(engine.mission_state(&name, Frame::Icrf, 0.0).unwrap_err().to_string().contains("coordinate-scale-aware"));
-        assert!(engine.element_host_state(BodyId::Mars, TaiSeconds(epoch)).is_ok());
+        assert!(engine.element_host_state(BodyId::Mars, Epoch::from_tai_seconds_f64(epoch).unwrap()).is_ok());
         let mut changed = spk_bytes;
         changed[8192 + 24] ^= 1;
         std::fs::write(&spk_path, changed).unwrap();
         assert!(engine.mission_state(&name, Frame::Icrf, 0.0).is_err());
-        assert!(engine.element_host_state(BodyId::Mars, TaiSeconds(epoch)).is_err());
+        assert!(engine.element_host_state(BodyId::Mars, Epoch::from_tai_seconds_f64(epoch).unwrap()).is_err());
     }
 
     #[test]
     fn bound_pck_gm_drives_elements_independently_of_kernel_load_order_and_survives_reload() {
         let mut engine = sample_engine();
-        let epoch = engine.require_scenario().unwrap().epoch.0;
+        let epoch = engine.require_scenario().unwrap().epoch.tai_seconds_f64();
         let name = engine.require_scenario().unwrap().satellites[0].name.clone();
         let sat = engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap();
         sat.body = BodyId::Earth;
         sat.orbit_source = OrbitSource::Elements(OrbitElements {
             dynamical_convention: DynamicalConvention::GeocentricTtScaled,
-            epoch_tai: epoch,
+            epoch_tai: stkcraft_time::Epoch::from_tai_seconds_f64(epoch).unwrap(),
             frame: stkcraft_scenario::ElementFrame::Icrf,
             semi_major_axis_km: 1000.0,
             eccentricity: 0.0,
@@ -6779,7 +6881,7 @@ mod body_engine_tests {
         engine.execute("kernel.load", &fixture_kernel_params((second).as_ref())).unwrap();
         let elapsed = 250.0 * std::f64::consts::PI;
         let tai = TaiSeconds(epoch + elapsed);
-        let host = engine.resolved_host_state(BodyId::Earth, tai, 0).unwrap().0;
+        let host = engine.resolved_host_state(BodyId::Earth, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap().0;
         let state = engine.mission_state(&name, Frame::Icrf, elapsed / 60.0).unwrap();
         let relative = state.position - host.position_km;
         let velocity = state.velocity - host.velocity_km_s;
@@ -6842,7 +6944,7 @@ mod body_engine_tests {
                 "satellite.set",
                 &json!({"name":&satellite_name, "body":body_slug(BodyId::Mars), "orbit":OrbitElements {
             dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
-            epoch_tai: 0.0,
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
                     frame: stkcraft_scenario::ElementFrame::Icrf,
                     semi_major_axis_km: 8000.0,
                     eccentricity: 0.0,
@@ -6882,16 +6984,17 @@ mod body_engine_tests {
     #[test]
     fn missing_child_kernel_does_not_mix_analytic_state_with_kernel_parent() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         engine.execute("object.create.facility", &json!({"name":"MARS-BASE", "body":"mars", "latDeg":0.0, "lonDeg":0.0, "heightKm":0.0})).unwrap();
         engine
             .execute("object.create.sensor", &json!({"name":"MARS-SENSOR", "parent":"MARS-BASE", "halfAngleDeg":10.0,"azDeg":0.0,"elDeg":0.0}))
             .unwrap();
-        let tai = engine.require_scenario().unwrap().epoch;
-        let (earth, earth_source) = engine.resolved_host_state(BodyId::Earth, tai, 0).unwrap();
+        let tai = TaiSeconds(engine.require_scenario().unwrap().epoch.tai_seconds_f64());
+        let (earth, earth_source) = engine.resolved_host_state(BodyId::Earth, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap();
         assert_eq!(earth.position_km, stkcraft_math::Vec3::ZERO);
         assert_eq!(earth.velocity_km_s, stkcraft_math::Vec3::ZERO);
         assert_eq!(earth_source, "identity");
-        let (analytic_mars, source) = engine.resolved_host_state(BodyId::Mars, tai, 0).unwrap();
+        let (analytic_mars, source) = engine.resolved_host_state(BodyId::Mars, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap();
         assert_eq!(source, "analytic");
         assert_eq!(analytic_mars.position_km, BodyId::Mars.state(Origin::Geocentric, tai).unwrap().position_icrf_km);
         assert!(engine.mission_state("MARS-BASE", Frame::Icrf, 0.0).is_ok());
@@ -6910,15 +7013,15 @@ mod body_engine_tests {
         assert!(engine.mission_host_position(BodyId::Mars, 0.0).is_err());
         assert!(engine.mission_state("MARS-BASE", Frame::Icrf, 0.0).is_err());
         assert!(engine.mission_state("MARS-SENSOR", Frame::Icrf, 0.0).is_err());
-        assert_eq!(engine.resolved_host_state(BodyId::Earth, tai, 0).unwrap().1, "identity");
+        assert_eq!(engine.resolved_host_state(BodyId::Earth, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap().1, "identity");
         assert_eq!(engine.mission_state(&earth_satellite, Frame::Icrf, 0.0).unwrap().position, earth_before.position);
 
         let mars = dir.join("mars.bsp");
         std::fs::write(&mars, synthetic_spk_edge(499, 10, 4000.0, 5000.0, 6000.0)).unwrap();
         engine.execute("kernel.load", &fixture_kernel_params(&mars)).unwrap();
-        let (resolved, source) = engine.resolved_host_state(BodyId::Mars, tai, 0).unwrap();
+        let (resolved, source) = engine.resolved_host_state(BodyId::Mars, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap();
         assert_eq!(source, "kernel");
-        let et = stkcraft_ephem::spice::et_from_tai(tai).unwrap();
+        let et = engine.spice_et(Epoch::from_tai_seconds_f64(tai.0).unwrap()).unwrap();
         let native = engine.execute("kernel.state", &json!({"target":499,"center":399,"et":et})).unwrap();
         let expected = stkcraft_math::Vec3::new(native["x"].as_f64().unwrap(), native["y"].as_f64().unwrap(), native["z"].as_f64().unwrap());
         assert!((resolved.position_km - expected).norm() < 1e-9);
@@ -6927,6 +7030,7 @@ mod body_engine_tests {
     #[test]
     fn kernel_host_cannot_be_composed_with_unverified_surface_states() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         engine.execute("object.create.facility", &json!({"name":"MARS-BASE","body":"mars","latDeg":0.0,"lonDeg":0.0,"heightKm":0.0})).unwrap();
         engine.execute("object.create.target", &json!({"name":"MARS-TARGET","body":"mars","latDeg":1.0,"lonDeg":2.0,"heightKm":0.0})).unwrap();
         engine
@@ -6958,7 +7062,7 @@ mod body_engine_tests {
                 "satellite.set",
                 &json!({"name":&name, "body":body_slug(BodyId::Mars), "orbit":OrbitElements {
             dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
-            epoch_tai: 0.0,
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
                     frame: stkcraft_scenario::ElementFrame::Icrf,
                     semi_major_axis_km: 8000.0,
                     eccentricity: 0.0,
@@ -6993,13 +7097,14 @@ mod body_engine_tests {
     #[test]
     fn kernel_backed_moon_still_requires_verified_gm_for_elements() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         let name = engine.require_scenario().unwrap().satellites.first().unwrap().name.clone();
         engine
             .execute(
                 "satellite.set",
                 &json!({"name":&name, "body":body_slug(BodyId::Phobos), "orbit":OrbitElements {
             dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
-            epoch_tai: 0.0,
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
                     frame: stkcraft_scenario::ElementFrame::Icrf,
                     semi_major_axis_km: 100.0,
                     eccentricity: 0.0,
@@ -7026,11 +7131,11 @@ mod body_engine_tests {
     #[test]
     fn spacecraft_spk_state_uses_one_kernel_graph_and_shared_tdb_epoch() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         assert!(engine.scene_states().unwrap().body_positions.is_empty());
         engine.execute("object.create.satellite", &json!({"name":"PROBE", "body":"mars", "spkTarget":-42})).unwrap();
-        let tai = engine.scenario.as_ref().unwrap().epoch;
-        let tdb = stkcraft_time::tdb_from_tai(tai).unwrap();
-        let et = tdb.0 - stkcraft_ephem::spice::J2000_TDB_OFFSET_SECONDS;
+        let tai = engine.current_epoch().unwrap();
+        let et = engine.spice_et(tai).unwrap();
         let mut probe = synthetic_spk_edge(-42, 499, 0.0, 20.0, 30.0);
         // Linear x(t)=ET and vx=1 makes a mistaken TAI-as-ET query observable.
         push_f64(&mut probe, 8192 + 24 + 8, -1.0e9);
@@ -7058,7 +7163,7 @@ mod body_engine_tests {
         let expected = set.state_between(-42, 399, et).unwrap();
         let relative = set.state_between(-42, 499, et).unwrap();
         assert!((global["x"].as_f64().unwrap() - expected.position_km.x).abs() < 1e-6);
-        let rate = stkcraft_time::tdb_rate_from_tai(tai).unwrap();
+        let rate = engine.kernel_time_model().unwrap().model.rate_from_epoch(tai).unwrap();
         assert!((global["vx"].as_f64().unwrap() - expected.velocity_km_s.x * rate).abs() < 1e-12);
         assert_eq!(global["velocityTimeScale"], "TAI");
         assert!((global["relativeXKm"].as_f64().unwrap() - relative.position_km.x).abs() < 1e-6);
@@ -7080,7 +7185,7 @@ mod body_engine_tests {
         assert!(engine.mission_state("PROBE", Frame::Icrf, 0.0).is_err());
         let before = engine.scenario.as_ref().unwrap().to_json_bytes().unwrap();
         assert!(engine.execute("satellite.set", &json!({"name":"PROBE", "body":"mars", "spkTarget":-43, "orbit":{
-            "epochTai":0.0,"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","semiMajorAxisKm":8000.0,"eccentricity":0.0,"inclinationDeg":0.0,"raanDeg":0.0,"argPerigeeDeg":0.0,"trueAnomalyDeg":0.0
+            "epochTai":{"seconds":0,"nanoseconds":0},"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","semiMajorAxisKm":8000.0,"eccentricity":0.0,"inclinationDeg":0.0,"raanDeg":0.0,"argPerigeeDeg":0.0,"trueAnomalyDeg":0.0
         }})).is_err());
         assert_eq!(engine.scenario.as_ref().unwrap().to_json_bytes().unwrap(), before);
         assert!(engine.execute("object.state", &json!({"name":"PROBE","frame":"bodyfixed"})).is_err());
@@ -7091,7 +7196,8 @@ mod body_engine_tests {
     #[test]
     fn scene_trajectory_keeps_epoch_and_coverage_gaps() {
         let mut engine = sample_engine();
-        let et = stkcraft_ephem::spice::et_from_tai(engine_tai(&engine)).unwrap();
+        crate::time_fixture::load(&mut engine);
+        let et = engine.spice_et(engine.current_epoch().unwrap()).unwrap();
         let dir = std::env::temp_dir().join(format!("stkcraft-scene-track-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("moon.bsp");
@@ -7117,6 +7223,7 @@ mod body_engine_tests {
     #[test]
     fn scene_trajectory_uses_latest_covering_kernel() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         let dir = std::env::temp_dir().join(format!("stkcraft-scene-priority-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut snapshot = None;
@@ -7132,11 +7239,11 @@ mod body_engine_tests {
             }
         }
         let snapshot = snapshot.unwrap();
-        assert_eq!(snapshot.kernel_generation, 1);
+        assert_eq!(snapshot.kernel_generation, 2);
         let old = snapshot.sample().unwrap();
         let old_moon = old.trajectories.iter().find(|track| track.body_id == "moon").unwrap();
         assert!((old_moon.samples[64].position_km.unwrap().norm() - 384_400.0).abs() < 1e-6);
-        assert_eq!(engine.prepare_body_trajectories("earth").unwrap().kernel_generation, 2);
+        assert_eq!(engine.prepare_body_trajectories("earth").unwrap().kernel_generation, 3);
         let tracks = engine.scene_body_trajectories("earth").unwrap();
         let moon = tracks.trajectories.iter().find(|track| track.body_id == "moon").unwrap();
         assert!((moon.samples[64].position_km.unwrap().norm() - 400_000.0).abs() < 1e-6);
@@ -7148,7 +7255,8 @@ mod body_engine_tests {
     #[test]
     fn scene_trajectory_never_bridges_narrow_coverage_gaps() {
         let mut engine = sample_engine();
-        let et = stkcraft_ephem::spice::et_from_tai(engine_tai(&engine)).unwrap();
+        crate::time_fixture::load(&mut engine);
+        let et = engine.spice_et(engine.current_epoch().unwrap()).unwrap();
         let dir = std::env::temp_dir().join(format!("stkcraft-narrow-gap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (name, start, stop) in [("early.bsp", -1.0e9, et + 300.0), ("late.bsp", et + 301.0, 1.0e9)] {
@@ -7172,7 +7280,8 @@ mod body_engine_tests {
 
     #[test]
     fn scene_trajectory_reports_missing_sources_and_invalid_host() {
-        let engine = sample_engine();
+        let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         let batch = engine.scene_body_trajectories("earth").unwrap();
         assert!(batch.trajectories.is_empty());
         assert!(batch.unavailable.iter().any(|body| body.body_id == "moon"));
@@ -7243,7 +7352,7 @@ mod body_engine_tests {
         for params in [
             json!({"name":"PROBE", "body":"mars", "spkTarget":-42, "propagator":"j2"}),
             json!({"name":"ELEMENTS", "body":"mars", "propagator":"j2", "orbit": {
-                "epochTai":0.0,"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","semiMajorAxisKm":5000.0,"eccentricity":0.1,
+                "epochTai":{"seconds":0,"nanoseconds":0},"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","semiMajorAxisKm":5000.0,"eccentricity":0.1,
                 "inclinationDeg":1.0,"raanDeg":2.0,"argPerigeeDeg":3.0,"trueAnomalyDeg":4.0
             }}),
         ] {
@@ -7267,13 +7376,13 @@ mod body_engine_tests {
         let mut engine = sample_engine();
         let before = engine.require_scenario().unwrap().to_json_bytes().unwrap();
         let result = engine.execute("object.create.satellite", &json!({"name":"CONFLICT", "body":"mars", "spkTarget":-1001, "orbit": {
-            "semiMajorAxisKm":5000.0,"eccentricity":0.1,"inclinationDeg":1.0,"raanDeg":2.0,"argPerigeeDeg":3.0,"epochTai":0.0, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg":4.0
+            "semiMajorAxisKm":5000.0,"eccentricity":0.1,"inclinationDeg":1.0,"raanDeg":2.0,"argPerigeeDeg":3.0,"epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg":4.0
         }}));
         assert!(result.is_err(), "conflicting data sources must be rejected");
         assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), before);
         let name = engine.require_scenario().unwrap().satellites[0].name.clone();
         let result = engine.execute("satellite.set", &json!({"name":name, "body":"mars", "spkTarget":-1001, "orbit": {
-            "semiMajorAxisKm":5000.0,"eccentricity":0.1,"inclinationDeg":1.0,"raanDeg":2.0,"argPerigeeDeg":3.0,"epochTai":0.0,"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","trueAnomalyDeg":4.0
+            "semiMajorAxisKm":5000.0,"eccentricity":0.1,"inclinationDeg":1.0,"raanDeg":2.0,"argPerigeeDeg":3.0,"epochTai":{"seconds":0,"nanoseconds":0},"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","trueAnomalyDeg":4.0
         }}));
         assert!(result.is_err());
         assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), before);
@@ -7287,7 +7396,7 @@ mod body_engine_tests {
             "object.create.satellite",
             &json!({
                 "name":"AMBIGUOUS", "body":"mars", "orbit":{
-                    "epochTai":0.0,"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","semiMajorAxisKm":5000.0,"eccentricity":0.1,
+                    "epochTai":{"seconds":0,"nanoseconds":0},"frame":"icrf","dynamicalConvention":"barycentricTdbScaled","semiMajorAxisKm":5000.0,"eccentricity":0.1,
                     "inclinationDeg":1.0,"raanDeg":2.0,"argPerigeeDeg":3.0,"trueAnomalyDeg":4.0,"units":"m"
                 }
             }),
@@ -7319,7 +7428,7 @@ mod body_engine_tests {
         let before = engine.require_scenario().unwrap().to_json_bytes().unwrap();
         assert!(engine.execute("object.create.satellite", &params).is_err());
         assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), before);
-        params["orbit"]["epochTai"] = json!(12345.5);
+        params["orbit"]["epochTai"] = json!({"seconds":12345,"nanoseconds":500000000});
         params["orbit"]["dynamicalConvention"] = json!("barycentricTdbScaled");
         params["orbit"]["frame"] = json!("ecef");
         assert!(engine.execute("object.create.satellite", &params).is_err());
@@ -7328,7 +7437,7 @@ mod body_engine_tests {
         let bytes = engine.require_scenario().unwrap().to_json_bytes().unwrap();
         let loaded = Scenario::from_json_bytes(&bytes).unwrap();
         let source = loaded.satellite("ELEMENTS").unwrap().orbit_source.elements().unwrap();
-        assert_eq!(source.epoch_tai, 12345.5);
+        assert_eq!(source.epoch_tai, Epoch::from_tai_nanoseconds(12_345_500_000_000));
         assert_eq!(source.frame, stkcraft_scenario::ElementFrame::Icrf);
         assert!(engine.execute("object.state", &json!({"name":"ELEMENTS"})).is_err());
     }
@@ -7414,7 +7523,7 @@ mod body_engine_tests {
             let path = path.canonicalize().unwrap();
             engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         }
-        let et = stkcraft_ephem::spice::et_from_tai(engine_tai(&engine)).unwrap();
+        let et = engine.spice_et(engine.current_epoch().unwrap()).unwrap();
         let state = engine.execute("kernel.state", &json!({"target": 606, "center": 699, "et": et})).unwrap();
         let expected = stkcraft_math::Vec3::new(state["x"].as_f64().unwrap(), state["y"].as_f64().unwrap(), state["z"].as_f64().unwrap());
         let scene = engine.scene_states().unwrap();
@@ -7431,6 +7540,7 @@ mod body_engine_tests {
     #[test]
     fn object_state_ssb_composes_across_loaded_kernels() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
         engine.require_scenario_mut().unwrap().satellites[0].orbit_source = OrbitSource::Spk(-42);
         let first = std::env::temp_dir().join(format!("stkcraft-ssb-a-{}.bsp", std::process::id()));
@@ -7462,6 +7572,7 @@ mod body_engine_tests {
     #[test]
     fn object_state_ssb_requires_kernel_and_adds_earth_offset() {
         let mut engine = sample_engine();
+        crate::time_fixture::load(&mut engine);
         let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
         engine.require_scenario_mut().unwrap().satellites[0].orbit_source = OrbitSource::Spk(-42);
         let missing = engine.execute("object.state", &json!({"name": name, "origin": "ssb"}));
@@ -7488,7 +7599,7 @@ mod body_engine_tests {
     fn object_state_bodyfixed_matches_render_rotation_for_earth_and_mars() {
         let mut engine = sample_engine();
         let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
-        let time = stkcraft_time::TaiSeconds(engine.scenario.as_ref().unwrap().epoch.0);
+        let time = stkcraft_time::TaiSeconds(engine.scenario.as_ref().unwrap().epoch.tai_seconds_f64());
         let eop = engine.scenario.as_ref().unwrap().eop.clone().unwrap_or_default();
         let geo = engine.scenario.as_ref().unwrap().object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
         let expected = stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, geo.position, time, &eop).unwrap();
@@ -7506,7 +7617,7 @@ mod body_engine_tests {
         engine
             .execute(
                 "object.create.satellite",
-                &json!({"name": "MARS-ORBITER", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai":0.0, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 10.0}}),
+                &json!({"name": "MARS-ORBITER", "body": "mars", "orbit": {"semiMajorAxisKm": 8000.0, "eccentricity": 0.02, "inclinationDeg": 25.0, "raanDeg": 40.0, "argPerigeeDeg": 60.0, "epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf","dynamicalConvention":"barycentricTdbScaled", "trueAnomalyDeg": 10.0}}),
             )
             .unwrap();
         engine.execute("object.create.facility", &json!({"name": "MARS-BASE", "body": "mars", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();

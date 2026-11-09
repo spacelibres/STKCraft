@@ -2,8 +2,8 @@
 # Fetch selected NASA/NAIF data into the external kernel library, never the executable.
 [CmdletBinding()]
 param(
-    [ValidateSet('de440s.bsp', 'sat441.bsp', 'jup365.bsp', 'mar099.bsp')]
-    [string[]]$Kernel = @('de440s.bsp'),
+    [ValidateSet('naif0012.tls', 'de440s.bsp', 'sat441.bsp', 'jup365.bsp', 'mar099.bsp')]
+    [string[]]$Kernel = @('naif0012.tls', 'de440s.bsp'),
     [string]$DestinationRoot = '',
     [ValidateRange(1, 7200)]
     [int]$TimeoutSeconds = 1800,
@@ -15,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if ([string]::IsNullOrWhiteSpace($DestinationRoot)) { $DestinationRoot = Join-Path $RepoRoot 'kernels/naif' }
 $Manifest = @{
+    'naif0012.tls' = @{ Url = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/lsk/naif0012.tls'; Size = 5257; Sha256 = '678e32bdb5a744117a467cd9601cd6b373f0e9bc9bbde1371d5eee39600a039b' }
     'de440s.bsp' = @{ Url = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp'; Size = 32726016; Sha256 = 'c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2' }
     'sat441.bsp' = @{ Url = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/satellites/sat441.bsp'; Size = 661592064; Sha256 = 'd7e444a9ba7a52b8f448ff0747030789524d2f0c1212e4e2bd7f5fc3c96444d5' }
     'jup365.bsp' = @{ Url = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/satellites/jup365.bsp'; Size = 1136581632; Sha256 = 'dbf016c01ba4d022154838000cf3f06962cf958ddc503a366f7fe8f81495c5cb' }

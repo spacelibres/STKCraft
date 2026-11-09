@@ -96,6 +96,9 @@ fn main() -> anyhow::Result<()> {
                 &|body, t| scenario.body_origin_icrf(body, t),
             )?
         };
+        if let Some(stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id }) = world.notices.first() {
+            engine.record_screenshot_refusal(body_id, kernel_parent_id);
+        }
         for satellite in &scenario.satellites {
             if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))
                 && (!world.objects.iter().any(|object| object.id == satellite.name)

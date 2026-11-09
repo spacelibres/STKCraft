@@ -7,6 +7,11 @@
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use thiserror::Error;
 
+mod epoch;
+mod spice_model;
+pub use epoch::{ClockReading, ClockScale, Epoch, EpochParts, TimeSpan};
+pub use spice_model::SpiceTimeModel;
+
 /// Seconds on the TAI timescale since 2000-01-01T00:00:00 UTC (TAI-UTC = 32 s there).
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 pub struct TaiSeconds(pub f64);
@@ -26,6 +31,7 @@ pub const TAI_MINUS_GPS_SECONDS: f64 = 19.0;
 pub const GPS_EPOCH_UNIX: i64 = 315_964_800;
 /// TaiSeconds value of the GPS epoch instant (TAI-UTC was 19 s then).
 pub const GPS_EPOCH_TAI_SECONDS: f64 = -630_720_013.0;
+
 /// Amplitude of the leading TDB-TT periodic term (seconds).
 pub const TDB_MINUS_TT_AMPLITUDE_SECONDS: f64 = 0.001_657;
 
@@ -61,6 +67,11 @@ const LEAPS: &[(i64, i32)] = &[
     (1483228800, 37),
 ];
 
+/// Published post-1972 transitions used by the current UTC policy.
+pub fn leap_transitions() -> &'static [(i64, i32)] {
+    LEAPS
+}
+
 #[derive(Debug, Error)]
 pub enum TimeError {
     #[error("timestamp out of range")]
@@ -69,6 +80,8 @@ pub enum TimeError {
     BeforeUtcTable,
     #[error("UTC leap second is not in the published table")]
     InvalidLeapSecond,
+    #[error("UTC Julian date cannot represent a leap second unambiguously")]
+    AmbiguousUtcJulianDate,
     #[error("unsupported leap-second policy version {0}")]
     PolicyNewer(u32),
 }
@@ -176,7 +189,7 @@ pub fn utc_date(year: i32, month: u32, day: u32) -> Result<DateTime<Utc>, TimeEr
 
 /// Convert a UTC year and one-based fractional ordinal day (as used in TLEs)
 /// into the shared TAI timeline, applying the leap offset at the actual date.
-pub fn tai_from_utc_ordinal(year: i32, day: f64) -> Result<TaiSeconds, TimeError> {
+pub fn epoch_from_utc_ordinal(year: i32, day: f64) -> Result<Epoch, TimeError> {
     if !day.is_finite() || !(1.0..367.0).contains(&day) {
         return Err(TimeError::OutOfRange);
     }
@@ -187,7 +200,7 @@ pub fn tai_from_utc_ordinal(year: i32, day: f64) -> Result<TaiSeconds, TimeError
     let nanos = (day.fract() * 86_400.0 * 1e9).round() as i64;
     let instant = midnight.checked_add_signed(Duration::nanoseconds(nanos)).ok_or(TimeError::OutOfRange)?;
     let utc = Utc.from_utc_datetime(&instant);
-    tai_from_utc(utc)
+    Epoch::from_utc(utc)
 }
 
 // ---------- TT, GPS, TDB (all derived from TAI; never stored) ----------
@@ -295,9 +308,25 @@ pub fn format_time(t: TaiSeconds, format: TimeFormat) -> Result<String, TimeErro
     if !t.0.is_finite() {
         return Err(TimeError::OutOfRange);
     }
-    let dt = utc_from_tai(t)?;
+    format_utc_datetime(utc_from_tai(t)?, format, false)
+}
+
+/// Format an exact epoch without first converting it to floating-point seconds.
+pub fn format_epoch(epoch: Epoch, format: TimeFormat) -> Result<String, TimeError> {
+    format_utc_datetime(epoch.to_utc()?, format, true)
+}
+
+fn format_utc_datetime(dt: DateTime<Utc>, format: TimeFormat, exact: bool) -> Result<String, TimeError> {
+    // NAIF JDUTC has no representation for an instant inside a leap second.
+    // Reject it rather than aliasing it to the following day.
+    // https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/time.html
+    if matches!(format, TimeFormat::JulianDate | TimeFormat::Mjd) && dt.timestamp_subsec_nanos() >= 1_000_000_000 {
+        return Err(TimeError::AmbiguousUtcJulianDate);
+    }
     match format {
+        TimeFormat::Iso8601 if exact => Ok(dt.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string()),
         TimeFormat::Iso8601 => Ok(dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()),
+        TimeFormat::UtcG if exact => Ok(dt.format("%Y-%m-%d %H:%M:%S%.9f").to_string()),
         TimeFormat::UtcG => Ok(dt.format("%Y-%m-%d %H:%M:%S%.3f").to_string()),
         TimeFormat::JulianDate => Ok(format!("{:.9}", utc_julian_date(&dt))),
         TimeFormat::Mjd => Ok(format!("{:.9}", utc_julian_date(&dt) - 2_400_000.5)),

@@ -365,6 +365,8 @@ pub struct SceneOptions {
     pub map_body: Option<String>,
     /// Exact ICRF body positions (geocentric km) supplied by an SPK-backed engine or UI.
     pub body_positions: HashMap<String, Vec3>,
+    /// ET associated with the same engine snapshot and external LSK model.
+    pub epoch_et: Option<f64>,
     /// Source-tagged SPK samples relative to each body's dynamical host.
     pub body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectories>,
     /// Periods computed by the mission resolver using the selected dynamics model.
@@ -379,6 +381,7 @@ impl SceneOptions {
             label_avoidance: true,
             map_body: None,
             body_positions: HashMap::new(),
+            epoch_et: None,
             body_trajectories: Vec::new(),
             orbit_periods_minutes: HashMap::new(),
             orbit_gm_sources: HashMap::new(),
@@ -678,7 +681,7 @@ impl AccessOverlay {
 }
 
 fn time_at(scenario: &Scenario, minutes: f64) -> TaiSeconds {
-    TaiSeconds(scenario.epoch.0 + minutes * 60.0)
+    TaiSeconds(scenario.epoch.tai_seconds_f64() + minutes * 60.0)
 }
 
 fn enu_basis(lat_deg: f64, lon_deg: f64) -> (Vec3, Vec3, Vec3) {

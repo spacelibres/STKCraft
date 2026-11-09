@@ -441,7 +441,7 @@ mod tests {
         scenario.add_target_on_body("MARS-TARGET", BodyId::Mars, 0.0, 0.0, 0.0, None).unwrap();
         let elements = OrbitElements {
             dynamical_convention: stkcraft_scenario::DynamicalConvention::BarycentricTdbScaled,
-            epoch_tai: 0.0,
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
             frame: stkcraft_scenario::ElementFrame::Icrf,
             semi_major_axis_km: 4000.0,
             eccentricity: 0.0,

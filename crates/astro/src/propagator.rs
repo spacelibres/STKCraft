@@ -4,9 +4,9 @@
 
 use stkcraft_frames::{Eop, Frame, ecef_to_geodetic, transform};
 use stkcraft_math::{Mat3, Vec3};
-use stkcraft_time::TaiSeconds;
 #[cfg(test)]
-use stkcraft_time::{tai_from_utc, utc_date};
+use stkcraft_time::utc_date;
+use stkcraft_time::{Epoch, TaiSeconds};
 
 use crate::sdp4::Sdp4;
 use crate::sgp4::Sgp4;
@@ -228,8 +228,8 @@ fn zonal_state(tle: &Tle, minutes: f64, j4: bool) -> Result<State, AstroError> {
 
 /// TLE reference instant on the shared TAI timeline. Propagation durations and
 /// HPOP force evaluation must use this same epoch rather than a scenario epoch.
-pub fn tle_epoch_tai(tle: &Tle) -> Result<TaiSeconds, AstroError> {
-    stkcraft_time::tai_from_utc_ordinal(tle.epoch_year, tle.epoch_day).map_err(|_| AstroError::InvalidTle("TLE epoch year or ordinal day"))
+pub fn tle_epoch_tai(tle: &Tle) -> Result<Epoch, AstroError> {
+    stkcraft_time::epoch_from_utc_ordinal(tle.epoch_year, tle.epoch_day).map_err(|_| AstroError::InvalidTle("TLE epoch year or ordinal day"))
 }
 
 // EGM96 normalized C/S coefficients, degree 8. Source: public EGM96 data (egm96_data.h,
@@ -532,7 +532,7 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, Ast
                 }
                 let span = remaining.min(config.step_s);
                 let dt = span * direction;
-                let tai = TaiSeconds(epoch.0 + elapsed);
+                let tai = TaiSeconds(epoch.tai_seconds_f64() + elapsed);
                 let (next_r, next_v) = rk4_step(r, v, dt, tai, config)?;
                 r = next_r;
                 v = next_v;
@@ -549,7 +549,7 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, Ast
                 }
                 let span = h.min(remaining).max(1e-3);
                 let dt = span * direction;
-                let tai = TaiSeconds(epoch.0 + elapsed);
+                let tai = TaiSeconds(epoch.tai_seconds_f64() + elapsed);
                 let ((next_r, next_v), error) = rkf45_step(r, v, dt, tai, config)?;
                 count += 1;
                 if error.is_finite() && error <= 1.0 {
@@ -596,7 +596,7 @@ pub fn propagate(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<Sta
 pub fn subpoint(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<(f64, f64, f64), AstroError> {
     let state = propagate(tle, propagator, minutes)?;
     let epoch = tle_epoch_tai(tle)?;
-    let tai = TaiSeconds(epoch.0 + minutes * 60.0);
+    let tai = TaiSeconds(epoch.tai_seconds_f64() + minutes * 60.0);
     let eop = Eop::default();
     let ecef = transform(Frame::Teme, Frame::Ecef, state.position_km, tai, &eop)
         .map_err(|_| AstroError::Propagation("cannot transform state to Earth-fixed"))?;
@@ -629,12 +629,15 @@ mod tests {
         let mut elements = tle(ISS1, ISS2);
         elements.epoch_year = 2015;
         elements.epoch_day = 182.5;
-        let expected = tai_from_utc(utc_date(2015, 7, 1).unwrap()).unwrap().0 + 43_200.0;
-        assert_eq!(tle_epoch_tai(&elements).unwrap(), TaiSeconds(expected));
+        let expected = Epoch::from_utc(utc_date(2015, 7, 1).unwrap())
+            .unwrap()
+            .checked_add(stkcraft_time::TimeSpan::from_seconds_f64(43_200.0).unwrap())
+            .unwrap();
+        assert_eq!(tle_epoch_tai(&elements).unwrap(), expected);
         elements.epoch_day = 366.0;
         assert!(tle_epoch_tai(&elements).is_err(), "a common year has no ordinal day 366");
         elements.epoch_year = 2016;
-        assert_eq!(tle_epoch_tai(&elements).unwrap(), tai_from_utc(utc_date(2016, 12, 31).unwrap()).unwrap());
+        assert_eq!(tle_epoch_tai(&elements).unwrap(), Epoch::from_utc(utc_date(2016, 12, 31).unwrap()).unwrap());
         elements.epoch_day = f64::NAN;
         assert!(tle_epoch_tai(&elements).is_err());
     }

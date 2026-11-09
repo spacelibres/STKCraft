@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 use stkcraft_astro::{AstroError, Tle, propagate as astro_propagate};
 pub use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
-use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
+use stkcraft_time::{Epoch, EpochParts, TaiSeconds, TimeSpan, utc_date};
 use thiserror::Error;
 
 /// Current .stkcraft schema version.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 10;
+pub const SCENARIO_SCHEMA_VERSION: u32 = 11;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -436,7 +436,7 @@ pub enum DynamicalConvention {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct OrbitElements {
     pub dynamical_convention: DynamicalConvention,
-    pub epoch_tai: f64,
+    pub epoch_tai: Epoch,
     pub frame: ElementFrame,
     pub semi_major_axis_km: f64,
     pub eccentricity: f64,
@@ -448,9 +448,7 @@ pub struct OrbitElements {
 
 impl OrbitElements {
     pub fn validate(&self) -> Result<(), ScenarioError> {
-        if !self.epoch_tai.is_finite() {
-            return Err(ScenarioError::InvalidValue("epochTai must be finite".into()));
-        }
+        self.epoch_tai.parts()?;
         if !self.semi_major_axis_km.is_finite() || self.semi_major_axis_km <= 0.0 {
             return Err(ScenarioError::InvalidValue("semiMajorAxisKm must be finite and positive".to_string()));
         }
@@ -707,9 +705,9 @@ impl Eq for ScenarioIdentity {}
 pub struct Scenario {
     identity: ScenarioIdentity,
     pub name: String,
-    pub epoch: TaiSeconds,
-    pub start: TaiSeconds,
-    pub stop: TaiSeconds,
+    pub epoch: Epoch,
+    pub start: Epoch,
+    pub stop: Epoch,
     pub policy_id: String,
     pub policy_version: u32,
     pub central_body: CentralBody,
@@ -869,12 +867,12 @@ impl EopFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct V10File {
+struct V11File {
     schema_version: u32,
     name: String,
-    epoch_tai: f64,
-    start_tai: f64,
-    stop_tai: f64,
+    epoch_tai: EpochParts,
+    start_tai: EpochParts,
+    stop_tai: EpochParts,
     policy_id: String,
     policy_version: u32,
     #[serde(default)]
@@ -971,14 +969,14 @@ impl Scenario {
     }
     /// A blank scenario: no satellites, facilities, targets or sensors.
     pub fn empty(name: &str) -> Self {
-        let epoch = utc_date(2026, 1, 1).and_then(tai_from_utc).unwrap_or_default();
+        let epoch = utc_date(2026, 1, 1).and_then(Epoch::from_utc).unwrap_or_default();
         let (policy_id, policy_version) = default_policy();
         Self {
             identity: ScenarioIdentity(Arc::new(())),
             name: name.to_string(),
             epoch,
             start: epoch,
-            stop: TaiSeconds(epoch.0 + 7.0 * 86_400.0),
+            stop: epoch.checked_add(TimeSpan::from_nanoseconds(604_800_000_000_000)).unwrap_or(epoch),
             policy_id,
             policy_version,
             central_body: CentralBody::Earth,
@@ -997,7 +995,7 @@ impl Scenario {
     pub fn sample() -> Self {
         // Historical public GP elements retrieved from CelesTrak on 2026-11-09.
         // They are an example at the listed epoch, not live satellite positions.
-        let epoch = utc_date(2026, 11, 8).and_then(tai_from_utc).unwrap_or_default();
+        let epoch = utc_date(2026, 11, 8).and_then(Epoch::from_utc).unwrap_or_default();
         let iss = Tle::parse(
             "ISS (ZARYA)",
             "1 25544U 98067A   26312.17541007  .00012511  00000+0  23266-3 0  9990",
@@ -1031,7 +1029,7 @@ impl Scenario {
             name: "Sample Scenario (historical TLE: 2026-11-08)".to_string(),
             epoch,
             start: epoch,
-            stop: TaiSeconds(epoch.0 + 7.0 * 86_400.0),
+            stop: epoch.checked_add(TimeSpan::from_nanoseconds(604_800_000_000_000)).unwrap_or(epoch),
             policy_id,
             policy_version,
             central_body: CentralBody::Earth,
@@ -1569,12 +1567,12 @@ impl Scenario {
             Propagator::J4 => stkcraft_astro::Propagator::J4,
             Propagator::Hpop => stkcraft_astro::Propagator::Hpop(hpop.unwrap_or_default().into_astro()),
         };
-        let time = self.time_at(minutes)?;
+        let time = self.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
         let tle = satellite.orbit_source.tle().ok_or_else(|| ScenarioError::NoState(satellite.name.clone()))?;
         let tle_epoch = stkcraft_astro::tle_epoch_tai(tle)?;
         // The public scenario time is relative to its epoch; every TLE propagator,
         // including HPOP's force model, is anchored to the TLE reference instant.
-        let tle_minutes = (time.0 - tle_epoch.0) / 60.0;
+        let tle_minutes = time.duration_since(tle_epoch)?.seconds_f64() / 60.0;
         Ok(astro_propagate(tle, &propagator, tle_minutes)?.position_km)
     }
 
@@ -1593,11 +1591,8 @@ impl Scenario {
         if !minutes.is_finite() {
             return Err(ScenarioError::InvalidValue("time is not finite".to_string()));
         }
-        let seconds = self.epoch.0 + minutes * 60.0;
-        if !seconds.is_finite() {
-            return Err(ScenarioError::InvalidValue("time is out of range".to_string()));
-        }
-        Ok(TaiSeconds(seconds))
+        let instant = self.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+        Ok(TaiSeconds(instant.tai_seconds_f64()))
     }
 
     /// Serialise and validate the current .stkcraft JSON form before saving it.
@@ -1667,12 +1662,12 @@ impl Scenario {
                 ..ObjectFile::default()
             });
         }
-        let file = V10File {
+        let file = V11File {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
-            epoch_tai: self.epoch.0,
-            start_tai: self.start.0,
-            stop_tai: self.stop.0,
+            epoch_tai: self.epoch.parts()?,
+            start_tai: self.start.parts()?,
+            stop_tai: self.stop.parts()?,
             policy_id: self.policy_id.clone(),
             policy_version: self.policy_version,
             central_body: self.central_body,
@@ -1702,11 +1697,11 @@ impl Scenario {
         if peek.schema_version != SCENARIO_SCHEMA_VERSION {
             return Err(ScenarioError::UnsupportedSchema(peek.schema_version));
         }
-        let file: V10File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
-        Self::from_v10(file)
+        let file: V11File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+        Self::from_v11(file)
     }
 
-    fn from_v10(file: V10File) -> Result<Self, ScenarioError> {
+    fn from_v11(file: V11File) -> Result<Self, ScenarioError> {
         let display_frame = Frame::parse(&file.display_frame)?;
         let eop = match file.eop {
             Some(eop) => {
@@ -1718,9 +1713,9 @@ impl Scenario {
         };
         Self::from_parts(
             file.name,
-            TaiSeconds(file.epoch_tai),
-            TaiSeconds(file.start_tai),
-            TaiSeconds(file.stop_tai),
+            Epoch::from_parts(file.epoch_tai)?,
+            Epoch::from_parts(file.start_tai)?,
+            Epoch::from_parts(file.stop_tai)?,
             file.policy_id,
             file.policy_version,
             file.central_body,
@@ -1736,9 +1731,9 @@ impl Scenario {
     #[allow(clippy::too_many_arguments)]
     fn from_parts(
         name: String,
-        epoch: TaiSeconds,
-        start: TaiSeconds,
-        stop: TaiSeconds,
+        epoch: Epoch,
+        start: Epoch,
+        stop: Epoch,
         policy_id: String,
         policy_version: u32,
         central_body: CentralBody,
@@ -2155,11 +2150,8 @@ fn validate_ground_position(lat_deg: f64, lon_deg: f64, height_km: f64) -> Resul
     Ok(())
 }
 
-fn validate_scenario_times(epoch: TaiSeconds, start: TaiSeconds, stop: TaiSeconds) -> Result<(), ScenarioError> {
-    if !epoch.0.is_finite() || !start.0.is_finite() || !stop.0.is_finite() {
-        return Err(ScenarioError::Corrupt("scenario time is not finite".to_string()));
-    }
-    if start.0 > stop.0 {
+fn validate_scenario_times(_epoch: Epoch, start: Epoch, stop: Epoch) -> Result<(), ScenarioError> {
+    if start > stop {
         return Err(ScenarioError::Corrupt("scenario start is after stop".to_string()));
     }
     Ok(())
@@ -2231,7 +2223,7 @@ pub fn validate_scenario_path(path: &Path) -> Result<(), ScenarioError> {
 mod tests {
     #[test]
     fn element_and_gm_require_explicit_dynamical_convention() {
-        let elements = serde_json::json!({"epochTai":0.0,"frame":"icrf","semiMajorAxisKm":7000.0,"eccentricity":0.0,
+        let elements = serde_json::json!({"epochTai":{"seconds":0,"nanoseconds":0},"frame":"icrf","semiMajorAxisKm":7000.0,"eccentricity":0.0,
             "inclinationDeg":0.0,"raanDeg":0.0,"argPerigeeDeg":0.0,"trueAnomalyDeg":0.0});
         assert!(serde_json::from_value::<super::OrbitElements>(elements).is_err(), "missing element convention must not be guessed");
         let binding = serde_json::json!({"naifId":399,"path":"gm.tpc","sha256":"0".repeat(64),"variable":"BODY399_GM",
@@ -2244,7 +2236,7 @@ mod tests {
         use super::{BodyId, DynamicalConvention as Convention, ElementFrame, GmBinding, OrbitElements, Scenario};
         let make_elements = |convention| OrbitElements {
             dynamical_convention: convention,
-            epoch_tai: 0.0,
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
             frame: ElementFrame::Icrf,
             semi_major_axis_km: 7000.0,
             eccentricity: 0.0,
@@ -2271,7 +2263,7 @@ mod tests {
         scenario.set_gm_binding(make_binding(399, Convention::GeocentricTtScaled)).unwrap();
         let encoded = scenario.to_json_bytes().unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
-        assert_eq!(saved["schemaVersion"], 10);
+        assert_eq!(saved["schemaVersion"], SCENARIO_SCHEMA_VERSION);
         assert_eq!(saved["gmBindings"][0]["dynamicalConvention"], "geocentricTtScaled");
         assert!(Scenario::from_json_bytes(&encoded).is_ok());
         let mut bad = saved.clone();
@@ -2338,7 +2330,7 @@ mod tests {
     fn elliptical_elements_start_at_the_specified_true_anomaly() {
         let elements = super::OrbitElements {
             dynamical_convention: super::DynamicalConvention::GeocentricTtScaled,
-            epoch_tai: 0.0,
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
             frame: super::ElementFrame::Icrf,
             semi_major_axis_km: 8_000.0,
             eccentricity: 0.5,
@@ -2382,7 +2374,12 @@ mod tests {
                 );
             }
         }
-        let tiny = super::OrbitElements { epoch_tai: 0.0, frame: ElementFrame::Icrf, semi_major_axis_km: 1e-300, ..elements };
+        let tiny = super::OrbitElements {
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
+            frame: ElementFrame::Icrf,
+            semi_major_axis_km: 1e-300,
+            ..elements
+        };
         assert!(super::orbital_elements_state(&tiny, mu, 1.0).is_err());
         assert!(super::orbital_elements_state(&elements, mu, f64::NAN).is_err());
     }
@@ -2441,7 +2438,7 @@ mod tests {
         assert!(iss.orbit_source.tle().unwrap().line1.contains("26312.17541007"));
         assert!(gps.orbit_source.tle().unwrap().line1.contains("26312.06320080"));
         assert!(gps.orbit_source.tle().unwrap().line1.starts_with("1 26407"));
-        let expected = utc_date(2026, 11, 8).and_then(tai_from_utc).unwrap();
+        let expected = utc_date(2026, 11, 8).and_then(Epoch::from_utc).unwrap();
         assert_eq!(scenario.epoch, expected);
     }
 
@@ -2503,7 +2500,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":10"));
+        assert!(text.contains("\"schemaVersion\":11"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -2591,7 +2588,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":10", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":11", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -2730,14 +2727,14 @@ mod m2_tests {
             )
             .unwrap();
         // This synthetic TLE's epoch is independently known: 2024-01-01 12:00 UTC.
-        scenario.epoch = TaiSeconds(tai_from_utc(utc_date(2024, 1, 1).unwrap()).unwrap().0 + 43_200.0);
+        scenario.epoch = Epoch::from_utc(utc_date(2024, 1, 1).unwrap()).unwrap().checked_add(TimeSpan::from_seconds_f64(43_200.0).unwrap()).unwrap();
         for propagator in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
             if let OrbitSource::Tle { propagator: model, .. } = &mut scenario.satellites[0].orbit_source {
                 *model = propagator;
             }
             let first = scenario.object_state("SYNTHETIC", Frame::Icrf, 30.0).unwrap();
             let mut shifted = scenario.clone();
-            shifted.epoch.0 += 6.0 * 3_600.0;
+            shifted.epoch = shifted.epoch.checked_add(TimeSpan::from_seconds_f64(6.0 * 3_600.0).unwrap()).unwrap();
             let second = shifted.object_state("SYNTHETIC", Frame::Icrf, -330.0).unwrap();
             assert!((first.position - second.position).norm() < 1e-8, "{propagator:?}: same TAI must yield the same state");
             assert!((first.velocity - second.velocity).norm() < 1e-8);
@@ -2758,6 +2755,25 @@ mod m2_tests {
         }
     }
 
+    #[test]
+    fn tle_propagation_keeps_a_one_nanosecond_epoch_difference() {
+        let mut scenario = Scenario::empty("nanosecond");
+        scenario
+            .add_satellite(
+                "SYNTHETIC",
+                "1 25544U 98067A   24001.50000000  .00000000  00000-0  00000-0 0  9999",
+                "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345",
+                None,
+            )
+            .unwrap();
+        scenario.epoch = Epoch::from_utc(utc_date(2024, 1, 1).unwrap()).unwrap().checked_add(TimeSpan::from_seconds_f64(43_200.0).unwrap()).unwrap();
+        let first = scenario.object_state("SYNTHETIC", Frame::Teme, 0.0).unwrap();
+        scenario.epoch = scenario.epoch.checked_add(TimeSpan::from_nanoseconds(1)).unwrap();
+        let second = scenario.object_state("SYNTHETIC", Frame::Teme, 0.0).unwrap();
+        let displacement = (first.position - second.position).norm();
+        assert!(displacement > 1e-10 && displacement < 1e-7, "one nanosecond displacement: {displacement} km");
+    }
+
     fn eop() -> Eop {
         Eop { ut1_minus_utc_s: 0.1, xp_arcsec: 0.2, yp_arcsec: -0.3, source: "scenario".to_string(), version: "1".to_string() }
     }
@@ -2775,7 +2791,8 @@ mod m2_tests {
 
         let ecef = scenario.object_state(&name, Frame::Ecef, 0.0).unwrap();
         assert!(ecef.position.norm() > 6_000.0);
-        let back = stkcraft_frames::transform(Frame::Ecef, Frame::Icrf, ecef.position, scenario.epoch, &Eop::default()).unwrap();
+        let back = stkcraft_frames::transform(Frame::Ecef, Frame::Icrf, ecef.position, TaiSeconds(scenario.epoch.tai_seconds_f64()), &Eop::default())
+            .unwrap();
         assert!((back - icrf.position).norm() < 1e-6, "round trip mismatch");
     }
 
@@ -2942,7 +2959,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":10"));
+        assert!(text.contains("\"schemaVersion\":11"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -3097,7 +3114,7 @@ mod m4_tests {
         let scenario = scenario_with_all();
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":10"));
+        assert!(text.contains("\"schemaVersion\":11"));
         assert!(text.contains("\"fov\":{"));
         assert!(text.contains("\"boresight\":{"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3265,7 +3282,7 @@ mod m5_tests {
         scenario.access = AccessSettings { step_seconds: 10.0, tolerance_seconds: 0.5 };
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":10"));
+        assert!(text.contains("\"schemaVersion\":11"));
         assert!(text.contains("\"access\":{"));
         assert!(text.contains("\"stepSeconds\":10.0"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3319,7 +3336,7 @@ mod body_tests {
         let mut scenario = Scenario::sample();
         let elements = OrbitElements {
             dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
-            epoch_tai: 0.0,
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
             frame: ElementFrame::Icrf,
             semi_major_axis_km: 8_000.0,
             eccentricity: 0.02,
@@ -3339,7 +3356,7 @@ mod body_tests {
 
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":10"));
+        assert!(text.contains("\"schemaVersion\":11"));
         assert!(text.contains("\"body\":\"mars\""));
         assert!(text.contains("\"orbitSource\""));
         let loaded = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3382,7 +3399,7 @@ mod body_tests {
     fn body_fixed_states_match_render_rotation_rules() {
         let scenario = Scenario::sample();
         let name = scenario.satellites[0].name.clone();
-        let time = TaiSeconds(scenario.epoch.0);
+        let time = TaiSeconds(scenario.epoch.tai_seconds_f64());
         let geo = scenario.object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
         let eop = scenario.eop.clone().unwrap_or_default();
         let expected = stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, geo.position, time, &eop).unwrap();
@@ -3393,7 +3410,7 @@ mod body_tests {
 
         let elements = OrbitElements {
             dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
-            epoch_tai: 0.0,
+            epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
             frame: ElementFrame::Icrf,
             semi_major_axis_km: 8_000.0,
             eccentricity: 0.02,

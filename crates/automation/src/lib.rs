@@ -11,6 +11,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use stkcraft_engine::{Engine, EngineError, ManualSpkLoad, PreparedManualSpk};
+#[cfg(test)]
+#[path = "../../engine/tests/support/time_fixture.rs"]
+mod time_fixture;
 use thiserror::Error;
 
 /// Longest request line accepted by the control channel (1 MiB).
@@ -351,7 +354,7 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
     let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
     ensure_screenshot_mission_supported(guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?)?;
     let states = guard.scene_states().map_err(|err| err.to_string())?;
-    let epoch = stkcraft_engine::engine_tai(&guard).0;
+    let epoch = guard.current_epoch().map_err(|err| err.to_string())?;
     let generation = guard.kernel_generation();
     let revision = guard.scene_revision();
     let queries = if states.body_positions.is_empty() {
@@ -365,12 +368,14 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
     drop(guard);
     let trajectories = queries.iter().map(|query| query.sample().map_err(|err| err.to_string())).collect::<Result<Vec<_>, _>>()?;
     let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
-    if stkcraft_engine::engine_tai(&guard).0 != epoch || guard.kernel_generation() != generation || guard.scene_revision() != revision {
+    if guard.current_epoch().map_err(|err| err.to_string())? != epoch || guard.kernel_generation() != generation || guard.scene_revision() != revision
+    {
         return Err("scenario, time or loaded kernels changed while sampling; retry screenshot".into());
     }
     let mission = guard.mission_snapshot();
     let options = stkcraft_render::SceneOptions {
         body_positions: states.body_positions,
+        epoch_et: states.epoch_et,
         body_trajectories: trajectories,
         orbit_periods_minutes: mission.orbit_periods(),
         orbit_gm_sources: mission.orbit_gm_bindings(),
@@ -387,6 +392,9 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         &|body, minutes| guard.mission_host_position(body, minutes),
     )
     .map_err(|err| err.to_string())?;
+    if let Some(stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id }) = world.notices.first() {
+        guard.record_screenshot_refusal(body_id, kernel_parent_id);
+    }
     ensure_screenshot_scene_supported(&world)?;
     for satellite in &scenario.satellites {
         if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))
@@ -424,6 +432,7 @@ fn set_owner_only(path: &Path) -> std::io::Result<()> {
 mod background_spk_tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+    use sha2::Digest;
     use std::sync::mpsc;
 
     const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
@@ -435,6 +444,7 @@ mod background_spk_tests {
         std::fs::write(&output, b"unchanged").unwrap();
         let mut engine = Engine::new();
         engine.execute("scenario.sample", &Value::Null).unwrap();
+        crate::time_fixture::load(&mut engine);
         engine.execute("kernel.load", &json!({"path":path,"sha256":HASH})).unwrap();
         let result = screenshot(&Arc::new(Mutex::new(engine)), output.to_str().unwrap(), 64, 64);
         let error = result.expect_err("a screenshot with a missing mixed-scale child must be rejected");
@@ -485,7 +495,8 @@ mod background_spk_tests {
         std::fs::write(&text_path, "KPL/LSK\n\\begindata\nDELTET/DELTA_T_A = 32.184\n").unwrap();
         {
             let mut guard = engine.try_lock().expect("SPK preparation must not hold the engine lock");
-            guard.execute("kernel.load", &json!({"path":text_path})).unwrap();
+            let digest = format!("{:x}", sha2::Sha256::digest(std::fs::read(&text_path).unwrap()));
+            guard.execute("kernel.load", &json!({"path":text_path,"expectedKind":"non-spk","sha256":digest})).unwrap();
         }
         resume_tx.send(()).unwrap();
         let result = worker.join().unwrap();

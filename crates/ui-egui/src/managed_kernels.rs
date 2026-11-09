@@ -19,9 +19,9 @@ fn parse_catalog(input: &str) -> Result<Vec<Entry>, String> {
         let columns: Vec<_> = line.split('\t').collect();
         let [group, file, sha256] = columns.as_slice() else { return Err("invalid kernel catalog row".into()) };
         if entries.len() >= 128
-            || stkcraft_ephem::BodyCatalog::get(group).is_none()
+            || (*group != "time" && stkcraft_ephem::BodyCatalog::get(group).is_none())
             || file.len() > 128
-            || !file.ends_with(".bsp")
+            || !if *group == "time" { file.ends_with(".tls") } else { file.ends_with(".bsp") }
             || !file.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
             || *file == ".bsp"
             || file.starts_with('.')
@@ -43,7 +43,7 @@ fn parse_catalog(input: &str) -> Result<Vec<Entry>, String> {
 fn files_for_focus<'a>(entries: &'a [Entry], focus: &str) -> Vec<&'a str> {
     let Some(body) = stkcraft_ephem::BodyCatalog::get(focus) else { return Vec::new() };
     let group = if body.parent == Some("sun") { body.id } else { body.parent.unwrap_or(body.id) };
-    entries.iter().filter(|entry| entry.group == "sun" || entry.group == group).map(|entry| entry.file.as_str()).collect()
+    entries.iter().filter(|entry| entry.group == "time" || entry.group == "sun" || entry.group == group).map(|entry| entry.file.as_str()).collect()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -149,6 +149,13 @@ impl ManagedKernels {
                 return;
             }
         };
+        if entry.group == "time" {
+            if let Err(error) = engine.install_verified_lsk(&resolved, &entry.sha256) {
+                self.failures.insert(entry.file, error.to_string());
+            }
+            ctx.request_repaint();
+            return;
+        }
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let repaint = ctx.clone();
         let name = entry.file.clone();
@@ -201,7 +208,11 @@ pub fn load_focused_kernels(engine: &mut stkcraft_engine::Engine, root: &std::pa
         if !resolved.starts_with(&manager.root) {
             return Err(format!("kernel path escapes its directory: {}", path.display()));
         }
-        prepared.push(stkcraft_engine::Engine::prepare_verified_spk(&resolved, &entry.sha256).map_err(|error| error.to_string())?);
+        if entry.group == "time" {
+            engine.install_verified_lsk(&resolved, &entry.sha256).map_err(|error| error.to_string())?;
+        } else {
+            prepared.push(stkcraft_engine::Engine::prepare_verified_spk(&resolved, &entry.sha256).map_err(|error| error.to_string())?);
+        }
     }
     for kernel in prepared {
         engine.install_verified_spk(kernel).map_err(|error| error.to_string())?;
@@ -231,7 +242,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let mut engine = stkcraft_engine::Engine::new();
         let error = load_focused_kernels(&mut engine, &root, "saturn").unwrap_err();
-        assert!(error.contains("de440s.bsp"), "{error}");
+        assert!(error.contains("naif0012.tls"), "{error}");
         assert_eq!(engine.kernel_generation(), 0);
         std::fs::remove_dir(&root).unwrap();
     }
@@ -244,6 +255,8 @@ mod tests {
             std::fs::remove_file(root.join("de440s.bsp")).unwrap();
         }
         let mut manager = ManagedKernels::new(root.clone()).unwrap();
+        // Isolate SPK retry behavior; the LSK has its own verified-loading tests.
+        manager.entries.retain(|entry| entry.group != "time");
         let mut engine = stkcraft_engine::Engine::new();
         let ctx = egui::Context::default();
         manager.update(&mut engine, "earth", &ctx);

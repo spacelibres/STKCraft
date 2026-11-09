@@ -153,6 +153,23 @@ mod tests {
     }
 
     #[test]
+    fn screenshot_refusal_records_structured_catalog_reason_without_paths() {
+        let dir = directory();
+        let log = Diagnostics::open(&dir).unwrap();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(log);
+        engine.record_screenshot_refusal("mars", "sun");
+        let path = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        let content = fs::read_to_string(path).unwrap();
+        let records: Vec<Value> = content.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(records[1]["event"], "screenshot.refused");
+        assert_eq!(records[1]["fields"]["reason"], "incompatible_analytic_body");
+        assert_eq!(records[1]["fields"]["body"], "mars");
+        assert_eq!(records[1]["fields"]["kernel_parent"], "sun");
+        assert!(records[1]["fields"].get("path").is_none());
+    }
+
+    #[test]
     fn rotation_is_bounded_and_records_remain_valid_json() {
         let dir = directory();
         let log = Diagnostics::open(&dir).unwrap();
@@ -187,6 +204,7 @@ mod tests {
         let mut engine = crate::Engine::new();
         engine.set_diagnostics(Diagnostics::open(&dir).unwrap());
         engine.execute("scenario.sample", &Value::Null).unwrap();
+        crate::time_fixture::load(&mut engine);
         engine.scene_states().unwrap();
         engine.scene_body_trajectories("earth").unwrap();
         let path = fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();

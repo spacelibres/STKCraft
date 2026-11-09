@@ -24,7 +24,7 @@ mod tests {
         satellite.body = BodyId::Mars;
         satellite.orbit_source = OrbitSource::Elements(OrbitElements {
             dynamical_convention: stkcraft_scenario::DynamicalConvention::BarycentricTdbScaled,
-            epoch_tai: scenario.epoch.0,
+            epoch_tai: scenario.epoch,
             frame: ElementFrame::Icrf,
             semi_major_axis_km: 4000.0,
             eccentricity: 0.0,

@@ -16,7 +16,7 @@ use universe_view::UniverseView;
 
 use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
-use stkcraft_engine::{Engine, engine_tai};
+use stkcraft_engine::Engine;
 use stkcraft_math::Vec3;
 use stkcraft_render::{
     AccessOverlay, BodyCatalog, Camera, CentralBody, DisplayFrame, SceneImage, SceneOptions, ViewPreset, build_map_with_options, map_object_position,
@@ -25,7 +25,6 @@ use stkcraft_render::{
 use stkcraft_scenario::{
     BodyId, Boresight, DynamicalConvention, LengthUnit, ObjectKind, ObjectRef, OrbitElements, Propagator, Scenario, SensorFov, TimeFormat, body_slug,
 };
-use stkcraft_time::{format_iso8601, format_julian_date, format_mjd, format_utc, format_utcg};
 
 mod fonts;
 mod gm_validation;
@@ -34,6 +33,9 @@ mod manual_spk;
 #[cfg(not(target_arch = "wasm32"))]
 pub use managed_kernels::load_focused_kernels;
 mod theme;
+#[cfg(test)]
+#[path = "../../engine/tests/support/time_fixture.rs"]
+mod time_fixture;
 mod trajectories;
 
 pub use fonts::install as install_fonts;
@@ -61,7 +63,7 @@ pub enum View {
 
 /// Time span of a scenario in minutes after the epoch (0 .. duration).
 pub fn time_range(scenario: &Scenario) -> (f64, f64) {
-    let span = (scenario.stop.0 - scenario.start.0) / 60.0;
+    let span = scenario.stop.duration_since(scenario.start).map_or(f64::NAN, |span| span.seconds_f64() / 60.0);
     if span.is_finite() && span > 0.0 { (0.0, span) } else { (0.0, 1.0) }
 }
 
@@ -213,14 +215,14 @@ pub fn format_length(scenario: &Scenario, km: f64) -> String {
 }
 
 /// Format the current engine time according to the scenario display format.
-pub fn format_clock(scenario: &Scenario, tai: stkcraft_time::TaiSeconds) -> String {
-    let formatted = match scenario.display.time_format {
-        TimeFormat::Iso => format_utc(tai),
-        TimeFormat::UtcG => format_utcg(tai),
-        TimeFormat::Jd => format_julian_date(tai),
-        TimeFormat::Mjd => format_mjd(tai),
+pub fn format_clock(scenario: &Scenario, epoch: stkcraft_time::Epoch) -> String {
+    let format = match scenario.display.time_format {
+        TimeFormat::Iso => stkcraft_time::TimeFormat::Iso8601,
+        TimeFormat::UtcG => stkcraft_time::TimeFormat::UtcG,
+        TimeFormat::Jd => stkcraft_time::TimeFormat::JulianDate,
+        TimeFormat::Mjd => stkcraft_time::TimeFormat::Mjd,
     };
-    formatted.unwrap_or_else(|_| "—".to_string())
+    stkcraft_time::format_epoch(epoch, format).unwrap_or_else(|_| "—".to_string())
 }
 
 fn scenario_body_label(body: BodyId) -> &'static str {
@@ -259,7 +261,9 @@ fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
 pub fn universe_scene_options(engine: &mut Engine, selected: Option<String>) -> Result<SceneOptions, stkcraft_engine::EngineError> {
     let mut options = SceneOptions { selected, ..SceneOptions::default() };
     if engine.scenario.is_some() {
-        options.body_positions = engine.scene_states()?.body_positions;
+        let states = engine.scene_states()?;
+        options.body_positions = states.body_positions;
+        options.epoch_et = states.epoch_et;
         options.orbit_periods_minutes = engine.mission_orbit_periods();
         options.orbit_gm_sources = engine.mission_orbit_gm_bindings();
     }
@@ -431,7 +435,8 @@ impl ElementDraft {
         };
         let elements = OrbitElements {
             dynamical_convention: self.dynamical_convention.ok_or_else(|| language.t("Choose a dynamical convention").to_string())?,
-            epoch_tai: number(&self.epoch_tai, "Epoch: TAI seconds since 2000-01-01T00:00:00 UTC")?,
+            epoch_tai: stkcraft_time::Epoch::from_tai_seconds_decimal(&self.epoch_tai)
+                .map_err(|_| format!("{}: {}", language.t("Epoch: TAI seconds since 2000-01-01T00:00:00 UTC"), language.t("Enter a number")))?,
             frame: stkcraft_scenario::ElementFrame::Icrf,
             semi_major_axis_km: number(&self.sma_km, "Semi-major axis")?,
             eccentricity: number(&self.ecc, "Eccentricity")?,
@@ -926,7 +931,8 @@ pub struct StkApp {
     spice_positions: std::collections::HashMap<String, Vec3>,
     spice_status: String,
     spice_error: Option<String>,
-    spice_epoch: Option<f64>,
+    spice_epoch: Option<stkcraft_time::Epoch>,
+    spice_et: Option<f64>,
     trajectory_cache: trajectories::TrajectoryCache,
     gm_validation: gm_validation::GmValidationCache,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1075,6 +1081,7 @@ impl StkApp {
             spice_status: "Ephemeris: analytic".to_string(),
             spice_error: None,
             spice_epoch: None,
+            spice_et: None,
             trajectory_cache: trajectories::TrajectoryCache::default(),
             gm_validation: gm_validation::GmValidationCache::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1934,7 +1941,10 @@ impl StkApp {
 
     fn load_kernel(&mut self) {
         // Non-SPK expectation rejects a renamed SPK before hashing a potentially huge file on the UI thread.
-        let params = serde_json::json!({"path": self.kernel_path, "expectedKind": "non-spk"});
+        let mut params = serde_json::json!({"path": self.kernel_path, "expectedKind": "non-spk"});
+        if !self.kernel_gm_sha256.trim().is_empty() {
+            params["sha256"] = serde_json::json!(self.kernel_gm_sha256.trim());
+        }
         let status = {
             let Ok(mut engine) = self.engine.lock() else {
                 return;
@@ -2885,8 +2895,14 @@ impl StkApp {
         }
         ui.label(&self.access_status);
         for (index, (start, stop)) in self.access_windows.iter().enumerate().take(24) {
-            let start_text = format_clock(scenario, stkcraft_time::TaiSeconds(scenario.epoch.0 + start * 60.0));
-            let stop_text = format_clock(scenario, stkcraft_time::TaiSeconds(scenario.epoch.0 + stop * 60.0));
+            let format_offset = |minutes: f64| {
+                stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0)
+                    .and_then(|span| scenario.epoch.checked_add(span))
+                    .map(|epoch| format_clock(scenario, epoch))
+                    .unwrap_or_else(|_| "—".into())
+            };
+            let start_text = format_offset(*start);
+            let stop_text = format_offset(*stop);
             ui.label(format!("#{} {} → {} ({:.1} min)", index + 1, start_text, stop_text, stop - start));
         }
     }
@@ -3207,8 +3223,8 @@ impl StkApp {
         };
         self.scenario_edit = Some(ScenarioEditDraft {
             name: scenario.name.clone(),
-            epoch: format_iso8601(scenario.epoch).unwrap_or_default(),
-            duration_minutes: (scenario.stop.0 - scenario.start.0) / 60.0,
+            epoch: scenario.epoch.to_utc().map(|utc| utc.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string()).unwrap_or_default(),
+            duration_minutes: scenario.stop.duration_since(scenario.start).map_or(f64::NAN, |span| span.seconds_f64() / 60.0),
             unit: scenario.display.length_unit,
             time_format: scenario.display.time_format,
             error: String::new(),
@@ -3596,7 +3612,7 @@ impl StkApp {
                 painter.text(rect.center(), Align2::CENTER_CENTER, error, FontId::proportional(15.0), tokens.warn);
                 return;
             }
-            if engine.scenario.is_some() && self.spice_epoch != Some(engine_tai(&engine).0) {
+            if engine.scenario.is_some() && self.spice_epoch != engine.current_epoch().ok() {
                 ui.ctx().request_repaint();
                 return;
             }
@@ -3723,6 +3739,7 @@ impl StkApp {
         let options = SceneOptions {
             selected: self.selected.clone(),
             body_positions: self.spice_positions.clone(),
+            epoch_et: self.spice_et,
             body_trajectories: self.body_trajectories.clone(),
             orbit_periods_minutes: mission.as_ref().map_or_else(|| engine.mission_orbit_periods(), |mission| mission.orbit_periods()),
             orbit_gm_sources: mission.as_ref().map_or_else(|| engine.mission_orbit_gm_bindings(), |mission| mission.orbit_gm_bindings()),
@@ -3846,7 +3863,7 @@ impl StkApp {
                 painter.text(rect.center(), Align2::CENTER_CENTER, error, FontId::proportional(15.0), Tokens::get().warn);
                 return;
             }
-            if engine.scenario.is_some() && self.spice_epoch != Some(engine_tai(&engine).0) {
+            if engine.scenario.is_some() && self.spice_epoch != engine.current_epoch().ok() {
                 ui.ctx().request_repaint();
                 return;
             }
@@ -4186,13 +4203,15 @@ impl StkApp {
             self.spice_status = "Ephemeris: analytic".to_string();
             self.spice_error = None;
             self.spice_epoch = None;
+            self.spice_et = None;
             return;
         }
         match engine.scene_states() {
             Ok(states) => {
                 self.spice_positions = states.body_positions;
+                self.spice_et = states.epoch_et;
                 self.spice_error = None;
-                self.spice_epoch = Some(engine_tai(&engine).0);
+                self.spice_epoch = engine.current_epoch().ok();
                 self.spice_status = if self.spice_positions.is_empty() {
                     "Ephemeris: analytic".to_string()
                 } else {
@@ -4201,6 +4220,7 @@ impl StkApp {
             }
             Err(error) => {
                 self.spice_positions.clear();
+                self.spice_et = None;
                 self.spice_status = format!("SPICE: {error}");
                 self.spice_error = Some(error.to_string());
                 self.spice_epoch = None;
@@ -4221,12 +4241,12 @@ impl StkApp {
             }
         }
         let Ok(engine) = self.engine.lock() else { return };
-        if self.spice_epoch != Some(engine_tai(&engine).0) {
+        if self.spice_epoch != engine.current_epoch().ok() {
             self.body_trajectories.clear();
             ctx.request_repaint();
             return;
         }
-        match universe::et_from_tai(engine_tai(&engine)) {
+        match engine.current_epoch().and_then(|epoch| engine.spice_et(epoch)) {
             Ok(epoch_et) => {
                 self.body_trajectories = self.trajectory_cache.update(&engine, &hosts, epoch_et, &self.spice_positions, ctx);
             }
@@ -4375,9 +4395,17 @@ impl StkApp {
         };
         egui::CollapsingHeader::new(self.language.t("Scenario properties")).default_open(false).show(ui, |ui| {
             ui.label(format!("{}: {}", self.language.t("Name"), scenario.name));
-            ui.label(format!("{}: {}", self.language.t("Clock"), format_clock(scenario, engine_tai(&engine))));
-            ui.label(format!("{}: {}", self.language.t("Start"), scenario.start.0));
-            ui.label(format!("{}: {:.1} min", self.language.t("Duration"), (scenario.stop.0 - scenario.start.0) / 60.0));
+            ui.label(format!(
+                "{}: {}",
+                self.language.t("Clock"),
+                engine.current_epoch().map(|epoch| format_clock(scenario, epoch)).unwrap_or_else(|_| "—".into())
+            ));
+            ui.label(format!("{}: {}", self.language.t("Start"), scenario.start.tai_seconds_f64()));
+            ui.label(format!(
+                "{}: {:.1} min",
+                self.language.t("Duration"),
+                scenario.stop.duration_since(scenario.start).map_or(f64::NAN, |span| span.seconds_f64() / 60.0)
+            ));
             ui.label(format!("{}: {}", self.language.t("Central body"), scenario.central_body.as_str()));
             ui.label(format!("{}: {}", self.language.t("Display frame"), frame_label(self.language, self.display_frame)));
             ui.label(format!(
@@ -4391,8 +4419,8 @@ impl StkApp {
             if ui.button(self.language.t("Edit scenario")).clicked() {
                 self.scenario_edit = Some(ScenarioEditDraft {
                     name: scenario.name.clone(),
-                    epoch: format_iso8601(scenario.epoch).unwrap_or_default(),
-                    duration_minutes: (scenario.stop.0 - scenario.start.0) / 60.0,
+                    epoch: scenario.epoch.to_utc().map(|utc| utc.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string()).unwrap_or_default(),
+                    duration_minutes: scenario.stop.duration_since(scenario.start).map_or(f64::NAN, |span| span.seconds_f64() / 60.0),
                     unit: scenario.display.length_unit,
                     time_format: scenario.display.time_format,
                     error: String::new(),
@@ -5601,7 +5629,7 @@ impl StkApp {
 
                         if let Ok(engine) = self.engine.lock() {
                             if let Some(scenario) = &engine.scenario {
-                                ui.label(format_clock(scenario, engine_tai(&engine)));
+                                ui.label(engine.current_epoch().map(|epoch| format_clock(scenario, epoch)).unwrap_or_else(|_| "—".into()));
                             }
                         }
 
@@ -5917,6 +5945,7 @@ mod tests {
     fn export_rejects_unpresented_structured_notice_before_overwriting() {
         const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
         let mut engine = engine_with_objects();
+        crate::time_fixture::load(&mut engine);
         let source = manual_spk_fixture("notice-export");
         engine.execute("kernel.load", &json!({"path":source,"sha256":HASH})).unwrap();
         let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
@@ -6171,14 +6200,14 @@ mod tests {
     fn interactive_export_rejects_unavailable_element_state() {
         let mut engine = engine_with_objects();
         let scenario = engine.scenario.as_mut().unwrap();
-        let epoch = scenario.epoch.0;
+        let epoch = scenario.epoch.tai_seconds_f64();
         scenario
             .add_satellite_orbit(
                 "Probe",
                 stkcraft_scenario::BodyId::Mars,
                 Some(stkcraft_scenario::OrbitElements {
                     dynamical_convention: DynamicalConvention::BarycentricTdbScaled,
-                    epoch_tai: epoch,
+                    epoch_tai: stkcraft_time::Epoch::from_tai_seconds_f64(epoch).unwrap(),
                     frame: stkcraft_scenario::ElementFrame::Icrf,
                     semi_major_axis_km: 4000.0,
                     eccentricity: 0.0,
@@ -6226,14 +6255,14 @@ mod tests {
     fn verified_element_orbit_appears_after_background_validation() {
         let mut engine = engine_with_objects();
         let scenario = engine.scenario.as_mut().unwrap();
-        let epoch = scenario.epoch.0;
+        let epoch = scenario.epoch.tai_seconds_f64();
         scenario
             .add_satellite_orbit(
                 "Probe",
                 stkcraft_scenario::BodyId::Earth,
                 Some(stkcraft_scenario::OrbitElements {
                     dynamical_convention: DynamicalConvention::GeocentricTtScaled,
-                    epoch_tai: epoch,
+                    epoch_tai: stkcraft_time::Epoch::from_tai_seconds_f64(epoch).unwrap(),
                     frame: stkcraft_scenario::ElementFrame::Icrf,
                     semi_major_axis_km: 4000.0,
                     eccentricity: 0.0,
@@ -7555,6 +7584,7 @@ Orbit determination reference text",
             let spk = spk.canonicalize().unwrap_or(spk);
             {
                 let mut engine = shared.lock().unwrap();
+                crate::time_fixture::load(&mut engine);
                 engine
                     .execute(
                         "kernel.load",
@@ -7611,7 +7641,7 @@ Orbit determination reference text",
             let engine = shared.lock().unwrap();
             let scenario = engine.scenario.as_ref().unwrap();
             assert_eq!(scenario.name, "Edited Scenario");
-            assert!((scenario.stop.0 - scenario.start.0 - 7200.0).abs() < 1e-6);
+            assert!((scenario.stop.tai_seconds_f64() - scenario.start.tai_seconds_f64() - 7200.0).abs() < 1e-6);
             assert_eq!(scenario.display.length_unit, LengthUnit::Mi);
             assert_eq!(scenario.display.time_format, TimeFormat::UtcG);
         }

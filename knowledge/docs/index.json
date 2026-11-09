@@ -330,6 +330,11 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
+    "title": "Time system redesign and acceptance",
+    "path": "docs/en/time-system-plan.md",
+    "summary": "> 2026-11-10 · In progress. Scenario and orbit initial epochs use integer instants; frames, analytic ephemerides, parts of propagation and rendering still use `TaiSeconds(f64)`. This is not an end-to-"
+  },
+  {
     "title": "Fonts and unified format (typography-and-style)",
     "path": "docs/en/typography-and-style.md",
     "summary": "STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from the system or `storytold/craft-fonts` as optional runtime input, font files are not committed; icons are drawn"
@@ -623,6 +628,11 @@
     "title": "Target-app parity: STKCraft vs Ansys STK 13.1.0",
     "path": "docs/target-app-parity.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "时间系统重构与验收",
+    "path": "docs/time-system-plan.md",
+    "summary": "> 2026-11-10 · 进行中。场景和轨道初值已使用整数历元；坐标、解析星历、部分传播和渲染仍使用 `TaiSeconds(f64)`。这不是全链路精度达标声明。"
   },
   {
     "title": "字体与统一格式（typography-and-style）",

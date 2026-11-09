@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use sha2::{Digest, Sha256};
 use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
-use stkcraft_time::{TaiSeconds, tai_from_tdb, tdb_from_tai};
+use stkcraft_time::{TaiSeconds, tdb_from_tai};
 
 use crate::bodies::{BodyFrame, BodyId, BodyState, body_rotation_rate_rad_s, quat_from_rotation};
 use crate::origin::Origin;
@@ -1583,28 +1583,114 @@ impl TextPck {
 
 #[derive(Clone, Debug, Default)]
 pub struct Lsk {
-    values: HashMap<String, f64>,
+    values: HashMap<String, Vec<f64>>,
+    leap_seconds: Vec<LskLeap>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LskLeap {
+    pub effective_utc_unix: i64,
+    pub tai_minus_utc: i32,
 }
 
 impl Lsk {
     pub fn parse(text: &str) -> Result<Self, SpiceError> {
-        let (arrays, _) = parse_assignments(text)?;
-        let mut lsk = Self::default();
-        for (name, values) in arrays {
-            if let Some(first) = values.first() {
-                lsk.values.insert(name, *first);
-            }
-        }
-        Ok(lsk)
+        let (values, strings) = parse_assignments(text)?;
+        let leap_seconds = strings.get("DELTET/DELTA_AT").map(|value| parse_lsk_leaps(value)).transpose()?.unwrap_or_default();
+        Ok(Self { values, leap_seconds })
     }
 
     pub fn value(&self, name: &str) -> Option<f64> {
-        self.values.get(name).copied()
+        self.values.get(name).and_then(|values| values.first()).copied()
     }
 
     pub fn delta_t_a(&self) -> Option<f64> {
         self.value("DELTET/DELTA_T_A")
     }
+
+    pub fn leap_seconds(&self) -> &[LskLeap] {
+        &self.leap_seconds
+    }
+
+    /// Establish that UTC conversion and the selected kernel use the same leap data.
+    pub fn matches_utc_policy(&self) -> bool {
+        self.leap_seconds.len() == stkcraft_time::leap_transitions().len()
+            && self
+                .leap_seconds
+                .iter()
+                .zip(stkcraft_time::leap_transitions())
+                .all(|(entry, (unix, offset))| entry.effective_utc_unix == *unix && entry.tai_minus_utc == *offset)
+    }
+
+    pub fn time_model(&self) -> Result<stkcraft_time::SpiceTimeModel, SpiceError> {
+        let scalar = |name: &str| {
+            self.values
+                .get(name)
+                .filter(|values| values.len() == 1)
+                .and_then(|values| values.first())
+                .copied()
+                .ok_or(SpiceError::Malformed("LSK time parameter missing or malformed"))
+        };
+        let mean =
+            self.values.get("DELTET/M").filter(|values| values.len() == 2).ok_or(SpiceError::Malformed("LSK mean anomaly missing or malformed"))?;
+        stkcraft_time::SpiceTimeModel::new(
+            scalar("DELTET/DELTA_T_A")?,
+            scalar("DELTET/K")?,
+            scalar("DELTET/EB")?,
+            *mean.first().ok_or(SpiceError::Malformed("LSK mean anomaly missing"))?,
+            *mean.get(1).ok_or(SpiceError::Malformed("LSK mean rate missing"))?,
+        )
+        .map_err(|_| SpiceError::Malformed("invalid LSK time model"))
+    }
+}
+
+fn parse_lsk_leaps(value: &str) -> Result<Vec<LskLeap>, SpiceError> {
+    const MAX_LEAPS: usize = 128;
+    let content = value.trim().trim_start_matches('(').trim_end_matches(')');
+    let tokens: Vec<_> =
+        content.split(|ch: char| ch.is_ascii_whitespace() || ch == ',').filter(|token| !token.is_empty()).take(MAX_LEAPS * 2 + 1).collect();
+    if tokens.is_empty() || tokens.len() > MAX_LEAPS * 2 || tokens.len() % 2 != 0 {
+        return Err(SpiceError::Malformed("invalid LSK leap-second table"));
+    }
+    let mut leaps: Vec<LskLeap> = Vec::with_capacity(tokens.len() / 2);
+    for pair in tokens.chunks_exact(2) {
+        let offset = pair
+            .first()
+            .and_then(|value| value.replace(['D', 'd'], "E").parse::<f64>().ok())
+            .filter(|value| value.is_finite() && value.fract() == 0.0 && (0.0..=100.0).contains(value))
+            .ok_or(SpiceError::Malformed("invalid LSK leap offset"))? as i32;
+        let date = pair.get(1).and_then(|value| value.strip_prefix('@')).ok_or(SpiceError::Malformed("invalid LSK leap date"))?;
+        let mut parts = date.split('-');
+        let year = parts.next().and_then(|value| value.parse::<i32>().ok()).ok_or(SpiceError::Malformed("invalid LSK leap year"))?;
+        let month = match parts.next().map(str::to_ascii_uppercase).as_deref() {
+            Some("JAN") => 1,
+            Some("FEB") => 2,
+            Some("MAR") => 3,
+            Some("APR") => 4,
+            Some("MAY") => 5,
+            Some("JUN") => 6,
+            Some("JUL") => 7,
+            Some("AUG") => 8,
+            Some("SEP") => 9,
+            Some("OCT") => 10,
+            Some("NOV") => 11,
+            Some("DEC") => 12,
+            _ => return Err(SpiceError::Malformed("invalid LSK leap month")),
+        };
+        let day = parts
+            .next()
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|_| parts.next().is_none())
+            .ok_or(SpiceError::Malformed("invalid LSK leap day"))?;
+        let effective = stkcraft_time::utc_date(year, month, day).map_err(|_| SpiceError::Malformed("invalid LSK leap date"))?.timestamp();
+        if let Some(previous) = leaps.last() {
+            if effective <= previous.effective_utc_unix || (offset - previous.tai_minus_utc).abs() != 1 {
+                return Err(SpiceError::Malformed("unordered or invalid LSK leap transition"));
+            }
+        }
+        leaps.push(LskLeap { effective_utc_unix: effective, tai_minus_utc: offset });
+    }
+    Ok(leaps)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1853,10 +1939,6 @@ pub fn et_from_tai(tai: TaiSeconds) -> Result<f64, SpiceError> {
     Ok(tdb.0 - J2000_TDB_OFFSET_SECONDS)
 }
 
-fn tai_from_et(et: f64) -> Result<TaiSeconds, SpiceError> {
-    tai_from_tdb(TaiSeconds(et + J2000_TDB_OFFSET_SECONDS)).map_err(|_| SpiceError::Malformed("SPK et is outside the time range"))
-}
-
 /// State of an analytical body relative to the Solar System barycentre (NAIF 0), composed
 /// from the loaded SPK graph. ET is derived from TAI with the time crate's TDB conversion;
 /// body-fixed attitude is reused from [`BodyFrame`].
@@ -1866,8 +1948,9 @@ pub fn spk_body_state(spk: &Spk, body: BodyId, origin: Origin, tai: TaiSeconds) 
 }
 /// Rotate a J2000 (SPK frame 1) state into ICRF using the frames crate. Velocity is a free
 /// vector under the same rotation; there is no origin translation.
-fn j2000_to_icrf(state: SpkState, et: f64) -> Result<SpkState, SpiceError> {
-    let time = tai_from_et(et)?;
+fn j2000_to_icrf(state: SpkState, _et: f64) -> Result<SpkState, SpiceError> {
+    // The J2000/ICRF frame bias is constant; no time conversion is needed.
+    let time = TaiSeconds(0.0);
     let eop = Eop::default();
     let rotate = |vector: Vec3| {
         stkcraft_frames::transform(Frame::J2000, Frame::Icrf, vector, time, &eop)
@@ -2158,7 +2241,7 @@ mod tests {
         for et in [-10.0_f64, 0.0, 10.0] {
             let tau = et / 10.0;
             let velocity = Vec3::new((2.0 + 12.0 * tau) / 10.0, 0.4, -24.0 * tau / 10.0);
-            let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, velocity, tai_from_et(et).unwrap(), &Eop::default()).unwrap();
+            let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, velocity, TaiSeconds(0.0), &Eop::default()).unwrap();
             let state = spk.state_at(10, 0, et).unwrap();
             assert!((state.velocity_km_s - expected).norm() < 1e-10, "et {et}: {:?}", state.velocity_km_s);
         }
@@ -2205,9 +2288,8 @@ mod tests {
         let spk = Spk::parse(build_spk_graph(&[(399, 301, 1000.0, 0.0, 0.0), (301, 0, 500.0, 0.0, 0.0)])).unwrap();
         assert_eq!(spk.segments().len(), 2);
         let direct = spk.state_between(399, 301, 0.0).unwrap();
-        let handle = |value: f64| {
-            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), tai_from_et(0.0).unwrap(), &Eop::default()).unwrap()
-        };
+        let handle =
+            |value: f64| stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), TaiSeconds(0.0), &Eop::default()).unwrap();
         assert!((direct.position_km - handle(1000.0)).norm() < 1e-9);
         let reverse = spk.state_between(301, 399, 0.0).unwrap();
         assert!((reverse.position_km - handle(-1000.0)).norm() < 1e-9);
@@ -2299,9 +2381,8 @@ mod tests {
         let b = Spk::parse(build_spk_graph(&[(301, 0, 500.0, 0.0, 0.0)])).unwrap();
         let kernels = [&a, &b];
         let set = SpkSet::new(&kernels);
-        let handle = |value: f64| {
-            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), tai_from_et(0.0).unwrap(), &Eop::default()).unwrap()
-        };
+        let handle =
+            |value: f64| stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), TaiSeconds(0.0), &Eop::default()).unwrap();
         assert!((set.state_between(399, 301, 0.0).unwrap().position_km - handle(1000.0)).norm() < 1e-9);
         assert!((set.state_between(399, 0, 0.0).unwrap().position_km - handle(1500.0)).norm() < 1e-9);
         assert!((set.state_between(0, 399, 0.0).unwrap().position_km - handle(-1500.0)).norm() < 1e-9);
@@ -2366,8 +2447,7 @@ mod tests {
         put_i32(&mut j2000_bytes, RECORD_BYTES + 48, 1);
         let j2000 = Spk::parse(j2000_bytes).unwrap();
         let state = j2000.state_at(10, 0, 0.0).unwrap();
-        let expected =
-            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 4.0, 7.0), tai_from_et(0.0).unwrap(), &Eop::default()).unwrap();
+        let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 4.0, 7.0), TaiSeconds(0.0), &Eop::default()).unwrap();
         assert_eq!(state.position_km, expected);
         assert_eq!(state.frame, 1);
 
