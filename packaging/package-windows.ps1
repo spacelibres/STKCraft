@@ -79,6 +79,8 @@ $ZipPath = Join-Path $OutputRoot "$PackageName.zip"
 $HashPath = "$ZipPath.sha256"
 
 $RequiredFiles = @("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "README.md", "ATTRIBUTION.md")
+$InterfaceRoot = Join-Path $RepoRoot "assets"
+foreach ($Path in @("brand/albatross.png", "icons/LICENSE-lucide.txt")) { if (-not (Test-Path -LiteralPath (Join-Path $InterfaceRoot $Path) -PathType Leaf)) { Fail "missing interface resource: $Path" } }
 $TextureRoot = Join-Path $RepoRoot "crates/render/assets/textures"
 if (-not (Test-Path -LiteralPath $TextureRoot -PathType Container)) { Fail "missing external textures: $TextureRoot" }
 foreach ($Name in $RequiredFiles) {
@@ -182,6 +184,12 @@ try {
         Copy-Item -LiteralPath $_.FullName -Destination $TextureDest
     }
 
+    foreach ($Name in @("brand", "icons")) {
+        $Destination = Join-Path $StageDir "assets/$Name"
+        New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+        Get-ChildItem -LiteralPath (Join-Path $InterfaceRoot $Name) -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Destination }
+    }
+
     $BuildInfo = @(
         "STKCraft $Version",
         "platform: windows-$Architecture",
@@ -224,6 +232,11 @@ try {
             $Found = $Entries | Where-Object { (Split-Path -Leaf ($_ -replace "\\", "/")) -eq $Name }
             if (-not $Found) {
                 Fail "generated zip is missing $Name"
+            }
+        }
+        foreach ($Name in @("brand", "icons")) {
+            foreach ($Resource in (Get-ChildItem -LiteralPath (Join-Path $InterfaceRoot $Name) -File)) {
+                if ("$PackageName/assets/$Name/$($Resource.Name)" -notin $Entries) { Fail "generated zip is missing interface resource $($Resource.Name)" }
             }
         }
         foreach ($Texture in (Get-ChildItem -LiteralPath $TextureRoot -File -Filter '*.jpg')) {

@@ -150,6 +150,10 @@ chmod 755 "$STAGE_DIR/stkcraft" "$STAGE_DIR/stkcraft-cli"
 for name in LICENSE-APACHE LICENSE-MIT NOTICE README.md ATTRIBUTION.md; do
     cp "$REPO_ROOT/$name" "$STAGE_DIR/$name"
 done
+[[ -f "$REPO_ROOT/assets/brand/albatross.png" && -f "$REPO_ROOT/assets/icons/LICENSE-lucide.txt" ]] || fail "missing interface resources"
+mkdir -p "$STAGE_DIR/assets/brand" "$STAGE_DIR/assets/icons"
+cp "$REPO_ROOT/assets/brand/albatross.png" "$STAGE_DIR/assets/brand/"
+cp "$REPO_ROOT"/assets/icons/* "$STAGE_DIR/assets/icons/"
 mkdir -p "$STAGE_DIR/assets/textures"
 cp "$REPO_ROOT"/crates/render/assets/textures/*.jpg "$STAGE_DIR/assets/textures/"
 

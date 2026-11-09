@@ -73,6 +73,59 @@ fn decode_image(name: &str, bytes: &[u8]) -> Result<image::RgbaImage, TextureErr
     reader.decode().map(|image| image.to_rgba8()).map_err(|error| TextureError::InvalidImage(format!("{name}: {error}")))
 }
 
+fn validate_interface_name(name: &str) -> Result<(), TextureError> {
+    let valid_icon = name
+        .strip_prefix("icons/")
+        .and_then(|s| s.strip_suffix(".png"))
+        .is_some_and(|stem| !stem.is_empty() && stem.len() <= 64 && stem.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    if name == "brand/albatross.png" || valid_icon { Ok(()) } else { Err(TextureError::InvalidName(name.to_string())) }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_interface_image(name: &str) -> Result<image::RgbaImage, TextureError> {
+    use std::io::Read;
+    validate_interface_name(name)?;
+    let mut roots = Vec::new();
+    if let Some(dir) = std::env::var_os("STKCRAFT_ASSETS_DIR") {
+        roots.push(std::path::PathBuf::from(dir));
+    } else {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                roots.push(dir.join("assets"));
+                roots.push(dir.join("../Resources/assets"));
+            }
+            for ancestor in exe.ancestors().skip(1).take(8) {
+                if ancestor.join("Cargo.toml").is_file() {
+                    roots.push(ancestor.join("assets"));
+                }
+            }
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            roots.push(cwd.join("assets"));
+        }
+    }
+    for root in roots {
+        let path = root.join(name);
+        if !path.is_file() {
+            continue;
+        }
+        let file = std::fs::File::open(&path).map_err(|e| TextureError::Unavailable(format!("{}: {e}", path.display())))?;
+        if file.metadata().map_err(|e| TextureError::Unavailable(e.to_string()))?.len() > MAX_RESOURCE_BYTES {
+            return Err(TextureError::TooLarge(name.to_string()));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_RESOURCE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| TextureError::Unavailable(e.to_string()))?;
+        return decode_image(name, &bytes);
+    }
+    Err(TextureError::Unavailable(format!("{name}: configure STKCRAFT_ASSETS_DIR or install assets beside the application")))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_interface_image(name: &str) -> Result<image::RgbaImage, TextureError> {
+    validate_interface_name(name)?;
+    web::load(name, format!("assets/{name}"))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn load_from_directory(root: &std::path::Path, name: &str) -> Result<image::RgbaImage, TextureError> {
     use std::io::Read;
@@ -244,6 +297,14 @@ mod web {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interface_images_reject_paths_and_load_actual_external_brand() {
+        assert!(load_interface_image("../brand/albatross.png").is_err());
+        assert!(load_interface_image("icons/../../secret.png").is_err());
+        let logo = load_interface_image("brand/albatross.png").unwrap();
+        assert!(logo.width() > 0 && logo.height() > 0);
+    }
 
     #[test]
     fn external_texture_loader_checks_names_size_and_image_data() {

@@ -33,6 +33,11 @@ mod theme;
 pub use fonts::install as install_fonts;
 pub use theme::{ThemePref, Tokens};
 
+/// Load the same external albatross used by the UI for the native window icon.
+pub fn application_icon() -> Option<egui::IconData> {
+    brand::load().ok().map(|image| brand::icon_data(&image))
+}
+
 /// Install the product font stack and visual tokens on a fresh egui context.
 pub fn install_appearance(ctx: &egui::Context) {
     theme::install(ctx);
@@ -1109,7 +1114,7 @@ impl StkApp {
             force_menu: None,
             right_scroll_offset: None,
             theme_pref: theme::theme_pref(),
-            brand_image: brand::load(),
+            brand_image: brand::load().ok(),
             brand_texture: None,
             brand_icon_sent: false,
             image_textures: std::collections::HashMap::new(),
@@ -3046,6 +3051,14 @@ impl StkApp {
     }
 
     fn ensure_brand(&mut self, ctx: &egui::Context) {
+        if self.brand_image.is_none() {
+            match brand::load() {
+                Ok(image) => self.brand_image = Some(image),
+                #[cfg(target_arch = "wasm32")]
+                Err(stkcraft_render::ResourceError::Pending(_)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+                Err(_) => {}
+            }
+        }
         if self.brand_texture.is_none() {
             if let Some(image) = &self.brand_image {
                 self.brand_texture = Some(ctx.load_texture("stkcraft-albatross", brand::color_image(image), egui::TextureOptions::LINEAR));
@@ -5352,7 +5365,7 @@ mod tests {
             egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
         });
         output.textures_delta.clear();
-        assert!(output.shapes.len() > 100);
+        assert!(!output.shapes.is_empty());
         assert!(engine.lock().unwrap().scenario.is_none());
         output.textures_delta.clear();
         app.run_command("view.focus.earth");

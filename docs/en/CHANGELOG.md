@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.23] - 2026-11-09
+
+### Changes
+
+- Replace code-drawn interface icons with external Lucide assets from the ArtCraft icon family. Use the original albatross for the native window, welcome screen and About window; Windows and Linux packages stage the resource files and their licence separately.
+
+### Validation
+
+- Icon and albatross loading tests, path validation, native welcome screenshot, and full `cargo xtask ci`.
+
+### Limitations
+
+- Browser resource loading and a macOS distribution have not been runtime verified; the Windows executable's static Explorer icon is not set, while its running window uses the albatross.
+
 ## [0.1.22] - 2026-11-09
 
 ### Changes

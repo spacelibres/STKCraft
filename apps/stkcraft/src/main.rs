@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-mod icon;
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -98,10 +97,11 @@ fn main() -> anyhow::Result<()> {
         let server = start(shared.clone(), port)?;
         println!("control channel on 127.0.0.1:{} token {}", server.port, server.token_path.display());
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([1100.0, 700.0]).with_icon(icon::icon()),
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([1100.0, 700.0]);
+    if let Some(icon) = stkcraft_ui_egui::application_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     let mut app = StkApp::new(shared);
     if let Some(body) = args.body.as_deref() {
         app.set_focus(body);

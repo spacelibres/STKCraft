@@ -1,8 +1,6 @@
-//! Code-drawn ArtCraft-style line icons. No assets, icon fonts or external icon libraries:
-//! every glyph is painted from egui shapes so it follows the albatross line-cut language and the
-//! current theme colour.
+//! ArtCraft Lucide icons, loaded as external raster resources and tinted to the active theme.
 
-use egui::{Color32, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
+use egui::{Color32, Rect, Response, Sense, Ui, Vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -80,297 +78,71 @@ pub const ALL: [Icon; 32] = [
     Icon::Brand,
 ];
 
-fn arc_points(c: egui::Pos2, radius: f32, start: f32, end: f32, steps: u32) -> Vec<egui::Pos2> {
-    let mut points = Vec::with_capacity(steps as usize + 1);
-    for index in 0..=steps {
-        let t = start + (end - start) * index as f32 / steps as f32;
-        points.push(c + Vec2::new(t.cos(), t.sin()) * radius);
-    }
-    points
-}
-
-fn stroke_width(r: f32) -> f32 {
-    (r * 0.14).max(1.0)
-}
-
-/// Paint one icon into a square rect.
-pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
-    let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.5;
-    let stroke = Stroke::new(stroke_width(r), color);
-    let fill = color;
+fn resource(icon: Icon) -> &'static str {
     match icon {
-        Icon::Satellite => {
-            painter.add(Shape::convex_polygon(
-                vec![
-                    c + Vec2::new(-r * 0.34, -r * 0.24),
-                    c + Vec2::new(r * 0.34, -r * 0.24),
-                    c + Vec2::new(r * 0.34, r * 0.24),
-                    c + Vec2::new(-r * 0.34, r * 0.24),
-                ],
-                fill,
-                Stroke::NONE,
-            ));
-            painter.rect_stroke(
-                Rect::from_center_size(c + Vec2::new(-r * 0.62, 0.0), Vec2::new(r * 0.34, r * 0.5)),
-                1.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.rect_stroke(
-                Rect::from_center_size(c + Vec2::new(r * 0.62, 0.0), Vec2::new(r * 0.34, r * 0.5)),
-                1.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-        }
-        Icon::Facility => {
-            painter.rect_filled(Rect::from_center_size(c + Vec2::new(0.0, r * 0.25), Vec2::new(r * 1.1, r * 0.8)), 2.0, fill);
-            painter.add(Shape::convex_polygon(
-                vec![c + Vec2::new(-r * 0.72, -r * 0.15), c + Vec2::new(0.0, -r * 0.72), c + Vec2::new(r * 0.72, -r * 0.15)],
-                fill,
-                Stroke::NONE,
-            ));
-            painter.rect_filled(
-                Rect::from_center_size(c + Vec2::new(0.0, r * 0.45), Vec2::new(r * 0.2, r * 0.4)),
-                1.0,
-                Color32::from_rgb(10, 16, 24),
-            );
-        }
-        Icon::Target => {
-            painter.circle_stroke(c, r * 0.72, stroke);
-            painter.circle_stroke(c, r * 0.28, stroke);
-            painter.line_segment([c + Vec2::new(-r, 0.0), c + Vec2::new(-r * 0.35, 0.0)], stroke);
-            painter.line_segment([c + Vec2::new(r * 0.35, 0.0), c + Vec2::new(r, 0.0)], stroke);
-            painter.line_segment([c + Vec2::new(0.0, -r), c + Vec2::new(0.0, -r * 0.35)], stroke);
-            painter.line_segment([c + Vec2::new(0.0, r * 0.35), c + Vec2::new(0.0, r)], stroke);
-        }
-        Icon::Sensor => {
-            painter.line_segment([c + Vec2::new(0.0, -r * 0.8), c + Vec2::new(0.0, r * 0.2)], stroke);
-            painter.line_segment([c + Vec2::new(-r * 0.55, r * 0.2), c + Vec2::new(r * 0.55, r * 0.2)], stroke);
-            painter.add(Shape::convex_polygon(
-                vec![
-                    c + Vec2::new(-r * 0.3, -r * 0.55),
-                    c + Vec2::new(r * 0.3, -r * 0.55),
-                    c + Vec2::new(r * 0.55, r * 0.15),
-                    c + Vec2::new(-r * 0.55, r * 0.15),
-                ],
-                Color32::TRANSPARENT,
-                stroke,
-            ));
-        }
-        Icon::Planet => {
-            painter.circle_stroke(c, r * 0.48, stroke);
-            let mut ring = Vec::new();
-            for index in 0..=48 {
-                let angle = std::f32::consts::TAU * index as f32 / 48.0;
-                ring.push(c + Vec2::new(angle.cos() * r * 0.95, angle.sin() * r * 0.3));
-            }
-            painter.add(Shape::line(ring, Stroke::new(stroke_width(r) * 0.8, color)));
-        }
-        Icon::Moon => {
-            let outer = arc_points(c, r * 0.65, -2.2, 2.2, 24);
-            let inner = arc_points(c + Vec2::new(-r * 0.28, 0.0), r * 0.55, 2.0, -2.0, 24);
-            let mut points = outer;
-            points.extend(inner.into_iter().rev());
-            painter.add(Shape::closed_line(points, stroke));
-        }
-        Icon::Galaxy => {
-            let mut points = Vec::new();
-            for index in 0..54 {
-                let t = index as f32;
-                let angle = t * 0.32;
-                let radius = r * (0.06 + t * 0.016);
-                points.push(c + Vec2::new(angle.cos() * radius, angle.sin() * radius * 0.65));
-            }
-            painter.add(Shape::line(points, Stroke::new(stroke_width(r) * 0.8, color)));
-            painter.circle_filled(c, stroke_width(r) * 0.9, color);
-        }
-        Icon::Sun => {
-            painter.circle_stroke(c, r * 0.32, stroke);
-            for index in 0..8 {
-                let angle = std::f32::consts::TAU * index as f32 / 8.0;
-                let direction = Vec2::new(angle.cos(), angle.sin());
-                painter.line_segment([c + direction * r * 0.52, c + direction * r * 0.84], stroke);
-            }
-        }
-        Icon::New => {
-            let page = Rect::from_center_size(c + Vec2::new(-r * 0.08, 0.0), Vec2::new(r * 0.9, r * 1.25));
-            painter.rect_stroke(page, 2.0, stroke, egui::StrokeKind::Inside);
-            painter.line_segment([c + Vec2::new(r * 0.42, -r * 0.7), c + Vec2::new(r * 0.78, -r * 0.7)], stroke);
-            painter.line_segment([c + Vec2::new(r * 0.6, -r * 0.88), c + Vec2::new(r * 0.6, -r * 0.52)], stroke);
-        }
-        Icon::Open => {
-            let folder = Rect::from_center_size(c + Vec2::new(0.0, r * 0.1), Vec2::new(r * 1.35, r * 0.9));
-            painter.rect_stroke(folder, 2.0, stroke, egui::StrokeKind::Inside);
-            painter.line_segment([c + Vec2::new(-r * 0.68, -r * 0.35), c + Vec2::new(-r * 0.22, -r * 0.35)], stroke);
-            painter.line_segment([c + Vec2::new(-r * 0.22, -r * 0.35), c + Vec2::new(-r * 0.05, -r * 0.62)], stroke);
-            painter.line_segment([c + Vec2::new(-r * 0.05, -r * 0.62), c + Vec2::new(r * 0.2, -r * 0.62)], stroke);
-            painter.line_segment([c + Vec2::new(r * 0.2, -r * 0.62), c + Vec2::new(r * 0.32, -r * 0.35)], stroke);
-        }
-        Icon::Save => {
-            let body = Rect::from_center_size(c, Vec2::new(r * 1.1, r * 1.3));
-            painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Inside);
-            painter.rect_filled(Rect::from_center_size(c + Vec2::new(0.0, -r * 0.44), Vec2::new(r * 0.62, r * 0.36)), 1.0, color);
-            painter.rect_stroke(
-                Rect::from_center_size(c + Vec2::new(0.0, r * 0.28), Vec2::new(r * 0.62, r * 0.4)),
-                1.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-        }
-        Icon::Undo | Icon::Redo => {
-            let mirrored = icon == Icon::Redo;
-            let direction = if mirrored { -1.0 } else { 1.0 };
-            let mut points = Vec::new();
-            for index in 0..=20 {
-                let angle = -0.9 + 2.6 * index as f32 / 20.0;
-                points.push(c + Vec2::new(direction * angle.cos() * r * 0.72, angle.sin() * r * 0.72));
-            }
-            painter.add(Shape::line(points.clone(), stroke));
-            if let Some(end) = points.last().copied() {
-                painter.line_segment([end, end + Vec2::new(direction * r * 0.32, -r * 0.28)], stroke);
-                painter.line_segment([end, end + Vec2::new(direction * r * 0.08, r * 0.4)], stroke);
-            }
-        }
-        Icon::Settings => {
-            painter.circle_stroke(c, r * 0.42, stroke);
-            painter.circle_filled(c, r * 0.15, color);
-            for index in 0..8 {
-                let angle = std::f32::consts::TAU * index as f32 / 8.0;
-                let direction = Vec2::new(angle.cos(), angle.sin());
-                painter.line_segment([c + direction * r * 0.55, c + direction * r * 0.88], stroke);
-            }
-        }
-        Icon::Help => {
-            painter.circle_stroke(c, r * 0.82, stroke);
-            let mut curve = Vec::new();
-            for index in 0..=14 {
-                let angle = -2.4 + 2.6 * index as f32 / 14.0;
-                curve.push(c + Vec2::new(angle.cos() * r * 0.34, angle.sin() * r * 0.34 - r * 0.12));
-            }
-            painter.add(Shape::line(curve, stroke));
-            painter.circle_filled(c + Vec2::new(0.0, r * 0.42), stroke_width(r) * 0.9, color);
-        }
-        Icon::Theme => {
-            painter.circle_stroke(c, r * 0.8, stroke);
-            let mut half = Vec::new();
-            for index in 0..=20 {
-                let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * index as f32 / 20.0;
-                half.push(c + Vec2::new(angle.cos() * r * 0.8, angle.sin() * r * 0.8));
-            }
-            painter.add(Shape::convex_polygon(half, color, Stroke::NONE));
-        }
-        Icon::Play => {
-            painter.add(Shape::convex_polygon(
-                vec![c + Vec2::new(-r * 0.55, -r * 0.75), c + Vec2::new(-r * 0.55, r * 0.75), c + Vec2::new(r * 0.75, 0.0)],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Pause => {
-            painter.rect_filled(Rect::from_center_size(c + Vec2::new(-r * 0.4, 0.0), Vec2::new(r * 0.4, r * 1.5)), 1.0, color);
-            painter.rect_filled(Rect::from_center_size(c + Vec2::new(r * 0.4, 0.0), Vec2::new(r * 0.4, r * 1.5)), 1.0, color);
-        }
-        Icon::Time => {
-            painter.circle_stroke(c, r * 0.82, stroke);
-            painter.line_segment([c, c + Vec2::new(0.0, -r * 0.48)], stroke);
-            painter.line_segment([c, c + Vec2::new(r * 0.42, r * 0.2)], stroke);
-        }
-        Icon::ZoomIn | Icon::ZoomOut | Icon::Search => {
-            let lens = c + Vec2::new(-r * 0.16, -r * 0.16);
-            painter.circle_stroke(lens, r * 0.55, stroke);
-            painter.line_segment(
-                [lens + Vec2::new(r * 0.42, r * 0.42), lens + Vec2::new(r * 0.95, r * 0.95)],
-                Stroke::new(stroke_width(r) * 1.4, color),
-            );
-            if icon == Icon::ZoomIn {
-                painter.line_segment([lens + Vec2::new(-r * 0.28, 0.0), lens + Vec2::new(r * 0.28, 0.0)], stroke);
-            }
-            if matches!(icon, Icon::ZoomIn | Icon::ZoomOut) {
-                painter.line_segment([lens + Vec2::new(0.0, -r * 0.28), lens + Vec2::new(0.0, r * 0.28)], stroke);
-            }
-        }
-        Icon::View => {
-            painter.rect_stroke(Rect::from_center_size(c, Vec2::new(r * 1.5, r * 1.1)), 2.0, stroke, egui::StrokeKind::Inside);
-            painter.line_segment([c + Vec2::new(-r * 0.75, 0.0), c + Vec2::new(r * 0.75, 0.0)], Stroke::new(1.0, color.gamma_multiply(0.4)));
-            painter.line_segment([c + Vec2::new(0.0, -r * 0.55), c + Vec2::new(0.0, r * 0.55)], Stroke::new(1.0, color.gamma_multiply(0.4)));
-            painter.circle_filled(c, stroke_width(r), color);
-        }
-        Icon::Fullscreen => {
-            let d = r * 0.75;
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let corner = c + Vec2::new(sx * d, sy * d);
-                painter.line_segment([corner, corner - Vec2::new(sx * r * 0.32, 0.0)], stroke);
-                painter.line_segment([corner, corner - Vec2::new(0.0, sy * r * 0.32)], stroke);
-            }
-        }
-        Icon::Export => {
-            painter.rect_stroke(
-                Rect::from_center_size(c + Vec2::new(0.0, r * 0.25), Vec2::new(r * 1.2, r * 0.8)),
-                2.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.line_segment([c + Vec2::new(0.0, r * 0.55), c + Vec2::new(0.0, -r * 0.55)], stroke);
-            painter.line_segment([c + Vec2::new(0.0, -r * 0.55), c + Vec2::new(-r * 0.3, -r * 0.22)], stroke);
-            painter.line_segment([c + Vec2::new(0.0, -r * 0.55), c + Vec2::new(r * 0.3, -r * 0.22)], stroke);
-        }
-        Icon::Visible | Icon::Hidden => {
-            let mut points = Vec::new();
-            for index in 0..=16 {
-                let angle = std::f32::consts::TAU * index as f32 / 16.0;
-                points.push(c + Vec2::new(angle.cos() * r * 0.9, angle.sin() * r * 0.45));
-            }
-            painter.add(Shape::closed_line(points, stroke));
-            painter.circle_filled(c, r * 0.25, color);
-            if icon == Icon::Hidden {
-                painter.line_segment(
-                    [c + Vec2::new(-r, -r * 0.8), c + Vec2::new(r, r * 0.8)],
-                    Stroke::new(stroke_width(r) * 1.2, Color32::from_rgb(220, 110, 110)),
-                );
-            }
-        }
-        Icon::Selected => {
-            painter.circle_stroke(c, r * 0.7, Stroke::new(stroke_width(r) * 0.7, color.gamma_multiply(0.6)));
-            for index in 0..8 {
-                let angle = std::f32::consts::TAU * index as f32 / 8.0;
-                let direction = Vec2::new(angle.cos(), angle.sin());
-                painter.line_segment([c + direction * r * 0.65, c + direction * r * 0.92], Stroke::new(stroke_width(r) * 0.8, color));
-            }
-            painter.circle_filled(c, stroke_width(r), color);
-        }
-        Icon::Warning => {
-            painter.add(Shape::convex_polygon(
-                vec![c + Vec2::new(0.0, -r * 0.82), c + Vec2::new(r * 0.82, r * 0.7), c + Vec2::new(-r * 0.82, r * 0.7)],
-                Color32::TRANSPARENT,
-                stroke,
-            ));
-            painter.line_segment([c + Vec2::new(0.0, -r * 0.32), c + Vec2::new(0.0, r * 0.2)], stroke);
-            painter.circle_filled(c + Vec2::new(0.0, r * 0.44), stroke_width(r) * 0.85, color);
-        }
-        Icon::Success => {
-            painter.circle_stroke(c, r * 0.82, stroke);
-            painter.add(Shape::line(
-                vec![c + Vec2::new(-r * 0.42, r * 0.02), c + Vec2::new(-r * 0.08, r * 0.36), c + Vec2::new(r * 0.46, -r * 0.32)],
-                Stroke::new(stroke_width(r) * 1.2, color),
-            ));
-        }
-        Icon::Add => {
-            painter.line_segment([c + Vec2::new(-r * 0.8, 0.0), c + Vec2::new(r * 0.8, 0.0)], stroke);
-            painter.line_segment([c + Vec2::new(0.0, -r * 0.8), c + Vec2::new(0.0, r * 0.8)], stroke);
-        }
-        Icon::Brand => {
-            painter.circle_stroke(c, r * 0.55, Stroke::new((r * 0.12).max(1.4), color));
-            painter.circle_filled(c + Vec2::new(r * 0.55, -r * 0.2), r * 0.18, Color32::from_rgb(255, 210, 120));
-            let mut orbit = Vec::new();
-            for index in 0..=48 {
-                let angle = std::f32::consts::TAU * index as f32 / 48.0;
-                orbit.push(c + Vec2::new(angle.cos() * r * 1.05, angle.sin() * r * 0.42));
-            }
-            painter.add(Shape::line(orbit, Stroke::new((r * 0.08).max(1.0), color)));
-        }
+        Icon::Satellite => "icons/satellite.png",
+        Icon::Facility => "icons/house.png",
+        Icon::Target => "icons/crosshair.png",
+        Icon::Sensor => "icons/radar.png",
+        Icon::Planet => "icons/orbit.png",
+        Icon::Moon => "icons/moon.png",
+        Icon::Galaxy => "icons/sparkles.png",
+        Icon::Sun => "icons/sun.png",
+        Icon::New => "icons/file-plus.png",
+        Icon::Open => "icons/folder-open.png",
+        Icon::Save => "icons/save.png",
+        Icon::Undo => "icons/undo-2.png",
+        Icon::Redo => "icons/redo-2.png",
+        Icon::Settings => "icons/settings.png",
+        Icon::Help => "icons/circle-help.png",
+        Icon::Theme => "icons/palette.png",
+        Icon::Play => "icons/play.png",
+        Icon::Pause => "icons/pause.png",
+        Icon::Time => "icons/clock.png",
+        Icon::ZoomIn => "icons/zoom-in.png",
+        Icon::ZoomOut => "icons/zoom-out.png",
+        Icon::View | Icon::Visible => "icons/eye.png",
+        Icon::Fullscreen => "icons/maximize-2.png",
+        Icon::Export => "icons/download.png",
+        Icon::Search => "icons/search.png",
+        Icon::Hidden => "icons/eye-off.png",
+        Icon::Selected | Icon::Success => "icons/circle-check.png",
+        Icon::Warning => "icons/triangle-alert.png",
+        Icon::Add => "icons/plus.png",
+        Icon::Brand => "brand/albatross.png",
     }
+}
+
+/// Paint an external icon; retain its native color for the albatross mark.
+pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+    let ctx = painter.ctx();
+    let name = resource(icon);
+    let id = egui::Id::unique(("artcraft-icon", name));
+    let cached = ctx.data(|data| data.get_temp::<Option<egui::TextureHandle>>(id));
+    let texture = match cached {
+        Some(Some(texture)) => texture,
+        Some(None) => return,
+        None => match stkcraft_render::load_interface_image(name) {
+            Ok(image) => {
+                let image = egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
+                let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+                ctx.data_mut(|data| data.insert_temp(id, Some(texture.clone())));
+                texture
+            }
+            #[cfg(target_arch = "wasm32")]
+            Err(stkcraft_render::ResourceError::Pending(_)) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                return;
+            }
+            Err(error) => {
+                eprintln!("interface resource unavailable: {error}");
+                ctx.data_mut(|data| data.insert_temp(id, None::<egui::TextureHandle>));
+                return;
+            }
+        },
+    };
+    let tint = if icon == Icon::Brand { Color32::WHITE } else { color };
+    painter.image(texture.id(), rect, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), tint);
 }
 
 /// Clickable icon button with tooltip.
@@ -400,6 +172,15 @@ pub fn kind_icon(kind: stkcraft_scenario::ObjectKind) -> Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_loads_its_external_artcraft_resource() {
+        for icon in ALL {
+            let name = resource(icon);
+            let image = stkcraft_render::load_interface_image(name).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(image.width() > 0 && image.height() > 0, "{name}");
+        }
+    }
 
     #[test]
     fn all_icons_paint_at_requested_size() {
