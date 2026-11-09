@@ -1,0 +1,16 @@
+# P1 mission-state service implementation plan
+
+**Goal:** Resolve selected kernel states consistently across analysis and display without silently switching sources.
+
+**Order:** First connect orbit reports and access sampling to a kernel-aware state resolver; next migrate scene states and eliminate duplicate propagation; then reconcile identity/host migrations, old projects and end-to-end entry points. Each verified increment updates both changelogs, bumps PATCH, runs `cargo xtask ci` and commits. No unsupported accuracy or STK parity is claimed.
+
+**Constraints:** Absolute TAI epoch; ICRF km/km/s; frame transforms through `frames`; bounded sampling; selected SPK errors are propagated. Preserve scenario schema and existing non-kernel behavior. Keep numerical error sources and host origins explicit.
+
+## First deliverable: kernel-aware analysis
+
+- [x] Add an engine regression with an independent synthetic Earth-centered SPK and an explicit ground facility. Verify `object.state`, each report sample and an access interval use its known position, and a missing target fails.
+- [x] Expose a scenario-layer state resolver contract, retain the existing scenario-only entry points, and pass the resolver through access interval sampling/refinement and reporting.
+- [x] Resolve selected SPK through the engine's loaded kernel graph at each requested epoch. Transform to Earth-fixed coordinates through `frames`, including velocity from ±0.5 s transformations of the kernel position linearized with its velocity. Reject unavailable or unsupported frames/hosts rather than replacing data. The synthetic 1 mm/s comparison is not a mission-accuracy claim.
+- [x] Run targeted engine/access/report tests, WASM and full CI; refresh generated knowledge and document limitations. Commit the verified version after reviewing the final diff.
+
+The remaining P1/P2/P3 work follows the acceptance requirements in `docs/project-plan.md`; completing this first deliverable does not claim those stages are complete.

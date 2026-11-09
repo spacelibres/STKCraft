@@ -6,7 +6,7 @@
 
 use stkcraft_frames::{Frame, ecef_to_enu, ecef_to_geodetic, enu_to_ecef};
 use stkcraft_math::Vec3;
-use stkcraft_scenario::{Boresight, ObjectRef, Scenario, ScenarioError, SensorFov};
+use stkcraft_scenario::{Boresight, ObjectRef, Scenario, ScenarioError, SensorFov, StateResolver, resolve_checked};
 use thiserror::Error;
 
 const MAX_SAMPLES: u64 = 1_000_000;
@@ -77,12 +77,12 @@ struct Point {
     elevation_mask_deg: Option<f64>,
 }
 
-fn resolve(scenario: &Scenario, name: &str, minutes: f64) -> Result<Point, AccessError> {
+fn resolve(scenario: &Scenario, name: &str, minutes: f64, resolver: &StateResolver<'_>) -> Result<Point, AccessError> {
     let object = scenario.object(name).ok_or_else(|| AccessError::UnknownObject(name.to_string()))?;
     match object {
         ObjectRef::Sensor(sensor) => {
             let parent_name = sensor.parent.clone();
-            let parent = resolve(scenario, &parent_name, minutes)?;
+            let parent = resolve(scenario, &parent_name, minutes, resolver)?;
             let (lat, lon) = parent.lat_lon.ok_or(AccessError::NoState(parent_name.clone()))?;
             let boresight = match &sensor.boresight {
                 Boresight::Fixed { az_deg, el_deg } => {
@@ -94,7 +94,7 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64) -> Result<Point, Acces
                     if scenario.object(target).is_none() {
                         return Err(AccessError::TrackingTargetMissing(target.clone()));
                     }
-                    let target_point = resolve(scenario, target, minutes)?;
+                    let target_point = resolve(scenario, target, minutes, resolver)?;
                     (target_point.position - parent.position).normalized()
                 }
             };
@@ -108,8 +108,8 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64) -> Result<Point, Acces
             })
         }
         ObjectRef::Satellite(_) => {
-            let state = scenario.object_state(name, Frame::Ecef, minutes)?;
-            let (lat, lon, _) = scenario.object_subpoint(name, minutes)?;
+            let state = resolve_checked(resolver, name, Frame::Ecef, minutes)?;
+            let (lat, lon, _) = ecef_to_geodetic(state.position);
             Ok(Point {
                 position: state.position,
                 boresight: state.velocity.normalized(),
@@ -120,7 +120,7 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64) -> Result<Point, Acces
             })
         }
         ObjectRef::Facility(facility) => {
-            let state = scenario.object_state(name, Frame::Ecef, minutes)?;
+            let state = resolve_checked(resolver, name, Frame::Ecef, minutes)?;
             let (lat, lon, _) = scenario.object_subpoint(name, minutes)?;
             Ok(Point {
                 position: state.position,
@@ -132,7 +132,7 @@ fn resolve(scenario: &Scenario, name: &str, minutes: f64) -> Result<Point, Acces
             })
         }
         ObjectRef::Target(target) => {
-            let state = scenario.object_state(name, Frame::Ecef, minutes)?;
+            let state = resolve_checked(resolver, name, Frame::Ecef, minutes)?;
             let (lat, lon, _) = scenario.object_subpoint(name, minutes)?;
             Ok(Point {
                 position: state.position,
@@ -249,9 +249,9 @@ fn validate_request(request: &AccessRequest) -> Result<(), AccessError> {
     Ok(())
 }
 
-fn evaluate(scenario: &Scenario, request: &AccessRequest, minutes: f64) -> Result<bool, AccessError> {
-    let from = resolve(scenario, &request.from, minutes)?;
-    let to = resolve(scenario, &request.to, minutes)?;
+fn evaluate(scenario: &Scenario, request: &AccessRequest, minutes: f64, resolver: &StateResolver<'_>) -> Result<bool, AccessError> {
+    let from = resolve(scenario, &request.from, minutes, resolver)?;
+    let to = resolve(scenario, &request.to, minutes, resolver)?;
     let delta = to.position - from.position;
     let range = delta.norm();
     let elevation = match from.lat_lon {
@@ -287,7 +287,15 @@ fn evaluate(scenario: &Scenario, request: &AccessRequest, minutes: f64) -> Resul
     Ok(true)
 }
 
-fn refine(scenario: &Scenario, request: &AccessRequest, lo: f64, hi: f64, lo_ok: bool, tolerance_min: f64) -> Result<f64, AccessError> {
+fn refine(
+    scenario: &Scenario,
+    request: &AccessRequest,
+    lo: f64,
+    hi: f64,
+    lo_ok: bool,
+    tolerance_min: f64,
+    resolver: &StateResolver<'_>,
+) -> Result<f64, AccessError> {
     let mut a = lo;
     let mut b = hi;
     for _ in 0..BISECTION_STEPS {
@@ -295,7 +303,7 @@ fn refine(scenario: &Scenario, request: &AccessRequest, lo: f64, hi: f64, lo_ok:
             break;
         }
         let mid = 0.5 * (a + b);
-        let mid_ok = evaluate(scenario, request, mid)?;
+        let mid_ok = evaluate(scenario, request, mid, resolver)?;
         if mid_ok == lo_ok {
             a = mid;
         } else {
@@ -306,6 +314,14 @@ fn refine(scenario: &Scenario, request: &AccessRequest, lo: f64, hi: f64, lo_ok:
 }
 
 pub fn compute_access(scenario: &Scenario, request: &AccessRequest) -> Result<Vec<AccessWindow>, AccessError> {
+    compute_access_with_resolver(scenario, request, &|name, frame, minutes| scenario.object_state(name, frame, minutes))
+}
+
+pub fn compute_access_with_resolver(
+    scenario: &Scenario,
+    request: &AccessRequest,
+    resolver: &StateResolver<'_>,
+) -> Result<Vec<AccessWindow>, AccessError> {
     validate_request(request)?;
     if scenario.object(&request.from).is_none() {
         return Err(AccessError::UnknownObject(request.from.clone()));
@@ -327,15 +343,15 @@ pub fn compute_access(scenario: &Scenario, request: &AccessRequest) -> Result<Ve
     let mut windows = Vec::new();
     let mut current_start: Option<f64> = None;
     let mut previous_time = request.start_minutes;
-    let mut previous_ok = evaluate(scenario, request, previous_time)?;
+    let mut previous_ok = evaluate(scenario, request, previous_time, resolver)?;
     if previous_ok {
         current_start = Some(previous_time);
     }
     for index in 1..=steps {
         let time = if index == steps { request.stop_minutes } else { request.start_minutes + index as f64 * step_minutes };
-        let ok = evaluate(scenario, request, time)?;
+        let ok = evaluate(scenario, request, time, resolver)?;
         if ok != previous_ok {
-            let boundary = refine(scenario, request, previous_time, time, previous_ok, tolerance_minutes)?;
+            let boundary = refine(scenario, request, previous_time, time, previous_ok, tolerance_minutes, resolver)?;
             if ok {
                 current_start = Some(boundary);
             } else if let Some(start) = current_start.take() {
@@ -376,6 +392,22 @@ mod tests {
         let (lat, lon, _) = scenario.object_subpoint(ISS, 0.0).unwrap();
         scenario.add_facility("GS", lat.to_degrees(), lon.to_degrees(), 0.0, None).unwrap();
         scenario
+    }
+
+    #[test]
+    fn access_rejects_a_resolver_returning_the_wrong_frame() {
+        let scenario = facility_below_iss();
+        let request = request("GS", ISS, Vec::new());
+        let resolver = |name: &str, _frame: Frame, minutes: f64| scenario.object_state(name, Frame::Icrf, minutes);
+        let error = compute_access_with_resolver(&scenario, &request, &resolver).unwrap_err();
+        assert!(error.to_string().contains("frame"), "{error}");
+        let non_finite = |name: &str, frame: Frame, minutes: f64| {
+            let mut state = scenario.object_state(name, frame, minutes)?;
+            state.velocity.x = f64::NAN;
+            Ok(state)
+        };
+        let error = compute_access_with_resolver(&scenario, &request, &non_finite).unwrap_err();
+        assert!(error.to_string().contains("non-finite"), "{error}");
     }
 
     fn request(from: &str, to: &str, constraints: Vec<AccessConstraint>) -> AccessRequest {

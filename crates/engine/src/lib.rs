@@ -14,17 +14,19 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Value, json};
-use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access};
+use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access_with_resolver};
 use stkcraft_ai_api::{
     AiConfig, AiError, HttpProviderFactory, MockProvider, Provider, RagContext, build_rag_context, prepare_messages, resolve_api_key,
 };
 use stkcraft_ephem::SpkSet;
-use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, TextPck};
+use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, SpkState, TextPck};
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
-use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate as generate_report, to_csv, to_txt};
+use stkcraft_report::{
+    MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate_with_resolver as generate_report, to_csv, to_txt,
+};
 use stkcraft_scenario::{
-    AccessSettings, BodyId, Boresight, CentralBody, DisplaySettings, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, OrbitElements,
-    Origin, Propagator, SCENARIO_SCHEMA_VERSION, Scenario, ScenarioError, SensorFov, TimeFormat, body_slug, default_policy,
+    AccessSettings, BodyId, Boresight, CentralBody, DisplaySettings, Eop, Frame, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef, ObjectState,
+    OrbitElements, Origin, Propagator, SCENARIO_SCHEMA_VERSION, Satellite, Scenario, ScenarioError, SensorFov, TimeFormat, body_slug, default_policy,
 };
 use stkcraft_standards::{Citation, Library, LibraryError};
 use stkcraft_time::{TaiSeconds, tai_from_utc, utc_from_tai};
@@ -1072,7 +1074,7 @@ fn cmd_propagate_track(engine: &mut Engine, params: &Value) -> Result<Value, Eng
         if track_minutes > minutes + 1e-9 {
             break;
         }
-        let position = scenario.state_eci(name, track_minutes)?;
+        let position = engine.mission_state(name, Frame::Icrf, track_minutes)?.position;
         points.push(json!({
             "minutes": track_minutes,
             "x": unit.from_km(position.x),
@@ -1384,7 +1386,7 @@ fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result<Value, Eng
     }
     let scenario = engine.require_scenario()?;
     let unit = scenario.display.length_unit;
-    let state = scenario.object_state(name, Frame::Icrf, minutes)?;
+    let state = engine.mission_state(name, Frame::Icrf, minutes)?;
     Ok(json!({
         "name": name,
         "minutes": minutes,
@@ -1423,6 +1425,110 @@ fn cmd_eop_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError
     let payload = eop_json(Some(eop.clone()));
     engine.require_scenario_mut()?.eop = Some(eop);
     Ok(json!({"eop": payload}))
+}
+
+/// Resolve the explicitly selected spacecraft kernel through the same graph and epoch.
+fn kernel_state(
+    engine: &Engine,
+    satellite: &Satellite,
+    target: i32,
+    origin: Origin,
+    tai: TaiSeconds,
+) -> Result<(SpkState, SpkState, &'static str), EngineError> {
+    let spks: Vec<&Spk> = engine
+        .kernels
+        .iter()
+        .filter_map(|kernel| match &kernel.data {
+            KernelData::Spk(spk) => Some(spk),
+            _ => None,
+        })
+        .collect();
+    let set = SpkSet::new(&spks);
+    let et = stkcraft_ephem::spice::et_from_tai(tai)?;
+    let relative = set.state_between(target, satellite.body.naif_id(), et)?;
+    let center = match origin {
+        Origin::Geocentric => 399,
+        Origin::Heliocentric => 10,
+        Origin::Ssb => 0,
+    };
+    let (global, source) = match set.state_between(target, center, et) {
+        Ok(global) => (global, "kernel"),
+        Err(SpiceError::NoSegment { .. }) if origin != Origin::Ssb => {
+            let host = satellite.body.state(origin, tai).map_err(|error| invalid_params(format!("parent body state: {error}")))?;
+            (
+                SpkState {
+                    position_km: host.position_icrf_km + relative.position_km,
+                    velocity_km_s: host.velocity_icrf_km_s + relative.velocity_km_s,
+                    frame: relative.frame,
+                },
+                "analytic",
+            )
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if [global.position_km, global.velocity_km_s, relative.position_km, relative.velocity_km_s]
+        .into_iter()
+        .any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite())
+    {
+        return Err(invalid_params("non-finite composed SPK spacecraft state"));
+    }
+    Ok((global, relative, source))
+}
+
+impl Engine {
+    /// Resolve a geocentric object state for every consumer at the requested epoch.
+    pub fn mission_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let object = scenario.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.into()))?;
+        if let ObjectRef::Sensor(sensor) = object {
+            let parent = scenario.object(&sensor.parent).ok_or_else(|| ScenarioError::InvalidParent(sensor.parent.clone()))?;
+            if !matches!(parent, ObjectRef::Satellite(_) | ObjectRef::Facility(_)) {
+                return Err(ScenarioError::InvalidParent(sensor.parent.clone()));
+            }
+            return self.mission_state(&sensor.parent, frame, minutes);
+        }
+        let ObjectRef::Satellite(satellite) = object else {
+            return scenario.object_state(name, frame, minutes);
+        };
+        let Some(target) = satellite.spk_target else {
+            return scenario.object_state(name, frame, minutes);
+        };
+        if !minutes.is_finite() {
+            return Err(ScenarioError::InvalidValue("non-finite state epoch".into()));
+        }
+        if satellite.body != BodyId::Earth && frame != Frame::Icrf {
+            return Err(ScenarioError::InvalidValue("non-Earth SPK states support only ICRF".into()));
+        }
+        let state_at = |minutes: f64| -> Result<SpkState, ScenarioError> {
+            let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+            if !tai.0.is_finite() {
+                return Err(ScenarioError::InvalidValue("non-finite state epoch".into()));
+            }
+            kernel_state(self, satellite, target, Origin::Geocentric, tai)
+                .map(|(state, _, _)| state)
+                .map_err(|error| ScenarioError::InvalidValue(format!("selected SPK state unavailable: {error}")))
+        };
+        let state = state_at(minutes)?;
+        let (position, velocity) = if frame == Frame::Icrf {
+            (state.position_km, state.velocity_km_s)
+        } else {
+            let eop = scenario.eop.clone().unwrap_or_default();
+            let transform_at = |offset_s: f64| -> Result<stkcraft_math::Vec3, ScenarioError> {
+                let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0 + offset_s);
+                // Differentiate the frame transform around the resolved state. Linear
+                // motion uses the kernel velocity and does not sample outside coverage.
+                let position = state.position_km + state.velocity_km_s.scale(offset_s);
+                Ok(stkcraft_frames::transform(Frame::Icrf, frame, position, tai, &eop)?)
+            };
+            let position = transform_at(0.0)?;
+            let velocity = transform_at(0.5)? - transform_at(-0.5)?;
+            (position, velocity)
+        };
+        if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue("non-finite transformed SPK state".into()));
+        }
+        Ok(ObjectState { position, velocity, frame, body: scenario.central_body, parent_body: satellite.body })
+    }
 }
 
 fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -1479,49 +1585,21 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     if let Some(ObjectRef::Satellite(satellite)) = scenario.object(name)
         && let Some(target) = satellite.spk_target
     {
-        if frame != Frame::Icrf {
-            return Err(invalid_params("SPK satellites support only the ICRF frame"));
-        }
-        let spks: Vec<&Spk> = engine
-            .kernels
-            .iter()
-            .filter_map(|kernel| match &kernel.data {
-                KernelData::Spk(spk) => Some(spk),
-                _ => None,
-            })
-            .collect();
-        let set = SpkSet::new(&spks);
-        let et = stkcraft_ephem::spice::et_from_tai(tai)?;
-        // An explicitly selected kernel target must resolve; orbit elements are not a fallback.
-        let relative = set.state_between(target, satellite.body.naif_id(), et)?;
-        let center = match origin {
-            Origin::Geocentric => 399,
-            Origin::Heliocentric => 10,
-            Origin::Ssb => 0,
+        let (global, relative, parent_source) = kernel_state(engine, satellite, target, origin, tai)?;
+        let (position, velocity) = if frame == Frame::Icrf {
+            (global.position_km, global.velocity_km_s)
+        } else {
+            let state = engine.mission_state(name, frame, minutes)?;
+            (state.position, state.velocity)
         };
-        let (position, velocity, parent_source) = match set.state_between(target, center, et) {
-            Ok(global) => (global.position_km, global.velocity_km_s, "kernel"),
-            Err(SpiceError::NoSegment { .. }) if origin != Origin::Ssb => {
-                let host = satellite.body.state(origin, tai).map_err(|error| invalid_params(format!("parent body state: {error}")))?;
-                (host.position_icrf_km + relative.position_km, host.velocity_icrf_km_s + relative.velocity_km_s, "analytic")
-            }
-            Err(error) => return Err(error.into()),
-        };
-        // Finite kernel coefficients can overflow when composed across segments;
-        // never serialize those results as JSON null or send them to a renderer.
-        if [position, velocity, relative.position_km, relative.velocity_km_s]
-            .into_iter()
-            .any(|vector| !vector.x.is_finite() || !vector.y.is_finite() || !vector.z.is_finite())
-        {
-            return Err(invalid_params("non-finite composed SPK spacecraft state"));
-        }
         return Ok(json!({
-            "name":name, "frame":"icrf", "body":scenario.central_body.as_str(),
+            "name":name, "frame":frame_name(frame), "body":scenario.central_body.as_str(),
             "parentBody":body_slug(satellite.body), "origin":origin.name(), "global":true,
             "minutes":minutes, "x":unit.from_km(position.x), "y":unit.from_km(position.y), "z":unit.from_km(position.z),
             "vx":unit.from_km(velocity.x), "vy":unit.from_km(velocity.y), "vz":unit.from_km(velocity.z),
             "relativeXKm":relative.position_km.x, "relativeYKm":relative.position_km.y, "relativeZKm":relative.position_km.z,
             "relativeVxKmS":relative.velocity_km_s.x, "relativeVyKmS":relative.velocity_km_s.y, "relativeVzKmS":relative.velocity_km_s.z,
+            "relativeFrame":"icrf",
             "parentSource":parent_source, "source":"kernel", "kernel":"loaded SPK graph",
             "unit":unit.symbol(), "velocityUnit":format!("{}/s",unit.symbol())
         }));
@@ -1562,7 +1640,11 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
             "velocityUnit": format!("{}/s", unit.symbol()),
         }));
     }
-    let state = scenario.object_state_in_origin(name, frame, minutes, origin)?;
+    let state = if origin == Origin::Geocentric {
+        engine.mission_state(name, frame, minutes)?
+    } else {
+        scenario.object_state_in_origin(name, frame, minutes, origin)?
+    };
     Ok(json!({
         "name": name,
         "frame": frame_name(state.frame),
@@ -1742,7 +1824,7 @@ fn cmd_access_compute(engine: &mut Engine, params: &Value) -> Result<Value, Engi
     let tolerance_s = optional_number(params, &["toleranceSeconds", "tolerance"], scenario.access.tolerance_seconds)?;
     let constraints = access_constraints(params)?;
     let request = AccessRequest { from: from.to_string(), to: to.to_string(), start_minutes, stop_minutes, step_s, tolerance_s, constraints };
-    let windows = compute_access(scenario, &request)?;
+    let windows = compute_access_with_resolver(scenario, &request, &|name, frame, minutes| engine.mission_state(name, frame, minutes))?;
     let windows = windows.iter().map(|window| json!({"startMinutes": window.start_minutes, "endMinutes": window.stop_minutes})).collect::<Vec<_>>();
     Ok(json!({
         "from": from,
@@ -1884,7 +1966,7 @@ fn report_windows(engine: &Engine, params: &Value, request: &ReportRequest) -> R
         tolerance_s,
         constraints,
     };
-    Ok(compute_access(scenario, &access_request)?)
+    Ok(compute_access_with_resolver(scenario, &access_request, &|name, frame, minutes| engine.mission_state(name, frame, minutes))?)
 }
 
 fn report_path(params: &Value) -> Result<PathBuf, EngineError> {
@@ -1916,7 +1998,7 @@ fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result<Value, Eng
     let format = report_format_param(params, "txt")?;
     let windows = report_windows(engine, params, &request)?;
     let scenario = engine.require_scenario()?;
-    let report = generate_report(scenario, &windows, &request)?;
+    let report = generate_report(scenario, &windows, &request, &|name, frame, minutes| engine.mission_state(name, frame, minutes))?;
     let content = match format.as_str() {
         "csv" => to_csv(&report),
         _ => to_txt(&report),
@@ -1950,7 +2032,7 @@ fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     let height = report_dimension(params, "height", 500)?;
     let windows = report_windows(engine, params, &request)?;
     let scenario = engine.require_scenario()?;
-    let report = generate_report(scenario, &windows, &request)?;
+    let report = generate_report(scenario, &windows, &request, &|name, frame, minutes| engine.mission_state(name, frame, minutes))?;
     let path = report_path(params)?;
     let bytes = match format.as_str() {
         "svg" => chart_svg(&report, width, height).into_bytes(),
@@ -4773,6 +4855,108 @@ mod body_engine_tests {
             }
         }
         bytes
+    }
+
+    #[test]
+    fn spk_is_shared_by_object_state_orbit_report_and_access() {
+        let mut engine = sample_engine();
+        let name = engine.require_scenario().unwrap().satellites.first().unwrap().name.clone();
+        engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().spk_target = Some(-42);
+        let scenario = engine.require_scenario().unwrap();
+        let ecef = stkcraft_frames::transform(
+            Frame::Icrf,
+            Frame::Ecef,
+            stkcraft_math::Vec3::new(7000.0, 0.0, 0.0),
+            scenario.epoch,
+            &scenario.eop.clone().unwrap_or_default(),
+        )
+        .unwrap();
+        let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(ecef);
+        engine.execute("object.create.facility", &json!({"name":"GS", "lat":lat.to_degrees(), "lon":lon.to_degrees(), "height":0.0})).unwrap();
+        let path = std::env::temp_dir().join(format!("stkcraft-state-service-{}.bsp", std::process::id()));
+        let mut kernel = synthetic_spk_edge(-42, 399, 7000.0, 0.0, 0.0);
+        let tai = engine.require_scenario().unwrap().epoch;
+        let et = stkcraft_ephem::spice::et_from_tai(tai).unwrap();
+        // The sample starts only 0.1 s inside coverage; velocity conversion must
+        // not require a kernel state before the segment starts.
+        push_f64(&mut kernel, 1048, et - 0.1);
+        std::fs::write(&path, kernel).unwrap();
+        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        let state = engine.execute("object.state", &json!({"name":name, "frame":"icrf", "origin":"geocentric"})).unwrap();
+        assert!((state["x"].as_f64().unwrap() - 7000.0).abs() < 1e-6);
+        let satellite = engine.execute("satellite.state", &json!({"name":name, "minutes":0.0})).unwrap();
+        assert!((satellite["x"].as_f64().unwrap() - 7000.0).abs() < 1e-6);
+        let track = engine.execute("propagate.track", &json!({"name":name, "minutes":1.0, "step":0.5})).unwrap();
+        assert!(track.as_array().unwrap().iter().all(|point| (point["x"].as_f64().unwrap() - 7000.0).abs() < 1e-6));
+        engine.execute("object.create.sensor", &json!({"name":"PAYLOAD", "parent":name, "halfAngleDeg":30.0, "azDeg":0.0, "elDeg":0.0})).unwrap();
+        let sensor = engine.execute("object.state", &json!({"name":"PAYLOAD", "frame":"icrf", "origin":"geocentric"})).unwrap();
+        assert!((sensor["x"].as_f64().unwrap() - 7000.0).abs() < 1e-6);
+        let fixed = engine.mission_state(&name, Frame::Ecef, 0.0).unwrap();
+        let fixed_command = engine.execute("object.state", &json!({"name":name, "frame":"ecef", "origin":"geocentric"})).unwrap();
+        assert!((fixed_command["x"].as_f64().unwrap() - fixed.position.x).abs() < 1e-6);
+        assert!((fixed_command["vy"].as_f64().unwrap() - fixed.velocity.y).abs() < 1e-9);
+        let scenario = engine.require_scenario().unwrap();
+        let eop = scenario.eop.clone().unwrap_or_default();
+        let inertial = stkcraft_math::Vec3::new(7000.0, 0.0, 0.0);
+        let before = stkcraft_frames::transform(Frame::Icrf, Frame::Ecef, inertial, TaiSeconds(scenario.epoch.0 - 1.0), &eop).unwrap();
+        let after = stkcraft_frames::transform(Frame::Icrf, Frame::Ecef, inertial, TaiSeconds(scenario.epoch.0 + 1.0), &eop).unwrap();
+        assert!(
+            (fixed.velocity - (after - before).scale(0.5)).norm() < 1e-7,
+            "actual {:?}, expected {:?}",
+            fixed.velocity,
+            (after - before).scale(0.5)
+        );
+        let report = engine.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0})).unwrap();
+        let rows = report["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 11);
+        assert!(rows.iter().all(|row| row[1].as_str() == Some("7000.000") && row[2].as_str() == Some("0.000")));
+        let access = engine.execute("access.compute", &json!({"from":"GS", "to":name, "startMinutes":0.0, "stopMinutes":1.0})).unwrap();
+        assert_eq!(access["count"].as_u64(), Some(1));
+        let moving_path = std::env::temp_dir().join(format!("stkcraft-moving-service-{}.bsp", std::process::id()));
+        let mut moving = synthetic_spk_edge(-44, 399, 7000.0, 0.0, 0.0);
+        push_f64(&mut moving, 1048, et - 0.1);
+        push_f64(&mut moving, 8192 + 24 + 5 * 8, 7.0);
+        push_f64(&mut moving, 8192 + 24 + 7 * 8 + 5 * 8, 7.0);
+        std::fs::write(&moving_path, moving).unwrap();
+        engine.execute("kernel.load", &json!({"path":moving_path})).unwrap();
+        engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().spk_target = Some(-44);
+        let fixed = engine.mission_state(&name, Frame::Ecef, 0.0).unwrap();
+        let scenario = engine.require_scenario().unwrap();
+        let before = stkcraft_frames::transform(
+            Frame::Icrf,
+            Frame::Ecef,
+            inertial - stkcraft_math::Vec3::new(0.0, 7.0, 0.0),
+            TaiSeconds(scenario.epoch.0 - 1.0),
+            &eop,
+        )
+        .unwrap();
+        let after = stkcraft_frames::transform(
+            Frame::Icrf,
+            Frame::Ecef,
+            inertial + stkcraft_math::Vec3::new(0.0, 7.0, 0.0),
+            TaiSeconds(scenario.epoch.0 + 1.0),
+            &eop,
+        )
+        .unwrap();
+        // Different intervals exercise frame conversion independently; Julian-date
+        // rounding limits this particular comparison to about 1 mm/s.
+        assert!(
+            (fixed.velocity - (after - before).scale(0.5)).norm() < 1e-6,
+            "actual {:?}, expected {:?}",
+            fixed.velocity,
+            (after - before).scale(0.5)
+        );
+        engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().spk_target = Some(-43);
+        assert!(engine.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0})).is_err());
+        assert!(engine.execute("access.compute", &json!({"from":"GS", "to":name, "startMinutes":0.0, "stopMinutes":1.0})).is_err());
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(moving_path).unwrap();
+    }
+
+    #[test]
+    fn mission_state_reports_when_no_scenario_is_loaded() {
+        let error = Engine::new().mission_state("missing", Frame::Icrf, 0.0).unwrap_err().to_string();
+        assert!(error.contains("no scenario"), "{error}");
     }
 
     #[test]

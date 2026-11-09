@@ -8,7 +8,7 @@ use std::io::Cursor;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use stkcraft_access::AccessWindow;
 use stkcraft_frames::Frame;
-use stkcraft_scenario::{ObjectRef, Scenario, ScenarioError};
+use stkcraft_scenario::{ObjectRef, Scenario, ScenarioError, StateResolver, resolve_checked};
 use thiserror::Error;
 
 pub const MAX_REPORT_ROWS: usize = 10_000;
@@ -57,14 +57,23 @@ pub struct Report {
 }
 
 pub fn generate(scenario: &Scenario, windows: &[AccessWindow], request: &ReportRequest) -> Result<Report, ReportError> {
+    generate_with_resolver(scenario, windows, request, &|name, frame, minutes| scenario.object_state(name, frame, minutes))
+}
+
+pub fn generate_with_resolver(
+    scenario: &Scenario,
+    windows: &[AccessWindow],
+    request: &ReportRequest,
+    resolver: &StateResolver<'_>,
+) -> Result<Report, ReportError> {
     match request.kind {
-        ReportKind::Orbit => orbit_report(scenario, request),
+        ReportKind::Orbit => orbit_report(scenario, request, resolver),
         ReportKind::Access => access_report(windows),
         ReportKind::Object => object_report(scenario),
     }
 }
 
-fn orbit_report(scenario: &Scenario, request: &ReportRequest) -> Result<Report, ReportError> {
+fn orbit_report(scenario: &Scenario, request: &ReportRequest, resolver: &StateResolver<'_>) -> Result<Report, ReportError> {
     if !request.from_minutes.is_finite() || !request.to_minutes.is_finite() || request.to_minutes <= request.from_minutes {
         return Err(ReportError::InvalidRequest("time range must be finite and increasing"));
     }
@@ -88,8 +97,8 @@ fn orbit_report(scenario: &Scenario, request: &ReportRequest) -> Result<Report, 
     let samples = 10usize;
     for index in 0..=samples {
         let t = request.from_minutes + (request.to_minutes - request.from_minutes) * index as f64 / samples as f64;
-        let state =
-            scenario.object_state(&request.target, Frame::Icrf, t).map_err(|source| ReportError::State { target: request.target.clone(), source })?;
+        let state = resolve_checked(resolver, &request.target, Frame::Icrf, t)
+            .map_err(|source| ReportError::State { target: request.target.clone(), source })?;
         report.rows.push(vec![
             format!("{t:.3}"),
             format!("{:.3}", state.position.x),
@@ -454,6 +463,21 @@ mod tests {
         assert!(!report.rows.is_empty());
         assert_eq!(report.columns.len(), 7);
         assert!(to_csv(&report).contains("x_km"));
+    }
+
+    #[test]
+    fn orbit_report_rejects_incompatible_or_non_finite_states() {
+        let scenario = Scenario::sample();
+        let name = scenario.object_names().first().cloned().unwrap_or_default();
+        let request = sample_request(ReportKind::Orbit, &name);
+        let wrong_frame = |name: &str, _frame: Frame, minutes: f64| scenario.object_state(name, Frame::Ecef, minutes);
+        assert!(generate_with_resolver(&scenario, &[], &request, &wrong_frame).unwrap_err().to_string().contains("frame"));
+        let non_finite = |name: &str, frame: Frame, minutes: f64| {
+            let mut state = scenario.object_state(name, frame, minutes)?;
+            state.position.x = f64::INFINITY;
+            Ok(state)
+        };
+        assert!(generate_with_resolver(&scenario, &[], &request, &non_finite).unwrap_err().to_string().contains("non-finite"));
     }
 
     #[test]

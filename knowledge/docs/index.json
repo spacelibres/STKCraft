@@ -520,6 +520,11 @@
     "summary": "STKCraft 是 **ArtCraft / Craft App Suite** 的成员：它向 ArtCraft Launcher 注册自己（catalog、桌面入口、文件类型），只读发现本机已安装的其它 Craft 应用，并在用户显式触发时与它们协作。套件是**邻居，不是依赖**——STKCraft 不编译、不复制其它应用的代码，不自动安装、不自动启动、不后台传递数据。V0.1.0 只做**注"
   },
   {
+    "title": "P1 mission-state service implementation plan",
+    "path": "docs/superpowers/plans/2026-11-09-p1-state-service.md",
+    "summary": "**Goal:** Resolve selected kernel states consistently across analysis and display without silently switching sources."
+  },
+  {
     "title": "Version and documentation governance implementation plan",
     "path": "docs/superpowers/plans/2026-11-09-version-governance.md",
     "summary": "> **For agentic workers:** Use executing-plans to implement these tasks in order. The owner approved foundation unification before feature expansion on 2026-11-09."

@@ -311,6 +311,21 @@ pub struct ObjectState {
     pub parent_body: BodyId,
 }
 
+/// Epoch-specific state lookup supplied by the caller's selected data sources.
+pub type StateResolver<'a> = dyn Fn(&str, Frame, f64) -> Result<ObjectState, ScenarioError> + 'a;
+
+/// Reject a resolver that returned an incompatible or non-finite state before analysis.
+pub fn resolve_checked(resolver: &StateResolver<'_>, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+    let state = resolver(name, frame, minutes)?;
+    if state.frame != frame {
+        return Err(ScenarioError::InvalidValue(format!("state resolver returned the wrong frame for {name}")));
+    }
+    if [state.position, state.velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+        return Err(ScenarioError::InvalidValue(format!("state resolver returned non-finite values for {name}")));
+    }
+    Ok(state)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LengthUnit {

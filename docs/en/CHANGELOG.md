@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.9] - 2026-11-09
+
+### Changes
+
+- Introduce kernel-aware mission-state queries; satellite state, tracks, sensors, access sampling and orbit reports can share the selected SPK and return errors for missing targets.
+- Access and reporting consume a shared state resolver and reject wrong frames or non-finite states; Earth-fixed velocity transforms use the same epoch's position/velocity and frame transforms.
+- Earth-hosted SPK `object.state` supports geocentric Earth-fixed frames; host-relative SPK output is explicitly labeled ICRF.
+
+### Validation
+
+- Synthetic SPK regressions compare command results, 11 report samples, access windows, sensors, tracks, missing targets, coverage boundaries, and stationary/moving Earth-fixed velocity; incorrect frames and non-finite states are rejected.
+- Full `cargo xtask ci`: 556 passed, 7 ignored, including WASM, layering and knowledge checks.
+
+### Limitations
+
+- This is part of P1: rendering still propagates/rebases independently; identity migration and complete source/accuracy labeling remain. Non-Earth Earth-fixed access, SPK body-fixed output and heliocentric/barycentric states for SPK sensors remain unavailable.
+- Earth-fixed velocity uses ±0.5 s linearized transformations around the selected state. The synthetic comparison tolerance is 1 mm/s; it does not establish full mission accuracy.
+
 ## [0.1.8] - 2026-11-09
 
 ### Changes
