@@ -25,6 +25,8 @@ fn scenario_snapshot(scenario: &stkcraft_scenario::Scenario, minutes: f64, optio
 
 #[derive(Debug, Error)]
 pub enum UniverseError {
+    #[error("resource loading: {0}")]
+    ResourcePending(String),
     #[error("invalid scene: {0}")]
     Invalid(String),
     #[error("GPU: {0}")]

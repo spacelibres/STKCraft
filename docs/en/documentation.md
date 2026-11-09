@@ -155,7 +155,7 @@ Machine translation (general services or LLM translation) is a **draft tool** in
 ## Suite, fonts and unified format
 
 - **Document format** follows [typography-and-style.md](typography-and-style.md): status lines, heading hierarchy (no jumps), table headers/alignment, code-fence languages, relative links, Revision history, honest labels and naming rules; this document adds language and translation rules only.
-- **Fonts**: documents are Markdown rendered with the reader's system fonts; no font files in the repository. App UI and report fonts come from `storytold/craft-fonts` as an optional build input (`CRAFT_FONTS_DIR`, manifest, OFL-1.1, system fallback); screenshots and examples must use this app's original UI and never copy STK help, icons or screenshots. Release builds record the font manifest hash and licence.
+- **Fonts**: documents are Markdown rendered with the reader's system fonts; no font files in the repository. App UI and report fonts come from `storytold/craft-fonts` as an optional runtime input (`CRAFT_FONTS_DIR`, manifest, OFL-1.1, system fallback); screenshots and examples must use this app's original UI and never copy STK help, icons or screenshots. Release builds record the font manifest hash and licence.
 - **Suite**: documents mentioning app id, desktop entries, file associations or launcher catalog must match [suite-integration.md](suite-integration.md) — app id `io.stkcraft.app`, `.stkcraft` default, `.tle`/`.oem`/`.sc` open-with only; docs must not promise auto-install, auto-launch or launcher listing that has not happened.
 - The release gate checks three things together: English doc coverage and review, font manifest/licence, and suite registration field consistency.
 

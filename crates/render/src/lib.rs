@@ -43,170 +43,170 @@ pub struct BodyStyle {
 }
 
 pub const BODY_STYLES: &[(&str, BodyStyle)] = &[
-    ("sun", BodyStyle { texture: Some("assets/textures/sun.jpg"), color: [255, 220, 120] }),
-    ("mercury", BodyStyle { texture: Some("assets/textures/mercury.jpg"), color: [180, 170, 150] }),
-    ("venus", BodyStyle { texture: Some("assets/textures/venus.jpg"), color: [230, 190, 120] }),
-    ("earth", BodyStyle { texture: Some("assets/textures/earth.jpg"), color: [70, 120, 190] }),
-    ("mars", BodyStyle { texture: Some("assets/textures/mars.jpg"), color: [210, 110, 80] }),
-    ("jupiter", BodyStyle { texture: Some("assets/textures/jupiter.jpg"), color: [220, 180, 140] }),
-    ("saturn", BodyStyle { texture: Some("assets/textures/saturn.jpg"), color: [220, 200, 150] }),
-    ("uranus", BodyStyle { texture: Some("assets/textures/uranus.jpg"), color: [170, 220, 225] }),
-    ("neptune", BodyStyle { texture: Some("assets/textures/neptune.jpg"), color: [90, 130, 220] }),
-    ("pluto", BodyStyle { texture: Some("assets/textures/pluto.jpg"), color: [190, 170, 150] }),
-    ("moon", BodyStyle { texture: Some("assets/textures/moon.jpg"), color: [190, 190, 198] }),
-    ("phobos", BodyStyle { texture: Some("assets/textures/phobos.jpg"), color: [145, 130, 120] }),
-    ("deimos", BodyStyle { texture: Some("assets/textures/deimos.jpg"), color: [155, 140, 125] }),
-    ("io", BodyStyle { texture: Some("assets/textures/io.jpg"), color: [230, 210, 120] }),
-    ("europa", BodyStyle { texture: Some("assets/textures/europa.jpg"), color: [210, 200, 180] }),
-    ("ganymede", BodyStyle { texture: Some("assets/textures/ganymede.jpg"), color: [170, 160, 150] }),
-    ("callisto", BodyStyle { texture: Some("assets/textures/callisto.jpg"), color: [120, 110, 105] }),
-    ("mimas", BodyStyle { texture: Some("assets/textures/mimas.jpg"), color: [200, 200, 195] }),
-    ("enceladus", BodyStyle { texture: Some("assets/textures/enceladus.jpg"), color: [230, 230, 225] }),
-    ("tethys", BodyStyle { texture: Some("assets/textures/tethys.jpg"), color: [200, 200, 195] }),
-    ("dione", BodyStyle { texture: Some("assets/textures/dione.jpg"), color: [190, 190, 185] }),
-    ("rhea", BodyStyle { texture: Some("assets/textures/rhea.jpg"), color: [180, 180, 175] }),
-    ("titan", BodyStyle { texture: Some("assets/textures/titan.jpg"), color: [220, 160, 70] }),
-    ("hyperion", BodyStyle { texture: Some("assets/textures/hyperion.jpg"), color: [170, 160, 145] }),
-    ("iapetus", BodyStyle { texture: Some("assets/textures/iapetus.jpg"), color: [150, 140, 125] }),
-    ("miranda", BodyStyle { texture: Some("assets/textures/miranda.jpg"), color: [170, 175, 180] }),
-    ("ariel", BodyStyle { texture: Some("assets/textures/ariel.jpg"), color: [180, 185, 190] }),
-    ("umbriel", BodyStyle { texture: Some("assets/textures/umbriel.jpg"), color: [130, 135, 140] }),
-    ("titania", BodyStyle { texture: Some("assets/textures/titania.jpg"), color: [160, 160, 165] }),
-    ("oberon", BodyStyle { texture: Some("assets/textures/oberon.jpg"), color: [145, 140, 140] }),
-    ("triton", BodyStyle { texture: Some("assets/textures/triton.jpg"), color: [190, 200, 210] }),
-    ("charon", BodyStyle { texture: Some("assets/textures/charon.jpg"), color: [170, 165, 160] }),
-    ("amalthea", BodyStyle { texture: Some("assets/textures/amalthea.jpg"), color: [170, 166, 158] }),
-    ("himalia", BodyStyle { texture: Some("assets/textures/himalia.jpg"), color: [170, 166, 158] }),
-    ("elara", BodyStyle { texture: Some("assets/textures/elara.jpg"), color: [170, 166, 158] }),
-    ("pasiphae", BodyStyle { texture: Some("assets/textures/pasiphae.jpg"), color: [170, 166, 158] }),
-    ("sinope", BodyStyle { texture: Some("assets/textures/sinope.jpg"), color: [170, 166, 158] }),
-    ("lysithea", BodyStyle { texture: Some("assets/textures/lysithea.jpg"), color: [170, 166, 158] }),
-    ("carme", BodyStyle { texture: Some("assets/textures/carme.jpg"), color: [170, 166, 158] }),
-    ("ananke", BodyStyle { texture: Some("assets/textures/ananke.jpg"), color: [170, 166, 158] }),
-    ("leda", BodyStyle { texture: Some("assets/textures/leda.jpg"), color: [170, 166, 158] }),
-    ("thebe", BodyStyle { texture: Some("assets/textures/thebe.jpg"), color: [170, 166, 158] }),
-    ("adrastea", BodyStyle { texture: Some("assets/textures/adrastea.jpg"), color: [170, 166, 158] }),
-    ("metis", BodyStyle { texture: Some("assets/textures/metis.jpg"), color: [170, 166, 158] }),
-    ("callirrhoe", BodyStyle { texture: Some("assets/textures/callirrhoe.jpg"), color: [170, 166, 158] }),
-    ("themisto", BodyStyle { texture: Some("assets/textures/themisto.jpg"), color: [170, 166, 158] }),
-    ("megaclite", BodyStyle { texture: Some("assets/textures/megaclite.jpg"), color: [170, 166, 158] }),
-    ("taygete", BodyStyle { texture: Some("assets/textures/taygete.jpg"), color: [170, 166, 158] }),
-    ("chaldene", BodyStyle { texture: Some("assets/textures/chaldene.jpg"), color: [170, 166, 158] }),
-    ("harpalyke", BodyStyle { texture: Some("assets/textures/harpalyke.jpg"), color: [170, 166, 158] }),
-    ("kalyke", BodyStyle { texture: Some("assets/textures/kalyke.jpg"), color: [170, 166, 158] }),
-    ("iocaste", BodyStyle { texture: Some("assets/textures/iocaste.jpg"), color: [170, 166, 158] }),
-    ("erinome", BodyStyle { texture: Some("assets/textures/erinome.jpg"), color: [170, 166, 158] }),
-    ("isonoe", BodyStyle { texture: Some("assets/textures/isonoe.jpg"), color: [170, 166, 158] }),
-    ("praxidike", BodyStyle { texture: Some("assets/textures/praxidike.jpg"), color: [170, 166, 158] }),
-    ("autonoe", BodyStyle { texture: Some("assets/textures/autonoe.jpg"), color: [170, 166, 158] }),
-    ("thyone", BodyStyle { texture: Some("assets/textures/thyone.jpg"), color: [170, 166, 158] }),
-    ("hermippe", BodyStyle { texture: Some("assets/textures/hermippe.jpg"), color: [170, 166, 158] }),
-    ("aitne", BodyStyle { texture: Some("assets/textures/aitne.jpg"), color: [170, 166, 158] }),
-    ("eurydome", BodyStyle { texture: Some("assets/textures/eurydome.jpg"), color: [170, 166, 158] }),
-    ("euanthe", BodyStyle { texture: Some("assets/textures/euanthe.jpg"), color: [170, 166, 158] }),
-    ("euporie", BodyStyle { texture: Some("assets/textures/euporie.jpg"), color: [170, 166, 158] }),
-    ("orthosie", BodyStyle { texture: Some("assets/textures/orthosie.jpg"), color: [170, 166, 158] }),
-    ("sponde", BodyStyle { texture: Some("assets/textures/sponde.jpg"), color: [170, 166, 158] }),
-    ("kale", BodyStyle { texture: Some("assets/textures/kale.jpg"), color: [170, 166, 158] }),
-    ("pasithee", BodyStyle { texture: Some("assets/textures/pasithee.jpg"), color: [170, 166, 158] }),
-    ("hegemone", BodyStyle { texture: Some("assets/textures/hegemone.jpg"), color: [170, 166, 158] }),
-    ("mneme", BodyStyle { texture: Some("assets/textures/mneme.jpg"), color: [170, 166, 158] }),
-    ("aoede", BodyStyle { texture: Some("assets/textures/aoede.jpg"), color: [170, 166, 158] }),
-    ("thelxinoe", BodyStyle { texture: Some("assets/textures/thelxinoe.jpg"), color: [170, 166, 158] }),
-    ("arche", BodyStyle { texture: Some("assets/textures/arche.jpg"), color: [170, 166, 158] }),
-    ("kallichore", BodyStyle { texture: Some("assets/textures/kallichore.jpg"), color: [170, 166, 158] }),
-    ("helike", BodyStyle { texture: Some("assets/textures/helike.jpg"), color: [170, 166, 158] }),
-    ("carpo", BodyStyle { texture: Some("assets/textures/carpo.jpg"), color: [170, 166, 158] }),
-    ("eukelade", BodyStyle { texture: Some("assets/textures/eukelade.jpg"), color: [170, 166, 158] }),
-    ("cyllene", BodyStyle { texture: Some("assets/textures/cyllene.jpg"), color: [170, 166, 158] }),
-    ("kore", BodyStyle { texture: Some("assets/textures/kore.jpg"), color: [170, 166, 158] }),
-    ("herse", BodyStyle { texture: Some("assets/textures/herse.jpg"), color: [170, 166, 158] }),
-    ("dia", BodyStyle { texture: Some("assets/textures/dia.jpg"), color: [170, 166, 158] }),
-    ("eirene", BodyStyle { texture: Some("assets/textures/eirene.jpg"), color: [170, 166, 158] }),
-    ("philophrosyne", BodyStyle { texture: Some("assets/textures/philophrosyne.jpg"), color: [170, 166, 158] }),
-    ("eupheme", BodyStyle { texture: Some("assets/textures/eupheme.jpg"), color: [170, 166, 158] }),
-    ("phoebe", BodyStyle { texture: Some("assets/textures/phoebe.jpg"), color: [170, 166, 158] }),
-    ("janus", BodyStyle { texture: Some("assets/textures/janus.jpg"), color: [170, 166, 158] }),
-    ("epimetheus", BodyStyle { texture: Some("assets/textures/epimetheus.jpg"), color: [170, 166, 158] }),
-    ("helene", BodyStyle { texture: Some("assets/textures/helene.jpg"), color: [170, 166, 158] }),
-    ("telesto", BodyStyle { texture: Some("assets/textures/telesto.jpg"), color: [170, 166, 158] }),
-    ("calypso", BodyStyle { texture: Some("assets/textures/calypso.jpg"), color: [170, 166, 158] }),
-    ("atlas", BodyStyle { texture: Some("assets/textures/atlas.jpg"), color: [170, 166, 158] }),
-    ("prometheus", BodyStyle { texture: Some("assets/textures/prometheus.jpg"), color: [170, 166, 158] }),
-    ("pandora", BodyStyle { texture: Some("assets/textures/pandora.jpg"), color: [170, 166, 158] }),
-    ("pan", BodyStyle { texture: Some("assets/textures/pan.jpg"), color: [170, 166, 158] }),
-    ("ymir", BodyStyle { texture: Some("assets/textures/ymir.jpg"), color: [170, 166, 158] }),
-    ("paaliaq", BodyStyle { texture: Some("assets/textures/paaliaq.jpg"), color: [170, 166, 158] }),
-    ("tarvos", BodyStyle { texture: Some("assets/textures/tarvos.jpg"), color: [170, 166, 158] }),
-    ("ijiraq", BodyStyle { texture: Some("assets/textures/ijiraq.jpg"), color: [170, 166, 158] }),
-    ("suttungr", BodyStyle { texture: Some("assets/textures/suttungr.jpg"), color: [170, 166, 158] }),
-    ("kiviuq", BodyStyle { texture: Some("assets/textures/kiviuq.jpg"), color: [170, 166, 158] }),
-    ("mundilfari", BodyStyle { texture: Some("assets/textures/mundilfari.jpg"), color: [170, 166, 158] }),
-    ("albiorix", BodyStyle { texture: Some("assets/textures/albiorix.jpg"), color: [170, 166, 158] }),
-    ("skathi", BodyStyle { texture: Some("assets/textures/skathi.jpg"), color: [170, 166, 158] }),
-    ("erriapus", BodyStyle { texture: Some("assets/textures/erriapus.jpg"), color: [170, 166, 158] }),
-    ("siarnaq", BodyStyle { texture: Some("assets/textures/siarnaq.jpg"), color: [170, 166, 158] }),
-    ("thrymr", BodyStyle { texture: Some("assets/textures/thrymr.jpg"), color: [170, 166, 158] }),
-    ("narvi", BodyStyle { texture: Some("assets/textures/narvi.jpg"), color: [170, 166, 158] }),
-    ("methone", BodyStyle { texture: Some("assets/textures/methone.jpg"), color: [170, 166, 158] }),
-    ("pallene", BodyStyle { texture: Some("assets/textures/pallene.jpg"), color: [170, 166, 158] }),
-    ("polydeuces", BodyStyle { texture: Some("assets/textures/polydeuces.jpg"), color: [170, 166, 158] }),
-    ("daphnis", BodyStyle { texture: Some("assets/textures/daphnis.jpg"), color: [170, 166, 158] }),
-    ("aegir", BodyStyle { texture: Some("assets/textures/aegir.jpg"), color: [170, 166, 158] }),
-    ("bebhionn", BodyStyle { texture: Some("assets/textures/bebhionn.jpg"), color: [170, 166, 158] }),
-    ("bergelmir", BodyStyle { texture: Some("assets/textures/bergelmir.jpg"), color: [170, 166, 158] }),
-    ("bestla", BodyStyle { texture: Some("assets/textures/bestla.jpg"), color: [170, 166, 158] }),
-    ("farbauti", BodyStyle { texture: Some("assets/textures/farbauti.jpg"), color: [170, 166, 158] }),
-    ("fenrir", BodyStyle { texture: Some("assets/textures/fenrir.jpg"), color: [170, 166, 158] }),
-    ("fornjot", BodyStyle { texture: Some("assets/textures/fornjot.jpg"), color: [170, 166, 158] }),
-    ("hati", BodyStyle { texture: Some("assets/textures/hati.jpg"), color: [170, 166, 158] }),
-    ("hyrrokkin", BodyStyle { texture: Some("assets/textures/hyrrokkin.jpg"), color: [170, 166, 158] }),
-    ("kari", BodyStyle { texture: Some("assets/textures/kari.jpg"), color: [170, 166, 158] }),
-    ("loge", BodyStyle { texture: Some("assets/textures/loge.jpg"), color: [170, 166, 158] }),
-    ("skoll", BodyStyle { texture: Some("assets/textures/skoll.jpg"), color: [170, 166, 158] }),
-    ("surtur", BodyStyle { texture: Some("assets/textures/surtur.jpg"), color: [170, 166, 158] }),
-    ("anthe", BodyStyle { texture: Some("assets/textures/anthe.jpg"), color: [170, 166, 158] }),
-    ("jarnsaxa", BodyStyle { texture: Some("assets/textures/jarnsaxa.jpg"), color: [170, 166, 158] }),
-    ("greip", BodyStyle { texture: Some("assets/textures/greip.jpg"), color: [170, 166, 158] }),
-    ("tarqeq", BodyStyle { texture: Some("assets/textures/tarqeq.jpg"), color: [170, 166, 158] }),
-    ("aegaeon", BodyStyle { texture: Some("assets/textures/aegaeon.jpg"), color: [170, 166, 158] }),
-    ("puck", BodyStyle { texture: Some("assets/textures/puck.jpg"), color: [170, 166, 158] }),
-    ("sycorax", BodyStyle { texture: Some("assets/textures/sycorax.jpg"), color: [170, 166, 158] }),
-    ("portia", BodyStyle { texture: Some("assets/textures/portia.jpg"), color: [170, 166, 158] }),
-    ("juliet", BodyStyle { texture: Some("assets/textures/juliet.jpg"), color: [170, 166, 158] }),
-    ("cressida", BodyStyle { texture: Some("assets/textures/cressida.jpg"), color: [170, 166, 158] }),
-    ("rosalind", BodyStyle { texture: Some("assets/textures/rosalind.jpg"), color: [170, 166, 158] }),
-    ("belinda", BodyStyle { texture: Some("assets/textures/belinda.jpg"), color: [170, 166, 158] }),
-    ("desdemona", BodyStyle { texture: Some("assets/textures/desdemona.jpg"), color: [170, 166, 158] }),
-    ("cordelia", BodyStyle { texture: Some("assets/textures/cordelia.jpg"), color: [170, 166, 158] }),
-    ("ophelia", BodyStyle { texture: Some("assets/textures/ophelia.jpg"), color: [170, 166, 158] }),
-    ("bianca", BodyStyle { texture: Some("assets/textures/bianca.jpg"), color: [170, 166, 158] }),
-    ("caliban", BodyStyle { texture: Some("assets/textures/caliban.jpg"), color: [170, 166, 158] }),
-    ("stephano", BodyStyle { texture: Some("assets/textures/stephano.jpg"), color: [170, 166, 158] }),
-    ("trinculo", BodyStyle { texture: Some("assets/textures/trinculo.jpg"), color: [170, 166, 158] }),
-    ("francisco", BodyStyle { texture: Some("assets/textures/francisco.jpg"), color: [170, 166, 158] }),
-    ("margaret", BodyStyle { texture: Some("assets/textures/margaret.jpg"), color: [170, 166, 158] }),
-    ("ferdinand", BodyStyle { texture: Some("assets/textures/ferdinand.jpg"), color: [170, 166, 158] }),
-    ("perdita", BodyStyle { texture: Some("assets/textures/perdita.jpg"), color: [170, 166, 158] }),
-    ("mab", BodyStyle { texture: Some("assets/textures/mab.jpg"), color: [170, 166, 158] }),
-    ("cupid", BodyStyle { texture: Some("assets/textures/cupid.jpg"), color: [170, 166, 158] }),
-    ("nereid", BodyStyle { texture: Some("assets/textures/nereid.jpg"), color: [170, 166, 158] }),
-    ("naiad", BodyStyle { texture: Some("assets/textures/naiad.jpg"), color: [170, 166, 158] }),
-    ("thalassa", BodyStyle { texture: Some("assets/textures/thalassa.jpg"), color: [170, 166, 158] }),
-    ("despina", BodyStyle { texture: Some("assets/textures/despina.jpg"), color: [170, 166, 158] }),
-    ("galatea", BodyStyle { texture: Some("assets/textures/galatea.jpg"), color: [170, 166, 158] }),
-    ("larissa", BodyStyle { texture: Some("assets/textures/larissa.jpg"), color: [170, 166, 158] }),
-    ("proteus", BodyStyle { texture: Some("assets/textures/proteus.jpg"), color: [170, 166, 158] }),
-    ("halimede", BodyStyle { texture: Some("assets/textures/halimede.jpg"), color: [170, 166, 158] }),
-    ("psamathe", BodyStyle { texture: Some("assets/textures/psamathe.jpg"), color: [170, 166, 158] }),
-    ("sao", BodyStyle { texture: Some("assets/textures/sao.jpg"), color: [170, 166, 158] }),
-    ("laomedeia", BodyStyle { texture: Some("assets/textures/laomedeia.jpg"), color: [170, 166, 158] }),
-    ("neso", BodyStyle { texture: Some("assets/textures/neso.jpg"), color: [170, 166, 158] }),
-    ("hippocamp", BodyStyle { texture: Some("assets/textures/hippocamp.jpg"), color: [170, 166, 158] }),
-    ("nix", BodyStyle { texture: Some("assets/textures/nix.jpg"), color: [170, 166, 158] }),
-    ("hydra", BodyStyle { texture: Some("assets/textures/hydra.jpg"), color: [170, 166, 158] }),
-    ("kerberos", BodyStyle { texture: Some("assets/textures/kerberos.jpg"), color: [170, 166, 158] }),
-    ("styx", BodyStyle { texture: Some("assets/textures/styx.jpg"), color: [170, 166, 158] }),
+    ("sun", BodyStyle { texture: Some("sun.jpg"), color: [255, 220, 120] }),
+    ("mercury", BodyStyle { texture: Some("mercury.jpg"), color: [180, 170, 150] }),
+    ("venus", BodyStyle { texture: Some("venus.jpg"), color: [230, 190, 120] }),
+    ("earth", BodyStyle { texture: Some("earth.jpg"), color: [70, 120, 190] }),
+    ("mars", BodyStyle { texture: Some("mars.jpg"), color: [210, 110, 80] }),
+    ("jupiter", BodyStyle { texture: Some("jupiter.jpg"), color: [220, 180, 140] }),
+    ("saturn", BodyStyle { texture: Some("saturn.jpg"), color: [220, 200, 150] }),
+    ("uranus", BodyStyle { texture: Some("uranus.jpg"), color: [170, 220, 225] }),
+    ("neptune", BodyStyle { texture: Some("neptune.jpg"), color: [90, 130, 220] }),
+    ("pluto", BodyStyle { texture: Some("pluto.jpg"), color: [190, 170, 150] }),
+    ("moon", BodyStyle { texture: Some("moon.jpg"), color: [190, 190, 198] }),
+    ("phobos", BodyStyle { texture: Some("phobos.jpg"), color: [145, 130, 120] }),
+    ("deimos", BodyStyle { texture: Some("deimos.jpg"), color: [155, 140, 125] }),
+    ("io", BodyStyle { texture: Some("io.jpg"), color: [230, 210, 120] }),
+    ("europa", BodyStyle { texture: Some("europa.jpg"), color: [210, 200, 180] }),
+    ("ganymede", BodyStyle { texture: Some("ganymede.jpg"), color: [170, 160, 150] }),
+    ("callisto", BodyStyle { texture: Some("callisto.jpg"), color: [120, 110, 105] }),
+    ("mimas", BodyStyle { texture: Some("mimas.jpg"), color: [200, 200, 195] }),
+    ("enceladus", BodyStyle { texture: Some("enceladus.jpg"), color: [230, 230, 225] }),
+    ("tethys", BodyStyle { texture: Some("tethys.jpg"), color: [200, 200, 195] }),
+    ("dione", BodyStyle { texture: Some("dione.jpg"), color: [190, 190, 185] }),
+    ("rhea", BodyStyle { texture: Some("rhea.jpg"), color: [180, 180, 175] }),
+    ("titan", BodyStyle { texture: Some("titan.jpg"), color: [220, 160, 70] }),
+    ("hyperion", BodyStyle { texture: Some("hyperion.jpg"), color: [170, 160, 145] }),
+    ("iapetus", BodyStyle { texture: Some("iapetus.jpg"), color: [150, 140, 125] }),
+    ("miranda", BodyStyle { texture: Some("miranda.jpg"), color: [170, 175, 180] }),
+    ("ariel", BodyStyle { texture: Some("ariel.jpg"), color: [180, 185, 190] }),
+    ("umbriel", BodyStyle { texture: Some("umbriel.jpg"), color: [130, 135, 140] }),
+    ("titania", BodyStyle { texture: Some("titania.jpg"), color: [160, 160, 165] }),
+    ("oberon", BodyStyle { texture: Some("oberon.jpg"), color: [145, 140, 140] }),
+    ("triton", BodyStyle { texture: Some("triton.jpg"), color: [190, 200, 210] }),
+    ("charon", BodyStyle { texture: Some("charon.jpg"), color: [170, 165, 160] }),
+    ("amalthea", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("himalia", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("elara", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("pasiphae", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("sinope", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("lysithea", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("carme", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("ananke", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("leda", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("thebe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("adrastea", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("metis", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("callirrhoe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("themisto", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("megaclite", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("taygete", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("chaldene", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("harpalyke", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("kalyke", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("iocaste", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("erinome", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("isonoe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("praxidike", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("autonoe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("thyone", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("hermippe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("aitne", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("eurydome", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("euanthe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("euporie", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("orthosie", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("sponde", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("kale", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("pasithee", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("hegemone", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("mneme", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("aoede", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("thelxinoe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("arche", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("kallichore", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("helike", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("carpo", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("eukelade", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("cyllene", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("kore", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("herse", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("dia", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("eirene", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("philophrosyne", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("eupheme", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("phoebe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("janus", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("epimetheus", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("helene", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("telesto", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("calypso", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("atlas", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("prometheus", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("pandora", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("pan", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("ymir", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("paaliaq", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("tarvos", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("ijiraq", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("suttungr", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("kiviuq", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("mundilfari", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("albiorix", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("skathi", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("erriapus", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("siarnaq", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("thrymr", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("narvi", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("methone", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("pallene", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("polydeuces", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("daphnis", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("aegir", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("bebhionn", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("bergelmir", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("bestla", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("farbauti", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("fenrir", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("fornjot", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("hati", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("hyrrokkin", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("kari", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("loge", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("skoll", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("surtur", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("anthe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("jarnsaxa", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("greip", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("tarqeq", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("aegaeon", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("puck", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("sycorax", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("portia", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("juliet", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("cressida", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("rosalind", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("belinda", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("desdemona", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("cordelia", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("ophelia", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("bianca", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("caliban", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("stephano", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("trinculo", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("francisco", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("margaret", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("ferdinand", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("perdita", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("mab", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("cupid", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("nereid", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("naiad", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("thalassa", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("despina", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("galatea", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("larissa", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("proteus", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("halimede", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("psamathe", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("sao", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("laomedeia", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("neso", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("hippocamp", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("nix", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("hydra", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("kerberos", BodyStyle { texture: None, color: [170, 166, 158] }),
+    ("styx", BodyStyle { texture: None, color: [170, 166, 158] }),
 ];
 
 pub fn body_style(id: &str) -> Option<BodyStyle> {
@@ -403,7 +403,7 @@ pub fn build_textured_globe_at(body_id: &str, camera: Camera, width: u32, height
     let mut rgba = vec![0_u8; (size * size * 4) as usize];
     let sun = Vec3::new(1.0, 0.2, 0.3).normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0));
     let seed = body.naif_id as u64;
-    let texture = style.texture.and_then(textures::texture_bytes).and_then(|bytes| image::load_from_memory(bytes).ok()).map(|image| image.to_rgba8());
+    let texture = style.texture.and_then(|name| textures::load_texture(name).ok());
     for y in 0..size {
         for x in 0..size {
             let nx = (x as f32 / size as f32) * 2.0 - 1.0;
@@ -489,6 +489,8 @@ pub struct Scene {
     pub images: Vec<SceneImage>,
     /// Human-readable status notes produced while building (e.g. unavailable ephemeris).
     pub notes: Vec<String>,
+    /// An external resource is being fetched and the view needs another frame.
+    pub resource_pending: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2130,91 +2132,6 @@ fn build_sun_scene(scenario: &Scenario, minutes: f64, camera: Camera, frame: Dis
     finish_astronomy_scene(scene, options, camera, width, height, scale)
 }
 
-/// Milky Way / deep-sky view. Uses assets/textures/milkyway.jpg when present; otherwise a
-/// deterministic procedural star field so the view still works offline.
-pub fn build_milky_way(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
-    let mut scene = Scene::default();
-    let tai = time_at(scenario, minutes);
-    let mut image_loaded = false;
-    static GALAXY: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> = std::sync::OnceLock::new();
-    if let Some((image_width, image_height, rgba)) = GALAXY
-        .get_or_init(|| {
-            let bytes = textures::texture_bytes("milkyway.jpg")?;
-            let image = image::load_from_memory(bytes).ok()?.to_rgba8();
-            let mut rgba = image;
-            // Deep-sky JPEGs are stored dark; lift them so the galaxy view reads on a monitor.
-            for pixel in rgba.pixels_mut() {
-                for channel in 0..3 {
-                    let value = f32::from(pixel[channel]) / 255.0;
-                    pixel[channel] = ((value.powf(0.78) * 1.55).clamp(0.0, 1.0) * 255.0) as u8;
-                }
-            }
-            Some((rgba.width(), rgba.height(), rgba.into_raw()))
-        })
-        .as_ref()
-    {
-        scene.images.push(SceneImage {
-            x: 0.0,
-            y: 0.0,
-            width: width as f32,
-            height: height as f32,
-            image_width: *image_width,
-            image_height: *image_height,
-            rgba: rgba.clone(),
-            background: true,
-        });
-        image_loaded = true;
-    }
-    if !image_loaded {
-        let mut rgba = vec![0_u8; (width * height * 4) as usize];
-        for y in 0..height {
-            for x in 0..width {
-                let nx = x as f32 / width.max(1) as f32;
-                let ny = y as f32 / height.max(1) as f32;
-                let band = (-((ny - 0.52 + 0.10 * (nx * 8.0).sin()).abs() * 13.0)).exp();
-                let texture = (hash01(0x51A7, (x / 3 + y * width / 3) as u64) * 26.0) as u8;
-                let index = ((y * width + x) * 4) as usize;
-                rgba[index] = (5 + texture + (band * 48.0) as u8).min(128);
-                rgba[index + 1] = (7 + texture + (band * 44.0) as u8).min(122);
-                rgba[index + 2] = (12 + texture + (band * 58.0) as u8).min(150);
-                rgba[index + 3] = 255;
-            }
-        }
-        scene.images.push(SceneImage {
-            x: 0.0,
-            y: 0.0,
-            width: width as f32,
-            height: height as f32,
-            image_width: width,
-            image_height: height,
-            rgba,
-            background: true,
-        });
-        scene.notes.push("procedural Milky Way preview used".to_string());
-    }
-    add_stars(&mut scene, Camera::default(), width, height);
-    if let Some(sun) = ephem_geocentric(BodyId::Sun, tai) {
-        if let Some(direction) = sun.normalized() {
-            let (x, y) = project_direction(direction, Camera::default(), width, height);
-            scene.points.push(Point { x, y, radius: 3.5, color: [255, 230, 150] });
-            scene.labels.push(Label { x, y, text: "Sun".to_string(), color: [255, 230, 150] });
-        }
-    }
-    // Galactic centre (Sgr A*), ICRS RA 266.4168 deg, Dec -29.0078 deg.
-    let ra = 266.4168_f64.to_radians();
-    let dec = -29.0078_f64.to_radians();
-    let centre = Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin());
-    let (gx, gy) = project_direction(centre, Camera::default(), width, height);
-    scene.points.push(Point { x: gx, y: gy, radius: 4.5, color: [255, 200, 120] });
-    scene.labels.push(Label { x: gx, y: gy, text: "Galactic centre".to_string(), color: [255, 210, 150] });
-    scene
-}
-
-/// Alias used by view pickers that name the deep-sky view explicitly.
-pub fn build_milky_way_view(scenario: &Scenario, minutes: f64, width: u32, height: u32) -> Scene {
-    build_milky_way(scenario, minutes, width, height)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn add_real_body_markers_earth(
     scene: &mut Scene,
@@ -2472,18 +2389,16 @@ pub fn map_position(lat: f64, lon: f64, width: u32, height: u32) -> (f32, f32) {
 }
 
 /// Equirectangular Earth background for the 2D map, decoded once.
-fn map_background(width: u32, height: u32) -> Option<SceneImage> {
-    static MAP_RGBA: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
-    let rgba = MAP_RGBA
-        .get_or_init(|| {
-            let bytes = textures::texture_bytes("assets/textures/earth.jpg")?;
-            let image = image::load_from_memory(bytes).ok()?.to_rgba8();
-            let resized = image::imageops::resize(&image, 1024, 512, image::imageops::FilterType::Triangle);
-            Some(resized.into_raw())
-        })
-        .as_ref()?;
+fn map_background(width: u32, height: u32) -> Result<SceneImage, textures::TextureError> {
+    static MAP_RGBA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    if MAP_RGBA.get().is_none() {
+        let image = textures::load_texture("earth.jpg")?;
+        let resized = image::imageops::resize(&image, 1024, 512, image::imageops::FilterType::Triangle);
+        let _ = MAP_RGBA.set(resized.into_raw());
+    }
+    let rgba = MAP_RGBA.get().ok_or_else(|| textures::TextureError::Unavailable("earth.jpg: map cache unavailable".into()))?;
     let (x, y, w, h) = map_viewport(width, height);
-    Some(SceneImage { x, y, width: w, height: h, image_width: 1024, image_height: 512, rgba: rgba.clone(), background: true })
+    Ok(SceneImage { x, y, width: w, height: h, image_width: 1024, image_height: 512, rgba: rgba.clone(), background: true })
 }
 
 pub fn build_map(
@@ -2508,8 +2423,14 @@ pub fn build_map_with_options(
     hosts: &universe::HostPositionResolver<'_>,
 ) -> Scene {
     let mut scene = Scene::default();
-    if let Some(background) = map_background(width, height) {
-        scene.images.push(background);
+    match map_background(width, height) {
+        Ok(background) => scene.images.push(background),
+        #[cfg(target_arch = "wasm32")]
+        Err(textures::TextureError::Pending(name)) => {
+            scene.resource_pending = true;
+            scene.notes.push(format!("Loading resource: {name}"));
+        }
+        Err(error) => scene.notes.push(error.to_string()),
     }
     let tai = time_at(scenario, minutes);
     let sun_ecef = match hosts(BodyId::Sun, minutes) {
@@ -3537,17 +3458,20 @@ mod tests {
     }
 
     #[test]
-    fn body_styles_cover_every_catalog_row_and_keep_legacy_keys() {
+    fn body_styles_reference_only_existing_external_textures() {
         assert_eq!(BODY_STYLES.len(), BODIES.len());
         for (id, style) in BODY_STYLES {
             let spec = BodyCatalog::get(id).unwrap_or_else(|| panic!("style id {id} has no physical row"));
             assert_eq!(spec.id, *id);
-            let texture = style.texture.unwrap_or_else(|| panic!("missing texture for {id}"));
-            assert_eq!(texture, format!("assets/textures/{id}.jpg"), "texture key changed for {id}");
+            if let Some(texture) = style.texture {
+                assert_eq!(texture, format!("{id}.jpg"), "texture key changed for {id}");
+                assert!(textures::NAMES.contains(&texture), "no external resource for {id}");
+            }
             assert!(style.color.iter().any(|channel| *channel > 0));
         }
         assert_eq!(body_style("earth").map(|style| style.color), Some([70, 120, 190]));
-        assert_eq!(body_style("titan").and_then(|style| style.texture), Some("assets/textures/titan.jpg"));
+        assert_eq!(body_style("titan").and_then(|style| style.texture), Some("titan.jpg"));
+        assert_eq!(body_style("styx").and_then(|style| style.texture), None);
         assert!(body_style("not-a-body").is_none());
     }
 
@@ -3606,14 +3530,6 @@ mod tests {
         assert!((after.0 - before.0 - 20.0).abs() < 0.001);
         assert!((after.1 - before.1 + 10.0).abs() < 0.001);
         assert!(solar_system_body_screen_position("unknown", &scenario, 0.0, camera, &options, 1000, 700).is_none());
-    }
-
-    #[test]
-    fn milky_way_background_and_sun() {
-        let scenario = Scenario::sample();
-        let scene = build_milky_way(&scenario, 0.0, 640, 360);
-        assert!(scene.images.iter().any(|image| image.background));
-        assert!(scene.labels.iter().any(|label| label.text == "Sun"));
     }
 
     fn multi_body_scenario() -> Scenario {

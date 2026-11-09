@@ -285,6 +285,11 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
+    "title": "External resources",
+    "path": "docs/en/resource-loading.md",
+    "summary": "Celestial textures are files separate from the executable. On native platforms, `STKCRAFT_ASSETS_DIR`, if set at runtime, selects its `textures/` subdirectory. Otherwise the application searches `asse"
+  },
+  {
     "title": "User standards library (Standards Library)",
     "path": "docs/en/standards-library.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
@@ -302,7 +307,7 @@
   {
     "title": "Fonts and unified format (typography-and-style)",
     "path": "docs/en/typography-and-style.md",
-    "summary": "STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from `storytold/craft-fonts` as an optional build input, font files are not committed; icons are drawn in code; col"
+    "summary": "STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from the system or `storytold/craft-fonts` as optional runtime input, font files are not committed; icons are drawn"
   },
   {
     "title": "UI parity: STKCraft vs Ansys STK 13.1.0",
@@ -515,6 +520,11 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
+    "title": "外部资源加载",
+    "path": "docs/resource-loading.md",
+    "summary": "天体贴图是可执行文件旁的独立文件。原生程序先查找运行时环境变量 `STKCRAFT_ASSETS_DIR` 指向目录下的 `textures/`；未设置时查找程序旁的 `assets/textures/`、macOS 应用资源目录，或开发目录中的 `crates/render/assets/textures/`。显式指定的目录无效时报告错误，不静默改用其他目录。程序不自动下载资源。"
+  },
+  {
     "title": "STKCraft 版本规划（roadmap）",
     "path": "docs/roadmap.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
@@ -528,6 +538,11 @@
     "title": "ArtCraft 套件集成（suite-integration）",
     "path": "docs/suite-integration.md",
     "summary": "STKCraft 是 **ArtCraft / Craft App Suite** 的成员：它向 ArtCraft Launcher 注册自己（catalog、桌面入口、文件类型），只读发现本机已安装的其它 Craft 应用，并在用户显式触发时与它们协作。套件是**邻居，不是依赖**——STKCraft 不编译、不复制其它应用的代码，不自动安装、不自动启动、不后台传递数据。V0.1.0 只做**注"
+  },
+  {
+    "title": "External resource migration plan",
+    "path": "docs/superpowers/plans/2026-11-09-external-resources.md",
+    "summary": "**Goal:** Keep large visual resources outside the executable while preserving a single, explicit resource contract for native and web builds."
   },
   {
     "title": "P1 mission-state service implementation plan",
@@ -547,7 +562,7 @@
   {
     "title": "字体与统一格式（typography-and-style）",
     "path": "docs/typography-and-style.md",
-    "summary": "STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自 `storytold/craft-fonts` 的可选构建输入，字体文件不入库；图标由代码绘制；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字体接入与格式统一计入 M16（3"
+    "summary": "STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自系统或 `storytold/craft-fonts` 的可选运行时输入，字体文件不入库；图标由代码绘制；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字体接入与格式统一计入 M"
   },
   {
     "title": "UI parity: STKCraft vs Ansys STK 13.1.0",

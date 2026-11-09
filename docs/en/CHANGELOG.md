@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.16] - 2026-11-09
+
+### Changes
+
+- Load celestial textures from external resources; native packages stage textures and attribution separately. Web loads same-origin files asynchronously with loading/error states.
+- Read optional craft-fonts externally at runtime instead of embedding them during compilation; retain system and UI framework basic font fallbacks.
+- Remove unavailable texture references and the old procedural galaxy overview; report missing surface textures explicitly.
+
+### Validation
+
+- Render tests cover resource names, missing, invalid and oversized images and all declared textures; font tests cover valid, invalid and escaping paths.
+- `cargo xtask ci` passed, including clippy, tests, WASM, asset and documentation checks. A Windows local package rendered using external resources and reported missing resources.
+- The Windows app decreased from 22.10 MiB to 20.95 MiB and CLI from 15.05 MiB to 13.80 MiB; 33 external textures total 1.22 MiB. These are local default release builds and other platforms may differ.
+
+### Limitations
+
+- Browser runtime loading is not yet verified; Web does not yet load external craft-fonts and retains the framework's basic fonts. Some moon textures are illustrative rather than observed and need replacement with reliable data. The user's galaxy image is not automatically packaged.
+
 ## [0.1.15] - 2026-11-09
 
 ### Changes

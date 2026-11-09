@@ -237,7 +237,7 @@ licence allowlist and ADR review. Libraries relevant to V0.1.0:
 | `craft-i18n` | Translation catalogue and fallback | `ui-egui` | Planned |
 | `craft-atomic` | Crash-safe atomic writes | Project saving, export | V0.1.0 target |
 | `craft-dialogs` | Non-blocking native file/message dialogs | UI file open/save | V0.1.0 target |
-| `craft-fonts-build` | `CRAFT_FONTS_DIR` font embedding | UI build script | V0.1.0 target (see [typography-and-style.md](../typography-and-style.md)) |
+| `craft-fonts` | `CRAFT_FONTS_DIR` runtime external font loading | Native UI | Partially implemented (see [typography-and-style.md](../typography-and-style.md)) |
 | `craft-platform` | Platform appearance/download attribution | UI/automation | V0.2.0 evaluation |
 | `craft-settings` | Settings storage and migration | Application settings | V0.2.0 evaluation |
 

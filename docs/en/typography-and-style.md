@@ -2,16 +2,15 @@
 
 # Fonts and unified format (typography-and-style)
 
-STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from `storytold/craft-fonts` as an optional build input, font files are not committed; icons are drawn in code; colours and type sizes come only from `theme::Tokens`; documents share a unified status line, heading hierarchy, tables, code fences and revision history; code uses unified rustfmt/clippy configuration. V0.1.0 font integration and format unification are in M16 (30–50 agent-hours), with L12 fonts 8–12 and L13 format checks 3–5; V0.1.0 remaining **1,260–1,950 agent-hours**, full parity remaining **3,840–5,890** ([gaps.md](gaps.md)). Font rendering, type sizes and contrast figures here are `target` or `estimated`, none measured.
+STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from the system or `storytold/craft-fonts` as optional runtime input, font files are not committed; icons are drawn in code; colours and type sizes come only from `theme::Tokens`; documents share a unified status line, heading hierarchy, tables, code fences and revision history; code uses unified rustfmt/clippy configuration. V0.1.0 font integration and format unification are in M16 (30–50 agent-hours), with L12 fonts 8–12 and L13 format checks 3–5; V0.1.0 remaining **1,260–1,950 agent-hours**, full parity remaining **3,840–5,890** ([gaps.md](gaps.md)). Font rendering, type sizes and contrast figures here are `target` or `estimated`, none measured.
 
 Related: layers and UI shell in [architecture.md](architecture.md); document language and English mirror in [documentation.md](../documentation.md); versioning, release notes and naming in [versioning-and-changelog.md](../versioning-and-changelog.md); UI acceptance in [ui-parity.md](ui-parity.md); localization rules in [localization-parity.md](localization-parity.md); suite brand colours and icons in [suite-integration.md](suite-integration.md).
 
 ## Font source and licensing
 
 - **The only source is `storytold/craft-fonts`.** Font files, `OFL.txt` and manifests live in that repository; the STKCraft repository **contains no font files**, and `cargo xtask assets` rejects stray `.ttf`/`.otf`/`.woff2`.
-- **Licence is OFL-1.1.** Fonts may be embedded and redistributed, but each embedded font's licence text must ship with the artifact; Reserved Font Names may not be used for modified versions. Font licences are recorded in [ATTRIBUTION.md](../../ATTRIBUTION.md) and the release package's `licenses/`; the code itself remains MIT OR Apache-2.0.
-- **Not a Cargo dependency.** Do not reference craft-fonts via `[dependencies]` or a git dependency (Cargo resolves dependencies for all builds, breaking offline/mirror builds); use only the build-time environment variable `CRAFT_FONTS_DIR`.
-- **Optional input.** Without `CRAFT_FONTS_DIR` the app must build, test and run; when set, fonts listed in the manifest are embedded. Release builds check out a pinned craft-fonts commit and set `CRAFT_FONTS_REQUIRED=1` to avoid "quietly missing fonts".
+- **Licence is OFL-1.1.** When fonts are redistributed separately, ship their respective licences and provenance. This repository contains no such font files.
+- **Runtime input.** Set `CRAFT_FONTS_DIR` to the craft-fonts root when running the native application. The manifest and files are read from disk, not embedded at build time. Without it the system and the UI framework's basic fonts provide fallback.
 
 ### Manifest format (8 fields)
 
@@ -25,19 +24,12 @@ Related: layers and UI shell in [architecture.md](architecture.md); document lan
 | 4 | `scripts` | ISO 15924 script tags, comma-separated (e.g. `Hans,Latn`, `Jpan`) |
 | 5 | `licence` | SPDX licence; fonts use `OFL-1.1` |
 | 6 | `licenceFile` | licence file path relative to the repository root |
-| 7 | `sha256` | font-file SHA-256, verified at build time |
+| 7 | `sha256` | font-file SHA-256 (not yet verified by the runtime loader) |
 | 8 | `source` | upstream source URL at the pinned commit |
 
-The default manifest covers Japanese, Korean, Hebrew, Devanagari and UI-symbol fallbacks; Simplified Chinese entries are a **native-only** optional input (e.g. LXGW WenKai Lite), not in the default set, not in `FONTS`/`embed`, and not in any wasm allowlist. Font coverage falls back per character and does not promise unified Chinese typography, nor does it mean static UI labels become Chinese.
+The native loader reads the default manifest and Inter Regular/Bold from the optional Latin manifest. Other supplemental manifests and hash validation are not yet implemented. Font paths, formats, counts and sizes are bounded; loading errors appear in About and system fonts remain available. Web currently uses the UI framework's basic embedded fonts; external craft-fonts and Chinese coverage are not yet verified there.
 
-### Build integration and fallback
-
-- `build.rs` reads `CRAFT_FONTS_DIR` (must be an **absolute path**) → parses the manifest → verifies SHA-256 → generates the embedding table; with `CRAFT_FONTS_REQUIRED=1`, missing directory/manifest/file or hash mismatch fails the build; otherwise it emits `cargo::warning` and continues.
-- The embedding table always exists (empty when not enabled); calling code must run with an empty table; do not turn "no fonts" into a compile error via `cfg`.
-- **System fallback.** When fonts are not embedded or lack glyphs, fall back to the system font stack; fallback failure must produce a readable hint (missing glyph/box), never silently blank. Chinese UI on native platforms prefers the craft-fonts Simplified Chinese optional rows, then system CJK fonts; WASM loads no system fonts and embeds no large CJK fonts, so Chinese on Web degrades to English or a missing-glyph hint (`target`, pending measurement).
-- **The WASM allowlist must be explicit.** Do not embed the whole manifest or Noto CJK in Web builds; each consumer lists a family/style allowlist and the build script verifies required entries (missing entries fail with `CRAFT_FONTS_REQUIRED=1`).
-- **Release.** The release workflow checks out the pinned craft-fonts commit, sets `CRAFT_FONTS_DIR` and `CRAFT_FONTS_REQUIRED=1`, copies each embedded font's `OFL.txt` into the release package's licence directory, and writes the manifest hash and commit into release notes.
-- **CJK strategy.** Native: optional Simplified Chinese rows + system CJK fallback; missing fonts show "Chinese font not installed", not boxes as the default experience. Web: embedded fonts only, explicitly no Chinese typography promise; if support is added later, evaluate size/licence separately, not promised in V0.1.0.
+See [resource loading](resource-loading.md) for resource paths.
 
 ## Type sizes, line heights and weights
 
@@ -113,7 +105,7 @@ All formal documents under `docs/` follow one shape:
 - **Never disable safety rules.** Every production crate root keeps `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]` and `unsafe_code = "forbid"`; never delete lints for format checks.
 - **WASM.** `cargo xtask wasm` must pass; do not use clock APIs that trap on wasm (use the platform abstraction layer); file/process/OS code uses `cfg(not(target_arch = "wasm32"))`.
 - **Naming and commands.** Command ids are dotted lowercase (`scenario.new`, `propagate.compute`); crate names lowercase-hyphenated; public APIs have doc comments; comments explain "why", not "what".
-- **Generated artifacts.** The mathlib catalogue, skills, knowledge pack and font embedding table are generated; hand edits are rejected by gates; do not commit a hand-written CHANGELOG.md; release notes are generated from merged PRs plus parity delta (see [versioning-and-changelog.md](../versioning-and-changelog.md)).
+- **Generated artifacts.** The mathlib catalogue, skills and knowledge pack are generated; gates reject hand edits. Maintain the bilingual changelog for each internal iteration; formal release notes follow the version policy (see [versioning-and-changelog.md](../versioning-and-changelog.md)).
 - **CI.** `cargo xtask ci` runs fmt, clippy, tests, assets, layers, wasm, parity; documentation checks (`cargo xtask docs`) and format checks (`cargo xtask style --check`, `target`) are wired before V0.1.0.
 
 ## Checks and acceptance
@@ -131,7 +123,7 @@ All formal documents under `docs/` follow one shape:
 | FMT-09 | contrast and theme-token checks (UI screenshots/automation) | manual review before release |
 | FMT-10 | all icons code-drawn, no third-party icon assets | blocks merge |
 
-**Acceptance (V0.1.0, target):** builds and runs without fonts, UI readable; with craft-fonts, Chinese/English render per manifest and missing glyphs produce hints; all colours/sizes come from tokens; documentation format checks have 0 failures; release build sets `CRAFT_FONTS_REQUIRED=1` and ships font licences; screenshots and exports have no font-induced layout errors (verified on Windows/macOS/Linux; Web records degradation).
+**Acceptance (V0.1.0, target):** builds and runs without fonts, UI readable; with craft-fonts, Chinese/English render per manifest and missing glyphs produce hints; all colours/sizes come from tokens; documentation format checks have 0 failures; separately distributed fonts include their licences; screenshots and exports have no font-induced layout errors (verified on Windows/macOS/Linux; Web records degradation).
 
 ## Relationships with other documents
 

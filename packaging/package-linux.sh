@@ -51,9 +51,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -f "$REPO_ROOT/Cargo.toml" ]] || fail "Cargo.toml not found under $REPO_ROOT"
-for name in LICENSE-APACHE LICENSE-MIT NOTICE README.md; do
+for name in LICENSE-APACHE LICENSE-MIT NOTICE README.md ATTRIBUTION.md; do
     [[ -f "$REPO_ROOT/$name" ]] || fail "missing repository file: $name"
 done
+[[ -d "$REPO_ROOT/crates/render/assets/textures" ]] || fail "missing external texture directory"
 
 VERSION=$(awk '
     /^\[workspace.package\]/ { in_pkg = 1; next }
@@ -111,6 +112,7 @@ if [[ $DRY_RUN -eq 1 ]]; then
     echo "would build: $BUILD_PLAN"
     echo "would read:  $RELEASE_DIR/stkcraft"
     echo "would read:  $RELEASE_DIR/stkcraft-cli"
+    echo "would stage external textures: $REPO_ROOT/crates/render/assets/textures"
     echo "would stage: $STAGE_DIR"
     echo "would write: $TARBALL"
     echo "dry run: no files were built or written"
@@ -145,9 +147,11 @@ mkdir -p "$STAGE_DIR"
 cp "$RELEASE_DIR/stkcraft" "$STAGE_DIR/stkcraft"
 cp "$RELEASE_DIR/stkcraft-cli" "$STAGE_DIR/stkcraft-cli"
 chmod 755 "$STAGE_DIR/stkcraft" "$STAGE_DIR/stkcraft-cli"
-for name in LICENSE-APACHE LICENSE-MIT NOTICE README.md; do
+for name in LICENSE-APACHE LICENSE-MIT NOTICE README.md ATTRIBUTION.md; do
     cp "$REPO_ROOT/$name" "$STAGE_DIR/$name"
 done
+mkdir -p "$STAGE_DIR/assets/textures"
+cp "$REPO_ROOT"/crates/render/assets/textures/*.jpg "$STAGE_DIR/assets/textures/"
 
 cat > "$STAGE_DIR/BUILD-INFO.txt" <<EOF
 STKCraft $VERSION

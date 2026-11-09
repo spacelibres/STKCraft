@@ -345,7 +345,7 @@ UI/UX 占 10% 权重，V0.1.0 目标 23%：界面地基、资料库/AI 面板、
 | L9 | 资料库/AI 界面字符串与中文术语未定义（索引、引用、consent、降级提示） | 新面板的中文文案缺失 | [localization-parity.md](localization-parity.md)、[ai.md](ai.md)；V0.1.0 | 2–4 | V0.1.0 | open |
 | L10 | 无英文正式文档（全量翻译 + 人工审校；中文工作文档给 owner，提交/发布必须有英文版 docs/en/ 镜像） | 对外提交/发布不可用；审阅者无法阅读 | [documentation.md](documentation.md)；V0.1.0 | 70–110 | V0.1.0 | open |
 | L11 | 无中英双文档一致性 CI 门禁（状态行/修订历史/表格/链接两套齐全；机器翻译不得直接发布） | 两种语言会漂移；英文版可能漏内容 | [documentation.md](documentation.md)；V0.1.0 | 11–17 | V0.1.0 | open |
-| L12 | 无字体接入（craft-fonts 的 manifest/OFL、CRAFT_FONTS_DIR 可选构建输入、无字体入库、系统回退、CJK 策略） | 中英文排版不可控；字体许可风险 | [typography-and-style.md](typography-and-style.md)、[ATTRIBUTION.md](../ATTRIBUTION.md)；V0.1.0 | 8–12 | V0.1.0 | open |
+| L12 | 无字体接入（craft-fonts 的 manifest/OFL、CRAFT_FONTS_DIR 可选运行时输入、无字体入库、系统回退、CJK 策略） | 中英文排版不可控；字体许可风险 | [typography-and-style.md](typography-and-style.md)、[ATTRIBUTION.md](../ATTRIBUTION.md)；V0.1.0 | 8–12 | V0.1.0 | open |
 | L13 | 无统一格式检查（rustfmt max_width=150/use_small_heuristics=Max、clippy、状态行/标题/表格/代码围栏/命名） | 文档与代码风格不一致；评审成本高 | [typography-and-style.md](typography-and-style.md)；V0.1.0 | 3–5 | V0.1.0 | open |
 | L3 | 中英双语未覆盖全部界面（核心路径见 L2；非核心按版本补齐，V1.0.0 达 100%） | 中文用户仍是二等公民 | [localization-parity.md](localization-parity.md)；V0.2.0 | 15–25 | V0.2.0 | planned |
 | L6 | 无术语表与单位/区域格式规范（小数逗号、千分位、日期顺序） | 不同区域显示不一致 | [localization-parity.md](localization-parity.md)；V0.2.0 | 8–14 | V0.2.0 | planned |

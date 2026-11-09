@@ -89,7 +89,7 @@ Artifact naming is `<app>-<version>-<platform>-<arch>.<ext>`, written to `dist/r
 - Each Release has one `SHA256SUMS.txt` covering release artifacts only, not source, test corpora, standards library or kernels. Verify with `sha256sum -c SHA256SUMS.txt` on Linux/macOS, `Get-FileHash` or `certutil -hashfile` on Windows; put the command in the release notes' Signing section.
 - `SHA256SUMS.txt` is a Release asset, not placed inside installers (that would create checksum self-reference).
 - Signing status is stated per platform: macOS Developer ID signing, notarization and staple; Windows Azure Trusted Signing or owner-provided certificate; Linux/FreeBSD/Web are not code-signed and rely on SHA256 + HTTPS. **Unsigned Windows/macOS packages must not be released**; builds with missing signatures are clearly marked in release notes.
-- Artifact contents: program, runtime resources, licences and notices only; no CCSDS PDFs, SPICE kernel binaries, user data/index, model weights or API keys; the repository holds no font files, fonts are embedded at build time via `CRAFT_FONTS_DIR`, and licences are copied with the package.
+- Artifact contents: program, runtime resources, licences and notices only; no CCSDS PDFs, SPICE kernel binaries, user data/index, model weights or API keys; the repository holds no font files, fonts are read externally at runtime via `CRAFT_FONTS_DIR`, and licences are copied with the package.
 - Reproducibility record: tag commit, Rust toolchain version, `Cargo.lock` hash, font manifest hash and craft-fonts commit go into release notes; the binary can print the same commit at startup.
 
 ## App identity, WiX UpgradeCode and file-type registration

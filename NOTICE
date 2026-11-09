@@ -22,8 +22,8 @@ domain imagery and star catalogs are recorded per file in ATTRIBUTION.md.
 
 Fonts and the ArtCraft suite
 
-STKCraft bundles no font files. The optional `storytold/craft-fonts` checkout (`CRAFT_FONTS_DIR`)
-is an OFL-1.1 build input; when used, its per-font authors, sources and licences are recorded in
+The optional craft-fonts files are not bundled. The UI framework includes basic fallback fonts. The optional `storytold/craft-fonts` checkout (`CRAFT_FONTS_DIR`)
+is an OFL-1.1 optional runtime input; when used, its per-font authors, sources and licences are recorded in
 that repository's ATTRIBUTION.md. Without it the app uses system fonts.
 
 STKCraft is an independent project. ArtCraft, the Craft App Suite, ArtCraft Launcher and the Craft

@@ -522,7 +522,7 @@ GPU id pass：把对象 id 编码到离屏附件，读回单像素；无 GPU 时
 - **默认程序化。** 地球、星空、图标、网格、字体以外的所有视觉资产默认由代码生成；地球纹理与星表只在许可明确时打包。
 - **许可。** 只接受公有领域、CC0、CC-BY（需 ATTRIBUTION 行）或明确许可的数据；每条资产在 [ATTRIBUTION.md](../ATTRIBUTION.md) 有作者、来源、许可三列。禁止 Ansys/AGI/ESA/NASA 品牌资源、STK 图标、STK 纹理、STK 场景样例。
 - **图标。** 全部在 `ui-egui` 与 `render` 中代码绘制，不引入图标字体或第三方图标包。
-- **字体。** 来自 `storytold/craft-fonts` 的可选构建输入，不入库；缺字体时回退系统字体，界面仍可用。
+- **字体。** 来自 `storytold/craft-fonts` 的可选运行时输入，不入库；缺字体时回退系统字体，界面仍可用。
 
 ### 无头渲染
 
@@ -762,7 +762,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 - **版本唯一来源。** workspace 根 Cargo.toml 的 `[workspace.package] version` 是唯一版本来源；`cargo xtask version` 打印，`cargo xtask version set X.Y.Z[-pre]` 修改；About、`--version`、release 构建都读它。发布流程：main 升版本 → push 到 release 分支 → CI 构建全平台签名产物 → 创建/更新 draft GitHub Release（名如 `STKCraft v<version>`，RC 用 `X.Y.Z-rc.N`），维护者 publish。
 - **变更记录。** 每个内部迭代维护 CHANGELOG.md；release notes 由合并的 PR 生成并附 `git diff v<prev> v<this> -- docs/parity-checklist.md` 的 parity delta；进度日志用 `docs/progress.d/` 片段（RFC-0017）。禁止手写或机器直译发布说明。
 - **产物与标识。** 产物命名 `<app>-<version>-<platform>-<arch>.<ext>` + `SHA256SUMS.txt`；app id 按 ArtCraft 规则为 `ai.storyteller.<app>`（STKCraft 的最终 id 以 [versioning-and-changelog.md](versioning-and-changelog.md) 为准），套件 bundle 为 `io.stkcraft.app`；文件类型在 Info.plist/WiX/MIME 注册。
-- **字体。** 来自 `storytold/craft-fonts` 的可选构建输入 `CRAFT_FONTS_DIR`，不是 Cargo 依赖；manifest 记录 family/style/file/scripts/licence/SHA-256/pinned source，许可 OFL-1.1；本仓库不放字体文件，无字体时回退系统字体；CJK 由可选简体中文 manifest 提供。
+- **字体。** 来自 `storytold/craft-fonts` 的可选运行时输入 `CRAFT_FONTS_DIR`，不是 Cargo 依赖；manifest 记录 family/style/file/scripts/licence/SHA-256/pinned source，许可 OFL-1.1；本仓库不放字体文件，无字体时回退系统字体；CJK 由可选简体中文 manifest 提供。
 - **统一格式与代码风格。** 文档用统一状态行、Revision history、量化表格与相对链接；代码格式 `rustfmt max_width=150`、`use_small_heuristics=Max`，clippy 在测试中允许 unwrap、WASM 上禁用会 trap 的时钟 API。细节见 [documentation.md](documentation.md) 与 [typography-and-style.md](typography-and-style.md)。
 ## 形式化层（Lean 4 / mathlib4，M17）
 

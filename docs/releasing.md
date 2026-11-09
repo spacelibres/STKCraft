@@ -145,7 +145,7 @@ mathlib 是公共库，knowledge/skills 是系统自描述数据，二者都随�
 发布包与发布门还必须覆盖文档、字体与套件身份：
 
 - **英文正式文档**：中文是工作语言，英文是发布语言；`docs/en/` 镜像正式文档，人工审校，术语与中文一致。CI 检查中英两套齐全、状态行与修订历史同步、无缺页与死链；机器翻译只是草稿，不得直接发布。发布说明与安装包内的文档链接指向英文正式文档，中文文档随仓库提供。
-- **字体取自 craft-fonts**：`storytold/craft-fonts` 是可选构建输入（`CRAFT_FONTS_DIR`），不是 Cargo 依赖；仓库不放字体文件。发布构建记录 manifest（family/style/scripts/licence/SHA-256）并随包附 OFL-1.1 许可；无字体时回退系统字体，不因缺字体失败或崩溃。字体与许可同时记入 [ATTRIBUTION.md](../ATTRIBUTION.md) 与 [NOTICE](../NOTICE)。
+- **字体取自 craft-fonts**：`storytold/craft-fonts` 是可选运行时输入（`CRAFT_FONTS_DIR`），不是 Cargo 依赖；仓库不放字体文件。独立分发字体时记录来源并随资源附对应 OFL-1.1 许可；无字体时回退系统字体，不因缺字体失败或崩溃。字体与许可同时记入 [ATTRIBUTION.md](../ATTRIBUTION.md) 与 [NOTICE](../NOTICE)。
 - **套件注册**：STKCraft 作为 ArtCraft 套件社区成员注册：launcher catalog 条目（id/显示名/tagline/品牌色/repo/bundle `io.stkcraft.app`）、桌面入口、文件类型（`.stkcraft`、TLE、OEM、`.sc`；"打开方式"提供，不抢占默认）。V0.1.0 只做只读发现与注册，跨应用 Launch{app,args}/互调留 V0.2；只允许用户显式启动，不自动安装、不自动运行、不在无同意时把数据发给其他 app。桌面入口、MIME、AppStream metainfo、Info.plist 与 WiX 注册片段见 `packaging/`（未接线，不签名）；安装路径、校验命令与 M16 接线步骤见[桌面、文件类型与 AppStream 片段](#桌面文件类型与-appstream-片段packaginglinuxpackagingmacospackagingwindows)；发布前用 launcher 的 catalog/注册检查验证。
 - **版本兼容**：launcher catalog 与各 app 的版本兼容声明随发布更新；bundle id 固定为 `io.stkcraft.app`；WiX UpgradeCode 与文件类型注册保持稳定。
 

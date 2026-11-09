@@ -1,41 +1,285 @@
-//! Embedded texture assets (downscaled public/procedural maps). Generated from assets/textures.
+//! External, bounded celestial texture resources. Image bytes are never embedded.
 
-pub fn texture_bytes(name: &str) -> Option<&'static [u8]> {
-    let name = name.rsplit('/').next().unwrap_or(name);
-    match name {
-        "ariel.jpg" => Some(include_bytes!("../assets/textures/ariel.jpg")),
-        "callisto.jpg" => Some(include_bytes!("../assets/textures/callisto.jpg")),
-        "charon.jpg" => Some(include_bytes!("../assets/textures/charon.jpg")),
-        "deimos.jpg" => Some(include_bytes!("../assets/textures/deimos.jpg")),
-        "dione.jpg" => Some(include_bytes!("../assets/textures/dione.jpg")),
-        "earth.jpg" => Some(include_bytes!("../assets/textures/earth.jpg")),
-        "enceladus.jpg" => Some(include_bytes!("../assets/textures/enceladus.jpg")),
-        "europa.jpg" => Some(include_bytes!("../assets/textures/europa.jpg")),
-        "ganymede.jpg" => Some(include_bytes!("../assets/textures/ganymede.jpg")),
-        "hyperion.jpg" => Some(include_bytes!("../assets/textures/hyperion.jpg")),
-        "iapetus.jpg" => Some(include_bytes!("../assets/textures/iapetus.jpg")),
-        "io.jpg" => Some(include_bytes!("../assets/textures/io.jpg")),
-        "jupiter.jpg" => Some(include_bytes!("../assets/textures/jupiter.jpg")),
-        "mars.jpg" => Some(include_bytes!("../assets/textures/mars.jpg")),
-        "mercury.jpg" => Some(include_bytes!("../assets/textures/mercury.jpg")),
-        "milkyway.jpg" => Some(include_bytes!("../assets/textures/milkyway.jpg")),
-        "mimas.jpg" => Some(include_bytes!("../assets/textures/mimas.jpg")),
-        "miranda.jpg" => Some(include_bytes!("../assets/textures/miranda.jpg")),
-        "moon.jpg" => Some(include_bytes!("../assets/textures/moon.jpg")),
-        "neptune.jpg" => Some(include_bytes!("../assets/textures/neptune.jpg")),
-        "oberon.jpg" => Some(include_bytes!("../assets/textures/oberon.jpg")),
-        "phobos.jpg" => Some(include_bytes!("../assets/textures/phobos.jpg")),
-        "pluto.jpg" => Some(include_bytes!("../assets/textures/pluto.jpg")),
-        "rhea.jpg" => Some(include_bytes!("../assets/textures/rhea.jpg")),
-        "saturn.jpg" => Some(include_bytes!("../assets/textures/saturn.jpg")),
-        "sun.jpg" => Some(include_bytes!("../assets/textures/sun.jpg")),
-        "tethys.jpg" => Some(include_bytes!("../assets/textures/tethys.jpg")),
-        "titan.jpg" => Some(include_bytes!("../assets/textures/titan.jpg")),
-        "titania.jpg" => Some(include_bytes!("../assets/textures/titania.jpg")),
-        "triton.jpg" => Some(include_bytes!("../assets/textures/triton.jpg")),
-        "umbriel.jpg" => Some(include_bytes!("../assets/textures/umbriel.jpg")),
-        "uranus.jpg" => Some(include_bytes!("../assets/textures/uranus.jpg")),
-        "venus.jpg" => Some(include_bytes!("../assets/textures/venus.jpg")),
-        _ => None,
+use std::io::Cursor;
+use thiserror::Error;
+
+pub const MAX_RESOURCE_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const NAMES: &[&str] = &[
+    "ariel.jpg",
+    "callisto.jpg",
+    "charon.jpg",
+    "deimos.jpg",
+    "dione.jpg",
+    "earth.jpg",
+    "enceladus.jpg",
+    "europa.jpg",
+    "ganymede.jpg",
+    "hyperion.jpg",
+    "iapetus.jpg",
+    "io.jpg",
+    "jupiter.jpg",
+    "mars.jpg",
+    "mercury.jpg",
+    "milkyway.jpg",
+    "mimas.jpg",
+    "miranda.jpg",
+    "moon.jpg",
+    "neptune.jpg",
+    "oberon.jpg",
+    "phobos.jpg",
+    "pluto.jpg",
+    "rhea.jpg",
+    "saturn.jpg",
+    "sun.jpg",
+    "tethys.jpg",
+    "titan.jpg",
+    "titania.jpg",
+    "triton.jpg",
+    "umbriel.jpg",
+    "uranus.jpg",
+    "venus.jpg",
+];
+
+#[derive(Debug, Error)]
+pub enum TextureError {
+    #[error("unknown texture resource: {0}")]
+    InvalidName(String),
+    #[error("texture resource unavailable: {0}")]
+    Unavailable(String),
+    #[cfg(target_arch = "wasm32")]
+    #[error("texture resource is loading: {0}")]
+    Pending(String),
+    #[error("texture resource exceeds 16 MiB: {0}")]
+    TooLarge(String),
+    #[error("texture resource is invalid: {0}")]
+    InvalidImage(String),
+}
+
+fn validate_name(name: &str) -> Result<(), TextureError> {
+    if NAMES.contains(&name) { Ok(()) } else { Err(TextureError::InvalidName(name.to_string())) }
+}
+
+fn decode_image(name: &str, bytes: &[u8]) -> Result<image::RgbaImage, TextureError> {
+    if bytes.len() as u64 > MAX_RESOURCE_BYTES {
+        return Err(TextureError::TooLarge(name.to_string()));
+    }
+    let mut reader =
+        image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|error| TextureError::InvalidImage(format!("{name}: {error}")))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().map(|image| image.to_rgba8()).map_err(|error| TextureError::InvalidImage(format!("{name}: {error}")))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_from_directory(root: &std::path::Path, name: &str) -> Result<image::RgbaImage, TextureError> {
+    use std::io::Read;
+    validate_name(name)?;
+    let path = root.join(name);
+    let file = std::fs::File::open(&path).map_err(|error| TextureError::Unavailable(format!("{}: {error}", path.display())))?;
+    let metadata = file.metadata().map_err(|error| TextureError::Unavailable(format!("{}: {error}", path.display())))?;
+    if !metadata.is_file() {
+        return Err(TextureError::Unavailable(format!("{} is not a file", path.display())));
+    }
+    if metadata.len() > MAX_RESOURCE_BYTES {
+        return Err(TextureError::TooLarge(name.to_string()));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RESOURCE_BYTES + 1).read_to_end(&mut bytes).map_err(|error| TextureError::Unavailable(format!("{}: {error}", path.display())))?;
+    decode_image(name, &bytes)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_texture(name: &str) -> Result<image::RgbaImage, TextureError> {
+    validate_name(name)?;
+    if let Some(dir) = std::env::var_os("STKCRAFT_ASSETS_DIR") {
+        return load_from_directory(&std::path::PathBuf::from(dir).join("textures"), name);
+    }
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("assets/textures"));
+            candidates.push(dir.join("../Resources/assets/textures"));
+        }
+        // Development executables live under target/{profile} or target/{profile}/deps.
+        // Discover the checkout structurally rather than embedding a build-machine path.
+        for ancestor in exe.ancestors().skip(1).take(6) {
+            if ancestor.join("Cargo.toml").is_file() {
+                candidates.push(ancestor.join("crates/render/assets/textures"));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("assets/textures"));
+        candidates.push(cwd.join("crates/render/assets/textures"));
+    }
+    for root in candidates {
+        if root.join(name).is_file() {
+            return load_from_directory(&root, name);
+        }
+    }
+    Err(TextureError::Unavailable(format!("{name}: configure STKCRAFT_ASSETS_DIR or install assets/textures beside the application")))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_texture(name: &str) -> Result<image::RgbaImage, TextureError> {
+    validate_name(name)?;
+    web::load(name, format!("assets/textures/{name}"))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_web_galaxy() -> Result<image::RgbaImage, TextureError> {
+    web::load("milky_way.png", "assets/milky_way.png".to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::{JsFuture, spawn_local};
+
+    const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_CHUNKS: usize = 16_384;
+    const MAX_PENDING: usize = 4;
+    enum State {
+        Loading,
+        Ready(Vec<u8>),
+        Failed(String),
+    }
+    thread_local! { static CACHE: RefCell<HashMap<String, State>> = RefCell::new(HashMap::new()); }
+
+    pub fn load(name: &str, url: String) -> Result<image::RgbaImage, TextureError> {
+        let cached = CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            match cache.get(name) {
+                Some(State::Loading) => Some(Err(TextureError::Pending(name.to_string()))),
+                Some(State::Ready(bytes)) => Some(decode_image(name, bytes)),
+                Some(State::Failed(error)) => Some(Err(TextureError::Unavailable(format!("{name}: {error}")))),
+                None => {
+                    if cache.values().filter(|state| matches!(state, State::Loading)).count() >= MAX_PENDING {
+                        return Some(Err(TextureError::Pending(name.to_string())));
+                    }
+                    cache.insert(name.to_string(), State::Loading);
+                    None
+                }
+            }
+        });
+        if let Some(result) = cached {
+            return result;
+        }
+        let key = name.to_string();
+        spawn_local(async move {
+            let result = fetch(&url).await;
+            CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                let used: usize = cache
+                    .values()
+                    .filter_map(|state| match state {
+                        State::Ready(bytes) => Some(bytes.len()),
+                        _ => None,
+                    })
+                    .sum();
+                let state = match result {
+                    Ok(bytes) if used.saturating_add(bytes.len()) <= MAX_CACHE_BYTES => State::Ready(bytes),
+                    Ok(_) => State::Failed("resource cache limit exceeded".into()),
+                    Err(error) => State::Failed(error),
+                };
+                cache.insert(key, state);
+            });
+        });
+        Err(TextureError::Pending(name.to_string()))
+    }
+
+    async fn fetch(url: &str) -> Result<Vec<u8>, String> {
+        let window = web_sys::window().ok_or_else(|| "browser window unavailable".to_string())?;
+        let init = web_sys::RequestInit::new();
+        init.set_mode(web_sys::RequestMode::SameOrigin);
+        init.set_redirect(web_sys::RequestRedirect::Error);
+        let response = JsFuture::from(window.fetch_with_str_and_init(url, &init))
+            .await
+            .map_err(|_| "resource request failed".to_string())?
+            .dyn_into::<web_sys::Response>()
+            .map_err(|_| "invalid resource response".to_string())?;
+        if !response.ok() {
+            return Err(format!("HTTP {}", response.status()));
+        }
+        if let Some(length) = response.headers().get("content-length").map_err(|_| "invalid content length".to_string())? {
+            if length.parse::<u64>().is_ok_and(|length| length > MAX_RESOURCE_BYTES) {
+                return Err("resource exceeds 16 MiB".into());
+            }
+        }
+        let stream = response.body().ok_or_else(|| "resource response has no stream".to_string())?;
+        let reader = stream.get_reader().dyn_into::<web_sys::ReadableStreamDefaultReader>().map_err(|_| "invalid resource stream".to_string())?;
+        let mut bytes = Vec::new();
+        for _ in 0..MAX_CHUNKS {
+            let item = JsFuture::from(reader.read()).await.map_err(|_| "resource stream failed".to_string())?;
+            let done = js_sys::Reflect::get(&item, &JsValue::from_str("done"))
+                .ok()
+                .and_then(|value| value.as_bool())
+                .ok_or_else(|| "invalid stream result".to_string())?;
+            if done {
+                return Ok(bytes);
+            }
+            let value = js_sys::Reflect::get(&item, &JsValue::from_str("value")).map_err(|_| "invalid stream chunk".to_string())?;
+            if !value.is_instance_of::<js_sys::Uint8Array>() {
+                return Err("invalid stream chunk".into());
+            }
+            let chunk = js_sys::Uint8Array::new(&value);
+            let start = bytes.len();
+            let end = start.checked_add(chunk.length() as usize).ok_or_else(|| "resource size overflow".to_string())?;
+            if end > MAX_RESOURCE_BYTES as usize {
+                return Err("resource exceeds 16 MiB".into());
+            }
+            bytes.resize(end, 0);
+            chunk.copy_to(&mut bytes[start..end]);
+        }
+        Err("resource stream has too many chunks".into())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_texture_loader_checks_names_size_and_image_data() {
+        let root = std::env::temp_dir().join(format!("stkcraft-textures-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let earth = root.join("earth.jpg");
+        let bytes = std::fs::read("crates/render/assets/textures/earth.jpg").or_else(|_| std::fs::read("assets/textures/earth.jpg")).unwrap();
+        std::fs::write(&earth, &bytes).unwrap();
+        let image = load_from_directory(&root, "earth.jpg").unwrap();
+        assert!(image.width() > 0 && image.height() > 0);
+        assert!(load_from_directory(&root, "../earth.jpg").is_err());
+        assert!(load_from_directory(&root, "other.jpg").is_err());
+        assert!(load_from_directory(&root, "mars.jpg").is_err());
+        std::fs::write(&earth, b"not an image").unwrap();
+        assert!(load_from_directory(&root, "earth.jpg").is_err());
+        let mut oversized_image = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(4097, 1)).write_to(&mut oversized_image, image::ImageFormat::Png).unwrap();
+        std::fs::write(&earth, oversized_image.into_inner()).unwrap();
+        assert!(load_from_directory(&root, "earth.jpg").is_err());
+        let file = std::fs::File::create(&earth).unwrap();
+        file.set_len(MAX_RESOURCE_BYTES + 1).unwrap();
+        assert!(load_from_directory(&root, "earth.jpg").is_err());
+        std::fs::remove_file(earth).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn every_declared_external_texture_is_present_and_decodable() {
+        let root = if std::path::Path::new("assets/textures").is_dir() {
+            std::path::PathBuf::from("assets/textures")
+        } else {
+            std::path::PathBuf::from("crates/render/assets/textures")
+        };
+        for name in NAMES {
+            let image = load_from_directory(&root, name).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(image.width() > 0 && image.height() > 0, "{name}");
+        }
     }
 }

@@ -185,7 +185,7 @@ STKCraft 只通过 crates 依赖使用共享库，不复制源码；新增依赖
 | `craft-i18n` | 翻译目录与回退 | `ui-egui` | 已计划 |
 | `craft-atomic` | 崩溃安全原子写 | 项目保存、导出 | V0.1.0 target |
 | `craft-dialogs` | 非阻塞原生文件/消息对话框 | UI 文件打开/保存 | V0.1.0 target |
-| `craft-fonts-build` | `CRAFT_FONTS_DIR` 字体嵌入 | UI 构建脚本 | V0.1.0 target（见 [typography-and-style.md](typography-and-style.md)） |
+| `craft-fonts` | `CRAFT_FONTS_DIR` 运行时外部字体加载 | 原生 UI | 部分实现（见 [typography-and-style.md](typography-and-style.md)） |
 | `craft-platform` | 平台外观/下载归属 | UI/自动化 | V0.2.0 评估 |
 | `craft-settings` | 设置存储与迁移 | 应用设置 | V0.2.0 评估 |
 

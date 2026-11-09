@@ -155,7 +155,7 @@ STKCraft 的文档分两套：**中文工作文档**给项目 owner、中文评�
 ## 套件、字体与统一格式
 
 - **文档格式**以 [typography-and-style.md](typography-and-style.md) 为准：状态行、标题层级（不跳级）、表格表头与对齐、代码围栏语言、相对链接、Revision history、诚实标注、命名规则；本文只补充语言与翻译规则。
-- **字体**：文档是 Markdown，渲染用阅读端系统字体；仓库不放字体文件。应用 UI 与报告字体来自 `storytold/craft-fonts` 的可选构建输入（`CRAFT_FONTS_DIR`、manifest、OFL-1.1、系统回退），截图与示例必须使用本应用原创界面，不复制 STK 帮助、图标或截图。发布构建记录字体 manifest 哈希与许可。
+- **字体**：文档是 Markdown，渲染用阅读端系统字体；仓库不放字体文件。应用 UI 与报告字体来自 `storytold/craft-fonts` 的可选运行时输入（`CRAFT_FONTS_DIR`、manifest、OFL-1.1、系统回退），截图与示例必须使用本应用原创界面，不复制 STK 帮助、图标或截图。独立分发字体时记录来源与许可；运行时哈希验证尚未实现。
 - **套件**：涉及 app id、桌面入口、文件关联、launcher catalog 的文档必须与 [suite-integration.md](suite-integration.md) 一致——app id `io.stkcraft.app`、文件类型 `.stkcraft` 默认、`.tle`/`.oem`/`.sc` 仅打开方式；文档不得承诺自动安装、自动启动或未发生的 launcher 收录。
 - 发布门把三件事一起检查：英文文档覆盖与审校、字体 manifest/许可、套件注册字段一致。
 

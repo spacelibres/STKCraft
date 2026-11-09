@@ -1,25 +1,9 @@
-//! Font loading for the ArtCraft shell. Never commits font files.
-//!
-//! Order: a system UI face first (Segoe UI on Windows, SF/Helvetica on macOS,
-//! DejaVu/Noto on Linux), then a system CJK face for Chinese, and finally faces embedded from a
-//! craft-fonts checkout (empty unless the crate was built with CRAFT_FONTS_DIR).
+//! Runtime font loading. Optional craft-fonts files stay outside the executable.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use egui::{Context, FontData, FontDefinitions, FontFamily};
-
-/// A font from the optional craft-fonts build input (empty unless built with CRAFT_FONTS_DIR).
-#[allow(dead_code)]
-pub struct CraftFont {
-    pub family: &'static str,
-    pub style: &'static str,
-    /// ISO 15924 scripts the font is for, e.g. "Jpan".
-    pub scripts: &'static [&'static str],
-    pub bytes: &'static [u8],
-}
-
-include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
 
 const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -27,7 +11,8 @@ const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
 pub struct FontStatus {
     pub ui: Option<String>,
     pub cjk: Option<String>,
-    pub embedded: usize,
+    pub external: usize,
+    pub error: Option<String>,
     pub families: Vec<String>,
 }
 
@@ -37,21 +22,12 @@ pub fn status() -> Option<FontStatus> {
     STATUS.get().cloned()
 }
 
-pub fn embedded_count() -> usize {
-    CRAFT_FONTS.len()
-}
-
-pub fn embedded_families() -> Vec<&'static str> {
-    CRAFT_FONTS.iter().map(|font| font.family).collect()
-}
-
 /// Install the font stack. Returns true when at least one extra face was added.
 pub fn install(ctx: &Context) -> bool {
     let force_craft = std::env::var_os("STKCRAFT_FONT_FORCE_CRAFT").is_some();
     let mut fonts = FontDefinitions::default();
     let mut added = 0usize;
-    let mut status =
-        FontStatus { embedded: embedded_count(), families: embedded_families().into_iter().map(str::to_string).collect(), ..FontStatus::default() };
+    let mut status = FontStatus::default();
 
     if !force_craft {
         if let Some((path, bytes)) = first_system_font(&system_ui_candidates()) {
@@ -80,56 +56,102 @@ pub fn install(ctx: &Context) -> bool {
         }
     }
 
-    let mut inter_key: Option<String> = None;
-    let mut cjk_key: Option<String> = None;
-    for (index, font) in CRAFT_FONTS.iter().enumerate() {
-        if font.bytes.is_empty() {
-            continue;
-        }
-        let key = format!("stkcraft-craft-{index}");
-        fonts.font_data.insert(key.clone(), FontData::from_static(font.bytes).into());
-        if font.family == "Inter" && font.style == "Regular" {
-            inter_key = Some(key.clone());
-        }
-        if font.family == "Noto Sans CJK SC" && font.style == "Regular" {
-            cjk_key = Some(key.clone());
-        }
-        added += 1;
-    }
-    // ArtCraft fonts lead the stack when the build embedded them: Inter for Latin UI text,
-    // Noto Sans CJK SC immediately after it so Chinese names use the suite face, then the
-    // system faces as a final fallback. Without CRAFT_FONTS_DIR the system faces stay first.
-    let has_inter = inter_key.is_some();
-    if let Some(key) = inter_key {
-        if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
-            family.insert(0, key);
-        }
-    }
-    if let Some(key) = cjk_key {
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            if let Some(list) = fonts.families.get_mut(&family) {
-                let at = if family == FontFamily::Proportional && has_inter { 1.min(list.len()) } else { list.len() };
-                list.insert(at, key.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(root) = std::env::var_os("CRAFT_FONTS_DIR") {
+        match external_fonts(Path::new(&root)) {
+            Ok(faces) => {
+                for (index, face) in faces.into_iter().enumerate() {
+                    let key = format!("stkcraft-craft-{index}");
+                    fonts.font_data.insert(key.clone(), FontData::from_owned(face.bytes).into());
+                    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                        if let Some(list) = fonts.families.get_mut(&family) {
+                            // Regular UI faces precede system fallbacks; other faces extend coverage.
+                            if face.style == "Regular" && face.family == "Inter" && family == FontFamily::Proportional {
+                                list.insert(0, key.clone());
+                            } else {
+                                list.push(key.clone());
+                            }
+                        }
+                    }
+                    status.families.push(face.family);
+                    status.external += 1;
+                    added += 1;
+                }
             }
+            Err(error) => status.error = Some(error),
         }
-    }
-    for (index, font) in CRAFT_FONTS.iter().enumerate() {
-        if font.bytes.is_empty() || font.family == "Inter" || font.family == "Noto Sans CJK SC" {
-            continue;
-        }
-        let key = format!("stkcraft-craft-{index}");
-        if !fonts.font_data.contains_key(&key) {
-            fonts.font_data.insert(key.clone(), FontData::from_static(font.bytes).into());
-        }
-        if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
-            family.push(key);
-        }
-        added += 1;
     }
 
     ctx.set_fonts(fonts);
     let _ = STATUS.set(status);
     added > 0
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct ExternalFont {
+    family: String,
+    style: String,
+    bytes: Vec<u8>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn external_fonts(root: &Path) -> Result<Vec<ExternalFont>, String> {
+    use std::io::Read as _;
+    const MAX_MANIFEST: u64 = 1024 * 1024;
+    const MAX_TOTAL: usize = 128 * 1024 * 1024;
+    const MAX_FONTS: usize = 64;
+    let root = root.canonicalize().map_err(|e| format!("font directory: {e}"))?;
+    let mut faces = Vec::new();
+    let mut total = 0usize;
+    for (manifest_name, latin_only) in [("fonts/manifest.txt", false), ("fonts/latin-manifest.txt", true)] {
+        let manifest = root.join(manifest_name);
+        if latin_only && !manifest.exists() {
+            continue;
+        }
+        let manifest = manifest.canonicalize().map_err(|e| format!("{manifest_name}: {e}"))?;
+        if !manifest.starts_with(&root) {
+            return Err("font manifest escapes its directory".into());
+        }
+        let file = std::fs::File::open(&manifest).map_err(|e| format!("font manifest: {e}"))?;
+        let mut raw = Vec::new();
+        file.take(MAX_MANIFEST + 1).read_to_end(&mut raw).map_err(|e| format!("font manifest: {e}"))?;
+        if raw.len() as u64 > MAX_MANIFEST {
+            return Err("font manifest is too large".into());
+        }
+        let text = std::str::from_utf8(&raw).map_err(|_| "font manifest is not UTF-8")?;
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let fields: Vec<_> = line.split('|').map(str::trim).collect();
+            if fields.len() < 4 {
+                return Err("malformed font manifest".into());
+            }
+            if latin_only && !(fields[0] == "Inter" && matches!(fields[1], "Regular" | "Bold")) {
+                continue;
+            }
+            if faces.len() >= MAX_FONTS {
+                return Err("too many external fonts".into());
+            }
+            let relative = Path::new(fields[2]);
+            if relative.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+                return Err("invalid external font path".into());
+            }
+            let path = root.join(relative).canonicalize().map_err(|e| format!("font file: {e}"))?;
+            if !path.starts_with(&root) {
+                return Err("external font escapes its directory".into());
+            }
+            let file = std::fs::File::open(path).map_err(|e| format!("font file: {e}"))?;
+            let mut bytes = Vec::new();
+            file.take(MAX_FONT_BYTES + 1).read_to_end(&mut bytes).map_err(|e| format!("font file: {e}"))?;
+            if bytes.len() as u64 > MAX_FONT_BYTES || ttf_parser::Face::parse(&bytes, 0).is_err() {
+                return Err("invalid or oversized font file".into());
+            }
+            total = total.checked_add(bytes.len()).ok_or("font size overflow")?;
+            if total > MAX_TOTAL {
+                return Err("external fonts exceed memory limit".into());
+            }
+            faces.push(ExternalFont { family: fields[0].into(), style: fields[1].into(), bytes });
+        }
+    }
+    Ok(faces)
 }
 
 fn system_ui_candidates() -> Vec<PathBuf> {
@@ -188,6 +210,7 @@ fn windows_fonts_dir() -> PathBuf {
 }
 
 fn first_system_font(candidates: &[PathBuf]) -> Option<(PathBuf, Vec<u8>)> {
+    use std::io::Read as _;
     for path in candidates {
         if let Ok(metadata) = std::fs::metadata(path) {
             if metadata.len() == 0 || metadata.len() > MAX_FONT_BYTES {
@@ -196,10 +219,17 @@ fn first_system_font(candidates: &[PathBuf]) -> Option<(PathBuf, Vec<u8>)> {
         } else {
             continue;
         }
-        if let Ok(bytes) = std::fs::read(path) {
-            if !bytes.is_empty() {
-                return Some((path.clone(), bytes));
-            }
+        let Ok(file) = std::fs::File::open(path) else { continue };
+        let mut bytes = Vec::new();
+        if file.take(MAX_FONT_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_FONT_BYTES {
+            continue;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if ttf_parser::Face::parse(&bytes, 0).is_err() {
+            continue;
+        }
+        if !bytes.is_empty() {
+            return Some((path.clone(), bytes));
         }
     }
     None
@@ -216,15 +246,23 @@ mod tests {
         let _ = install(&ctx);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn embedded_faces_are_optional() {
-        // Without CRAFT_FONTS_DIR the table is empty; with it the faces are present.
-        let families = embedded_families();
-        assert_eq!(families.len(), embedded_count());
-        if std::env::var_os("CRAFT_FONTS_DIR").is_some() {
-            assert!(embedded_count() > 0, "craft-fonts table must not be empty");
-            assert!(families.contains(&"Inter"), "Inter must be embedded from the Latin catalog");
-            assert!(families.contains(&"Noto Sans CJK SC"), "Noto Sans CJK SC must be embedded");
+    fn external_font_manifest_rejects_escaping_paths_and_bad_fonts() {
+        let dir = std::env::temp_dir().join(format!("stkcraft-font-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("fonts")).expect("create test folder");
+        std::fs::write(dir.join("fonts/manifest.txt"), "Example|Regular|../outside.ttf|Latn\n").expect("write manifest");
+        assert!(external_fonts(&dir).is_err());
+        std::fs::write(dir.join("fonts/manifest.txt"), "Example|Regular|fonts/invalid.ttf|Latn\n").expect("write manifest");
+        std::fs::write(dir.join("fonts/invalid.ttf"), b"not a font").expect("write invalid font");
+        assert!(external_fonts(&dir).is_err());
+        if let Some((_, bytes)) = first_system_font(&system_ui_candidates()) {
+            std::fs::write(dir.join("fonts/valid.ttf"), bytes).expect("write font fixture");
+            std::fs::write(dir.join("fonts/manifest.txt"), "Example|Regular|fonts/valid.ttf|Latn\n").expect("write manifest");
+            let faces = external_fonts(&dir).expect("load valid external font");
+            assert_eq!(faces.len(), 1);
+            assert_eq!(faces[0].family, "Example");
         }
+        std::fs::remove_dir_all(&dir).expect("remove test folder");
     }
 }

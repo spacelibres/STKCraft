@@ -89,7 +89,7 @@ cargo xtask changelog --check
 - 每个 Release 附一个 `SHA256SUMS.txt`，只覆盖发布产物，不覆盖源码、测试语料、规范库或内核。校验方式：Linux/macOS 用 `sha256sum -c SHA256SUMS.txt`，Windows 用 `Get-FileHash` 或 `certutil -hashfile`；命令写进 release notes 的 Signing 节。
 - `SHA256SUMS.txt` 是 Release 资产，不放进安装包内部（放进去会形成校验和自指）。
 - 签名状态按平台写清：macOS 用 Developer ID 签名、公证并 staple；Windows 用 Azure Trusted Signing 或 owner 提供的证书；Linux、FreeBSD、Web 不做代码签名，完整性由 SHA256 与 HTTPS 保证。**未签名的 Windows/macOS 包不得发布**，缺失签名的构建在 release notes 里明确标注。
-- 产物内容只含程序、运行时资源、许可与声明文件；不含 CCSDS 规范库 PDF、SPICE 内核二进制、用户资料/索引、模型权重或 API key；仓库不放字体文件，字体由 `CRAFT_FONTS_DIR` 在构建期嵌入，许可证随包复制。
+- 产物内容只含程序、运行时资源、许可与声明文件；不含 CCSDS 规范库 PDF、SPICE 内核二进制、用户资料/索引、模型权重或 API key；仓库不放字体文件，字体由 `CRAFT_FONTS_DIR` 在运行时从外部读取，许可证随包复制。
 - 可复现记录：tag 指向的 commit、Rust 工具链版本、`Cargo.lock` 哈希、字体 manifest 哈希与所用 craft-fonts commit 写入 release notes；二进制启动时能打印同一 commit。
 
 ## 应用标识、WiX UpgradeCode 与文件类型注册

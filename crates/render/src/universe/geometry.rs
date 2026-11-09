@@ -121,6 +121,11 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
                 20
             };
             frame.batches.push(body_mesh(body, &view, sun, segments));
+            if body.id == camera.target && crate::body_style(body.id).is_none_or(|style| style.texture.is_none()) {
+                frame.notes.push(format!("{}: surface texture unavailable", body.name));
+            } else if body.id == camera.target && illustrative_surface(body.id) {
+                frame.notes.push(format!("{}: illustrative surface, not observed imagery", body.name));
+            }
             if body.id == camera.target && pixel_radius > 55.0 {
                 graticule(body, &view, &mut strokes, segments);
             }
@@ -248,6 +253,35 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
     }
     Ok(frame)
 }
+
+// These project-generated crater patterns are visual placeholders, not measured surfaces.
+fn illustrative_surface(id: &str) -> bool {
+    matches!(
+        id,
+        "pluto"
+            | "phobos"
+            | "deimos"
+            | "io"
+            | "europa"
+            | "ganymede"
+            | "callisto"
+            | "mimas"
+            | "enceladus"
+            | "tethys"
+            | "dione"
+            | "rhea"
+            | "titan"
+            | "hyperion"
+            | "iapetus"
+            | "miranda"
+            | "ariel"
+            | "umbriel"
+            | "titania"
+            | "oberon"
+            | "triton"
+            | "charon"
+    )
+}
 fn place_labels(frame: &mut PreparedFrame, width: u32, height: u32, selected: Option<&str>) {
     let mut scene = crate::Scene::default();
     for anchor in frame.anchors.iter().filter(|a| a.label_visible) {
@@ -289,6 +323,12 @@ fn surface(body: &WorldBody, lat: f64, lon: f64, lift: f64) -> (Vec3, Vec3) {
 fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> DrawBatch {
     let lat_segments = segments / 2;
     let mut vertices = Vec::with_capacity((segments * lat_segments * 6) as usize);
+    let texture = crate::body_style(body.id).and_then(|style| style.texture);
+    let tint = if texture.is_some() {
+        [1.0, 1.0, 1.0]
+    } else {
+        [f32::from(body.color[0]) / 255.0, f32::from(body.color[1]) / 255.0, f32::from(body.color[2]) / 255.0]
+    };
     for iy in 0..lat_segments {
         for ix in 0..segments {
             for (dx, dy) in [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)] {
@@ -302,11 +342,16 @@ fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> D
                 } else {
                     0.10 + 0.90 * normal.dot((sun - p).normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0))).max(0.0)
                 } as f32;
-                vertices.push(Vertex { clip: view.clip(p), uv: [u as f32, v as f32], color: [light, light, light, 1.0], direction: [0.0; 3] });
+                vertices.push(Vertex {
+                    clip: view.clip(p),
+                    uv: [u as f32, v as f32],
+                    color: [light * tint[0], light * tint[1], light * tint[2], 1.0],
+                    direction: [0.0; 3],
+                });
             }
         }
     }
-    DrawBatch { texture: crate::body_style(body.id).and_then(|style| style.texture), vertices }
+    DrawBatch { texture, vertices }
 }
 fn graticule(body: &WorldBody, view: &CameraView, out: &mut DrawBatch, segments: u32) {
     let start = out.vertices.len();
@@ -525,6 +570,15 @@ mod tests {
     use super::*;
     use crate::SceneOptions;
     use stkcraft_scenario::Scenario;
+    #[test]
+    fn illustrative_surfaces_are_identified_in_the_view() {
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("titan", &world).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        assert!(frame.notes.iter().any(|note| note.contains("illustrative surface")));
+        assert!(!illustrative_surface("earth"));
+    }
     #[test]
     fn galactic_overview_has_no_sky_and_uses_solar_colour() {
         let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();

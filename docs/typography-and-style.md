@@ -2,16 +2,15 @@
 
 # 字体与统一格式（typography-and-style）
 
-STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自 `storytold/craft-fonts` 的可选构建输入，字体文件不入库；图标由代码绘制；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字体接入与格式统一计入 M16（30–50 agent-hours），其中 L12 字体 8–12、L13 格式检查 3–5；V0.1.0 剩余 **1,260–1,950 agent-hours**、全对标剩余 **3,840–5,890**（[gaps.md](gaps.md)）。本文的字体渲染、字号与对比度数值都是 `target` 或 `estimated`，没有实测。
+STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自系统或 `storytold/craft-fonts` 的可选运行时输入，字体文件不入库；图标由代码绘制；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字体接入与格式统一计入 M16（30–50 agent-hours），其中 L12 字体 8–12、L13 格式检查 3–5；V0.1.0 剩余 **1,260–1,950 agent-hours**、全对标剩余 **3,840–5,890**（[gaps.md](gaps.md)）。本文的字体渲染、字号与对比度数值都是 `target` 或 `estimated`，没有实测。
 
 相关文档：图层与 UI 壳见 [architecture.md](architecture.md)；文档语言与英文镜像见 [documentation.md](documentation.md)；版本、release notes 与命名见 [versioning-and-changelog.md](versioning-and-changelog.md)；界面验收见 [ui-parity.md](ui-parity.md)；本地化规则见 [localization-parity.md](localization-parity.md)；套件品牌色与图标见 [suite-integration.md](suite-integration.md)。
 
 ## 字体来源与许可
 
 - **唯一来源是 `storytold/craft-fonts`。** 字体文件、`OFL.txt` 与 manifest 都在该仓库；STKCraft 仓库**不放任何字体文件**，`cargo xtask assets` 会拒绝误入的 `.ttf`/`.otf`/`.woff2`。
-- **许可为 OFL-1.1。** 字体可嵌入与再分发，但必须随产物携带每个嵌入字体的许可证文本；字体保留名（Reserved Font Name）不得用于修改版。字体许可记录在 [ATTRIBUTION.md](../ATTRIBUTION.md) 与发布包的 `licenses/` 中，代码本体仍是 MIT OR Apache-2.0。
-- **不是 Cargo 依赖。** 不用 `[dependencies]` 或 git dependency 引用 craft-fonts（Cargo 会为所有构建解析依赖，破坏离线/镜像构建）；只用构建期环境变量 `CRAFT_FONTS_DIR`。
-- **可选输入。** 不设置 `CRAFT_FONTS_DIR` 时，应用必须能构建、测试、运行；设置后嵌入 manifest 列出的字体。发布构建 checkout 固定 commit 的 craft-fonts 并同时设置 `CRAFT_FONTS_REQUIRED=1`，避免“悄悄少字体”。
+- **许可为 OFL-1.1。** 外部分发字体时必须随资源携带对应许可证与来源；本仓库不包含这些字体。
+- **运行时输入。** 原生程序运行时设置 `CRAFT_FONTS_DIR` 指向 craft-fonts 根目录，按 manifest 从磁盘读取；未设置时使用系统字体和界面框架的基础字体。该目录不是构建输入，不参与可执行文件打包。
 
 ### manifest 格式（8 字段）
 
@@ -25,19 +24,12 @@ STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字�
 | 4 | `scripts` | ISO 15924 脚本标签，逗号分隔（如 `Hans,Latn`、`Jpan`） |
 | 5 | `licence` | SPDX 许可，字体为 `OFL-1.1` |
 | 6 | `licenceFile` | 相对仓库根的许可证文件路径 |
-| 7 | `sha256` | 字体文件 SHA-256，构建时校验 |
+| 7 | `sha256` | 字体文件 SHA-256（当前运行时加载器尚未校验） |
 | 8 | `source` | 固定 commit 的上游来源 URL |
 
-默认清单覆盖日文、韩文、希伯来文、天城文与 UI 符号等回退；简体中文行是**原生专用**可选输入（如 LXGW WenKai Lite），不进入默认集合、不进入 `FONTS`/`embed`、不进入任何 wasm allowlist。字体覆盖按字符回退，不承诺统一的中文排版，也不代表静态 UI 标签自动变成中文。
+当前原生加载器读取默认清单与可选 Latin 清单中的 Inter Regular/Bold；其他补充清单和清单哈希验证尚未实现。字体目录路径、文件格式、数量与大小均受限制；加载失败显示在“关于”信息中，并回退系统字体。Web 当前使用界面框架内置的基础字体，尚不支持外部 craft-fonts，中文覆盖范围尚未验证。
 
-### 构建接入与回退
-
-- `build.rs` 读取 `CRAFT_FONTS_DIR`（必须是**绝对路径**）→ 解析 manifest → 校验 SHA-256 → 生成嵌入表；`CRAFT_FONTS_REQUIRED=1` 时缺目录、缺 manifest、缺文件、哈希不符都让构建失败；否则给 `cargo::warning` 并继续。
-- 嵌入表始终存在（未启用时为空），调用代码必须能在空表下运行；不得用 `cfg` 分支把“无字体”变成编译错误。
-- **系统回退。** 未嵌入字体或字体缺字形时回退系统字体栈；回退失败必须给出可读提示（缺字形/方框），不能静默显示空白。中文界面在原生平台优先使用 craft-fonts 的简体中文可选行，其次系统 CJK 字体；WASM 不加载系统字体，也不嵌入 CJK 大字体，中文在 Web 版降级英文或显示缺字形提示（`target`，待实测）。
-- **WASM allowlist 必须显式。** 不得把整个 manifest 或 Noto CJK 嵌入 Web 构建；每个消费方列出 family/style 白名单，并在构建脚本中校验必需项（`CRAFT_FONTS_REQUIRED=1` 时缺项即失败）。
-- **发布。** release 工作流 checkout craft-fonts 的固定 commit，设置 `CRAFT_FONTS_DIR` 与 `CRAFT_FONTS_REQUIRED=1`，把每个嵌入字体的 `OFL.txt` 复制进发布包的许可证目录；manifest 哈希与 commit 写入发布说明。
-- **CJK 策略。** 原生：可选简体中文行 + 系统 CJK 回退；缺字体时提示“未安装中文字体”，不显示方框作为默认体验。Web：只用嵌入字体，明确不承诺中文排版；若将来要支持，另行评估体积与许可，不在 V0.1.0 承诺。
+详细资源路径见 [资源加载](resource-loading.md)。
 
 ## 字号、行高与字重
 
@@ -113,7 +105,7 @@ STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字�
 - **永不禁用安全规则。** 每个生产 crate 根保留 `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]` 与 `unsafe_code = "forbid"`；不为格式检查删除 lint。
 - **WASM。** `cargo xtask wasm` 必须通过；不使用在 wasm 上 trap 的时钟 API（用平台抽象层），文件/进程/OS 代码用 `cfg(not(target_arch = "wasm32"))`。
 - **命名与命令。** 命令 id 点分小写（`scenario.new`、`propagate.compute`）；crate 名小写连字符；公开 API 有文档注释；注释写“为什么”，不写“是什么”。
-- **生成物。** mathlib 目录、skills、knowledge pack、字体嵌入表都是生成物，手改会被门禁拒绝；不提交手写 CHANGELOG.md，release notes 由合并 PR 生成并附 parity delta（见 [versioning-and-changelog.md](versioning-and-changelog.md)）。
+- **生成物。** mathlib 目录、skills 与 knowledge pack 是生成物，手改会被门禁拒绝；每次内部迭代维护双语 CHANGELOG，正式 release notes 另按版本规则生成（见 [versioning-and-changelog.md](versioning-and-changelog.md)）。
 - **CI。** `cargo xtask ci` 依次执行 fmt、clippy、测试、assets、layers、wasm、parity；文档检查（`cargo xtask docs`）与格式检查（`cargo xtask style --check`，`target`）在 V0.1.0 前接入。
 
 ## 检查与验收
@@ -131,7 +123,7 @@ STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字�
 | FMT-09 | 对比度与主题 token 检查（UI 截图/自动化） | 发布前人工复核 |
 | FMT-10 | 图标均代码绘制、无第三方图标资产 | 阻塞合并 |
 
-**验收（V0.1.0，target）：** 无字体时可构建运行且界面可读；有 craft-fonts 时中英文按 manifest 渲染、缺字形有提示；所有颜色/字号来自 tokens；文档格式检查 0 失败；release 构建带 `CRAFT_FONTS_REQUIRED=1` 与字体许可证；截图与导出无字体导致的布局错误（在 Windows/macOS/Linux 各验证一次，Web 记录降级）。
+**验收（V0.1.0，target）：** 无字体时可构建运行且界面可读；有 craft-fonts 时中英文按 manifest 渲染、缺字形有提示；所有颜色/字号来自 tokens；文档格式检查 0 失败；发布独立字体资源时携带对应字体许可证；截图与导出无字体导致的布局错误（在 Windows/macOS/Linux 各验证一次，Web 记录降级）。
 
 ## 与其它文档的关系
 

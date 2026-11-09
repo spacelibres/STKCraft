@@ -156,12 +156,7 @@ impl GpuRenderer {
         if self.textures.contains_key(name) {
             return Ok(());
         }
-        let image = if name == "milky_way.png" {
-            load_user_galaxy()?
-        } else {
-            let bytes = crate::textures::texture_bytes(name).ok_or_else(|| UniverseError::Invalid(format!("unknown embedded texture: {name}")))?;
-            image::load_from_memory(bytes)?.to_rgba8()
-        };
+        let image = if name == "milky_way.png" { load_user_galaxy()? } else { crate::textures::load_texture(name).map_err(texture_error)? };
         self.upload_texture(device, queue, name, image.width(), image.height(), image.as_raw())
     }
 
@@ -191,7 +186,10 @@ impl GpuRenderer {
         }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         for batch in &frame.batches {
-            self.ensure_texture(device, queue, batch.texture.unwrap_or(""))?;
+            if let Err(error) = self.ensure_texture(device, queue, batch.texture.unwrap_or("")) {
+                finish_scope(device, scope)?;
+                return Err(error);
+            }
         }
         if !self.target.as_ref().is_some_and(|t| t.width == width && t.height == height) {
             let descriptor = wgpu::TextureDescriptor {
@@ -378,7 +376,15 @@ fn load_user_galaxy() -> Result<image::RgbaImage, UniverseError> {
 }
 #[cfg(target_arch = "wasm32")]
 fn load_user_galaxy() -> Result<image::RgbaImage, UniverseError> {
-    Err(UniverseError::Invalid("milky_way.png is a local user texture; not bundled into this browser build".into()))
+    crate::textures::load_web_galaxy().map_err(texture_error)
+}
+
+fn texture_error(error: crate::textures::TextureError) -> UniverseError {
+    match error {
+        #[cfg(target_arch = "wasm32")]
+        crate::textures::TextureError::Pending(name) => UniverseError::ResourcePending(name),
+        other => UniverseError::Invalid(other.to_string()),
+    }
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn read_user_image(path: &std::path::Path) -> Result<image::RgbaImage, UniverseError> {

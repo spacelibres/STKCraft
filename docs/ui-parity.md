@@ -190,7 +190,7 @@ Part of [target-app-parity.md](target-app-parity.md)。本文对照 STKCraft 与
 - **证明徽标**：proved 用中性色徽标 + Lean 定理 id；unproved 与 not-formalizable 用弱化色并写原因，**不用**"已验证"这类模糊文案；证明状态只读，面板不暗示可在应用内重跑证明。
 - **技能卡片**：对象 skill 页用固定字段卡片（属性/命令/约束/示例/公式/校验状态），字段缺失处显示"未定义"而不是留白；校验失败用警示色并写原因。
 - **资料库标记**：每个文档显示许可/再分发徽标与文本层状态；"不可再分发"用警示色，导出时自动排除；哈希用等宽字体，便于核对。
-- **字体与排版**：字体是可选构建输入（`CRAFT_FONTS_DIR` 指向 craft-fonts 的 manifest），**字体文件不入本仓库**；无字体时回退系统字体。许可证 OFL-1.1 记录在 [ATTRIBUTION.md](../ATTRIBUTION.md)；中文（CJK）优先使用 manifest 里声明的简中字体，缺字时回退并提示。
+- **字体与排版**：字体是可选运行时输入（`CRAFT_FONTS_DIR` 指向 craft-fonts 的 manifest），**字体文件不入本仓库**；无字体时回退系统字体。许可证 OFL-1.1 记录在 [ATTRIBUTION.md](../ATTRIBUTION.md)；中文（CJK）优先使用 manifest 里声明的简中字体，缺字时回退并提示。
 - **排印规则**：正文与表格用无衬线字体；数值、时间、哈希、公式 id 用等宽字体与等宽数字（tabular figures），列右对齐；字号与行高走 `theme::Tokens`，不散落在面板里；标题层级最多三级。
 - **格式统一**：状态行、修订历史、量化表格、链接写法、命名（仓库/二进制小写、显示名 CamelCase、app id `io.stkcraft.app`、文件扩展名）按统一规范执行，具体见 [typography-and-style.md](typography-and-style.md)。
 - **不做**：像素级复刻 STK 的窗口框架、复制其图标/字体/配色、复制帮助文本与截图；也不把 STK 的帮助文本塞进资料库默认内容。

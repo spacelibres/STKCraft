@@ -10,7 +10,7 @@ are not openly licensed.** Every asset is original work by STKCraft contributors
 material under an open licence (OSI open source, public domain / CC0, or Creative Commons that
 allows redistribution). Screenshots of Ansys STK are never committed. Font files are not added
 here: shared fonts live in [storytold/craft-fonts](https://github.com/storytold/craft-fonts), an
-optional build input. The STKCraft wordmark and app icon are original project marks; they are
+optional runtime input. The STKCraft wordmark and app icon are original project marks; they are
 licensed with the project under MIT OR Apache-2.0 unless a `LICENSE-brand.txt` says otherwise.
 
 Generated-in-code assets are original and have no file to list:
@@ -51,6 +51,6 @@ These are not shipped assets, but they need a licence note all the same.
 `milky_way.png` in the project root (or beside the native executable) is a user-supplied,
 read-only local texture. The owner authorized its use and redistribution in the development
 conversation; its original author, source and SPDX licence have not been supplied. It is
-therefore not copied into the embedded texture assets or committed as a redistributable
+therefore not copied into the packaged texture assets or committed as a redistributable
 project asset. The native renderer loads it locally with file-size, image-size and allocation
-limits and preserves the image colours and alpha. Browser builds do not receive the local file.
+limits and preserves the image colours and alpha. For a browser deployment the owner may separately provide the image as `assets/milky_way.png` on the same origin; it is not packaged automatically.

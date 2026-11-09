@@ -2177,8 +2177,14 @@ impl StkApp {
                     "Fonts: ui={} · cjk={} · craft-fonts={} ({})",
                     status.ui.as_deref().unwrap_or("none"),
                     status.cjk.as_deref().unwrap_or("none"),
-                    status.embedded,
-                    if status.families.is_empty() { "none".to_string() } else { status.families.join(", ") }
+                    status.external,
+                    if let Some(error) = &status.error {
+                        format!("error: {error}")
+                    } else if status.families.is_empty() {
+                        "none".to_string()
+                    } else {
+                        status.families.join(", ")
+                    }
                 ),
                 None => "Fonts: not installed".to_string(),
             },
@@ -3703,6 +3709,9 @@ impl StkApp {
             if engine.scenario.is_some() { engine.mission_host_position(body, t) } else { scenario.body_origin_icrf(body, t) }
         };
         let scene = build_map_with_options(scenario, engine.minutes, width, height, &options, &resolve, &hosts);
+        if scene.resource_pending {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
         let mut textures: Vec<(egui::TextureId, egui::Rect, bool)> = Vec::new();
         for image in &scene.images {
             if image.image_width == 0 || image.image_height == 0 || image.rgba.len() < 4 {

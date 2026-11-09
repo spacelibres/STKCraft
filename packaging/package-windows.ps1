@@ -25,7 +25,6 @@ param(
     [switch]$DryRun,
     [string]$OutputDir = "dist/release",
     [string]$Target = "",
-    [string]$FontsDir = "",
     [switch]$NoBuild
 )
 
@@ -63,21 +62,6 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     Fail "workspace version not found in Cargo.toml"
 }
 
-$FontsDir = if (-not [string]::IsNullOrWhiteSpace($FontsDir)) {
-    $FontsDir
-} elseif (-not [string]::IsNullOrWhiteSpace($env:CRAFT_FONTS_DIR)) {
-    $env:CRAFT_FONTS_DIR
-} else {
-    ""
-}
-if (-not [string]::IsNullOrWhiteSpace($FontsDir)) {
-    $FontCandidate = if ([System.IO.Path]::IsPathRooted($FontsDir)) { $FontsDir } else { Join-Path $RepoRoot $FontsDir }
-    if (-not (Test-Path -LiteralPath $FontCandidate -PathType Container)) {
-        Fail "CRAFT_FONTS_DIR is not a directory: $FontsDir"
-    }
-    $FontsDir = (Resolve-Path -LiteralPath $FontCandidate).Path
-}
-
 $Architecture = switch ($env:PROCESSOR_ARCHITECTURE) {
     "ARM64" { "arm64" }
     default { "x64" }
@@ -94,7 +78,9 @@ $StageDir = Join-Path $OutputRoot $PackageName
 $ZipPath = Join-Path $OutputRoot "$PackageName.zip"
 $HashPath = "$ZipPath.sha256"
 
-$RequiredFiles = @("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "README.md")
+$RequiredFiles = @("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "README.md", "ATTRIBUTION.md")
+$TextureRoot = Join-Path $RepoRoot "crates/render/assets/textures"
+if (-not (Test-Path -LiteralPath $TextureRoot -PathType Container)) { Fail "missing external textures: $TextureRoot" }
 foreach ($Name in $RequiredFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $Name) -PathType Leaf)) {
         Fail "missing repository file: $Name"
@@ -107,6 +93,11 @@ if ([string]::IsNullOrWhiteSpace($BuildSha)) {
     if ($null -ne $Git) {
         $BuildSha = (& git -C $RepoRoot rev-parse --short=12 HEAD 2>$null)
         if ($LASTEXITCODE -ne 0) { $BuildSha = $null }
+        if (-not [string]::IsNullOrWhiteSpace($BuildSha)) {
+            & git -C $RepoRoot diff-index --quiet HEAD --
+            if ($LASTEXITCODE -eq 1) { $BuildSha = "$BuildSha-dirty" }
+            elseif ($LASTEXITCODE -ne 0) { Fail "could not determine whether the working tree is clean" }
+        }
     }
 }
 if ([string]::IsNullOrWhiteSpace($BuildSha)) {
@@ -128,16 +119,16 @@ Write-Host "  output:  $OutputRoot"
 Write-Host "  version: $Version"
 Write-Host "  commit:  $BuildSha"
 Write-Host "  date:    $BuildDate"
-if (-not [string]::IsNullOrWhiteSpace($FontsDir)) { Write-Host "  fonts:   $FontsDir" } else { Write-Host "  fonts:   system fallback (CRAFT_FONTS_DIR not set)" }
+Write-Host "  fonts:   system and runtime configuration"
 Write-Host "  dry-run: $DryRun"
 
 if ($DryRun) {
     $PlannedBuild = "cargo build --release -p stkcraft -p stkcraft-cli"
     if (-not [string]::IsNullOrWhiteSpace($Target)) { $PlannedBuild += " --target $Target" }
-    if (-not [string]::IsNullOrWhiteSpace($FontsDir)) { Write-Host "would set:    CRAFT_FONTS_DIR=$FontsDir" }
     Write-Host "would build: $PlannedBuild"
     Write-Host "would read:  $ExePath"
     Write-Host "would read:  $CliPath"
+    Write-Host "would stage external textures: $TextureRoot"
     Write-Host "would stage: $StageDir"
     Write-Host "would write: $ZipPath"
     Write-Host "would write: $HashPath"
@@ -154,7 +145,6 @@ try {
         Write-Host "building release binaries..."
         $env:STKCRAFT_BUILD_SHA = $BuildSha
         $env:STKCRAFT_BUILD_DATE = $BuildDate
-        if (-not [string]::IsNullOrWhiteSpace($FontsDir)) { $env:CRAFT_FONTS_DIR = $FontsDir }
         Push-Location $RepoRoot
         try {
             $CargoArgs = @("build", "--release", "-p", "stkcraft", "-p", "stkcraft-cli")
@@ -186,13 +176,18 @@ try {
     foreach ($Name in $RequiredFiles) {
         Copy-Item -LiteralPath (Join-Path $RepoRoot $Name) -Destination $StageDir
     }
+    $TextureDest = Join-Path $StageDir "assets/textures"
+    New-Item -ItemType Directory -Path $TextureDest -Force | Out-Null
+    Get-ChildItem -LiteralPath $TextureRoot -File -Filter '*.jpg' | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $TextureDest
+    }
 
     $BuildInfo = @(
         "STKCraft $Version",
         "platform: windows-$Architecture",
         "commit: $BuildSha",
         "build date: $BuildDate",
-        "fonts: $(if ([string]::IsNullOrWhiteSpace($FontsDir)) { 'system fallback' } else { $FontsDir })",
+        "fonts: system and runtime configuration",
         "signing: unsigned"
     ) -join [Environment]::NewLine
     Set-Content -LiteralPath (Join-Path $StageDir "BUILD-INFO.txt") -Value ($BuildInfo + [Environment]::NewLine) -NoNewline -Encoding utf8
@@ -229,6 +224,11 @@ try {
             $Found = $Entries | Where-Object { (Split-Path -Leaf ($_ -replace "\\", "/")) -eq $Name }
             if (-not $Found) {
                 Fail "generated zip is missing $Name"
+            }
+        }
+        foreach ($Texture in (Get-ChildItem -LiteralPath $TextureRoot -File -Filter '*.jpg')) {
+            if ("$PackageName/assets/textures/$($Texture.Name)" -notin $Entries) {
+                Fail "generated zip is missing texture $($Texture.Name)"
             }
         }
     } finally {
