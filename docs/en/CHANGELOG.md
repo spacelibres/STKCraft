@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.19] - 2026-11-09
+
+### Changes
+
+- Bound the local AI HTTP test server's wait for a connection so the quality gate cannot hang indefinitely when the client never connects. The timeout test now checks that the server actually received the request.
+
+### Validation
+
+- The no-client regression initially timed out and now completes; AI tests and the full `cargo xtask ci` passed.
+
+### Limitations
+
+- This stabilizes a test fixture; it does not change AI's disabled-by-default, consent or network behavior.
+
 ## [0.1.18] - 2026-11-09
 
 ### Changes

@@ -138,12 +138,29 @@ mod tests {
 
     fn spawn_server(status: &str, body: &str, delay: Duration) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let (sender, receiver) = mpsc::channel();
         let status = status.to_string();
         let body = body.to_string();
         let handle = thread::spawn(move || {
-            if let Ok((mut socket, _)) = listener.accept() {
+            // A timed-out client may never connect. Bound accept so a failed test
+            // cannot leave the entire workspace quality gate waiting forever.
+            let mut socket = None;
+            for _ in 0..200 {
+                match listener.accept() {
+                    Ok((accepted, _)) => {
+                        socket = Some(accepted);
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+            if let Some(mut socket) = socket {
+                socket.set_nonblocking(false).unwrap();
                 socket.set_read_timeout(Some(Duration::from_secs(2))).ok();
                 let mut request = Vec::new();
                 let mut buffer = [0u8; 4096];
@@ -195,6 +212,16 @@ mod tests {
     }
 
     #[test]
+    fn test_server_stops_when_no_client_connects() {
+        let (_url, _requests, server) = spawn_server("200 OK", "{}", Duration::ZERO);
+        let (done, result) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(server.join().is_ok());
+        });
+        assert_eq!(result.recv_timeout(Duration::from_secs(4)), Ok(true), "test server must not wait forever for a client");
+    }
+
+    #[test]
     fn http_success_sends_bearer_and_parses_json() {
         let (url, receiver, handle) = spawn_server("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":"ok"}}]}"#, Duration::ZERO);
         let provider = HttpProvider::new(&enabled_config(&url), "super-secret".to_string(), Duration::from_secs(2)).unwrap();
@@ -229,10 +256,11 @@ mod tests {
 
     #[test]
     fn timeout_is_offline() {
-        let (url, _receiver, handle) = spawn_server("200 OK", "{}", Duration::from_millis(800));
-        let provider = HttpProvider::new(&enabled_config(&url), "key".to_string(), Duration::from_millis(100)).unwrap();
+        let (url, receiver, handle) = spawn_server("200 OK", "{}", Duration::from_millis(800));
+        let provider = HttpProvider::new(&enabled_config(&url), "key".to_string(), Duration::from_millis(300)).unwrap();
         assert!(matches!(provider.chat(&[]), Err(AiError::Offline)));
-        handle.join().ok();
+        assert!(receiver.recv_timeout(Duration::from_secs(2)).is_ok(), "timeout must occur after the server received the request");
+        handle.join().unwrap();
     }
 
     #[test]
