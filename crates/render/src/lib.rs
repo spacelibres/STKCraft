@@ -3230,6 +3230,18 @@ mod tests {
     }
 
     #[test]
+    fn textured_globe_matches_graticule_sphere() {
+        let scenario = Scenario::sample();
+        let scene = build_scene(&scenario, 0.0, 800, 600);
+        let shade = scene.globe_shade.expect("earth shade");
+        let image = scene.images.iter().find(|image| !image.background).expect("textured globe");
+        let image_radius = image.width * 0.5;
+        assert!((image.x + image_radius - shade.x).abs() < 0.01);
+        assert!((image.y + image_radius - shade.y).abs() < 0.01);
+        assert!((image_radius - shade.radius).abs() < 0.01);
+    }
+
+    #[test]
     fn selection_highlight_and_label_priority() {
         let scenario = Scenario::sample();
         let mut options = SceneOptions::new().selected("ISS (ZARYA)");
