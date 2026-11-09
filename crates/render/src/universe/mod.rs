@@ -54,6 +54,46 @@ pub fn render_png(
 mod tests {
     use super::*;
 
+    #[test]
+    fn kernel_trajectory_keeps_gaps_and_is_anchored_to_the_host() {
+        use stkcraft_ephem::trajectory::{BodyTrajectories, BodyTrajectory, BodyTrajectorySample};
+        use stkcraft_math::Vec3;
+        let mut scenario = stkcraft_scenario::Scenario::sample();
+        scenario.satellites.clear();
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        let et = et_from_tai(scenario.epoch).unwrap();
+        let host = Vec3::new(100_000_000.0, 200_000_000.0, 0.0);
+        let relative = Vec3::new(10_000.0, 20_000.0, 0.0);
+        let sample = |dt, position_km| BodyTrajectorySample { et: et + dt, position_km };
+        let mut options = crate::SceneOptions::new().with_body_position("saturn", host).with_body_position("titan", host + relative);
+        options.body_trajectories.push(BodyTrajectories {
+            host_id: "saturn".into(),
+            epoch_et: et,
+            trajectories: vec![BodyTrajectory {
+                body_id: "titan".into(),
+                host_id: "saturn".into(),
+                epoch_et: et,
+                start_et: et - 2.0,
+                stop_et: et + 1.0,
+                window_method: "test",
+                samples: vec![
+                    sample(-2.0, Some(relative)),
+                    sample(-1.0, None),
+                    sample(0.0, Some(relative)),
+                    sample(1.0, Some(relative + Vec3::new(2.0, 0.0, 0.0))),
+                ],
+                sources: vec!["synthetic.bsp".into()],
+            }],
+            unavailable: vec![],
+        });
+        let world = scenario_snapshot(&scenario, 0.0, &options).unwrap();
+        assert_eq!(world.paths.len(), 1);
+        assert_eq!(world.paths[0].points, vec![host + relative, host + relative + Vec3::new(2.0, 0.0, 0.0)]);
+        assert!(world.notes.iter().any(|note| note.contains("synthetic.bsp")));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native GPU adapter"]

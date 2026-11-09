@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod origin;
 pub mod solar;
 pub mod spice;
+pub mod trajectory;
 pub mod universe;
 
 pub use bodies::{BodyError, BodyFrame, BodyId, BodyState, FramePath};

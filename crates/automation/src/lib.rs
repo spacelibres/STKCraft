@@ -275,7 +275,27 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
     }
     let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
     let states = guard.scene_states().map_err(|err| err.to_string())?;
-    let options = stkcraft_render::SceneOptions { body_positions: states.body_positions, ..stkcraft_render::SceneOptions::new() };
+    let epoch = stkcraft_engine::engine_tai(&guard).0;
+    let generation = guard.kernel_generation();
+    let queries = if states.body_positions.is_empty() {
+        Vec::new()
+    } else {
+        ["earth", "sun"]
+            .into_iter()
+            .map(|host| guard.prepare_body_trajectories(host).map_err(|err| err.to_string()))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    drop(guard);
+    let trajectories = queries.iter().map(|query| query.sample().map_err(|err| err.to_string())).collect::<Result<Vec<_>, _>>()?;
+    let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
+    if stkcraft_engine::engine_tai(&guard).0 != epoch || guard.kernel_generation() != generation {
+        return Err("scenario time or loaded kernels changed while sampling; retry screenshot".into());
+    }
+    let options = stkcraft_render::SceneOptions {
+        body_positions: states.body_positions,
+        body_trajectories: trajectories,
+        ..stkcraft_render::SceneOptions::new()
+    };
     let scenario = guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?;
     let world = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
         scenario,

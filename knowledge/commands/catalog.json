@@ -392,6 +392,16 @@
     "requiredParams": []
   },
   {
+    "id": "kernel.constants",
+    "label": "Body Kernel Constants",
+    "namespace": "kernel",
+    "readOnly": true,
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": []
+  },
+  {
     "id": "kernel.state",
     "label": "SPK State",
     "namespace": "kernel",

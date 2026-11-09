@@ -16,4 +16,8 @@
 4. **Parameters and units.** Read external PCK and other sourced data and verify constants; unify internal quantity types and display units across UI, commands, reports, project files and CCSDS boundaries. Validate constants and conversions against authoritative data and independent vectors, not appearance alone.
 5. **Interaction and acceptance.** The 3D canvas starts without embedded side or bottom panels; windows open from toolbar, menu and commands and can move, resize and close. Verify empty scenarios, missing and loaded kernels, coverage boundaries, native/WASM and languages. Every completed small iteration gets a version increment, truthful validation record and versioned executable.
 
-Apart from the committed time-query and floating-window fixes, these items are pending and do not imply completed trajectories, multi-body 2D, all parameters or cross-platform language coverage.
+## 0.1.40 progress and remaining work
+
+The engine now samples host-relative SPK trajectories, shared by the ICRF XY 2D view and 3D scene; the window is estimated from instantaneous motion and segment boundaries conservatively create gaps. Text PCK queries expose radii and GM with file hashes, and nautical miles use `nmi`. Local DE440s, SAT441 and PCK data were checked in part, and the Saturn 2D and 3D views inspected.
+
+PCK constants are not yet integrated across dynamics, body surfaces and all displays; file hashes are not checked against a trusted manifest. Kernels require explicit loading: `--kernels` preloads the selected system and planetary base, and switching systems does not automatically load other satellite data. Background trajectory sampling is unavailable on the web; dense 2D labels may overlap. Time accuracy, solar illumination, all parameters, other platforms and all languages still require the individual validation above. This stage does not complete the plan.

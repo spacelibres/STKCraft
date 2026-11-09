@@ -29,6 +29,7 @@ use stkcraft_time::{format_iso8601, format_julian_date, format_mjd, format_utc, 
 
 mod fonts;
 mod theme;
+mod trajectories;
 
 pub use fonts::install as install_fonts;
 pub use theme::{ThemePref, Tokens};
@@ -49,6 +50,7 @@ pub enum View {
     SolarSystem,
     Globe,
     Map,
+    Orbit2d,
     Galaxy,
 }
 
@@ -247,6 +249,21 @@ pub fn universe_scene_options(engine: &mut Engine, selected: Option<String>) -> 
     let mut options = SceneOptions { selected, ..SceneOptions::default() };
     if engine.scenario.is_some() {
         options.body_positions = engine.scene_states()?.body_positions;
+    }
+    Ok(options)
+}
+
+/// Build a synchronous export snapshot from the same engine trajectory service.
+pub fn universe_scene_options_with_tracks(
+    engine: &mut Engine,
+    selected: Option<String>,
+    hosts: &[&str],
+) -> Result<SceneOptions, stkcraft_engine::EngineError> {
+    let mut options = universe_scene_options(engine, selected)?;
+    if engine.scenario.is_some() && !options.body_positions.is_empty() {
+        for host in hosts {
+            options.body_trajectories.push(engine.scene_body_trajectories(host)?);
+        }
     }
     Ok(options)
 }
@@ -692,6 +709,7 @@ pub struct StkApp {
     ui_screenshot_size: Option<(u32, u32)>,
     ui_screenshot_requested: bool,
     ui_screenshot_frames: u32,
+    ui_screenshot_start: Option<f64>,
     active_tab: RightTab,
     tree_window_open: bool,
     tools_window_open: bool,
@@ -720,6 +738,9 @@ pub struct StkApp {
     spice_positions: std::collections::HashMap<String, Vec3>,
     spice_status: String,
     spice_error: Option<String>,
+    spice_epoch: Option<f64>,
+    trajectory_cache: trajectories::TrajectoryCache,
+    body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectories>,
     scenario_edit: Option<ScenarioEditDraft>,
     satellite_edit: Option<SatelliteEditDraft>,
 }
@@ -825,6 +846,7 @@ impl StkApp {
             },
             ui_screenshot_requested: false,
             ui_screenshot_frames: 0,
+            ui_screenshot_start: None,
             active_tab: RightTab::Properties,
             tree_window_open: false,
             tools_window_open: false,
@@ -853,6 +875,9 @@ impl StkApp {
             spice_positions: std::collections::HashMap::new(),
             spice_status: "Ephemeris: analytic".to_string(),
             spice_error: None,
+            spice_epoch: None,
+            trajectory_cache: trajectories::TrajectoryCache::default(),
+            body_trajectories: Vec::new(),
             scenario_edit: None,
             satellite_edit: None,
         };
@@ -896,6 +921,7 @@ impl StkApp {
                     app.selected = None;
                 }
                 "map" | "2d-map" => app.view = View::Map,
+                "orbit2d" => app.view = View::Orbit2d,
                 "solar-system" => app.view = View::SolarSystem,
                 "file-menu" => app.force_menu = Some(ForceMenu::File),
                 "edit-menu" => app.force_menu = Some(ForceMenu::Edit),
@@ -1063,8 +1089,8 @@ impl StkApp {
     }
 
     fn select_body(&mut self, body: CentralBody) {
-        self.view = View::Globe;
-        self.applied_view = View::Globe;
+        self.view = if self.view == View::Orbit2d { View::Orbit2d } else { View::Globe };
+        self.applied_view = self.view;
         self.central_body = body;
         self.central_body_override = true;
         self.camera.reset();
@@ -1447,9 +1473,39 @@ impl StkApp {
         };
         options.label_avoidance = true;
         options.map_body = Some(self.central_body.body_id().to_string());
+        options.body_trajectories = self.body_trajectories.clone();
         self.frame_selected = false;
         #[cfg(not(target_arch = "wasm32"))]
         let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
+        if self.view == View::Orbit2d {
+            let world = WorldSnapshot::build_with_resolvers(
+                scenario,
+                engine.minutes,
+                &options,
+                &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                &|body, minutes| engine.mission_host_position(body, minutes),
+            );
+            self.status = match world
+                .and_then(|world| stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)))
+            {
+                Ok(mut scene) => {
+                    for (index, note) in scene.notes.iter().take(5).enumerate() {
+                        scene.labels.push(stkcraft_render::Label {
+                            x: 8.0,
+                            y: 16.0 + index as f32 * 13.0,
+                            text: note.clone(),
+                            color: [235, 185, 95],
+                        });
+                    }
+                    match render_png(&scene, width, height, Path::new(path)) {
+                        Ok(()) => format!("Exported {path} ({width}x{height})"),
+                        Err(error) => format!("Export PNG failed: {error}"),
+                    }
+                }
+                Err(error) => format!("Export PNG failed: {error}"),
+            };
+            return;
+        }
         if self.view != View::Map {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -1881,8 +1937,8 @@ impl StkApp {
             _ => {}
         }
         if let Some(id) = id.strip_prefix("view.focus.") {
-            self.view = View::Globe;
-            self.applied_view = View::Globe;
+            self.view = if self.view == View::Orbit2d { View::Orbit2d } else { View::Globe };
+            self.applied_view = self.view;
             self.central_body_override = true;
             if let Some(body) = CentralBody::from_id(id) {
                 self.central_body = body;
@@ -2992,7 +3048,7 @@ impl StkApp {
             ui.horizontal(|ui| {
                 ui.label(self.language.t("Length unit"));
                 egui::ComboBox::from_id_salt("scenario-unit").selected_text(draft.unit.symbol()).show_ui(ui, |ui| {
-                    for candidate in [LengthUnit::Km, LengthUnit::Mi, LengthUnit::Nm] {
+                    for candidate in [LengthUnit::Km, LengthUnit::Mi, LengthUnit::Nmi] {
                         ui.selectable_value(&mut draft.unit, candidate, candidate.symbol());
                     }
                 });
@@ -3209,7 +3265,7 @@ impl StkApp {
                 View::Galaxy => "milky-way".to_string(),
                 View::SolarSystem => "solar-system".to_string(),
                 View::Globe => self.central_body.body_id().to_string(),
-                View::Map => return,
+                View::Map | View::Orbit2d => return,
             };
             self.focus_universe(&target);
             self.applied_view = self.view;
@@ -3245,35 +3301,11 @@ impl StkApp {
                 painter.text(rect.center(), Align2::CENTER_CENTER, error, FontId::proportional(15.0), tokens.warn);
                 return;
             }
-            let options = SceneOptions { selected: self.selected.clone(), body_positions: self.spice_positions.clone(), ..SceneOptions::default() };
-            let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
-                let mut scenario = Scenario::sample();
-                scenario.satellites.clear();
-                scenario.facilities.clear();
-                scenario.targets.clear();
-                scenario.sensors.clear();
-                scenario
-            });
-            for name in &self.hidden {
-                let _ = scenario.remove_object(name);
+            if engine.scenario.is_some() && self.spice_epoch != Some(engine_tai(&engine).0) {
+                ui.ctx().request_repaint();
+                return;
             }
-            if engine.scenario.is_some() {
-                WorldSnapshot::build_with_resolvers(
-                    &scenario,
-                    engine.minutes,
-                    &options,
-                    &|name, frame, minutes| engine.mission_state(name, frame, minutes),
-                    &|body, minutes| engine.mission_host_position(body, minutes),
-                )
-            } else {
-                WorldSnapshot::build_with_resolvers(
-                    &scenario,
-                    engine.minutes,
-                    &options,
-                    &|name, frame, t| scenario.object_state(name, frame, t),
-                    &|body, t| scenario.body_origin_icrf(body, t),
-                )
-            }
+            self.world_for_view(&engine)
         };
         let mut world = match world {
             Ok(world) => world,
@@ -3381,12 +3413,143 @@ impl StkApp {
         );
     }
 
+    fn world_for_view(&self, engine: &Engine) -> Result<WorldSnapshot, universe::UniverseError> {
+        let options = SceneOptions {
+            selected: self.selected.clone(),
+            body_positions: self.spice_positions.clone(),
+            body_trajectories: self.body_trajectories.clone(),
+            ..SceneOptions::default()
+        };
+        let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
+            let mut scenario = Scenario::sample();
+            scenario.satellites.clear();
+            scenario.facilities.clear();
+            scenario.targets.clear();
+            scenario.sensors.clear();
+            scenario
+        });
+        for name in &self.hidden {
+            let _ = scenario.remove_object(name);
+        }
+        if engine.scenario.is_some() {
+            WorldSnapshot::build_with_resolvers(
+                &scenario,
+                engine.minutes,
+                &options,
+                &|name, frame, minutes| engine.mission_state(name, frame, minutes),
+                &|body, minutes| engine.mission_host_position(body, minutes),
+            )
+        } else {
+            WorldSnapshot::build_with_resolvers(
+                &scenario,
+                engine.minutes,
+                &options,
+                &|name, frame, minutes| scenario.object_state(name, frame, minutes),
+                &|body, minutes| scenario.body_origin_icrf(body, minutes),
+            )
+        }
+    }
+
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
+        if self.view == View::Orbit2d {
+            self.draw_orbit2d_canvas(ui);
+            return;
+        }
         if self.view != View::Map {
             self.draw_universe_canvas(ui);
             return;
         }
         self.draw_map_canvas(ui);
+    }
+
+    fn draw_orbit2d_canvas(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.available_rect_before_wrap();
+        let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, Tokens::get().canvas);
+        if rect.width() < 2.0 || rect.height() < 2.0 {
+            return;
+        }
+        if response.double_clicked() || ui.input(|input| input.key_pressed(egui::Key::Home)) {
+            self.camera.reset();
+        }
+        if response.hovered() {
+            let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+            if scroll.is_finite() && scroll.abs() > 0.0 {
+                self.camera.zoom_by(-scroll.signum() * 0.5);
+                self.camera.zoom = self.camera.zoom.clamp(0.05, 1000.0);
+            }
+        }
+        let world = {
+            let Ok(engine) = self.engine.lock() else { return };
+            if let Some(error) = &self.spice_error {
+                painter.text(rect.center(), Align2::CENTER_CENTER, error, FontId::proportional(15.0), Tokens::get().warn);
+                return;
+            }
+            if engine.scenario.is_some() && self.spice_epoch != Some(engine_tai(&engine).0) {
+                ui.ctx().request_repaint();
+                return;
+            }
+            self.world_for_view(&engine)
+        };
+        let scene = world.and_then(|world| {
+            stkcraft_render::orbit2d::build(
+                &world,
+                self.central_body.body_id(),
+                rect.width().ceil().clamp(2.0, 4096.0) as u32,
+                rect.height().ceil().clamp(2.0, 4096.0) as u32,
+                f64::from(self.camera.zoom),
+            )
+        });
+        let scene = match scene {
+            Ok(scene) => scene,
+            Err(error) => {
+                painter.text(rect.center(), Align2::CENTER_CENTER, error.to_string(), FontId::proportional(15.0), Tokens::get().warn);
+                return;
+            }
+        };
+        for line in &scene.lines {
+            let color = Color32::from_rgb(line.color[0], line.color[1], line.color[2]);
+            for pair in line.points.windows(2) {
+                if let [a, b] = pair {
+                    painter.line_segment([rect.min + egui::vec2(a.0, a.1), rect.min + egui::vec2(b.0, b.1)], Stroke::new(line.width, color));
+                }
+            }
+        }
+        for point in &scene.points {
+            painter.circle_filled(
+                rect.min + egui::vec2(point.x, point.y),
+                point.radius,
+                Color32::from_rgb(point.color[0], point.color[1], point.color[2]),
+            );
+        }
+        for label in &scene.labels {
+            painter.text(
+                rect.min + egui::vec2(label.x, label.y),
+                Align2::LEFT_BOTTOM,
+                &label.text,
+                FontId::proportional(12.0),
+                Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
+            );
+        }
+        for (index, note) in scene.notes.iter().take(5).enumerate() {
+            painter.text(
+                rect.min + egui::vec2(8.0, 8.0 + index as f32 * 15.0),
+                Align2::LEFT_TOP,
+                note,
+                FontId::proportional(11.0),
+                Tokens::get().text_dim,
+            );
+        }
+        if let Some(status) = &self.trajectory_cache.status {
+            painter.text(
+                rect.right_bottom() - egui::vec2(8.0, 8.0),
+                Align2::RIGHT_BOTTOM,
+                status,
+                FontId::proportional(11.0),
+                Tokens::get().text_dim,
+            );
+        }
     }
 
     fn draw_map_canvas(&mut self, ui: &mut egui::Ui) {
@@ -3643,12 +3806,14 @@ impl StkApp {
             self.spice_positions.clear();
             self.spice_status = "Ephemeris: analytic".to_string();
             self.spice_error = None;
+            self.spice_epoch = None;
             return;
         }
         match engine.scene_states() {
             Ok(states) => {
                 self.spice_positions = states.body_positions;
                 self.spice_error = None;
+                self.spice_epoch = Some(engine_tai(&engine).0);
                 self.spice_status = if self.spice_positions.is_empty() {
                     "Ephemeris: analytic".to_string()
                 } else {
@@ -3659,6 +3824,36 @@ impl StkApp {
                 self.spice_positions.clear();
                 self.spice_status = format!("SPICE: {error}");
                 self.spice_error = Some(error.to_string());
+                self.spice_epoch = None;
+            }
+        }
+    }
+
+    fn refresh_body_trajectories(&mut self, ctx: &egui::Context) {
+        if matches!(self.view, View::Map | View::Galaxy) || self.spice_positions.is_empty() {
+            self.body_trajectories.clear();
+            return;
+        }
+        let host_id = if self.view == View::SolarSystem { "sun" } else { self.central_body.body_id() };
+        let mut hosts = vec![host_id.to_string()];
+        if self.view == View::Globe {
+            if let Some(parent) = BodyCatalog::get(host_id).and_then(|body| body.parent) {
+                hosts.push(parent.to_string());
+            }
+        }
+        let Ok(engine) = self.engine.lock() else { return };
+        if self.spice_epoch != Some(engine_tai(&engine).0) {
+            self.body_trajectories.clear();
+            ctx.request_repaint();
+            return;
+        }
+        match universe::et_from_tai(engine_tai(&engine)) {
+            Ok(epoch_et) => {
+                self.body_trajectories = self.trajectory_cache.update(&engine, &hosts, epoch_et, &self.spice_positions, ctx);
+            }
+            Err(error) => {
+                self.body_trajectories.clear();
+                self.trajectory_cache.status = Some(error.to_string());
             }
         }
     }
@@ -4213,7 +4408,14 @@ impl StkApp {
             self.run_command("view.solar_inner");
         }
         ui.selectable_value(&mut self.view, View::Globe, self.language.t("3D Globe"));
-        ui.selectable_value(&mut self.view, View::Map, self.language.t("2D Map"));
+        if ui.selectable_label(self.view == View::Orbit2d, self.language.t("2D Map")).clicked() {
+            if self.view == View::SolarSystem {
+                self.central_body = CentralBody::Sun;
+            }
+            self.view = View::Orbit2d;
+            self.camera.reset();
+        }
+        ui.selectable_value(&mut self.view, View::Map, format!("{} · Earth", self.language.t("2D Map")));
         ui.separator();
         for preset in [ViewPreset::Inertial, ViewPreset::EarthFixed, ViewPreset::TopDown] {
             let label = match preset {
@@ -4324,7 +4526,7 @@ impl StkApp {
         }
         ui.separator();
         ui.menu_button(self.language.t("Units"), |ui| {
-            for unit in [LengthUnit::Km, LengthUnit::Mi, LengthUnit::Nm] {
+            for unit in [LengthUnit::Km, LengthUnit::Mi, LengthUnit::Nmi] {
                 if ui.button(unit.symbol()).clicked() {
                     self.set_unit(unit);
                     ui.close();
@@ -4679,6 +4881,7 @@ impl StkApp {
             ui.ctx().request_repaint();
         }
         self.refresh_spice_positions();
+        self.refresh_body_trajectories(ui.ctx());
         let wants_keyboard = ui.ctx().egui_wants_keyboard_input();
         let (ctrl, undo_key, redo_key, redo_shift_key, palette_key, save_key, open_key, new_key) = ui.ctx().input(|input| {
             let ctrl = input.modifiers.command || input.modifiers.ctrl;
@@ -4790,7 +4993,13 @@ impl StkApp {
                         self.run_command("view.solar_inner");
                     }
                     ui.selectable_value(&mut self.view, View::Globe, self.language.t("3D Globe"));
-                    ui.selectable_value(&mut self.view, View::Map, self.language.t("2D Map"));
+                    if ui.selectable_label(self.view == View::Orbit2d, self.language.t("2D Map")).clicked() {
+                        if self.view == View::SolarSystem {
+                            self.central_body = CentralBody::Sun;
+                        }
+                        self.view = View::Orbit2d;
+                        self.camera.reset();
+                    }
                     ui.selectable_value(&mut self.view, View::Galaxy, self.language.t("Galaxy"));
                     ui.separator();
                     let mut body = self.central_body;
@@ -5095,7 +5304,11 @@ impl StkApp {
         }
 
         self.ui_screenshot_frames = self.ui_screenshot_frames.saturating_add(1);
-        if !self.ui_screenshot_requested && self.ui_screenshot_frames >= 3 {
+        if self.ui_screenshot.is_some() && self.ui_screenshot_start.is_none() {
+            self.ui_screenshot_start = Some(ctx.input(|input| input.time));
+        }
+        let elapsed = self.ui_screenshot_start.map(|start| ctx.input(|input| input.time) - start).unwrap_or(0.0);
+        if !self.ui_screenshot_requested && self.ui_screenshot_frames >= 3 && (!self.trajectory_cache.is_pending() || elapsed >= 15.0) {
             if let Some(path) = self.ui_screenshot.clone() {
                 self.ui_screenshot_requested = true;
                 let ctx_for_close = ctx.clone();

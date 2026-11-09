@@ -188,6 +188,7 @@ fn vertex(clip: [f32; 4], rgba: [f32; 4]) -> Vertex {
 
 pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32, selected: Option<&str>) -> Result<PreparedFrame, UniverseError> {
     let mut has_analytic_orbit_preview = false;
+    let mut missing_kernel_preview = false;
     for body in &world.bodies {
         if body.body_to_icrf.is_none() && (body.radii.x != body.radii.y || body.radii.x != body.radii.z) {
             return Err(UniverseError::Invalid(format!("{}: attitude required for an asymmetric shape", body.name)));
@@ -310,10 +311,14 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             continue;
         };
         if body.quality == StateQuality::Kernel {
-            // A single kernel position cannot establish a trajectory over this period.
-            // The view shows only a bounded number of notices; put this data-source
-            // limitation ahead of incidental world notes so it remains visible.
-            frame.notes.insert(0, format!("{}: kernel orbit preview unavailable", body.name));
+            if world.body_trajectories.iter().any(|trajectory| trajectory.body_id == body.id) {
+                continue;
+            }
+            // A single kernel position cannot establish a trajectory.
+            if world.body_trajectories.is_empty() {
+                frame.notes.insert(0, format!("{}: kernel orbit preview unavailable", body.name));
+            }
+            missing_kernel_preview = true;
             continue;
         }
         let period_seconds = period_days * 86_400.0;
@@ -351,6 +356,9 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
     }
     if has_analytic_orbit_preview {
         frame.notes.push("Planetary orbit previews: approximate states across one period".into());
+    }
+    if missing_kernel_preview {
+        frame.notes.push("Some SPK orbit previews are unavailable".into());
     }
     for path in &world.paths {
         for pair in path.points.windows(2) {

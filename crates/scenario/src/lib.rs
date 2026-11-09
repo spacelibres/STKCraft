@@ -332,7 +332,7 @@ pub enum LengthUnit {
     #[default]
     Km,
     Mi,
-    Nm,
+    Nmi,
 }
 
 impl LengthUnit {
@@ -340,7 +340,7 @@ impl LengthUnit {
         match self {
             Self::Km => "km",
             Self::Mi => "mi",
-            Self::Nm => "nm",
+            Self::Nmi => "nmi",
         }
     }
 
@@ -349,7 +349,8 @@ impl LengthUnit {
         match self {
             Self::Km => km,
             Self::Mi => km * 0.621_371_192_237_334,
-            Self::Nm => km * 0.539_956_803_455_724,
+            // International nautical mile is exactly 1,852 m (NIST SP 811, section 5).
+            Self::Nmi => km / 1.852,
         }
     }
 }
@@ -2621,13 +2622,30 @@ mod tests {
     }
 
     #[test]
+    fn nautical_mile_symbol_and_project_serialization_are_unambiguous() {
+        assert_eq!(LengthUnit::Nmi.symbol(), "nmi");
+        assert_eq!(serde_json::to_string(&LengthUnit::Nmi).unwrap(), "\"nmi\"");
+        assert_eq!(serde_json::from_str::<LengthUnit>("\"nmi\"").unwrap(), LengthUnit::Nmi);
+        assert!(serde_json::from_str::<LengthUnit>("\"nm\"").is_err());
+        assert!((LengthUnit::Nmi.from_km(1.852) - 1.0).abs() < 1e-14);
+        let mut scenario = Scenario::sample();
+        scenario.display.length_unit = LengthUnit::Nmi;
+        let bytes = scenario.to_json_bytes().unwrap();
+        assert_eq!(Scenario::from_json_bytes(&bytes).unwrap().display.length_unit, LengthUnit::Nmi);
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("\"lengthUnit\":\"nmi\""));
+        let ambiguous = text.replace("\"lengthUnit\":\"nmi\"", "\"lengthUnit\":\"nm\"");
+        assert!(Scenario::from_json_bytes(ambiguous.as_bytes()).is_err());
+    }
+
+    #[test]
     fn length_unit_conversion_is_consistent() {
         assert_eq!(LengthUnit::Km.from_km(1000.0), 1000.0);
         assert!((LengthUnit::Mi.from_km(1000.0) - 621.371_192).abs() < 1e-6);
-        assert!((LengthUnit::Nm.from_km(1000.0) - 539.956_803).abs() < 1e-6);
+        assert!((LengthUnit::Nmi.from_km(1000.0) - 539.956_803).abs() < 1e-6);
         assert_eq!(LengthUnit::Km.symbol(), "km");
         assert_eq!(LengthUnit::Mi.symbol(), "mi");
-        assert_eq!(LengthUnit::Nm.symbol(), "nm");
+        assert_eq!(LengthUnit::Nmi.symbol(), "nmi");
     }
 }
 

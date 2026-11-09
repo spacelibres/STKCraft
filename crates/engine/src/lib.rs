@@ -4,7 +4,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use std::collections::{BTreeSet, HashMap};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 mod knowledge;
@@ -14,12 +14,14 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access_with_resolver};
 use stkcraft_ai_api::{
     AiConfig, AiError, HttpProviderFactory, MockProvider, Provider, RagContext, build_rag_context, prepare_messages, resolve_api_key,
 };
 use stkcraft_ephem::SpkSet;
 use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, SpkState, TextPck};
+use stkcraft_ephem::trajectory::{BodyTrajectories, BodyTrajectory, BodyTrajectorySample, TrajectoryUnavailable};
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{
     MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate_with_resolver as generate_report, to_csv, to_txt,
@@ -43,6 +45,30 @@ const MAX_UNDO: usize = 50;
 #[derive(Clone, Debug, Default)]
 pub struct SceneStates {
     pub body_positions: HashMap<String, stkcraft_math::Vec3>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct KernelConstantSource {
+    pub path: PathBuf,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourcedRadii {
+    pub radii_km: [f64; 3],
+    pub source: KernelConstantSource,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourcedGm {
+    pub gm_km3_s2: f64,
+    pub source: KernelConstantSource,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BodyConstants {
+    pub radii: Option<SourcedRadii>,
+    pub gm: Option<SourcedGm>,
 }
 
 #[derive(Debug, Error)]
@@ -119,6 +145,125 @@ pub struct Engine {
     hidden_objects: BTreeSet<String>,
 }
 
+/// An immutable file-backed SPK snapshot for background trajectory sampling.
+#[derive(Clone, Debug)]
+pub struct BodyTrajectoryQuery {
+    pub host_id: String,
+    pub epoch_et: f64,
+    /// Monotonic while the engine only supports insertion of loaded kernels.
+    pub kernel_generation: usize,
+    kernels: Vec<(String, Spk)>,
+}
+
+impl BodyTrajectoryQuery {
+    pub fn sample(&self) -> Result<BodyTrajectories, EngineError> {
+        const SAMPLES: usize = 129;
+        const MAX_CHILDREN: usize = 256;
+        const MAX_BOUNDARIES: usize = 200_000;
+        const MAX_WINDOW_SECONDS: f64 = 250.0 * 365.25 * 86_400.0;
+        let host = stkcraft_ephem::BodyCatalog::get(&self.host_id).ok_or_else(|| invalid_params("unknown trajectory host"))?;
+        let epoch_et = self.epoch_et;
+        let children: Vec<_> = stkcraft_ephem::BodyCatalog::children(host.id).take(MAX_CHILDREN + 1).collect();
+        if children.len() > MAX_CHILDREN {
+            return Err(invalid_params("natural-body trajectory count exceeds limit"));
+        }
+        let loaded = &self.kernels;
+        let mut boundaries = Vec::new();
+        for (_, kernel) in loaded {
+            for segment in kernel.segments() {
+                // Unknown coverage changes must never be bridged by a line; bound this index.
+                if boundaries.len() > MAX_BOUNDARIES - 2 {
+                    return Err(invalid_params("SPK coverage boundary limit exceeded"));
+                }
+                boundaries.push(segment.start_et);
+                boundaries.push(segment.stop_et);
+            }
+        }
+        boundaries.sort_unstable_by(f64::total_cmp);
+        boundaries.dedup_by(|a, b| *a == *b);
+        let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| spk).collect();
+        let set = SpkSet::new(&spks);
+        let mut batch = BodyTrajectories { host_id: host.id.into(), epoch_et, trajectories: Vec::new(), unavailable: Vec::new() };
+        for body in children {
+            let current = match set.state_between(body.naif_id, host.naif_id, epoch_et) {
+                Ok(value) => value,
+                Err(SpiceError::NoSegment { .. } | SpiceError::OutOfRange) => {
+                    batch.unavailable.push(TrajectoryUnavailable { body_id: body.id.into(), reason: "kernel state unavailable at epoch".into() });
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let r = current.position_km.norm();
+            let momentum = current.position_km.cross(current.velocity_km_s).norm();
+            // JPL MPG ch. 7, equations 7-1 and 7-3: |r×v|/r² is the instantaneous
+            // angular speed. Its reciprocal chooses a display window, not an orbit model.
+            // https://spsweb.fltops.jpl.nasa.gov/portaldataops/mpg/MPG_Docs/MPG%20Book/Release/Chapter7-OrbitalMechanics.pdf
+            let window = std::f64::consts::TAU * r * r / momentum;
+            if !r.is_finite() || r <= 0.0 || !momentum.is_finite() || momentum <= 0.0 || !window.is_finite() || window <= 0.0 {
+                batch
+                    .unavailable
+                    .push(TrajectoryUnavailable { body_id: body.id.into(), reason: "sampling window cannot be estimated from state".into() });
+                continue;
+            }
+            let window = window.clamp(60.0, MAX_WINDOW_SECONDS);
+            let start_et = epoch_et - window * 0.5;
+            let stop_et = epoch_et + window * 0.5;
+            if !start_et.is_finite() || !stop_et.is_finite() || start_et >= epoch_et || stop_et <= epoch_et {
+                batch.unavailable.push(TrajectoryUnavailable { body_id: body.id.into(), reason: "sampling window is outside time precision".into() });
+                continue;
+            }
+            let mut samples: Vec<BodyTrajectorySample> = Vec::with_capacity(SAMPLES * 2 - 1);
+            let mut sources = BTreeSet::new();
+            for index in 0..SAMPLES {
+                let et = if index == SAMPLES / 2 { epoch_et } else { epoch_et + (index as f64 - 64.0) * (window / 128.0) };
+                let position_km = match set.state_between_with_sources(body.naif_id, host.naif_id, et) {
+                    Ok((state, indexes)) => {
+                        for source in indexes {
+                            if let Some((kernel, _)) = loaded.get(source) {
+                                sources.insert(kernel.clone());
+                            }
+                        }
+                        let p = state.position_km;
+                        if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
+                            return Err(invalid_params("non-finite natural-body trajectory state"));
+                        }
+                        Some(p)
+                    }
+                    Err(SpiceError::NoSegment { .. } | SpiceError::OutOfRange) => None,
+                    Err(error) => return Err(error.into()),
+                };
+                if let Some(previous) = samples.last() {
+                    if et <= previous.et {
+                        return Err(invalid_params("trajectory sample times lose precision"));
+                    }
+                    if previous.position_km.is_some() && position_km.is_some() {
+                        let first = boundaries.partition_point(|boundary| *boundary < previous.et);
+                        if boundaries.get(first).is_some_and(|boundary| *boundary <= et) {
+                            let gap_et = previous.et + (et - previous.et) * 0.5;
+                            if gap_et <= previous.et || gap_et >= et {
+                                return Err(invalid_params("coverage boundary cannot be represented between samples"));
+                            }
+                            samples.push(BodyTrajectorySample { et: gap_et, position_km: None });
+                        }
+                    }
+                }
+                samples.push(BodyTrajectorySample { et, position_km });
+            }
+            batch.trajectories.push(BodyTrajectory {
+                body_id: body.id.into(),
+                host_id: host.id.into(),
+                epoch_et,
+                start_et,
+                stop_et,
+                window_method: "instantaneous-angular-rate estimate",
+                samples,
+                sources: sources.into_iter().collect(),
+            });
+        }
+        Ok(batch)
+    }
+}
+
 impl Default for Engine {
     fn default() -> Self {
         Self::new()
@@ -126,6 +271,34 @@ impl Default for Engine {
 }
 
 impl Engine {
+    /// Revision of the currently loaded kernel set; used to invalidate scene caches.
+    pub fn kernel_generation(&self) -> usize {
+        self.kernels.len()
+    }
+
+    /// Snapshot file-backed kernels and the exact scenario epoch for sampling without holding the engine lock.
+    pub fn prepare_body_trajectories(&self, host_id: &str) -> Result<BodyTrajectoryQuery, EngineError> {
+        let scenario = self.require_scenario()?;
+        let tai = TaiSeconds(scenario.epoch.0 + self.minutes * 60.0);
+        let epoch_et = stkcraft_ephem::spice::et_from_tai(tai)?;
+        let host = stkcraft_ephem::BodyCatalog::get(host_id).ok_or_else(|| invalid_params("unknown trajectory host"))?;
+        let mut kernels = Vec::new();
+        for kernel in &self.kernels {
+            if let KernelData::Spk(spk) = &kernel.data {
+                // Reject owned blobs: cloning them could duplicate a multi-gigabyte kernel.
+                if !spk.is_file_backed() {
+                    return Err(invalid_params("trajectory snapshot requires file-backed SPK"));
+                }
+                kernels.push((kernel.path.display().to_string(), spk.clone()));
+            }
+        }
+        Ok(BodyTrajectoryQuery { host_id: host.id.to_string(), epoch_et, kernel_generation: self.kernels.len(), kernels })
+    }
+
+    pub fn scene_body_trajectories(&self, host_id: &str) -> Result<BodyTrajectories, EngineError> {
+        self.prepare_body_trajectories(host_id)?.sample()
+    }
+
     pub fn new() -> Self {
         Self {
             scenario: None,
@@ -167,6 +340,7 @@ impl Engine {
                 CommandSpec { id: "report.chart", label: "Export Chart", menu: "Report", run: cmd_report_chart },
                 CommandSpec { id: "kernel.load", label: "Load SPICE Kernel", menu: "Kernel", run: cmd_kernel_load },
                 CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", run: cmd_kernel_list },
+                CommandSpec { id: "kernel.constants", label: "Body Kernel Constants", menu: "Kernel", run: cmd_kernel_constants },
                 CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", run: cmd_kernel_state },
                 CommandSpec { id: "kernel.bodies", label: "SPK Bodies", menu: "Kernel", run: cmd_kernel_bodies },
                 CommandSpec { id: "kernel.trajectory", label: "SPK Trajectory", menu: "Kernel", run: cmd_kernel_trajectory },
@@ -352,13 +526,8 @@ fn required_number(params: &Value, keys: &[&str]) -> Result<f64, EngineError> {
 }
 
 fn length_unit_param(params: &Value) -> Result<LengthUnit, EngineError> {
-    let value = string_param(params, "lengthUnit")?;
-    match value.to_ascii_lowercase().as_str() {
-        "km" => Ok(LengthUnit::Km),
-        "mi" => Ok(LengthUnit::Mi),
-        "nm" => Ok(LengthUnit::Nm),
-        _ => Err(invalid_params("lengthUnit: expected km, mi or nm")),
-    }
+    let value = params.get("lengthUnit").ok_or_else(|| invalid_params("lengthUnit: expected km, mi or nmi"))?;
+    parse_length_unit(value)
 }
 
 fn time_format_param(params: &Value) -> Result<TimeFormat, EngineError> {
@@ -790,12 +959,12 @@ fn scenario_display_value<'a>(params: &'a Value, key: &str) -> Option<&'a Value>
 }
 
 fn parse_length_unit(value: &Value) -> Result<LengthUnit, EngineError> {
-    let text = value.as_str().ok_or_else(|| invalid_params("lengthUnit: expected km, mi or nm"))?;
+    let text = value.as_str().ok_or_else(|| invalid_params("lengthUnit: expected km, mi or nmi"))?;
     match text.to_ascii_lowercase().as_str() {
         "km" => Ok(LengthUnit::Km),
         "mi" => Ok(LengthUnit::Mi),
-        "nm" => Ok(LengthUnit::Nm),
-        _ => Err(invalid_params("lengthUnit: expected km, mi or nm")),
+        "nmi" => Ok(LengthUnit::Nmi),
+        _ => Err(invalid_params("lengthUnit: expected km, mi or nmi")),
     }
 }
 
@@ -2168,13 +2337,14 @@ fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Value, Engine
 }
 
 const MAX_KERNEL_BYTES: u64 = 4_294_967_296;
+const MAX_TEXT_KERNEL_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_META_KERNELS: usize = 128;
 const MAX_META_DEPTH: u8 = 4;
 
 enum KernelData {
     Spk(Spk),
     BinaryPck(BinaryPck),
-    TextPck(()),
+    TextPck { parsed: TextPck, names: BTreeSet<String> },
     Ck(Ck),
     Lsk(()),
     Fk(()),
@@ -2184,6 +2354,7 @@ enum KernelData {
 struct LoadedKernel {
     path: PathBuf,
     bytes: u64,
+    text_sha256: Option<String>,
     data: KernelData,
 }
 
@@ -2191,7 +2362,7 @@ impl LoadedKernel {
     fn kind(&self) -> &'static str {
         match self.data {
             KernelData::Spk(_) => "spk",
-            KernelData::BinaryPck(_) | KernelData::TextPck(_) => "pck",
+            KernelData::BinaryPck(_) | KernelData::TextPck { .. } => "pck",
             KernelData::Ck(_) => "ck",
             KernelData::Lsk(_) => "lsk",
             KernelData::Fk(_) => "fk",
@@ -2224,8 +2395,29 @@ fn parse_kernel_bytes(bytes: Vec<u8>) -> Result<KernelData, EngineError> {
         return Ok(KernelData::Fk(()));
     }
     if head.contains("KPL/PCK") {
-        TextPck::parse(&text)?;
-        return Ok(KernelData::TextPck(()));
+        let mut active = false;
+        let mut names = BTreeSet::new();
+        for line in text.lines().map(str::trim) {
+            if line.eq_ignore_ascii_case("\\begindata") {
+                active = true;
+                continue;
+            }
+            if line.eq_ignore_ascii_case("\\begintext") {
+                active = false;
+                continue;
+            }
+            if !active {
+                continue;
+            }
+            if let Some((name, _)) = line.split_once('=') {
+                let name = name.trim();
+                if name.ends_with('+') {
+                    return Err(SpiceError::Unsupported("incremental PCK assignment requires a combined kernel pool").into());
+                }
+                names.insert(name.to_string());
+            }
+        }
+        return Ok(KernelData::TextPck { parsed: TextPck::parse(&text)?, names });
     }
     Err(SpiceError::Unsupported("kernel type is not recognised").into())
 }
@@ -2253,14 +2445,63 @@ fn read_kernel_file(path: &Path) -> Result<LoadedKernel, EngineError> {
     let size = metadata.len();
     if read_total == header.len() && &header == b"DAF/SPK " {
         let spk = Spk::from_path(path)?;
-        return Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, data: KernelData::Spk(spk) });
+        return Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, text_sha256: None, data: KernelData::Spk(spk) });
     }
-    let bytes = std::fs::read(path).map_err(|error| SpiceError::Io(error.to_string()))?;
+    let binary = header.starts_with(b"DAF/");
+    if !binary && size > MAX_TEXT_KERNEL_BYTES {
+        return Err(invalid_params("text kernel exceeds 16 MiB limit"));
+    }
+    file.rewind().map_err(|error| SpiceError::Io(error.to_string()))?;
+    let mut bytes = Vec::new();
+    let limit = if binary { MAX_KERNEL_BYTES } else { MAX_TEXT_KERNEL_BYTES };
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|error| SpiceError::Io(error.to_string()))?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid_params("kernel exceeds size limit"));
+    }
+    let text_sha256 = (!binary).then(|| format!("{:x}", Sha256::digest(&bytes)));
     let data = parse_kernel_bytes(bytes)?;
-    Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, data })
+    Ok(LoadedKernel { path: path.to_path_buf(), bytes: size, text_sha256, data })
 }
 
 impl Engine {
+    /// Resolve PCK constants independently by variable, preserving their source.
+    pub fn body_constants(&self, naif_id: i32) -> Result<BodyConstants, EngineError> {
+        let radii_name = format!("BODY{naif_id}_RADII");
+        let gm_name = format!("BODY{naif_id}_GM");
+        let mut result = BodyConstants::default();
+        for kernel in self.kernels.iter().rev() {
+            let KernelData::TextPck { parsed, names } = &kernel.data else { continue };
+            let source = || -> Result<KernelConstantSource, EngineError> {
+                let sha256 = kernel.text_sha256.clone().ok_or_else(|| invalid_params("PCK SHA-256 is unavailable"))?;
+                Ok(KernelConstantSource { path: kernel.path.clone(), sha256 })
+            };
+            if result.radii.is_none() && names.contains(&radii_name) {
+                let values = parsed.array(&radii_name).ok_or_else(|| invalid_params(format!("{radii_name}: expected numeric radii")))?;
+                let [a, b, c] = values else {
+                    return Err(invalid_params(format!("{radii_name}: expected exactly three radii")));
+                };
+                if ![a, b, c].iter().all(|value| value.is_finite() && **value > 0.0) {
+                    return Err(invalid_params(format!("{radii_name}: radii must be finite and positive")));
+                }
+                result.radii = Some(SourcedRadii { radii_km: [*a, *b, *c], source: source()? });
+            }
+            if result.gm.is_none() && names.contains(&gm_name) {
+                let values = parsed.array(&gm_name).ok_or_else(|| invalid_params(format!("{gm_name}: expected numeric GM")))?;
+                let [gm] = values else {
+                    return Err(invalid_params(format!("{gm_name}: expected exactly one value")));
+                };
+                if !gm.is_finite() || *gm <= 0.0 {
+                    return Err(invalid_params(format!("{gm_name}: GM must be finite and positive")));
+                }
+                result.gm = Some(SourcedGm { gm_km3_s2: *gm, source: source()? });
+            }
+            if result.radii.is_some() && result.gm.is_some() {
+                break;
+            }
+        }
+        Ok(result)
+    }
+
     fn insert_kernel(&mut self, path: &Path, depth: u8) -> Result<&'static str, EngineError> {
         if self.kernels.iter().any(|kernel| kernel.path == path) {
             let existing = self.kernels.iter().find(|kernel| kernel.path == path).map(LoadedKernel::kind).unwrap_or("unknown");
@@ -2363,7 +2604,7 @@ fn kernel_segments(kernel: &LoadedKernel) -> Value {
                 })
                 .collect(),
         ),
-        KernelData::TextPck(_) | KernelData::Lsk(_) | KernelData::Fk(_) | KernelData::Meta(_) => Value::Array(Vec::new()),
+        KernelData::TextPck { .. } | KernelData::Lsk(_) | KernelData::Fk(_) | KernelData::Meta(_) => Value::Array(Vec::new()),
     }
 }
 
@@ -2385,6 +2626,20 @@ fn kernel_json(kernel: &LoadedKernel) -> Value {
 fn cmd_kernel_list(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
     let kernels = engine.kernels.iter().map(kernel_json).collect::<Vec<_>>();
     Ok(json!({"count": kernels.len(), "kernels": kernels}))
+}
+
+fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let body = kernel_integer(params, &["body"])?;
+    let constants = engine.body_constants(body)?;
+    Ok(json!({
+        "body": body,
+        "radii": constants.radii.map(|item| json!({
+            "value": item.radii_km, "unit": "km", "source": {"path": item.source.path, "sha256": item.source.sha256}
+        })),
+        "gm": constants.gm.map(|item| json!({
+            "value": item.gm_km3_s2, "unit": "km**3/s**2", "source": {"path": item.source.path, "sha256": item.source.sha256}
+        }))
+    }))
 }
 
 fn cmd_kernel_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -3073,7 +3328,8 @@ mod tests {
         let height = station.get("height").and_then(Value::as_f64).expect("height");
         assert!((height - 0.621_371_192_237_334).abs() < 1e-6);
         assert!(engine.execute("units.set", &json!({"lengthUnit": "parsec"})).is_err());
-        assert_eq!(engine.execute("units.set", &json!({"lengthUnit": "nm"})).unwrap().get("lengthUnit").and_then(Value::as_str), Some("nm"));
+        assert_eq!(engine.execute("units.set", &json!({"lengthUnit": "nmi"})).unwrap().get("lengthUnit").and_then(Value::as_str), Some("nmi"));
+        assert!(engine.execute("units.set", &json!({"lengthUnit": "nm"})).is_err());
     }
 
     #[test]
@@ -3475,15 +3731,15 @@ mod tests {
     fn kernel_text_and_meta_files_load() {
         let dir = temp_dir();
         let fk_path = dir.join("frames.tf");
-        std::fs::write(&fk_path, "KPL/FK\n\nFRAME_TEST_FRAME = 99\n").unwrap();
+        std::fs::write(&fk_path, "KPL/FK\n\n\\begindata\nFRAME_TEST_FRAME = 99\n").unwrap();
         let lsk_path = dir.join("leapseconds.tls");
-        std::fs::write(&lsk_path, "KPL/LSK\n\nDELTET/DELTA_T_A = 32.184\n").unwrap();
+        std::fs::write(&lsk_path, "KPL/LSK\n\n\\begindata\nDELTET/DELTA_T_A = 32.184\n").unwrap();
         let mut engine = Engine::new();
         let loaded = engine.execute("kernel.load", &json!({"path": fk_path.display().to_string()})).unwrap();
         assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("fk"));
         let lsk_name = lsk_path.display().to_string();
         let meta_path = dir.join("mission.tm");
-        std::fs::write(&meta_path, format!("KPL/MK\n\nKERNELS_TO_LOAD = ( '{lsk_name}' )\n")).unwrap();
+        std::fs::write(&meta_path, format!("KPL/MK\n\n\\begindata\nKERNELS_TO_LOAD = ( '{lsk_name}' )\n")).unwrap();
         let loaded = engine.execute("kernel.load", &json!({"path": meta_path.display().to_string()})).unwrap();
         assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("meta"));
         let list = engine.execute("kernel.list", &Value::Null).unwrap();
@@ -3832,6 +4088,88 @@ mod tests {
         assert!(engine.execute("satellite.set", &json!({"name": name})).is_err());
         let unchanged = engine.scenario.as_ref().and_then(|scenario| scenario.satellite(&name).ok()).expect("satellite");
         assert_eq!(unchanged.tle.line1, original);
+    }
+
+    #[test]
+    fn body_constants_use_independent_pck_precedence_and_record_sources() {
+        let dir = temp_dir();
+        let first = dir.join("first.tpc");
+        let second = dir.join("second.tpc");
+        std::fs::write(&first, "KPL/PCK\n\\begindata\nBODY399_GM = 398600.5\nBODY399_RADII = ( 3 2 1 )\n").unwrap();
+        std::fs::write(&second, "KPL/PCK\n\\begindata\nBODY399_GM = 398601.5\n").unwrap();
+        let mut engine = Engine::new();
+        engine.execute("kernel.load", &json!({"path":first.display().to_string()})).unwrap();
+        engine.execute("kernel.load", &json!({"path":second.display().to_string()})).unwrap();
+        let constants = engine.body_constants(399).unwrap();
+        assert_eq!(constants.radii.as_ref().unwrap().radii_km, [3.0, 2.0, 1.0]);
+        assert_eq!(constants.gm.as_ref().unwrap().gm_km3_s2, 398601.5);
+        assert_eq!(constants.radii.as_ref().unwrap().source.path, first);
+        assert_eq!(constants.gm.as_ref().unwrap().source.path, second);
+        assert_eq!(constants.gm.as_ref().unwrap().source.sha256, "3cce2cae75a3d790c08372be108bed74e3a4cec02411fdbfcd248823fc0d4f64");
+        assert_eq!(constants.radii.as_ref().unwrap().source.sha256, "e5c807b973eda1a15dabdb42d06023ab2063da5513700326dd8ec8aea360e9ad");
+        let result = engine.execute("kernel.constants", &json!({"body":399})).unwrap();
+        assert_eq!(result["gm"]["value"].as_f64(), Some(398601.5));
+        assert_eq!(result["radii"]["unit"].as_str(), Some("km"));
+        let absent = engine.execute("kernel.constants", &json!({"body":999})).unwrap();
+        assert!(absent["radii"].is_null() && absent["gm"].is_null());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn body_constants_reject_bad_high_priority_and_cross_kernel_append() {
+        for value in ["(1 2)", "(1 2 -3)", "(1 2 3 4)", "'invalid'"] {
+            let dir = temp_dir();
+            let valid = dir.join("valid.tpc");
+            let path = dir.join("bad.tpc");
+            std::fs::write(&valid, "KPL/PCK\n\\begindata\nBODY399_RADII = ( 4 3 2 )\n").unwrap();
+            std::fs::write(&path, format!("KPL/PCK\n\\begindata\nBODY399_RADII = {value}\n")).unwrap();
+            let mut engine = Engine::new();
+            engine.execute("kernel.load", &json!({"path":valid.display().to_string()})).unwrap();
+            engine.execute("kernel.load", &json!({"path":path.display().to_string()})).unwrap();
+            assert!(engine.body_constants(399).is_err(), "{value}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        let dir = temp_dir();
+        let path = dir.join("append.tpc");
+        std::fs::write(&path, "KPL/PCK\n\\begindata\nBODY399_RADII += ( 1 2 3 )\n").unwrap();
+        let mut engine = Engine::new();
+        assert!(engine.execute("kernel.load", &json!({"path":path.display().to_string()})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn body_constants_reject_invalid_gm_and_oversized_text() {
+        for value in ["0", "-2", "(1 2)", "'unknown'"] {
+            let dir = temp_dir();
+            let path = dir.join("bad-gm.tpc");
+            std::fs::write(&path, format!("KPL/PCK\n\\begindata\nBODY399_GM = {value}\n")).unwrap();
+            let mut engine = Engine::new();
+            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+            assert!(engine.body_constants(399).is_err(), "{value}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        let dir = temp_dir();
+        let path = dir.join("oversized.tpc");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_TEXT_KERNEL_BYTES + 1).unwrap();
+        drop(file);
+        let mut engine = Engine::new();
+        assert!(engine.execute("kernel.load", &json!({"path":path.display().to_string()})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires external NAIF pck00011.tpc and gm_de440.tpc"]
+    fn local_body_constants_have_naif_values_and_provenance() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").canonicalize().unwrap();
+        let mut engine = Engine::new();
+        for file in ["pck00011.tpc", "gm_de440.tpc"] {
+            engine.execute("kernel.load", &json!({"path":root.join(file).display().to_string()})).unwrap();
+        }
+        let earth = engine.body_constants(399).unwrap();
+        assert!((earth.gm.as_ref().unwrap().gm_km3_s2 - 398_600.435_507_022_66).abs() < 1e-9);
+        assert_eq!(earth.radii.as_ref().unwrap().radii_km, [6378.1366, 6378.1366, 6356.7519]);
+        assert_eq!(earth.gm.as_ref().unwrap().source.sha256.len(), 64);
     }
 
     #[test]
@@ -5342,6 +5680,124 @@ mod body_engine_tests {
         assert!(engine.execute("object.state", &json!({"name":"PROBE","frame":"bodyfixed"})).is_err());
         std::fs::remove_file(local).unwrap();
         std::fs::remove_file(host).unwrap();
+    }
+
+    #[test]
+    fn scene_trajectory_keeps_epoch_and_coverage_gaps() {
+        let mut engine = sample_engine();
+        let et = stkcraft_ephem::spice::et_from_tai(engine_tai(&engine)).unwrap();
+        let dir = std::env::temp_dir().join(format!("stkcraft-scene-track-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("moon.bsp");
+        let mut bytes = synthetic_spk_edge(301, 399, 384_400.0, 0.0, 0.0);
+        push_f64(&mut bytes, 1048, et - 100.0);
+        push_f64(&mut bytes, 1056, et + 100.0);
+        push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
+        push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
+        std::fs::write(&path, bytes).unwrap();
+        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        let tracks = engine.scene_body_trajectories("earth").unwrap();
+        let moon = tracks.trajectories.iter().find(|track| track.body_id == "moon").unwrap();
+        assert_eq!(moon.host_id, "earth");
+        assert_eq!(moon.samples.len(), 129);
+        assert_eq!(moon.samples[64].et, et);
+        assert!(moon.samples[64].position_km.is_some());
+        assert!(moon.samples.first().unwrap().position_km.is_none());
+        assert!(moon.samples.last().unwrap().position_km.is_none());
+        assert_eq!(moon.sources.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scene_trajectory_uses_latest_covering_kernel() {
+        let mut engine = sample_engine();
+        let dir = std::env::temp_dir().join(format!("stkcraft-scene-priority-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut snapshot = None;
+        for (name, radius) in [("early.bsp", 384_400.0), ("late.bsp", 400_000.0)] {
+            let path = dir.join(name);
+            let mut bytes = synthetic_spk_edge(301, 399, radius, 0.0, 0.0);
+            push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
+            push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
+            std::fs::write(&path, bytes).unwrap();
+            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+            if name == "early.bsp" {
+                snapshot = Some(engine.prepare_body_trajectories("earth").unwrap());
+            }
+        }
+        let snapshot = snapshot.unwrap();
+        assert_eq!(snapshot.kernel_generation, 1);
+        let old = snapshot.sample().unwrap();
+        let old_moon = old.trajectories.iter().find(|track| track.body_id == "moon").unwrap();
+        assert!((old_moon.samples[64].position_km.unwrap().norm() - 384_400.0).abs() < 1e-6);
+        assert_eq!(engine.prepare_body_trajectories("earth").unwrap().kernel_generation, 2);
+        let tracks = engine.scene_body_trajectories("earth").unwrap();
+        let moon = tracks.trajectories.iter().find(|track| track.body_id == "moon").unwrap();
+        assert!((moon.samples[64].position_km.unwrap().norm() - 400_000.0).abs() < 1e-6);
+        assert_eq!(moon.sources.len(), 1);
+        assert!(moon.sources[0].ends_with("late.bsp"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scene_trajectory_never_bridges_narrow_coverage_gaps() {
+        let mut engine = sample_engine();
+        let et = stkcraft_ephem::spice::et_from_tai(engine_tai(&engine)).unwrap();
+        let dir = std::env::temp_dir().join(format!("stkcraft-narrow-gap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, start, stop) in [("early.bsp", -1.0e9, et + 300.0), ("late.bsp", et + 301.0, 1.0e9)] {
+            let path = dir.join(name);
+            let mut bytes = synthetic_spk_edge(301, 399, 384_400.0, 0.0, 0.0);
+            push_f64(&mut bytes, 1048, start);
+            push_f64(&mut bytes, 1056, stop);
+            push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
+            push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
+            std::fs::write(&path, bytes).unwrap();
+            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        }
+        let batch = engine.scene_body_trajectories("earth").unwrap();
+        let moon = batch.trajectories.iter().find(|track| track.body_id == "moon").unwrap();
+        let current = moon.samples.iter().position(|point| point.et == et).unwrap();
+        assert!(moon.samples[current].position_km.is_some());
+        assert!(moon.samples[current + 1].position_km.is_none(), "gap must split valid endpoints");
+        assert!(moon.samples[current + 2].position_km.is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scene_trajectory_reports_missing_sources_and_invalid_host() {
+        let engine = sample_engine();
+        let batch = engine.scene_body_trajectories("earth").unwrap();
+        assert!(batch.trajectories.is_empty());
+        assert!(batch.unavailable.iter().any(|body| body.body_id == "moon"));
+        assert!(engine.scene_body_trajectories("unknown").is_err());
+        assert!(Engine::new().scene_body_trajectories("earth").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires local NASA DE440s and SAT441 kernels"]
+    fn scene_trajectory_samples_real_titan_kernel_states() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif");
+        let mut engine = sample_engine();
+        for name in ["de440s.bsp", "sat441.bsp"] {
+            let path = root.join(name).canonicalize().expect("local kernel is required");
+            engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        }
+        let tracks = engine.scene_body_trajectories("saturn").unwrap();
+        let titan = tracks
+            .trajectories
+            .iter()
+            .find(|track| track.body_id == "titan")
+            .unwrap_or_else(|| panic!("Titan unavailable: {:?}", tracks.unavailable));
+        assert_eq!(titan.samples.len(), 129);
+        assert_eq!(titan.samples[64].et, tracks.epoch_et);
+        let middle = titan.samples[64].position_km.unwrap();
+        let reference = engine.execute("kernel.state", &json!({"target": 606, "center": 699, "et": tracks.epoch_et})).unwrap();
+        let position = stkcraft_math::Vec3::new(reference["x"].as_f64().unwrap(), reference["y"].as_f64().unwrap(), reference["z"].as_f64().unwrap());
+        assert!((middle - position).norm() < 1e-6);
+        assert!((1.0e6..1.5e6).contains(&middle.norm()));
+        assert!(titan.sources.iter().any(|source| source.ends_with("sat441.bsp")));
+        assert!(titan.samples.iter().all(|sample| sample.position_km.is_some()));
     }
 
     #[test]

@@ -300,8 +300,8 @@ fn m1_units_and_time_formats() {
     let height = object(list, "STATION").and_then(|o| o.get("height")).and_then(Value::as_f64).expect("height mi");
     assert!((height - 0.621_371_192_237_334).abs() < 1e-6);
 
-    let nm = client.send(&authed(&harness.token, 7, "units.set", json!({"lengthUnit": "nm"})));
-    assert_eq!(nm.get("result").and_then(|r| r.get("lengthUnit")).and_then(Value::as_str), Some("nm"));
+    let nmi = client.send(&authed(&harness.token, 7, "units.set", json!({"lengthUnit": "nmi"})));
+    assert_eq!(nmi.get("result").and_then(|r| r.get("lengthUnit")).and_then(Value::as_str), Some("nmi"));
     let bad_unit = client.send(&authed(&harness.token, 8, "units.set", json!({"lengthUnit": "parsec"})));
     assert_eq!(bad_unit.get("ok").and_then(Value::as_bool), Some(false));
     assert!(bad_unit.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("lengthUnit"));

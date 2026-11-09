@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 stkcraft-math.workspace = true
+stkcraft-ephem.workspace = true
 stkcraft-time.workspace = true
 stkcraft-astro.workspace = true
 stkcraft-scenario.workspace = true

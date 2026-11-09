@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.40] - 2026-11-09
+
+### Changes
+
+- Sample host-relative SPK trajectories from shared engine states and split at coverage gaps. The host-centered 2D view and 3D scene share those samples without joining missing data. The sample window is estimated from instantaneous motion and is not an exact orbital period.
+- Correct SPK type 2 velocity using the derivative of its Chebyshev position; expose text PCK constants with per-field source and actual file SHA-256.
+- Use `nmi` for nautical miles and reject the ambiguous `nm` spelling; older project files containing that unit need correction.
+
+### Validation
+
+- Synthetic kernels exercise coverage gaps, priority and provenance; external DE440s, SAT441 and PCK files check velocity, trajectories and constants. The trajectory cache and 2D projection are tested separately.
+- Engine, scenario, renderer, UI and control-channel tests pass with temporary files inside the project.
+
+### Limitations
+
+- PCK constants are not yet connected to all dynamics and display paths; hashes record actual inputs but are not checked against a trusted manifest. Kernel coverage, sample windows and non-Earth fixed-frame orientation depend on available data; background trajectory sampling is unavailable on WASM.
+
 ## [0.1.39] - 2026-11-09
 
 ### Changes

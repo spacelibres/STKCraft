@@ -47,6 +47,9 @@ pub struct Path3d {
     pub points: Vec<Vec3>,
     pub color: [u8; 3],
     pub width: f32,
+    /// Present only for a trajectory about a specific host.
+    pub host_id: Option<String>,
+    pub object_id: Option<String>,
 }
 #[derive(Clone, Debug)]
 pub struct WorldSnapshot {
@@ -55,6 +58,8 @@ pub struct WorldSnapshot {
     pub bodies: Vec<WorldBody>,
     pub objects: Vec<WorldObject>,
     pub paths: Vec<Path3d>,
+    /// Validated, source-tagged host-relative samples shared with the 2D view.
+    pub body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectory>,
     pub notes: Vec<String>,
 }
 /// Geocentric ICRF host position at minutes after the scenario epoch.
@@ -108,6 +113,7 @@ impl WorldSnapshot {
             bodies: Vec::new(),
             objects: Vec::new(),
             paths: Vec::new(),
+            body_trajectories: Vec::new(),
             notes: Vec::new(),
         };
         let eop = scenario.eop.clone().unwrap_or_default();
@@ -140,6 +146,9 @@ impl WorldSnapshot {
                 quality: state.quality,
                 color: crate::body_style(body.id).map(|s| s.color).unwrap_or([170, 180, 195]),
             });
+        }
+        for trajectories in &options.body_trajectories {
+            add_body_trajectories(&mut result, trajectories);
         }
         let object_count = scenario.satellites.len() + scenario.facilities.len() + scenario.targets.len() + scenario.sensors.len();
         if object_count > 4096 {
@@ -203,7 +212,13 @@ impl WorldSnapshot {
             if points.len() != samples as usize + 1 {
                 result.notes.push(format!("{}: track state unavailable", sat.name));
             } else if points.len() > 1 {
-                result.paths.push(Path3d { points, color: sat.color, width: 1.7 });
+                result.paths.push(Path3d {
+                    points,
+                    color: sat.color,
+                    width: 1.7,
+                    host_id: Some(sat.body.name().to_ascii_lowercase()),
+                    object_id: Some(sat.name.clone()),
+                });
             }
         }
         for (name, body, color, kind) in scenario
@@ -245,7 +260,7 @@ impl WorldSnapshot {
         let a =
             self.objects.iter().find(|o| o.id == from).ok_or_else(|| UniverseError::Invalid(format!("access endpoint {from} unavailable")))?.position;
         let b = self.objects.iter().find(|o| o.id == to).ok_or_else(|| UniverseError::Invalid(format!("access endpoint {to} unavailable")))?.position;
-        self.paths.push(Path3d { points: vec![a, b], color, width: 2.0 });
+        self.paths.push(Path3d { points: vec![a, b], color, width: 2.0, host_id: None, object_id: None });
         Ok(())
     }
     pub fn body(&self, id: &str) -> Option<&WorldBody> {
@@ -268,6 +283,113 @@ impl WorldSnapshot {
             return Ok((object.position, 100.0));
         }
         Err(UniverseError::Invalid(format!("{id}: no ephemeris available")))
+    }
+}
+
+fn add_body_trajectories(world: &mut WorldSnapshot, trajectories: &stkcraft_ephem::trajectory::BodyTrajectories) {
+    const MAX_TRAJECTORIES: usize = 256;
+    const MAX_SAMPLES: usize = 8193;
+    let Ok(epoch_et) = stkcraft_ephem::spice::et_from_tai(world.time) else {
+        world.notes.push("SPK trajectories unavailable: invalid scene time".into());
+        return;
+    };
+    if !trajectories.epoch_et.is_finite() || (trajectories.epoch_et - epoch_et).abs() > 1e-5 || trajectories.trajectories.len() > MAX_TRAJECTORIES {
+        world.notes.push("SPK trajectories unavailable: epoch or count mismatch".into());
+        return;
+    }
+    for trajectory in &trajectories.trajectories {
+        let Some(body) = world.body(&trajectory.body_id).cloned() else { continue };
+        let Some(host) = world.body(&trajectory.host_id).cloned() else { continue };
+        if trajectory.host_id != trajectories.host_id
+            || body.parent != Some(host.id)
+            || body.quality != StateQuality::Kernel
+            || host.quality != StateQuality::Kernel
+            || !trajectory.epoch_et.is_finite()
+            || (trajectory.epoch_et - epoch_et).abs() > 1e-5
+            || !trajectory.start_et.is_finite()
+            || !trajectory.stop_et.is_finite()
+            || trajectory.start_et > epoch_et
+            || trajectory.stop_et < epoch_et
+            || trajectory.samples.len() < 2
+            || trajectory.samples.len() > MAX_SAMPLES
+            || trajectory.sources.is_empty()
+        {
+            world.notes.push(format!("{}: SPK trajectory unavailable (invalid source or host)", trajectory.body_id));
+            continue;
+        }
+        let mut previous = f64::NEG_INFINITY;
+        let mut current = None;
+        let mut valid = true;
+        if trajectory.samples.first().is_none_or(|sample| (sample.et - trajectory.start_et).abs() > 1e-5)
+            || trajectory.samples.last().is_none_or(|sample| (sample.et - trajectory.stop_et).abs() > 1e-5)
+        {
+            valid = false;
+        }
+        for sample in &trajectory.samples {
+            if !sample.et.is_finite() || sample.et <= previous || sample.position_km.is_some_and(|p| !super::camera::finite(p)) {
+                valid = false;
+                break;
+            }
+            if (sample.et - epoch_et).abs() <= 1e-5 {
+                current = sample.position_km;
+            }
+            previous = sample.et;
+        }
+        let relative = body.position - host.position;
+        let tolerance = 1e-3_f64.max(relative.norm() * 1e-10);
+        if !valid || current.is_none_or(|position| (position - relative).norm() > tolerance) {
+            world.notes.push(format!("{}: SPK trajectory unavailable (epoch or state mismatch)", trajectory.body_id));
+            continue;
+        }
+        let host_position = host.position;
+        let orbit_color = if BodyCatalog::get(body.id).is_some_and(|spec| spec.is_planet()) { body.color } else { [93, 142, 168] };
+        let paths_before = world.paths.len();
+        let mut part = Vec::new();
+        for sample in &trajectory.samples {
+            if let Some(position) = sample.position_km {
+                let absolute = host_position + position;
+                if super::camera::finite(absolute) {
+                    part.push(absolute);
+                    continue;
+                }
+            }
+            if part.len() > 1 {
+                world.paths.push(Path3d {
+                    points: std::mem::take(&mut part),
+                    color: orbit_color,
+                    width: 1.0,
+                    host_id: Some(trajectory.host_id.clone()),
+                    object_id: Some(trajectory.body_id.clone()),
+                });
+            } else {
+                part.clear();
+            }
+        }
+        if part.len() > 1 {
+            world.paths.push(Path3d {
+                points: part,
+                color: orbit_color,
+                width: 1.0,
+                host_id: Some(trajectory.host_id.clone()),
+                object_id: Some(trajectory.body_id.clone()),
+            });
+        }
+        if world.paths.len() == paths_before {
+            world.notes.push(format!("{}: SPK trajectory unavailable (no continuous samples)", body.name));
+            continue;
+        }
+        let source = trajectory
+            .sources
+            .iter()
+            .filter_map(|name| std::path::Path::new(name).file_name())
+            .filter_map(|name| name.to_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        world.notes.push(format!("{}: SPK samples ET {:.0}–{:.0}; interval estimated; {source}", body.name, trajectory.start_et, trajectory.stop_et));
+        world.body_trajectories.push(trajectory.clone());
+    }
+    if !trajectories.unavailable.is_empty() {
+        world.notes.push(format!("{} body trajectories unavailable", trajectories.unavailable.len()));
     }
 }
 
@@ -328,13 +450,19 @@ fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario) {
                 }
             }
         }
-        world.paths.push(Path3d { points: vec![parent.position, parent.position + direction * length], color: sensor.color, width: 1.0 });
+        world.paths.push(Path3d {
+            points: vec![parent.position, parent.position + direction * length],
+            color: sensor.color,
+            width: 1.0,
+            host_id: None,
+            object_id: None,
+        });
         for i in (0..rim.len().saturating_sub(1)).step_by((rim.len() / 4).max(1)) {
             if let Some(point) = rim.get(i) {
-                world.paths.push(Path3d { points: vec![parent.position, *point], color: sensor.color, width: 1.0 });
+                world.paths.push(Path3d { points: vec![parent.position, *point], color: sensor.color, width: 1.0, host_id: None, object_id: None });
             }
         }
-        world.paths.push(Path3d { points: rim, color: sensor.color, width: 1.0 });
+        world.paths.push(Path3d { points: rim, color: sensor.color, width: 1.0, host_id: None, object_id: None });
     }
 }
 

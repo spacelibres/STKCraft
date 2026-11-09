@@ -4,6 +4,7 @@
 
 mod textures;
 pub use textures::{TextureError as ResourceError, load_interface_image, load_language_catalog};
+pub mod orbit2d;
 pub mod universe;
 
 use std::collections::HashMap;
@@ -354,11 +355,13 @@ pub struct SceneOptions {
     pub map_body: Option<String>,
     /// Exact ICRF body positions (geocentric km) supplied by an SPK-backed engine or UI.
     pub body_positions: HashMap<String, Vec3>,
+    /// Source-tagged SPK samples relative to each body's dynamical host.
+    pub body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectories>,
 }
 
 impl SceneOptions {
     pub fn new() -> Self {
-        Self { selected: None, label_avoidance: true, map_body: None, body_positions: HashMap::new() }
+        Self { selected: None, label_avoidance: true, map_body: None, body_positions: HashMap::new(), body_trajectories: Vec::new() }
     }
 
     pub fn with_map_body(mut self, id: impl Into<String>) -> Self {

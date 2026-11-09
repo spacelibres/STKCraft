@@ -740,7 +740,11 @@ impl Spk {
                 chebyshev(&words, velocity_offset + 2 * per_coordinate, per_coordinate, tau)?,
             )
         } else {
-            (0.0, 0.0, 0.0)
+            (
+                chebyshev_derivative(&words, offset, per_coordinate, tau)? / radius,
+                chebyshev_derivative(&words, offset + per_coordinate, per_coordinate, tau)? / radius,
+                chebyshev_derivative(&words, offset + 2 * per_coordinate, per_coordinate, tau)? / radius,
+            )
         };
         Ok(SpkState { position_km: Vec3::new(px, py, pz), velocity_km_s: Vec3::new(vx, vy, vz), frame: segment.frame })
     }
@@ -1517,77 +1521,159 @@ fn parse_quoted_strings(value: &str) -> Vec<String> {
 type AssignmentMaps = (HashMap<String, Vec<f64>>, HashMap<String, String>);
 
 fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
-    let mut arrays = HashMap::new();
-    let mut strings = HashMap::new();
+    // Bounded independently of the caller; text kernels must never allocate like SPKs.
+    const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
+    const MAX_ASSIGNMENT_BYTES: usize = 4096;
+    const MAX_VALUES: usize = 400_000;
+    const MAX_VARIABLES: usize = 26_003;
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(SpiceError::Malformed("text kernel exceeds size limit"));
+    }
+    let mut arrays: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut strings: HashMap<String, String> = HashMap::new();
+    let mut total_values = 0usize;
+    let mut active = false;
     let mut lines = text.lines();
     while let Some(raw) = lines.next() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('*') || line.starts_with("\\") {
+        if line.eq_ignore_ascii_case("\\begindata") {
+            active = true;
+            continue;
+        }
+        if line.eq_ignore_ascii_case("\\begintext") {
+            active = false;
+            continue;
+        }
+        if !active || line.is_empty() {
             continue;
         }
         let Some(position) = line.find('=') else {
-            continue;
+            return Err(SpiceError::Malformed("invalid text kernel assignment"));
         };
-        let name = line[..position].trim().to_string();
-        if name.is_empty() || name.len() > 256 {
+        let raw_name = line[..position].trim();
+        let append = raw_name.ends_with('+');
+        let name = if append { raw_name[..raw_name.len() - 1].trim_end() } else { raw_name };
+        if name.is_empty() || name.len() > 32 || name.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '(' | ')' | '=')) {
             return Err(SpiceError::Malformed("invalid kernel assignment name"));
         }
         let mut value = line[position + 1..].trim().to_string();
-        while value.matches('(').count() > value.matches(')').count() {
+        if value.len() > MAX_ASSIGNMENT_BYTES {
+            return Err(SpiceError::Malformed("kernel assignment is too long"));
+        }
+        let balance = |text: &str| -> Option<i32> {
+            let mut depth = 0i32;
+            let mut quoted = false;
+            for ch in text.chars() {
+                if ch == '\'' {
+                    quoted = !quoted;
+                }
+                if !quoted && ch == '(' {
+                    depth += 1;
+                }
+                if !quoted && ch == ')' {
+                    depth -= 1;
+                    if depth < 0 {
+                        return None;
+                    }
+                }
+            }
+            if quoted { None } else { Some(depth) }
+        };
+        let mut depth = balance(&value).ok_or(SpiceError::Malformed("invalid kernel value"))?;
+        while depth > 0 {
             let Some(next) = lines.next() else {
-                break;
+                return Err(SpiceError::Malformed("unterminated kernel assignment"));
             };
-            value.push(' ');
-            value.push_str(next.trim());
-            if value.len() > 4_096 {
+            if next.trim().starts_with('\\') {
+                return Err(SpiceError::Malformed("unterminated kernel assignment"));
+            }
+            if value.len().saturating_add(next.len()).saturating_add(1) > MAX_ASSIGNMENT_BYTES {
                 return Err(SpiceError::Malformed("kernel assignment is too long"));
             }
+            value.push(' ');
+            value.push_str(next.trim());
+            depth = balance(&value).ok_or(SpiceError::Malformed("invalid kernel value"))?;
         }
-        let numbers = parse_numbers(&value);
-        if !numbers.is_empty() {
-            arrays.insert(name.clone(), numbers);
+        if value.contains('\'') || value.contains('@') {
+            // Date-valued LSK assignments remain opaque: they are not converted into
+            // fabricated numbers, and LSK currently exposes no leap-table API.
+            if value.contains('\'') {
+                let mut quoted = false;
+                for ch in value.chars() {
+                    if ch == '\'' {
+                        quoted = !quoted;
+                    } else if !quoted && !ch.is_whitespace() && !matches!(ch, '(' | ')' | ',') {
+                        return Err(SpiceError::Malformed("invalid string kernel value"));
+                    }
+                }
+                if quoted {
+                    return Err(SpiceError::Malformed("unterminated kernel string"));
+                }
+            } else {
+                let content = value.trim().trim_start_matches('(').trim_end_matches(')');
+                for token in content.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()) {
+                    if !token.starts_with('@') && token.replace(['D', 'd'], "E").parse::<f64>().ok().filter(|number| number.is_finite()).is_none() {
+                        return Err(SpiceError::Malformed("invalid date kernel value"));
+                    }
+                }
+            }
+            if append && arrays.contains_key(name) {
+                return Err(SpiceError::Malformed("kernel assignment type mismatch"));
+            }
+            if !append {
+                if let Some(previous) = arrays.remove(name) {
+                    total_values = total_values.saturating_sub(previous.len());
+                }
+                strings.insert(name.to_string(), value);
+            } else if let Some(existing) = strings.get_mut(name) {
+                if existing.len().saturating_add(value.len()).saturating_add(1) > MAX_ASSIGNMENT_BYTES {
+                    return Err(SpiceError::Malformed("kernel assignment is too long"));
+                }
+                existing.push(' ');
+                existing.push_str(&value);
+            } else {
+                strings.insert(name.to_string(), value);
+            }
+        } else {
+            let value = value.trim();
+            let trimmed = value.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')).unwrap_or(value);
+            let mut numbers = Vec::new();
+            for token in trimmed.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()) {
+                let normalized = token.replace(['D', 'd'], "E");
+                let number = normalized.parse::<f64>().map_err(|_| SpiceError::Malformed("invalid numeric kernel value"))?;
+                if !number.is_finite() {
+                    return Err(SpiceError::Malformed("non-finite kernel value"));
+                }
+                numbers.push(number);
+            }
+            if numbers.is_empty() {
+                return Err(SpiceError::Malformed("empty kernel assignment"));
+            }
+            if append && strings.contains_key(name) {
+                return Err(SpiceError::Malformed("kernel assignment type mismatch"));
+            }
+            let previous = if append { 0 } else { arrays.get(name).map_or(0, Vec::len) };
+            total_values = total_values.saturating_sub(previous);
+            total_values = total_values.checked_add(numbers.len()).ok_or(SpiceError::Malformed("kernel value count overflow"))?;
+            if total_values > MAX_VALUES {
+                return Err(SpiceError::Malformed("too many kernel values"));
+            }
+            if !append {
+                strings.remove(name);
+                arrays.insert(name.to_string(), numbers);
+            } else {
+                let existing = arrays.entry(name.to_string()).or_default();
+                if existing.len().saturating_add(numbers.len()) > MAX_VALUES {
+                    return Err(SpiceError::Malformed("too many kernel values"));
+                }
+                existing.extend(numbers);
+            }
         }
-        if value.contains('\'') {
-            strings.insert(name, value);
-        }
-        if arrays.len() > MAX_TABLE_ENTRIES || strings.len() > MAX_TABLE_ENTRIES {
+        if arrays.len().saturating_add(strings.len()) > MAX_VARIABLES {
             return Err(SpiceError::Malformed("too many kernel assignments"));
         }
     }
     Ok((arrays, strings))
-}
-
-fn parse_numbers(value: &str) -> Vec<f64> {
-    let mut numbers = Vec::new();
-    let mut current = String::new();
-    let mut quote = false;
-    for character in value.chars() {
-        if character == '\'' {
-            quote = !quote;
-            continue;
-        }
-        if quote {
-            continue;
-        }
-        if character.is_ascii_digit() || matches!(character, '.' | '-' | '+' | 'e' | 'E' | 'd' | 'D') {
-            current.push(character);
-        } else if !current.is_empty() {
-            if let Ok(number) = current.parse::<f64>() {
-                if number.is_finite() {
-                    numbers.push(number);
-                }
-            }
-            current.clear();
-        }
-    }
-    if !current.is_empty() {
-        if let Ok(number) = current.parse::<f64>() {
-            if number.is_finite() {
-                numbers.push(number);
-            }
-        }
-    }
-    numbers
 }
 
 /// Convert the shared TAI timeline to SPK ephemeris seconds past J2000 TDB.
@@ -1809,6 +1895,47 @@ mod tests {
             let norm = state.quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
             assert!((norm - 1.0).abs() < 1e-9);
             assert_eq!(state.frame, segment.frame);
+        }
+    }
+
+    #[test]
+    fn type2_velocity_is_the_derivative_of_position_at_record_boundaries() {
+        // x = 10 + 2*T1 + 3*T2, y = -5 + 4*T1, z = 7 - 6*T2.
+        // tau = et/10; dT2/dtau = 4*tau, and dtau/det = 1/10.
+        let record = [0.0, 10.0, 10.0, 2.0, 3.0, -5.0, 4.0, 0.0, 7.0, 0.0, -6.0];
+        let spk = Spk::parse(build_cheb_spk(2, &record, -10.0, 20.0, record.len())).unwrap();
+        for et in [-10.0_f64, 0.0, 10.0] {
+            let tau = et / 10.0;
+            let velocity = Vec3::new((2.0 + 12.0 * tau) / 10.0, 0.4, -24.0 * tau / 10.0);
+            let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, velocity, tai_from_et(et).unwrap(), &Eop::default()).unwrap();
+            let state = spk.state_at(10, 0, et).unwrap();
+            assert!((state.velocity_km_s - expected).norm() < 1e-10, "et {et}: {:?}", state.velocity_km_s);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires external NAIF de440s.bsp and sat441.bsp"]
+    fn local_type2_velocity_matches_independent_position_difference() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif");
+        for name in ["de440s.bsp", "sat441.bsp"] {
+            let spk = Spk::from_path(&root.join(name)).unwrap();
+            let mut tested = 0;
+            for (index, segment) in spk.segments().iter().enumerate() {
+                if segment.data_type != 2 || segment.stop_et - segment.start_et < 10.0 {
+                    continue;
+                }
+                let et = (segment.start_et + segment.stop_et) * 0.5;
+                let state = spk.segment_state(index, et).unwrap();
+                let before = spk.segment_state(index, et - 0.5).unwrap().position_km;
+                let after = spk.segment_state(index, et + 0.5).unwrap().position_km;
+                let numerical = after - before;
+                assert!((state.velocity_km_s - numerical).norm() < 1e-3, "{name} segment {index}");
+                tested += 1;
+                if tested == 5 {
+                    break;
+                }
+            }
+            assert!(tested > 0, "{name} has no testable type 2 segments");
         }
     }
 
@@ -2115,7 +2242,7 @@ mod tests {
 
     #[test]
     fn sclk_parses_and_converts_partitions() {
-        let text = "SCLK_KERNEL_ID = 'TEST'\nSCLK_DATA_TYPE = 1\n\\begindata\nSCLK01_CODE = 'TEST'\nSCLK01_TICKS_PER_SECOND = 100.0\nSCLK01_OFFSETS = ( 10.0 20.0 )\nSCLK01_PARTITION_START = ( 0.0 1000.0 )\nSCLK01_PARTITION_END = ( 999.0 1999.0 )\n";
+        let text = "\\begindata\nSCLK_KERNEL_ID = 'TEST'\nSCLK_DATA_TYPE = 1\nSCLK01_CODE = 'TEST'\nSCLK01_TICKS_PER_SECOND = 100.0\nSCLK01_OFFSETS = ( 10.0 20.0 )\nSCLK01_PARTITION_START = ( 0.0 1000.0 )\nSCLK01_PARTITION_END = ( 999.0 1999.0 )\n";
         let sclk = Sclk::parse(text).unwrap();
         assert_eq!(sclk.kernel_id, "TEST");
         assert_eq!(sclk.data_type, Some(1));
@@ -2124,12 +2251,12 @@ mod tests {
         assert!((sclk.tick_to_et(1500.0).unwrap() - 35.0).abs() < 1e-12);
         assert!((sclk.et_to_tick(15.0).unwrap() - 500.0).abs() < 1e-9);
         assert!(sclk.tick_to_et(5000.0).is_err());
-        assert!(Sclk::parse("SCLK_KERNEL_ID = 'X'\n").is_err());
+        assert!(Sclk::parse("\\begindata\nSCLK_KERNEL_ID = 'X'\n").is_err());
     }
 
     #[test]
     fn ck_optional_sclk_converts_ticks_to_et() {
-        let sclk = Sclk::parse("SCLK_KERNEL_ID = 'TEST'\nSCLK_DATA_TYPE = 1\nSCLK01_CODE = 'TEST'\nSCLK01_TICKS_PER_SECOND = 100.0\nSCLK01_OFFSETS = ( 0.0 )\nSCLK01_PARTITION_START = ( 0.0 )\nSCLK01_PARTITION_END = ( 1000.0 )\n").unwrap();
+        let sclk = Sclk::parse("\\begindata\nSCLK_KERNEL_ID = 'TEST'\nSCLK_DATA_TYPE = 1\nSCLK01_CODE = 'TEST'\nSCLK01_TICKS_PER_SECOND = 100.0\nSCLK01_OFFSETS = ( 0.0 )\nSCLK01_PARTITION_START = ( 0.0 )\nSCLK01_PARTITION_END = ( 1000.0 )\n").unwrap();
         // Standard CK type 2: 8 pointing doubles, then start/stop ticks.
         let data = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.1, 0.01, 0.0, 1000.0];
         let bytes = build_daf(b"DAF/CK  ", 5, &[5, 1, 2], &data, 0.0, 10.0);
@@ -2144,14 +2271,63 @@ mod tests {
 
     #[test]
     fn text_kernels_parse() {
-        let pck = TextPck::parse("BODY301_RADII = ( 1737.4 1737.4 1737.4 )\nBODY301_POLE_RA = ( 269.9949 0.0031 0.0 )\n").unwrap();
+        let pck = TextPck::parse("\\begindata\nBODY301_RADII = ( 1737.4 1737.4 1737.4 )\nBODY301_POLE_RA = ( 269.9949 0.0031 0.0 )\n").unwrap();
         assert_eq!(pck.radii(301), Some([1737.4, 1737.4, 1737.4]));
-        let lsk = Lsk::parse("DELTET/DELTA_T_A = 32.184\nDELTET/K = 1.657e-3\n").unwrap();
+        let lsk = Lsk::parse("\\begindata\nDELTET/DELTA_T_A = 32.184\nDELTET/K = 1.657e-3\n").unwrap();
         assert_eq!(lsk.delta_t_a(), Some(32.184));
-        let fk = Fk::parse("FRAME_MYFRAME = 1400000\nTKFRAME_MYFRAME_RELATIVE = 'J2000'\n").unwrap();
+        let fk = Fk::parse("\\begindata\nFRAME_MYFRAME = 1400000\nTKFRAME_MYFRAME_RELATIVE = 'J2000'\n").unwrap();
         assert_eq!(fk.frame_id("MYFRAME"), Some(1_400_000));
         assert_eq!(fk.string("TKFRAME_MYFRAME_RELATIVE"), Some("'J2000'"));
-        let mk = MetaKernel::parse("KERNELS_TO_LOAD = ( 'a.bsp' 'b.tpc' )\n").unwrap();
+        let mk = MetaKernel::parse("\\begindata\nKERNELS_TO_LOAD = ( 'a.bsp' 'b.tpc' )\n").unwrap();
         assert_eq!(mk.kernel_paths, vec!["a.bsp", "b.tpc"]);
+    }
+
+    #[test]
+    fn text_pck_reads_only_data_and_handles_d_exponents_and_append() {
+        let text = "KPL/PCK\nBODY399_GM = 999\n\\begindata\nBODY399_GM = 3.9860043550702266D+05\nBODY399_RADII = ( 6378.1366 )\nBODY399_RADII += ( 6378.1366 6356.7519 )\n\\begintext\nBODY399_GM = 123\n";
+        let pck = TextPck::parse(text).unwrap();
+        assert_eq!(pck.value("BODY399_GM"), Some(398_600.435_507_022_66));
+        assert_eq!(pck.radii(399), Some([6378.1366, 6378.1366, 6356.7519]));
+    }
+
+    #[test]
+    fn text_kernel_rejects_malformed_numeric_and_unclosed_assignment() {
+        for text in [
+            "\\begindata\nA = ( 1 invalid 2 )\n",
+            "\\begindata\nA = ( 1 2\n",
+            "\\begindata\nA = NaN\n",
+            "\\begindata\nA = 'x' invalid\n",
+            "\\begindata\nA = ((1))\n",
+        ] {
+            assert!(TextPck::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn text_kernel_replaces_and_appends_in_data_blocks() {
+        let text = "A = ( 999 )\n\\begindata\nA += ( 1 2 )\nA += ( 3 )\nA = ( 4 )\nA += ( 5 )\n\\begintext\nA = ( 777 )\n";
+        let pck = TextPck::parse(text).unwrap();
+        assert_eq!(pck.array("A"), Some(&[4.0, 5.0][..]));
+        let mk = MetaKernel::parse("\\begindata\nKERNELS_TO_LOAD = ( 'a.bsp' )\nKERNELS_TO_LOAD += ( 'b.bsp' )\n").unwrap();
+        assert_eq!(mk.kernel_paths, ["a.bsp", "b.bsp"]);
+    }
+
+    #[test]
+    fn text_kernel_rejects_excessive_input() {
+        let text = format!("\\begindata\nA = ( {} )\n", "1 ".repeat(3000));
+        assert!(TextPck::parse(&text).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires external NAIF generic text kernels"]
+    fn local_naif_gm_and_pck_are_read_without_comment_pollution() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif");
+        let gm = TextPck::parse(&std::fs::read_to_string(root.join("gm_de440.tpc")).unwrap()).unwrap();
+        assert!((gm.value("BODY399_GM").unwrap() - 398_600.435_507_022_66).abs() < 1e-9);
+        assert!((gm.value("BODY301_GM").unwrap() - 4_902.800_118_457_55).abs() < 1e-9);
+        let shape = TextPck::parse(&std::fs::read_to_string(root.join("pck00011.tpc")).unwrap()).unwrap();
+        assert_eq!(shape.radii(499), Some([3396.19, 3396.19, 3376.2]));
+        let lsk = Lsk::parse(&std::fs::read_to_string(root.join("naif0012.tls")).unwrap()).unwrap();
+        assert_eq!(lsk.delta_t_a(), Some(32.184));
     }
 }

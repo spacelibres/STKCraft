@@ -57,7 +57,13 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
-        let options = stkcraft_ui_egui::universe_scene_options(&mut engine, None)?;
+        let focus = args.body.as_deref().unwrap_or("earth").to_ascii_lowercase();
+        let host = if focus == "solar-system" { "sun" } else { focus.as_str() };
+        let mut hosts = vec![host];
+        if let Some(parent) = stkcraft_render::BodyCatalog::get(host).and_then(|body| body.parent) {
+            hosts.push(parent);
+        }
+        let options = stkcraft_ui_egui::universe_scene_options_with_tracks(&mut engine, None, &hosts)?;
         let world = if engine.scenario.is_some() {
             WorldSnapshot::build_with_resolvers(
                 &scenario,
@@ -169,7 +175,7 @@ fn load_kernels(engine: &mut Engine, dir: &std::path::Path, selected: Option<&st
             candidates.push(path);
         }
     }
-    let et = engine_tai(engine).0;
+    let et = stkcraft_render::universe::et_from_tai(engine_tai(engine))?;
     let mut loaded = 0usize;
     for path in &candidates {
         // Validate in a scratch engine first: one malformed SPK would otherwise make every

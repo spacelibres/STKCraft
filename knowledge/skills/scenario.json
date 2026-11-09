@@ -204,6 +204,12 @@
       "requiredParams": []
     },
     {
+      "id": "kernel.constants",
+      "label": "Body Kernel Constants",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
       "id": "kernel.state",
       "label": "SPK State",
       "readOnly": true,
@@ -354,5 +360,5 @@
       "path": "docs/target-app-parity.md"
     }
   ],
-  "contentHash": "8f9e54aa7d6c"
+  "contentHash": "1de8f4e16dc5"
 }
