@@ -1,0 +1,401 @@
+//! Shared depth-tested GPU renderer for interactive and offscreen views.
+
+use super::UniverseError;
+use super::geometry::PreparedFrame;
+use std::collections::HashMap;
+use std::future::Future;
+use std::task::{Context, Poll, Waker};
+use wgpu::util::DeviceExt;
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const VERTEX_STRIDE: u64 = 52;
+const MAX_VERTICES: usize = 2_000_000;
+
+struct Target {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    _depth: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
+/// One renderer and texture cache per GPU device. Color targets are compatible
+/// with egui's native texture registration and the native PNG readback path.
+pub struct GpuRenderer {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    textures: HashMap<&'static str, wgpu::BindGroup>,
+    target: Option<Target>,
+}
+
+impl GpuRenderer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, UniverseError> {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("universe surface texture"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("universe pipeline layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("universe shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("universe reverse depth"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vertex_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: VERTEX_STRIDE,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attributes,
+                })],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("universe spherical texture sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        finish_scope(device, scope)?;
+        let mut renderer = Self { pipeline, layout, sampler, textures: HashMap::new(), target: None };
+        renderer.upload_texture(device, queue, "", 1, 1, &[255, 255, 255, 255])?;
+        Ok(renderer)
+    }
+
+    fn upload_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        name: &'static str,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), UniverseError> {
+        validate_extent(width, height, device.limits().max_texture_dimension_2d)?;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(name),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+            texture.size(),
+        );
+        let view = texture.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(name),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ],
+        });
+        self.textures.insert(name, bind_group);
+        Ok(())
+    }
+
+    fn ensure_texture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, name: &'static str) -> Result<(), UniverseError> {
+        if self.textures.contains_key(name) {
+            return Ok(());
+        }
+        let bytes = crate::textures::texture_bytes(name).ok_or_else(|| UniverseError::Invalid(format!("unknown embedded texture: {name}")))?;
+        let image = image::load_from_memory(bytes)?.to_rgba8();
+        self.upload_texture(device, queue, name, image.width(), image.height(), image.as_raw())
+    }
+
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &PreparedFrame,
+        width: u32,
+        height: u32,
+    ) -> Result<(), UniverseError> {
+        validate_extent(width, height, device.limits().max_texture_dimension_2d)?;
+        // Empty batches also cost draw calls, independently of the vertex budget.
+        if frame.batches.len() > 65_536 {
+            return Err(UniverseError::Invalid("scene exceeds draw batch budget".into()));
+        }
+        let count = frame
+            .batches
+            .iter()
+            .try_fold(0usize, |n, b| n.checked_add(b.vertices.len()))
+            .ok_or_else(|| UniverseError::Invalid("vertex count overflow".into()))?;
+        if count > MAX_VERTICES || count as u64 * VERTEX_STRIDE > device.limits().max_buffer_size {
+            return Err(UniverseError::Invalid("scene exceeds vertex upload budget".into()));
+        }
+        if frame.batches.iter().any(|b| b.vertices.len() % 3 != 0) {
+            return Err(UniverseError::Invalid("draw batches must contain complete triangles".into()));
+        }
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for batch in &frame.batches {
+            self.ensure_texture(device, queue, batch.texture.unwrap_or(""))?;
+        }
+        if !self.target.as_ref().is_some_and(|t| t.width == width && t.height == height) {
+            let descriptor = wgpu::TextureDescriptor {
+                label: Some("universe color target"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            };
+            let texture = device.create_texture(&descriptor);
+            let view = texture.create_view(&Default::default());
+            let depth = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("universe reverse depth target"),
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                ..descriptor
+            });
+            let depth_view = depth.create_view(&Default::default());
+            self.target = Some(Target { texture, view, _depth: depth, depth_view, width, height });
+        }
+        let mut bytes = Vec::with_capacity(count * VERTEX_STRIDE as usize);
+        for batch in &frame.batches {
+            for vertex in &batch.vertices {
+                for value in vertex.clip.iter().chain(&vertex.uv).chain(&vertex.color).chain(&vertex.direction) {
+                    if !value.is_finite() {
+                        return Err(UniverseError::Invalid("nonfinite vertex data".into()));
+                    }
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        let buffer = (!bytes.is_empty()).then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("universe vertices"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+        let target = self.target.as_ref().ok_or_else(|| UniverseError::Gpu("missing render target".into()))?;
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let attachments = [Some(wgpu::RenderPassColorAttachment {
+                view: &target.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })];
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("universe unified scene"),
+                color_attachments: &attachments,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &target.depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            if let Some(buffer) = &buffer {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                let mut start = 0u32;
+                for batch in &frame.batches {
+                    let binding =
+                        self.textures.get(batch.texture.unwrap_or("")).ok_or_else(|| UniverseError::Gpu("texture cache entry missing".into()))?;
+                    pass.set_bind_group(0, binding, &[]);
+                    let end = start + batch.vertices.len() as u32;
+                    pass.draw(start..end, 0..1);
+                    start = end;
+                }
+            }
+        }
+        queue.submit([encoder.finish()]);
+        finish_scope(device, scope)
+    }
+
+    pub fn view(&self) -> Option<&wgpu::TextureView> {
+        self.target.as_ref().map(|t| &t.view)
+    }
+    pub fn texture(&self) -> Option<&wgpu::Texture> {
+        self.target.as_ref().map(|t| &t.texture)
+    }
+}
+
+fn finish_scope(device: &wgpu::Device, scope: wgpu::ErrorScopeGuard) -> Result<(), UniverseError> {
+    let mut result = std::pin::pin!(scope.pop());
+    device.poll(wgpu::PollType::Poll).map_err(|e| UniverseError::Gpu(e.to_string()))?;
+    // Native validation completes synchronously. WebGPU resolves scopes through
+    // its event loop; capturing the error still prevents an uncaught validation panic.
+    if let Poll::Ready(Some(error)) = result.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        return Err(UniverseError::Gpu(error.to_string()));
+    }
+    Ok(())
+}
+
+/// Render the exact interactive scene using an independent headless GPU device.
+/// Native only: mapping a buffer requires polling the device, while browser
+/// callers should display the renderer's texture through the existing UI.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn render_offscreen(frame: &PreparedFrame, width: u32, height: u32, path: &std::path::Path) -> Result<(), UniverseError> {
+    validate_extent(width, height, 8192)?;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions::default())
+        .await
+        .map_err(|e| UniverseError::Gpu(format!("no offscreen adapter: {e}")))?;
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor { label: Some("universe offscreen device"), ..Default::default() })
+        .await
+        .map_err(|e| UniverseError::Gpu(e.to_string()))?;
+    let mut renderer = GpuRenderer::new(&device, &queue)?;
+    renderer.render(&device, &queue, frame, width, height)?;
+    let row = width.checked_mul(4).ok_or_else(|| UniverseError::Invalid("row size overflow".into()))?;
+    let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let size = u64::from(padded) * u64::from(height);
+    if size > device.limits().max_buffer_size {
+        return Err(UniverseError::Invalid("readback exceeds adapter buffer limit".into()));
+    }
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("universe PNG readback"),
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let texture = renderer.texture().ok_or_else(|| UniverseError::Gpu("offscreen texture missing".into()))?;
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(height) },
+        },
+        texture.size(),
+    );
+    let submission = queue.submit([encoder.finish()]);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    device
+        .poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(30)) })
+        .map_err(|e| UniverseError::Gpu(e.to_string()))?;
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .map_err(|e| UniverseError::Gpu(e.to_string()))?
+        .map_err(|e| UniverseError::Gpu(e.to_string()))?;
+    let mapped = buffer.slice(..).get_mapped_range().map_err(|e| UniverseError::Gpu(e.to_string()))?;
+    let mut pixels = Vec::with_capacity(row as usize * height as usize);
+    for bytes in mapped.chunks_exact(padded as usize) {
+        let bytes = bytes.get(..row as usize).ok_or_else(|| UniverseError::Gpu("short readback row".into()))?;
+        pixels.extend_from_slice(bytes);
+    }
+    drop(mapped);
+    buffer.unmap();
+    let mut image = image::RgbaImage::from_raw(width, height, pixels).ok_or_else(|| UniverseError::Gpu("invalid readback dimensions".into()))?;
+    for anchor in frame.anchors.iter().filter(|a| a.label_visible) {
+        crate::draw_label(&mut image, &crate::Label { x: anchor.label_x, y: anchor.label_y + 8.0, text: anchor.label.clone(), color: anchor.color });
+    }
+    image.save(path)?;
+    Ok(())
+}
+
+fn validate_extent(width: u32, height: u32, max_dimension: u32) -> Result<(), UniverseError> {
+    // Cap color + depth + readback allocations even on adapters allowing huge textures.
+    if width == 0 || height == 0 || width > max_dimension || height > max_dimension || u64::from(width) * u64::from(height) > 16_777_216 {
+        return Err(UniverseError::Invalid("render target exceeds the nonzero size or pixel budget".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_empty_oversized_and_excessive_render_targets() {
+        assert!(validate_extent(0, 600, 8192).is_err());
+        assert!(validate_extent(800, 0, 8192).is_err());
+        assert!(validate_extent(8193, 600, 8192).is_err());
+        assert!(validate_extent(8192, 8192, 8192).is_err());
+        assert!(validate_extent(1920, 1080, 8192).is_ok());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn offscreen_depth_smoke() {
+        use super::super::geometry::{DrawBatch, Vertex};
+        let triangle = |depth, color| DrawBatch {
+            texture: None,
+            vertices: [[-1.0, -1.0], [1.0, -1.0], [0.0, 1.0]]
+                .into_iter()
+                .map(|[x, y]| Vertex { clip: [x, y, depth, 1.0], uv: [0.5, 0.5], color, direction: [1.0, 0.0, 0.0] })
+                .collect(),
+        };
+        let frame = PreparedFrame {
+            batches: vec![triangle(0.1, [1.0, 0.0, 0.0, 1.0]), triangle(0.8, [0.0, 1.0, 0.0, 1.0]), triangle(0.0, [1.0, 1.0, 1.0, -1.0])],
+            anchors: Vec::new(),
+            notes: Vec::new(),
+            camera: None,
+            bodies: Vec::new(),
+        };
+        let path = std::env::temp_dir().join(format!("stkcraft-reverse-depth-{}.png", std::process::id()));
+        pollster::block_on(render_offscreen(&frame, 64, 64, &path)).unwrap();
+        let image = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(image.get_pixel(32, 32).0, [0, 255, 0, 255]);
+        std::fs::remove_file(path).unwrap();
+    }
+}

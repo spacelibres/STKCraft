@@ -1,0 +1,612 @@
+//! All finite geometry, visibility and label anchors derive from one camera and epoch.
+use super::world::GALAXY_RADIUS;
+use super::{AnchorKind, Camera3d, CameraView, StateQuality, UniverseError, WorldBody, WorldSnapshot};
+use stkcraft_math::Vec3;
+
+pub const MAX_VERTICES: usize = 1_500_000;
+#[derive(Clone, Debug)]
+pub struct Vertex {
+    pub clip: [f32; 4],
+    pub uv: [f32; 2],
+    pub color: [f32; 4],
+    pub direction: [f32; 3],
+}
+#[derive(Clone, Debug)]
+pub struct DrawBatch {
+    pub texture: Option<&'static str>,
+    pub vertices: Vec<Vertex>,
+}
+#[derive(Clone, Debug)]
+pub struct Anchor {
+    pub id: String,
+    pub label: String,
+    pub x: f32,
+    pub y: f32,
+    pub color: [u8; 3],
+    pub radius: f32,
+    pub kind: AnchorKind,
+    pub depth: f64,
+    pub label_visible: bool,
+    pub label_x: f32,
+    pub label_y: f32,
+}
+#[derive(Clone, Debug)]
+pub struct PreparedFrame {
+    pub batches: Vec<DrawBatch>,
+    pub anchors: Vec<Anchor>,
+    pub notes: Vec<String>,
+    pub camera: Option<CameraView>,
+    pub bodies: Vec<WorldBody>,
+}
+impl PreparedFrame {
+    pub fn pick(&self, x: f32, y: f32) -> Option<&Anchor> {
+        let Some(view) = &self.camera else {
+            return None;
+        };
+        let ray = view.ray(f64::from(x), f64::from(y));
+        let hit =
+            self.bodies.iter().filter_map(|body| intersect(body, view.eye, ray).map(|distance| (body, distance))).min_by(|a, b| a.1.total_cmp(&b.1));
+        let surface_depth = hit.as_ref().map(|(_, d)| *d).unwrap_or(f64::INFINITY);
+        if let Some(anchor) = self
+            .anchors
+            .iter()
+            .filter(|a| a.kind != AnchorKind::Body && (a.x - x).hypot(a.y - y) <= a.radius.max(8.0))
+            .filter(|a| a.depth / ray.dot(view.forward).max(1e-8) < surface_depth)
+            .min_by(|a, b| a.depth.total_cmp(&b.depth))
+        {
+            return Some(anchor);
+        }
+        if let Some((body, _)) = hit {
+            return self.anchors.iter().find(|a| a.id == body.id);
+        }
+        // Visibility-tested subpixel bodies are represented by explicit screen markers.
+        self.anchors
+            .iter()
+            .filter(|a| a.kind == AnchorKind::Body && a.radius <= 5.0 && a.label_visible && (a.x - x).hypot(a.y - y) <= 8.0)
+            .min_by(|a, b| a.depth.total_cmp(&b.depth))
+    }
+}
+fn color(rgb: [u8; 3], alpha: f32) -> [f32; 4] {
+    [f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0, alpha]
+}
+fn vertex(clip: [f32; 4], rgba: [f32; 4]) -> Vertex {
+    Vertex { clip, uv: [0.5, 0.5], color: rgba, direction: [0.0; 3] }
+}
+
+pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32, selected: Option<&str>) -> Result<PreparedFrame, UniverseError> {
+    let view = camera.view(world, width, height)?;
+    let mut frame = PreparedFrame {
+        batches: vec![sky(&view)],
+        anchors: Vec::new(),
+        notes: world.notes.clone(),
+        camera: Some(view.clone()),
+        bodies: world.bodies.clone(),
+    };
+    // Galactic structure is another LOD in this same geocentric chart, not another scene.
+    // Solar-system state never acquires a light-year offset; the distant galactic center
+    // is placed relative to this local chart and disappears at mission-analysis scales.
+    if view.distance > 1e14 {
+        galaxy(&mut frame, &view);
+    }
+
+    let mut strokes = DrawBatch { texture: None, vertices: Vec::new() };
+    let sun = world.body("sun").map(|body| body.position).unwrap_or(Vec3::ZERO);
+    for body in &world.bodies {
+        let delta = body.position - view.eye;
+        let depth = delta.dot(view.forward);
+        let radius = body.radii.x;
+        if depth + radius <= view.near {
+            continue;
+        }
+        let pixel_radius = radius / (depth.max(radius) * view.tan_half_fov) * f64::from(height) * 0.5;
+        let center = delta.dot(view.right).abs();
+        if center > depth.max(0.0) * view.tan_half_fov * f64::from(width) / f64::from(height) + radius * 2.0 {
+            continue;
+        }
+        if delta.dot(view.up).abs() > depth.max(0.0) * view.tan_half_fov + radius * 2.0 {
+            continue;
+        }
+        if pixel_radius >= 1.5 {
+            let segments = if pixel_radius > 160.0 {
+                96
+            } else if pixel_radius > 30.0 {
+                48
+            } else {
+                20
+            };
+            frame.batches.push(body_mesh(body, &view, sun, segments));
+            if body.id == camera.target && pixel_radius > 55.0 {
+                graticule(body, &view, &mut strokes, segments);
+            }
+        }
+        let clip = view.clip(body.position);
+        if clip[3] > 0.0 {
+            let x = (clip[0] / clip[3] + 1.0) * 0.5 * width as f32;
+            let y = (1.0 - clip[1] / clip[3]) * 0.5 * height as f32;
+            let separated = body
+                .parent
+                .and_then(|id| world.body(id))
+                .map(|parent| {
+                    let pc = view.clip(parent.position);
+                    if pc[3] <= 0.0 {
+                        return true;
+                    }
+                    let px = (pc[0] / pc[3] + 1.0) * 0.5 * width as f32;
+                    let py = (1.0 - pc[1] / pc[3]) * 0.5 * height as f32;
+                    (x - px).hypot(y - py) >= 12.0 || pixel_radius >= 3.0
+                })
+                .unwrap_or(view.distance < 1e14);
+            let label_visible =
+                separated && x >= 0.0 && x <= width as f32 && y >= 0.0 && y <= height as f32 && visible(world, &view, body.position, Some(body.id));
+            if pixel_radius < 2.5 && label_visible {
+                marker(&mut strokes, &view, body.position, 3.0, body.color);
+            }
+            frame.anchors.push(Anchor {
+                id: body.id.into(),
+                label: format!("{}{}", body.name, if body.quality == StateQuality::Approximate { " ~" } else { "" }),
+                x,
+                y,
+                color: body.color,
+                radius: (pixel_radius as f32).max(5.0),
+                kind: AnchorKind::Body,
+                depth,
+                label_visible,
+                label_x: 0.0,
+                label_y: 0.0,
+            });
+        }
+    }
+
+    // Natural orbits and spacecraft tracks share the same vertex projection and depth buffer.
+    for body in &world.bodies {
+        let Some(spec) = crate::BodyCatalog::get(body.id) else {
+            continue;
+        };
+        let Some(period_days) = spec
+            .orbit
+            .map(|orbit| orbit.period_days)
+            .or_else(|| crate::solar_system::PERIODS.iter().find(|(id, _)| *id == body.id).map(|(_, period)| *period))
+        else {
+            continue;
+        };
+        let Some(parent_id) = body.parent else {
+            continue;
+        };
+        let Some(parent) = world.body(parent_id) else {
+            continue;
+        };
+        // Catalogue circles are schematic tracks, never used as mission ephemerides.
+        if !matches!(camera.target.as_str(), "solar-system" | "sun") && camera.target != parent_id && camera.target != body.id {
+            continue;
+        }
+        let mut previous = None;
+        for i in 0..=180 {
+            let t = stkcraft_time::TaiSeconds(world.time.0 + period_days * 86400.0 * f64::from(i) / 180.0);
+            if let (Ok(state), Ok(host)) = (stkcraft_ephem::universe::position(body.id, t), stkcraft_ephem::universe::position(parent_id, t)) {
+                let position = state.position_km - host.position_km + parent.position;
+                if let Some(last) = previous {
+                    line(&mut strokes, &view, last, position, [53, 78, 99], 1.0);
+                }
+                previous = Some(position);
+            }
+        }
+    }
+    for path in &world.paths {
+        for pair in path.points.windows(2) {
+            if let [a, b] = pair {
+                line(&mut strokes, &view, *a, *b, path.color, path.width);
+            }
+        }
+    }
+    for object in &world.objects {
+        let Some((x, y, z)) = view.project(object.position) else {
+            continue;
+        };
+        if let Some(host) = world.body(&object.parent) {
+            if let Some((hx, hy, hz)) = view.project(host.position) {
+                let host_pixels = host.radii.x / (hz * view.tan_half_fov) * f64::from(height) * 0.5;
+                if host_pixels < 3.0 && (x - hx).hypot(y - hy) < 10.0 {
+                    continue;
+                }
+            }
+        }
+        if !visible(world, &view, object.position, None) {
+            continue;
+        }
+        let radius = if selected == Some(object.id.as_str()) { 5.5 } else { 3.5 };
+        marker(&mut strokes, &view, object.position, radius, object.color);
+        if selected == Some(object.id.as_str()) {
+            ring(&mut strokes, &view, object.position, 10.0, [245, 248, 250]);
+        }
+        frame.anchors.push(Anchor {
+            id: object.id.clone(),
+            label: object.id.clone(),
+            x: x as f32,
+            y: y as f32,
+            color: object.color,
+            radius: radius as f32 + 3.0,
+            kind: object.kind,
+            depth: z,
+            label_visible: true,
+            label_x: 0.0,
+            label_y: 0.0,
+        });
+    }
+    if !strokes.vertices.is_empty() {
+        frame.batches.push(strokes);
+    }
+    place_labels(&mut frame, width, height, selected);
+    frame.anchors.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    if frame.batches.iter().map(|b| b.vertices.len()).sum::<usize>() > MAX_VERTICES {
+        return Err(UniverseError::Invalid("scene vertex budget exceeded".into()));
+    }
+    Ok(frame)
+}
+fn place_labels(frame: &mut PreparedFrame, width: u32, height: u32, selected: Option<&str>) {
+    let mut scene = crate::Scene::default();
+    for anchor in frame.anchors.iter().filter(|a| a.label_visible) {
+        scene.labels.push(crate::Label { x: anchor.x + anchor.radius.min(15.0) + 6.0, y: anchor.y, text: anchor.label.clone(), color: anchor.color });
+    }
+    crate::layout_labels(&mut scene, width, height, selected);
+    for anchor in &mut frame.anchors {
+        if let Some(label) = scene.labels.iter().find(|label| label.text == anchor.label) {
+            anchor.label_x = label.x;
+            anchor.label_y = label.y;
+        }
+    }
+}
+fn sky(view: &CameraView) -> DrawBatch {
+    let mut vertices = Vec::new();
+    for (x, y) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let ray = view.forward
+            + view.right * (f64::from(x) * view.tan_half_fov * f64::from(view.width) / f64::from(view.height))
+            + view.up * (f64::from(y) * view.tan_half_fov);
+        vertices.push(Vertex {
+            clip: [x, y, 0.0, 1.0],
+            uv: [0.0; 2],
+            color: [1.0, 1.0, 1.0, -1.0],
+            direction: [ray.x as f32, ray.y as f32, ray.z as f32],
+        });
+    }
+    DrawBatch { texture: Some("milkyway.jpg"), vertices }
+}
+/// Geodetic position and outward normal share the same ellipsoid used by sites and UVs.
+fn surface(body: &WorldBody, lat: f64, lon: f64, lift: f64) -> (Vec3, Vec3) {
+    let a = body.radii.x;
+    let b = body.radii.z;
+    let e2 = 1.0 - b * b / (a * a);
+    let n = a / (1.0 - e2 * lat.sin().powi(2)).sqrt();
+    let normal = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
+    let p = Vec3::new(n * normal.x, n * normal.y, n * (1.0 - e2) * normal.z) + normal * lift;
+    (body.position + body.body_to_icrf.mul_vec(p), body.body_to_icrf.mul_vec(normal))
+}
+fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> DrawBatch {
+    let lat_segments = segments / 2;
+    let mut vertices = Vec::with_capacity((segments * lat_segments * 6) as usize);
+    for iy in 0..lat_segments {
+        for ix in 0..segments {
+            for (dx, dy) in [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)] {
+                let u = f64::from(ix + dx) / f64::from(segments);
+                let v = f64::from(iy + dy) / f64::from(lat_segments);
+                let lat = std::f64::consts::FRAC_PI_2 - v * std::f64::consts::PI;
+                let lon = (u - 0.5) * std::f64::consts::TAU;
+                let (p, normal) = surface(body, lat, lon, 0.0);
+                let light = if body.id == "sun" {
+                    1.0
+                } else {
+                    0.10 + 0.90 * normal.dot((sun - p).normalized().unwrap_or(Vec3::new(1.0, 0.0, 0.0))).max(0.0)
+                } as f32;
+                vertices.push(Vertex { clip: view.clip(p), uv: [u as f32, v as f32], color: [light, light, light, 1.0], direction: [0.0; 3] });
+            }
+        }
+    }
+    DrawBatch { texture: crate::body_style(body.id).and_then(|style| style.texture), vertices }
+}
+fn graticule(body: &WorldBody, view: &CameraView, out: &mut DrawBatch, segments: u32) {
+    let start = out.vertices.len();
+    let lift = body.radii.x * 0.00002;
+    for lat in [-60.0_f64, -30.0, 0.0, 30.0, 60.0] {
+        let mut prev = None;
+        for i in 0..=segments {
+            let lon = (f64::from(i) / f64::from(segments) - 0.5) * std::f64::consts::TAU;
+            let (p, _) = surface(body, lat.to_radians(), lon, lift);
+            if let Some(last) = prev {
+                line(out, view, last, p, [40, 87, 119], 1.25);
+            }
+            prev = Some(p);
+        }
+    }
+    for lon in (0..360).step_by(30) {
+        let mut prev = None;
+        for i in 0..=segments / 2 {
+            let lat = (f64::from(i) / f64::from(segments / 2) - 0.5) * std::f64::consts::PI;
+            let (p, _) = surface(body, lat, f64::from(lon).to_radians(), lift);
+            if let Some(last) = prev {
+                line(out, view, last, p, [40, 87, 119], 1.25);
+            }
+            prev = Some(p);
+        }
+    }
+    // Reverse-depth bias keeps the finite-width ribbon above its own tessellated
+    // surface at oblique angles; physical surface coordinates are unchanged.
+    for vertex in out.vertices.iter_mut().skip(start) {
+        vertex.clip[2] *= 1.0002;
+    }
+}
+fn line(out: &mut DrawBatch, view: &CameraView, a: Vec3, b: Vec3, rgb: [u8; 3], width: f32) {
+    line_clip(out, view.clip(a), view.clip(b), view.width, view.height, rgb, width);
+}
+fn line_clip(out: &mut DrawBatch, mut a: [f32; 4], mut b: [f32; 4], w: u32, h: u32, rgb: [u8; 3], width: f32) {
+    if out.vertices.len() + 6 > MAX_VERTICES {
+        return;
+    }
+    let near = 1.0001e-6_f32;
+    if a[3] <= near && b[3] <= near {
+        return;
+    }
+    if a[3] <= near || b[3] <= near {
+        let t = ((near - a[3]) / (b[3] - a[3])).clamp(0.0, 1.0);
+        let mut p = [0.0; 4];
+        for (i, v) in p.iter_mut().enumerate() {
+            *v = a[i] + t * (b[i] - a[i]);
+        }
+        if a[3] <= near {
+            a = p;
+        } else {
+            b = p;
+        }
+    }
+    let dx = (b[0] / b[3] - a[0] / a[3]) * w as f32;
+    let dy = (b[1] / b[3] - a[1] / a[3]) * h as f32;
+    let len = dx.hypot(dy);
+    if !len.is_finite() || len < 0.001 {
+        return;
+    }
+    let ox = -dy / len * width / w as f32;
+    let oy = dx / len * width / h as f32;
+    let mut ap = a;
+    let mut am = a;
+    let mut bp = b;
+    let mut bm = b;
+    ap[0] += ox * a[3];
+    ap[1] += oy * a[3];
+    am[0] -= ox * a[3];
+    am[1] -= oy * a[3];
+    bp[0] += ox * b[3];
+    bp[1] += oy * b[3];
+    bm[0] -= ox * b[3];
+    bm[1] -= oy * b[3];
+    for p in [ap, am, bp, am, bm, bp] {
+        out.vertices.push(vertex(p, color(rgb, 1.0)));
+    }
+}
+fn marker(out: &mut DrawBatch, view: &CameraView, p: Vec3, radius: f64, rgb: [u8; 3]) {
+    let center = view.clip(p);
+    if center[3] <= 0.0 {
+        return;
+    }
+    for i in 0..16 {
+        let mut a = center;
+        let mut b = center;
+        let t = std::f64::consts::TAU * f64::from(i) / 16.0;
+        let n = std::f64::consts::TAU * f64::from(i + 1) / 16.0;
+        a[0] += (t.cos() * radius * 2.0 / f64::from(view.width)) as f32 * center[3];
+        a[1] += (t.sin() * radius * 2.0 / f64::from(view.height)) as f32 * center[3];
+        b[0] += (n.cos() * radius * 2.0 / f64::from(view.width)) as f32 * center[3];
+        b[1] += (n.sin() * radius * 2.0 / f64::from(view.height)) as f32 * center[3];
+        for clip in [center, a, b] {
+            out.vertices.push(vertex(clip, color(rgb, 1.0)));
+        }
+    }
+}
+fn ring(out: &mut DrawBatch, view: &CameraView, p: Vec3, radius: f64, rgb: [u8; 3]) {
+    let center = view.clip(p);
+    let mut prev = None;
+    for i in 0..=48 {
+        let t = std::f64::consts::TAU * f64::from(i) / 48.0;
+        let mut c = center;
+        c[0] += (t.cos() * radius * 2.0 / f64::from(view.width)) as f32 * c[3];
+        c[1] += (t.sin() * radius * 2.0 / f64::from(view.height)) as f32 * c[3];
+        if let Some(last) = prev {
+            line_clip(out, last, c, view.width, view.height, rgb, 1.5);
+        }
+        prev = Some(c);
+    }
+}
+fn visible(world: &WorldSnapshot, view: &CameraView, p: Vec3, exclude: Option<&str>) -> bool {
+    let delta = p - view.eye;
+    let distance = delta.norm();
+    if distance <= 0.0 {
+        return false;
+    }
+    let ray = delta * (1.0 / distance);
+    for body in &world.bodies {
+        if Some(body.id) == exclude {
+            continue;
+        }
+        let rotation = body.body_to_icrf.transpose();
+        let eye = rotation.mul_vec(view.eye - body.position);
+        let direction = rotation.mul_vec(ray);
+        let e = Vec3::new(eye.x / body.radii.x, eye.y / body.radii.y, eye.z / body.radii.z);
+        let d = Vec3::new(direction.x / body.radii.x, direction.y / body.radii.y, direction.z / body.radii.z);
+        let aa = d.dot(d);
+        let bb = e.dot(d);
+        let cc = e.dot(e) - 1.0;
+        let disc = bb * bb - aa * cc;
+        if disc >= 0.0 && aa > 0.0 {
+            let t = (-bb - disc.sqrt()) / aa;
+            if t > 0.0 && t < distance - (body.radii.x * 1e-7).max(0.001) {
+                return false;
+            }
+        }
+    }
+    true
+}
+fn galaxy(frame: &mut PreparedFrame, view: &CameraView) {
+    // Procedural structural overview. No sampled stars or spiral artwork are asserted to
+    // be ephemerides. Mission positions remain in the local solar-system chart.
+    frame.notes = vec!["Milky Way — schematic structure; solar-system placement approximate; not a galactic propagation model".into()];
+    let mut batch = DrawBatch { texture: None, vertices: Vec::new() };
+    for arm in 0..4 {
+        let mut prev = None;
+        for i in 0..=240 {
+            let f = f64::from(i) / 240.0;
+            let angle = f * std::f64::consts::TAU * 1.3 + f64::from(arm) * std::f64::consts::FRAC_PI_2;
+            let r = GALAXY_RADIUS * (0.08 + f * 0.92);
+            let p = super::world::galactic_center() + Vec3::new(r * angle.cos(), r * angle.sin(), 0.0);
+            if let Some(last) = prev {
+                line(&mut batch, view, last, p, [73, 119, 155], 3.0);
+            }
+            prev = Some(p);
+        }
+    }
+    marker(&mut batch, view, super::world::galactic_center(), 10.0, [235, 192, 110]);
+    let solar = Vec3::ZERO;
+    marker(&mut batch, view, solar, 5.0, [97, 197, 224]);
+    if let Some((x, y, z)) = view.project(solar) {
+        frame.anchors.push(Anchor {
+            id: "solar-system".into(),
+            label: "Solar System".into(),
+            x: x as f32,
+            y: y as f32,
+            color: [97, 197, 224],
+            radius: 9.0,
+            kind: AnchorKind::System,
+            depth: z,
+            label_visible: true,
+            label_x: 0.0,
+            label_y: 0.0,
+        });
+    }
+    frame.batches.push(batch);
+}
+
+fn intersect(body: &WorldBody, eye: Vec3, ray: Vec3) -> Option<f64> {
+    let rotation = body.body_to_icrf.transpose();
+    let eye = rotation.mul_vec(eye - body.position);
+    let direction = rotation.mul_vec(ray);
+    let e = Vec3::new(eye.x / body.radii.x, eye.y / body.radii.y, eye.z / body.radii.z);
+    let d = Vec3::new(direction.x / body.radii.x, direction.y / body.radii.y, direction.z / body.radii.z);
+    let aa = d.dot(d);
+    let bb = e.dot(d);
+    let cc = e.dot(e) - 1.0;
+    let disc = bb * bb - aa * cc;
+    if disc < 0.0 || aa <= 0.0 {
+        return None;
+    }
+    let t = (-bb - disc.sqrt()) / aa;
+    if t > 0.0 { Some(t) } else { None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SceneOptions;
+    use stkcraft_scenario::Scenario;
+    #[test]
+    fn kernel_relative_spacecraft_composes_with_the_resolved_host() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites[0].spk_target = Some(-1001);
+        let name = scenario.satellites[0].name.clone();
+        let shift = Vec3::new(10_000.0, 20_000.0, 30_000.0);
+        let offset = Vec3::new(7000.0, 50.0, -10.0);
+        let mut options = SceneOptions::new().with_body_position("earth", shift);
+        options.object_offsets.insert(name.clone(), offset);
+        let world = WorldSnapshot::build(&scenario, 0.0, &options).unwrap();
+        assert!((world.objects.iter().find(|o| o.id == name).unwrap().position - shift - offset).norm() < 1e-9);
+    }
+
+    #[test]
+    fn missing_selected_kernel_never_silently_uses_another_trajectory() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites[0].spk_target = Some(-1001);
+        let name = scenario.satellites[0].name.clone();
+        let world = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        assert!(!world.objects.iter().any(|o| o.id == name));
+        assert!(world.notes.iter().any(|note| note.contains(&name) && note.contains("SPK")));
+    }
+
+    #[test]
+    fn visible_crescent_is_pickable_when_its_center_is_occluded() {
+        let mut world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        world.bodies.retain(|body| body.id == "earth" || body.id == "moon");
+        world.objects.clear();
+        world.paths.clear();
+        for body in &mut world.bodies {
+            body.radii = Vec3::new(1.0, 1.0, 1.0);
+            body.body_to_icrf = stkcraft_math::Mat3::IDENTITY;
+            body.position = Vec3::ZERO;
+        }
+        let mut camera = Camera3d::default();
+        camera.focus("earth", &world).unwrap();
+        let view = camera.view(&world, 800, 600).unwrap();
+        let moon = world.bodies.iter_mut().find(|body| body.id == "moon").unwrap();
+        moon.position = view.target + view.forward + view.right * 0.8;
+        let edge = moon.position + view.right * 0.9;
+        let (x, y, _) = view.project(edge).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        assert!(!frame.anchors.iter().find(|a| a.id == "moon").unwrap().label_visible);
+        assert_eq!(frame.pick(x as f32, y as f32).unwrap().id, "moon");
+    }
+
+    #[test]
+    fn kernel_host_moves_attached_objects_and_descendant_bodies_together() {
+        let scenario = Scenario::sample();
+        let base = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let shift = Vec3::new(10_000.0, 20_000.0, 30_000.0);
+        let options = SceneOptions::new().with_body_position("earth", shift);
+        let moved = WorldSnapshot::build(&scenario, 0.0, &options).unwrap();
+        let a = &base.objects[0];
+        let b = moved.objects.iter().find(|o| o.id == a.id).unwrap();
+        assert!((b.position - a.position - shift).norm() < 1e-6, "hosted mission objects detached from kernel center");
+        assert!(
+            (moved.body("moon").unwrap().position - base.body("moon").unwrap().position - shift).norm() < 1e-6,
+            "natural moon detached from host"
+        );
+    }
+
+    #[test]
+    fn world_sensor_fov_is_physical_geometry() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("Site", 0.0, 0.0, 0.0, None).unwrap();
+        let base = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        scenario.add_sensor("Cone", "Site", 15.0, 0.0, 90.0, None).unwrap();
+        let world = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        assert!(world.paths.len() > base.paths.len(), "sensor volume must use depth-tested world geometry");
+    }
+
+    #[test]
+    fn planet_occludes_back_objects_but_not_front_objects() {
+        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let view = Camera3d::default().view(&world, 800, 600).unwrap();
+        let earth = world.body("earth").unwrap();
+        assert!(!visible(&world, &view, earth.position + view.forward * 8000.0, None));
+        assert!(visible(&world, &view, earth.position - view.forward * 8000.0, None));
+    }
+
+    #[test]
+    fn earth_surface_and_grid_share_wgs84() {
+        let world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let earth = world.body("earth").unwrap();
+        for (lat, lon) in [(0.0_f64, 0.0_f64), (45.0, 90.0), (-33.0, 155.0), (90.0, 0.0)] {
+            let (p, _) = surface(earth, lat.to_radians(), lon.to_radians(), 0.0);
+            let expected = earth.body_to_icrf.mul_vec(stkcraft_frames::geodetic_to_ecef(lat.to_radians(), lon.to_radians(), 0.0));
+            assert!((p - earth.position - expected).norm() < 1e-7);
+        }
+    }
+    #[test]
+    fn selection_and_depth_share_rendered_objects() {
+        let mut world = WorldSnapshot::build(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let camera = Camera3d::default();
+        let view = camera.view(&world, 800, 600).unwrap();
+        let mut spacecraft = world.objects.iter().find(|o| o.kind == AnchorKind::Satellite).unwrap().clone();
+        spacecraft.position = view.target - view.forward * 7000.0;
+        world.objects = vec![spacecraft];
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        assert!(frame.anchors.iter().any(|a| a.kind == AnchorKind::Satellite));
+        for anchor in frame.anchors.iter().filter(|a| a.kind == AnchorKind::Satellite) {
+            assert_eq!(frame.pick(anchor.x, anchor.y).unwrap().id, anchor.id);
+        }
+        assert!(frame.batches.iter().map(|b| b.vertices.len()).sum::<usize>() < MAX_VERTICES);
+    }
+}

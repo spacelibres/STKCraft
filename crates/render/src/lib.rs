@@ -4,6 +4,7 @@
 
 mod solar_system;
 mod textures;
+pub mod universe;
 pub use solar_system::{build_solar_system, solar_system_body_screen_position};
 
 use std::collections::HashMap;
@@ -500,11 +501,24 @@ pub struct SceneOptions {
     pub frame_selected: bool,
     /// Exact ICRF body positions (geocentric km) supplied by an SPK-backed engine or UI.
     pub body_positions: HashMap<String, Vec3>,
+    /// Same-epoch geocentric ICRF mission states supplied by the engine, including SPK spacecraft.
+    pub object_positions: HashMap<String, Vec3>,
+    /// Kernel spacecraft offsets in the same ICRF axes, relative to the physical host.
+    pub object_offsets: HashMap<String, Vec3>,
 }
 
 impl SceneOptions {
     pub fn new() -> Self {
-        Self { selected: None, label_avoidance: true, scale_and_axes: true, axes: false, frame_selected: false, body_positions: HashMap::new() }
+        Self {
+            selected: None,
+            label_avoidance: true,
+            scale_and_axes: true,
+            axes: false,
+            frame_selected: false,
+            body_positions: HashMap::new(),
+            object_positions: HashMap::new(),
+            object_offsets: HashMap::new(),
+        }
     }
 
     pub fn selected(mut self, name: impl Into<String>) -> Self {
@@ -1857,28 +1871,10 @@ fn finish_astronomy_scene(mut scene: Scene, options: &SceneOptions, camera: Came
     scene
 }
 
-fn approximate_orbit_position(orbit: OrbitApprox, t: TaiSeconds) -> Vec3 {
-    let phase = orbit.phase_rad + std::f64::consts::TAU * (t.0 / 86_400.0) / orbit.period_days.max(1e-6);
-    let (sin_i, cos_i) = orbit.inclination_rad.sin_cos();
-    Vec3::new(orbit.semi_major_km * phase.cos(), orbit.semi_major_km * phase.sin() * cos_i, orbit.semi_major_km * phase.sin() * sin_i)
-}
-
 /// Geocentric ICRF position from the catalog. Planets use the analytic ephemeris; satellite
 /// positions are parent + approximate circular orbit (never presented as SPK data).
 pub fn body_geocentric_position_icrf(id: &str, t: TaiSeconds) -> Option<Vec3> {
-    let body = BodyCatalog::get(id)?;
-    if body.id == "earth" {
-        return Some(Vec3::new(0.0, 0.0, 0.0));
-    }
-    if let Some(parent) = body.parent {
-        let parent_position = body_geocentric_position_icrf(parent, t)?;
-        return body.orbit.map(|orbit| parent_position + approximate_orbit_position(orbit, t));
-    }
-    if body.id == "pluto" {
-        let sun = ephem_geocentric(BodyId::Sun, t)?;
-        return body.orbit.map(|orbit| approximate_orbit_position(orbit, t) + sun);
-    }
-    BodyId::parse(id).and_then(|body| ephem_geocentric(body, t))
+    stkcraft_ephem::universe::position(id, t).ok().map(|state| state.position_km)
 }
 
 /// Heliocentric ICRF position (Sun at the origin).

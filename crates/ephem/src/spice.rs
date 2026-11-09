@@ -444,8 +444,7 @@ impl<'a> SpkSet<'a> {
         if !tai.0.is_finite() {
             return Err(SpiceError::Malformed("non-finite TAI time"));
         }
-        let tdb = tdb_from_tai(tai).map_err(|_| SpiceError::Malformed("TAI time is out of range"))?;
-        let et = tdb.0 - J2000_TDB_OFFSET_SECONDS;
+        let et = et_from_tai(tai)?;
         let relative = self.state_between(body.naif_id(), 0, et)?;
         let rotation = BodyFrame::body_fixed(body)
             .rotation_from_icrf(tai)
@@ -1550,6 +1549,12 @@ fn parse_numbers(value: &str) -> Vec<f64> {
         }
     }
     numbers
+}
+
+/// Convert the shared TAI timeline to SPK ephemeris seconds past J2000 TDB.
+pub fn et_from_tai(tai: TaiSeconds) -> Result<f64, SpiceError> {
+    let tdb = tdb_from_tai(tai).map_err(|_| SpiceError::Malformed("TAI time is out of range"))?;
+    Ok(tdb.0 - J2000_TDB_OFFSET_SECONDS)
 }
 
 fn tai_from_et(et: f64) -> Result<TaiSeconds, SpiceError> {

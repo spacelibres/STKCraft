@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use clap::Parser;
 use stkcraft_automation::start;
 use stkcraft_engine::{Engine, engine_tai};
-use stkcraft_render::{build_scene, render_png};
+use stkcraft_render::universe::{self, Camera3d, WorldSnapshot};
 use stkcraft_scenario::Scenario;
 use stkcraft_ui_egui::{StkApp, install_appearance};
 
@@ -57,8 +57,22 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(path) = args.screenshot {
         let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
-        let scene = build_scene(&scenario, 0.0, args.width, args.height);
-        render_png(&scene, args.width, args.height, &path)?;
+        let options = stkcraft_ui_egui::universe_scene_options(&mut engine, &std::collections::HashMap::new(), None);
+        let world = WorldSnapshot::build(&scenario, engine.minutes, &options)?;
+        let mut camera = Camera3d::default();
+        if let Some(body) = &args.body {
+            camera.focus(&body.to_ascii_lowercase(), &world)?;
+        }
+        if let Some(zoom) = args.zoom.filter(|zoom| zoom.is_finite()) {
+            camera.distance_km /= f64::from(zoom.clamp(1e-4, 1e2));
+        }
+        if let Some(yaw) = args.yaw.filter(|yaw| yaw.is_finite()) {
+            camera.yaw = f64::from(yaw);
+        }
+        if let Some(pitch) = args.pitch.filter(|pitch| pitch.is_finite()) {
+            camera.pitch = f64::from(pitch).clamp(-1.45, 1.45);
+        }
+        universe::render_png(&world, &camera, args.width, args.height, None, &path)?;
         println!("wrote {}", path.display());
         return Ok(());
     }
@@ -72,18 +86,14 @@ fn main() -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut app = StkApp::new(shared);
+    if let Some(body) = args.body.as_deref() {
+        app.set_focus(body);
+    }
     if let Some(zoom) = args.zoom {
         app.set_zoom(zoom);
     }
     if args.yaw.is_some() || args.pitch.is_some() {
         app.set_camera_angles(args.yaw.unwrap_or(0.6), args.pitch.unwrap_or(0.35));
-    }
-    if let Some(body) = args.body.as_deref() {
-        app.set_central_body(match body.to_ascii_lowercase().as_str() {
-            "moon" => stkcraft_render::CentralBody::Moon,
-            "sun" => stkcraft_render::CentralBody::Sun,
-            _ => stkcraft_render::CentralBody::Earth,
-        });
     }
     if let Some(path) = args.ui_screenshot {
         app.set_ui_screenshot(path);
@@ -93,6 +103,7 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             install_appearance(&cc.egui_ctx);
+            app.attach_gpu(cc.wgpu_render_state.clone());
             Ok(Box::new(app))
         }),
     )

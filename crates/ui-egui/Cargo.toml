@@ -18,5 +18,7 @@ stkcraft-render.workspace = true
 eframe.workspace = true
 egui.workspace = true
 image.workspace = true
-rfd.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd.workspace = true

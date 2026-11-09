@@ -4,7 +4,9 @@
 
 use stkcraft_frames::{Eop, Frame, ecef_to_geodetic, transform};
 use stkcraft_math::{Mat3, Vec3};
-use stkcraft_time::{TaiSeconds, tai_from_utc, utc_date};
+use stkcraft_time::TaiSeconds;
+#[cfg(test)]
+use stkcraft_time::{tai_from_utc, utc_date};
 
 use crate::sdp4::Sdp4;
 use crate::sgp4::Sgp4;
@@ -224,10 +226,10 @@ fn zonal_state(tle: &Tle, minutes: f64, j4: bool) -> Result<State, AstroError> {
     state_from_angles(el.a, el.e, el.incl, el.raan + rates.raan * t, el.argp + rates.argp * t, el.m0 + rates.mean * t)
 }
 
-fn tle_epoch_tai(tle: &Tle) -> Result<TaiSeconds, AstroError> {
-    let jan1 = utc_date(tle.epoch_year, 1, 1).map_err(|_| AstroError::InvalidTle("TLE epoch year"))?;
-    let base = tai_from_utc(jan1);
-    Ok(TaiSeconds(base.0 + (tle.epoch_day - 1.0) * 86_400.0))
+/// TLE reference instant on the shared TAI timeline. Propagation durations and
+/// HPOP force evaluation must use this same epoch rather than a scenario epoch.
+pub fn tle_epoch_tai(tle: &Tle) -> Result<TaiSeconds, AstroError> {
+    stkcraft_time::tai_from_utc_ordinal(tle.epoch_year, tle.epoch_day).map_err(|_| AstroError::InvalidTle("TLE epoch year or ordinal day"))
 }
 
 // EGM96 normalized C/S coefficients, degree 8. Source: public EGM96 data (egm96_data.h,
@@ -620,6 +622,21 @@ mod tests {
 
     fn tle(l1: &str, l2: &str) -> Tle {
         Tle::parse("test", l1, l2).unwrap()
+    }
+
+    #[test]
+    fn tle_epoch_uses_utc_ordinal_calendar_and_historical_leap_offset() {
+        let mut elements = tle(ISS1, ISS2);
+        elements.epoch_year = 2015;
+        elements.epoch_day = 182.5;
+        let expected = tai_from_utc(utc_date(2015, 7, 1).unwrap()).0 + 43_200.0;
+        assert_eq!(tle_epoch_tai(&elements).unwrap(), TaiSeconds(expected));
+        elements.epoch_day = 366.0;
+        assert!(tle_epoch_tai(&elements).is_err(), "a common year has no ordinal day 366");
+        elements.epoch_year = 2016;
+        assert_eq!(tle_epoch_tai(&elements).unwrap(), tai_from_utc(utc_date(2016, 12, 31).unwrap()));
+        elements.epoch_day = f64::NAN;
+        assert!(tle_epoch_tai(&elements).is_err());
     }
 
     #[test]

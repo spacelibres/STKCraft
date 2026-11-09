@@ -142,6 +142,22 @@ pub fn utc_date(year: i32, month: u32, day: u32) -> Result<DateTime<Utc>, TimeEr
     Ok(Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0).ok_or(TimeError::OutOfRange)?))
 }
 
+/// Convert a UTC year and one-based fractional ordinal day (as used in TLEs)
+/// into the shared TAI timeline, applying the leap offset at the actual date.
+pub fn tai_from_utc_ordinal(year: i32, day: f64) -> Result<TaiSeconds, TimeError> {
+    if !day.is_finite() || !(1.0..367.0).contains(&day) {
+        return Err(TimeError::OutOfRange);
+    }
+    // The bounded finite ordinal makes this conversion safe; chrono validates
+    // whether day 366 exists in this year rather than rolling into the next one.
+    let date = NaiveDate::from_yo_opt(year, day.floor() as u32).ok_or(TimeError::OutOfRange)?;
+    let midnight = date.and_hms_opt(0, 0, 0).ok_or(TimeError::OutOfRange)?;
+    let nanos = (day.fract() * 86_400.0 * 1e9).round() as i64;
+    let instant = midnight.checked_add_signed(Duration::nanoseconds(nanos)).ok_or(TimeError::OutOfRange)?;
+    let utc = Utc.from_utc_datetime(&instant);
+    Ok(TaiSeconds(tai_from_utc(utc).0 + f64::from(utc.timestamp_subsec_nanos()) * 1e-9))
+}
+
 // ---------- TT, GPS, TDB (all derived from TAI; never stored) ----------
 
 pub fn tt_from_tai(t: TaiSeconds) -> Result<TaiSeconds, TimeError> {

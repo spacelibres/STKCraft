@@ -273,10 +273,18 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
             std::fs::create_dir_all(parent).map_err(|err| format!("cannot create screenshot directory: {err}"))?;
         }
     }
-    let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
+    let mut guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
+    let states = guard.scene_states().map_err(|err| err.to_string())?;
+    let options = stkcraft_render::SceneOptions {
+        body_positions: states.body_positions,
+        object_offsets: states.object_offsets,
+        ..stkcraft_render::SceneOptions::new()
+    };
     let scenario = guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?;
-    let scene = stkcraft_render::build_scene(scenario, guard.minutes, width, height);
-    stkcraft_render::render_png(&scene, width, height, Path::new(path)).map_err(|err| err.to_string())
+    let world = stkcraft_render::universe::WorldSnapshot::build(scenario, guard.minutes, &options).map_err(|err| err.to_string())?;
+    drop(guard);
+    stkcraft_render::universe::render_png(&world, &stkcraft_render::universe::Camera3d::default(), width, height, None, Path::new(path))
+        .map_err(|err| err.to_string())
 }
 
 fn set_owner_only(path: &Path) -> std::io::Result<()> {

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use stkcraft_standards::{Citation, Library};
 use thiserror::Error;
 
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_RAG_HITS: usize = 20;
 
@@ -114,12 +115,14 @@ pub fn resolve_api_key(config: &AiConfig, settings_file: Option<&Path>) -> Resul
 
 /// A DeepSeek/OpenAI-compatible HTTP provider. Construction validates configuration and key
 /// presence; the key is only used in the Authorization header and never appears in errors.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct HttpProvider {
     config: AiConfig,
     key: String,
     agent: ureq::Agent,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HttpProvider {
     pub fn new(config: &AiConfig, key: String, timeout: Duration) -> Result<Self, AiError> {
         if !config.enabled {
@@ -156,6 +159,7 @@ impl HttpProvider {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Provider for HttpProvider {
     fn chat(&self, messages: &[Message]) -> Result<String, AiError> {
         if !self.config.enabled {
@@ -176,6 +180,50 @@ impl Provider for HttpProvider {
             return Err(AiError::Provider(format!("HTTP {}", status.as_u16())));
         }
         parse_response(&body)
+    }
+}
+
+/// Browser builds retain the provider interface without bundling a native TCP/TLS client.
+/// A browser transport is not implemented; default-off and unavailable states stay explicit.
+#[cfg(target_arch = "wasm32")]
+pub struct HttpProvider {
+    _unavailable: (),
+}
+
+#[cfg(target_arch = "wasm32")]
+impl HttpProvider {
+    pub fn new(config: &AiConfig, _key: String, _timeout: Duration) -> Result<Self, AiError> {
+        if !config.enabled {
+            return Err(AiError::Disabled);
+        }
+        Err(AiError::Offline)
+    }
+
+    pub fn from_config(config: &AiConfig, _settings_file: Option<&Path>) -> Result<Self, AiError> {
+        if !config.enabled {
+            return Err(AiError::Disabled);
+        }
+        Err(AiError::Offline)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Provider for HttpProvider {
+    fn chat(&self, _messages: &[Message]) -> Result<String, AiError> {
+        Err(AiError::Offline)
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod browser_tests {
+    use super::*;
+
+    #[test]
+    fn browser_provider_is_disabled_by_default_and_offline_when_enabled() {
+        assert!(matches!(HttpProvider::from_config(&AiConfig::default(), None), Err(AiError::Disabled)));
+        let enabled = AiConfig { enabled: true, ..AiConfig::default() };
+        assert!(matches!(HttpProvider::from_config(&enabled, None), Err(AiError::Offline)));
+        assert!(matches!(HttpProvider::new(&enabled, "unused".into(), Duration::from_secs(1)), Err(AiError::Offline)));
     }
 }
 

@@ -4,7 +4,7 @@ use super::*;
 const EXTENT_KM: f64 = 34.0 * AU_KM;
 // Rounded sidereal periods (days), used only to choose the preview track sampling window.
 // Source: JPL Solar System Dynamics, https://ssd.jpl.nasa.gov/planets/phys_par.html.
-const PERIODS: &[(&str, f64)] = &[
+pub(super) const PERIODS: &[(&str, f64)] = &[
     ("mercury", 87.969),
     ("venus", 224.701),
     ("earth", 365.256),

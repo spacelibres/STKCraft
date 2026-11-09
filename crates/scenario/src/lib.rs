@@ -872,13 +872,13 @@ impl Scenario {
         let epoch = utc_date(2026, 1, 1).map(tai_from_utc).unwrap_or_default();
         let iss = Tle::parse(
             "ISS (ZARYA)",
-            "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999",
-            "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345",
+            "1 25544U 98067A   26001.00000000  .00016717  00000-0  30000-3 0  9997",
+            "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12343",
         );
         let gps = Tle::parse(
             "GPS BIIR-2",
-            "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999",
-            "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12345",
+            "1 24876U 97035A   26001.00000000  .00000000  00000-0  00000-0 0  9990",
+            "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12342",
         );
         let mut satellites = Vec::new();
         if let Ok(tle) = iss {
@@ -1323,12 +1323,18 @@ impl Scenario {
         self.object_state(name, Frame::Icrf, minutes).map(|state| state.position)
     }
 
-    fn object_parent_body(object: ObjectRef<'_>) -> BodyId {
+    fn object_parent_body(&self, object: ObjectRef<'_>) -> Result<BodyId, ScenarioError> {
         match object {
-            ObjectRef::Satellite(satellite) => satellite.body,
-            ObjectRef::Facility(facility) => facility.body,
-            ObjectRef::Target(target) => target.body,
-            ObjectRef::Sensor(_) => BodyId::Earth,
+            ObjectRef::Satellite(satellite) => Ok(satellite.body),
+            ObjectRef::Facility(facility) => Ok(facility.body),
+            ObjectRef::Target(target) => Ok(target.body),
+            ObjectRef::Sensor(sensor) => self
+                .satellites
+                .iter()
+                .find(|host| host.name == sensor.parent)
+                .map(|host| host.body)
+                .or_else(|| self.facilities.iter().find(|host| host.name == sensor.parent).map(|host| host.body))
+                .ok_or_else(|| ScenarioError::InvalidParent(sensor.parent.clone())),
         }
     }
 
@@ -1351,7 +1357,8 @@ impl Scenario {
         let before = self.position_in_frame_in_origin(name, frame, minutes - dt_minutes, origin)?;
         let after = self.position_in_frame_in_origin(name, frame, minutes + dt_minutes, origin)?;
         let velocity = (after - before).scale(1.0); // km / s over the 1 s central difference
-        let parent_body = self.object(name).map(Self::object_parent_body).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let parent_body = self.object_parent_body(object)?;
         Ok(ObjectState { position, velocity, frame, body: self.central_body, parent_body })
     }
 
@@ -1365,7 +1372,8 @@ impl Scenario {
         let before = self.body_fixed_position(name, minutes - dt_minutes)?;
         let after = self.body_fixed_position(name, minutes + dt_minutes)?;
         let velocity = after - before;
-        let parent_body = self.object(name).map(Self::object_parent_body).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let parent_body = self.object_parent_body(object)?;
         Ok(ObjectState { position, velocity, frame: Frame::Fixed, body: self.central_body, parent_body })
     }
 
@@ -1373,7 +1381,7 @@ impl Scenario {
         let time = self.time_at(minutes)?;
         let eop = self.eop.clone().unwrap_or_default();
         let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let parent_body = Self::object_parent_body(object);
+        let parent_body = self.object_parent_body(object)?;
         let global = self.position_in_frame(name, Frame::Icrf, minutes)?;
         let origin = self.body_origin_icrf(parent_body, minutes)?;
         let relative = global - origin;
@@ -1392,7 +1400,15 @@ impl Scenario {
         let time = self.time_at(minutes)?;
         let eop = self.eop.clone().unwrap_or_default();
         let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let parent_body = Self::object_parent_body(object);
+        if let ObjectRef::Sensor(sensor) = object {
+            let host = self.object(&sensor.parent).ok_or_else(|| ScenarioError::InvalidParent(sensor.parent.clone()))?;
+            // Only a satellite or facility may host a sensor, bounding attachment traversal to one step.
+            if !matches!(host, ObjectRef::Satellite(_) | ObjectRef::Facility(_)) {
+                return Err(ScenarioError::InvalidParent(sensor.parent.clone()));
+            }
+            return self.position_in_frame_in_origin(&sensor.parent, frame, minutes, origin);
+        }
+        let parent_body = self.object_parent_body(object)?;
         if origin == Origin::Ssb {
             return Err(ScenarioError::InvalidValue("solar-system barycentric origin is not implemented".to_string()));
         }
@@ -1416,8 +1432,12 @@ impl Scenario {
                     };
                     orbital_elements_state(&elements, parent_body.mu_km3_s2(), time.0 - self.epoch.0).0
                 }
-                ObjectRef::Facility(facility) => Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km),
-                ObjectRef::Target(target) => Self::surface_offset(parent_body, target.lat_deg, target.lon_deg, target.height_km),
+                ObjectRef::Facility(facility) => BodyFrame::body_fixed(parent_body)
+                    .transform_to_icrf(Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km), time)
+                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?,
+                ObjectRef::Target(target) => BodyFrame::body_fixed(parent_body)
+                    .transform_to_icrf(Self::surface_offset(parent_body, target.lat_deg, target.lon_deg, target.height_km), time)
+                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?,
                 ObjectRef::Sensor(_) => return Err(ScenarioError::NoState(name.to_string())),
             };
             return Ok(origin + relative);
@@ -1466,7 +1486,12 @@ impl Scenario {
             Propagator::J4 => stkcraft_astro::Propagator::J4,
             Propagator::Hpop => stkcraft_astro::Propagator::Hpop(satellite.hpop.unwrap_or_default().into_astro()),
         };
-        Ok(astro_propagate(&satellite.tle, &propagator, minutes)?.position_km)
+        let time = self.time_at(minutes)?;
+        let tle_epoch = stkcraft_astro::tle_epoch_tai(&satellite.tle)?;
+        // The public scenario time is relative to its epoch; every TLE propagator,
+        // including HPOP's force model, is anchored to the TLE reference instant.
+        let tle_minutes = (time.0 - tle_epoch.0) / 60.0;
+        Ok(astro_propagate(&satellite.tle, &propagator, tle_minutes)?.position_km)
     }
 
     /// Position (km) of a parent body at the scenario time in the requested global origin.
@@ -2423,6 +2448,54 @@ mod tests {
 mod m2_tests {
     use super::*;
 
+    #[test]
+    fn sample_tles_have_valid_checksums_and_match_the_scenario_epoch() {
+        let scenario = Scenario::sample();
+        for satellite in &scenario.satellites {
+            Tle::parse_strict(&satellite.name, &satellite.tle.line1, &satellite.tle.line2).unwrap();
+            assert_eq!(satellite.tle.epoch_year, 2026);
+            assert_eq!(satellite.tle.epoch_day, 1.0);
+        }
+    }
+
+    #[test]
+    fn tle_states_use_absolute_time_independent_of_scenario_epoch() {
+        let mut scenario = Scenario::empty("epoch invariance");
+        scenario
+            .add_satellite(
+                "SYNTHETIC",
+                "1 25544U 98067A   24001.50000000  .00000000  00000-0  00000-0 0  9999",
+                "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345",
+                None,
+            )
+            .unwrap();
+        // This synthetic TLE's epoch is independently known: 2024-01-01 12:00 UTC.
+        scenario.epoch = TaiSeconds(tai_from_utc(utc_date(2024, 1, 1).unwrap()).0 + 43_200.0);
+        for propagator in [Propagator::Sgp4, Propagator::TwoBody, Propagator::J2, Propagator::J4, Propagator::Hpop] {
+            scenario.satellites[0].propagator = propagator;
+            let first = scenario.object_state("SYNTHETIC", Frame::Icrf, 30.0).unwrap();
+            let mut shifted = scenario.clone();
+            shifted.epoch.0 += 6.0 * 3_600.0;
+            let second = shifted.object_state("SYNTHETIC", Frame::Icrf, -330.0).unwrap();
+            assert!((first.position - second.position).norm() < 1e-8, "{propagator:?}: same TAI must yield the same state");
+            assert!((first.velocity - second.velocity).norm() < 1e-8);
+            let reference = astro_propagate(
+                &scenario.satellites[0].tle,
+                &match propagator {
+                    Propagator::Sgp4 => stkcraft_astro::Propagator::Sgp4,
+                    Propagator::TwoBody => stkcraft_astro::Propagator::TwoBody,
+                    Propagator::J2 => stkcraft_astro::Propagator::J2,
+                    Propagator::J4 => stkcraft_astro::Propagator::J4,
+                    Propagator::Hpop => stkcraft_astro::Propagator::Hpop(HpopOptions::default().into_astro()),
+                },
+                30.0,
+            )
+            .unwrap();
+            let teme = shifted.object_state("SYNTHETIC", Frame::Teme, -330.0).unwrap();
+            assert!((teme.position - reference.position_km).norm() < 1e-8);
+        }
+    }
+
     fn eop() -> Eop {
         Eop { ut1_minus_utc_s: 0.1, xp_arcsec: 0.2, yp_arcsec: -0.3, source: "scenario".to_string(), version: "1".to_string() }
     }
@@ -2511,11 +2584,11 @@ mod m2_tests {
     }
 
     #[test]
-    fn sensor_has_no_state_and_unsupported_frames_report() {
+    fn sensor_inherits_host_state_and_unsupported_frames_report() {
         let mut scenario = Scenario::sample();
         scenario.add_facility("FAC", 0.0, 0.0, 0.0, None).unwrap();
         scenario.add_sensor("SENSOR", "FAC", 10.0, 0.0, 0.0, None).unwrap();
-        assert!(matches!(scenario.object_state("SENSOR", Frame::Icrf, 0.0), Err(ScenarioError::NoState(_))));
+        assert_eq!(scenario.object_state("SENSOR", Frame::Icrf, 0.0).unwrap(), scenario.object_state("FAC", Frame::Icrf, 0.0).unwrap());
         assert!(matches!(scenario.object_state("NOPE", Frame::Icrf, 0.0), Err(ScenarioError::UnknownObject(_))));
         assert!(scenario.object_state("FAC", Frame::Ned, 0.0).is_err());
     }
@@ -2954,6 +3027,26 @@ mod m5_tests {
 #[cfg(test)]
 mod body_tests {
     use super::*;
+
+    #[test]
+    fn non_earth_surface_sites_rotate_and_sensors_inherit_host_state() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility_on_body("MARS-BASE", BodyId::Mars, 10.0, 20.0, 0.5, None).unwrap();
+        scenario.add_target_on_body("MARS-TARGET", BodyId::Mars, -5.0, 30.0, 0.0, None).unwrap();
+        scenario.add_sensor("MARS-SENSOR", "MARS-BASE", 20.0, 0.0, 90.0, None).unwrap();
+        for (name, lat, lon, height) in [("MARS-BASE", 10.0, 20.0, 0.5), ("MARS-TARGET", -5.0, 30.0, 0.0)] {
+            for minutes in [0.0, 300.0] {
+                let fixed = scenario.object_state_body_fixed(name, minutes).unwrap();
+                let expected = Scenario::surface_offset(BodyId::Mars, lat, lon, height);
+                assert!((fixed.position - expected).norm() < 1e-6, "surface site must stay fixed on its host");
+            }
+        }
+        let base = scenario.object_state("MARS-BASE", Frame::Icrf, 20.0).unwrap();
+        let sensor = scenario.object_state("MARS-SENSOR", Frame::Icrf, 20.0).unwrap();
+        assert_eq!(sensor.parent_body, BodyId::Mars);
+        assert_eq!(sensor.position, base.position);
+        assert_eq!(sensor.velocity, base.velocity);
+    }
 
     #[test]
     fn non_earth_objects_round_trip_and_report_global_state() {

@@ -5,8 +5,10 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use stkcraft_engine::Engine;
-use stkcraft_render::{build_scene, render_png};
-use stkcraft_scenario::Scenario;
+use stkcraft_render::{
+    SceneOptions,
+    universe::{self, Camera3d, WorldSnapshot},
+};
 
 #[derive(Parser, Debug)]
 #[command(name = "stkcraft-cli", version, about = "STKCraft headless CLI (M0)")]
@@ -257,9 +259,13 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
             std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
         }
     }
-    let scenario = Scenario::sample();
-    let scene = build_scene(&scenario, 0.0, width, height);
-    render_png(&scene, width, height, out).with_context(|| format!("cannot write {}", out.display()))?;
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &serde_json::Value::Null)?;
+    let states = engine.scene_states()?;
+    let options = SceneOptions { body_positions: states.body_positions, object_offsets: states.object_offsets, ..SceneOptions::new() };
+    let scenario = engine.scenario.as_ref().context("no sample scenario")?;
+    let world = WorldSnapshot::build(scenario, 0.0, &options)?;
+    universe::render_png(&world, &Camera3d::default(), width, height, None, out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("wrote {}", out.display());
     Ok(())
 }

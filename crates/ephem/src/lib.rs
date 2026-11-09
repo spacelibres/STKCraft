@@ -8,6 +8,7 @@ pub mod bodies;
 pub mod catalog;
 pub mod origin;
 pub mod spice;
+pub mod universe;
 
 pub use bodies::{BodyError, BodyFrame, BodyId, BodyState, FramePath};
 pub use catalog::{BODIES, BodyCatalog, BodySpec, OrbitApprox};

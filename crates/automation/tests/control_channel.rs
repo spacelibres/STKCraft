@@ -588,8 +588,11 @@ fn m2_body_frame_eop_and_object_state() {
         json!({"name": "SENSOR", "parent": "STATION", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}),
     ));
     let sensor = client.send(&authed(&harness.token, 53, "object.state", json!({"name": "SENSOR"})));
-    assert_eq!(sensor.get("ok").and_then(Value::as_bool), Some(false));
-    assert!(sensor.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("no state"));
+    assert_eq!(sensor.get("ok").and_then(Value::as_bool), Some(true));
+    let host = client.send(&authed(&harness.token, 55, "object.state", json!({"name":"STATION"})));
+    for field in ["x", "y", "z", "vx", "vy", "vz"] {
+        assert_eq!(sensor.get("result").and_then(|s| s.get(field)), host.get("result").and_then(|s| s.get(field)), "host field {field}");
+    }
 
     let unknown = client.send(&authed(&harness.token, 54, "object.state", json!({"name": "NOPE"})));
     assert_eq!(unknown.get("ok").and_then(Value::as_bool), Some(false));

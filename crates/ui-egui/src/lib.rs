@@ -8,17 +8,19 @@ mod brand;
 pub mod i18n;
 pub mod icons;
 mod menus;
+mod universe_view;
 pub use i18n::Language;
 use std::sync::{Arc, Mutex};
+use stkcraft_render::universe::{self, WorldSnapshot};
+use universe_view::UniverseView;
 
 use egui::{Align2, Color32, FontId, Stroke};
 use serde_json::json;
 use stkcraft_engine::{Engine, engine_tai};
 use stkcraft_math::Vec3;
 use stkcraft_render::{
-    AccessOverlay, BodyCatalog, Camera, CentralBody, DisplayFrame, SceneImage, SceneOptions, ViewPreset, build_map_with_options,
-    build_milky_way_view, build_scene_with_options, build_solar_system, map_object_position, object_screen_position_in_frame, render_png,
-    solar_system_body_screen_position,
+    AccessOverlay, BodyCatalog, Camera, CentralBody, DisplayFrame, SceneImage, SceneOptions, ViewPreset, build_map_with_options, map_object_position,
+    render_png,
 };
 use stkcraft_scenario::{
     BodyId, Boresight, LengthUnit, ObjectKind, ObjectRef, OrbitElements, Propagator, Scenario, SensorFov, TimeFormat, body_slug,
@@ -216,16 +218,6 @@ fn kind_label(language: Language, kind: ObjectKind) -> &'static str {
     }
 }
 
-trait EngineBodyExt {
-    fn supports_engine_body(self) -> bool;
-}
-
-impl EngineBodyExt for CentralBody {
-    fn supports_engine_body(self) -> bool {
-        matches!(self, CentralBody::Earth | CentralBody::Moon | CentralBody::Sun)
-    }
-}
-
 fn requested_body_from_args() -> Option<CentralBody> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -246,19 +238,26 @@ fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
     }
 }
 
+pub fn universe_scene_options(
+    engine: &mut Engine,
+    _cached_positions: &std::collections::HashMap<String, Vec3>,
+    selected: Option<String>,
+) -> SceneOptions {
+    let mut options = SceneOptions { selected, ..SceneOptions::default() };
+    if let Ok(states) = engine.scene_states() {
+        options.body_positions = states.body_positions;
+        options.object_offsets = states.object_offsets;
+    }
+    options
+}
+
 fn scene_image_key(image: &SceneImage) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     image.image_width.hash(&mut hasher);
     image.image_height.hash(&mut hasher);
     image.background.hash(&mut hasher);
-    if image.background {
-        // Map/galaxy backgrounds are stable; hashing multi-megabyte RGBA every frame is wasteful.
-        image.rgba.len().hash(&mut hasher);
-        image.rgba.get(..256).hash(&mut hasher);
-    } else {
-        image.rgba.hash(&mut hasher);
-    }
+    image.rgba.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -547,6 +546,7 @@ fn spice_positions_from_bodies(bodies: &[serde_json::Value]) -> std::collections
     positions
 }
 
+#[cfg(test)]
 fn solar_system_rows() -> Vec<(CentralBody, usize, Option<String>)> {
     let mut rows = Vec::new();
     rows.push((CentralBody::Sun, 0, None));
@@ -570,10 +570,6 @@ fn solar_system_rows() -> Vec<(CentralBody, usize, Option<String>)> {
 
 fn body_spec_text(language: Language, spec: &stkcraft_render::BodySpec) -> String {
     if spec.orbit.is_some() || spec.id == "pluto" { format!("{} ({})", spec.name, language.t("approx")) } else { spec.name.to_string() }
-}
-
-fn body_spec_text_with_spice(language: Language, spec: &stkcraft_render::BodySpec, spice_ids: &[String]) -> String {
-    if spice_ids.iter().any(|id| id == spec.id) { spec.name.to_string() } else { body_spec_text(language, spec) }
 }
 
 fn body_option_text(language: Language, body: CentralBody) -> String {
@@ -885,6 +881,9 @@ pub struct StkApp {
     speed: f64,
     view: View,
     camera: Camera,
+    universe: UniverseView,
+    pending_focus: Option<String>,
+    applied_view: View,
     selected: Option<String>,
     frame_selected: bool,
     zoom_scroll: f32,
@@ -1005,6 +1004,9 @@ impl StkApp {
             speed: 60.0,
             view: View::Globe,
             camera: Camera::default(),
+            universe: UniverseView::default(),
+            pending_focus: None,
+            applied_view: View::Globe,
             selected: None,
             frame_selected: false,
             zoom_scroll: 0.0,
@@ -1333,28 +1335,46 @@ impl StkApp {
 
     fn select_body(&mut self, body: CentralBody) {
         self.view = View::Globe;
+        self.applied_view = View::Globe;
         self.central_body = body;
         self.central_body_override = true;
-        // ITRF is Earth-specific; a non-Earth body keeps its own body-fixed frame instead.
-        if self.display_frame == DisplayFrame::Itrf && body != CentralBody::Earth {
-            self.display_frame = DisplayFrame::BodyFixed;
-        }
         self.camera.reset();
-        let parent = BodyCatalog::get(body.body_id()).and_then(|spec| spec.parent).and_then(BodyCatalog::get).map(|parent| parent.name);
-        if body.supports_engine_body() {
-            self.apply_engine_display();
-            let frame_text = frame_label(self.language, self.display_frame);
-            if let Some(parent) = parent {
-                self.status = format!("Body: {} — Orbiting {parent} · frame {frame_text}", body.as_str());
-            }
-        } else {
-            let label = self.body_label(body);
-            let frame_text = frame_label(self.language, self.display_frame);
-            self.status = match parent {
-                Some(parent) => format!("Body: {label} — Orbiting {parent} · frame {frame_text}"),
-                None => format!("Body: {label} · frame {frame_text}"),
-            };
+        if self.focus_universe(body.body_id()) {
+            self.status = format!("Body: {} · camera focus", self.body_label(body));
         }
+    }
+
+    /// Bind the window's wgpu device to the shared physical scene renderer.
+    pub fn attach_gpu(&mut self, state: Option<eframe::egui_wgpu::RenderState>) {
+        self.universe.attach(state);
+    }
+
+    fn focus_universe(&mut self, id: &str) -> bool {
+        let result = {
+            let Ok(mut engine) = self.engine.lock() else { return false };
+            let options = universe_scene_options(&mut engine, &self.spice_positions, self.selected.clone());
+            let preview = Scenario::sample();
+            let scenario = engine.scenario.as_ref().unwrap_or(&preview);
+            WorldSnapshot::build(scenario, engine.minutes, &options).and_then(|world| self.universe.camera.focus(id, &world))
+        };
+        if let Err(err) = result {
+            self.status = format!("Focus {id}: {err}");
+            return false;
+        }
+        self.status = format!("Camera focus: {id}");
+        true
+    }
+
+    /// Navigate without changing scenario metadata or its time/propagation settings.
+    pub fn set_focus(&mut self, id: &str) {
+        self.run_command(&format!("view.focus.{}", id.to_ascii_lowercase()));
+    }
+
+    fn reset_universe_camera(&mut self) {
+        let target = self.universe.camera.target.clone();
+        self.universe.camera = Default::default();
+        self.focus_universe(&target);
+        self.camera.reset();
     }
 
     /// Human label for a body, marking approximate only when no SPICE state is available.
@@ -1373,16 +1393,20 @@ impl StkApp {
     pub fn set_camera_angles(&mut self, yaw: f32, pitch: f32) {
         if yaw.is_finite() {
             self.camera.yaw = yaw.rem_euclid(std::f32::consts::TAU);
+            self.universe.camera.yaw = f64::from(self.camera.yaw);
         }
         if pitch.is_finite() {
             self.camera.pitch = pitch.clamp(-1.45, 1.45);
+            self.universe.camera.pitch = f64::from(self.camera.pitch);
         }
     }
 
     /// Set the camera zoom (used by screenshot/review automation).
     pub fn set_zoom(&mut self, zoom: f32) {
         if zoom.is_finite() {
+            let previous_zoom = self.camera.zoom;
             self.camera.zoom = zoom.clamp(1e-4, 1e2);
+            self.universe.camera.distance_km *= f64::from(previous_zoom) / f64::from(self.camera.zoom);
         }
     }
 
@@ -1497,41 +1521,17 @@ impl StkApp {
         };
     }
 
-    /// Send body.set / frame.set to the engine; keep the local display state either way so the
-    /// view stays usable while the M2 engine commands are still landing.
+    /// Explicit display-frame changes never modify the mission central body.
     fn apply_engine_display(&mut self) {
-        let engine_body = if self.central_body.supports_engine_body() { Some(self.central_body.engine_code()) } else { None };
         let frame = self.display_frame.engine_code();
-        let local_body_fixed = self.display_frame == DisplayFrame::BodyFixed;
-        let Ok(mut engine) = self.engine.lock() else {
+        if self.display_frame == DisplayFrame::BodyFixed {
+            self.status = format!("Display frame: {}", frame_label(self.language, self.display_frame));
             return;
-        };
-        let body_result = match engine_body {
-            Some(body) => engine
-                .execute("body.set", &serde_json::json!({"body": body}))
-                .or_else(|_| engine.execute("body.set", &serde_json::json!({"name": body}))),
-            None => Ok(serde_json::Value::Null),
-        };
-        // Body-fixed is a renderer frame (Earth maps to ITRF, other bodies use ephem BodyFrame),
-        // while the engine frame enum has no per-body body-fixed member. Keep it local-only.
-        let frame_result = if local_body_fixed {
-            Ok(serde_json::Value::Null)
-        } else {
-            engine
-                .execute("frame.set", &serde_json::json!({"frame": frame}))
-                .or_else(|_| engine.execute("frame.set", &serde_json::json!({"name": frame})))
-        };
-        let frame_text = frame_label(self.language, self.display_frame);
-        self.status = match (engine_body.is_some(), body_result, frame_result) {
-            (true, Ok(_), Ok(_)) => format!("Body {} · frame {frame_text}", self.central_body.as_str()),
-            (false, _, Ok(_)) => format!("Display-only body: {} (approx) · frame {frame_text}", self.central_body.as_str()),
-            (_, body, frame) => format!(
-                "Display-only: body.set {}{} · frame.set {}{}",
-                if body.is_ok() { "ok" } else { "unavailable" },
-                if body.is_ok() { "" } else { " (M2 engine pending)" },
-                if frame.is_ok() { "ok" } else { "unavailable" },
-                if frame.is_ok() { "" } else { " (M2 engine pending)" }
-            ),
+        }
+        let Ok(mut engine) = self.engine.lock() else { return };
+        self.status = match engine.execute("frame.set", &json!({"frame": frame})) {
+            Ok(_) => format!("Display frame: {}", frame_label(self.language, self.display_frame)),
+            Err(err) => format!("Display frame: {err}"),
         };
     }
 
@@ -1672,35 +1672,49 @@ impl StkApp {
             ViewPreset::TopDown => {}
         }
         self.camera.preset(preset);
+        self.universe.camera.yaw = f64::from(self.camera.yaw);
+        self.universe.camera.pitch = f64::from(self.camera.pitch);
         self.apply_engine_display();
         self.status = format!("View preset: {} (zoom {:.2})", preset.as_str(), self.camera.zoom);
     }
 
     fn export_png_to(&mut self, path: &str, width: u32, height: u32) {
-        let Ok(engine) = self.engine.lock() else {
+        let Ok(mut engine) = self.engine.lock() else {
             return;
         };
+        let mut options = universe_scene_options(&mut engine, &self.spice_positions, self.selected.clone());
         let Some(scenario) = &engine.scenario else {
             self.status = "Export PNG: no scenario".to_string();
             return;
         };
-        let options = SceneOptions {
-            selected: self.selected.clone(),
-            label_avoidance: true,
-            scale_and_axes: true,
-            frame_selected: self.frame_selected,
-            body_positions: self.spice_positions.clone(),
-            ..SceneOptions::default()
-        };
+        options.label_avoidance = true;
+        options.scale_and_axes = true;
+        options.frame_selected = self.frame_selected;
         self.frame_selected = false;
-        let scene = match self.view {
-            View::Globe => {
-                build_scene_with_options(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, &options, width, height)
+        #[cfg(not(target_arch = "wasm32"))]
+        let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
+        if self.view != View::Map {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.status = match WorldSnapshot::build(scenario, engine.minutes, &options).and_then(|mut world| {
+                    if let Some(access) = &overlay {
+                        world.add_access(&access.from, &access.to, access.color)?;
+                    }
+                    let mut camera = self.universe.camera.clone();
+                    camera.set_reference(self.display_frame, &world)?;
+                    universe::render_png(&world, &camera, width, height, self.selected.as_deref(), Path::new(path))
+                }) {
+                    Ok(()) => format!("Exported {path} ({width}x{height})"),
+                    Err(err) => format!("Export PNG failed: {err}"),
+                };
             }
-            View::Map => build_map_with_options(scenario, engine.minutes, width, height, &options),
-            View::SolarSystem => build_solar_system(scenario, engine.minutes, self.camera, &options, width, height),
-            View::Galaxy => build_milky_way_view(scenario, engine.minutes, width, height),
-        };
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.status = "3D PNG export is not available on web yet".to_string();
+            }
+            return;
+        }
+        let scene = build_map_with_options(scenario, engine.minutes, width, height, &options);
         self.status = match render_png(&scene, width, height, Path::new(path)) {
             Ok(()) => format!("Exported {path} ({width}x{height})"),
             Err(err) => format!("Export PNG failed: {err}"),
@@ -2057,8 +2071,8 @@ impl StkApp {
             })
             .map(|command| (command.id.to_string(), command.label.to_string(), command.menu.to_string()))
             .chain(
-                menus::SOLAR_COMMANDS
-                    .iter()
+                menus::navigation_commands()
+                    .into_iter()
                     .filter(|(id, label, _)| {
                         query.is_empty() || id.to_ascii_lowercase().contains(&query) || label.to_ascii_lowercase().contains(&query)
                     })
@@ -2068,22 +2082,27 @@ impl StkApp {
     }
 
     fn run_command(&mut self, id: &str) {
-        if menus::SOLAR_COMMANDS.iter().any(|(command, _, _)| *command == id) {
-            if let Some(body) = id.strip_prefix("view.focus.").and_then(CentralBody::from_id) {
-                self.view = View::Globe;
+        if let Some(id) = id.strip_prefix("view.focus.") {
+            self.view = View::Globe;
+            self.applied_view = View::Globe;
+            self.central_body_override = true;
+            if let Some(body) = CentralBody::from_id(id) {
                 self.central_body = body;
-                self.central_body_override = true;
-                self.camera.reset();
-                self.status = format!("View: {}", body.as_str());
-                return;
             }
-            self.view = View::SolarSystem;
+            self.focus_universe(id);
+            return;
+        }
+        if matches!(id, "view.solar_system" | "view.solar_inner" | "view.galaxy") {
+            self.view = if id == "view.galaxy" { View::Galaxy } else { View::SolarSystem };
+            self.applied_view = self.view;
             self.camera.reset();
             self.camera.pitch = 0.85;
+            let target = if id == "view.galaxy" { "milky-way" } else { "solar-system" };
+            self.focus_universe(target);
             if id == "view.solar_inner" {
                 self.camera.zoom = 20.0;
+                self.universe.camera.distance_km /= 20.0;
             }
-            self.status = self.language.t("Solar System").to_string();
             return;
         }
         let Ok(mut engine) = self.engine.lock() else {
@@ -2805,16 +2824,28 @@ impl StkApp {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn open_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new().add_filter("STKCraft", &["stkcraft"]).pick_file() {
             self.request_file(PendingFile::Open(path));
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn save_as_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new().add_filter("STKCraft", &["stkcraft"]).save_file() {
             self.request_file(PendingFile::SaveAs(path));
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn open_dialog(&mut self) {
+        self.status = "Opening local files is not available on web yet".to_string();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn save_as_dialog(&mut self) {
+        self.status = "Saving local files is not available on web yet".to_string();
     }
 
     fn request_file(&mut self, action: PendingFile) {
@@ -3358,7 +3389,164 @@ impl StkApp {
         }
     }
 
+    fn draw_universe_canvas(&mut self, ui: &mut egui::Ui) {
+        if self.applied_view != self.view {
+            let target = match self.view {
+                View::Galaxy => "milky-way".to_string(),
+                View::SolarSystem => "solar-system".to_string(),
+                View::Globe => self.central_body.body_id().to_string(),
+                View::Map => return,
+            };
+            self.focus_universe(&target);
+            self.applied_view = self.view;
+        }
+        let rect = ui.available_rect_before_wrap();
+        let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        let tokens = Tokens::get();
+        painter.rect_filled(rect, 0.0, tokens.canvas);
+        if rect.width() < 2.0 || rect.height() < 2.0 {
+            return;
+        }
+        let width = rect.width().ceil().clamp(2.0, 4096.0) as u32;
+        let height = rect.height().ceil().clamp(2.0, 4096.0) as u32;
+        if response.hovered() {
+            let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+            if scroll.is_finite() && scroll.abs() > 0.0 {
+                self.universe.camera.dolly(f64::from(scroll) * 0.06);
+            }
+        }
+        let delta = ui.input(|input| input.pointer.delta());
+        if response.dragged_by(egui::PointerButton::Secondary) {
+            self.universe.camera.pan(f64::from(delta.x), f64::from(delta.y), width, height);
+        } else if response.dragged_by(egui::PointerButton::Primary) {
+            self.universe.camera.orbit(f64::from(delta.x), f64::from(delta.y));
+        }
+        if response.hovered() && ui.input(|input| input.key_pressed(egui::Key::Home)) {
+            self.reset_universe_camera();
+        }
+        let world = {
+            let Ok(mut engine) = self.engine.lock() else { return };
+            let options = universe_scene_options(&mut engine, &self.spice_positions, self.selected.clone());
+            let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
+                let mut scenario = Scenario::sample();
+                scenario.satellites.clear();
+                scenario.facilities.clear();
+                scenario.targets.clear();
+                scenario.sensors.clear();
+                scenario
+            });
+            for name in &self.hidden {
+                let _ = scenario.remove_object(name);
+            }
+            WorldSnapshot::build(&scenario, engine.minutes, &options)
+        };
+        let mut world = match world {
+            Ok(world) => world,
+            Err(err) => {
+                painter.text(rect.center(), Align2::CENTER_CENTER, err.to_string(), FontId::proportional(15.0), tokens.warn);
+                return;
+            }
+        };
+        if self.frame_selected {
+            if let Some(id) = self.selected.as_deref() {
+                if let Err(err) = self.universe.camera.focus(id, &world) {
+                    self.status = err.to_string();
+                }
+            }
+            self.frame_selected = false;
+        }
+        let minutes = self.engine.lock().ok().map(|engine| engine.minutes).unwrap_or(0.0);
+        if let Some(access) = self.access_overlay().filter(|access| access.active_at(minutes)) {
+            if let Err(err) = world.add_access(&access.from, &access.to, access.color) {
+                self.status = err.to_string();
+            }
+        }
+        if let Err(err) = self.universe.camera.set_reference(self.display_frame, &world) {
+            self.status = format!("Camera reference: {err}");
+            painter.text(rect.center(), Align2::CENTER_CENTER, &self.status, FontId::proportional(14.0), tokens.warn);
+            return;
+        }
+        let frame = match universe::prepare(&world, &self.universe.camera, width, height, self.selected.as_deref()) {
+            Ok(frame) => frame,
+            Err(err) => {
+                painter.text(rect.center(), Align2::CENTER_CENTER, err.to_string(), FontId::proportional(15.0), tokens.warn);
+                return;
+            }
+        };
+        match self.universe.paint(&painter, rect, &frame, width, height) {
+            Ok(true) => {}
+            Ok(false) => {
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    "3D renderer unavailable: no GPU attached",
+                    FontId::proportional(14.0),
+                    tokens.warn,
+                );
+            }
+            Err(err) => {
+                self.status = format!("3D renderer: {err}");
+            }
+        }
+        if response.clicked() || response.double_clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let local = pointer - rect.min;
+                if let Some(anchor) = frame.pick(local.x, local.y) {
+                    if universe::node(&anchor.id).is_some() {
+                        self.pending_focus = Some(anchor.id.clone());
+                    } else {
+                        self.selected = Some(anchor.id.clone());
+                        if response.double_clicked() {
+                            if let Err(err) = self.universe.camera.focus(&anchor.id, &world) {
+                                self.status = err.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Collision-free label placement is shared by the GUI and exported frame.
+        // Keep original anchors for picking; the GPU owns the depth-tested selection ring.
+        for anchor in frame.anchors.iter().filter(|anchor| anchor.label_visible) {
+            let color = Color32::from_rgb(anchor.color[0], anchor.color[1], anchor.color[2]);
+            if (anchor.label_x - anchor.x).hypot(anchor.label_y - anchor.y) > anchor.radius + 18.0 {
+                painter.line_segment(
+                    [rect.min + egui::vec2(anchor.x, anchor.y), rect.min + egui::vec2(anchor.label_x, anchor.label_y)],
+                    Stroke::new(0.75, color.gamma_multiply(0.45)),
+                );
+            }
+            painter.text(
+                rect.min + egui::vec2(anchor.label_x, anchor.label_y),
+                Align2::LEFT_BOTTOM,
+                &anchor.label,
+                FontId::proportional(11.0),
+                color,
+            );
+        }
+        let mut note_y = rect.top() + 12.0;
+        for note in frame.notes.iter().take(5) {
+            painter.text(egui::pos2(rect.left() + 12.0, note_y), Align2::LEFT_TOP, note, FontId::proportional(11.0), tokens.text_dim);
+            note_y += 16.0;
+        }
+        painter.text(
+            egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
+            Align2::RIGHT_BOTTOM,
+            self.language.t("Drag to orbit · right-drag to pan · scroll to zoom"),
+            FontId::proportional(11.0),
+            tokens.text_dim,
+        );
+    }
+
     fn draw_canvas(&mut self, ui: &mut egui::Ui) {
+        if self.view != View::Map {
+            self.draw_universe_canvas(ui);
+            return;
+        }
+        self.draw_map_canvas(ui);
+    }
+
+    fn draw_map_canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         if response.double_clicked() || ui.input(|input| input.key_pressed(egui::Key::Home)) {
@@ -3384,7 +3572,7 @@ impl StkApp {
         let pointer_delta = ui.input(|input| input.pointer.delta());
         if response.dragged_by(egui::PointerButton::Secondary) {
             self.camera.pan_by(pointer_delta.x, pointer_delta.y);
-        } else if response.dragged_by(egui::PointerButton::Primary) && matches!(self.view, View::Globe | View::SolarSystem) {
+        } else if response.dragged_by(egui::PointerButton::Primary) && matches!(self.view, View::Globe | View::SolarSystem | View::Galaxy) {
             self.camera.drag(pointer_delta.x, pointer_delta.y);
         }
         let painter = ui.painter_at(rect);
@@ -3436,15 +3624,7 @@ impl StkApp {
             ..SceneOptions::default()
         };
         self.frame_selected = false;
-        let scene = match self.view {
-            View::Globe => {
-                build_scene_with_options(scenario, engine.minutes, self.camera, self.display_frame, self.central_body, &options, width, height)
-            }
-            View::Map => build_map_with_options(scenario, engine.minutes, width, height, &options),
-            View::SolarSystem => build_solar_system(scenario, engine.minutes, self.camera, &options, width, height),
-            View::Galaxy => build_milky_way_view(scenario, engine.minutes, width, height),
-        };
-        self.notes = scene.notes.clone();
+        let scene = build_map_with_options(scenario, engine.minutes, width, height, &options);
         let mut textures: Vec<(egui::TextureId, egui::Rect, bool)> = Vec::new();
         for image in &scene.images {
             if image.image_width == 0 || image.image_height == 0 || image.rgba.len() < 4 {
@@ -3507,27 +3687,7 @@ impl StkApp {
             painter.circle_filled(center, point.radius, color);
             painter.circle_stroke(center, point.radius + 1.5, Stroke::new(1.0, Color32::from_rgb(235, 245, 255)));
         }
-        let selected_position = self.selected.as_deref().and_then(|name| match self.view {
-            View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
-            View::Map => map_object_position(scenario, name, engine.minutes, width, height),
-            View::SolarSystem | View::Galaxy => None,
-        });
-        if self.view == View::SolarSystem && response.clicked() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let local = pointer - rect.min;
-                self.pending_body = std::iter::once(BodyCatalog::get("sun"))
-                    .flatten()
-                    .chain(BodyCatalog::planets())
-                    .chain(BodyCatalog::dwarf_planets())
-                    .filter_map(|body| {
-                        let (x, y) = solar_system_body_screen_position(body.id, scenario, engine.minutes, self.camera, &options, width, height)?;
-                        let distance = (local.x - x).hypot(local.y - y);
-                        (distance <= 12.0).then_some((body.id, distance))
-                    })
-                    .min_by(|a, b| a.1.total_cmp(&b.1))
-                    .and_then(|(id, _)| CentralBody::from_id(id));
-            }
-        }
+        let selected_position = self.selected.as_deref().and_then(|name| map_object_position(scenario, name, engine.minutes, width, height));
         let mut seen_labels: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let astronomy = !matches!(self.central_body, CentralBody::Earth | CentralBody::Moon | CentralBody::Sun) && self.view == View::Globe;
         let close_view = self.camera.zoom >= 1.5;
@@ -3569,18 +3729,8 @@ impl StkApp {
             );
         }
         if let Some(access) = overlay.as_ref().filter(|access| access.active_at(engine.minutes)) {
-            let from = match self.view {
-                View::Globe => {
-                    object_screen_position_in_frame(scenario, &access.from, engine.minutes, self.camera, self.display_frame, width, height)
-                }
-                View::Map => map_object_position(scenario, &access.from, engine.minutes, width, height),
-                View::SolarSystem | View::Galaxy => None,
-            };
-            let to = match self.view {
-                View::Globe => object_screen_position_in_frame(scenario, &access.to, engine.minutes, self.camera, self.display_frame, width, height),
-                View::Map => map_object_position(scenario, &access.to, engine.minutes, width, height),
-                View::SolarSystem | View::Galaxy => None,
-            };
+            let from = map_object_position(scenario, &access.from, engine.minutes, width, height);
+            let to = map_object_position(scenario, &access.to, engine.minutes, width, height);
             if let (Some(from), Some(to)) = (from, to) {
                 let color = Color32::from_rgb(access.color[0], access.color[1], access.color[2]);
                 painter.line_segment(
@@ -3597,11 +3747,7 @@ impl StkApp {
             }
         }
         if let Some(name) = self.selected.as_deref() {
-            let position = match self.view {
-                View::Globe => object_screen_position_in_frame(scenario, name, engine.minutes, self.camera, self.display_frame, width, height),
-                View::Map => map_object_position(scenario, name, engine.minutes, width, height),
-                View::SolarSystem | View::Galaxy => None,
-            };
+            let position = map_object_position(scenario, name, engine.minutes, width, height);
             if let Some((x, y)) = position {
                 painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
             }
@@ -3624,7 +3770,7 @@ impl StkApp {
                 Color32::from_rgb(145, 170, 195),
             );
         }
-        if matches!(self.view, View::Globe | View::SolarSystem) {
+        if matches!(self.view, View::Globe | View::SolarSystem | View::Galaxy) {
             painter.text(
                 egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
                 Align2::RIGHT_BOTTOM,
@@ -3641,7 +3787,13 @@ impl StkApp {
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        let et = engine_tai(&engine).0;
+        let et = match universe::et_from_tai(engine_tai(&engine)) {
+            Ok(et) => et,
+            Err(error) => {
+                self.spice_status = error.to_string();
+                return;
+            }
+        };
         let bucket = (et / step_seconds).floor() as i64;
         let key = format!("{}:{}:{bucket}", self.central_body.body_id(), step_seconds as i64);
         if self.spice_cache_key == key && !self.spice_tracks.is_empty() {
@@ -3680,141 +3832,128 @@ impl StkApp {
 
     fn draw_tree(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("Scenario tree"));
-        let spice_ids: Vec<String> = self.spice_positions.keys().cloned().collect();
-        let Ok(engine) = self.engine.lock() else {
-            return;
-        };
-        let Some(scenario) = &engine.scenario else {
-            ui.label("No scenario loaded");
-            return;
-        };
-        ui.label(&scenario.name);
-        ui.separator();
-        if scenario_has_no_objects(scenario) {
-            ui.label(egui::RichText::new(self.language.t("Empty scenario")).strong().size(16.0));
-            ui.label(self.language.t("No objects yet. Add a satellite, facility, target, or sensor to begin."));
-            ui.add_space(4.0);
-            let mut requested_kind: Option<CreateKind> = None;
-            ui.horizontal_wrapped(|ui| {
-                for (kind, key) in [
-                    (CreateKind::Satellite, "Add satellite"),
-                    (CreateKind::Facility, "Add facility"),
-                    (CreateKind::Target, "Add target"),
-                    (CreateKind::Sensor, "Add sensor"),
-                ] {
-                    if ui.button(self.language.t(key)).clicked() {
-                        requested_kind = Some(kind);
-                    }
-                }
-            });
-            if let Some(kind) = requested_kind {
-                self.create_dialog = Some(CreateDialog::new(kind));
-            }
-            ui.separator();
-        }
-        egui::CollapsingHeader::new(self.language.t("Solar System")).default_open(false).show(ui, |ui| {
-            let mut choose: Option<CentralBody> = None;
-            for (body, depth, parent) in solar_system_rows() {
-                ui.horizontal(|ui| {
-                    ui.add_space(14.0 * depth as f32);
-                    let label = match &parent {
-                        Some(parent) => {
-                            let label = BodyCatalog::get(body.body_id())
-                                .map(|spec| body_spec_text_with_spice(self.language, spec, &spice_ids))
-                                .unwrap_or_else(|| body.as_str().to_string());
-                            format!("{label} — Orbiting {parent}")
+        let scenario = self.engine.lock().ok().and_then(|engine| engine.scenario.clone());
+        if let Some(scenario) = &scenario {
+            ui.label(&scenario.name);
+            if scenario_has_no_objects(scenario) {
+                ui.label(self.language.t("Empty scenario"));
+                ui.horizontal_wrapped(|ui| {
+                    for (kind, label) in [
+                        (CreateKind::Satellite, "Add satellite"),
+                        (CreateKind::Facility, "Add facility"),
+                        (CreateKind::Target, "Add target"),
+                        (CreateKind::Sensor, "Add sensor"),
+                    ] {
+                        if ui.small_button(self.language.t(label)).clicked() {
+                            self.create_dialog = Some(CreateDialog::new(kind));
                         }
-                        None => BodyCatalog::get(body.body_id())
-                            .map(|spec| body_spec_text_with_spice(self.language, spec, &spice_ids))
-                            .unwrap_or_else(|| body.as_str().to_string()),
-                    };
-                    if ui.selectable_label(self.central_body == body, label).clicked() {
-                        choose = Some(body);
                     }
                 });
             }
-            if let Some(body) = choose {
-                self.pending_body = Some(body);
+        }
+        ui.separator();
+        let rows = scenario.as_ref().map(object_tree).unwrap_or_default();
+        self.draw_universe_node(ui, "milky-way", &rows, 0);
+    }
+
+    fn draw_universe_node(&mut self, ui: &mut egui::Ui, id: &str, rows: &[TreeRow], depth: u8) {
+        // Catalog ancestry is bounded even if future catalog data accidentally introduces a cycle.
+        if depth > 16 {
+            return;
+        }
+        let Some(node) = universe::node(id) else { return };
+        let label = match node.body {
+            Some(body) => {
+                let quality = if self.spice_positions.contains_key(id) { "kernel" } else { body.ephemeris_status() };
+                format!("{} · {quality}", body.name)
+            }
+            None => {
+                if id == "milky-way" {
+                    "Milky Way · schematic hierarchy".to_string()
+                } else {
+                    "Solar System".to_string()
+                }
+            }
+        };
+        let expanded = matches!(id, "milky-way" | "solar-system" | "sun" | "earth") || rows.iter().any(|row| body_slug(row.body) == id);
+        let header = egui::CollapsingHeader::new(label).id_salt(("universe-node", id)).default_open(expanded).show(ui, |ui| {
+            for child in universe::nodes().iter().filter(|child| child.parent == Some(id)) {
+                self.draw_universe_node(ui, child.id, rows, depth + 1);
+            }
+            for row in rows.iter().filter(|row| body_slug(row.body) == id) {
+                self.draw_mission_tree_row(ui, row);
             }
         });
-        ui.separator();
-        let rows = object_tree(scenario);
-        let mut current_group: Option<BodyId> = None;
-        for row in &rows {
-            if row.depth == 0 && current_group != Some(row.body) {
-                current_group = Some(row.body);
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} ({})",
-                        scenario_body_label(row.body),
-                        rows.iter().filter(|candidate| candidate.depth == 0 && candidate.body == row.body).count()
-                    ))
-                    .strong(),
-                );
+        if header.header_response.clicked() {
+            self.pending_focus = Some(id.to_string());
+        }
+    }
+
+    fn draw_mission_tree_row(&mut self, ui: &mut egui::Ui, row: &TreeRow) {
+        let name = row.name.clone();
+        let hidden = self.hidden.contains(&name);
+        let mut context_action: Option<ObjectAction> = None;
+        let mut toggle = false;
+        ui.horizontal(|ui| {
+            ui.add_space(16.0 * row.depth as f32);
+            let eye = if hidden { icons::Icon::Hidden } else { icons::Icon::Visible };
+            if icons::button(ui, eye, 16.0, self.language.t(if hidden { "show" } else { "hide" })).clicked() {
+                toggle = true;
             }
-            let name = row.name.clone();
-            let hidden = self.hidden.contains(&name);
-            let mut context_action: Option<ObjectAction> = None;
-            let mut toggle = false;
-            ui.horizontal(|ui| {
-                ui.add_space(16.0 * row.depth as f32);
-                let eye = if hidden { icons::Icon::Hidden } else { icons::Icon::Visible };
-                if icons::button(ui, eye, 16.0, self.language.t(if hidden { "show" } else { "hide" })).clicked() {
-                    toggle = true;
+            let color = Color32::from_rgb(kind_color(row.kind)[0], kind_color(row.kind)[1], kind_color(row.kind)[2]);
+            icons::show(ui, icons::kind_icon(row.kind), 16.0, color);
+            let label = match row.propagator {
+                Some(propagator) => format!("{} [{}]", row.name, propagator.as_str()),
+                None => row.name.clone(),
+            };
+            let text = if hidden { egui::RichText::new(label).weak() } else { egui::RichText::new(label) };
+            let response = ui.selectable_label(self.selected.as_deref() == Some(name.as_str()), text);
+            if response.clicked() {
+                self.selected = Some(name.clone());
+            }
+            if response.double_clicked() {
+                self.pending_focus = Some(name.clone());
+            }
+            response.context_menu(|ui| {
+                if ui.button(self.language.t("New satellite")).clicked() {
+                    context_action = Some(ObjectAction::Create(CreateKind::Satellite));
+                    ui.close();
                 }
-                let color = Color32::from_rgb(kind_color(row.kind)[0], kind_color(row.kind)[1], kind_color(row.kind)[2]);
-                icons::show(ui, icons::kind_icon(row.kind), 16.0, color);
-                let label = match row.propagator {
-                    Some(propagator) => format!("{} [{}]", row.name, propagator.as_str()),
-                    None => row.name.clone(),
-                };
-                let text = if hidden { egui::RichText::new(label).weak() } else { egui::RichText::new(label) };
-                let response = ui.selectable_label(self.selected.as_deref() == Some(name.as_str()), text);
-                if response.clicked() {
-                    self.selected = Some(name.clone());
+                if ui.button(self.language.t("New facility")).clicked() {
+                    context_action = Some(ObjectAction::Create(CreateKind::Facility));
+                    ui.close();
                 }
-                response.context_menu(|ui| {
-                    if ui.button(self.language.t("New satellite")).clicked() {
-                        context_action = Some(ObjectAction::Create(CreateKind::Satellite));
-                        ui.close();
-                    }
-                    if ui.button(self.language.t("New facility")).clicked() {
-                        context_action = Some(ObjectAction::Create(CreateKind::Facility));
-                        ui.close();
-                    }
-                    if ui.button(self.language.t("New target")).clicked() {
-                        context_action = Some(ObjectAction::Create(CreateKind::Target));
-                        ui.close();
-                    }
-                    if ui.button(self.language.t("New sensor")).clicked() {
-                        context_action = Some(ObjectAction::Create(CreateKind::Sensor));
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button(self.language.t("Rename")).clicked() {
-                        context_action = Some(ObjectAction::Rename(name.clone()));
-                        ui.close();
-                    }
-                    if ui.button(self.language.t("Delete")).clicked() {
-                        context_action = Some(ObjectAction::Delete(name.clone()));
-                        ui.close();
-                    }
-                    if ui.button(self.language.t(if hidden { "show" } else { "hide" })).clicked() {
-                        context_action = Some(ObjectAction::ToggleHidden(name.clone()));
-                        ui.close();
-                    }
-                });
+                if ui.button(self.language.t("New target")).clicked() {
+                    context_action = Some(ObjectAction::Create(CreateKind::Target));
+                    ui.close();
+                }
+                if ui.button(self.language.t("New sensor")).clicked() {
+                    context_action = Some(ObjectAction::Create(CreateKind::Sensor));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(self.language.t("Rename")).clicked() {
+                    context_action = Some(ObjectAction::Rename(name.clone()));
+                    ui.close();
+                }
+                if ui.button(self.language.t("Delete")).clicked() {
+                    context_action = Some(ObjectAction::Delete(name.clone()));
+                    ui.close();
+                }
+                if ui.button(self.language.t(if hidden { "show" } else { "hide" })).clicked() {
+                    context_action = Some(ObjectAction::ToggleHidden(name.clone()));
+                    ui.close();
+                }
             });
-            if toggle {
-                self.hidden.remove(&name);
-                if !hidden {
-                    self.hidden.insert(name.clone());
-                }
+        });
+        if toggle {
+            self.hidden.remove(&name);
+            if !hidden {
+                self.hidden.insert(name.clone());
             }
-            if let Some(action) = context_action {
-                self.pending_object = Some(action);
-            }
+        }
+        if let Some(action) = context_action {
+            self.pending_object = Some(action);
         }
     }
 
@@ -3832,7 +3971,7 @@ impl StkApp {
             ui.label(format!("{}: {}", self.language.t("Clock"), format_clock(scenario, engine_tai(&engine))));
             ui.label(format!("{}: {}", self.language.t("Start"), scenario.start.0));
             ui.label(format!("{}: {:.1} min", self.language.t("Duration"), (scenario.stop.0 - scenario.start.0) / 60.0));
-            ui.label(format!("{}: {}", self.language.t("Central body"), self.central_body.as_str()));
+            ui.label(format!("{}: {}", self.language.t("Central body"), scenario.central_body.as_str()));
             ui.label(format!("{}: {}", self.language.t("Display frame"), frame_label(self.language, self.display_frame)));
             ui.label(format!(
                 "{}: {}  {}: {}",
@@ -4243,7 +4382,7 @@ impl StkApp {
             }
         }
         if ui.button(self.language.t("Reset camera")).clicked() {
-            self.camera.reset();
+            self.reset_universe_camera();
             ui.close();
         }
         if ui.add_enabled(self.selected.is_some(), egui::Button::new(self.language.t("Frame selected"))).clicked() {
@@ -4253,9 +4392,11 @@ impl StkApp {
         ui.separator();
         if ui.button(self.language.t("Zoom +")).clicked() {
             self.camera.zoom_in();
+            self.universe.camera.dolly(1.0);
         }
         if ui.button(self.language.t("Zoom -")).clicked() {
             self.camera.zoom_out();
+            self.universe.camera.dolly(-1.0);
         }
         ui.separator();
         let mut language = self.language;
@@ -4855,7 +4996,7 @@ impl StkApp {
                     }
                     ui.separator();
                     if icons::button(ui, icons::Icon::Target, 18.0, self.language.t("Reset camera")).clicked() {
-                        self.camera.reset();
+                        self.reset_universe_camera();
                     }
                     if icons::button(ui, icons::Icon::Settings, 18.0, self.language.t("Tools")).clicked() {
                         self.active_tab = RightTab::Tools;
@@ -4864,7 +5005,7 @@ impl StkApp {
             },
         );
 
-        if has_scenario && self.view != View::SolarSystem {
+        if has_scenario {
             egui::Panel::left("tree").frame(egui::Frame::NONE.fill(Tokens::get().panel)).default_size(220.0).show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     self.draw_tree(ui);
@@ -4980,22 +5121,27 @@ impl StkApp {
         );
 
         egui::CentralPanel::default().show(ui, |ui| {
-            if self.view == View::SolarSystem {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(self.language.t("Solar System"));
-                    ui.separator();
-                    for spec in std::iter::once(BodyCatalog::get("sun")).flatten().chain(BodyCatalog::planets()) {
-                        if ui.button(spec.name).clicked() {
-                            self.pending_body = CentralBody::from_id(spec.id);
+            if has_scenario || self.central_body_override || matches!(self.view, View::SolarSystem | View::Galaxy) {
+                if self.view != View::Map {
+                    ui.horizontal_wrapped(|ui| {
+                        let path = self
+                            .engine
+                            .lock()
+                            .ok()
+                            .map(|engine| menus::focus_path(&self.universe.camera.target, engine.scenario.as_ref()))
+                            .unwrap_or_default();
+                        for (index, (id, label)) in path.iter().enumerate() {
+                            if index > 0 {
+                                ui.label("›");
+                            }
+                            if index + 1 == path.len() {
+                                ui.strong(label);
+                            } else if ui.small_button(label).clicked() {
+                                self.pending_focus = Some(id.clone());
+                            }
                         }
-                    }
-                });
-                ui.label(self.language.t("True distance scale · body markers enlarged · orbit tracks: analytic preview"));
-                if !has_scenario {
-                    ui.label(self.language.t("Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time"));
+                    });
                 }
-                self.draw_canvas(ui);
-            } else if has_scenario || (self.view == View::Globe && self.central_body_override) {
                 if !has_scenario {
                     ui.label(self.language.t("Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time"));
                 }
@@ -5023,12 +5169,11 @@ impl StkApp {
             self.draw_forced_menu(&ctx, menu);
         }
 
+        if let Some(id) = self.pending_focus.take() {
+            self.run_command(&format!("view.focus.{id}"));
+        }
         if let Some(body) = self.pending_body.take() {
-            if self.view == View::SolarSystem {
-                self.run_command(&format!("view.focus.{}", body.body_id()));
-            } else {
-                self.select_body(body);
-            }
+            self.select_body(body);
         }
         if let Some(action) = self.pending_object.take() {
             self.apply_object_action(action);
@@ -5146,6 +5291,40 @@ mod tests {
     }
 
     #[test]
+    fn earth_fixed_camera_keeps_facility_projection_over_six_hours() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("REFERENCE-SITE", 18.0, 42.0, 0.0, None).unwrap();
+        let mut app = StkApp::new(Arc::new(Mutex::new(Engine::new())));
+        app.display_frame = DisplayFrame::Itrf;
+        let mut projections = Vec::new();
+        for minutes in [0.0, 360.0] {
+            let world = WorldSnapshot::build(&scenario, minutes, &SceneOptions::new()).unwrap();
+            app.universe.camera.set_reference(app.display_frame, &world).unwrap();
+            let site = world.objects.iter().find(|object| object.id == "REFERENCE-SITE").unwrap();
+            let point = app.universe.camera.view(&world, 800, 600).unwrap().project(site.position).unwrap();
+            projections.push(point);
+        }
+        let first = projections.first().unwrap();
+        let last = projections.last().unwrap();
+        assert!((first.0 - last.0).abs() < 1e-6, "fixed-site horizontal projection moved");
+        assert!((first.1 - last.1).abs() < 1e-6, "fixed-site vertical projection moved");
+    }
+
+    #[test]
+    fn hierarchy_navigation_preserves_mission_body_and_frame() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let before = shared.lock().unwrap().scenario.clone().unwrap();
+        let mut app = StkApp::new(Arc::clone(&shared));
+        for body in [CentralBody::Moon, CentralBody::Sun, CentralBody::Earth] {
+            app.select_body(body);
+            let guard = shared.lock().unwrap();
+            let after = guard.scenario.as_ref().unwrap();
+            assert_eq!(after.central_body, before.central_body, "camera focus changed mission body");
+            assert_eq!(after.display_frame, before.display_frame, "camera focus changed mission frame");
+        }
+    }
+
+    #[test]
     fn welcome_is_default_and_solar_navigation_preserves_mission_body() {
         let engine = Arc::new(Mutex::new(engine_with_objects()));
         let before = engine.lock().unwrap().scenario.as_ref().unwrap().central_body;
@@ -5244,10 +5423,10 @@ mod tests {
         app.palette_open = true;
         app.about_open = true;
         app.apply_engine_display();
-        assert!(app.status.starts_with("Body "), "{}", app.status);
+        assert!(app.status.starts_with("Display frame:"), "{}", app.status);
         app.sync_engine_display();
         assert_eq!(app.engine_display_frame.as_deref(), Some("itrf"));
-        assert_eq!(app.engine_central_body.as_deref(), Some("sun"));
+        assert_eq!(app.engine_central_body.as_deref(), Some("earth"));
         assert!(app.eop_summary.starts_with("EOP:"));
     }
 
@@ -5677,7 +5856,7 @@ Orbit determination reference text",
     }
 
     #[test]
-    fn body_fixed_frame_is_available_and_survives_body_switches() {
+    fn camera_body_switch_preserves_explicit_display_frame() {
         assert!(DisplayFrame::ALL.contains(&DisplayFrame::BodyFixed));
         assert_eq!(parse_display_frame("bodyfixed"), Some(DisplayFrame::BodyFixed));
         assert_eq!(parse_display_frame("body-fixed"), Some(DisplayFrame::BodyFixed));
@@ -5685,11 +5864,10 @@ Orbit determination reference text",
         let mut app = StkApp::new(Arc::clone(&shared));
         app.display_frame = DisplayFrame::Itrf;
         app.select_body(CentralBody::Mars);
-        assert_eq!(app.display_frame, DisplayFrame::BodyFixed);
+        assert_eq!(app.display_frame, DisplayFrame::Itrf);
         assert_eq!(app.central_body, CentralBody::Mars);
-        assert!(app.status.contains("Body-fixed"), "{}", app.status);
         app.select_body(CentralBody::Moon);
-        assert_eq!(app.display_frame, DisplayFrame::BodyFixed);
+        assert_eq!(app.display_frame, DisplayFrame::Itrf);
         app.display_frame = DisplayFrame::BodyFixed;
         app.apply_engine_display();
         assert_eq!(app.display_frame, DisplayFrame::BodyFixed);
@@ -6093,6 +6271,9 @@ Orbit determination reference text",
         let mut galaxy = first.clone();
         galaxy.rgba[0] = 9;
         assert_ne!(scene_image_key(&first), scene_image_key(&galaxy));
+        let mut rotated = first.clone();
+        rotated.rgba[4000] = 31;
+        assert_ne!(scene_image_key(&first), scene_image_key(&rotated), "camera changes beyond the first row must refresh the sky");
     }
 
     #[test]
@@ -6121,8 +6302,11 @@ Orbit determination reference text",
         let mut app = StkApp::new(Arc::clone(&shared));
         app.view = View::Galaxy;
         let scenario = shared.lock().unwrap().scenario.clone().unwrap();
-        let scene = build_milky_way_view(&scenario, 0.0, 800, 600);
-        assert!(!scene.images.is_empty());
+        let world = WorldSnapshot::build(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        app.universe.camera.focus("milky-way", &world).unwrap();
+        let frame = universe::prepare(&world, &app.universe.camera, 800, 600, None).unwrap();
+        assert!(!frame.batches.is_empty());
+        assert!(frame.notes.iter().any(|note| note.contains("schematic")));
         let input =
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 650.0))), ..Default::default() };
         let ctx = egui::Context::default();

@@ -26,7 +26,7 @@ pub struct BodySpec {
 
 impl BodySpec {
     pub fn is_planet(&self) -> bool {
-        self.parent.is_none() && self.id != "sun" && self.id != "pluto"
+        matches!(self.id, "mercury" | "venus" | "earth" | "mars" | "jupiter" | "saturn" | "uranus" | "neptune")
     }
 
     pub fn is_dwarf_planet(&self) -> bool {
@@ -38,11 +38,11 @@ impl BodySpec {
     }
 
     pub fn is_satellite(&self) -> bool {
-        self.parent.is_some()
+        self.parent.is_some() && !self.is_solar_system_body()
     }
 
     pub fn ephemeris_status(&self) -> &'static str {
-        if self.id == "sun" || self.id == "earth" || self.id == "moon" || self.is_planet() || self.is_dwarf_planet() {
+        if self.body_id().is_some_and(|body| body.ephem_body().is_some()) {
             "analytic"
         } else if self.orbit.is_some() {
             "approximate"
@@ -59,18 +59,18 @@ impl BodySpec {
 
 pub const BODIES: &[BodySpec] = &[
     BodySpec { id: "sun", name: "Sun", parent: None, naif_id: 10, radius_km: 695_700.0, orbit: None },
-    BodySpec { id: "mercury", name: "Mercury", parent: None, naif_id: 199, radius_km: 2439.7, orbit: None },
-    BodySpec { id: "venus", name: "Venus", parent: None, naif_id: 299, radius_km: 6051.8, orbit: None },
-    BodySpec { id: "earth", name: "Earth", parent: None, naif_id: 399, radius_km: 6_378.137, orbit: None },
-    BodySpec { id: "mars", name: "Mars", parent: None, naif_id: 499, radius_km: 3389.5, orbit: None },
-    BodySpec { id: "jupiter", name: "Jupiter", parent: None, naif_id: 599, radius_km: 69_911.0, orbit: None },
-    BodySpec { id: "saturn", name: "Saturn", parent: None, naif_id: 699, radius_km: 58_232.0, orbit: None },
-    BodySpec { id: "uranus", name: "Uranus", parent: None, naif_id: 799, radius_km: 25_362.0, orbit: None },
-    BodySpec { id: "neptune", name: "Neptune", parent: None, naif_id: 899, radius_km: 24_622.0, orbit: None },
+    BodySpec { id: "mercury", name: "Mercury", parent: Some("sun"), naif_id: 199, radius_km: 2439.7, orbit: None },
+    BodySpec { id: "venus", name: "Venus", parent: Some("sun"), naif_id: 299, radius_km: 6051.8, orbit: None },
+    BodySpec { id: "earth", name: "Earth", parent: Some("sun"), naif_id: 399, radius_km: 6_378.137, orbit: None },
+    BodySpec { id: "mars", name: "Mars", parent: Some("sun"), naif_id: 499, radius_km: 3389.5, orbit: None },
+    BodySpec { id: "jupiter", name: "Jupiter", parent: Some("sun"), naif_id: 599, radius_km: 69_911.0, orbit: None },
+    BodySpec { id: "saturn", name: "Saturn", parent: Some("sun"), naif_id: 699, radius_km: 58_232.0, orbit: None },
+    BodySpec { id: "uranus", name: "Uranus", parent: Some("sun"), naif_id: 799, radius_km: 25_362.0, orbit: None },
+    BodySpec { id: "neptune", name: "Neptune", parent: Some("sun"), naif_id: 899, radius_km: 24_622.0, orbit: None },
     BodySpec {
         id: "pluto",
         name: "Pluto",
-        parent: None,
+        parent: Some("sun"),
         naif_id: 999,
         radius_km: 1188.3,
         orbit: Some(OrbitApprox { semi_major_km: 5_906_380_000.0, period_days: 90_560.0, phase_rad: 0.7, inclination_rad: 0.30 }),
@@ -490,6 +490,13 @@ impl BodyId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_hosts_and_quality_match_physical_hierarchy() {
+        assert_eq!(BodyCatalog::get("earth").unwrap().parent, Some("sun"));
+        assert_eq!(BodyCatalog::get("pluto").unwrap().parent, Some("sun"));
+        assert_eq!(BodyCatalog::get("pluto").unwrap().ephemeris_status(), "approximate");
+    }
 
     #[test]
     fn catalogue_count_hierarchy_and_ids_are_consistent() {

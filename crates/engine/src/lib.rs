@@ -3,7 +3,7 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -34,6 +34,14 @@ const MAX_TRACK_MINUTES: f64 = 10_080.0;
 const MAX_TRACK_STEP_MINUTES: f64 = 1_440.0;
 const MAX_TRACK_SAMPLES: usize = 100_000;
 const MAX_UNDO: usize = 50;
+
+/// Physical overrides for all scene outputs at one engine instant. Values use
+/// geocentric ICRF km for bodies and host-relative ICRF km for spacecraft.
+#[derive(Clone, Debug, Default)]
+pub struct SceneStates {
+    pub body_positions: HashMap<String, stkcraft_math::Vec3>,
+    pub object_offsets: HashMap<String, stkcraft_math::Vec3>,
+}
 
 #[derive(Debug, Error)]
 pub enum EngineError {
@@ -191,6 +199,51 @@ impl Engine {
 
     pub fn commands(&self) -> &[CommandSpec] {
         &self.commands
+    }
+
+    /// Resolve the same kernel graph and epoch for UI, CLI and control-channel
+    /// scenes. Missing selected spacecraft states remain absent, never replaced
+    /// with an orbital-elements fallback. This method does not mutate the session.
+    pub fn scene_states(&mut self) -> Result<SceneStates, EngineError> {
+        let scenario = self.require_scenario()?;
+        let tai = TaiSeconds(scenario.epoch.0 + self.minutes * 60.0);
+        let names: Vec<String> =
+            scenario.satellites.iter().filter(|satellite| satellite.spk_target.is_some()).map(|satellite| satellite.name.clone()).collect();
+        let et = stkcraft_ephem::spice::et_from_tai(tai)?;
+        let mut states = SceneStates::default();
+        {
+            let spks: Vec<&Spk> = self
+                .kernels
+                .iter()
+                .filter_map(|kernel| match &kernel.data {
+                    KernelData::Spk(spk) => Some(spk),
+                    _ => None,
+                })
+                .collect();
+            let set = SpkSet::new(&spks);
+            for body in stkcraft_ephem::BodyCatalog::all().iter().filter(|_| !spks.is_empty()) {
+                if let Ok(state) = set.state_between(body.naif_id, 399, et)
+                    && [state.position_km.x, state.position_km.y, state.position_km.z].into_iter().all(f64::is_finite)
+                {
+                    states.body_positions.insert(body.id.to_string(), state.position_km);
+                }
+            }
+        }
+        for name in names {
+            // Call the read-only command implementation directly so scene reads
+            // do not trigger execute's unrelated hidden-object history cleanup.
+            if let Ok(state) = cmd_object_state(self, &json!({"name":name,"minutes":self.minutes,"origin":"geocentric","frame":"icrf"})) {
+                let offset = state
+                    .get("relativeXKm")
+                    .and_then(Value::as_f64)
+                    .zip(state.get("relativeYKm").and_then(Value::as_f64))
+                    .zip(state.get("relativeZKm").and_then(Value::as_f64));
+                if let Some(((x, y), z)) = offset {
+                    states.object_offsets.insert(name, stkcraft_math::Vec3::new(x, y, z));
+                }
+            }
+        }
+        Ok(states)
     }
 
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, EngineError> {
@@ -1393,6 +1446,11 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
     }
     let unit = scenario.display.length_unit;
     if body_fixed {
+        // Body-fixed kernel spacecraft states are not implemented; never replace
+        // an explicitly selected SPK source with the object's orbit elements.
+        if matches!(scenario.object(name), Some(ObjectRef::Satellite(satellite)) if satellite.spk_target.is_some()) {
+            return Err(invalid_params("SPK satellites support only the ICRF frame"));
+        }
         let state = scenario.object_state_body_fixed(name, minutes)?;
         return Ok(json!({
             "name": name,
@@ -1413,6 +1471,57 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
         }));
     }
     let tai = stkcraft_time::TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+
+    if let Some(ObjectRef::Satellite(satellite)) = scenario.object(name)
+        && let Some(target) = satellite.spk_target
+    {
+        if frame != Frame::Icrf {
+            return Err(invalid_params("SPK satellites support only the ICRF frame"));
+        }
+        let spks: Vec<&Spk> = engine
+            .kernels
+            .iter()
+            .filter_map(|kernel| match &kernel.data {
+                KernelData::Spk(spk) => Some(spk),
+                _ => None,
+            })
+            .collect();
+        let set = SpkSet::new(&spks);
+        let et = stkcraft_ephem::spice::et_from_tai(tai)?;
+        // An explicitly selected kernel target must resolve; orbit elements are not a fallback.
+        let relative = set.state_between(target, satellite.body.naif_id(), et)?;
+        let center = match origin {
+            Origin::Geocentric => 399,
+            Origin::Heliocentric => 10,
+            Origin::Ssb => 0,
+        };
+        let (position, velocity, parent_source) = match set.state_between(target, center, et) {
+            Ok(global) => (global.position_km, global.velocity_km_s, "kernel"),
+            Err(SpiceError::NoSegment { .. }) if origin != Origin::Ssb => {
+                let host = satellite.body.state(origin, tai).map_err(|error| invalid_params(format!("parent body state: {error}")))?;
+                (host.position_icrf_km + relative.position_km, host.velocity_icrf_km_s + relative.velocity_km_s, "analytic")
+            }
+            Err(error) => return Err(error.into()),
+        };
+        // Finite kernel coefficients can overflow when composed across segments;
+        // never serialize those results as JSON null or send them to a renderer.
+        if [position, velocity, relative.position_km, relative.velocity_km_s]
+            .into_iter()
+            .any(|vector| !vector.x.is_finite() || !vector.y.is_finite() || !vector.z.is_finite())
+        {
+            return Err(invalid_params("non-finite composed SPK spacecraft state"));
+        }
+        return Ok(json!({
+            "name":name, "frame":"icrf", "body":scenario.central_body.as_str(),
+            "parentBody":body_slug(satellite.body), "origin":origin.name(), "global":true,
+            "minutes":minutes, "x":unit.from_km(position.x), "y":unit.from_km(position.y), "z":unit.from_km(position.z),
+            "vx":unit.from_km(velocity.x), "vy":unit.from_km(velocity.y), "vz":unit.from_km(velocity.z),
+            "relativeXKm":relative.position_km.x, "relativeYKm":relative.position_km.y, "relativeZKm":relative.position_km.z,
+            "relativeVxKmS":relative.velocity_km_s.x, "relativeVyKmS":relative.velocity_km_s.y, "relativeVzKmS":relative.velocity_km_s.z,
+            "parentSource":parent_source, "source":"kernel", "kernel":"loaded SPK graph",
+            "unit":unit.symbol(), "velocityUnit":format!("{}/s",unit.symbol())
+        }));
+    }
     if origin == Origin::Ssb {
         if frame != Frame::Icrf {
             return Err(invalid_params("origin: SSB states support only the ICRF frame"));
@@ -1448,59 +1557,6 @@ fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, Engine
             "unit": unit.symbol(),
             "velocityUnit": format!("{}/s", unit.symbol()),
         }));
-    }
-    if let Some(ObjectRef::Satellite(satellite)) = scenario.object(name) {
-        if let Some(target) = satellite.spk_target {
-            if satellite.body != BodyId::Earth {
-                if frame != Frame::Icrf {
-                    return Err(invalid_params("non-Earth SPK satellites support only the ICRF frame"));
-                }
-                let center = satellite.body.naif_id();
-                let et = scenario.epoch.0 + minutes * 60.0;
-                let mut found = None;
-                for kernel in &engine.kernels {
-                    let KernelData::Spk(spk) = &kernel.data else {
-                        continue;
-                    };
-                    match spk.state_at(target, center, et) {
-                        Ok(state) => {
-                            found = Some((state, kernel.path.display().to_string()));
-                            break;
-                        }
-                        Err(SpiceError::OutOfRange) => continue,
-                        Err(SpiceError::NoSegment { .. }) => continue,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                let Some((state, kernel)) = found else {
-                    return Err(invalid_params(format!("no loaded SPK segment for target {target} and center {center}")));
-                };
-                let et = scenario.epoch.0 + minutes * 60.0;
-                let body_state = satellite
-                    .body
-                    .state(origin, stkcraft_time::TaiSeconds(et))
-                    .map_err(|error| invalid_params(format!("parent body state: {error}")))?;
-                let parent_origin = body_state.position_icrf_km;
-                return Ok(json!({
-                    "name": name,
-                    "frame": "icrf",
-                    "body": scenario.central_body.as_str(),
-                    "parentBody": body_slug(satellite.body),
-                    "origin": origin.name(),
-                    "global": true,
-                    "minutes": minutes,
-                    "x": unit.from_km(parent_origin.x + state.position_km.x),
-                    "y": unit.from_km(parent_origin.y + state.position_km.y),
-                    "z": unit.from_km(parent_origin.z + state.position_km.z),
-                    "vx": unit.from_km(body_state.velocity_icrf_km_s.x + state.velocity_km_s.x),
-                    "vy": unit.from_km(body_state.velocity_icrf_km_s.y + state.velocity_km_s.y),
-                    "vz": unit.from_km(body_state.velocity_icrf_km_s.z + state.velocity_km_s.z),
-                    "unit": unit.symbol(),
-                    "velocityUnit": format!("{}/s", unit.symbol()),
-                    "kernel": kernel,
-                }));
-            }
-        }
     }
     let state = scenario.object_state_in_origin(name, frame, minutes, origin)?;
     Ok(json!({
@@ -3919,13 +3975,17 @@ mod m2_tests {
     }
 
     #[test]
-    fn object_state_for_sensor_and_unknown_is_an_error() {
+    fn sensor_state_inherits_host_and_unknown_is_an_error() {
         let mut engine = sample();
         engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
         engine
             .execute("object.create.sensor", &json!({"name": "SENSOR", "parent": "FAC", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}))
             .unwrap();
-        assert!(engine.execute("object.state", &json!({"name": "SENSOR"})).is_err());
+        let sensor = engine.execute("object.state", &json!({"name":"SENSOR"})).unwrap();
+        let host = engine.execute("object.state", &json!({"name":"FAC"})).unwrap();
+        for field in ["x", "y", "z", "vx", "vy", "vz"] {
+            assert_eq!(sensor.get(field), host.get(field), "sensor host field {field}");
+        }
         assert!(engine.execute("object.state", &json!({"name": "NOPE"})).is_err());
     }
 }
@@ -4775,6 +4835,77 @@ mod body_engine_tests {
             }
         }
         bytes
+    }
+
+    #[test]
+    fn spacecraft_spk_state_uses_one_kernel_graph_and_shared_tdb_epoch() {
+        let mut engine = sample_engine();
+        assert!(engine.scene_states().unwrap().body_positions.is_empty());
+        engine.execute("object.create.satellite", &json!({"name":"PROBE", "body":"mars", "spkTarget":-42})).unwrap();
+        let tai = engine.scenario.as_ref().unwrap().epoch;
+        let tdb = stkcraft_time::tdb_from_tai(tai).unwrap();
+        let et = tdb.0 - stkcraft_ephem::spice::J2000_TDB_OFFSET_SECONDS;
+        let mut probe = synthetic_spk_edge(-42, 499, 0.0, 20.0, 30.0);
+        // Linear x(t)=ET and vx=1 makes a mistaken TAI-as-ET query observable.
+        push_f64(&mut probe, 8192 + 24 + 8, -1.0e9);
+        push_f64(&mut probe, 8192 + 24 + 4 * 8, 1.0);
+        push_f64(&mut probe, 8192 + 24 + 7 * 8 + 8, 1.0e9);
+        push_f64(&mut probe, 8192 + 24 + 7 * 8 + 4 * 8, 1.0);
+        let local = std::env::temp_dir().join(format!("stkcraft-probe-local-{}.bsp", std::process::id()));
+        let host = std::env::temp_dir().join(format!("stkcraft-probe-host-{}.bsp", std::process::id()));
+        std::fs::write(&local, probe).unwrap();
+        std::fs::write(&host, synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0)).unwrap();
+        engine.execute("kernel.load", &json!({"path":local})).unwrap();
+        let analytic = engine.execute("object.state", &json!({"name":"PROBE"})).unwrap();
+        assert_eq!(analytic["parentSource"], "analytic");
+        engine.execute("kernel.load", &json!({"path":host})).unwrap();
+        let global = engine.execute("object.state", &json!({"name":"PROBE"})).unwrap();
+        assert_eq!(global["parentSource"], "kernel");
+        let spks: Vec<_> = engine
+            .kernels
+            .iter()
+            .filter_map(|kernel| match &kernel.data {
+                KernelData::Spk(spk) => Some(spk),
+                _ => None,
+            })
+            .collect();
+        let set = SpkSet::new(&spks);
+        let expected = set.state_between(-42, 399, et).unwrap();
+        let relative = set.state_between(-42, 499, et).unwrap();
+        assert!((global["x"].as_f64().unwrap() - expected.position_km.x).abs() < 1e-6);
+        assert!((global["vx"].as_f64().unwrap() - expected.velocity_km_s.x).abs() < 1e-9);
+        assert!((global["relativeXKm"].as_f64().unwrap() - relative.position_km.x).abs() < 1e-6);
+        let host_expected = set.state_between(499, 399, et).unwrap().position_km;
+        let before = engine.scenario.as_ref().unwrap().to_json_bytes().unwrap();
+        let scene = engine.scene_states().unwrap();
+        assert!((scene.body_positions.get("mars").unwrap().to_owned() - host_expected).norm() < 1e-6);
+        assert!((scene.object_offsets.get("PROBE").unwrap().to_owned() - relative.position_km).norm() < 1e-6);
+        assert_eq!(engine.scenario.as_ref().unwrap().to_json_bytes().unwrap(), before);
+
+        assert!(engine.execute("object.state", &json!({"name":"PROBE","origin":"ssb"})).is_err());
+        engine.execute("satellite.set", &json!({"name":"PROBE","spkTarget":-43})).unwrap();
+        assert!(engine.execute("object.state", &json!({"name":"PROBE"})).is_err());
+        assert!(!engine.scene_states().unwrap().object_offsets.contains_key("PROBE"));
+        engine
+            .require_scenario_mut()
+            .unwrap()
+            .configure_satellite_orbit(
+                "PROBE",
+                BodyId::Mars,
+                Some(OrbitElements {
+                    semi_major_axis_km: 8000.0,
+                    eccentricity: 0.0,
+                    inclination_deg: 0.0,
+                    raan_deg: 0.0,
+                    arg_perigee_deg: 0.0,
+                    true_anomaly_deg: 0.0,
+                }),
+                Some(-43),
+            )
+            .unwrap();
+        assert!(engine.execute("object.state", &json!({"name":"PROBE","frame":"bodyfixed"})).is_err());
+        std::fs::remove_file(local).unwrap();
+        std::fs::remove_file(host).unwrap();
     }
 
     #[test]
