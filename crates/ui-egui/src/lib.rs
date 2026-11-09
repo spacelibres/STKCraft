@@ -1712,8 +1712,6 @@ impl StkApp {
             return;
         };
         options.label_avoidance = true;
-        options.scale_and_axes = true;
-        options.frame_selected = self.frame_selected;
         self.frame_selected = false;
         #[cfg(not(target_arch = "wasm32"))]
         let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
@@ -3694,13 +3692,7 @@ impl StkApp {
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
         let overlay = self.access_overlay();
-        let options = SceneOptions {
-            selected: self.selected.clone(),
-            label_avoidance: true,
-            scale_and_axes: true,
-            frame_selected: self.frame_selected,
-            ..SceneOptions::default()
-        };
+        let options = SceneOptions { selected: self.selected.clone(), label_avoidance: true, ..SceneOptions::default() };
         self.frame_selected = false;
         let resolve = |name: &str, frame, t| {
             if engine.scenario.is_some() { engine.mission_state(name, frame, t) } else { scenario.object_state(name, frame, t) }
@@ -3739,20 +3731,6 @@ impl StkApp {
             if *background {
                 painter.image(*texture, *target, uv, Color32::WHITE);
             }
-        }
-        for star in &scene.stars {
-            painter.circle_filled(
-                egui::pos2(rect.min.x + star.x, rect.min.y + star.y),
-                star.radius,
-                Color32::from_rgb(star.color[0], star.color[1], star.color[2]),
-            );
-        }
-        for disk in &scene.disks {
-            painter.circle_filled(
-                egui::pos2(rect.min.x + disk.x, rect.min.y + disk.y),
-                disk.radius,
-                Color32::from_rgb(disk.color[0], disk.color[1], disk.color[2]),
-            );
         }
         for (texture, target, background) in &textures {
             if !*background {
@@ -5639,6 +5617,12 @@ mod tests {
         app.export_png_to(&text, 320, 200);
         assert!(app.status.contains("Exported"), "{}", app.status);
         assert!(path.exists());
+        app.view = View::Map;
+        app.export_png_to(&text, 320, 200);
+        assert!(app.status.contains("Exported"), "{}", app.status);
+        let map = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(map.dimensions(), (320, 200));
+        assert!(map.pixels().any(|pixel| pixel.0[2] > pixel.0[0]), "Earth map image is present");
         let _ = std::fs::remove_file(&path);
     }
 

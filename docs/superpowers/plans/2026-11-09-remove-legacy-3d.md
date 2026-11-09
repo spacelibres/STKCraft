@@ -8,7 +8,7 @@
 
 1. [x] Add unified 3D regression coverage for the outer-planet overview and scene coordinates using the shared world/camera pipeline; run it before removing the old overview.
 2. [x] Replace the overview's sole remaining period-table dependency and delete the obsolete solar renderer and its superseded software-only tests.
-3. [ ] Trace old software 3D helpers against production 2D/UI callers. Remove obsolete entry points and exclusively owned helpers and replace valuable behavior checks with unified-renderer or map tests.
-4. [ ] Run targeted rendering/UI tests, inspect native offscreen output, and verify WASM and the complete quality gate. Record remaining limitations, update both changelogs and version, review and commit.
+3. [x] Trace old software 3D helpers against production 2D/UI callers. Remove obsolete entry points and exclusively owned helpers and replace valuable behavior checks with unified-renderer or map tests.
+4. [x] Run targeted rendering/UI tests, inspect native offscreen output, and verify WASM and the complete quality gate. Record remaining limitations, update both changelogs and version, review and commit.
 
 A regression also exposed a G05 inconsistency: kernel-resolved bodies received analytic orbit previews. The unified renderer now suppresses that misleading preview and reports it unavailable until kernel samples are actually provided.

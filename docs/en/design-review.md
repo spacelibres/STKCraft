@@ -52,9 +52,9 @@ Full `cargo xtask ci`: 550 passed, 7 ignored, with real WASM, generated knowledg
 
 Remaining business migrations are explicit:
 
-1. G05: In 0.1.9–0.1.11 analysis and the main 3D entry points consume engine mission states, with frame and host checks. Legacy scene/2D interfaces, indirect host chains, SPK track lines and source/accuracy labeling remain to be unified. Synthetic tests do not establish measured mission accuracy.
-2. G06: compatibility enums, navigation nodes, BodyId and catalog capabilities require migration while retaining old-file reads; renaming types alone is not unification.
-3. Retire old 3D APIs after migrating 2D consumers. ZIP containers, signing, platform/device acceptance and STK oracle measurements have separate gates and are not claimed delivered.
+1. G05: In 0.1.9–0.1.18 analysis, the 2D map and 3D entry points consume explicit state providers; the old software 3D builder was removed. Cross-interface consistency, SPK trajectory sampling, complete provenance/accuracy and host chains remain to be validated. Synthetic tests do not establish measured mission accuracy.
+2. G06: celestial identity, navigation nodes and catalog capabilities still require unification. As requested, do not retain paths solely to accommodate faulty old code; renaming types alone is insufficient.
+3. 0.1.18 removed the old software 3D APIs while retaining the explicitly resolved 2D map. ZIP containers, signing, platform/device acceptance and STK oracle measurements have separate gates and are not claimed delivered.
 
 Proceed through P1/P2 state consistency and migrations before expanding spacecraft planning. Each iteration retains PATCH, bilingual changelog, actual verification and one coherent commit.
 

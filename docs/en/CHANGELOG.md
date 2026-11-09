@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.18] - 2026-11-09
+
+### Changes
+
+- Remove unused legacy software Earth/planet 3D scene construction, separate frame conversion, orbit, picking and globe-shading paths. The 2D map and unified GPU 3D pipeline continue to consume explicit states.
+- Remove primitives and scene options used only by the legacy renderer, retaining shared sensor-direction calculations. Update the audit documents to reflect the current state.
+
+### Validation
+
+- Preserve 2D object, sensor, access, image and PNG export tests; add a unified 3D camera and Earth-attitude check using scenario EOP.
+- Targeted rendering and UI tests passed; a 2D offscreen map was generated and inspected, and the full `cargo xtask ci` passed.
+
+### Limitations
+
+- SPK body trajectory sampling, full cross-interface state consistency and provenance/accuracy labels remain to be validated. Removing the legacy renderer does not complete all P1/P2 acceptance.
+
 ## [0.1.17] - 2026-11-09
 
 ### Changes

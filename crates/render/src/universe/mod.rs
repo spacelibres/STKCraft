@@ -54,6 +54,38 @@ pub fn render_png(
 mod tests {
     use super::*;
     use crate::SceneOptions;
+    #[test]
+    fn earth_fixed_camera_uses_the_scenario_eop() {
+        let mut scenario = stkcraft_scenario::Scenario::sample();
+        let baseline = scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        scenario.eop =
+            Some(stkcraft_frames::Eop { ut1_minus_utc_s: 0.37, xp_arcsec: 0.25, yp_arcsec: -0.18, source: "test".into(), version: "1".into() });
+        let world = scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.set_reference(crate::DisplayFrame::Itrf, &world).unwrap();
+        let fixed_x = stkcraft_math::Vec3::new(1.0, 0.0, 0.0);
+        let expected =
+            stkcraft_frames::transform(stkcraft_frames::Frame::Itrf, stkcraft_frames::Frame::Icrf, fixed_x, world.time, &world.eop).unwrap();
+        assert!((camera.reference.mul_vec(fixed_x) - expected).norm() < 1e-12);
+        assert!((world.body("earth").unwrap().body_to_icrf.mul_vec(fixed_x) - expected).norm() < 1e-12);
+        assert!((baseline.body("earth").unwrap().body_to_icrf.mul_vec(fixed_x) - expected).norm() > 1e-8);
+    }
+
+    #[test]
+    fn hpop_track_uses_the_same_resolved_mission_state() {
+        let mut scenario = stkcraft_scenario::Scenario::sample();
+        scenario.satellites.truncate(1);
+        scenario.satellites[0].propagator = stkcraft_scenario::Propagator::Hpop;
+        scenario.satellites[0].hpop = Some(stkcraft_scenario::HpopOptions::default());
+        let satellite = &scenario.satellites[0];
+        let world = scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let object = world.objects.iter().find(|object| object.id == satellite.name).unwrap();
+        let expected = scenario.object_state(&satellite.name, stkcraft_frames::Frame::Icrf, 0.0).unwrap();
+        assert!((object.position - expected.position).norm() < 1e-8);
+        let path = world.paths.iter().find(|path| path.color == satellite.color).expect("HPOP track");
+        assert!(path.points.len() > 1);
+        assert!((path.points[0] - object.position).norm() < 1e-8);
+    }
     use stkcraft_math::Vec3;
     use stkcraft_scenario::Scenario;
 

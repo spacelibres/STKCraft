@@ -772,6 +772,31 @@ mod tests {
     }
 
     #[test]
+    fn rectangular_sensor_tracks_the_resolved_target_in_world_space() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("Site", 0.0, 0.0, 0.0, None).unwrap();
+        scenario.add_target("Target", 10.0, 20.0, 0.0, None).unwrap();
+        let color = [241, 12, 73];
+        scenario
+            .add_sensor_with_fov(
+                "Rect",
+                "Site",
+                stkcraft_scenario::SensorFov::Rectangular { half_width_deg: 20.0, half_height_deg: 10.0 },
+                stkcraft_scenario::Boresight::Tracking { target: "Target".into() },
+                Some(color),
+            )
+            .unwrap();
+        let world = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
+        let site = world.objects.iter().find(|object| object.id == "Site").unwrap().position;
+        let target = world.objects.iter().find(|object| object.id == "Target").unwrap().position;
+        let paths: Vec<_> = world.paths.iter().filter(|path| path.color == color).collect();
+        let axis = paths.iter().find(|path| path.points.len() == 2).unwrap();
+        let direction = (axis.points[1] - axis.points[0]).normalized().unwrap();
+        assert!((direction - (target - site).normalized().unwrap()).norm() < 1e-12);
+        assert!(paths.iter().any(|path| path.points.len() == 5), "rectangular FOV has four corners and closes");
+    }
+
+    #[test]
     fn planet_occludes_back_objects_but_not_front_objects() {
         let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let view = Camera3d::default().view(&world, 800, 600).unwrap();

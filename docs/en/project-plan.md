@@ -11,8 +11,8 @@ The product connects celestial navigation, satellite/spacecraft modelling, orbit
 | Keep | Consolidate or migrate | Retire or defer |
 |---|---|---|
 | Existing Rust mathematics, time, frame, propagation and access implementations with independent reference tests | Distinct celestial identity, dynamical host, coordinate origin and viewing focus, queried consistently | Per-view positions, propagation fallbacks and host decisions |
-| `ephem::universe` hierarchy and `render::universe` GPU pipeline | Engine-owned mission states at one epoch, consumed by rendering, reporting and access | New callers of legacy software 3D APIs; remove legacy 3D after preserving its 2D consumers |
-| Native/WASM, CLI/control/MCP, read-only STK/CCSDS/SPICE inputs | Generate UI/knowledge/interface descriptions from commands; preserve backward-read migrations | Scenario edits bypassing commands; treating schematic galaxy artwork as dynamics |
+| `ephem::universe` hierarchy and `render::universe` GPU pipeline | Engine-owned mission states at one epoch, consumed by rendering, reporting and access | Independent legacy software 3D code (removed in 0.1.18) |
+| Native/WASM, CLI/control/MCP, read-only STK/CCSDS/SPICE inputs | Generate UI/knowledge/interface descriptions from commands; do not preserve faulty legacy code solely for compatibility | Scenario edits bypassing commands; treating schematic galaxy artwork as dynamics |
 | Local user `milky_way.png`, black galactic exterior and Sun-colored marker | Explicit provenance and accuracy for schematic display versus physical states | Fabricated ephemerides and name lists presented as positioned objects |
 | AI off by default, read-only libraries, confirmation for suggested commands | Service interfaces between optional AI implementations and the engine | Expanding AI, Coverage, RF/Radar, EOIR or OD before foundation acceptance |
 
@@ -30,7 +30,7 @@ This is a repository structure and documentation consistency audit, not numerica
 | G04 | Engine directly constructed upper-layer HTTP providers | **Fixed in 0.1.7:** L3 ai-api contracts, injected L4 implementations, native application wiring and moved HTTP integration tests |
 | G05 | `Engine::scene_states` primarily supplies kernel overrides; `WorldSnapshot::build` still calls Scenario propagation and rebases/falls back | Shared display exists, shared business-state service is incomplete; consolidate in P1 |
 | G06 | Body, BodyId, BodyCatalog, UniverseNode and three-value scenario::CentralBody coexist; ObjectState also has parent_body | Distinguish compatibility enums, stable identities, navigation nodes and physical capabilities; replace implicit conversions gradually |
-| G07 | Legacy render root approximately 3,708 lines, engine root 4,989, UI root 6,539 | Split responsibilities and migrate consumers; line counts are an inspection snapshot, not a quality score or justification for wholesale rewriting |
+| G07 | The original render root was approximately 3,708 lines and combined software 3D and 2D; engine and UI roots were also large | 0.1.18 removes the separate software 3D path; continue splitting responsibilities, without treating line count as a quality score |
 | G08 | CI omitted WASM/skills and docs checks only establish counterpart presence | **0.1.7 corrected existing gates:** actual WASM compilation and generated knowledge/skills drift in CI; STK oracle and semantic document review remain separate |
 | G09 | Version policy prohibits CHANGELOG while mathlib/knowledge require it | Commit version and bilingual changelog for every verified internal iteration; publication approval stays separate |
 
