@@ -30,6 +30,7 @@ use stkcraft_time::{format_iso8601, format_julian_date, format_mjd, format_utc, 
 mod fonts;
 mod gm_validation;
 mod managed_kernels;
+mod manual_spk;
 #[cfg(not(target_arch = "wasm32"))]
 pub use managed_kernels::load_focused_kernels;
 mod theme;
@@ -775,6 +776,9 @@ pub struct StkApp {
     stk_import_report: String,
     stk_import_status: String,
     kernel_path: String,
+    manual_spk_path: String,
+    manual_spk_sha256: String,
+    manual_spk_loader: manual_spk::ManualSpkLoader,
     kernel_list_text: String,
     kernel_list_generation: Option<usize>,
     kernel_state_text: String,
@@ -907,6 +911,9 @@ impl StkApp {
             stk_import_report: String::new(),
             stk_import_status: "STK import: idle".to_string(),
             kernel_path: String::new(),
+            manual_spk_path: String::new(),
+            manual_spk_sha256: String::new(),
+            manual_spk_loader: manual_spk::ManualSpkLoader::default(),
             kernel_list_text: "No kernels loaded".to_string(),
             kernel_list_generation: None,
             kernel_state_text: String::new(),
@@ -1839,15 +1846,27 @@ impl StkApp {
                     result.get("path").and_then(serde_json::Value::as_str).unwrap_or(""),
                     result.get("kind").and_then(serde_json::Value::as_str).unwrap_or("?")
                 ),
-                Err(err) if err.to_string().contains("SPK requires an explicit SHA-256") => self
-                    .language
-                    .t("Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256")
-                    .to_string(),
+                Err(err) if err.to_string().contains("SPK requires an explicit SHA-256") => {
+                    self.language.t("Use the manual SPK fields and expected SHA-256").to_string()
+                }
                 Err(err) => format!("{}: {err}", self.language.t("Kernel load failed")),
             }
         };
         self.refresh_kernels();
         self.kernel_status = status;
+    }
+
+    fn start_manual_spk(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Ok(engine) = self.engine.lock() else { return };
+            self.manual_spk_loader.start(&engine, Path::new(&self.manual_spk_path), &self.manual_spk_sha256, ctx);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            self.manual_spk_loader.start_unavailable();
+        }
     }
 
     fn query_kernel(&mut self) {
@@ -1925,9 +1944,42 @@ impl StkApp {
 
     fn draw_kernels(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("SPICE Kernels"));
-        ui.label(
-            self.language.t("Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256"),
-        );
+        let manual_pending = self.manual_spk_loader.is_pending();
+        ui.label(self.language.t("Manual SPK file"));
+        ui.add_enabled(!manual_pending, egui::TextEdit::singleline(&mut self.manual_spk_path).desired_width(280.0));
+        ui.label(self.language.t("Expected SPK SHA-256"));
+        ui.add_enabled(!manual_pending, egui::TextEdit::singleline(&mut self.manual_spk_sha256).desired_width(280.0));
+        ui.label(self.language.t("SHA-256 confirms content identity, not the source's authority"));
+        if ui.add_enabled(!self.manual_spk_loader.is_pending(), egui::Button::new(self.language.t("Verify and load SPK"))).clicked() {
+            self.start_manual_spk(ui.ctx());
+        }
+        match &self.manual_spk_loader.status {
+            manual_spk::Status::Idle => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            manual_spk::Status::Pending => {
+                ui.label(self.language.t("Verifying user-provided SPK in background"));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            manual_spk::Status::Loaded { path, sha256 } => {
+                ui.label(self.language.t("User-provided SPK loaded; SHA-256 confirms content, not source"));
+                ui.label(format!("{}: {path}", self.language.t("Verified SPK path")));
+                ui.label(format!("SHA-256: {sha256}"));
+                ui.label(self.language.t("The path may later point to changed content"));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            manual_spk::Status::Stale => {
+                ui.label(self.language.t("Loaded kernels changed during verification; retry SPK loading"));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            manual_spk::Status::Failed(error) => {
+                ui.label(format!("{}: {error}", self.language.t("SPK load failed")));
+            }
+            #[cfg(target_arch = "wasm32")]
+            manual_spk::Status::Unavailable => {
+                ui.label(self.language.t("Manual SPK loading is unavailable on web"));
+            }
+        }
+        ui.separator();
         ui.horizontal(|ui| {
             ui.label(self.language.t("Path"));
             ui.add(egui::TextEdit::singleline(&mut self.kernel_path).desired_width(200.0));
@@ -2009,7 +2061,7 @@ impl StkApp {
 
     fn run_command(&mut self, id: &str) {
         match id {
-            "kernel.bind_gm" => {
+            "kernel.bind_gm" | "kernel.load" => {
                 self.active_tab = RightTab::Tools;
                 self.tools_tab = ToolsTab::Kernels;
                 self.tools_window_open = true;
@@ -5007,6 +5059,10 @@ impl StkApp {
             ui.ctx().request_repaint();
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(mut engine) = self.engine.lock() {
+            self.manual_spk_loader.update(&mut engine, ui.ctx());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(manager) = &mut self.managed_kernels {
             if let Ok(mut engine) = self.engine.lock() {
                 if engine.scenario.is_some() {
@@ -6009,12 +6065,164 @@ mod tests {
         std::fs::write(&renamed_spk, b"DAF/SPK ").unwrap();
         app.kernel_path = renamed_spk.to_string_lossy().into_owned();
         app.load_kernel();
-        assert_eq!(
-            app.kernel_status,
-            app.language.t("Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256")
-        );
+        assert_eq!(app.kernel_status, app.language.t("Use the manual SPK fields and expected SHA-256"));
         assert_eq!(shared.lock().unwrap().kernel_generation(), 1);
         assert!(app.kernel_state_text.is_empty());
+    }
+
+    #[test]
+    fn kernel_load_command_opens_the_manual_kernel_panel() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(shared);
+        app.tools_window_open = false;
+        app.active_tab = RightTab::Properties;
+        app.run_command("kernel.load");
+        assert!(app.tools_window_open && app.active_tab == RightTab::Tools && app.tools_tab == ToolsTab::Kernels);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn manual_spk_fixture(label: &str) -> std::path::PathBuf {
+        let mut bytes = vec![0_u8; 9 * 1024];
+        bytes[..8].copy_from_slice(b"DAF/SPK ");
+        for (offset, value) in [(8, 2_i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1041)] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for (offset, value) in [(1040, 1.0_f64), (1048, -60.0), (1056, 60.0)] {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        for (index, value) in
+            [0.0_f64, 1.0, 2.0, -60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0, 60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0].into_iter().enumerate()
+        {
+            let offset = 8192 + index * 8;
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        let path =
+            std::env::temp_dir().join(format!("stkcraft-manual-{label}-{}-{}.bsp", std::process::id(), TEST_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_manual_spk_test(app: &mut StkApp, ctx: &egui::Context) {
+        for _ in 0..500 {
+            {
+                let mut engine = app.engine.lock().unwrap();
+                app.manual_spk_loader.update(&mut engine, ctx);
+            }
+            if !app.manual_spk_loader.is_pending() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("manual SPK worker did not finish within bounded test interval");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn manual_spk_wrong_hash_does_not_block_or_modify_engine() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let ctx = egui::Context::default();
+        app.manual_spk_path = manual_spk_fixture("bad-hash").to_string_lossy().into_owned();
+        app.manual_spk_sha256 = "0".repeat(64);
+        app.start_manual_spk(&ctx);
+        assert!(app.manual_spk_loader.is_pending());
+        assert_eq!(shared.try_lock().unwrap().kernel_generation(), 0);
+        app.run_command("ui.window.tree");
+        assert!(app.manual_spk_loader.is_pending());
+        app.start_manual_spk(&ctx);
+        finish_manual_spk_test(&mut app, &ctx);
+        assert!(matches!(app.manual_spk_loader.status, manual_spk::Status::Failed(_)));
+        assert_eq!(shared.lock().unwrap().kernel_generation(), 0);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn manual_spk_rejects_stale_completion_after_another_load() {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let ctx = egui::Context::default();
+        app.manual_spk_path = manual_spk_fixture("stale").to_string_lossy().into_owned();
+        app.manual_spk_sha256 = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22".into();
+        app.start_manual_spk(&ctx);
+        let pck = std::env::temp_dir().join(format!("stkcraft-spk-stale-{}.tpc", std::process::id()));
+        std::fs::write(&pck, "KPL/PCK\n\\begindata\nBODY499_GM = 4000\n").unwrap();
+        shared.lock().unwrap().execute("kernel.load", &serde_json::json!({"path":pck,"expectedKind":"non-spk"})).unwrap();
+        finish_manual_spk_test(&mut app, &ctx);
+        assert!(matches!(app.manual_spk_loader.status, manual_spk::Status::Stale));
+        assert_eq!(shared.lock().unwrap().kernel_generation(), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn manual_spk_installs_after_managed_and_uses_captured_inputs() {
+        const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let managed = manual_spk_fixture("managed");
+        let prepared = Engine::prepare_verified_spk(&managed, HASH).unwrap();
+        shared.lock().unwrap().install_verified_spk(prepared).unwrap();
+        let previous_snapshot = shared.lock().unwrap().prepare_gm_validation().unwrap().validate();
+        let mut app = StkApp::new(Arc::clone(&shared));
+        let ctx = egui::Context::default();
+        let selected = manual_spk_fixture("selected");
+        app.manual_spk_path = selected.to_string_lossy().into_owned();
+        app.manual_spk_sha256 = HASH.into();
+        app.start_manual_spk(&ctx);
+        app.manual_spk_path = "changed-after-submit".into();
+        app.manual_spk_sha256 = "0".repeat(64);
+        app.start_manual_spk(&ctx);
+        assert!(app.manual_spk_loader.is_pending());
+        finish_manual_spk_test(&mut app, &ctx);
+        match &app.manual_spk_loader.status {
+            manual_spk::Status::Loaded { path, sha256 } => {
+                assert!(path.contains("selected") && !path.contains("changed-after-submit"));
+                assert_eq!(sha256, HASH);
+            }
+            other => panic!("unexpected manual SPK status: {other:?}"),
+        }
+        let list = shared.lock().unwrap().execute("kernel.list", &serde_json::Value::Null).unwrap();
+        assert_eq!(list["kernels"][0]["loadOrigin"], "managed-catalog");
+        assert_eq!(list["kernels"][1]["loadOrigin"], "user-supplied");
+        assert!(list["kernels"][1]["path"].as_str().unwrap().contains("selected"));
+        assert!(shared.lock().unwrap().mission_snapshot_from_validation(&previous_snapshot).is_err());
+        app.refresh_kernels_if_changed();
+        assert!(app.kernel_list_text.contains("selected"));
+    }
+
+    #[test]
+    fn manual_spk_messages_exist_in_all_external_language_catalogs() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/i18n");
+        let keys = [
+            "Manual SPK file",
+            "Expected SPK SHA-256",
+            "SHA-256 confirms content identity, not the source's authority",
+            "Verify and load SPK",
+            "Verifying user-provided SPK in background",
+            "User-provided SPK loaded; SHA-256 confirms content, not source",
+            "Loaded kernels changed during verification; retry SPK loading",
+            "SPK load failed",
+            "Manual SPK loading is unavailable on web",
+            "Use the manual SPK fields and expected SHA-256",
+            "Verified SPK path",
+            "The path may later point to changed content",
+        ];
+        for language in ["en", "zh", "ko", "ja", "de", "es", "fr", "ru"] {
+            let text = std::fs::read_to_string(root.join(format!("{language}.tsv"))).unwrap();
+            for key in keys {
+                let values: Vec<_> = text
+                    .lines()
+                    .filter_map(|line| {
+                        let mut cols = line.split('\t');
+                        let _context = cols.next()?;
+                        let source = cols.next()?;
+                        let translated = cols.next()?;
+                        (source == key).then_some(translated)
+                    })
+                    .collect();
+                assert_eq!(values.len(), 1, "{language}: missing or duplicate {key}");
+                assert!(!values[0].trim().is_empty(), "{language}: empty {key}");
+            }
+        }
     }
 
     #[test]

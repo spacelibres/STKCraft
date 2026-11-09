@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.45] - 2026-11-09
+
+### Changes
+
+- The GUI can verify and load a user-supplied SPK path and SHA-256 in the background without holding the engine lock. The completed request shows the path and digest supplied for it and states that matching content does not establish publisher identity.
+- Background tasks commit through `kernel.load`; a changed kernel set, wrong hash or exceeded budget rejects the commit without changing priority. The control channel uses the same flow with bounded concurrent verification.
+- Add the next acceptance gate for orbital-element dynamics time scales: GM and elements require separate declared conventions; unknown or incompatible conventions must not be inferred.
+
+### Validation
+
+- Tests cover background work and UI responsiveness, stale requests, wrong hashes, source notices, concurrency limits and unchanged kernels after failure; run the full workspace quality gate and inspect the actual application.
+
+### Limitations
+
+- Web does not yet support background manual SPK loading. A hash does not prove the publisher, and the path may later point to a different file. Dynamics time scales and their velocity and period conversions are not yet implemented; element-orbit exports and other limitations remain open as recorded below.
+
 ## [0.1.44] - 2026-11-09
 
 ### Changes

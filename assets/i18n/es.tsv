@@ -285,4 +285,15 @@
 	Current source file state not checked	Estado actual del archivo fuente sin comprobar
 	GM source bound; interactive view uses a PCK snapshot	Fuente GM vinculada; la vista interactiva usa una instantánea PCK
 	PCK snapshot checked at	Instantánea PCK comprobada a las
-	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	La carga manual de SPK no está disponible en la interfaz; cárguelo y consúltelo por separado en la CLI con SHA-256
+	Manual SPK file	Archivo SPK manual
+	Expected SPK SHA-256	SHA-256 esperado del SPK
+	SHA-256 confirms content identity, not the source's authority	SHA-256 confirma el contenido, no la autoridad de la fuente
+	Verify and load SPK	Verificar y cargar SPK
+	Verifying user-provided SPK in background	Verificando en segundo plano el SPK proporcionado
+	User-provided SPK loaded; SHA-256 confirms content, not source	SPK del usuario cargado; SHA-256 confirma el contenido, no la fuente
+	Loaded kernels changed during verification; retry SPK loading	Los núcleos cambiaron durante la verificación; vuelva a intentarlo
+	SPK load failed	Error al cargar SPK
+	Manual SPK loading is unavailable on web	La carga manual de SPK no está disponible en la web
+	Use the manual SPK fields and expected SHA-256	Use los campos SPK manuales y el SHA-256 esperado
+	Verified SPK path	Ruta SPK verificada
+	The path may later point to changed content	La ruta podría apuntar más tarde a contenido modificado

@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod knowledge;
 
@@ -77,6 +78,8 @@ pub enum EngineError {
     UnknownCommand(String),
     #[error("invalid params: {0}")]
     InvalidParams(String),
+    #[error("kernel set changed while the SPK was being prepared; retry the load")]
+    StaleKernelLoad,
     #[error("no scenario loaded")]
     NoScenario,
     #[error("nothing to undo")]
@@ -136,6 +139,8 @@ pub struct Engine {
     undo_stack: Vec<Scenario>,
     redo_stack: Vec<Scenario>,
     kernels: Vec<LoadedKernel>,
+    kernel_load_identity: Arc<()>,
+    prepared_manual_spk: Option<PreparedManualSpk>,
     verified_gm: HashMap<i32, (GmBinding, Result<f64, String>)>,
     scenario_revision: u64,
     standards: Option<Library>,
@@ -345,7 +350,7 @@ impl Engine {
     /// Whether the same external file is already loaded, including a manually loaded kernel.
     pub fn has_kernel_path(&self, path: &Path) -> bool {
         let Ok(path) = path.canonicalize() else { return false };
-        self.kernels.iter().any(|kernel| kernel.path.canonicalize().ok().as_ref() == Some(&path))
+        self.kernels.iter().any(|kernel| kernel.path == path)
     }
 
     /// Snapshot file-backed kernels and the exact scenario epoch for sampling without holding the engine lock.
@@ -438,6 +443,8 @@ impl Engine {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             kernels: Vec::new(),
+            kernel_load_identity: Arc::new(()),
+            prepared_manual_spk: None,
             verified_gm: HashMap::new(),
             scenario_revision: 0,
             standards: None,
@@ -2756,6 +2763,28 @@ pub struct VerifiedSpk {
     spk: Spk,
 }
 
+/// A single manual kernel.load operation, tied to its originating engine and kernel set.
+pub struct ManualSpkLoad {
+    identity: Arc<()>,
+    generation: usize,
+    path: PathBuf,
+    sha256: String,
+}
+
+/// A file-backed SPK verified on a worker, ready for the original command transaction.
+pub struct PreparedManualSpk {
+    ticket: ManualSpkLoad,
+    verified: VerifiedSpk,
+}
+
+impl ManualSpkLoad {
+    /// Hash and parse off the engine lock, retaining the verified open file handle.
+    pub fn prepare(self) -> Result<PreparedManualSpk, EngineError> {
+        let verified = Engine::prepare_verified_spk(&self.path, &self.sha256)?;
+        Ok(PreparedManualSpk { ticket: self, verified })
+    }
+}
+
 impl LoadedKernel {
     fn kind(&self) -> &'static str {
         match self.data {
@@ -2996,6 +3025,37 @@ fn cmd_kernel_bind_gm(engine: &mut Engine, params: &Value) -> Result<Value, Engi
 }
 
 impl Engine {
+    /// Start the existing kernel.load command without doing file I/O under the engine lock.
+    pub fn begin_manual_spk_load(&self, path: &Path, sha256: &str) -> Result<ManualSpkLoad, EngineError> {
+        stkcraft_scenario::validate_scenario_path(path)?;
+        if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(invalid_params("SPK SHA-256 must contain exactly 64 hexadecimal digits"));
+        }
+        Ok(ManualSpkLoad {
+            identity: Arc::clone(&self.kernel_load_identity),
+            generation: self.kernel_generation(),
+            path: path.to_path_buf(),
+            sha256: sha256.to_string(),
+        })
+    }
+
+    /// Finish through the registered kernel.load command. The private slot is one-shot.
+    pub fn finish_manual_spk_load(&mut self, prepared: PreparedManualSpk) -> Result<Value, EngineError> {
+        if !Arc::ptr_eq(&self.kernel_load_identity, &prepared.ticket.identity) {
+            return Err(invalid_params("SPK preparation belongs to a different engine"));
+        }
+        if self.kernel_generation() != prepared.ticket.generation {
+            return Err(EngineError::StaleKernelLoad);
+        }
+        if self.prepared_manual_spk.is_some() {
+            return Err(invalid_params("another prepared SPK command is already pending"));
+        }
+        self.prepared_manual_spk = Some(prepared);
+        let result = self.execute("kernel.load", &json!({"__preparedManualSpk": true}));
+        self.prepared_manual_spk = None;
+        result
+    }
+
     /// Verify and parse the same open file. The file remains external and file-backed.
     pub fn prepare_verified_spk(path: &Path, expected: &str) -> Result<VerifiedSpk, EngineError> {
         if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -3016,7 +3076,7 @@ impl Engine {
     /// Install a prepared kernel once; a duplicate is not silently re-prioritized.
     pub fn install_verified_spk(&mut self, prepared: VerifiedSpk) -> Result<(), EngineError> {
         for kernel in &self.kernels {
-            if kernel.path.canonicalize().ok().as_ref() == Some(&prepared.path) {
+            if kernel.path == prepared.path {
                 return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
             }
         }
@@ -3084,6 +3144,13 @@ impl Engine {
             return Err(invalid_params("loaded kernel count limit exceeded"));
         }
         let loaded = read_kernel_file(&path, expected, sha256)?;
+        self.commit_manual_kernel(loaded)
+    }
+
+    fn commit_manual_kernel(&mut self, loaded: LoadedKernel) -> Result<&'static str, EngineError> {
+        if self.kernels.iter().any(|kernel| kernel.path == loaded.path) {
+            return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
+        }
         check_kernel_capacity(&self.kernels, &loaded)?;
         let kind = loaded.kind();
         self.kernels.push(loaded);
@@ -3113,6 +3180,27 @@ fn optional_kernel_integer(params: &Value, key: &str) -> Result<Option<i32>, Eng
 }
 
 fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    if params.get("__preparedManualSpk").is_some() {
+        let prepared = engine.prepared_manual_spk.take().ok_or_else(|| invalid_params("prepared SPK is unavailable"))?;
+        if !Arc::ptr_eq(&engine.kernel_load_identity, &prepared.ticket.identity) {
+            return Err(invalid_params("SPK preparation belongs to a different engine"));
+        }
+        if engine.kernel_generation() != prepared.ticket.generation {
+            return Err(EngineError::StaleKernelLoad);
+        }
+        let path = prepared.ticket.path;
+        let hash = prepared.ticket.sha256;
+        let verified = prepared.verified;
+        let loaded = LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: verified.path,
+            bytes: verified.bytes,
+            text_sha256: Some(verified.sha256),
+            data: KernelData::Spk(verified.spk),
+        };
+        let kind = engine.commit_manual_kernel(loaded)?;
+        return Ok(kernel_load_result(&path, kind, engine.kernels.len(), Some(&hash)));
+    }
     let path = PathBuf::from(string_param(params, "path")?);
     stkcraft_scenario::validate_scenario_path(&path)?;
     let expected = match params.get("expectedKind") {
@@ -3127,7 +3215,11 @@ fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineE
         Some(_) => return Err(invalid_params("sha256: expected a 64-digit hexadecimal string")),
     };
     let kind = engine.insert_kernel(&path, expected, sha256)?;
-    let mut result = json!({"path": path.display().to_string(), "kind": kind, "count": engine.kernels.len()});
+    Ok(kernel_load_result(&path, kind, engine.kernels.len(), sha256))
+}
+
+fn kernel_load_result(path: &Path, kind: &str, count: usize, sha256: Option<&str>) -> Value {
+    let mut result = json!({"path": path.display().to_string(), "kind": kind, "count": count});
     if kind == "meta" {
         result["mode"] = json!("metadata-only");
         result["childrenLoaded"] = json!(false);
@@ -3137,7 +3229,7 @@ fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineE
         result["integrity"] = json!("content-matched");
         result["sourceKind"] = json!("user-supplied");
     }
-    Ok(result)
+    result
 }
 
 fn kernel_segments(kernel: &LoadedKernel) -> Value {
@@ -4709,6 +4801,126 @@ mod tests {
         let state = engine.execute("kernel.state", &json!({"target":42,"center":0,"et":0.0})).unwrap();
         assert!((state["x"].as_f64().unwrap() - 6950.0).abs() < 1.0);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn manual_spk_background_commit_rejects_stale_and_other_engines() {
+        fn is_send<T: Send>() {}
+        is_send::<ManualSpkLoad>();
+        is_send::<PreparedManualSpk>();
+        let dir = temp_dir();
+        let path = dir.join("manual.bsp");
+        let other = dir.join("managed.bsp");
+        let data = synthetic_spk();
+        std::fs::write(&path, &data).unwrap();
+        std::fs::write(&other, &data).unwrap();
+        let hash = format!("{:x}", Sha256::digest(&data));
+        let mut engine = Engine::new();
+        let ticket = engine.begin_manual_spk_load(&path, &hash).unwrap();
+        let prepared = ticket.prepare().unwrap();
+        assert_eq!(engine.kernel_generation(), 0);
+        let mut foreign = Engine::new();
+        assert!(foreign.finish_manual_spk_load(prepared).is_err());
+        assert_eq!(foreign.kernel_generation(), 0);
+        let prepared = engine.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
+        engine.install_verified_spk(Engine::prepare_verified_spk(&other, &hash).unwrap()).unwrap();
+        assert!(matches!(engine.finish_manual_spk_load(prepared), Err(EngineError::StaleKernelLoad)));
+        assert_eq!(engine.kernel_generation(), 1);
+        let prepared = engine.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
+        let result = engine.finish_manual_spk_load(prepared).unwrap();
+        assert_eq!(result["sourceKind"], "user-supplied");
+        assert_eq!(result["integrity"], "content-matched");
+        assert_eq!(engine.kernel_generation(), 2);
+        let list = engine.execute("kernel.list", &Value::Null).unwrap();
+        assert_eq!(list["kernels"][1]["loadOrigin"], "user-supplied");
+        let prepared = engine.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
+        assert!(engine.finish_manual_spk_load(prepared).is_err());
+        assert_eq!(engine.kernel_generation(), 2);
+    }
+
+    #[test]
+    fn manual_spk_uses_command_transaction_and_rejects_forgery_and_budget() {
+        let dir = temp_dir();
+        let path = dir.join("manual.bsp");
+        let data = synthetic_spk();
+        std::fs::write(&path, &data).unwrap();
+        let hash = format!("{:x}", Sha256::digest(&data));
+        let mut sync = Engine::new();
+        let sync_result = sync.execute("kernel.load", &json!({"path": path, "expectedKind":"spk", "sha256": hash})).unwrap();
+        let mut background = Engine::new();
+        let prepared = background.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
+        let result = background.finish_manual_spk_load(prepared).unwrap();
+        assert_eq!(result, sync_result);
+        assert_eq!(background.scenario_revision, sync.scenario_revision);
+        let previous = background.scenario_revision;
+        assert!(background.execute("kernel.load", &json!({"__preparedManualSpk":true})).is_err());
+        let duplicate = background.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
+        assert!(background.finish_manual_spk_load(duplicate).is_err());
+        assert_eq!(background.scenario_revision, previous);
+        assert_eq!(background.kernel_generation(), 1);
+
+        let mut full = Engine::new();
+        for index in 0..MAX_LOADED_KERNELS {
+            full.kernels.push(LoadedKernel {
+                origin: KernelLoadOrigin::Manual,
+                path: dir.join(format!("existing-{index}")),
+                bytes: 1,
+                text_sha256: None,
+                data: KernelData::Lsk(()),
+            });
+        }
+        let prepared = full.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
+        assert!(full.finish_manual_spk_load(prepared).is_err());
+        assert_eq!(full.kernel_generation(), MAX_LOADED_KERNELS);
+        assert_eq!(full.scenario_revision, 0);
+        assert!(full.prepared_manual_spk.is_none());
+
+        let mut over_budget = Engine::new();
+        over_budget.kernels.push(LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: dir.join("existing-budget"),
+            bytes: MAX_KERNEL_RESIDENT_WEIGHT,
+            text_sha256: None,
+            data: KernelData::Lsk(()),
+        });
+        let prepared = over_budget.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
+        assert!(over_budget.finish_manual_spk_load(prepared).unwrap_err().to_string().contains("memory budget"));
+        assert_eq!(over_budget.kernel_generation(), 1);
+        assert_eq!(over_budget.scenario_revision, 0);
+        assert!(over_budget.prepared_manual_spk.is_none());
+    }
+
+    #[test]
+    fn manual_spk_rejects_wrong_bytes_and_type_without_mutation() {
+        let dir = temp_dir();
+        let path = dir.join("wrong.bsp");
+        let bytes = b"KPL/LSK\n";
+        std::fs::write(&path, bytes).unwrap();
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let engine = Engine::new();
+        assert!(engine.begin_manual_spk_load(&path, "invalid").is_err());
+        assert!(engine.begin_manual_spk_load(&path, &hash).unwrap().prepare().is_err());
+        std::fs::write(&path, synthetic_spk()).unwrap();
+        assert!(engine.begin_manual_spk_load(&path, &hash).unwrap().prepare().is_err());
+        assert_eq!(engine.kernel_generation(), 0);
+        assert_eq!(engine.scenario_revision, 0);
+    }
+
+    #[test]
+    fn managed_duplicate_compares_saved_path_after_file_replacement() {
+        let dir = temp_dir();
+        let path = dir.join("replaced.bsp");
+        let moved = dir.join("original.bsp");
+        let bytes = synthetic_spk();
+        std::fs::write(&path, &bytes).unwrap();
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let mut engine = Engine::new();
+        engine.install_verified_spk(Engine::prepare_verified_spk(&path, &hash).unwrap()).unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let prepared = Engine::prepare_verified_spk(&path, &hash).unwrap();
+        assert!(engine.install_verified_spk(prepared).is_err());
+        assert_eq!(engine.kernel_generation(), 1);
     }
 
     #[test]

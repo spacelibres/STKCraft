@@ -285,4 +285,15 @@
 	Current source file state not checked	未检查源文件当前状态
 	GM source bound; interactive view uses a PCK snapshot	已绑定 GM 数据源；交互视图使用 PCK 校验快照
 	PCK snapshot checked at	PCK 快照检查时间
-	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	界面暂不支持手动加载 SPK；可在 CLI 中使用 SHA-256 独立加载并查询
+	Manual SPK file	手动 SPK 文件
+	Expected SPK SHA-256	预期的 SPK SHA-256
+	SHA-256 confirms content identity, not the source's authority	SHA-256 只能确认内容一致，不能证明数据来源权威
+	Verify and load SPK	校验并加载 SPK
+	Verifying user-provided SPK in background	正在后台校验用户提供的 SPK
+	User-provided SPK loaded; SHA-256 confirms content, not source	已加载用户提供的 SPK；SHA-256 确认内容一致，不证明来源
+	Loaded kernels changed during verification; retry SPK loading	校验期间已加载内核发生变化，请重试加载 SPK
+	SPK load failed	SPK 加载失败
+	Manual SPK loading is unavailable on web	网页版暂不支持手动加载 SPK
+	Use the manual SPK fields and expected SHA-256	请使用手动 SPK 输入区并填写预期的 SHA-256
+	Verified SPK path	已校验的 SPK 路径
+	The path may later point to changed content	该路径以后可能指向已变化的内容

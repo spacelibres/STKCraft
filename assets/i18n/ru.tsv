@@ -285,4 +285,15 @@
 	Current source file state not checked	Текущее состояние исходного файла не проверено
 	GM source bound; interactive view uses a PCK snapshot	Источник GM привязан; интерактивный вид использует снимок PCK
 	PCK snapshot checked at	Время проверки снимка PCK
-	Manual SPK loading is unavailable in the interface; use the CLI independently to load and query it with a SHA-256	Ручная загрузка SPK в интерфейсе недоступна; загрузите и запросите файл отдельно в CLI с SHA-256
+	Manual SPK file	Ручной файл SPK
+	Expected SPK SHA-256	Ожидаемый SHA-256 SPK
+	SHA-256 confirms content identity, not the source's authority	SHA-256 подтверждает содержимое, но не авторитет источника
+	Verify and load SPK	Проверить и загрузить SPK
+	Verifying user-provided SPK in background	Фоновая проверка SPK пользователя
+	User-provided SPK loaded; SHA-256 confirms content, not source	SPK пользователя загружен; SHA-256 подтверждает содержимое, но не источник
+	Loaded kernels changed during verification; retry SPK loading	Во время проверки набор ядер изменился; повторите загрузку SPK
+	SPK load failed	Ошибка загрузки SPK
+	Manual SPK loading is unavailable on web	Ручная загрузка SPK в веб-версии недоступна
+	Use the manual SPK fields and expected SHA-256	Используйте поля ручного SPK и ожидаемый SHA-256
+	Verified SPK path	Проверенный путь SPK
+	The path may later point to changed content	Впоследствии путь может указывать на изменённые данные

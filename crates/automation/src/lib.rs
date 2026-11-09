@@ -5,12 +5,12 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use stkcraft_engine::Engine;
+use stkcraft_engine::{Engine, EngineError, ManualSpkLoad, PreparedManualSpk};
 use thiserror::Error;
 
 /// Longest request line accepted by the control channel (1 MiB).
@@ -82,6 +82,8 @@ pub fn start_in(engine: Arc<Mutex<Engine>>, port: u16, directory: Option<PathBuf
     let token_path = path.clone();
     let token_for_thread = token.clone();
     let clients = Arc::new(AtomicUsize::new(0));
+    // Limit independent large SPK verification jobs per control server.
+    let spk_busy = Arc::new(AtomicBool::new(false));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let active = clients.fetch_add(1, Ordering::SeqCst);
@@ -93,9 +95,10 @@ pub fn start_in(engine: Arc<Mutex<Engine>>, port: u16, directory: Option<PathBuf
             let engine_for_connection = Arc::clone(&engine);
             let token_for_connection = token_for_thread.clone();
             let clients_for_connection = Arc::clone(&clients);
+            let spk_busy_for_connection = Arc::clone(&spk_busy);
             let spawned = std::thread::Builder::new().name("stkcraft-control".to_string()).spawn(move || {
                 let _guard = ClientGuard(clients_for_connection);
-                let _ = handle(stream, &token_for_connection, &engine_for_connection);
+                let _ = handle(stream, &token_for_connection, &engine_for_connection, &spk_busy_for_connection);
             });
             if spawned.is_err() {
                 clients.fetch_sub(1, Ordering::SeqCst);
@@ -119,7 +122,7 @@ enum ReadOutcome {
     Eof,
 }
 
-fn handle(stream: TcpStream, token: &str, engine: &Arc<Mutex<Engine>>) -> std::io::Result<()> {
+fn handle(stream: TcpStream, token: &str, engine: &Arc<Mutex<Engine>>, spk_busy: &AtomicBool) -> std::io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
     let mut buf = Vec::new();
@@ -145,7 +148,7 @@ fn handle(stream: TcpStream, token: &str, engine: &Arc<Mutex<Engine>>) -> std::i
             Ok(text) if text.trim().is_empty() => continue,
             Ok(text) => match serde_json::from_str::<Value>(text) {
                 Ok(request) => {
-                    let response = dispatch(&request, token, engine);
+                    let response = dispatch(&request, token, engine, spk_busy);
                     writeln!(writer, "{response}")?;
                     writer.flush()?;
                 }
@@ -234,7 +237,25 @@ fn drain_to_newline<R: BufRead>(reader: &mut R) -> std::io::Result<bool> {
     }
 }
 
-fn dispatch(request: &Value, token: &str, engine: &Arc<Mutex<Engine>>) -> Value {
+struct SpkPreparationPermit<'a>(&'a AtomicBool);
+
+impl Drop for SpkPreparationPermit<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn dispatch(request: &Value, token: &str, engine: &Arc<Mutex<Engine>>, spk_busy: &AtomicBool) -> Value {
+    dispatch_with_spk_prepare(request, token, engine, spk_busy, ManualSpkLoad::prepare)
+}
+
+fn dispatch_with_spk_prepare(
+    request: &Value,
+    token: &str,
+    engine: &Arc<Mutex<Engine>>,
+    spk_busy: &AtomicBool,
+    prepare: impl FnOnce(ManualSpkLoad) -> Result<PreparedManualSpk, EngineError>,
+) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let given = request.get("token").and_then(Value::as_str).unwrap_or("");
     if given != token {
@@ -256,6 +277,43 @@ fn dispatch(request: &Value, token: &str, engine: &Arc<Mutex<Engine>>) -> Value 
             };
         }
         _ => {}
+    }
+    // Only the valid SHA-bearing forms can hash a full SPK. Preserve all other
+    // parameter validation in kernel.load, including the private-slot guard.
+    let maybe_spk =
+        if method == "kernel.load"
+            && params.get("__preparedManualSpk").is_none()
+            && matches!(params.get("expectedKind"), None | Some(Value::String(_)))
+            && params.get("expectedKind").is_none_or(|value| value.as_str() == Some("spk"))
+        {
+            params.get("path").and_then(Value::as_str).filter(|value| !value.is_empty()).zip(
+                params.get("sha256").and_then(Value::as_str).filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())),
+            )
+        } else {
+            None
+        };
+    if let Some((path, sha256)) = maybe_spk {
+        if spk_busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            return json!({"id": id, "ok": false, "error": {"code": "kernel_busy", "message": "another SPK load is being prepared; retry"}});
+        }
+        let _permit = SpkPreparationPermit(spk_busy);
+        let ticket = match engine.lock() {
+            Ok(guard) => guard.begin_manual_spk_load(Path::new(path), sha256),
+            Err(_) => return json!({"id": id, "ok": false, "error": {"code": "poisoned", "message": "engine lock poisoned"}}),
+        };
+        let result = ticket.and_then(prepare);
+        let prepared = match result {
+            Ok(prepared) => prepared,
+            Err(err) => return json!({"id": id, "ok": false, "error": {"code": "command_failed", "message": err.to_string()}}),
+        };
+        let mut guard = match engine.lock() {
+            Ok(guard) => guard,
+            Err(_) => return json!({"id": id, "ok": false, "error": {"code": "poisoned", "message": "engine lock poisoned"}}),
+        };
+        return match guard.finish_manual_spk_load(prepared) {
+            Ok(value) => json!({"id": id, "ok": true, "result": value}),
+            Err(err) => json!({"id": id, "ok": false, "error": {"code": "command_failed", "message": err.to_string()}}),
+        };
     }
     let mut guard = match engine.lock() {
         Ok(guard) => guard,
@@ -333,4 +391,163 @@ fn set_owner_only(path: &Path) -> std::io::Result<()> {
         std::fs::set_permissions(path, perms)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod background_spk_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use std::sync::mpsc;
+
+    const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+
+    fn fixture() -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("stkcraft-automation-spk-{}-{}", std::process::id(), TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("verified.kernel");
+        let mut bytes = vec![0u8; 9216];
+        bytes[..8].copy_from_slice(b"DAF/SPK ");
+        for (offset, value) in [(8, 2i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1041)] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for (offset, value) in [(1024, 0.0f64), (1032, 0.0), (1040, 1.0), (1048, -60.0), (1056, 60.0)] {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        for (index, value) in [0.0f64, 1.0, 2.0, -60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0, 60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0].iter().enumerate() {
+            let offset = 8192 + index * 8;
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn spk_preparation_releases_engine_lock_and_rejects_stale() {
+        let path = fixture();
+        let engine = Arc::new(Mutex::new(Engine::new()));
+        let engine_worker = Arc::clone(&engine);
+        let busy = Arc::new(AtomicBool::new(false));
+        let worker_busy = Arc::clone(&busy);
+        let request = json!({"id":7,"token":"t","method":"kernel.load","params":{"path":path,"sha256":HASH}});
+        let (started_tx, started_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            dispatch_with_spk_prepare(&request, "t", &engine_worker, &worker_busy, |ticket| {
+                started_tx.send(()).unwrap();
+                resume_rx.recv().unwrap();
+                ticket.prepare()
+            })
+        });
+        started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let text_path = path.parent().unwrap().join("other.tls");
+        std::fs::write(&text_path, "KPL/LSK\n\\begindata\nDELTET/DELTA_T_A = 32.184\n").unwrap();
+        {
+            let mut guard = engine.try_lock().expect("SPK preparation must not hold the engine lock");
+            guard.execute("kernel.load", &json!({"path":text_path})).unwrap();
+        }
+        resume_tx.send(()).unwrap();
+        let result = worker.join().unwrap();
+        assert_eq!(result["id"], 7);
+        assert_eq!(result["ok"], false);
+        assert!(result["error"]["message"].as_str().unwrap().contains("kernel set changed"));
+        assert_eq!(engine.lock().unwrap().kernel_generation(), 1);
+        assert!(!busy.load(Ordering::Acquire), "stale failure must release the permit");
+    }
+
+    #[test]
+    fn spk_response_and_invalid_requests_keep_command_semantics() {
+        let path = fixture();
+        let engine = Arc::new(Mutex::new(Engine::new()));
+        let busy = AtomicBool::new(false);
+        let request = |params: Value| json!({"id":42,"token":"t","method":"kernel.load","params":params});
+        for params in [
+            json!({"path":path}),
+            json!({"path":path,"sha256":HASH,"expectedKind":"non-spk"}),
+            json!({"path":path,"sha256":"invalid"}),
+            json!({"path":path,"sha256":HASH,"expectedKind":null}),
+            json!({"path":path,"sha256":HASH,"__preparedManualSpk":true}),
+        ] {
+            assert_eq!(dispatch(&request(params), "t", &engine, &busy)["ok"], false);
+            assert_eq!(engine.lock().unwrap().kernel_generation(), 0);
+        }
+        let response = dispatch(&request(json!({"path":path,"sha256":HASH,"expectedKind":"spk"})), "t", &engine, &busy);
+        assert_eq!(response["id"], 42);
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["result"]["kind"], "spk");
+        assert_eq!(response["result"]["sourceKind"], "user-supplied");
+        assert_eq!(engine.lock().unwrap().kernel_generation(), 1);
+    }
+
+    #[test]
+    fn control_socket_returns_ordered_load_and_list_responses() {
+        let path = fixture();
+        let engine = Arc::new(Mutex::new(Engine::new()));
+        let server = start_in(Arc::clone(&engine), 0, Some(path.parent().unwrap().to_path_buf())).unwrap();
+        let token = std::fs::read_to_string(&server.token_path).unwrap();
+        let mut socket = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let first = json!({"id": 1, "token": token, "method":"kernel.load", "params":{"path":path,"sha256":HASH}});
+        let second = json!({"id": 2, "token": token, "method":"kernel.list"});
+        writeln!(socket, "{first}\n{second}").unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let loaded: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(loaded["id"], 1);
+        assert_eq!(loaded["ok"], true);
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let listed: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(listed["id"], 2);
+        assert_eq!(listed["result"]["count"], 1);
+    }
+
+    #[test]
+    fn concurrent_spk_preparations_are_bounded_and_permit_is_released() {
+        let first = fixture();
+        let second = fixture();
+        let engine = Arc::new(Mutex::new(Engine::new()));
+        let busy = Arc::new(AtomicBool::new(false));
+        let worker_busy = Arc::clone(&busy);
+        let request = |path: &Path, sha: &str| json!({"id":1,"token":"t","method":"kernel.load","params":{"path":path,"sha256":sha}});
+        let worker_engine = Arc::clone(&engine);
+        let worker_request = request(&first, HASH);
+        let (start_tx, start_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            dispatch_with_spk_prepare(&worker_request, "t", &worker_engine, &worker_busy, |ticket| {
+                start_tx.send(()).unwrap();
+                resume_rx.recv().unwrap();
+                ticket.prepare()
+            })
+        });
+        start_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let competing_engine = Arc::clone(&engine);
+        let competing_busy = Arc::clone(&busy);
+        let competing_request = request(&second, HASH);
+        let (response_tx, response_rx) = mpsc::channel();
+        let competitor = std::thread::spawn(move || {
+            let _ = response_tx.send(dispatch(&competing_request, "t", &competing_engine, &competing_busy));
+        });
+        let immediate = response_rx.recv_timeout(std::time::Duration::from_secs(2));
+        resume_tx.send(()).unwrap();
+        assert_eq!(worker.join().unwrap()["ok"], true);
+        competitor.join().unwrap();
+        let busy_response = immediate.expect("busy response must not wait for preparation or the engine lock");
+        assert_eq!(busy_response["error"]["code"], "kernel_busy");
+        let invalid = dispatch(&request(&second, &"0".repeat(64)), "t", &engine, &busy);
+        assert_eq!(invalid["ok"], false);
+        let loaded = dispatch(&request(&second, HASH), "t", &engine, &busy);
+        assert_eq!(loaded["ok"], true);
+        assert_eq!(engine.lock().unwrap().kernel_generation(), 2);
+        let panic_engine = Arc::clone(&engine);
+        let panic_busy = Arc::clone(&busy);
+        let panic_request = request(&fixture(), HASH);
+        let panic_thread = std::thread::spawn(move || {
+            dispatch_with_spk_prepare(&panic_request, "t", &panic_engine, &panic_busy, |_| panic!("test unwinding releases the permit"))
+        });
+        assert!(panic_thread.join().is_err());
+        assert!(!busy.load(Ordering::Acquire));
+    }
 }
