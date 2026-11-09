@@ -2540,11 +2540,16 @@ fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Result<Value, E
     if !has_match {
         return Err(invalid_params(format!("no SPK segment for target {target} and center {center}")));
     }
-    let current_et = engine_tai(engine).0;
-    let default_start = if current_et >= coverage_start && current_et <= coverage_stop { current_et } else { coverage_start };
     let start_et = match params.get("startEt") {
         Some(value) => value.as_f64().ok_or_else(|| invalid_params("startEt: expected a finite number"))?,
-        None => default_start,
+        None if engine.scenario.is_some() => {
+            let current_et = stkcraft_ephem::spice::et_from_tai(engine_tai(engine))?;
+            if current_et < coverage_start || current_et > coverage_stop {
+                return Err(invalid_params("scenario epoch is outside SPK coverage; supply startEt explicitly"));
+            }
+            current_et
+        }
+        None => coverage_start,
     };
     let stop_et = match params.get("stopEt") {
         Some(value) => value.as_f64().ok_or_else(|| invalid_params("stopEt: expected a finite number"))?,
@@ -3868,8 +3873,8 @@ mod tests {
         let path = dir.join("trajectory.bsp");
         std::fs::write(&path, synthetic_spk()).unwrap();
         engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
-        assert!(engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0})).is_ok());
-        let defaults = engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0})).unwrap();
+        assert!(engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0})).unwrap_err().to_string().contains("outside SPK coverage"));
+        let defaults = engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "startEt": -60.0})).unwrap();
         assert_eq!(defaults.get("startEt").and_then(Value::as_f64), Some(-60.0));
         assert_eq!(defaults.get("stopEt").and_then(Value::as_f64), Some(60.0));
         assert_eq!(defaults.get("stepSeconds").and_then(Value::as_f64), Some(60.0));
@@ -3888,6 +3893,22 @@ mod tests {
 
         let mut empty = Engine::new();
         assert!(empty.execute("kernel.trajectory", &json!({"target": 42, "center": 0})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn kernel_trajectory_default_start_uses_the_scenario_epoch_in_spice_et() {
+        let mut engine = sample_engine();
+        let tai = stkcraft_time::tai_from_tdb(TaiSeconds(stkcraft_ephem::spice::J2000_TDB_OFFSET_SECONDS + 20.0)).unwrap();
+        engine.scenario.as_mut().unwrap().epoch = tai;
+        engine.minutes = 0.0;
+        let dir = temp_dir();
+        let path = dir.join("trajectory-time.bsp");
+        std::fs::write(&path, synthetic_spk()).unwrap();
+        engine.execute("kernel.load", &json!({"path": path.display().to_string()})).unwrap();
+        let trajectory = engine.execute("kernel.trajectory", &json!({"target": 42, "center": 0, "stepSeconds": 10.0})).unwrap();
+        let start = trajectory.get("startEt").and_then(Value::as_f64).unwrap();
+        assert!((start - 20.0).abs() < 1e-6, "expected ET 20, got {start}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

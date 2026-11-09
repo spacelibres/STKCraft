@@ -275,6 +275,11 @@
     "summary": "`stkcraft-cli mcp` exposes STKCraft's command registry as an MCP (Model Context Protocol) server so an agent can"
   },
   {
+    "title": "Multi-body visualization and standards: implementation plan",
+    "path": "docs/en/multibody-visualization-plan.md",
+    "summary": "> 2026-11-09 · Consistent with the [project plan](project-plan.md): unify data and time before extending views."
+  },
+  {
     "title": "Parity checklist: Ansys STK 13.1.0 menu/command catalog",
     "path": "docs/en/parity-checklist.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
@@ -373,6 +378,11 @@
     "title": "STKCraft MCP server",
     "path": "docs/mcp.md",
     "summary": "`stkcraft-cli mcp` 把 STKCraft 的命令注册表暴露为 MCP（Model Context Protocol）server，让 Agent 在一次会话里建场景、传播轨道、算访问、出报告、截图核对。本文是 V0.1.0 设计基线，不是已实现代码；行为、schema 与上限都是 `target`。控制通道见 [control-protocol.md](control-proto"
+  },
+  {
+    "title": "多天体视图与标准：实施计划",
+    "path": "docs/multibody-visualization-plan.md",
+    "summary": "> 2026-11-09 · 与 [全局规划](project-plan.md)一致，先统一数据和时标，再扩展视图。"
   },
   {
     "title": "Parity checklist: Ansys STK 13.1.0 菜单/命令目录",

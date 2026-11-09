@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.37] - 2026-11-09
+
+### Changes
+
+- Convert the scenario TAI time to J2000 TDB seconds for the default SPK trajectory start. Report a scenario outside kernel coverage instead of silently substituting the coverage start.
+- Record the respective roles of NAIF, CCSDS, IERS and SI, and the remaining implementation and acceptance order for actual trajectories, multi-body 2D, parameters and units.
+
+### Validation
+
+- A synthetic SPK near J2000 reproduces the previously incorrect default start and verifies the corrected scenario epoch; check out-of-coverage and explicit starts and run the CLI trajectory test.
+
+### Limitations
+
+- Actual natural-satellite trajectories, multi-body 2D and source verification of all body parameters remain unfinished. This change does not newly certify TDB conversion accuracy.
+
 ## [0.1.36] - 2026-11-09
 
 ### Changes

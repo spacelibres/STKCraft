@@ -1,0 +1,19 @@
+# Multi-body visualization and standards: implementation plan
+
+> 2026-11-09 · Consistent with the [project plan](project-plan.md): unify data and time before extending views.
+
+## Data and standards boundaries
+
+- [NAIF SPK](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/spk.html) supplies ephemeris states for an epoch, target, center and reference frame; [PCK](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/pck.html) can supply reference shapes, orientation and some physical constants. Kernel files, versions, coverage, hashes and models must be traceable. A catalog name does not imply available states or parameters.
+- [CCSDS 502.0-B-3](https://ccsds.org/Pubs/502x0b3e1.pdf) specifies orbit exchange centers, frames, time systems, units and messages; it is not a complete planetary constants catalog. Reference frames and Earth orientation follow applicable [IERS conventions](https://www.iers.org/iers/en/dataproducts/conventions/conventions). Units are based on [SI](https://www.bipm.org/en/measurement-units); the internal contract is km, km/s, s, rad and TAI, with explicit conversions at input/output boundaries.
+- Check built-in `BodyId`, `BodyCatalog` and kernel parameters individually, removing duplicates and values without demonstrable provenance. Parameters need source, version, units, validity and uncertainty where supplied. Unavailable or unverified parameters must not be used for mission calculations.
+
+## Implementation order
+
+1. **Time and kernel states.** Convert scenario TAI to SPICE J2000 TDB seconds for trajectory queries; report insufficient coverage. Add independent reference tests for cross-kernel state chains, time conversion, coverage, precedence, cache invalidation and external file integrity.
+2. **Actual trajectories.** Sample SPK target states relative to their dynamical hosts through the same engine state service and epoch. Sampling windows require traceable justification and bounded cost. Show interval and source; split gaps without connecting unavailable data or inventing closed orbits from single positions.
+3. **2D views.** A host-centered orbital-plane projection consumes the same states and trajectories as 3D. Retain surface maps separately only where body-fixed frames, reference ellipsoids and appropriate imagery are available. Identify object, origin, time, frame and units; report unavailable data without reusing Earth maps or coordinates.
+4. **Parameters and units.** Read external PCK and other sourced data and verify constants; unify internal quantity types and display units across UI, commands, reports, project files and CCSDS boundaries. Validate constants and conversions against authoritative data and independent vectors, not appearance alone.
+5. **Interaction and acceptance.** The 3D canvas starts without embedded side or bottom panels; windows open from toolbar, menu and commands and can move, resize and close. Verify empty scenarios, missing and loaded kernels, coverage boundaries, native/WASM and languages. Every completed small iteration gets a version increment, truthful validation record and versioned executable.
+
+Apart from the committed time-query and floating-window fixes, these items are pending and do not imply completed trajectories, multi-body 2D, all parameters or cross-platform language coverage.
