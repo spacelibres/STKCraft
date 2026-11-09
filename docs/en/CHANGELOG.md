@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.30] - 2026-11-09
+
+### Changes
+
+- Suppress a planet's heliocentric path in its local view and adaptively subdivide planetary tracks by projected error; report missing samples and exhausted refinement budgets.
+- Remove unsourced circular natural-satellite and dwarf-planet orbits and 22 invented surface textures; report unavailable data unless a reliable ephemeris is loaded. Restrict JPL planetary fits to 1800–2050.
+
+### Validation
+
+- Regression tests cover the local Saturn view, trajectory subdivision and gaps, unavailable ephemerides, texture resources and fit validity; full `cargo xtask ci` and a versioned local build.
+
+### Limitations
+
+- Analytic planet positions remain low-accuracy approximations; Earth–Moon barycenter versus geocenter and actual errors remain independently unverified. Real satellite trajectories require the corresponding SPK. Sample TLEs, catalog parameters and other illustrative displays still require audit.
+
 ## [0.1.29] - 2026-11-09
 
 ### Changes

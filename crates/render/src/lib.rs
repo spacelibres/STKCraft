@@ -27,7 +27,7 @@ pub enum RenderError {
     Size,
 }
 
-pub use stkcraft_ephem::catalog::{BODIES, BodyCatalog, BodySpec, OrbitApprox};
+pub use stkcraft_ephem::catalog::{BODIES, BodyCatalog, BodySpec};
 
 /// Display-only style for a catalog body. Physical data comes from the ephem catalogue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,29 +46,29 @@ pub const BODY_STYLES: &[(&str, BodyStyle)] = &[
     ("saturn", BodyStyle { texture: Some("saturn.jpg"), color: [220, 200, 150] }),
     ("uranus", BodyStyle { texture: Some("uranus.jpg"), color: [170, 220, 225] }),
     ("neptune", BodyStyle { texture: Some("neptune.jpg"), color: [90, 130, 220] }),
-    ("pluto", BodyStyle { texture: Some("pluto.jpg"), color: [190, 170, 150] }),
+    ("pluto", BodyStyle { texture: None, color: [190, 170, 150] }),
     ("moon", BodyStyle { texture: Some("moon.jpg"), color: [190, 190, 198] }),
-    ("phobos", BodyStyle { texture: Some("phobos.jpg"), color: [145, 130, 120] }),
-    ("deimos", BodyStyle { texture: Some("deimos.jpg"), color: [155, 140, 125] }),
-    ("io", BodyStyle { texture: Some("io.jpg"), color: [230, 210, 120] }),
-    ("europa", BodyStyle { texture: Some("europa.jpg"), color: [210, 200, 180] }),
-    ("ganymede", BodyStyle { texture: Some("ganymede.jpg"), color: [170, 160, 150] }),
-    ("callisto", BodyStyle { texture: Some("callisto.jpg"), color: [120, 110, 105] }),
-    ("mimas", BodyStyle { texture: Some("mimas.jpg"), color: [200, 200, 195] }),
-    ("enceladus", BodyStyle { texture: Some("enceladus.jpg"), color: [230, 230, 225] }),
-    ("tethys", BodyStyle { texture: Some("tethys.jpg"), color: [200, 200, 195] }),
-    ("dione", BodyStyle { texture: Some("dione.jpg"), color: [190, 190, 185] }),
-    ("rhea", BodyStyle { texture: Some("rhea.jpg"), color: [180, 180, 175] }),
-    ("titan", BodyStyle { texture: Some("titan.jpg"), color: [220, 160, 70] }),
-    ("hyperion", BodyStyle { texture: Some("hyperion.jpg"), color: [170, 160, 145] }),
-    ("iapetus", BodyStyle { texture: Some("iapetus.jpg"), color: [150, 140, 125] }),
-    ("miranda", BodyStyle { texture: Some("miranda.jpg"), color: [170, 175, 180] }),
-    ("ariel", BodyStyle { texture: Some("ariel.jpg"), color: [180, 185, 190] }),
-    ("umbriel", BodyStyle { texture: Some("umbriel.jpg"), color: [130, 135, 140] }),
-    ("titania", BodyStyle { texture: Some("titania.jpg"), color: [160, 160, 165] }),
-    ("oberon", BodyStyle { texture: Some("oberon.jpg"), color: [145, 140, 140] }),
-    ("triton", BodyStyle { texture: Some("triton.jpg"), color: [190, 200, 210] }),
-    ("charon", BodyStyle { texture: Some("charon.jpg"), color: [170, 165, 160] }),
+    ("phobos", BodyStyle { texture: None, color: [145, 130, 120] }),
+    ("deimos", BodyStyle { texture: None, color: [155, 140, 125] }),
+    ("io", BodyStyle { texture: None, color: [230, 210, 120] }),
+    ("europa", BodyStyle { texture: None, color: [210, 200, 180] }),
+    ("ganymede", BodyStyle { texture: None, color: [170, 160, 150] }),
+    ("callisto", BodyStyle { texture: None, color: [120, 110, 105] }),
+    ("mimas", BodyStyle { texture: None, color: [200, 200, 195] }),
+    ("enceladus", BodyStyle { texture: None, color: [230, 230, 225] }),
+    ("tethys", BodyStyle { texture: None, color: [200, 200, 195] }),
+    ("dione", BodyStyle { texture: None, color: [190, 190, 185] }),
+    ("rhea", BodyStyle { texture: None, color: [180, 180, 175] }),
+    ("titan", BodyStyle { texture: None, color: [220, 160, 70] }),
+    ("hyperion", BodyStyle { texture: None, color: [170, 160, 145] }),
+    ("iapetus", BodyStyle { texture: None, color: [150, 140, 125] }),
+    ("miranda", BodyStyle { texture: None, color: [170, 175, 180] }),
+    ("ariel", BodyStyle { texture: None, color: [180, 185, 190] }),
+    ("umbriel", BodyStyle { texture: None, color: [130, 135, 140] }),
+    ("titania", BodyStyle { texture: None, color: [160, 160, 165] }),
+    ("oberon", BodyStyle { texture: None, color: [145, 140, 140] }),
+    ("triton", BodyStyle { texture: None, color: [190, 200, 210] }),
+    ("charon", BodyStyle { texture: None, color: [170, 165, 160] }),
     ("amalthea", BodyStyle { texture: None, color: [170, 166, 158] }),
     ("himalia", BodyStyle { texture: None, color: [170, 166, 158] }),
     ("elara", BodyStyle { texture: None, color: [170, 166, 158] }),
@@ -1590,7 +1590,14 @@ mod tests {
     }
 
     #[test]
-    fn body_catalog_and_approximate_orbits() {
+    fn unverified_procedural_body_images_are_not_used() {
+        for id in ["pluto", "phobos", "deimos", "io", "europa", "titan", "triton", "charon"] {
+            assert_eq!(body_style(id).unwrap().texture, None, "{id} must not use an invented surface map");
+        }
+    }
+
+    #[test]
+    fn body_catalog_and_available_ephemerides() {
         let planets = BodyCatalog::planets().count();
         assert_eq!(planets, 8, "eight major planets; Pluto is a dwarf planet");
         assert!(BodyCatalog::dwarf_planets().any(|body| body.id == "pluto"));
@@ -1605,9 +1612,7 @@ mod tests {
         assert!((350_000.0..410_000.0).contains(&moon));
         let jupiter = stkcraft_ephem::universe::position("jupiter", t).unwrap().position_km.norm() / 149_597_870.7;
         assert!((3.8..6.5).contains(&jupiter));
-        let phobos = stkcraft_ephem::universe::position("phobos", t).unwrap().position_km.norm()
-            - stkcraft_ephem::universe::position("mars", t).unwrap().position_km.norm();
-        assert!(phobos.abs() < 30_000.0);
+        assert!(stkcraft_ephem::universe::position("phobos", t).is_err());
         assert_eq!(CentralBody::from_id("jupiter"), Some(CentralBody::Jupiter));
     }
 
@@ -1625,7 +1630,7 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), BodyCatalog::all().len(), "catalog ids must be unique");
         let major = BodyCatalog::get("amalthea").unwrap();
-        assert_eq!(major.ephemeris_status(), "approximate");
+        assert_eq!(major.ephemeris_status(), "unavailable");
         let unknown = BodyCatalog::get("leda").unwrap();
         assert_eq!(unknown.ephemeris_status(), "unavailable");
         assert_eq!(BodyCatalog::get("earth").unwrap().ephemeris_status(), "analytic");
@@ -1646,7 +1651,7 @@ mod tests {
             assert!(style.color.iter().any(|channel| *channel > 0));
         }
         assert_eq!(body_style("earth").map(|style| style.color), Some([70, 120, 190]));
-        assert_eq!(body_style("titan").and_then(|style| style.texture), Some("titan.jpg"));
+        assert_eq!(body_style("titan").and_then(|style| style.texture), None);
         assert_eq!(body_style("styx").and_then(|style| style.texture), None);
         assert!(body_style("not-a-body").is_none());
     }

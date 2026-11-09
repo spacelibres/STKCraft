@@ -12,7 +12,7 @@ pub mod spice;
 pub mod universe;
 
 pub use bodies::{BodyError, BodyFrame, BodyId, BodyState, FramePath};
-pub use catalog::{BODIES, BodyCatalog, BodySpec, OrbitApprox};
+pub use catalog::{BODIES, BodyCatalog, BodySpec};
 pub use origin::{GlobalOrigin, Origin, body_state};
 pub use spice::{KernelGraph, MAX_GRAPH_DEPTH, SpkSet, spk_body_state};
 
@@ -165,6 +165,13 @@ fn planet_elements(body: Body) -> Option<([f64; 6], [f64; 6])> {
 }
 
 fn heliocentric_ecliptic(body: Body, tc: f64) -> Result<Vec3, EphemError> {
+    // JPL's table 1 is fitted for 1800 through 2050; extrapolating it silently
+    // would present unsupported planetary positions as scientific data.
+    const START: f64 = -1.999_958_932_238_193;
+    const END_EXCLUSIVE: f64 = 0.509_993_155_373_032_1;
+    if !(START..END_EXCLUSIVE).contains(&tc) {
+        return Err(EphemError::OutOfRange);
+    }
     let (base, rate) = planet_elements(body).ok_or(EphemError::NotAvailable(body))?;
     let a = base[0] + rate[0] * tc;
     let e = (base[1] + rate[1] * tc).clamp(0.0, 0.999);
@@ -278,5 +285,15 @@ mod tests {
         assert!(matches!(body_position_icrf(Body::Sun, TaiSeconds(f64::NAN)), Err(EphemError::OutOfRange)));
         assert!(matches!(body_position_icrf(Body::Moon, TaiSeconds(f64::INFINITY)), Err(EphemError::OutOfRange)));
         assert!(matches!(body_position_icrf(Body::Mars, TaiSeconds(1.0e18)), Err(EphemError::OutOfRange)));
+    }
+
+    #[test]
+    fn jpl_planetary_fit_is_not_extrapolated_outside_its_published_interval() {
+        for tc in [-2.0, 0.51, f64::NAN] {
+            assert!(matches!(heliocentric_ecliptic(Body::Saturn, tc), Err(EphemError::OutOfRange)));
+        }
+        for tc in [-1.999_958_932_238_193, 0.0, 0.509_993_155_373_032] {
+            assert!(heliocentric_ecliptic(Body::Saturn, tc).is_ok());
+        }
     }
 }

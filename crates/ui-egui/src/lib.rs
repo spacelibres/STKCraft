@@ -569,7 +569,7 @@ fn solar_system_rows() -> Vec<(CentralBody, usize, Option<String>)> {
 }
 
 fn body_spec_text(language: Language, spec: &stkcraft_render::BodySpec) -> String {
-    if spec.orbit.is_some() || spec.id == "pluto" { format!("{} ({})", spec.name, language.t("approx")) } else { spec.name.to_string() }
+    if spec.ephemeris_status() == "unavailable" { format!("{} ({})", spec.name, language.t("unavailable")) } else { spec.name.to_string() }
 }
 
 fn body_option_text(language: Language, body: CentralBody) -> String {
@@ -1400,13 +1400,13 @@ impl StkApp {
         self.camera.reset();
     }
 
-    /// Human label for a body, marking approximate only when no SPICE state is available.
+    /// Human label for a body, reporting missing ephemeris when no SPICE state is available.
     fn body_label(&self, body: CentralBody) -> String {
         let Some(spec) = BodyCatalog::get(body.body_id()) else { return body.as_str().to_string() };
         if self.spice_positions.contains_key(spec.id) {
             spec.name.to_string()
-        } else if spec.orbit.is_some() || spec.id == "pluto" {
-            format!("{} ({})", spec.name, self.language.t("approx"))
+        } else if spec.ephemeris_status() == "unavailable" {
+            format!("{} ({})", spec.name, self.language.t("unavailable"))
         } else {
             spec.name.to_string()
         }

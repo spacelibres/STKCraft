@@ -18,6 +18,96 @@ const PLANET_PERIODS: &[(&str, f64)] = &[
 
 pub const MAX_VERTICES: usize = 1_500_000;
 pub(super) const SATURN_RING_OUTER_KM: f64 = 136_780.0;
+const ORBIT_PIXEL_TOLERANCE: f64 = 0.6;
+const ORBIT_SAMPLE_LIMIT: usize = 8192;
+const ORBIT_MAX_DEPTH: u8 = 12;
+
+#[derive(Clone, Copy)]
+struct OrbitSegment {
+    start: f64,
+    end: f64,
+    first: Vec3,
+    last: Vec3,
+    depth: u8,
+}
+
+fn project_unclipped(view: &CameraView, point: Vec3) -> Option<(f64, f64)> {
+    let relative = point - view.eye;
+    let depth = relative.dot(view.forward);
+    if !super::camera::finite(relative) || !depth.is_finite() || depth <= view.near {
+        return None;
+    }
+    let scale = f64::from(view.height) * 0.5 / (depth * view.tan_half_fov);
+    let x = f64::from(view.width) * 0.5 + relative.dot(view.right) * scale;
+    let y = f64::from(view.height) * 0.5 - relative.dot(view.up) * scale;
+    if x.is_finite() && y.is_finite() { Some((x, y)) } else { None }
+}
+
+fn projected_chord_error(view: &CameraView, first: Vec3, middle: Vec3, last: Vec3) -> Option<f64> {
+    let (ax, ay) = project_unclipped(view, first)?;
+    let (mx, my) = project_unclipped(view, middle)?;
+    let (bx, by) = project_unclipped(view, last)?;
+    let (dx, dy) = (bx - ax, by - ay);
+    let length2 = dx * dx + dy * dy;
+    let t = if length2 > 1e-20 { (((mx - ax) * dx + (my - ay) * dy) / length2).clamp(0.0, 1.0) } else { 0.0 };
+    Some((mx - ax - t * dx).hypot(my - ay - t * dy))
+}
+
+/// Refine only real sampled states. Missing data or an exhausted budget creates a gap,
+/// never a straight line joining states across the unknown interval.
+fn adaptive_trajectory(view: &CameraView, start: f64, end: f64, sample: &dyn Fn(f64) -> Option<Vec3>) -> (Vec<OrbitSegment>, bool) {
+    const INITIAL: usize = 48;
+    let mut output = Vec::new();
+    let mut budget = ORBIT_SAMPLE_LIMIT;
+    let mut incomplete = false;
+    let mut first = sample(start);
+    budget -= 1;
+    for index in 0..INITIAL {
+        let a = start + (end - start) * index as f64 / INITIAL as f64;
+        let b = start + (end - start) * (index + 1) as f64 / INITIAL as f64;
+        if budget == 0 {
+            incomplete = true;
+            break;
+        }
+        let last = sample(b);
+        budget -= 1;
+        if let (Some(first_point), Some(last_point)) = (first, last) {
+            let mut stack = vec![OrbitSegment { start: a, end: b, first: first_point, last: last_point, depth: 0 }];
+            while let Some(segment) = stack.pop() {
+                if budget == 0 {
+                    incomplete = true;
+                    break;
+                }
+                let middle_time = (segment.start + segment.end) * 0.5;
+                let Some(middle) = sample(middle_time) else {
+                    budget -= 1;
+                    incomplete = true;
+                    continue;
+                };
+                budget -= 1;
+                let first_screen = project_unclipped(view, segment.first);
+                let middle_screen = project_unclipped(view, middle);
+                let last_screen = project_unclipped(view, segment.last);
+                if first_screen.is_none() && middle_screen.is_none() && last_screen.is_none() {
+                    continue;
+                }
+                let error = projected_chord_error(view, segment.first, middle, segment.last);
+                if error.is_some_and(|value| value <= ORBIT_PIXEL_TOLERANCE) {
+                    output.push(segment);
+                } else if segment.depth < ORBIT_MAX_DEPTH {
+                    stack.push(OrbitSegment { start: middle_time, end: segment.end, first: middle, last: segment.last, depth: segment.depth + 1 });
+                    stack.push(OrbitSegment { start: segment.start, end: middle_time, first: segment.first, last: middle, depth: segment.depth + 1 });
+                } else {
+                    incomplete = true;
+                }
+            }
+        } else {
+            incomplete = true;
+        }
+        first = last;
+    }
+    (output, incomplete)
+}
 #[derive(Clone, Debug, Default)]
 pub struct Vertex {
     pub clip: [f32; 4],
@@ -153,8 +243,6 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
                 frame.notes.insert(0, format!("{}: attitude unavailable; surface orientation is not shown", body.name));
             } else if body.id == camera.target && crate::body_style(body.id).is_none_or(|style| style.texture.is_none()) {
                 frame.notes.push(format!("{}: surface texture unavailable", body.name));
-            } else if body.id == camera.target && illustrative_surface(body.id) {
-                frame.notes.push(format!("{}: illustrative surface, not observed imagery", body.name));
             }
             if body.id == camera.target && body.body_to_icrf.is_some() && pixel_radius > 55.0 {
                 graticule(body, &view, &mut strokes, segments);
@@ -189,7 +277,7 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             }
             frame.anchors.push(Anchor {
                 id: body.id.into(),
-                label: format!("{}{}", body.name, if body.quality == StateQuality::Approximate { " ~" } else { "" }),
+                label: body.name.to_string(),
                 x,
                 y,
                 color: body.color,
@@ -208,9 +296,7 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         let Some(spec) = crate::BodyCatalog::get(body.id) else {
             continue;
         };
-        let Some(period_days) =
-            spec.orbit.map(|orbit| orbit.period_days).or_else(|| PLANET_PERIODS.iter().find(|(id, _)| *id == body.id).map(|(_, period)| *period))
-        else {
+        let Some(period_days) = PLANET_PERIODS.iter().find(|(id, _)| *id == body.id).map(|(_, period)| *period) else {
             continue;
         };
         let Some(parent_id) = body.parent else {
@@ -219,8 +305,8 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         let Some(parent) = world.body(parent_id) else {
             continue;
         };
-        // Catalogue circles are schematic tracks, never used as mission ephemerides.
-        if !matches!(camera.target.as_str(), "solar-system" | "sun") && camera.target != parent_id && camera.target != body.id {
+        // A parent-scale orbit does not belong in a local view focused on the child.
+        if !matches!(camera.target.as_str(), "solar-system" | "sun") && camera.target != parent_id {
             continue;
         }
         if body.quality == StateQuality::Kernel {
@@ -230,17 +316,20 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             frame.notes.insert(0, format!("{}: kernel orbit preview unavailable", body.name));
             continue;
         }
-        let mut previous = None;
-        for i in 0..=180 {
-            let t = stkcraft_time::TaiSeconds(world.time.0 + period_days * 86400.0 * f64::from(i) / 180.0);
-            if let (Ok(state), Ok(host)) = (stkcraft_ephem::universe::position(body.id, t), stkcraft_ephem::universe::position(parent_id, t)) {
-                let position = state.position_km - host.position_km + parent.position;
-                if let Some(last) = previous {
-                    let orbit_color = if spec.is_planet() { body.color } else { [53, 78, 99] };
-                    line(&mut strokes, &view, last, position, orbit_color, 1.0);
-                }
-                previous = Some(position);
-            }
+        let sample = |fraction: f64| {
+            let t = stkcraft_time::TaiSeconds(world.time.0 + period_days * 86400.0 * fraction);
+            let state = stkcraft_ephem::universe::position(body.id, t).ok()?;
+            let host = stkcraft_ephem::universe::position(parent_id, t).ok()?;
+            let position = state.position_km - host.position_km + parent.position;
+            super::camera::finite(position).then_some(position)
+        };
+        let (segments, incomplete) = adaptive_trajectory(&view, 0.0, 1.0, &sample);
+        for segment in segments {
+            let orbit_color = if spec.is_planet() { body.color } else { [53, 78, 99] };
+            line(&mut strokes, &view, segment.first, segment.last, orbit_color, 1.0);
+        }
+        if incomplete {
+            frame.notes.push(format!("{}: orbit preview incomplete (data or refinement limit)", body.name));
         }
     }
     for path in &world.paths {
@@ -297,34 +386,6 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
     Ok(frame)
 }
 
-// These project-generated crater patterns are visual placeholders, not measured surfaces.
-fn illustrative_surface(id: &str) -> bool {
-    matches!(
-        id,
-        "pluto"
-            | "phobos"
-            | "deimos"
-            | "io"
-            | "europa"
-            | "ganymede"
-            | "callisto"
-            | "mimas"
-            | "enceladus"
-            | "tethys"
-            | "dione"
-            | "rhea"
-            | "titan"
-            | "hyperion"
-            | "iapetus"
-            | "miranda"
-            | "ariel"
-            | "umbriel"
-            | "titania"
-            | "oberon"
-            | "triton"
-            | "charon"
-    )
-}
 fn place_labels(frame: &mut PreparedFrame, width: u32, height: u32, selected: Option<&str>) {
     let mut scene = crate::Scene::default();
     for anchor in frame.anchors.iter().filter(|a| a.label_visible) {
@@ -716,6 +777,46 @@ mod tests {
         }
     }
     #[test]
+    fn local_saturn_view_does_not_draw_saturns_heliocentric_orbit() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        world.objects.clear();
+        world.paths.clear();
+        let mut camera = Camera3d::default();
+        camera.focus("saturn", &world).unwrap();
+        camera.distance_km = 30_000_000.0;
+        let frame = prepare(&world, &camera, 1200, 800, None).unwrap();
+        let orbit_color = color(world.body("saturn").unwrap().color, 1.0);
+        let gold_track = frame
+            .batches
+            .iter()
+            .filter(|batch| batch.texture.is_none())
+            .flat_map(|batch| &batch.vertices)
+            .filter(|vertex| vertex.color == orbit_color)
+            .count();
+        assert_eq!(gold_track, 48, "only Saturn's 16-triangle marker may use this color in a local view");
+    }
+    #[test]
+    fn projected_orbit_tessellation_meets_pixel_tolerance_and_does_not_bridge_missing_data() {
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let view = Camera3d::default().view(&world, 1200, 800).unwrap();
+        let radius = view.distance * view.tan_half_fov * 1.5;
+        let sample = |t: f64| {
+            if (1.0..1.4).contains(&t) {
+                return None;
+            }
+            Some(view.target + view.right * (radius * t.cos()) + view.up * (radius * t.sin()))
+        };
+        let (segments, exhausted) = adaptive_trajectory(&view, 0.0, std::f64::consts::TAU, &sample);
+        assert!(exhausted, "missing data must be reported");
+        assert!(!segments.is_empty());
+        for segment in segments {
+            assert!(segment.end <= 1.0 || segment.start >= 1.4, "segment crosses unavailable interval");
+            let middle = sample((segment.start + segment.end) * 0.5).unwrap();
+            let error = projected_chord_error(&view, segment.first, middle, segment.last).unwrap();
+            assert!(error <= 0.6, "screen-space error {error} pixels");
+        }
+    }
+    #[test]
     fn saturn_rings_follow_the_equatorial_plane_and_documented_radii() {
         let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let saturn = world.body("saturn").unwrap();
@@ -770,7 +871,8 @@ mod tests {
     }
     #[test]
     fn unknown_attitude_never_implies_a_surface_orientation() {
-        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let options = SceneOptions::new().with_body_position("titan", Vec3::new(1.0e8, 2.0e8, 0.0));
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &options).unwrap();
         let mut camera = Camera3d::default();
         camera.focus("titan", &world).unwrap();
         let frame = prepare(&world, &camera, 800, 600, None).unwrap();
@@ -779,7 +881,8 @@ mod tests {
     }
     #[test]
     fn asymmetric_body_without_attitude_is_not_drawn_with_a_guessed_rotation() {
-        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let options = SceneOptions::new().with_body_position("titan", Vec3::new(1.0e8, 2.0e8, 0.0));
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &options).unwrap();
         let titan = world.bodies.iter_mut().find(|body| body.id == "titan").unwrap();
         assert!(titan.body_to_icrf.is_none());
         titan.radii.z *= 0.8;
@@ -822,13 +925,14 @@ mod tests {
         }
     }
     #[test]
-    fn illustrative_surfaces_are_identified_in_the_view() {
-        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+    fn missing_surface_textures_are_identified_in_the_view() {
+        let options = SceneOptions::new().with_body_position("pluto", Vec3::new(1.0e8, 2.0e8, 0.0));
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &options).unwrap();
+        world.bodies.iter_mut().find(|body| body.id == "pluto").unwrap().body_to_icrf = Some(stkcraft_math::Mat3::IDENTITY);
         let mut camera = Camera3d::default();
         camera.focus("pluto", &world).unwrap();
         let frame = prepare(&world, &camera, 800, 600, None).unwrap();
-        assert!(frame.notes.iter().any(|note| note.contains("illustrative surface")));
-        assert!(!illustrative_surface("earth"));
+        assert!(frame.notes.iter().any(|note| note.contains("surface texture unavailable")));
     }
     #[test]
     fn galactic_overview_has_no_sky_and_uses_solar_colour() {

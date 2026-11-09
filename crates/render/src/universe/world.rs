@@ -237,7 +237,7 @@ impl WorldSnapshot {
         }
         add_sensor_paths(&mut result, scenario);
         if options.body_positions.is_empty() {
-            result.notes.push("Analytic ephemerides; approximate natural-satellite orbits are labelled ~".into());
+            result.notes.push("Analytic ephemerides; bodies without sourced states are unavailable".into());
         }
         Ok(result)
     }

@@ -73,7 +73,8 @@ mod tests {
     use crate::SceneOptions;
     #[test]
     fn body_fixed_camera_rejects_missing_attitude_and_structural_focus() {
-        let world = scenario_snapshot(&stkcraft_scenario::Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let options = SceneOptions::new().with_body_position("titan", stkcraft_math::Vec3::new(1.0e8, 2.0e8, 0.0));
+        let world = scenario_snapshot(&stkcraft_scenario::Scenario::sample(), 0.0, &options).unwrap();
         let mut camera = Camera3d::default();
         camera.focus("titan", &world).unwrap();
         let original = camera.reference;
@@ -115,13 +116,9 @@ mod tests {
                 Some(tracking),
             )
             .unwrap();
+        let titan_position = Vec3::new(1.0e8, 2.0e8, 0.0);
         let hosts = |body, minutes| {
-            if body == BodyId::Titan {
-                let tai = stkcraft_time::TaiSeconds(scenario.epoch.0 + minutes * 60.0);
-                Ok(stkcraft_ephem::universe::position("titan", tai).unwrap().position_km)
-            } else {
-                scenario.body_origin_icrf(body, minutes)
-            }
+            if body == BodyId::Titan { Ok(titan_position) } else { scenario.body_origin_icrf(body, minutes) }
         };
         let objects = |name: &str, frame, minutes| {
             if name == "TitanSat" {
@@ -136,7 +133,8 @@ mod tests {
                 scenario.object_state(name, frame, minutes)
             }
         };
-        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &objects, &hosts).unwrap();
+        let options = SceneOptions::new().with_body_position("titan", titan_position);
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &options, &objects, &hosts).unwrap();
         assert!(!world.paths.iter().any(|path| path.color == fixed));
         assert!(world.notes.iter().any(|note| note.contains("Fixed") && note.contains("attitude unavailable")));
         assert!(world.paths.iter().any(|path| path.color == tracking));
@@ -273,11 +271,12 @@ mod tests {
     fn all_focus_presets_use_the_same_camera_and_physical_hierarchy() {
         let snapshot = scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
-        for id in ["milky-way", "solar-system", "sun", "earth", "moon", "jupiter", "titan"] {
+        for id in ["milky-way", "solar-system", "sun", "earth", "moon", "jupiter"] {
             camera.focus(id, &snapshot).unwrap();
             assert_eq!(camera.target, id);
             assert!(camera.distance_km.is_finite() && camera.distance_km > 0.0);
         }
+        assert!(camera.focus("titan", &snapshot).is_err());
         assert!(camera.focus("missing", &snapshot).is_err());
     }
 
