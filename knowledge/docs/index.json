@@ -550,6 +550,11 @@
     "summary": "**Goal:** Resolve selected kernel states consistently across analysis and display without silently switching sources."
   },
   {
+    "title": "Remove obsolete software 3D implementation",
+    "path": "docs/superpowers/plans/2026-11-09-remove-legacy-3d.md",
+    "summary": "**Goal:** Complete the next G05/G07 and P2 cleanup identified in the foundation audit: remove the independent software 3D renderer after the map and 3D consumers have migrated."
+  },
+  {
     "title": "Version and documentation governance implementation plan",
     "path": "docs/superpowers/plans/2026-11-09-version-governance.md",
     "summary": "> **For agentic workers:** Use executing-plans to implement these tasks in order. The owner approved foundation unification before feature expansion on 2026-11-09."

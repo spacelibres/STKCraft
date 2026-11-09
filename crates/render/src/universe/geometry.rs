@@ -3,6 +3,19 @@ use super::world::GALAXY_RADIUS;
 use super::{AnchorKind, Camera3d, CameraView, StateQuality, UniverseError, WorldBody, WorldSnapshot};
 use stkcraft_math::Vec3;
 
+// Rounded sidereal periods (days), used only to choose the preview track sampling window.
+// Source: JPL Solar System Dynamics, https://ssd.jpl.nasa.gov/planets/phys_par.html.
+const PLANET_PERIODS: &[(&str, f64)] = &[
+    ("mercury", 87.969),
+    ("venus", 224.701),
+    ("earth", 365.256),
+    ("mars", 686.980),
+    ("jupiter", 4332.589),
+    ("saturn", 10759.22),
+    ("uranus", 30685.4),
+    ("neptune", 60189.0),
+];
+
 pub const MAX_VERTICES: usize = 1_500_000;
 #[derive(Clone, Debug)]
 pub struct Vertex {
@@ -173,10 +186,8 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         let Some(spec) = crate::BodyCatalog::get(body.id) else {
             continue;
         };
-        let Some(period_days) = spec
-            .orbit
-            .map(|orbit| orbit.period_days)
-            .or_else(|| crate::solar_system::PERIODS.iter().find(|(id, _)| *id == body.id).map(|(_, period)| *period))
+        let Some(period_days) =
+            spec.orbit.map(|orbit| orbit.period_days).or_else(|| PLANET_PERIODS.iter().find(|(id, _)| *id == body.id).map(|(_, period)| *period))
         else {
             continue;
         };
@@ -188,6 +199,13 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         };
         // Catalogue circles are schematic tracks, never used as mission ephemerides.
         if !matches!(camera.target.as_str(), "solar-system" | "sun") && camera.target != parent_id && camera.target != body.id {
+            continue;
+        }
+        if body.quality == StateQuality::Kernel {
+            // A single kernel position cannot establish a trajectory over this period.
+            // The view shows only a bounded number of notices; put this data-source
+            // limitation ahead of incidental world notes so it remains visible.
+            frame.notes.insert(0, format!("{}: kernel orbit preview unavailable", body.name));
             continue;
         }
         let mut previous = None;
@@ -570,6 +588,41 @@ mod tests {
     use super::*;
     use crate::SceneOptions;
     use stkcraft_scenario::Scenario;
+    #[test]
+    fn kernel_body_never_receives_an_analytic_orbit_preview() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        world.bodies.retain(|body| matches!(body.id, "sun" | "mars"));
+        world.objects.clear();
+        world.paths.clear();
+        let mut camera = Camera3d::default();
+        camera.focus("sun", &world).unwrap();
+        let track_color = color([53, 78, 99], 1.0);
+        let count_track =
+            |frame: &PreparedFrame| frame.batches.iter().flat_map(|batch| &batch.vertices).filter(|vertex| vertex.color == track_color).count();
+        let analytic = prepare(&world, &camera, 800, 600, None).unwrap();
+        assert!(count_track(&analytic) > 0, "analytic Mars should have its preview orbit");
+        world.bodies.iter_mut().find(|body| body.id == "mars").unwrap().quality = StateQuality::Kernel;
+        world.notes.extend((0..8).map(|index| format!("other note {index}")));
+        let kernel = prepare(&world, &camera, 800, 600, None).unwrap();
+        assert_eq!(count_track(&kernel), 0, "an analytic path must not be presented as a kernel trajectory");
+        assert!(kernel.notes.iter().take(5).any(|note| note.contains("Mars") && note.contains("orbit") && note.contains("unavailable")));
+    }
+    #[test]
+    fn solar_overview_uses_one_world_and_camera_for_planet_anchors() {
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("solar-system", &world).unwrap();
+        let frame = prepare(&world, &camera, 1000, 700, None).unwrap();
+        let view = frame.camera.as_ref().unwrap();
+        for id in ["mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune"] {
+            let body = world.body(id).unwrap();
+            let anchor = frame.anchors.iter().find(|anchor| anchor.id == id).unwrap();
+            let (x, y, _) = view.project(body.position).unwrap();
+            assert!((f64::from(anchor.x) - x).abs() < 0.001, "{id} anchor x");
+            assert!((f64::from(anchor.y) - y).abs() < 0.001, "{id} anchor y");
+            assert!((0.0..1000.0).contains(&x) && (0.0..700.0).contains(&y), "{id} is outside the overview");
+        }
+    }
     #[test]
     fn illustrative_surfaces_are_identified_in_the_view() {
         let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();

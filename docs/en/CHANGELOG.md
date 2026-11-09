@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.17] - 2026-11-09
+
+### Changes
+
+- Stop presenting an analytic preview as the trajectory of a body resolved from an SPK kernel; the 3D view reports the kernel orbit preview as unavailable.
+- Remove the obsolete independent software solar-system drawing and picking API; keep preview sampling periods in the unified 3D pipeline.
+
+### Validation
+
+- A regression first reproduced an analytic track on a kernel body and passes after the fix; a unified 3D test checks that all eight planet anchors share the world state and camera.
+- Full `cargo xtask ci` and native rendering tests passed.
+
+### Limitations
+
+- Kernel orbit sampling is not implemented in this iteration. The old software Earth/planet 3D builder still needs removal; the 2D map and unified GPU 3D pipeline remain.
+
 ## [0.1.16] - 2026-11-09
 
 ### Changes

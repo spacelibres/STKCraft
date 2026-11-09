@@ -2,10 +2,8 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-mod solar_system;
 mod textures;
 pub mod universe;
-pub use solar_system::{build_solar_system, solar_system_body_screen_position};
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -3494,42 +3492,6 @@ mod tests {
             assert!(scene.labels.iter().any(|label| label.text.contains(name)), "solar system missing {name}");
         }
         assert!(scene.lines.iter().any(|line| line.color == [94, 128, 170]));
-    }
-
-    #[test]
-    fn solar_overview_fits_outer_planets_and_draws_complete_tracks() {
-        let scenario = Scenario::sample();
-        let options = SceneOptions::new();
-        let scene = build_solar_system(&scenario, 0.0, Camera::default(), &options, 1000, 700);
-        for body in BodyCatalog::planets() {
-            let marker = solar_system_body_screen_position(body.id, &scenario, 0.0, Camera::default(), &options, 1000, 700).unwrap();
-            assert!((20.0..980.0).contains(&marker.0), "{} outside viewport", body.id);
-            assert!((20.0..680.0).contains(&marker.1), "{} outside viewport", body.id);
-            assert!(scene.labels.iter().any(|label| label.text == body.name));
-        }
-        assert_eq!(scene.lines.iter().filter(|line| line.points.len() == 181).count(), 8);
-        for track in scene.lines.iter().filter(|line| line.points.len() == 181) {
-            assert_eq!(track.points.first(), track.points.last());
-        }
-        assert!(scene.notes.iter().any(|note| note.contains("analytic")));
-        for (width, height) in [(0, 0), (1, 1), (32, 32), (199, 63)] {
-            assert!(build_solar_system(&scenario, 0.0, Camera::default(), &options, width, height).points.is_empty());
-        }
-    }
-
-    #[test]
-    fn solar_overview_picking_uses_spk_override_and_camera() {
-        let scenario = Scenario::sample();
-        let tai = time_at(&scenario, 0.0);
-        let sun = body_geocentric_position_icrf("sun", tai).unwrap();
-        let options = SceneOptions::new().with_body_position("neptune", sun + Vec3::new(10.0 * AU_KM, 0.0, 0.0));
-        let mut camera = Camera::default();
-        let before = solar_system_body_screen_position("neptune", &scenario, 0.0, camera, &options, 1000, 700).unwrap();
-        camera.pan_by(20.0, -10.0);
-        let after = solar_system_body_screen_position("neptune", &scenario, 0.0, camera, &options, 1000, 700).unwrap();
-        assert!((after.0 - before.0 - 20.0).abs() < 0.001);
-        assert!((after.1 - before.1 + 10.0).abs() < 0.001);
-        assert!(solar_system_body_screen_position("unknown", &scenario, 0.0, camera, &options, 1000, 700).is_none());
     }
 
     fn multi_body_scenario() -> Scenario {
