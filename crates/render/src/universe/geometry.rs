@@ -28,6 +28,8 @@ pub struct Vertex {
 #[derive(Clone, Debug)]
 pub struct DrawBatch {
     pub texture: Option<&'static str>,
+    /// Transparent batches depth-test against opaque geometry without writing depth.
+    pub transparent: bool,
     pub vertices: Vec<Vertex>,
 }
 #[derive(Clone, Debug)]
@@ -114,7 +116,7 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         galaxy(&mut frame, &view, world);
     }
 
-    let mut strokes = DrawBatch { texture: None, vertices: Vec::new() };
+    let mut strokes = DrawBatch { texture: None, transparent: false, vertices: Vec::new() };
     let sun =
         world.body("sun").map(|body| body.position).ok_or_else(|| UniverseError::Invalid("Sun position unavailable for illumination".into()))?;
     for body in &world.bodies {
@@ -285,6 +287,8 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
     if frame.batches.iter().map(|b| b.vertices.len()).sum::<usize>() > MAX_VERTICES {
         return Err(UniverseError::Invalid("scene vertex budget exceeded".into()));
     }
+    // Opaque geometry must populate depth before transparent rings are blended.
+    frame.batches.sort_by_key(|batch| batch.transparent);
     Ok(frame)
 }
 
@@ -342,7 +346,7 @@ fn sky(view: &CameraView) -> DrawBatch {
             direction: [ray.x as f32, ray.y as f32, ray.z as f32],
         });
     }
-    DrawBatch { texture: Some("milkyway.jpg"), vertices }
+    DrawBatch { texture: Some("milkyway.jpg"), transparent: false, vertices }
 }
 /// Geodetic position and outward normal share the same ellipsoid used by sites and UVs.
 fn surface(body: &WorldBody, lat: f64, lon: f64, lift: f64) -> (Vec3, Vec3) {
@@ -360,7 +364,7 @@ fn surface(body: &WorldBody, lat: f64, lon: f64, lift: f64) -> (Vec3, Vec3) {
 
 /// Simplified, depth-tested C/B/A annuli in Saturn's body-fixed equatorial plane.
 /// Radial boundaries: NASA NSSDCA, https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html.
-/// Colors and opacity are illustrative; the Cassini division is left empty.
+/// The radial texture mapping is illustrative; the Cassini division is left empty.
 fn saturn_rings(body: &WorldBody, view: &CameraView, sun: Vec3) -> Result<Option<DrawBatch>, UniverseError> {
     let Some(rotation) = body.body_to_icrf else { return Ok(None) };
     let normal = rotation.mul_vec(Vec3::new(0.0, 0.0, 1.0));
@@ -368,27 +372,25 @@ fn saturn_rings(body: &WorldBody, view: &CameraView, sun: Vec3) -> Result<Option
         .map_err(|error| UniverseError::Invalid(format!("{}: Sun direction unavailable: {error}", body.name)))?;
     let illumination = normal.dot(direction).abs();
     let light = (0.35 + 0.65 * illumination) as f32;
-    let bands = [
-        (74_658.0, 91_975.0, [155, 141, 122], 0.55),
-        (91_975.0, 117_507.0, [210, 195, 164], 0.92),
-        (122_340.0, SATURN_RING_OUTER_KM, [184, 169, 143], 0.85),
-    ];
+    let bands = [(74_658.0, 91_975.0), (91_975.0, 117_507.0), (122_340.0, SATURN_RING_OUTER_KM)];
     let mut vertices = Vec::with_capacity(bands.len() * 96 * 6);
-    for (inner, outer, rgb, alpha) in bands {
-        let mut rgba = color(rgb, alpha);
-        for channel in &mut rgba[..3] {
-            *channel *= light;
-        }
+    for (inner, outer) in bands {
         for segment in 0..96 {
             let a = std::f64::consts::TAU * f64::from(segment) / 96.0;
             let b = std::f64::consts::TAU * f64::from(segment + 1) / 96.0;
             let point = |radius: f64, angle: f64| body.position + rotation.mul_vec(Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.0));
-            for position in [point(inner, a), point(outer, a), point(outer, b), point(inner, a), point(outer, b), point(inner, b)] {
-                vertices.push(vertex(view.clip(position), rgba));
+            for (radius, angle) in [(inner, a), (outer, a), (outer, b), (inner, a), (outer, b), (inner, b)] {
+                let radial_uv = ((radius - 74_658.0) / (SATURN_RING_OUTER_KM - 74_658.0)) as f32;
+                vertices.push(Vertex {
+                    clip: view.clip(point(radius, angle)),
+                    uv: [radial_uv, 0.5],
+                    color: [light, light, light, 1.0],
+                    direction: [0.0; 3],
+                });
             }
         }
     }
-    Ok(Some(DrawBatch { texture: None, vertices }))
+    Ok(Some(DrawBatch { texture: Some("saturn-ring.png"), transparent: true, vertices }))
 }
 
 fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> Result<DrawBatch, UniverseError> {
@@ -424,7 +426,7 @@ fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> R
             }
         }
     }
-    Ok(DrawBatch { texture, vertices })
+    Ok(DrawBatch { texture, transparent: false, vertices })
 }
 fn graticule(body: &WorldBody, view: &CameraView, out: &mut DrawBatch, segments: u32) {
     let start = out.vertices.len();
@@ -571,13 +573,13 @@ fn galaxy(frame: &mut PreparedFrame, view: &CameraView, world: &WorldSnapshot) {
     // illustrative; the mission hierarchy and solar-system chart remain independent.
     frame.notes = vec!["Milky Way — supplied overview image (schematic); solar-system placement approximate".into()];
     let center = super::world::galactic_center();
-    let mut image = DrawBatch { texture: Some("milky_way.png"), vertices: Vec::with_capacity(6) };
+    let mut image = DrawBatch { texture: Some("milky_way.png"), transparent: false, vertices: Vec::with_capacity(6) };
     for (u, v) in [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0), (1.0, 0.0), (0.0, 0.0)] {
         let position = center + Vec3::new((u - 0.5) * 2.0 * GALAXY_RADIUS, (0.5 - v) * 2.0 * GALAXY_RADIUS, 0.0);
         image.vertices.push(Vertex { clip: view.clip(position), uv: [u as f32, v as f32], color: [1.0; 4], direction: [0.0; 3] });
     }
     frame.batches.push(image);
-    let mut batch = DrawBatch { texture: None, vertices: Vec::new() };
+    let mut batch = DrawBatch { texture: None, transparent: false, vertices: Vec::new() };
     let solar = Vec3::ZERO;
     let solar_color = world.body("sun").map(|body| body.color).unwrap_or([255, 220, 120]);
     marker(&mut batch, view, solar, 5.0, solar_color);
@@ -701,12 +703,25 @@ mod tests {
                 frame
                     .batches
                     .iter()
-                    .filter(|batch| batch.texture.is_none())
+                    .filter(|batch| batch.texture == Some("saturn-ring.png"))
                     .flat_map(|batch| &batch.vertices)
                     .any(|vertex| { vertex.clip.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-5) }),
                 "missing Saturn ring boundary at {radius} km"
             );
         }
+    }
+    #[test]
+    fn saturn_ring_texture_uses_radial_coordinates() {
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("saturn", &world).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        let rings = frame.batches.iter().find(|batch| batch.texture == Some("saturn-ring.png")).unwrap();
+        assert!(rings.transparent);
+        assert!(frame.batches.iter().skip_while(|batch| !batch.transparent).all(|batch| batch.transparent));
+        assert!(rings.vertices.iter().all(|vertex| (0.0..=1.0).contains(&vertex.uv[0])));
+        assert!(rings.vertices.iter().any(|vertex| vertex.uv[0] < 0.001));
+        assert!(rings.vertices.iter().any(|vertex| vertex.uv[0] > 0.999));
     }
     #[test]
     fn unknown_attitude_never_implies_a_surface_orientation() {

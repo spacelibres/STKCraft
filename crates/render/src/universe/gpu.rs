@@ -24,6 +24,7 @@ struct Target {
 /// with egui's native texture registration and the native PNG readback path.
 pub struct GpuRenderer {
     pipeline: wgpu::RenderPipeline,
+    transparent_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     textures: HashMap<&'static str, wgpu::BindGroup>,
@@ -64,7 +65,7 @@ impl GpuRenderer {
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
         let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let mut pipeline_descriptor = wgpu::RenderPipelineDescriptor {
             label: Some("universe reverse depth"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -98,7 +99,12 @@ impl GpuRenderer {
             }),
             multiview_mask: None,
             cache: None,
-        });
+        };
+        let pipeline = device.create_render_pipeline(&pipeline_descriptor);
+        if let Some(depth) = &mut pipeline_descriptor.depth_stencil {
+            depth.depth_write_enabled = Some(false);
+        }
+        let transparent_pipeline = device.create_render_pipeline(&pipeline_descriptor);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("universe spherical texture sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -108,7 +114,7 @@ impl GpuRenderer {
             ..Default::default()
         });
         finish_scope(device, scope)?;
-        let mut renderer = Self { pipeline, layout, sampler, textures: HashMap::new(), target: None };
+        let mut renderer = Self { pipeline, transparent_pipeline, layout, sampler, textures: HashMap::new(), target: None };
         renderer.upload_texture(device, queue, "", 1, 1, &[255, 255, 255, 255])?;
         Ok(renderer)
     }
@@ -255,6 +261,7 @@ impl GpuRenderer {
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 let mut start = 0u32;
                 for batch in &frame.batches {
+                    pass.set_pipeline(if batch.transparent { &self.transparent_pipeline } else { &self.pipeline });
                     let binding =
                         self.textures.get(batch.texture.unwrap_or("")).ok_or_else(|| UniverseError::Gpu("texture cache entry missing".into()))?;
                     pass.set_bind_group(0, binding, &[]);
@@ -461,6 +468,7 @@ mod tests {
         use super::super::geometry::{DrawBatch, Vertex};
         let triangle = |depth, color| DrawBatch {
             texture: None,
+            transparent: false,
             vertices: [[-1.0, -1.0], [1.0, -1.0], [0.0, 1.0]]
                 .into_iter()
                 .map(|[x, y]| Vertex { clip: [x, y, depth, 1.0], uv: [0.5, 0.5], color, direction: [1.0, 0.0, 0.0] })
@@ -478,6 +486,38 @@ mod tests {
         pollster::block_on(render_offscreen(&frame, 64, 64, &path)).unwrap();
         let image = image::open(&path).unwrap().to_rgba8();
         assert_eq!(image.get_pixel(32, 32).0, [0, 255, 0, 255]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn transparent_geometry_does_not_block_later_transparent_geometry() {
+        use super::super::geometry::{DrawBatch, Vertex};
+        let triangle = |depth, color, transparent| DrawBatch {
+            texture: None,
+            transparent,
+            vertices: [[-1.0, -1.0], [1.0, -1.0], [0.0, 1.0]]
+                .into_iter()
+                .map(|[x, y]| Vertex { clip: [x, y, depth, 1.0], uv: [0.5, 0.5], color, direction: [0.0; 3] })
+                .collect(),
+        };
+        let frame = PreparedFrame {
+            batches: vec![
+                triangle(0.1, [1.0, 0.0, 0.0, 1.0], false),
+                triangle(0.8, [0.0, 1.0, 0.0, 0.5], true),
+                triangle(0.4, [0.0, 0.0, 1.0, 0.5], true),
+            ],
+            anchors: Vec::new(),
+            reference_labels: Vec::new(),
+            notes: Vec::new(),
+            camera: None,
+            bodies: Vec::new(),
+        };
+        let path = std::env::temp_dir().join(format!("stkcraft-transparent-depth-{}.png", std::process::id()));
+        pollster::block_on(render_offscreen(&frame, 64, 64, &path)).unwrap();
+        let pixel = image::open(&path).unwrap().to_rgba8().get_pixel(32, 32).0;
+        assert!(pixel[2] > 50, "later transparent geometry was blocked: {pixel:?}");
         std::fs::remove_file(path).unwrap();
     }
 }

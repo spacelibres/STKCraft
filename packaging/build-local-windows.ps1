@@ -30,7 +30,7 @@ foreach ($name in @('brand', 'icons', 'textures', 'user')) {
 }
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'assets/brand/albatross.png') -Destination (Join-Path $ResourceRoot 'brand') -Force
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'assets/icons') -File | Copy-Item -Destination (Join-Path $ResourceRoot 'icons') -Force
-Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates/render/assets/textures') -File -Filter '*.jpg' | Copy-Item -Destination (Join-Path $ResourceRoot 'textures') -Force
+Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates/render/assets/textures') -File | Where-Object { $_.Extension -in @('.jpg', '.png') } | Copy-Item -Destination (Join-Path $ResourceRoot 'textures') -Force
 $Galaxy = Join-Path $RepoRoot 'assets/user/milky_way.png'
 $LocalGalaxy = Join-Path $ResourceRoot 'user/milky_way.png'
 if (Test-Path -LiteralPath $Galaxy -PathType Leaf) {

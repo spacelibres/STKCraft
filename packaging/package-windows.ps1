@@ -180,7 +180,7 @@ try {
     }
     $TextureDest = Join-Path $StageDir "assets/textures"
     New-Item -ItemType Directory -Path $TextureDest -Force | Out-Null
-    Get-ChildItem -LiteralPath $TextureRoot -File -Filter '*.jpg' | ForEach-Object {
+    Get-ChildItem -LiteralPath $TextureRoot -File | Where-Object { $_.Extension -in @('.jpg', '.png') } | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $TextureDest
     }
 
@@ -239,7 +239,7 @@ try {
                 if ("$PackageName/assets/$Name/$($Resource.Name)" -notin $Entries) { Fail "generated zip is missing interface resource $($Resource.Name)" }
             }
         }
-        foreach ($Texture in (Get-ChildItem -LiteralPath $TextureRoot -File -Filter '*.jpg')) {
+        foreach ($Texture in (Get-ChildItem -LiteralPath $TextureRoot -File | Where-Object { $_.Extension -in @('.jpg', '.png') })) {
             if ("$PackageName/assets/textures/$($Texture.Name)" -notin $Entries) {
                 Fail "generated zip is missing texture $($Texture.Name)"
             }

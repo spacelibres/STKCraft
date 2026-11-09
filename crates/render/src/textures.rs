@@ -30,6 +30,7 @@ pub(crate) const NAMES: &[&str] = &[
     "pluto.jpg",
     "rhea.jpg",
     "saturn.jpg",
+    "saturn-ring.png",
     "sun.jpg",
     "tethys.jpg",
     "titan.jpg",

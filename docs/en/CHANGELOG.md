@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.27] - 2026-11-09
+
+### Changes
+
+- Apply a licensed external radial image texture to Saturn's rings while retaining the main ring boundaries and Cassini division. Render transparent rings in a separate depth-tested, non-depth-writing pass.
+- Stage PNG celestial resources in local and Windows/Linux packaging; record source, licence, original hash and resizing.
+
+### Validation
+
+- Ring radii, texture coordinates and transparent-depth GPU regression tests, visual offscreen inspection, full `cargo xtask ci` and versioned local build.
+
+### Limitations
+
+- Radial texture mapping and ring lighting remain visual approximations; PBR, measured ring-particle parameters and panel analysis remain unfinished.
+
 ## [0.1.26] - 2026-11-09
 
 ### Changes

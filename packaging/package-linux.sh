@@ -155,7 +155,7 @@ mkdir -p "$STAGE_DIR/assets/brand" "$STAGE_DIR/assets/icons"
 cp "$REPO_ROOT/assets/brand/albatross.png" "$STAGE_DIR/assets/brand/"
 cp "$REPO_ROOT"/assets/icons/* "$STAGE_DIR/assets/icons/"
 mkdir -p "$STAGE_DIR/assets/textures"
-cp "$REPO_ROOT"/crates/render/assets/textures/*.jpg "$STAGE_DIR/assets/textures/"
+cp "$REPO_ROOT"/crates/render/assets/textures/*.jpg "$REPO_ROOT"/crates/render/assets/textures/*.png "$STAGE_DIR/assets/textures/"
 
 cat > "$STAGE_DIR/BUILD-INFO.txt" <<EOF
 STKCraft $VERSION
