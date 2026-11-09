@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.28] - 2026-11-09
+
+### Changes
+
+- Add a WebGPU/WGSL dielectric GGX PBR foundation for celestial surfaces, computing reflection per pixel from surface normals, Sun direction and viewing direction, with sRGB texture decoding before filtering.
+
+### Validation
+
+- Material inputs, day/night geometry, GPU illumination and transparent-depth tests, offscreen Earth and Saturn inspection, full `cargo xtask ci` and a versioned local build.
+
+### Limitations
+
+- Uniform roughness, nonmetal reflection and ambient light are illustrative; measured material maps, linear-space transparent blending, calibrated solar irradiance, eclipses and atmospheric scattering are not implemented. Screen appearance is not a panel-power calculation.
+
 ## [0.1.27] - 2026-11-09
 
 ### Changes

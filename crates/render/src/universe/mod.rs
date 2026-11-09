@@ -53,6 +53,23 @@ pub fn render_png(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn pbr_earth_and_saturn_offscreen_smoke() {
+        let scenario = stkcraft_scenario::Scenario::sample();
+        let world = scenario_snapshot(&scenario, 0.0, &crate::SceneOptions::new()).unwrap();
+        for body in ["earth", "saturn"] {
+            let mut camera = Camera3d::default();
+            camera.focus(body, &world).unwrap();
+            let path = std::env::temp_dir().join(format!("stkcraft-pbr-{body}-preview.png"));
+            render_png(&world, &camera, 1000, 700, None, &path).unwrap();
+            let image = image::open(&path).unwrap().to_rgba8();
+            assert_eq!(image.dimensions(), (1000, 700));
+            assert!(image.pixels().any(|pixel| pixel.0[0] > 30 && pixel.0[1] > 30));
+        }
+    }
     use crate::SceneOptions;
     #[test]
     fn body_fixed_camera_rejects_missing_attitude_and_structural_focus() {

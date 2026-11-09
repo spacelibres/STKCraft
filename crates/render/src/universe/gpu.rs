@@ -8,7 +8,7 @@ use std::task::{Context, Poll, Waker};
 use wgpu::util::DeviceExt;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const VERTEX_STRIDE: u64 = 52;
+const VERTEX_STRIDE: u64 = 96;
 const MAX_VERTICES: usize = 2_000_000;
 
 struct Target {
@@ -64,7 +64,8 @@ impl GpuRenderer {
             label: Some("universe shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3,
+            4 => Float32x3, 5 => Float32x3, 6 => Float32x3, 7 => Float32x2];
         let mut pipeline_descriptor = wgpu::RenderPipelineDescriptor {
             label: Some("universe reverse depth"),
             layout: Some(&pipeline_layout),
@@ -135,7 +136,8 @@ impl GpuRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
+            // Image RGB is sRGB; decoding before filtering keeps PBR calculations linear.
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -222,7 +224,17 @@ impl GpuRenderer {
         let mut bytes = Vec::with_capacity(count * VERTEX_STRIDE as usize);
         for batch in &frame.batches {
             for vertex in &batch.vertices {
-                for value in vertex.clip.iter().chain(&vertex.uv).chain(&vertex.color).chain(&vertex.direction) {
+                for value in vertex
+                    .clip
+                    .iter()
+                    .chain(&vertex.uv)
+                    .chain(&vertex.color)
+                    .chain(&vertex.direction)
+                    .chain(&vertex.normal)
+                    .chain(&vertex.sun_direction)
+                    .chain(&vertex.view_direction)
+                    .chain(&vertex.material)
+                {
                     if !value.is_finite() {
                         return Err(UniverseError::Invalid("nonfinite vertex data".into()));
                     }
@@ -471,7 +483,7 @@ mod tests {
             transparent: false,
             vertices: [[-1.0, -1.0], [1.0, -1.0], [0.0, 1.0]]
                 .into_iter()
-                .map(|[x, y]| Vertex { clip: [x, y, depth, 1.0], uv: [0.5, 0.5], color, direction: [1.0, 0.0, 0.0] })
+                .map(|[x, y]| Vertex { clip: [x, y, depth, 1.0], uv: [0.5, 0.5], color, direction: [1.0, 0.0, 0.0], ..Default::default() })
                 .collect(),
         };
         let frame = PreparedFrame {
@@ -499,7 +511,7 @@ mod tests {
             transparent,
             vertices: [[-1.0, -1.0], [1.0, -1.0], [0.0, 1.0]]
                 .into_iter()
-                .map(|[x, y]| Vertex { clip: [x, y, depth, 1.0], uv: [0.5, 0.5], color, direction: [0.0; 3] })
+                .map(|[x, y]| Vertex { clip: [x, y, depth, 1.0], uv: [0.5, 0.5], color, ..Default::default() })
                 .collect(),
         };
         let frame = PreparedFrame {
@@ -519,5 +531,50 @@ mod tests {
         let pixel = image::open(&path).unwrap().to_rgba8().get_pixel(32, 32).0;
         assert!(pixel[2] > 50, "later transparent geometry was blocked: {pixel:?}");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn pbr_surface_responds_to_sun_direction() {
+        use super::super::geometry::{DrawBatch, Vertex};
+        let render = |sun_direction: [f32; 3], path: &std::path::Path| {
+            let batch = DrawBatch {
+                texture: None,
+                transparent: false,
+                vertices: [[-1.0, -1.0], [1.0, -1.0], [0.0, 1.0]]
+                    .into_iter()
+                    .map(|[x, y]| Vertex {
+                        clip: [x, y, 0.5, 1.0],
+                        uv: [0.5, 0.5],
+                        color: [0.5, 0.5, 0.5, 1.0],
+                        normal: [0.0, 0.0, 1.0],
+                        sun_direction,
+                        view_direction: [0.0, 0.0, 1.0],
+                        material: [0.82, 1.0],
+                        ..Default::default()
+                    })
+                    .collect(),
+            };
+            let frame = PreparedFrame {
+                batches: vec![batch],
+                anchors: Vec::new(),
+                reference_labels: Vec::new(),
+                notes: Vec::new(),
+                camera: None,
+                bodies: Vec::new(),
+            };
+            pollster::block_on(render_offscreen(&frame, 64, 64, path)).unwrap();
+            image::open(path).unwrap().to_rgba8().get_pixel(32, 32).0
+        };
+        let root = std::env::temp_dir();
+        let day_path = root.join(format!("stkcraft-pbr-day-{}.png", std::process::id()));
+        let night_path = root.join(format!("stkcraft-pbr-night-{}.png", std::process::id()));
+        let day = render([0.0, 0.0, 1.0], &day_path);
+        let night = render([0.0, 0.0, -1.0], &night_path);
+        assert!(day[0] > night[0].saturating_add(60), "day {day:?}, night {night:?}");
+        assert!(night[0] < 80, "unlit surface too bright: {night:?}");
+        std::fs::remove_file(day_path).unwrap();
+        std::fs::remove_file(night_path).unwrap();
     }
 }

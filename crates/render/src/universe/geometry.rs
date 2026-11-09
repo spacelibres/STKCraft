@@ -18,12 +18,17 @@ const PLANET_PERIODS: &[(&str, f64)] = &[
 
 pub const MAX_VERTICES: usize = 1_500_000;
 pub(super) const SATURN_RING_OUTER_KM: f64 = 136_780.0;
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Vertex {
     pub clip: [f32; 4],
     pub uv: [f32; 2],
     pub color: [f32; 4],
     pub direction: [f32; 3],
+    pub normal: [f32; 3],
+    pub sun_direction: [f32; 3],
+    pub view_direction: [f32; 3],
+    /// Roughness and PBR-enabled flag; current roughness is an illustrative default.
+    pub material: [f32; 2],
 }
 #[derive(Clone, Debug)]
 pub struct DrawBatch {
@@ -88,7 +93,7 @@ fn color(rgb: [u8; 3], alpha: f32) -> [f32; 4] {
     [f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0, alpha]
 }
 fn vertex(clip: [f32; 4], rgba: [f32; 4]) -> Vertex {
-    Vertex { clip, uv: [0.5, 0.5], color: rgba, direction: [0.0; 3] }
+    Vertex { clip, uv: [0.5, 0.5], color: rgba, ..Default::default() }
 }
 
 pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32, selected: Option<&str>) -> Result<PreparedFrame, UniverseError> {
@@ -344,6 +349,7 @@ fn sky(view: &CameraView) -> DrawBatch {
             uv: [0.0; 2],
             color: [1.0, 1.0, 1.0, -1.0],
             direction: [ray.x as f32, ray.y as f32, ray.z as f32],
+            ..Default::default()
         });
     }
     DrawBatch { texture: Some("milkyway.jpg"), transparent: false, vertices }
@@ -386,6 +392,7 @@ fn saturn_rings(body: &WorldBody, view: &CameraView, sun: Vec3) -> Result<Option
                     uv: [radial_uv, 0.5],
                     color: [light, light, light, 1.0],
                     direction: [0.0; 3],
+                    ..Default::default()
                 });
             }
         }
@@ -410,18 +417,26 @@ fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> R
                 let lat = std::f64::consts::FRAC_PI_2 - v * std::f64::consts::PI;
                 let lon = (u - 0.5) * std::f64::consts::TAU;
                 let (p, normal) = surface(body, lat, lon, 0.0);
-                let light = if body.id == "sun" {
-                    1.0
+                let (light, eye, material) = if body.id == "sun" {
+                    (Vec3::ZERO, Vec3::ZERO, [0.0, 0.0])
                 } else {
-                    let direction = stkcraft_ephem::solar::direction_to_sun(p, sun)
+                    let light = stkcraft_ephem::solar::direction_to_sun(p, sun)
                         .map_err(|error| UniverseError::Invalid(format!("{}: Sun direction unavailable: {error}", body.name)))?;
-                    0.10 + 0.90 * normal.dot(direction).max(0.0)
-                } as f32;
+                    let eye = (view.eye - p)
+                        .normalized()
+                        .filter(|v| super::camera::finite(*v))
+                        .ok_or_else(|| UniverseError::Invalid(format!("{}: view direction unavailable", body.name)))?;
+                    (light, eye, [0.82, 1.0])
+                };
                 vertices.push(Vertex {
                     clip: view.clip(p),
                     uv: [u as f32, v as f32],
-                    color: [light * tint[0], light * tint[1], light * tint[2], 1.0],
+                    color: [tint[0], tint[1], tint[2], 1.0],
                     direction: [0.0; 3],
+                    normal: [normal.x as f32, normal.y as f32, normal.z as f32],
+                    sun_direction: [light.x as f32, light.y as f32, light.z as f32],
+                    view_direction: [eye.x as f32, eye.y as f32, eye.z as f32],
+                    material,
                 });
             }
         }
@@ -576,7 +591,7 @@ fn galaxy(frame: &mut PreparedFrame, view: &CameraView, world: &WorldSnapshot) {
     let mut image = DrawBatch { texture: Some("milky_way.png"), transparent: false, vertices: Vec::with_capacity(6) };
     for (u, v) in [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0), (1.0, 0.0), (0.0, 0.0)] {
         let position = center + Vec3::new((u - 0.5) * 2.0 * GALAXY_RADIUS, (0.5 - v) * 2.0 * GALAXY_RADIUS, 0.0);
-        image.vertices.push(Vertex { clip: view.clip(position), uv: [u as f32, v as f32], color: [1.0; 4], direction: [0.0; 3] });
+        image.vertices.push(Vertex { clip: view.clip(position), uv: [u as f32, v as f32], color: [1.0; 4], ..Default::default() });
     }
     frame.batches.push(image);
     let mut batch = DrawBatch { texture: None, transparent: false, vertices: Vec::new() };
@@ -662,9 +677,28 @@ mod tests {
         let camera = Camera3d::default();
         let view = camera.view(&world, 800, 600).unwrap();
         let mesh = body_mesh(&earth, &view, Vec3::new(150_000_000.0, 0.0, 0.0), 20).unwrap();
-        let at = |u: f32, v: f32| mesh.vertices.iter().find(|vertex| vertex.uv == [u, v]).unwrap().color[0];
+        let at = |u: f32, v: f32| {
+            let vertex = mesh.vertices.iter().find(|vertex| vertex.uv == [u, v]).unwrap();
+            vertex.normal.iter().zip(vertex.sun_direction).map(|(normal, sun)| normal * sun).sum::<f32>()
+        };
         assert!(at(0.5, 0.5) > 0.99, "subsolar point should face the Sun");
-        assert!((at(0.0, 0.5) - 0.10).abs() < 1e-5, "opposite point should receive only illustrative ambient light");
+        assert!(at(0.0, 0.5) < -0.99, "opposite point should face away from the Sun");
+    }
+    #[test]
+    fn body_material_carries_world_normal_sun_and_view_directions() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let earth = world.bodies.iter_mut().find(|body| body.id == "earth").unwrap();
+        earth.position = Vec3::ZERO;
+        earth.body_to_icrf = Some(stkcraft_math::Mat3::IDENTITY);
+        let earth = earth.clone();
+        let view = Camera3d::default().view(&world, 800, 600).unwrap();
+        let mesh = body_mesh(&earth, &view, Vec3::new(150_000_000.0, 0.0, 0.0), 20).unwrap();
+        let subsolar = mesh.vertices.iter().find(|vertex| vertex.uv == [0.5, 0.5]).unwrap();
+        assert_eq!(subsolar.normal, [1.0, 0.0, 0.0]);
+        assert!(subsolar.sun_direction[0] > 0.999);
+        assert!(subsolar.view_direction.iter().any(|value| value.abs() > 0.1));
+        assert_eq!(subsolar.material[1], 1.0);
+        assert!((0.0..=1.0).contains(&subsolar.material[0]));
     }
     #[test]
     fn major_planet_orbits_use_their_planet_colors() {
