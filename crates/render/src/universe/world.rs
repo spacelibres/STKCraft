@@ -20,7 +20,8 @@ pub struct WorldBody {
     pub parent: Option<&'static str>,
     pub position: Vec3,
     pub radii: Vec3,
-    pub body_to_icrf: Mat3,
+    /// Body-fixed to ICRF rotation, absent when no attitude model is available.
+    pub body_to_icrf: Option<Mat3>,
     pub quality: StateQuality,
     pub color: [u8; 3],
 }
@@ -124,9 +125,9 @@ impl WorldSnapshot {
                     *axis = stkcraft_frames::transform(stkcraft_frames::Frame::Ecef, stkcraft_frames::Frame::Icrf, *axis, time, &eop)
                         .map_err(|e| UniverseError::Invalid(e.to_string()))?;
                 }
-                Mat3 { m: [[axes[0].x, axes[1].x, axes[2].x], [axes[0].y, axes[1].y, axes[2].y], [axes[0].z, axes[1].z, axes[2].z]] }
+                Some(Mat3 { m: [[axes[0].x, axes[1].x, axes[2].x], [axes[0].y, axes[1].y, axes[2].y], [axes[0].z, axes[1].z, axes[2].z]] })
             } else {
-                body.body_id().and_then(|id| BodyFrame::body_fixed(id).rotation_from_icrf(time).ok()).map(Mat3::transpose).unwrap_or(Mat3::IDENTITY)
+                body.body_id().and_then(|id| BodyFrame::body_fixed(id).rotation_from_icrf(time).ok()).map(Mat3::transpose)
             };
             let r = body.radius_km;
             result.bodies.push(WorldBody {
@@ -284,7 +285,11 @@ fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario) {
                 world.objects.iter().find(|o| o.id == *target).and_then(|o| (o.position - parent.position).normalized())
             }
             Boresight::Fixed { az_deg, el_deg } => {
-                let fixed = body.body_to_icrf.transpose().mul_vec(parent.position - body.position);
+                let Some(rotation) = body.body_to_icrf else {
+                    world.notes.insert(0, format!("{}: {} attitude unavailable for fixed sensor", sensor.name, body.name));
+                    continue;
+                };
+                let fixed = rotation.transpose().mul_vec(parent.position - body.position);
                 let lat_lon = scenario
                     .facilities
                     .iter()
@@ -296,7 +301,7 @@ fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario) {
                         let lon = fixed.y.atan2(fixed.x).to_degrees();
                         (lat, lon)
                     });
-                Some(body.body_to_icrf.mul_vec(crate::sensor_direction(lat_lon.0, lat_lon.1, *az_deg, *el_deg)))
+                Some(rotation.mul_vec(crate::sensor_direction(lat_lon.0, lat_lon.1, *az_deg, *el_deg)))
             }
         };
         let Some(direction) = direction else {

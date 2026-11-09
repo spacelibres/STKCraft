@@ -40,8 +40,11 @@ impl Camera3d {
     }
     pub fn set_reference(&mut self, frame: crate::DisplayFrame, world: &WorldSnapshot) -> Result<(), UniverseError> {
         if frame == crate::DisplayFrame::BodyFixed {
-            let body = world.body(&self.target).or_else(|| world.objects.iter().find(|o| o.id == self.target).and_then(|o| world.body(&o.parent)));
-            self.reference = body.map(|b| b.body_to_icrf).unwrap_or(Mat3::IDENTITY);
+            let body = world
+                .body(&self.target)
+                .or_else(|| world.objects.iter().find(|o| o.id == self.target).and_then(|o| world.body(&o.parent)))
+                .ok_or_else(|| UniverseError::Invalid(format!("{} has no body-fixed attitude", self.target)))?;
+            self.reference = body.body_to_icrf.ok_or_else(|| UniverseError::Invalid(format!("{} attitude unavailable", body.name)))?;
             return Ok(());
         }
         let source = crate::engine_frame(frame);

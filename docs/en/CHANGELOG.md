@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.20] - 2026-11-09
+
+### Changes
+
+- Represent body attitude as explicitly available or unavailable instead of silently substituting identity; report unavailable body-fixed cameras and fixed-boresight sensors.
+- Draw bodies lacking attitude as plain spheres without oriented textures or grids; position-tracking sensors continue using resolved positions.
+
+### Validation
+
+- Regression tests first reproduced Titan's absent attitude being treated as a valid body-fixed frame and textured surface; they now cover explicit errors, unoriented spheres, asymmetric-shape rejection and sensor behavior.
+- Targeted rendering tests, full `cargo xtask ci` and offscreen image checks passed.
+
+### Limitations
+
+- Attitude models and measured surface textures remain unavailable for most natural satellites; this iteration does not supply or infer those data.
+
 ## [0.1.19] - 2026-11-09
 
 ### Changes

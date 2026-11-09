@@ -89,6 +89,11 @@ fn vertex(clip: [f32; 4], rgba: [f32; 4]) -> Vertex {
 }
 
 pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32, selected: Option<&str>) -> Result<PreparedFrame, UniverseError> {
+    for body in &world.bodies {
+        if body.body_to_icrf.is_none() && (body.radii.x != body.radii.y || body.radii.x != body.radii.z) {
+            return Err(UniverseError::Invalid(format!("{}: attitude required for an asymmetric shape", body.name)));
+        }
+    }
     let view = camera.view(world, width, height)?;
     let galactic_scale = camera.target == "milky-way" || view.distance > 1e14;
     let mut frame = PreparedFrame {
@@ -134,12 +139,14 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
                 20
             };
             frame.batches.push(body_mesh(body, &view, sun, segments));
-            if body.id == camera.target && crate::body_style(body.id).is_none_or(|style| style.texture.is_none()) {
+            if body.id == camera.target && body.body_to_icrf.is_none() {
+                frame.notes.insert(0, format!("{}: attitude unavailable; surface orientation is not shown", body.name));
+            } else if body.id == camera.target && crate::body_style(body.id).is_none_or(|style| style.texture.is_none()) {
                 frame.notes.push(format!("{}: surface texture unavailable", body.name));
             } else if body.id == camera.target && illustrative_surface(body.id) {
                 frame.notes.push(format!("{}: illustrative surface, not observed imagery", body.name));
             }
-            if body.id == camera.target && pixel_radius > 55.0 {
+            if body.id == camera.target && body.body_to_icrf.is_some() && pixel_radius > 55.0 {
                 graticule(body, &view, &mut strokes, segments);
             }
         }
@@ -336,12 +343,15 @@ fn surface(body: &WorldBody, lat: f64, lon: f64, lift: f64) -> (Vec3, Vec3) {
     let n = a / (1.0 - e2 * lat.sin().powi(2)).sqrt();
     let normal = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
     let p = Vec3::new(n * normal.x, n * normal.y, n * (1.0 - e2) * normal.z) + normal * lift;
-    (body.position + body.body_to_icrf.mul_vec(p), body.body_to_icrf.mul_vec(normal))
+    // A featureless sphere is invariant under rotation; no body-fixed pose is inferred.
+    // prepare() rejects asymmetric shapes when their attitude is unavailable.
+    let rotation = body.body_to_icrf.unwrap_or(stkcraft_math::Mat3::IDENTITY);
+    (body.position + rotation.mul_vec(p), rotation.mul_vec(normal))
 }
 fn body_mesh(body: &WorldBody, view: &CameraView, sun: Vec3, segments: u32) -> DrawBatch {
     let lat_segments = segments / 2;
     let mut vertices = Vec::with_capacity((segments * lat_segments * 6) as usize);
-    let texture = crate::body_style(body.id).and_then(|style| style.texture);
+    let texture = body.body_to_icrf.and_then(|_| crate::body_style(body.id).and_then(|style| style.texture));
     let tint = if texture.is_some() {
         [1.0, 1.0, 1.0]
     } else {
@@ -493,7 +503,7 @@ fn visible(world: &WorldSnapshot, view: &CameraView, p: Vec3, exclude: Option<&s
         if Some(body.id) == exclude {
             continue;
         }
-        let rotation = body.body_to_icrf.transpose();
+        let rotation = body.body_to_icrf.unwrap_or(stkcraft_math::Mat3::IDENTITY).transpose();
         let eye = rotation.mul_vec(view.eye - body.position);
         let direction = rotation.mul_vec(ray);
         let e = Vec3::new(eye.x / body.radii.x, eye.y / body.radii.y, eye.z / body.radii.z);
@@ -567,7 +577,7 @@ fn galaxy(frame: &mut PreparedFrame, view: &CameraView, world: &WorldSnapshot) {
 }
 
 fn intersect(body: &WorldBody, eye: Vec3, ray: Vec3) -> Option<f64> {
-    let rotation = body.body_to_icrf.transpose();
+    let rotation = body.body_to_icrf.unwrap_or(stkcraft_math::Mat3::IDENTITY).transpose();
     let eye = rotation.mul_vec(eye - body.position);
     let direction = rotation.mul_vec(ray);
     let e = Vec3::new(eye.x / body.radii.x, eye.y / body.radii.y, eye.z / body.radii.z);
@@ -588,6 +598,24 @@ mod tests {
     use super::*;
     use crate::SceneOptions;
     use stkcraft_scenario::Scenario;
+    #[test]
+    fn unknown_attitude_never_implies_a_surface_orientation() {
+        let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("titan", &world).unwrap();
+        let frame = prepare(&world, &camera, 800, 600, None).unwrap();
+        assert!(!frame.batches.iter().any(|batch| batch.texture == Some("titan.jpg")));
+        assert!(frame.notes.iter().any(|note| note.contains("Titan") && note.contains("attitude") && note.contains("unavailable")));
+    }
+    #[test]
+    fn asymmetric_body_without_attitude_is_not_drawn_with_a_guessed_rotation() {
+        let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let titan = world.bodies.iter_mut().find(|body| body.id == "titan").unwrap();
+        assert!(titan.body_to_icrf.is_none());
+        titan.radii.z *= 0.8;
+        let error = prepare(&world, &Camera3d::default(), 800, 600, None).unwrap_err();
+        assert!(error.to_string().contains("attitude required"));
+    }
     #[test]
     fn kernel_body_never_receives_an_analytic_orbit_preview() {
         let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
@@ -627,7 +655,7 @@ mod tests {
     fn illustrative_surfaces_are_identified_in_the_view() {
         let world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         let mut camera = Camera3d::default();
-        camera.focus("titan", &world).unwrap();
+        camera.focus("pluto", &world).unwrap();
         let frame = prepare(&world, &camera, 800, 600, None).unwrap();
         assert!(frame.notes.iter().any(|note| note.contains("illustrative surface")));
         assert!(!illustrative_surface("earth"));
@@ -722,7 +750,7 @@ mod tests {
         world.paths.clear();
         for body in &mut world.bodies {
             body.radii = Vec3::new(1.0, 1.0, 1.0);
-            body.body_to_icrf = stkcraft_math::Mat3::IDENTITY;
+            body.body_to_icrf = Some(stkcraft_math::Mat3::IDENTITY);
             body.position = Vec3::ZERO;
         }
         let mut camera = Camera3d::default();
@@ -811,7 +839,7 @@ mod tests {
         let earth = world.body("earth").unwrap();
         for (lat, lon) in [(0.0_f64, 0.0_f64), (45.0, 90.0), (-33.0, 155.0), (90.0, 0.0)] {
             let (p, _) = surface(earth, lat.to_radians(), lon.to_radians(), 0.0);
-            let expected = earth.body_to_icrf.mul_vec(stkcraft_frames::geodetic_to_ecef(lat.to_radians(), lon.to_radians(), 0.0));
+            let expected = earth.body_to_icrf.unwrap().mul_vec(stkcraft_frames::geodetic_to_ecef(lat.to_radians(), lon.to_radians(), 0.0));
             assert!((p - earth.position - expected).norm() < 1e-7);
         }
     }

@@ -55,6 +55,76 @@ mod tests {
     use super::*;
     use crate::SceneOptions;
     #[test]
+    fn body_fixed_camera_rejects_missing_attitude_and_structural_focus() {
+        let world = scenario_snapshot(&stkcraft_scenario::Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+        let mut camera = Camera3d::default();
+        camera.focus("titan", &world).unwrap();
+        let original = camera.reference;
+        let error = camera.set_reference(crate::DisplayFrame::BodyFixed, &world).unwrap_err();
+        assert!(error.to_string().contains("attitude"));
+        assert_eq!(camera.reference, original, "failure must not replace the prior reference");
+        camera.focus("solar-system", &world).unwrap();
+        assert!(camera.set_reference(crate::DisplayFrame::BodyFixed, &world).is_err());
+        camera.focus("earth", &world).unwrap();
+        camera.set_reference(crate::DisplayFrame::BodyFixed, &world).unwrap();
+    }
+    #[test]
+    fn missing_host_attitude_rejects_fixed_sensor_but_not_tracking_sensor() {
+        use stkcraft_ephem::BodyId;
+        use stkcraft_math::Vec3;
+        use stkcraft_scenario::{Boresight, ObjectState, SensorFov};
+        let mut scenario = stkcraft_scenario::Scenario::sample();
+        scenario.satellites.clear();
+        scenario.sensors.clear();
+        scenario.add_target("Reference", 0.0, 0.0, 0.0, None).unwrap();
+        scenario.add_satellite_orbit("TitanSat", BodyId::Titan, None, Some(-1001), None).unwrap();
+        let fixed = [240, 11, 71];
+        let tracking = [11, 240, 71];
+        scenario
+            .add_sensor_with_fov(
+                "Fixed",
+                "TitanSat",
+                SensorFov::Cone { half_angle_deg: 15.0 },
+                Boresight::Fixed { az_deg: 0.0, el_deg: 45.0 },
+                Some(fixed),
+            )
+            .unwrap();
+        scenario
+            .add_sensor_with_fov(
+                "Tracking",
+                "TitanSat",
+                SensorFov::Cone { half_angle_deg: 15.0 },
+                Boresight::Tracking { target: "Reference".into() },
+                Some(tracking),
+            )
+            .unwrap();
+        let hosts = |body, minutes| {
+            if body == BodyId::Titan {
+                let tai = stkcraft_time::TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+                Ok(stkcraft_ephem::universe::position("titan", tai).unwrap().position_km)
+            } else {
+                scenario.body_origin_icrf(body, minutes)
+            }
+        };
+        let objects = |name: &str, frame, minutes| {
+            if name == "TitanSat" {
+                Ok(ObjectState {
+                    position: hosts(BodyId::Titan, minutes)? + Vec3::new(3000.0, 0.0, 0.0),
+                    velocity: Vec3::ZERO,
+                    frame,
+                    body: scenario.central_body,
+                    parent_body: BodyId::Titan,
+                })
+            } else {
+                scenario.object_state(name, frame, minutes)
+            }
+        };
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &objects, &hosts).unwrap();
+        assert!(!world.paths.iter().any(|path| path.color == fixed));
+        assert!(world.notes.iter().any(|note| note.contains("Fixed") && note.contains("attitude unavailable")));
+        assert!(world.paths.iter().any(|path| path.color == tracking));
+    }
+    #[test]
     fn earth_fixed_camera_uses_the_scenario_eop() {
         let mut scenario = stkcraft_scenario::Scenario::sample();
         let baseline = scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
@@ -67,8 +137,8 @@ mod tests {
         let expected =
             stkcraft_frames::transform(stkcraft_frames::Frame::Itrf, stkcraft_frames::Frame::Icrf, fixed_x, world.time, &world.eop).unwrap();
         assert!((camera.reference.mul_vec(fixed_x) - expected).norm() < 1e-12);
-        assert!((world.body("earth").unwrap().body_to_icrf.mul_vec(fixed_x) - expected).norm() < 1e-12);
-        assert!((baseline.body("earth").unwrap().body_to_icrf.mul_vec(fixed_x) - expected).norm() > 1e-8);
+        assert!((world.body("earth").unwrap().body_to_icrf.unwrap().mul_vec(fixed_x) - expected).norm() < 1e-12);
+        assert!((baseline.body("earth").unwrap().body_to_icrf.unwrap().mul_vec(fixed_x) - expected).norm() > 1e-8);
     }
 
     #[test]

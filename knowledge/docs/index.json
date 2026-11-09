@@ -540,6 +540,11 @@
     "summary": "STKCraft 是 **ArtCraft / Craft App Suite** 的成员：它向 ArtCraft Launcher 注册自己（catalog、桌面入口、文件类型），只读发现本机已安装的其它 Craft 应用，并在用户显式触发时与它们协作。套件是**邻居，不是依赖**——STKCraft 不编译、不复制其它应用的代码，不自动安装、不自动启动、不后台传递数据。V0.1.0 只做**注"
   },
   {
+    "title": "Explicit body attitude availability",
+    "path": "docs/superpowers/plans/2026-11-09-body-attitude-availability.md",
+    "summary": "**Goal:** Close the P1 state/host gap where missing body orientation silently becomes an identity rotation in 3D, making a body-fixed view and sensor geometry look valid."
+  },
+  {
     "title": "Bound AI test-server waits",
     "path": "docs/superpowers/plans/2026-11-09-ci-test-server.md",
     "summary": "**Goal:** Prevent the local HTTP fixture from hanging the workspace quality gate when a client does not connect."
