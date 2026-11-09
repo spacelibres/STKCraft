@@ -13,4 +13,10 @@
 - [x] Resolve selected SPK through the engine's loaded kernel graph at each requested epoch. Transform to Earth-fixed coordinates through `frames`, including velocity from ±0.5 s transformations of the kernel position linearized with its velocity. Reject unavailable or unsupported frames/hosts rather than replacing data. The synthetic 1 mm/s comparison is not a mission-accuracy claim.
 - [x] Run targeted engine/access/report tests, WASM and full CI; refresh generated knowledge and document limitations. Commit the verified version after reviewing the final diff.
 
-The remaining P1/P2/P3 work follows the acceptance requirements in `docs/project-plan.md`; completing this first deliverable does not claim those stages are complete.
+## Next deliverable: host state consistency
+
+- [x] Reproduce disagreement between the scene's kernel host and the analytically propagated spacecraft and surface state.
+- [x] Rebase position and velocity using a valid host kernel state, keep analytic fallback for a missing segment, and reject a malformed selected host state.
+- [x] Verify the full workspace. Commit after the final documentation and diff checks; the rendering implementation, indirect catalog hosts, other origins and complete provenance remain outstanding.
+
+The remaining P1/P2/P3 work follows the acceptance requirements in `docs/project-plan.md`; completing these deliverables does not claim those stages are complete.

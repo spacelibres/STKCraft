@@ -1476,6 +1476,44 @@ fn kernel_state(
 }
 
 impl Engine {
+    fn analytic_object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let mut state = scenario.object_state(name, frame, minutes)?;
+        if frame != Frame::Icrf || state.parent_body == BodyId::Earth {
+            return Ok(state);
+        }
+        let spks: Vec<&Spk> = self
+            .kernels
+            .iter()
+            .filter_map(|kernel| match &kernel.data {
+                KernelData::Spk(spk) => Some(spk),
+                _ => None,
+            })
+            .collect();
+        if spks.is_empty() {
+            return Ok(state);
+        }
+        let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+        let et = stkcraft_ephem::spice::et_from_tai(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
+        let host = match SpkSet::new(&spks).state_between(state.parent_body.naif_id(), 399, et) {
+            Ok(host) => host,
+            // A kernel graph with no segment for the host keeps the existing analytic ephemeris.
+            Err(SpiceError::NoSegment { .. }) => return Ok(state),
+            Err(error) => return Err(ScenarioError::InvalidValue(format!("host kernel state: {error}"))),
+        };
+        if [host.position_km, host.velocity_km_s].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue("non-finite host kernel state".into()));
+        }
+        let analytic_host =
+            state.parent_body.state(Origin::Geocentric, tai).map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))?;
+        state.position = state.position - analytic_host.position_icrf_km + host.position_km;
+        state.velocity = state.velocity - analytic_host.velocity_icrf_km_s + host.velocity_km_s;
+        if [state.position, state.velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue("non-finite composed host state".into()));
+        }
+        Ok(state)
+    }
+
     /// Resolve a geocentric object state for every consumer at the requested epoch.
     pub fn mission_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
         let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
@@ -1488,10 +1526,10 @@ impl Engine {
             return self.mission_state(&sensor.parent, frame, minutes);
         }
         let ObjectRef::Satellite(satellite) = object else {
-            return scenario.object_state(name, frame, minutes);
+            return self.analytic_object_state(name, frame, minutes);
         };
         let Some(target) = satellite.spk_target else {
-            return scenario.object_state(name, frame, minutes);
+            return self.analytic_object_state(name, frame, minutes);
         };
         if !minutes.is_finite() {
             return Err(ScenarioError::InvalidValue("non-finite state epoch".into()));
@@ -4957,6 +4995,85 @@ mod body_engine_tests {
     fn mission_state_reports_when_no_scenario_is_loaded() {
         let error = Engine::new().mission_state("missing", Frame::Icrf, 0.0).unwrap_err().to_string();
         assert!(error.contains("no scenario"), "{error}");
+    }
+
+    #[test]
+    fn analytic_spacecraft_and_surface_states_follow_the_kernel_host() {
+        let mut engine = sample_engine();
+        let satellite_name = engine.require_scenario().unwrap().satellites.first().unwrap().name.clone();
+        engine
+            .require_scenario_mut()
+            .unwrap()
+            .configure_satellite_orbit(
+                &satellite_name,
+                BodyId::Mars,
+                Some(OrbitElements {
+                    semi_major_axis_km: 8000.0,
+                    eccentricity: 0.0,
+                    inclination_deg: 0.0,
+                    raan_deg: 0.0,
+                    arg_perigee_deg: 0.0,
+                    true_anomaly_deg: 0.0,
+                }),
+                None,
+            )
+            .unwrap();
+        engine.execute("object.create.facility", &json!({"name":"MARS-BASE", "body":"mars", "latDeg":0.0, "lonDeg":0.0, "heightKm":0.0})).unwrap();
+        let baseline = engine.scenario.as_ref().unwrap().object_state(&satellite_name, Frame::Icrf, 0.0).unwrap();
+        assert_eq!(engine.mission_state(&satellite_name, Frame::Icrf, 0.0).unwrap().position, baseline.position);
+        let path = std::env::temp_dir().join(format!("stkcraft-mars-host-{}.bsp", std::process::id()));
+        std::fs::write(&path, synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0)).unwrap();
+        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        let scenario = engine.scenario.as_ref().unwrap();
+        for minutes in [0.0, 2.0] {
+            let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+            let host = BodyId::Mars.state(Origin::Geocentric, tai).unwrap();
+            for name in [satellite_name.as_str(), "MARS-BASE"] {
+                let analytic = scenario.object_state(name, Frame::Icrf, minutes).unwrap();
+                let resolved = engine.mission_state(name, Frame::Icrf, minutes).unwrap();
+                let expected = analytic.position - host.position_icrf_km + stkcraft_math::Vec3::new(1000.0, 2000.0, 3000.0);
+                // Broad-coverage type 9 interpolation has sub-metre rounding in this fixture.
+                assert!((resolved.position - expected).norm() < 0.001, "{name} at {minutes}: {:?} != {:?}", resolved.position, expected);
+                assert!((resolved.velocity - (analytic.velocity - host.velocity_icrf_km_s)).norm() < 1e-6);
+            }
+        }
+        let state = engine.mission_state(&satellite_name, Frame::Icrf, 0.0).unwrap();
+        let command = engine.execute("object.state", &json!({"name":satellite_name, "frame":"icrf", "minutes":0.0})).unwrap();
+        assert!((command["x"].as_f64().unwrap() - state.position.x).abs() < 1e-8);
+        let scene = engine.scene_states().unwrap();
+        let host = scene.body_positions.get("mars").unwrap();
+        assert!(((state.position - *host).norm() - 8000.0).abs() < 1e-6);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn invalid_host_kernel_state_is_not_replaced_by_analytic_data() {
+        let mut engine = sample_engine();
+        let name = engine.require_scenario().unwrap().satellites.first().unwrap().name.clone();
+        engine
+            .require_scenario_mut()
+            .unwrap()
+            .configure_satellite_orbit(
+                &name,
+                BodyId::Mars,
+                Some(OrbitElements {
+                    semi_major_axis_km: 8000.0,
+                    eccentricity: 0.0,
+                    inclination_deg: 0.0,
+                    raan_deg: 0.0,
+                    arg_perigee_deg: 0.0,
+                    true_anomaly_deg: 0.0,
+                }),
+                None,
+            )
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("stkcraft-mars-invalid-host-{}.bsp", std::process::id()));
+        let mut bytes = synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0);
+        push_f64(&mut bytes, 8192 + 24 + 8, f64::NAN);
+        std::fs::write(&path, bytes).unwrap();
+        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        assert!(engine.mission_state(&name, Frame::Icrf, 0.0).unwrap_err().to_string().contains("host kernel state"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

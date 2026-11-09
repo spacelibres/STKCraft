@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.10] - 2026-11-09
+
+### Changes
+
+- Geocentric ICRF states for analytically propagated non-Earth spacecraft and surface objects use the loaded host SPK position and velocity. Missing host segments retain the existing analytic ephemeris; kernel read and numerical errors are returned.
+
+### Validation
+
+- A synthetic Mars kernel checks spacecraft and facility position and velocity at two epochs and compares command output with the scene host position; no kernel preserves the analytic result, while a malformed host state returns an error.
+- Full `cargo xtask ci`: 558 passed, 7 ignored, including WASM, layering and knowledge checks.
+
+### Limitations
+
+- This covers hosts the kernel graph can resolve to Earth; missing segments retain the analytic ephemeris. Indirect catalog hosts, heliocentric states, complete provenance and rendering convergence remain P1 work.
+
 ## [0.1.9] - 2026-11-09
 
 ### Changes
