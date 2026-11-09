@@ -1454,14 +1454,16 @@ fn kernel_state(
     let (global, source) = match set.state_between(target, center, et) {
         Ok(global) => (global, "kernel"),
         Err(SpiceError::NoSegment { .. }) if origin != Origin::Ssb => {
-            let host = satellite.body.state(origin, tai).map_err(|error| invalid_params(format!("parent body state: {error}")))?;
+            let (position, velocity, source) = if origin == Origin::Geocentric {
+                let (host, source) = engine.resolved_host_state(satellite.body, tai, 0)?;
+                (host.position_km, host.velocity_km_s, source)
+            } else {
+                let host = satellite.body.state(origin, tai).map_err(|error| invalid_params(format!("parent body state: {error}")))?;
+                (host.position_icrf_km, host.velocity_icrf_km_s, "analytic")
+            };
             (
-                SpkState {
-                    position_km: host.position_icrf_km + relative.position_km,
-                    velocity_km_s: host.velocity_icrf_km_s + relative.velocity_km_s,
-                    frame: relative.frame,
-                },
-                "analytic",
+                SpkState { position_km: position + relative.position_km, velocity_km_s: velocity + relative.velocity_km_s, frame: relative.frame },
+                source,
             )
         }
         Err(error) => return Err(error.into()),
@@ -1501,6 +1503,56 @@ impl Engine {
         Ok(Some(host))
     }
 
+    fn resolved_host_state(&self, body: BodyId, tai: TaiSeconds, depth: usize) -> Result<(SpkState, &'static str), ScenarioError> {
+        if depth >= 16 {
+            return Err(ScenarioError::InvalidValue("host hierarchy exceeds depth limit".into()));
+        }
+        if body == BodyId::Earth {
+            return Ok((
+                SpkState {
+                    position_km: stkcraft_math::Vec3::ZERO,
+                    velocity_km_s: stkcraft_math::Vec3::ZERO,
+                    frame: stkcraft_ephem::spice::SPK_STATE_FRAME_ICRF,
+                },
+                "analytic",
+            ));
+        }
+        if let Some(host) = self.kernel_host_state(body, tai)? {
+            return Ok((host, "kernel"));
+        }
+        let analytic = body.state(Origin::Geocentric, tai).map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))?;
+        let mut state = SpkState {
+            position_km: analytic.position_icrf_km,
+            velocity_km_s: analytic.velocity_icrf_km_s,
+            frame: stkcraft_ephem::spice::SPK_STATE_FRAME_ICRF,
+        };
+        if [state.position_km, state.velocity_km_s].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue("non-finite analytic host state".into()));
+        }
+        if !self.kernels.iter().any(|kernel| matches!(kernel.data, KernelData::Spk(_))) {
+            return Ok((state, "analytic"));
+        }
+        let mut source = "analytic";
+        let id = body.name().to_ascii_lowercase();
+        if let Some(parent_id) = stkcraft_ephem::BodyCatalog::get(&id).and_then(|entry| entry.parent) {
+            let parent = stkcraft_ephem::BodyCatalog::get(parent_id)
+                .and_then(|entry| entry.body_id())
+                .ok_or_else(|| ScenarioError::InvalidValue(format!("unsupported parent of {id}")))?;
+            let (resolved_parent, parent_source) = self.resolved_host_state(parent, tai, depth + 1)?;
+            if parent_source != "analytic" {
+                let analytic_parent =
+                    parent.state(Origin::Geocentric, tai).map_err(|error| ScenarioError::InvalidValue(format!("analytic parent state: {error}")))?;
+                state.position_km = state.position_km - analytic_parent.position_icrf_km + resolved_parent.position_km;
+                state.velocity_km_s = state.velocity_km_s - analytic_parent.velocity_icrf_km_s + resolved_parent.velocity_km_s;
+                source = "mixed";
+            }
+        }
+        if [state.position_km, state.velocity_km_s].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue("non-finite composed host state".into()));
+        }
+        Ok((state, source))
+    }
+
     /// Geocentric ICRF position of a task host at the requested scenario time.
     pub fn mission_host_position(&self, body: BodyId, minutes: f64) -> Result<stkcraft_math::Vec3, ScenarioError> {
         let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
@@ -1508,15 +1560,7 @@ impl Engine {
         if !minutes.is_finite() || !tai.0.is_finite() {
             return Err(ScenarioError::InvalidValue("non-finite state epoch".into()));
         }
-        if body == BodyId::Earth {
-            return Ok(stkcraft_math::Vec3::ZERO);
-        }
-        if let Some(host) = self.kernel_host_state(body, tai)? {
-            return Ok(host.position_km);
-        }
-        body.state(Origin::Geocentric, tai)
-            .map(|state| state.position_icrf_km)
-            .map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))
+        self.resolved_host_state(body, tai, 0).map(|(state, _)| state.position_km)
     }
 
     fn analytic_object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
@@ -1526,7 +1570,10 @@ impl Engine {
             return Ok(state);
         }
         let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
-        let Some(host) = self.kernel_host_state(state.parent_body, tai)? else { return Ok(state) };
+        let (host, source) = self.resolved_host_state(state.parent_body, tai, 0)?;
+        if source == "analytic" {
+            return Ok(state);
+        }
         let analytic_host =
             state.parent_body.state(Origin::Geocentric, tai).map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))?;
         state.position = state.position - analytic_host.position_icrf_km + host.position_km;
@@ -5096,6 +5143,65 @@ mod body_engine_tests {
         std::fs::write(&path, bytes).unwrap();
         engine.execute("kernel.load", &json!({"path":path})).unwrap();
         assert!(engine.mission_state(&name, Frame::Icrf, 0.0).unwrap_err().to_string().contains("host kernel state"));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn analytic_planet_and_spacecraft_follow_a_kernel_resolved_ancestor() {
+        let mut engine = sample_engine();
+        let name = engine.require_scenario().unwrap().satellites.first().unwrap().name.clone();
+        engine
+            .require_scenario_mut()
+            .unwrap()
+            .configure_satellite_orbit(
+                &name,
+                BodyId::Mars,
+                Some(OrbitElements {
+                    semi_major_axis_km: 8000.0,
+                    eccentricity: 0.0,
+                    inclination_deg: 0.0,
+                    raan_deg: 0.0,
+                    arg_perigee_deg: 0.0,
+                    true_anomaly_deg: 0.0,
+                }),
+                None,
+            )
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("stkcraft-sun-parent-{}.bsp", std::process::id()));
+        std::fs::write(&path, synthetic_spk_edge(10, 399, 1000.0, 2000.0, 3000.0)).unwrap();
+        engine.execute("kernel.load", &json!({"path":path})).unwrap();
+        let scenario = engine.scenario.as_ref().unwrap();
+        for minutes in [0.0, 2.0] {
+            let tai = TaiSeconds(scenario.epoch.0 + minutes * 60.0);
+            let mars = BodyId::Mars.state(Origin::Geocentric, tai).unwrap();
+            let sun = BodyId::Sun.state(Origin::Geocentric, tai).unwrap();
+            let expected_host = mars.position_icrf_km - sun.position_icrf_km + stkcraft_math::Vec3::new(1000.0, 2000.0, 3000.0);
+            let host = engine.mission_host_position(BodyId::Mars, minutes).unwrap();
+            assert!((host - expected_host).norm() < 0.001, "{host:?} != {expected_host:?}");
+            let analytic = scenario.object_state(&name, Frame::Icrf, minutes).unwrap();
+            let spacecraft = engine.mission_state(&name, Frame::Icrf, minutes).unwrap();
+            assert!((spacecraft.position - (analytic.position - mars.position_icrf_km + host)).norm() < 1e-6);
+            assert!((spacecraft.velocity - (analytic.velocity - sun.velocity_icrf_km_s)).norm() < 1e-6);
+        }
+        let probe_path = std::env::temp_dir().join(format!("stkcraft-sun-parent-probe-{}.bsp", std::process::id()));
+        std::fs::write(&probe_path, synthetic_spk_edge(-42, 499, 8000.0, 0.0, 0.0)).unwrap();
+        engine.execute("kernel.load", &json!({"path":probe_path})).unwrap();
+        engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().spk_target = Some(-42);
+        for minutes in [0.0, 2.0] {
+            let host = engine.mission_host_position(BodyId::Mars, minutes).unwrap();
+            let tai = TaiSeconds(engine.scenario.as_ref().unwrap().epoch.0 + minutes * 60.0);
+            let expected_velocity = BodyId::Mars.state(Origin::Geocentric, tai).unwrap().velocity_icrf_km_s
+                - BodyId::Sun.state(Origin::Geocentric, tai).unwrap().velocity_icrf_km_s;
+            let command = engine.execute("object.state", &json!({"name":name, "frame":"icrf", "minutes":minutes})).unwrap();
+            assert_eq!(command["parentSource"], "mixed");
+            let expected = host + stkcraft_math::Vec3::new(8000.0, 0.0, 0.0);
+            let position = stkcraft_math::Vec3::new(command["x"].as_f64().unwrap(), command["y"].as_f64().unwrap(), command["z"].as_f64().unwrap());
+            let velocity =
+                stkcraft_math::Vec3::new(command["vx"].as_f64().unwrap(), command["vy"].as_f64().unwrap(), command["vz"].as_f64().unwrap());
+            assert!((position - expected).norm() < 0.001);
+            assert!((velocity - expected_velocity).norm() < 1e-6);
+        }
+        std::fs::remove_file(probe_path).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 

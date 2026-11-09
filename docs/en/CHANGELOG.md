@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.12] - 2026-11-09
+
+### Changes
+
+- Geocentric mission states compose analytic and kernel states along a bounded host chain: an ancestor kernel's position and velocity propagate to analytic planets and their spacecraft. SPK spacecraft can use this mixed host state.
+- SPK `parentSource` is labeled `mixed` in this case; without kernels the existing analytic states remain in use.
+
+### Validation
+
+- A synthetic Sun kernel checks Mars, analytic spacecraft and SPK spacecraft positions, velocities and source labels at two epochs; host and existing SPK tests pass.
+- Full `cargo xtask ci`: 562 passed, 7 ignored, including WASM, layering and knowledge checks.
+
+### Limitations
+
+- Composition is limited to hosts with existing analytic mission states; natural moons without those states remain unavailable and schematic catalog orbits are not treated as mission data. Heliocentric source convergence, full accuracy labels and SPK track lines remain.
+
 ## [0.1.11] - 2026-11-09
 
 ### Changes

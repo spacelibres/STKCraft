@@ -25,4 +25,10 @@
 - [x] Reject frame, host and displayed-host mismatches; avoid bridging missing trajectory samples. Compare multiple epochs and inspect an offscreen image.
 - [x] Run the full workspace gate; commit after the final documentation and diff checks. Retain outstanding 2D/legacy, indirect hosts, SPK tracks and provenance work.
 
+## Next deliverable: analytic bodies with kernel ancestors
+
+- [x] Reproduce a kernel-resolved ancestor moving the scene while an analytic planet and its spacecraft remain behind.
+- [x] Compose bounded analytic host chains with kernel-resolved ancestors, including velocity and selected SPK spacecraft; label the mixed source.
+- [x] Run the full workspace gate; commit after the final documentation and diff checks. Natural satellites without task ephemerides and other global origins remain explicitly unavailable or incomplete.
+
 The remaining P1/P2/P3 work follows the acceptance requirements in `docs/project-plan.md`; completing these deliverables does not claim those stages are complete.
