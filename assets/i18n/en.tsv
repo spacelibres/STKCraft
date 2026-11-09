@@ -316,3 +316,6 @@
 	Kernel source metadata unavailable	Kernel source metadata unavailable
 	Unverified	Unverified
 	SPK mission object export unavailable until coordinate-scale-aware states are implemented	SPK mission object export unavailable until coordinate-scale-aware states are implemented
+	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale
+	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales
+	Additional hidden bodies	Additional hidden bodies

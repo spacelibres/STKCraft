@@ -315,3 +315,6 @@
 	Kernel source metadata unavailable	커널 출처 메타데이터를 사용할 수 없음
 	Unverified	미검증
 	SPK mission object export unavailable until coordinate-scale-aware states are implemented	좌표 척도를 구분하는 상태가 구현될 때까지 SPK 임무 객체 내보내기를 사용할 수 없음
+	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	천체 숨김: 해석 좌표를 커널이 제공한 부모 천체의 좌표 척도와 결합할 수 없음
+	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	숨겨진 천체: 해석 좌표를 커널의 부모 천체 좌표 척도와 결합할 수 없음
+	Additional hidden bodies	추가로 숨겨진 천체 수

@@ -337,6 +337,16 @@ pub fn ensure_screenshot_mission_supported(scenario: &stkcraft_scenario::Scenari
     Ok(())
 }
 
+/// Headless renderers cannot draw structured notices, so incomplete scenes must not be exported silently.
+pub fn ensure_screenshot_scene_supported(world: &stkcraft_render::universe::WorldSnapshot) -> Result<(), String> {
+    match world.notices.first() {
+        Some(stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id }) => {
+            Err(format!("screenshot unavailable: {body_id} has no compatible state with kernel parent {kernel_parent_id}"))
+        }
+        None => Ok(()),
+    }
+}
+
 fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<(), String> {
     let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
     ensure_screenshot_mission_supported(guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?)?;
@@ -376,6 +386,7 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         &|body, minutes| guard.mission_host_position(body, minutes),
     )
     .map_err(|err| err.to_string())?;
+    ensure_screenshot_scene_supported(&world)?;
     for satellite in &scenario.satellites {
         if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))
             && (!world.objects.iter().any(|object| object.id == satellite.name)
@@ -415,6 +426,20 @@ mod background_spk_tests {
     use std::sync::mpsc;
 
     const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+
+    #[test]
+    fn screenshot_rejects_mixed_scale_notice_before_writing() {
+        let path = fixture();
+        let output = path.parent().unwrap().join("existing.png");
+        std::fs::write(&output, b"unchanged").unwrap();
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        engine.execute("kernel.load", &json!({"path":path,"sha256":HASH})).unwrap();
+        let result = screenshot(&Arc::new(Mutex::new(engine)), output.to_str().unwrap(), 64, 64);
+        let error = result.expect_err("a screenshot with a missing mixed-scale child must be rejected");
+        assert!(error.contains("moon") && error.contains("earth"), "{error}");
+        assert_eq!(std::fs::read(&output).unwrap(), b"unchanged");
+    }
 
     fn fixture() -> PathBuf {
         let dir =

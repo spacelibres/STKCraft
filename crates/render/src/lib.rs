@@ -336,6 +336,12 @@ pub struct SceneImage {
     pub background: bool,
 }
 
+/// Reasons for unavailable scene content, separate from localized presentation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SceneNotice {
+    IncompatibleAnalyticBody { body_id: &'static str, kernel_parent_id: &'static str },
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub lines: Vec<Line>,
@@ -345,6 +351,8 @@ pub struct Scene {
     pub images: Vec<SceneImage>,
     /// Human-readable status notes produced while building (e.g. unavailable ephemeris).
     pub notes: Vec<String>,
+    /// Structured notices for consumers to localize and display without text matching.
+    pub notices: Vec<SceneNotice>,
     /// An external resource is being fetched and the view needs another frame.
     pub resource_pending: bool,
 }

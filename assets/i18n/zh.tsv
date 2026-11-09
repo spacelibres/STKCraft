@@ -315,3 +315,6 @@
 	Kernel source metadata unavailable	内核来源元数据不可用
 	Unverified	未验证
 	SPK mission object export unavailable until coordinate-scale-aware states are implemented	SPK 任务对象的图片导出暂不可用，需先实现区分坐标尺度的状态
+	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	天体已隐藏：解析坐标无法与内核所提供的父天体坐标尺度组合
+	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	以下天体已隐藏：解析坐标无法与内核所提供的父天体坐标尺度组合
+	Additional hidden bodies	其他隐藏天体数量

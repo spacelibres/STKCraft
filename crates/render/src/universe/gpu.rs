@@ -490,6 +490,7 @@ mod tests {
             anchors: Vec::new(),
             reference_labels: Vec::new(),
             notes: Vec::new(),
+            notices: Vec::new(),
             camera: None,
             bodies: Vec::new(),
         };
@@ -522,6 +523,7 @@ mod tests {
             anchors: Vec::new(),
             reference_labels: Vec::new(),
             notes: Vec::new(),
+            notices: Vec::new(),
             camera: None,
             bodies: Vec::new(),
         };
@@ -560,6 +562,7 @@ mod tests {
                 anchors: Vec::new(),
                 reference_labels: Vec::new(),
                 notes: Vec::new(),
+                notices: Vec::new(),
                 camera: None,
                 bodies: Vec::new(),
             };

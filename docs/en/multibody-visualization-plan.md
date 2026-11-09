@@ -59,3 +59,9 @@ The native GUI and control channel verify manually selected SPKs outside the eng
 Project schema 10 requires separate explicit dynamics conventions for orbital elements and GM; old schemas are not automatically migrated. Geocentric TT elements can be used with a matching GM binding. TDB elements and SPK mission objects whose general states lack coordinate-scale identity are unavailable for state and export. Native ET SPK queries identify the TDB velocity basis and actual kernel hashes for states or individual samples. When such velocities enter a TAI state, the existing single-term approximation is used; its physical accuracy and date range have not been measured.
 
 This stage does not claim to resolve the scene-scale mixing above, per-sample hashes in natural-satellite view trajectories, full GCRS/BCRS conversion, solar illumination or other open work.
+
+## 0.1.47 progress
+
+The engine and renderer no longer re-anchor analytic children or non-Earth analytic surface objects onto SPK parents. A missing demonstrably compatible chain reports unavailable. 2D and 3D share structured reasons, prioritized and localized in eight languages; PNG export is rejected before writing when it cannot reliably represent the notice. Analytic-only and complete-kernel paths remain separately available.
+
+This stage does not implement the coordinate-scale contract above or validate solar illumination and per-sample provenance for natural-satellite view tracks. The known scene-scale mixing, snapshot integrity and non-Earth mission capabilities remain open under the acceptance gates above.

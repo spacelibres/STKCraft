@@ -119,7 +119,7 @@ fn main() -> anyhow::Result<()> {
         if let Some(pitch) = args.pitch.filter(|pitch| pitch.is_finite()) {
             camera.pitch = f64::from(pitch).clamp(-1.45, 1.45);
         }
-        universe::render_png(&world, &camera, args.width, args.height, None, &path)?;
+        render_headless_screenshot(&world, &camera, args.width, args.height, &path)?;
         println!("wrote {}", path.display());
         return Ok(());
     }
@@ -162,6 +162,12 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn render_headless_screenshot(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32, path: &std::path::Path) -> anyhow::Result<()> {
+    stkcraft_automation::ensure_screenshot_scene_supported(world).map_err(anyhow::Error::msg)?;
+    universe::render_png(world, camera, width, height, None, path)?;
+    Ok(())
+}
+
 fn default_kernel_directory() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("STKCRAFT_KERNEL_DIR") {
         return Some(PathBuf::from(path));
@@ -179,6 +185,25 @@ fn default_kernel_directory() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headless_screenshot_rejects_incompatible_child_without_overwriting() {
+        let scenario = Scenario::sample();
+        let options = stkcraft_render::SceneOptions::new().with_body_position("earth", stkcraft_math::Vec3::ZERO);
+        let world = WorldSnapshot::build_with_resolvers(
+            &scenario,
+            0.0,
+            &options,
+            &|name, frame, minutes| scenario.object_state(name, frame, minutes),
+            &|body, minutes| scenario.body_origin_icrf(body, minutes),
+        )
+        .unwrap();
+        let path = std::env::temp_dir().join(format!("stkcraft-headless-notice-{}.png", std::process::id()));
+        std::fs::write(&path, b"unchanged").unwrap();
+        let error = render_headless_screenshot(&world, &Camera3d::default(), 64, 64, &path).unwrap_err().to_string();
+        assert!(error.contains("moon") && error.contains("earth"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"unchanged");
+    }
 
     #[test]
     #[ignore = "requires external NASA DE440s and SAT441 kernels"]

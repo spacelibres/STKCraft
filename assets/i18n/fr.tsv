@@ -315,3 +315,6 @@
 	Kernel source metadata unavailable	Métadonnées de source du noyau indisponibles
 	Unverified	Non vérifié
 	SPK mission object export unavailable until coordinate-scale-aware states are implemented	L’export des objets de mission SPK nécessite des états distinguant les échelles de coordonnées
+	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	Corps masqué : les coordonnées analytiques ne peuvent pas être combinées à l’échelle de coordonnées du corps parent du noyau
+	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	Corps masqués : les coordonnées analytiques ne peuvent pas être combinées aux échelles de coordonnées des corps parents des noyaux
+	Additional hidden bodies	Autres corps masqués

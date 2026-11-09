@@ -148,6 +148,8 @@ pub struct PreparedFrame {
     /// Name-only references, without a position, ephemeris or picking target.
     pub reference_labels: Vec<crate::Label>,
     pub notes: Vec<String>,
+    /// Machine-readable scene notices, retained independently of textual notes.
+    pub notices: Vec<crate::SceneNotice>,
     pub camera: Option<CameraView>,
     pub bodies: Vec<WorldBody>,
 }
@@ -203,6 +205,7 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
         anchors: Vec::new(),
         reference_labels: Vec::new(),
         notes: world.notes.clone(),
+        notices: world.notices.clone(),
         camera: Some(view.clone()),
         bodies: world.bodies.clone(),
     };
@@ -1208,7 +1211,7 @@ mod tests {
     }
 
     #[test]
-    fn kernel_host_moves_attached_objects_and_descendant_bodies_together() {
+    fn resolved_host_moves_attached_objects_but_does_not_shift_analytic_moon() {
         let scenario = Scenario::sample();
         let base = crate::universe::scenario_snapshot(&scenario, 0.0, &SceneOptions::new()).unwrap();
         let shift = Vec3::new(10_000.0, 20_000.0, 30_000.0);
@@ -1225,10 +1228,7 @@ mod tests {
         let a = &base.objects[0];
         let b = moved.objects.iter().find(|o| o.id == a.id).unwrap();
         assert!((b.position - a.position - shift).norm() < 1e-6, "hosted mission objects detached from kernel center");
-        assert!(
-            (moved.body("moon").unwrap().position - base.body("moon").unwrap().position - shift).norm() < 1e-6,
-            "natural moon detached from host"
-        );
+        assert!(moved.body("moon").is_none(), "an analytic Moon cannot be attached to a kernel Earth without a coordinate-scale contract");
     }
 
     #[test]

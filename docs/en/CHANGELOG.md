@@ -4,6 +4,35 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.48] - 2026-11-10
+
+### Changes
+
+- Local body views prioritize only coordinate-scale notices relevant to their focus. Solar-system and galactic overviews retain a bounded global summary, leaving room for local trajectory information.
+
+### Validation
+
+- Tests cover Saturn, Earth/Moon and global focus, ordinary trajectory notes, and bounded summaries for many unavailable bodies. Run the workspace quality gate and inspect the actual view.
+
+### Limitations
+
+- The global summary lists a bounded number of bodies and reports the remaining count. Complete coordinate-scale conversion, illumination and source chains remain open; see the preceding records and implementation plan.
+
+## [0.1.47] - 2026-11-10
+
+### Changes
+
+- Remove the unscaled re-anchoring of analytic children and non-Earth local facilities onto SPK parents. Missing a demonstrably compatible data chain reports unavailable. Pure analytic states remain marked unverified; the geocentric Earth origin remains an identity.
+- Carry the missing-data reason as a structured scene notice to 2D, 3D and localized interfaces. Reject screenshots before writing when the notice cannot be faithfully represented in the export.
+
+### Validation
+
+- Regression tests cover rejection of analytic-child/SPK-parent mixing, complete kernel chains and analytic-only paths, Earth-local objects, localized notices and preservation of existing screenshot files. Run the complete workspace quality gate and inspect the actual UI.
+
+### Limitations
+
+- This stage removes identified mixed fallbacks; it does not establish a complete scene coordinate-scale contract or a GCRS/BCRS transformation. Solar-system views, illumination and per-sample natural-satellite provenance remain open. See preceding entries for other limitations.
+
 ## [0.1.46] - 2026-11-09
 
 ### Changes

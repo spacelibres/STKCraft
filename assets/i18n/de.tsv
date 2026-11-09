@@ -315,3 +315,6 @@
 	Kernel source metadata unavailable	Kernel-Quellmetadaten nicht verfügbar
 	Unverified	Nicht verifiziert
 	SPK mission object export unavailable until coordinate-scale-aware states are implemented	Export von SPK-Missionsobjekten erst nach Implementierung koordinatenskalenbewusster Zustände verfügbar
+	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	Himmelskörper ausgeblendet: Analytische Koordinaten können nicht mit der Koordinatenskala des Kernel-Zentralkörpers kombiniert werden
+	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	Ausgeblendete Himmelskörper: Analytische Koordinaten können nicht mit den Koordinatenskalen der Kernel-Zentralkörper kombiniert werden
+	Additional hidden bodies	Weitere ausgeblendete Himmelskörper

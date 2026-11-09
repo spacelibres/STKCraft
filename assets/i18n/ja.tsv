@@ -315,3 +315,6 @@
 	Kernel source metadata unavailable	カーネル出典のメタデータを利用できません
 	Unverified	未検証
 	SPK mission object export unavailable until coordinate-scale-aware states are implemented	座標尺度を区別する状態が実装されるまで SPK ミッションオブジェクトを出力できません
+	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	天体は非表示です：解析座標をカーネルによる親天体の座標尺度と組み合わせられません
+	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	非表示の天体：解析座標をカーネルによる親天体の座標尺度と組み合わせられません
+	Additional hidden bodies	その他の非表示天体数

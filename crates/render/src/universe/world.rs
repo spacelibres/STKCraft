@@ -62,6 +62,8 @@ pub struct WorldSnapshot {
     pub body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectory>,
     /// Verified GM identities for element tracks keyed by spacecraft name.
     pub orbit_gm_sources: std::collections::HashMap<String, stkcraft_scenario::GmBinding>,
+    /// Unavailable scene content and its machine-readable reason.
+    pub notices: Vec<crate::SceneNotice>,
     pub notes: Vec<String>,
 }
 /// Geocentric ICRF host position at minutes after the scenario epoch.
@@ -117,13 +119,18 @@ impl WorldSnapshot {
             paths: Vec::new(),
             body_trajectories: Vec::new(),
             orbit_gm_sources: std::collections::HashMap::new(),
+            notices: Vec::new(),
             notes: Vec::new(),
         };
         let eop = scenario.eop.clone().unwrap_or_default();
         for body in BodyCatalog::all() {
-            let state = body_position(body.id, time, options, 0);
-            let Some(state) = state else {
-                continue;
+            let state = match body_position(body.id, time, options, 0) {
+                Ok(state) => state,
+                Err(BodyPositionUnavailable::MixedScale(parent)) => {
+                    result.notices.push(crate::SceneNotice::IncompatibleAnalyticBody { body_id: body.id, kernel_parent_id: parent });
+                    continue;
+                }
+                Err(BodyPositionUnavailable::Missing) => continue,
             };
             if !super::camera::finite(state.position_km) {
                 continue;
@@ -481,18 +488,103 @@ fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario) {
 pub(crate) fn galactic_center() -> Vec3 {
     Vec3::new(-SOLAR_GALACTIC_RADIUS, 0.0, 0.0)
 }
-fn body_position(id: &str, time: TaiSeconds, options: &SceneOptions, depth: usize) -> Option<stkcraft_ephem::universe::Position> {
+enum BodyPositionUnavailable {
+    Missing,
+    MixedScale(&'static str),
+}
+
+fn body_position(
+    id: &str,
+    time: TaiSeconds,
+    options: &SceneOptions,
+    depth: usize,
+) -> Result<stkcraft_ephem::universe::Position, BodyPositionUnavailable> {
     if depth >= 16 {
-        return None;
+        return Err(BodyPositionUnavailable::Missing);
     }
     if let Some(position_km) = options.body_position(id) {
-        return Some(stkcraft_ephem::universe::Position { position_km, quality: StateQuality::Kernel });
+        return Ok(stkcraft_ephem::universe::Position { position_km, quality: StateQuality::Kernel });
     }
-    let mut state = stkcraft_ephem::universe::position(id, time).ok()?;
-    if let Some(parent) = BodyCatalog::get(id)?.parent {
-        let analytic = stkcraft_ephem::universe::position(parent, time).ok()?;
+    let state = stkcraft_ephem::universe::position(id, time).map_err(|_| BodyPositionUnavailable::Missing)?;
+    // Earth is the exact geocentric origin, independent of the Sun's position.
+    if id == "earth" {
+        return Ok(state);
+    }
+    if let Some(parent) = BodyCatalog::get(id).ok_or(BodyPositionUnavailable::Missing)?.parent {
         let resolved = body_position(parent, time, options, depth + 1)?;
-        state.position_km = state.position_km - analytic.position_km + resolved.position_km;
+        if resolved.quality == StateQuality::Kernel {
+            return Err(BodyPositionUnavailable::MixedScale(parent));
+        }
     }
-    Some(state)
+    Ok(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(scenario: &Scenario, options: &SceneOptions) -> WorldSnapshot {
+        WorldSnapshot::build_with_resolvers(
+            scenario,
+            0.0,
+            options,
+            &|name, frame, minutes| scenario.object_state(name, frame, minutes),
+            &|body, minutes| scenario.body_origin_icrf(body, minutes),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn missing_child_kernel_is_not_reanchored_to_a_kernel_parent() {
+        let scenario = Scenario::sample();
+        let parent = Vec3::new(1000.0, 2000.0, 3000.0);
+        let options = SceneOptions::new().with_body_position("earth", parent);
+        let world = scene(&scenario, &options);
+        let earth = world.body("earth").unwrap();
+        assert_eq!(earth.position, parent);
+        assert_eq!(earth.quality, StateQuality::Kernel);
+        assert!(world.body("moon").is_none(), "an analytic Moon must not be shifted by a kernel Earth");
+        let notice = crate::SceneNotice::IncompatibleAnalyticBody { body_id: "moon", kernel_parent_id: "earth" };
+        assert!(world.notices.contains(&notice));
+        let view = crate::orbit2d::build(&world, "earth", 800, 400, 1.0).unwrap();
+        assert!(view.notices.contains(&notice), "2D must carry the structured reason");
+        let frame = crate::universe::prepare(&world, &crate::universe::Camera3d::default(), 800, 400, None).unwrap();
+        assert!(frame.notices.contains(&notice), "3D must carry the same structured reason");
+    }
+
+    #[test]
+    fn complete_kernel_parent_and_child_remain_exact() {
+        let scenario = Scenario::sample();
+        let earth = Vec3::new(1000.0, 2000.0, 3000.0);
+        let moon = Vec3::new(380_000.0, 400.0, 90.0);
+        let world = scene(&scenario, &SceneOptions::new().with_body_position("earth", earth).with_body_position("moon", moon));
+        assert_eq!(world.body("earth").unwrap().position, earth);
+        let resolved = world.body("moon").unwrap();
+        assert_eq!(resolved.position, moon);
+        assert_eq!(resolved.quality, StateQuality::Kernel);
+    }
+
+    #[test]
+    fn analytic_scene_preserves_original_geocentric_positions() {
+        let scenario = Scenario::sample();
+        let world = scene(&scenario, &SceneOptions::new());
+        for id in ["earth", "moon", "sun", "mars"] {
+            let expected = stkcraft_ephem::universe::position(id, scenario.epoch).unwrap();
+            let body = world.body(id).unwrap();
+            assert_eq!(body.position, expected.position_km, "{id}");
+            assert_eq!(body.quality, StateQuality::Analytic);
+        }
+    }
+
+    #[test]
+    fn kernel_sun_does_not_move_the_earth_geocentric_origin() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("GROUND", 0.0, 0.0, 0.0, None).unwrap();
+        let world = scene(&scenario, &SceneOptions::new().with_body_position("sun", Vec3::new(42.0, 43.0, 44.0)));
+        let earth = world.body("earth").unwrap();
+        assert_eq!(earth.position, Vec3::ZERO);
+        assert_eq!(earth.quality, StateQuality::Analytic);
+        assert!(world.objects.iter().any(|object| object.id == "GROUND"));
+        assert!(world.objects.iter().any(|object| object.kind == AnchorKind::Satellite));
+    }
 }

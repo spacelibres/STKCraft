@@ -506,6 +506,56 @@ fn draw_dynamical_convention(
     }
 }
 
+fn scene_notice_text(language: Language, notice: &stkcraft_render::SceneNotice) -> String {
+    match notice {
+        stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id } => format!(
+            "{} ({body_id}; {kernel_parent_id})",
+            language.t("Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale")
+        ),
+    }
+}
+
+fn focus_notice<'a>(notices: &'a [stkcraft_render::SceneNotice], focus: &str) -> Option<&'a stkcraft_render::SceneNotice> {
+    notices.iter().find(|notice| match notice {
+        stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, .. } => *body_id == focus,
+    })
+}
+
+fn prioritized_scene_notes(language: Language, notices: &[stkcraft_render::SceneNotice], notes: &[String], focus: &str) -> Vec<String> {
+    let global = matches!(focus, "solar-system" | "milky-way");
+    let relevant = |notice: &&stkcraft_render::SceneNotice| match notice {
+        stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id } => {
+            global || *body_id == focus || *kernel_parent_id == focus
+        }
+    };
+    let mut result = Vec::new();
+    let count = notices.iter().filter(relevant).count();
+    if count == 1 {
+        if let Some(notice) = notices.iter().find(|notice| relevant(notice)) {
+            result.push(scene_notice_text(language, notice));
+        }
+    } else if count > 1 {
+        const MAX_SHOWN_BODIES: usize = 12;
+        let bodies = notices
+            .iter()
+            .filter(relevant)
+            .take(MAX_SHOWN_BODIES)
+            .map(|notice| match notice {
+                stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id } => format!("{body_id} / {kernel_parent_id}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let extra = count.saturating_sub(MAX_SHOWN_BODIES);
+        let suffix = if extra == 0 { String::new() } else { format!("; {}: {extra}", language.t("Additional hidden bodies")) };
+        result.push(format!(
+            "{}: {bodies}{suffix}",
+            language.t("Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales")
+        ));
+    }
+    result.extend(notes.iter().take(5 - result.len()).cloned());
+    result
+}
+
 #[derive(Clone, Debug)]
 pub struct SatelliteEditDraft {
     pub name: String,
@@ -1190,8 +1240,12 @@ impl StkApp {
     fn focus_universe(&mut self, id: &str) -> bool {
         let result = {
             let Ok(engine) = self.engine.lock() else { return false };
-            let world = self.world_for_view(&engine);
-            world.and_then(|world| self.universe.camera.focus(id, &world))
+            self.world_for_view(&engine).map_err(|error| error.to_string()).and_then(|world| {
+                if let Some(notice) = focus_notice(&world.notices, id) {
+                    return Err(scene_notice_text(self.language, notice));
+                }
+                self.universe.camera.focus(id, &world).map_err(|error| error.to_string())
+            })
         };
         if let Err(err) = result {
             self.status = format!("Focus {id}: {err}");
@@ -1557,20 +1611,28 @@ impl StkApp {
         options.label_avoidance = true;
         options.map_body = Some(self.central_body.body_id().to_string());
         options.body_trajectories = self.body_trajectories.clone();
+        let world = match WorldSnapshot::build_with_resolvers(
+            scenario,
+            engine.minutes,
+            &options,
+            &|name, frame, minutes| engine.interactive_mission_state(name, frame, minutes),
+            &|body, minutes| engine.mission_host_position(body, minutes),
+        ) {
+            Ok(world) => world,
+            Err(error) => {
+                self.status = format!("{}: {error}", self.language.t("Export PNG"));
+                return;
+            }
+        };
+        if let Some(notice) = world.notices.first() {
+            self.status = format!("{}: {}", self.language.t("Export PNG"), scene_notice_text(self.language, notice));
+            return;
+        }
         self.frame_selected = false;
         #[cfg(not(target_arch = "wasm32"))]
         let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
         if self.view == View::Orbit2d {
-            let world = WorldSnapshot::build_with_resolvers(
-                scenario,
-                engine.minutes,
-                &options,
-                &|name, frame, minutes| engine.interactive_mission_state(name, frame, minutes),
-                &|body, minutes| engine.mission_host_position(body, minutes),
-            );
-            self.status = match world
-                .and_then(|world| stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)))
-            {
+            self.status = match stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)) {
                 Ok(mut scene) => {
                     for (index, note) in scene.notes.iter().take(5).enumerate() {
                         scene.labels.push(stkcraft_render::Label {
@@ -1592,21 +1654,15 @@ impl StkApp {
         if self.view != View::Map {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                self.status = match WorldSnapshot::build_with_resolvers(
-                    scenario,
-                    engine.minutes,
-                    &options,
-                    &|name, frame, minutes| engine.interactive_mission_state(name, frame, minutes),
-                    &|body, minutes| engine.mission_host_position(body, minutes),
-                )
-                .and_then(|mut world| {
+                self.status = match (|| {
+                    let mut world = world;
                     if let Some(access) = &overlay {
                         world.add_access(&access.from, &access.to, access.color)?;
                     }
                     let mut camera = self.universe.camera.clone();
                     camera.set_reference(self.display_frame, &world)?;
                     universe::render_png(&world, &camera, width, height, self.selected.as_deref(), Path::new(path))
-                }) {
+                })() {
                     Ok(()) => format!("Exported {path} ({width}x{height})"),
                     Err(err) => format!("Export PNG failed: {err}"),
                 };
@@ -3553,6 +3609,13 @@ impl StkApp {
                 return;
             }
         };
+        let focus = self.pending_body_focus.as_deref().unwrap_or(&self.universe.camera.target).to_string();
+        if let Some(notice) = focus_notice(&world.notices, &focus) {
+            let galley =
+                painter.layout(scene_notice_text(self.language, notice), FontId::proportional(14.0), tokens.warn, (rect.width() - 24.0).max(1.0));
+            painter.galley(rect.center() - galley.size() * 0.5, galley, tokens.warn);
+            return;
+        }
         if self.frame_selected {
             if let Some(id) = self.selected.as_deref() {
                 if let Err(err) = self.universe.camera.focus(id, &world) {
@@ -3638,10 +3701,12 @@ impl StkApp {
                 Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
             );
         }
-        let mut note_y = rect.top() + 12.0;
-        for note in frame.notes.iter().take(5) {
-            painter.text(egui::pos2(rect.left() + 12.0, note_y), Align2::LEFT_TOP, note, FontId::proportional(11.0), tokens.text_dim);
-            note_y += 16.0;
+        let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 12.0 };
+        for note in prioritized_scene_notes(self.language, &frame.notices, &frame.notes, &focus) {
+            let galley = painter.layout(note, FontId::proportional(11.0), tokens.text_dim, (rect.width() - 24.0).max(1.0));
+            let height = galley.size().y;
+            painter.galley(egui::pos2(rect.left() + 12.0, note_y), galley, tokens.text_dim);
+            note_y += height + 3.0;
         }
         painter.text(
             egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
@@ -3766,7 +3831,20 @@ impl StkApp {
             }
             self.world_for_view(&engine)
         };
-        let scene = world.and_then(|world| {
+        let world = match world {
+            Ok(world) => world,
+            Err(error) => {
+                painter.text(rect.center(), Align2::CENTER_CENTER, error.to_string(), FontId::proportional(15.0), Tokens::get().warn);
+                return;
+            }
+        };
+        if let Some(notice) = focus_notice(&world.notices, self.central_body.body_id()) {
+            let color = Tokens::get().warn;
+            let galley = painter.layout(scene_notice_text(self.language, notice), FontId::proportional(14.0), color, (rect.width() - 24.0).max(1.0));
+            painter.galley(rect.center() - galley.size() * 0.5, galley, color);
+            return;
+        }
+        let scene = {
             stkcraft_render::orbit2d::build(
                 &world,
                 self.central_body.body_id(),
@@ -3774,7 +3852,7 @@ impl StkApp {
                 rect.height().ceil().clamp(2.0, 4096.0) as u32,
                 f64::from(self.camera.zoom),
             )
-        });
+        };
         let scene = match scene {
             Ok(scene) => scene,
             Err(error) => {
@@ -3806,14 +3884,13 @@ impl StkApp {
                 Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
             );
         }
-        for (index, note) in scene.notes.iter().take(5).enumerate() {
-            painter.text(
-                rect.min + egui::vec2(8.0, 8.0 + index as f32 * 15.0),
-                Align2::LEFT_TOP,
-                note,
-                FontId::proportional(11.0),
-                Tokens::get().text_dim,
-            );
+        let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 8.0 };
+        for note in prioritized_scene_notes(self.language, &scene.notices, &scene.notes, self.central_body.body_id()) {
+            let color = Tokens::get().text_dim;
+            let galley = painter.layout(note, FontId::proportional(11.0), color, (rect.width() - 16.0).max(1.0));
+            let height = galley.size().y;
+            painter.galley(egui::pos2(rect.left() + 8.0, note_y), galley, color);
+            note_y += height + 3.0;
         }
         if let Some(status) = &self.trajectory_cache.status {
             painter.text(
@@ -5739,6 +5816,102 @@ mod tests {
     }
 
     #[test]
+    fn focus_reports_incompatible_coordinate_scale_instead_of_generic_missing_body() {
+        let mut app = StkApp::new(Arc::new(Mutex::new(engine_with_objects())));
+        app.language = Language::En;
+        app.spice_positions.insert("earth".into(), Vec3::new(1000.0, 2000.0, 3000.0));
+        assert!(!app.focus_universe("moon"));
+        assert!(app.status.contains("analytic coordinates cannot be combined"), "{}", app.status);
+        assert!(app.status.contains("moon") && app.status.contains("earth"), "{}", app.status);
+    }
+
+    #[test]
+    fn structured_scale_notice_precedes_other_notes_in_both_views() {
+        let scenario = Scenario::sample();
+        let options = SceneOptions::new().with_body_position("earth", Vec3::new(1000.0, 2000.0, 3000.0));
+        let world = WorldSnapshot::build_with_resolvers(
+            &scenario,
+            0.0,
+            &options,
+            &|name, frame, minutes| scenario.object_state(name, frame, minutes),
+            &|body, minutes| scenario.body_origin_icrf(body, minutes),
+        )
+        .unwrap();
+        let scene = stkcraft_render::orbit2d::build(&world, "earth", 800, 400, 1.0).unwrap();
+        let frame = universe::prepare(&world, &universe::Camera3d::default(), 800, 400, None).unwrap();
+        let notes = (0..8).map(|i| format!("ordinary note {i}")).collect::<Vec<_>>();
+        for notices in [&scene.notices, &frame.notices] {
+            let shown = prioritized_scene_notes(Language::En, notices, &notes, "earth");
+            assert!(shown.first().unwrap().contains("analytic coordinates cannot be combined"), "{shown:?}");
+            assert!(shown.first().unwrap().contains("moon") && shown.first().unwrap().contains("earth"), "{shown:?}");
+        }
+        let other = stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id: "titan", kernel_parent_id: "saturn" };
+        let moon = stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id: "moon", kernel_parent_id: "earth" };
+        let mut many = vec![other; 7];
+        many.push(moon);
+        assert!(prioritized_scene_notes(Language::En, &many, &notes, "earth")[0].contains("moon"));
+    }
+
+    #[test]
+    fn local_scene_notices_exclude_unrelated_bodies_and_global_summary_retains_all() {
+        use stkcraft_render::SceneNotice::IncompatibleAnalyticBody as Notice;
+        let notices = [
+            Notice { body_id: "moon", kernel_parent_id: "earth" },
+            Notice { body_id: "mars", kernel_parent_id: "sun" },
+            Notice { body_id: "titan", kernel_parent_id: "saturn" },
+            Notice { body_id: "jupiter", kernel_parent_id: "sun" },
+            Notice { body_id: "uranus", kernel_parent_id: "sun" },
+            Notice { body_id: "neptune", kernel_parent_id: "sun" },
+        ];
+        let notes = vec!["Saturn orbit trajectory".to_string()];
+        let saturn = prioritized_scene_notes(Language::En, &notices, &notes, "saturn");
+        assert!(saturn.iter().any(|line| line.contains("titan")));
+        assert!(
+            saturn.iter().all(|line| !line.contains("mars") && !line.contains("jupiter") && !line.contains("uranus") && !line.contains("neptune"))
+        );
+        assert!(saturn.contains(&notes[0]));
+        for focus in ["earth", "moon"] {
+            let lines = prioritized_scene_notes(Language::En, &notices, &notes, focus);
+            assert!(lines.iter().any(|line| line.contains("moon") && line.contains("earth")));
+            assert!(lines.iter().all(|line| !line.contains("titan") && !line.contains("mars")));
+            assert!(lines.contains(&notes[0]));
+        }
+        for focus in ["solar-system", "milky-way"] {
+            let lines = prioritized_scene_notes(Language::En, &notices, &notes, focus);
+            let summary = lines.join(" ");
+            for body in ["moon", "mars", "titan", "jupiter", "uranus", "neptune"] {
+                assert!(summary.contains(body), "{focus} missing {body}: {summary}");
+            }
+            assert!(lines.contains(&notes[0]));
+        }
+        let many = vec![Notice { body_id: "moon", kernel_parent_id: "earth" }; 100];
+        let lines = prioritized_scene_notes(Language::En, &many, &notes, "solar-system");
+        assert!(lines[0].contains("Additional hidden bodies: 88"), "{lines:?}");
+        assert!(lines[0].len() < 500, "summary must be bounded");
+        assert!(lines.contains(&notes[0]));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn export_rejects_unpresented_structured_notice_before_overwriting() {
+        const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+        let mut engine = engine_with_objects();
+        let source = manual_spk_fixture("notice-export");
+        engine.execute("kernel.load", &json!({"path":source,"sha256":HASH})).unwrap();
+        let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+        app.language = Language::En;
+        let destination = std::env::temp_dir().join(format!("stkcraft-notice-export-{}.png", std::process::id()));
+        let original = b"existing image";
+        std::fs::write(&destination, original).unwrap();
+        for view in [View::Globe, View::SolarSystem, View::Orbit2d, View::Map] {
+            app.view = view;
+            app.export_png_to(&destination.to_string_lossy(), 320, 200);
+            assert!(std::fs::read(&destination).unwrap() == original, "{view:?} overwrote an existing file");
+            assert!(app.status.contains("analytic coordinates cannot be combined"), "{view:?}: {}", app.status);
+        }
+    }
+
+    #[test]
     fn hierarchy_navigation_preserves_mission_body_and_frame() {
         let shared = Arc::new(Mutex::new(engine_with_objects()));
         let before = shared.lock().unwrap().scenario.clone().unwrap();
@@ -6360,6 +6533,9 @@ mod tests {
             "Kernel source metadata unavailable",
             "Unverified",
             "SPK mission object export unavailable until coordinate-scale-aware states are implemented",
+            "Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale",
+            "Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales",
+            "Additional hidden bodies",
         ];
         for language in ["en", "zh", "ko", "ja", "de", "es", "fr", "ru"] {
             let text = std::fs::read_to_string(root.join(format!("{language}.tsv"))).unwrap();
