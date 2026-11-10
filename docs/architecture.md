@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft 架构（Architecture）
 
@@ -6,16 +6,38 @@
 
 本文与接口文档配套：控制通道见 [control-protocol.md](control-protocol.md)，命令行见 [cli.md](cli.md)，MCP 见 [mcp.md](mcp.md)，文件格式见 [file-format-parity.md](file-format-parity.md)，用户资料库见 [standards-library.md](standards-library.md)，AI 助手见 [ai.md](ai.md)。
 
-V0.1.0 在原有 C1–C10 之上增加 **C11 CCSDS 全面合规、C12 NAIF/SPICE 内核、C13 用户资料库、C14 DeepSeek 接入、C15 数学公式库 mathlib、C16 知识包与对象 skills、C17 STK 工程格式只读导入、C18 时间政策（闰秒冻结/表驱动）、C19 ArtCraft 套件注册与互联**；同时交付英文正式文档、版本/变更记录/字体规则，以及 **M17 Lean 4/mathlib4 形式化层**（开发期证明工具，不进入产品运行时）。对应地，V0.1.0 剩余工时为 **1,260–1,950 agent-hours**、全对标剩余 **3,840–5,890**，功能广度 ≈17%（≈90/540；其中与 STK 同功能项约 60/540 ≈11%），就绪度 ≈30%（30.1）。
+V0.1.0 在原有 C1–C10 之上增加 **C11 适用 CCSDS 科学交换、C12 NAIF/SPICE 内核、C13 用户资料库、C14 DeepSeek 接入、C15 数学公式库 mathlib、C16 知识包与对象 skills、C17 STK 工程格式只读导入、C18 时间政策（闰秒冻结/表驱动）、C19 ArtCraft 套件注册与互联**；同时交付英文正式文档、版本/变更记录/字体规则，以及 **M17 Lean 4/mathlib4 形式化层**（开发期证明工具，不进入产品运行时）。对应地，V0.1.0 剩余工时为 **1,260–1,950 agent-hours**、全对标剩余 **3,840–5,890**，功能广度 ≈17%（≈90/540；其中与 STK 同功能项约 60/540 ≈11%），就绪度 ≈30%（30.1）。
 
 外部数据交换遵循 **CCSDS-first**：NDM 族（ODM 502.0-B-3、ADM 504.0-B-2、TDM 503.0-B-2、NDM/XML 505.0-B-3、CDM 508.0-B-1、RDM 508.1-B-1、PRM 509.0-B-1、时间码 301.0-B-4）统一经 `formats::ccsds` 读写；NAIF/SPICE 内核经 `ephem::kernel` 自研读取。依据、许可与替代方案见 [ADR 0002](adr/0002-ccsds-first-and-spice-kernels.md)；规范库索引与采纳矩阵见 [ccsds-standards.md](ccsds-standards.md) 与 [ccsds-parity.md](ccsds-parity.md)。
 
+全库研究地图见[CCSDS 分析指南](ccsds-library-guide.md)与[逐系列用途目录](ccsds-document-catalog.md)：496 份 PDF 对应 245 个实际编号、255 个编号颜色系列。范围审查不证明现行性或实现符合性；科学消息、任务服务、链路协议、元数据和归档分层处理，不因资料齐备扩大交付承诺。
+
+
+**当前纠偏基线：** [设计校准](design-realignment.md)记录 A01–A12 冲突；当前执行以已确认的科学交换和运行时合同为准。下文版本标签与估算表保留为历史目标，不是现行实现或符合性声明。
+
+
+**合并更新，2026-11-10（代码 331dcba）：** 已整合代码使用整数纳秒 `Epoch`/`TimeSpan` 和原生 schema 11，拒绝旧 schema；部分数值路径仍保留 `TaiSeconds(f64)`，全链路时间统一未完成。下文 schema 8/9 及纯浮点现状记录属于早期快照，不覆盖[当前时间计划](time-system-plan.md)。本次整合不改应用源码。
+
+## 双端前端与统一计算后台
+
+用户于 2026-11-09 确认：Web 与独立程序必须调用同一计算后台契约，重计算离开前端交互线程，前端负责显示与仿真结果播放。完整的部署、接口、NAIF 数据、任务和验收合同见[主程序运行时设计](runtime-and-data-services.md)。这是当前架构方向，不是已实现远端服务或完整浏览器程序的声明。
+
+- **本机和远端共用科学核心。** 独立程序默认运行本机后台并可离线使用；Web 默认连接显式配置的 Rust 后台。两端都可连接受支持的远端部署，离线 Web Worker 作为受限配置另行验收。
+- **计算、数据和分发分开。** Engine 与 time/frames/ephem/astro/access/report 执行科学计算；NAIF 数据服务取得并校验所需字节；分发端保存不可变原件和块。远端计算后台复用同一科学核心，不把科学选择交给下载器。
+- **前端消费状态。** 相机、拾取、GPU 渲染和显示插值留在前端，轨道传播、访问求解、姿态与科学报告在后台。显示插值不能反向成为科学输入。
+- **状态一致性。** 每项任务固定场景修订、请求身份、数据快照、时间/frame/origin 和模型版本；旧异步结果不得覆盖新场景。准备屏障完成后才运行求解，内部不临时联网。
+- **统一接口与生命周期。** LocalClient 与 HTTPS/WSS RemoteClient 共用命令/任务/产物合同；现有 control/MCP 是适配器。一次性 CLI 等待本机任务完成，远端 detach、重连和持久产物必须独立实现并声明。
+
+下文保留历史目标与模块说明；涉及默认解析星历、可选 NAIF 或 Web 无内核的旧设计，以本节、更新后的 NAIF/WASM 小节和运行时合同为准。当前具体实现偏差仍须按证据迁移。
+
 ## 设计原则
+
+**2026-11-09 用户确认的交换约束：** 所有模型的科学数据交换采用适用 CCSDS 蓝皮书的原生定义、格式和官方 schema；不另造平行科学标准或默认 Protobuf/DYN 式中间层。NAIF 原件保留其自身格式，计算与显示是标准语义的软件实现。标准映射缺口、服务/实现信息和符合性边界见[科学数据交换](scientific-data-exchange.md)，本约束不构成全族已经实现的声明。
 
 1. **净室（clean room）。** 只依据公开规范、公开测试向量与对 STK 的黑盒观察实现；不读取、不反汇编、不复制 STK 的代码、资源、字符串与帮助文本。规则见 [ADR 0001](adr/0001-clean-room-and-open-standards.md)。
 2. **分层与可替换 UI。** 计算与文档模型不依赖任何 GUI 库；`ui-egui` 是最上层的可替换外壳（swappable shell）。无头模式不是降级模式，而是同一条引擎路径。
 3. **一切皆命令（everything is a command）。** 每个用户可见动作注册为一条 `CommandSpec`；菜单、快捷键、命令行、CLI、控制通道与 MCP 走同一张命令表，行为一致。
-4. **内部量纲唯一。** 时间只用 TAI 秒，坐标只用 ICRF 笛卡尔（km、km/s），角度只用弧度；显示单位是场景属性，转换只在显示层发生。
+4. **科学上下文明确。** 计算视图采用具名历元的 TAI、ICRF km/km/s 与弧度；输入解析、时标/框架/单位转换和输出也有科学边界，不仅发生在显示层。保留原消息的 frame/origin、单位、表示及关联信息；缓存计算视图不替代原件。
 5. **永不崩溃。** 生产代码禁止 `unwrap`、`expect`、`panic!` 与 `unsafe`；输入视为敌意数据；引擎边界用 `catch_unwind` 兜底。该规则优先于功能开发。
 6. **公开规范优先（CCSDS-first）。** 外部轨道/姿态/跟踪数据以 CCSDS NDM 族为规范基线，星历/时间/坐标追溯到 IERS、IAU、WGS84 与 NAIF 公开文档；实现与测试只用规范语义与自写向量，绝不复制标准正文。
 7. **文件自描述、可迁移。** 原生格式带整数 `schemaVersion` 与显式迁移链；读不了的文件干净报错，不猜测、不丢数据。
@@ -49,7 +71,7 @@ V0.1.0 的 crate 名与层次固定，依赖方向是合同目标；`cargo xtask
 | L5 | `ui-egui` | egui 外壳：Object Browser、属性面板、3D/2D 窗口、时间条、访问/报告/图表、菜单与快捷键、主题、i18n | 15–22 |
 | app | `stkcraft` | 桌面应用（eframe/wgpu），组装 engine + render + ui-egui；ArtCraft 套件注册（launcher catalog、桌面入口、文件类型、`Launch{app,args}`） | 2–4 |
 | app | `stkcraft-cli` | `run/info/new/export/report/convert/mcp/version` | 2–3 |
-| app | `stkcraft-web` | WASM 构建（查看与有限编辑，无控制通道） | 1–2 |
+| app | `stkcraft-web` | Rust/WASM 前端，经统一计算客户端调用后台；离线 Worker 为单独验收的能力子集，无原始 TCP 服务端 | 1–2 |
 | tool | `xtask` | `ci`、`layers`、`parity`、`assets`、`version`、`stats`、`i18n-report`、`lean`（owner-run 发布门） | 2–3 |
 | tool | `formal/`（`stkcraft-formal`） | Lean 4 + pinned mathlib4 形式化包：定义与证明 10–15 个核心恒等式；`cargo xtask lean` 在发布前 owner-run；不链接、不进产品二进制、不计 kLOC | — |
 | **合计** | | | **≈ 150–237** |
@@ -84,7 +106,7 @@ V0.1.0 的 crate 名与层次固定，依赖方向是合同目标；`cargo xtask
 | ANISE | MPL-2.0 | 不作依赖；只作内核格式与行为的参考 |
 | hifitime | MPL-2.0 | 不作依赖；时间语义只作参考，日历仍走 `chrono` |
 | nyx-space | AGPL-3.0（premium 另售商业许可） | 不作依赖；不读其源码；最多以黑盒方式跑合成用例做 oracle |
-| NAIF 内核数据 | 数据（非代码），未修改可再分发并保留署名 | 不入主仓库；可选下载 + SHA-256 + 许可清单，见 [ADR 0002](adr/0002-ccsds-first-and-spice-kernels.md) |
+| NAIF 内核数据 | 数据（非代码），按原始提供者的许可/项目限制逐项核验 | 不入主仓库；必需基础资源与按需任务资源均固定 SHA-256/署名/许可；历史 [ADR 0002](adr/0002-ccsds-first-and-spice-kernels.md) 的可选部署假设由运行时合同更新 |
 | SQLite / 任何 C 数据库 | 不是纯 Rust，引入 C 依赖 | 不用；元数据用 `redb` |
 | 云向量库 / 托管 RAG 服务 | 会把资料外发，且引入网络依赖 | 不用；检索在本地用倒排索引 |
 | 其他大模型 provider | 需要各自的许可与数据边界评审 | V0.1.0 不交付；接口可扩展，另立 ADR |
@@ -97,12 +119,12 @@ MPL-2.0 与 AGPL-3.0 一律不在依赖集合内：前者不在 Craft 白名单�
 
 ## V0.1.0 范围（C1–C19）
 
-V0.1.0 是"核心系统 + CCSDS 全面合规 + NAIF/SPICE 内核 + 用户资料库 + DeepSeek 接入 + 公式库/知识包 + STK 工程只读导入 + 时间政策 + ArtCraft 套件注册"的版本。原 C1–C10 保持，新增 C11–C19；CCSDS、内核、STK 工程导入、时间政策与套件注册都在 V0.1.0 验收范围内。
+V0.1.0 是"核心系统 + 适用 CCSDS 科学交换 + NAIF/SPICE 内核 + 用户资料库 + DeepSeek 接入 + 公式库/知识包 + STK 工程只读导入 + 时间政策 + ArtCraft 套件注册"的版本。原 C1–C10 保持，新增 C11–C19；CCSDS、内核、STK 工程导入、时间政策与套件注册都在 V0.1.0 验收范围内。
 
 | 编号 | 能力 | V0.1.0 交付内容 |
 |---|---|---|
 | C1–C10 | 核心系统（原范围） | 场景与时间、中央天体/坐标/星历、传播、设施/传感器、访问、3D/2D、报告、文件与互操作、自动化、平台；见各章 |
-| C11 | CCSDS 全面合规 | NDM 全族 V0.1.0 读写：ODM（OPM/OMM/OEM）、ADM（AEM/APM/ACM）、TDM、NDM/XML（读写）、时间码 301.0-B-4；CDM/RDM/PRM 只读；一致性套件与负向用例；所有解析经 `formats::ccsds` |
+| C11 | 适用 CCSDS 科学交换 | NDM 全族 V0.1.0 读写：ODM（OPM/OMM/OEM/OCM）、ADM（AEM/APM/ACM）、TDM、NDM/XML（读写）、时间码 301.0-B-4；CDM/RDM/PRM 只读；一致性套件与负向用例；所有解析经 `formats::ccsds` |
 | C12 | NAIF/SPICE 内核 | V0.1.0 交付 SPK Type 2/3/9/13、BPC/文本 PCK、FK、LSK、CK、meta-kernel 的自研读取；内核下载/校验/署名；DSK 不做（V1.0 前评估） |
 | C13 | 用户资料库 | 本地只读库（PDF、纯文本/Markdown、XML/XSD、CCSDS KVN、JSON/JSON Schema）；SHA-256、元数据、文本抽取、全文索引、来源/许可/版本 provenance；用于一致性校验、报告引用与 AI 语料；默认不外发 |
 | C14 | 大模型接入（DeepSeek） | OpenAI 兼容 provider；RAG（资料库 + 场景摘要）；回答附引用（文档号/版本/哈希/页码）；命令建议必须用户确认；默认关闭、显式同意；无 key/离线明确降级 |
@@ -189,28 +211,29 @@ STK 的挂件对象包括 Antenna、Sensor、Receiver、Transmitter、Radar、At
 
 ### 时间与坐标的内部表示
 
-| 概念 | 内部表示 | 说明 |
+| 概念 | 当前代码或设计合同 | 边界 |
 |---|---|---|
-| 时刻（Tempo） | TAI 整秒（i64）+ 亚秒（f64，[-1, 1) 秒）自 J2000.0 TAI | 覆盖 1600–2400 年；亚秒精度优于 1 µs（target）；UTC/GPS 只在边界处派生 |
-| 时长（Duration） | 秒（f64）+ 可选整秒分量 | 不做日历月运算；日历加法只在显示/输入层通过 `chrono` 完成 |
-| 时间区间（Interval） | `[start, end)` 半开区间 | 访问区间、对象寿命、场景范围统一用它 |
-| 时间标尺 | TAI、UTC、GPS、TT、UT1 | 内部只有 TAI；其余在转换层派生，闰秒表版本化 |
-| 状态向量 | ICRF 位置（km）+ 速度（km/s），f64 | 所有传播、访问、可见性计算统一用它 |
-| 大地坐标 | WGS84 纬度/经度/椭球高（rad、m） | 显示常用度；地形高 V0.1.0 不支持 |
-| 姿态 | 本体相对参考系的四元数 + 角速度 | V0.1.0 只做简单姿态模式，不建模姿态动力学 |
+| 时刻 | `Epoch(i128)`：自 2000-01-01T00:00:00 UTC 瞬间起算的 TAI 整数纳秒；间隔为 TimeSpan | 场景历元已精确化，残留 TaiSeconds 数值路径继续按时间计划迁移；不宣称全链路精度达标 |
+| 时长与区间 | 具名单位的秒；区间端点规则按具体 API/profile 声明 | 不把所有源消息强制解释为同一半开区间；历法经 chrono |
+| 时间尺度 | 内部 TAI，UTC/GPS/TT/TDB/UT1 按固定政策和数据派生 | 时间码、时标、历元、精度和政策分别验证 |
+| 状态计算视图 | f64 ICRF 位置 km、速度 km/s，明确原点与来源 | 保留源表示；坐标/单位转换还须处理速率、协方差和相关元数据 |
+| 大地坐标 | 计算单位按字段声明，进入内部规范类型时显式转换 | 不把全部天体当 WGS84，不把源消息里的 m 当 km |
+| 姿态 | 保留所用标准表示、框架方向、时间与速率语义，计算时使用相应内存视图 | APM/AEM/ACM 不等同于一种四元数数组；能力逐项验收 |
+
+源码核查与并行 schema 快照见[设计校准](design-realignment.md)；这里修正文档，不改变生产时间政策、数值表示或文件 schema。
 
 ## 数据流与规范基线
 
 数据从外部规范、用户资料、公式/知识包与 AI 进入内部模型，在 `scenario` / `frames` / `astro` 汇合；通道之间互不依赖：资料库、知识包与 AI 关闭时，CCSDS、内核与数值计算照常工作。
 
 ```text
-CCSDS NDM 族（OPM/OMM/OEM、AEM/APM/ACM、TDM、NDM-XML、时间码、CDM/RDM/PRM 只读）
+CCSDS NDM 族（OPM/OMM/OEM/OCM、AEM/APM/ACM、TDM、NDM-XML、时间码、CDM/RDM/PRM 只读）
    │  formats::ccsds：词法/语义校验、schema 映射、错误定位
    ▼
 scenario 对象模型（Satellite 轨道/姿态，Facility 坐标，Sensor 视场，…）
    │
    ▼
-.stkcraft（project.json：以 CCSDS 对齐结构存储 + 原生元数据 + provenance）
+.stkcraft（实际原生 JSON；科学原件/产物及来源引用；未来容器另行设计）
 
 NAIF 内核集（SPK、BPC/文本 PCK、FK、LSK、CK、meta-kernel；DSK 不做）
    │  ephem::kernel：DAF 解析、段索引、插值；只读、SHA-256 钉住
@@ -234,16 +257,16 @@ ephem 星历/时间/帧数据源 ──► frames 转换链 ──► astro 传�
 ```
 
 - **规范来源。** 实现依据本地只读规范库 `docs/ccsds_standards/`（不提交 PDF，索引与 496 行校验和见 [ccsds-standards.md](ccsds-standards.md)）；只引用文档号、标题、条款号与自写摘要，不复制正文、表格或示例。
-- **NDM → 对象模型。** 所有 NDM 解析只发生在 `formats::ccsds`，`scenario` 接收类型化对象与来源信息（消息类型、规范版本、文件哈希）。无法映射的字段进入 `warnings` 并保留在 `legacy` 区，不静默丢弃；不支持的可选块整体跳过并报告，不部分应用。
-- **内核 → 参考系与星历。** 加载内核集后，`ephem::kernel` 提供天体状态、天体固连姿态、帧定义与时间转换所需的 LSK 数据；`frames` 与 `astro` 只通过 `ephem` 的只读接口取值，不直接读文件。内核是不可变数据（共享只读），其 SHA-256 与许可记录进项目 `manifest.json`。
-- **回退规则。** 未加载内核时使用内置解析星历（VSOP87/ELP2000 级）与 IAU/WGS84 模型；加载内核后优先用内核，但**同一计算不混用两套来源**：每次结果记录来源与内核哈希，混用在评审中视为缺陷。
-- **`.stkcraft` 的存储。** 轨道状态用 OMM 式结构（平均/瞬根数 + 参考系），星历采样用 OEM 式结构（CCSDS 时间码 + 状态），姿态用 ADM 式结构，观测/跟踪用 TDM 式结构；它们是原生 JSON 的类型化结构，不是嵌入的 CCSDS 文本。导入/导出的 1:1 映射由 `formats::ccsds` 完成，规范版本写进 manifest。
+- **NDM → 领域模型。** `formats::ccsds` 保留标准语义与原件来源，按所选消息/profile 建立可计算视图；合法性、支持范围和输入准备分别判断。未支持内容需保留来源并明确报告，不静默丢弃后计算；不承诺任意未知字段或块都能通过 legacy 自动无损写回。
+- **内核 → 参考系与星历。** 后台装配内核读取结果与 time/frame/state 的只读上下文；`frames` 经低层类型/端口接收所需定义，不反向导入 `ephem`。`astro` 和状态 resolver 消费固定上下文，不直接读文件或联网。内核内容身份与许可进入项目源绑定及任务来源记录；当前 schema 尚无完整快照绑定，不能将未来 `manifest.json` 当作现有实现。
+- **来源规则。** 正式自然天体状态需要已核验 NAIF 覆盖，缺失即明确不可用。不同天体、用户航天器和模型可组合各自明确锁定的来源；禁止因缓存命中、加载先后或数据缺失隐式换源。每次结果保留实际参与的内核、常数、模型与哈希。
+- **`.stkcraft` 的存储。** 原生项目保存软件组织与明确的科学来源/产物引用；其内存类型不构成平行交换标准。OPM 的瞬时状态、OMM 的平均根数、OEM 的采样和 OCM 各块不能统一改称 OMM 式 JSON。无损往返、表示转换和派生采样分别声明，未证明的映射不写成 1:1。原生 writer/schema 取自合并后的源码，ZIP manifest 是独立候选设计。
 - **用户资料 → standards → 校验/AI。** 资料导入、哈希、元数据与文本抽取只发生在 `standards`；资料库只读挂载，不修改用户文件。报告与场景通过 provenance 引用"文档号 + 版本 + SHA-256 + 页码"，资料无法核验时标注 `unverified`。标记为不可再分发的资料不进入导出包、不进入语料仓库。
 - **公式/知识 → skills → knowledge → AI。** `mathlib` 的 FormulaSpec、`scenario` 的对象 schema 与 `engine` 的 CommandSpec 共同生成对象 skills；skills 与文档索引汇总成版本化 knowledge pack。AI 先读 `system.knowledge`，按 skill 回答对象属性、命令、约束、示例与公式出处；无 AI 时人类在 UI/CLI 检索同一知识包。报告与 UI 显示公式 id 与出处，数值仍只来自 `mathlib`/领域 crate 的实现。
 - **CommandSpec/schema → skills。** skills 是生成物：命令来自注册表、属性来自对象 schema，手写副本会被 `cargo xtask skills` 拒绝；这保证 AI 看到的命令与 UI/CLI/MCP 实际执行的是同一份 CommandSpec。
 - **场景摘要 → ai。** `ai` 通过 `engine` 的只读接口取场景摘要（对象树、时间范围、已算访问结果），生成回答与引用；AI 不写场景、不执行命令，命令建议交给用户在命令路径确认后由 `engine` 执行。资料库文本与模型输出都是"数据"，不是指令。
-- **默认不外发。** 资料库、CCSDS 与数值计算都不联网；网络出口只有 AI（需同时满足已配置 key、已同意发送范围、本次请求在范围内）与用户显式触发的内核下载。资料库、CCSDS、内核与全部数值计算在 AI 关闭时完全可用。
-- **优先级。** 规范 > 内部模型 > 显示格式；当外部消息与内部 schema 冲突（字段缺失、单位不符、版本过旧）时，读取失败并给出可定位的错误，而不是猜测补全。
+- **外发边界。** 本机科学核心不联网；远端计算通过显式配置的后台传输选定输入，数据获取通过已授权资源策略执行。用户资料库仍只读、默认不外发，AI 有独立的 key/发送范围同意边界。AI 关闭不影响任务计算；离线运行要求事先准备完整任务数据。
+- **验证责任。** 科学边界依据固定标准验证，软件只接受已实现并声明的范围；内部模型无法承载的合法消息报告未支持，不反称标准消息非法。字段未知、必需信息缺失、表示不支持、输入超限和科学计算未就绪使用不同原因；不以默认值猜测补全。
 
 ## 公式库、知识包与 skills
 
@@ -342,35 +365,35 @@ V0.1.0 的 12 个 skills：Scenario、Satellite、Facility、Target、AreaTarget
 
 ## 星历与内核（NAIF/SPICE）
 
-星历有两层数据源：内置解析星历（VSOP87/ELP2000 级，默认）与可选 NAIF 内核。两者通过 `ephem` 的同一只读接口供给 `frames` / `astro`，调用方不区分来源。
+NAIF/SPICE 是正式太阳系星历和相关几何计算的必需数据基础，不再是内置解析星历之外的可选增强。后台经统一只读 `ephem`/状态上下文使用核验并锁定的内核；缺少覆盖、frame 或依赖时明确不可用，不静默回退。用户显式选择的 TLE/轨道元素传播仍按各自模型执行，不冒称由 NAIF 提供用户轨道。完整分层见[运行时合同](runtime-and-data-services.md)。本节描述目标，当前加载和框架支持不等于已经全面实现。
 
 ### `ephem::kernel`
 
 | 内核/格式 | 内容 | 目标版本 |
 |---|---|---|
 | SPK Type 2 / 3 | Chebyshev 多项式星历（Type 3 含速度系数） | V0.1.0 |
-| SPK Type 9 / 13 | Lagrange / Hermite 插值星历（Type 13 为等间隔 Hermite） | V0.1.0 |
-| BPC | 二进制 PCK：天体固连姿态（Chebyshev）与半径 | V0.1.0 |
+| SPK Type 9 / 13 | 非等间隔状态的 Lagrange / Hermite 插值星历 | 逐类型独立验证后开放 |
+| BPC | 二进制 PCK：天体定向；半径等常数另取文本 PCK | 逐类型及 frame 验证后开放 |
 | 文本 PCK | 天体常数、固连姿态参数（文本内核） | V0.1.0 |
 | FK | 帧定义、帧链、类 ID 映射 | V0.1.0 |
 | LSK | 闰秒与时间参数（用于解释内核时间标签） | V0.1.0 |
 | meta-kernel | 以文本装配多个内核的路径与优先级 | V0.1.0 |
 | CK | 姿态（指向） | V0.1.0 |
 | DSK | 形状模型 | 不做（V1.0 前评估） |
-| SPK Type 1 / IK / EK | 修改的 Rodriguez 星历、仪器/事件内核 | 不计划（V0.3 评估 Type 1） |
+| SPK Type 1 / IK / EK | 修正差分数组星历、仪器/事件内核 | 按能力与任务需求另行评估 |
 
 - **只读数据源。** 内核集（KernelSet）加载后不可变，可被多个计算共享；加载器校验 DAF 头、字节序、记录大小、段类型与段范围，任何不一致返回可定位的错误。使用安全的文件读取与有界缓存，不用 `mmap`（`mmap` 需要 `unsafe`），也不链接任何 C 库。
-- **输出内部 ICRF 状态。** SPK 段自带参考系（J2000、ECLIPJ2000、B1950 等），读出后经 `frames` 转到内部 ICRF，位置/速度单位统一为 km、km/s；时间标签按 LSK 解释后进入内部 TAI。`frames` 需要的内核帧定义来自 FK，天体固连姿态来自 BPC/PCK。
-- **时间权威。** 内部 TAI 与 IERS 闰秒表是权威；LSK 只用于解释内核时间标签（ET/UTC 等）。两者不一致时以 IERS 为准并记录 `warning`，不静默采用内核值。
-- **精度目标。** 与 CSPICE 的 owner-run 黑盒对照位置差 < 1e-6 km（target, unverified）；与源内核的插值误差写进结果元数据。加载与查询基准见 [hardware-parity.md](hardware-parity.md)（1 GB SPK 加载 < 2 s、单核 100 万查询/s 为 target）。
-- **内核数据。** 内核不进入主仓库与发布包：可选下载（V0.1.0）走 HTTPS + 固定 SHA-256 + 许可与署名清单，存放在用户数据目录；只加载哈希匹配的内核。修改过的内核必须换名并注明修改者；未修改的内核可再分发并保留原署名。下载清单与校验和的管理见 [releasing.md](releasing.md)。
+- **输出内部 ICRF 状态。** 科学核心解释段 frame 和 TDB 时间，按明确的 time/frame 上下文输出 ICRF、km、km/s 与 TAI。现代 NAIF ICRF 来源内核的 J2000 标签不应再叠加任意传统框架偏置；不支持的框架明确拒绝。
+- **时间一致性。** LSK 实际接入版本化时间上下文；与项目时间政策冲突时返回 TimePolicyConflict，不只记录 warning 后继续混用。不能把 SPK 的 TDB 秒或 CK 的时钟计数直接当作内部 TAI。
+- **验证状态。** 公开向量、独立数值对照、网络/缓存等价和实际浏览器验收分别记录；历史吞吐量与误差目标仍是 unverified，不由文档或 CI 证明。
+- **外部数据。** LSK/PCK/GM 与默认 DE440s 为独立基础资源，原件不编入可执行文件或源码仓库；大型 SPK/BPC/CK 按需求请求并逐块校验。资源包或镜像发布需完成许可/归属及发布审批；本次设计不打包内核。受信目录、整文件/块哈希、离线与配额见运行时合同。
 - **不做的事。** 不引入 CSPICE/ANISE/hifitime/nyx 作为依赖，不链接 C 库，不复制其代码；理由与替代方案见 [ADR 0002](adr/0002-ccsds-first-and-spice-kernels.md)。
 
 ### 星历源选择
 
-- 默认使用内置解析星历，覆盖月球、太阳与八大行星；加载内核后，相应天体的状态与姿态优先取内核值。
-- 一次计算内只允许一个来源：要么全部内置，要么全部内核（同一内核集）；混用视为实现缺陷，结果记录 `ephemerisSource` 与内核 SHA-256。
-- 内核缺失或段越界（请求时间超出 SPK 覆盖区间）返回明确错误，不回退到内置星历后继续计算——回退会让同一次报告里的数据来源不一致。
+- 由系统核心按锁定的配置选择段、优先级和参考中心；服务不按缓存命中或下载顺序替换来源。
+- 每项任务固定数据快照与模型来源。自然天体 NAIF 星历可与显式选择的用户航天器传播共同组成任务，但其来源和参考中心必须逐项可追溯，不能作隐式近似替代。
+- 缺内核、越界、类型/frame 未支持或准备不足时明确失败；示意显示不得作为科学输入。
 
 ## 传播
 
@@ -384,7 +407,7 @@ V0.1.0 的 12 个 skills：Scenario、Satellite、Facility、Target、AreaTarget
 | SGP4 / SDP4 | NORAD 公开解析模型 | TLE（2LE/3LE） | 与 Vallado 参考实现 < 1e-6 km | TLE 卫星、空间态势 |
 | HPOP（数值） | 点质量 + 力模型组合 | 状态向量、力模型配置 | vs STK < 100 m/天（target, unverified） | 高精度任务分析 |
 
-传播器统一接口：初始化 → 传播到目标时刻 → 状态向量与可选事件；批量传播输出采样星历并支持插值查询。日月/行星位置可来自内置解析星历或已加载的 NAIF 内核（V0.1.0），来源在计算开始时固定并记录。V0.1.0 不做 Astrogator 类机动序列、目标求解与优化。
+传播器统一接口：初始化 → 传播到目标时刻 → 状态向量与可选事件；批量传播输出采样星历并支持插值查询。正式日月/行星位置使用锁定的 NAIF 数据上下文，来源在计算开始时固定并记录；缺少依赖明确不可用。保留的解析模型仅用于明确标记的模型验证/教学能力，不作为正式任务的隐式回退。V0.1.0 不做 Astrogator 类机动序列、目标求解与优化。
 
 ### 力模型
 
@@ -395,7 +418,7 @@ V0.1.0 的 12 个 skills：Scenario、Satellite、Facility、Target、AreaTarget
 | 8×8 重力场 | 是（EGM2008 子集，系数文件随包） | 归一化 Cnm/Snm、阶数 |
 | 大气阻力 | 是（指数密度模型；NRLMSISE-00 列为 V0.2） | 阻力系数 Cd、面积/质量比、参考密度与标高 |
 | 太阳光压 | 是（球模型 + 圆柱/双锥地影） | 面质比、反射系数、阴影模型 |
-| 日月三体引力 | 是（解析星历位置；V0.1.0 起可选内核） | 星历版本或内核 SHA-256 |
+| 日月三体引力 | 是（target：锁定 NAIF 位置与匹配常数，接入仍需验收） | 数据 snapshot、内核/常数 SHA-256 |
 | 相对论修正 | 否（V0.3 评估） | — |
 | 潮汐 | 否 | — |
 
@@ -529,13 +552,13 @@ GPU id pass：把对象 id 编码到离屏附件，读回单像素；无 GPU 时
 - 离屏 wgpu 纹理渲染（默认 1920×1080，可指定尺寸与背景），PNG 编码后写入指定路径；无 GPU 时用 CPU 简化渲染（线框轨道、图标、2D 叠加），并在结果中标注 `fallback: cpu`。
 - 无头渲染复用与窗口相同的场景图与相机，因此截图与界面所见一致（同一帧、同一时间）。
 - 单次渲染上限：8,192×8,192 像素、64 MiB PNG；超时 30 s 后取消并报错。
-- WASM 下没有文件系统，PNG 以 base64 内联返回。
+- Web 经下载 Blob 或远端产物引用取得 PNG，不传服务器绝对路径；受限小图可内联 base64，仍受消息/尺寸上限约束。
 
 ## 文件
 
 ### `.stkcraft` 容器
 
-> **当前实现边界：** 现有 `.stkcraft` 为受限 JSON、schema 7。下列 ZIP 布局是未来容器设计，不是当前 writer；引入前必须保留旧 JSON 读取并完成格式识别/迁移验收。原生替换失败保留原文件，也不清理其它写入者的临时文件。
+> **当前实现边界：** 原生持久化是受限 JSON，实际 schema 以 `scenario::SCENARIO_SCHEMA_VERSION` 和该代码快照的读写测试为准；本设计基线为 8，并行提交 `3abb5e5` 已为 9，详见[设计校准](design-realignment.md)。下列 ZIP 是候选后继布局，不是当前 writer，也不是本轮采用的迁移。原生替换失败保留原文件，不清理其它写入者的临时文件。
 
 ZIP（deflate）容器，最少包含：
 
@@ -546,17 +569,17 @@ ZIP（deflate）容器，最少包含：
 | `assets/` | 项目内嵌资源（纹理、自定义星表、缩略图外的附件） | 否 |
 | `preview.png` | 缩略图，≤ 2 MiB | 否 |
 
-写入用原子替换：同目录 staging 文件写完后 fsync，再 rename 覆盖；崩溃不会留下半个项目。读取时校验：条目数 ≤ 1,024、单条目解压 ≤ 256 MiB、总解压 ≤ 1 GiB、禁止绝对路径与 `..`、禁止符号链接条目；校验失败报错，不部分加载。`schemaVersion` 为整数，当前为 1。
+写入用原子替换：同目录 staging 文件写完后 fsync，再 rename 覆盖；崩溃不会留下半个项目。读取时校验：条目数 ≤ 1,024、单条目解压 ≤ 256 MiB、总解压 ≤ 1 GiB、禁止绝对路径与 `..`、禁止符号链接条目；校验失败报错，不部分加载。候选容器的 schema 尚未采纳；不得把示意布局中的数字当成当前原生 schema。
 
 ### CCSDS 对齐的存储
 
-`project.json` 不是任意 JSON：对象状态用与 CCSDS 对齐的类型化结构（OMM 式轨道元素、OEM 式星历采样、ADM 式姿态、TDM 式观测），时间用 301.0-B-4 时间码语义，单位与参考系字段的命名与 NDM 对应。这样做的好处是导入/导出映射几乎无歧义，代价是内部结构比"自定义字段"更严格——不认识的字段必须进 `legacy` 区而不是丢弃。`ccsdsProfileVersion` 记录项目采用的规范版本集合，迁移时随 schemaVersion 一起升级。
+科学交换使用适用标准载荷或其产物引用；原生项目承载编辑组织、源绑定、任务配置和视图。内部类型承载标准语义，但不保证自有 JSON 与所有 CCSDS 消息整体等价。保存标准源版本、散列、表示及已发生的转换/损失；不能用一个 profile 字符串证明无损。任何原生结构调整须按实际 schema 单独设计与验证，不在本轮修改。
 
 ### `formats::ccsds`（NDM 族）
 
-| 子模块 | 覆盖 | V0.1.0 状态 |
+| 目标逻辑分组 | 覆盖 | 历史规划方向（非实现状态） |
 |---|---|---|
-| `odm` | OPM / OMM / OEM（CCSDS 502.0-B-3） | 全部读写（V0.1.0） |
+| `odm` | OPM / OMM / OEM / OCM（CCSDS 502.0-B-3） | 读写目标；按消息/块验收 |
 | `adm` | AEM / APM / ACM（CCSDS 504.0-B-2） | 读写（V0.1.0） |
 | `tdm` | Tracking Data Message（CCSDS 503.0-B-2） | 读写（V0.1.0） |
 | `ndm_xml` | NDM/XML 统一容器（CCSDS 505.0-B-3） | 读写（V0.1.0） |
@@ -565,15 +588,15 @@ ZIP（deflate）容器，最少包含：
 | `common` | 类型、单位、校验、错误定位、版本元数据 | V0.1.0 |
 | RDM / PRM | 508.1-B-1 / 509.0-B-1 | 只读（V0.1.0） |
 
-- **同一数据模型、两种编码。** KVN 文本与 XML 解析为同一内部类型；读入哪种编码不影响对象语义，写出时按调用方要求选择编码。往返不保证逐字节一致，但保证语义与必填字段一致。
-- **XML schema 驱动。** 元素/属性到内部字段的映射由代码内的映射表驱动（依据 505.0-B-3 的 XML schema 语义整理，人工审阅），表里声明必需/可选、出现顺序、枚举、单位与重复次数；运行时不加载 XSD、不引入 schema 校验库，避免额外依赖与不可控的解析开销。
+- **按消息选择编码。** 只采用对应标准/修订允许且当前实现验证过的编码。相同科学语义可复用类型，KVN/XML 的具体结构、版本和可选内容仍分别校验；不能推论整个族都支持同一对编码或承诺任意消息无损往返。
+- **官方 schema 基线。** 固定 505.0-B-3 对应官方 XSD、import/include、注册值及散列，作为可离线、按需使用的外部资源。允许后续从固定基线生成可追溯规则，但必须互验，手写映射表不能替代官方 schema 符合性证据。结构校验与科学语义校验分别执行；现有手写受限 XML 读取器未据此获得完整 XSD 验证能力。
 - **上限与错误定位。** 单条消息 64 MiB、XML 深度 64 层、元素数 1,000,000、属性/文本值 4 KiB、KVN 单行 4,096 字节；超限报 `limit_exceeded` 并给出行号/列号/元素路径与 NDM 文档 id。解析器不 panic、不递归无界、不按消息内容分配无上限内存。
 - **来源与测试。** 只依据本地规范库中的文档号与自写摘要实现；测试消息全部自造，官方示例只做"等价重写"后使用，绝不复制原文（见 [ccsds-standards.md](ccsds-standards.md) 与 [ccsds-parity.md](ccsds-parity.md)）。
 
 ### schema 版本迁移
 
 - 读取时先看整数 `schemaVersion`：等于当前版本直接加载；小于当前版本按注册的迁移链逐级升级（1→2→…），每一步有独立测试与 fixture；大于当前版本拒绝加载，错误信息说明"由更新版本保存"。
-- 迁移只做结构与语义补全，不猜测数值：缺失的必需属性用默认值并记录迁移日志；无法映射的字段保留在 `legacy` 区，保存时写回。
+- 迁移只做结构与语义补全，不猜测数值：只对标准或明确版本化项目规则允许的默认值记录迁移；缺失的科学必需信息拒绝或标记未就绪，不猜值；无法映射的字段保留在 `legacy` 区，保存时写回。
 - 未知字段在读取时尽力保留，保存时写回（forward compatibility），但 schemaVersion 更高的文件整体拒绝。
 
 ### 导入与导出
@@ -726,8 +749,8 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 
 ### 文件与网络
 
-- 默认不发起网络请求：EOP、闰秒表、星表、重力场系数随安装包分发；在线自动更新不在 V0.1.0。两个显式例外：NAIF 内核下载（用户触发）与 AI provider 请求（默认关闭、需同意）。
-- NAIF 内核下载（V0.1.0）是独立、显式的操作：HTTPS 取回后先校验清单里的 SHA-256 与许可/署名信息，再原子写入用户数据目录；不自动更新、不自动加载，不匹配或超出限额即拒绝。内核只读，任何"修改内核"的行为都不在应用内发生（修改后的内核必须换名并注明修改者，由用户自行管理）。
+- 桌面本机配置支持离线；远端计算仅向显式配置并授权的后台发送选定输入。基础表和外部资源包固定版本，不静默在线更新。AI provider 请求仍默认关闭并受独立同意边界约束。
+- NAIF 资源准备遵守用户选择的源、配额与离线/按需网络策略；授权后可为任务取得缺块，无须每块弹窗。HTTPS 内容先按受信清单、哈希及许可/署名核验，再原子进入受控缓存；激活新版本必须建立新快照，不原地改变运行任务。超限、来源不匹配明确拒绝。内核原件只读，不在应用内修改。详见[运行时合同](runtime-and-data-services.md)。
 - 资料库只读挂载：导入/索引不改写用户文件，拒绝目录遍历与符号链接逃逸，不抓取文档里的外部链接，不执行嵌入对象。资料库内容默认不出机器；只有用户显式开启 AI 并同意发送范围后，检索片段才可能随请求发出。
 - 控制通道只监听 `127.0.0.1`，每个请求必须带会话 token，token 存放在仅属主可读的 settings 文件里（见 [control-protocol.md](control-protocol.md#安全)）。不提供远程监听、不提供无鉴权模式——这是明确拒绝的设计，不是 V0.1.0 的临时限制。
 - MCP 只走 stdio，由父进程隔离；桥接模式复用控制通道 token。
@@ -744,17 +767,16 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 
 | 能力 | 桌面 | WASM | 说明 |
 |---|---|---|---|
-| 控制通道 | 可用 | 不可用 | 浏览器无本地 TCP |
-| MCP server | 可用（CLI） | 不可用 | 无进程 |
-| 本地文件 | 读写 | 浏览器下载/上传 | 原子写退化为下载 |
-| 线程 | 多线程 | 单线程（无共享内存） | 并行计算降级为顺序，结果一致 |
-| 无头渲染 | 离屏 + PNG 文件 | 内联 base64 | 尺寸上限更小 |
-| NAIF 内核 | 可加载本地内核 | 不可用（无文件系统） | WASM 只带内置解析星历；NDM/XML 解析仍可用 |
-| 资料库 | 导入、索引、检索 | 只读查看（无导入/索引） | Web 只带内置样本索引；不写本地库、不持久化 |
-| AI 助手 | 可用（默认关闭，需 key 与同意） | 不可用 | 浏览器无 settings 文件与 key 存储；界面只显示本地检索结果与说明 |
+| 计算入口 | 本机或显式远端后台 | HTTPS/WSS 后台；受限离线 Worker | 同一任务合同，均不在 UI 线程跑重计算 |
+| 控制通道/MCP | 本机适配器 | 不直接提供原始 TCP/stdio server，可调用同一后台命令 | 不把浏览器能力限制等同后台限制 |
+| 文件 | 本机路径或远端 artifact | 显式上传/下载及 artifact 引用 | 不把客户端绝对路径当服务器路径 |
+| 后台执行 | 有界线程/受管工作进程 | 远端 worker；离线配置用 Web Worker | 不预设浏览器共享内存或 future 全部 Send |
+| 无头渲染 | 本机/后台离屏任务 | 后台产物可下载，前端继续本地 GPU 显示 | 不默认采用连续视频流 |
+| NAIF 内核 | 本机后台的数据服务 | 远端后台的数据服务；离线 Worker 按配额准备 | 不再宣称 Web 必须退回解析星历 |
+| 资料库与 AI | 保持现有 local-first、默认关闭和显式同意规则 | 只开放后台已实现且授权的能力 | 不自动上传资料库或把服务密钥交给浏览器 |
 | panic 行为 | unwind + 兜底 | abort | 因此 WASM 更依赖静态检查与测试 |
 
-其余计算（传播、访问、报告数据、格式解析）在 WASM 上与桌面一致，这是"Web 查看器可信"的前提。资料库与 AI 是桌面优先能力：Web 端只保留只读查看，不提供导入、索引、key 存储与网络请求。
+此表是新部署合同，不代表现有 Web 入口、后台或持久任务已经完成。共用 Rust 科学核心、输入快照和验收容差，而非未经验证的跨硬件逐位一致保证。当前 wasm 门只 check render/UI crate；真实浏览器启动、服务调用、CORS、Worker、断线重连和配额行为必须单独验收。
 
 ## 双语文档、版本与字体
 
@@ -813,6 +835,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 | STK 对照 | 数值/行为差异，owner 运行 STK 许可环境 | 不进 CI，结果写入 [target-app-parity.md](target-app-parity.md) |
 
 - **core gate（V0.1.0 验收门，9 条）：** ① 场景→卫星→传播→显示（时间动画正确）；② 设施/传感器→访问→报告/图表；③ 保存→重开→导出（数值与视图一致）；④ Agent/CLI/MCP 无头全流程，四条通道行为一致；⑤ CCSDS/NAIF 互操作（NDM 全族读写往返一致、时间码正确；SPK/PCK/FK/LSK/CK/meta 加载与查询正确；损坏/超限输入干净报错）；⑥ 资料库 + DeepSeek（导入用户标准资料→索引/哈希/版本正确→助手回答引用文档号与哈希；无 key/离线明确降级；AI 不自动执行命令）；⑦ 工程格式 + 公式 + 知识/技能（STK `.sc` 导入给出逐项保真报告；`.stkcraft` 往返一致；mathlib 每个公式有出处/测试/使用点；每个对象 skill 与 CommandSpec 一致，AI 可回答并引用）；⑧ 时间政策 + 双语文档 + 版本/变更记录 + 字体/格式 + 套件注册（2027-05-20 前后测试、无 `23:59:60`；英文正式文档完整且人工审校；release notes 由合并 PR 生成并附 parity delta、每个内部迭代维护 CHANGELOG.md；字体取自 craft-fonts、无字体入库、格式检查通过；launcher catalog/桌面入口/文件类型注册通过）；⑨ 形式化层（`stkcraft-formal` 在 pinned mathlib4 上 `lake build` 通过；10–15 个核心恒等式 proved；核心 FormulaSpec 有 `lean` 引用或显式 `unproved`；产品二进制不含 Lean 运行时；发布检查表记录证明构建结果）。9/9 在 Windows/macOS/Linux 通过才算 V0.1.0；FreeBSD 与 Web 不计入验收门。
+- **新增双端验收：** 上述历史 core gate 不能代替 Web/后台验收。交付双端计算能力前必须完成[运行时合同](runtime-and-data-services.md)的浏览器与独立程序实测；FreeBSD 平台支持仍单独验证。
 - **命令一致性测试：** 每条命令至少在 UI 路径与 `engine.execute` JSON 路径各有一个测试；参数 schema 往返（默认值、单位、枚举）保持稳定。
 - **性能口径：** 基准必须写机器、负载、构建类型与前后对比；未实测的数字在本套文档中一律标 `target` 或 `estimated`。
 - **CCSDS 一致性套件：** 每个 NDM 类型都有正向、边界与负向用例；消息全部自造，官方示例只做等价重写，不复制原文；错误必须能定位到行/列/元素路径。一致性级别与采纳矩阵见 [ccsds-parity.md](ccsds-parity.md)。
@@ -851,7 +874,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 | Facility | `Facility` 对象 | 支持（target）：大地坐标、站心系 |
 | Target | `Target` 对象 | 支持（target） |
 | AreaTarget | `AreaTarget` 对象 | 部分（target）：边界与点包含，不做覆盖 |
-| Planet | `Planet` 对象 + `ephem` 星历 | 支持（target）：月球、太阳、八大行星；V0.1.0 起可选内核 |
+| Planet | `Planet` 对象 + `ephem` 星历 | 支持（target）：月球、太阳、八大行星；正式状态要求锁定 NAIF 数据及实体中心覆盖 |
 | Star | `Star` 对象 | 支持（target） |
 | Sensor | `Sensor` 子对象 | 支持（target）：圆锥/矩形、固定/跟踪；Antenna/Receiver/Transmitter/Radar 不在 V0.1.0 |
 | Access | `access` 计算对象 | 支持（target）：仰角/方位/距离/距离变化率/视线/太阳/光照/时间窗 |
@@ -876,7 +899,7 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 | `.vd`（Vector Data File） | `formats`（V0.2.0 计划） | 不支持（V0.2.0 计划导入导出） |
 | `.sc` 场景目录（`.sc` + 每对象 `.sa` 等 + Workbook） | `formats` 只读导入 | 支持只读（target）：目录嗅探、对象树/时间/属性/可推导轨道；未知项报告；保真分级 A–D；不写回 |
 | 公式库 / 知识包 / 对象 skills（STK 无对应内置能力） | `mathlib` + `knowledge` | 支持（target）：C15/C16；AI 只读消费、不自动执行 |
-| CCSDS NDM 族（OPM/OMM/OEM/ADM/TDM/NDM-XML/时间码） | `formats::ccsds` | 支持（target）：V0.1.0 全族读写 + CDM/RDM/PRM 只读 |
+| CCSDS NDM 族（OPM/OMM/OEM/OCM/ADM/TDM/NDM-XML/时间码） | `formats::ccsds` | 支持（target）：V0.1.0 全族读写 + CDM/RDM/PRM 只读 |
 | 用户资料库 + AI 助手（STK 无对应内置能力） | `standards` + `ai` | 支持（target）：C13/C14；默认关闭、AI 不自动执行 |
 | 形式化证明（STK 无对应） | `formal/`（`stkcraft-formal`，Lean 4 + mathlib4） | 支持（target）：M17；开发期证明，不进入产品运行时 |
 
@@ -886,6 +909,9 @@ STKCraft 是 ArtCraft 套件的成员（社区应用起步，套件 bundle 为 `
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | major | 按全库研究校准有效合同，区分目标/代码快照/双端后台/科学验收；偏移证据见 design-realignment |
+| 2026-11-09 | major | 确立适用蓝皮书的原生科学交换，排除默认自有二进制/Protobuf 科学格式，保留 NAIF 原件并补 OCM |
+| 2026-11-09 | major | 纳入双端统一计算后台与 NAIF 必需数据服务；修订可选内核/解析默认和 Web 无内核的旧合同，接口及部署保持 proposed |
 | 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | minor | 新增 M17 形式化层（`stkcraft-formal`，Lean 4 + pinned mathlib4，不链接、不进运行时、发布前 owner-run `cargo xtask lean`）；M0–M17、9 条验收门；数字更新为 1,260–1,950 / 3,840–5,890、数值 35%、就绪度 30.1 |
 | 2026-11-08 | minor | 新增 C18 时间政策（CGPM-2026 闰秒冻结/表驱动）与 C19 ArtCraft 套件注册/互联；新增 `suite` crate、双语文档/版本/字体规则、M0–M17 与 9 条验收门；数字更新为 1,260–1,950 / 3,840–5,890、30.1/24/40 |

@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.55] - 2026-11-10
+
+### Changes
+
+- Integrate documentation branch bd3da07 (0111d4d, 17aaf6d, efed3d1 and bd3da07) onto code snapshot 331dcba, retaining code history and source unchanged.
+- Include shared backends, NAIF readiness/loading, native CCSDS scientific exchange, the complete corpus audit and A01–A12 design corrections; retain current old-schema rejection and time/diagnostic plans.
+- Reconcile dated schema 8/9 observations with current schema 11 and integer Epoch/TimeSpan adoption. Regenerate knowledge instead of overwriting newer commands.
+
+### Validation
+
+- Complete `cargo xtask ci` passes, including workspace tests, Clippy/fmt, real WASM checks, knowledge, 54 bilingual documents, layers, assets and changelog checks. All conflicts are resolved; 710 local links and unchanged application sources/assets/workflows were checked. External-kernel and specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Prepared integration branch; target main does not exist locally and no remote is configured. No main update or publication is claimed. Parallel uncommitted work is untouched; runtime/scientific acceptance remains separately scoped.
+
 ## [0.1.54] - 2026-11-10
 
 ### Changes

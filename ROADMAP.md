@@ -4,6 +4,9 @@
 
 > **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
+
+当前纠偏与代码交接见[设计校准](docs/design-realignment.md)。科学交换/运行时合同约束当前工作，旧 M0–M17 表和百分比保留为历史目标，本轮不新增完成率或工时结论。
+
 ## 当前执行顺序
 
 基础设计的逐项缺陷、修复与反例见[设计审查](docs/design-review.md)。原生保存保护、分层约束、AI 依赖注入和真实 WASM/skills 门已实现；下一步继续统一任务状态。
@@ -23,7 +26,7 @@ STKCraft 对标 **Ansys STK**（Systems Tool Kit）：场景—轨道—传感�
 
 ## Headline numbers（V0.1.0 目标，target）
 
-> 当前没有可运行的实现，下列是 **V0.1.0 交付目标**，不是实测。交付后按实测替换，并在
+> 当前已有可运行实现；下列为保留的历史 **V0.1.0 交付目标**，未经重新测量。后续按证据替换，并在
 > [docs/target-app-parity.md](docs/target-app-parity.md#目标与测量方法)记录方法。
 
 | Number | Value | Kind |
@@ -95,7 +98,7 @@ STK 13.1.0 的界面语言以英文为主（公开资料未给出完整语言包
 ## V0.1.0 milestones
 
 净估计：已扣除共享 crate（craft-libs、craft-common-actions）复用与并行/设计期降级约 30%；
-逐行相加 = **1,260–1,950**。状态只有"设计中"与"未开始"两种。
+逐行相加 = **1,260–1,950**。下表状态是历史规划标签，不是当前实现状态。
 
 | # | Milestone | Status | Estimate (agent-hours) |
 |---|---|---|---:|
@@ -168,6 +171,7 @@ STK 13.1.0 的界面语言以英文为主（公开资料未给出完整语言包
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | 按全库研究校准有效合同，区分目标/代码快照/双端后台/科学验收；偏移证据见 design-realignment |
 | 2026-11-09 | minor | 统一用户版本/CHANGELOG 规则与基础优先的当前状态边界；保留原设计记录 |
 | 2026-11-08 | minor | owner 确认形式化层边界、V0.1.0 证明范围与季度升级策略；V0.1.0 范围冻结 |
 | 2026-11-08 | major | 数学库采用 mathlib4/Lean 4 作为形式化层；数字重算（1,260–1,950、3,840–5,890、数值 35%、30.1），M0–M17，9 条验收门 |

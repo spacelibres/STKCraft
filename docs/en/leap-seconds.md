@@ -20,6 +20,9 @@ knowledge-pack and AI citations are in [knowledge-and-skills.md](../knowledge-an
 [ai.md](../ai.md); milestones, gaps and headline numbers are in [roadmap.md](docs-roadmap.md),
 [gaps.md](gaps.md) and [ROADMAP.md](ROADMAP.md).
 
+
+**Integration update, 2026-11-10 (code 331dcba):** The merged code uses integer-nanosecond `Epoch`/`TimeSpan` and native schema 11, rejecting older schemas. Some numerical paths still use `TaiSeconds(f64)`; full time unification is pending. Older schema 8/9 and floating-only observations below describe earlier snapshots and do not override the [current time plan](time-system-plan.md). No source code is changed by this integration.
+
 ## Summary of conclusions
 
 | Item | Conclusion | Label |
@@ -37,11 +40,7 @@ knowledge-pack and AI citations are in [knowledge-and-skills.md](../knowledge-an
 
 ## Time-scale relationships
 
-Internally only **TAI seconds** are stored (integer `i64` seconds + fractional `f64`, since J2000.0 TAI);
-UTC, GPS, TT, TDB and UT1 are **derived** and are never stored as "UTC seconds", nor are UTC seconds
-stored in scenario files. The reason is that UTC is not a linear scale: at a leap second it has a
-61-second minute, so any "UTC seconds" storage becomes ambiguous at the boundary. See the time model in
-[architecture.md](architecture.md).
+Current scenario instants use `Epoch(i128)` integer nanoseconds on the TAI timeline and intervals use `TimeSpan`. The reference instant remains `2000-01-01T00:00:00 UTC` (`00:00:32 TAI`), not J2000 TT/TDB or TAI midnight. Some numerical paths still retain `TaiSeconds(f64)`; this is migration debt, not a second authoritative clock. See [current time plan](time-system-plan.md). Owner-specified leap-second policy below is unchanged.
 
 | Scale | Defining relationship | Leap-second semantics | Use |
 |---|---|---|---|
@@ -457,6 +456,7 @@ settled:
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-09 | minor | Remove obsolete zero-implementation claims; current acceptance follows the project plan |
 | 2026-11-08 | major | Initial version: time-scale relationships, 27 leap seconds since 1972, the CGPM-2026 decision (2027-05-20 freeze, UTC–UT1 ≤ 3600 s, CGPM as the body), versioned policy data and freeze semantics, parse/format rules and error codes, 17-item test matrix and GPS/TT/TDB comparison, impact on CCSDS time codes/ADM/TDM/LSK/EOP, AI and knowledge-pack citations, reasons for not writing a custom algorithm, quantitative targets and open boundaries |
 | 2026-11-08 | minor | Added the CCSDS 301.0-B-4 field-level check: ASCII A/B allows leap-second values, binary CCS positive `60` / negative `58`; rejecting `23:59:60` after the freeze is a runtime policy, not a change to the standard's field range |
