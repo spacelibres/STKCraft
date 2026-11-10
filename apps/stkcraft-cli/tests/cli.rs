@@ -539,16 +539,21 @@ fn kernel_file_spec_cannot_bypass_spk_hash() {
 
 #[test]
 fn lsk_load_requires_verified_text_specification() {
-    let path = temp_path("time-fixture.tls");
-    let bytes = include_bytes!("../../../crates/engine/tests/support/time-fixture.tls");
-    std::fs::write(&path, bytes).unwrap();
-    let unverified = cli(&["kernel", "--load", &format!("file:{}", path.display()), "--list"]);
-    assert!(!unverified.status.success());
-    let hash = "6bc8f0daf451827efb1f26ae637c910647389d39fcab984b894087e7e3a9f011";
-    let verified = cli(&["kernel", "--load", &format!("text:{hash}:{}", path.display()), "--list"]);
-    assert!(verified.status.success(), "{}", stderr(&verified));
-    let bad = cli(&["kernel", "--load", &format!("text:{}:{}", "0".repeat(64), path.display()), "--list"]);
-    assert!(!bad.status.success());
+    // Git checkout line endings must not change which bytes each fixed test digest describes.
+    let lf = include_str!("../../../crates/engine/tests/support/time-fixture.tls").replace("\r\n", "\n");
+    for (ending, hash) in [
+        ("\n", "11b06d82878ce7e0852ea1be7809add80a407a26fc4132e1e51261995d333909"),
+        ("\r\n", "6bc8f0daf451827efb1f26ae637c910647389d39fcab984b894087e7e3a9f011"),
+    ] {
+        let path = temp_path("time-fixture.tls");
+        std::fs::write(&path, lf.replace('\n', ending)).unwrap();
+        let unverified = cli(&["kernel", "--load", &format!("file:{}", path.display()), "--list"]);
+        assert!(!unverified.status.success());
+        let verified = cli(&["kernel", "--load", &format!("text:{hash}:{}", path.display()), "--list"]);
+        assert!(verified.status.success(), "{}", stderr(&verified));
+        let bad = cli(&["kernel", "--load", &format!("text:{}:{}", "0".repeat(64), path.display()), "--list"]);
+        assert!(!bad.status.success());
+    }
 }
 
 #[test]

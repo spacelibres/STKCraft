@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.57] - 2026-11-10
+
+### Changes
+
+- Make the CLI LSK fixture regression independent of Git checkout line endings: materialize LF and CRLF variants explicitly, each with its own fixed SHA-256.
+- Preserve unsigned-load and wrong-hash rejection checks for both variants. Production kernel verification and CI workflows are unchanged.
+
+### Validation
+
+- Reproduce the existing test failure by using an LF fixture before the change; confirm the corrected regression passes for both LF and CRLF payloads.
+- Complete local `cargo xtask ci` passes (workspace tests, fmt/Clippy, real WASM, knowledge, 54 bilingual documents, layers, assets and versions). Remote Linux validation is tracked on PR #1; external-kernel/specific GPU ignored tests were not enabled locally.
+
+### Limitations
+
+- Test-fixture portability only; no scientific algorithms, runtime schema, production APIs or actual kernel data are changed.
+
 ## [0.1.56] - 2026-11-10
 
 ### Changes
