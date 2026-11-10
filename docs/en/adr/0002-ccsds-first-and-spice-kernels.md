@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # ADR 0002: CCSDS-first and an in-house NAIF kernel reader
 
@@ -7,10 +7,13 @@
 - **Scope:** All versions; the full CCSDS NDM family and NAIF kernel reading both start in V0.1.0
 - **Related:** [architecture.md](../architecture.md), [ccsds-parity.md](../../ccsds-parity.md), [ccsds-standards.md](../../ccsds-standards.md), [file-format-parity.md](../file-format-parity.md), [ADR 0001](0001-clean-room-and-open-standards.md)
 
+
+**2026-11-09 amendment:** Pure-Rust readers and dependency exclusions remain accepted. Scientific exchange, source readiness and deployment decisions follow [design realignment](../design-realignment.md), [scientific exchange](../scientific-data-exchange.md) and [runtime contracts](../runtime-and-data-services.md). Original version labels are historical targets, not completed capabilities. This amendment updates technical assumptions without adding dependencies or redistribution authorization.
+
 ## Context
 
 This round the user supplied four kinds of material usable directly for design: a local CCSDS standards
-library (`docs/ccsds_standards/`, 496 PDFs, 244 document numbers, 524.9 MB), public STK DevKit documentation
+library (`docs/ccsds_standards/`, 496 PDFs, 245 document numbers / 255 series, 524.9 MiB), public STK DevKit documentation
 (Object Model, Connect, PySTK, STK Engine, STK X), the NAIF/NASA SPICE Toolkit with public kernels, and Rust
 ecosystem libraries such as nyx-space and ANISE/hifitime. They answer three questions respectively: which
 specification governs external data exchange, how ephemerides and coordinates read industry-standard kernels,
@@ -51,35 +54,29 @@ some library" was rejected.
 ### 1. CCSDS-first: external navigation data uses the NDM family as its specification baseline
 
 - **Specification family.** External orbit, attitude, tracking and conjunction data always goes through the
-  CCSDS NDM family: ODM (CCSDS 502.0-B-3, covering OPM/OMM/OEM), ADM (504.0-B-2, covering AEM/APM/ACM), TDM
-  (503.0-B-2), NDM/XML (505.0-B-3), CDM (508.0-B-1, from V0.5.0), RDM (508.1-B-1), PRM (509.0-B-1), time codes
+  CCSDS NDM family: ODM (CCSDS 502.0-B-3, covering OPM/OMM/OEM/OCM), ADM (504.0-B-2, covering AEM/APM/ACM), TDM
+  (503.0-B-2), NDM/XML (505.0-B-3), CDM (508.0-B-1, approved read-only scope), RDM (508.1-B-1), PRM (509.0-B-1), time codes
   (301.0-B-4); Green Books 500.0-G-4, 500.1-G-2, 500.2-G-3 are references. RF/OD-related 401.0-B-32, 414.1-B-3,
-  431.0-B-1 and 506.1-B-1 are references for later versions only and do not enter V0.1.0.
+  431.1-B-1 and 506.1-B-1 are references for later versions only and do not enter V0.1.0.
 - **Single entry point.** All parsing and serialization happens inside `formats::ccsds`; callers must not write
   ad-hoc parsers. Submodules follow message families: `odm`, `adm`, `tdm`, `cdm`, `ndm_xml`, `timecode`,
   `common`; KVN text and XML parse into the same internal types, and writing chooses the encoding the caller
   asks for.
-- **Internal alignment.** The `.stkcraft` object structure aligns with CCSDS: orbit elements use OMM-style
-  structures, ephemeris samples OEM-style (with 301.0-B-4 time codes), attitude ADM-style and tracking TDM-style;
-  these are typed parts of the native JSON, not embedded CCSDS text. Import/export maps 1:1 and the
-  specification version is recorded in the manifest's `ccsdsProfileVersion`.
+- **Internal alignment.** Reuse standard semantics in typed computation values without declaring native JSON a CCSDS-equivalent 1:1 model. OPM instantaneous states, OMM mean elements, OEM samples and OCM blocks remain distinct. Preserve original references, versions, fields and declared conversion/loss behavior. Native organization/schema follow actual source and explicit migrations.
 - **Local standards library.** `docs/ccsds_standards/` is a read-only reference library; the PDFs themselves
   are not committed. The index and checksums ([ccsds-standards.md](../../ccsds-standards.md),
   `ccsds-standards.sha256`) and the adoption matrix ([ccsds-parity.md](../../ccsds-parity.md)) are committed.
   Implementation relies only on document numbers, titles, clause numbers and self-written summaries; never
   paste standard text, tables or examples into code or documentation.
-- **Version management.** The "latest non-superseded revision" in the library is authoritative; missing
-  numbers and new revisions are logged in the index's gaps section; the CCSDS website is checked quarterly
-  from M0. The adoption matrix records each standard's target version, conformance level (C0–C4) and test
-  method.
-- **V0.1.0 scope.** Read/write the whole NDM family: ODM (OPM/OMM/OEM), ADM (AEM/APM/ACM), TDM, NDM/XML
+- **Version management.** Pin the selected document/color/issue/amendments, official schemas/registries and hashes. A higher issue or absence of a historical notice does not certify current status. Exhaustive official edition verification remains open. C0–C4 are internal planning depths, not official certification.
+- **V0.1.0 scope.** Read/write the whole NDM family: ODM (OPM/OMM/OEM/OCM), ADM (AEM/APM/ACM), TDM, NDM/XML
   (read/write), time codes 301.0-B-4; CDM/RDM/PRM read-only; conformance suite and negative cases. The
   "file and interoperability" dimension target is 36%, driven by complete NDM read/write and conformance
   evidence, not read-only import alone.
 
 ### 2. In-house `ephem::kernel`: a read-only reader for NAIF kernels
 
-- **Format scope (V0.1.0).** SPK Type 2/3 (Chebyshev), Type 9/13 (Lagrange/Hermite; 13 is equally spaced
+- **Format scope (V0.1.0).** SPK Type 2/3 (Chebyshev), Type 9/13 (Lagrange/Hermite; 13 supports unequal-step
   Hermite), BPC and text PCK, FK, LSK, CK, meta-kernels. No DSK (evaluated before V1.0); IK/EK not planned.
   All formats are implemented from NAIF public documentation (including the SPK/BPC/PCK/FK/LSK required
   reading), never from CSPICE or ANISE source.
@@ -87,15 +84,8 @@ some library" was rejected.
   parser validates the DAF header, byte order, record size, segment types and time coverage, returning
   locatable errors on any inconsistency. Uses safe file reads and bounded caches, no `mmap` (needs
   `unsafe`), no C linking.
-- **Internal output representation.** SPK segments carry their own reference frames (J2000/ECLIPJ2000/B1950
-  etc.); after reading, `frames` converts to the internal ICRF (km, km/s); time tags are interpreted per LSK
-  and enter internal TAI. FK supplies frame definitions; BPC/PCK supply body-fixed attitude. Internal TAI and
-  the IERS leap-second table are authoritative; LSK only interprets kernel time tags.
-- **Data management.** Binary kernels never enter the main repository or the release package; optional
-  downloads (V0.1.0) carry a pinned SHA-256 and a licence/attribution list, are stored in the user data
-  directory, and only hash-matching kernels are loaded. Unmodified kernels may be redistributed with
-  attribution; modified kernels must be renamed and note the modifier. The download list and checksums are
-  managed by [releasing.md](../../releasing.md).
+- **Internal output representation.** Interpret each kernel type’s time and frame semantics. SPK epochs use TDB seconds past J2000; CK time needs SCLK interpretation. Convert through pinned time/frame contexts into computation views while preserving source context. Internal TaiSeconds has its own documented epoch. LSK is time-conversion input, not a generic parser for every kernel time tag; policy conflicts report explicitly.
+- **Data management.** NAIF is required for selected formal natural ephemerides/geometry. Prepare the relevant pinned core/task data before computation and report missing coverage without silent analytical substitution. Keep originals external and read-only; use local originals/full-file caches before measured byte-block extensions. No blanket redistribution permission is granted here; source-specific constraints and approval still apply.
 - **Conformance targets.** Owner-run black-box comparison with CSPICE: position difference < 1e-6 km (target,
   unverified); interpolation error against the source kernel recorded in result metadata; load/query
   benchmarks in [hardware-parity.md](../../hardware-parity.md) (1 GB SPK load < 2 s, 1M queries/s single core
@@ -228,5 +218,6 @@ summaries are committed, while the text stays in a local read-only library.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-08 | minor | Scope update: the whole CCSDS family and NAIF/SPICE kernels (including CK) moved into V0.1.0; the effort basis was later updated by the fourth round to 1,260–1,950 / 3,840–5,890 |
 | 2026-11-08 | major | Initial version: CCSDS-first, in-house NAIF kernel reading, dependency and licence boundary, consequences and alternatives |

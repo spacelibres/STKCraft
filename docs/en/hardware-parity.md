@@ -1,10 +1,13 @@
 # Performance and hardware parity (hardware-parity)
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 This document records STKCraft's performance baselines, platform matrix and rendering requirements, the hardware part of the parity assessment. Performance is one of ten dimensions (weight 5%, V0.1.0 target 25%, see [target-app-parity.md](target-app-parity.md)); localization and release definitions are in [localization-parity.md](localization-parity.md) and [releasing.md](releasing.md).
 
-The design phase has no executable, so **every STKCraft number in the tables is a `target`, not a measurement**; STK-side numbers come from public material or are "pending measurement" and are never compared with vendor demo numbers. Baseline methods, fixed hardware and recording are defined in [Measurement methods](#measurement-methods). Any unmeasured performance conclusion must be marked `target, unverified`. V0.1.0 includes full CCSDS NDM read/write, SPICE kernel reading, the user standards library, the DeepSeek assistant, the mathlib public library, knowledge/skills and read-only STK `.sc` import; related parsing, interpolation, indexing, AI, formula regression, generation/retrieval and import baselines are also listed. Network and real-API numbers are measured only in the owner environment and marked target, unverified.
+Executable code exists; these historical design targets have not been comprehensively measured, so **every STKCraft number in the tables is a `target`, not a measurement**; STK-side numbers come from public material or are "pending measurement" and are never compared with vendor demo numbers. Baseline methods, fixed hardware and recording are defined in [Measurement methods](#measurement-methods). Any unmeasured performance conclusion must be marked `target, unverified`. V0.1.0 includes full CCSDS NDM read/write, SPICE kernel reading, the user standards library, the DeepSeek assistant, the mathlib public library, knowledge/skills and read-only STK `.sc` import; related parsing, interpolation, indexing, AI, formula regression, generation/retrieval and import baselines are also listed. Network and real-API numbers are measured only in the owner environment and marked target, unverified.
+
+
+**Current deployment boundary:** [design realignment](design-realignment.md) and [runtime contracts](runtime-and-data-services.md) distinguish local backends, remote-backed Web/native clients and bounded offline Workers. Historical 32 MiB/64 MiB limits concern offline proposals, not remote service capability. Tables remain unmeasured targets; executable code now exists.
 
 ## Performance baseline table
 
@@ -39,7 +42,7 @@ Definitions first, so "satellites/second" numbers are comparable:
 | Cold start | s | ≤ 2.0 (Windows/macOS/Linux; acceptance gate) | empty scenario to first interactive frame; OS, disk type, first-run flag | target, unverified |
 | Memory | MB | idle (10 objects) RSS ≤ 250; 1,000 objects + 7-day SGP4 cache ≤ 1,024 | system RSS sampling + allocator stats; cache default ≤ 5,000 points/object, configurable; peak and steady state | target, unverified |
 | WASM memory cap | GiB | peak heap ≤ 1.0 (wasm32 linear memory cap 4.0) | render 1,000-object read-only scenario in browser, read peak WebAssembly.Memory pages; build ≤ 24 MiB uncompressed, ≤ 8 MiB gzip | target, unverified |
-| Kernel load (1 GB SPK) | s | ≤ 2.0 (cold cache, NVMe; memory-mapped, RSS delta ≤ 1.5 GB) | one publicly redistributable NAIF kernel and one synthetic; file size, page-cache state, first query; median of 3 | target, unverified |
+| Kernel load (1 GB SPK) | s | ≤ 2.0 (cold cache, NVMe; safe bounded reading/caching, RSS delta ≤ 1.5 GB) | one publicly redistributable NAIF kernel and one synthetic; file size, page-cache state, first query; median of 3 | target, unverified |
 | SPK state-query throughput | queries/s/core | Type 2/3 ≥ 1,000,000; Type 9/13 ≥ 300,000 | synthetic kernels (self-made, not committed), 1,000,000 fixed queries; p50/p95 and cache hits | target, unverified |
 | BPC attitude-query latency | µs | p95 ≤ 10 (≥ 100,000/s/core) | synthetic BPC and text PCK, random times; Euler/quaternion and BPC type separate | target, unverified |
 | NDM large-message parse (KVN) | MB/s | ≥ 30 (single core, 100 MB message) | synthetic 100 MB OMM/OEM (not committed), 3 cold + 3 warm; per-MB time and peak memory | target, unverified |
@@ -97,10 +100,9 @@ Rules:
 ### Kernel and NDM benchmarks
 
 - Kernel data does not enter the main repository: benchmarks use publicly redistributable NAIF kernels (name, version, SHA-256, licence recorded) and synthetic kernels (generator output not committed); no copied standard or help text.
-- Kernels load memory-mapped read-only; measure "open to first query"; cold cache requires cleared page cache or first run on another machine; warm cache recorded separately, never mixed.
-- NDM messages are synthetic, one KVN and one XML per family, covering OPM/OMM/OEM, ADM, TDM and time codes; parser version, invalid input and limits recorded.
-- WASM has no file system and limited memory: kernels not loaded by default; optional read-only small kernel ≤ 32 MiB, over-limit rejected with a desktop hint (`target`).
-- These benchmarks are established in M8; V0.1.0 already requires full NDM read/write and kernel reading, part of V0.1.0 acceptance gates, not deferred.
+- Kernels use safe bounded reading/caching, without requiring unsafe memory mapping; measure "open to first query"; cold cache requires cleared page cache or first run on another machine; warm cache recorded separately, never mixed.
+- NDM messages are synthetic, one KVN and one XML per family, covering OPM/OMM/OEM/OCM, ADM, TDM and time codes; parser version, invalid input and limits recorded.
+- Web calls an explicitly configured backend for formal computation. Offline Workers use explicitly prepared data and browser-storage/working-set budgets; old 32 MiB examples are not scientific eligibility limits or restrictions on the remote backend.
 
 ### Standards library and AI benchmarks
 
@@ -109,7 +111,7 @@ Rules:
 - Index and retrieval benchmarks fix tokenizer version and index format; Chinese character/word mixed, English by word; index rebuildable; rebuild time and size reported together.
 - AI latency is a network metric, not local performance: record DeepSeek endpoint, model (unverified), network region, streaming; CI uses mock provider only, real requests only in the owner environment, no keys or user content recorded.
 - AI safety and degradation: off by default; no key, offline, timeout and rate-limit paths reproducible; request logs contain no key; memory drops after clearing a session.
-- WASM does not support PDF extraction, kernels or AI networking: read-only browsing of an indexed small library (≤ 64 MiB), over-limit refused with a desktop hint.
+- Offline Worker standards/PDF/AI capabilities require separate acceptance and explicit budgets. Remote-backed Web may invoke supported backend capabilities under their permissions; library/AI consent still applies. Browser limitations do not imply the server cannot perform a task.
 
 ### mathlib, STK import and knowledge benchmarks
 
@@ -187,11 +189,11 @@ Support-level definitions:
 | Linux (glibc ≥ 2.35) | x86_64 | full | AppImage (with zsync), deb, rpm, tar.gz, Flatpak | acceptance platform; Vulkan (or GL) backend |
 | Linux | aarch64 | view | AppImage, deb, rpm, tar.gz | full from V0.2.0; V0.1.0 build/startup smoke |
 | FreeBSD 14 | x86_64 | experimental | pkg (tar structure, unpacked to /usr/local) | no official CI runner, FreeBSD VM; not in acceptance gates |
-| Web (WASM) | wasm32 | view | static-site zip | read-only scenario/orbit/access visualization; local save limited; no kernels (optional read-only small kernel ≤ 32 MiB); standards read-only small library (≤ 64 MiB), no PDF extraction or AI networking; no STK `.sc` folder import; WebGPU 3D when available, else 2D fallback |
+| Web (WASM) | wasm32 | shared-backend client; offline subset separately accepted | frontend assets plus configured backend | Formal computation uses the selected backend and pinned data; no browser kernel-size limit on remote tasks. Browser input/outputs use explicit artifact references and consent; actual browser behavior remains to be verified. |
 
-Kernel-data platform policy: desktops load kernels from a local read-only directory (user-downloaded or corpus-provided, not in the installer); FreeBSD and Linux load read-only too, not bundled; WASM does not load kernels by default, only an optional read-only small kernel (≤ 32 MiB), over-limit refused with a hint.
+Kernel platform policy: local/remote backends prepare pinned external originals/caches; Web ordinarily consumes standard scientific products. Offline Workers prepare their own supported data within declared budgets. No blanket automatic kernel bundling or redistribution is authorized.
 
-Known platform gaps (recorded in [gaps.md](gaps.md), not re-numbered here): FreeBSD GPU-driver coverage uncertain; WASM lacks threads, file system, kernel reading and launcher/suite registration; Linux aarch64 performance unmeasured; Windows arm64 GPU-driver differences pending measurement. The platform dimension's V0.1.0 target depth is 60% (weight 3%), because three platforms are full and two are view/experimental, not "all platforms equal".
+Known platform gaps remain individually unverified: FreeBSD GPU/driver behavior, native ARM performance, and actual browser/backend startup, input synchronization, cancellation, reconnect, quotas and offline Worker behavior. Browser restrictions on native TCP/stdio or arbitrary server paths are transport boundaries, not proof that remote scientific tasks are unavailable. Historical platform percentages are not current acceptance evidence.
 
 ## GPU and rendering requirements
 
@@ -216,6 +218,7 @@ Known platform gaps (recorded in [gaps.md](gaps.md), not re-numbered here): Free
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-09 | major | Align active contracts with standards research; separate planned scope, code snapshots, shared backends and scientific acceptance; see design-realignment |
 | 2026-11-08 | minor | Sixth-round design update: added Lean formal first build (≤6 h, cache ≤8 GB), incremental proof build (≤300 s) and formal-proof release-gate benchmarks; Lean is an owner-run development tool, not in CI, no runtime in the product; all target, unverified |
 | 2026-11-08 | minor | Fifth-round design update: added leap-second/time-scale conversion and boundary suite, English documentation checks, launcher startup and font rendering benchmarks (including no-font fallback and manifest validation); added time-policy/documentation/suite benchmark subsection; platform gaps add WASM without launcher; all target, unverified |
 | 2026-11-08 | minor | Fifth-round design update: added mathlib formula test throughput/numerical error/source validation, STK `.sc` import (1,000/10,000 objects, peak memory, import report), skills generation/validation, knowledge-pack build and retrieval benchmarks; added mathlib/STK/knowledge benchmark subsection; all target, unverified |

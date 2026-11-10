@@ -4,6 +4,9 @@
 
 This review traces contracts to definitions, Cargo dependencies, save paths, automation entry points and roadmap states, using failing counterexamples before fixes. It does not certify every numerical algorithm, platform or STK parity claim. The approved [project plan](project-plan.md) remains foundation-first.
 
+
+The standards/source/backend realignment and parallel-code handoff are tracked in [design-realignment.md](design-realignment.md). This earlier foundation review retains its original findings and verification scope; its fixes do not establish full CCSDS or dual-client acceptance.
+
 ## Findings, causes and fixes
 
 | ID / severity | Defect and evidence | Resolution |

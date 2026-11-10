@@ -4,6 +4,53 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.57] - 2026-11-10
+
+### Changes
+
+- Make the CLI LSK fixture regression independent of Git checkout line endings: materialize LF and CRLF variants explicitly, each with its own fixed SHA-256.
+- Preserve unsigned-load and wrong-hash rejection checks for both variants. Production kernel verification and CI workflows are unchanged.
+
+### Validation
+
+- Reproduce the existing test failure by using an LF fixture before the change; confirm the corrected regression passes for both LF and CRLF payloads.
+- Complete local `cargo xtask ci` passes (workspace tests, fmt/Clippy, real WASM, knowledge, 54 bilingual documents, layers, assets and versions). Remote Linux validation is tracked on PR #1; external-kernel/specific GPU ignored tests were not enabled locally.
+
+### Limitations
+
+- Test-fixture portability only; no scientific algorithms, runtime schema, production APIs or actual kernel data are changed.
+
+## [0.1.56] - 2026-11-10
+
+### Changes
+
+- Record the explicitly authorized public GitHub credit for @spacelibres (SpaceLibre.cn) in people.toml, with PR #1 as consent provenance; no real name, email or other person's entry.
+- Clarify that contributor statistics and About integration remain planned. The CCSDS/NAIF documentation merge retains application code, schema and workflows unchanged.
+
+### Validation
+
+- Parse the TOML preference record and verify its sole entry, public display name, sync flag and consent link. Complete `cargo xtask ci` passes for 0.1.56, including workspace tests, fmt/Clippy, actual WASM checks, knowledge, 54 bilingual documents, layers, assets and changelogs; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Preference data only; no generated contributor statistics or implemented About display is claimed. English documentation remains a draft; scientific and browser acceptance remain separately scoped.
+
+## [0.1.55] - 2026-11-10
+
+### Changes
+
+- Integrate documentation branch bd3da07 (0111d4d, 17aaf6d, efed3d1 and bd3da07) onto code snapshot 331dcba, retaining code history and source unchanged.
+- Include shared backends, NAIF readiness/loading, native CCSDS scientific exchange, the complete corpus audit and A01–A12 design corrections; retain current old-schema rejection and time/diagnostic plans.
+- Reconcile dated schema 8/9 observations with current schema 11 and integer Epoch/TimeSpan adoption. Regenerate knowledge instead of overwriting newer commands.
+
+### Validation
+
+- Complete `cargo xtask ci` passes, including workspace tests, Clippy/fmt, real WASM checks, knowledge, 54 bilingual documents, layers, assets and changelog checks. All conflicts are resolved; 710 local links and unchanged application sources/assets/workflows were checked. External-kernel and specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Prepared integration branch; target main does not exist locally and no remote is configured. No main update or publication is claimed. Parallel uncommitted work is untouched; runtime/scientific acceptance remains separately scoped.
+
 ## [0.1.54] - 2026-11-10
 
 ### Changes

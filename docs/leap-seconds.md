@@ -6,6 +6,9 @@
 
 相关文档：决策与替代方案见 [ADR 0006](adr/0006-leap-second-policy.md)；时间在架构中的位置、内部 TAI 表示与输入上限见 [architecture.md](architecture.md)；CCSDS 时间码与 NDM 时间标签见 [ccsds-parity.md](ccsds-parity.md)；文件清单里记录的闰秒表版本见 [file-format-parity.md](file-format-parity.md)；公式出处见 [mathlib.md](mathlib.md)；知识包与 AI 引用见 [knowledge-and-skills.md](knowledge-and-skills.md) 与 [ai.md](ai.md)；里程碑、缺口与大盘数字见 [roadmap.md](roadmap.md)、[gaps.md](gaps.md) 与 [../ROADMAP.md](../ROADMAP.md)。
 
+
+**合并更新，2026-11-10（代码 331dcba）：** 已整合代码使用整数纳秒 `Epoch`/`TimeSpan` 和原生 schema 11，拒绝旧 schema；部分数值路径仍保留 `TaiSeconds(f64)`，全链路时间统一未完成。下文 schema 8/9 及纯浮点现状记录属于早期快照，不覆盖[当前时间计划](time-system-plan.md)。本次整合不改应用源码。
+
 ## 结论摘要
 
 | 项 | 结论 | 标注 |
@@ -23,7 +26,7 @@
 
 ## 时间标尺关系
 
-内部只存 **TAI 秒**（整秒 `i64` + 亚秒 `f64`，自 J2000.0 TAI）；UTC、GPS、TT、TDB、UT1 都是**派生物**，绝不存成"UTC 秒"，也绝不在场景文件里存 UTC 秒。原因是 UTC 不是线性标尺：闰秒处它有 61 秒的一分钟，任何"UTC 秒"存储都会在边界上产生歧义。详见 [architecture.md](architecture.md) 的时间模型。
+当前场景时刻使用 `Epoch(i128)` 的 TAI 时间线整数纳秒，间隔使用 `TimeSpan`；零点仍是 `2000-01-01T00:00:00 UTC` 对应瞬间（`00:00:32 TAI`），不是 J2000 TT/TDB 或 TAI 午夜。部分数值路径仍残留 `TaiSeconds(f64)`，属于迁移工作，不能作为第二套权威时刻。详见[当前时间计划](time-system-plan.md)，下文用户指定闰秒政策不变。
 
 | 标尺 | 定义关系 | 闰秒语义 | 用途 |
 |---|---|---|---|
@@ -293,6 +296,7 @@ UTC 的现代闰秒机制从 1972-01-01 起算：当日 `TAI − UTC = 10 s` 作
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | major | 按全库研究校准有效合同，区分目标/代码快照/双端后台/科学验收；偏移证据见 design-realignment |
 | 2026-11-09 | minor | 移除实现为零的过期表述；当前验收状态依全局规划 |
 | 2026-11-08 | major | 初版：时间标尺关系、1972 年以来 27 次闰秒表、CGPM-2026 决定（2027-05-20 冻结、UTC–UT1 ≤ 3600 s、机构为 CGPM）、版本化政策数据与冻结语义、解析/格式化规则与错误码、17 项测试矩阵与 GPS/TT/TDB 对照、对 CCSDS 时间码/ADM/TDM/LSK/EOP 的影响、AI 与知识包引用、不写定制算法的理由、量化目标与待核实边界 |
 | 2026-11-08 | minor | 补 CCSDS 301.0-B-4 字段层核对结论：ASCII A/B 允许闰秒秒值、二进制 CCS 正闰秒 `60` / 负闰秒 `58`；冻结后拒绝 `23:59:60` 为运行时政策而非标准字段改变 |
