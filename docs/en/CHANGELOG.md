@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.56] - 2026-11-10
+
+### Changes
+
+- Record the explicitly authorized public GitHub credit for @spacelibres (SpaceLibre.cn) in people.toml, with PR #1 as consent provenance; no real name, email or other person's entry.
+- Clarify that contributor statistics and About integration remain planned. The CCSDS/NAIF documentation merge retains application code, schema and workflows unchanged.
+
+### Validation
+
+- Parse the TOML preference record and verify its sole entry, public display name, sync flag and consent link. Complete `cargo xtask ci` passes for 0.1.56, including workspace tests, fmt/Clippy, actual WASM checks, knowledge, 54 bilingual documents, layers, assets and changelogs; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Preference data only; no generated contributor statistics or implemented About display is claimed. English documentation remains a draft; scientific and browser acceptance remain separately scoped.
+
 ## [0.1.55] - 2026-11-10
 
 ### Changes

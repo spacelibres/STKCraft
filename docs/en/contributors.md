@@ -4,6 +4,9 @@
 
 This document describes how STKCraft records contributors in the About window, the `contributors/people.toml` and `contributors/contributors.json` mechanisms, the credit policy and the flow. In the design phase neither file exists; they are created at M0, with rules before implementation. Related: [ATTRIBUTION.md](../../ATTRIBUTION.md) (asset licensing), [NOTICE](../../NOTICE) (third-party notices), [AGENTS.md](AGENTS.md) (house rules), [releasing.md](releasing.md) (release flow), [docs-roadmap.md](docs-roadmap.md) (version planning).
 
+
+**Current status, 2026-11-10:** `contributors/people.toml` now records the owner-authorized public-profile preference for @spacelibres (SpaceLibre.cn), with consent provenance in PR #1. No real name/email or other contributor entry is added. Statistics generation and About UI integration remain planned; the original absent-file descriptions below are historical design context.
+
 ## Design principles
 
 - **Credit by default, enhancement voluntary.** Anyone with a commit appears automatically by GitHub username; real names and display names are voluntary enhancements, not a prerequisite.
