@@ -1313,6 +1313,8 @@ pub struct StkApp {
     tree_window_open: bool,
     tools_window_open: bool,
     time_window_open: bool,
+    status_window_open: bool,
+    scene_notes: Vec<String>,
     tools_tab: ToolsTab,
     create_dialog: Option<CreateDialog>,
     rename_target: Option<String>,
@@ -1465,6 +1467,8 @@ impl StkApp {
                 tree_window_open: true,
                 tools_window_open: true,
                 time_window_open: false,
+                status_window_open: false,
+                scene_notes: Vec::new(),
                 tools_tab: ToolsTab::Import,
                 create_dialog: None,
                 rename_target: None,
@@ -5122,12 +5126,26 @@ impl StkApp {
                     Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
                 );
             }
-            let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 12.0 };
-            for note in prioritized_scene_notes(self.language, &frame.notices, &frame.notes, &focus) {
-                let galley = painter.layout(note, FontId::proportional(11.0), tokens.text_dim, (rect.width() - 24.0).max(1.0));
-                let height = galley.size().y;
-                painter.galley(egui::pos2(rect.left() + 12.0, note_y), galley, tokens.text_dim);
-                note_y += height + 3.0;
+            self.scene_notes = prioritized_scene_notes(self.language, &frame.notices, &frame.notes, &focus);
+            if self.status_window_open {
+                let mut open = self.status_window_open;
+                egui::Window::new(self.language.t("Status"))
+                    .id(egui::Id::unique("status-window"))
+                    .open(&mut open)
+                    .default_pos(egui::pos2(300.0, 110.0))
+                    .default_size(egui::vec2(520.0, 300.0))
+                    .show(ui.ctx(), |ui| {
+                        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                            if self.scene_notes.is_empty() {
+                                ui.label(self.language.t("Status"));
+                            } else {
+                                for note in &self.scene_notes {
+                                    ui.label(note);
+                                }
+                            }
+                        });
+                    });
+                self.status_window_open = open;
             }
             painter.text(
                 egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
@@ -7137,6 +7155,9 @@ impl StkApp {
                         }
                         if icons::button(ui, icons::Icon::Time, 18.0, self.language.t("Time")).clicked() {
                             self.run_command("ui.window.time");
+                        }
+                        if icons::button(ui, icons::Icon::Warning, 18.0, self.language.t("Status")).clicked() {
+                            self.status_window_open = !self.status_window_open;
                         }
                         if icons::button(ui, icons::Icon::Settings, 18.0, self.language.t("Tools")).clicked() {
                             self.active_tab = RightTab::Tools;
@@ -9393,6 +9414,10 @@ Orbit determination reference text",
             assert!(app.tree_window_open);
             assert!(app.tools_window_open);
             assert!(!app.time_window_open);
+            assert!(!app.status_window_open);
+            app.status_window_open = true;
+            assert!(app.status_window_open);
+            app.status_window_open = false;
             app.run_command("ui.window.tree");
             assert!(!app.tree_window_open);
             app.run_command("ui.window.tree");
