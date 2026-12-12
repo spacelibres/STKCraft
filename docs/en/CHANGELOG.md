@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.89] - 2026-12-12
+
+### Changes
+
+- Closing the window with unsaved changes now asks for confirmation ("Close without saving" / "Keep editing") instead of exiting silently and losing the scenario.
+
+### Validation
+
+- Added a close-confirmation decision test; checked Chinese/English screenshots; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Forced process termination still bypasses the confirmation.
+
 ## [0.1.88] - 2026-12-12
 
 ### Changes

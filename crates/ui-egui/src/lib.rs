@@ -397,6 +397,14 @@ fn requested_body_from_args() -> Option<CentralBody> {
     __result
 }
 
+fn closing_needs_confirmation(dirty: bool, allow_close: bool) -> bool {
+    let __trace = stkcraft_trace::begin("ui::closing_needs_confirmation", || serde_json::json!({"dirty":dirty,"allow_close":allow_close}));
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| dirty && !allow_close)();
+    stkcraft_trace::finish(__trace, || serde_json::json!({"confirm":__result}));
+    __result
+}
+
 fn report_kind_label(language: Language, kind: &str) -> &'static str {
     let __trace = stkcraft_trace::begin("ui::report_kind_label", || serde_json::json!({"language":language.code(),"kind":kind}));
     #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
@@ -1402,6 +1410,8 @@ pub struct StkApp {
     pending_object: Option<ObjectAction>,
     pending_file: Option<PendingFile>,
     confirm_discard: Option<PendingFile>,
+    confirm_exit: bool,
+    allow_close: bool,
     confirm_delete: Option<String>,
     delete_modal_rect: Option<egui::Rect>,
     hidden: std::collections::HashSet<String>,
@@ -1556,6 +1566,8 @@ impl StkApp {
                 pending_object: None,
                 pending_file: None,
                 confirm_discard: None,
+                confirm_exit: false,
+                allow_close: false,
                 confirm_delete: None,
                 delete_modal_rect: None,
                 hidden: std::collections::HashSet::new(),
@@ -1652,6 +1664,10 @@ impl StkApp {
                     "status-window" => app.status_window_open = true,
                     "shortcuts" => app.shortcuts_open = true,
                     "time-window" => app.time_window_open = true,
+                    "exit-confirm" => {
+                        app.dirty = true;
+                        app.confirm_exit = true;
+                    }
                     "tools" => app.active_tab = RightTab::Tools,
                     "tools-import" => {
                         app.active_tab = RightTab::Tools;
@@ -6359,9 +6375,6 @@ impl StkApp {
                 let help = self.language.t("Help");
                 ui.menu_button(help, |ui| self.help_menu_ui(ui));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.dirty {
-                        ui.colored_label(Color32::from_rgb(235, 180, 90), format!("● {}", self.language.t("Unsaved")));
-                    }
                     let mut language = self.language;
                     let current = self.language;
                     let language_label = |candidate: Language| {
@@ -6901,6 +6914,42 @@ impl StkApp {
         __result
     }
 
+    fn draw_exit_confirm(&mut self, ctx: &egui::Context) {
+        let __trace = stkcraft_trace::begin("ui::StkApp::draw_exit_confirm", || serde_json::json!({"open":self.confirm_exit}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            if !self.confirm_exit {
+                return;
+            }
+            let mut close = false;
+            let mut keep = false;
+            egui::Modal::new(egui::Id::unique("exit-confirm-modal")).show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.heading(self.language.t("Unsaved changes"));
+                ui.add_space(4.0);
+                ui.label(self.language.t("Close STKCraft and lose unsaved changes?"));
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button(self.language.t("Close without saving")).clicked() {
+                        close = true;
+                    }
+                    if ui.button(self.language.t("Keep editing")).clicked() {
+                        keep = true;
+                    }
+                });
+            });
+            if close {
+                self.allow_close = true;
+                self.confirm_exit = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if keep {
+                self.confirm_exit = false;
+            }
+        })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"completed":true,"open":self.confirm_exit}));
+        __result
+    }
+
     fn draw_delete_confirm(&mut self, ctx: &egui::Context) {
         let __trace = stkcraft_trace::begin("ui::StkApp::draw_delete_confirm", || serde_json::json!({"view":format!("{:?}",self.view)}));
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
@@ -7038,6 +7087,11 @@ impl StkApp {
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
         let __result = (|| {
             theme::refresh(ui.ctx());
+            let close_requested = ui.ctx().input(|input| input.viewport().close_requested());
+            if close_requested && closing_needs_confirmation(self.dirty, self.allow_close) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.confirm_exit = true;
+            }
             if matches!(self.language.catalog_status(), i18n::CatalogStatus::Loading) {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
             }
@@ -7489,6 +7543,7 @@ impl StkApp {
             if self.about_open {
                 self.draw_about(&ctx);
             }
+            self.draw_exit_confirm(&ctx);
             self.draw_create_dialog(&ctx);
             self.draw_scenario_edit(&ctx);
             self.draw_satellite_edit(&ctx);
@@ -8945,6 +9000,20 @@ mod tests {
             assert_eq!(body_spec_text(Language::En, earth), "Earth");
             assert_eq!(body_option_text(Language::ZhHans, CentralBody::Earth), "地球");
             assert_eq!(Language::ZhHans.t("Auto (system language)"), "自动（系统语言）");
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn dirty_windows_require_close_confirmation_unless_allowed() {
+        let __trace =
+            stkcraft_trace::begin("crates::ui-egui::src::lib::dirty_windows_require_close_confirmation_unless_allowed", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            assert!(!closing_needs_confirmation(false, false));
+            assert!(closing_needs_confirmation(true, false));
+            assert!(!closing_needs_confirmation(true, true));
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result

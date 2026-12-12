@@ -356,3 +356,6 @@
 	Object report	オブジェクトレポート
 	Speed	速度
 	Auto (system language)	自動（システム言語）
+	Close without saving	保存せずに閉じる
+	Close STKCraft and lose unsaved changes?	未保存の変更を破棄して STKCraft を閉じますか？
+	Keep editing	編集を続ける
