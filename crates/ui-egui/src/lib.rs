@@ -5219,9 +5219,9 @@ impl StkApp {
             let mission = verified.and_then(|snapshot| engine.mission_snapshot_from_validation(snapshot).ok());
             let options = SceneOptions {
                 selected: self.selected.clone(),
-                body_positions: self.spice_positions.clone(),
+                body_positions: if self.view == View::SolarSystem { Default::default() } else { self.spice_positions.clone() },
                 epoch_et: self.spice_et,
-                body_trajectories: self.body_trajectories.clone(),
+                body_trajectories: if self.view == View::SolarSystem { Default::default() } else { self.body_trajectories.clone() },
                 orbit_periods_minutes: mission.as_ref().map_or_else(|| engine.mission_orbit_periods(), |mission| mission.orbit_periods()),
                 orbit_gm_sources: mission.as_ref().map_or_else(|| engine.mission_orbit_gm_bindings(), |mission| mission.orbit_gm_bindings()),
                 ..SceneOptions::default()
@@ -7608,6 +7608,32 @@ mod tests {
             let (start, stop) = time_range(&s);
             assert!((start - 0.0).abs() < f64::EPSILON);
             assert!((stop - 10_080.0).abs() < 1.0);
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn solar_overview_is_analytic_while_globe_keeps_kernel() {
+        let __trace =
+            stkcraft_trace::begin("crates::ui-egui::src::lib::solar_overview_is_analytic_while_globe_keeps_kernel", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let shared = Arc::new(Mutex::new(engine_with_objects()));
+            let mut app = StkApp::new(Arc::clone(&shared));
+            app.spice_positions.insert("sun".to_string(), Vec3::new(1.0e8, 0.0, 0.0));
+            app.view = View::SolarSystem;
+            let overview = {
+                let engine = shared.lock().unwrap();
+                app.world_for_view(&engine).unwrap()
+            };
+            assert!(overview.bodies.iter().all(|body| body.quality != stkcraft_render::universe::StateQuality::Kernel));
+            app.view = View::Globe;
+            let globe = {
+                let engine = shared.lock().unwrap();
+                app.world_for_view(&engine).unwrap()
+            };
+            assert!(globe.bodies.iter().any(|body| body.id == "sun" && body.quality == stkcraft_render::universe::StateQuality::Kernel));
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result

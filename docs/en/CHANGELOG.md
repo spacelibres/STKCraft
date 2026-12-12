@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.75] - 2026-12-12
+
+### Changes
+
+- The Solar System overview now uses a consistent analytic planetary ephemeris instead of mixing in SPK kernel parent coordinates, so demo outer planets are no longer hidden by kernel/analytic incompatibility.
+
+### Validation
+
+- Added a regression test that the overview is analytic while the 3D Earth view still uses the kernel; captured outer-planet labels; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Overview positions are analytic approximations, not the installed SPK kernel positions; precise mission analysis stays in the 3D view.
+
 ## [0.1.74] - 2026-12-12
 
 ### Changes

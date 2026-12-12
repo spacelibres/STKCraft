@@ -4,6 +4,20 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.75] - 2026-12-12
+
+### Changes
+
+- Solar System 总览改用统一的 analytic 行星星历，不混用 SPK kernel 父坐标；demo 场景下外行星不再因 kernel/analytic 不兼容而被隐藏。
+
+### Validation
+
+- 新增总览使用 analytic 状态、回到 3D Earth 仍使用 kernel 的回归测试；截图确认外行星标签出现；执行完整 `cargo xtask ci`。
+
+### Limitations
+
+- 总览位置为 analytic 近似，不是安装的 SPK 内核位置；精确任务分析仍回到 3D 视图。
+
 ## [0.1.74] - 2026-12-12
 
 ### Changes
