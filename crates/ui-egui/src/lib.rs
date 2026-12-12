@@ -350,10 +350,10 @@ pub fn format_clock(scenario: &Scenario, epoch: stkcraft_time::Epoch) -> String 
     __result
 }
 
-fn scenario_body_label(body: BodyId) -> &'static str {
-    let __trace = stkcraft_trace::begin("ui::scenario_body_label", || serde_json::json!({"body":body.name()}));
+fn scenario_body_label(language: Language, body: BodyId) -> &'static str {
+    let __trace = stkcraft_trace::begin("ui::scenario_body_label", || serde_json::json!({"body":body.name(),"language":language.code()}));
     #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
-    let __result = (|| body.name())();
+    let __result = (|| language.t(body.name()))();
     stkcraft_trace::finish(__trace, || {
         let value = &__result;
         serde_json::json!({"body":value})
@@ -4805,11 +4805,14 @@ impl StkApp {
                     ui.label(format!("{}: {}", self.language.t("Name"), draft.name));
                     ui.horizontal(|ui| {
                         ui.label(self.language.t("Body"));
-                        egui::ComboBox::from_id_salt("satellite-edit-body").selected_text(scenario_body_label(draft.body)).show_ui(ui, |ui| {
-                            for body in BodyId::ALL {
-                                ui.selectable_value(&mut draft.body, body, scenario_body_label(body));
-                            }
-                        });
+                        egui::ComboBox::from_id_salt("satellite-edit-body").selected_text(scenario_body_label(self.language, draft.body)).show_ui(
+                            ui,
+                            |ui| {
+                                for body in BodyId::ALL {
+                                    ui.selectable_value(&mut draft.body, body, scenario_body_label(self.language, body));
+                                }
+                            },
+                        );
                     });
                     ui.horizontal(|ui| {
                         if ui.selectable_label(draft.use_tle, "TLE").clicked() {
@@ -5803,7 +5806,7 @@ impl StkApp {
             let label = match node.body {
                 Some(body) => {
                     let quality = if self.spice_positions.contains_key(id) { "kernel" } else { body.ephemeris_status() };
-                    format!("{} · {quality}", body.name)
+                    format!("{} · {}", self.language.t(body.name), self.language.t(quality))
                 }
                 None => {
                     if id == "milky-way" {
@@ -5934,7 +5937,14 @@ impl StkApp {
                     self.language.t("Duration"),
                     scenario.stop.duration_since(scenario.start).map_or(f64::NAN, |span| span.seconds_f64() / 60.0)
                 ));
-                ui.label(format!("{}: {}", self.language.t("Central body"), scenario.central_body.as_str()));
+                ui.label(format!(
+                    "{}: {}",
+                    self.language.t("Central body"),
+                    BodyId::parse(scenario.central_body.as_str())
+                        .and_then(|body| BodyCatalog::get(body.name()))
+                        .map(|spec| self.language.t(spec.name))
+                        .unwrap_or_else(|| scenario.central_body.as_str())
+                ));
                 ui.label(format!("{}: {}", self.language.t("Display frame"), frame_label(self.language, self.display_frame)));
                 ui.label(format!(
                     "{}: {}  {}: {}",
@@ -6035,7 +6045,7 @@ impl StkApp {
                     if ui.button(self.language.t("Edit satellite")).clicked() {
                         self.satellite_edit = Some(SatelliteEditDraft::from_satellite(satellite));
                     }
-                    ui.label(format!("{}: {}", self.language.t("Body"), scenario_body_label(satellite.body)));
+                    ui.label(format!("{}: {}", self.language.t("Body"), scenario_body_label(self.language, satellite.body)));
                     let orbit_type = if satellite.orbit_source.elements().is_some() {
                         "Elements"
                     } else if satellite.orbit_source.spk_target().is_some() {
@@ -6092,7 +6102,7 @@ impl StkApp {
                     }
                 }
                 ObjectRef::Facility(facility) => {
-                    ui.label(format!("{}: {}", self.language.t("Body"), scenario_body_label(facility.body)));
+                    ui.label(format!("{}: {}", self.language.t("Body"), scenario_body_label(self.language, facility.body)));
                     ui.label(format!("height: {}", format_length(scenario, facility.height_km)));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut self.edit.lat).speed(0.001).prefix("lat ").suffix(" deg"));
@@ -6113,7 +6123,7 @@ impl StkApp {
                     }
                 }
                 ObjectRef::Target(target) => {
-                    ui.label(format!("{}: {}", self.language.t("Body"), scenario_body_label(target.body)));
+                    ui.label(format!("{}: {}", self.language.t("Body"), scenario_body_label(self.language, target.body)));
                     ui.label(format!("height: {}", format_length(scenario, target.height_km)));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut self.edit.lat).speed(0.001).prefix("lat ").suffix(" deg"));
@@ -6646,14 +6656,13 @@ impl StkApp {
                         CreateKind::Satellite => {
                             ui.horizontal(|ui| {
                                 ui.label(self.language.t("Body"));
-                                egui::ComboBox::from_id_salt("create-satellite-body").selected_text(scenario_body_label(dialog.body)).show_ui(
-                                    ui,
-                                    |ui| {
+                                egui::ComboBox::from_id_salt("create-satellite-body")
+                                    .selected_text(scenario_body_label(self.language, dialog.body))
+                                    .show_ui(ui, |ui| {
                                         for body in BodyId::ALL {
-                                            ui.selectable_value(&mut dialog.body, body, scenario_body_label(body));
+                                            ui.selectable_value(&mut dialog.body, body, scenario_body_label(self.language, body));
                                         }
-                                    },
-                                );
+                                    });
                             });
                             ui.horizontal(|ui| {
                                 if ui.selectable_label(dialog.use_tle, "TLE").clicked() {
@@ -6688,14 +6697,13 @@ impl StkApp {
                         CreateKind::Facility | CreateKind::Target => {
                             ui.horizontal(|ui| {
                                 ui.label(self.language.t("Body"));
-                                egui::ComboBox::from_id_salt("create-ground-body").selected_text(scenario_body_label(dialog.body)).show_ui(
-                                    ui,
-                                    |ui| {
+                                egui::ComboBox::from_id_salt("create-ground-body")
+                                    .selected_text(scenario_body_label(self.language, dialog.body))
+                                    .show_ui(ui, |ui| {
                                         for body in BodyId::ALL {
-                                            ui.selectable_value(&mut dialog.body, body, scenario_body_label(body));
+                                            ui.selectable_value(&mut dialog.body, body, scenario_body_label(self.language, body));
                                         }
-                                    },
-                                );
+                                    });
                             });
                             ui.horizontal(|ui| {
                                 ui.label(self.language.t("Latitude"));
@@ -7320,9 +7328,18 @@ impl StkApp {
                                 if index > 0 {
                                     ui.label("›");
                                 }
+                                let display = if let Some(body) = stkcraft_render::universe::node(id).and_then(|node| node.body) {
+                                    self.language.t(body.name)
+                                } else if id == "milky-way" {
+                                    self.language.t("Milky Way")
+                                } else if id == "solar-system" {
+                                    self.language.t("Solar System")
+                                } else {
+                                    label.as_str()
+                                };
                                 if index + 1 == path.len() {
-                                    ui.strong(label);
-                                } else if ui.small_button(label).clicked() {
+                                    ui.strong(display);
+                                } else if ui.small_button(display).clicked() {
                                     self.pending_focus = Some(id.clone());
                                 }
                             }

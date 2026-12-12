@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.60] - 2026-12-12
+
+### Changes
+
+- Localize major body names (Sun/Earth/Moon/planets) and capability labels (kernel/analytic/unavailable) in the scenario tree and breadcrumb instead of mixing English into non-English UI.
+
+### Validation
+
+- Added body and capability keys to all eight catalogs; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Minor-moon names and user object names remain English or user data.
+
 ## [0.1.59] - 2026-12-12
 
 ### Changes
