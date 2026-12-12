@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.64] - 2026-12-12
+
+### Changes
+
+- Move the default scenario-tree and properties windows below the focus breadcrumb so long German/Russian labels are not covered at 1280×800.
+
+### Validation
+
+- Captured German and Chinese default layouts from the 0.1.64 package; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Windows remain movable; user positions are not persisted.
+
 ## [0.1.63] - 2026-12-12
 
 ### Changes
