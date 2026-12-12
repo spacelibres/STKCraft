@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.56] - 2026-12-12
+
+### Changes
+
+- Open the Scenario tree and Properties workspace windows by default at startup; the Time window remains opt-in so the 3D view does not start without a task tree and properties.
+
+### Validation
+
+- Updated the auxiliary-window default-state test and verified with the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Workspace windows are still movable floating windows, not a fixed docked layout; the Time window stays closed by default.
+- Fonts, NAIF data and signing are still not supplied by an internal package.
+
 ## [0.1.55] - 2026-11-10
 
 ### Changes

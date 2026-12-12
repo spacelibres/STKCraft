@@ -1462,8 +1462,8 @@ impl StkApp {
                 ui_screenshot_frames: 0,
                 ui_screenshot_start: None,
                 active_tab: RightTab::Properties,
-                tree_window_open: false,
-                tools_window_open: false,
+                tree_window_open: true,
+                tools_window_open: true,
                 time_window_open: false,
                 tools_tab: ToolsTab::Import,
                 create_dialog: None,
@@ -9382,23 +9382,22 @@ Orbit determination reference text",
     }
 
     #[test]
-    fn auxiliary_windows_start_closed_and_are_independently_toggleable() {
-        let __trace = stkcraft_trace::begin("crates::ui-egui::src::lib::auxiliary_windows_start_closed_and_are_independently_toggleable", || {
+    fn workspace_windows_start_open_and_are_independently_toggleable() {
+        let __trace = stkcraft_trace::begin("crates::ui-egui::src::lib::workspace_windows_start_open_and_are_independently_toggleable", || {
             stkcraft_trace::json!({})
         });
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
         let __result = (move || {
             let shared = Arc::new(Mutex::new(engine_with_objects()));
             let mut app = StkApp::new(shared);
-            assert!(!app.tree_window_open);
-            assert!(!app.tools_window_open);
+            assert!(app.tree_window_open);
+            assert!(app.tools_window_open);
             assert!(!app.time_window_open);
             app.run_command("ui.window.tree");
-            app.run_command("ui.window.tools");
+            assert!(!app.tree_window_open);
+            app.run_command("ui.window.tree");
             app.run_command("ui.window.time");
             assert!(app.tree_window_open && app.tools_window_open && app.time_window_open);
-            app.run_command("ui.window.tree");
-            assert!(!app.tree_window_open && app.tools_window_open && app.time_window_open);
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result
