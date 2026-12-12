@@ -261,6 +261,26 @@ try {
     ) -join [Environment]::NewLine
     Set-Content -LiteralPath (Join-Path $StageDir "BUILD-INFO.txt") -Value ($BuildInfo + [Environment]::NewLine) -NoNewline -Encoding utf8
 
+    $PortableReadme = @(
+        "STKCraft $Version - Windows portable package",
+        "",
+        "1. Extract this whole folder to a writable location.",
+        "2. Run stkcraft.exe for the desktop client, or stkcraft-cli.exe for scripts.",
+        "3. Scenarios are .stkcraft files; use File > Open or File > Save As.",
+        "",
+        "Bundled fonts are external runtime resources under assets/user/fonts/library.",
+        "See FONT-LICENSES.txt and each family's OFL.txt for their SIL Open Font License 1.1 terms.",
+        "ATTRIBUTION.md lists third-party assets.",
+        "",
+        "Logs are written under logs/ next to the executable.",
+        "",
+        "This build is UNSIGNED. Windows SmartScreen may warn about an unknown publisher;",
+        "verify the SHA-256 in the adjacent .sha256 file before running.",
+        "",
+        "The portable zip is not an installer and does not modify the system PATH or registry."
+    ) -join [Environment]::NewLine
+    Set-Content -LiteralPath (Join-Path $StageDir "README-PORTABLE.txt") -Value ($PortableReadme + [Environment]::NewLine) -NoNewline -Encoding utf8
+
     Write-Host "smoke test: stkcraft-cli --version"
     $VersionOutput = (& $CliPath --version 2>&1 | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { Fail "stkcraft-cli --version failed: $VersionOutput" }
@@ -309,6 +329,7 @@ try {
             if ("$PackageName/assets/i18n/$($Catalog.Name)" -notin $Entries) { Fail "generated zip is missing language catalogue $($Catalog.Name)" }
         }
         if ("$PackageName/assets/shaders/universe.wgsl" -notin $Entries) { Fail "generated zip is missing universe shader" }
+        if ("$PackageName/README-PORTABLE.txt" -notin $Entries) { Fail "generated zip is missing README-PORTABLE.txt" }
         if ($BundledFontCount -gt 0) {
             if ("$PackageName/FONT-LICENSES.txt" -notin $Entries) { Fail "generated zip is missing FONT-LICENSES.txt" }
             foreach ($Entry in $FontMap) {

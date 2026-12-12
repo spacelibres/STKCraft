@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.79] - 2026-12-12
+
+### Changes
+
+- Add `README-PORTABLE.txt` to the Windows portable package covering unzip-and-run, the CLI, font licences, log directory, `.stkcraft` scenarios and the unsigned-build warning.
+
+### Validation
+
+- Rebuilt the 0.1.79 package and checked the README entry; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Still a portable zip, not an MSI installer; unsigned.
+
 ## [0.1.78] - 2026-12-12
 
 ### Changes

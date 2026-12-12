@@ -4,6 +4,20 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.79] - 2026-12-12
+
+### Changes
+
+- Windows 便携包增加 `README-PORTABLE.txt`，说明解压运行、CLI、字体许可、日志目录、.stkcraft 场景文件与“未签名”提示。
+
+### Validation
+
+- 重新构建 0.1.79 包并检查 README 条目；执行完整 `cargo xtask ci`。
+
+### Limitations
+
+- 仍是便携 zip，不是 MSI 安装器；未签名。
+
 ## [0.1.78] - 2026-12-12
 
 ### Changes
