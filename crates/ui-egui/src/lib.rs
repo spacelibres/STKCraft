@@ -558,7 +558,8 @@ fn body_spec_text(language: Language, spec: &stkcraft_render::BodySpec) -> Strin
     let __trace = stkcraft_trace::begin("ui::body_spec_text", || serde_json::json!({"language":language.code(),"body":spec.id}));
     #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
     let __result = (|| {
-        if spec.ephemeris_status() == "unavailable" { format!("{} ({})", spec.name, language.t("unavailable")) } else { spec.name.to_string() }
+        let name = language.t(spec.name);
+        if spec.ephemeris_status() == "unavailable" { format!("{name} ({})", language.t("unavailable")) } else { name.to_string() }
     })();
     stkcraft_trace::finish(__trace, || {
         let value = &__result;
@@ -1834,12 +1835,11 @@ impl StkApp {
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
         let __result = (|| {
             let Some(spec) = BodyCatalog::get(body.body_id()) else { return body.as_str().to_string() };
-            if self.spice_positions.contains_key(spec.id) {
-                spec.name.to_string()
-            } else if spec.ephemeris_status() == "unavailable" {
-                format!("{} ({})", spec.name, self.language.t("unavailable"))
+            let name = self.language.t(spec.name);
+            if spec.ephemeris_status() == "unavailable" && !self.spice_positions.contains_key(spec.id) {
+                format!("{name} ({})", self.language.t("unavailable"))
             } else {
-                spec.name.to_string()
+                name.to_string()
             }
         })();
         stkcraft_trace::finish(__trace, || {
@@ -8868,6 +8868,23 @@ mod tests {
             assert!(app.filtered_commands().is_empty());
             app.run_command("not.a.command");
             assert!(app.status.contains("failed"), "{}", app.status);
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn body_spec_labels_follow_the_interface_language() {
+        let __trace =
+            stkcraft_trace::begin("crates::ui-egui::src::lib::body_spec_labels_follow_the_interface_language", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let earth = stkcraft_render::BodyCatalog::get("earth").unwrap();
+            let sun = stkcraft_render::BodyCatalog::get("sun").unwrap();
+            assert_eq!(body_spec_text(Language::ZhHans, earth), "地球");
+            assert_eq!(body_spec_text(Language::ZhHans, sun), "太阳");
+            assert_eq!(body_spec_text(Language::En, earth), "Earth");
+            assert_eq!(body_option_text(Language::ZhHans, CentralBody::Earth), "地球");
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result

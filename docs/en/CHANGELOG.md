@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.81] - 2026-12-12
+
+### Changes
+
+- The toolbar central-body selector, body menus and status text now localize body names (Earth/Sun/Moon etc.) instead of always showing English.
+
+### Validation
+
+- Added a body-label localization test; checked Chinese toolbar shows "地球"; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Minor moons without translations still fall back to English names.
+
 ## [0.1.80] - 2026-12-12
 
 ### Changes
