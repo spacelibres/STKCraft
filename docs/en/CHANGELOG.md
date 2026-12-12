@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.59] - 2026-12-12
+
+### Changes
+
+- Localize the Milky Way and Solar System root labels in the scenario tree instead of hard-coded English strings.
+
+### Validation
+
+- Added Milky Way / Schematic hierarchy keys to all eight interface catalogs; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Node capability labels (kernel/analytic/approximate) remain technical identifiers and are not translated.
+
 ## [0.1.58] - 2026-12-12
 
 ### Changes

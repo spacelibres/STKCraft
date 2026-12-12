@@ -4,6 +4,20 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.59] - 2026-12-12
+
+### Changes
+
+- 场景树的银河系根节点与太阳系根节点改为本地化文案，不再在中文界面显示英文硬编码字符串。
+
+### Validation
+
+- 8 个界面词表补齐 Milky Way / Schematic hierarchy 两个键；执行完整 `cargo xtask ci`。
+
+### Limitations
+
+- 节点能力标签 kernel/analytic/approximate 仍为技术标识，不翻译。
+
 ## [0.1.58] - 2026-12-12
 
 ### Changes

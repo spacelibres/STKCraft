@@ -5807,9 +5807,9 @@ impl StkApp {
                 }
                 None => {
                     if id == "milky-way" {
-                        "Milky Way · schematic hierarchy".to_string()
+                        format!("{} · {}", self.language.t("Milky Way"), self.language.t("Schematic hierarchy"))
                     } else {
-                        "Solar System".to_string()
+                        self.language.t("Solar System").to_string()
                     }
                 }
             };
