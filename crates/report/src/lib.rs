@@ -56,7 +56,10 @@ pub struct Report {
     pub rows: Vec<Vec<String>>,
 }
 
-pub fn generate(scenario: &Scenario, windows: &[AccessWindow], request: &ReportRequest) -> Result<Report, ReportError> {
+/// Test shorthand only. Production callers pass the engine's mission-state resolver to
+/// [`generate_with_resolver`], so reports never see a second state source.
+#[cfg(test)]
+fn generate(scenario: &Scenario, windows: &[AccessWindow], request: &ReportRequest) -> Result<Report, ReportError> {
     generate_with_resolver(scenario, windows, request, &|name, frame, minutes| scenario.object_state(name, frame, minutes))
 }
 

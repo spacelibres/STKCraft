@@ -6,7 +6,6 @@ use clap::Parser;
 use stkcraft_automation::start;
 use stkcraft_engine::Engine;
 use stkcraft_render::universe::{self, Camera3d, WorldSnapshot};
-use stkcraft_scenario::Scenario;
 use stkcraft_ui_egui::{StkApp, install_appearance};
 
 #[derive(Parser, Debug)]
@@ -51,7 +50,9 @@ fn main() -> anyhow::Result<()> {
     eprintln!("STKCraft diagnostics: {}", log_dir.display());
     engine.set_diagnostics(diagnostics);
     engine.set_ai_http_factory(stkcraft_ai::http_provider);
-    if args.sample {
+    // A headless screenshot without a scenario shows the sample, loaded through the engine so
+    // every object state comes from the same mission-state service as other entry points.
+    if args.sample || (args.screenshot.is_some() && !args.demo) {
         engine.execute("scenario.sample", &serde_json::Value::Null)?;
     } else if args.demo {
         engine.execute("scenario.demo", &serde_json::Value::Null)?;
@@ -70,7 +71,7 @@ fn main() -> anyhow::Result<()> {
         }
     }
     if let Some(path) = args.screenshot {
-        let scenario = engine.scenario.clone().unwrap_or_else(Scenario::sample);
+        let scenario = engine.require_scenario()?.clone();
         stkcraft_automation::ensure_screenshot_mission_supported(&scenario).map_err(anyhow::Error::msg)?;
         let focus = args.body.as_deref().unwrap_or("earth").to_ascii_lowercase();
         let host = if focus == "solar-system" { "sun" } else { focus.as_str() };
@@ -82,23 +83,13 @@ fn main() -> anyhow::Result<()> {
         let mission = engine.mission_snapshot();
         options.orbit_periods_minutes = mission.orbit_periods();
         options.orbit_gm_sources = mission.orbit_gm_bindings();
-        let world = if engine.scenario.is_some() {
-            WorldSnapshot::build_with_resolvers(
-                &scenario,
-                engine.minutes,
-                &options,
-                &|name, frame, minutes| mission.mission_state(name, frame, minutes),
-                &|body, minutes| engine.mission_host_position(body, minutes),
-            )?
-        } else {
-            WorldSnapshot::build_with_resolvers(
-                &scenario,
-                engine.minutes,
-                &options,
-                &|name, frame, t| scenario.object_state(name, frame, t),
-                &|body, t| scenario.body_origin_icrf(body, t),
-            )?
-        };
+        let world = WorldSnapshot::build_with_resolvers(
+            &scenario,
+            engine.minutes,
+            &options,
+            &|name, frame, minutes| mission.mission_state(name, frame, minutes),
+            &|body, minutes| engine.mission_host_position(body, minutes),
+        )?;
         if let Some(stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id }) = world.notices.first() {
             engine.record_screenshot_refusal(body_id, kernel_parent_id);
         }
@@ -198,7 +189,7 @@ mod tests {
 
     #[test]
     fn headless_screenshot_rejects_incompatible_child_without_overwriting() {
-        let scenario = Scenario::sample();
+        let scenario = stkcraft_scenario::Scenario::sample();
         let options = stkcraft_render::SceneOptions::new().with_body_position("earth", stkcraft_math::Vec3::ZERO);
         let world = WorldSnapshot::build_with_resolvers(
             &scenario,

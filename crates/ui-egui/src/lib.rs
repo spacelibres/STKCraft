@@ -3773,7 +3773,9 @@ impl StkApp {
                 &scenario,
                 engine.minutes,
                 &options,
-                &|name, frame, minutes| scenario.object_state(name, frame, minutes),
+                // The object-free preview has no mission objects; any object query is refused
+                // rather than answered by a second state source.
+                &|name, _, _| Err(stkcraft_scenario::ScenarioError::InvalidValue(format!("{name}: no scenario loaded"))),
                 &|body, minutes| scenario.body_origin_icrf(body, minutes),
             )
         }?;
@@ -4035,7 +4037,8 @@ impl StkApp {
             if engine.scenario.is_some() {
                 mission.as_ref().map_or_else(|| engine.interactive_mission_state(name, frame, t), |mission| mission.mission_state(name, frame, t))
             } else {
-                scenario.object_state(name, frame, t)
+                // Only the object-free preview reaches here; refuse instead of resolving raw state.
+                Err(stkcraft_scenario::ScenarioError::InvalidValue(format!("{name}: no scenario loaded")))
             }
         };
         let hosts = |body, t| {

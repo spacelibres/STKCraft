@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.61] - 2026-12-13
+
+### Changes
+
+- Unify state entry points (P1b): a desktop screenshot without a scenario now loads `scenario.sample` through the engine first, removing the second resolution path that combined `Scenario::sample` with raw `object_state`; every object state comes from `MissionSnapshot`.
+- `access::compute_access` and `report::generate` are now test-only; production code reaches access and report computation only through an explicit resolver (the engine mission state).
+- The no-scenario preview views (3D and map) contain no mission objects; their object resolver now returns an explicit "no scenario" error instead of falling back to raw scenario state. Body positions still use the analytic ephemerides as before.
+
+### Validation
+
+- New engine test: for the same object and time, the `object.state` command matches `mission_state`, and `access.compute` windows match windows computed directly with the mission-state resolver. Engine, access, report, ui-egui and desktop app tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- For the sample TLE satellite the mission state equals the raw scenario state, so the consistency test pins the entry paths but cannot on its own show that the old paths gave wrong values; the desktop screenshot and UI preview branches have no dedicated automated test. The changed application entry and UI closures add no function-level DEBUG traces and rely on existing visualization and command records.
+
 ## [0.1.60] - 2026-12-13
 
 ### Changes

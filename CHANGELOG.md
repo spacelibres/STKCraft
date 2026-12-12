@@ -4,6 +4,23 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.61] - 2026-12-13
+
+### Changes
+
+- 统一状态入口（P1b）：桌面程序在没有场景时截图，改为先由引擎执行 `scenario.sample`，删除用 `Scenario::sample` 加原始 `object_state` 的第二套解析路径，所有对象状态都来自 `MissionSnapshot`。
+- `access::compute_access` 与 `report::generate` 改为仅测试可见；生产代码只能通过显式解析器（引擎的任务状态）调用访问与报告计算。
+- 无场景时的预览视图（3D 与地图）不含任务对象；对象解析器改为明确返回“无场景”错误，不再回退到原始场景状态。天体位置仍按原方式使用解析星历。
+
+### Validation
+
+- 新增 engine 测试：同一对象与时刻，`object.state` 命令结果与 `mission_state` 一致；`access.compute` 命令窗口与直接用任务状态解析器计算的窗口逐项相同。engine、access、report、ui-egui 与桌面程序测试通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 样例 TLE 卫星的任务状态与原始场景状态数值相同，因此一致性测试锁定的是入口路径，不能单独证明旧路径会给出错误数值；桌面程序截图和 UI 预览分支没有独立的自动化测试。本轮改动的应用入口与 UI 闭包未新增函数级 DEBUG 跟踪，依赖已有的可视化与命令记录。
+
 ## [0.1.60] - 2026-12-13
 
 ### Changes

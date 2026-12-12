@@ -324,7 +324,10 @@ fn refine(
     Ok(0.5 * (a + b))
 }
 
-pub fn compute_access(scenario: &Scenario, request: &AccessRequest) -> Result<Vec<AccessWindow>, AccessError> {
+/// Test shorthand only. Production callers pass the engine's mission-state resolver to
+/// [`compute_access_with_resolver`], so access never sees a second state source.
+#[cfg(test)]
+fn compute_access(scenario: &Scenario, request: &AccessRequest) -> Result<Vec<AccessWindow>, AccessError> {
     compute_access_with_resolver(scenario, request, &|name, frame, minutes| scenario.object_state(name, frame, minutes))
 }
 

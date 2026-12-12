@@ -4577,6 +4577,49 @@ mod tests {
     }
 
     #[test]
+    fn command_entry_points_match_the_mission_state_service() {
+        let mut engine = sample_engine();
+        let name = first_satellite(&engine);
+        engine.execute("object.create.facility", &json!({"name": "GS", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        let minutes = 12.5;
+        let state = engine.execute("object.state", &json!({"name": name, "frame": "icrf", "minutes": minutes})).unwrap();
+        let computed = engine.execute("access.compute", &json!({"from": "GS", "to": name, "startMinutes": 0.0, "stopMinutes": 1440.0})).unwrap();
+
+        let expected = engine.mission_state(&name, Frame::Icrf, minutes).unwrap();
+        for (key, value) in [
+            ("x", expected.position.x),
+            ("y", expected.position.y),
+            ("z", expected.position.z),
+            ("vx", expected.velocity.x),
+            ("vy", expected.velocity.y),
+            ("vz", expected.velocity.z),
+        ] {
+            let actual = state[key].as_f64().unwrap();
+            assert!((actual - value).abs() <= 1e-9 * value.abs().max(1.0), "{key}: command {actual} vs mission state {value}");
+        }
+
+        let scenario = engine.require_scenario().unwrap();
+        let mission = engine.mission_snapshot();
+        let request = AccessRequest {
+            from: "GS".into(),
+            to: name.clone(),
+            start_minutes: 0.0,
+            stop_minutes: 1440.0,
+            step_s: scenario.access.step_seconds,
+            tolerance_s: scenario.access.tolerance_seconds,
+            constraints: Vec::new(),
+        };
+        let direct = compute_access_with_resolver(scenario, &request, &|object, frame, at| mission.mission_state(object, frame, at)).unwrap();
+        let windows = computed["windows"].as_array().unwrap();
+        assert!(!direct.is_empty(), "the sample satellite must pass over the facility within a day");
+        assert_eq!(windows.len(), direct.len());
+        for (window, reference) in windows.iter().zip(&direct) {
+            assert_eq!(window["startMinutes"].as_f64(), Some(reference.start_minutes));
+            assert_eq!(window["endMinutes"].as_f64(), Some(reference.stop_minutes));
+        }
+    }
+
+    #[test]
     fn access_and_orbit_report_never_use_a_saved_tle_for_an_spk_satellite() {
         let mut engine = sample_engine();
         let name = first_satellite(&engine);
