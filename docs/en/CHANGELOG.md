@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.86] - 2026-12-12
+
+### Changes
+
+- The top-right language selector now localizes "Auto (system language)"; individual language names keep their native spelling.
+
+### Validation
+
+- Checked Chinese/English screenshots; added the key to all eight catalogs; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Language names (English, 简体中文, etc.) remain in their native spelling.
+
 ## [0.1.85] - 2026-12-12
 
 ### Changes

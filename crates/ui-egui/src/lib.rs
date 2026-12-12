@@ -6363,9 +6363,13 @@ impl StkApp {
                         ui.colored_label(Color32::from_rgb(235, 180, 90), format!("● {}", self.language.t("Unsaved")));
                     }
                     let mut language = self.language;
-                    egui::ComboBox::from_id_salt("menubar-language").selected_text(language.as_str()).show_ui(ui, |ui| {
+                    let current = self.language;
+                    let language_label = |candidate: Language| {
+                        if candidate == Language::Auto { current.t("Auto (system language)") } else { candidate.as_str() }
+                    };
+                    egui::ComboBox::from_id_salt("menubar-language").selected_text(language_label(language)).show_ui(ui, |ui| {
                         for candidate in Language::ALL {
-                            ui.selectable_value(&mut language, candidate, candidate.as_str());
+                            ui.selectable_value(&mut language, candidate, language_label(candidate));
                         }
                     });
                     self.language = language;
@@ -8940,6 +8944,7 @@ mod tests {
             assert_eq!(body_spec_text(Language::ZhHans, sun), "太阳");
             assert_eq!(body_spec_text(Language::En, earth), "Earth");
             assert_eq!(body_option_text(Language::ZhHans, CentralBody::Earth), "地球");
+            assert_eq!(Language::ZhHans.t("Auto (system language)"), "自动（系统语言）");
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result
