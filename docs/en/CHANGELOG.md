@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.68] - 2026-12-12
+
+### Changes
+
+- The delete confirmation warns that linked sensors will also be deleted when the object is a sensor parent.
+
+### Validation
+
+- Added a linked-sensor count test; added the hint key to all eight catalogs; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Tracking targets and other references are not cascade-deleted and are not yet listed.
+
 ## [0.1.67] - 2026-12-12
 
 ### Changes

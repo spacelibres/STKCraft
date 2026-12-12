@@ -1602,6 +1602,13 @@ impl StkApp {
                         app.select_first_satellite();
                         app.confirm_delete = app.selected.clone();
                     }
+                    "delete-confirm-facility" => {
+                        if let Ok(engine) = app.engine.lock() {
+                            app.selected =
+                                engine.scenario.as_ref().and_then(|scenario| scenario.facilities.first().map(|facility| facility.name.clone()));
+                        }
+                        app.confirm_delete = app.selected.clone();
+                    }
                     "create-mars-satellite" => {
                         let mut dialog = CreateDialog::new(CreateKind::Satellite);
                         dialog.name = "MARS-NEW".to_string();
@@ -6850,6 +6857,14 @@ impl StkApp {
         __result
     }
 
+    fn linked_sensor_count(scenario: &Scenario, name: &str) -> usize {
+        let __trace = stkcraft_trace::begin("ui::linked_sensor_count", || serde_json::json!({"sensors":scenario.sensors.len()}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| scenario.sensors.iter().filter(|sensor| sensor.parent == name).count())();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"linked":__result}));
+        __result
+    }
+
     fn draw_delete_confirm(&mut self, ctx: &egui::Context) {
         let __trace = stkcraft_trace::begin("ui::StkApp::draw_delete_confirm", || serde_json::json!({"view":format!("{:?}",self.view)}));
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
@@ -6859,6 +6874,12 @@ impl StkApp {
             };
             let title = self.language.t("Delete object?").to_string();
             let hint = self.language.t("This cannot be undone.").to_string();
+            let linked = self
+                .engine
+                .lock()
+                .ok()
+                .and_then(|engine| engine.scenario.as_ref().map(|scenario| Self::linked_sensor_count(scenario, &name)))
+                .unwrap_or(0);
             let delete = self.language.t("Delete").to_string();
             let cancel = self.language.t("Cancel").to_string();
             let mut confirm = false;
@@ -6870,6 +6891,10 @@ impl StkApp {
                 ui.label(hint);
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(name).strong());
+                if linked > 0 {
+                    ui.add_space(6.0);
+                    ui.colored_label(Color32::from_rgb(220, 175, 120), self.language.t("Linked sensors will also be deleted."));
+                }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if ui.button(delete).clicked() {
@@ -9693,6 +9718,20 @@ Orbit determination reference text",
             assert_eq!(app.ai_question, "What is SPICE?");
             assert_eq!(app.standards_query, "access");
             assert_eq!(app.knowledge_query, "satellite");
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn delete_warning_counts_linked_sensors() {
+        let __trace = stkcraft_trace::begin("crates::ui-egui::src::lib::delete_warning_counts_linked_sensors", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let engine = engine_with_objects();
+            let scenario = engine.scenario.as_ref().expect("scenario");
+            assert_eq!(StkApp::linked_sensor_count(scenario, "STATION"), 1);
+            assert_eq!(StkApp::linked_sensor_count(scenario, "ISS (ZARYA)"), 0);
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result
