@@ -4,6 +4,23 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.59] - 2026-12-13
+
+### Changes
+
+- 新增 L0 crate `stkcraft-trace`（函数日志计划第 1 步）：底层 crate 通过 `function_result` 记录 DEBUG 函数结果，由上层按线程安装 `Sink`。不做 I/O、不 panic、忽略重入；每个作用域每个函数最多 16 条，其余计数后以 `function.suppressed` 汇总，避免采样循环刷满日志。
+- engine 的 `Diagnostics` 实现 `Sink`，`Engine::execute` 在每条命令执行期间安装会话日志。
+- `Scenario::time_at`（分钟到 TAI 历元的浮点边界）接入跟踪：记录输入分钟数、场景历元、输出历元或错误类别（`non_finite`/`out_of_range`），不记录对象名或路径。
+
+### Validation
+
+- 新增测试：trace 5 项（无 sink 或 DEBUG 关闭时不构造字段、上限与汇总、嵌套恢复、重入、跨线程隔离）；scenario 2 项（成功与两类失败）；engine 2 项（仅命令内记录、DEBUG 关闭不记录、不含对象名）。engine、scenario、trace 测试全部通过。
+- 完整本地 `cargo xtask ci` 通过（Windows），分层检查识别 22 个工作区包，含 WASM、知识包与双语文档；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 只接入了一个底层函数；命令之外的调用（如逐帧交互渲染）与其他线程不记录。逐函数覆盖清单与自动覆盖门仍未实现。
+
 ## [0.1.58] - 2026-12-13
 
 ### Changes

@@ -22,6 +22,7 @@ stkcraft-standards.workspace = true
 stkcraft-ai-api.workspace = true
 stkcraft-knowledge.workspace = true
 stkcraft-mathlib.workspace = true
+stkcraft-trace.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

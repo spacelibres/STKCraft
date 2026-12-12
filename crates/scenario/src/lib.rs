@@ -1587,12 +1587,21 @@ impl Scenario {
         self.body_origin(body, Origin::Geocentric, minutes)
     }
 
+    /// Scenario-relative minutes to a TAI instant: the f64 boundary into the exact epoch.
     fn time_at(&self, minutes: f64) -> Result<TaiSeconds, ScenarioError> {
-        if !minutes.is_finite() {
-            return Err(ScenarioError::InvalidValue("time is not finite".to_string()));
-        }
-        let instant = self.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-        Ok(TaiSeconds(instant.tai_seconds_f64()))
+        let instant = if minutes.is_finite() {
+            TimeSpan::from_seconds_f64(minutes * 60.0).and_then(|span| self.epoch.checked_add(span)).map_err(ScenarioError::from)
+        } else {
+            Err(ScenarioError::InvalidValue("time is not finite".to_string()))
+        };
+        stkcraft_trace::function_result("Scenario::time_at", || {
+            stkcraft_trace::json!({
+                "input": {"minutes_after_scenario_epoch": minutes, "scenario_epoch_tai": self.epoch.parts().ok(), "time_scale": "TAI"},
+                "output": {"epoch_tai": instant.as_ref().ok().and_then(|epoch| epoch.parts().ok())},
+                "error_class": instant.as_ref().err().map(|_| if minutes.is_finite() { "out_of_range" } else { "non_finite" }),
+            })
+        });
+        Ok(TaiSeconds(instant?.tai_seconds_f64()))
     }
 
     /// Serialise and validate the current .stkcraft JSON form before saving it.
@@ -3426,5 +3435,61 @@ mod body_tests {
         let base = mars.object_state_body_fixed("MARS-BASE", 0.0).unwrap();
         let expected_base = Scenario::surface_offset(BodyId::Mars, 10.0, 20.0, 0.5);
         assert!((base.position - expected_base).norm() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+    use std::sync::Mutex;
+    use stkcraft_trace::{Sink, Value};
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+
+    impl Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    fn time_at_traces(run: impl FnOnce(&Scenario)) -> Vec<Value> {
+        let scenario = Scenario::sample();
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        run(&scenario);
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        records.iter().filter(|record| record["function"] == "Scenario::time_at").cloned().collect()
+    }
+
+    #[test]
+    fn time_at_traces_exact_input_and_output_epochs() {
+        let traces = time_at_traces(|scenario| {
+            let name = scenario.satellites[0].name.clone();
+            scenario.object_state(&name, Frame::Icrf, 1.5).unwrap();
+        });
+        let expected = Scenario::sample().epoch.checked_add(TimeSpan::from_nanoseconds(90_000_000_000)).unwrap().parts().unwrap();
+        let trace = traces.iter().find(|trace| trace["input"]["minutes_after_scenario_epoch"] == 1.5).unwrap();
+        assert_eq!(trace["input"]["time_scale"], "TAI");
+        assert_eq!(trace["output"]["epoch_tai"]["seconds"], expected.seconds);
+        assert_eq!(trace["output"]["epoch_tai"]["nanoseconds"], expected.nanoseconds);
+        assert!(trace["error_class"].is_null());
+    }
+
+    #[test]
+    fn time_at_traces_failures_without_inventing_output() {
+        let traces = time_at_traces(|scenario| {
+            let name = scenario.satellites[0].name.clone();
+            assert!(scenario.object_state(&name, Frame::Icrf, f64::NAN).is_err());
+            assert!(scenario.object_state(&name, Frame::Icrf, 1e300).is_err());
+        });
+        let classes: Vec<_> = traces.iter().map(|trace| trace["error_class"].clone()).collect();
+        assert_eq!(classes, [Value::from("non_finite"), Value::from("out_of_range")]);
+        assert!(traces.iter().all(|trace| trace["output"]["epoch_tai"].is_null()));
+        assert!(traces[0]["input"]["minutes_after_scenario_epoch"].is_null(), "NaN has no JSON number form");
     }
 }

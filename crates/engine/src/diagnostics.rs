@@ -131,6 +131,17 @@ impl Diagnostics {
     }
 }
 
+/// Lets lower-layer crates write DEBUG function traces through this session log.
+impl stkcraft_trace::Sink for Diagnostics {
+    fn debug_enabled(&self) -> bool {
+        self.0.lock().is_ok_and(|writer| writer.debug_enabled)
+    }
+
+    fn record_debug(&self, event: &'static str, fields: Value) {
+        self.record(Level::Debug, event, fields);
+    }
+}
+
 impl Writer {
     fn write(&mut self, level: Level, event: &'static str, fields: Value) -> io::Result<()> {
         let next = self.sequence.saturating_add(1);
@@ -248,6 +259,41 @@ mod tests {
         assert!(trace["fields"]["input"]["lsk_sha256"].is_null());
         assert!(trace["fields"]["output"]["et_tdb_s"].is_null());
         assert!(trace["fields"]["output"]["error_class"].is_string());
+    }
+
+    fn time_at_traces(dir: &Path) -> Vec<Value> {
+        read_records(dir).into_iter().filter(|record| record["fields"]["function"] == "Scenario::time_at").collect()
+    }
+
+    #[test]
+    fn lower_layer_traces_are_recorded_only_inside_commands() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let name = engine.require_scenario().unwrap().satellites[0].name.clone();
+        engine.mission_state(&name, stkcraft_frames::Frame::Icrf, 0.0).unwrap();
+        assert!(time_at_traces(&dir).is_empty(), "no sink is installed outside a command");
+        engine.execute("object.state", &json!({"name": name})).unwrap();
+        let traces = time_at_traces(&dir);
+        assert!(!traces.is_empty());
+        assert!(traces.len() <= stkcraft_trace::MAX_RECORDS_PER_FUNCTION as usize);
+        assert_eq!(traces[0]["level"], "DEBUG");
+        assert_eq!(traces[0]["event"], "function.result");
+        assert_eq!(traces[0]["fields"]["input"]["time_scale"], "TAI");
+        assert!(traces[0]["fields"]["output"]["epoch_tai"]["seconds"].is_i64());
+        assert!(!serde_json::to_string(&traces).unwrap().contains(&name), "object names are not traced");
+    }
+
+    #[test]
+    fn lower_layer_traces_respect_disabled_debug() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open(&dir).unwrap());
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let name = engine.require_scenario().unwrap().satellites[0].name.clone();
+        engine.execute("object.state", &json!({"name": name})).unwrap();
+        assert!(time_at_traces(&dir).is_empty());
     }
 
     #[test]

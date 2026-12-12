@@ -13,6 +13,7 @@ type Result<T> = std::result::Result<T, String>;
 
 const CRATE_LEVELS: &[(&str, u32)] = &[
     ("crates/math", 0),
+    ("crates/trace", 0),
     ("crates/time", 0),
     ("crates/frames", 0),
     ("crates/ephem", 0),

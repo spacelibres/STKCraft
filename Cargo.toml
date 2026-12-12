@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/math",
+    "crates/trace",
     "crates/mathlib",
     "crates/knowledge",
     "crates/ai",
@@ -25,7 +26,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.58"
+version = "0.1.59"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -34,6 +35,7 @@ repository = "https://github.com/stkcrafter/stkcraft"
 
 [workspace.dependencies]
 stkcraft-math = { path = "crates/math" }
+stkcraft-trace = { path = "crates/trace" }
 stkcraft-mathlib = { path = "crates/mathlib" }
 stkcraft-knowledge = { path = "crates/knowledge" }
 stkcraft-ai = { path = "crates/ai" }

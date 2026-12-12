@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.59] - 2026-12-13
+
+### Changes
+
+- Add the L0 crate `stkcraft-trace` (step 1 of the function trace plan): lower-layer crates record DEBUG function results with `function_result`, and upper layers install a per-thread `Sink`. It performs no I/O, never panics and ignores re-entrant calls; each function keeps at most 16 records per scope, and the remainder is counted and summarised once as `function.suppressed` so sampling loops cannot flood the log.
+- The engine `Diagnostics` implements `Sink`, and `Engine::execute` installs the session log while each command runs.
+- Trace `Scenario::time_at` (the floating-point boundary from minutes to a TAI epoch): input minutes, scenario epoch, output epoch or error category (`non_finite`/`out_of_range`); object names and paths are not recorded.
+
+### Validation
+
+- New tests: 5 in trace (no field construction without a sink or with DEBUG disabled, cap and summary, nested restore, re-entrancy, thread isolation); 2 in scenario (success and both failure classes); 2 in engine (recorded only inside commands, nothing with DEBUG disabled, no object names). Engine, scenario and trace tests pass.
+- Complete local `cargo xtask ci` passes (Windows); the layer check covers 22 workspace packages, including WASM, knowledge pack and bilingual documents; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Only one lower-layer function is traced; calls outside commands (such as interactive frame rendering) and other threads are not recorded. The per-function coverage inventory and automated coverage gate are still not implemented.
+
 ## [0.1.58] - 2026-12-13
 
 ### Changes

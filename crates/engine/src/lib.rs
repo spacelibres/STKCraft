@@ -808,7 +808,10 @@ impl Engine {
         let started = std::time::Instant::now();
         let resets_history = matches!(id, "scenario.new" | "scenario.sample" | "scenario.demo" | "scenario.load");
         let snapshot = if is_history_mutation(id) { self.scenario.clone() } else { None };
+        // Lower-layer function traces reach this session log only while the command runs on this thread.
+        let trace_scope = self.diagnostics.clone().map(|log| stkcraft_trace::install(std::sync::Arc::new(log)));
         let result = (spec.run)(self, params);
+        drop(trace_scope);
         if result.is_ok() {
             if resets_history || is_history_mutation(id) || matches!(id, "edit.undo" | "edit.redo" | "kernel.load") {
                 self.scenario_revision = self.scenario_revision.saturating_add(1);

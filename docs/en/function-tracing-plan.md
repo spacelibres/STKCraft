@@ -11,4 +11,6 @@ Implementation order:
 3. Migrate time, kernels/ephemerides, frames, propagation, scenario and access first, then formats, rendering, automation, UI and the remaining runtime code. Specify units, time scales, frames and source identities; redact secrets, paths, AI text and user data.
 4. Verify success, failure, DEBUG disabled, concurrency and rotation for each path; run workspace, WASM and actual application log checks. New functions follow the mandatory `AGENTS.md` rule.
 
-Implemented: `Engine::spice_et` logs TAI input, LSK digest and ET result/error category; `cmd_kernel_state` logs selected numeric inputs and outputs. Do not mark other functions complete.
+Implemented: `Engine::spice_et` logs TAI input, LSK digest and ET result/error category; `cmd_kernel_state` logs selected numeric inputs and outputs; `Scenario::time_at` logs scenario-relative minutes, the scenario epoch and the resulting TAI epoch or error category. Do not mark other functions complete.
+
+Step 1 interface (0.1.59): the L0 crate `stkcraft-trace` provides `function_result(name, fields)` and a per-thread `Sink` installed with `install`. It performs no I/O, evaluates fields only when DEBUG is enabled, ignores re-entrant calls, and keeps at most 16 records per function per installed scope, reporting the remainder once as `function.suppressed`. `Engine::execute` installs the session log for the duration of each command. Limits: calls outside a command (for example interactive frame rendering) and work on other threads are not traced until a sink is installed there.
