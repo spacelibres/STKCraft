@@ -1616,6 +1616,7 @@ impl StkApp {
                         dialog.use_tle = false;
                         app.create_dialog = Some(dialog);
                     }
+                    "status-window" => app.status_window_open = true,
                     "tools" => app.active_tab = RightTab::Tools,
                     "tools-import" => {
                         app.active_tab = RightTab::Tools;
@@ -5189,26 +5190,7 @@ impl StkApp {
                 );
             }
             self.scene_notes = prioritized_scene_notes(self.language, &frame.notices, &frame.notes, &focus);
-            if self.status_window_open {
-                let mut open = self.status_window_open;
-                egui::Window::new(self.language.t("Status"))
-                    .id(egui::Id::unique("status-window"))
-                    .open(&mut open)
-                    .default_pos(egui::pos2(300.0, 110.0))
-                    .default_size(egui::vec2(520.0, 300.0))
-                    .show(ui.ctx(), |ui| {
-                        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                            if self.scene_notes.is_empty() {
-                                ui.label(self.language.t("Status"));
-                            } else {
-                                for note in &self.scene_notes {
-                                    ui.label(note);
-                                }
-                            }
-                        });
-                    });
-                self.status_window_open = open;
-            }
+            self.draw_status_window(ui.ctx());
             painter.text(
                 egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
                 Align2::RIGHT_BOTTOM,
@@ -5304,6 +5286,39 @@ impl StkApp {
                 Err(e) => serde_json::json!({"status":"error","kind":format!("{:?}",std::mem::discriminant(e))}),
             }
         });
+        __result
+    }
+
+    fn draw_status_window(&mut self, ctx: &egui::Context) {
+        let __trace = stkcraft_trace::begin(
+            "ui::StkApp::draw_status_window",
+            || serde_json::json!({"open":self.status_window_open,"notes":self.scene_notes.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            if !self.status_window_open {
+                return;
+            }
+            let mut open = self.status_window_open;
+            egui::Window::new(self.language.t("Status"))
+                .id(egui::Id::unique("status-window"))
+                .open(&mut open)
+                .default_pos(egui::pos2(300.0, 110.0))
+                .default_size(egui::vec2(520.0, 300.0))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        if self.scene_notes.is_empty() {
+                            ui.label(self.language.t("Status"));
+                        } else {
+                            for note in &self.scene_notes {
+                                ui.label(note);
+                            }
+                        }
+                    });
+                });
+            self.status_window_open = open;
+        })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"completed":true,"open":self.status_window_open}));
         __result
     }
 
@@ -5444,14 +5459,8 @@ impl StkApp {
                     Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
                 );
             }
-            let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 8.0 };
-            for note in prioritized_scene_notes(self.language, &scene.notices, &scene.notes, self.central_body.body_id()) {
-                let color = Tokens::get().text_dim;
-                let galley = painter.layout(note, FontId::proportional(11.0), color, (rect.width() - 16.0).max(1.0));
-                let height = galley.size().y;
-                painter.galley(egui::pos2(rect.left() + 8.0, note_y), galley, color);
-                note_y += height + 3.0;
-            }
+            self.scene_notes = prioritized_scene_notes(self.language, &scene.notices, &scene.notes, self.central_body.body_id());
+            self.draw_status_window(ui.ctx());
             if let Some(status) = &self.trajectory_cache.status {
                 painter.text(
                     rect.right_bottom() - egui::vec2(8.0, 8.0),
@@ -5690,15 +5699,7 @@ impl StkApp {
                     painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
                 }
             }
-            for (index, note) in scene.notes.iter().take(4).enumerate() {
-                painter.text(
-                    rect.min + egui::vec2(8.0, 8.0 + index as f32 * 15.0),
-                    Align2::LEFT_TOP,
-                    note,
-                    FontId::proportional(11.0),
-                    Color32::from_rgb(235, 185, 95),
-                );
-            }
+            self.scene_notes = prioritized_scene_notes(self.language, &scene.notices, &scene.notes, self.central_body.body_id());
             if empty_mission {
                 let card = egui::Rect::from_center_size(rect.center(), egui::vec2(540.0, 96.0));
                 painter.rect_filled(card, 8.0, Color32::from_rgba_unmultiplied(8, 14, 22, 220));
@@ -5727,6 +5728,7 @@ impl StkApp {
                 );
             }
         })();
+        self.draw_status_window(ui.ctx());
         stkcraft_trace::finish(__trace, || serde_json::json!({"completed":true,"view":format!("{:?}",self.view),"dirty":self.dirty}));
         __result
     }

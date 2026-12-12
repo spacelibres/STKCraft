@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.71] - 2026-12-12
+
+### Changes
+
+- Stop painting sensor/scene diagnostics over the 2D map; the map shares the Status window with the 3D view so the map stays clean.
+
+### Validation
+
+- Captured the 2D map and Status window from the 0.1.71 package; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- The Status window remains on-demand and does not open automatically.
+
 ## [0.1.70] - 2026-12-12
 
 ### Changes
