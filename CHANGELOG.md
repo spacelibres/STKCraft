@@ -4,6 +4,20 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.77] - 2026-12-12
+
+### Changes
+
+- Windows 可执行文件嵌入版本资源与应用图标：资源管理器属性显示 STKCraft、0.1.77、版本/产品名；窗口与任务栏使用项目 albatross 图标。
+
+### Validation
+
+- 构建 0.1.77 包并检查 `stkcraft.exe` 的 VersionInfo（FileVersion/ProductName）与图标资源；执行完整 `cargo xtask ci`。
+
+### Limitations
+
+- 资源仍未签名；SmartScreen 可能提示未知发布者。
+
 ## [0.1.76] - 2026-12-12
 
 ### Changes

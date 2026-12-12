@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.77] - 2026-12-12
+
+### Changes
+
+- Embed Windows version resources and the application icon in the executable, so Explorer properties show STKCraft, 0.1.77, product/version names, and the window/taskbar use the project albatross mark.
+
+### Validation
+
+- Built the 0.1.77 package and checked `stkcraft.exe` VersionInfo (FileVersion/ProductName) and icon resources; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- The resources remain unsigned; SmartScreen may still warn about an unknown publisher.
+
 ## [0.1.76] - 2026-12-12
 
 ### Changes

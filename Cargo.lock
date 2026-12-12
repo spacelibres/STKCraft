@@ -162,7 +162,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -871,7 +871,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2099,7 +2099,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2545,7 +2545,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2669,6 +2669,15 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_spanned"
+version = "1.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
+dependencies = [
+ "serde_core",
 ]
 
 [[package]]
@@ -2802,7 +2811,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stkcraft"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "anyhow",
  "clap",
@@ -2819,11 +2828,12 @@ dependencies = [
  "stkcraft-time",
  "stkcraft-trace",
  "stkcraft-ui-egui",
+ "winresource",
 ]
 
 [[package]]
 name = "stkcraft-access"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde_json",
  "stkcraft-frames",
@@ -2836,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ai"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde_json",
  "stkcraft-ai-api",
@@ -2848,7 +2858,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ai-api"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde",
  "serde_json",
@@ -2859,7 +2869,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-astro"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde_json",
  "stkcraft-ephem",
@@ -2872,7 +2882,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-automation"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde",
  "serde_json",
@@ -2887,7 +2897,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-cli"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "anyhow",
  "clap",
@@ -2902,7 +2912,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-engine"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "chrono",
  "serde_json",
@@ -2926,7 +2936,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ephem"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde_json",
  "sha2",
@@ -2939,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-formats"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "chrono",
  "stkcraft-math",
@@ -2950,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-frames"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde_json",
  "stkcraft-math",
@@ -2960,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-knowledge"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde",
  "serde_json",
@@ -2971,7 +2981,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-math"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde_json",
  "stkcraft-trace",
@@ -2979,7 +2989,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-mathlib"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde",
  "serde_json",
@@ -2989,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-render"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "image",
  "js-sys",
@@ -3010,7 +3020,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-report"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "image",
  "stkcraft-access",
@@ -3024,7 +3034,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-scenario"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "craft-atomic",
  "serde",
@@ -3040,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-standards"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "pdf-extract",
  "serde_json",
@@ -3051,7 +3061,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-time"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "chrono",
  "serde",
@@ -3062,14 +3072,14 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-trace"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "stkcraft-ui-egui"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "craft-font-catalog",
  "eframe",
@@ -3210,6 +3220,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
  "pin-project-lite",
+]
+
+[[package]]
+name = "toml"
+version = "1.2.1+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
+dependencies = [
+ "indexmap",
+ "serde_core",
+ "serde_spanned",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
 ]
 
 [[package]]
@@ -3850,7 +3875,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4126,6 +4151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "winresource"
+version = "0.1.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
+dependencies = [
+ "toml",
+ "version_check",
+]
+
+[[package]]
 name = "wit-bindgen"
 version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4214,7 +4249,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.76"
+version = "0.1.77"
 dependencies = [
  "anyhow",
  "chrono",
