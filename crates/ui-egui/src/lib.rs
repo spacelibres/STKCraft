@@ -1485,7 +1485,7 @@ impl StkApp {
                 report_format: "txt".to_string(),
                 report_content: String::new(),
                 report_status: "Report: idle".to_string(),
-                report_save_path: "dist/report.txt".to_string(),
+                report_save_path: "report.txt".to_string(),
                 report_chart_format: "svg".to_string(),
                 report_width: 800,
                 report_height: 500,
@@ -2604,7 +2604,7 @@ impl StkApp {
         );
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
         let __result = (|| {
-            let path = format!("dist/report-chart.{}", self.report_chart_format);
+            let path = format!("report-chart.{}", self.report_chart_format);
             self.export_chart_to(&path, self.report_width, self.report_height);
         })();
         stkcraft_trace::finish(
@@ -8945,6 +8945,19 @@ mod tests {
             assert_eq!(body_spec_text(Language::En, earth), "Earth");
             assert_eq!(body_option_text(Language::ZhHans, CentralBody::Earth), "地球");
             assert_eq!(Language::ZhHans.t("Auto (system language)"), "自动（系统语言）");
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn report_defaults_stay_in_the_current_directory() {
+        let __trace = stkcraft_trace::begin("crates::ui-egui::src::lib::report_defaults_stay_in_the_current_directory", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let app = StkApp::new(Arc::new(Mutex::new(engine_with_objects())));
+            assert_eq!(app.report_save_path, "report.txt");
+            assert!(!app.report_save_path.starts_with("dist/"));
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result
