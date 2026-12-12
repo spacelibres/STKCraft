@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.80] - 2026-12-12
+
+### Changes
+
+- The Solar System overview status bar now shows a localized "uses analytic ephemeris" note.
+- 3D body labels follow the interface language (for example Earth/Saturn in Chinese) instead of always showing English names.
+
+### Validation
+
+- Checked Chinese/English screenshots; added the key to all eight catalogs; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- The status bar still shows a one-line summary; full diagnostics stay in the Status window.
+
 ## [0.1.79] - 2026-12-12
 
 ### Changes

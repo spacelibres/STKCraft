@@ -337,3 +337,4 @@
 	Name and required fields are missing	名前または必須項目が未入力です
 	Required orbital fields are missing	軌道の必須項目が未入力です
 	Linked sensors will also be deleted.	関連するセンサーも削除されます。
+	Solar System overview uses analytic ephemeris	太陽系の概要は解析暦を使用します

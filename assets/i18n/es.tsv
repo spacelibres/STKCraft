@@ -337,3 +337,4 @@
 	Name and required fields are missing	Faltan el nombre o campos obligatorios
 	Required orbital fields are missing	Faltan campos orbitales obligatorios
 	Linked sensors will also be deleted.	También se eliminarán los sensores vinculados.
+	Solar System overview uses analytic ephemeris	La vista del sistema solar usa una efeméride analítica

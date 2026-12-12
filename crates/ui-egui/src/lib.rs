@@ -5170,13 +5170,12 @@ impl StkApp {
                         Stroke::new(0.75, color.gamma_multiply(0.45)),
                     );
                 }
-                painter.text(
-                    rect.min + egui::vec2(anchor.label_x, anchor.label_y),
-                    Align2::LEFT_BOTTOM,
-                    &anchor.label,
-                    FontId::proportional(11.0),
-                    color,
-                );
+                let label = if let Some(body) = stkcraft_render::universe::node(&anchor.id).and_then(|node| node.body) {
+                    self.language.t(body.name)
+                } else {
+                    anchor.label.as_str()
+                };
+                painter.text(rect.min + egui::vec2(anchor.label_x, anchor.label_y), Align2::LEFT_BOTTOM, label, FontId::proportional(11.0), color);
             }
             for label in &frame.reference_labels {
                 painter.text(
@@ -5188,10 +5187,8 @@ impl StkApp {
                 );
             }
             self.scene_notes = prioritized_scene_notes(self.language, &frame.notices, &frame.notes, &focus);
-            if self.view == View::SolarSystem
-                && let Some(note) = self.scene_notes.first()
-            {
-                self.status = note.clone();
+            if self.view == View::SolarSystem {
+                self.status = self.language.t("Solar System overview uses analytic ephemeris").to_string();
             }
             self.draw_status_window(ui.ctx());
             painter.text(
