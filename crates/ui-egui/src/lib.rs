@@ -6489,26 +6489,22 @@ impl StkApp {
                 self.universe.camera.dolly(-1.0);
             }
             ui.separator();
-            let mut language = self.language;
-            for candidate in Language::ALL {
-                ui.selectable_value(&mut language, candidate, candidate.as_str());
-            }
-            self.language = language;
-            ui.separator();
-            ui.label(self.language.t("Theme"));
-            let mut pref = self.theme_pref;
-            for candidate in ThemePref::ALL {
-                let label = match candidate {
-                    ThemePref::System => self.language.t("System"),
-                    ThemePref::Light => self.language.t("Light"),
-                    ThemePref::Dark => self.language.t("Dark"),
-                };
-                if ui.selectable_value(&mut pref, candidate, label).clicked() {
-                    self.theme_pref = candidate;
-                    theme::set_theme_pref(candidate);
-                    theme::apply(ui.ctx(), candidate);
+            ui.menu_button(self.language.t("Theme"), |ui| {
+                let mut pref = self.theme_pref;
+                for candidate in ThemePref::ALL {
+                    let label = match candidate {
+                        ThemePref::System => self.language.t("System"),
+                        ThemePref::Light => self.language.t("Light"),
+                        ThemePref::Dark => self.language.t("Dark"),
+                    };
+                    if ui.selectable_value(&mut pref, candidate, label).clicked() {
+                        self.theme_pref = candidate;
+                        theme::set_theme_pref(candidate);
+                        theme::apply(ui.ctx(), candidate);
+                        ui.close();
+                    }
                 }
-            }
+            });
         })();
         stkcraft_trace::finish(__trace, || serde_json::json!({"completed":true,"view":format!("{:?}",self.view),"dirty":self.dirty}));
         __result

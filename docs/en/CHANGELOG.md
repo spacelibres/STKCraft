@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.70] - 2026-12-12
+
+### Changes
+
+- Remove the duplicate language list from the View menu and move Theme into a submenu so the View menu no longer overflows 1280×800.
+
+### Validation
+
+- Captured the View menu from the 0.1.70 package; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Language is changed only through the top-right selector; View no longer duplicates it.
+
 ## [0.1.69] - 2026-12-12
 
 ### Changes
