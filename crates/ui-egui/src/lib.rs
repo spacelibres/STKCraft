@@ -5761,7 +5761,6 @@ impl StkApp {
         );
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
         let __result = (|| {
-            ui.heading(self.language.t("Scenario tree"));
             let scenario = self.engine.lock().ok().and_then(|engine| engine.scenario.clone());
             if let Some(scenario) = &scenario {
                 ui.label(&scenario.name);
@@ -5915,7 +5914,6 @@ impl StkApp {
         );
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
         let __result = (|| {
-            ui.heading(self.language.t("Properties"));
             let Ok(engine) = self.engine.lock() else {
                 return;
             };

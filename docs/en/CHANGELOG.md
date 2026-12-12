@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.58] - 2026-12-12
+
+### Changes
+
+- Remove the duplicated headings inside the Scenario tree and Properties floating windows; the window title is now the only heading.
+
+### Validation
+
+- Built and captured the default 1280×800 workspace; verified with the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Workspace panels remain movable floating windows, not a fixed docked layout.
+
 ## [0.1.57] - 2026-12-12
 
 ### Changes
