@@ -86,6 +86,10 @@ if (-not (Test-Path -LiteralPath $TextureRoot -PathType Container)) { Fail "miss
 $LanguageRoot = Join-Path $RepoRoot "assets/i18n"
 if (-not (Test-Path -LiteralPath $LanguageRoot -PathType Container)) { Fail "missing external language catalogues: $LanguageRoot" }
 $ShaderPath = Join-Path $RepoRoot "assets/shaders/universe.wgsl"
+$FontsRoot = if (-not [string]::IsNullOrWhiteSpace($env:CRAFT_FONTS_DIR)) {
+    $Candidate = if ([System.IO.Path]::IsPathRooted($env:CRAFT_FONTS_DIR)) { $env:CRAFT_FONTS_DIR } else { Join-Path $RepoRoot $env:CRAFT_FONTS_DIR }
+    if (Test-Path -LiteralPath $Candidate -PathType Container) { (Resolve-Path -LiteralPath $Candidate).Path } else { "" }
+} else { "" }
 if (-not (Test-Path -LiteralPath $ShaderPath -PathType Leaf)) { Fail "missing universe shader resource" }
 foreach ($Code in @('en', 'zh', 'de', 'es', 'fr', 'ja', 'ko', 'ru')) {
     if (-not (Test-Path -LiteralPath (Join-Path $LanguageRoot "$Code.tsv") -PathType Leaf)) { Fail "missing language catalogue: $Code" }
@@ -203,12 +207,37 @@ try {
     New-Item -ItemType Directory -Path $ShaderDest -Force | Out-Null
     Copy-Item -LiteralPath $ShaderPath -Destination $ShaderDest
 
+    $BundledFontCount = 0
+    $FontMap = @(
+        @("inter", "Inter-Regular.ttf"),
+        @("noto-sans-cjk-sc", "NotoSansCJKsc-Regular.otf"),
+        @("shippori-mincho", "ShipporiMincho-Regular.ttf"),
+        @("nanum-gothic", "NanumGothic-Regular.ttf")
+    )
+    if (-not [string]::IsNullOrWhiteSpace($FontsRoot)) {
+        foreach ($Entry in $FontMap) {
+            $Family = $Entry[0]
+            $File = $Entry[1]
+            $Source = Join-Path $FontsRoot (Join-Path "fonts" (Join-Path $Family $File))
+            if (Test-Path -LiteralPath $Source -PathType Leaf) {
+                $Destination = Join-Path $StageDir "assets/user/fonts/library/$Family"
+                New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+                Copy-Item -LiteralPath $Source -Destination $Destination
+                $License = Join-Path (Split-Path -Parent $Source) "OFL.txt"
+                if (Test-Path -LiteralPath $License -PathType Leaf) {
+                    Copy-Item -LiteralPath $License -Destination $Destination
+                }
+                $BundledFontCount += 1
+            }
+        }
+    }
+
     $BuildInfo = @(
         "STKCraft $Version",
         "platform: windows-$Architecture",
         "commit: $BuildSha",
         "build date: $BuildDate",
-        "fonts: system and runtime configuration",
+        "fonts: $(if ($BundledFontCount -gt 0) { "bundled craft-fonts ($BundledFontCount families) + system fallback" } else { "system and runtime configuration" })",
         "signing: unsigned"
     ) -join [Environment]::NewLine
     Set-Content -LiteralPath (Join-Path $StageDir "BUILD-INFO.txt") -Value ($BuildInfo + [Environment]::NewLine) -NoNewline -Encoding utf8
@@ -261,6 +290,13 @@ try {
             if ("$PackageName/assets/i18n/$($Catalog.Name)" -notin $Entries) { Fail "generated zip is missing language catalogue $($Catalog.Name)" }
         }
         if ("$PackageName/assets/shaders/universe.wgsl" -notin $Entries) { Fail "generated zip is missing universe shader" }
+        if ($BundledFontCount -gt 0) {
+            foreach ($Entry in $FontMap) {
+                $Family = $Entry[0]
+                $File = $Entry[1]
+                if ("$PackageName/assets/user/fonts/library/$Family/$File" -notin $Entries) { Fail "generated zip is missing bundled font $Family/$File" }
+            }
+        }
     } finally {
         $Archive.Dispose()
     }

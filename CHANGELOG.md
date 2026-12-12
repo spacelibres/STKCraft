@@ -4,6 +4,20 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.63] - 2026-12-12
+
+### Changes
+
+- Windows 打包脚本在提供 `CRAFT_FONTS_DIR` 时，将 Inter、Noto Sans CJK SC、Shippori Mincho、Nanum Gothic 以外部运行资源形式放入包的 `assets/user/fonts/library/`，并随包复制对应 OFL 许可；字体源码不进入仓库。
+
+### Validation
+
+- 使用本地 craft-fonts 构建 0.1.63 portable 包，检查 zip 字体/OFL 条目并从解压目录截图验证中文显示。
+
+### Limitations
+
+- 未提供字体目录时仍回退系统字体；字体包不改变签名状态。
+
 ## [0.1.62] - 2026-12-12
 
 ### Changes

@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.63] - 2026-12-12
+
+### Changes
+
+- When `CRAFT_FONTS_DIR` is supplied, stage Inter, Noto Sans CJK SC, Shippori Mincho and Nanum Gothic plus their OFL licences as external runtime resources under `assets/user/fonts/library/` in the Windows package; font sources never enter the repository.
+
+### Validation
+
+- Built the 0.1.63 portable package with the local craft-fonts tree, checked font/OFL zip entries and captured Chinese UI from the extracted directory.
+
+### Limitations
+
+- Without a fonts directory the package falls back to system fonts; bundling does not change signing status.
+
 ## [0.1.62] - 2026-12-12
 
 ### Changes
