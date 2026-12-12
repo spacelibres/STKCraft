@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.78] - 2026-12-12
+
+### Changes
+
+- The About window now shows font file names and load state instead of full local font paths, avoiding disclosure of the user's directory layout.
+
+### Validation
+
+- Captured the About window; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- About still shows commit and build-date diagnostics.
+
 ## [0.1.77] - 2026-12-12
 
 ### Changes

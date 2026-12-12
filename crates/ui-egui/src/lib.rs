@@ -3257,21 +3257,19 @@ impl StkApp {
                 format!("Commands: {command_count}"),
                 format!("Theme: {} ({:?})", self.theme_pref.as_str(), theme::active()),
                 match fonts::status() {
-                    Some(status) => format!(
-                        "Fonts: ui={} · chinese={} · japanese={} · korean={} · craft-fonts={} ({})",
-                        status.ui.as_deref().unwrap_or("none"),
-                        status.cjk.as_deref().unwrap_or("none"),
-                        status.japanese.as_deref().unwrap_or("none"),
-                        status.korean.as_deref().unwrap_or("none"),
-                        status.external,
-                        if let Some(error) = &status.error {
-                            format!("error: {error}")
-                        } else if status.families.is_empty() {
-                            "none".to_string()
-                        } else {
-                            status.families.join(", ")
-                        }
-                    ),
+                    Some(status) => {
+                        let font_name = |path: Option<&str>| {
+                            path.and_then(|path| Path::new(path).file_name()).and_then(|name| name.to_str()).unwrap_or("none").to_string()
+                        };
+                        format!(
+                            "Fonts: ui={} · chinese={} · japanese={} · korean={} · extra={}",
+                            font_name(status.ui.as_deref()),
+                            font_name(status.cjk.as_deref()),
+                            font_name(status.japanese.as_deref()),
+                            font_name(status.korean.as_deref()),
+                            status.families.len()
+                        )
+                    }
                     None => "Fonts: not installed".to_string(),
                 },
             ]
@@ -8891,6 +8889,9 @@ mod tests {
             assert!(lines.iter().any(|line| line.starts_with("Commit:")));
             assert!(lines.iter().any(|line| line.starts_with("Build date:")));
             assert!(lines.iter().any(|line| line.starts_with("Commands:")));
+            for line in lines.iter().filter(|line| line.starts_with("Fonts:")) {
+                assert!(!line.contains(std::path::MAIN_SEPARATOR), "About exposes a full font path: {line}");
+            }
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result
