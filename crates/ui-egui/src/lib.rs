@@ -1591,7 +1591,10 @@ impl StkApp {
                     }
                     "map" | "2d-map" => app.view = View::Map,
                     "orbit2d" => app.view = View::Orbit2d,
-                    "solar-system" => app.view = View::SolarSystem,
+                    "solar-system" => {
+                        app.view = View::SolarSystem;
+                        app.pending_body_focus = Some("solar-system".to_string());
+                    }
                     "file-menu" => app.force_menu = Some(ForceMenu::File),
                     "edit-menu" => app.force_menu = Some(ForceMenu::Edit),
                     "view-menu" => app.force_menu = Some(ForceMenu::View),

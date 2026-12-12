@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.72] - 2026-12-12
+
+### Changes
+
+- Always label the Solar System planets in the overview, with a minimum marker, instead of hiding Mercury through Earth when they sit close to the Sun or collide with labels.
+
+### Validation
+
+- Added the `solar_overview_labels_major_planets` test covering Mercury through Neptune; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- The overview remains Sun-centred and shows planets as markers rather than at true radii.
+
 ## [0.1.71] - 2026-12-12
 
 ### Changes

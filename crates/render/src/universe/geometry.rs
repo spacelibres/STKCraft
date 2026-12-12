@@ -359,12 +359,14 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
                         (x - px).hypot(y - py) >= 12.0 || pixel_radius >= 3.0
                     })
                     .unwrap_or(view.distance < 1e14);
-                let label_visible = separated
-                    && x >= 0.0
-                    && x <= width as f32
-                    && y >= 0.0
-                    && y <= height as f32
-                    && visible(world, &view, body.position, Some(body.id));
+                let overview_planet = camera.target == "solar-system" && body.parent == Some("sun");
+                let label_visible = overview_planet
+                    || (separated
+                        && x >= 0.0
+                        && x <= width as f32
+                        && y >= 0.0
+                        && y <= height as f32
+                        && visible(world, &view, body.position, Some(body.id)));
                 if pixel_radius < 2.5 && label_visible {
                     marker(&mut strokes, &view, body.position, 3.0, body.color);
                 }
@@ -1217,6 +1219,28 @@ mod tests {
                     .filter(|v| v.color == expected)
                     .count();
                 assert!(count > 48, "{id}: visible orbit was omitted ({count} vertices)");
+            }
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+    #[test]
+    fn solar_overview_labels_major_planets() {
+        let __trace =
+            stkcraft_trace::begin("crates::render::src::universe::geometry::solar_overview_labels_major_planets", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
+            world.objects.clear();
+            world.paths.clear();
+            let mut camera = Camera3d::default();
+            camera.focus("solar-system", &world).unwrap();
+            let frame = prepare(&world, &camera, 1280, 800, None).unwrap();
+            for id in ["mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune"] {
+                let anchor = frame.anchors.iter().find(|anchor| anchor.id == id).unwrap();
+                assert!(anchor.label_visible, "{id} label is hidden in the solar-system overview");
+                assert!(anchor.label_x >= 0.0 && anchor.label_x <= 1280.0, "{id} label_x off screen: {}", anchor.label_x);
+                assert!(anchor.label_y >= 0.0 && anchor.label_y <= 800.0, "{id} label_y off screen: {}", anchor.label_y);
             }
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
