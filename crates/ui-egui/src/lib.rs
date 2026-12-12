@@ -7192,7 +7192,7 @@ impl StkApp {
                 egui::Window::new(self.language.t(self.active_tab.as_key()))
                     .id(egui::Id::unique("tools-window"))
                     .open(&mut open)
-                    .default_pos(egui::pos2(720.0, 100.0))
+                    .default_pos(egui::pos2(896.0, 100.0))
                     .default_size(egui::vec2(360.0, 520.0))
                     .show(ui.ctx(), |ui| {
                         ui.horizontal(|ui| {
