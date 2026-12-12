@@ -7520,7 +7520,7 @@ impl StkApp {
             }
             if self.pending_export_png {
                 self.pending_export_png = false;
-                self.export_png_to("dist/ui-export.png", 1280, 800);
+                self.export_png_to("ui-export.png", 1280, 800);
             }
             if self.pending_access_compute {
                 self.pending_access_compute = false;

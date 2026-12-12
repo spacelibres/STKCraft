@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.88] - 2026-12-12
+
+### Changes
+
+- Change the default PNG export path from the developer-only `dist/ui-export.png` to `ui-export.png` in the current directory, matching report saving.
+
+### Validation
+
+- Ran the full `cargo xtask ci` gate; portable users no longer need a pre-created `dist/` directory.
+
+### Limitations
+
+- Defaults still use the current working directory; users can choose another save path.
+
 ## [0.1.87] - 2026-12-12
 
 ### Changes
