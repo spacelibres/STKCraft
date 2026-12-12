@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.85] - 2026-12-12
+
+### Changes
+
+- Remove the incorrect Ctrl+N label from Scenario > New satellite; Ctrl+N actually creates a new scenario.
+
+### Validation
+
+- Captured the Scenario menu; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- New satellite has no dedicated keyboard shortcut.
+
 ## [0.1.84] - 2026-12-12
 
 ### Changes

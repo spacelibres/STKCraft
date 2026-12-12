@@ -6553,7 +6553,7 @@ impl StkApp {
         );
         #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
         let __result = (|| {
-            if ui.button(format!("{}\tCtrl+N", self.language.t("New satellite"))).clicked() {
+            if ui.button(self.language.t("New satellite")).clicked() {
                 self.request_object_action(ObjectAction::Create(CreateKind::Satellite));
                 ui.close();
             }
