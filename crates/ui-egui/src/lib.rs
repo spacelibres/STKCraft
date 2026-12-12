@@ -4953,7 +4953,8 @@ impl StkApp {
                         ui.label(egui::RichText::new("—").weak());
                     }
                     for path in self.recent_projects.clone().into_iter().take(5) {
-                        if ui.link(path.clone()).clicked() {
+                        let label = Path::new(&path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+                        if ui.link(label).on_hover_text(path.clone()).clicked() {
                             open_recent = Some(path);
                         }
                     }
@@ -7173,7 +7174,7 @@ impl StkApp {
                 },
             );
 
-            if self.tree_window_open {
+            if has_scenario && self.tree_window_open {
                 let mut open = self.tree_window_open;
                 egui::Window::new(self.language.t("Scenario tree"))
                     .id(egui::Id::unique("tree-window"))
@@ -7187,7 +7188,7 @@ impl StkApp {
                     });
                 self.tree_window_open = open;
             }
-            if self.tools_window_open {
+            if has_scenario && self.tools_window_open {
                 let mut open = self.tools_window_open;
                 egui::Window::new(self.language.t(self.active_tab.as_key()))
                     .id(egui::Id::unique("tools-window"))
