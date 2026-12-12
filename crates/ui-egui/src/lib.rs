@@ -397,6 +397,18 @@ fn requested_body_from_args() -> Option<CentralBody> {
     __result
 }
 
+fn report_kind_label(language: Language, kind: &str) -> &'static str {
+    let __trace = stkcraft_trace::begin("ui::report_kind_label", || serde_json::json!({"language":language.code(),"kind":kind}));
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| match kind {
+        "access" => language.t("Access report"),
+        "object" => language.t("Object report"),
+        _ => language.t("Orbit report"),
+    })();
+    stkcraft_trace::finish(__trace, || serde_json::json!({"label_bytes":__result.len()}));
+    __result
+}
+
 fn shortcut_lines(language: Language) -> Vec<String> {
     let __trace = stkcraft_trace::begin("ui::shortcut_lines", || serde_json::json!({"language":language.code()}));
     #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
@@ -2611,9 +2623,9 @@ impl StkApp {
             ui.heading(self.language.t("Report"));
             ui.horizontal(|ui| {
                 ui.label(self.language.t("Kind"));
-                egui::ComboBox::from_id_salt("report-kind").selected_text(&self.report_kind).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("report-kind").selected_text(report_kind_label(self.language, &self.report_kind)).show_ui(ui, |ui| {
                     for kind in ["orbit", "access", "object"] {
-                        ui.selectable_value(&mut self.report_kind, kind.to_string(), kind);
+                        ui.selectable_value(&mut self.report_kind, kind.to_string(), report_kind_label(self.language, kind));
                     }
                 });
                 egui::ComboBox::from_id_salt("report-format").selected_text(&self.report_format).show_ui(ui, |ui| {
@@ -4031,18 +4043,18 @@ impl StkApp {
             });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.access_range_on, self.language.t("range"));
-                ui.add(egui::DragValue::new(&mut self.access_range_min).speed(10.0).prefix("min ").suffix(" km"));
-                ui.add(egui::DragValue::new(&mut self.access_range_max).speed(10.0).prefix("max ").suffix(" km"));
+                ui.add(egui::DragValue::new(&mut self.access_range_min).speed(10.0).prefix(format!("{} ", self.language.t("min"))).suffix(" km"));
+                ui.add(egui::DragValue::new(&mut self.access_range_max).speed(10.0).prefix(format!("{} ", self.language.t("max"))).suffix(" km"));
             });
             ui.checkbox(&mut self.access_los, self.language.t("line of sight (Earth occultation)"));
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.access_cone_on, self.language.t("cone"));
-                ui.add(egui::DragValue::new(&mut self.access_cone_half).speed(0.5).suffix(" deg half-angle"));
+                ui.add(egui::DragValue::new(&mut self.access_cone_half).speed(0.5).suffix(format!(" ° {}", self.language.t("half-angle"))));
             });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.access_rect_on, self.language.t("rect"));
-                ui.add(egui::DragValue::new(&mut self.access_rect_width).speed(0.5).suffix(" deg half-width"));
-                ui.add(egui::DragValue::new(&mut self.access_rect_height).speed(0.5).suffix(" deg half-height"));
+                ui.add(egui::DragValue::new(&mut self.access_rect_width).speed(0.5).suffix(format!(" ° {}", self.language.t("half-width"))));
+                ui.add(egui::DragValue::new(&mut self.access_rect_height).speed(0.5).suffix(format!(" ° {}", self.language.t("half-height"))));
             });
             ui.checkbox(&mut self.access_tracking, self.language.t("tracking"));
             if ui.button(self.language.t("Compute access")).clicked() {
@@ -8879,6 +8891,20 @@ mod tests {
             assert!(app.filtered_commands().is_empty());
             app.run_command("not.a.command");
             assert!(app.status.contains("failed"), "{}", app.status);
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn report_kinds_follow_the_interface_language() {
+        let __trace = stkcraft_trace::begin("crates::ui-egui::src::lib::report_kinds_follow_the_interface_language", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            assert_eq!(report_kind_label(Language::ZhHans, "orbit"), "轨道报告");
+            assert_eq!(report_kind_label(Language::ZhHans, "access"), "可见性报告");
+            assert_eq!(report_kind_label(Language::ZhHans, "object"), "对象报告");
+            assert_eq!(report_kind_label(Language::En, "orbit"), "Orbit report");
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result
