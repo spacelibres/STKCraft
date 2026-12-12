@@ -162,7 +162,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -566,6 +566,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-atomic"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=0e4943cb5e7b50bd4eb01e8c580b97603c8f9e3d#0e4943cb5e7b50bd4eb01e8c580b97603c8f9e3d"
+dependencies = [
+ "rustix 1.1.6",
+]
+
+[[package]]
+name = "craft-font-catalog"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=0e4943cb5e7b50bd4eb01e8c580b97603c8f9e3d#0e4943cb5e7b50bd4eb01e8c580b97603c8f9e3d"
+dependencies = [
+ "skrifa 0.47.0",
+ "thiserror 2.0.21",
+ "windows-registry",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -825,7 +843,6 @@ dependencies = [
  "bytemuck",
  "ecolor",
  "emath",
- "epaint_default_fonts",
  "font-types",
  "harfrust",
  "log",
@@ -833,19 +850,13 @@ dependencies = [
  "parking_lot",
  "profiling",
  "self_cell",
- "skrifa",
+ "skrifa 0.44.0",
  "smallvec",
  "unicode-general-category",
  "unicode-properties",
  "unicode-segmentation",
  "vello_cpu",
 ]
-
-[[package]]
-name = "epaint_default_fonts"
-version = "0.37.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfc1cc505827f4c23eedc297975a0fd038268d41293f389dd8ff3b574aefab19"
 
 [[package]]
 name = "equivalent"
@@ -860,7 +871,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1082,7 +1093,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "log",
  "peniko",
- "skrifa",
+ "skrifa 0.44.0",
  "smallvec",
  "vello_common",
 ]
@@ -1208,7 +1219,7 @@ checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
- "read-fonts",
+ "read-fonts 0.41.0",
  "smallvec",
 ]
 
@@ -2088,7 +2099,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2405,6 +2416,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "read-fonts"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5a0cf4bb6cbce4c29756270d189a5e400ac05e91192161d83a0bcb6e68492e8"
+dependencies = [
+ "bytemuck",
+ "font-types",
+ "once_cell",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2523,7 +2545,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2695,7 +2717,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
 dependencies = [
  "bytemuck",
- "read-fonts",
+ "read-fonts 0.41.0",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "526e654b303ff4ad73a5a40b25de2b3ce3d039c5e3b6da5f89ae6e57004cb40f"
+dependencies = [
+ "bytemuck",
+ "read-fonts 0.44.0",
 ]
 
 [[package]]
@@ -2770,7 +2802,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stkcraft"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "anyhow",
  "clap",
@@ -2785,55 +2817,62 @@ dependencies = [
  "stkcraft-render",
  "stkcraft-scenario",
  "stkcraft-time",
+ "stkcraft-trace",
  "stkcraft-ui-egui",
 ]
 
 [[package]]
 name = "stkcraft-access"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
+ "serde_json",
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-scenario",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-ai"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "serde_json",
  "stkcraft-ai-api",
  "stkcraft-engine",
  "stkcraft-standards",
+ "stkcraft-trace",
  "ureq",
 ]
 
 [[package]]
 name = "stkcraft-ai-api"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "serde",
  "serde_json",
  "stkcraft-standards",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-astro"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
+ "serde_json",
  "stkcraft-ephem",
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-automation"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "serde",
  "serde_json",
@@ -2842,12 +2881,13 @@ dependencies = [
  "stkcraft-render",
  "stkcraft-scenario",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-cli"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "anyhow",
  "clap",
@@ -2857,11 +2897,12 @@ dependencies = [
  "stkcraft-render",
  "stkcraft-scenario",
  "stkcraft-time",
+ "stkcraft-trace",
 ]
 
 [[package]]
 name = "stkcraft-engine"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "chrono",
  "serde_json",
@@ -2879,64 +2920,76 @@ dependencies = [
  "stkcraft-scenario",
  "stkcraft-standards",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-ephem"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
+ "serde_json",
  "sha2",
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-formats"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "chrono",
  "stkcraft-math",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-frames"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
+ "serde_json",
  "stkcraft-math",
  "stkcraft-time",
+ "stkcraft-trace",
 ]
 
 [[package]]
 name = "stkcraft-knowledge"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-math"
-version = "0.1.54"
+version = "0.1.55"
+dependencies = [
+ "serde_json",
+ "stkcraft-trace",
+]
 
 [[package]]
 name = "stkcraft-mathlib"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "serde",
  "serde_json",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-render"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "image",
  "js-sys",
@@ -2947,6 +3000,7 @@ dependencies = [
  "stkcraft-math",
  "stkcraft-scenario",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2956,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-report"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "image",
  "stkcraft-access",
@@ -2964,13 +3018,15 @@ dependencies = [
  "stkcraft-math",
  "stkcraft-scenario",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-scenario"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
+ "craft-atomic",
  "serde",
  "serde_json",
  "stkcraft-astro",
@@ -2978,32 +3034,44 @@ dependencies = [
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-time",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-standards"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "pdf-extract",
  "serde_json",
  "sha2",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-time"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "chrono",
  "serde",
+ "serde_json",
+ "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "stkcraft-ui-egui"
-version = "0.1.54"
+name = "stkcraft-trace"
+version = "0.1.55"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "stkcraft-ui-egui"
+version = "0.1.55"
+dependencies = [
+ "craft-font-catalog",
  "eframe",
  "egui",
  "image",
@@ -3017,6 +3085,7 @@ dependencies = [
  "stkcraft-render",
  "stkcraft-scenario",
  "stkcraft-time",
+ "stkcraft-trace",
  "ttf-parser",
 ]
 
@@ -3781,7 +3850,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3865,6 +3934,17 @@ checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
  "windows-link",
+]
+
+[[package]]
+name = "windows-registry"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
+dependencies = [
+ "windows-link",
+ "windows-result",
+ "windows-strings",
 ]
 
 [[package]]
@@ -4134,13 +4214,14 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "anyhow",
  "chrono",
  "semver",
  "serde_json",
  "stkcraft-ai",
+ "stkcraft-trace",
  "toml_edit",
 ]
 

@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+craft-atomic.workspace = true
+stkcraft-trace.workspace = true
 stkcraft-math.workspace = true
 stkcraft-time.workspace = true
 stkcraft-astro.workspace = true

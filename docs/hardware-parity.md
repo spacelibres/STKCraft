@@ -1,10 +1,13 @@
 # 性能与硬件对标（hardware-parity）
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 本文件记录 STKCraft 的性能基准、平台矩阵与渲染要求，是对标评估的硬件部分。性能是十个评估维度之一，权重 5%，V0.1.0 目标 25%（见 [target-app-parity.md](target-app-parity.md)）；本地化与发布日期口径分别见 [localization-parity.md](localization-parity.md) 与 [releasing.md](releasing.md)。
 
-设计阶段没有可执行程序，因此**表中每一个 STKCraft 数字都是 `target`（目标），不是实测**；STK 一侧的数字来自公开资料或"待实测"，不与厂商演示数字比较。基准方法、固定硬件与记录方式在 [测量方法](#测量方法) 一节定义。任何未测量的性能结论都必须标 `target, unverified`。V0.1.0 包含 CCSDS NDM 全族读写、SPICE 内核读取、用户资料库、DeepSeek 助手、mathlib 公共库、knowledge/skills 与 STK `.sc` 只读导入；相关的解析、插值、索引、AI、公式回归、生成/检索与导入基准也在本表列出。涉及网络与真实 API 的数字只在 owner 环境测量，标 target, unverified。
+已有可运行代码；下表历史设计目标尚未全面测量，因此**表中每一个 STKCraft 数字都是 `target`（目标），不是实测**；STK 一侧的数字来自公开资料或"待实测"，不与厂商演示数字比较。基准方法、固定硬件与记录方式在 [测量方法](#测量方法) 一节定义。任何未测量的性能结论都必须标 `target, unverified`。V0.1.0 包含 CCSDS NDM 全族读写、SPICE 内核读取、用户资料库、DeepSeek 助手、mathlib 公共库、knowledge/skills 与 STK `.sc` 只读导入；相关的解析、插值、索引、AI、公式回归、生成/检索与导入基准也在本表列出。涉及网络与真实 API 的数字只在 owner 环境测量，标 target, unverified。
+
+
+**当前部署边界：** [设计校准](design-realignment.md)和[运行时合同](runtime-and-data-services.md)区分本机后台、连接远端的 Web/独立程序和受限离线 Worker。旧 32 MiB/64 MiB 数值属于离线提案，不能限制远端后台能力。下表仍是未测目标；仓库已有可运行代码。
 
 ## 性能基准表
 
@@ -39,7 +42,7 @@
 | 冷启动 | s | ≤ 2.0（Windows/macOS/Linux；验收门） | 空场景启动到首帧可交互；记录 OS、磁盘类型、是否首次运行 | target, unverified |
 | 内存占用 | MB | 空闲（10 对象）RSS ≤ 250；1,000 对象 + 7 天 SGP4 缓存 ≤ 1,024 | 系统 RSS 采样 + 分配器统计；缓存默认每对象最多 5,000 点，可配置；记录峰值与稳态 | target, unverified |
 | WASM 内存上限 | GiB | 峰值堆 ≤ 1.0（wasm32 线性内存上限 4.0） | 浏览器内渲染 1,000 对象只读场景，读取 WebAssembly.Memory 页数峰值；构建产物 ≤ 24 MiB（未压缩）、≤ 8 MiB（gzip） | target, unverified |
-| 内核加载（1 GB SPK） | s | ≤ 2.0（冷缓存，NVMe；内存映射，RSS 增量 ≤ 1.5 GB） | 用公开可再分发的 NAIF 内核与自造合成内核各一份；记录文件大小、页缓存状态、首查询时间；3 次取中位数 | target, unverified |
+| 内核加载（1 GB SPK） | s | ≤ 2.0（冷缓存，NVMe；安全有界读取/缓存，RSS 增量 ≤ 1.5 GB） | 用公开可再分发的 NAIF 内核与自造合成内核各一份；记录文件大小、页缓存状态、首查询时间；3 次取中位数 | target, unverified |
 | SPK 状态查询吞吐 | 次/秒/核 | Type 2/3 ≥ 1,000,000；Type 9/13 ≥ 300,000 | 合成内核（自造，不入库），固定 1,000,000 次查询，记录 p50/p95 与缓存命中 | target, unverified |
 | BPC 姿态查询延迟 | µs | p95 ≤ 10（≥ 100,000 次/秒/核） | 合成 BPC 与文本 PCK，随机时间采样；区分 Euler/Quaternion 表示与 BPC 类型 | target, unverified |
 | NDM 大消息解析（KVN） | MB/s | ≥ 30（单核，100 MB 消息） | 自造 100 MB OMM/OEM 消息（不入库），冷/热各 3 次；记录每 MB 时间与峰值内存 | target, unverified |
@@ -54,7 +57,7 @@
 | AI 完整回答延迟 | s | p95 ≤ 15.0（典型 500 token 回答；流式可降低首段等待） | 同上；记录 token 数、是否流式、超时与重试次数 | target, unverified |
 | AI 模块内存 | MB | 常驻 RSS ≤ 150；会话缓存 ≤ 64 | 设置/面板打开后的 RSS；清空会话后回落；不捆绑模型权重 | target, unverified |
 | 离线/无 key 降级 | s | 无 key：AI 面板 ≤ 1 s 显示不可用与获取方式；断网：请求超时 ≤ 10 s 后降级，不重试第二次 | 断网/无 key/错误 key 三种场景；确认无请求外发、UI 不阻塞、本地检索仍可用 | target, unverified |
-| WASM 资料库降级 | — | 只读浏览已索引小库（≤ 64 MiB）；不支持 PDF 抽取与 AI 联网；超出拒绝并提示桌面版 | 浏览器内打开小库、检索、拒绝超限；不加载内核 | target, unverified |
+| Web 资料库部署配置 | — | 连接远端与离线配置分别测量，明确上限，不自动上传 | 浏览器检索/导入同意及离线超限拒绝 | target, unverified |
 | mathlib 公式测试吞吐 | 用例/秒 | ≥ 20,000（单核，纯数值断言）；全套（≥ 300 FormulaSpec × 10 向量）≤ 5 s | 无头 harness 直接调用 `mathlib` 测试用例；记录用例数、失败数、耗时 | target, unverified |
 | mathlib 数值误差 | 相对/绝对 | 纯数学/坐标 ≤ 1e-12（double）；TwoBody ≤ 1e-9 km/天；J2 ≤ 1e-6 km/天；SGP4 ≤ 1e-6 km | 与公开测试向量或独立推导比对；按域记录最大误差与容差，超限失败 | target, unverified |
 | mathlib 出处校验 | % / s | 100% 公开公式有 FormulaSpec + 出处 + 测试 + used_by；`cargo xtask mathlib` ≤ 60 s | 生成 `docs/mathlib.md` 并 diff 无漂移；缺出处/缺测试/缺 used_by 即失败 | target, unverified |
@@ -97,10 +100,9 @@
 ### 内核与 NDM 基准
 
 - 内核数据不进入主仓库：基准使用公开可再分发的 NAIF 内核（记录名称、版本、SHA-256、许可）与自造合成内核（生成脚本产物不入库）；不复制标准或帮助文本。
-- 内核以只读方式内存映射加载，测“打开到首次查询”的时间；冷缓存要求在清页缓存后或另一台机器首次运行，热缓存单独记录，不能混报。
-- NDM 消息为自造样本，KVN 与 XML 各一份，覆盖 OPM/OMM/OEM、ADM、TDM 与时间码；解析器版本、错误输入与上限设置一并记录。
-- WASM 无文件系统且内存受限：默认不加载内核；可选的只读小内核上限 32 MiB，超出即拒绝并提示使用桌面版（`target`）。
-- 这些基准在 M8 建立；V0.1.0 已要求 NDM 全族读写与内核读取，二者属于 V0.1.0 验收门，不再留到后续版本。
+- 内核以只读有界读取/缓存加载，测“打开到首次查询”的时间；冷缓存要求在清页缓存后或另一台机器首次运行，热缓存单独记录，不能混报。
+- NDM 消息为自造样本，KVN 与 XML 各一份，覆盖 OPM/OMM/OEM/OCM、ADM、TDM 与时间码；解析器版本、错误输入与上限设置一并记录。
+- Web 通过显式后台做正式计算；离线 Worker 按已准备数据、浏览器存储和工作集预算单独验收。旧 32 MiB 示例不是科学准入门槛，也不限制远端任务。
 
 ### 资料库与 AI 基准
 
@@ -109,7 +111,7 @@
 - 索引与检索基准固定分词器版本与索引格式；中文按字/词混合、英文按词；索引可重建，重建时间与体积一起报告。
 - AI 延迟是网络指标，不是本地性能：记录 DeepSeek 端点、模型（待核实）、网络区域、是否流式；CI 只用 mock provider，真实请求只在 owner 环境，且不记录 key 与用户内容。
 - AI 安全与降级：默认关闭；无 key、离线、超时、限流四条路径都要可复现；请求日志不含 key；清空会话后内存回落。
-- WASM 不支持 PDF 抽取、内核与 AI 联网：只读浏览已索引小库（≤ 64 MiB），超限拒绝并提示桌面版。
+- 离线 Worker 的标准库/PDF/AI 能力按预算单独验收；连接远端的 Web 可在权限范围内调用后台已支持的能力，资料库/AI 仍须独立同意。浏览器限制不能推导为后台不支持某项任务。
 
 ### mathlib、STK 导入与 knowledge 基准
 
@@ -187,11 +189,11 @@ WASM 基准固定同一浏览器大版本（记录具体版本），不允许用
 | Linux（glibc ≥ 2.35） | x86_64 | 完整 | AppImage（含 zsync）、deb、rpm、tar.gz、Flatpak | 验收门平台；Vulkan（或 GL）后端 |
 | Linux | aarch64 | 查看 | AppImage、deb、rpm、tar.gz | V0.2.0 起升为完整；V0.1.0 以构建/启动冒烟为准 |
 | FreeBSD 14 | x86_64 | 实验 | pkg（tar 结构，解包到 /usr/local） | 无官方 CI runner，用 FreeBSD VM；不计入验收门 |
-| Web（WASM） | wasm32 | 查看 | 静态站点 zip | 只读查看场景与轨道/访问可视化；保存到本地文件受限；内核不可用（可选只读小内核 ≤ 32 MiB）；资料库只读小库（≤ 64 MiB）、无 PDF 抽取与 AI 联网；无 STK `.sc` 目录导入；WebGPU 可用时 3D，否则 2D 回退 |
+| Web（WASM） | wasm32 | 共享后台客户端；离线子集单独验收 | 前端资源与显式配置的后台 | 正式计算使用选定后台和固定数据；浏览器内核大小不限制远端任务。输入输出经明确产物引用与授权处理，真实浏览器行为仍须验证。 |
 
-内核数据的平台策略：桌面从本地只读目录加载内核（用户自行下载，或由 corpus 提供，不入安装包）；FreeBSD 与 Linux 同样只读加载，不随包分发；WASM 默认不加载内核，只允许可选的只读小内核（≤ 32 MiB），超出拒绝并给出提示。
+内核平台策略：本机/远端后台准备固定的外部原件与缓存，Web 通常消费标准科学产物；离线 Worker 按类型支持和预算另行准备。没有因此批准自动内核打包或整库再分发。
 
-平台相关的已知缺口（写进 [gaps.md](gaps.md)，不在此重复编号）：FreeBSD 的 GPU 驱动覆盖不确定；WASM 无多线程与文件系统、无内核读取、无 launcher/套件注册；Linux aarch64 的性能未测；Windows arm64 的 GPU 驱动差异待实测。平台维度的 V0.1.0 目标深度是 60%（权重 3%），理由是三平台完整 + 两平台查看/实验，而不是"全平台同等"。
+平台相关缺口仍逐项待验：FreeBSD GPU/驱动、原生 ARM 性能，以及真实浏览器/后台启动、输入同步、取消、重连、配额与离线 Worker。浏览器不直接提供本机 TCP/stdio 或任意服务器路径，是传输边界，不代表远端科学任务不可用；旧平台百分比不作为当前验收证据。
 
 ## GPU 与渲染要求
 
@@ -215,6 +217,7 @@ WASM 基准固定同一浏览器大版本（记录具体版本），不允许用
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | major | 按全库研究校准有效合同，区分目标/代码快照/双端后台/科学验收；偏移证据见 design-realignment |
 | 2026-11-08 | minor | 第六轮设计更新：新增 Lean 形式化首次构建（≤6 h、缓存 ≤8 GB）、增量证明构建（≤300 s）、形式化证明发布门基准；说明 Lean 为 owner-run 开发期工具、不进 CI、产品不含运行时；全部 target, unverified |
 | 2026-11-08 | minor | 第五轮设计更新：新增闰秒/时标转换与边界测试套件、英文文档检查、launcher 启动、字体渲染基准（含无字体回退与 manifest 校验）；新增时间政策/文档/套件基准小节；平台缺口补 WASM 无 launcher；全部 target, unverified |
 | 2026-11-08 | minor | 第五轮设计更新：新增 mathlib 公式测试吞吐/数值误差/出处校验基准、STK `.sc` 导入（1,000/10,000 对象、峰值内存、导入报告）、skills 生成校验、knowledge pack 构建与检索基准；新增 mathlib/STK/knowledge 基准小节；全部 target, unverified |

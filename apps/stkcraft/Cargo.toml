@@ -13,6 +13,7 @@ name = "stkcraft"
 path = "src/main.rs"
 
 [dependencies]
+stkcraft-trace.workspace = true
 stkcraft-ai.workspace = true
 stkcraft-math.workspace = true
 stkcraft-time.workspace = true

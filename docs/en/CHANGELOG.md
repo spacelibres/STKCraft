@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.55] - 2026-11-10
+
+### Changes
+
+- Add opt-in DEBUG function tracing, including selected time, orbit, scenario and kernel values, with severity-specific logs beside the executable.
+- Use pinned craft-atomic for scenario saves and raise the minimum Rust version to 1.95.
+- Keep fonts and language files external, disable egui default embedded fonts and discover shared fonts through the Craft catalog.
+- Refresh the knowledge pack for the existing documentation.
+
+### Validation
+
+- Workspace compilation, tests and selected real log/save checks were run; report the actual full quality-gate outcome separately.
+
+### Limitations
+
+- Per-function logging coverage is not fully verified; some records contain only summaries. Web runtime loading of external fonts remains unverified and some fonts load at startup. Fonts and NAIF data require separate resources.
+
 ## [0.1.54] - 2026-11-10
 
 ### Changes

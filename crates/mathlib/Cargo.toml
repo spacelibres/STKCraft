@@ -10,6 +10,7 @@ description = "Auditable formula registry for STKCraft: FormulaSpec metadata, va
 workspace = true
 
 [dependencies]
+stkcraft-trace.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

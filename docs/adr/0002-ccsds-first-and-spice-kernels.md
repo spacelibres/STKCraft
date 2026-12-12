@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # ADR 0002：CCSDS-first 与自研 NAIF 内核读取
 
@@ -7,9 +7,12 @@
 - **范围：** 全部版本；CCSDS NDM 全族与 NAIF 内核读取均自 V0.1.0
 - **相关：** [architecture.md](../architecture.md)、[ccsds-parity.md](../ccsds-parity.md)、[ccsds-standards.md](../ccsds-standards.md)、[file-format-parity.md](../file-format-parity.md)、[ADR 0001](0001-clean-room-and-open-standards.md)
 
+
+**2026-11-09 修订：** 自研纯 Rust 读取器与依赖排除决定继续有效；科学交换、数据就绪和部署以[设计校准](../design-realignment.md)、[科学交换](../scientific-data-exchange.md)和[运行时合同](../runtime-and-data-services.md)为准。原版本标签是历史目标，不是完成声明。本修订不引入依赖或扩大数据再分发授权。
+
 ## 背景
 
-本轮用户提供了四类可直接用于设计的资料：本地 CCSDS 规范库（`docs/ccsds_standards/`，496 份 PDF、244 个文档号、524.9 MB）、STK DevKit 公开文档（Object Model、Connect、PySTK、STK Engine、STK X）、NAIF/NASA SPICE Toolkit 与公开内核、nyx-space 与 ANISE/hifitime 等 Rust 生态库。它们分别回答了三个问题：外部数据交换按什么规范、星历与坐标怎么读业界标准内核、哪些现成库可以用。
+本轮用户提供了四类可直接用于设计的资料：本地 CCSDS 规范库（`docs/ccsds_standards/`，496 份 PDF、245 个文档号、255 系列、524.9 MiB）、STK DevKit 公开文档（Object Model、Connect、PySTK、STK Engine、STK X）、NAIF/NASA SPICE Toolkit 与公开内核、nyx-space 与 ANISE/hifitime 等 Rust 生态库。它们分别回答了三个问题：外部数据交换按什么规范、星历与坐标怎么读业界标准内核、哪些现成库可以用。
 
 三个问题里，前两个是能力问题，第三个是许可与工程约束问题。Craft 的房子规则要求净室、许可白名单、"永不崩溃且禁止 unsafe"；STKCraft 以 MIT OR Apache-2.0 发布，必须保证每个依赖都能再分发、每个数值都能被独立验证。任何看起来"能省时间"的现成库，只要越过这三条，就不能进依赖集合。
 
@@ -32,19 +35,19 @@
 
 ### 1. CCSDS-first：外部导航数据以 NDM 族为规范基线
 
-- **规范族。** 外部轨道、姿态、跟踪与交会数据一律走 CCSDS NDM 族：ODM（CCSDS 502.0-B-3，覆盖 OPM/OMM/OEM）、ADM（504.0-B-2，覆盖 AEM/APM/ACM）、TDM（503.0-B-2）、NDM/XML（505.0-B-3）、CDM（508.0-B-1，V0.5.0 起）、RDM（508.1-B-1）、PRM（509.0-B-1）、时间码（301.0-B-4）；参考 Green Books 500.0-G-4、500.1-G-2、500.2-G-3。RF/OD 相关的 401.0-B-32、414.1-B-3、431.0-B-1、506.1-B-1 只作后续版本的参考，不进入 V0.1.0。
+- **规范族。** 外部轨道、姿态、跟踪与交会数据一律走 CCSDS NDM 族：ODM（CCSDS 502.0-B-3，覆盖 OPM/OMM/OEM/OCM）、ADM（504.0-B-2，覆盖 AEM/APM/ACM）、TDM（503.0-B-2）、NDM/XML（505.0-B-3）、CDM（508.0-B-1，批准范围为只读）、RDM（508.1-B-1）、PRM（509.0-B-1）、时间码（301.0-B-4）；参考 Green Books 500.0-G-4、500.1-G-2、500.2-G-3。RF/OD 相关的 401.0-B-32、414.1-B-3、431.1-B-1、506.1-B-1 只作后续版本的参考，不进入 V0.1.0。
 - **唯一入口。** 全部解析与序列化在 `formats::ccsds` 内完成，调用方不得写临时解析器。子模块按消息族划分：`odm`、`adm`、`tdm`、`cdm`、`ndm_xml`、`timecode`、`common`；KVN 文本与 XML 解析为同一内部类型，写回时按调用方要求选择编码。
-- **内部对齐。** `.stkcraft` 的对象结构以 CCSDS 对齐：轨道元素用 OMM 式结构、星历采样用 OEM 式结构（含 301.0-B-4 时间码）、姿态用 ADM 式结构、观测用 TDM 式结构；这些结构是原生 JSON 的类型化部分，不是嵌入的 CCSDS 文本。导入导出做 1:1 映射，规范版本写入 manifest 的 `ccsdsProfileVersion`。
+- **内部对齐。** 计算类型复用标准语义，不再把原生 JSON 定义成 CCSDS 的 1:1 等价模型。OPM 瞬时状态、OMM 平均根数、OEM 采样与 OCM 各块分开；保留原件引用、版本、字段及转换/损失。原生组织/schema 按真实源码和显式迁移管理。
 - **本地规范库。** `docs/ccsds_standards/` 是只读参考库，不提交 PDF 本体；提交索引与校验和（[ccsds-standards.md](../ccsds-standards.md)、`ccsds-standards.sha256`）与采纳矩阵（[ccsds-parity.md](../ccsds-parity.md)）。实现只依据文档号、标题、条款号与自写摘要；禁止把标准正文、表格或示例整段复制进代码与文档。
-- **版本管理。** 以库中"最新未废止修订"为准；缺号与新修订登记在索引的缺口一节；M0 起每季度核对 CCSDS 官网。采纳矩阵记录每个标准的目标版本、一致性级别（C0–C4）与测试方式。
-- **V0.1.0 范围。** NDM 全族读写：ODM（OPM/OMM/OEM）、ADM（AEM/APM/ACM）、TDM、NDM/XML（读写）、时间码 301.0-B-4；CDM/RDM/PRM 只读；一致性套件与负向用例。"文件与互操作"维度目标为 36%，新增的是完整 NDM 读写与一致性证据，而不只是只读导入。
+- **版本管理。** 固定所选文档/颜色/issue/修订、官方 schema/注册值及散列；高 issue 或没有历史声明不能证明现行。全部官网版本逐项核验仍待完成。C0–C4 是内部规划深度，不是官方认证。
+- **V0.1.0 范围。** NDM 全族读写：ODM（OPM/OMM/OEM/OCM）、ADM（AEM/APM/ACM）、TDM、NDM/XML（读写）、时间码 301.0-B-4；CDM/RDM/PRM 只读；一致性套件与负向用例。"文件与互操作"维度目标为 36%，新增的是完整 NDM 读写与一致性证据，而不只是只读导入。
 
 ### 2. 自研 `ephem::kernel`：NAIF 内核的只读读取器
 
-- **格式范围（V0.1.0）。** SPK Type 2/3（Chebyshev）、Type 9/13（Lagrange/Hermite，13 为等间隔 Hermite）、BPC 与文本 PCK、FK、LSK、CK、meta-kernel。DSK 不做（V1.0 前评估）；IK/EK 不计划。所有格式依据 NAIF 公开文档（含 SPK/BPC/PCK/FK/LSK 的 required reading）实现，不读 CSPICE 或 ANISE 的源码。
+- **格式范围（V0.1.0）。** SPK Type 2/3（Chebyshev）、Type 9/13（Lagrange/Hermite，13 为可不等间隔 Hermite）、BPC 与文本 PCK、FK、LSK、CK、meta-kernel。DSK 不做（V1.0 前评估）；IK/EK 不计划。所有格式依据 NAIF 公开文档（含 SPK/BPC/PCK/FK/LSK 的 required reading）实现，不读 CSPICE 或 ANISE 的源码。
 - **只读数据源。** 内核加载后形成不可变的 KernelSet，可被多个计算共享；解析器校验 DAF 头、字节序、记录大小、段类型与时间覆盖，任何不一致返回可定位错误。使用安全文件读取与有界缓存，不用 `mmap`（需要 `unsafe`），不链接 C 库。
-- **输出内部表示。** SPK 段自带参考系（J2000/ECLIPJ2000/B1950 等），读出后经 `frames` 转到内部 ICRF（km、km/s）；时间标签按 LSK 解释后进入内部 TAI。FK 提供帧定义，BPC/PCK 提供天体固连姿态。内部 TAI 与 IERS 闰秒表是权威，LSK 只用于解释内核时间标签。
-- **数据管理。** 二进制内核不入主仓库、不入发布包；可选下载（V0.1.0）带固定 SHA-256 与许可/署名清单，存放在用户数据目录，只加载哈希匹配的内核。未修改的内核可再分发并保留署名；修改过的内核必须换名并注明修改者。下载清单与校验和由 [releasing.md](../releasing.md) 管理。
+- **输出内部表示。** 按内核类型解释时标与框架。SPK 历元使用 J2000 起算的 TDB 秒，CK 时间需要 SCLK；经固定 time/frame 上下文转换到计算视图并保留来源。内部 TaiSeconds 有独立的已声明零点，LSK 是时间转换输入，不是所有内核时间标签的通用解析器；政策冲突明确报告。
+- **数据管理。** NAIF 是选定正式自然星历/几何的数据基础；计算前准备所需固定基础/任务资源，覆盖不足明确报告，不静默替换为解析星历。原件外部只读保存；先使用本地原件/整件缓存，精细分块按测量需求演进。本段不授予整库再分发许可，来源限制与发布审批仍分别核对。
 - **一致性目标。** 与 CSPICE 的 owner-run 黑盒对照位置差 < 1e-6 km（target, unverified）；与源内核的插值误差写进结果元数据；加载与查询基准见 [hardware-parity.md](../hardware-parity.md)（1 GB SPK 加载 < 2 s、单核 100 万查询/s 为 target）。
 
 ### 3. 依赖与许可边界
@@ -110,5 +113,6 @@ CCSDS 标准、NAIF 文档、IERS/IAU 文档都是公开规范，可以作为实
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-11-09 | major | 按全库研究校准有效合同，区分目标/代码快照/双端后台/科学验收；偏移证据见 design-realignment |
 | 2026-11-08 | minor | 范围更新：CCSDS 全族与 NAIF/SPICE 内核（含 CK）提前到 V0.1.0；工时口径随后由第四轮更新为 1,260–1,950 / 3,840–5,890 |
 | 2026-11-08 | major | 初版：CCSDS-first、自研 NAIF 内核读取、依赖与许可边界、后果与替代方案 |

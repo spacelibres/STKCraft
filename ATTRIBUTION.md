@@ -21,6 +21,9 @@ Generated-in-code assets are original and have no file to list:
 
 | Asset | Author | Source | Licence | Notes |
 |---|---|---|---|---|
+| `assets/user/fonts/Inter-Regular.ttf` (optional local resource) | The Inter Project Authors | https://github.com/storytold/craft-fonts/tree/aced4137c022f1f587624d48e81ec77e1914a9cc/fonts/inter | OFL-1.1 | External runtime font; licence copied beside font. |
+| `assets/user/fonts/NanumGothic-Regular.ttf` (optional local resource) | NHN Corporation | https://github.com/storytold/craft-fonts/tree/aced4137c022f1f587624d48e81ec77e1914a9cc/fonts/nanum-gothic | OFL-1.1 | External Korean font; licence copied beside font. |
+
 | `assets/icons/circle-check.svg` and `assets/icons/circle-check.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/circle-check.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
 | `assets/icons/circle-help.svg` and `assets/icons/circle-help.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/circle-help.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
 | `assets/icons/clock.svg` and `assets/icons/clock.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/clock.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |

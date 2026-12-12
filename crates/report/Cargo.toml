@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+stkcraft-trace.workspace = true
 stkcraft-math.workspace = true
 stkcraft-time.workspace = true
 stkcraft-scenario.workspace = true

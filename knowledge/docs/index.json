@@ -60,14 +60,24 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
   },
   {
+    "title": "CCSDS 全库逐系列用途目录",
+    "path": "docs/ccsds-document-catalog.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** corpus scope and applicability audit; not conformance certification"
+  },
+  {
+    "title": "CCSDS 全库分析与 STKCraft 采纳指南",
+    "path": "docs/ccsds-library-guide.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 完整本地库的书目、范围与适用性审计；核心导航条款另列。不是全库逐条符合性认证。英文镜像待人工审校。"
+  },
+  {
     "title": "CCSDS 采纳矩阵与一致性计划（CCSDS Adoption & Conformance）",
     "path": "docs/ccsds-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "CCSDS 本地规范库索引（CCSDS Standards Library Index）",
     "path": "docs/ccsds-standards.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** read-only local snapshot; current official editions not exhaustively checked"
   },
   {
     "title": "STKCraft 命令行（CLI）",
@@ -88,6 +98,11 @@
     "title": "Coordinate systems",
     "path": "docs/coordinate-systems.md",
     "summary": "Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for"
+  },
+  {
+    "title": "设计校准：标准、科学核心与双端后台",
+    "path": "docs/design-realignment.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 用户确认方向下的文档纠偏；实现须由代码迭代逐项验收。英文为待人工审校草稿。"
   },
   {
     "title": "设计与路线审查：基础一致性",
@@ -190,14 +205,24 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
   },
   {
+    "title": "CCSDS document-family catalog",
+    "path": "docs/en/ccsds-document-catalog.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** corpus scope and applicability audit; not conformance certification"
+  },
+  {
+    "title": "CCSDS corpus analysis and STKCraft adoption guide",
+    "path": "docs/en/ccsds-library-guide.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** complete local-corpus bibliographic, scope and applicability audit; selected navigation clauses reviewe"
+  },
+  {
     "title": "CCSDS adoption matrix and conformance plan",
     "path": "docs/en/ccsds-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "CCSDS local standards library index",
     "path": "docs/en/ccsds-standards.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** read-only local snapshot; current official editions not exhaustively checked"
   },
   {
     "title": "STKCraft command line (CLI)",
@@ -218,6 +243,11 @@
     "title": "Coordinate systems",
     "path": "docs/en/coordinate-systems.md",
     "summary": "Status: F2 core, renderer/UI migration is a later task. This document is the source of truth for"
+  },
+  {
+    "title": "Design realignment: standards, scientific core and shared backends",
+    "path": "docs/en/design-realignment.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** documentation correction within owner-approved direction; implementation requires separate acceptance. "
   },
   {
     "title": "Design and roadmap review: foundation consistency",
@@ -242,7 +272,7 @@
   {
     "title": "File formats and interoperability fidelity",
     "path": "docs/en/file-format-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "Formal methods: Lean 4 + mathlib4 (Formal Methods)",
@@ -262,7 +292,7 @@
   {
     "title": "Performance and hardware parity (hardware-parity)",
     "path": "docs/en/hardware-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
   },
   {
     "title": "STKCraft knowledge pack and object skills",
@@ -320,9 +350,24 @@
     "summary": "Celestial textures are files separate from the executable. On native platforms, `STKCRAFT_ASSETS_DIR`, if set at runtime, selects its `textures/` subdirectory. Otherwise the application searches `asse"
   },
   {
+    "title": "Application runtime: compute backends, NAIF services and both frontends",
+    "path": "docs/en/runtime-and-data-services.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** Owner-approved architectural direction; the contracts and deployments below remain proposed, not implem"
+  },
+  {
+    "title": "Scientific exchange: CCSDS Blue Books and original NAIF data",
+    "path": "docs/en/scientific-data-exchange.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** Owner-approved design constraint; individual readers, writers, solvers and services still require imple"
+  },
+  {
     "title": "User standards library (Standards Library)",
     "path": "docs/en/standards-library.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+  },
+  {
+    "title": "Installed Ansys STK capability survey",
+    "path": "docs/en/stk-installed-capabilities.md",
+    "summary": "> Status: **Draft (black-box inventory, pending runtime verification)**"
   },
   {
     "title": "ArtCraft suite integration (suite-integration)",
@@ -357,7 +402,7 @@
   {
     "title": "文件格式与互操作保真度",
     "path": "docs/file-format-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "形式化方法：Lean 4 + mathlib4（Formal Methods）",
@@ -377,7 +422,7 @@
   {
     "title": "性能与硬件对标（hardware-parity）",
     "path": "docs/hardware-parity.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
     "title": "STKCraft 知识包与对象技能（Knowledge Pack & Object Skills）",
@@ -575,9 +620,24 @@
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
   },
   {
+    "title": "主程序：计算后台、NAIF 数据服务与双端前端",
+    "path": "docs/runtime-and-data-services.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 用户确认架构方向；以下接口与部署合同为 proposed，尚未实现或验收。英文镜像为待人工审校草稿。"
+  },
+  {
+    "title": "科学数据交换：CCSDS 蓝皮书与 NAIF 原件",
+    "path": "docs/scientific-data-exchange.md",
+    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 用户确认的设计约束；具体读写、传播和服务能力仍须逐项实现/验证。英文镜像为待人工审校草稿。"
+  },
+  {
     "title": "用户资料库（Standards Library）",
     "path": "docs/standards-library.md",
     "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+  },
+  {
+    "title": "本机安装的 Ansys STK 能力盘点",
+    "path": "docs/stk-installed-capabilities.md",
+    "summary": "> 状态：**初版（黑盒清单，待运行时核实）**"
   },
   {
     "title": "ArtCraft 套件集成（suite-integration）",

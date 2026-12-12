@@ -32,50 +32,81 @@ pub(crate) fn public_spec(
     used_by: &[&str],
     test_id: &str,
 ) -> FormulaSpec {
-    let test_kind = if test_id.ends_with(".published") {
-        TestKind::Published
-    } else if test_id.ends_with(".property") {
-        TestKind::Property
-    } else if test_id.ends_with(".boundary") {
-        TestKind::Boundary
-    } else {
-        TestKind::Unit
-    };
-    let tolerance = match test_kind {
-        TestKind::Published => "1e-10 relative to published vector",
-        TestKind::Property => "1e-12 relative invariant",
-        TestKind::Boundary => "1e-12 absolute at boundary",
-        TestKind::Unit => "1e-12 absolute",
-    };
-    FormulaSpec::new(id, name, domain)
-        .with_status(Status::Public)
-        .with_symbols(symbols.iter().copied())
-        .with_latex(latex)
-        .with_source(source)
-        .with_assumptions(["纯 Rust 实现；数值有限性与适用域由公开测试和边界测试约束。"])
-        .with_inputs(inputs.iter().map(|(name, unit)| Quantity::new(*name, *unit, *name)))
-        .with_outputs(outputs.iter().map(|(name, unit)| Quantity::new(*name, *unit, *name)))
-        .with_implementation(Implementation::new(module, item))
-        .with_tests([TestVector::new(test_id, test_kind).with_tolerance(tolerance)])
-        .with_used_by(used_by.iter().copied())
+    let __trace = stkcraft_trace::begin(
+        "mathlib::formulas::mod::public_spec",
+        || stkcraft_trace::json!({"domain":format!("{:?}",domain),"symbols":symbols.len(),"inputs":inputs.len(),"outputs":outputs.len(),"uses":used_by.len(),"content_redacted":true}),
+    );
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| {
+        let test_kind = if test_id.ends_with(".published") {
+            TestKind::Published
+        } else if test_id.ends_with(".property") {
+            TestKind::Property
+        } else if test_id.ends_with(".boundary") {
+            TestKind::Boundary
+        } else {
+            TestKind::Unit
+        };
+        let tolerance = match test_kind {
+            TestKind::Published => "1e-10 relative to published vector",
+            TestKind::Property => "1e-12 relative invariant",
+            TestKind::Boundary => "1e-12 absolute at boundary",
+            TestKind::Unit => "1e-12 absolute",
+        };
+        FormulaSpec::new(id, name, domain)
+            .with_status(Status::Public)
+            .with_symbols(symbols.iter().copied())
+            .with_latex(latex)
+            .with_source(source)
+            .with_assumptions(["纯 Rust 实现；数值有限性与适用域由公开测试和边界测试约束。"])
+            .with_inputs(inputs.iter().map(|(name, unit)| Quantity::new(*name, *unit, *name)))
+            .with_outputs(outputs.iter().map(|(name, unit)| Quantity::new(*name, *unit, *name)))
+            .with_implementation(Implementation::new(module, item))
+            .with_tests([TestVector::new(test_id, test_kind).with_tolerance(tolerance)])
+            .with_used_by(used_by.iter().copied())
+    })();
+    stkcraft_trace::finish(__trace, || {
+        let value = &__result;
+        stkcraft_trace::json!({"domain":format!("{:?}",value.domain),"status":format!("{:?}",value.status),"tests":value.tests.len(),"content_redacted":true})
+    });
+    __result
 }
 
 /// The full public catalog, ordered by domain then id.
 pub fn catalog() -> Vec<FormulaSpec> {
-    let mut specs = Vec::new();
-    specs.extend(num::specs());
-    specs.extend(time::specs());
-    specs.extend(frames::specs());
-    specs.extend(orbit::specs());
-    specs.extend(access::specs());
-    specs.extend(sensor::specs());
-    specs.extend(stats::specs());
-    specs
+    let __trace = stkcraft_trace::begin("mathlib::formulas::mod::catalog", || stkcraft_trace::json!({}));
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| {
+        let mut specs = Vec::new();
+        specs.extend(num::specs());
+        specs.extend(time::specs());
+        specs.extend(frames::specs());
+        specs.extend(orbit::specs());
+        specs.extend(access::specs());
+        specs.extend(sensor::specs());
+        specs.extend(stats::specs());
+        specs
+    })();
+    stkcraft_trace::finish(__trace, || {
+        let value = &__result;
+        stkcraft_trace::json!({"count":value.len()})
+    });
+    __result
 }
 
 /// The public catalog as a validated [`Registry`].
 pub fn registry() -> Result<Registry, SpecError> {
-    Registry::with_specs(catalog())
+    let __trace = stkcraft_trace::begin("mathlib::formulas::mod::registry", || stkcraft_trace::json!({}));
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| Registry::with_specs(catalog()))();
+    stkcraft_trace::finish(__trace, || {
+        let value = &__result;
+        match value {
+            Ok(v) => stkcraft_trace::json!({"status":"ok","count":v.len()}),
+            Err(e) => stkcraft_trace::json!({"status":"error","kind":format!("{:?}",std::mem::discriminant(e))}),
+        }
+    });
+    __result
 }
 
 /// Number of public entries in the formula catalog.
@@ -88,7 +119,14 @@ pub const CAPACITY_DOMAINS: [Domain; 7] = [Domain::Num, Domain::Time, Domain::Fr
 
 /// Proof status helper used by tests: derived geometry entries are not formalized.
 pub(crate) fn not_formalizable() -> ProofStatus {
-    ProofStatus::NotFormalizable
+    let __trace = stkcraft_trace::begin("mathlib::formulas::mod::not_formalizable", || stkcraft_trace::json!({}));
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| ProofStatus::NotFormalizable)();
+    stkcraft_trace::finish(__trace, || {
+        let value = &__result;
+        stkcraft_trace::json!({"proof_status":format!("{:?}",value)})
+    });
+    __result
 }
 
 #[cfg(test)]
@@ -97,41 +135,66 @@ mod tests {
 
     #[test]
     fn catalog_is_populated_and_public() {
-        let specs = catalog();
-        assert_eq!(specs.len(), catalog_len());
-        assert!((10..=20).contains(&specs.len()), "catalog must have 10-20 entries");
-        for spec in &specs {
-            assert_eq!(spec.status, Status::Public, "{}", spec.id);
-        }
+        let __trace = stkcraft_trace::begin("crates::mathlib::src::formulas::mod::catalog_is_populated_and_public", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let specs = catalog();
+            assert_eq!(specs.len(), catalog_len());
+            assert!((10..=20).contains(&specs.len()), "catalog must have 10-20 entries");
+            for spec in &specs {
+                assert_eq!(spec.status, Status::Public, "{}", spec.id);
+            }
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
     }
 
     #[test]
     fn catalog_registers_and_validates() {
-        let registry = registry().unwrap();
-        assert_eq!(registry.validate(), Ok(()));
-        assert_eq!(registry.len(), catalog_len());
-        let domains = registry.domains();
-        for domain in CAPACITY_DOMAINS {
-            assert!(domains.contains(&domain), "missing domain {domain}");
-        }
+        let __trace = stkcraft_trace::begin("crates::mathlib::src::formulas::mod::catalog_registers_and_validates", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let registry = registry().unwrap();
+            assert_eq!(registry.validate(), Ok(()));
+            assert_eq!(registry.len(), catalog_len());
+            let domains = registry.domains();
+            for domain in CAPACITY_DOMAINS {
+                assert!(domains.contains(&domain), "missing domain {domain}");
+            }
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
     }
 
     #[test]
     fn catalog_ids_are_unique_and_valid() {
-        let registry = registry().unwrap();
-        let mut seen = std::collections::BTreeSet::new();
-        for spec in registry.iter() {
-            assert!(seen.insert(spec.id.clone()), "duplicate id {}", spec.id);
-            assert_eq!(crate::registry::validate_id(&spec.id).unwrap(), spec.domain);
-        }
+        let __trace = stkcraft_trace::begin("crates::mathlib::src::formulas::mod::catalog_ids_are_unique_and_valid", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let registry = registry().unwrap();
+            let mut seen = std::collections::BTreeSet::new();
+            for spec in registry.iter() {
+                assert!(seen.insert(spec.id.clone()), "duplicate id {}", spec.id);
+                assert_eq!(crate::registry::validate_id(&spec.id).unwrap(), spec.domain);
+            }
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
     }
 
     #[test]
     fn public_entries_cite_sources_and_users() {
-        for spec in catalog() {
-            assert!(!spec.source.citation.trim().is_empty(), "{} has no source", spec.id);
-            assert!(!spec.tests.is_empty(), "{} has no test", spec.id);
-            assert!(!spec.used_by.is_empty(), "{} has no used_by", spec.id);
-        }
+        let __trace =
+            stkcraft_trace::begin("crates::mathlib::src::formulas::mod::public_entries_cite_sources_and_users", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            for spec in catalog() {
+                assert!(!spec.source.citation.trim().is_empty(), "{} has no source", spec.id);
+                assert!(!spec.tests.is_empty(), "{} has no test", spec.id);
+                assert!(!spec.used_by.is_empty(), "{} has no used_by", spec.id);
+            }
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
     }
 }

@@ -13,6 +13,7 @@ name = "xtask"
 path = "src/main.rs"
 
 [dependencies]
+stkcraft-trace.workspace = true
 anyhow.workspace = true
 stkcraft-ai.workspace = true
 chrono.workspace = true

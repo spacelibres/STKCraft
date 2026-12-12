@@ -30,3 +30,19 @@ pub enum FormatError {
     #[error("element {path}: {message}")]
     Xml { path: String, message: String },
 }
+
+impl FormatError {
+    /// Stable category without serializing message text or user-provided paths.
+    pub(crate) fn diagnostic_kind(&self) -> &'static str {
+        match self {
+            Self::Parse { .. } => "parse",
+            Self::TooLarge => "too_large",
+            Self::Missing(_) | Self::MissingKey { .. } => "missing",
+            Self::DuplicateKey { .. } => "duplicate_key",
+            Self::BadValue { .. } => "bad_value",
+            Self::Limit(_) => "limit",
+            Self::Unsupported(_) => "unsupported",
+            Self::Xml { .. } => "xml",
+        }
+    }
+}

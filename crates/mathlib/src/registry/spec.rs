@@ -43,7 +43,9 @@ impl Domain {
 
     /// Map the first id segment to a domain. `astro` is the historical alias of `orbit`.
     pub fn from_prefix(prefix: &str) -> Option<Self> {
-        match prefix {
+        let __trace = stkcraft_trace::begin("mathlib::spec::Domain::from_prefix", || stkcraft_trace::json!({"prefix_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| match prefix {
             "num" => Some(Domain::Num),
             "time" => Some(Domain::Time),
             "frames" => Some(Domain::Frames),
@@ -53,13 +55,19 @@ impl Domain {
             "coverage" => Some(Domain::Coverage),
             "stats" => Some(Domain::Stats),
             _ => None,
-        }
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"domain":__result.map(|v|format!("{:?}",v))}));
+        __result
     }
 }
 
 impl std::fmt::Display for Domain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
+        let __trace = stkcraft_trace::begin("mathlib::spec::Domain::fmt", || stkcraft_trace::json!({"domain":self.as_str()}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| f.write_str(self.as_str()))();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"status":if __result.is_ok(){"ok"}else{"error"}}));
+        __result
     }
 }
 
@@ -122,22 +130,61 @@ pub struct Source {
 
 impl Source {
     pub fn new(kind: SourceKind, citation: impl Into<String>) -> Self {
-        Self { kind, citation: citation.into(), doi: None, url: None }
+        let __trace =
+            stkcraft_trace::begin("mathlib::spec::Source::new", || stkcraft_trace::json!({"inputs_redacted":true,"kind":format!("{:?}",kind)}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { kind, citation: citation.into(), doi: None, url: None })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"kind":format!("{:?}",__result.kind),"citation_present":!__result.citation.is_empty(),"doi_present":__result.doi.is_some(),"url_present":__result.url.is_some()}),
+        );
+        __result
     }
 
     pub fn with_doi(mut self, doi: impl Into<String>) -> Self {
-        self.doi = Some(doi.into());
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::Source::with_doi",
+            || stkcraft_trace::json!({"kind":format!("{:?}",self.kind),"citation_present":!self.citation.is_empty(),"doi_present":self.doi.is_some(),"url_present":self.url.is_some()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.doi = Some(doi.into());
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"kind":format!("{:?}",__result.kind),"citation_present":!__result.citation.is_empty(),"doi_present":__result.doi.is_some(),"url_present":__result.url.is_some()}),
+        );
+        __result
     }
 
     pub fn with_url(mut self, url: impl Into<String>) -> Self {
-        self.url = Some(url.into());
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::Source::with_url",
+            || stkcraft_trace::json!({"kind":format!("{:?}",self.kind),"citation_present":!self.citation.is_empty(),"doi_present":self.doi.is_some(),"url_present":self.url.is_some()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.url = Some(url.into());
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"kind":format!("{:?}",__result.kind),"citation_present":!__result.citation.is_empty(),"doi_present":__result.doi.is_some(),"url_present":__result.url.is_some()}),
+        );
+        __result
     }
 
     /// A source counts as present only when the citation has non-whitespace text.
     pub fn is_present(&self) -> bool {
-        !self.citation.trim().is_empty()
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::Source::is_present",
+            || stkcraft_trace::json!({"kind":format!("{:?}",self.kind),"citation_present":!self.citation.is_empty(),"doi_present":self.doi.is_some(),"url_present":self.url.is_some()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| !self.citation.trim().is_empty())();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"result":__result}));
+        __result
     }
 }
 
@@ -152,7 +199,11 @@ pub struct Quantity {
 
 impl Quantity {
     pub fn new(name: impl Into<String>, unit: impl Into<String>, description: impl Into<String>) -> Self {
-        Self { name: name.into(), unit: unit.into(), description: description.into() }
+        let __trace = stkcraft_trace::begin("mathlib::spec::Quantity::new", || stkcraft_trace::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { name: name.into(), unit: unit.into(), description: description.into() })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"content_redacted":true}));
+        __result
     }
 }
 
@@ -168,7 +219,11 @@ pub struct Implementation {
 impl Implementation {
     /// Implementation inside `stkcraft-mathlib` (the normal case).
     pub fn new(module: impl Into<String>, item: impl Into<String>) -> Self {
-        Self { crate_name: "stkcraft-mathlib".to_string(), module: module.into(), item: item.into() }
+        let __trace = stkcraft_trace::begin("mathlib::spec::Implementation::new", || stkcraft_trace::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { crate_name: "stkcraft-mathlib".to_string(), module: module.into(), item: item.into() })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"content_redacted":true}));
+        __result
     }
 }
 
@@ -184,12 +239,32 @@ pub struct TestVector {
 
 impl TestVector {
     pub fn new(id: impl Into<String>, kind: TestKind) -> Self {
-        Self { id: id.into(), kind, tolerance: None }
+        let __trace =
+            stkcraft_trace::begin("mathlib::spec::TestVector::new", || stkcraft_trace::json!({"inputs_redacted":true,"kind":format!("{:?}",kind)}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { id: id.into(), kind, tolerance: None })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"kind":format!("{:?}",__result.kind),"tolerance_present":__result.tolerance.is_some()}),
+        );
+        __result
     }
 
     pub fn with_tolerance(mut self, tolerance: impl Into<String>) -> Self {
-        self.tolerance = Some(tolerance.into());
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::TestVector::with_tolerance",
+            || stkcraft_trace::json!({"kind":format!("{:?}",self.kind),"tolerance_present":self.tolerance.is_some()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.tolerance = Some(tolerance.into());
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"kind":format!("{:?}",__result.kind),"tolerance_present":__result.tolerance.is_some()}),
+        );
+        __result
     }
 }
 
@@ -205,7 +280,11 @@ pub struct LeanRef {
 
 impl LeanRef {
     pub fn new(project: impl Into<String>, module: impl Into<String>, theorem: impl Into<String>, mathlib_rev: impl Into<String>) -> Self {
-        Self { project: project.into(), module: module.into(), theorem: theorem.into(), mathlib_rev: mathlib_rev.into() }
+        let __trace = stkcraft_trace::begin("mathlib::spec::LeanRef::new", || stkcraft_trace::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { project: project.into(), module: module.into(), theorem: theorem.into(), mathlib_rev: mathlib_rev.into() })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"content_redacted":true}));
+        __result
     }
 }
 
@@ -235,7 +314,12 @@ pub struct FormulaSpec {
 impl FormulaSpec {
     /// New planned entry with an empty source/tests/used_by: the registry will reject it until filled.
     pub fn new(id: impl Into<String>, name: impl Into<String>, domain: Domain) -> Self {
-        Self {
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::new",
+            || stkcraft_trace::json!({"inputs_redacted":true,"domain":format!("{:?}",domain)}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self {
             id: id.into(),
             name: name.into(),
             domain,
@@ -252,12 +336,29 @@ impl FormulaSpec {
             lean: None,
             proof_status: ProofStatus::Unproved,
             schema_version: SCHEMA_VERSION,
-        }
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_status(mut self, status: Status) -> Self {
-        self.status = status;
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_status",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version,"new_status":format!("{:?}",status)}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.status = status;
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_symbols<I, S>(mut self, symbols: I) -> Self
@@ -265,18 +366,54 @@ impl FormulaSpec {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.symbols = symbols.into_iter().map(Into::into).collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_symbols",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.symbols = symbols.into_iter().map(Into::into).collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_latex(mut self, latex: impl Into<String>) -> Self {
-        self.latex = latex.into();
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_latex",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.latex = latex.into();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_source(mut self, source: Source) -> Self {
-        self.source = source;
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_source",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.source = source;
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_assumptions<I, S>(mut self, assumptions: I) -> Self
@@ -284,37 +421,97 @@ impl FormulaSpec {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.assumptions = assumptions.into_iter().map(Into::into).collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_assumptions",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.assumptions = assumptions.into_iter().map(Into::into).collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_inputs<I>(mut self, inputs: I) -> Self
     where
         I: IntoIterator<Item = Quantity>,
     {
-        self.inputs = inputs.into_iter().collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_inputs",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.inputs = inputs.into_iter().collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_outputs<I>(mut self, outputs: I) -> Self
     where
         I: IntoIterator<Item = Quantity>,
     {
-        self.outputs = outputs.into_iter().collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_outputs",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.outputs = outputs.into_iter().collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_implementation(mut self, implementation: Implementation) -> Self {
-        self.implementation = implementation;
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_implementation",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.implementation = implementation;
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_tests<I>(mut self, tests: I) -> Self
     where
         I: IntoIterator<Item = TestVector>,
     {
-        self.tests = tests.into_iter().collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_tests",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.tests = tests.into_iter().collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_used_by<I, S>(mut self, used_by: I) -> Self
@@ -322,17 +519,53 @@ impl FormulaSpec {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.used_by = used_by.into_iter().map(Into::into).collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_used_by",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.used_by = used_by.into_iter().map(Into::into).collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_lean(mut self, lean: LeanRef) -> Self {
-        self.lean = Some(lean);
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_lean",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.lean = Some(lean);
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 
     pub fn with_proof_status(mut self, proof_status: ProofStatus) -> Self {
-        self.proof_status = proof_status;
-        self
+        let __trace = stkcraft_trace::begin(
+            "mathlib::spec::FormulaSpec::with_proof_status",
+            || stkcraft_trace::json!({"domain":format!("{:?}",self.domain),"status":format!("{:?}",self.status),"symbols":self.symbols.len(),"inputs":self.inputs.len(),"outputs":self.outputs.len(),"tests":self.tests.len(),"used_by":self.used_by.len(),"lean_present":self.lean.is_some(),"proof_status":format!("{:?}",self.proof_status),"schema_version":self.schema_version,"new_proof_status":format!("{:?}",proof_status)}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.proof_status = proof_status;
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || stkcraft_trace::json!({"domain":format!("{:?}",__result.domain),"status":format!("{:?}",__result.status),"symbols":__result.symbols.len(),"inputs":__result.inputs.len(),"outputs":__result.outputs.len(),"tests":__result.tests.len(),"used_by":__result.used_by.len(),"lean_present":__result.lean.is_some(),"proof_status":format!("{:?}",__result.proof_status),"schema_version":__result.schema_version}),
+        );
+        __result
     }
 }

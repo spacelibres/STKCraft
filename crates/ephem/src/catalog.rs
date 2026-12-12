@@ -17,28 +17,72 @@ pub struct BodySpec {
 
 impl BodySpec {
     pub fn is_planet(&self) -> bool {
-        matches!(self.id, "mercury" | "venus" | "earth" | "mars" | "jupiter" | "saturn" | "uranus" | "neptune")
+        let __trace = stkcraft_trace::begin("ephem::catalog::is_planet", || serde_json::json!({"body":self.id}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| matches!(self.id, "mercury" | "venus" | "earth" | "mars" | "jupiter" | "saturn" | "uranus" | "neptune"))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"result":value})
+        });
+        __result
     }
 
     pub fn is_dwarf_planet(&self) -> bool {
-        self.id == "pluto"
+        let __trace = stkcraft_trace::begin("ephem::catalog::is_dwarf_planet", || serde_json::json!({"body":self.id}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| self.id == "pluto")();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"result":value})
+        });
+        __result
     }
 
     pub fn is_solar_system_body(&self) -> bool {
-        self.is_planet() || self.is_dwarf_planet()
+        let __trace = stkcraft_trace::begin("ephem::catalog::is_solar_system_body", || serde_json::json!({"body":self.id}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| self.is_planet() || self.is_dwarf_planet())();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"result":value})
+        });
+        __result
     }
 
     pub fn is_satellite(&self) -> bool {
-        self.parent.is_some() && !self.is_solar_system_body()
+        let __trace = stkcraft_trace::begin("ephem::catalog::is_satellite", || serde_json::json!({"body":self.id,"parent":self.parent}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| self.parent.is_some() && !self.is_solar_system_body())();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"result":value})
+        });
+        __result
     }
 
     pub fn ephemeris_status(&self) -> &'static str {
-        if self.body_id().is_some_and(|body| body.ephem_body().is_some()) { "analytic" } else { "unavailable" }
+        let __trace = stkcraft_trace::begin("ephem::catalog::ephemeris_status", || serde_json::json!({"body":self.id}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            if self.body_id().is_some_and(|body| body.ephem_body().is_some()) { "analytic" } else { "unavailable" }
+        })();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"status":value})
+        });
+        __result
     }
 
     /// The strongly typed 32-body hierarchy entry, when this catalogue row is one of its members.
     pub fn body_id(&self) -> Option<BodyId> {
-        BodyId::parse(self.name)
+        let __trace = stkcraft_trace::begin("ephem::catalog::body_id", || serde_json::json!({"body":self.id}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| BodyId::parse(self.name))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"body":value.map(|v|v.name())})
+        });
+        __result
     }
 }
 
@@ -217,34 +261,92 @@ impl BodyCatalog {
     }
 
     pub fn get(id: &str) -> Option<&'static BodySpec> {
-        BODIES.iter().find(|body| body.id == id)
+        let __trace = stkcraft_trace::begin("ephem::catalog::get", || serde_json::json!({"id_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| BODIES.iter().find(|body| body.id == id))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            match value {
+                Some(v) => serde_json::json!({"present":true,"body":v.id,"parent":v.parent,"naif_id":v.naif_id,"radius_km":v.radius_km}),
+                None => serde_json::json!({"present":false}),
+            }
+        });
+        __result
     }
 
     pub fn by_name(name: &str) -> Option<&'static BodySpec> {
-        BODIES.iter().find(|body| body.name == name)
+        let __trace = stkcraft_trace::begin("ephem::catalog::by_name", || serde_json::json!({"name_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| BODIES.iter().find(|body| body.name == name))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            match value {
+                Some(v) => serde_json::json!({"present":true,"body":v.id,"parent":v.parent,"naif_id":v.naif_id,"radius_km":v.radius_km}),
+                None => serde_json::json!({"present":false}),
+            }
+        });
+        __result
     }
 
     pub fn planets() -> impl Iterator<Item = &'static BodySpec> {
-        BODIES.iter().filter(|body| body.is_planet())
+        let __trace = stkcraft_trace::begin("ephem::catalog::planets", || serde_json::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| BODIES.iter().filter(|body| body.is_planet()))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"iterator":"deferred","size_hint":value.size_hint()})
+        });
+        __result
     }
 
     pub fn dwarf_planets() -> impl Iterator<Item = &'static BodySpec> {
-        BODIES.iter().filter(|body| body.is_dwarf_planet())
+        let __trace = stkcraft_trace::begin("ephem::catalog::dwarf_planets", || serde_json::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| BODIES.iter().filter(|body| body.is_dwarf_planet()))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"iterator":"deferred","size_hint":value.size_hint()})
+        });
+        __result
     }
 
     pub fn satellites() -> impl Iterator<Item = &'static BodySpec> {
-        BODIES.iter().filter(|body| body.is_satellite())
+        let __trace = stkcraft_trace::begin("ephem::catalog::satellites", || serde_json::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| BODIES.iter().filter(|body| body.is_satellite()))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"iterator":"deferred","size_hint":value.size_hint()})
+        });
+        __result
     }
 
     pub fn children(parent: &str) -> impl Iterator<Item = &'static BodySpec> {
-        BODIES.iter().filter(move |body| body.parent == Some(parent))
+        let __trace = stkcraft_trace::begin("ephem::catalog::children", || serde_json::json!({"parent_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| BODIES.iter().filter(move |body| body.parent == Some(parent)))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            serde_json::json!({"iterator":"deferred","size_hint":value.size_hint()})
+        });
+        __result
     }
 }
 
 impl BodyId {
     /// Look up the 164-row catalogue row for one of the 32 strongly typed hierarchy bodies.
     pub fn catalog_body(self) -> Option<&'static BodySpec> {
-        BodyCatalog::get(self.name().to_ascii_lowercase().as_str())
+        let __trace = stkcraft_trace::begin("ephem::catalog::catalog_body", || serde_json::json!({"body":self.name()}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| BodyCatalog::get(self.name().to_ascii_lowercase().as_str()))();
+        stkcraft_trace::finish(__trace, || {
+            let value = &__result;
+            match value {
+                Some(v) => serde_json::json!({"present":true,"body":v.id,"parent":v.parent,"naif_id":v.naif_id,"radius_km":v.radius_km}),
+                None => serde_json::json!({"present":false}),
+            }
+        });
+        __result
     }
 }
 
@@ -254,47 +356,67 @@ mod tests {
 
     #[test]
     fn catalog_hosts_and_quality_match_physical_hierarchy() {
-        assert_eq!(BodyCatalog::get("earth").unwrap().parent, Some("sun"));
-        assert_eq!(BodyCatalog::get("pluto").unwrap().parent, Some("sun"));
-        assert_eq!(BodyCatalog::get("pluto").unwrap().ephemeris_status(), "unavailable");
+        let __trace =
+            stkcraft_trace::begin("crates::ephem::src::catalog::catalog_hosts_and_quality_match_physical_hierarchy", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            assert_eq!(BodyCatalog::get("earth").unwrap().parent, Some("sun"));
+            assert_eq!(BodyCatalog::get("pluto").unwrap().parent, Some("sun"));
+            assert_eq!(BodyCatalog::get("pluto").unwrap().ephemeris_status(), "unavailable");
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
     }
 
     #[test]
     fn catalogue_count_hierarchy_and_ids_are_consistent() {
-        assert_eq!(BODIES.len(), 164);
-        let mut ids: Vec<&str> = BODIES.iter().map(|body| body.id).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        assert_eq!(ids.len(), BODIES.len(), "catalogue ids must be unique");
-        assert_eq!(BodyCatalog::planets().count(), 8);
-        assert_eq!(BodyCatalog::dwarf_planets().count(), 1);
-        assert_eq!(BodyCatalog::satellites().count(), 154);
-        assert!(BodyCatalog::get("earth").is_some());
-        assert!(BodyCatalog::get("jupiter").is_some());
-        assert!(BodyCatalog::get("titan").is_some());
-        assert_eq!(BodyCatalog::get("titan").and_then(BodySpec::body_id), Some(BodyId::Titan));
-        assert!(BodyCatalog::get("phoebe").and_then(BodySpec::body_id).is_none(), "Phoebe is not one of the 32 typed bodies");
-        assert_eq!(BodyCatalog::get("mars").and_then(BodySpec::body_id), Some(BodyId::Mars));
-        assert_eq!(BodyId::Moon.catalog_body().map(|body| body.id), Some("moon"));
-        assert_eq!(BodyCatalog::children("saturn").count(), 53);
-        assert_eq!(BodyId::ALL.len(), 32);
-        for id in BodyId::ALL {
-            let entry = id.catalog_body().unwrap_or_else(|| panic!("missing catalog row for {id:?}"));
-            assert_eq!(entry.body_id(), Some(id));
-        }
-        assert!(BodyCatalog::get("phoebe").is_some());
+        let __trace =
+            stkcraft_trace::begin("crates::ephem::src::catalog::catalogue_count_hierarchy_and_ids_are_consistent", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            assert_eq!(BODIES.len(), 164);
+            let mut ids: Vec<&str> = BODIES.iter().map(|body| body.id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), BODIES.len(), "catalogue ids must be unique");
+            assert_eq!(BodyCatalog::planets().count(), 8);
+            assert_eq!(BodyCatalog::dwarf_planets().count(), 1);
+            assert_eq!(BodyCatalog::satellites().count(), 154);
+            assert!(BodyCatalog::get("earth").is_some());
+            assert!(BodyCatalog::get("jupiter").is_some());
+            assert!(BodyCatalog::get("titan").is_some());
+            assert_eq!(BodyCatalog::get("titan").and_then(BodySpec::body_id), Some(BodyId::Titan));
+            assert!(BodyCatalog::get("phoebe").and_then(BodySpec::body_id).is_none(), "Phoebe is not one of the 32 typed bodies");
+            assert_eq!(BodyCatalog::get("mars").and_then(BodySpec::body_id), Some(BodyId::Mars));
+            assert_eq!(BodyId::Moon.catalog_body().map(|body| body.id), Some("moon"));
+            assert_eq!(BodyCatalog::children("saturn").count(), 53);
+            assert_eq!(BodyId::ALL.len(), 32);
+            for id in BodyId::ALL {
+                let entry = id.catalog_body().unwrap_or_else(|| panic!("missing catalog row for {id:?}"));
+                assert_eq!(entry.body_id(), Some(id));
+            }
+            assert!(BodyCatalog::get("phoebe").is_some());
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
     }
 
     #[test]
     fn physical_fields_are_present_for_every_row() {
-        for body in BODIES {
-            assert!(!body.id.is_empty());
-            assert!(!body.name.is_empty());
-            assert!(body.naif_id > 0, "{} has no NAIF id", body.id);
-            assert!(body.radius_km.is_finite() && body.radius_km > 0.0, "{} has no radius", body.id);
-            if let Some(parent) = body.parent {
-                assert!(BodyCatalog::get(parent).is_some(), "{} parent {parent} missing", body.id);
+        let __trace = stkcraft_trace::begin("crates::ephem::src::catalog::physical_fields_are_present_for_every_row", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            for body in BODIES {
+                assert!(!body.id.is_empty());
+                assert!(!body.name.is_empty());
+                assert!(body.naif_id > 0, "{} has no NAIF id", body.id);
+                assert!(body.radius_km.is_finite() && body.radius_km > 0.0, "{} has no radius", body.id);
+                if let Some(parent) = body.parent {
+                    assert!(BodyCatalog::get(parent).is_some(), "{} parent {parent} missing", body.id);
+                }
             }
-        }
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
     }
 }

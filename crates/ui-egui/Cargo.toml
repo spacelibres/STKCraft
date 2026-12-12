@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+stkcraft-trace.workspace = true
 stkcraft-math.workspace = true
 stkcraft-ephem.workspace = true
 stkcraft-time.workspace = true
@@ -22,6 +23,7 @@ image.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+craft-font-catalog.workspace = true
 rfd.workspace = true
 ttf-parser = "0.25"
 

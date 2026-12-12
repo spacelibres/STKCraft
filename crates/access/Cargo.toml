@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+stkcraft-trace.workspace = true
+serde_json.workspace = true
 stkcraft-math.workspace = true
 stkcraft-time.workspace = true
 stkcraft-frames.workspace = true

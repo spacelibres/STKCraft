@@ -43,17 +43,39 @@ pub struct Property {
 
 impl Property {
     pub fn new(key: impl Into<String>, value_type: impl Into<String>, description: impl Into<String>) -> Self {
-        Self { key: key.into(), value_type: value_type.into(), unit: None, required: false, description: description.into() }
+        let __trace = stkcraft_trace::begin("knowledge::model::Property::new", || serde_json::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { key: key.into(), value_type: value_type.into(), unit: None, required: false, description: description.into() })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"required":__result.required,"unit_present":__result.unit.is_some()}));
+        __result
     }
 
     pub fn with_unit(mut self, unit: impl Into<String>) -> Self {
-        self.unit = Some(unit.into());
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::Property::with_unit",
+            || serde_json::json!({"required":self.required,"unit_present":self.unit.is_some()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.unit = Some(unit.into());
+            self
+        })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"required":__result.required,"unit_present":__result.unit.is_some()}));
+        __result
     }
 
     pub fn required(mut self) -> Self {
-        self.required = true;
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::Property::required",
+            || serde_json::json!({"required":self.required,"unit_present":self.unit.is_some()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.required = true;
+            self
+        })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"required":__result.required,"unit_present":__result.unit.is_some()}));
+        __result
     }
 }
 
@@ -72,7 +94,11 @@ impl Constraint {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Self { kind: kind.into(), fields: fields.into_iter().map(Into::into).collect(), description: description.into() }
+        let __trace = stkcraft_trace::begin("knowledge::model::Constraint::new", || serde_json::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { kind: kind.into(), fields: fields.into_iter().map(Into::into).collect(), description: description.into() })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"field_count":__result.fields.len()}));
+        __result
     }
 }
 
@@ -86,7 +112,11 @@ pub struct FormulaRef {
 
 impl FormulaRef {
     pub fn new(id: impl Into<String>, role: impl Into<String>) -> Self {
-        Self { id: id.into(), role: role.into() }
+        let __trace = stkcraft_trace::begin("knowledge::model::FormulaRef::new", || serde_json::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { id: id.into(), role: role.into() })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"content_redacted":true}));
+        __result
     }
 }
 
@@ -102,7 +132,11 @@ pub struct DocRef {
 
 impl DocRef {
     pub fn new(title: impl Into<String>, path: impl Into<String>) -> Self {
-        Self { title: title.into(), path: path.into(), anchor: None }
+        let __trace = stkcraft_trace::begin("knowledge::model::DocRef::new", || serde_json::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { title: title.into(), path: path.into(), anchor: None })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"anchor_present":__result.anchor.is_some(),"path_redacted":true}));
+        __result
     }
 }
 
@@ -122,7 +156,12 @@ pub struct ObjectDefinition {
 
 impl ObjectDefinition {
     pub fn new(object_type: impl Into<String>, display_name: impl Into<String>, status: ObjectStatus) -> Self {
-        Self {
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::ObjectDefinition::new",
+            || serde_json::json!({"status":format!("{:?}",status),"text_redacted":true}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self {
             object_type: object_type.into(),
             display_name: display_name.into(),
             status,
@@ -131,7 +170,12 @@ impl ObjectDefinition {
             constraints: Vec::new(),
             formulas: Vec::new(),
             docs: Vec::new(),
-        }
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"status":format!("{:?}",__result.status),"parents":__result.parent_types.len(),"properties":__result.properties.len(),"constraints":__result.constraints.len(),"formulas":__result.formulas.len(),"docs":__result.docs.len()}),
+        );
+        __result
     }
 
     pub fn with_parents<I, S>(mut self, parents: I) -> Self
@@ -139,40 +183,100 @@ impl ObjectDefinition {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.parent_types = parents.into_iter().map(Into::into).collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::ObjectDefinition::with_parents",
+            || serde_json::json!({"status":format!("{:?}",self.status),"parents":self.parent_types.len(),"properties":self.properties.len(),"constraints":self.constraints.len(),"formulas":self.formulas.len(),"docs":self.docs.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.parent_types = parents.into_iter().map(Into::into).collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"status":format!("{:?}",__result.status),"parents":__result.parent_types.len(),"properties":__result.properties.len(),"constraints":__result.constraints.len(),"formulas":__result.formulas.len(),"docs":__result.docs.len()}),
+        );
+        __result
     }
 
     pub fn with_properties<I>(mut self, properties: I) -> Self
     where
         I: IntoIterator<Item = Property>,
     {
-        self.properties = properties.into_iter().collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::ObjectDefinition::with_properties",
+            || serde_json::json!({"status":format!("{:?}",self.status),"parents":self.parent_types.len(),"properties":self.properties.len(),"constraints":self.constraints.len(),"formulas":self.formulas.len(),"docs":self.docs.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.properties = properties.into_iter().collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"status":format!("{:?}",__result.status),"parents":__result.parent_types.len(),"properties":__result.properties.len(),"constraints":__result.constraints.len(),"formulas":__result.formulas.len(),"docs":__result.docs.len()}),
+        );
+        __result
     }
 
     pub fn with_constraints<I>(mut self, constraints: I) -> Self
     where
         I: IntoIterator<Item = Constraint>,
     {
-        self.constraints = constraints.into_iter().collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::ObjectDefinition::with_constraints",
+            || serde_json::json!({"status":format!("{:?}",self.status),"parents":self.parent_types.len(),"properties":self.properties.len(),"constraints":self.constraints.len(),"formulas":self.formulas.len(),"docs":self.docs.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.constraints = constraints.into_iter().collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"status":format!("{:?}",__result.status),"parents":__result.parent_types.len(),"properties":__result.properties.len(),"constraints":__result.constraints.len(),"formulas":__result.formulas.len(),"docs":__result.docs.len()}),
+        );
+        __result
     }
 
     pub fn with_formulas<I>(mut self, formulas: I) -> Self
     where
         I: IntoIterator<Item = FormulaRef>,
     {
-        self.formulas = formulas.into_iter().collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::ObjectDefinition::with_formulas",
+            || serde_json::json!({"status":format!("{:?}",self.status),"parents":self.parent_types.len(),"properties":self.properties.len(),"constraints":self.constraints.len(),"formulas":self.formulas.len(),"docs":self.docs.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.formulas = formulas.into_iter().collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"status":format!("{:?}",__result.status),"parents":__result.parent_types.len(),"properties":__result.properties.len(),"constraints":__result.constraints.len(),"formulas":__result.formulas.len(),"docs":__result.docs.len()}),
+        );
+        __result
     }
 
     pub fn with_docs<I>(mut self, docs: I) -> Self
     where
         I: IntoIterator<Item = DocRef>,
     {
-        self.docs = docs.into_iter().collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::ObjectDefinition::with_docs",
+            || serde_json::json!({"status":format!("{:?}",self.status),"parents":self.parent_types.len(),"properties":self.properties.len(),"constraints":self.constraints.len(),"formulas":self.formulas.len(),"docs":self.docs.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.docs = docs.into_iter().collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"status":format!("{:?}",__result.status),"parents":__result.parent_types.len(),"properties":__result.properties.len(),"constraints":__result.constraints.len(),"formulas":__result.formulas.len(),"docs":__result.docs.len()}),
+        );
+        __result
     }
 }
 
@@ -190,12 +294,38 @@ pub struct CommandInfo {
 
 impl CommandInfo {
     pub fn new(id: impl Into<String>, label: impl Into<String>, namespace: impl Into<String>) -> Self {
-        Self { id: id.into(), label: label.into(), namespace: namespace.into(), read_only: true, applies_to: Vec::new(), required_params: Vec::new() }
+        let __trace = stkcraft_trace::begin("knowledge::model::CommandInfo::new", || serde_json::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self {
+            id: id.into(),
+            label: label.into(),
+            namespace: namespace.into(),
+            read_only: true,
+            applies_to: Vec::new(),
+            required_params: Vec::new(),
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"read_only":__result.read_only,"applies_to":__result.applies_to.len(),"required_params":__result.required_params.len()}),
+        );
+        __result
     }
 
     pub fn mutating(mut self) -> Self {
-        self.read_only = false;
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::CommandInfo::mutating",
+            || serde_json::json!({"read_only":self.read_only,"applies_to":self.applies_to.len(),"required_params":self.required_params.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.read_only = false;
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"read_only":__result.read_only,"applies_to":__result.applies_to.len(),"required_params":__result.required_params.len()}),
+        );
+        __result
     }
 
     pub fn with_applies_to<I, S>(mut self, objects: I) -> Self
@@ -203,8 +333,20 @@ impl CommandInfo {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.applies_to = objects.into_iter().map(Into::into).collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::CommandInfo::with_applies_to",
+            || serde_json::json!({"read_only":self.read_only,"applies_to":self.applies_to.len(),"required_params":self.required_params.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.applies_to = objects.into_iter().map(Into::into).collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"read_only":__result.read_only,"applies_to":__result.applies_to.len(),"required_params":__result.required_params.len()}),
+        );
+        __result
     }
 
     pub fn with_required_params<I, S>(mut self, params: I) -> Self
@@ -212,8 +354,20 @@ impl CommandInfo {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.required_params = params.into_iter().map(Into::into).collect();
-        self
+        let __trace = stkcraft_trace::begin(
+            "knowledge::model::CommandInfo::with_required_params",
+            || serde_json::json!({"read_only":self.read_only,"applies_to":self.applies_to.len(),"required_params":self.required_params.len()}),
+        );
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| {
+            self.required_params = params.into_iter().map(Into::into).collect();
+            self
+        })();
+        stkcraft_trace::finish(
+            __trace,
+            || serde_json::json!({"read_only":__result.read_only,"applies_to":__result.applies_to.len(),"required_params":__result.required_params.len()}),
+        );
+        __result
     }
 }
 
@@ -230,7 +384,11 @@ pub struct FormulaInfo {
 
 impl FormulaInfo {
     pub fn public(id: impl Into<String>, name: impl Into<String>, domain: impl Into<String>, source: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), domain: domain.into(), status: FormulaStatus::Public, source: source.into() }
+        let __trace = stkcraft_trace::begin("knowledge::model::FormulaInfo::public", || serde_json::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { id: id.into(), name: name.into(), domain: domain.into(), status: FormulaStatus::Public, source: source.into() })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"status":format!("{:?}",__result.status)}));
+        __result
     }
 }
 
@@ -245,7 +403,11 @@ pub struct DocEntry {
 
 impl DocEntry {
     pub fn new(title: impl Into<String>, path: impl Into<String>, summary: impl Into<String>) -> Self {
-        Self { title: title.into(), path: path.into(), summary: summary.into() }
+        let __trace = stkcraft_trace::begin("knowledge::model::DocEntry::new", || serde_json::json!({"inputs_redacted":true}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (|| Self { title: title.into(), path: path.into(), summary: summary.into() })();
+        stkcraft_trace::finish(__trace, || serde_json::json!({"content_redacted":true}));
+        __result
     }
 }
 

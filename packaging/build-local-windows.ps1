@@ -38,6 +38,40 @@ Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates/render/assets/textures')
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'assets/i18n') -File -Filter '*.tsv' | Copy-Item -Destination (Join-Path $ResourceRoot 'i18n') -Force
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'assets/shaders/universe.wgsl') -Destination (Join-Path $ResourceRoot 'shaders') -Force
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'assets/naif/kernels.tsv') -Destination (Join-Path $ResourceRoot 'naif') -Force
+$SourceFonts = Join-Path $RepoRoot 'assets/user/fonts'
+$LocalFonts = Join-Path $ResourceRoot 'user/fonts'
+if (Test-Path -LiteralPath $SourceFonts -PathType Container) {
+    New-Item -ItemType Directory -Path $LocalFonts -Force | Out-Null
+    foreach ($name in @('Inter-Regular.ttf', 'Inter-OFL.txt', 'NanumGothic-Regular.ttf', 'Nanum-OFL.txt')) {
+        $source = Join-Path $SourceFonts $name
+        $target = Join-Path $LocalFonts $name
+        if (Test-Path -LiteralPath $source -PathType Leaf) {
+            if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+                throw "The existing local font resource differs: $name"
+            }
+            Copy-Item -LiteralPath $source -Destination $target -Force
+        }
+    }
+}
+$CraftFonts = Join-Path $RepoRoot 'assets/user/fonts/library'
+$LocalCraftFonts = Join-Path $ResourceRoot 'user/fonts/library'
+if (Test-Path -LiteralPath $CraftFonts -PathType Container) {
+    $sourceRoot = [IO.Path]::GetFullPath($CraftFonts)
+    $destinationRoot = [IO.Path]::GetFullPath($LocalCraftFonts)
+    foreach ($font in Get-ChildItem -LiteralPath $sourceRoot -File -Recurse) {
+        if ($font.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Refusing linked font resource.' }
+        $relative = [IO.Path]::GetRelativePath($sourceRoot, $font.FullName)
+        $target = [IO.Path]::GetFullPath((Join-Path $destinationRoot $relative))
+        if (-not $target.StartsWith($destinationRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Font resource escaped its directory.'
+        }
+        if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-FileHash -LiteralPath $font.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+            throw "The existing local font resource differs: $relative"
+        }
+        New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($target)) -Force | Out-Null
+        Copy-Item -LiteralPath $font.FullName -Destination $target -Force
+    }
+}
 $Galaxy = Join-Path $RepoRoot 'assets/user/milky_way.png'
 $LocalGalaxy = Join-Path $ResourceRoot 'user/milky_way.png'
 if (Test-Path -LiteralPath $Galaxy -PathType Leaf) {
