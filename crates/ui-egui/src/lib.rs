@@ -941,6 +941,25 @@ pub struct SatelliteEditDraft {
     pub error: String,
 }
 
+fn satellite_edit_ready(draft: &SatelliteEditDraft) -> bool {
+    let __trace = stkcraft_trace::begin(
+        "ui::satellite_edit_ready",
+        || serde_json::json!({"use_tle":draft.use_tle,"use_spk":draft.use_spk,"tle1_present":!draft.tle1.trim().is_empty(),"tle2_present":!draft.tle2.trim().is_empty(),"spk_target_parses":draft.spk_target.trim().parse::<i32>().is_ok()}),
+    );
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| {
+        if draft.use_tle {
+            !draft.tle1.trim().is_empty() && !draft.tle2.trim().is_empty()
+        } else if draft.use_spk {
+            draft.spk_target.trim().parse::<i32>().is_ok()
+        } else {
+            true
+        }
+    })();
+    stkcraft_trace::finish(__trace, || serde_json::json!({"ready":__result}));
+    __result
+}
+
 impl SatelliteEditDraft {
     fn from_satellite(satellite: &stkcraft_scenario::Satellite) -> Self {
         let __trace = stkcraft_trace::begin(
@@ -4813,6 +4832,7 @@ impl StkApp {
             };
             let title = self.language.t("Edit satellite").to_string();
             let save_label = self.language.t("Save").to_string();
+            let ready = satellite_edit_ready(&draft);
             let cancel_label = self.language.t("Cancel").to_string();
             let mut save = false;
             let mut cancel = false;
@@ -4884,9 +4904,12 @@ impl StkApp {
                     if !draft.error.is_empty() {
                         ui.colored_label(Color32::from_rgb(235, 120, 120), &draft.error);
                     }
+                    if !ready {
+                        ui.colored_label(Color32::from_rgb(220, 175, 120), self.language.t("Required orbital fields are missing"));
+                    }
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button(save_label).clicked() {
+                        if ui.add_enabled(ready, egui::Button::new(save_label)).clicked() {
                             save = true;
                         }
                         if ui.button(cancel_label).clicked() {
@@ -8951,6 +8974,37 @@ Orbit determination reference text",
             assert_eq!(mars_satellite.depth, 0);
             let mars_facility = rows.iter().find(|row| row.name == "MARS-BASE").unwrap();
             assert_eq!(mars_facility.body, BodyId::Mars);
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn satellite_edit_requires_tle_or_spk_target() {
+        let __trace = stkcraft_trace::begin("crates::ui-egui::src::lib::satellite_edit_requires_tle_or_spk_target", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let mut draft = SatelliteEditDraft {
+                name: "SAT".into(),
+                tle1: String::new(),
+                tle2: String::new(),
+                propagator: Propagator::Sgp4,
+                body: BodyId::Earth,
+                elements: ElementDraft::default(),
+                spk_target: String::new(),
+                use_spk: false,
+                use_tle: true,
+                error: String::new(),
+            };
+            assert!(!satellite_edit_ready(&draft));
+            draft.tle1 = "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999".into();
+            draft.tle2 = "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345".into();
+            assert!(satellite_edit_ready(&draft));
+            draft.use_tle = false;
+            draft.use_spk = true;
+            assert!(!satellite_edit_ready(&draft));
+            draft.spk_target = "599".into();
+            assert!(satellite_edit_ready(&draft));
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result
