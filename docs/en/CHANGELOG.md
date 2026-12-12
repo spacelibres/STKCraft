@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.74] - 2026-12-12
+
+### Changes
+
+- When Solar System bodies are hidden because kernel and analytic coordinates cannot be combined, the reason now appears in the persistent status bar with truncation, instead of leaving an empty view or overlapping the scenario name.
+
+### Validation
+
+- Captured the 0.1.74 Solar System view and confirmed the status bar reports the hidden-body reason; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Hidden bodies are not silently substituted with analytic coordinates; the user must adjust kernel configuration.
+
 ## [0.1.73] - 2026-12-12
 
 ### Changes

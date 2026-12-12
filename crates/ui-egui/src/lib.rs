@@ -5190,6 +5190,11 @@ impl StkApp {
                 );
             }
             self.scene_notes = prioritized_scene_notes(self.language, &frame.notices, &frame.notes, &focus);
+            if self.view == View::SolarSystem
+                && let Some(note) = self.scene_notes.first()
+            {
+                self.status = note.clone();
+            }
             self.draw_status_window(ui.ctx());
             painter.text(
                 egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
@@ -7396,7 +7401,8 @@ impl StkApp {
             egui::Panel::bottom("status-bar").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let status = if self.status.trim().is_empty() { self.language.t("Status").to_string() } else { self.status.clone() };
-                    ui.label(status);
+                    let status_width = (ui.available_width() - 520.0).max(120.0);
+                    ui.add_sized(egui::vec2(status_width, 16.0), egui::Label::new(status).truncate());
                     if self.dirty {
                         ui.colored_label(Color32::from_rgb(220, 175, 120), self.language.t("Unsaved"));
                     }

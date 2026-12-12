@@ -2802,7 +2802,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stkcraft"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "anyhow",
  "clap",
@@ -2823,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-access"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde_json",
  "stkcraft-frames",
@@ -2836,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ai"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde_json",
  "stkcraft-ai-api",
@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ai-api"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde",
  "serde_json",
@@ -2859,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-astro"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde_json",
  "stkcraft-ephem",
@@ -2872,7 +2872,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-automation"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde",
  "serde_json",
@@ -2887,7 +2887,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-cli"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "anyhow",
  "clap",
@@ -2902,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-engine"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "chrono",
  "serde_json",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ephem"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde_json",
  "sha2",
@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-formats"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "chrono",
  "stkcraft-math",
@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-frames"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde_json",
  "stkcraft-math",
@@ -2960,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-knowledge"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde",
  "serde_json",
@@ -2971,7 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-math"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde_json",
  "stkcraft-trace",
@@ -2979,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-mathlib"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde",
  "serde_json",
@@ -2989,7 +2989,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-render"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "image",
  "js-sys",
@@ -3010,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-report"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "image",
  "stkcraft-access",
@@ -3024,7 +3024,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-scenario"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "craft-atomic",
  "serde",
@@ -3040,7 +3040,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-standards"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "pdf-extract",
  "serde_json",
@@ -3051,7 +3051,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-time"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "chrono",
  "serde",
@@ -3062,14 +3062,14 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-trace"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "stkcraft-ui-egui"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "craft-font-catalog",
  "eframe",
@@ -4214,7 +4214,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.73"
+version = "0.1.74"
 dependencies = [
  "anyhow",
  "chrono",
