@@ -1948,9 +1948,22 @@ pub fn spk_body_state(spk: &Spk, body: BodyId, origin: Origin, tai: TaiSeconds) 
 }
 /// Rotate a J2000 (SPK frame 1) state into ICRF using the frames crate. Velocity is a free
 /// vector under the same rotation; there is no origin translation.
-fn j2000_to_icrf(state: SpkState, _et: f64) -> Result<SpkState, SpiceError> {
-    // The J2000/ICRF frame bias is constant; no time conversion is needed.
-    let time = TaiSeconds(0.0);
+fn j2000_to_icrf(state: SpkState, et: f64) -> Result<SpkState, SpiceError> {
+    let input_km = state.position_km;
+    let result = j2000_to_icrf_untraced(state);
+    stkcraft_trace::function_result("ephem::j2000_to_icrf", || {
+        stkcraft_trace::json!({
+            "input": {"et_tdb_s": et, "position_km": [input_km.x, input_km.y, input_km.z], "frame": "J2000"},
+            "output": {"position_icrf_km": result.as_ref().ok().map(|s| [s.position_km.x, s.position_km.y, s.position_km.z])},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
+}
+
+fn j2000_to_icrf_untraced(state: SpkState) -> Result<SpkState, SpiceError> {
+    // The J2000/ICRF frame bias is constant, so any epoch gives the same rotation.
+    let time = stkcraft_time::Epoch::default();
     let eop = Eop::default();
     let rotate = |vector: Vec3| {
         stkcraft_frames::transform(Frame::J2000, Frame::Icrf, vector, time, &eop)
@@ -2050,7 +2063,7 @@ mod tests {
     }
 
     fn j2000_to_icrf(v: Vec3) -> Vec3 {
-        stkcraft_frames::transform(Frame::J2000, Frame::Icrf, v, TaiSeconds(0.0), &Eop::default()).unwrap_or(v)
+        stkcraft_frames::transform(Frame::J2000, Frame::Icrf, v, stkcraft_time::Epoch::default(), &Eop::default()).unwrap_or(v)
     }
 
     /// Build a two-dimensional SPK graph where every edge is a constant position at et=0.
@@ -2241,7 +2254,7 @@ mod tests {
         for et in [-10.0_f64, 0.0, 10.0] {
             let tau = et / 10.0;
             let velocity = Vec3::new((2.0 + 12.0 * tau) / 10.0, 0.4, -24.0 * tau / 10.0);
-            let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, velocity, TaiSeconds(0.0), &Eop::default()).unwrap();
+            let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, velocity, stkcraft_time::Epoch::default(), &Eop::default()).unwrap();
             let state = spk.state_at(10, 0, et).unwrap();
             assert!((state.velocity_km_s - expected).norm() < 1e-10, "et {et}: {:?}", state.velocity_km_s);
         }
@@ -2288,8 +2301,10 @@ mod tests {
         let spk = Spk::parse(build_spk_graph(&[(399, 301, 1000.0, 0.0, 0.0), (301, 0, 500.0, 0.0, 0.0)])).unwrap();
         assert_eq!(spk.segments().len(), 2);
         let direct = spk.state_between(399, 301, 0.0).unwrap();
-        let handle =
-            |value: f64| stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), TaiSeconds(0.0), &Eop::default()).unwrap();
+        let handle = |value: f64| {
+            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), stkcraft_time::Epoch::default(), &Eop::default())
+                .unwrap()
+        };
         assert!((direct.position_km - handle(1000.0)).norm() < 1e-9);
         let reverse = spk.state_between(301, 399, 0.0).unwrap();
         assert!((reverse.position_km - handle(-1000.0)).norm() < 1e-9);
@@ -2330,7 +2345,14 @@ mod tests {
         let tai = stkcraft_time::tai_from_tdb(TaiSeconds(J2000_TDB_OFFSET_SECONDS)).unwrap();
         let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, tai).unwrap();
         assert_eq!(state.origin, Origin::Ssb);
-        let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 2.0, 3.0), tai, &Eop::default()).unwrap();
+        let expected = stkcraft_frames::transform(
+            Frame::J2000,
+            Frame::Icrf,
+            Vec3::new(1.0, 2.0, 3.0),
+            stkcraft_time::Epoch::from_tai_seconds_f64(tai.0).unwrap(),
+            &Eop::default(),
+        )
+        .unwrap();
         assert!((state.position_icrf_km - expected).norm() < 1e-9);
         assert_eq!(state.body, BodyId::Earth);
         assert!((state.attitude_icrf_to_body.norm() - 1.0).abs() < 1e-12);
@@ -2381,8 +2403,10 @@ mod tests {
         let b = Spk::parse(build_spk_graph(&[(301, 0, 500.0, 0.0, 0.0)])).unwrap();
         let kernels = [&a, &b];
         let set = SpkSet::new(&kernels);
-        let handle =
-            |value: f64| stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), TaiSeconds(0.0), &Eop::default()).unwrap();
+        let handle = |value: f64| {
+            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(value, 0.0, 0.0), stkcraft_time::Epoch::default(), &Eop::default())
+                .unwrap()
+        };
         assert!((set.state_between(399, 301, 0.0).unwrap().position_km - handle(1000.0)).norm() < 1e-9);
         assert!((set.state_between(399, 0, 0.0).unwrap().position_km - handle(1500.0)).norm() < 1e-9);
         assert!((set.state_between(0, 399, 0.0).unwrap().position_km - handle(-1500.0)).norm() < 1e-9);
@@ -2447,7 +2471,9 @@ mod tests {
         put_i32(&mut j2000_bytes, RECORD_BYTES + 48, 1);
         let j2000 = Spk::parse(j2000_bytes).unwrap();
         let state = j2000.state_at(10, 0, 0.0).unwrap();
-        let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 4.0, 7.0), TaiSeconds(0.0), &Eop::default()).unwrap();
+        let expected =
+            stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 4.0, 7.0), stkcraft_time::Epoch::default(), &Eop::default())
+                .unwrap();
         assert_eq!(state.position_km, expected);
         assert_eq!(state.frame, 1);
 

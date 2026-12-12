@@ -461,14 +461,33 @@ fn iau_pole(body: BodyId) -> Option<IauPole> {
     })
 }
 fn body_fixed_rotation(body: BodyId, time: TaiSeconds) -> Result<Mat3, BodyError> {
+    let result = body_fixed_rotation_untraced(body, time);
+    stkcraft_trace::function_result("ephem::body_fixed_rotation", || {
+        stkcraft_trace::json!({
+            "input": {"body": format!("{body:?}"), "epoch_tai_s": time.0, "time_scale": "TAI"},
+            "output": {"rotation_icrf_to_body_fixed": result.as_ref().ok().map(|rotation| rotation.m)},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
+}
+
+fn body_fixed_rotation_untraced(body: BodyId, time: TaiSeconds) -> Result<Mat3, BodyError> {
     if body == BodyId::Earth {
+        // Rounded to nanoseconds at this boundary until body attitude takes `Epoch`.
+        let epoch = stkcraft_time::Epoch::from_tai_seconds_f64(time.0).map_err(|_| BodyError::OutOfRange)?;
         // This low-level frame has no EOP input; callers with measured EOP must
         // use the frames crate directly instead of treating zero as an observation.
         let mut axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)];
         for axis in &mut axes {
-            *axis =
-                stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Itrf, *axis, time, &stkcraft_frames::Eop::default())
-                    .map_err(|_| BodyError::OutOfRange)?;
+            *axis = stkcraft_frames::transform(
+                stkcraft_frames::Frame::Icrf,
+                stkcraft_frames::Frame::Itrf,
+                *axis,
+                epoch,
+                &stkcraft_frames::Eop::default(),
+            )
+            .map_err(|_| BodyError::OutOfRange)?;
         }
         return Ok(Mat3 { m: [[axes[0].x, axes[1].x, axes[2].x], [axes[0].y, axes[1].y, axes[2].y], [axes[0].z, axes[1].z, axes[2].z]] });
     }
@@ -560,9 +579,14 @@ mod tests {
         let time = TaiSeconds(0.0);
         let vector = Vec3::new(1.0, 2.0, 3.0);
         let actual = body_fixed_rotation(BodyId::Earth, time).unwrap().mul_vec(vector);
-        let expected =
-            stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Itrf, vector, time, &stkcraft_frames::Eop::default())
-                .unwrap();
+        let expected = stkcraft_frames::transform(
+            stkcraft_frames::Frame::Icrf,
+            stkcraft_frames::Frame::Itrf,
+            vector,
+            stkcraft_time::Epoch::from_tai_seconds_f64(time.0).unwrap(),
+            &stkcraft_frames::Eop::default(),
+        )
+        .unwrap();
         assert!((actual - expected).norm() < 1e-12);
     }
     #[test]

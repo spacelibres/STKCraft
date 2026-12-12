@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.60] - 2026-12-13
+
+### Changes
+
+- frames `transform`, `transform_with_site` and `gast` take an integer-nanosecond `Epoch`; TT Julian centuries and UT1 days are differenced from J2000.0 in integer nanoseconds before a single f64 conversion. Remove the ambiguous public `tai_ut1` and `gmst`, and the GMST-approximation helpers `icrf_to_ecef`/`ecef_to_icrf` (no callers outside frames).
+- `Scenario::time_at`, the render `time_at` and `WorldSnapshot.time` use `Epoch`; the render path that added f64 seconds directly now uses checked `Epoch` arithmetic, as does `astro::subpoint`, which returns an error when out of range.
+- New DEBUG traces: `frames::transform`, `transform_with_site`, `gast`, `centuries_tt`, `ut1_days_since_j2000`; the ephem Sun/Moon TOD to ICRF rotation, `body_fixed_rotation` and `j2000_to_icrf`; `astro::subpoint` and `render::time_at`. EOP traces contain numeric fields only, not source strings.
+
+### Validation
+
+- New tests: UT1 days on 2016-12-31 and 2017-01-01 (86 401 s apart on TAI, exactly one UT1 day apart), the UT1-UTC offset, zero TT centuries at J2000.0 TT noon, and success and failure records for the traced functions. `cargo test --workspace` passes.
+- Mutation check: removing `TAI_EPOCH_OFFSET` from the UT1 computation makes 4 tests fail; after restoring it all 21 frames tests pass.
+- Complete local `cargo xtask ci` passes (Windows): fmt/Clippy, WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- ephem (analytic ephemerides, body attitude, SPICE) and HPOP integration still compute with `TaiSeconds(f64)` and convert to `Epoch`, rounded to nanoseconds, only at the frames call boundary; `TaiSeconds` is not yet removed and the time system is not unified end to end. Numerical accuracy was not re-measured against external references.
+
 ## [0.1.59] - 2026-12-13
 
 ### Changes

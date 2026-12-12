@@ -54,7 +54,8 @@ pub struct Path3d {
 #[derive(Clone, Debug)]
 pub struct WorldSnapshot {
     pub eop: stkcraft_frames::Eop,
-    pub time: TaiSeconds,
+    /// Exact TAI instant of this snapshot; frames rotations use it directly.
+    pub time: stkcraft_time::Epoch,
     pub epoch_et: Option<f64>,
     pub bodies: Vec<WorldBody>,
     pub objects: Vec<WorldObject>,
@@ -108,17 +109,18 @@ impl WorldSnapshot {
         if !minutes.is_finite() {
             return Err(UniverseError::Invalid("non-finite time".into()));
         }
-        let time = scenario
+        let epoch = scenario
             .epoch
             .checked_add(stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0).map_err(|error| UniverseError::Invalid(error.to_string()))?)
             .map_err(|error| UniverseError::Invalid(error.to_string()))?;
-        let time = TaiSeconds(time.tai_seconds_f64());
+        // Ephemeris queries below still take f64 TAI seconds until the ephem crate takes `Epoch`.
+        let time = TaiSeconds(epoch.tai_seconds_f64());
         if !time.0.is_finite() {
             return Err(UniverseError::Invalid("time out of range".into()));
         }
         let mut result = Self {
             eop: scenario.eop.clone().unwrap_or_default(),
-            time,
+            time: epoch,
             epoch_et: options.epoch_et,
             bodies: Vec::new(),
             objects: Vec::new(),
@@ -144,7 +146,7 @@ impl WorldSnapshot {
             let body_to_icrf = if body.id == "earth" {
                 let mut axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)];
                 for axis in &mut axes {
-                    *axis = stkcraft_frames::transform(stkcraft_frames::Frame::Ecef, stkcraft_frames::Frame::Icrf, *axis, time, &eop)
+                    *axis = stkcraft_frames::transform(stkcraft_frames::Frame::Ecef, stkcraft_frames::Frame::Icrf, *axis, epoch, &eop)
                         .map_err(|e| UniverseError::Invalid(e.to_string()))?;
                 }
                 Some(Mat3 { m: [[axes[0].x, axes[1].x, axes[2].x], [axes[0].y, axes[1].y, axes[2].y], [axes[0].z, axes[1].z, axes[2].z]] })

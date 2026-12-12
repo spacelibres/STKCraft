@@ -12,13 +12,16 @@ use stkcraft_math::{Mat3, Vec3};
 pub fn perifocal_to_icrf(node: f64, inclination: f64, periapsis: f64) -> Mat3 {
     Mat3::rot_z(node).mul_mat(Mat3::rot_x(inclination)).mul_mat(Mat3::rot_z(periapsis))
 }
-use stkcraft_time::{TaiSeconds, tai_minus_utc, utc_date, utc_from_tai};
+use stkcraft_time::{Epoch, TimeSpan, tai_minus_utc, utc_date};
+use stkcraft_trace::{Value, json};
 
 pub const EARTH_ROTATION_RAD_S: f64 = 7.292_115_0e-5;
 pub const J2000_JD: f64 = 2_451_545.0;
-/// Julian Date of TaiSeconds(0) (2000-01-01T00:00:00 UTC).
-// TaiSeconds zero is 2000-01-01 00:00 UTC, when TAI read 00:00:32.
-const JD_AT_TAI_ZERO: f64 = 2_451_544.5 + 32.0 / 86_400.0;
+const NANOS_PER_SECOND: i128 = 1_000_000_000;
+/// The epoch origin (2000-01-01T00:00:00 UTC) is 12 h before J2000.0 noon on the UTC/UT1 scale.
+const ORIGIN_TO_J2000_NOON_NS: i128 = 43_200 * NANOS_PER_SECOND;
+/// TT read 00:01:04.184 at the epoch origin, so J2000.0 TT noon is 43 135.816 s later on TAI.
+const ORIGIN_TO_J2000_TT_NS: i128 = 43_200 * NANOS_PER_SECOND - 64_184_000_000;
 const TAU: f64 = std::f64::consts::TAU;
 const ARCSEC_TO_RAD: f64 = std::f64::consts::PI / (180.0 * 3600.0);
 /// IAU 2006/2000 frame-bias components, ERFA bi00 / IERS Conventions (2010).
@@ -26,7 +29,6 @@ const FRAME_BIAS_DPSI_ARCSEC: f64 = -0.041_775;
 const FRAME_BIAS_DEPS_ARCSEC: f64 = -0.006_819_2;
 const FRAME_BIAS_DRA_ARCSEC: f64 = -0.014_6;
 const J2000_OBLIQUITY_ARCSEC: f64 = 84_381.448;
-const TT_MINUS_TAI: f64 = stkcraft_time::TT_MINUS_TAI_SECONDS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frame {
@@ -243,48 +245,97 @@ fn validate_entry(mjd: f64, year: i32, month: i32, day: i32, xp: f64, yp: f64, u
     Ok(())
 }
 
-/// UT1 expressed on the TAI seconds scale: UT1 = TAI + (UT1-UTC) - (TAI-UTC).
-pub fn tai_ut1(t: TaiSeconds, eop: &Eop) -> Result<TaiSeconds, FrameError> {
-    eop.validate()?;
-    if !t.0.is_finite() {
-        return Err(FrameError::NonFinite);
+/// Days from `origin_ns` to `nanoseconds`, subtracted in integer nanoseconds before one f64 conversion.
+fn days_between(origin_ns: i128, nanoseconds: i128) -> f64 {
+    TimeSpan::from_nanoseconds(nanoseconds.saturating_sub(origin_ns)).seconds_f64() / 86_400.0
+}
+
+fn epoch_json(t: Epoch) -> Value {
+    json!(t.parts().ok())
+}
+
+fn eop_json(eop: &Eop) -> Value {
+    // Only numeric values: the source and version strings may name user files.
+    json!({"ut1_minus_utc_s": eop.ut1_minus_utc_s, "xp_arcsec": eop.xp_arcsec, "yp_arcsec": eop.yp_arcsec})
+}
+
+fn vector_json(v: Vec3) -> Value {
+    json!([v.x, v.y, v.z])
+}
+
+fn error_class(error: &FrameError) -> &'static str {
+    match error {
+        FrameError::UnknownFrame(_) => "unknown_frame",
+        FrameError::NonFinite => "non_finite",
+        FrameError::TimeOutOfRange => "time_out_of_range",
+        FrameError::InvalidEop(_) => "invalid_eop",
+        FrameError::MissingObserver => "missing_observer",
     }
-    let dt = utc_from_tai(t).map_err(|_| FrameError::TimeOutOfRange)?;
-    let tai_utc = f64::from(tai_minus_utc(dt.timestamp()).map_err(|_| FrameError::TimeOutOfRange)?);
-    Ok(TaiSeconds(t.0 - tai_utc + eop.ut1_minus_utc_s))
+}
+
+/// UT1 days since J2000.0 (2000-01-01T12:00 UT1): UTC = TAI - (TAI-UTC) from the leap-second
+/// table, then UT1 = UTC + (UT1-UTC) from the EOP.
+fn ut1_days_since_j2000(t: Epoch, eop: &Eop) -> Result<f64, FrameError> {
+    let result = ut1_days_since_j2000_untraced(t, eop);
+    stkcraft_trace::function_result("frames::ut1_days_since_j2000", || {
+        json!({
+            "input": {"epoch_tai": epoch_json(t), "eop": eop_json(eop)},
+            "output": {"ut1_days_since_j2000": result.as_ref().ok()},
+            "error_class": result.as_ref().err().map(error_class),
+        })
+    });
+    result
+}
+
+fn ut1_days_since_j2000_untraced(t: Epoch, eop: &Eop) -> Result<f64, FrameError> {
+    eop.validate()?;
+    let utc = t.to_utc().map_err(|_| FrameError::TimeOutOfRange)?;
+    let tai_utc = tai_minus_utc(utc.timestamp()).map_err(|_| FrameError::TimeOutOfRange)?;
+    let shift = i128::from(tai_utc - stkcraft_time::TAI_EPOCH_OFFSET) * NANOS_PER_SECOND;
+    let utc_ns = t.tai_nanoseconds().checked_sub(shift).ok_or(FrameError::TimeOutOfRange)?;
+    Ok(days_between(ORIGIN_TO_J2000_NOON_NS, utc_ns) + eop.ut1_minus_utc_s / 86_400.0)
 }
 
 // ---------- GMST / GAST ----------
 
-fn gmst_from_jd_ut1(jd_ut1: f64) -> f64 {
-    let t = (jd_ut1 - J2000_JD) / 36_525.0;
-    let degrees = 280.460_618_37 + 360.985_647_366_29 * (jd_ut1 - J2000_JD) + 0.000_387_933 * t * t - t * t * t / 38_710_000.0;
+/// Greenwich mean sidereal time (rad) from UT1 days since J2000.0.
+fn gmst_from_ut1_days(du: f64) -> f64 {
+    let t = du / 36_525.0;
+    let degrees = 280.460_618_37 + 360.985_647_366_29 * du + 0.000_387_933 * t * t - t * t * t / 38_710_000.0;
     degrees.to_radians().rem_euclid(TAU)
 }
 
-/// Greenwich mean sidereal time (rad). Kept as a convenience: it treats the TAI value as UT1;
-/// prefer gast(t, eop) when EOP is available.
-pub fn gmst(t: TaiSeconds) -> f64 {
-    gmst_from_jd_ut1(JD_AT_TAI_ZERO + t.0 / 86_400.0)
+/// Greenwich apparent sidereal time (rad) at a TAI epoch with EOP.
+pub fn gast(t: Epoch, eop: &Eop) -> Result<f64, FrameError> {
+    let result = ut1_days_since_j2000(t, eop).map(|du| (gmst_from_ut1_days(du) + equation_of_equinoxes(t)).rem_euclid(TAU));
+    stkcraft_trace::function_result("frames::gast", || {
+        json!({
+            "input": {"epoch_tai": epoch_json(t), "eop": eop_json(eop)},
+            "output": {"gast_rad": result.as_ref().ok()},
+            "error_class": result.as_ref().err().map(error_class),
+        })
+    });
+    result
 }
 
-pub fn gast(t: TaiSeconds, eop: &Eop) -> Result<f64, FrameError> {
-    let ut1 = tai_ut1(t, eop)?;
-    Ok((gmst_from_jd_ut1(JD_AT_TAI_ZERO + ut1.0 / 86_400.0) + equation_of_equinoxes(t)).rem_euclid(TAU))
+/// Julian centuries of TT since J2000.0, subtracted exactly on the integer TAI timeline.
+fn centuries_tt(t: Epoch) -> f64 {
+    let centuries = days_between(ORIGIN_TO_J2000_TT_NS, t.tai_nanoseconds()) / 36_525.0;
+    stkcraft_trace::function_result(
+        "frames::centuries_tt",
+        || json!({"input": {"epoch_tai": epoch_json(t)}, "output": {"tt_julian_centuries_since_j2000": centuries}}),
+    );
+    centuries
 }
 
-fn centuries_tt(t: TaiSeconds) -> f64 {
-    (t.0 + f64::from(stkcraft_time::TAI_EPOCH_OFFSET) + TT_MINUS_TAI - 43_200.0) / (86_400.0 * 36_525.0)
-}
-
-fn mean_obliquity_rad(t: TaiSeconds) -> f64 {
+fn mean_obliquity_rad(t: Epoch) -> f64 {
     let tc = centuries_tt(t);
     let arcsec = 84_381.406 - 46.836_769 * tc - 0.000_183_1 * tc * tc + 0.002_003_40 * tc.powi(3) - 0.000_000_576 * tc.powi(4);
     arcsec * ARCSEC_TO_RAD
 }
 
 /// Truncated IAU 2000A nutation: returns (delta psi, delta epsilon) in radians.
-fn nutation_angles(t: TaiSeconds) -> (f64, f64) {
+fn nutation_angles(t: Epoch) -> (f64, f64) {
     let tc = centuries_tt(t);
     let omega = (125.044_52 - 1_934.136_261 * tc + 0.002_070_8 * tc * tc + tc.powi(3) / 450_000.0).to_radians();
     let l_sun = (280.4665 + 36_000.769_8 * tc).to_radians();
@@ -294,7 +345,7 @@ fn nutation_angles(t: TaiSeconds) -> (f64, f64) {
     (dpsi_arcsec * ARCSEC_TO_RAD, deps_arcsec * ARCSEC_TO_RAD)
 }
 
-fn equation_of_equinoxes(t: TaiSeconds) -> f64 {
+fn equation_of_equinoxes(t: Epoch) -> f64 {
     let (dpsi, _) = nutation_angles(t);
     dpsi * mean_obliquity_rad(t).cos()
 }
@@ -314,7 +365,7 @@ pub fn frame_bias_j2000_to_icrf() -> Mat3 {
     frame_bias_icrf_to_j2000().transpose()
 }
 
-fn precession_matrix(t: TaiSeconds) -> Mat3 {
+fn precession_matrix(t: Epoch) -> Mat3 {
     let tc = centuries_tt(t);
     let zeta = (2.650_545 + 2_306.083_227 * tc + 0.298_849_9 * tc * tc + 0.018_018_28 * tc.powi(3) - 0.000_005_971 * tc.powi(4)) * ARCSEC_TO_RAD;
     let z = (-2.650_545 + 2_306.077_181 * tc + 1.092_734_8 * tc * tc + 0.018_268_37 * tc.powi(3) - 0.000_028_596 * tc.powi(4)) * ARCSEC_TO_RAD;
@@ -322,26 +373,26 @@ fn precession_matrix(t: TaiSeconds) -> Mat3 {
     Mat3::rot_z(-z).mul_mat(Mat3::rot_y(theta)).mul_mat(Mat3::rot_z(-zeta))
 }
 
-fn nutation_matrix(t: TaiSeconds) -> Mat3 {
+fn nutation_matrix(t: Epoch) -> Mat3 {
     let (dpsi, deps) = nutation_angles(t);
     let eps0 = mean_obliquity_rad(t);
     Mat3::rot_x(-(eps0 + deps)).mul_mat(Mat3::rot_z(-dpsi)).mul_mat(Mat3::rot_x(eps0))
 }
 
 /// J2000 (equatorial) to true equator/equinox of date.
-fn icrf_to_tod_matrix_no_bias(t: TaiSeconds) -> Mat3 {
+fn icrf_to_tod_matrix_no_bias(t: Epoch) -> Mat3 {
     nutation_matrix(t).mul_mat(precession_matrix(t))
 }
 
-fn icrf_to_tod_matrix(t: TaiSeconds) -> Mat3 {
+fn icrf_to_tod_matrix(t: Epoch) -> Mat3 {
     icrf_to_tod_matrix_no_bias(t).mul_mat(frame_bias_icrf_to_j2000())
 }
 
-fn teme_to_tod_matrix(t: TaiSeconds) -> Mat3 {
+fn teme_to_tod_matrix(t: Epoch) -> Mat3 {
     Mat3::rot_z(equation_of_equinoxes(t))
 }
 
-fn icrf_to_itrf_matrix(t: TaiSeconds, eop: &Eop) -> Result<Mat3, FrameError> {
+fn icrf_to_itrf_matrix(t: Epoch, eop: &Eop) -> Result<Mat3, FrameError> {
     let theta = gast(t, eop)?;
     let xp = eop.xp_arcsec * ARCSEC_TO_RAD;
     let yp = eop.yp_arcsec * ARCSEC_TO_RAD;
@@ -349,7 +400,7 @@ fn icrf_to_itrf_matrix(t: TaiSeconds, eop: &Eop) -> Result<Mat3, FrameError> {
     Ok(polar.mul_mat(Mat3::rot_z(-theta)).mul_mat(icrf_to_tod_matrix(t)))
 }
 
-fn to_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, FrameError> {
+fn to_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
     match frame {
         Frame::Icrf | Frame::Gcrf => Ok(p),
         Frame::J2000 => Ok(frame_bias_j2000_to_icrf().mul_vec(p)),
@@ -361,7 +412,7 @@ fn to_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, Fram
     }
 }
 
-fn from_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, FrameError> {
+fn from_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
     match frame {
         Frame::Icrf | Frame::Gcrf => Ok(p),
         Frame::J2000 => Ok(frame_bias_icrf_to_j2000().mul_vec(p)),
@@ -373,9 +424,21 @@ fn from_icrf(frame: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, Fr
     }
 }
 
-/// Transform a position between global frames at a TAI instant and EOP. NED/ENU require
+/// Transform a position between global frames at a TAI epoch and EOP. NED/ENU require
 /// transform_with_site (an observer latitude/longitude).
-pub fn transform(from: Frame, to: Frame, p: Vec3, t: TaiSeconds, eop: &Eop) -> Result<Vec3, FrameError> {
+pub fn transform(from: Frame, to: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
+    let result = transform_untraced(from, to, p, t, eop);
+    stkcraft_trace::function_result("frames::transform", || {
+        json!({
+            "input": {"from": from.as_str(), "to": to.as_str(), "position_km": vector_json(p), "epoch_tai": epoch_json(t), "eop": eop_json(eop)},
+            "output": {"position_km": result.as_ref().ok().map(|v| vector_json(*v))},
+            "error_class": result.as_ref().err().map(error_class),
+        })
+    });
+    result
+}
+
+fn transform_untraced(from: Frame, to: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
     if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
         return Err(FrameError::NonFinite);
     }
@@ -422,7 +485,20 @@ pub fn enu_to_ecef(p: Vec3, lat_rad: f64, lon_rad: f64) -> Vec3 {
 }
 
 /// Transform including local NED/ENU frames; the observer site (geodetic lat/lon, rad) is required.
-pub fn transform_with_site(from: Frame, to: Frame, p: Vec3, t: TaiSeconds, eop: &Eop, lat_rad: f64, lon_rad: f64) -> Result<Vec3, FrameError> {
+pub fn transform_with_site(from: Frame, to: Frame, p: Vec3, t: Epoch, eop: &Eop, lat_rad: f64, lon_rad: f64) -> Result<Vec3, FrameError> {
+    let result = transform_with_site_untraced(from, to, p, t, eop, lat_rad, lon_rad);
+    stkcraft_trace::function_result("frames::transform_with_site", || {
+        json!({
+            "input": {"from": from.as_str(), "to": to.as_str(), "position_km": vector_json(p), "epoch_tai": epoch_json(t), "eop": eop_json(eop),
+                "site_lat_rad": lat_rad, "site_lon_rad": lon_rad},
+            "output": {"position_km": result.as_ref().ok().map(|v| vector_json(*v))},
+            "error_class": result.as_ref().err().map(error_class),
+        })
+    });
+    result
+}
+
+fn transform_with_site_untraced(from: Frame, to: Frame, p: Vec3, t: Epoch, eop: &Eop, lat_rad: f64, lon_rad: f64) -> Result<Vec3, FrameError> {
     if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() || !lat_rad.is_finite() || !lon_rad.is_finite() {
         return Err(FrameError::NonFinite);
     }
@@ -477,15 +553,6 @@ pub fn ecef_to_geodetic(p: Vec3) -> (f64, f64, f64) {
     (lat, lon, h)
 }
 
-// Legacy M0 helpers, preserved as ICRF->ECEF with the GMST approximation.
-pub fn icrf_to_ecef(p: Vec3, t: TaiSeconds) -> Vec3 {
-    Mat3::rot_z(-gmst(t)).mul_vec(p)
-}
-
-pub fn ecef_to_icrf(p: Vec3, t: TaiSeconds) -> Vec3 {
-    Mat3::rot_z(gmst(t)).mul_vec(p)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,7 +565,7 @@ mod tests {
     #[test]
     fn gmst_at_j2000_noon() {
         // 2000-01-01T12:00 UT1: GMST = 280.46061837 deg.
-        let g = gmst(TaiSeconds(43_200.0 - 32.0));
+        let g = gmst_from_ut1_days(0.0);
         let expected = 280.460_618_37_f64.to_radians();
         assert!((g - expected).abs() < 1e-9, "gmst={g} expected={expected}");
     }
@@ -507,9 +574,9 @@ mod tests {
     fn earth_rotation_uses_utc_epoch_with_its_actual_tai_offset() {
         // At the internal epoch UTC is 2000-01-01 00:00:00 and TAI-UTC is 32 s.
         // With UT1-UTC=0, the UT1 Julian date is 2451544.5.
-        let time = TaiSeconds(0.0);
+        let time = Epoch::default();
         let actual_gmst = (gast(time, &Eop::default()).unwrap() - equation_of_equinoxes(time)).rem_euclid(TAU);
-        let expected_gmst = gmst_from_jd_ut1(2_451_544.5);
+        let expected_gmst = gmst_from_ut1_days(-0.5);
         assert!((actual_gmst - expected_gmst).abs() < 5e-9, "{actual_gmst} vs {expected_gmst}");
     }
 
@@ -536,7 +603,7 @@ mod tests {
 
     #[test]
     fn j2000_and_icrf_are_close() {
-        let t = TaiSeconds(800_000_000.0);
+        let t = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let v = Vec3::new(1_000.0, 2_000.0, 3_000.0);
         let out = transform(Frame::Icrf, Frame::J2000, v, t, &Eop::default()).unwrap();
         assert!((out - v).norm() < 1e-3);
@@ -561,7 +628,7 @@ mod tests {
         let off_diagonal = bias.m[0][1].abs() + bias.m[0][2].abs() + bias.m[1][0].abs() + bias.m[1][2].abs();
         assert!(off_diagonal > 1e-8 && off_diagonal < 1e-6, "frame bias must be non-identity but tiny: {off_diagonal}");
 
-        let t = TaiSeconds(800_000_000.0);
+        let t = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let eop = Eop::default();
         let p = Vec3::new(1_000.0, -2_000.0, 3_000.0);
         let j2000 = transform(Frame::Icrf, Frame::J2000, p, t, &eop).unwrap();
@@ -584,7 +651,7 @@ mod tests {
 
     #[test]
     fn icrf_itrf_round_trip_with_zero_eop() {
-        let t = TaiSeconds(800_000_000.0);
+        let t = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let v = Vec3::new(7_000.0, -1_200.0, 3_400.0);
         let eop = Eop::default();
         let ecef = transform(Frame::Icrf, Frame::Itrf, v, t, &eop).unwrap();
@@ -594,7 +661,7 @@ mod tests {
 
     #[test]
     fn teme_icrf_round_trip() {
-        let t = TaiSeconds(800_000_000.0);
+        let t = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let v = Vec3::new(7_000.0, -1_200.0, 3_400.0);
         let eop = Eop::default();
         let icrf = transform(Frame::Teme, Frame::Icrf, v, t, &eop).unwrap();
@@ -604,18 +671,17 @@ mod tests {
 
     #[test]
     fn teme_to_itrf_matches_gmst_with_zero_eop() {
-        let t = TaiSeconds(800_000_000.0);
+        let t = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let v = Vec3::new(7_000.0, -1_200.0, 3_400.0);
         let eop = Eop::default();
         let itrf = transform(Frame::Teme, Frame::Itrf, v, t, &eop).unwrap();
-        let ut1 = tai_ut1(t, &eop).unwrap();
-        let expected = Mat3::rot_z(-gmst(ut1)).mul_vec(v);
+        let expected = Mat3::rot_z(-gmst_from_ut1_days(ut1_days_since_j2000(t, &eop).unwrap())).mul_vec(v);
         assert!((itrf - expected).norm() < 1e-9, "itrf={itrf:?} expected={expected:?}");
     }
 
     #[test]
     fn tod_mod_round_trip() {
-        let t = TaiSeconds(800_000_000.0);
+        let t = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let v = Vec3::new(7_000.0, -1_200.0, 3_400.0);
         let eop = Eop::default();
         let tod = transform(Frame::Icrf, Frame::Tod, v, t, &eop).unwrap();
@@ -648,7 +714,7 @@ mod tests {
     #[test]
     fn local_transform_and_missing_observer() {
         let (lat, lon) = site();
-        let t = TaiSeconds(800_000_000.0);
+        let t = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let eop = Eop::default();
         let ned = Vec3::new(1.0, 2.0, 3.0);
         let ecef = transform_with_site(Frame::Ned, Frame::Ecef, ned, t, &eop, lat, lon).unwrap();
@@ -658,11 +724,32 @@ mod tests {
     }
 
     #[test]
-    fn eop_default_and_tai_ut1() {
+    fn eop_default_and_ut1_days() {
         let eop = Eop::default();
         eop.validate().unwrap();
-        let ut1 = tai_ut1(TaiSeconds(0.0), &eop).unwrap();
-        assert!((ut1.0 + 32.0).abs() < 1e-12, "ut1={ut1:?}");
+        let du = ut1_days_since_j2000(Epoch::default(), &eop).unwrap();
+        assert_eq!(du, -0.5, "the epoch origin is 2000-01-01T00:00 UTC, half a day before J2000.0");
+    }
+
+    #[test]
+    fn ut1_days_apply_the_leap_second_table_and_eop() {
+        // 2016-12-31 and 2017-01-01 00:00 UTC are 6208.5 and 6209.5 days after J2000.0 noon. A leap
+        // second separates them on TAI (86 401 s), but UT1 days differ by exactly one day.
+        let eop = Eop::default();
+        let before = Epoch::from_utc(utc_date(2016, 12, 31).unwrap()).unwrap();
+        let after = Epoch::from_utc(utc_date(2017, 1, 1).unwrap()).unwrap();
+        assert_eq!(after.duration_since(before).unwrap().as_nanoseconds(), 86_401 * NANOS_PER_SECOND);
+        assert_eq!(ut1_days_since_j2000(before, &eop).unwrap(), 6_208.5);
+        assert_eq!(ut1_days_since_j2000(after, &eop).unwrap(), 6_209.5);
+        let shifted = Eop { ut1_minus_utc_s: 0.5, ..Eop::default() };
+        assert_eq!(ut1_days_since_j2000(after, &shifted).unwrap(), 6_209.5 + 0.5 / 86_400.0);
+    }
+
+    #[test]
+    fn tt_centuries_are_zero_exactly_at_j2000_tt_noon() {
+        assert_eq!(centuries_tt(Epoch::from_tai_nanoseconds(ORIGIN_TO_J2000_TT_NS)), 0.0);
+        let one_day_later = Epoch::from_tai_nanoseconds(ORIGIN_TO_J2000_TT_NS + 86_400 * NANOS_PER_SECOND);
+        assert_eq!(centuries_tt(one_day_later), 1.0 / 36_525.0);
     }
 
     #[test]
@@ -687,10 +774,10 @@ mod tests {
     #[test]
     fn transform_rejects_bad_input() {
         let eop = Eop::default();
-        assert!(matches!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(f64::NAN, 0.0, 0.0), TaiSeconds(0.0), &eop), Err(FrameError::NonFinite)));
+        assert!(matches!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(f64::NAN, 0.0, 0.0), Epoch::default(), &eop), Err(FrameError::NonFinite)));
         let mut bad = eop.clone();
         bad.xp_arcsec = f64::INFINITY;
-        assert!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(1.0, 0.0, 0.0), TaiSeconds(0.0), &bad).is_err());
+        assert!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(1.0, 0.0, 0.0), Epoch::default(), &bad).is_err());
     }
 
     #[test]
@@ -700,5 +787,85 @@ mod tests {
         assert!((lat - 0.6).abs() < 1e-7);
         assert!((lon - 1.2).abs() < 1e-7);
         assert!((h - 0.4).abs() < 1e-3);
+    }
+
+    mod traces {
+        use super::*;
+        use std::sync::{Arc, Mutex};
+        use stkcraft_trace::Sink;
+
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<Value>>);
+
+        impl Sink for Capture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _event: &'static str, fields: Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+
+        fn traces(function: &str, run: impl FnOnce()) -> Vec<Value> {
+            let sink = Arc::new(Capture::default());
+            let guard = stkcraft_trace::install(sink.clone());
+            run();
+            drop(guard);
+            sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+        }
+
+        #[test]
+        fn transform_traces_frames_epoch_eop_and_result() {
+            let t = Epoch::from_tai_nanoseconds(800_000_000_123_456_789);
+            let mut output = Vec3::new(0.0, 0.0, 0.0);
+            let records = traces("frames::transform", || {
+                output = transform(Frame::Icrf, Frame::Itrf, Vec3::new(7_000.0, 0.0, 0.0), t, &Eop::default()).unwrap();
+            });
+            assert_eq!(records.len(), 1);
+            let record = &records[0];
+            assert_eq!(record["input"]["from"], "icrf");
+            assert_eq!(record["input"]["to"], "itrf");
+            assert_eq!(record["input"]["epoch_tai"]["nanoseconds"], 123_456_789);
+            assert_eq!(record["input"]["eop"]["ut1_minus_utc_s"], 0.0);
+            assert!(record["input"]["eop"].get("source").is_none());
+            assert_eq!(record["output"]["position_km"][0].as_f64(), Some(output.x));
+            assert!(record["error_class"].is_null());
+        }
+
+        #[test]
+        fn failures_trace_error_classes_without_output() {
+            let bad_eop = Eop { xp_arcsec: f64::INFINITY, ..Eop::default() };
+            let transform_records = traces("frames::transform", || {
+                assert!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(f64::NAN, 0.0, 0.0), Epoch::default(), &Eop::default()).is_err());
+            });
+            assert_eq!(transform_records[0]["error_class"], "non_finite");
+            assert!(transform_records[0]["output"]["position_km"].is_null());
+            let gast_records = traces("frames::gast", || assert!(gast(Epoch::default(), &bad_eop).is_err()));
+            assert_eq!(gast_records[0]["error_class"], "invalid_eop");
+            let site_records = traces("frames::transform_with_site", || {
+                assert!(
+                    transform_with_site(Frame::Ecef, Frame::Ned, Vec3::new(1.0, 0.0, 0.0), Epoch::default(), &Eop::default(), f64::NAN, 0.0).is_err()
+                );
+            });
+            assert_eq!(site_records[0]["error_class"], "non_finite");
+            let early = traces("frames::ut1_days_since_j2000", || {
+                let before_utc_table = Epoch::from_tai_nanoseconds(-1_000_000_000 * NANOS_PER_SECOND);
+                assert!(matches!(ut1_days_since_j2000(before_utc_table, &Eop::default()), Err(FrameError::TimeOutOfRange)));
+            });
+            assert_eq!(early[0]["error_class"], "time_out_of_range");
+        }
+
+        #[test]
+        fn time_helpers_trace_their_numeric_results() {
+            let t = Epoch::from_tai_nanoseconds(ORIGIN_TO_J2000_TT_NS);
+            let centuries = traces("frames::centuries_tt", || {
+                centuries_tt(t);
+            });
+            assert_eq!(centuries[0]["output"]["tt_julian_centuries_since_j2000"], 0.0);
+            let ut1 = traces("frames::ut1_days_since_j2000", || {
+                ut1_days_since_j2000(Epoch::default(), &Eop::default()).unwrap();
+            });
+            assert_eq!(ut1[0]["output"]["ut1_days_since_j2000"], -0.5);
+        }
     }
 }

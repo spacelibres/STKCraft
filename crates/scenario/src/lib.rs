@@ -1468,7 +1468,7 @@ impl Scenario {
             return Ok(stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, relative, time, &eop)?);
         }
         BodyFrame::body_fixed(parent_body)
-            .transform_from_icrf(relative, time)
+            .transform_from_icrf(relative, TaiSeconds(time.tai_seconds_f64()))
             .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))
     }
     fn position_in_frame(&self, name: &str, frame: Frame, minutes: f64) -> Result<Vec3, ScenarioError> {
@@ -1515,10 +1515,16 @@ impl Scenario {
                     return Err(ScenarioError::InvalidValue(format!("{name}: verified host GM is unavailable")));
                 }
                 ObjectRef::Facility(facility) => BodyFrame::body_fixed(parent_body)
-                    .transform_to_icrf(Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km), time)
+                    .transform_to_icrf(
+                        Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km),
+                        TaiSeconds(time.tai_seconds_f64()),
+                    )
                     .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?,
                 ObjectRef::Target(target) => BodyFrame::body_fixed(parent_body)
-                    .transform_to_icrf(Self::surface_offset(parent_body, target.lat_deg, target.lon_deg, target.height_km), time)
+                    .transform_to_icrf(
+                        Self::surface_offset(parent_body, target.lat_deg, target.lon_deg, target.height_km),
+                        TaiSeconds(time.tai_seconds_f64()),
+                    )
                     .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?,
                 ObjectRef::Sensor(_) => return Err(ScenarioError::NoState(name.to_string())),
             };
@@ -1579,7 +1585,9 @@ impl Scenario {
     /// Position (km) of a parent body at the scenario time in the requested global origin.
     pub fn body_origin(&self, body: BodyId, origin: Origin, minutes: f64) -> Result<Vec3, ScenarioError> {
         let time = self.time_at(minutes)?;
-        body.state(origin, time).map(|state| state.position_icrf_km).map_err(|error| ScenarioError::InvalidValue(format!("body position: {error}")))
+        body.state(origin, TaiSeconds(time.tai_seconds_f64()))
+            .map(|state| state.position_icrf_km)
+            .map_err(|error| ScenarioError::InvalidValue(format!("body position: {error}")))
     }
 
     /// Geocentric convenience wrapper used by existing callers.
@@ -1588,7 +1596,7 @@ impl Scenario {
     }
 
     /// Scenario-relative minutes to a TAI instant: the f64 boundary into the exact epoch.
-    fn time_at(&self, minutes: f64) -> Result<TaiSeconds, ScenarioError> {
+    fn time_at(&self, minutes: f64) -> Result<Epoch, ScenarioError> {
         let instant = if minutes.is_finite() {
             TimeSpan::from_seconds_f64(minutes * 60.0).and_then(|span| self.epoch.checked_add(span)).map_err(ScenarioError::from)
         } else {
@@ -1601,7 +1609,7 @@ impl Scenario {
                 "error_class": instant.as_ref().err().map(|_| if minutes.is_finite() { "out_of_range" } else { "non_finite" }),
             })
         });
-        Ok(TaiSeconds(instant?.tai_seconds_f64()))
+        instant
     }
 
     /// Serialise and validate the current .stkcraft JSON form before saving it.
@@ -2800,8 +2808,7 @@ mod m2_tests {
 
         let ecef = scenario.object_state(&name, Frame::Ecef, 0.0).unwrap();
         assert!(ecef.position.norm() > 6_000.0);
-        let back = stkcraft_frames::transform(Frame::Ecef, Frame::Icrf, ecef.position, TaiSeconds(scenario.epoch.tai_seconds_f64()), &Eop::default())
-            .unwrap();
+        let back = stkcraft_frames::transform(Frame::Ecef, Frame::Icrf, ecef.position, scenario.epoch, &Eop::default()).unwrap();
         assert!((back - icrf.position).norm() < 1e-6, "round trip mismatch");
     }
 
@@ -3408,7 +3415,7 @@ mod body_tests {
     fn body_fixed_states_match_render_rotation_rules() {
         let scenario = Scenario::sample();
         let name = scenario.satellites[0].name.clone();
-        let time = TaiSeconds(scenario.epoch.tai_seconds_f64());
+        let time = scenario.epoch;
         let geo = scenario.object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
         let eop = scenario.eop.clone().unwrap_or_default();
         let expected = stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, geo.position, time, &eop).unwrap();

@@ -12,6 +12,7 @@ workspace = true
 stkcraft-math.workspace = true
 stkcraft-frames.workspace = true
 stkcraft-time.workspace = true
+stkcraft-trace.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
 

@@ -17,7 +17,6 @@ use stkcraft_math::Vec3;
 use stkcraft_scenario::{BodyId, Propagator, Scenario};
 #[cfg(test)]
 use stkcraft_scenario::{Boresight, SensorFov};
-use stkcraft_time::TaiSeconds;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -680,8 +679,17 @@ impl AccessOverlay {
     }
 }
 
-fn time_at(scenario: &Scenario, minutes: f64) -> TaiSeconds {
-    TaiSeconds(scenario.epoch.tai_seconds_f64() + minutes * 60.0)
+/// Scenario-relative minutes to an exact TAI epoch with checked arithmetic.
+fn time_at(scenario: &Scenario, minutes: f64) -> Result<stkcraft_time::Epoch, stkcraft_time::TimeError> {
+    let result = stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0).and_then(|span| scenario.epoch.checked_add(span));
+    stkcraft_trace::function_result("render::time_at", || {
+        stkcraft_trace::json!({
+            "input": {"minutes_after_scenario_epoch": minutes, "scenario_epoch_tai": scenario.epoch.parts().ok(), "time_scale": "TAI"},
+            "output": {"epoch_tai": result.as_ref().ok().and_then(|epoch| epoch.parts().ok())},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
 }
 
 fn enu_basis(lat_deg: f64, lon_deg: f64) -> (Vec3, Vec3, Vec3) {
@@ -1035,13 +1043,13 @@ pub fn build_map_with_options(
         }
         Err(error) => scene.notes.push(error.to_string()),
     }
-    let tai = time_at(scenario, minutes);
+    let tai = time_at(scenario, minutes).ok();
     let sun_ecef = match hosts(BodyId::Sun, minutes) {
-        Ok(position) => {
-            stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &scenario_eop(scenario))
-                .ok()
-                .and_then(|direction| direction.normalized())
-        }
+        Ok(position) => tai
+            .and_then(|tai| {
+                stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &scenario_eop(scenario)).ok()
+            })
+            .and_then(|direction| direction.normalized()),
         Err(error) => {
             scene.notes.push(format!("Sun state unavailable: {error}"));
             None
@@ -1669,7 +1677,7 @@ mod tests {
         }
         let earth = BodyCatalog::get("earth").unwrap();
         assert!((earth.radius_km - 6378.137).abs() < 1e-9);
-        let t = TaiSeconds(800_000_000.0);
+        let t = stkcraft_time::TaiSeconds(800_000_000.0);
         let moon = stkcraft_ephem::universe::position("moon", t).unwrap().position_km.norm();
         assert!((350_000.0..410_000.0).contains(&moon));
         let jupiter = stkcraft_ephem::universe::position("jupiter", t).unwrap().position_km.norm() / 149_597_870.7;

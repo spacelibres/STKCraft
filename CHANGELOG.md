@@ -4,6 +4,24 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.60] - 2026-12-13
+
+### Changes
+
+- frames 的 `transform`、`transform_with_site`、`gast` 改为接收整数纳秒 `Epoch`；TT 儒略世纪数与 UT1 日数先在整数纳秒上相对 J2000.0 求差，再一次转换为 f64。删除语义不清的公开 `tai_ut1`、`gmst`，以及 GMST 近似的旧辅助函数 `icrf_to_ecef`/`ecef_to_icrf`（frames 之外无调用方）。
+- `Scenario::time_at`、render 的 `time_at` 与 `WorldSnapshot.time` 改为 `Epoch`；render 原来直接相加 f64 秒的路径改为 `Epoch` 检查加法；`astro::subpoint` 同样改为检查加法，超出范围返回错误。
+- 新增 DEBUG 跟踪：`frames::transform`、`transform_with_site`、`gast`、`centuries_tt`、`ut1_days_since_j2000`，ephem 的太阳/月球 TOD→ICRF、`body_fixed_rotation`、`j2000_to_icrf`，`astro::subpoint` 与 `render::time_at`。EOP 只记录数值字段，不记录来源字符串。
+
+### Validation
+
+- 新增测试：2016-12-31 与 2017-01-01 的 UT1 日数（TAI 相差 86 401 s，UT1 恰差一天）、UT1-UTC 偏移、J2000.0 TT 中午世纪数为零，以及各跟踪函数的成功与失败记录。`cargo test --workspace` 全部通过。
+- 变异检查：去掉 UT1 计算中的 `TAI_EPOCH_OFFSET` 后 4 项测试失败，恢复后 frames 21 项通过。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 fmt/Clippy、WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- ephem（解析星历、天体姿态、SPICE）与 HPOP 积分仍以 `TaiSeconds(f64)` 计算，只在调用 frames 的边界取整到纳秒转为 `Epoch`；`TaiSeconds` 尚未移除，时间系统仍未全链路统一。未对外部参考重新测量数值精度。
+
 ## [0.1.59] - 2026-12-13
 
 ### Changes

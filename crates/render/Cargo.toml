@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 stkcraft-math.workspace = true
 stkcraft-time.workspace = true
+stkcraft-trace.workspace = true
 stkcraft-frames.workspace = true
 stkcraft-ephem.workspace = true
 stkcraft-astro.workspace = true

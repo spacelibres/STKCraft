@@ -594,9 +594,24 @@ pub fn propagate(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<Sta
 
 /// Geodetic subpoint (lat/lon radians, altitude km) from TEME SGP4 state transformed to ITRF.
 pub fn subpoint(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<(f64, f64, f64), AstroError> {
+    let result = subpoint_untraced(tle, propagator, minutes);
+    stkcraft_trace::function_result("astro::subpoint", || {
+        stkcraft_trace::json!({
+            "input": {"tle_epoch_tai": tle_epoch_tai(tle).ok().and_then(|epoch| epoch.parts().ok()), "minutes_after_tle_epoch": minutes,
+                "frames": "TEME->ITRF", "eop": "zero"},
+            "output": {"lat_rad": result.as_ref().ok().map(|s| s.0), "lon_rad": result.as_ref().ok().map(|s| s.1), "altitude_km": result.as_ref().ok().map(|s| s.2)},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
+}
+
+fn subpoint_untraced(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<(f64, f64, f64), AstroError> {
     let state = propagate(tle, propagator, minutes)?;
     let epoch = tle_epoch_tai(tle)?;
-    let tai = TaiSeconds(epoch.tai_seconds_f64() + minutes * 60.0);
+    let tai = stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0)
+        .and_then(|elapsed| epoch.checked_add(elapsed))
+        .map_err(|_| AstroError::Propagation("subpoint time is out of range"))?;
     let eop = Eop::default();
     let ecef = transform(Frame::Teme, Frame::Ecef, state.position_km, tai, &eop)
         .map_err(|_| AstroError::Propagation("cannot transform state to Earth-fixed"))?;

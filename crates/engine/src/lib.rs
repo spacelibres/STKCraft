@@ -6674,7 +6674,7 @@ mod body_engine_tests {
             Frame::Icrf,
             Frame::Ecef,
             stkcraft_math::Vec3::new(7000.0, 0.0, 0.0),
-            TaiSeconds(scenario.epoch.tai_seconds_f64()),
+            scenario.epoch,
             &scenario.eop.clone().unwrap_or_default(),
         )
         .unwrap();
@@ -7691,7 +7691,7 @@ mod body_engine_tests {
     fn object_state_bodyfixed_matches_render_rotation_for_earth_and_mars() {
         let mut engine = sample_engine();
         let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
-        let time = stkcraft_time::TaiSeconds(engine.scenario.as_ref().unwrap().epoch.tai_seconds_f64());
+        let time = engine.scenario.as_ref().unwrap().epoch;
         let eop = engine.scenario.as_ref().unwrap().eop.clone().unwrap_or_default();
         let geo = engine.scenario.as_ref().unwrap().object_state_in_origin(&name, Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
         let expected = stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, geo.position, time, &eop).unwrap();

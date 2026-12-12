@@ -19,7 +19,8 @@ pub use spice::{KernelGraph, MAX_GRAPH_DEPTH, SpkSet, spk_body_state};
 
 use stkcraft_frames::{Eop, Frame, transform};
 use stkcraft_math::{Mat3, Vec3};
-use stkcraft_time::{TaiSeconds, tt_from_tai};
+use stkcraft_time::{Epoch, TaiSeconds, tt_from_tai};
+use stkcraft_trace::json;
 use thiserror::Error;
 
 pub const AU_KM: f64 = 149_597_870.7;
@@ -95,7 +96,7 @@ fn sun_icrf(t: TaiSeconds, tc: f64) -> Result<Vec3, EphemError> {
     let ecliptic = Vec3::new(radius_au * AU_KM * true_long.cos(), radius_au * AU_KM * true_long.sin(), 0.0);
     let obliquity = (J2000_OBLIQUITY_DEG - 0.013_004_2 * tc) * DEG;
     let equatorial_of_date = ecliptic_to_equatorial(ecliptic, obliquity);
-    transform(Frame::Tod, Frame::Icrf, equatorial_of_date, t, &Eop::default()).map_err(|_| EphemError::OutOfRange)
+    tod_to_icrf("ephem::sun_icrf", t, tc, equatorial_of_date)
 }
 
 /// Low-precision Moon (Meeus, truncated series): geocentric ecliptic-of-date, then TOD -> ICRF.
@@ -143,7 +144,23 @@ fn moon_icrf(t: TaiSeconds, tc: f64) -> Result<Vec3, EphemError> {
     let ecliptic = Vec3::new(distance_km * lat.cos() * lon.cos(), distance_km * lat.cos() * lon.sin(), distance_km * lat.sin());
     let obliquity = (J2000_OBLIQUITY_DEG - 0.013_004_2 * tc) * DEG;
     let equatorial_of_date = ecliptic_to_equatorial(ecliptic, obliquity);
-    transform(Frame::Tod, Frame::Icrf, equatorial_of_date, t, &Eop::default()).map_err(|_| EphemError::OutOfRange)
+    tod_to_icrf("ephem::moon_icrf", t, tc, equatorial_of_date)
+}
+
+/// Rotate an equator-and-equinox-of-date vector to ICRF and trace the analytic body result. The f64
+/// TAI value is rounded to nanoseconds here until this crate's analytic series take `Epoch`.
+fn tod_to_icrf(function: &'static str, t: TaiSeconds, tc: f64, equatorial_of_date: Vec3) -> Result<Vec3, EphemError> {
+    let result = Epoch::from_tai_seconds_f64(t.0)
+        .map_err(|_| EphemError::OutOfRange)
+        .and_then(|epoch| transform(Frame::Tod, Frame::Icrf, equatorial_of_date, epoch, &Eop::default()).map_err(|_| EphemError::OutOfRange));
+    stkcraft_trace::function_result(function, || {
+        json!({
+            "input": {"epoch_tai_s": t.0, "tt_julian_centuries": tc, "time_scale": "TAI", "source": "analytic Meeus series"},
+            "output": {"position_icrf_km": result.as_ref().ok().map(|v| [v.x, v.y, v.z]), "origin": "geocentric"},
+            "error_class": result.as_ref().err().map(|_| "out_of_range"),
+        })
+    });
+    result
 }
 
 /// J2000 ecliptic mean elements: a (AU), e, i, L, longitude of perihelion, longitude of node.
