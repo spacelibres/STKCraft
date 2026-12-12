@@ -4,6 +4,21 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.73] - 2026-12-12
+
+### Changes
+
+- 增加应用层 Solar System 总览回归测试，确认在真实场景对象存在时八大行星标签仍可见。
+- 截图审计状态改用与工具栏相同的 `view.solar_system` 命令，截图与用户操作一致。
+
+### Validation
+
+- 新增 `solar_overview_labels_survive_objects_in_the_real_world` 测试；执行完整 `cargo xtask ci`。
+
+### Limitations
+
+- 窗口遮挡与相机取景仍可能影响部分标签的可见位置。
+
 ## [0.1.72] - 2026-12-12
 
 ### Changes

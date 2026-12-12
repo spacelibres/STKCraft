@@ -1591,10 +1591,7 @@ impl StkApp {
                     }
                     "map" | "2d-map" => app.view = View::Map,
                     "orbit2d" => app.view = View::Orbit2d,
-                    "solar-system" => {
-                        app.view = View::SolarSystem;
-                        app.pending_body_focus = Some("solar-system".to_string());
-                    }
+                    "solar-system" => app.run_command("view.solar_system"),
                     "file-menu" => app.force_menu = Some(ForceMenu::File),
                     "edit-menu" => app.force_menu = Some(ForceMenu::Edit),
                     "view-menu" => app.force_menu = Some(ForceMenu::View),
@@ -7605,6 +7602,30 @@ mod tests {
             let (start, stop) = time_range(&s);
             assert!((start - 0.0).abs() < f64::EPSILON);
             assert!((stop - 10_080.0).abs() < 1.0);
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn solar_overview_labels_survive_objects_in_the_real_world() {
+        let __trace =
+            stkcraft_trace::begin("crates::ui-egui::src::lib::solar_overview_labels_survive_objects_in_the_real_world", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let shared = Arc::new(Mutex::new(engine_with_objects()));
+            let mut app = StkApp::new(Arc::clone(&shared));
+            app.view = View::SolarSystem;
+            let world = {
+                let engine = shared.lock().unwrap();
+                app.world_for_view(&engine).unwrap()
+            };
+            app.universe.camera.focus("solar-system", &world).unwrap();
+            let frame = stkcraft_render::universe::prepare(&world, &app.universe.camera, 1280, 800, None).unwrap();
+            for id in ["mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune"] {
+                let anchor = frame.anchors.iter().find(|anchor| anchor.id == id).unwrap();
+                assert!(anchor.label_visible, "{id} label is hidden in the app world");
+            }
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result

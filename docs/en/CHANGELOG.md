@@ -4,6 +4,21 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.73] - 2026-12-12
+
+### Changes
+
+- Add an app-level Solar System overview regression test proving all eight planet labels survive a real scenario with objects.
+- Make the screenshot audit state use the same `view.solar_system` command as the toolbar so captures match user actions.
+
+### Validation
+
+- Added `solar_overview_labels_survive_objects_in_the_real_world`; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Window occlusion and camera framing can still affect where some labels appear.
+
 ## [0.1.72] - 2026-12-12
 
 ### Changes
