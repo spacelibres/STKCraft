@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.61] - 2026-12-12
+
+### Changes
+
+- Increase the default height of the Scenario tree and Properties floating windows so more content is visible at 1280×800 without initial scrolling.
+
+### Validation
+
+- Built and captured the default 1280×800 workspace; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Panels remain floating windows; very small screens still require scrolling.
+
 ## [0.1.60] - 2026-12-12
 
 ### Changes

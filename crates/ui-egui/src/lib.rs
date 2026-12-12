@@ -7179,7 +7179,7 @@ impl StkApp {
                     .id(egui::Id::unique("tree-window"))
                     .open(&mut open)
                     .default_pos(egui::pos2(12.0, 100.0))
-                    .default_size(egui::vec2(260.0, 400.0))
+                    .default_size(egui::vec2(260.0, 520.0))
                     .show(ui.ctx(), |ui| {
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             self.draw_tree(ui);
@@ -7193,7 +7193,7 @@ impl StkApp {
                     .id(egui::Id::unique("tools-window"))
                     .open(&mut open)
                     .default_pos(egui::pos2(720.0, 100.0))
-                    .default_size(egui::vec2(360.0, 450.0))
+                    .default_size(egui::vec2(360.0, 520.0))
                     .show(ui.ctx(), |ui| {
                         ui.horizontal(|ui| {
                             for tab in RightTab::ALL {
