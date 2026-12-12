@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.69] - 2026-12-12
+
+### Changes
+
+- Add an always-visible bottom status bar with the current status, unsaved marker and version, so save/load errors are visible even when the Time window is closed.
+
+### Validation
+
+- Built and captured the 1280×800 layout; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Long status text may truncate in narrow windows; full diagnostics remain in the Status window.
+
 ## [0.1.68] - 2026-12-12
 
 ### Changes

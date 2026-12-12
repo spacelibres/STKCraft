@@ -7395,6 +7395,24 @@ impl StkApp {
                 self.time_window_open = open;
             }
 
+            egui::Panel::bottom("status-bar").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let status = if self.status.trim().is_empty() { self.language.t("Status").to_string() } else { self.status.clone() };
+                    ui.label(status);
+                    if self.dirty {
+                        ui.colored_label(Color32::from_rgb(220, 175, 120), self.language.t("Unsaved"));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(format!("STKCraft v{}", env!("CARGO_PKG_VERSION")));
+                        if let Ok(engine) = self.engine.lock()
+                            && let Some(scenario) = &engine.scenario
+                        {
+                            ui.label(scenario.name.clone());
+                        }
+                    });
+                });
+            });
+
             egui::CentralPanel::default().show(ui, |ui| {
                 if has_scenario || self.central_body_override || matches!(self.view, View::SolarSystem | View::Galaxy) {
                     if self.view != View::Map {
