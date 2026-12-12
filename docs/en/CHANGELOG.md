@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.84] - 2026-12-12
+
+### Changes
+
+- Add play/pause, speed and reset-time controls to the Time window and widen its default size; it is more than a slider and status line.
+
+### Validation
+
+- Checked Chinese/English Time-window screenshots; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- The Time window remains a floating window; its position is not persisted.
+
 ## [0.1.83] - 2026-12-12
 
 ### Changes

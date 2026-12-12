@@ -1651,6 +1651,7 @@ impl StkApp {
                     }
                     "status-window" => app.status_window_open = true,
                     "shortcuts" => app.shortcuts_open = true,
+                    "time-window" => app.time_window_open = true,
                     "tools" => app.active_tab = RightTab::Tools,
                     "tools-import" => {
                         app.active_tab = RightTab::Tools;
@@ -7353,7 +7354,7 @@ impl StkApp {
                     .id(egui::Id::unique("time-window"))
                     .open(&mut open)
                     .default_pos(egui::pos2(300.0, 110.0))
-                    .default_width(520.0)
+                    .default_width(760.0)
                     .show(ui.ctx(), |ui| {
                         ui.horizontal(|ui| {
                             ui.label(self.language.t("Time"));
@@ -7369,6 +7370,18 @@ impl StkApp {
                                 engine.minutes = minutes;
                             }
                             ui.label(if self.dirty { format!("● {}", self.language.t("Unsaved")) } else { String::new() });
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button(self.language.t(if self.playing { "Pause" } else { "Play" })).clicked() {
+                                self.playing = !self.playing;
+                            }
+                            ui.label(self.language.t("Speed"));
+                            ui.add(egui::DragValue::new(&mut self.speed).range(0.1..=86_400.0).speed(1.0).suffix("×"));
+                            if ui.button(self.language.t("Reset time")).clicked()
+                                && let Ok(mut engine) = self.engine.lock()
+                            {
+                                engine.minutes = range.0;
+                            }
                         });
                         ui.horizontal_wrapped(|ui| {
                             let status = if self.status.is_empty() { self.language.t("Status").to_string() } else { self.status.clone() };
@@ -7401,16 +7414,6 @@ impl StkApp {
                             {
                                 ui.label(engine.current_epoch().map(|epoch| format_clock(scenario, epoch)).unwrap_or_else(|_| "—".into()));
                             }
-
-                            ui.separator();
-
-                            ui.label(self.language.t("Ctrl+K command palette"));
-                            ui.separator();
-                            if ui.button(self.language.t("Keyboard shortcuts")).clicked() {
-                                self.shortcuts_open = true;
-                            }
-                            ui.separator();
-                            ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
                         });
                     });
                 self.time_window_open = open;
