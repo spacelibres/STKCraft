@@ -1164,6 +1164,34 @@ pub struct CreateDialog {
     pub use_tle: bool,
 }
 
+fn create_dialog_ready(dialog: &CreateDialog) -> bool {
+    let __trace = stkcraft_trace::begin(
+        "ui::create_dialog_ready",
+        || serde_json::json!({"kind":format!("{:?}",dialog.kind),"name_present":!dialog.name.trim().is_empty(),"use_tle":dialog.use_tle,"use_spk":dialog.use_spk,"tle1_present":!dialog.tle1.trim().is_empty(),"tle2_present":!dialog.tle2.trim().is_empty(),"spk_target_parses":dialog.spk_target.trim().parse::<i32>().is_ok(),"parent_present":!dialog.parent.trim().is_empty()}),
+    );
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| {
+        if dialog.name.trim().is_empty() {
+            return false;
+        }
+        match dialog.kind {
+            CreateKind::Satellite => {
+                if dialog.use_tle {
+                    !dialog.tle1.trim().is_empty() && !dialog.tle2.trim().is_empty()
+                } else if dialog.use_spk {
+                    dialog.spk_target.trim().parse::<i32>().is_ok()
+                } else {
+                    true
+                }
+            }
+            CreateKind::Sensor => !dialog.parent.trim().is_empty(),
+            CreateKind::Facility | CreateKind::Target => true,
+        }
+    })();
+    stkcraft_trace::finish(__trace, || serde_json::json!({"ready":__result}));
+    __result
+}
+
 impl CreateDialog {
     fn new(kind: CreateKind) -> Self {
         let __trace = stkcraft_trace::begin("ui::CreateDialog::new", || serde_json::json!({"kind":format!("{:?}",kind)}));
@@ -6614,6 +6642,7 @@ impl StkApp {
             };
             let title = self.language.t("Create object").to_string();
             let create = self.language.t("Create").to_string();
+            let ready = create_dialog_ready(&dialog);
             let cancel = self.language.t("Cancel").to_string();
             let mut apply = false;
             let mut close = false;
@@ -6737,8 +6766,11 @@ impl StkApp {
                         }
                     }
                     ui.separator();
+                    if !ready {
+                        ui.colored_label(Color32::from_rgb(220, 175, 120), self.language.t("Name and required fields are missing"));
+                    }
                     ui.horizontal(|ui| {
-                        if ui.button(create).clicked() {
+                        if ui.add_enabled(ready, egui::Button::new(create)).clicked() {
                             apply = true;
                         }
                         if ui.button(cancel).clicked() {
@@ -9207,6 +9239,33 @@ Orbit determination reference text",
             let dialog = CreateDialog::new(CreateKind::Satellite);
             assert!(dialog.tle1.is_empty(), "a new satellite must not acquire invented orbital data");
             assert!(dialog.tle2.is_empty(), "a new satellite must not acquire invented orbital data");
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn create_dialog_requires_name_tle_or_sensor_parent() {
+        let __trace =
+            stkcraft_trace::begin("crates::ui-egui::src::lib::create_dialog_requires_name_tle_or_sensor_parent", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let mut satellite = CreateDialog::new(CreateKind::Satellite);
+            assert!(!create_dialog_ready(&satellite), "empty satellite dialog is not ready");
+            satellite.name = "SAT".into();
+            assert!(!create_dialog_ready(&satellite), "name alone is not enough for a TLE satellite");
+            satellite.tle1 = "1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9999".into();
+            satellite.tle2 = "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000 12345".into();
+            assert!(create_dialog_ready(&satellite));
+            let mut facility = CreateDialog::new(CreateKind::Facility);
+            assert!(!create_dialog_ready(&facility));
+            facility.name = "BASE".into();
+            assert!(create_dialog_ready(&facility));
+            let mut sensor = CreateDialog::new(CreateKind::Sensor);
+            sensor.name = "SENSOR".into();
+            assert!(!create_dialog_ready(&sensor), "sensor requires a parent");
+            sensor.parent = "BASE".into();
+            assert!(create_dialog_ready(&sensor));
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result

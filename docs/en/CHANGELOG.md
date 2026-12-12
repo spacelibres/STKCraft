@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.66] - 2026-12-12
+
+### Changes
+
+- Disable Create in the object dialog until the name, both TLE lines, or a sensor parent are present, with an inline required-fields hint.
+
+### Validation
+
+- Added a required-fields unit test; added the hint key to all eight catalogs; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Deeper orbital-element/SPK validation still happens on submit rather than per field.
+
 ## [0.1.65] - 2026-12-12
 
 ### Changes
