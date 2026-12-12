@@ -338,3 +338,11 @@
 	Required orbital fields are missing	轨道必填字段未填写
 	Linked sensors will also be deleted.	关联的传感器也会被删除。
 	Solar System overview uses analytic ephemeris	太阳系总览使用解析星历
+	New scenario	新建场景
+	Open scenario	打开场景
+	Save scenario	保存场景
+	Undo / Redo	撤销 / 重做
+	Rename selected	重命名所选对象
+	Delete selected	删除所选对象
+	Play / Pause	播放 / 暂停
+	Shortcuts	快捷键

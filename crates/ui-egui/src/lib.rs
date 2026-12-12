@@ -397,6 +397,26 @@ fn requested_body_from_args() -> Option<CentralBody> {
     __result
 }
 
+fn shortcut_lines(language: Language) -> Vec<String> {
+    let __trace = stkcraft_trace::begin("ui::shortcut_lines", || serde_json::json!({"language":language.code()}));
+    #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+    let __result = (|| {
+        vec![
+            format!("{:<18}{}", "Ctrl+N", language.t("New scenario")),
+            format!("{:<18}{}", "Ctrl+O", language.t("Open scenario")),
+            format!("{:<18}{}", "Ctrl+S", language.t("Save scenario")),
+            format!("{:<18}{}", "Ctrl+Z / Ctrl+Y", language.t("Undo / Redo")),
+            format!("{:<18}{}", "Ctrl+K", language.t("Command palette")),
+            format!("{:<18}{}", "F2", language.t("Rename selected")),
+            format!("{:<18}{}", "Del", language.t("Delete selected")),
+            format!("{:<18}{}", "Space", language.t("Play / Pause")),
+            format!("{:<18}{}", "F1", language.t("Shortcuts")),
+        ]
+    })();
+    stkcraft_trace::finish(__trace, || serde_json::json!({"lines":__result.len()}));
+    __result
+}
+
 fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
     let __trace = stkcraft_trace::begin("ui::kind_text", || serde_json::json!({"language":language.code(),"kind":kind.as_str()}));
     #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
@@ -1618,6 +1638,7 @@ impl StkApp {
                         app.create_dialog = Some(dialog);
                     }
                     "status-window" => app.status_window_open = true,
+                    "shortcuts" => app.shortcuts_open = true,
                     "tools" => app.active_tab = RightTab::Tools,
                     "tools-import" => {
                         app.active_tab = RightTab::Tools;
@@ -6973,17 +6994,7 @@ impl StkApp {
             }
             let title = self.language.t("Keyboard shortcuts").to_string();
             let close = self.language.t("Close").to_string();
-            let lines = [
-                "Ctrl+N  New scenario",
-                "Ctrl+O  Open scenario",
-                "Ctrl+S  Save scenario",
-                "Ctrl+Z / Ctrl+Y  Undo / Redo",
-                "Ctrl+K  Command palette",
-                "F2  Rename selected",
-                "Del  Delete selected",
-                "Space  Play / Pause",
-                "F1  Shortcuts",
-            ];
+            let lines = shortcut_lines(self.language);
             let mut open = true;
             egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
                 for line in lines {
@@ -8868,6 +8879,21 @@ mod tests {
             assert!(app.filtered_commands().is_empty());
             app.run_command("not.a.command");
             assert!(app.status.contains("failed"), "{}", app.status);
+        })();
+        stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
+        __result
+    }
+
+    #[test]
+    fn shortcut_lines_follow_the_interface_language() {
+        let __trace = stkcraft_trace::begin("crates::ui-egui::src::lib::shortcut_lines_follow_the_interface_language", || stkcraft_trace::json!({}));
+        #[allow(clippy::redundant_closure_call, clippy::let_unit_value)]
+        let __result = (move || {
+            let zh = shortcut_lines(Language::ZhHans).join("\n");
+            assert!(zh.contains("新建场景"), "{zh}");
+            assert!(zh.contains("快捷键"), "{zh}");
+            let en = shortcut_lines(Language::En).join("\n");
+            assert!(en.contains("Ctrl+N") && en.contains("New scenario"), "{en}");
         })();
         stkcraft_trace::finish(__trace, || stkcraft_trace::json!({"completed":true}));
         __result

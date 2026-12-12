@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.82] - 2026-12-12
+
+### Changes
+
+- The keyboard-shortcuts window now describes actions in the interface language (new/open/save scenario, undo/redo, rename, delete, play/pause, etc.) instead of fixed English.
+
+### Validation
+
+- Added a shortcut-copy localization test; checked the Chinese screenshot; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Key combinations themselves (Ctrl+N etc.) stay in their conventional notation.
+
 ## [0.1.81] - 2026-12-12
 
 ### Changes

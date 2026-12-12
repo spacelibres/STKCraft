@@ -338,3 +338,11 @@
 	Required orbital fields are missing	軌道の必須項目が未入力です
 	Linked sensors will also be deleted.	関連するセンサーも削除されます。
 	Solar System overview uses analytic ephemeris	太陽系の概要は解析暦を使用します
+	New scenario	新規シナリオ
+	Open scenario	シナリオを開く
+	Save scenario	シナリオを保存
+	Undo / Redo	元に戻す / やり直し
+	Rename selected	選択項目の名前を変更
+	Delete selected	選択項目を削除
+	Play / Pause	再生 / 一時停止
+	Shortcuts	ショートカット
