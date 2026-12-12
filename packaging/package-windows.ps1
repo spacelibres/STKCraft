@@ -132,7 +132,7 @@ Write-Host "  output:  $OutputRoot"
 Write-Host "  version: $Version"
 Write-Host "  commit:  $BuildSha"
 Write-Host "  date:    $BuildDate"
-Write-Host "  fonts:   system and runtime configuration"
+Write-Host "  fonts:   CRAFT_FONTS_DIR when supplied, else system fallback"
 Write-Host "  dry-run: $DryRun"
 
 if ($DryRun) {
@@ -232,6 +232,25 @@ try {
         }
     }
 
+    if ($BundledFontCount -gt 0) {
+        $FontLicenseLines = @(
+            "STKCraft bundled font licences",
+            "",
+            "Font files are external runtime resources from https://github.com/storytold/craft-fonts",
+            "Each family is licensed under the SIL Open Font License 1.1; the licence text is shipped beside it.",
+            ""
+        )
+        foreach ($Entry in $FontMap) {
+            $Family = $Entry[0]
+            $File = $Entry[1]
+            $FileDest = Join-Path $StageDir "assets/user/fonts/library/$Family/$File"
+            if (Test-Path -LiteralPath $FileDest -PathType Leaf) {
+                $FontLicenseLines += "$Family/$File - OFL-1.1 - assets/user/fonts/library/$Family/OFL.txt"
+            }
+        }
+        Set-Content -LiteralPath (Join-Path $StageDir "FONT-LICENSES.txt") -Value ($FontLicenseLines -join [Environment]::NewLine) -Encoding utf8
+    }
+
     $BuildInfo = @(
         "STKCraft $Version",
         "platform: windows-$Architecture",
@@ -291,6 +310,7 @@ try {
         }
         if ("$PackageName/assets/shaders/universe.wgsl" -notin $Entries) { Fail "generated zip is missing universe shader" }
         if ($BundledFontCount -gt 0) {
+            if ("$PackageName/FONT-LICENSES.txt" -notin $Entries) { Fail "generated zip is missing FONT-LICENSES.txt" }
             foreach ($Entry in $FontMap) {
                 $Family = $Entry[0]
                 $File = $Entry[1]

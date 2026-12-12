@@ -4,6 +4,20 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.76] - 2026-12-12
+
+### Changes
+
+- Windows 包在带外部字体时生成 `FONT-LICENSES.txt`，列出四个字体家族、来源与包内 OFL 许可路径；打包日志不再误报“仅系统字体”。
+
+### Validation
+
+- 重新构建带 craft-fonts 的 0.1.76 包，校验 zip 内字体与 `FONT-LICENSES.txt`；执行完整 `cargo xtask ci`。
+
+### Limitations
+
+- 未提供字体目录时仍仅使用系统字体。
+
 ## [0.1.75] - 2026-12-12
 
 ### Changes

@@ -4,6 +4,20 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.76] - 2026-12-12
+
+### Changes
+
+- When external fonts are bundled, the Windows package now writes `FONT-LICENSES.txt` listing the four families, their source and the in-package OFL paths; the package log no longer claims system-only fonts.
+
+### Validation
+
+- Rebuilt the 0.1.76 package with craft-fonts, checked the font and `FONT-LICENSES.txt` entries; ran the full `cargo xtask ci` gate.
+
+### Limitations
+
+- Without a fonts directory the package still uses system fonts only.
+
 ## [0.1.75] - 2026-12-12
 
 ### Changes
