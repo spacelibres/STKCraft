@@ -600,4 +600,140 @@ mod tests {
         req = request("NOPE", ISS, Vec::new());
         assert!(matches!(compute_access(&scenario, &req), Err(AccessError::UnknownObject(_))));
     }
+
+    // N4: interval refinement checked against closed-form geometry and brute-force sampling.
+    use stkcraft_scenario::{CentralBody, ObjectState};
+
+    const EQUATOR_RADIUS_KM: f64 = 6378.137;
+    const PASS_ALTITUDE_KM: f64 = 500.0;
+    const PASS_SPEED_KM_S: f64 = 7.0;
+
+    fn equator_facility() -> Scenario {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility("EQ", 0.0, 0.0, 0.0, None).unwrap();
+        scenario
+    }
+
+    /// Synthetic ECEF geometry: the satellite moves east in a straight line 500 km above a
+    /// facility at latitude 0, longitude 0, so elevation is atan2(h, |v t|) and range is
+    /// sqrt(h^2 + (v t)^2). Every window boundary therefore has a closed form.
+    fn straight_pass(name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        let (position, velocity) = if name == ISS {
+            (Vec3::new(EQUATOR_RADIUS_KM + PASS_ALTITUDE_KM, PASS_SPEED_KM_S * minutes * 60.0, 0.0), Vec3::new(0.0, PASS_SPEED_KM_S, 0.0))
+        } else {
+            (Vec3::new(EQUATOR_RADIUS_KM, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0))
+        };
+        Ok(ObjectState { position, velocity, frame, body: CentralBody::Earth, parent_body: BodyId::Earth })
+    }
+
+    fn window_request(
+        from: &str,
+        to: &str,
+        span_minutes: (f64, f64),
+        step_s: f64,
+        tolerance_s: f64,
+        constraints: Vec<AccessConstraint>,
+    ) -> AccessRequest {
+        AccessRequest {
+            from: from.to_string(),
+            to: to.to_string(),
+            start_minutes: span_minutes.0,
+            stop_minutes: span_minutes.1,
+            step_s,
+            tolerance_s,
+            constraints,
+        }
+    }
+
+    /// Reference windows from evaluating the constraint predicate on a dense grid; each boundary
+    /// is the last/first satisfied grid sample, so it is within one grid step of the true crossing.
+    fn brute_force_windows(scenario: &Scenario, request: &AccessRequest, grid_s: f64, resolver: &StateResolver<'_>) -> Vec<AccessWindow> {
+        let span_s = (request.stop_minutes - request.start_minutes) * 60.0;
+        let count = (span_s / grid_s).ceil() as u64;
+        let mut windows = Vec::new();
+        let mut open: Option<f64> = None;
+        let mut last_true = request.start_minutes;
+        for index in 0..=count {
+            let minutes = (request.start_minutes + index as f64 * grid_s / 60.0).min(request.stop_minutes);
+            let ok = evaluate(scenario, request, minutes, resolver).unwrap();
+            match (ok, open) {
+                (true, None) => open = Some(minutes),
+                (false, Some(start)) => {
+                    windows.push(AccessWindow { start_minutes: start, stop_minutes: last_true });
+                    open = None;
+                }
+                _ => {}
+            }
+            if ok {
+                last_true = minutes;
+            }
+        }
+        if let Some(start) = open {
+            windows.push(AccessWindow { start_minutes: start, stop_minutes: last_true });
+        }
+        windows
+    }
+
+    #[test]
+    fn refined_boundaries_match_closed_form_within_tolerance() {
+        let scenario = equator_facility();
+        let elevation_cases = [(10.0_f64, 30.0, 0.01), (30.0, 10.0, 0.5), (60.0, 7.0, 1e-3)].map(|(min_elevation_deg, step_s, tolerance_s)| {
+            let half_s = PASS_ALTITUDE_KM / (PASS_SPEED_KM_S * min_elevation_deg.to_radians().tan());
+            (AccessConstraint::MinElevationDeg(min_elevation_deg), half_s, step_s, tolerance_s)
+        });
+        let max_range_km = 1_000.0_f64;
+        let range_half_s = (max_range_km * max_range_km - PASS_ALTITUDE_KM * PASS_ALTITUDE_KM).sqrt() / PASS_SPEED_KM_S;
+        let range_case = (AccessConstraint::RangeKm { min: 0.0, max: max_range_km }, range_half_s, 20.0, 0.05);
+        for (constraint, half_s, step_s, tolerance_s) in elevation_cases.into_iter().chain([range_case]) {
+            let request = window_request("EQ", ISS, (-10.0, 10.0), step_s, tolerance_s, vec![constraint.clone()]);
+            let windows = compute_access_with_resolver(&scenario, &request, &straight_pass).unwrap();
+            assert_eq!(windows.len(), 1, "{constraint:?}: {windows:?}");
+            let start_error_s = windows[0].start_minutes * 60.0 + half_s;
+            let stop_error_s = windows[0].stop_minutes * 60.0 - half_s;
+            assert!(start_error_s.abs() <= tolerance_s, "{constraint:?}: start error {start_error_s} s > {tolerance_s} s");
+            assert!(stop_error_s.abs() <= tolerance_s, "{constraint:?}: stop error {stop_error_s} s > {tolerance_s} s");
+        }
+    }
+
+    #[test]
+    fn solver_matches_brute_force_sampling_on_sgp4_pass() {
+        let scenario = facility_below_iss();
+        let resolver = |name: &str, frame: Frame, minutes: f64| scenario.object_state(name, frame, minutes);
+        let grid_s = 1.0;
+        let constraint_sets = [
+            vec![AccessConstraint::MinElevationDeg(5.0)],
+            vec![AccessConstraint::MinElevationDeg(20.0), AccessConstraint::RangeKm { min: 0.0, max: 1_500.0 }],
+            vec![AccessConstraint::LineOfSight],
+        ];
+        for constraints in constraint_sets {
+            let request = window_request("GS", ISS, (-50.0, 50.0), 60.0, 0.1, constraints.clone());
+            let solved = compute_access_with_resolver(&scenario, &request, &resolver).unwrap();
+            let brute = brute_force_windows(&scenario, &request, grid_s, &resolver);
+            assert!(!brute.is_empty(), "{constraints:?}: reference sampling found no pass");
+            assert_eq!(solved.len(), brute.len(), "{constraints:?}: solved {solved:?} brute {brute:?}");
+            let bound_s = grid_s + request.tolerance_s;
+            for (solved, brute) in solved.iter().zip(&brute) {
+                let start_diff_s = (solved.start_minutes - brute.start_minutes) * 60.0;
+                let stop_diff_s = (solved.stop_minutes - brute.stop_minutes) * 60.0;
+                assert!(start_diff_s.abs() <= bound_s, "{constraints:?}: start differs by {start_diff_s} s");
+                assert!(stop_diff_s.abs() <= bound_s, "{constraints:?}: stop differs by {stop_diff_s} s");
+            }
+        }
+    }
+
+    #[test]
+    fn windows_shorter_than_the_sampling_step_are_not_guaranteed() {
+        // Documented sampling contract: only windows longer than step_s are guaranteed to be
+        // detected. An 80 deg pass lasts about 25 s; 120 s samples at -90 s and +30 s miss it.
+        let scenario = equator_facility();
+        let constraints = vec![AccessConstraint::MinElevationDeg(80.0)];
+        let coarse = window_request("EQ", ISS, (-9.5, 10.0), 120.0, 0.5, constraints.clone());
+        assert!(compute_access_with_resolver(&scenario, &coarse, &straight_pass).unwrap().is_empty());
+        let fine = window_request("EQ", ISS, (-9.5, 10.0), 10.0, 0.5, constraints);
+        let windows = compute_access_with_resolver(&scenario, &fine, &straight_pass).unwrap();
+        assert_eq!(windows.len(), 1, "{windows:?}");
+        let expected_s = 2.0 * PASS_ALTITUDE_KM / (PASS_SPEED_KM_S * 80.0_f64.to_radians().tan());
+        let duration_s = (windows[0].stop_minutes - windows[0].start_minutes) * 60.0;
+        assert!((duration_s - expected_s).abs() <= 2.0 * fine.tolerance_s, "duration {duration_s} s, expected {expected_s} s");
+    }
 }

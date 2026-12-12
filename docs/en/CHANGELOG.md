@@ -4,6 +4,22 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.58] - 2026-12-13
+
+### Changes
+
+- Add numerical acceptance tests for the access interval solver (gap N4): a closed-form straight overhead pass (elevation atan2(h, |vt|), range sqrt(h²+(vt)²)) checks that refined start and stop times are within `tolerance_s`; on the sample SGP4 pass, each window is compared with 1 s brute-force sampling and must agree within 1 s plus the tolerance.
+- Record the sampling contract as a test: only windows longer than `step_s` are guaranteed to be detected; shorter windows may be missed.
+
+### Validation
+
+- `cargo test -p stkcraft-access` passes all 15 tests. Mutation check: temporarily reducing the bisection steps to 3 makes all three new tests fail; they pass again after restoring it.
+- Complete local `cargo xtask ci` passes (Windows): workspace tests, fmt/Clippy, WASM, knowledge pack (regenerated for the version), 54 bilingual documents, layers, assets and versions; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Tests only; the solver, command interface and project schema are unchanged. The brute-force comparison uses the same constraint predicate, so it validates interval search and refinement but not the elevation, line-of-sight or other geometry predicates themselves; no STK oracle comparison has been made.
+
 ## [0.1.57] - 2026-11-10
 
 ### Changes
