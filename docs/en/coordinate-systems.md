@@ -29,6 +29,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   accuracy. A host body that a loaded SPK does describe (as segment target, or as the centre of a natural body)
   never falls back to the analytic ephemeris: an epoch with no SPK chain to Earth is an error naming the NAIF id,
   the ET and the ET span of the loaded segments.
+- Access solving checks its state dependencies first: both endpoints are evaluated at the window start and stop
+  through the same path sampling uses, before any interior sample or refinement. A state that cannot be
+  resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a
+  non-Earth host or a missing tracking target keep their own error.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

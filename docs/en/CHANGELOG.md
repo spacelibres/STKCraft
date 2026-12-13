@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.71] - 2026-12-13
+
+### Changes
+
+- Plan stage P1b (reject missing dependencies before solving): the access solver `compute_access_with_resolver` gains a `preflight` that runs before any interior sample or boundary refinement. Through the same `evaluate` path sampling uses, it resolves both endpoints once at the window start and once at the stop. When a state cannot be resolved at a bound (for example missing verified GM, an unavailable host source or SPK coverage that ends early), it returns the new `AccessError::Dependency` at once, naming the start or stop bound and its minutes with the original cause. Before, such problems surfaced only when sampling reached them, so a gap at the stop bound was found after the whole interval had been sampled. `access.compute` and `report.generate` (`kind: access`) use the same solver.
+- Only a failed state resolution (`AccessError::Scenario`) becomes `Dependency`; configuration errors such as a non-Earth host, a missing tracking target or a parent without a position keep their own variant. The message includes the original cause text, so existing tests that check the cause need no change.
+- New DEBUG traces: `access::preflight` (bound, minutes from the scenario epoch, time scale, ECEF, constraint count, and the result or error class) and `access::compute_access_with_resolver` (start and stop minutes, step, tolerance, constraint count, and the window count or error class); neither records object names, and errors are recorded by class only. access gains the `stkcraft-trace` (L0) dependency.
+
+### Validation
+
+- New access test: with a resolver that fails for the ISS after minute 9, a [-10, 10] minute request at a 1 s step (about 1200 samples) fails with `Dependency` at the stop bound (10 minutes), the message keeps the original cause, and the resolver is called at most 4 times; a working resolver still finds 1 window; both traces have success and failure records with no object names. The existing `TrackingTargetMissing` test confirmed that only resolution failures should be wrapped.
+- Mutation check: removing the preflight call, not wrapping resolution failures, and using the start time for the stop bound each make the new test fail; it passes after restoring, with nothing left in the source.
+- access (16 tests), engine (135 tests), report, automation, CLI and ui-egui tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The preflight checks only the start and stop bounds; coverage gaps inside the interval still fail during sampling. The orbit report has only 11 samples and gets no preflight. EOP and kernel content identity in `SceneRevision`, and independent numerical tests of natural-satellite owner chains, are left for later iterations.
+
 ## [0.1.70] - 2026-12-13
 
 ### Changes

@@ -4,6 +4,25 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.71] - 2026-12-13
+
+### Changes
+
+- 计划阶段 P1b（求解前拒绝缺失的依赖）：访问求解器 `compute_access_with_resolver` 在任何中间采样与边界细化之前，新增 `preflight`：用与采样相同的 `evaluate` 路径，在时间窗起点和终点各求一次两个端点的状态。若某个边界处状态无法解析（例如缺少已验证 GM、宿主数据源不可用、SPK 覆盖不足），立即返回新的 `AccessError::Dependency`，写明是起点还是终点、对应分钟数，并附原始原因。此前这类问题要等采样走到出问题的时刻才报错，终点处的缺失要先算完整个区间。`access.compute` 与 `report.generate`（`kind: access`）都经过同一求解器。
+- 只有状态解析失败（`AccessError::Scenario`）才包装为 `Dependency`；非地球宿主、缺少跟踪目标、父对象无位置等配置错误保持原有错误类型。错误信息包含原始原因文本，原有按原因子串判断的测试无需修改。
+- 新增 DEBUG 跟踪：`access::preflight`（边界、相对场景历元的分钟数、时标、ECEF、约束数，结果或错误类别）与 `access::compute_access_with_resolver`（起止分钟、步长、容差、约束数，窗口数或错误类别）；都不记录对象名，错误只记类别。access 新增依赖 `stkcraft-trace`（L0）。
+
+### Validation
+
+- 新增 access 测试：解析器在 ISS 超过第 9 分钟后失败，请求区间 [-10, 10] 分钟、步长 1 s（约 1200 个采样），错误为终点处的 `Dependency`（10 分钟），信息含原始原因，解析器调用不超过 4 次；正常解析器仍得到 1 个窗口；两条跟踪均有成功与失败记录，且不含对象名。原有 `TrackingTargetMissing` 测试因此确定只包装解析失败。
+- 变异检查：去掉预检调用、不包装解析失败、终点边界改用起点时间，新测试均失败；恢复后通过，源码中无残留。
+- access（16 项）、engine（135 项）、report、automation、CLI、ui-egui 测试通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 预检只检查起点与终点，区间内部的覆盖缺口仍在采样时报错。轨道报告只有 11 个采样，未加预检。`SceneRevision` 缺少 EOP 与内核内容标识、天然卫星属主链的独立数值测试，仍留待后续迭代。
+
 ## [0.1.70] - 2026-12-13
 
 ### Changes

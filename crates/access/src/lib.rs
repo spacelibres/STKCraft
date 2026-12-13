@@ -28,6 +28,9 @@ pub enum AccessError {
     NonEarthHost(String),
     #[error("access request exceeds the sample limit")]
     TooManySamples,
+    /// An endpoint state is unavailable at a window bound, found before any interior sampling.
+    #[error("access dependency unavailable at the {bound} bound ({minutes} min): {source}")]
+    Dependency { bound: &'static str, minutes: f64, source: Box<AccessError> },
     #[error(transparent)]
     Scenario(#[from] ScenarioError),
 }
@@ -331,11 +334,67 @@ fn compute_access(scenario: &Scenario, request: &AccessRequest) -> Result<Vec<Ac
     compute_access_with_resolver(scenario, request, &|name, frame, minutes| scenario.object_state(name, frame, minutes))
 }
 
+/// Error class for traces; object names inside errors are user data and are never traced.
+fn error_class(error: &AccessError) -> &'static str {
+    match error {
+        AccessError::UnknownObject(_) => "unknown_object",
+        AccessError::NoState(_) => "no_state",
+        AccessError::InvalidRequest(_) => "invalid_request",
+        AccessError::InvalidConstraint(_) => "invalid_constraint",
+        AccessError::TrackingTargetMissing(_) => "tracking_target_missing",
+        AccessError::NonEarthHost(_) => "non_earth_host",
+        AccessError::TooManySamples => "too_many_samples",
+        AccessError::Dependency { .. } => "dependency",
+        AccessError::Scenario(_) => "scenario",
+    }
+}
+
+/// Evaluate both endpoints at the window start and stop before any interior sample or refinement,
+/// through the same path sampling uses, so a missing state dependency (GM, host source, kernel
+/// coverage, non-Earth host) fails at once and names the bound instead of surfacing mid-sampling.
+fn preflight(scenario: &Scenario, request: &AccessRequest, resolver: &StateResolver<'_>) -> Result<(), AccessError> {
+    for (bound, minutes) in [("start", request.start_minutes), ("stop", request.stop_minutes)] {
+        let result = evaluate(scenario, request, minutes, resolver).map(|_| ());
+        stkcraft_trace::function_result("access::preflight", || {
+            let input = stkcraft_trace::json!({
+                "bound": bound, "minutes_from_scenario_epoch": minutes, "time_scale": "TAI", "frame": "ECEF",
+                "constraints": request.constraints.len(),
+            });
+            match &result {
+                Ok(()) => stkcraft_trace::json!({"input": input, "output": {"available": true}}),
+                Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error)}),
+            }
+        });
+        // Only a failed state resolution is a missing dependency; structural errors (non-Earth host,
+        // missing tracking target or parent position) keep their own variant.
+        result.map_err(|source| match source {
+            AccessError::Scenario(_) => AccessError::Dependency { bound, minutes, source: Box::new(source) },
+            other => other,
+        })?;
+    }
+    Ok(())
+}
+
 pub fn compute_access_with_resolver(
     scenario: &Scenario,
     request: &AccessRequest,
     resolver: &StateResolver<'_>,
 ) -> Result<Vec<AccessWindow>, AccessError> {
+    let result = compute_access_untraced(scenario, request, resolver);
+    stkcraft_trace::function_result("access::compute_access_with_resolver", || {
+        let input = stkcraft_trace::json!({
+            "start_minutes": request.start_minutes, "stop_minutes": request.stop_minutes, "time_scale": "TAI",
+            "step_s": request.step_s, "tolerance_s": request.tolerance_s, "constraints": request.constraints.len(),
+        });
+        match &result {
+            Ok(windows) => stkcraft_trace::json!({"input": input, "output": {"windows": windows.len()}}),
+            Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error)}),
+        }
+    });
+    result
+}
+
+fn compute_access_untraced(scenario: &Scenario, request: &AccessRequest, resolver: &StateResolver<'_>) -> Result<Vec<AccessWindow>, AccessError> {
     validate_request(request)?;
     if scenario.object(&request.from).is_none() {
         return Err(AccessError::UnknownObject(request.from.clone()));
@@ -351,6 +410,7 @@ pub fn compute_access_with_resolver(
     if !sample_count.is_finite() || sample_count > MAX_SAMPLES as f64 {
         return Err(AccessError::TooManySamples);
     }
+    preflight(scenario, request, resolver)?;
     let steps = sample_count as u64;
     let step_minutes = request.step_s / 60.0;
     let tolerance_minutes = request.tolerance_s / 60.0;
@@ -423,6 +483,53 @@ mod tests {
         };
         let error = compute_access_with_resolver(&scenario, &request, &non_finite).unwrap_err();
         assert!(error.to_string().contains("non-finite"), "{error}");
+    }
+
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn missing_dependency_at_the_stop_bound_fails_before_interior_sampling() {
+        let scenario = equator_facility();
+        let calls = std::cell::Cell::new(0_usize);
+        let failing_late = |name: &str, frame: Frame, minutes: f64| {
+            calls.set(calls.get() + 1);
+            if name == ISS && minutes > 9.0 {
+                return Err(ScenarioError::InvalidValue("SPK host coverage ends".into()));
+            }
+            straight_pass(name, frame, minutes)
+        };
+        let request = window_request("EQ", ISS, (-10.0, 10.0), 1.0, 0.5, vec![AccessConstraint::MinElevationDeg(10.0)]);
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let error = compute_access_with_resolver(&scenario, &request, &failing_late).unwrap_err();
+        let windows = compute_access_with_resolver(&scenario, &request, &straight_pass).unwrap();
+        drop(guard);
+        assert!(matches!(&error, AccessError::Dependency { bound: "stop", minutes, .. } if *minutes == 10.0), "{error}");
+        assert!(error.to_string().contains("stop bound") && error.to_string().contains("SPK host coverage ends"), "{error}");
+        assert!(calls.get() <= 4, "{} resolver calls before the dependency error; interior samples were evaluated", calls.get());
+        assert_eq!(windows.len(), 1);
+        let records = sink.0.lock().unwrap();
+        let named = |name: &str| records.iter().filter(|record| record["function"] == name).cloned().collect::<Vec<_>>();
+        let preflight = named("access::preflight");
+        assert!(preflight.iter().any(|record| record["input"]["bound"] == "stop" && record["error"] == "scenario"));
+        assert!(preflight.iter().any(|record| record["input"]["bound"] == "start" && record["output"]["available"] == true));
+        let computed = named("access::compute_access_with_resolver");
+        assert!(computed.iter().any(|record| record["error"] == "dependency"));
+        assert!(computed.iter().any(|record| record["output"]["windows"] == 1));
+        assert!(
+            records.iter().all(|record| !record.to_string().contains(ISS) && !record.to_string().contains("\"EQ\"")),
+            "object names are not traced"
+        );
     }
 
     fn request(from: &str, to: &str, constraints: Vec<AccessConstraint>) -> AccessRequest {
