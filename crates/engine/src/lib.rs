@@ -2350,3 +2350,7 @@ mod body_engine_tests;
 #[cfg(test)]
 #[path = "unit_tests/scene_revision_tests.rs"]
 mod scene_revision_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/owner_chain_tests.rs"]
+mod owner_chain_tests;

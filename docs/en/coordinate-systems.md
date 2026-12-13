@@ -37,6 +37,12 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   kind, origin and content SHA-256 (binary PCK/CK included) in priority order, without paths; the EOP identity is a
   SHA-256 over the canonical bit patterns of the three values (-0.0 as 0.0) plus source and version, and is empty
   without EOP. Both are computed on demand, so equal data gives equal digests in any engine or edit history.
+- Natural-satellite owner chains have independent numerical tests: Moon (through the Earth-Moon barycentre) and Titan
+  (through the Saturn barycentre and the SSB) hosts, and the SPK spacecraft they own, are compared at every numeric
+  entry point (`resolved_host_state`, `mission_host_position`, scene body positions, and the global, relative and SSB
+  results of `object.state`) with synthetic SPK edges summed by hand and rotated with a hand-written frame bias. A
+  broken chain is an error, never an analytic fallback. Keplerian elements owned by a moon and surface objects on a
+  kernel-described host remain explicitly refused.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their
@@ -154,6 +160,13 @@ J2000 -> ICRF = B^T
 ```
 
 `frame_bias_icrf_to_j2000()` and `frame_bias_j2000_to_icrf()` are public. MOD/TOD and the
-Earth-fixed chain now include the bias before precession/nutation. The matrix is orthogonal to
-double precision; it carries no precession, nutation or EOP model of its own. This removes the
-previous incorrect identity J2000->ICRF mapping.
+Earth-fixed chain include the bias before precession/nutation. The matrix is orthogonal to
+double precision; it carries no precession, nutation or EOP model of its own.
+
+**Rotation convention.** The IERS/ERFA matrices R1, R2 and R3 rotate the coordinate frame (passive), while
+`Mat3::rot_x/rot_y/rot_z` rotate the vector (active): R_i(a) = rot_i(-a). The frames crate writes every published
+formula through `frame_rot_x/y/z`, which negate the angle. Before 0.1.73 the bias, precession, nutation and
+polar-motion matrices used the active helpers directly, so each was applied in the inverse direction: ICRF and
+MOD/TOD/ITRF differed by about twice the precession angle (about 0.67 degrees in 2026). The bias now matches the
+published IERS rb matrix within 1e-14, bias with precession matches the ERFA pmat06 test matrix within 5e-8,
+nutation matches its closed form, and polar motion places the CIP at (xp, -yp, 1) in the ITRS.

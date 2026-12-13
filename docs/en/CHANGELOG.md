@@ -4,6 +4,29 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.73] - 2026-12-13
+
+### Changes
+
+- Corrected the frame rotation direction (numerical behaviour change): the IERS/ERFA matrices R1, R2 and R3 are passive (frame) rotations, while `Mat3::rot_*` are active (vector) rotations. `frames` had transcribed the frame-bias, precession, nutation and polar-motion formulas literally with the active helpers, so all four were applied in the inverse direction. New `frame_rot_x/y/z` helpers negate the angle, and all four matrices are now written through them; the Earth rotation angle was already correct and is unchanged.
+- Impact and migration: every conversion between ICRF and J2000, MOD, TOD and ECEF/ITRF changes, by about 0.67 degrees near 2026, which is tens to a hundred kilometres at LEO altitude. Earth-fixed states and ground tracks of element satellites, inertial states of facilities, and access and report results that depend on these conversions change accordingly. TLE satellites on the TEME to ITRF path are essentially unchanged in Earth-fixed coordinates because precession and nutation cancel there, but their ICRF states change. SPK states change by about 2e-7 relative through the J2000 to ICRF bias. The project file format and saved data are unchanged.
+- Plan stage P1b (independent numerical tests for natural-satellite owner chains): new `crates/engine/src/unit_tests/owner_chain_tests.rs` builds Moon (through the Earth-Moon barycentre) and Titan (through the Saturn barycentre and the SSB) owner chains from synthetic SPK edges. `resolved_host_state`, `mission_host_position`, scene body positions, and `object.state` for SPK spacecraft owned by the Moon and Titan (geocentric global, relative to the owner, and SSB origin) are compared with expected values summed by hand in the test and rotated with a first-order frame-bias matrix written from the published IERS 2010 angles. A chain with a missing edge is an error with no analytic fallback and becomes correct once the edge is loaded. Moon-owned Keplerian elements stay refused even with a verified GM bound, and a Moon facility on a kernel host stays refused.
+- These independent tests are what exposed the rotation-direction error: every earlier non-Earth host test compared against the engine's own `kernel.state`, and the `frames` tests checked only round trips and orthogonality.
+
+### Validation
+
+- 5 new `frames` tests against published values or closed forms: the bias matches the published IERS rb matrix within 1e-14 per element; bias with precession matches the ERFA pmat06 test matrix (TT = MJD 50123.9999) within 5e-8; over 26 years the J2000 equinox advances in right ascension and declination at the published annual rates (about 46.12"/yr and 20.04"/yr) within 2"; nutation places the mean equinox at (cos dpsi, sin dpsi cos eps, sin dpsi sin eps) in TOD within 1e-14; polar motion places the CIP at (xp, -yp, 1) in the ITRS within 1e-12. Before the fix, a one-off probe showed reversed signs for ICRF to J2000 and ICRF to MOD (2026).
+- 6 new engine owner-chain tests: positions agree to 1e-12 relative, and a missing frame bias would show as about 1e-7 relative; velocities agree to 1e-7 relative (including the TDB to TAI rescaling).
+- Mutation check (9 mutations, each making the new tests fail; they pass after restoring, with nothing left in the source): the bias, precession, nutation and polar-motion matrices each back in the old active form; SPK evaluation skipping the J2000 to ICRF rotation; reversed SPK edges not negated; host states relative to the SSB; a broken chain falling back to the analytic ephemeris; relative states taken from the owner's parent.
+- Whole-workspace tests: 805 passed, 22 ignored (external kernels or specific GPUs), including frames 26 and engine 148; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- `precession_iau2006` in `stkcraft-mathlib` has the same direction error and swaps the zeta_A and z_A constant terms (+/-2.650545"); its `teme_to_icrf` also applies a GMST rotation that does not belong in TEME to ICRF. These functions are referenced only by the formula registry and their own tests, not by product code; they are left for a separate iteration.
+- Nutation uses a short truncated series of leading terms and polar motion neglects s'; their accuracy is unmeasured (`unverified`). The bias and precession are checked only against published test matrices, which is not a mission-accuracy claim.
+- The owner-chain tests use synthetic kernels. Keplerian elements owned by a moon wait for coordinate-scale-aware states; surface objects on a kernel-described host stay refused; Titan and Phobos have no IAU rotation model.
+
 ## [0.1.72] - 2026-12-13
 
 ### Changes

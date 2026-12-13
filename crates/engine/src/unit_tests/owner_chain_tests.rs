@@ -1,0 +1,368 @@
+//! Natural-satellite owner chains checked against values summed and rotated by hand.
+//!
+//! Expected states never go through `kernel.state`, `SpkSet` or `stkcraft_frames::transform`:
+//! each synthetic SPK edge has a known J2000 state, the test sums the edges along the known
+//! path and rotates the sum with a first-order frame-bias matrix built from the published
+//! IERS Conventions (2010) bias angles. The synthetic kernels say nothing about measured
+//! mission accuracy.
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+type V3 = [f64; 3];
+type M3 = [[f64; 3]; 3];
+/// Signed edges summed along one path.
+type Terms<'a> = Vec<(&'a Edge, f64)>;
+
+const ARCSEC: f64 = std::f64::consts::PI / (180.0 * 3600.0);
+/// Each synthetic segment covers ET [-ET_SPAN, ET_SPAN].
+const ET_SPAN: f64 = 1.0e9;
+
+/// One SPK type 9 segment: `target` relative to `center` in J2000, moving linearly in ET.
+struct Edge {
+    target: i32,
+    center: i32,
+    position: V3,
+    velocity: V3,
+}
+
+const EARTH_EMB: Edge = Edge { target: 399, center: 3, position: [-4_671.2, 1_203.8, 520.6], velocity: [-0.0121, -0.0105, -0.0040] };
+const MOON_EMB: Edge = Edge { target: 301, center: 3, position: [379_560.4, -97_830.1, -42_310.7], velocity: [0.985, 0.851, 0.325] };
+const EMB_SSB: Edge = Edge { target: 3, center: 0, position: [-26_543_210.0, 132_876_540.0, 57_612_300.0], velocity: [-29.71, -5.03, -2.18] };
+const SATURN_BARY_SSB: Edge =
+    Edge { target: 6, center: 0, position: [1_349_876_000.0, -504_321_000.0, -264_789_000.0], velocity: [3.11, 8.45, 3.36] };
+const TITAN_SATURN_BARY: Edge = Edge { target: 606, center: 6, position: [1_021_340.0, -403_120.0, 187_650.0], velocity: [1.92, 4.87, -1.31] };
+const SATURN_SATURN_BARY: Edge = Edge { target: 699, center: 6, position: [312.5, -204.75, 98.25], velocity: [0.0042, 0.0031, -0.0007] };
+const LUNAR_PROBE: Edge = Edge { target: -42, center: 301, position: [1_812.25, -304.5, 207.75], velocity: [0.112, 1.594, -0.207] };
+const TITAN_PROBE: Edge = Edge { target: -43, center: 606, position: [-3_412.5, 2_105.25, -980.0], velocity: [-0.93, -1.42, 0.37] };
+
+fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn mul(a: V3, factor: f64) -> V3 {
+    [a[0] * factor, a[1] * factor, a[2] * factor]
+}
+
+fn norm(a: V3) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+fn rotate(m: &M3, v: V3) -> V3 {
+    [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+fn vec3(value: stkcraft_math::Vec3) -> V3 {
+    [value.x, value.y, value.z]
+}
+
+fn fields(state: &Value, keys: [&str; 3]) -> V3 {
+    keys.map(|key| state[key].as_f64().unwrap_or_else(|| panic!("missing {key} in {state}")))
+}
+
+/// J2000 -> ICRF frame bias to first order, written out from the IERS Conventions (2010)
+/// angles (dpsi_b, deps_b, dalpha_0, eps_0). The ICRF -> J2000 matrix is
+/// rb ~ I + [[0, da, -xi], [-da, 0, eta], [xi, -eta, 0]] with xi = dpsi_b sin(eps_0) and
+/// eta = -deps_b; this returns its transpose. Second-order terms are below 1e-14.
+fn bias_j2000_to_icrf() -> M3 {
+    let dpsi = -0.041_775 * ARCSEC;
+    let deps = -0.006_819_2 * ARCSEC;
+    let dalpha = -0.014_6 * ARCSEC;
+    let eps0 = 84_381.448 * ARCSEC;
+    let xi = dpsi * eps0.sin();
+    let eta = -deps;
+    [[1.0, -dalpha, xi], [dalpha, 1.0, -eta], [-xi, eta, 1.0]]
+}
+
+/// Position at `et` of a segment whose two type 9 records lie on the line p + v * ET.
+fn edge_position(edge: &Edge, et: f64) -> V3 {
+    add(edge.position, mul(edge.velocity, et))
+}
+
+struct Expected {
+    position: V3,
+    velocity: V3,
+    /// Sum of the term magnitudes, which sets the floating-point tolerance.
+    scale: f64,
+}
+
+/// Sum signed J2000 edge states at `et` by hand, then rotate the sum to ICRF.
+fn chain(et: f64, terms: &[(&Edge, f64)]) -> Expected {
+    let mut position = [0.0; 3];
+    let mut velocity = [0.0; 3];
+    let mut scale = 0.0;
+    for (edge, sign) in terms {
+        let term = edge_position(edge, et);
+        position = add(position, mul(term, *sign));
+        velocity = add(velocity, mul(edge.velocity, *sign));
+        scale += norm(term);
+    }
+    let bias = bias_j2000_to_icrf();
+    Expected { position: rotate(&bias, position), velocity: rotate(&bias, velocity), scale }
+}
+
+/// Positions agree to 1e-12 of the summed magnitudes; omitting the frame bias is ~1e-7.
+fn assert_position(actual: V3, expected: &Expected, what: &str) {
+    let error = norm(sub(actual, expected.position));
+    let tolerance = 1e-12 * expected.scale + 1e-9;
+    assert!(error <= tolerance, "{what}: {actual:?} vs {:?} (error {error:e} km, tolerance {tolerance:e} km)", expected.position);
+}
+
+/// Velocities are rescaled from TDB to TAI seconds (a factor within 1e-8 of one).
+fn assert_velocity(actual: V3, expected: &Expected, what: &str) {
+    let error = norm(sub(actual, expected.velocity));
+    let tolerance = 1e-7 * norm(expected.velocity) + 1e-12;
+    assert!(error <= tolerance, "{what}: {actual:?} vs {:?} (error {error:e} km/s)", expected.velocity);
+}
+
+fn spk_bytes(edge: &Edge) -> Vec<u8> {
+    fn i32_at(bytes: &mut [u8], offset: usize, value: i32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    fn f64_at(bytes: &mut [u8], offset: usize, value: f64) {
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    let mut bytes = vec![0u8; 1024 * 9];
+    bytes[..8].copy_from_slice(b"DAF/SPK ");
+    i32_at(&mut bytes, 8, 2);
+    i32_at(&mut bytes, 12, 6);
+    i32_at(&mut bytes, 76, 2);
+    f64_at(&mut bytes, 1024, 0.0);
+    f64_at(&mut bytes, 1032, 0.0);
+    f64_at(&mut bytes, 1040, 1.0);
+    let summary = 1048;
+    f64_at(&mut bytes, summary, -ET_SPAN);
+    f64_at(&mut bytes, summary + 8, ET_SPAN);
+    // Frame 1 is J2000; type 9 is Lagrange interpolation over the two records below.
+    for (offset, value) in [(16, edge.target), (20, edge.center), (24, 1), (28, 9), (32, 1025), (36, 1041)] {
+        i32_at(&mut bytes, summary + offset, value);
+    }
+    let data = 8192;
+    f64_at(&mut bytes, data, 0.0);
+    f64_at(&mut bytes, data + 8, 1.0);
+    f64_at(&mut bytes, data + 16, 2.0);
+    let mut word = data + 24;
+    for time in [-ET_SPAN, ET_SPAN] {
+        let position = edge_position(edge, time);
+        for value in [time, position[0], position[1], position[2], edge.velocity[0], edge.velocity[1], edge.velocity[2]] {
+            f64_at(&mut bytes, word, value);
+            word += 8;
+        }
+    }
+    bytes
+}
+
+struct Setup {
+    engine: Engine,
+    dir: PathBuf,
+    tai: Epoch,
+    et: f64,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        crate::time_fixture::load(&mut engine);
+        let tai = engine.require_scenario().unwrap().epoch;
+        assert_eq!(engine.current_epoch().unwrap(), tai, "the checks use the scenario epoch");
+        let et = engine.spice_et(tai).unwrap();
+        assert!(et.abs() < ET_SPAN, "the synthetic segments must cover the scenario epoch");
+        let dir = std::env::temp_dir().join(format!("stkcraft-owner-chain-{}-{}", std::process::id(), NEXT_DIR.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self { engine, dir, tai, et }
+    }
+
+    fn load(&mut self, edges: &[&Edge]) {
+        for edge in edges {
+            let path = self.dir.join(format!("edge_{}_{}.bsp", edge.target, edge.center).replace('-', "m"));
+            std::fs::write(&path, spk_bytes(edge)).unwrap();
+            self.engine.execute("kernel.load", &fixture_kernel_params(&path)).unwrap();
+        }
+    }
+
+    fn host(&self, body: BodyId) -> (V3, V3, &'static str) {
+        let (state, source) = self.engine.resolved_host_state(body, self.tai, 0).unwrap();
+        (vec3(state.position_km), vec3(state.velocity_km_s), source)
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn hand_written_frame_bias_matches_published_values_and_the_engine_matrix() {
+    let bias = bias_j2000_to_icrf();
+    // Transpose of the ICRF -> J2000 bias matrix rb tabulated for IERS 2003/2010 (ERFA bp00).
+    let published: M3 = [
+        [0.999_999_999_999_994, 7.078_279_477_857_34e-8, -8.056_217_380_986_97e-8],
+        [-7.078_279_744_199_20e-8, 0.999_999_999_999_997, -3.306_040_883_980_55e-8],
+        [8.056_217_146_976_13e-8, 3.306_041_454_222_14e-8, 0.999_999_999_999_996],
+    ];
+    let engine = stkcraft_frames::frame_bias_j2000_to_icrf().m;
+    for row in 0..3 {
+        for col in 0..3 {
+            assert!((bias[row][col] - published[row][col]).abs() < 1e-14, "published [{row}][{col}]");
+            assert!((bias[row][col] - engine[row][col]).abs() < 1e-14, "engine [{row}][{col}]");
+        }
+    }
+    // The bias is large enough at planetary distances for the tests below to detect its omission.
+    assert!(norm(sub(rotate(&bias, [1.0e9, 0.0, 0.0]), [1.0e9, 0.0, 0.0])) > 50.0);
+}
+
+#[test]
+fn moon_owner_chain_through_the_earth_moon_barycentre_matches_an_independent_sum() {
+    let mut setup = Setup::new();
+    setup.load(&[&MOON_EMB, &EARTH_EMB]);
+    let expected = chain(setup.et, &[(&MOON_EMB, 1.0), (&EARTH_EMB, -1.0)]);
+    let (position, velocity, source) = setup.host(BodyId::Moon);
+    assert_eq!(source, "kernel");
+    assert_position(position, &expected, "resolved Moon");
+    assert_velocity(velocity, &expected, "resolved Moon");
+    assert_position(vec3(setup.engine.mission_host_position(BodyId::Moon, 0.0).unwrap()), &expected, "mission host Moon");
+    let scene = setup.engine.scene_states().unwrap();
+    assert_position(vec3(*scene.body_positions.get("moon").unwrap()), &expected, "scene Moon");
+    assert_eq!(setup.host(BodyId::Earth).2, "identity", "the Moon's typed parent is Earth itself");
+}
+
+#[test]
+fn titan_owner_chain_through_saturn_and_the_ssb_matches_an_independent_sum() {
+    let mut setup = Setup::new();
+    setup.load(&[&TITAN_SATURN_BARY, &SATURN_BARY_SSB, &EMB_SSB, &EARTH_EMB]);
+    let titan = chain(setup.et, &[(&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)]);
+    let (position, velocity, source) = setup.host(BodyId::Titan);
+    assert_eq!(source, "kernel");
+    assert_position(position, &titan, "resolved Titan");
+    assert_velocity(velocity, &titan, "resolved Titan");
+    assert_position(vec3(setup.engine.mission_host_position(BodyId::Titan, 0.0).unwrap()), &titan, "mission host Titan");
+    let scene = setup.engine.scene_states().unwrap();
+    assert_position(vec3(*scene.body_positions.get("titan").unwrap()), &titan, "scene Titan");
+
+    setup.load(&[&SATURN_SATURN_BARY]);
+    let saturn = chain(setup.et, &[(&SATURN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)]);
+    let (saturn_position, saturn_velocity, saturn_source) = setup.host(BodyId::Saturn);
+    assert_eq!(saturn_source, "kernel");
+    assert_position(saturn_position, &saturn, "resolved Saturn");
+    assert_velocity(saturn_velocity, &saturn, "resolved Saturn");
+    let (position, _, source) = setup.host(BodyId::Titan);
+    assert_eq!(source, "kernel", "a kernel parent leaves the kernel child valid");
+    assert_position(position, &titan, "resolved Titan with a kernel Saturn");
+    let local = chain(setup.et, &[(&TITAN_SATURN_BARY, 1.0), (&SATURN_SATURN_BARY, -1.0)]);
+    let local_scale = Expected { scale: titan.scale + saturn.scale, ..local };
+    assert_position(sub(position, saturn_position), &local_scale, "Titan relative to Saturn");
+}
+
+#[test]
+fn spk_spacecraft_owned_by_a_natural_satellite_reports_global_and_relative_states() {
+    let mut setup = Setup::new();
+    setup.engine.execute("object.create.satellite", &json!({"name":"LUNAR-PROBE", "body":"moon", "spkTarget":-42})).unwrap();
+    setup.engine.execute("object.create.satellite", &json!({"name":"TITAN-PROBE", "body":"titan", "spkTarget":-43})).unwrap();
+    setup.load(&[&LUNAR_PROBE, &TITAN_PROBE, &MOON_EMB, &EARTH_EMB, &EMB_SSB, &TITAN_SATURN_BARY, &SATURN_BARY_SSB]);
+    let et = setup.et;
+    let cases: [(&str, &str, &Edge, Terms, Terms); 2] = [
+        (
+            "LUNAR-PROBE",
+            "moon",
+            &LUNAR_PROBE,
+            vec![(&LUNAR_PROBE, 1.0), (&MOON_EMB, 1.0), (&EARTH_EMB, -1.0)],
+            vec![(&LUNAR_PROBE, 1.0), (&MOON_EMB, 1.0), (&EMB_SSB, 1.0)],
+        ),
+        (
+            "TITAN-PROBE",
+            "titan",
+            &TITAN_PROBE,
+            vec![(&TITAN_PROBE, 1.0), (&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)],
+            vec![(&TITAN_PROBE, 1.0), (&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0)],
+        ),
+    ];
+    for (name, owner, own_edge, geocentric_terms, ssb_terms) in cases {
+        let state = setup.engine.execute("object.state", &json!({"name": name})).unwrap();
+        assert_eq!(state["body"], owner, "{name}");
+        assert_eq!(state["parentBody"], owner, "{name}");
+        assert_eq!(state["parentSource"], "kernel", "{name}");
+        assert_eq!(state["origin"], "geocentric", "{name}");
+        let global = chain(et, &geocentric_terms);
+        assert_position(fields(&state, ["x", "y", "z"]), &global, name);
+        assert_velocity(fields(&state, ["vx", "vy", "vz"]), &global, name);
+        let relative = chain(et, &[(own_edge, 1.0)]);
+        assert_position(fields(&state, ["relativeXKm", "relativeYKm", "relativeZKm"]), &relative, &format!("{name} relative to {owner}"));
+        let ssb = setup.engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).unwrap();
+        assert_eq!(ssb["origin"], "ssb", "{name}");
+        assert_position(fields(&ssb, ["x", "y", "z"]), &chain(et, &ssb_terms), &format!("{name} from the SSB"));
+    }
+}
+
+#[test]
+fn broken_natural_satellite_chain_fails_without_analytic_fallback() {
+    let mut titan = Setup::new();
+    titan.engine.execute("object.create.satellite", &json!({"name":"TITAN-PROBE", "body":"titan", "spkTarget":-43})).unwrap();
+    titan.load(&[&TITAN_PROBE, &TITAN_SATURN_BARY, &SATURN_BARY_SSB]);
+    let error = titan.engine.resolved_host_state(BodyId::Titan, titan.tai, 0).unwrap_err().to_string();
+    assert!(error.contains("no loaded SPK chain to Earth") && error.contains("NAIF 606"), "{error}");
+    assert!(titan.engine.mission_host_position(BodyId::Titan, 0.0).is_err());
+    assert!(titan.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_err());
+    assert!(!titan.engine.scene_states().unwrap().body_positions.contains_key("titan"));
+    titan.load(&[&EMB_SSB, &EARTH_EMB]);
+    let expected = chain(titan.et, &[(&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)]);
+    assert_position(titan.host(BodyId::Titan).0, &expected, "Titan after the chain is completed");
+    assert!(titan.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_ok());
+
+    let mut moon = Setup::new();
+    let analytic = vec3(BodyId::Moon.state(Origin::Geocentric, moon.tai).unwrap().position_icrf_km);
+    moon.load(&[&MOON_EMB]);
+    let error = moon.engine.resolved_host_state(BodyId::Moon, moon.tai, 0).unwrap_err().to_string();
+    assert!(error.contains("no loaded SPK chain to Earth") && error.contains("NAIF 301"), "{error}");
+    assert!(moon.engine.mission_host_position(BodyId::Moon, 0.0).is_err(), "the analytic Moon is not used");
+    assert!(!moon.engine.scene_states().unwrap().body_positions.contains_key("moon"));
+    moon.load(&[&EARTH_EMB]);
+    let expected = chain(moon.et, &[(&MOON_EMB, 1.0), (&EARTH_EMB, -1.0)]);
+    let (position, _, source) = moon.host(BodyId::Moon);
+    assert_eq!(source, "kernel");
+    assert_position(position, &expected, "Moon after the chain is completed");
+    assert!(norm(sub(position, analytic)) > 1.0, "the kernel Moon, not the analytic one");
+}
+
+#[test]
+fn moon_owned_elements_and_surface_objects_on_a_kernel_moon_stay_refused() {
+    let mut setup = Setup::new();
+    let pck = setup.dir.join("moon-gm.tpc");
+    let pck_bytes = b"KPL/PCK\n\\begindata\nBODY301_GM = 4902.800118\n";
+    std::fs::write(&pck, pck_bytes).unwrap();
+    let sha256 = format!("{:x}", Sha256::digest(pck_bytes));
+    setup.engine.execute("kernel.bind_gm", &json!({"body":301, "path":pck, "sha256":sha256, "dynamicalConvention":"barycentricTdbScaled"})).unwrap();
+    setup
+        .engine
+        .execute(
+            "object.create.satellite",
+            &json!({"name":"LUNAR-ELEMENTS", "body":"moon", "orbit": {"epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf",
+            "dynamicalConvention":"barycentricTdbScaled", "semiMajorAxisKm":2500.0, "eccentricity":0.01, "inclinationDeg":30.0,
+            "raanDeg":0.0, "argPerigeeDeg":0.0, "trueAnomalyDeg":0.0}}),
+        )
+        .unwrap();
+    setup.engine.execute("object.create.facility", &json!({"name":"MOON-BASE", "body":"moon", "latDeg":0.0, "lonDeg":0.0, "heightKm":0.0})).unwrap();
+    let error = setup.engine.mission_state("LUNAR-ELEMENTS", Frame::Icrf, 0.0).unwrap_err().to_string();
+    assert!(error.contains("coordinate-scale-aware"), "a verified GM alone does not unlock Moon-owned elements: {error}");
+    assert!(setup.engine.execute("object.state", &json!({"name":"LUNAR-ELEMENTS"})).is_err());
+    let base = setup.engine.execute("object.state", &json!({"name":"MOON-BASE", "frame":"icrf"})).unwrap();
+    assert_eq!(base["parentSource"], "analytic");
+    assert_eq!(base["parentAccuracy"], "unverified");
+
+    setup.load(&[&MOON_EMB, &EARTH_EMB]);
+    let error = setup.engine.mission_state("MOON-BASE", Frame::Icrf, 0.0).unwrap_err().to_string();
+    assert!(error.contains("cannot be combined with an SPK host"), "{error}");
+    assert!(setup.engine.execute("object.state", &json!({"name":"MOON-BASE", "frame":"icrf"})).is_err());
+    let error = setup.engine.mission_state("LUNAR-ELEMENTS", Frame::Icrf, 0.0).unwrap_err().to_string();
+    assert!(error.contains("coordinate-scale-aware"), "{error}");
+}

@@ -36,6 +36,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - 场景修订（`SceneRevision`）携带数据内容标识：内核集标识是按优先级对每个已加载内核的种类、来源与内容 SHA-256
   （二进制 PCK/CK 也计算）做的 SHA-256，不含路径；EOP 标识是对三个数值的规范化位模式（-0.0 视同 0.0）加 source 与
   version 做的 SHA-256，无 EOP 时为空。两者按需计算，相同数据在任何引擎与编辑历史下得到相同摘要。
+- 天然卫星属主链有独立数值测试：Moon（经地月质心）与 Titan（经土星质心和太阳系质心）宿主，以及它们拥有的 SPK
+  航天器，在每个数值入口（`resolved_host_state`、`mission_host_position`、场景天体位置、`object.state` 的全局、相对与
+  SSB 结果）上与手工求和、并用手写帧偏差旋转的合成 SPK 边比较。链断开时报错，从不回退到解析星历。卫星属主的开普勒根数
+  与内核宿主上的地面对象仍被明确拒绝。
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their
@@ -152,7 +156,11 @@ dpsi = -0.041775 arcsec, deps = -0.0068192 arcsec, dra = -0.0146 arcsec, eps0 = 
 J2000 -> ICRF = B^T
 ```
 
-`frame_bias_icrf_to_j2000()` and `frame_bias_j2000_to_icrf()` are public. MOD/TOD and the
-Earth-fixed chain now include the bias before precession/nutation. The matrix is orthogonal to
-double precision; it carries no precession, nutation or EOP model of its own. This removes the
-previous incorrect identity J2000->ICRF mapping.
+`frame_bias_icrf_to_j2000()` 与 `frame_bias_j2000_to_icrf()` 为公开函数。MOD/TOD 与地固系链在岁差/章动之前
+先施加帧偏差。该矩阵在双精度下正交，本身不含岁差、章动或 EOP 模型。
+
+**旋转约定。** IERS/ERFA 的 R1、R2、R3 旋转的是坐标系（被动），而 `Mat3::rot_x/rot_y/rot_z` 旋转的是向量（主动）：
+R_i(a) = rot_i(-a)。frames 中所有公开公式都经 `frame_rot_x/y/z` 书写，它们对角度取负。0.1.73 之前，帧偏差、岁差、章动
+与极移矩阵直接用了主动函数，因此全部按反方向施加：ICRF 与 MOD/TOD/ITRF 之间相差约两倍岁差角（2026 年约 0.67°）。
+现在帧偏差与 IERS 公布的 rb 矩阵相差小于 1e-14；帧偏差加岁差与 ERFA pmat06 测试矩阵相差小于 5e-8；章动与其闭式
+结果一致；极移使天球中间极（CIP）在 ITRS 中位于 (xp, −yp, 1)。

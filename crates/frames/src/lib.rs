@@ -350,14 +350,30 @@ fn equation_of_equinoxes(t: Epoch) -> f64 {
     dpsi * mean_obliquity_rad(t).cos()
 }
 
-/// Frame bias matrix from GCRS/ICRF to mean equator and equinox of J2000.0.
-/// ERFA eraBp00 builds this as Rx(-depsbi) Ry(dpsibi sin eps0) Rz(dra0).
+/// IERS/ERFA rotation matrices R1, R2, R3 rotate the coordinate frame (passive), while
+/// `Mat3::rot_*` rotate the vector (active): R_i(a) == rot_i(-a). Every published formula
+/// below is therefore transcribed with negated angles.
+fn frame_rot_x(angle: f64) -> Mat3 {
+    Mat3::rot_x(-angle)
+}
+
+fn frame_rot_y(angle: f64) -> Mat3 {
+    Mat3::rot_y(-angle)
+}
+
+fn frame_rot_z(angle: f64) -> Mat3 {
+    Mat3::rot_z(-angle)
+}
+
+/// Frame bias matrix from GCRS/ICRF to mean equator and equinox of J2000.0 (IERS
+/// Conventions 2010 sec. 5.4.4): R1(-deps_b) R2(dpsi_b sin eps0) R3(dalpha_0) with frame
+/// rotations. Pure; traced at the `frames::transform` boundary.
 pub fn frame_bias_icrf_to_j2000() -> Mat3 {
     let dpsibi = FRAME_BIAS_DPSI_ARCSEC * ARCSEC_TO_RAD;
     let depsbi = FRAME_BIAS_DEPS_ARCSEC * ARCSEC_TO_RAD;
     let dra0 = FRAME_BIAS_DRA_ARCSEC * ARCSEC_TO_RAD;
     let eps0 = J2000_OBLIQUITY_ARCSEC * ARCSEC_TO_RAD;
-    Mat3::rot_x(-depsbi).mul_mat(Mat3::rot_y(dpsibi * eps0.sin())).mul_mat(Mat3::rot_z(dra0))
+    frame_rot_x(-depsbi).mul_mat(frame_rot_y(dpsibi * eps0.sin())).mul_mat(frame_rot_z(dra0))
 }
 
 /// Frame bias matrix from mean J2000.0 to GCRS/ICRF (the transpose of the SOFA rb matrix).
@@ -365,18 +381,22 @@ pub fn frame_bias_j2000_to_icrf() -> Mat3 {
     frame_bias_icrf_to_j2000().transpose()
 }
 
+/// Mean J2000.0 to mean of date: R3(-z_A) R2(theta_A) R3(-zeta_A) with frame rotations
+/// (IAU 2006 angles). Pure; traced at the `frames::transform` boundary.
 fn precession_matrix(t: Epoch) -> Mat3 {
     let tc = centuries_tt(t);
     let zeta = (2.650_545 + 2_306.083_227 * tc + 0.298_849_9 * tc * tc + 0.018_018_28 * tc.powi(3) - 0.000_005_971 * tc.powi(4)) * ARCSEC_TO_RAD;
     let z = (-2.650_545 + 2_306.077_181 * tc + 1.092_734_8 * tc * tc + 0.018_268_37 * tc.powi(3) - 0.000_028_596 * tc.powi(4)) * ARCSEC_TO_RAD;
     let theta = (2_004.191_903 * tc - 0.429_493_4 * tc * tc - 0.041_822_64 * tc.powi(3) - 0.000_007_089 * tc.powi(4)) * ARCSEC_TO_RAD;
-    Mat3::rot_z(-z).mul_mat(Mat3::rot_y(theta)).mul_mat(Mat3::rot_z(-zeta))
+    frame_rot_z(-z).mul_mat(frame_rot_y(theta)).mul_mat(frame_rot_z(-zeta))
 }
 
+/// Mean of date to true of date: R1(-(eps_A + deps)) R3(-dpsi) R1(eps_A) with frame
+/// rotations. Pure; traced at the `frames::transform` boundary.
 fn nutation_matrix(t: Epoch) -> Mat3 {
     let (dpsi, deps) = nutation_angles(t);
     let eps0 = mean_obliquity_rad(t);
-    Mat3::rot_x(-(eps0 + deps)).mul_mat(Mat3::rot_z(-dpsi)).mul_mat(Mat3::rot_x(eps0))
+    frame_rot_x(-(eps0 + deps)).mul_mat(frame_rot_z(-dpsi)).mul_mat(frame_rot_x(eps0))
 }
 
 /// J2000 (equatorial) to true equator/equinox of date.
@@ -396,8 +416,9 @@ fn icrf_to_itrf_matrix(t: Epoch, eop: &Eop) -> Result<Mat3, FrameError> {
     let theta = gast(t, eop)?;
     let xp = eop.xp_arcsec * ARCSEC_TO_RAD;
     let yp = eop.yp_arcsec * ARCSEC_TO_RAD;
-    let polar = Mat3::rot_x(-yp).mul_mat(Mat3::rot_y(-xp));
-    Ok(polar.mul_mat(Mat3::rot_z(-theta)).mul_mat(icrf_to_tod_matrix(t)))
+    // TIRS to ITRS is the transpose of W = R2(xp) R1(yp) (s' neglected): R1(-yp) R2(-xp).
+    let polar = frame_rot_x(-yp).mul_mat(frame_rot_y(-xp));
+    Ok(polar.mul_mat(frame_rot_z(theta)).mul_mat(icrf_to_tod_matrix(t)))
 }
 
 fn to_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
@@ -609,6 +630,96 @@ mod tests {
         assert!((out - v).norm() < 1e-3);
         let back = transform(Frame::J2000, Frame::Icrf, out, t, &Eop::default()).unwrap();
         assert!((back - v).norm() < 1e-9);
+    }
+
+    /// Columns of the matrix that maps ICRF vectors into `to`.
+    fn icrf_matrix(to: Frame, t: Epoch, eop: &Eop) -> [[f64; 3]; 3] {
+        let mut out = [[0.0; 3]; 3];
+        for (column, axis) in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)].into_iter().enumerate() {
+            let v = transform(Frame::Icrf, to, axis, t, eop).unwrap();
+            out[0][column] = v.x;
+            out[1][column] = v.y;
+            out[2][column] = v.z;
+        }
+        out
+    }
+
+    #[test]
+    fn frame_bias_matches_the_published_rb_matrix() {
+        // ICRF -> mean J2000 bias matrix rb tabulated for IERS 2003/2010 (ERFA bp00 test values).
+        let published = [
+            [0.999_999_999_999_994, -7.078_279_744_199_20e-8, 8.056_217_146_976_13e-8],
+            [7.078_279_477_857_34e-8, 0.999_999_999_999_997, 3.306_041_454_222_14e-8],
+            [-8.056_217_380_986_97e-8, -3.306_040_883_980_55e-8, 0.999_999_999_999_996],
+        ];
+        let bias = frame_bias_icrf_to_j2000().m;
+        let through_transform = icrf_matrix(Frame::J2000, Epoch::default(), &Eop::default());
+        for row in 0..3 {
+            for column in 0..3 {
+                assert!((bias[row][column] - published[row][column]).abs() < 1e-14, "rb[{row}][{column}] = {}", bias[row][column]);
+                assert!((through_transform[row][column] - published[row][column]).abs() < 1e-14, "transform [{row}][{column}]");
+            }
+        }
+    }
+
+    #[test]
+    fn bias_and_precession_match_the_published_iau2006_matrix() {
+        // ERFA pmat06 test case: TT = JD 2400000.5 + 50123.9999, bias-precession matrix rbp.
+        // TT seconds from J2000.0 TT noon, plus 43 135.816 s from the epoch origin to that noon.
+        let tt_since_j2000: f64 = (2_400_000.5 + 50_123.999_9 - 2_451_545.0) * 86_400.0;
+        let t = Epoch::from_tai_nanoseconds(((tt_since_j2000 + 43_135.816) * 1.0e9).round() as i128);
+        let published = [
+            [0.999_999_550_517_601, 8.695_404_617_348_21e-4, 3.779_735_201_865_59e-4],
+            [-8.695_404_723_772_03e-4, 0.999_999_621_949_603, -1.361_752_497_080_27e-7],
+            [-3.779_734_957_034_09e-4, -1.924_880_847_894_46e-7, 0.999_999_928_567_997],
+        ];
+        let rbp = icrf_matrix(Frame::Mod, t, &Eop::default());
+        // Model differences (series truncation, bias realisation) are below 1 mas (5e-9 rad);
+        // an inverted precession is wrong by twice the 4-year angle, about 1.7e-3.
+        for row in 0..3 {
+            for column in 0..3 {
+                assert!((rbp[row][column] - published[row][column]).abs() < 5e-8, "rbp[{row}][{column}] = {}", rbp[row][column]);
+            }
+        }
+    }
+
+    #[test]
+    fn precession_moves_the_j2000_equinox_by_the_published_annual_rates() {
+        // 26 Julian years of TT after J2000.0: a star at RA 0 gains about m = 46.12"/yr in RA
+        // and n = 20.04"/yr in declination.
+        let years: f64 = 26.0;
+        let t = Epoch::from_tai_nanoseconds(((years * 365.25 * 86_400.0 + 43_135.816) * 1.0e9).round() as i128);
+        let v = transform(Frame::J2000, Frame::Mod, Vec3::new(1.0, 0.0, 0.0), t, &Eop::default()).unwrap();
+        let arcsec = 1.0 / ARCSEC_TO_RAD;
+        let ra = v.y.atan2(v.x) * arcsec;
+        let dec = v.z.asin() * arcsec;
+        assert!((ra - 46.12 * years).abs() < 2.0, "RA {ra}\"");
+        assert!((dec - 20.04 * years).abs() < 2.0, "declination {dec}\"");
+    }
+
+    #[test]
+    fn nutation_moves_the_mean_equinox_by_delta_psi_along_the_ecliptic() {
+        let t = Epoch::from_tai_nanoseconds(820_497_600_000_000_000);
+        let (dpsi, deps) = nutation_angles(t);
+        let eps = mean_obliquity_rad(t) + deps;
+        assert!(dpsi.abs() > 1.0 * ARCSEC_TO_RAD, "the check needs a non-trivial nutation");
+        // N = R1(-eps) R3(-dpsi) R1(eps_A) sends the mean equinox to (cos dpsi, sin dpsi cos eps, sin dpsi sin eps).
+        let v = transform(Frame::Mod, Frame::Tod, Vec3::new(1.0, 0.0, 0.0), t, &Eop::default()).unwrap();
+        assert!((v.x - dpsi.cos()).abs() < 1e-14);
+        assert!((v.y - dpsi.sin() * eps.cos()).abs() < 1e-14, "{v:?}");
+        assert!((v.z - dpsi.sin() * eps.sin()).abs() < 1e-14, "{v:?}");
+    }
+
+    #[test]
+    fn polar_motion_places_the_celestial_pole_at_xp_minus_yp_in_itrs() {
+        let t = Epoch::from_tai_nanoseconds(820_497_600_000_000_000);
+        let eop = Eop { xp_arcsec: 0.2, yp_arcsec: 0.3, ..Eop::default() };
+        // The CIP is the TOD z axis; IERS defines its ITRS coordinates as (xp, -yp, 1).
+        let pole = transform(Frame::Tod, Frame::Itrf, Vec3::new(0.0, 0.0, 1.0), t, &eop).unwrap();
+        assert!((pole.x - 0.2 * ARCSEC_TO_RAD).abs() < 1e-12, "{pole:?}");
+        assert!((pole.y + 0.3 * ARCSEC_TO_RAD).abs() < 1e-12, "{pole:?}");
+        // A unit vector: z = 1 - (xp^2 + yp^2) / 2 to second order.
+        assert!((pole.z - (1.0 - 0.5 * (pole.x * pole.x + pole.y * pole.y))).abs() < 1e-15, "{pole:?}");
     }
 
     #[test]
