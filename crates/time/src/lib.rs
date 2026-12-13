@@ -293,6 +293,54 @@ pub fn tdb_elapsed_seconds(start: TaiSeconds, end: TaiSeconds) -> Result<f64, Ti
     finite(TaiSeconds(result))
 }
 
+/// TAI nanoseconds from the epoch origin (2000-01-01T00:00:00 UTC, when TT read 00:01:04.184)
+/// to J2000.0 TT (2000-01-01T12:00:00 TT).
+pub const J2000_TT_TAI_NANOSECONDS: i128 = 43_200_000_000_000 - 64_184_000_000;
+
+fn tt_seconds_untraced(epoch: Epoch) -> f64 {
+    TimeSpan::from_nanoseconds(epoch.tai_nanoseconds().saturating_sub(J2000_TT_TAI_NANOSECONDS)).seconds_f64()
+}
+
+fn tdb_mean_anomaly_from_tt_seconds(tt_seconds: f64) -> f64 {
+    // Same simplified Earth mean anomaly as the legacy f64 helpers: g = 357.53 deg + 0.9856003 deg per TT day.
+    (357.53 + 0.985_600_3 * (tt_seconds / 86_400.0)).to_radians()
+}
+
+/// TT seconds since J2000.0 TT, differenced in integer nanoseconds before one f64 conversion.
+pub fn tt_seconds_since_j2000(epoch: Epoch) -> f64 {
+    let seconds = tt_seconds_untraced(epoch);
+    stkcraft_trace::function_result(
+        "time::tt_seconds_since_j2000",
+        || stkcraft_trace::json!({"input": {"epoch_tai": epoch.parts().ok(), "time_scale": "TAI"}, "output": {"tt_seconds_since_j2000": seconds}}),
+    );
+    seconds
+}
+
+/// TDB seconds since J2000.0 TDB (SPICE ET) using this crate's single-sine TDB-TT model.
+/// Its physical accuracy and valid date range have not been independently verified.
+pub fn tdb_seconds_since_j2000(epoch: Epoch) -> f64 {
+    let tt = tt_seconds_untraced(epoch);
+    let tdb = tt + TDB_MINUS_TT_AMPLITUDE_SECONDS * tdb_mean_anomaly_from_tt_seconds(tt).sin();
+    stkcraft_trace::function_result("time::tdb_seconds_since_j2000", || {
+        stkcraft_trace::json!({
+            "input": {"epoch_tai": epoch.parts().ok(), "time_scale": "TAI"},
+            "output": {"tdb_seconds_since_j2000": tdb, "model": "single-sine TDB-TT, unverified"},
+        })
+    });
+    tdb
+}
+
+/// Derivative dTDB/dTAI of the same single-sine model at an epoch.
+pub fn tdb_rate(epoch: Epoch) -> f64 {
+    let angle = tdb_mean_anomaly_from_tt_seconds(tt_seconds_untraced(epoch));
+    let rate = 1.0 + TDB_MINUS_TT_AMPLITUDE_SECONDS * angle.cos() * (0.985_600_3_f64.to_radians() / 86_400.0);
+    stkcraft_trace::function_result(
+        "time::tdb_rate",
+        || stkcraft_trace::json!({"input": {"epoch_tai": epoch.parts().ok(), "time_scale": "TAI"}, "output": {"tdb_per_tai_rate": rate}}),
+    );
+    rate
+}
+
 // ---------- formats ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -552,5 +600,61 @@ mod tests {
         assert!(gps_from_tai(TaiSeconds(f64::NAN)).is_err());
         assert!(tdb_from_tt(TaiSeconds(f64::NAN)).is_err());
         assert!(tt_from_tdb(TaiSeconds(f64::NAN)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod epoch_scale_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use stkcraft_trace::{Sink, Value};
+
+    fn tai(seconds: i64) -> Epoch {
+        Epoch::from_tai_nanoseconds(i128::from(seconds) * 1_000_000_000)
+    }
+
+    #[test]
+    fn tt_is_zero_at_j2000_and_keeps_nanoseconds() {
+        let j2000 = Epoch::from_tai_nanoseconds(J2000_TT_TAI_NANOSECONDS);
+        assert_eq!(tt_seconds_since_j2000(j2000), 0.0);
+        assert_eq!(tt_seconds_since_j2000(Epoch::from_tai_nanoseconds(J2000_TT_TAI_NANOSECONDS + 1)), 1e-9);
+        assert_eq!(tt_seconds_since_j2000(Epoch::from_tai_nanoseconds(J2000_TT_TAI_NANOSECONDS + 86_400_000_000_000)), 86_400.0);
+    }
+
+    #[test]
+    fn epoch_tdb_matches_the_legacy_single_sine_helpers() {
+        for seconds in [0_i64, 43_168, 800_000_000, -630_720_013, 1_500_000_000] {
+            let legacy_et = tdb_from_tai(TaiSeconds(seconds as f64)).unwrap().0 - (43_200.0 - 32.0);
+            let et = tdb_seconds_since_j2000(tai(seconds));
+            assert!((et - legacy_et).abs() < 1e-6, "{seconds}: {et} vs {legacy_et}");
+            let legacy_rate = tdb_rate_from_tai(TaiSeconds(seconds as f64)).unwrap();
+            assert!((tdb_rate(tai(seconds)) - legacy_rate).abs() < 1e-15);
+        }
+    }
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+
+    impl Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn tdb_conversion_traces_exact_input_and_result() {
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let epoch = Epoch::from_tai_nanoseconds(800_000_000_123_456_789);
+        let et = tdb_seconds_since_j2000(epoch);
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        let record = records.iter().find(|record| record["function"] == "time::tdb_seconds_since_j2000").unwrap();
+        assert_eq!(record["input"]["epoch_tai"]["seconds"], 800_000_000);
+        assert_eq!(record["input"]["epoch_tai"]["nanoseconds"], 123_456_789);
+        assert_eq!(record["output"]["tdb_seconds_since_j2000"].as_f64(), Some(et));
     }
 }

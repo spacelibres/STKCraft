@@ -19,7 +19,7 @@ pub use spice::{KernelGraph, MAX_GRAPH_DEPTH, SpkSet, spk_body_state};
 
 use stkcraft_frames::{Eop, Frame, transform};
 use stkcraft_math::{Mat3, Vec3};
-use stkcraft_time::{Epoch, TaiSeconds, tt_from_tai};
+use stkcraft_time::{Epoch, TimeSpan};
 use stkcraft_trace::json;
 use thiserror::Error;
 
@@ -53,9 +53,8 @@ pub enum EphemError {
     OutOfRange,
 }
 
-fn centuries_tt(t: TaiSeconds) -> Result<f64, EphemError> {
-    let tt = tt_from_tai(t).map_err(|_| EphemError::OutOfRange)?;
-    let tc = (tt.0 + f64::from(stkcraft_time::TAI_EPOCH_OFFSET) - 43_200.0) / (86_400.0 * 36_525.0);
+fn centuries_tt(t: Epoch) -> Result<f64, EphemError> {
+    let tc = stkcraft_time::tt_seconds_since_j2000(t) / (86_400.0 * 36_525.0);
     if !tc.is_finite() || tc.abs() > 100.0 {
         return Err(EphemError::OutOfRange);
     }
@@ -66,17 +65,39 @@ fn centuries_tt(t: TaiSeconds) -> Result<f64, EphemError> {
 /// published interval. The safety margin also permits the state's central-difference
 /// velocity evaluations at either endpoint. This is an approximate historical/future
 /// trajectory, not a closed osculating orbit or a high-precision ephemeris.
-pub fn analytic_planet_preview_interval(time: TaiSeconds, period_seconds: f64) -> Result<(TaiSeconds, TaiSeconds), EphemError> {
-    let to_tai = |centuries: f64| {
-        centuries * 36_525.0 * 86_400.0 + 43_200.0 - f64::from(stkcraft_time::TAI_EPOCH_OFFSET) - stkcraft_time::TT_MINUS_TAI_SECONDS
+pub fn analytic_planet_preview_interval(time: Epoch, period_seconds: f64) -> Result<(Epoch, Epoch), EphemError> {
+    let result = analytic_planet_preview_interval_untraced(time, period_seconds);
+    stkcraft_trace::function_result("ephem::analytic_planet_preview_interval", || {
+        json!({
+            "input": {"epoch_tai": time.parts().ok(), "period_seconds": period_seconds, "time_scale": "TAI"},
+            "output": {"start_tai": result.as_ref().ok().and_then(|(start, _)| start.parts().ok()),
+                "end_tai": result.as_ref().ok().and_then(|(_, end)| end.parts().ok())},
+            "error_class": result.as_ref().err().map(|_| "out_of_range"),
+        })
+    });
+    result
+}
+
+fn analytic_planet_preview_interval_untraced(time: Epoch, period_seconds: f64) -> Result<(Epoch, Epoch), EphemError> {
+    let out = |_| EphemError::OutOfRange;
+    let at_centuries = |centuries: f64| {
+        TimeSpan::from_seconds_f64(centuries * 36_525.0 * 86_400.0)
+            .and_then(|span| Epoch::from_tai_nanoseconds(stkcraft_time::J2000_TT_TAI_NANOSECONDS).checked_add(span))
+            .map_err(out)
     };
-    let start = to_tai(PLANET_FIT_START_CENTURIES) + 1.0;
-    let end = to_tai(PLANET_FIT_END_CENTURIES) - 1.0;
-    if !time.0.is_finite() || !period_seconds.is_finite() || period_seconds <= 0.0 || period_seconds > end - start || time.0 < start || time.0 > end {
+    let one_second = TimeSpan::from_nanoseconds(1_000_000_000);
+    let start = at_centuries(PLANET_FIT_START_CENTURIES)?.checked_add(one_second).map_err(out)?;
+    let end = at_centuries(PLANET_FIT_END_CENTURIES)?.checked_sub(one_second).map_err(out)?;
+    if !period_seconds.is_finite() || period_seconds <= 0.0 {
         return Err(EphemError::OutOfRange);
     }
-    let window_start = (time.0 - period_seconds * 0.5).clamp(start, end - period_seconds);
-    Ok((TaiSeconds(window_start), TaiSeconds(window_start + period_seconds)))
+    let period = TimeSpan::from_seconds_f64(period_seconds).map_err(out)?;
+    if period > end.duration_since(start).map_err(out)? || time < start || time > end {
+        return Err(EphemError::OutOfRange);
+    }
+    let latest = end.checked_sub(period).map_err(out)?;
+    let window_start = time.checked_sub(TimeSpan::from_nanoseconds(period.as_nanoseconds() / 2)).map_err(out)?.clamp(start, latest);
+    Ok((window_start, window_start.checked_add(period).map_err(out)?))
 }
 
 fn ecliptic_to_equatorial(v: Vec3, obliquity_rad: f64) -> Vec3 {
@@ -84,7 +105,7 @@ fn ecliptic_to_equatorial(v: Vec3, obliquity_rad: f64) -> Vec3 {
 }
 
 /// Low-precision Sun (Meeus): geocentric ecliptic-of-date coordinates, then TOD -> ICRF.
-fn sun_icrf(t: TaiSeconds, tc: f64) -> Result<Vec3, EphemError> {
+fn sun_icrf(t: Epoch, tc: f64) -> Result<Vec3, EphemError> {
     let l0 = (280.466_46 + 36_000.769_83 * tc + 0.000_303_2 * tc * tc).rem_euclid(360.0);
     let m = (357.529_11 + 35_999.050_29 * tc - 0.000_153_7 * tc * tc).to_radians();
     let e = 0.016_708_634 - 0.000_042_037 * tc - 0.000_000_126_7 * tc * tc;
@@ -100,7 +121,7 @@ fn sun_icrf(t: TaiSeconds, tc: f64) -> Result<Vec3, EphemError> {
 }
 
 /// Low-precision Moon (Meeus, truncated series): geocentric ecliptic-of-date, then TOD -> ICRF.
-fn moon_icrf(t: TaiSeconds, tc: f64) -> Result<Vec3, EphemError> {
+fn moon_icrf(t: Epoch, tc: f64) -> Result<Vec3, EphemError> {
     let lp = (218.316_447_7 + 481_267.881_234_21 * tc).rem_euclid(360.0);
     let d = (297.850_192_1 + 445_267.111_403_4 * tc).to_radians();
     let m = (357.529_109_2 + 35_999.050_290_9 * tc).to_radians();
@@ -147,15 +168,12 @@ fn moon_icrf(t: TaiSeconds, tc: f64) -> Result<Vec3, EphemError> {
     tod_to_icrf("ephem::moon_icrf", t, tc, equatorial_of_date)
 }
 
-/// Rotate an equator-and-equinox-of-date vector to ICRF and trace the analytic body result. The f64
-/// TAI value is rounded to nanoseconds here until this crate's analytic series take `Epoch`.
-fn tod_to_icrf(function: &'static str, t: TaiSeconds, tc: f64, equatorial_of_date: Vec3) -> Result<Vec3, EphemError> {
-    let result = Epoch::from_tai_seconds_f64(t.0)
-        .map_err(|_| EphemError::OutOfRange)
-        .and_then(|epoch| transform(Frame::Tod, Frame::Icrf, equatorial_of_date, epoch, &Eop::default()).map_err(|_| EphemError::OutOfRange));
+/// Rotate an equator-and-equinox-of-date vector to ICRF and trace the analytic body result.
+fn tod_to_icrf(function: &'static str, t: Epoch, tc: f64, equatorial_of_date: Vec3) -> Result<Vec3, EphemError> {
+    let result = transform(Frame::Tod, Frame::Icrf, equatorial_of_date, t, &Eop::default()).map_err(|_| EphemError::OutOfRange);
     stkcraft_trace::function_result(function, || {
         json!({
-            "input": {"epoch_tai_s": t.0, "tt_julian_centuries": tc, "time_scale": "TAI", "source": "analytic Meeus series"},
+            "input": {"epoch_tai": t.parts().ok(), "tt_julian_centuries": tc, "time_scale": "TAI", "source": "analytic Meeus series"},
             "output": {"position_icrf_km": result.as_ref().ok().map(|v| [v.x, v.y, v.z]), "origin": "geocentric"},
             "error_class": result.as_ref().err().map(|_| "out_of_range"),
         })
@@ -249,10 +267,19 @@ fn geocentric_planet_icrf(body: Body, tc: f64) -> Result<Vec3, EphemError> {
 }
 
 /// ICRF position (km) of a body at a TAI instant, geocentric (Earth origin).
-pub(crate) fn analytic_body_position_icrf(body: Body, t: TaiSeconds) -> Result<Vec3, EphemError> {
-    if !t.0.is_finite() {
-        return Err(EphemError::OutOfRange);
-    }
+pub(crate) fn analytic_body_position_icrf(body: Body, t: Epoch) -> Result<Vec3, EphemError> {
+    let result = analytic_body_position_icrf_untraced(body, t);
+    stkcraft_trace::function_result("ephem::analytic_body_position_icrf", || {
+        json!({
+            "input": {"body": format!("{body:?}"), "epoch_tai": t.parts().ok(), "time_scale": "TAI"},
+            "output": {"position_icrf_km": result.as_ref().ok().map(|v| [v.x, v.y, v.z]), "frame": "ICRF", "origin": "geocentric"},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
+}
+
+fn analytic_body_position_icrf_untraced(body: Body, t: Epoch) -> Result<Vec3, EphemError> {
     let tc = centuries_tt(t)?;
     match body {
         Body::Earth => Ok(Vec3::new(0.0, 0.0, 0.0)),
@@ -264,7 +291,7 @@ pub(crate) fn analytic_body_position_icrf(body: Body, t: TaiSeconds) -> Result<V
 
 /// Compatibility wrapper. New code should use body_state(BodyId, Origin, t); this maps the
 /// legacy analytic Body enum to the geocentric origin without changing existing callers.
-pub fn body_position_icrf(body: Body, t: TaiSeconds) -> Result<Vec3, EphemError> {
+pub fn body_position_icrf(body: Body, t: Epoch) -> Result<Vec3, EphemError> {
     let body_id = BodyId::from_ephem_body(body).ok_or(EphemError::NotAvailable(body))?;
     crate::origin::body_state(body_id, Origin::Geocentric, t).map(|state| state.position_icrf_km).map_err(|error| match error {
         BodyError::OutOfRange | BodyError::NonFinite => EphemError::OutOfRange,
@@ -276,8 +303,12 @@ pub fn body_position_icrf(body: Body, t: TaiSeconds) -> Result<Vec3, EphemError>
 mod tests {
     use super::*;
 
-    fn t() -> TaiSeconds {
-        TaiSeconds(800_000_000.0) // 2026-05-13 ish
+    fn tai(seconds: i64) -> Epoch {
+        Epoch::from_tai_nanoseconds(i128::from(seconds) * 1_000_000_000)
+    }
+
+    fn t() -> Epoch {
+        tai(800_000_000) // 2026-05-13 ish
     }
 
     #[test]
@@ -318,9 +349,9 @@ mod tests {
 
     #[test]
     fn invalid_time_is_an_error() {
-        assert!(matches!(body_position_icrf(Body::Sun, TaiSeconds(f64::NAN)), Err(EphemError::OutOfRange)));
-        assert!(matches!(body_position_icrf(Body::Moon, TaiSeconds(f64::INFINITY)), Err(EphemError::OutOfRange)));
-        assert!(matches!(body_position_icrf(Body::Mars, TaiSeconds(1.0e18)), Err(EphemError::OutOfRange)));
+        assert!(matches!(body_position_icrf(Body::Sun, tai(1_000_000_000_000_000_000)), Err(EphemError::OutOfRange)));
+        assert!(matches!(body_position_icrf(Body::Moon, tai(-1_000_000_000_000_000_000)), Err(EphemError::OutOfRange)));
+        assert!(matches!(body_position_icrf(Body::Mars, Epoch::from_tai_nanoseconds(i128::MAX)), Err(EphemError::OutOfRange)));
     }
 
     #[test]
@@ -336,17 +367,18 @@ mod tests {
     #[test]
     fn preview_window_respects_fit_bounds_and_contains_current_epoch() {
         for body_period_days in [87.969, 10_759.22, 60_189.0] {
-            for time in [TaiSeconds(-5_000_000_000.0), TaiSeconds(800_000_000.0), TaiSeconds(1_500_000_000.0)] {
+            for time in [tai(-5_000_000_000), tai(800_000_000), tai(1_500_000_000)] {
                 let duration = body_period_days * 86_400.0;
                 let (start, end) = analytic_planet_preview_interval(time, duration).unwrap();
-                assert!(start.0 <= time.0 && end.0 >= time.0);
-                assert!((end.0 - start.0 - duration).abs() < 1e-6);
-                assert!(centuries_tt(TaiSeconds(start.0 - 0.5)).unwrap() >= PLANET_FIT_START_CENTURIES);
-                assert!(centuries_tt(TaiSeconds(end.0 + 0.5)).unwrap() < PLANET_FIT_END_CENTURIES);
+                assert!(start <= time && end >= time);
+                assert!((end.duration_since(start).unwrap().seconds_f64() - duration).abs() < 1e-6);
+                let half = TimeSpan::from_nanoseconds(500_000_000);
+                assert!(centuries_tt(start.checked_sub(half).unwrap()).unwrap() >= PLANET_FIT_START_CENTURIES);
+                assert!(centuries_tt(end.checked_add(half).unwrap()).unwrap() < PLANET_FIT_END_CENTURIES);
             }
         }
-        assert!(analytic_planet_preview_interval(TaiSeconds(f64::NAN), 100.0).is_err());
-        assert!(analytic_planet_preview_interval(TaiSeconds(800_000_000.0), f64::INFINITY).is_err());
-        assert!(analytic_planet_preview_interval(TaiSeconds(800_000_000.0), -1.0).is_err());
+        assert!(analytic_planet_preview_interval(tai(1_000_000_000_000), 100.0).is_err());
+        assert!(analytic_planet_preview_interval(tai(800_000_000), f64::INFINITY).is_err());
+        assert!(analytic_planet_preview_interval(tai(800_000_000), -1.0).is_err());
     }
 }

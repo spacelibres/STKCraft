@@ -6,7 +6,7 @@ use stkcraft_frames::{Eop, Frame, ecef_to_geodetic, transform};
 use stkcraft_math::{Mat3, Vec3};
 #[cfg(test)]
 use stkcraft_time::utc_date;
-use stkcraft_time::{Epoch, TaiSeconds};
+use stkcraft_time::{Epoch, TimeSpan};
 
 use crate::sdp4::Sdp4;
 use crate::sgp4::Sgp4;
@@ -365,7 +365,12 @@ fn egm96_accel(r: Vec3, degree: u8) -> Result<Vec3, AstroError> {
     Ok(e_r.scale(ar) + e_phi.scale(aphi) + e_lam.scale(alam))
 }
 
-fn hpop_accel(r: Vec3, v: Vec3, tai: TaiSeconds, config: &HpopConfig) -> Result<Vec3, AstroError> {
+/// Advance an exact epoch by a floating-point integration offset in seconds.
+fn offset_epoch(epoch: Epoch, seconds: f64) -> Result<Epoch, AstroError> {
+    TimeSpan::from_seconds_f64(seconds).and_then(|span| epoch.checked_add(span)).map_err(|_| AstroError::Propagation("HPOP time is out of range"))
+}
+
+fn hpop_accel(r: Vec3, v: Vec3, tai: Epoch, config: &HpopConfig) -> Result<Vec3, AstroError> {
     let r2 = r.x * r.x + r.y * r.y + r.z * r.z;
     let r_mag = r2.sqrt();
     if !r_mag.is_finite() || r_mag < 1.0 {
@@ -430,8 +435,8 @@ fn third_body_accel(r: Vec3, body: Vec3, mu: f64) -> Result<Vec3, AstroError> {
     Ok(d.scale(mu / (d_mag * d_mag * d_mag)) - body.scale(mu / (b_mag * b_mag * b_mag)))
 }
 
-fn rk4_step(r: Vec3, v: Vec3, dt: f64, tai: TaiSeconds, config: &HpopConfig) -> Result<(Vec3, Vec3), AstroError> {
-    let t_mid = TaiSeconds(tai.0 + dt * 0.5);
+fn rk4_step(r: Vec3, v: Vec3, dt: f64, tai: Epoch, config: &HpopConfig) -> Result<(Vec3, Vec3), AstroError> {
+    let t_mid = offset_epoch(tai, dt * 0.5)?;
     let a1 = hpop_accel(r, v, tai, config)?;
     let r2 = r + v.scale(dt * 0.5);
     let v2 = v + a1.scale(dt * 0.5);
@@ -441,15 +446,15 @@ fn rk4_step(r: Vec3, v: Vec3, dt: f64, tai: TaiSeconds, config: &HpopConfig) -> 
     let a3 = hpop_accel(r3, v3, t_mid, config)?;
     let r4 = r + v3.scale(dt);
     let v4 = v + a3.scale(dt);
-    let a4 = hpop_accel(r4, v4, TaiSeconds(tai.0 + dt), config)?;
+    let a4 = hpop_accel(r4, v4, offset_epoch(tai, dt)?, config)?;
     let next_r = r + (v + v2.scale(2.0) + v3.scale(2.0) + v4).scale(dt / 6.0);
     let next_v = v + (a1 + a2.scale(2.0) + a3.scale(2.0) + a4).scale(dt / 6.0);
     Ok((next_r, next_v))
 }
 
-fn rkf45_step(r: Vec3, v: Vec3, dt: f64, tai: TaiSeconds, config: &HpopConfig) -> Result<((Vec3, Vec3), f64), AstroError> {
-    let t = |offset: f64| TaiSeconds(tai.0 + dt * offset);
-    let acc = |rr: Vec3, vv: Vec3, offset: f64| hpop_accel(rr, vv, t(offset), config);
+fn rkf45_step(r: Vec3, v: Vec3, dt: f64, tai: Epoch, config: &HpopConfig) -> Result<((Vec3, Vec3), f64), AstroError> {
+    let t = |offset: f64| offset_epoch(tai, dt * offset);
+    let acc = |rr: Vec3, vv: Vec3, offset: f64| hpop_accel(rr, vv, t(offset)?, config);
     let k1r = v;
     let k1v = acc(r, v, 0.0)?;
     let k2r = v + k1v.scale(dt * 0.25);
@@ -486,6 +491,20 @@ fn rkf45_step(r: Vec3, v: Vec3, dt: f64, tai: TaiSeconds, config: &HpopConfig) -
 }
 
 fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, AstroError> {
+    let result = hpop_state_untraced(tle, config, minutes);
+    stkcraft_trace::function_result("astro::hpop_state", || {
+        stkcraft_trace::json!({
+            "input": {"tle_epoch_tai": tle_epoch_tai(tle).ok().and_then(|epoch| epoch.parts().ok()), "minutes_after_tle_epoch": minutes,
+                "step_s": config.step_s, "gravity_degree": config.gravity_degree, "drag": config.drag, "srp": config.srp, "third_body": config.third_body},
+            "output": {"position_km": result.as_ref().ok().map(|s| [s.position_km.x, s.position_km.y, s.position_km.z]),
+                "velocity_km_s": result.as_ref().ok().map(|s| [s.velocity_km_s.x, s.velocity_km_s.y, s.velocity_km_s.z]), "frame": "TEME"},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
+}
+
+fn hpop_state_untraced(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, AstroError> {
     let minutes = finite_minutes(minutes)?;
     if !config.step_s.is_finite() || config.step_s <= 0.0 {
         return Err(AstroError::Propagation("HPOP step must be positive and finite"));
@@ -532,7 +551,7 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, Ast
                 }
                 let span = remaining.min(config.step_s);
                 let dt = span * direction;
-                let tai = TaiSeconds(epoch.tai_seconds_f64() + elapsed);
+                let tai = offset_epoch(epoch, elapsed)?;
                 let (next_r, next_v) = rk4_step(r, v, dt, tai, config)?;
                 r = next_r;
                 v = next_v;
@@ -549,7 +568,7 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64) -> Result<State, Ast
                 }
                 let span = h.min(remaining).max(1e-3);
                 let dt = span * direction;
-                let tai = TaiSeconds(epoch.tai_seconds_f64() + elapsed);
+                let tai = offset_epoch(epoch, elapsed)?;
                 let ((next_r, next_v), error) = rkf45_step(r, v, dt, tai, config)?;
                 count += 1;
                 if error.is_finite() && error <= 1.0 {

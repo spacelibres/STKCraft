@@ -12,3 +12,4 @@ workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 serde.workspace = true
+stkcraft-trace.workspace = true

@@ -611,12 +611,12 @@ fn missing_child_kernel_does_not_mix_analytic_state_with_kernel_parent() {
     engine
         .execute("object.create.sensor", &json!({"name":"MARS-SENSOR", "parent":"MARS-BASE", "halfAngleDeg":10.0,"azDeg":0.0,"elDeg":0.0}))
         .unwrap();
-    let tai = TaiSeconds(engine.require_scenario().unwrap().epoch.tai_seconds_f64());
-    let (earth, earth_source) = engine.resolved_host_state(BodyId::Earth, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap();
+    let tai = engine.require_scenario().unwrap().epoch;
+    let (earth, earth_source) = engine.resolved_host_state(BodyId::Earth, tai, 0).unwrap();
     assert_eq!(earth.position_km, stkcraft_math::Vec3::ZERO);
     assert_eq!(earth.velocity_km_s, stkcraft_math::Vec3::ZERO);
     assert_eq!(earth_source, "identity");
-    let (analytic_mars, source) = engine.resolved_host_state(BodyId::Mars, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap();
+    let (analytic_mars, source) = engine.resolved_host_state(BodyId::Mars, tai, 0).unwrap();
     assert_eq!(source, "analytic");
     assert_eq!(analytic_mars.position_km, BodyId::Mars.state(Origin::Geocentric, tai).unwrap().position_icrf_km);
     assert!(engine.mission_state("MARS-BASE", Frame::Icrf, 0.0).is_ok());
@@ -635,15 +635,15 @@ fn missing_child_kernel_does_not_mix_analytic_state_with_kernel_parent() {
     assert!(engine.mission_host_position(BodyId::Mars, 0.0).is_err());
     assert!(engine.mission_state("MARS-BASE", Frame::Icrf, 0.0).is_err());
     assert!(engine.mission_state("MARS-SENSOR", Frame::Icrf, 0.0).is_err());
-    assert_eq!(engine.resolved_host_state(BodyId::Earth, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap().1, "identity");
+    assert_eq!(engine.resolved_host_state(BodyId::Earth, tai, 0).unwrap().1, "identity");
     assert_eq!(engine.mission_state(&earth_satellite, Frame::Icrf, 0.0).unwrap().position, earth_before.position);
 
     let mars = dir.join("mars.bsp");
     std::fs::write(&mars, synthetic_spk_edge(499, 10, 4000.0, 5000.0, 6000.0)).unwrap();
     engine.execute("kernel.load", &fixture_kernel_params(&mars)).unwrap();
-    let (resolved, source) = engine.resolved_host_state(BodyId::Mars, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap();
+    let (resolved, source) = engine.resolved_host_state(BodyId::Mars, tai, 0).unwrap();
     assert_eq!(source, "kernel");
-    let et = engine.spice_et(Epoch::from_tai_seconds_f64(tai.0).unwrap()).unwrap();
+    let et = engine.spice_et(tai).unwrap();
     let native = engine.execute("kernel.state", &json!({"target":499,"center":399,"et":et})).unwrap();
     let expected = stkcraft_math::Vec3::new(native["x"].as_f64().unwrap(), native["y"].as_f64().unwrap(), native["z"].as_f64().unwrap());
     assert!((resolved.position_km - expected).norm() < 1e-9);

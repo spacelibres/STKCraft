@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use sha2::{Digest, Sha256};
 use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
-use stkcraft_time::{TaiSeconds, tdb_from_tai};
+use stkcraft_time::Epoch;
 
 use crate::bodies::{BodyFrame, BodyId, BodyState, body_rotation_rate_rad_s, quat_from_rotation};
 use crate::origin::Origin;
@@ -83,7 +83,7 @@ pub const MAX_GRAPH_DEPTH: usize = 8;
 /// Bound memory and graph traversal for hostile kernels with many distinct targets.
 const MAX_GRAPH_TARGETS: usize = 100_000;
 const MAX_GRAPH_VISITS: usize = 4096;
-/// Seconds from the `TaiSeconds` epoch to the SPICE J2000 TDB epoch.
+/// Seconds from the epoch origin to the SPICE J2000 TDB epoch on a TDB reading (legacy f64 helpers).
 // TDB readings share the TAI timeline's epoch at 2000-01-01 00:00 UTC,
 // when the corresponding TAI clock read 00:00:32.
 pub const J2000_TDB_OFFSET_SECONDS: f64 = 43_200.0 - 32.0;
@@ -596,16 +596,29 @@ impl<'a> SpkSet<'a> {
 
     /// Body state relative to the SSB at a TAI instant, composed across every kernel in the set.
     /// Velocity is per TAI second using the time crate's unverified single-sine approximation.
-    pub fn body_state(&self, body: BodyId, origin: Origin, tai: TaiSeconds) -> Result<BodyState, SpiceError> {
+    pub fn body_state(&self, body: BodyId, origin: Origin, tai: Epoch) -> Result<BodyState, SpiceError> {
+        let result = self.body_state_untraced(body, origin, tai);
+        stkcraft_trace::function_result("ephem::SpkSet::body_state", || {
+            stkcraft_trace::json!({
+                "input": {"naif_id": body.naif_id(), "origin": origin.name(), "epoch_tai": tai.parts().ok(), "time_scale": "TAI"},
+                "output": {
+                    "position_icrf_km": result.as_ref().ok().map(|s| [s.position_icrf_km.x, s.position_icrf_km.y, s.position_icrf_km.z]),
+                    "velocity_icrf_km_s": result.as_ref().ok().map(|s| [s.velocity_icrf_km_s.x, s.velocity_icrf_km_s.y, s.velocity_icrf_km_s.z]),
+                    "velocity_time_scale": "TAI", "source": "SPK",
+                },
+                "error": result.as_ref().err().map(ToString::to_string),
+            })
+        });
+        result
+    }
+
+    fn body_state_untraced(&self, body: BodyId, origin: Origin, tai: Epoch) -> Result<BodyState, SpiceError> {
         if origin != Origin::Ssb {
             return Err(SpiceError::Unsupported("SPK set body_state supports only the SSB origin"));
         }
-        if !tai.0.is_finite() {
-            return Err(SpiceError::Malformed("non-finite TAI time"));
-        }
         let et = et_from_tai(tai)?;
         let relative = self.state_between(body.naif_id(), 0, et)?;
-        let tdb_rate = stkcraft_time::tdb_rate_from_tai(tai).map_err(|_| SpiceError::Malformed("TAI time is out of range"))?;
+        let tdb_rate = stkcraft_time::tdb_rate(tai);
         let velocity = relative.velocity_km_s.scale(tdb_rate);
         if !velocity.x.is_finite() || !velocity.y.is_finite() || !velocity.z.is_finite() {
             return Err(SpiceError::Malformed("non-finite TAI velocity"));
@@ -1934,15 +1947,24 @@ fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
 }
 
 /// Convert the shared TAI timeline to SPK ephemeris seconds past J2000 TDB.
-pub fn et_from_tai(tai: TaiSeconds) -> Result<f64, SpiceError> {
-    let tdb = tdb_from_tai(tai).map_err(|_| SpiceError::Malformed("TAI time is out of range"))?;
-    Ok(tdb.0 - J2000_TDB_OFFSET_SECONDS)
+/// Uses the time crate's single-sine TDB model; its physical accuracy is unverified.
+pub fn et_from_tai(tai: Epoch) -> Result<f64, SpiceError> {
+    let et = stkcraft_time::tdb_seconds_since_j2000(tai);
+    let result = if et.is_finite() { Ok(et) } else { Err(SpiceError::Malformed("TAI time is out of range")) };
+    stkcraft_trace::function_result("ephem::spice::et_from_tai", || {
+        stkcraft_trace::json!({
+            "input": {"epoch_tai": tai.parts().ok(), "time_scale": "TAI"},
+            "output": {"et_tdb_s": result.as_ref().ok(), "model": "single-sine TDB-TT, unverified"},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
 }
 
 /// State of an analytical body relative to the Solar System barycentre (NAIF 0), composed
 /// from the loaded SPK graph. ET is derived from TAI with the time crate's TDB conversion;
 /// body-fixed attitude is reused from [`BodyFrame`].
-pub fn spk_body_state(spk: &Spk, body: BodyId, origin: Origin, tai: TaiSeconds) -> Result<BodyState, SpiceError> {
+pub fn spk_body_state(spk: &Spk, body: BodyId, origin: Origin, tai: Epoch) -> Result<BodyState, SpiceError> {
     let kernels = [spk];
     SpkSet::new(&kernels).body_state(body, origin, tai)
 }
@@ -2342,17 +2364,10 @@ mod tests {
     #[test]
     fn spk_body_state_uses_ssb_and_tdb_epoch() {
         let spk = Spk::parse(build_spk_graph(&[(399, 0, 1.0, 2.0, 3.0)])).unwrap();
-        let tai = stkcraft_time::tai_from_tdb(TaiSeconds(J2000_TDB_OFFSET_SECONDS)).unwrap();
+        let tai = Epoch::from_tai_seconds_f64(stkcraft_time::tai_from_tdb(stkcraft_time::TaiSeconds(J2000_TDB_OFFSET_SECONDS)).unwrap().0).unwrap();
         let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, tai).unwrap();
         assert_eq!(state.origin, Origin::Ssb);
-        let expected = stkcraft_frames::transform(
-            Frame::J2000,
-            Frame::Icrf,
-            Vec3::new(1.0, 2.0, 3.0),
-            stkcraft_time::Epoch::from_tai_seconds_f64(tai.0).unwrap(),
-            &Eop::default(),
-        )
-        .unwrap();
+        let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 2.0, 3.0), tai, &Eop::default()).unwrap();
         assert!((state.position_icrf_km - expected).norm() < 1e-9);
         assert_eq!(state.body, BodyId::Earth);
         assert!((state.attitude_icrf_to_body.norm() - 1.0).abs() < 1e-12);
@@ -2367,7 +2382,7 @@ mod tests {
         let spk = Spk::parse(bytes).unwrap();
         let kernels = [&spk];
         let set = SpkSet::new(&kernels);
-        let tai = TaiSeconds(0.0);
+        let tai = Epoch::default();
         let raw = set.state_between(399, 0, et_from_tai(tai).unwrap()).unwrap();
         let expected = j2000_to_icrf(Vec3::new(10.0, -20.0, 5.0));
         assert!((raw.velocity_km_s - expected).norm() < 1e-12);
@@ -2380,7 +2395,7 @@ mod tests {
     #[test]
     fn j2000_utc_noon_has_the_correct_ephemeris_time_offset() {
         // At UTC noon, TAI-UTC=32 s and TT-TAI=32.184 s; TDB-TT is under 2 ms.
-        let et = et_from_tai(TaiSeconds(43_200.0)).unwrap();
+        let et = et_from_tai(Epoch::from_tai_nanoseconds(43_200_000_000_000)).unwrap();
         assert!((et - 64.184).abs() < 0.002, "ET at UTC noon: {et}");
     }
 
@@ -2392,7 +2407,7 @@ mod tests {
             return;
         }
         let spk = Spk::from_path(path).unwrap();
-        let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, TaiSeconds(800_000_000.0)).unwrap();
+        let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, Epoch::from_tai_nanoseconds(800_000_000_000_000_000)).unwrap();
         let au = state.position_icrf_km.norm() / 149_597_870.7;
         assert!((0.97..1.03).contains(&au), "Earth-SSB distance = {au} AU");
         assert!(state.velocity_icrf_km_s.norm().is_finite());
@@ -2412,7 +2427,7 @@ mod tests {
         assert!((set.state_between(0, 399, 0.0).unwrap().position_km - handle(-1500.0)).norm() < 1e-9);
         assert!(matches!(set.state_between(999, 0, 0.0), Err(SpiceError::NoSegment { .. })));
         assert!(matches!(a.state_between(399, 0, 0.0), Err(SpiceError::NoSegment { .. })));
-        assert!(set.body_state(BodyId::Earth, Origin::Geocentric, TaiSeconds(800_000_000.0)).is_err());
+        assert!(set.body_state(BodyId::Earth, Origin::Geocentric, Epoch::from_tai_nanoseconds(800_000_000_000_000_000)).is_err());
 
         let left =
             Spk::parse(build_spk_graph(&[(1, 2, 1.0, 0.0, 0.0), (2, 3, 1.0, 0.0, 0.0), (3, 4, 1.0, 0.0, 0.0), (4, 5, 1.0, 0.0, 0.0)])).unwrap();
@@ -2456,11 +2471,11 @@ mod tests {
         let jupiter = Spk::from_path(jupiter_path).unwrap();
         let kernels = [&earth, &jupiter];
         let set = SpkSet::new(&kernels);
-        let tai = TaiSeconds(800_000_000.0);
+        let tai = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let earth_ssb = set.body_state(BodyId::Earth, Origin::Ssb, tai).unwrap();
         let au = earth_ssb.position_icrf_km.norm() / 149_597_870.7;
         assert!((0.97..1.03).contains(&au), "Earth-SSB distance = {au} AU");
-        let et = tdb_from_tai(tai).unwrap().0 - J2000_TDB_OFFSET_SECONDS;
+        let et = stkcraft_time::tdb_from_tai(stkcraft_time::TaiSeconds(tai.tai_seconds_f64())).unwrap().0 - J2000_TDB_OFFSET_SECONDS;
         let jupiter_ssb = set.state_between(599, 0, et).or_else(|_| set.state_between(5, 0, et)).unwrap();
         assert!(jupiter_ssb.position_km.norm() > 3.0 * 149_597_870.7);
     }
@@ -2609,7 +2624,7 @@ mod tests {
         let expected = "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2";
         let verified = Spk::from_verified_path(&path, expected).unwrap();
         let ordinary = Spk::from_path(&path).unwrap();
-        let et = et_from_tai(TaiSeconds(800_000_000.0)).unwrap();
+        let et = et_from_tai(Epoch::from_tai_nanoseconds(800_000_000_000_000_000)).unwrap();
         for index in 0..180 {
             let sample_et = et + f64::from(index) * 60.0;
             let a = verified.state_between(399, 0, sample_et).unwrap();

@@ -1512,9 +1512,7 @@ impl Engine {
         if let Some(host) = self.kernel_host_state(body, tai)? {
             return Ok((host, "kernel"));
         }
-        let analytic = body
-            .state(Origin::Geocentric, TaiSeconds(tai.tai_seconds_f64()))
-            .map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))?;
+        let analytic = body.state(Origin::Geocentric, tai).map_err(|error| ScenarioError::InvalidValue(format!("analytic host state: {error}")))?;
         let state = SpkState {
             position_km: analytic.position_icrf_km,
             velocity_km_s: analytic.velocity_icrf_km_s,

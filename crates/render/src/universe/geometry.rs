@@ -325,21 +325,20 @@ pub fn prepare(world: &WorldSnapshot, camera: &Camera3d, width: u32, height: u32
             continue;
         }
         let period_seconds = period_days * 86_400.0;
-        let Ok((start, end)) =
-            stkcraft_ephem::analytic_planet_preview_interval(stkcraft_time::TaiSeconds(world.time.tai_seconds_f64()), period_seconds)
-        else {
+        let Ok((start, end)) = stkcraft_ephem::analytic_planet_preview_interval(world.time, period_seconds) else {
             frame.notes.push(format!("{}: orbit preview unavailable (outside analytic data coverage)", body.name));
             continue;
         };
+        let span_seconds = end.duration_since(start).map(stkcraft_time::TimeSpan::seconds_f64).unwrap_or(0.0);
         let sample = |fraction: f64| {
-            let t = stkcraft_time::TaiSeconds(start.0 + (end.0 - start.0) * fraction);
+            let t = stkcraft_time::TimeSpan::from_seconds_f64(span_seconds * fraction).and_then(|offset| start.checked_add(offset)).ok()?;
             let state = stkcraft_ephem::universe::position(body.id, t).ok()?;
             let host = stkcraft_ephem::universe::position(parent_id, t).ok()?;
             let position = state.position_km - host.position_km + parent.position;
             super::camera::finite(position).then_some(position)
         };
         // Always sample the current epoch: the marker and its preview share a state.
-        let current = ((world.time.tai_seconds_f64() - start.0) / (end.0 - start.0)).clamp(0.0, 1.0);
+        let current = (world.time.duration_since(start).map(stkcraft_time::TimeSpan::seconds_f64).unwrap_or(0.0) / span_seconds).clamp(0.0, 1.0);
         let mut segments = Vec::new();
         let mut incomplete = false;
         for (first, last) in [(0.0, current), (current, 1.0)] {

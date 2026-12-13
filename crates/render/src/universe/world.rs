@@ -4,7 +4,6 @@ use crate::SceneOptions;
 use stkcraft_ephem::{BodyCatalog, BodyFrame};
 use stkcraft_math::{Mat3, Vec3};
 use stkcraft_scenario::{ObjectState, Propagator, Scenario, ScenarioError, StateResolver, resolve_checked};
-use stkcraft_time::TaiSeconds;
 
 pub const AU: f64 = 149_597_870.7;
 pub const LIGHT_YEAR_KM: f64 = 9.460_730_472_580_8e12;
@@ -113,11 +112,7 @@ impl WorldSnapshot {
             .epoch
             .checked_add(stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0).map_err(|error| UniverseError::Invalid(error.to_string()))?)
             .map_err(|error| UniverseError::Invalid(error.to_string()))?;
-        // Ephemeris queries below still take f64 TAI seconds until the ephem crate takes `Epoch`.
-        let time = TaiSeconds(epoch.tai_seconds_f64());
-        if !time.0.is_finite() {
-            return Err(UniverseError::Invalid("time out of range".into()));
-        }
+        let time = epoch;
         let mut result = Self {
             eop: scenario.eop.clone().unwrap_or_default(),
             time: epoch,
@@ -503,7 +498,7 @@ enum BodyPositionUnavailable {
 
 fn body_position(
     id: &str,
-    time: TaiSeconds,
+    time: stkcraft_time::Epoch,
     options: &SceneOptions,
     depth: usize,
 ) -> Result<stkcraft_ephem::universe::Position, BodyPositionUnavailable> {
@@ -577,7 +572,7 @@ mod tests {
         let scenario = Scenario::sample();
         let world = scene(&scenario, &SceneOptions::new());
         for id in ["earth", "moon", "sun", "mars"] {
-            let expected = stkcraft_ephem::universe::position(id, TaiSeconds(scenario.epoch.tai_seconds_f64())).unwrap();
+            let expected = stkcraft_ephem::universe::position(id, scenario.epoch).unwrap();
             let body = world.body(id).unwrap();
             assert_eq!(body.position, expected.position_km, "{id}");
             assert_eq!(body.quality, StateQuality::Analytic);

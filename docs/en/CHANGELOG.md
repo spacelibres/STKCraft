@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.63] - 2026-12-13
+
+### Changes
+
+- `time` adds `Epoch`-based `tt_seconds_since_j2000`, `tdb_seconds_since_j2000` and `tdb_rate`, plus the constant `J2000_TT_TAI_NANOSECONDS`: the difference from J2000.0 TT is taken in integer nanoseconds before a single f64 conversion. TDB still uses the existing single-sine model.
+- ephem analytic ephemerides (`body_position_icrf`, Sun/Moon/planets), `body_state`, `BodyFrame`/`FramePath`, `universe::position`, `analytic_planet_preview_interval`, `SpkSet::body_state`, `spk_body_state` and `spice::et_from_tai` take `Epoch`; the ±0.5 s central difference for analytic body velocity uses checked `TimeSpan` arithmetic and returns an error when out of range.
+- HPOP RK4/RKF45 time stepping uses checked `Epoch` addition; callers in scenario, render (3D snapshot and planet orbit preview) and engine pass `Epoch` directly instead of rounding at the boundary.
+- New DEBUG traces: `time::tt_seconds_since_j2000`, `tdb_seconds_since_j2000`, `tdb_rate`; `ephem::body_state`, `analytic_body_position_icrf`, `universe::position`, `analytic_planet_preview_interval`, `SpkSet::body_state`, `spice::et_from_tai`; and `astro::hpop_state`.
+
+### Validation
+
+- New tests: TT seconds are zero at J2000.0 TT and keep 1 ns; the `Epoch` TDB and rate agree with the legacy f64 functions at 5 epochs (ET within 1e-6 s, rate within 1e-15); the central-difference velocity is exactly the difference of two positions 1 s apart, and an out-of-range epoch returns an error; success and failure trace records for `body_state` and the TDB conversion. `cargo test --workspace` passes and `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Mutation check: shifting the J2000 TT constant by 1 s makes the TDB equivalence test fail; changing the central-difference half step to 0.4 s makes the velocity test fail; both pass after restoring.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- TDB is still an independently unverified single-sine approximation and numerical accuracy was not re-measured. `TaiSeconds` and the legacy f64 time functions remain in `time` for formatting, mathlib, STK import and `engine_tai`, and are not yet removed. `hpop_accel`, `rk4_step`, `rkf45_step`, `ephem_position`, `origin_position` and the `BodyFrame` methods changed only their signatures and are not traced individually; the `hpop_state` and `body_state` records cover them.
+
 ## [0.1.62] - 2026-12-13
 
 ### Changes

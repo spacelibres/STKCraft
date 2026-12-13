@@ -20,3 +20,4 @@
 - 最后执行全部测试、WASM 与原生构建，使用真实程序核对时间显示和日志，记录实际完成项、精度范围和剩余限制。
 
 - 2026-12-13（0.1.60）：frames 坐标转换、场景与渲染时间入口已改为 `Epoch`，TT/UT1 先按整数纳秒求差；解析星历、天体姿态、SPICE 与 HPOP 仍使用 `TaiSeconds`，在 frames 边界转换。
+- 2026-12-13（0.1.63）：解析星历、天体姿态、SPICE 时间边界与 HPOP 积分改为 `Epoch`，TT/TDB 先按整数纳秒相对 J2000.0 求差；`TaiSeconds` 仅剩格式化、mathlib、STK 导入与 `engine_tai`。

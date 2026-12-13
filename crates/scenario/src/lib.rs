@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use stkcraft_astro::{AstroError, Tle, propagate as astro_propagate};
 pub use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
-use stkcraft_time::{Epoch, EpochParts, TaiSeconds, TimeSpan, utc_date};
+use stkcraft_time::{Epoch, EpochParts, TimeSpan, utc_date};
 use thiserror::Error;
 
 /// Current .stkcraft schema version.
@@ -1468,7 +1468,7 @@ impl Scenario {
             return Ok(stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, relative, time, &eop)?);
         }
         BodyFrame::body_fixed(parent_body)
-            .transform_from_icrf(relative, TaiSeconds(time.tai_seconds_f64()))
+            .transform_from_icrf(relative, time)
             .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))
     }
     fn position_in_frame(&self, name: &str, frame: Frame, minutes: f64) -> Result<Vec3, ScenarioError> {
@@ -1515,16 +1515,10 @@ impl Scenario {
                     return Err(ScenarioError::InvalidValue(format!("{name}: verified host GM is unavailable")));
                 }
                 ObjectRef::Facility(facility) => BodyFrame::body_fixed(parent_body)
-                    .transform_to_icrf(
-                        Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km),
-                        TaiSeconds(time.tai_seconds_f64()),
-                    )
+                    .transform_to_icrf(Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km), time)
                     .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?,
                 ObjectRef::Target(target) => BodyFrame::body_fixed(parent_body)
-                    .transform_to_icrf(
-                        Self::surface_offset(parent_body, target.lat_deg, target.lon_deg, target.height_km),
-                        TaiSeconds(time.tai_seconds_f64()),
-                    )
+                    .transform_to_icrf(Self::surface_offset(parent_body, target.lat_deg, target.lon_deg, target.height_km), time)
                     .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?,
                 ObjectRef::Sensor(_) => return Err(ScenarioError::NoState(name.to_string())),
             };
@@ -1585,9 +1579,7 @@ impl Scenario {
     /// Position (km) of a parent body at the scenario time in the requested global origin.
     pub fn body_origin(&self, body: BodyId, origin: Origin, minutes: f64) -> Result<Vec3, ScenarioError> {
         let time = self.time_at(minutes)?;
-        body.state(origin, TaiSeconds(time.tai_seconds_f64()))
-            .map(|state| state.position_icrf_km)
-            .map_err(|error| ScenarioError::InvalidValue(format!("body position: {error}")))
+        body.state(origin, time).map(|state| state.position_icrf_km).map_err(|error| ScenarioError::InvalidValue(format!("body position: {error}")))
     }
 
     /// Geocentric convenience wrapper used by existing callers.

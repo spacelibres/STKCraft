@@ -5,7 +5,7 @@
 use std::fmt;
 
 use stkcraft_math::{Mat3, Quat, Vec3};
-use stkcraft_time::TaiSeconds;
+use stkcraft_time::Epoch;
 
 use crate::Body as EphemBody;
 use crate::origin::Origin;
@@ -309,7 +309,7 @@ impl BodyId {
             EphemBody::Neptune => Some(Self::Neptune),
         }
     }
-    pub fn state(self, origin: Origin, time: TaiSeconds) -> Result<BodyState, BodyError> {
+    pub fn state(self, origin: Origin, time: Epoch) -> Result<BodyState, BodyError> {
         crate::origin::body_state(self, origin, time)
     }
 }
@@ -363,10 +363,7 @@ impl BodyFrame {
             Self::BodyFixed { body } | Self::Enu { body, .. } => Some(body),
         }
     }
-    pub fn rotation_from_icrf(self, time: TaiSeconds) -> Result<Mat3, BodyError> {
-        if !time.0.is_finite() {
-            return Err(BodyError::NonFinite);
-        }
+    pub fn rotation_from_icrf(self, time: Epoch) -> Result<Mat3, BodyError> {
         match self {
             Self::Icrf => Ok(Mat3::IDENTITY),
             Self::BodyFixed { body } => body_fixed_rotation(body, time),
@@ -384,13 +381,13 @@ impl BodyFrame {
             }
         }
     }
-    pub fn transform_from_icrf(self, vector: Vec3, time: TaiSeconds) -> Result<Vec3, BodyError> {
+    pub fn transform_from_icrf(self, vector: Vec3, time: Epoch) -> Result<Vec3, BodyError> {
         Ok(self.rotation_from_icrf(time)?.mul_vec(vector))
     }
-    pub fn transform_to_icrf(self, vector: Vec3, time: TaiSeconds) -> Result<Vec3, BodyError> {
+    pub fn transform_to_icrf(self, vector: Vec3, time: Epoch) -> Result<Vec3, BodyError> {
         Ok(self.rotation_from_icrf(time)?.transpose().mul_vec(vector))
     }
-    pub fn quaternion_from_icrf(self, time: TaiSeconds) -> Result<Quat, BodyError> {
+    pub fn quaternion_from_icrf(self, time: Epoch) -> Result<Quat, BodyError> {
         Ok(quat_from_rotation(self.rotation_from_icrf(time)?))
     }
 }
@@ -423,10 +420,10 @@ impl FramePath {
     fn terminal_frame(&self) -> BodyFrame {
         self.frames.last().copied().unwrap_or(BodyFrame::Icrf)
     }
-    pub fn transform_from_icrf(&self, vector: Vec3, time: TaiSeconds) -> Result<Vec3, BodyError> {
+    pub fn transform_from_icrf(&self, vector: Vec3, time: Epoch) -> Result<Vec3, BodyError> {
         self.terminal_frame().transform_from_icrf(vector, time)
     }
-    pub fn transform_to_icrf(&self, vector: Vec3, time: TaiSeconds) -> Result<Vec3, BodyError> {
+    pub fn transform_to_icrf(&self, vector: Vec3, time: Epoch) -> Result<Vec3, BodyError> {
         self.terminal_frame().transform_to_icrf(vector, time)
     }
 }
@@ -460,11 +457,11 @@ fn iau_pole(body: BodyId) -> Option<IauPole> {
         _ => return None,
     })
 }
-fn body_fixed_rotation(body: BodyId, time: TaiSeconds) -> Result<Mat3, BodyError> {
+fn body_fixed_rotation(body: BodyId, time: Epoch) -> Result<Mat3, BodyError> {
     let result = body_fixed_rotation_untraced(body, time);
     stkcraft_trace::function_result("ephem::body_fixed_rotation", || {
         stkcraft_trace::json!({
-            "input": {"body": format!("{body:?}"), "epoch_tai_s": time.0, "time_scale": "TAI"},
+            "input": {"body": format!("{body:?}"), "epoch_tai": time.parts().ok(), "time_scale": "TAI"},
             "output": {"rotation_icrf_to_body_fixed": result.as_ref().ok().map(|rotation| rotation.m)},
             "error": result.as_ref().err().map(ToString::to_string),
         })
@@ -472,10 +469,9 @@ fn body_fixed_rotation(body: BodyId, time: TaiSeconds) -> Result<Mat3, BodyError
     result
 }
 
-fn body_fixed_rotation_untraced(body: BodyId, time: TaiSeconds) -> Result<Mat3, BodyError> {
+fn body_fixed_rotation_untraced(body: BodyId, time: Epoch) -> Result<Mat3, BodyError> {
     if body == BodyId::Earth {
-        // Rounded to nanoseconds at this boundary until body attitude takes `Epoch`.
-        let epoch = stkcraft_time::Epoch::from_tai_seconds_f64(time.0).map_err(|_| BodyError::OutOfRange)?;
+        let epoch = time;
         // This low-level frame has no EOP input; callers with measured EOP must
         // use the frames crate directly instead of treating zero as an observation.
         let mut axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)];
@@ -521,8 +517,8 @@ pub(crate) fn quat_from_rotation(matrix: Mat3) -> Quat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn t() -> TaiSeconds {
-        TaiSeconds(800_000_000.0)
+    fn t() -> Epoch {
+        Epoch::from_tai_nanoseconds(800_000_000_000_000_000)
     }
     #[test]
     fn hierarchy_chains_are_root_to_body() {
@@ -547,12 +543,12 @@ mod tests {
             assert!(rotation.m[1].iter().zip(rotation.m[2]).map(|(a, b)| a * b).sum::<f64>().abs() < 1e-12);
         }
         assert!(BodyFrame::enu(BodyId::Earth, 91.0, 0.0).rotation_from_icrf(time).is_err());
-        assert!(BodyFrame::body_fixed(BodyId::Earth).rotation_from_icrf(TaiSeconds(f64::NAN)).is_err());
+        assert!(BodyFrame::body_fixed(BodyId::Earth).rotation_from_icrf(Epoch::from_tai_nanoseconds(-1_000_000_000_000_000_000)).is_err());
     }
     #[test]
     fn mars_prime_meridian_uses_j2000_tdb_as_its_reference_epoch() {
         // NAIF PCK convention: W=W0+rate*d with d in TDB days since J2000.
-        let tai = stkcraft_time::tai_from_tdb(TaiSeconds(43_200.0 - 32.0)).unwrap();
+        let tai = Epoch::from_tai_seconds_f64(stkcraft_time::tai_from_tdb(stkcraft_time::TaiSeconds(43_200.0 - 32.0)).unwrap().0).unwrap();
         let actual = body_fixed_rotation(BodyId::Mars, tai).unwrap();
         let expected = Mat3::rot_z((90.0_f64 + 317.269).to_radians())
             .mul_mat(Mat3::rot_x((90.0_f64 - 54.432).to_radians()))
@@ -569,24 +565,19 @@ mod tests {
         let ra = 317.269_f64.to_radians();
         let dec = 54.432_f64.to_radians();
         let expected = Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin());
-        for time in [TaiSeconds(0.0), TaiSeconds(86_400.0)] {
+        for time in [Epoch::default(), Epoch::from_tai_nanoseconds(86_400_000_000_000)] {
             let pole = body_fixed_rotation(BodyId::Mars, time).unwrap().transpose().mul_vec(Vec3::new(0.0, 0.0, 1.0));
             assert!((pole - expected).norm() < 1e-10, "pole {pole:?} expected {expected:?}");
         }
     }
     #[test]
     fn earth_body_fixed_uses_the_shared_frame_chain_with_default_eop() {
-        let time = TaiSeconds(0.0);
+        let time = Epoch::default();
         let vector = Vec3::new(1.0, 2.0, 3.0);
         let actual = body_fixed_rotation(BodyId::Earth, time).unwrap().mul_vec(vector);
-        let expected = stkcraft_frames::transform(
-            stkcraft_frames::Frame::Icrf,
-            stkcraft_frames::Frame::Itrf,
-            vector,
-            stkcraft_time::Epoch::from_tai_seconds_f64(time.0).unwrap(),
-            &stkcraft_frames::Eop::default(),
-        )
-        .unwrap();
+        let expected =
+            stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Itrf, vector, time, &stkcraft_frames::Eop::default())
+                .unwrap();
         assert!((actual - expected).norm() < 1e-12);
     }
     #[test]

@@ -1677,7 +1677,7 @@ mod tests {
         }
         let earth = BodyCatalog::get("earth").unwrap();
         assert!((earth.radius_km - 6378.137).abs() < 1e-9);
-        let t = stkcraft_time::TaiSeconds(800_000_000.0);
+        let t = stkcraft_time::Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let moon = stkcraft_ephem::universe::position("moon", t).unwrap().position_km.norm();
         assert!((350_000.0..410_000.0).contains(&moon));
         let jupiter = stkcraft_ephem::universe::position("jupiter", t).unwrap().position_km.norm() / 149_597_870.7;

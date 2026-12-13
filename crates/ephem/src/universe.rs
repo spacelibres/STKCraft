@@ -2,7 +2,7 @@
 //! Natural-body states require a documented analytic model or a loaded ephemeris.
 
 use stkcraft_math::Vec3;
-use stkcraft_time::TaiSeconds;
+use stkcraft_time::Epoch;
 
 use crate::{BodyCatalog, BodyError, BodySpec, Origin};
 
@@ -63,14 +63,20 @@ pub fn node(id: &str) -> Option<UniverseNode> {
 
 /// Positions for physical catalog nodes only. Structural hierarchy nodes carry no
 /// fabricated physical location. Missing natural-body data is reported as unavailable.
-pub fn position(id: &str, time: TaiSeconds) -> Result<Position, BodyError> {
-    if !time.0.is_finite() {
-        return Err(BodyError::NonFinite);
-    }
-    position_at_depth(id, time)
+pub fn position(id: &str, time: Epoch) -> Result<Position, BodyError> {
+    let result = position_at_depth(id, time);
+    stkcraft_trace::function_result("ephem::universe::position", || {
+        stkcraft_trace::json!({
+            // Only catalog ids are recorded; an unknown id is reported as null.
+            "input": {"body": BodyCatalog::get(id).map(|body| body.id), "epoch_tai": time.parts().ok(), "time_scale": "TAI"},
+            "output": {"position_icrf_km": result.as_ref().ok().map(|p| [p.position_km.x, p.position_km.y, p.position_km.z])},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
 }
 
-fn position_at_depth(id: &str, time: TaiSeconds) -> Result<Position, BodyError> {
+fn position_at_depth(id: &str, time: Epoch) -> Result<Position, BodyError> {
     let body = BodyCatalog::get(id).ok_or(BodyError::Unavailable("node has no physical ephemeris"))?;
     if let Some(typed) = body.body_id().filter(|typed| typed.ephem_body().is_some()) {
         return typed.state(Origin::Geocentric, time).map(|state| Position { position_km: state.position_icrf_km, quality: StateQuality::Analytic });
@@ -86,7 +92,7 @@ mod tests {
     #[test]
     fn unbacked_natural_satellite_has_no_fabricated_position() {
         for id in ["titan", "phoebe", "phobos", "pluto"] {
-            assert!(position(id, TaiSeconds(0.0)).is_err(), "{id} has no loaded ephemeris");
+            assert!(position(id, Epoch::default()).is_err(), "{id} has no loaded ephemeris");
         }
     }
 
@@ -112,7 +118,7 @@ mod tests {
 
     #[test]
     fn source_quality_and_host_relative_distances_are_honest() {
-        let time = TaiSeconds(800_000_000.0);
+        let time = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let moon = position("moon", time).unwrap();
         assert_eq!(moon.quality, StateQuality::Analytic);
         assert_eq!(moon.position_km, BodyId::Moon.state(Origin::Geocentric, time).unwrap().position_icrf_km);
@@ -121,8 +127,8 @@ mod tests {
         assert!(position("sinope", time).is_err());
         assert!(position("solar-system", time).is_err());
         assert!(position("milky-way", time).is_err());
-        assert!(position("earth", TaiSeconds(f64::NAN)).is_err());
-        assert!(position("pluto", TaiSeconds(f64::MAX)).is_err());
+        assert!(position("earth", Epoch::from_tai_nanoseconds(i128::MAX)).is_err());
+        assert!(position("pluto", Epoch::from_tai_nanoseconds(i128::MIN)).is_err());
         // Visualization approximations never become valid mission ephemerides.
         assert!(BodyId::Phobos.state(Origin::Geocentric, time).is_err());
     }

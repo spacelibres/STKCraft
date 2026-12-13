@@ -4,6 +4,25 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.63] - 2026-12-13
+
+### Changes
+
+- `time` 新增按 `Epoch` 计算的 `tt_seconds_since_j2000`、`tdb_seconds_since_j2000` 与 `tdb_rate`，以及常量 `J2000_TT_TAI_NANOSECONDS`：先在整数纳秒上相对 J2000.0 TT 求差，再一次转换为 f64。TDB 仍是原有的单正弦模型。
+- ephem 的解析星历（`body_position_icrf`、太阳/月球/行星）、`body_state`、`BodyFrame`/`FramePath`、`universe::position`、`analytic_planet_preview_interval`、`SpkSet::body_state`、`spk_body_state` 与 `spice::et_from_tai` 改为接收 `Epoch`；解析天体速度的 ±0.5 s 中心差分改用 `TimeSpan` 检查算术，越界返回错误。
+- HPOP 的 RK4/RKF45 积分时间推进改用 `Epoch` 检查加法；scenario、render（三维快照与行星轨道预览）和 engine 的调用方直接传递 `Epoch`，不再在边界上取整转换。
+- 新增 DEBUG 跟踪：`time::tt_seconds_since_j2000`、`tdb_seconds_since_j2000`、`tdb_rate`，`ephem::body_state`、`analytic_body_position_icrf`、`universe::position`、`analytic_planet_preview_interval`、`SpkSet::body_state`、`spice::et_from_tai`，以及 `astro::hpop_state`。
+
+### Validation
+
+- 新增测试：J2000.0 TT 处 TT 秒为零且保留 1 ns；`Epoch` 版 TDB 与速率在 5 个历元上与旧 f64 函数一致（ET 差小于 1e-6 s，速率差小于 1e-15）；中心差分速度恰为相隔 1 s 的两次位置之差，越界历元返回错误；`body_state` 与 TDB 转换的成功、失败跟踪记录。`cargo test --workspace` 通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 变异检查：把 J2000 TT 常量偏移 1 s，TDB 等价测试失败；把中心差分半步改为 0.4 s，速度测试失败；恢复后均通过。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- TDB 仍是未经独立验证的单正弦近似，数值精度未重新测量。`TaiSeconds` 与旧 f64 时间函数仍保留在 `time` 中，供格式化、mathlib、STK 导入及 `engine_tai` 使用，尚未删除。`hpop_accel`、`rk4_step`、`rkf45_step`、`ephem_position`、`origin_position` 与 `BodyFrame` 各方法只改了签名，没有单独跟踪，由上层的 `hpop_state`、`body_state` 记录覆盖。
+
 ## [0.1.62] - 2026-12-13
 
 ### Changes

@@ -3,7 +3,7 @@
 use std::fmt;
 
 use stkcraft_math::Vec3;
-use stkcraft_time::TaiSeconds;
+use stkcraft_time::{Epoch, TimeSpan};
 
 use crate::bodies::{BodyError, BodyFrame, BodyId, BodyState, body_rotation_rate_rad_s, quat_from_rotation};
 
@@ -37,14 +37,14 @@ impl fmt::Display for Origin {
     }
 }
 
-fn ephem_position(body: BodyId, time: TaiSeconds) -> Result<Vec3, BodyError> {
+fn ephem_position(body: BodyId, time: Epoch) -> Result<Vec3, BodyError> {
     let ephem = body.ephem_body().ok_or(BodyError::Unavailable("no analytic ephemeris for this body"))?;
     crate::analytic_body_position_icrf(ephem, time).map_err(|error| match error {
         crate::EphemError::OutOfRange => BodyError::OutOfRange,
         _ => BodyError::Unavailable("ephemeris is not available for this body"),
     })
 }
-pub(crate) fn origin_position(body: BodyId, origin: Origin, time: TaiSeconds) -> Result<Vec3, BodyError> {
+pub(crate) fn origin_position(body: BodyId, origin: Origin, time: Epoch) -> Result<Vec3, BodyError> {
     match origin {
         Origin::Geocentric => ephem_position(body, time),
         Origin::Heliocentric => {
@@ -57,17 +57,32 @@ pub(crate) fn origin_position(body: BodyId, origin: Origin, time: TaiSeconds) ->
     }
 }
 
-/// Body state in the selected global origin. Velocity is a 1 s central difference; attitude
-/// is the public IAU body-fixed orientation. Unsupported origins/bodies return an explicit error.
-pub fn body_state(body: BodyId, origin: Origin, time: TaiSeconds) -> Result<BodyState, BodyError> {
-    if !time.0.is_finite() {
-        return Err(BodyError::NonFinite);
-    }
-    let dt = 0.5;
-    let before = origin_position(body, origin, TaiSeconds(time.0 - dt))?;
-    let after = origin_position(body, origin, TaiSeconds(time.0 + dt))?;
+/// Body state in the selected global origin. Velocity is a 1 s central difference on the exact
+/// TAI timeline; attitude is the public IAU body-fixed orientation. Unsupported origins/bodies
+/// return an explicit error.
+pub fn body_state(body: BodyId, origin: Origin, time: Epoch) -> Result<BodyState, BodyError> {
+    let result = body_state_untraced(body, origin, time);
+    stkcraft_trace::function_result("ephem::body_state", || {
+        stkcraft_trace::json!({
+            "input": {"body": body.naif_id(), "origin": origin.name(), "epoch_tai": time.parts().ok(), "time_scale": "TAI"},
+            "output": {
+                "position_icrf_km": result.as_ref().ok().map(|s| [s.position_icrf_km.x, s.position_icrf_km.y, s.position_icrf_km.z]),
+                "velocity_icrf_km_s": result.as_ref().ok().map(|s| [s.velocity_icrf_km_s.x, s.velocity_icrf_km_s.y, s.velocity_icrf_km_s.z]),
+                "source": "analytic",
+            },
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
+}
+
+fn body_state_untraced(body: BodyId, origin: Origin, time: Epoch) -> Result<BodyState, BodyError> {
+    let half = TimeSpan::from_nanoseconds(500_000_000);
+    let before = origin_position(body, origin, time.checked_sub(half).map_err(|_| BodyError::OutOfRange)?)?;
+    let after = origin_position(body, origin, time.checked_add(half).map_err(|_| BodyError::OutOfRange)?)?;
     let position = origin_position(body, origin, time)?;
-    let velocity = (after - before).scale(1.0 / (2.0 * dt));
+    // The two samples are exactly 1 s apart on TAI.
+    let velocity = after - before;
     let attitude = BodyFrame::body_fixed(body).rotation_from_icrf(time)?;
     let rate = body_rotation_rate_rad_s(body)?;
     Ok(BodyState {
@@ -84,8 +99,11 @@ pub fn body_state(body: BodyId, origin: Origin, time: TaiSeconds) -> Result<Body
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn t() -> TaiSeconds {
-        TaiSeconds(800_000_000.0)
+    use std::sync::{Arc, Mutex};
+    use stkcraft_trace::{Sink, Value};
+
+    fn t() -> Epoch {
+        Epoch::from_tai_nanoseconds(800_000_000_000_000_000)
     }
     #[test]
     fn geocentric_and_heliocentric_are_consistent() {
@@ -104,5 +122,43 @@ mod tests {
         assert!(state.velocity_icrf_km_s.norm().is_finite());
         assert!((state.attitude_icrf_to_body.norm() - 1.0).abs() < 1e-12);
         assert!(state.angular_velocity_body_rad_s.z.abs() > 1e-6);
+    }
+    #[test]
+    fn velocity_is_the_exact_one_second_central_difference() {
+        let state = body_state(BodyId::Moon, Origin::Geocentric, t()).unwrap();
+        let half = TimeSpan::from_nanoseconds(500_000_000);
+        let before = origin_position(BodyId::Moon, Origin::Geocentric, t().checked_sub(half).unwrap()).unwrap();
+        let after = origin_position(BodyId::Moon, Origin::Geocentric, t().checked_add(half).unwrap()).unwrap();
+        assert_eq!(state.velocity_icrf_km_s, after - before);
+        assert!(body_state(BodyId::Moon, Origin::Geocentric, Epoch::from_tai_nanoseconds(i128::MAX)).is_err());
+    }
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+
+    impl Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn body_state_traces_success_and_failure() {
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let state = body_state(BodyId::Moon, Origin::Geocentric, t()).unwrap();
+        assert!(body_state(BodyId::Earth, Origin::Ssb, t()).is_err());
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        let traces: Vec<_> = records.iter().filter(|record| record["function"] == "ephem::body_state").collect();
+        assert_eq!(traces.len(), 2);
+        assert_eq!(traces[0]["input"]["body"], 301);
+        assert_eq!(traces[0]["input"]["epoch_tai"]["seconds"], 800_000_000);
+        assert_eq!(traces[0]["output"]["position_icrf_km"][0].as_f64(), Some(state.position_icrf_km.x));
+        assert!(traces[1]["output"]["position_icrf_km"].is_null());
+        assert!(traces[1]["error"].as_str().unwrap().contains("SSB"));
     }
 }

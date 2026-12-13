@@ -20,3 +20,4 @@ Use the public [hifitime capability description](https://github.com/spacelibres/
 - Finally run the full test suite, WASM and native builds; inspect actual application time displays and logs, and record what was verified, precision ranges and remaining limitations.
 
 - 2026-12-13 (0.1.60): frames transforms and the scenario and render time entry points take `Epoch`, with TT/UT1 differenced in integer nanoseconds; analytic ephemerides, body attitude, SPICE and HPOP still use `TaiSeconds` and convert at the frames boundary.
+- 2026-12-13 (0.1.63): analytic ephemerides, body attitude, the SPICE time boundary and HPOP integration take `Epoch`, with TT/TDB differenced from J2000.0 in integer nanoseconds; `TaiSeconds` remains only in formatting, mathlib, STK import and `engine_tai`.
