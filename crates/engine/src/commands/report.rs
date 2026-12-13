@@ -147,10 +147,13 @@ pub(crate) fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result
             .into_iter()
             .map(str::to_string),
         );
-        for (index, row) in report.rows.iter_mut().enumerate() {
-            let minutes = request.from_minutes + (request.to_minutes - request.from_minutes) * index as f64 / 10.0;
-            let (_, host_source) =
-                engine.element_host_state(satellite.body, scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?)?;
+        // Provenance uses the report's own sample grid; a mismatch is an error, never a shifted column.
+        let times = orbit_sample_minutes(&request)?;
+        if times.len() != report.rows.len() {
+            return Err(invalid_params("orbit report rows do not match the report sample grid"));
+        }
+        for (row, minutes) in report.rows.iter_mut().zip(times) {
+            let host_source = mission.orbit_host_source(&request.target, minutes)?;
             row.extend([
                 "ICRF".into(),
                 "geocentric".into(),

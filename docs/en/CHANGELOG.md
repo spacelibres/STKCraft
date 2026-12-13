@@ -4,6 +4,29 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.76] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (same object/TAI/frame/origin gives the same input across entry points; every state traces to its source): when the orbit report of an element satellite added its `parent_state_source` column, the command rebuilt the sample times itself with `from + (to - from) * index / 10.0`, duplicating `samples = 10` inside `orbit_report`, and called `element_host_state` directly, outside the mission state snapshot, without a trace and without checking the row count. Changing the grid in one place would have silently shifted the provenance column against the state rows.
+- The report crate now owns the single sample grid, `ORBIT_REPORT_SAMPLES` / `orbit_sample_minutes` (it checks for a finite, increasing range and returns 11 times), and both the state rows and the provenance column use it. The source comes from the new `MissionSnapshot::orbit_host_source`, the same host query the mission state is composed from, offered only for element satellites. A row count that differs from the grid is an error.
+- Report output is unchanged: in today's reachable case (Earth `geocentricTtScaled` elements) every row still reads `identity (Earth geocentric origin)`.
+- New DEBUG traces `report::orbit_sample_minutes` (start and end minutes, sample count, time scale; the times or an error) and `engine::orbit_host_source` (minutes, time scale, owner NAIF id; the source class identity/analytic/kernel or an error class). The full source label can name kernel files, so only its class is recorded; object names are never recorded.
+
+### Validation
+
+- 2 new report tests: the grid has 11 evenly spaced times including both ends and is traced, and empty, NaN and overflowing ranges are rejected; the `minutes` column of `orbit_report` equals the formatted grid.
+- 2 new engine tests: for an Earth element satellite with a verified GM, every orbit-report row has the provenance column, the minutes traced by `engine::orbit_host_source` equal the report's `minutes` column row by row, each row's position equals `object.state` (ICRF, 1e-3 km) at that time, and the traces contain no object names or paths; a TLE satellite, an unknown object and a NaN time are refused with error classes.
+- Mutation check (5 mutations, each making the new tests fail; they pass after restoring, with nothing left in the source): the command builds its own grid with a different denominator; `orbit_report` uses a private grid; the length check is removed together with a shorter grid; every row asks for the source at the start time; the wrong source class is traced.
+- report (10 tests), engine (160 tests, 5 ignored), automation, CLI and ui-egui tests pass, and the existing report tests needed no change; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Routes that still bypass the mission state service, left for later P1b iterations: the GUI report PNG export using `interactive_mission_state` with an empty GM map; the silent analytic fallback for scene bodies in render; `universe_scene_options` with an empty GM map.
+- Element satellites are still refused in the `ecef`/`itrf` frames; the provenance column is offered only for element satellites.
+- P1a leftovers: the owner defaults to Earth when no body is given; `body.set` accepts 3 of the 32 bodies the UI offers; `render::CentralBody` keeps its own string tables.
+
 ## [0.1.75] - 2026-12-14
 
 ### Changes

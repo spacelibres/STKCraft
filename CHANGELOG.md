@@ -4,6 +4,29 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.76] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（同一对象/TAI/frame/origin 跨入口输入相同；状态可追溯到来源）：根数卫星的轨道报告附加 `parent_state_source` 列时，命令此前自行用 `from + (to - from) * index / 10.0` 重建采样时刻（与 `orbit_report` 内部的 `samples = 10` 重复），并在任务状态快照之外直接调用 `element_host_state`，没有跟踪，也不检查行数。一处网格改变就会让来源列与状态行静默错位。
+- 现在报告包提供唯一的采样网格 `ORBIT_REPORT_SAMPLES` / `orbit_sample_minutes`（校验有限且递增的区间，返回 11 个时刻），状态行与来源列都使用它；来源通过新的 `MissionSnapshot::orbit_host_source` 查询（与任务状态组合时用的同一宿主查询，只对根数卫星提供）；行数与网格不一致时命令报错。
+- 报告输出不变：对当前可达的情形（地球 `geocentricTtScaled` 根数），每行仍为 `identity (Earth geocentric origin)`。
+- 新增 DEBUG 跟踪 `report::orbit_sample_minutes`（起止分钟、采样数、时标；时刻列表或错误）与 `engine::orbit_host_source`（分钟数、时标、属主 NAIF 编号；来源类别 identity/analytic/kernel 或错误类别）。完整来源字符串可能含内核文件路径，因此只记录类别；不记录对象名。
+
+### Validation
+
+- 新增 2 项 report 测试：网格含两端、等间隔、11 个时刻且有跟踪，拒绝空区间、NaN 与溢出区间；`orbit_report` 的 `minutes` 列等于网格格式化结果。
+- 新增 2 项 engine 测试：绑定已校验 GM 的地球根数卫星，轨道报告每行都有来源列，`engine::orbit_host_source` 跟踪的分钟数逐行等于报告 `minutes` 列，各行位置等于该时刻 `object.state`（ICRF，1e-3 km），跟踪不含对象名与路径；TLE 卫星、未知对象与 NaN 时刻被拒绝并有错误类别。
+- 变异检查（5 项，均使新测试失败；恢复后通过，源码无残留）：命令自建分母不同的网格；`orbit_report` 改用私有网格；去掉行数检查并缩短网格；每行都在起始时刻查询来源；跟踪错误的来源类别。
+- report（10 项）、engine（160 项，5 项忽略）、automation、CLI、ui-egui 测试通过，原有报告测试无需修改；`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 仍绕过任务状态服务、留待后续 P1b 迭代的路径：界面报告 PNG 导出使用空 GM 的 `interactive_mission_state`；渲染中场景天体的静默解析回退；`universe_scene_options` 使用空 GM。
+- 根数卫星在 `ecef`/`itrf` 坐标系下仍被拒绝；来源列只对根数卫星提供。
+- P1a 遗留：未给 body 时属主默认地球；`body.set` 只接受界面 32 个天体中的 3 个；`render::CentralBody` 仍有各自的字符串表。
+
 ## [0.1.75] - 2026-12-14
 
 ### Changes

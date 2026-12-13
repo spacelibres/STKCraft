@@ -76,10 +76,38 @@ pub fn generate_with_resolver(
     }
 }
 
-fn orbit_report(scenario: &Scenario, request: &ReportRequest, resolver: &StateResolver<'_>) -> Result<Report, ReportError> {
+/// Number of intervals in an orbit report; the report has one more row than this.
+pub const ORBIT_REPORT_SAMPLES: usize = 10;
+
+/// The single sample grid of an orbit report, in minutes after the scenario epoch (TAI).
+/// Callers that annotate report rows use this grid instead of rebuilding it.
+/// DEBUG contract `report::orbit_sample_minutes`: range and sample count in; times or error out.
+pub fn orbit_sample_minutes(request: &ReportRequest) -> Result<Vec<f64>, ReportError> {
+    let result = orbit_sample_minutes_untraced(request);
+    stkcraft_trace::function_result("report::orbit_sample_minutes", || {
+        stkcraft_trace::json!({
+            "input": {"from_minutes": request.from_minutes, "to_minutes": request.to_minutes, "samples": ORBIT_REPORT_SAMPLES, "time_scale": "TAI"},
+            "output": {"minutes": result.as_ref().ok()},
+            "error": result.as_ref().err().map(ToString::to_string),
+        })
+    });
+    result
+}
+
+fn orbit_sample_minutes_untraced(request: &ReportRequest) -> Result<Vec<f64>, ReportError> {
     if !request.from_minutes.is_finite() || !request.to_minutes.is_finite() || request.to_minutes <= request.from_minutes {
         return Err(ReportError::InvalidRequest("time range must be finite and increasing"));
     }
+    let span = request.to_minutes - request.from_minutes;
+    let times: Vec<f64> = (0..=ORBIT_REPORT_SAMPLES).map(|index| request.from_minutes + span * index as f64 / ORBIT_REPORT_SAMPLES as f64).collect();
+    if times.iter().any(|time| !time.is_finite()) {
+        return Err(ReportError::InvalidRequest("time range must be finite and increasing"));
+    }
+    Ok(times)
+}
+
+fn orbit_report(scenario: &Scenario, request: &ReportRequest, resolver: &StateResolver<'_>) -> Result<Report, ReportError> {
+    let times = orbit_sample_minutes(request)?;
     let target = scenario.object(&request.target).ok_or_else(|| ReportError::UnknownTarget(request.target.clone()))?;
     if matches!(target, ObjectRef::Sensor(_)) {
         return Err(ReportError::NoState(request.target.clone()));
@@ -97,9 +125,7 @@ fn orbit_report(scenario: &Scenario, request: &ReportRequest, resolver: &StateRe
         ],
         rows: Vec::new(),
     };
-    let samples = 10usize;
-    for index in 0..=samples {
-        let t = request.from_minutes + (request.to_minutes - request.from_minutes) * index as f64 / samples as f64;
+    for t in times {
         let state = resolve_checked(resolver, &request.target, Frame::Icrf, t)
             .map_err(|source| ReportError::State { target: request.target.clone(), source })?;
         report.rows.push(vec![
@@ -481,6 +507,51 @@ mod tests {
             Ok(state)
         };
         assert!(generate_with_resolver(&scenario, &[], &request, &non_finite).unwrap_err().to_string().contains("non-finite"));
+    }
+
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn orbit_sample_grid_is_even_bounded_and_traced() {
+        let request = sample_request(ReportKind::Orbit, "unused");
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let times = orbit_sample_minutes(&request).unwrap();
+        assert!(orbit_sample_minutes(&ReportRequest { from_minutes: 10.0, to_minutes: 10.0, ..request.clone() }).is_err());
+        assert!(orbit_sample_minutes(&ReportRequest { to_minutes: f64::NAN, ..request.clone() }).is_err());
+        assert!(orbit_sample_minutes(&ReportRequest { from_minutes: -f64::MAX, to_minutes: f64::MAX, ..request.clone() }).is_err());
+        drop(guard);
+        assert_eq!(times.len(), ORBIT_REPORT_SAMPLES + 1);
+        assert_eq!(times.first().copied(), Some(0.0));
+        assert_eq!(times.last().copied(), Some(60.0));
+        for pair in times.windows(2) {
+            assert!((pair[1] - pair[0] - 6.0).abs() < 1e-12, "{times:?}");
+        }
+        let records = sink.0.lock().unwrap();
+        let traced: Vec<_> = records.iter().filter(|record| record["function"] == "report::orbit_sample_minutes").collect();
+        assert!(traced.iter().any(|record| record["output"]["minutes"].as_array().map(Vec::len) == Some(ORBIT_REPORT_SAMPLES + 1)));
+        assert!(traced.iter().any(|record| record["error"].is_string() && record["input"]["time_scale"] == "TAI"));
+    }
+
+    #[test]
+    fn orbit_report_rows_follow_the_shared_grid() {
+        let scenario = Scenario::sample();
+        let name = scenario.object_names().first().cloned().unwrap_or_default();
+        let request = ReportRequest { from_minutes: 3.0, to_minutes: 53.0, ..sample_request(ReportKind::Orbit, &name) };
+        let report = generate(&scenario, &[], &request).unwrap();
+        let column: Vec<String> = report.rows.iter().map(|row| row[0].clone()).collect();
+        let expected: Vec<String> = orbit_sample_minutes(&request).unwrap().iter().map(|time| format!("{time:.3}")).collect();
+        assert_eq!(column, expected);
     }
 
     #[test]

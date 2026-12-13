@@ -54,6 +54,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   snapshot and refusals) and is offered only for Earth-owned satellites; facilities and targets return their stored
   latitude, longitude and height. Results name the owner body (`body`) and the datum (`datum`: WGS84 for Earth, the
   reference ellipsoid elsewhere). Sensors and SPK satellites remain refused.
+- The orbit report (`report.generate kind=orbit`) fills its `parent_state_source` column on the report's own sample
+  grid (`orbit_sample_minutes`, 11 times) and asks the mission snapshot's `orbit_host_source` for the host-state
+  source; if the rows and the grid differ in length the command fails instead of shifting the column.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

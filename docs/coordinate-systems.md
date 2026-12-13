@@ -47,6 +47,8 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - `object.subpoint` 的卫星结果由 body-fixed 任务状态换算为 WGS84 大地坐标（同一 GM 快照与拒绝规则），只对地球属主的卫星
   提供；设施与目标返回存储的经纬高。结果标明属主天体（`body`）与基准（`datum`：地球为 WGS84，其他天体为参考椭球）。
   传感器与 SPK 卫星仍被拒绝。
+- 轨道报告（`report.generate kind=orbit`）的来源列 `parent_state_source` 使用报告自身的采样网格（`orbit_sample_minutes`，
+  11 个时刻），并通过任务状态快照的 `orbit_host_source` 查询宿主状态来源；行数与网格不一致时命令报错，不会产生错位的列。
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

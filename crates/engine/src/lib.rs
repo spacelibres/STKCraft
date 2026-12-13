@@ -32,7 +32,8 @@ use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk,
 use stkcraft_ephem::trajectory::{BodyTrajectories, BodyTrajectory, BodyTrajectorySample, TrajectoryUnavailable};
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
 use stkcraft_report::{
-    MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate_with_resolver as generate_report, to_csv, to_txt,
+    MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate_with_resolver as generate_report, orbit_sample_minutes,
+    to_csv, to_txt,
 };
 use stkcraft_scenario::{
     AccessSettings, BodyId, Boresight, CentralBody, DynamicalConvention, Eop, Frame, GmBinding, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef,
@@ -324,6 +325,12 @@ impl MissionSnapshot<'_> {
     /// Body-fixed state relative to the object's dynamical owner, from this snapshot's GM.
     pub fn mission_state_body_fixed(&self, name: &str, minutes: f64) -> Result<ObjectState, ScenarioError> {
         self.engine.mission_state_body_fixed_with_gm(name, minutes, &self.gm)
+    }
+
+    /// Host-state source label of an element satellite at `minutes`: the same host query its
+    /// mission state is composed from. Used for report provenance columns.
+    pub fn orbit_host_source(&self, name: &str, minutes: f64) -> Result<String, ScenarioError> {
+        self.engine.orbit_host_source(name, minutes)
     }
 
     pub fn mission_host_position(&self, body: BodyId, minutes: f64) -> Result<stkcraft_math::Vec3, ScenarioError> {
@@ -1805,6 +1812,35 @@ impl Engine {
         Ok((position, owner))
     }
 
+    /// DEBUG contract `engine::orbit_host_source`: minutes, time scale and owner NAIF id in; the
+    /// source class (identity, analytic or kernel) out, or an error class. The full label can name
+    /// kernel files, so only its class is recorded; object names are never recorded.
+    fn orbit_host_source(&self, name: &str, minutes: f64) -> Result<String, ScenarioError> {
+        let result = self.orbit_host_source_untraced(name, minutes);
+        stkcraft_trace::function_result("engine::orbit_host_source", || {
+            let owner = self.scenario.as_ref().and_then(|scenario| scenario.satellite(name).ok()).map(|satellite| satellite.body.naif_id());
+            let input = json!({"minutes": minutes, "time_scale": "TAI", "owner_naif_id": owner});
+            match &result {
+                Ok(source) => json!({"input": input, "output": {"source_class": host_source_class(source)}}),
+                Err(error) => json!({"input": input, "error_class": scenario_error_class(error)}),
+            }
+        });
+        result
+    }
+
+    fn orbit_host_source_untraced(&self, name: &str, minutes: f64) -> Result<String, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        if !minutes.is_finite() {
+            return Err(ScenarioError::InvalidValue("time is not finite".into()));
+        }
+        let satellite = scenario.satellite(name)?;
+        if !matches!(satellite.orbit_source, OrbitSource::Elements(_)) {
+            return Err(ScenarioError::InvalidValue("host provenance is reported only for element satellites".into()));
+        }
+        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+        Ok(self.element_host_state(satellite.body, tai)?.1)
+    }
+
     /// Interactive rendering is fail-closed until external PCK verification is asynchronous.
     pub fn interactive_mission_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
         if let Some(scenario) = &self.scenario {
@@ -1877,6 +1913,19 @@ impl Engine {
             ));
         }
         self.analytic_object_state(name, frame, minutes)
+    }
+}
+
+/// Class of an element host-state label for traces; kernel labels name files and are not recorded.
+fn host_source_class(source: &str) -> &'static str {
+    if source.starts_with("identity") {
+        "identity"
+    } else if source.starts_with("analytic") {
+        "analytic"
+    } else if source.starts_with("kernel:") {
+        "kernel"
+    } else {
+        "other"
     }
 }
 
@@ -2476,3 +2525,7 @@ mod body_fixed_state_tests;
 #[cfg(test)]
 #[path = "unit_tests/subpoint_tests.rs"]
 mod subpoint_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/report_provenance_tests.rs"]
+mod report_provenance_tests;
