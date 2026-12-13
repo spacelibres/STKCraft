@@ -608,6 +608,88 @@ impl CentralBody {
         self.engine_code()
     }
 
+    /// Typed body for this variant; the 32 variants mirror `BodyId::ALL` one to one.
+    /// A const mapping: its callers trace it.
+    pub const fn typed_body(self) -> BodyId {
+        match self {
+            Self::Earth => BodyId::Earth,
+            Self::Sun => BodyId::Sun,
+            Self::Moon => BodyId::Moon,
+            Self::Mercury => BodyId::Mercury,
+            Self::Venus => BodyId::Venus,
+            Self::Mars => BodyId::Mars,
+            Self::Jupiter => BodyId::Jupiter,
+            Self::Saturn => BodyId::Saturn,
+            Self::Uranus => BodyId::Uranus,
+            Self::Neptune => BodyId::Neptune,
+            Self::Pluto => BodyId::Pluto,
+            Self::Phobos => BodyId::Phobos,
+            Self::Deimos => BodyId::Deimos,
+            Self::Io => BodyId::Io,
+            Self::Europa => BodyId::Europa,
+            Self::Ganymede => BodyId::Ganymede,
+            Self::Callisto => BodyId::Callisto,
+            Self::Mimas => BodyId::Mimas,
+            Self::Enceladus => BodyId::Enceladus,
+            Self::Tethys => BodyId::Tethys,
+            Self::Dione => BodyId::Dione,
+            Self::Rhea => BodyId::Rhea,
+            Self::Titan => BodyId::Titan,
+            Self::Hyperion => BodyId::Hyperion,
+            Self::Iapetus => BodyId::Iapetus,
+            Self::Miranda => BodyId::Miranda,
+            Self::Ariel => BodyId::Ariel,
+            Self::Umbriel => BodyId::Umbriel,
+            Self::Titania => BodyId::Titania,
+            Self::Oberon => BodyId::Oberon,
+            Self::Triton => BodyId::Triton,
+            Self::Charon => BodyId::Charon,
+        }
+    }
+
+    /// Variant for a typed body. Total: every `BodyId` has a variant. A const mapping: its callers trace it.
+    pub const fn from_body_id(body: BodyId) -> Self {
+        match body {
+            BodyId::Earth => Self::Earth,
+            BodyId::Sun => Self::Sun,
+            BodyId::Moon => Self::Moon,
+            BodyId::Mercury => Self::Mercury,
+            BodyId::Venus => Self::Venus,
+            BodyId::Mars => Self::Mars,
+            BodyId::Jupiter => Self::Jupiter,
+            BodyId::Saturn => Self::Saturn,
+            BodyId::Uranus => Self::Uranus,
+            BodyId::Neptune => Self::Neptune,
+            BodyId::Pluto => Self::Pluto,
+            BodyId::Phobos => Self::Phobos,
+            BodyId::Deimos => Self::Deimos,
+            BodyId::Io => Self::Io,
+            BodyId::Europa => Self::Europa,
+            BodyId::Ganymede => Self::Ganymede,
+            BodyId::Callisto => Self::Callisto,
+            BodyId::Mimas => Self::Mimas,
+            BodyId::Enceladus => Self::Enceladus,
+            BodyId::Tethys => Self::Tethys,
+            BodyId::Dione => Self::Dione,
+            BodyId::Rhea => Self::Rhea,
+            BodyId::Titan => Self::Titan,
+            BodyId::Hyperion => Self::Hyperion,
+            BodyId::Iapetus => Self::Iapetus,
+            BodyId::Miranda => Self::Miranda,
+            BodyId::Ariel => Self::Ariel,
+            BodyId::Umbriel => Self::Umbriel,
+            BodyId::Titania => Self::Titania,
+            BodyId::Oberon => Self::Oberon,
+            BodyId::Triton => Self::Triton,
+            BodyId::Charon => Self::Charon,
+        }
+    }
+
+    /// Variant for the engine's display central body, through its typed body.
+    pub const fn from_scenario(body: stkcraft_scenario::CentralBody) -> Self {
+        Self::from_body_id(body.body_id())
+    }
+
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "earth" => Some(Self::Earth),
@@ -1682,6 +1764,25 @@ mod tests {
         assert!((3.8..6.5).contains(&jupiter));
         assert!(stkcraft_ephem::universe::position("phobos", t).is_err());
         assert_eq!(CentralBody::from_id("jupiter"), Some(CentralBody::Jupiter));
+    }
+
+    #[test]
+    fn central_body_variants_map_one_to_one_onto_typed_bodies() {
+        for body in BodyId::ALL {
+            let central = CentralBody::from_body_id(body);
+            assert_eq!(central.typed_body(), body);
+            assert_eq!(central.engine_code(), stkcraft_scenario::body_slug(body), "{body:?}");
+            assert_eq!(CentralBody::from_id(central.engine_code()), Some(central));
+        }
+        for central in CentralBody::ALL {
+            assert_eq!(CentralBody::from_body_id(central.typed_body()), central);
+        }
+        for display in stkcraft_scenario::CentralBody::ALL {
+            let central = CentralBody::from_scenario(display);
+            assert_eq!(central.typed_body(), display.body_id());
+            assert_eq!(central.engine_code(), display.as_str());
+        }
+        assert_eq!(CentralBody::from_id("phoebe"), None);
     }
 
     #[test]

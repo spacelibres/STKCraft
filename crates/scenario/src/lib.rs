@@ -279,12 +279,37 @@ pub enum CentralBody {
 }
 
 impl CentralBody {
+    pub const ALL: [Self; 3] = [Self::Earth, Self::Sun, Self::Moon];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Earth => "earth",
             Self::Sun => "sun",
             Self::Moon => "moon",
         }
+    }
+
+    /// Typed body shown as this display central body. A const mapping: its callers trace it.
+    pub const fn body_id(self) -> BodyId {
+        match self {
+            Self::Earth => BodyId::Earth,
+            Self::Sun => BodyId::Sun,
+            Self::Moon => BodyId::Moon,
+        }
+    }
+
+    /// Parse a display central body name, ignoring ASCII case and surrounding whitespace.
+    /// Only Earth, Sun and Moon are display central bodies; any other name returns `None`.
+    /// The input is untrusted text, so only its length is traced.
+    pub fn parse(value: &str) -> Option<Self> {
+        let body = Self::ALL.into_iter().find(|body| body.as_str().eq_ignore_ascii_case(value.trim()));
+        stkcraft_trace::function_result("scenario::CentralBody::parse", || {
+            stkcraft_trace::json!({
+                "input": {"chars": value.chars().count()},
+                "output": {"central_body": body.map(Self::as_str), "naif_id": body.map(|body| body.body_id().naif_id())},
+            })
+        });
+        body
     }
 }
 
@@ -2786,6 +2811,37 @@ mod m2_tests {
 
     fn eop() -> Eop {
         Eop { ut1_minus_utc_s: 0.1, xp_arcsec: 0.2, yp_arcsec: -0.3, source: "scenario".to_string(), version: "1".to_string() }
+    }
+
+    #[test]
+    fn display_central_body_parses_to_typed_bodies_and_traces() {
+        #[derive(Default)]
+        struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+        impl stkcraft_trace::Sink for Capture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        for body in CentralBody::ALL {
+            assert_eq!(CentralBody::parse(body.as_str()), Some(body));
+            assert_eq!(CentralBody::parse(&body.as_str().to_ascii_uppercase()), Some(body));
+        }
+        assert_eq!(CentralBody::parse(" Moon "), Some(CentralBody::Moon));
+        for bad in ["mars", "", "earth2", "phoebe"] {
+            assert_eq!(CentralBody::parse(bad), None, "{bad}");
+        }
+        drop(guard);
+        assert_eq!(CentralBody::ALL.map(CentralBody::body_id).map(BodyId::naif_id), [399, 10, 301], "display bodies map to Earth, Sun and Moon");
+        let records = sink.0.lock().unwrap();
+        let parsed: Vec<_> = records.iter().filter(|record| record["function"] == "scenario::CentralBody::parse").collect();
+        assert!(parsed.iter().any(|record| record["output"]["central_body"] == "moon" && record["output"]["naif_id"] == 301));
+        assert!(parsed.iter().any(|record| record["input"]["chars"] == 4 && record["output"]["central_body"].is_null()));
+        assert!(parsed.iter().all(|record| !record.to_string().contains("phoebe")), "raw input text is not traced");
     }
 
     #[test]

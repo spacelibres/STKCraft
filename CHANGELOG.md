@@ -4,6 +4,25 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.67] - 2026-12-13
+
+### Changes
+
+- 计划阶段 P1a（身份统一）：显示中心天体的两种类型改为经 `BodyId` 做类型化转换，不再靠手写字符串匹配。`scenario::CentralBody` 新增 `ALL`、`body_id()` 与解析函数 `CentralBody::parse`（忽略大小写和首尾空白）；32 个变体的 `render::CentralBody` 新增完整映射 `typed_body()`、`from_body_id()` 与 `from_scenario()`。
+- engine 的 `body_param` 与界面的 `parse_central_body` 改为调用 `CentralBody::parse`，删除两处各自维护的 earth/sun/moon 字符串表。**细微行为变化**：`body.set` 现在接受首尾带空白的名称（如 `" MOON "`），其他名称仍报 `body: expected earth, sun or moon`。
+- 新增 DEBUG 跟踪：`scenario::CentralBody::parse`（只记录输入的字符数，不记录原文；输出中心天体与 NAIF ID）与 `engine::body_param`（参数是否存在、结果或错误）。`body_id`、`typed_body`、`from_body_id`、`from_scenario` 是 const 映射，不能做运行时记录，由调用方的跟踪覆盖。
+
+### Validation
+
+- 新增测试：3 个显示天体按名称与大写名称往返，`" Moon "` 可解析，`mars`、空串、`earth2`、`phoebe` 返回 `None`，映射到 NAIF 399/10/301，跟踪记录不含原文；32 个 `BodyId` 与 `render::CentralBody` 一一对应且与 `body_slug`、`from_id` 一致，3 个显示天体经 `from_scenario` 得到同一天体；engine `body.set` 接受 `" MOON "`，拒绝 `mars` 与缺少参数且不改动场景，三种情况都有跟踪记录；界面 `parse_central_body` 经类型化路径得到正确天体。
+- 变异检查：`typed_body` 把 Io 映射成 Europa，render 测试失败；`from_scenario` 固定返回 Earth，界面测试失败；`parse` 改为大小写敏感的直接比较，scenario 测试失败；`body_param` 跟踪去掉 NAIF ID，engine 测试失败。恢复后均通过（第二项的自动恢复脚本因匹配不唯一中止，已手工恢复并重新运行测试与 clippy）。
+- scenario、render、engine（133 项）、ui-egui（100 项）、automation、CLI 测试通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- `render::CentralBody::from_id`、`engine_code` 与 `as_str` 仍是各自的字符串表，只由测试保证与 `BodyId` 一致；界面选天体时仍同时改变显示中心天体与相机焦点；引擎只接受 Earth、Sun、Moon 作显示中心天体，界面却提供 32 个；目录中非类型化天体（如 Phoebe）作属主时仍报“unknown body”。这些留待后续迭代。
+
 ## [0.1.66] - 2026-12-13
 
 ### Changes

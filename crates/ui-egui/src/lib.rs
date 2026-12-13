@@ -345,13 +345,9 @@ fn body_option_text(language: Language, body: CentralBody) -> String {
     }
 }
 
+/// Engine display central body (`centralBody`) to the UI body, through the typed conversion.
 fn parse_central_body(value: &str) -> Option<CentralBody> {
-    match value.to_ascii_lowercase().as_str() {
-        "earth" => Some(CentralBody::Earth),
-        "sun" => Some(CentralBody::Sun),
-        "moon" => Some(CentralBody::Moon),
-        _ => None,
-    }
+    stkcraft_scenario::CentralBody::parse(value).map(CentralBody::from_scenario)
 }
 
 fn parse_display_frame(value: &str) -> Option<DisplayFrame> {

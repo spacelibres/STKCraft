@@ -335,6 +335,10 @@ fn display_state_parses_and_defaults() {
     assert_eq!(parse_central_body("sun"), Some(CentralBody::Sun));
     assert_eq!(parse_central_body("earth"), Some(CentralBody::Earth));
     assert_eq!(parse_central_body("mars"), None);
+    assert_eq!(parse_central_body("MOON"), Some(CentralBody::Moon));
+    for display in stkcraft_scenario::CentralBody::ALL {
+        assert_eq!(parse_central_body(display.as_str()).map(|body| body.typed_body()), Some(display.body_id()));
+    }
 }
 
 #[test]

@@ -14,6 +14,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - A mission state (`ObjectState`) carries only the dynamical owner (`parent_body`). The scenario's display
   central body is a view setting: `object.state` reports it as `centralBody`, while `body` and `parentBody`
   are always the object's owner on every path (ICRF, other frames, body-fixed and SPK).
+- The display central body types convert through `BodyId`, not strings: `scenario::CentralBody` (Earth, Sun,
+  Moon) has `body_id()` and the parser `CentralBody::parse`; the 32-variant `render::CentralBody` has the total
+  mappings `typed_body()`, `from_body_id()` and `from_scenario()`.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

@@ -689,6 +689,24 @@ fn host_resolution_uses_the_typed_parent_and_traces_each_level() {
 }
 
 #[test]
+fn display_body_parameter_is_typed_and_traced() {
+    let mut engine = sample_engine();
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let set = engine.execute("body.set", &json!({"body":" MOON "})).unwrap();
+    assert!(engine.execute("body.set", &json!({"body":"mars"})).is_err());
+    assert!(engine.execute("body.set", &json!({})).is_err());
+    drop(guard);
+    assert_eq!(set["centralBody"], "moon");
+    assert_eq!(engine.require_scenario().unwrap().central_body, CentralBody::Moon, "failed calls leave the display body unchanged");
+    let records = sink.0.lock().unwrap();
+    let traced: Vec<_> = records.iter().filter(|record| record["function"] == "engine::body_param").collect();
+    assert!(traced.iter().any(|record| record["output"]["central_body"] == "moon" && record["output"]["naif_id"] == 301));
+    assert!(traced.iter().any(|record| record["input"]["present"] == true && record["error"].is_string()));
+    assert!(traced.iter().any(|record| record["input"]["present"] == false && record["error"].is_string()));
+}
+
+#[test]
 fn object_state_body_is_the_owner_on_every_path_and_display_body_is_separate() {
     let mut engine = sample_engine();
     engine.execute("object.create.facility", &json!({"name":"MARS-BASE", "body":"mars", "latDeg":0.0, "lonDeg":0.0, "heightKm":0.0})).unwrap();

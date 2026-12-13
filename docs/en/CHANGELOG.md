@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.67] - 2026-12-13
+
+### Changes
+
+- Plan stage P1a (unified identity): the two display central body types convert through `BodyId` instead of hand-written string matches. `scenario::CentralBody` gains `ALL`, `body_id()` and the parser `CentralBody::parse` (ignoring ASCII case and surrounding whitespace); the 32-variant `render::CentralBody` gains the total mappings `typed_body()`, `from_body_id()` and `from_scenario()`.
+- The engine's `body_param` and the UI's `parse_central_body` call `CentralBody::parse`, removing two separately maintained earth/sun/moon string tables. **Minor behaviour change:** `body.set` now accepts names with surrounding whitespace (such as `" MOON "`); other names still fail with `body: expected earth, sun or moon`.
+- New DEBUG traces: `scenario::CentralBody::parse` (records only the character count of the input, never the text; outputs the central body and NAIF id) and `engine::body_param` (whether the parameter is present, and the result or error). `body_id`, `typed_body`, `from_body_id` and `from_scenario` are const mappings that cannot log at run time; their callers' traces cover them.
+
+### Validation
+
+- New tests: the 3 display bodies round-trip by name and upper-case name, `" Moon "` parses, `mars`, the empty string, `earth2` and `phoebe` return `None`, the bodies map to NAIF 399/10/301, and trace records contain no raw input; all 32 `BodyId` values map one to one onto `render::CentralBody`, consistent with `body_slug` and `from_id`, and the 3 display bodies give the same body through `from_scenario`; engine `body.set` accepts `" MOON "`, rejects `mars` and a missing parameter without changing the scenario, with a trace record for each; the UI `parse_central_body` returns the right body through the typed path.
+- Mutation check: mapping Io to Europa in `typed_body` makes the render test fail; returning Earth from `from_scenario` makes the UI test fail; a case-sensitive direct comparison in `parse` makes the scenario test fail; dropping the NAIF id from the `body_param` trace makes the engine test fail. All pass after restoring (the script's automatic restore of the second mutation stopped on a non-unique match; it was restored by hand and the tests and clippy were run again).
+- scenario, render, engine (133 tests), ui-egui (100 tests), automation and CLI tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- `render::CentralBody::from_id`, `engine_code` and `as_str` remain separate string tables, kept consistent with `BodyId` only by tests; selecting a body in the UI still changes both the display central body and the camera focus; the engine accepts only Earth, Sun and Moon as display central bodies while the UI offers 32; and an untyped catalogue body such as Phoebe used as an owner still reports 'unknown body'. These are left for later iterations.
+
 ## [0.1.66] - 2026-12-13
 
 ### Changes
