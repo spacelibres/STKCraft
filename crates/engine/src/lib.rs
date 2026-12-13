@@ -1472,7 +1472,28 @@ impl Engine {
             .unwrap_or_default()
     }
 
+    /// Kernel host state relative to Earth: `Ok(None)` only when no loaded SPK describes the body.
     fn kernel_host_state(&self, body: BodyId, tai: Epoch) -> Result<Option<SpkState>, ScenarioError> {
+        let result = self.kernel_host_state_untraced(body, tai);
+        stkcraft_trace::function_result("engine::kernel_host_state", || {
+            let input = json!({"naif_id": body.naif_id(), "epoch_tai": tai.parts().ok(), "time_scale": "TAI"});
+            match &result {
+                Ok(Some(state)) => json!({
+                    "input": input,
+                    "output": {
+                        "outcome": "kernel", "frame": "ICRF", "origin": "Earth",
+                        "position_km": [state.position_km.x, state.position_km.y, state.position_km.z],
+                        "velocity_km_s": [state.velocity_km_s.x, state.velocity_km_s.y, state.velocity_km_s.z],
+                    },
+                }),
+                Ok(None) => json!({"input": input, "output": {"outcome": "absent"}}),
+                Err(error) => json!({"input": input, "error": error.to_string()}),
+            }
+        });
+        result
+    }
+
+    fn kernel_host_state_untraced(&self, body: BodyId, tai: Epoch) -> Result<Option<SpkState>, ScenarioError> {
         let spks: Vec<&Spk> = self
             .kernels
             .iter()
@@ -1487,8 +1508,27 @@ impl Engine {
         let et = self.spice_et(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
         let host = match SpkSet::new(&spks).state_between(body.naif_id(), 399, et) {
             Ok(host) => spk_state_wrt_tai(self, host, tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?,
-            // Missing coverage preserves the existing analytic host ephemeris.
-            Err(SpiceError::NoSegment { .. }) => return Ok(None),
+            Err(SpiceError::NoSegment { .. }) => {
+                // A body that no loaded SPK describes keeps the labelled analytic ephemeris. A body
+                // that a loaded SPK does describe never falls back silently outside that kernel's
+                // coverage: the caller must load covering data or remove the kernel.
+                let naif = body.naif_id();
+                let coverage = spks
+                    .iter()
+                    .flat_map(|spk| spk.segments().iter())
+                    .filter(|segment| segment.target == naif || (segment.center == naif && segment.target > 0))
+                    .fold(None, |range: Option<(f64, f64)>, segment| match range {
+                        None => Some((segment.start_et, segment.stop_et)),
+                        Some((start, stop)) => Some((start.min(segment.start_et), stop.max(segment.stop_et))),
+                    });
+                return match coverage {
+                    None => Ok(None),
+                    Some((start, stop)) => Err(ScenarioError::InvalidValue(format!(
+                        "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s; analytic fallback is not used for a kernel-described body",
+                        body.name()
+                    ))),
+                };
+            }
             Err(error) => return Err(ScenarioError::InvalidValue(format!("host kernel state: {error}"))),
         };
         if [host.position_km, host.velocity_km_s].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {

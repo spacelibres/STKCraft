@@ -4,6 +4,24 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.70] - 2026-12-13
+
+### Changes
+
+- 计划阶段 P1b（显式数据源、无静默回退）：引擎 `kernel_host_state` 在 SPK 查不到属主天体到地球的链路时，不再一律改用解析星历。只有已加载的 SPK 完全没有描述该天体时，才保留解析星历（仍标为 `analytic`、精度未验证）；若某个已加载 SPK 描述了该天体（作为段的目标，或作为某个自然天体段的中心），而请求的时刻超出覆盖范围或没有到地球的链路，则返回错误，写明天体、NAIF ID、ET，以及已加载段覆盖的最早与最晚 ET。**行为变化**：此前这类时刻会悄悄得到解析位置，现在 `mission_state`、`object.state`、`mission_host_position` 等返回错误。
+- 新增 DEBUG 跟踪 `engine::kernel_host_state`：输入为 NAIF ID、TAI 历元与时标；输出为 `kernel`（附 ICRF 地心位置与速度）、`absent`，或错误。
+
+### Validation
+
+- 新增 engine 测试：只加载 Jupiter 内核时 Mars 仍为解析星历；再加载只覆盖 ET [et+1000 s, et+2000 s] 的 Mars 内核后，场景历元处 Mars 宿主状态报错（含 NAIF 499），1500 s 后从内核解析且与 `kernel.state` 在同一 ET 的结果一致（1e-9 km 内）；Mars 设施的 `mission_state` 与 `object.state` 失败，地球卫星不受影响；错误与内核两种结果都有跟踪记录。原有 engine 测试全部通过，无需修改。
+- 变异检查：覆盖范围一律视为“无”、只按段中心判断（去掉按目标匹配）、跟踪去掉 `outcome`，新测试均失败；恢复后通过（第三项的自动恢复脚本因匹配不唯一中止，已用只匹配该行的编辑手工恢复，确认无残留并重新运行测试）。
+- engine（135 项）、render、ui-egui、automation、CLI 测试通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 错误只报告已加载段的最早开始与最晚结束 ET，不列出中间的覆盖缺口。访问与报告求解前的依赖预检、`SceneRevision` 缺少 EOP 与内核内容标识、天然卫星属主链的独立数值测试，仍留待后续迭代。自然天体轨迹批处理与场景天体状态原本就把缺失状态标为不可用，本次未改。
+
 ## [0.1.69] - 2026-12-13
 
 ### Changes

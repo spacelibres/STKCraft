@@ -647,6 +647,57 @@ fn missing_child_kernel_does_not_mix_analytic_state_with_kernel_parent() {
     assert!((resolved.position_km - expected).norm() < 1e-9);
 }
 
+#[test]
+fn host_epoch_outside_a_loaded_spk_is_an_error_not_an_analytic_fallback() {
+    let mut engine = sample_engine();
+    crate::time_fixture::load(&mut engine);
+    engine.execute("object.create.facility", &json!({"name":"MARS-BASE", "body":"mars", "latDeg":0.0, "lonDeg":0.0, "heightKm":0.0})).unwrap();
+    let earth_satellite = engine.require_scenario().unwrap().satellites[0].name.clone();
+    let tai = engine.require_scenario().unwrap().epoch;
+    let et = engine.spice_et(tai).unwrap();
+    let dir = std::env::temp_dir().join(format!("stkcraft-host-coverage-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // A kernel that does not describe Mars leaves its labelled analytic state available.
+    let jupiter = dir.join("jupiter.bsp");
+    std::fs::write(&jupiter, synthetic_spk_edge(599, 399, 1000.0, 2000.0, 3000.0)).unwrap();
+    engine.execute("kernel.load", &fixture_kernel_params(&jupiter)).unwrap();
+    assert_eq!(engine.resolved_host_state(BodyId::Mars, tai, 0).unwrap().1, "analytic");
+    // A Mars kernel covering only ET [et + 1000 s, et + 2000 s].
+    let mut bytes = synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0);
+    push_f64(&mut bytes, 1048, et + 1000.0);
+    push_f64(&mut bytes, 1056, et + 2000.0);
+    let mars = dir.join("mars-window.bsp");
+    std::fs::write(&mars, bytes).unwrap();
+    engine.execute("kernel.load", &fixture_kernel_params(&mars)).unwrap();
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let error = engine.resolved_host_state(BodyId::Mars, tai, 0).unwrap_err().to_string();
+    let inside_tai = tai.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(1500.0).unwrap()).unwrap();
+    let (inside, inside_source) = engine.resolved_host_state(BodyId::Mars, inside_tai, 0).unwrap();
+    drop(guard);
+    assert!(error.contains("no loaded SPK chain to Earth") && error.contains("NAIF 499"), "{error}");
+    assert_eq!(inside_source, "kernel");
+    // SPK states are J2000; compare with the engine's own ICRF kernel query at the same ET.
+    let inside_et = engine.spice_et(inside_tai).unwrap();
+    let native = engine.execute("kernel.state", &json!({"target":499,"center":399,"et":inside_et})).unwrap();
+    let expected = stkcraft_math::Vec3::new(native["x"].as_f64().unwrap(), native["y"].as_f64().unwrap(), native["z"].as_f64().unwrap());
+    assert!((inside.position_km - expected).norm() < 1e-9, "{:?} vs {expected:?}", inside.position_km);
+    assert!(engine.mission_host_position(BodyId::Mars, 0.0).is_err());
+    assert!(engine.mission_host_position(BodyId::Mars, 25.0).is_ok());
+    assert!(engine.mission_state("MARS-BASE", Frame::Icrf, 0.0).is_err());
+    assert!(engine.execute("object.state", &json!({"name":"MARS-BASE", "frame":"icrf"})).is_err());
+    assert!(engine.mission_state(&earth_satellite, Frame::Icrf, 0.0).is_ok(), "Earth objects are unaffected");
+    let records = sink.0.lock().unwrap();
+    let traced: Vec<_> = records.iter().filter(|record| record["function"] == "engine::kernel_host_state").collect();
+    assert!(
+        traced.iter().any(|record| record["input"]["naif_id"] == 499
+            && record["error"].as_str().is_some_and(|error| error.contains("no loaded SPK chain to Earth")))
+    );
+    assert!(traced.iter().any(|record| record["input"]["naif_id"] == 499 && record["output"]["outcome"] == "kernel"));
+    drop(records);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[derive(Default)]
 struct TraceCapture(std::sync::Mutex<Vec<serde_json::Value>>);
 

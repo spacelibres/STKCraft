@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.70] - 2026-12-13
+
+### Changes
+
+- Plan stage P1b (explicit source, no silent fallback): when no SPK chain from a host body to Earth exists, the engine's `kernel_host_state` no longer always falls back to the analytic ephemeris. The analytic ephemeris (still labelled `analytic`, accuracy unverified) is kept only when no loaded SPK describes the body. When a loaded SPK does describe it (as a segment target, or as the centre of a natural-body segment) and the requested epoch is outside coverage or has no chain to Earth, the result is an error naming the body, NAIF id, ET and the earliest and latest ET of the loaded segments. **Behaviour change:** such epochs used to get an analytic position silently; `mission_state`, `object.state`, `mission_host_position` and their callers now return an error.
+- New DEBUG trace `engine::kernel_host_state`: input NAIF id, TAI epoch and time scale; output `kernel` (with the geocentric ICRF position and velocity), `absent`, or the error.
+
+### Validation
+
+- New engine test: with only a Jupiter kernel loaded, Mars stays analytic; after loading a Mars kernel covering only ET [et+1000 s, et+2000 s], the Mars host state errors at the scenario epoch (naming NAIF 499), resolves from the kernel 1500 s later and matches `kernel.state` at the same ET within 1e-9 km; the Mars facility's `mission_state` and `object.state` fail while the Earth satellite is unaffected; trace records cover the error and kernel outcomes. All existing engine tests pass unchanged.
+- Mutation check: treating every coverage as absent, matching only segment centres (dropping the target match), and dropping `outcome` from the trace each make the new test fail; it passes after restoring (the script's automatic restore of the third mutation stopped on a non-unique match; it was restored with an edit anchored to that one line, checked for residue, and the tests were run again).
+- engine (135 tests), render, ui-egui, automation and CLI tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The error reports only the earliest start and latest stop ET of the loaded segments, not gaps between them. Dependency preflight before access and report solving, EOP and kernel content identity in `SceneRevision`, and independent numerical tests of natural-satellite owner chains are left for later iterations. Natural-body trajectory batches and scene body states already mark missing states as unavailable and are unchanged.
+
 ## [0.1.69] - 2026-12-13
 
 ### Changes
