@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.90] - 2026-12-13
+
+### Changes
+
+- Merge `main` into the current product line, bringing the authorized public contributor preference in `contributors/people.toml` and the current-stage wording in the readme and roadmap.
+- The CLI LSK fixture test now covers both LF and CRLF, so checkout line endings do not change the bytes under test.
+
+### Validation
+
+- Merge conflicts keep the current product sequence that continues from 0.1.89, without reinserting the 2026-11-10 records that reused those numbers.
+- Ran `cargo xtask changelog --check` and `lsk_load_requires_verified_text_specification`.
+
+### Limitations
+
+- The 2026-11-10 documentation-integration notes stay in `main` history and were not renumbered.
+- This record does not claim that a full `cargo xtask ci` run passed again.
+
 ## [0.1.89] - 2026-12-12
 
 ### Changes

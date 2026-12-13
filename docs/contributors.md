@@ -4,6 +4,9 @@
 
 本文件描述 STKCraft 如何在 About 窗口记录贡献者、`contributors/people.toml` 与 `contributors/contributors.json` 的机制、署名政策与流程。设计阶段这两个文件尚未创建，M0 时建立；规则先于实现。相关文档：[ATTRIBUTION.md](../ATTRIBUTION.md)（资产许可）、[NOTICE](../NOTICE)（第三方声明）、[AGENTS.md](../AGENTS.md)（house rules）、[releasing.md](releasing.md)（发布流程）、[roadmap.md](roadmap.md)（版本规划）。
 
+
+**当前状态，2026-11-10：** 已创建 `contributors/people.toml`，按本人授权记录 @spacelibres 的公开名称 SpaceLibre.cn，授权来源记录在 PR #1；不填写真实姓名/邮箱或其他人的条目。统计生成和 About 接入仍为计划，下文原“文件未创建”描述保留为历史设计背景。
+
 ## 设计原则
 
 - **默认署名，增强自愿。** 有提交就自动以 GitHub 用户名出现；真实姓名、显示名是本人自愿提供的增强，不是署名的前提。

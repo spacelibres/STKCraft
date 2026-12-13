@@ -4,6 +4,23 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.90] - 2026-12-13
+
+### Changes
+
+- 将 `main` 并入当前产品线：带入已授权的贡献者公开署名 `contributors/people.toml`，以及说明和路线图里对当前阶段的表述。
+- CLI 的 LSK 夹具测试同时覆盖 LF 与 CRLF，检出换行不再改变被校验的字节。
+
+### Validation
+
+- 合并冲突已按当前产品版本 0.1.89 续写，不把 2026-11-10 的同号记录插回版本序列。
+- 执行 `cargo xtask changelog --check`，并运行 `lsk_load_requires_verified_text_specification`。
+
+### Limitations
+
+- 2026-11-10 文档整合的原文记录留在 `main` 历史中，没有改写成新的版本号。
+- 未在本记录中宣称完整 `cargo xtask ci` 已再次通过。
+
 ## [0.1.89] - 2026-12-12
 
 ### Changes
