@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.62] - 2026-12-13
+
+### Changes
+
+- Split `crates/engine/src/lib.rs` by command domain (7,766 to 2,210 lines): `cmd_*` handlers and their dedicated helpers move to `commands/{scenario,object,access,settings,report,kernel,standards,ai}.rs`, matching the `commands/*` convention in AGENTS.md; types, `impl Engine` blocks and the command registry stay in `lib.rs`. The eight test modules move unchanged to `src/unit_tests/`.
+- Split `crates/ui-egui/src/lib.rs` by panel (7,764 to 2,038 lines): `StkApp` methods move to `panels/{access,report,kernels,palette,assistant,files,editing,canvas,sidebar,menubar,dialogs}.rs`; construction, `show` and state and display synchronisation methods stay in `lib.rs`; the test module moves to `src/unit_tests/tests.rs`.
+- Mechanical move only: function bodies are unchanged, moved private functions become `pub(crate)`, existing `pub` items are unchanged and the public API is unchanged.
+
+### Validation
+
+- The move scripts assert the expected item at every start line; comparing the multiset of non-whitespace characters, the only differences are the `mod name { }` wrappers of the test modules in engine and ui-egui and one trailing comma added by rustfmt.
+- Engine tests: 129 passed, 5 ignored; ui-egui: 100 passed, 1 ignored, the same as before the split. `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- File organisation only, no behaviour change; the moved functions gain no DEBUG traces. `commands/object.rs` (about 600 lines) and `panels/canvas.rs` (about 800 lines) remain large, and the `impl Engine` blocks are not split by domain.
+
 ## [0.1.61] - 2026-12-13
 
 ### Changes

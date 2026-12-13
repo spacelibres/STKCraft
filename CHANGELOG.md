@@ -4,6 +4,24 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.62] - 2026-12-13
+
+### Changes
+
+- 按命令领域拆分 `crates/engine/src/lib.rs`（7,766 行 → 2,210 行）：`cmd_*` 处理函数及其专用辅助函数移入 `commands/{scenario,object,access,settings,report,kernel,standards,ai}.rs`，与 AGENTS.md 的 `commands/*` 约定一致；类型、`impl Engine` 块与命令注册表保留在 `lib.rs`。8 个测试模块原样移入 `src/unit_tests/`。
+- 按面板拆分 `crates/ui-egui/src/lib.rs`（7,764 行 → 2,038 行）：`StkApp` 方法移入 `panels/{access,report,kernels,palette,assistant,files,editing,canvas,sidebar,menubar,dialogs}.rs`；构造、`show`、状态与显示同步方法保留在 `lib.rs`；测试模块移入 `src/unit_tests/tests.rs`。
+- 纯机械搬移：函数体不变，被移动的私有函数改为 `pub(crate)`，原有 `pub` 项不变，公开 API 不变。
+
+### Validation
+
+- 搬移脚本对每个起始行断言预期条目；去除空白后对比非空白字符多重集合，engine 与 ui-egui 的差异分别只有测试模块的 `mod 名称 { }` 外壳和 rustfmt 补的一个尾随逗号。
+- engine 测试 129 项通过、5 项忽略，ui-egui 100 项通过、1 项忽略，均与拆分前相同；`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 只调整文件组织，不改行为；搬移的函数未新增 DEBUG 跟踪。`commands/object.rs`（约 600 行）与 `panels/canvas.rs`（约 800 行）仍较大，`impl Engine` 块未按领域拆分。
+
 ## [0.1.61] - 2026-12-13
 
 ### Changes

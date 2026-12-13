@@ -1,0 +1,518 @@
+//! SPICE kernel loading, listing, state, trajectory, orientation and GM binding commands.
+
+use crate::*;
+
+pub(crate) fn cmd_kernel_bind_gm(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    engine.require_scenario()?;
+    let id = kernel_integer(params, &["body"])?;
+    let convention = dynamical_convention(params, "dynamicalConvention")?;
+    if convention == DynamicalConvention::GeocentricTtScaled && id != BodyId::Earth.naif_id() {
+        return Err(invalid_params("geocentricTtScaled is supported only for Earth"));
+    }
+    let path = PathBuf::from(string_param(params, "path")?);
+    let path = std::fs::canonicalize(&path).map_err(|error| invalid_params(format!("PCK path: {error}")))?;
+    let path_text = path.to_str().ok_or_else(|| invalid_params("PCK path is not Unicode"))?.to_string();
+    let (sha256, gm) = read_pck_gm(&path, id)?;
+    let expected = string_param(params, "sha256")?;
+    if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(invalid_params("sha256: expected a 64-digit hexadecimal string"));
+    }
+    if !sha256.eq_ignore_ascii_case(expected) {
+        return Err(invalid_params("PCK SHA-256 does not match requested identity"));
+    }
+    let binding = GmBinding {
+        naif_id: id,
+        path: path_text,
+        sha256,
+        variable: format!("BODY{id}_GM"),
+        gm_bits: format!("{:016x}", gm.to_bits()),
+        source_kind: "user-supplied".into(),
+        dynamical_convention: convention,
+    };
+    binding.validate()?;
+    engine.require_scenario_mut()?.set_gm_binding(binding.clone())?;
+    engine.verified_gm.insert(id, (binding.clone(), Ok(gm)));
+    Ok(
+        json!({"body":id,"variable":binding.variable,"path":binding.path,"sha256":binding.sha256,"gm":gm,"gmBits":binding.gm_bits,"unit":"km**3/s**2","sourceKind":"user-supplied","dynamicalConvention":convention,"integrity":"content-matched"}),
+    )
+}
+
+pub(crate) fn kernel_integer(params: &Value, keys: &[&str]) -> Result<i32, EngineError> {
+    let value = required_number(params, keys)?;
+    if !value.is_finite() || value.fract() != 0.0 || value < f64::from(i32::MIN) || value > f64::from(i32::MAX) {
+        return Err(invalid_params(format!("{}: expected an integer", keys.first().copied().unwrap_or("value"))));
+    }
+    Ok(value as i32)
+}
+
+pub(crate) fn optional_kernel_integer(params: &Value, key: &str) -> Result<Option<i32>, EngineError> {
+    match params.get(key) {
+        Some(value) => {
+            let number = value.as_f64().ok_or_else(|| invalid_params(format!("{key}: expected an integer")))?;
+            if !number.is_finite() || number.fract() != 0.0 || number < f64::from(i32::MIN) || number > f64::from(i32::MAX) {
+                return Err(invalid_params(format!("{key}: expected an integer")));
+            }
+            Ok(Some(number as i32))
+        }
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    if params.get("__preparedManualSpk").is_some() {
+        let prepared = engine.prepared_manual_spk.take().ok_or_else(|| invalid_params("prepared SPK is unavailable"))?;
+        if !Arc::ptr_eq(&engine.kernel_load_identity, &prepared.ticket.identity) {
+            return Err(invalid_params("SPK preparation belongs to a different engine"));
+        }
+        if engine.kernel_generation() != prepared.ticket.generation {
+            return Err(EngineError::StaleKernelLoad);
+        }
+        let path = prepared.ticket.path;
+        let hash = prepared.ticket.sha256;
+        let verified = prepared.verified;
+        let loaded = LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: verified.path,
+            bytes: verified.bytes,
+            text_sha256: Some(verified.sha256),
+            data: KernelData::Spk(verified.spk),
+        };
+        let kind = engine.commit_manual_kernel(loaded)?;
+        return Ok(kernel_load_result(&path, kind, engine.kernels.len(), Some(&hash)));
+    }
+    let path = PathBuf::from(string_param(params, "path")?);
+    stkcraft_scenario::validate_scenario_path(&path)?;
+    let expected = match params.get("expectedKind") {
+        None => KernelExpectation::Any,
+        Some(Value::String(value)) if value == "spk" => KernelExpectation::Spk,
+        Some(Value::String(value)) if value == "non-spk" => KernelExpectation::NonSpk,
+        Some(_) => return Err(invalid_params("expectedKind: expected spk or non-spk")),
+    };
+    let sha256 = match params.get("sha256") {
+        None => None,
+        Some(Value::String(value)) if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) => Some(value.as_str()),
+        Some(_) => return Err(invalid_params("sha256: expected a 64-digit hexadecimal string")),
+    };
+    let kind = engine.insert_kernel(&path, expected, sha256)?;
+    Ok(kernel_load_result(&path, kind, engine.kernels.len(), sha256))
+}
+
+pub(crate) fn kernel_load_result(path: &Path, kind: &str, count: usize, sha256: Option<&str>) -> Value {
+    let mut result = json!({"path": path.display().to_string(), "kind": kind, "count": count});
+    if kind == "meta" {
+        result["mode"] = json!("metadata-only");
+        result["childrenLoaded"] = json!(false);
+    }
+    if sha256.is_some() {
+        result["sha256"] = json!(sha256);
+        result["integrity"] = json!("content-matched");
+        result["sourceKind"] = json!("user-supplied");
+    }
+    result
+}
+
+pub(crate) fn kernel_segments(kernel: &LoadedKernel) -> Value {
+    match &kernel.data {
+        KernelData::Spk(spk) => Value::Array(
+            spk.segments()
+                .iter()
+                .map(|segment| {
+                    json!({
+                        "target": segment.target,
+                        "center": segment.center,
+                        "frame": segment.frame,
+                        "dataType": segment.data_type,
+                        "startEt": segment.start_et,
+                        "stopEt": segment.stop_et,
+                    })
+                })
+                .collect(),
+        ),
+        KernelData::BinaryPck(pck) => Value::Array(
+            pck.segments()
+                .iter()
+                .map(|segment| {
+                    json!({
+                        "body": segment.body,
+                        "frame": segment.frame,
+                        "dataType": segment.data_type,
+                        "startEt": segment.start_et,
+                        "stopEt": segment.stop_et,
+                    })
+                })
+                .collect(),
+        ),
+        KernelData::Ck(ck) => Value::Array(
+            ck.segments()
+                .iter()
+                .map(|segment| {
+                    json!({
+                        "instrument": segment.instrument,
+                        "frame": segment.frame,
+                        "dataType": segment.data_type,
+                        "startEt": segment.start_et,
+                        "stopEt": segment.stop_et,
+                    })
+                })
+                .collect(),
+        ),
+        KernelData::TextPck { .. } | KernelData::Lsk(_) | KernelData::Fk(_) | KernelData::Meta(_) => Value::Array(Vec::new()),
+    }
+}
+
+pub(crate) fn kernel_json(kernel: &LoadedKernel) -> Value {
+    let mut entry = json!({
+        "path": kernel.path.display().to_string(),
+        "kind": kernel.kind(),
+        "loadOrigin": match kernel.origin { KernelLoadOrigin::Manual => "user-supplied", KernelLoadOrigin::Managed => "managed-catalog" },
+        "bytes": kernel.bytes,
+        "segments": kernel_segments(kernel),
+    });
+    if let Some(sha256) = &kernel.text_sha256 {
+        entry["sha256"] = json!(sha256);
+    }
+    if let KernelData::Meta(meta) = &kernel.data {
+        let base = kernel.path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        entry["kernelPaths"] = json!(meta.kernel_paths);
+        entry["resolved"] = json!(meta.resolve(base).iter().map(|path| path.display().to_string()).collect::<Vec<_>>());
+    }
+    entry
+}
+
+pub(crate) fn cmd_kernel_list(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
+    let kernels = engine.kernels.iter().map(kernel_json).collect::<Vec<_>>();
+    Ok(json!({"count": kernels.len(), "kernels": kernels}))
+}
+
+pub(crate) fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let body = kernel_integer(params, &["body"])?;
+    let constants = engine.body_constants(body)?;
+    Ok(json!({
+        "body": body,
+        "radii": constants.radii.map(|item| json!({
+            "value": item.radii_km, "unit": "km", "source": {"path": item.source.path, "sha256": item.source.sha256}
+        })),
+        "gm": constants.gm.map(|item| json!({
+            "value": item.gm_km3_s2, "unit": "km**3/s**2", "source": {"path": item.source.path, "sha256": item.source.sha256}
+        }))
+    }))
+}
+
+pub(crate) fn spk_source_metadata(loaded: &[(&LoadedKernel, &Spk)], indices: &[usize]) -> Result<Vec<Value>, EngineError> {
+    indices.iter().map(|index| {
+        let (kernel, spk) = loaded.get(*index).ok_or_else(|| invalid_params("invalid SPK source index"))?;
+        let sha256 = spk.verified_sha256().ok_or_else(|| invalid_params("SPK source is not verified"))?;
+        Ok(json!({"path":kernel.path,"sha256":sha256,"loadOrigin":match kernel.origin { KernelLoadOrigin::Manual => "user-supplied", KernelLoadOrigin::Managed => "managed-catalog" }}))
+    }).collect()
+}
+
+pub(crate) fn cmd_kernel_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let target = kernel_integer(params, &["target"])?;
+    let center = match params.get("center") {
+        Some(_) => kernel_integer(params, &["center"])?,
+        None => 0,
+    };
+    let et = required_number(params, &["et"])?;
+    if !et.is_finite() {
+        return Err(invalid_params("et: expected a finite number"));
+    }
+    let loaded: Vec<(&LoadedKernel, &Spk)> = engine
+        .kernels
+        .iter()
+        .filter_map(|kernel| match &kernel.data {
+            KernelData::Spk(spk) => Some((kernel, spk)),
+            _ => None,
+        })
+        .collect();
+    if loaded.is_empty() {
+        return Err(invalid_params("no SPK kernel loaded"));
+    }
+    let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
+    let (state, sources) = SpkSet::new(&spks).state_between_with_sources(target, center, et).map_err(|error| match error {
+        SpiceError::NoSegment { .. } => {
+            invalid_params(format!("no SPK state for target {target} and center {center} at et {et}; data may be outside coverage"))
+        }
+        other => other.into(),
+    })?;
+    let source_data = spk_source_metadata(&loaded, &sources)?;
+    Ok(json!({
+        "target": target, "center": center, "et": et, "frame": state.frame,
+        "x": state.position_km.x, "y": state.position_km.y, "z": state.position_km.z,
+        "vx": state.velocity_km_s.x, "vy": state.velocity_km_s.y, "vz": state.velocity_km_s.z,
+        "unit": "km", "velocityUnit": "km/s", "velocityTimeScale":"TDB", "coordinateConvention":"unverified", "kernels": source_data,
+    }))
+}
+
+pub(crate) fn cmd_kernel_bodies(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    // A hostile kernel can contain many segments; bound the response and file reads.
+    const MAX_LISTED_SEGMENTS: usize = 10_000;
+    let et = match params.get("et") {
+        Some(value) => {
+            let number = value.as_f64().ok_or_else(|| invalid_params("et: expected a finite number"))?;
+            if !number.is_finite() {
+                return Err(invalid_params("et: expected a finite number"));
+            }
+            Some(number)
+        }
+        None => None,
+    };
+    let mut has_spk = false;
+    let mut bodies = Vec::new();
+    for kernel in &engine.kernels {
+        let KernelData::Spk(spk) = &kernel.data else {
+            continue;
+        };
+        has_spk = true;
+        for (segment_index, segment) in spk.segments().iter().enumerate() {
+            let sample_et = match et {
+                Some(value) => {
+                    if value < segment.start_et || value > segment.stop_et {
+                        continue;
+                    }
+                    value
+                }
+                None => (segment.start_et + segment.stop_et) * 0.5,
+            };
+            if bodies.len() >= MAX_LISTED_SEGMENTS {
+                return Err(invalid_params("SPK segment listing limit exceeded"));
+            }
+            let state = spk.segment_state(segment_index, sample_et)?;
+            let sha256 = spk.verified_sha256().ok_or_else(|| invalid_params("SPK source is not verified"))?;
+            bodies.push(json!({
+                "target": segment.target,
+                "center": segment.center,
+                "frame": segment.frame,
+                "dataType": segment.data_type,
+                "startEt": segment.start_et,
+                "stopEt": segment.stop_et,
+                "et": sample_et,
+                "x": state.position_km.x,
+                "y": state.position_km.y,
+                "z": state.position_km.z,
+                "vx": state.velocity_km_s.x,
+                "vy": state.velocity_km_s.y,
+                "vz": state.velocity_km_s.z,
+                "unit": "km",
+                "velocityUnit": "km/s",
+                "velocityTimeScale": "TDB",
+                "kernel": kernel.path.display().to_string(),
+                "sha256": sha256,
+                "sourceKind": match kernel.origin { KernelLoadOrigin::Manual => "user-supplied", KernelLoadOrigin::Managed => "managed-catalog" },
+                "coordinateConvention": "unverified",
+            }));
+        }
+    }
+    if !has_spk {
+        return Err(invalid_params("no SPK kernel loaded"));
+    }
+    if bodies.is_empty() {
+        return match et {
+            Some(value) => Err(invalid_params(format!("et {value} is outside every loaded SPK segment"))),
+            None => Err(invalid_params("no SPK segments are available")),
+        };
+    }
+    Ok(json!({"count": bodies.len(), "et": et, "bodies": bodies}))
+}
+pub(crate) const MAX_TRAJECTORY_SAMPLES: usize = 10_000;
+
+pub(crate) fn trajectory_coverage(engine: &Engine, target: i32, center: i32) -> (bool, bool, f64, f64) {
+    let mut has_spk = false;
+    let mut has_match = false;
+    let mut start = f64::INFINITY;
+    let mut stop = f64::NEG_INFINITY;
+    for kernel in &engine.kernels {
+        let KernelData::Spk(spk) = &kernel.data else {
+            continue;
+        };
+        has_spk = true;
+        for segment in spk.segments() {
+            if segment.target != target || segment.center != center {
+                continue;
+            }
+            has_match = true;
+            start = start.min(segment.start_et);
+            stop = stop.max(segment.stop_et);
+        }
+    }
+    (has_spk, has_match, start, stop)
+}
+
+pub(crate) fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let target = kernel_integer(params, &["target"])?;
+    let center = match params.get("center") {
+        Some(_) => kernel_integer(params, &["center"])?,
+        None => 0,
+    };
+    let (has_spk, has_match, coverage_start, coverage_stop) = trajectory_coverage(engine, target, center);
+    if !has_spk {
+        return Err(invalid_params("no SPK kernel loaded"));
+    }
+    if !has_match && (params.get("startEt").is_none() || params.get("stopEt").is_none()) {
+        return Err(invalid_params("composed SPK trajectories require explicit startEt and stopEt"));
+    }
+    let start_et = match params.get("startEt") {
+        Some(value) => value.as_f64().ok_or_else(|| invalid_params("startEt: expected a finite number"))?,
+        None if engine.scenario.is_some() => {
+            let current_et = engine.spice_et(engine.current_epoch()?)?;
+            if current_et < coverage_start || current_et > coverage_stop {
+                return Err(invalid_params("scenario epoch is outside SPK coverage; supply startEt explicitly"));
+            }
+            current_et
+        }
+        None => coverage_start,
+    };
+    let stop_et = match params.get("stopEt") {
+        Some(value) => value.as_f64().ok_or_else(|| invalid_params("stopEt: expected a finite number"))?,
+        None => coverage_stop,
+    };
+    let step_seconds = match params.get("stepSeconds").or_else(|| params.get("step")) {
+        Some(value) => value.as_f64().ok_or_else(|| invalid_params("stepSeconds: expected a positive number"))?,
+        None => 60.0,
+    };
+    if !start_et.is_finite() || !stop_et.is_finite() || !step_seconds.is_finite() {
+        return Err(invalid_params("startEt/stopEt/stepSeconds: expected finite numbers"));
+    }
+    if stop_et < start_et {
+        return Err(invalid_params("stopEt: expected a value at or after startEt"));
+    }
+    if step_seconds <= 0.0 {
+        return Err(invalid_params("stepSeconds: expected a positive number"));
+    }
+    let raw_samples = ((stop_et - start_et) / step_seconds).floor() + 1.0;
+    if !raw_samples.is_finite() || raw_samples < 1.0 {
+        return Err(invalid_params("startEt/stopEt/stepSeconds: invalid sampling range"));
+    }
+    let sample_count = usize::try_from(raw_samples as u64).map_err(|_| invalid_params("trajectory sample count is too large"))?;
+    if sample_count > MAX_TRAJECTORY_SAMPLES {
+        return Err(invalid_params(format!("trajectory would need {sample_count} samples (limit {MAX_TRAJECTORY_SAMPLES})")));
+    }
+    let mut samples = Vec::with_capacity(sample_count);
+    let loaded: Vec<(&LoadedKernel, &Spk)> = engine
+        .kernels
+        .iter()
+        .filter_map(|kernel| match &kernel.data {
+            KernelData::Spk(spk) => Some((kernel, spk)),
+            _ => None,
+        })
+        .collect();
+    let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
+    let set = SpkSet::new(&spks);
+    let mut frame = 0i32;
+    let mut names: Vec<String> = Vec::new();
+    for index in 0..sample_count {
+        let et = start_et + index as f64 * step_seconds;
+        let (state, sources) = set.state_between_with_sources(target, center, et).map_err(|error| match error {
+            SpiceError::NoSegment { .. } => invalid_params(format!("et {et} is outside the SPK state coverage")),
+            other => other.into(),
+        })?;
+        frame = state.frame;
+        let sample_sources = spk_source_metadata(&loaded, &sources)?;
+        for source in sources {
+            if let Some((kernel, _)) = loaded.get(source) {
+                let name = kernel.path.display().to_string();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        samples.push(json!({
+            "et": et,
+            "x": state.position_km.x,
+            "y": state.position_km.y,
+            "z": state.position_km.z,
+            "vx": state.velocity_km_s.x,
+            "vy": state.velocity_km_s.y,
+            "vz": state.velocity_km_s.z,
+            "sources": sample_sources,
+        }));
+    }
+    Ok(json!({
+        "target": target,
+        "center": center,
+        "startEt": start_et,
+        "stopEt": stop_et,
+        "stepSeconds": step_seconds,
+        "count": samples.len(),
+        "frame": frame,
+        "kernels": names,
+        "unit": "km",
+        "velocityUnit": "km/s",
+        "velocityTimeScale": "TDB",
+        "coordinateConvention": "unverified",
+        "provenance": "per-sample sources",
+        "samples": samples,
+    }))
+}
+pub(crate) fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let et = required_number(params, &["et"])?;
+    if !et.is_finite() {
+        return Err(invalid_params("et: expected a finite number"));
+    }
+    let frame = kernel_integer(params, &["frame"])?;
+    if let Some(instrument) = optional_kernel_integer(params, "instrument")? {
+        let mut has_ck = false;
+        let mut out_of_range = false;
+        for kernel in &engine.kernels {
+            if let KernelData::Ck(ck) = &kernel.data {
+                has_ck = true;
+                match ck.quaternion_at(instrument, frame, et) {
+                    Ok(state) => {
+                        return Ok(json!({
+                            "kind": "ck",
+                            "instrument": instrument,
+                            "frame": frame,
+                            "et": et,
+                            "quaternion": state.quaternion,
+                            "angularVelocityRadS": state.angular_velocity_rad_s,
+                            "kernel": kernel.path.display().to_string(),
+                        }));
+                    }
+                    Err(SpiceError::OutOfRange) => out_of_range = true,
+                    Err(SpiceError::NoSegment { .. }) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        if !has_ck {
+            return Err(invalid_params("no CK kernel loaded"));
+        }
+        if out_of_range {
+            return Err(invalid_params("et is outside the CK segment coverage"));
+        }
+        return Err(invalid_params(format!("no CK segment for instrument {instrument} and frame {frame}")));
+    }
+    if let Some(body) = optional_kernel_integer(params, "body")? {
+        let mut has_pck = false;
+        let mut out_of_range = false;
+        for kernel in &engine.kernels {
+            if let KernelData::BinaryPck(pck) = &kernel.data {
+                has_pck = true;
+                match pck.orientation_at(body, frame, et) {
+                    Ok(state) => {
+                        return Ok(json!({
+                            "kind": "pck",
+                            "body": body,
+                            "frame": frame,
+                            "et": et,
+                            "quaternion": state.quaternion,
+                            "eulerAnglesRad": state.euler_angles_rad,
+                            "eulerRatesRadS": state.euler_rates_rad_s,
+                            "kernel": kernel.path.display().to_string(),
+                        }));
+                    }
+                    Err(SpiceError::OutOfRange) => out_of_range = true,
+                    Err(SpiceError::NoSegment { .. }) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        if !has_pck {
+            return Err(invalid_params("no binary PCK kernel loaded"));
+        }
+        if out_of_range {
+            return Err(invalid_params("et is outside the PCK segment coverage"));
+        }
+        return Err(invalid_params(format!("no binary PCK segment for body {body} and frame {frame}")));
+    }
+    Err(invalid_params("expected body (PCK) or instrument (CK)"))
+}
