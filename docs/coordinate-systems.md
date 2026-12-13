@@ -7,6 +7,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 
 - Internal positions are ICRF, kilometres; velocities are km/s.
 - Internal time is an exact `stkcraft_time::Epoch`: integer TAI nanoseconds since the 2000-01-01T00:00:00 UTC instant.
+- Body identity is the NAIF integer id: `BodySpec::body_id`, `BodyId::catalog_body`, `BodyId::from_naif_id`
+  and `BodyCatalog::by_naif_id` link the 164-row catalogue and the 32 typed bodies by NAIF id, never by
+  display name. `BodyId::parent` is the one parent table used for owner chains; a test asserts it agrees
+  with the catalogue `parent` for every typed body.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

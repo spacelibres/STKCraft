@@ -122,6 +122,19 @@ impl BodyId {
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|body| body.name().eq_ignore_ascii_case(value.trim()))
     }
+    /// Typed body for a NAIF integer id; `None` for ids outside the 32-body hierarchy.
+    /// The NAIF id, not the display name, is the stable identity shared with the catalogue.
+    pub fn from_naif_id(naif_id: i32) -> Option<Self> {
+        let body = Self::from_naif_id_untraced(naif_id);
+        stkcraft_trace::function_result(
+            "ephem::BodyId::from_naif_id",
+            || stkcraft_trace::json!({"input": {"naif_id": naif_id}, "output": {"body": body.map(Self::name)}}),
+        );
+        body
+    }
+    pub(crate) fn from_naif_id_untraced(naif_id: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|body| body.naif_id() == naif_id)
+    }
     pub const fn naif_id(self) -> i32 {
         match self {
             Self::Sun => 10,
@@ -175,14 +188,25 @@ impl BodyId {
             Self::Charon => Some(Self::Pluto),
         }
     }
+    /// Root-to-body chain through [`Self::parent`]. The parent table is a fixed match and tests
+    /// prove it acyclic; the walk is still bounded by the hierarchy size so a bad edit cannot loop.
     pub fn chain(self) -> Vec<Self> {
         let mut chain = Vec::new();
         let mut current = Some(self);
         while let Some(body) = current {
+            if chain.len() >= Self::ALL.len() {
+                break;
+            }
             chain.push(body);
             current = body.parent();
         }
         chain.reverse();
+        stkcraft_trace::function_result("ephem::BodyId::chain", || {
+            stkcraft_trace::json!({
+                "input": {"naif_id": self.naif_id()},
+                "output": {"chain_naif_ids": chain.iter().map(|body| body.naif_id()).collect::<Vec<_>>()},
+            })
+        });
         chain
     }
     pub const fn radius_km(self) -> f64 {

@@ -4,6 +4,26 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.65] - 2026-12-13
+
+### Changes
+
+- Plan stage P1a (identity and owner): the catalogue row `BodySpec` and the 32 typed bodies `BodyId` are linked by NAIF integer id instead of display name. `BodySpec::body_id` and `BodyId::catalog_body` look up by NAIF id, and `BodyId::from_naif_id` and `BodyCatalog::by_naif_id` are new. Before, renaming a display name silently broke the link, and a row with the same name but a different NAIF id was taken for a typed body.
+- One parent source: the engine's `resolved_host_state` checks owner chains with `BodyId::parent` directly instead of lowercasing the body name, reading the catalogue parent string and parsing it back.
+- `BodyId::chain` bounds its walk by the hierarchy size. The parent table is a fixed match and tests prove it acyclic; the bound stops a future bad edit from looping.
+- New DEBUG traces: `ephem::BodyId::from_naif_id`, `BodyId::chain`, `BodyId::catalog_body`, `BodySpec::body_id`, `BodyCatalog::by_naif_id`, and `engine::resolved_host_state` (NAIF id, TAI epoch, recursion depth, source, geocentric ICRF position and velocity, or the error).
+
+### Validation
+
+- New tests: the 164 catalogue NAIF ids and names are unique; all 32 typed bodies round-trip by NAIF id, `BodyId::parent` matches the catalogue `parent` for each, and every owner chain starts at the Sun, ends at the body and has at most 3 entries; unknown ids (0, -1, 3, 4, 609, `i32::MAX`) return `None`; a renamed row still resolves to Titan by NAIF id, and a row named Titan with another NAIF id does not; found and missing trace records for the five lookups; with the Sun supplied by a kernel, the engine rejects the analytic Mars state through a depth-1 Sun trace record and records the depth-0 error.
+- Mutation check: reverting `body_id` to a display-name lookup makes the rename test fail; making the Sun Charon's parent makes the parent-agreement test fail; removing the typed parent check in the engine makes the engine test fail. All pass after restoring.
+- ephem passes 64 tests and engine 131 (previously 61 and 130); `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Only the 'unique ids, one parent table' part of P1a is done. `ObjectState.body` still carries the scenario display central body, so the `body` field of `object.state` means different things on different paths; `scenario::CentralBody` and `render::CentralBody` still convert through strings; and an untyped catalogue body such as Phoebe used as an owner still reports 'unknown body' rather than 'not supported as an owner'. These are left for later iterations.
+
 ## [0.1.64] - 2026-12-13
 
 ### Changes

@@ -4,6 +4,26 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.65] - 2026-12-13
+
+### Changes
+
+- 计划阶段 P1a（身份与属主）：目录行 `BodySpec` 与 32 个类型化天体 `BodyId` 之间改为按 NAIF 整数 ID 关联，不再依赖显示名。`BodySpec::body_id` 与 `BodyId::catalog_body` 改为按 NAIF ID 查找；新增 `BodyId::from_naif_id` 与 `BodyCatalog::by_naif_id`。此前改动显示名会悄悄断开两者的关联，名字相同、NAIF ID 不同的行也会被误认成类型化天体。
+- 父天体只保留一处来源：引擎 `resolved_host_state` 检查属主链时直接使用 `BodyId::parent`，不再把天体名转小写去目录查父天体字符串再解析回来。
+- `BodyId::chain` 的循环以层级规模为上限。父表是固定匹配，测试已证明无环；这个上限用于防止日后误改导致死循环。
+- 新增 DEBUG 跟踪：`ephem::BodyId::from_naif_id`、`BodyId::chain`、`BodyId::catalog_body`、`BodySpec::body_id`、`BodyCatalog::by_naif_id`，以及 `engine::resolved_host_state`（NAIF ID、TAI 历元、递归深度、来源、ICRF 地心位置与速度，或错误）。
+
+### Validation
+
+- 新增测试：164 行目录的 NAIF ID 与名称均唯一；32 个类型化天体都能按 NAIF ID 往返，`BodyId::parent` 与目录 `parent` 逐一一致，每条属主链从 Sun 开始、到自身结束、长度不超过 3；未知 ID（0、−1、3、4、609、`i32::MAX`）返回 `None`；改名后的行仍按 NAIF ID 解析为 Titan，同名但 NAIF ID 不同的行不会被认作 Titan；5 个查找函数的找到与未找到两种跟踪记录；引擎在 Sun 由内核给出时，以第 1 层的 Sun 跟踪记录拒绝 Mars 的解析状态，并记录第 0 层的错误。
+- 变异检查：`body_id` 改回按显示名查找，改名测试失败；把 Charon 的父天体改为 Sun，父表一致性测试失败；引擎去掉类型化父天体检查，引擎测试失败。恢复后均通过。
+- ephem 64 项、engine 131 项测试通过（此前分别为 61 项和 130 项），`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 只完成 P1a 的“ID 唯一、父表单一”部分。`ObjectState.body` 仍携带场景显示用的中心天体，`object.state` 的 `body` 字段在不同路径含义不同；`scenario::CentralBody` 与 `render::CentralBody` 仍以字符串互转；目录中非类型化天体（如 Phoebe）作属主时仍报“unknown body”，而不是“不支持作属主”。这些留待后续迭代。
+
 ## [0.1.64] - 2026-12-13
 
 ### Changes

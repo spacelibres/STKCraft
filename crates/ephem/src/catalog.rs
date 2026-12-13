@@ -37,9 +37,19 @@ impl BodySpec {
     }
 
     /// The strongly typed 32-body hierarchy entry, when this catalogue row is one of its members.
+    /// Resolved by NAIF id, so renaming a display name cannot break the link.
     pub fn body_id(&self) -> Option<BodyId> {
-        BodyId::parse(self.name)
+        let body = BodyId::from_naif_id_untraced(self.naif_id);
+        stkcraft_trace::function_result(
+            "ephem::BodySpec::body_id",
+            || stkcraft_trace::json!({"input": {"catalog_id": self.id, "naif_id": self.naif_id}, "output": {"body": body.map(BodyId::name)}}),
+        );
+        body
     }
+}
+
+fn by_naif_id_untraced(naif_id: i32) -> Option<&'static BodySpec> {
+    BODIES.iter().find(|body| body.naif_id == naif_id)
 }
 
 pub const BODIES: &[BodySpec] = &[
@@ -224,6 +234,16 @@ impl BodyCatalog {
         BODIES.iter().find(|body| body.name == name)
     }
 
+    /// Catalogue row for a NAIF integer id, the identity shared with SPICE kernels and [`BodyId`].
+    pub fn by_naif_id(naif_id: i32) -> Option<&'static BodySpec> {
+        let body = by_naif_id_untraced(naif_id);
+        stkcraft_trace::function_result(
+            "ephem::BodyCatalog::by_naif_id",
+            || stkcraft_trace::json!({"input": {"naif_id": naif_id}, "output": {"catalog_id": body.map(|body| body.id)}}),
+        );
+        body
+    }
+
     pub fn planets() -> impl Iterator<Item = &'static BodySpec> {
         BODIES.iter().filter(|body| body.is_planet())
     }
@@ -242,15 +262,99 @@ impl BodyCatalog {
 }
 
 impl BodyId {
-    /// Look up the 164-row catalogue row for one of the 32 strongly typed hierarchy bodies.
+    /// Look up the 164-row catalogue row for one of the 32 strongly typed hierarchy bodies by NAIF id.
     pub fn catalog_body(self) -> Option<&'static BodySpec> {
-        BodyCatalog::get(self.name().to_ascii_lowercase().as_str())
+        let body = by_naif_id_untraced(self.naif_id());
+        stkcraft_trace::function_result(
+            "ephem::BodyId::catalog_body",
+            || stkcraft_trace::json!({"input": {"naif_id": self.naif_id()}, "output": {"catalog_id": body.map(|body| body.id)}}),
+        );
+        body
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+    use stkcraft_trace::{Sink, Value};
+
+    #[test]
+    fn naif_ids_and_names_are_unique_and_typed_parents_agree() {
+        let mut naif_ids: Vec<i32> = BODIES.iter().map(|body| body.naif_id).collect();
+        naif_ids.sort_unstable();
+        naif_ids.dedup();
+        assert_eq!(naif_ids.len(), BODIES.len(), "catalogue NAIF ids must be unique");
+        let mut names: Vec<&str> = BODIES.iter().map(|body| body.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), BODIES.len(), "catalogue names must be unique");
+        for id in BodyId::ALL {
+            assert_eq!(BodyId::from_naif_id(id.naif_id()), Some(id));
+            let entry = id.catalog_body().unwrap_or_else(|| panic!("missing catalog row for {id:?}"));
+            assert_eq!(entry.naif_id, id.naif_id());
+            assert_eq!(BodyCatalog::by_naif_id(id.naif_id()).map(|body| body.id), Some(entry.id));
+            let typed_parent = id.parent().and_then(BodyId::catalog_body).map(|parent| parent.id);
+            assert_eq!(typed_parent, entry.parent, "{id:?}: typed and catalogue parents disagree");
+            let chain = id.chain();
+            assert_eq!(chain.first(), Some(&BodyId::Sun), "{id:?}");
+            assert_eq!(chain.last(), Some(&id));
+            assert!(chain.len() <= 3, "{id:?}: {chain:?}");
+        }
+        for unknown in [0, -1, 3, 4, 609, i32::MAX] {
+            assert_eq!(BodyId::from_naif_id(unknown), None, "{unknown}");
+        }
+        assert_eq!(BodyCatalog::by_naif_id(609).map(|body| body.id), Some("phoebe"));
+        assert!(BodyCatalog::by_naif_id(0).is_none());
+    }
+
+    #[test]
+    fn typed_identity_follows_the_naif_id_not_the_display_name() {
+        let renamed = BodySpec { id: "titan", name: "Saturn VI", parent: Some("saturn"), naif_id: 606, radius_km: 2_574.7 };
+        assert_eq!(renamed.body_id(), Some(BodyId::Titan));
+        let impostor = BodySpec { id: "impostor", name: "Titan", parent: None, naif_id: 99_999, radius_km: 1.0 };
+        assert_eq!(impostor.body_id(), None);
+    }
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+
+    impl Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn identity_lookups_trace_found_and_missing_results() {
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        assert_eq!(BodyId::from_naif_id(606), Some(BodyId::Titan));
+        assert_eq!(BodyId::from_naif_id(609), None);
+        assert_eq!(BodyCatalog::by_naif_id(609).map(|body| body.id), Some("phoebe"));
+        assert!(BodyCatalog::by_naif_id(0).is_none());
+        assert_eq!(BodyId::Titan.catalog_body().map(|body| body.id), Some("titan"));
+        assert_eq!(BodyCatalog::get("phoebe").and_then(BodySpec::body_id), None);
+        assert_eq!(BodyId::Moon.chain(), vec![BodyId::Sun, BodyId::Earth, BodyId::Moon]);
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        let named = |name: &str| records.iter().filter(|record| record["function"] == name).cloned().collect::<Vec<_>>();
+        let from_naif = named("ephem::BodyId::from_naif_id");
+        assert_eq!(from_naif.len(), 2);
+        assert_eq!(from_naif[0]["output"]["body"], "Titan");
+        assert!(from_naif[1]["output"]["body"].is_null());
+        let by_naif = named("ephem::BodyCatalog::by_naif_id");
+        assert_eq!(by_naif[0]["output"]["catalog_id"], "phoebe");
+        assert!(by_naif[1]["output"]["catalog_id"].is_null());
+        assert_eq!(named("ephem::BodyId::catalog_body")[0]["output"]["catalog_id"], "titan");
+        let body_id = named("ephem::BodySpec::body_id");
+        assert_eq!(body_id[0]["input"]["naif_id"], 609);
+        assert!(body_id[0]["output"]["body"].is_null());
+        assert_eq!(named("ephem::BodyId::chain")[0]["output"]["chain_naif_ids"], stkcraft_trace::json!([10, 399, 301]));
+    }
 
     #[test]
     fn catalog_hosts_and_quality_match_physical_hierarchy() {

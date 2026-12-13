@@ -1496,6 +1496,25 @@ impl Engine {
     }
 
     fn resolved_host_state(&self, body: BodyId, tai: Epoch, depth: usize) -> Result<(SpkState, &'static str), ScenarioError> {
+        let result = self.resolved_host_state_untraced(body, tai, depth);
+        stkcraft_trace::function_result("engine::resolved_host_state", || {
+            let input = json!({"naif_id": body.naif_id(), "epoch_tai": tai.parts().ok(), "time_scale": "TAI", "depth": depth});
+            match &result {
+                Ok((state, source)) => json!({
+                    "input": input,
+                    "output": {
+                        "source": source, "frame": "ICRF", "origin": "Earth",
+                        "position_km": [state.position_km.x, state.position_km.y, state.position_km.z],
+                        "velocity_km_s": [state.velocity_km_s.x, state.velocity_km_s.y, state.velocity_km_s.z],
+                    },
+                }),
+                Err(error) => json!({"input": input, "error": error.to_string()}),
+            }
+        });
+        result
+    }
+
+    fn resolved_host_state_untraced(&self, body: BodyId, tai: Epoch, depth: usize) -> Result<(SpkState, &'static str), ScenarioError> {
         if depth >= 16 {
             return Err(ScenarioError::InvalidValue("host hierarchy exceeds depth limit".into()));
         }
@@ -1524,11 +1543,8 @@ impl Engine {
         if !self.kernels.iter().any(|kernel| matches!(kernel.data, KernelData::Spk(_))) {
             return Ok((state, "analytic"));
         }
-        let id = body.name().to_ascii_lowercase();
-        if let Some(parent_id) = stkcraft_ephem::BodyCatalog::get(&id).and_then(|entry| entry.parent) {
-            let parent = stkcraft_ephem::BodyCatalog::get(parent_id)
-                .and_then(|entry| entry.body_id())
-                .ok_or_else(|| ScenarioError::InvalidValue(format!("unsupported parent of {id}")))?;
+        // One parent table: the typed hierarchy, which ephem tests prove agrees with the catalogue.
+        if let Some(parent) = body.parent() {
             let (_, parent_source) = self.resolved_host_state(parent, tai, depth + 1)?;
             if parent_source == "kernel" {
                 return Err(ScenarioError::InvalidValue(format!(

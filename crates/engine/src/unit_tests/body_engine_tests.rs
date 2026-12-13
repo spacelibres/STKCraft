@@ -647,6 +647,47 @@ fn missing_child_kernel_does_not_mix_analytic_state_with_kernel_parent() {
     assert!((resolved.position_km - expected).norm() < 1e-9);
 }
 
+#[derive(Default)]
+struct TraceCapture(std::sync::Mutex<Vec<serde_json::Value>>);
+
+impl stkcraft_trace::Sink for TraceCapture {
+    fn debug_enabled(&self) -> bool {
+        true
+    }
+    fn record_debug(&self, _event: &'static str, fields: serde_json::Value) {
+        self.0.lock().unwrap().push(fields);
+    }
+}
+
+#[test]
+fn host_resolution_uses_the_typed_parent_and_traces_each_level() {
+    let mut engine = sample_engine();
+    crate::time_fixture::load(&mut engine);
+    let tai = engine.require_scenario().unwrap().epoch;
+    let path = std::env::temp_dir().join(format!("stkcraft-typed-parent-{}.bsp", std::process::id()));
+    std::fs::write(&path, synthetic_spk_edge(10, 399, 1000.0, 2000.0, 3000.0)).unwrap();
+    engine.execute("kernel.load", &fixture_kernel_params(&path)).unwrap();
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let error = engine.resolved_host_state(BodyId::Mars, tai, 0).unwrap_err();
+    let (_, sun_source) = engine.resolved_host_state(BodyId::Sun, tai, 0).unwrap();
+    drop(guard);
+    assert!(error.to_string().contains("no compatible SPK chain"), "{error}");
+    assert_eq!(sun_source, "kernel");
+    let records = sink.0.lock().unwrap();
+    let traced: Vec<_> = records.iter().filter(|record| record["function"] == "engine::resolved_host_state").collect();
+    assert!(
+        traced.iter().any(|record| record["input"]["naif_id"] == 10 && record["input"]["depth"] == 1 && record["output"]["source"] == "kernel"),
+        "Mars's parent check resolves the Sun one level down: {traced:?}"
+    );
+    assert!(traced.iter().any(|record| record["input"]["naif_id"] == 499
+        && record["input"]["depth"] == 0
+        && record["error"].as_str().is_some_and(|error| error.contains("no compatible SPK chain"))));
+    assert!(traced.iter().all(|record| record["input"]["time_scale"] == "TAI"));
+    drop(records);
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn kernel_host_cannot_be_composed_with_unverified_surface_states() {
     let mut engine = sample_engine();
