@@ -33,6 +33,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   through the same path sampling uses, before any interior sample or refinement. A state that cannot be
   resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a
   non-Earth host or a missing tracking target keep their own error.
+- 场景修订（`SceneRevision`）携带数据内容标识：内核集标识是按优先级对每个已加载内核的种类、来源与内容 SHA-256
+  （二进制 PCK/CK 也计算）做的 SHA-256，不含路径；EOP 标识是对三个数值的规范化位模式（-0.0 视同 0.0）加 source 与
+  version 做的 SHA-256，无 EOP 时为空。两者按需计算，相同数据在任何引擎与编辑历史下得到相同摘要。
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

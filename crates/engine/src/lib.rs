@@ -57,12 +57,70 @@ pub struct SceneStates {
     pub epoch_et: Option<f64>,
 }
 
-/// Identity used to reject results from an obsolete scenario or kernel set.
+/// Identity used to reject results from an obsolete scenario, kernel set or EOP.
+/// `kernel_set` and `eop` are content identities: equal data gives equal digests,
+/// whichever engine or edit history produced it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneRevision {
     scenario: stkcraft_scenario::ScenarioIdentity,
     revision: u64,
     kernel_generation: usize,
+    kernel_set: [u8; 32],
+    eop: Option<[u8; 32]>,
+}
+
+impl SceneRevision {
+    /// SHA-256 over the loaded kernels' kind, origin and content hash in priority order; paths are excluded.
+    pub fn kernel_set_sha256(&self) -> String {
+        hex_digest(&self.kernel_set)
+    }
+
+    /// SHA-256 over the scenario EOP values, source and version; `None` when the scenario has no EOP.
+    pub fn eop_sha256(&self) -> Option<String> {
+        self.eop.as_ref().map(hex_digest)
+    }
+}
+
+fn hex_digest(digest: &[u8; 32]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Length-prefixed so adjacent fields cannot be re-split into a different identity.
+fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+}
+
+/// Pure; traced at the `Engine::scene_revision` boundary (`scene.revision` DEBUG record).
+fn kernel_set_identity(kernels: &[LoadedKernel]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hash_field(&mut hasher, b"stkcraft.kernel_set.v1");
+    hasher.update((kernels.len() as u64).to_le_bytes());
+    for kernel in kernels {
+        hash_field(&mut hasher, kernel.kind().as_bytes());
+        hash_field(&mut hasher, kernel.origin_label().as_bytes());
+        hash_field(&mut hasher, kernel.content_sha256.as_bytes());
+    }
+    hasher.finalize().into()
+}
+
+/// Adding +0.0 maps -0.0 to +0.0 (IEEE 754, round to nearest), and every NaN maps to one
+/// pattern, so values that describe the same orientation hash alike.
+fn canonical_bits(value: f64) -> u64 {
+    if value.is_nan() { f64::NAN.to_bits() } else { (value + 0.0).to_bits() }
+}
+
+/// Pure; traced at the `Engine::scene_revision` boundary (`scene.revision` DEBUG record).
+fn eop_identity(eop: Option<&Eop>) -> Option<[u8; 32]> {
+    let eop = eop?;
+    let mut hasher = Sha256::new();
+    hash_field(&mut hasher, b"stkcraft.eop.v1");
+    for value in [eop.ut1_minus_utc_s, eop.xp_arcsec, eop.yp_arcsec] {
+        hasher.update(canonical_bits(value).to_le_bytes());
+    }
+    hash_field(&mut hasher, eop.source.as_bytes());
+    hash_field(&mut hasher, eop.version.as_bytes());
+    Some(hasher.finalize().into())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -463,6 +521,8 @@ impl Default for Engine {
 
 impl Engine {
     /// Revision of the currently loaded kernel set; used to invalidate scene caches.
+    /// A count is a sound stale-load guard because kernels are append-only (no unload or
+    /// replace exists); `SceneRevision` carries the content identity of the set.
     pub fn kernel_generation(&self) -> usize {
         self.kernels.len()
     }
@@ -472,12 +532,28 @@ impl Engine {
         Ok(scenario.epoch.checked_add(TimeSpan::from_seconds_f64(self.minutes * 60.0)?)?)
     }
 
+    /// DEBUG contract: one deduplicated `scene.revision` record per distinct revision, with
+    /// counts and digests only; paths, object names and EOP values or source text are never recorded.
     pub fn scene_revision(&self) -> Option<SceneRevision> {
-        self.scenario.as_ref().map(|scenario| SceneRevision {
+        let result = self.scenario.as_ref().map(|scenario| SceneRevision {
             scenario: scenario.identity(),
             revision: self.scenario_revision,
             kernel_generation: self.kernel_generation(),
-        })
+            kernel_set: kernel_set_identity(&self.kernels),
+            eop: eop_identity(scenario.eop.as_ref()),
+        });
+        if let Some(log) = &self.diagnostics {
+            let kernel_set = result.as_ref().map(SceneRevision::kernel_set_sha256);
+            let eop = result.as_ref().and_then(SceneRevision::eop_sha256);
+            let signature = format!("{}:{}:{kernel_set:?}:{eop:?}", result.is_some(), self.scenario_revision);
+            log.revision(
+                signature,
+                json!({"function":"Engine::scene_revision", "outcome": if result.is_some() { "revision" } else { "no_scenario" },
+                "scenario_revision":self.scenario_revision, "kernel_count":self.kernels.len(), "kernel_set_sha256":kernel_set,
+                "eop_present":eop.is_some(), "eop_sha256":eop}),
+            );
+        }
+        result
     }
 
     /// Select the highest-priority loaded LSK only when its leap table agrees with
@@ -1761,6 +1837,8 @@ struct LoadedKernel {
     path: PathBuf,
     bytes: u64,
     text_sha256: Option<String>,
+    /// SHA-256 of the loaded bytes for every kind, binary PCK/CK included; feeds `SceneRevision`.
+    content_sha256: String,
     data: KernelData,
 }
 
@@ -1795,6 +1873,13 @@ impl ManualSpkLoad {
 }
 
 impl LoadedKernel {
+    fn origin_label(&self) -> &'static str {
+        match self.origin {
+            KernelLoadOrigin::Manual => "user-supplied",
+            KernelLoadOrigin::Managed => "managed-catalog",
+        }
+    }
+
     fn kind(&self) -> &'static str {
         match self.data {
             KernelData::Spk(_) => "spk",
@@ -1895,6 +1980,7 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
             origin: KernelLoadOrigin::Manual,
             path: path.to_path_buf(),
             bytes: verified_bytes,
+            content_sha256: hash.clone(),
             text_sha256: Some(hash),
             data: KernelData::Spk(spk),
         });
@@ -1914,7 +2000,8 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
         return Err(invalid_params("kernel exceeds memory limit"));
     }
     let size = bytes.len() as u64;
-    let text_sha256 = (!binary).then(|| format!("{:x}", Sha256::digest(&bytes)));
+    let content_sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let text_sha256 = (!binary).then(|| content_sha256.clone());
     let data = parse_kernel_bytes(bytes)?;
     if matches!(data, KernelData::Lsk(_)) && sha256.is_none() {
         return Err(invalid_params("LSK requires an explicit SHA-256"));
@@ -1924,7 +2011,7 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
             return Err(SpiceError::Integrity("text kernel SHA-256 mismatch").into());
         }
     }
-    Ok(LoadedKernel { origin: KernelLoadOrigin::Manual, path: path.to_path_buf(), bytes: size, text_sha256, data })
+    Ok(LoadedKernel { origin: KernelLoadOrigin::Manual, path: path.to_path_buf(), bytes: size, text_sha256, content_sha256, data })
 }
 
 struct GmPckFile {
@@ -2067,6 +2154,7 @@ impl Engine {
             origin: KernelLoadOrigin::Managed,
             path: prepared.path,
             bytes: prepared.bytes,
+            content_sha256: prepared.sha256.clone(),
             text_sha256: Some(prepared.sha256),
             data: KernelData::Spk(prepared.spk),
         };
@@ -2258,3 +2346,7 @@ mod m9_tests;
 #[cfg(test)]
 #[path = "unit_tests/body_engine_tests.rs"]
 mod body_engine_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/scene_revision_tests.rs"]
+mod scene_revision_tests;

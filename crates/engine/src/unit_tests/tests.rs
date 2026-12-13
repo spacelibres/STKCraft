@@ -592,6 +592,7 @@ fn kernel_count_limit_rejects_manual_and_prepared_install_atomically() {
             path: dir.join(format!("existing-{index}")),
             bytes: 1,
             text_sha256: None,
+            content_sha256: String::new(),
             data: KernelData::Lsk(Lsk::default()),
         });
     }
@@ -612,6 +613,7 @@ fn kernel_memory_budget_rejects_overflow_and_leaves_collection_intact() {
         path: dir.join("prior"),
         bytes: MAX_KERNEL_RESIDENT_WEIGHT,
         text_sha256: None,
+        content_sha256: String::new(),
         data: KernelData::Lsk(Lsk::default()),
     });
     let before = engine.kernels.len();
@@ -623,6 +625,7 @@ fn kernel_memory_budget_rejects_overflow_and_leaves_collection_intact() {
         path: dir.join("overflow"),
         bytes: u64::MAX,
         text_sha256: None,
+        content_sha256: String::new(),
         data: KernelData::Lsk(Lsk::default()),
     };
     assert!(check_kernel_capacity(&[], &overflow).is_err());
@@ -1023,6 +1026,7 @@ fn manual_spk_uses_command_transaction_and_rejects_forgery_and_budget() {
             path: dir.join(format!("existing-{index}")),
             bytes: 1,
             text_sha256: None,
+            content_sha256: String::new(),
             data: KernelData::Lsk(Lsk::default()),
         });
     }
@@ -1038,6 +1042,7 @@ fn manual_spk_uses_command_transaction_and_rejects_forgery_and_budget() {
         path: dir.join("existing-budget"),
         bytes: MAX_KERNEL_RESIDENT_WEIGHT,
         text_sha256: None,
+        content_sha256: String::new(),
         data: KernelData::Lsk(Lsk::default()),
     });
     let prepared = over_budget.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();

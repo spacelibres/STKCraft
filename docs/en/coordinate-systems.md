@@ -33,6 +33,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   through the same path sampling uses, before any interior sample or refinement. A state that cannot be
   resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a
   non-Earth host or a missing tracking target keep their own error.
+- `SceneRevision` carries data content identity: the kernel-set identity is a SHA-256 over each loaded kernel's
+  kind, origin and content SHA-256 (binary PCK/CK included) in priority order, without paths; the EOP identity is a
+  SHA-256 over the canonical bit patterns of the three values (-0.0 as 0.0) plus source and version, and is empty
+  without EOP. Both are computed on demand, so equal data gives equal digests in any engine or edit history.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

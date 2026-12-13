@@ -42,6 +42,7 @@ struct Writer {
     debug_enabled: bool,
     last_scene: Option<String>,
     last_visualization: Option<String>,
+    last_revision: Option<String>,
 }
 
 #[derive(Debug)]
@@ -71,6 +72,7 @@ impl Diagnostics {
             debug_enabled,
             last_scene: None,
             last_visualization: None,
+            last_revision: None,
         };
         writer.write(Level::Info, "session.start", json!({"version": env!("CARGO_PKG_VERSION"), "schema": 1}))?;
         Ok(Self(Arc::new(Mutex::new(writer))))
@@ -109,6 +111,20 @@ impl Diagnostics {
                 eprintln!("STKCraft diagnostic log write failed: {error}");
             } else {
                 writer.last_scene = Some(signature);
+            }
+        }
+    }
+
+    /// One DEBUG record per distinct scene revision; the UI asks for the revision every frame.
+    pub fn revision(&self, signature: String, fields: Value) {
+        if let Ok(mut writer) = self.0.lock() {
+            if !writer.debug_enabled || writer.last_revision.as_ref() == Some(&signature) {
+                return;
+            }
+            if let Err(error) = writer.write(Level::Debug, "scene.revision", fields) {
+                eprintln!("STKCraft diagnostic log write failed: {error}");
+            } else {
+                writer.last_revision = Some(signature);
             }
         }
     }
@@ -385,6 +401,58 @@ mod tests {
         engine.execute("scenario.sample", &Value::Null).unwrap();
         assert_eq!(engine.require_scenario().unwrap().epoch, epoch);
         assert_ne!(engine.scene_revision().unwrap(), before);
+    }
+
+    #[test]
+    fn scene_revision_is_recorded_once_per_revision_without_paths_or_eop_text() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
+        assert!(engine.scene_revision().is_none());
+        assert!(engine.scene_revision().is_none());
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        engine.kernels.push(crate::LoadedKernel {
+            origin: crate::KernelLoadOrigin::Manual,
+            path: dir.join("sentinel-kernel-path.tls"),
+            bytes: 1,
+            text_sha256: None,
+            content_sha256: "00".repeat(32),
+            data: crate::KernelData::Lsk(stkcraft_ephem::spice::Lsk::default()),
+        });
+        engine.require_scenario_mut().unwrap().eop = Some(crate::Eop {
+            ut1_minus_utc_s: 0.1,
+            xp_arcsec: 0.0,
+            yp_arcsec: 0.0,
+            source: "sentinel-eop-source".to_string(),
+            version: "1".to_string(),
+        });
+        let first = engine.scene_revision().unwrap();
+        engine.scene_revision().unwrap();
+        engine.execute("eop.set", &json!({"ut1MinusUtcS": 0.3})).unwrap();
+        engine.scene_revision().unwrap();
+        let records: Vec<_> = read_records(&dir).into_iter().filter(|record| record["event"] == "scene.revision").collect();
+        assert_eq!(records.len(), 3, "no scenario, first revision, EOP change; repeats are deduplicated");
+        assert_eq!(records[0]["level"], "DEBUG");
+        assert_eq!(records[0]["fields"]["outcome"], "no_scenario");
+        assert_eq!(records[1]["fields"]["function"], "Engine::scene_revision");
+        assert_eq!(records[1]["fields"]["outcome"], "revision");
+        assert_eq!(records[1]["fields"]["kernel_count"], 1);
+        assert_eq!(records[1]["fields"]["kernel_set_sha256"], first.kernel_set_sha256());
+        assert_eq!(records[1]["fields"]["eop_present"], true);
+        assert_eq!(records[1]["fields"]["eop_sha256"], first.eop_sha256().unwrap());
+        assert_ne!(records[2]["fields"]["eop_sha256"], records[1]["fields"]["eop_sha256"]);
+        let text = serde_json::to_string(&records).unwrap();
+        assert!(!text.contains("sentinel"), "no kernel path or EOP source text is recorded");
+    }
+
+    #[test]
+    fn scene_revision_is_not_recorded_without_debug() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open(&dir).unwrap());
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        engine.scene_revision().unwrap();
+        assert!(read_records(&dir).iter().all(|record| record["event"] != "scene.revision"));
     }
 
     #[test]

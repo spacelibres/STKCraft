@@ -74,6 +74,7 @@ pub(crate) fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Val
             origin: KernelLoadOrigin::Manual,
             path: verified.path,
             bytes: verified.bytes,
+            content_sha256: verified.sha256.clone(),
             text_sha256: Some(verified.sha256),
             data: KernelData::Spk(verified.spk),
         };

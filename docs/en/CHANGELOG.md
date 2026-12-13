@@ -4,6 +4,27 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.72] - 2026-12-13
+
+### Changes
+
+- Plan stage P1b (cache keys include the kernel version and EOP): `SceneRevision` gains two content identities. The kernel-set identity is a domain-tagged SHA-256 over each kernel's kind, origin (user-supplied or managed catalog) and content SHA-256 in priority order, each length-prefixed, without paths. The EOP identity is a SHA-256 over the canonical bit patterns of UT1−UTC, xp and yp (-0.0 as 0.0, every NaN as one value) plus source and version, and is empty when the scenario has no EOP. The public accessors `kernel_set_sha256()` and `eop_sha256()` return lowercase hex.
+- Both identities are computed on every call and never cached, so direct changes to the scenario or kernel set cannot leave them stale. Before, the revision held only the number of loaded kernels, so kernel sets of the same size with different content were indistinguishable, and undoing back to the same EOP could not be recognised as the same data. The UI trajectory cache and the automation screenshot compare the whole struct, so they only become stricter and their code is unchanged.
+- Every loaded kernel gains a content SHA-256: SPK uses its verified hash, and every other kernel, including binary PCK/CK that had no content identity at all before, hashes the bytes already read into memory. `text_sha256` keeps its meaning, and binary kernels still reject an expected SHA.
+- New DEBUG record `scene.revision` (`Engine::scene_revision`): the outcome or no_scenario, the revision counter, the kernel count, the kernel-set digest, whether an EOP is present and its digest. It is written once per change, since the UI calls it every frame, and records no paths, object names, EOP values or source text. The two pure helpers are covered at this boundary.
+- The stale manual SPK load check stays count-based, now with the reason noted: kernels are only ever added.
+
+### Validation
+
+- New engine tests: the kernel-set identity differs when content, origin or priority order differs at the same count, and equal content in another engine gives an equal identity; a synthetic binary PCK gets a byte-level content hash, an expected SHA is still rejected, and two different PCKs differ; EOP -0.0/0.0 and all NaNs agree, changing source, version or a value changes the identity, and length prefixes keep "ab"+"c" apart from "a"+"bc"; after `eop.set`, `edit.undo` restores the original EOP identity exactly while the revision as a whole differs, setting the same values again gives the same identity, and a direct scenario change shows at once. Diagnostics tests: repeated calls give one record and a change gives another, no scenario gives a no_scenario record, path and EOP-source sentinel text never appear, and nothing is recorded with DEBUG off.
+- Mutation check: sorting the kernel list, dropping source/version, hashing the count instead of the content, leaving the binary content hash empty, dropping the length prefixes, dropping the -0.0 normalisation and disabling the dedupe (7 in all) each make the new tests fail; they pass after restoring, with nothing left in the source.
+- engine (142 tests, 5 ignored), automation, ui-egui (101 tests, 1 ignored) and CLI tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- `.stkcraft` files do not store the EOP source and version (`EopFile` keeps only the three values), so the EOP identity may differ after reopening. EOP is still a single value, not an IERS table. The leap table is compiled in and is not part of the identity. The stale manual-load check is still count-based. Independent numerical tests of natural-satellite owner chains are left for a later iteration.
+
 ## [0.1.71] - 2026-12-13
 
 ### Changes
