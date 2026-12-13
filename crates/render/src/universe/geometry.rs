@@ -1166,7 +1166,6 @@ mod tests {
                     position: shift + offset,
                     velocity: Vec3::ZERO,
                     frame,
-                    body: scenario.central_body,
                     parent_body: stkcraft_ephem::BodyId::Earth,
                 })
             } else {

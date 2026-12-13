@@ -194,7 +194,8 @@ fn m2_workflow_body_frame_eop_state_save_load_info() {
     assert_eq!(eop.get("eop").and_then(|e| e.get("ut1MinusUtcS")).and_then(Value::as_f64), Some(-0.2));
     let state: Value = serde_json::from_str(lines[4]).expect("state json");
     assert_eq!(state.get("frame").and_then(Value::as_str), Some("ecef"));
-    assert_eq!(state.get("body").and_then(Value::as_str), Some("moon"));
+    assert_eq!(state.get("body").and_then(Value::as_str), Some("earth"), "body is the owner, not the display body");
+    assert_eq!(state.get("centralBody").and_then(Value::as_str), Some("moon"));
     let saved: Value = serde_json::from_str(lines[5]).expect("save json");
     assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(11));
     let info: Value = serde_json::from_str(lines[7]).expect("info json");

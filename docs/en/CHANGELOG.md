@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.66] - 2026-12-13
+
+### Changes
+
+- Plan stage P1a (owner, focus and origin kept apart): `ObjectState` loses its `body: CentralBody` field, so a mission state carries only the dynamical owner `parent_body`. The scenario's display central body is a view setting and no longer rides inside mission states.
+- The `body` field of `object.state` is now the object's owner on every path (ICRF and other frames, body-fixed and SPK), equal to `parentBody`; a new `centralBody` field reports the scenario's display central body. **Behaviour change:** before, the ICRF and SPK paths returned the display central body in `body` (for example `moon` after `body.set moon`) while the body-fixed path returned the owner, so one field had two meanings. Control-channel, CLI and MCP callers that relied on the old meaning should read `centralBody`.
+- New DEBUG trace `engine::cmd_object_state`: the requested frame, origin and minutes, and the returned frame, origin, `body`, `parentBody`, `centralBody` and unit, or the error; object names are not recorded.
+
+### Validation
+
+- New engine test: after `body.set moon`, a Mars facility and an Earth satellite report their own owner in `body` and `parentBody` on both the ICRF and body-fixed paths, with `centralBody` = `moon`; the ICRF position of the same object is unchanged by the display central body; trace records cover success and failure (body-fixed with a heliocentric origin) and contain no object name. The control-channel and CLI tests now assert `body` is the owner and `centralBody` is `moon`; two scenario tests now assert `parent_body`.
+- Mutation check: putting the display body back into `body` on the main path, putting the owner into `centralBody` on the body-fixed path, and dropping `centralBody` from the trace each make the new test fail; it passes after restoring.
+- scenario, access, render, engine (132 tests), automation and CLI tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The SPK path's `body`/`centralBody` change has no dedicated new test; it relies on the same field construction as the other paths. `scenario::CentralBody` and `render::CentralBody` still convert through strings; selecting a body in the UI still changes both the display central body and the camera focus; and an untyped catalogue body such as Phoebe used as an owner still reports 'unknown body'. These are left for later iterations.
+
 ## [0.1.65] - 2026-12-13
 
 ### Changes

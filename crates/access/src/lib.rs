@@ -605,7 +605,7 @@ mod tests {
     }
 
     // N4: interval refinement checked against closed-form geometry and brute-force sampling.
-    use stkcraft_scenario::{CentralBody, ObjectState};
+    use stkcraft_scenario::ObjectState;
 
     const EQUATOR_RADIUS_KM: f64 = 6378.137;
     const PASS_ALTITUDE_KM: f64 = 500.0;
@@ -626,7 +626,7 @@ mod tests {
         } else {
             (Vec3::new(EQUATOR_RADIUS_KM, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0))
         };
-        Ok(ObjectState { position, velocity, frame, body: CentralBody::Earth, parent_body: BodyId::Earth })
+        Ok(ObjectState { position, velocity, frame, parent_body: BodyId::Earth })
     }
 
     fn window_request(

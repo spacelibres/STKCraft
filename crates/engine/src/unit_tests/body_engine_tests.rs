@@ -689,6 +689,39 @@ fn host_resolution_uses_the_typed_parent_and_traces_each_level() {
 }
 
 #[test]
+fn object_state_body_is_the_owner_on_every_path_and_display_body_is_separate() {
+    let mut engine = sample_engine();
+    engine.execute("object.create.facility", &json!({"name":"MARS-BASE", "body":"mars", "latDeg":0.0, "lonDeg":0.0, "heightKm":0.0})).unwrap();
+    let earth_satellite = engine.require_scenario().unwrap().satellites[0].name.clone();
+    let before = engine.execute("object.state", &json!({"name":"MARS-BASE", "frame":"icrf"})).unwrap();
+    engine.execute("body.set", &json!({"body":"moon"})).unwrap();
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    for (name, owner) in [("MARS-BASE", "mars"), (earth_satellite.as_str(), "earth")] {
+        for frame in ["icrf", "bodyfixed"] {
+            let state = engine.execute("object.state", &json!({"name":name, "frame":frame})).unwrap();
+            assert_eq!(state["body"], owner, "{name} {frame}");
+            assert_eq!(state["parentBody"], owner, "{name} {frame}");
+            assert_eq!(state["centralBody"], "moon", "{name} {frame}");
+        }
+    }
+    assert!(engine.execute("object.state", &json!({"name":"MARS-BASE", "frame":"bodyfixed", "origin":"heliocentric"})).is_err());
+    drop(guard);
+    let after = engine.execute("object.state", &json!({"name":"MARS-BASE", "frame":"icrf"})).unwrap();
+    assert_eq!(after["x"], before["x"], "the display body never changes the mission state");
+    assert_eq!(after["body"], before["body"]);
+    let records = sink.0.lock().unwrap();
+    let traced: Vec<_> = records.iter().filter(|record| record["function"] == "engine::cmd_object_state").collect();
+    assert!(
+        traced
+            .iter()
+            .any(|record| record["output"]["body"] == "mars" && record["output"]["centralBody"] == "moon" && record["input"]["frame"] == "bodyfixed")
+    );
+    assert!(traced.iter().any(|record| record["error"].is_string() && record["input"]["origin"] == "heliocentric"));
+    assert!(traced.iter().all(|record| !record.to_string().contains("MARS-BASE")), "object names are not traced");
+}
+
+#[test]
 fn kernel_host_cannot_be_composed_with_unverified_surface_states() {
     let mut engine = sample_engine();
     crate::time_fixture::load(&mut engine);

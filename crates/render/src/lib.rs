@@ -1470,7 +1470,6 @@ mod tests {
                 position: stkcraft_frames::geodetic_to_ecef(0.0, 0.0, 400.0),
                 velocity: Vec3::ZERO,
                 frame,
-                body: scenario.central_body,
                 parent_body: BodyId::Earth,
             })
         };
@@ -1526,7 +1525,6 @@ mod tests {
                 position: stkcraft_frames::geodetic_to_ecef(0.0, if t < 1.0 { 179.0_f64.to_radians() } else { -179.0_f64.to_radians() }, 400.0),
                 velocity: Vec3::ZERO,
                 frame,
-                body: scenario.central_body,
                 parent_body: BodyId::Earth,
             })
         };

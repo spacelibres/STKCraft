@@ -380,7 +380,33 @@ pub(crate) fn element_satellite<'a>(scenario: &'a Scenario, name: &str) -> Optio
     matches!(satellite.orbit_source, OrbitSource::Elements(_)).then_some(satellite)
 }
 
+/// `object.state`: `body` and `parentBody` are always the object's dynamical owner; the scenario's
+/// display central body is reported separately as `centralBody` and never changes the state.
 pub(crate) fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let result = cmd_object_state_untraced(engine, params);
+    // Object names are user data and are not traced; only the identity and frame fields are.
+    stkcraft_trace::function_result("engine::cmd_object_state", || {
+        let input = json!({
+            "frame": params.get("frame").or_else(|| params.get("displayFrame")).and_then(Value::as_str),
+            "origin": params.get("origin").and_then(Value::as_str),
+            "minutes": params.get("minutes").and_then(Value::as_f64),
+        });
+        match &result {
+            Ok(value) => json!({
+                "input": input,
+                "output": {
+                    "frame": value.get("frame"), "origin": value.get("origin"), "body": value.get("body"),
+                    "parentBody": value.get("parentBody"), "centralBody": value.get("centralBody"),
+                    "unit": value.get("unit"), "time_scale": "TAI",
+                },
+            }),
+            Err(error) => json!({"input": input, "error": error.to_string()}),
+        }
+    });
+    result
+}
+
+fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
     let scenario = engine.require_scenario()?;
     let element_owner = element_satellite(scenario, name);
@@ -428,6 +454,7 @@ pub(crate) fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Va
             "frame": "bodyfixed",
             "body": body_slug(state.parent_body),
             "parentBody": body_slug(state.parent_body),
+            "centralBody": scenario.central_body.as_str(),
             "origin": "geocentric",
             "global": false,
             "minutes": minutes,
@@ -455,8 +482,8 @@ pub(crate) fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Va
             (state.position, state.velocity)
         };
         return Ok(json!({
-            "name":name, "frame":frame_name(frame), "body":scenario.central_body.as_str(),
-            "parentBody":body_slug(satellite.body), "origin":origin.name(), "global":true,
+            "name":name, "frame":frame_name(frame), "body":body_slug(satellite.body),
+            "parentBody":body_slug(satellite.body), "centralBody":scenario.central_body.as_str(), "origin":origin.name(), "global":true,
             "minutes":minutes, "x":unit.from_km(position.x), "y":unit.from_km(position.y), "z":unit.from_km(position.z),
             "vx":unit.from_km(velocity.x), "vy":unit.from_km(velocity.y), "vz":unit.from_km(velocity.z),
             "relativeXKm":relative.position_km.x, "relativeYKm":relative.position_km.y, "relativeZKm":relative.position_km.z,
@@ -473,8 +500,9 @@ pub(crate) fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Va
     let mut result = json!({
         "name": name,
         "frame": frame_name(state.frame),
-        "body": state.body.as_str(),
+        "body": body_slug(state.parent_body),
         "parentBody": body_slug(state.parent_body),
+        "centralBody": scenario.central_body.as_str(),
         "origin": origin.name(),
         "global": state.parent_body != BodyId::Earth || origin != Origin::Geocentric,
         "minutes": minutes,

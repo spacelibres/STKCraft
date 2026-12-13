@@ -11,6 +11,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   and `BodyCatalog::by_naif_id` link the 164-row catalogue and the 32 typed bodies by NAIF id, never by
   display name. `BodyId::parent` is the one parent table used for owner chains; a test asserts it agrees
   with the catalogue `parent` for every typed body.
+- A mission state (`ObjectState`) carries only the dynamical owner (`parent_body`). The scenario's display
+  central body is a view setting: `object.state` reports it as `centralBody`, while `body` and `parentBody`
+  are always the object's owner on every path (ICRF, other frames, body-fixed and SPK).
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

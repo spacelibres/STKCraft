@@ -288,14 +288,15 @@ impl CentralBody {
     }
 }
 
-/// Position of one object after propagation, in the requested frame and central body.
+/// Position of one object after propagation, in the requested frame.
+/// The state carries only the dynamical owner; the scenario's display central body is a view
+/// setting (`Scenario::central_body`) and is deliberately not part of a mission state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectState {
     pub position: Vec3,
     pub velocity: Vec3,
     pub frame: Frame,
-    pub body: CentralBody,
-    /// Parent body of the object (Earth for legacy scenarios).
+    /// Dynamical owner (parent body) of the object.
     pub parent_body: BodyId,
 }
 
@@ -1438,7 +1439,7 @@ impl Scenario {
         let velocity = (after - before).scale(1.0); // km / s over the 1 s central difference
         let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
         let parent_body = self.object_parent_body(object)?;
-        Ok(ObjectState { position, velocity, frame, body: self.central_body, parent_body })
+        Ok(ObjectState { position, velocity, frame, parent_body })
     }
 
     /// Body-fixed state of an object relative to its parent body. The returned `frame` is
@@ -1453,7 +1454,7 @@ impl Scenario {
         let velocity = after - before;
         let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
         let parent_body = self.object_parent_body(object)?;
-        Ok(ObjectState { position, velocity, frame: Frame::Fixed, body: self.central_body, parent_body })
+        Ok(ObjectState { position, velocity, frame: Frame::Fixed, parent_body })
     }
 
     fn body_fixed_position(&self, name: &str, minutes: f64) -> Result<Vec3, ScenarioError> {
@@ -2796,7 +2797,7 @@ mod m2_tests {
         let radius = icrf.position.norm();
         assert!((6_000.0..100_000.0).contains(&radius), "radius {radius}");
         assert_eq!(icrf.frame, Frame::Icrf);
-        assert_eq!(icrf.body, CentralBody::Earth);
+        assert_eq!(icrf.parent_body, BodyId::Earth);
 
         let ecef = scenario.object_state(&name, Frame::Ecef, 0.0).unwrap();
         assert!(ecef.position.norm() > 6_000.0);
@@ -2823,7 +2824,7 @@ mod m2_tests {
         assert!((ecef.position - expected).norm() < 1e-9, "ecef mismatch: {:?} vs {:?}", ecef.position, expected);
         let icrf = scenario.object_state("FAC", Frame::Icrf, 0.0).unwrap();
         assert!((icrf.position.norm() - expected.norm()).abs() < 1e-9);
-        assert_eq!(icrf.body, CentralBody::Earth);
+        assert_eq!(icrf.parent_body, BodyId::Earth);
     }
 
     #[test]

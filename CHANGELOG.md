@@ -4,6 +4,25 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.66] - 2026-12-13
+
+### Changes
+
+- 计划阶段 P1a（属主、焦点与原点分离）：`ObjectState` 删除 `body: CentralBody` 字段，任务状态只携带动力学属主 `parent_body`。场景的显示中心天体是视图设置，不再混入任务状态。
+- `object.state` 的 `body` 字段在所有路径（ICRF 与其他坐标系、体固系、SPK）都等于对象的属主，与 `parentBody` 一致；新增 `centralBody` 字段报告场景的显示中心天体。**行为变化**：此前 ICRF 与 SPK 路径的 `body` 返回显示中心天体（例如 `body.set moon` 后返回 `moon`），体固系路径却返回属主，同一字段两种含义。依赖旧含义的控制通道、CLI 与 MCP 调用方应改读 `centralBody`。
+- 新增 DEBUG 跟踪 `engine::cmd_object_state`：记录请求的坐标系、原点与分钟数，以及返回的坐标系、原点、`body`、`parentBody`、`centralBody`、单位，或错误；不记录对象名。
+
+### Validation
+
+- 新增 engine 测试：Mars 设施与地球卫星在 `body.set moon` 后，ICRF 与体固系两条路径的 `body`、`parentBody` 都等于各自属主，`centralBody` 都为 `moon`；切换显示中心天体前后同一对象的 ICRF 位置不变；跟踪记录覆盖成功与失败（体固系配日心原点）两种情况，且不含对象名。控制通道与 CLI 测试改为断言 `body` 为属主、`centralBody` 为 `moon`；scenario 两个测试改为断言 `parent_body`。
+- 变异检查：主路径的 `body` 改回显示中心天体、体固系路径的 `centralBody` 改成属主、跟踪去掉 `centralBody`，新测试均失败；恢复后通过。
+- scenario、access、render、engine（132 项）、automation、CLI 测试通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- SPK 路径的 `body`/`centralBody` 改动没有专门的新测试，依赖与其他路径相同的字段构造。`scenario::CentralBody` 与 `render::CentralBody` 仍以字符串互转；界面选天体时仍同时改变显示中心天体与相机焦点；目录中非类型化天体（如 Phoebe）作属主时仍报“unknown body”。这些留待后续迭代。
+
 ## [0.1.65] - 2026-12-13
 
 ### Changes

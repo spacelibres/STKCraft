@@ -560,7 +560,10 @@ fn m2_body_frame_eop_and_object_state() {
     assert_eq!(moon.get("ok").and_then(Value::as_bool), Some(true), "body.set: {moon}");
     assert_eq!(payload(&moon).get("centralBody").and_then(Value::as_str), Some("moon"));
     let moon_state = client.send(&authed(&harness.token, 21, "object.state", json!({"name": name, "frame": "icrf"})));
-    assert_eq!(payload(&moon_state).get("body").and_then(Value::as_str), Some("moon"));
+    // The display central body is a view setting; `body` stays the satellite's owner.
+    assert_eq!(payload(&moon_state).get("body").and_then(Value::as_str), Some("earth"));
+    assert_eq!(payload(&moon_state).get("parentBody").and_then(Value::as_str), Some("earth"));
+    assert_eq!(payload(&moon_state).get("centralBody").and_then(Value::as_str), Some("moon"));
     let response = client.send(&authed(&harness.token, 22, "scenario.info", Value::Null));
     let info = payload(&response);
     assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));

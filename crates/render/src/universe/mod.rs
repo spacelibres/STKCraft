@@ -167,7 +167,6 @@ mod tests {
                     position: hosts(BodyId::Titan, minutes)? + Vec3::new(3000.0, 0.0, 0.0),
                     velocity: Vec3::ZERO,
                     frame,
-                    body: scenario.central_body,
                     parent_body: BodyId::Titan,
                 })
             } else {
@@ -279,7 +278,6 @@ mod tests {
                 position: host(BodyId::Mars, minutes)? + Vec3::new(1000.0 * angle.cos(), 1000.0 * angle.sin(), 0.0),
                 velocity: Vec3::ZERO,
                 frame,
-                body: scenario.central_body,
                 parent_body: BodyId::Mars,
             })
         };

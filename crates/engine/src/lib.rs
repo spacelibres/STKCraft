@@ -1649,7 +1649,7 @@ impl Engine {
             if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
                 return Err(ScenarioError::InvalidValue("non-finite composed element state".into()));
             }
-            return Ok(ObjectState { position, velocity, frame, body: scenario.central_body, parent_body: satellite.body });
+            return Ok(ObjectState { position, velocity, frame, parent_body: satellite.body });
         }
         if satellite.orbit_source.spk_target().is_some() {
             return Err(ScenarioError::InvalidValue(
