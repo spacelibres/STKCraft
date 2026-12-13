@@ -558,15 +558,56 @@ fn state_provenance(
     Ok(())
 }
 
+/// `object.subpoint`: satellites through the body-fixed mission state (the same GM snapshot and
+/// refusals as `object.state`); surface objects from their stored coordinates, labelled with the
+/// owner body and datum. DEBUG contract `engine::cmd_object_subpoint`: object kind and minutes in;
+/// owner, datum and lat/lon/alt out, or an error class. Object names are never recorded.
 pub(crate) fn cmd_object_subpoint(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let result = cmd_object_subpoint_untraced(engine, params);
+    stkcraft_trace::function_result("engine::cmd_object_subpoint", || {
+        let kind =
+            params.get("name").and_then(Value::as_str).and_then(|name| engine.scenario.as_ref().and_then(|scenario| scenario.object(name))).map(
+                |object| match object {
+                    ObjectRef::Satellite(_) => "satellite",
+                    ObjectRef::Facility(_) => "facility",
+                    ObjectRef::Target(_) => "target",
+                    ObjectRef::Sensor(_) => "sensor",
+                },
+            );
+        let input = json!({"object_kind": kind, "minutes": params.get("minutes").and_then(Value::as_f64), "time_scale": "TAI"});
+        match &result {
+            Ok(value) => json!({"input": input, "output": {"body": value.get("body"), "datum": value.get("datum"),
+                "lat_deg": value.get("latDeg"), "lon_deg": value.get("lonDeg"), "alt_km": value.get("altKm")}}),
+            Err(error) => json!({"input": input, "error_class": crate::error_class(error)}),
+        }
+    });
+    result
+}
+
+fn cmd_object_subpoint_untraced(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let name = string_param(params, "name")?;
     let minutes = f64_param(params, "minutes", engine.minutes)?;
     if !minutes.is_finite() {
         return Err(invalid_params("minutes: expected a finite number"));
     }
     let scenario = engine.require_scenario()?;
-    let (lat_deg, lon_deg, alt_km) = scenario.object_subpoint(name, minutes)?;
-    Ok(json!({"name": name, "minutes": minutes, "latDeg": lat_deg, "lonDeg": lon_deg, "altKm": alt_km}))
+    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+    let (owner, lat_deg, lon_deg, alt_km) = match object {
+        // Stored coordinates define a surface site; they are returned as given.
+        ObjectRef::Facility(facility) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
+        ObjectRef::Target(target) => (target.body, target.lat_deg, target.lon_deg, target.height_km),
+        ObjectRef::Sensor(_) => return Err(EngineError::Scenario(ScenarioError::NoState(name.to_string()))),
+        ObjectRef::Satellite(satellite) => {
+            if satellite.body != BodyId::Earth {
+                return Err(invalid_params("geodetic subpoint is available only for Earth-owned satellites"));
+            }
+            let state = engine.mission_snapshot().mission_state_body_fixed(name, minutes)?;
+            let (lat, lon, alt) = stkcraft_frames::ecef_to_geodetic(state.position);
+            (BodyId::Earth, lat.to_degrees(), lon.to_degrees(), alt)
+        }
+    };
+    let datum = if owner == BodyId::Earth { "WGS84" } else { "reference ellipsoid" };
+    Ok(json!({"name": name, "minutes": minutes, "body": body_slug(owner), "datum": datum, "latDeg": lat_deg, "lonDeg": lon_deg, "altKm": alt_km}))
 }
 
 pub(crate) fn cmd_propagator_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {

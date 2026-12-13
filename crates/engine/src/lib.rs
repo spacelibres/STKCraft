@@ -2472,3 +2472,7 @@ mod owner_chain_tests;
 #[cfg(test)]
 #[path = "unit_tests/body_fixed_state_tests.rs"]
 mod body_fixed_state_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/subpoint_tests.rs"]
+mod subpoint_tests;

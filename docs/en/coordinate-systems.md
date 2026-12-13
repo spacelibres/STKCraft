@@ -50,6 +50,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   (the same verified GM and refusals), subtract the host state it was built from and rotate once: to ITRF with the
   scenario EOP for Earth, with the IAU rotation model elsewhere; velocity is a 1 s TAI central difference. SPK
   satellites remain refused.
+- `object.subpoint` converts a satellite's body-fixed mission state to WGS84 geodetic coordinates (the same GM
+  snapshot and refusals) and is offered only for Earth-owned satellites; facilities and targets return their stored
+  latitude, longitude and height. Results name the owner body (`body`) and the datum (`datum`: WGS84 for Earth, the
+  reference ellipsoid elsewhere). Sensors and SPK satellites remain refused.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

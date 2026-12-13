@@ -44,6 +44,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   一次换算（地球用 WGS84，其他天体用参考椭球），速度为零，与宿主惯性状态的来源无关；没有自转模型的天体（如 Titan、
   Phobos）明确拒绝。卫星及其上的传感器取 ICRF 任务状态（同一已校验 GM 与同样的拒绝规则），减去构成它的宿主状态后
   旋转一次：地球用场景 EOP 转到 ITRF，其他天体用 IAU 自转模型；速度为 1 s TAI 中心差分。SPK 卫星仍被拒绝。
+- `object.subpoint` 的卫星结果由 body-fixed 任务状态换算为 WGS84 大地坐标（同一 GM 快照与拒绝规则），只对地球属主的卫星
+  提供；设施与目标返回存储的经纬高。结果标明属主天体（`body`）与基准（`datum`：地球为 WGS84，其他天体为参考椭球）。
+  传感器与 SPK 卫星仍被拒绝。
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

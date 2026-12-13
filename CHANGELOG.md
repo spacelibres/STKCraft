@@ -4,6 +4,29 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.75] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（同一对象/TAI/frame/origin 跨入口输入相同）：`object.subpoint` 此前直接调用 `Scenario::object_subpoint`，卫星的地固位置由场景原始数据计算，不经任务状态服务、不看已校验 GM，也没有跟踪；设施和目标对任何天体都只返回经纬高，不说明是哪个天体。现在卫星改由 0.1.74 的 body-fixed 任务状态（同一 GM 快照与拒绝规则）换算为 WGS84 大地坐标，只对地球属主的卫星提供；设施和目标仍返回存储的经纬高。
+- 结果新增 `body`（属主天体）与 `datum`（地球为 WGS84，其他天体为参考椭球）。原有字段不变。
+- 行为变化：地球 TLE 卫星的星下点在 1e-9 度/1e-9 km 内不变；设施和目标数值不变；绑定已校验 `geocentricTtScaled` GM 的地球根数卫星由报错变为可用；非地球属主的卫星改为明确的"只对地球属主卫星提供"错误；传感器与 SPK 卫星仍被拒绝。
+- 新增 DEBUG 跟踪 `engine::cmd_object_subpoint`（对象种类、分钟数、时标；属主、基准与经纬高，或错误类别），不记录对象名。
+- 访问计算继续从设施和目标的存储值读取经纬度：这些值本身就是站点定义而非派生状态，因此保留并在此记录。
+
+### Validation
+
+- 新增 4 项 engine 测试：设置非默认 EOP 后，地球 TLE 卫星在两个时刻的星下点等于 body-fixed `object.state` 位置的大地坐标，也等于原 scenario 路线（1e-9）；绑定已校验 GM 的地球根数卫星星下点等于其 body-fixed 状态的大地坐标，高度在 7000 km 轨道的合理范围内，原路线对此报错；地球设施与火星目标返回精确的存储值并标明天体与基准；火星根数卫星、SPK 卫星、传感器与未知对象被拒绝，跟踪有成功与失败记录且不含对象名。
+- 变异检查（5 项，均使新测试失败；恢复后通过，源码无残留）：卫星改回 scenario 路线；用 ICRF 状态代替 body-fixed；去掉地球属主检查；基准标签错误；丢弃快照 GM。
+- engine（158 项，5 项忽略）、scenario、access、automation、CLI、ui-egui 测试通过，原有 `object.subpoint` 测试无需修改；`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 仍绕过任务状态服务、留待后续 P1b 迭代的路径：轨道报告逐行重新求宿主状态；界面报告 PNG 导出使用空 GM 的 `interactive_mission_state`；渲染中场景天体的静默解析回退；`universe_scene_options` 使用空 GM。
+- 根数卫星在 `ecef`/`itrf` 坐标系下仍被拒绝；非地球属主卫星没有星下点；传感器不提供星下点。
+- P1a 遗留：未给 body 时属主默认地球；`body.set` 只接受界面 32 个天体中的 3 个；`render::CentralBody` 仍有各自的字符串表。
+
 ## [0.1.74] - 2026-12-13
 
 ### Changes

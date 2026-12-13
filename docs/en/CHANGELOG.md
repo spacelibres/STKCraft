@@ -4,6 +4,29 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.75] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (same object/TAI/frame/origin gives the same input across entry points): `object.subpoint` called `Scenario::object_subpoint` directly, so a satellite's Earth-fixed position came from raw scenario data, outside the mission state service, without the verified GM and without a trace; facilities and targets returned latitude, longitude and height for any body without saying which body. Satellites now take the 0.1.74 body-fixed mission state (the same GM snapshot and refusals), converted to WGS84 geodetic coordinates, and are offered only when Earth-owned; facilities and targets still return their stored latitude, longitude and height.
+- Results gain `body` (the owner) and `datum` (WGS84 for Earth, the reference ellipsoid elsewhere). Existing fields are unchanged.
+- Behaviour changes: Earth TLE subpoints are unchanged within 1e-9 degrees / 1e-9 km; facility and target values are unchanged; Earth element satellites with a verified `geocentricTtScaled` GM bound now get a subpoint instead of an error; non-Earth-owned satellites now get an explicit "only for Earth-owned satellites" error; sensors and SPK satellites stay refused.
+- New DEBUG trace `engine::cmd_object_subpoint` (object kind, minutes, time scale; owner, datum and latitude/longitude/height, or an error class), without object names.
+- Access keeps reading facility and target latitude and longitude from their stored values: those values define the site rather than derive from a state, so this is kept and recorded here.
+
+### Validation
+
+- 4 new engine tests: with a non-default EOP, an Earth TLE satellite's subpoint at two epochs equals the geodetic coordinates of its body-fixed `object.state` position and the old scenario route (1e-9); an Earth element satellite with a verified GM has a subpoint equal to the geodetic coordinates of its body-fixed state, with a height in the expected range for a 7000 km orbit, where the old route failed; an Earth facility and a Mars target return their exact stored values with body and datum; a Mars element satellite, an SPK satellite, a sensor and an unknown object are refused, and the trace has success and failure records with no object names.
+- Mutation check (5 mutations, each making the new tests fail; they pass after restoring, with nothing left in the source): satellites back on the scenario route; the ICRF state instead of body-fixed; the Earth-owner check dropped; a wrong datum label; the snapshot GM dropped.
+- engine (158 tests, 5 ignored), scenario, access, automation, CLI and ui-egui tests pass, and the existing `object.subpoint` tests needed no change; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Routes that still bypass the mission state service, left for later P1b iterations: per-row host re-evaluation in the orbit report; the GUI report PNG export using `interactive_mission_state` with an empty GM map; the silent analytic fallback for scene bodies in render; `universe_scene_options` with an empty GM map.
+- Element satellites are still refused in the `ecef`/`itrf` frames; non-Earth-owned satellites have no subpoint; sensors are not offered a subpoint.
+- P1a leftovers: the owner defaults to Earth when no body is given; `body.set` accepts 3 of the 32 bodies the UI offers; `render::CentralBody` keeps its own string tables.
+
 ## [0.1.74] - 2026-12-13
 
 ### Changes
