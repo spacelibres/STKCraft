@@ -4,6 +4,25 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.68] - 2026-12-13
+
+### Changes
+
+- 计划阶段 P1a（不支持的能力明确拒绝）：新增 `scenario::parse_owner_body` 与 `OwnerBodyError`，把“不认识的名称”和“目录里有、但不是 32 个类型化天体之一”分开。后者（如 Phoebe、Janus）此前与拼错的名字一样报“unknown body”，现在明确说明它不支持作动力学属主。
+- 项目文件读取（`parse_object_body`）对后者返回新的 `ScenarioError::UnsupportedOwner`（只含目录 ID），不认识的名称仍返回 `Corrupt("unknown body ...")`。engine 的 `object_body_param`（`body` / `parentBody` 参数）对后者返回 `<参数名>: <目录 ID> is in the catalogue but is not supported as a dynamical owner`，不认识的名称仍是 `unknown solar-system body`。两处共用同一解析函数，也都忽略大小写和首尾空白。
+- 新增 DEBUG 跟踪 `scenario::parse_owner_body`：只记录输入的字符数，不记录原文；结果为属主 NAIF ID，或错误类别（不支持时附目录 ID 与 NAIF ID）。
+
+### Validation
+
+- 新增 scenario 测试：`" Mars "`、`TITAN` 可解析；`" PHOEBE "`、`Janus` 为不支持；`xyz`、空串、`Saturn VI`、`milky-way` 为未知；跟踪记录不含原文；把项目文件中设施的属主改为 `phoebe` 时读取报 `UnsupportedOwner`，改为 `xyz` 时报 `Corrupt`。新增 engine 测试：`body` 与 `parentBody` 两种参数传入 `" PHOEBE "` 都报不支持，`xyz` 报未知，`Titan` 正常创建，失败的调用不新增设施，三种结果都有跟踪记录。
+- 变异检查：目录命中时改回报未知、读取时把不支持映射成 `Corrupt`、engine 把不支持报成未知，新测试均失败；恢复后通过。
+- scenario、engine（134 项）、automation、CLI 测试通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 创建对象时既不给 `body` 也不给 `parentBody` 仍默认属主为 Earth，没有改为必填。`render::CentralBody` 的字符串表、界面选天体时同时改变显示中心天体与相机焦点、引擎只接受 3 个显示中心天体而界面提供 32 个，这些仍留待后续迭代。
+
 ## [0.1.67] - 2026-12-13
 
 ### Changes

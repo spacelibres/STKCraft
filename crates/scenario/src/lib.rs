@@ -64,6 +64,9 @@ pub enum ScenarioError {
     TooLarge { size: u64, limit: u64 },
     #[error("invalid scenario file: {0}")]
     Corrupt(String),
+    /// A catalogue body (named by its static catalogue id) that has no typed dynamical support.
+    #[error("body {0} is in the catalogue but is not supported as a dynamical owner")]
+    UnsupportedOwner(String),
     #[error("unsupported scenario schema version {0}")]
     UnsupportedSchema(u32),
     #[error("path is not allowed: {0}")]
@@ -2015,9 +2018,49 @@ fn boresight_file(boresight: &Boresight) -> BoresightFile {
 
 fn parse_object_body(text: Option<&str>) -> Result<BodyId, ScenarioError> {
     match text {
-        Some(text) => BodyId::parse(text).ok_or_else(|| ScenarioError::Corrupt(format!("unknown body {text}"))),
+        Some(text) => parse_owner_body(text).map_err(|error| match error {
+            OwnerBodyError::Unknown => ScenarioError::Corrupt(format!("unknown body {text}")),
+            OwnerBodyError::Unsupported(id) => ScenarioError::UnsupportedOwner(id.to_string()),
+        }),
         None => Err(ScenarioError::Corrupt("object is missing body".into())),
     }
+}
+
+/// Why a body name cannot be used as a dynamical owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerBodyError {
+    /// The name is in neither the typed hierarchy nor the body catalogue.
+    Unknown,
+    /// A catalogue body, named by its static catalogue id, outside the 32 typed owners.
+    Unsupported(&'static str),
+}
+
+/// Parse a dynamical owner name (ASCII case and surrounding whitespace ignored). Only the 32 typed
+/// bodies can own objects; a catalogue body such as Phoebe is reported as unsupported, not unknown.
+/// The input is untrusted text, so only its length is traced.
+pub fn parse_owner_body(text: &str) -> Result<BodyId, OwnerBodyError> {
+    let trimmed = text.trim();
+    let result = match BodyId::parse(trimmed) {
+        Some(body) => Ok(body),
+        None => match stkcraft_ephem::BodyCatalog::all()
+            .iter()
+            .find(|spec| spec.id.eq_ignore_ascii_case(trimmed) || spec.name.eq_ignore_ascii_case(trimmed))
+        {
+            Some(spec) => Err(OwnerBodyError::Unsupported(spec.id)),
+            None => Err(OwnerBodyError::Unknown),
+        },
+    };
+    stkcraft_trace::function_result("scenario::parse_owner_body", || match &result {
+        Ok(body) => stkcraft_trace::json!({"input": {"chars": text.chars().count()}, "output": {"owner_naif_id": body.naif_id()}}),
+        Err(OwnerBodyError::Unsupported(id)) => stkcraft_trace::json!({
+            "input": {"chars": text.chars().count()},
+            "error": "unsupported owner",
+            "catalog_id": id,
+            "catalog_naif_id": stkcraft_ephem::BodyCatalog::get(id).map(|spec| spec.naif_id),
+        }),
+        Err(OwnerBodyError::Unknown) => stkcraft_trace::json!({"input": {"chars": text.chars().count()}, "error": "unknown body"}),
+    });
+    result
 }
 
 pub fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f64) -> Result<(Vec3, Vec3), ScenarioError> {
@@ -2583,6 +2626,48 @@ mod tests {
         let sensor = value["objects"].as_array_mut().unwrap().iter_mut().find(|object| object["kind"] == "sensor").unwrap();
         sensor["body"] = serde_json::json!("mars");
         assert!(Scenario::from_json_bytes(&serde_json::to_vec(&value).unwrap()).is_err());
+    }
+
+    #[test]
+    fn untyped_catalogue_owner_is_unsupported_not_unknown() {
+        #[derive(Default)]
+        struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+        impl stkcraft_trace::Sink for Capture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        assert_eq!(parse_owner_body(" Mars "), Ok(BodyId::Mars));
+        assert_eq!(parse_owner_body("TITAN"), Ok(BodyId::Titan));
+        assert_eq!(parse_owner_body(" PHOEBE "), Err(OwnerBodyError::Unsupported("phoebe")));
+        assert_eq!(parse_owner_body("Janus"), Err(OwnerBodyError::Unsupported("janus")));
+        for unknown in ["xyz", "", "Saturn VI", "milky-way"] {
+            assert_eq!(parse_owner_body(unknown), Err(OwnerBodyError::Unknown), "{unknown}");
+        }
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        let traced: Vec<_> = records.iter().filter(|record| record["function"] == "scenario::parse_owner_body").collect();
+        assert!(traced.iter().any(|record| record["output"]["owner_naif_id"] == 499));
+        assert!(traced.iter().any(|record| record["error"] == "unsupported owner" && record["catalog_naif_id"] == 609));
+        assert!(traced.iter().any(|record| record["error"] == "unknown body" && record["input"]["chars"] == 3));
+        assert!(traced.iter().all(|record| !record.to_string().contains("PHOEBE") && !record.to_string().contains("xyz")), "raw input is not traced");
+        drop(records);
+
+        let scenario = sample_with_all();
+        let mut value: serde_json::Value = serde_json::from_slice(&scenario.to_json_bytes().unwrap()).unwrap();
+        let facility = value["objects"].as_array_mut().unwrap().iter_mut().find(|object| object["kind"] == "facility").unwrap();
+        facility["body"] = serde_json::json!("phoebe");
+        let error = Scenario::from_json_bytes(&serde_json::to_vec(&value).unwrap()).unwrap_err();
+        assert!(matches!(&error, ScenarioError::UnsupportedOwner(id) if id == "phoebe"), "{error}");
+        let facility = value["objects"].as_array_mut().unwrap().iter_mut().find(|object| object["kind"] == "facility").unwrap();
+        facility["body"] = serde_json::json!("xyz");
+        let error = Scenario::from_json_bytes(&serde_json::to_vec(&value).unwrap()).unwrap_err();
+        assert!(matches!(&error, ScenarioError::Corrupt(message) if message.contains("unknown body")), "{error}");
     }
 
     #[test]

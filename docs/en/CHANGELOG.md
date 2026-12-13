@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.68] - 2026-12-13
+
+### Changes
+
+- Plan stage P1a (unsupported capability rejected explicitly): new `scenario::parse_owner_body` and `OwnerBodyError` separate an unknown name from a catalogue body that is not one of the 32 typed bodies. The latter (such as Phoebe or Janus) used to report 'unknown body', like a misspelt name; it now says it is not supported as a dynamical owner.
+- Project file loading (`parse_object_body`) returns the new `ScenarioError::UnsupportedOwner` (carrying only the catalogue id) for the latter, while an unknown name still returns `Corrupt("unknown body ...")`. The engine's `object_body_param` (`body` / `parentBody` parameters) returns `<key>: <catalogue id> is in the catalogue but is not supported as a dynamical owner` for the latter, and `unknown solar-system body` for an unknown name. Both share one parser and ignore ASCII case and surrounding whitespace.
+- New DEBUG trace `scenario::parse_owner_body`: records only the character count of the input, never the text; the result is the owner NAIF id or an error class (with the catalogue id and NAIF id when unsupported).
+
+### Validation
+
+- New scenario test: `" Mars "` and `TITAN` parse; `" PHOEBE "` and `Janus` are unsupported; `xyz`, the empty string, `Saturn VI` and `milky-way` are unknown; trace records contain no raw input; loading a project whose facility owner is `phoebe` fails with `UnsupportedOwner`, and with `xyz` fails with `Corrupt`. New engine test: `" PHOEBE "` through both `body` and `parentBody` is reported as unsupported, `xyz` as unknown, `Titan` creates a facility, failed calls add no facility, and each outcome has a trace record.
+- Mutation check: reporting a catalogue hit as unknown, mapping unsupported to `Corrupt` on load, and reporting unsupported as unknown in the engine each make the new tests fail; they pass after restoring.
+- scenario, engine (134 tests), automation and CLI tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Creating an object with neither `body` nor `parentBody` still defaults the owner to Earth; it is not made mandatory. The `render::CentralBody` string tables, the UI changing both the display central body and the camera focus when a body is selected, and the engine accepting 3 display central bodies while the UI offers 32 are left for later iterations.
+
 ## [0.1.67] - 2026-12-13
 
 ### Changes

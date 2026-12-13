@@ -1160,7 +1160,12 @@ fn object_body_param(params: &Value) -> Result<BodyId, EngineError> {
             .get(key)
             .map(|value| {
                 let text = value.as_str().ok_or_else(|| invalid_params(format!("{key}: expected a body name")))?;
-                BodyId::parse(text).ok_or_else(|| invalid_params(format!("{key}: unknown solar-system body")))
+                stkcraft_scenario::parse_owner_body(text).map_err(|error| match error {
+                    stkcraft_scenario::OwnerBodyError::Unknown => invalid_params(format!("{key}: unknown solar-system body")),
+                    stkcraft_scenario::OwnerBodyError::Unsupported(id) => {
+                        invalid_params(format!("{key}: {id} is in the catalogue but is not supported as a dynamical owner"))
+                    }
+                })
             })
             .transpose()
     };

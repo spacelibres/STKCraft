@@ -17,6 +17,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - The display central body types convert through `BodyId`, not strings: `scenario::CentralBody` (Earth, Sun,
   Moon) has `body_id()` and the parser `CentralBody::parse`; the 32-variant `render::CentralBody` has the total
   mappings `typed_body()`, `from_body_id()` and `from_scenario()`.
+- Only the 32 typed bodies can be dynamical owners. `scenario::parse_owner_body` reports a catalogue body outside
+  them (such as Phoebe) as unsupported, distinct from an unknown name: project files fail with
+  `ScenarioError::UnsupportedOwner`, and command parameters fail with "<key>: <id> is in the catalogue but is not
+  supported as a dynamical owner".
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

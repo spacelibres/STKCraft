@@ -689,6 +689,33 @@ fn host_resolution_uses_the_typed_parent_and_traces_each_level() {
 }
 
 #[test]
+fn untyped_catalogue_owner_is_rejected_as_unsupported() {
+    let mut engine = sample_engine();
+    let before = engine.require_scenario().unwrap().facilities.len();
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    for key in ["body", "parentBody"] {
+        let error = engine
+            .execute("object.create.facility", &json!({"name":"PHOEBE-BASE", key:" PHOEBE ", "lat":0.0, "lon":0.0, "height":0.0}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&format!("{key}: phoebe is in the catalogue but is not supported as a dynamical owner")), "{error}");
+    }
+    let unknown = engine.execute("object.create.facility", &json!({"name":"NOWHERE", "body":"xyz", "lat":0.0, "lon":0.0, "height":0.0})).unwrap_err();
+    assert!(unknown.to_string().contains("body: unknown solar-system body"), "{unknown}");
+    engine.execute("object.create.facility", &json!({"name":"TITAN-BASE", "body":"Titan", "lat":0.0, "lon":0.0, "height":0.0})).unwrap();
+    drop(guard);
+    let scenario = engine.require_scenario().unwrap();
+    assert_eq!(scenario.facilities.len(), before + 1, "only the typed owner was created");
+    assert!(scenario.facilities.iter().all(|facility| facility.name != "PHOEBE-BASE" && facility.name != "NOWHERE"));
+    let records = sink.0.lock().unwrap();
+    let traced: Vec<_> = records.iter().filter(|record| record["function"] == "scenario::parse_owner_body").collect();
+    assert!(traced.iter().any(|record| record["error"] == "unsupported owner" && record["catalog_naif_id"] == 609));
+    assert!(traced.iter().any(|record| record["error"] == "unknown body"));
+    assert!(traced.iter().any(|record| record["output"]["owner_naif_id"] == 606));
+}
+
+#[test]
 fn display_body_parameter_is_typed_and_traced() {
     let mut engine = sample_engine();
     let sink = std::sync::Arc::new(TraceCapture::default());
