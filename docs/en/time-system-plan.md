@@ -1,6 +1,6 @@
 # Time system redesign and acceptance
 
-> 2026-11-10 · In progress. Scenario and orbit initial epochs use integer instants; frames, analytic ephemerides, parts of propagation and rendering still use `TaiSeconds(f64)`. This is not an end-to-end accuracy claim.
+> 2026-12-13 · In progress. Scenario, frame, ephemeris, propagation and rendering instants all use integer-nanosecond `Epoch`; `TaiSeconds(f64)` and the legacy floating-point time functions are removed. TDB is still an unverified single-sine approximation. This is not an end-to-end accuracy claim.
 
 Use the public [hifitime capability description](https://github.com/spacelibres/hifitime) as a reference for separating instants, durations and time scales. Its MPL-2.0 licence is outside this project's dependency policy; do not depend on it or copy its implementation. Base UTC and leap seconds on IERS bulletins and [CGPM Resolution 5 (2026)](https://www.bipm.org/en/cgpm-2026/resolution-5); use the [NAIF time specification](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/time.html) for SPICE ET/TDB conversion.
 
@@ -21,3 +21,4 @@ Use the public [hifitime capability description](https://github.com/spacelibres/
 
 - 2026-12-13 (0.1.60): frames transforms and the scenario and render time entry points take `Epoch`, with TT/UT1 differenced in integer nanoseconds; analytic ephemerides, body attitude, SPICE and HPOP still use `TaiSeconds` and convert at the frames boundary.
 - 2026-12-13 (0.1.63): analytic ephemerides, body attitude, the SPICE time boundary and HPOP integration take `Epoch`, with TT/TDB differenced from J2000.0 in integer nanoseconds; `TaiSeconds` remains only in formatting, mathlib, STK import and `engine_tai`.
+- 2026-12-13 (0.1.64): `TaiSeconds`, the legacy f64 time functions (UTC/TT/GPS/TDB conversions, `tdb_elapsed_seconds`, the `format_time` family) and `engine_tai` are removed; formatting uses only `format_epoch`, STK import keeps exact `Epoch` values, and `epoch_from_tdb_seconds_since_j2000` inverts the same single-sine model. The mathlib time formulas are independent f64 reference implementations for the formula registry, not a second clock.

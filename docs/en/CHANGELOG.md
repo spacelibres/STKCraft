@@ -4,6 +4,26 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.64] - 2026-12-13
+
+### Changes
+
+- Remove `time::TaiSeconds(f64)` and every legacy floating-point time function: `tai_from_utc`/`utc_from_tai`, the TT/GPS/TDB conversions (`tt_from_tai`, `tdb_from_tai`, `tai_from_tdb` and others), `tdb_rate_from_tai`, `tdb_elapsed_seconds`, `format_time`/`format_utc`/`format_iso8601`/`format_utcg`/`format_julian_date`/`format_mjd`, `minutes_to_seconds`, `gps_epoch_tai` and `GPS_EPOCH_TAI_SECONDS`; ephem removes `J2000_TDB_OFFSET_SECONDS`, which only tests used, and engine removes `engine_tai`. Instants exist only as integer-nanosecond `Epoch` values and formatting uses only `format_epoch` (ISO 8601/UTCG with 9 decimal places).
+- `time` adds `epoch_from_tdb_seconds_since_j2000`, which inverts the same single-sine model from TDB seconds (SPICE ET) to an `Epoch` and returns an error for non-finite or out-of-range input.
+- STK `.sc` import keeps exact `Epoch` values in `ImportedTime` (field `tai_seconds: Option<f64>` becomes `epoch: Option<Epoch>`), and `parse_epoch` converts UTC straight to `Epoch`; engine `scenario.import.sc` uses these epochs directly without a floating-point round trip. The response still contains `taiSeconds`, derived from the exact epoch.
+- New DEBUG traces: `time::epoch_from_tdb_seconds_since_j2000`, `formats::stk_sc::parse_epoch` (records only the character count of the raw text, never the text) and `engine::imported_scenario_times`. formats gains the `stkcraft-trace` (L0) dependency.
+
+### Validation
+
+- time tests are rewritten with `Epoch`: the 2016-12-31 leap second, rejection of 1971, the 2027-05-19/20/21 freeze boundary, the GPS epoch (the GPS reading is exactly -7300 days), TT/GPS readings, formatting, TDB model vectors (rate and a 180-day TDB interval, including the NAIF example), a TDB forward/inverse round trip within 1 µs, the TDB reading at J2000.0 TT, and success and failure trace records for the inverse. formats adds tests that import times keep 37 ns, accept a leap second and reject invalid UTC; engine adds a test that imported start and stop are exact to the nanosecond and that reversed times fail without changing the scenario.
+- Mutation check: changing the minus to a plus in the inverse iteration makes the TDB round-trip and ET=0 tests fail; they pass after restoring.
+- `cargo test` for time, formats, ephem and engine passes and `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled. ADR 0002 (zh and en) was then reworded from "internal TaiSeconds" to `Epoch`, and the knowledge pack generation, docs and changelog checks were rerun.
+
+### Limitations
+
+- TDB is still an independently unverified single-sine approximation. mathlib `formulas/time.rs` holds independent f64 reference implementations for the formula registry and is unchanged. The removed public functions have no compatibility fallback; external callers must use the `Epoch` API, and the `ImportedTime` field rename changes the formats public API. The `taiSeconds` JSON field is still a derived floating-point value limited by f64 precision.
+
 ## [0.1.63] - 2026-12-13
 
 ### Changes

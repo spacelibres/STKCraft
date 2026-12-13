@@ -377,7 +377,7 @@
   {
     "title": "Time system redesign and acceptance",
     "path": "docs/en/time-system-plan.md",
-    "summary": "> 2026-11-10 · In progress. Scenario and orbit initial epochs use integer instants; frames, analytic ephemerides, parts of propagation and rendering still use `TaiSeconds(f64)`. This is not an end-to-"
+    "summary": "> 2026-12-13 · In progress. Scenario, frame, ephemeris, propagation and rendering instants all use integer-nanosecond `Epoch`; `TaiSeconds(f64)` and the legacy floating-point time functions are remove"
   },
   {
     "title": "Fonts and unified format (typography-and-style)",
@@ -692,7 +692,7 @@
   {
     "title": "时间系统重构与验收",
     "path": "docs/time-system-plan.md",
-    "summary": "> 2026-11-10 · 进行中。场景和轨道初值已使用整数历元；坐标、解析星历、部分传播和渲染仍使用 `TaiSeconds(f64)`。这不是全链路精度达标声明。"
+    "summary": "> 2026-12-13 · 进行中。场景、坐标、星历、传播与渲染时刻已全部使用整数纳秒 `Epoch`，`TaiSeconds(f64)` 与旧浮点时间函数已删除；TDB 仍是未验证的单正弦近似。这不是全链路精度达标声明。"
   },
   {
     "title": "字体与统一格式（typography-and-style）",

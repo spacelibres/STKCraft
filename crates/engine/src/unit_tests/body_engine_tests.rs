@@ -222,8 +222,7 @@ fn spk_is_shared_by_object_state_orbit_report_and_access() {
     engine.execute("object.create.facility", &json!({"name":"GS", "lat":lat.to_degrees(), "lon":lon.to_degrees(), "height":0.0})).unwrap();
     let path = std::env::temp_dir().join(format!("stkcraft-state-service-{}.bsp", std::process::id()));
     let mut kernel = synthetic_spk_edge(-42, 399, 7000.0, 0.0, 0.0);
-    let tai = TaiSeconds(engine.require_scenario().unwrap().epoch.tai_seconds_f64());
-    let et = engine.spice_et(Epoch::from_tai_seconds_f64(tai.0).unwrap()).unwrap();
+    let et = engine.spice_et(engine.require_scenario().unwrap().epoch).unwrap();
     // The sample starts only 0.1 s inside coverage; velocity conversion must
     // not require a kernel state before the segment starts.
     push_f64(&mut kernel, 1048, et - 0.1);
@@ -502,8 +501,7 @@ fn bound_pck_gm_drives_elements_independently_of_kernel_load_order_and_survives_
     std::fs::write(&first, "KPL/PCK\n\\begindata\nBODY399_GM = 4000\n").unwrap();
     engine.execute("kernel.load", &fixture_kernel_params((second).as_ref())).unwrap();
     let elapsed = 250.0 * std::f64::consts::PI;
-    let tai = TaiSeconds(epoch + elapsed);
-    let host = engine.resolved_host_state(BodyId::Earth, Epoch::from_tai_seconds_f64(tai.0).unwrap(), 0).unwrap().0;
+    let host = engine.resolved_host_state(BodyId::Earth, Epoch::from_tai_seconds_f64(epoch + elapsed).unwrap(), 0).unwrap().0;
     let state = engine.mission_state(&name, Frame::Icrf, elapsed / 60.0).unwrap();
     let relative = state.position - host.position_km;
     let velocity = state.velocity - host.velocity_km_s;

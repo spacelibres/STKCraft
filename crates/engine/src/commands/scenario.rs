@@ -224,7 +224,7 @@ pub(crate) fn cmd_scenario_load(engine: &mut Engine, params: &Value) -> Result<V
 
 pub(crate) fn imported_time_json(time: Option<&stkcraft_formats::stk_sc::ImportedTime>) -> Value {
     match time {
-        Some(time) => json!({"raw": time.raw, "taiSeconds": time.tai_seconds}),
+        Some(time) => json!({"raw": time.raw, "taiSeconds": time.epoch.map(|epoch| epoch.tai_seconds_f64())}),
         None => Value::Null,
     }
 }
@@ -331,21 +331,38 @@ pub(crate) fn add_imported_object(scenario: &mut Scenario, object: &ImportedObje
     Ok(())
 }
 
+/// Exact (epoch, start, stop) of an imported STK scenario; the epoch never falls after the start.
+pub(crate) fn imported_scenario_times(imported: &stkcraft_formats::stk_sc::ImportedScenario) -> Result<(Epoch, Epoch, Epoch), EngineError> {
+    let resolve = || -> Result<(Epoch, Epoch, Epoch), EngineError> {
+        let start =
+            imported.start.as_ref().and_then(|time| time.epoch).ok_or_else(|| invalid_params("import: scenario start time is not understood"))?;
+        let stop =
+            imported.stop.as_ref().and_then(|time| time.epoch).ok_or_else(|| invalid_params("import: scenario stop time is not understood"))?;
+        if stop <= start {
+            return Err(invalid_params("import: scenario stop time must be after start time"));
+        }
+        let epoch = imported.epoch.as_ref().and_then(|time| time.epoch).unwrap_or(start).min(start);
+        Ok((epoch, start, stop))
+    };
+    let result = resolve();
+    stkcraft_trace::function_result("engine::imported_scenario_times", || match &result {
+        Ok((epoch, start, stop)) => json!({
+            "input": {"time_scale": "UTC", "has_epoch": imported.epoch.is_some()},
+            "output": {"time_scale": "TAI", "epoch_tai": epoch.parts().ok(), "start_tai": start.parts().ok(), "stop_tai": stop.parts().ok()},
+        }),
+        Err(error) => json!({"input": {"time_scale": "UTC", "has_epoch": imported.epoch.is_some()}, "error": error.to_string()}),
+    });
+    result
+}
+
 pub(crate) fn scenario_from_import(report: &ImportReport) -> Result<(Scenario, usize, Vec<String>), EngineError> {
     let imported = report.scenario.as_ref().ok_or_else(|| invalid_params("import: no scenario metadata found"))?;
-    let start =
-        imported.start.as_ref().and_then(|time| time.tai_seconds).ok_or_else(|| invalid_params("import: scenario start time is not understood"))?;
-    let stop =
-        imported.stop.as_ref().and_then(|time| time.tai_seconds).ok_or_else(|| invalid_params("import: scenario stop time is not understood"))?;
-    if !start.is_finite() || !stop.is_finite() || stop <= start {
-        return Err(invalid_params("import: scenario stop time must be after start time"));
-    }
-    let epoch = imported.epoch.as_ref().and_then(|time| time.tai_seconds).unwrap_or(start).min(start);
+    let (epoch, start, stop) = imported_scenario_times(imported)?;
     let name = if stkcraft_scenario::validate_object_name(&imported.name).is_ok() { imported.name.clone() } else { "Imported Scenario".to_string() };
     let mut scenario = Scenario::empty(&name);
-    scenario.epoch = Epoch::from_tai_seconds_f64(epoch)?;
-    scenario.start = Epoch::from_tai_seconds_f64(start)?;
-    scenario.stop = Epoch::from_tai_seconds_f64(stop)?;
+    scenario.epoch = epoch;
+    scenario.start = start;
+    scenario.stop = stop;
     let mut issues = Vec::new();
     for object in &report.objects {
         if !object.importable {

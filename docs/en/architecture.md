@@ -279,7 +279,7 @@ object types.
 
 | Concept | Actual code or design contract | Boundary |
 |---|---|---|
-| Instant | `Epoch(i128)` integer nanoseconds on the TAI timeline since the 2000-01-01T00:00:00 UTC instant; `TimeSpan` for differences | Scenario epochs are exact; residual TaiSeconds numerical paths remain migration work; see time-system-plan |
+| Instant | `Epoch(i128)` integer nanoseconds on the TAI timeline since the 2000-01-01T00:00:00 UTC instant; `TimeSpan` for differences | All instants use `Epoch`; `TaiSeconds` was removed in 0.1.64; numerical boundaries such as TDB remain to be validated; see time-system-plan |
 | Duration/interval | Seconds with declared units; endpoint rules belong to each API/profile | Do not impose one half-open interpretation on all sources; calendar arithmetic uses chrono |
 | Time scales | Internal TAI; derive UTC/GPS/TT/TDB/UT1 using pinned policy/data | Validate code, scale, epoch, accuracy and policy separately |
 | State computation view | f64 ICRF km and km/s with explicit origin/provenance | Retain source representation; transform rates, covariance and metadata as required |

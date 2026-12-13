@@ -1,6 +1,6 @@
 # 时间系统重构与验收
 
-> 2026-11-10 · 进行中。场景和轨道初值已使用整数历元；坐标、解析星历、部分传播和渲染仍使用 `TaiSeconds(f64)`。这不是全链路精度达标声明。
+> 2026-12-13 · 进行中。场景、坐标、星历、传播与渲染时刻已全部使用整数纳秒 `Epoch`，`TaiSeconds(f64)` 与旧浮点时间函数已删除；TDB 仍是未验证的单正弦近似。这不是全链路精度达标声明。
 
 参考 [hifitime 的公开能力说明](https://github.com/spacelibres/hifitime)中对时刻、时间间隔和时标的区分；该仓库是 MPL-2.0，本项目不依赖它，也不复制实现。UTC 和闰秒依据 IERS 公告与 [2026 年 CGPM 第 5 号决议](https://www.bipm.org/en/cgpm-2026/resolution-5)，SPICE ET/TDB 的转换参考 [NAIF 时间规范](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/time.html)。
 
@@ -21,3 +21,4 @@
 
 - 2026-12-13（0.1.60）：frames 坐标转换、场景与渲染时间入口已改为 `Epoch`，TT/UT1 先按整数纳秒求差；解析星历、天体姿态、SPICE 与 HPOP 仍使用 `TaiSeconds`，在 frames 边界转换。
 - 2026-12-13（0.1.63）：解析星历、天体姿态、SPICE 时间边界与 HPOP 积分改为 `Epoch`，TT/TDB 先按整数纳秒相对 J2000.0 求差；`TaiSeconds` 仅剩格式化、mathlib、STK 导入与 `engine_tai`。
+- 2026-12-13（0.1.64）：删除 `TaiSeconds` 与旧 f64 时间函数（UTC/TT/GPS/TDB 互换、`tdb_elapsed_seconds`、`format_time` 系列）及 `engine_tai`；格式化只用 `format_epoch`，STK 导入保存精确 `Epoch`，新增按同一单正弦模型求逆的 `epoch_from_tdb_seconds_since_j2000`。mathlib 的时间公式是公式注册表的独立 f64 参考实现，不是第二套时刻。

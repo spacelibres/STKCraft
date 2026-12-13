@@ -40,7 +40,7 @@ use stkcraft_scenario::{
     body_slug,
 };
 use stkcraft_standards::{Citation, Library, LibraryError};
-use stkcraft_time::{Epoch, TaiSeconds, TimeSpan};
+use stkcraft_time::{Epoch, TimeSpan};
 use thiserror::Error;
 
 const DEFAULT_TRACK_MINUTES: f64 = 60.0;
@@ -1642,11 +1642,6 @@ impl Engine {
         }
         self.analytic_object_state(name, frame, minutes)
     }
-}
-
-/// TAI seconds represented by the engine clock (scenario epoch + minutes).
-pub fn engine_tai(engine: &Engine) -> TaiSeconds {
-    engine.scenario.as_ref().map(|s| TaiSeconds(s.epoch.tai_seconds_f64() + engine.minutes * 60.0)).unwrap_or_default()
 }
 
 const MAX_KERNEL_BYTES: u64 = 4_294_967_296;

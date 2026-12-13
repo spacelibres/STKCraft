@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
+use stkcraft_time::Epoch;
 use thiserror::Error;
 
 pub const MAX_ENTRIES: usize = 10_000;
@@ -96,7 +97,8 @@ impl ImportedKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImportedTime {
     pub raw: String,
-    pub tai_seconds: Option<f64>,
+    /// Exact instant parsed from `raw` as UTC; `None` when the text is not understood.
+    pub epoch: Option<Epoch>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -383,13 +385,25 @@ fn parse_raw_file(text: &str) -> RawFile {
     raw
 }
 
-fn parse_tai(raw: &str) -> Option<f64> {
+/// Parse an STK time string as UTC into an exact epoch. The raw text is untrusted and is never traced.
+fn parse_epoch(raw: &str) -> Option<Epoch> {
+    let parsed = parse_utc(raw).and_then(|utc| Epoch::from_utc(utc).ok());
+    stkcraft_trace::function_result("formats::stk_sc::parse_epoch", || {
+        stkcraft_trace::json!({
+            "input": {"raw_chars": raw.chars().count(), "time_scale": "UTC"},
+            "output": {"parsed": parsed.is_some(), "epoch_tai": parsed.and_then(|epoch| epoch.parts().ok())},
+        })
+    });
+    parsed
+}
+
+fn parse_utc(raw: &str) -> Option<DateTime<Utc>> {
     let trimmed = raw.trim().trim_matches('"').trim_matches('\'').trim();
     if trimmed.is_empty() {
         return None;
     }
     if let Ok(parsed) = DateTime::parse_from_rfc3339(trimmed) {
-        return stkcraft_time::tai_from_utc(parsed.with_timezone(&Utc)).ok().map(|time| time.0);
+        return Some(parsed.with_timezone(&Utc));
     }
     let cleaned = trimmed.trim_end_matches('Z').trim();
     for format in [
@@ -406,7 +420,7 @@ fn parse_tai(raw: &str) -> Option<f64> {
         "%d %B %Y %H:%M:%S",
     ] {
         if let Ok(naive) = NaiveDateTime::parse_from_str(cleaned, format) {
-            return stkcraft_time::tai_from_utc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)).ok().map(|time| time.0);
+            return Some(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc));
         }
     }
     None
@@ -414,8 +428,8 @@ fn parse_tai(raw: &str) -> Option<f64> {
 
 fn imported_time(raw: &str) -> ImportedTime {
     let value = raw.trim().to_string();
-    let tai_seconds = parse_tai(&value);
-    ImportedTime { raw: value, tai_seconds }
+    let epoch = parse_epoch(&value);
+    ImportedTime { raw: value, epoch }
 }
 
 fn property(raw: &RawFile, names: &[&str]) -> Option<String> {
@@ -556,8 +570,8 @@ fn grade(report: &ImportReport) -> Fidelity {
     let Some(scenario) = report.scenario.as_ref() else {
         return Fidelity::D;
     };
-    let has_time = scenario.start.as_ref().is_some_and(|time| time.tai_seconds.is_some())
-        && scenario.stop.as_ref().is_some_and(|time| time.tai_seconds.is_some());
+    let has_time =
+        scenario.start.as_ref().is_some_and(|time| time.epoch.is_some()) && scenario.stop.as_ref().is_some_and(|time| time.epoch.is_some());
     if !has_time {
         return Fidelity::C;
     }
@@ -789,6 +803,18 @@ mod tests {
     }
 
     #[test]
+    fn imported_times_keep_exact_nanoseconds_and_reject_invalid_utc() {
+        let expected = Epoch::from_utc(DateTime::parse_from_rfc3339("2026-01-01T00:00:00.000000037Z").unwrap().with_timezone(&Utc)).unwrap();
+        assert_eq!(imported_time("\"2026-01-01T00:00:00.000000037Z\"").epoch, Some(expected));
+        assert_eq!(imported_time("2026-01-01 00:00:00.000000037").epoch, Some(expected));
+        let leap = imported_time("2016-12-31T23:59:60.5Z").epoch.unwrap();
+        assert_eq!(leap.to_utc().unwrap().timestamp_subsec_nanos(), 1_500_000_000);
+        for bad in ["", "not a date", "2027-12-31T23:59:60Z", "1971-06-01T00:00:00Z"] {
+            assert!(imported_time(bad).epoch.is_none(), "{bad}");
+        }
+    }
+
+    #[test]
     fn clean_fixture_is_fidelity_a_and_extracts_tree() {
         let dir = clean_fixture("clean");
         let report = scan_sc_dir(&dir).unwrap();
@@ -796,8 +822,8 @@ mod tests {
         assert_eq!(report.main_file.as_deref(), Some("Demo.sc"));
         let scenario = report.scenario.as_ref().unwrap();
         assert_eq!(scenario.name, "Demo");
-        assert!(scenario.start.as_ref().unwrap().tai_seconds.is_some());
-        assert!(scenario.stop.as_ref().unwrap().tai_seconds.is_some());
+        assert!(scenario.start.as_ref().unwrap().epoch.is_some());
+        assert!(scenario.stop.as_ref().unwrap().epoch.is_some());
         assert_eq!(report.objects.len(), 3);
         let satellite = report.objects.iter().find(|object| object.name == "Sat1").unwrap();
         assert_eq!(satellite.kind, ImportedKind::Satellite);
@@ -854,7 +880,7 @@ mod tests {
         write(&dir, "Sat1.sat", &format!("stk.v.13.0\nBEGIN Satellite\n Name \"Sat1\"\n TLE1 \"{TLE1}\"\n TLE2 \"{TLE2}\"\nEND Satellite\n"));
         let report = scan_sc_dir(&dir).unwrap();
         assert_eq!(report.scenario.as_ref().unwrap().name, "IsoDemo");
-        assert!(report.scenario.as_ref().unwrap().start.as_ref().unwrap().tai_seconds.is_some());
+        assert!(report.scenario.as_ref().unwrap().start.as_ref().unwrap().epoch.is_some());
         assert!(report.unknown_items.iter().any(|item| item.kind == "extraScenarioFile"));
         assert_eq!(report.fidelity, Fidelity::B);
         let _ = fs::remove_dir_all(dir);

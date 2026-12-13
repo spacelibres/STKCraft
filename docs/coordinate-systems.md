@@ -6,7 +6,7 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 ## Conventions
 
 - Internal positions are ICRF, kilometres; velocities are km/s.
-- Internal time is TAI seconds (`stkcraft_time::TaiSeconds`).
+- Internal time is an exact `stkcraft_time::Epoch`: integer TAI nanoseconds since the 2000-01-01T00:00:00 UTC instant.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

@@ -381,9 +381,9 @@ mod tests {
         let mut engine = crate::Engine::new();
         engine.execute("scenario.sample", &Value::Null).unwrap();
         let before = engine.scene_revision().unwrap();
-        let epoch = crate::engine_tai(&engine).0;
+        let epoch = engine.require_scenario().unwrap().epoch;
         engine.execute("scenario.sample", &Value::Null).unwrap();
-        assert_eq!(crate::engine_tai(&engine).0, epoch);
+        assert_eq!(engine.require_scenario().unwrap().epoch, epoch);
         assert_ne!(engine.scene_revision().unwrap(), before);
     }
 

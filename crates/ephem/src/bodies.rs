@@ -548,7 +548,7 @@ mod tests {
     #[test]
     fn mars_prime_meridian_uses_j2000_tdb_as_its_reference_epoch() {
         // NAIF PCK convention: W=W0+rate*d with d in TDB days since J2000.
-        let tai = Epoch::from_tai_seconds_f64(stkcraft_time::tai_from_tdb(stkcraft_time::TaiSeconds(43_200.0 - 32.0)).unwrap().0).unwrap();
+        let tai = stkcraft_time::epoch_from_tdb_seconds_since_j2000(0.0).unwrap();
         let actual = body_fixed_rotation(BodyId::Mars, tai).unwrap();
         let expected = Mat3::rot_z((90.0_f64 + 317.269).to_radians())
             .mul_mat(Mat3::rot_x((90.0_f64 - 54.432).to_radians()))

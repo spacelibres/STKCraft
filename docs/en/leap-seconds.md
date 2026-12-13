@@ -40,7 +40,7 @@ knowledge-pack and AI citations are in [knowledge-and-skills.md](../knowledge-an
 
 ## Time-scale relationships
 
-Current scenario instants use `Epoch(i128)` integer nanoseconds on the TAI timeline and intervals use `TimeSpan`. The reference instant remains `2000-01-01T00:00:00 UTC` (`00:00:32 TAI`), not J2000 TT/TDB or TAI midnight. Some numerical paths still retain `TaiSeconds(f64)`; this is migration debt, not a second authoritative clock. See [current time plan](time-system-plan.md). Owner-specified leap-second policy below is unchanged.
+Current scenario instants use `Epoch(i128)` integer nanoseconds on the TAI timeline and intervals use `TimeSpan`. The reference instant remains `2000-01-01T00:00:00 UTC` (`00:00:32 TAI`), not J2000 TT/TDB or TAI midnight. The legacy `TaiSeconds(f64)` was removed in 0.1.64; there is no second clock. See [current time plan](time-system-plan.md). Owner-specified leap-second policy below is unchanged.
 
 | Scale | Defining relationship | Leap-second semantics | Use |
 |---|---|---|---|

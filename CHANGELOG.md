@@ -4,6 +4,26 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.64] - 2026-12-13
+
+### Changes
+
+- 删除 `time::TaiSeconds(f64)` 及全部旧浮点时间函数：`tai_from_utc`/`utc_from_tai`、TT/GPS/TDB 互换（`tt_from_tai`、`tdb_from_tai`、`tai_from_tdb` 等）、`tdb_rate_from_tai`、`tdb_elapsed_seconds`、`format_time`/`format_utc`/`format_iso8601`/`format_utcg`/`format_julian_date`/`format_mjd`、`minutes_to_seconds`、`gps_epoch_tai` 与 `GPS_EPOCH_TAI_SECONDS`；ephem 删除只剩测试使用的 `J2000_TDB_OFFSET_SECONDS`，engine 删除 `engine_tai`。时刻只剩整数纳秒 `Epoch`，格式化只用 `format_epoch`（ISO 8601/UTCG 输出 9 位小数）。
+- `time` 新增 `epoch_from_tdb_seconds_since_j2000`：按同一单正弦模型由 TDB 秒（SPICE ET）求 `Epoch`，非有限值或越界返回错误。
+- STK `.sc` 导入的 `ImportedTime` 改存精确 `Epoch`（字段 `tai_seconds: Option<f64>` 改为 `epoch: Option<Epoch>`），`parse_epoch` 由 UTC 直接转 `Epoch`；engine 的 `scenario.import.sc` 直接使用这些历元，不再经浮点往返。响应中的 `taiSeconds` 仍输出，由精确历元派生。
+- 新增 DEBUG 跟踪：`time::epoch_from_tdb_seconds_since_j2000`、`formats::stk_sc::parse_epoch`（只记录原文字符数，不记录原文）与 `engine::imported_scenario_times`。formats 新增依赖 `stkcraft-trace`（L0）。
+
+### Validation
+
+- time 测试改用 `Epoch` 重写：2016-12-31 闰秒、1971 年拒绝、2027-05-19/20/21 冻结边界、GPS 历元（GPS 读数恰为 −7300 天）、TT/GPS 读数、格式化、TDB 模型向量（速率与 180 天 TDB 间隔，含 NAIF 示例）、TDB 正逆往返（1 µs 内）、J2000.0 TT 处的 TDB 读数，以及逆函数成功与失败两条跟踪记录。formats 新增导入时间保留 37 ns、闰秒与无效 UTC 的测试；engine 新增导入后场景起止精确到纳秒、起止颠倒时报错且场景不变的测试。
+- 变异检查：把逆函数迭代中的减号改为加号，TDB 往返与 ET=0 测试失败；恢复后通过。
+- time、formats、ephem、engine 的 `cargo test` 通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。之后把 ADR 0002（中英）里的“内部 TaiSeconds”改为 `Epoch`，并重新运行了知识包生成、文档与变更记录检查。
+
+### Limitations
+
+- TDB 仍是未经独立验证的单正弦近似。mathlib 的 `formulas/time.rs` 是公式注册表的独立 f64 参考实现，本次未改动。删除的公开函数没有兼容回退，外部调用方须改用 `Epoch` API；`ImportedTime` 字段改名属于 formats 公开 API 变化。`taiSeconds` JSON 字段仍是浮点派生值，精度受 f64 限制。
+
 ## [0.1.63] - 2026-12-13
 
 ### Changes

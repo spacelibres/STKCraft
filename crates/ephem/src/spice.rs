@@ -83,10 +83,6 @@ pub const MAX_GRAPH_DEPTH: usize = 8;
 /// Bound memory and graph traversal for hostile kernels with many distinct targets.
 const MAX_GRAPH_TARGETS: usize = 100_000;
 const MAX_GRAPH_VISITS: usize = 4096;
-/// Seconds from the epoch origin to the SPICE J2000 TDB epoch on a TDB reading (legacy f64 helpers).
-// TDB readings share the TAI timeline's epoch at 2000-01-01 00:00 UTC,
-// when the corresponding TAI clock read 00:00:32.
-pub const J2000_TDB_OFFSET_SECONDS: f64 = 43_200.0 - 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpkSegment {
@@ -2364,7 +2360,7 @@ mod tests {
     #[test]
     fn spk_body_state_uses_ssb_and_tdb_epoch() {
         let spk = Spk::parse(build_spk_graph(&[(399, 0, 1.0, 2.0, 3.0)])).unwrap();
-        let tai = Epoch::from_tai_seconds_f64(stkcraft_time::tai_from_tdb(stkcraft_time::TaiSeconds(J2000_TDB_OFFSET_SECONDS)).unwrap().0).unwrap();
+        let tai = stkcraft_time::epoch_from_tdb_seconds_since_j2000(0.0).unwrap();
         let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, tai).unwrap();
         assert_eq!(state.origin, Origin::Ssb);
         let expected = stkcraft_frames::transform(Frame::J2000, Frame::Icrf, Vec3::new(1.0, 2.0, 3.0), tai, &Eop::default()).unwrap();
@@ -2475,7 +2471,7 @@ mod tests {
         let earth_ssb = set.body_state(BodyId::Earth, Origin::Ssb, tai).unwrap();
         let au = earth_ssb.position_icrf_km.norm() / 149_597_870.7;
         assert!((0.97..1.03).contains(&au), "Earth-SSB distance = {au} AU");
-        let et = stkcraft_time::tdb_from_tai(stkcraft_time::TaiSeconds(tai.tai_seconds_f64())).unwrap().0 - J2000_TDB_OFFSET_SECONDS;
+        let et = stkcraft_time::tdb_seconds_since_j2000(tai);
         let jupiter_ssb = set.state_between(599, 0, et).or_else(|_| set.state_between(5, 0, et)).unwrap();
         assert!(jupiter_ssb.position_km.norm() > 3.0 * 149_597_870.7);
     }

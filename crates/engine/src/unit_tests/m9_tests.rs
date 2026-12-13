@@ -132,3 +132,30 @@ fn degraded_fixture_reports_unknowns_and_imports_what_it_can() {
     );
     let _ = fs::remove_dir_all(dir);
 }
+
+fn timed_fixture(label: &str, begin: &str, end: &str) -> PathBuf {
+    let dir = fixture(label);
+    write(&dir, "Timed.sc", &format!("stk.v.12.0\nBEGIN Scenario\n Name \"Timed\"\n BeginTime \"{begin}\"\n EndTime \"{end}\"\nEND Scenario\n"));
+    write(&dir, "Gs.fac", "stk.v.12.0\nBEGIN Facility\n Name \"Gs\"\n Latitude 10.0\n Longitude 20.0\n Height 0.2\nEND Facility\n");
+    dir
+}
+
+#[test]
+fn import_keeps_exact_nanosecond_times_and_rejects_reversed_times() {
+    let dir = timed_fixture("exact", "2026-01-01T00:00:00.000000037Z", "2026-01-01T01:00:00.000000001Z");
+    let mut engine = Engine::new();
+    engine.execute("scenario.import.sc", &json!({"path": dir.display().to_string(), "import": true})).unwrap();
+    // 2026-01-01T00:00:00 UTC is 820540800 UTC seconds after the epoch origin, with TAI-UTC = 37 s (32 s at the origin).
+    let start = Epoch::from_tai_seconds_decimal("820540805.000000037").unwrap();
+    let scenario = engine.require_scenario().unwrap();
+    assert_eq!(scenario.start, start);
+    assert_eq!(scenario.epoch, start);
+    assert_eq!(scenario.stop.duration_since(start).unwrap().as_nanoseconds(), 3_599_999_999_964);
+    let _ = fs::remove_dir_all(dir);
+
+    let reversed = timed_fixture("reversed", "2026-01-01T01:00:00Z", "2026-01-01T00:00:00Z");
+    let error = engine.execute("scenario.import.sc", &json!({"path": reversed.display().to_string(), "import": true})).unwrap_err();
+    assert!(error.to_string().contains("stop time must be after start time"), "{error}");
+    assert_eq!(engine.require_scenario().unwrap().start, start, "a failed import leaves the scenario unchanged");
+    let _ = fs::remove_dir_all(reversed);
+}

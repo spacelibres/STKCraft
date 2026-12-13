@@ -46,7 +46,7 @@
 
 - **格式范围（V0.1.0）。** SPK Type 2/3（Chebyshev）、Type 9/13（Lagrange/Hermite，13 为可不等间隔 Hermite）、BPC 与文本 PCK、FK、LSK、CK、meta-kernel。DSK 不做（V1.0 前评估）；IK/EK 不计划。所有格式依据 NAIF 公开文档（含 SPK/BPC/PCK/FK/LSK 的 required reading）实现，不读 CSPICE 或 ANISE 的源码。
 - **只读数据源。** 内核加载后形成不可变的 KernelSet，可被多个计算共享；解析器校验 DAF 头、字节序、记录大小、段类型与时间覆盖，任何不一致返回可定位错误。使用安全文件读取与有界缓存，不用 `mmap`（需要 `unsafe`），不链接 C 库。
-- **输出内部表示。** 按内核类型解释时标与框架。SPK 历元使用 J2000 起算的 TDB 秒，CK 时间需要 SCLK；经固定 time/frame 上下文转换到计算视图并保留来源。内部 TaiSeconds 有独立的已声明零点，LSK 是时间转换输入，不是所有内核时间标签的通用解析器；政策冲突明确报告。
+- **输出内部表示。** 按内核类型解释时标与框架。SPK 历元使用 J2000 起算的 TDB 秒，CK 时间需要 SCLK；经固定 time/frame 上下文转换到计算视图并保留来源。内部时刻 `Epoch`（整数纳秒 TAI）有独立的已声明零点，LSK 是时间转换输入，不是所有内核时间标签的通用解析器；政策冲突明确报告。
 - **数据管理。** NAIF 是选定正式自然星历/几何的数据基础；计算前准备所需固定基础/任务资源，覆盖不足明确报告，不静默替换为解析星历。原件外部只读保存；先使用本地原件/整件缓存，精细分块按测量需求演进。本段不授予整库再分发许可，来源限制与发布审批仍分别核对。
 - **一致性目标。** 与 CSPICE 的 owner-run 黑盒对照位置差 < 1e-6 km（target, unverified）；与源内核的插值误差写进结果元数据；加载与查询基准见 [hardware-parity.md](../hardware-parity.md)（1 GB SPK 加载 < 2 s、单核 100 万查询/s 为 target）。
 

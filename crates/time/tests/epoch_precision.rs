@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use chrono::{DateTime, TimeZone, Utc};
-use stkcraft_time::{ClockReading, ClockScale, Epoch, EpochParts, TimeFormat, TimeSpan, format_epoch, format_time, tai_from_utc};
+use stkcraft_time::{ClockReading, ClockScale, Epoch, EpochParts, TimeFormat, TimeSpan, format_epoch};
 
 fn utc(text: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc)
@@ -101,11 +101,11 @@ fn decimal_input_preserves_nanoseconds_without_float_rounding() {
 
 #[test]
 fn utc_julian_formats_do_not_alias_a_leap_second_to_next_midnight() {
-    let leap = tai_from_utc(utc("2016-12-31T23:59:60Z")).unwrap();
+    let leap = Epoch::from_utc(utc("2016-12-31T23:59:60Z")).unwrap();
     for format in [TimeFormat::JulianDate, TimeFormat::Mjd] {
-        assert!(format_time(leap, format).is_err());
+        assert!(format_epoch(leap, format).is_err());
     }
-    let after = tai_from_utc(utc("2017-01-01T00:00:00Z")).unwrap();
-    assert!(format_time(after, TimeFormat::JulianDate).is_ok());
-    assert!(format_time(after, TimeFormat::Mjd).is_ok());
+    let after = Epoch::from_utc(utc("2017-01-01T00:00:00Z")).unwrap();
+    assert_eq!(format_epoch(after, TimeFormat::JulianDate).unwrap(), "2457754.500000000");
+    assert_eq!(format_epoch(after, TimeFormat::Mjd).unwrap(), "57754.000000000");
 }
