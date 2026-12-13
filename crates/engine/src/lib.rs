@@ -321,6 +321,11 @@ impl MissionSnapshot<'_> {
         self.engine.mission_state_with_gm(name, frame, minutes, &self.gm)
     }
 
+    /// Body-fixed state relative to the object's dynamical owner, from this snapshot's GM.
+    pub fn mission_state_body_fixed(&self, name: &str, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        self.engine.mission_state_body_fixed_with_gm(name, minutes, &self.gm)
+    }
+
     pub fn mission_host_position(&self, body: BodyId, minutes: f64) -> Result<stkcraft_math::Vec3, ScenarioError> {
         self.engine.mission_host_position(body, minutes)
     }
@@ -1703,6 +1708,103 @@ impl Engine {
         self.mission_snapshot().mission_state(name, frame, minutes)
     }
 
+    /// Body-fixed state relative to the object's dynamical owner through the mission service.
+    pub fn mission_state_body_fixed(&self, name: &str, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        self.mission_snapshot().mission_state_body_fixed(name, minutes)
+    }
+
+    /// DEBUG contract `engine::mission_state_body_fixed`: object kind, minutes and time scale in;
+    /// owner NAIF id, body-fixed position and velocity in km, or an error class out. Object
+    /// names are never recorded. `body_fixed_position_with_gm` is covered at this boundary.
+    fn mission_state_body_fixed_with_gm(
+        &self,
+        name: &str,
+        minutes: f64,
+        gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
+    ) -> Result<ObjectState, ScenarioError> {
+        let result = self.mission_state_body_fixed_untraced(name, minutes, gm);
+        stkcraft_trace::function_result("engine::mission_state_body_fixed", || {
+            let kind = self.scenario.as_ref().and_then(|scenario| scenario.object(name)).map(|object| match object {
+                ObjectRef::Satellite(_) => "satellite",
+                ObjectRef::Facility(_) => "facility",
+                ObjectRef::Target(_) => "target",
+                ObjectRef::Sensor(_) => "sensor",
+            });
+            let input = json!({"object_kind": kind, "minutes": minutes, "time_scale": "TAI"});
+            match &result {
+                Ok(state) => json!({"input": input, "output": {"owner_naif_id": state.parent_body.naif_id(), "frame": "bodyfixed", "units": "km",
+                    "position_km": [state.position.x, state.position.y, state.position.z],
+                    "velocity_km_s": [state.velocity.x, state.velocity.y, state.velocity.z]}}),
+                Err(error) => json!({"input": input, "error_class": scenario_error_class(error)}),
+            }
+        });
+        result
+    }
+
+    fn mission_state_body_fixed_untraced(
+        &self,
+        name: &str,
+        minutes: f64,
+        gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
+    ) -> Result<ObjectState, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        if !minutes.is_finite() {
+            return Err(ScenarioError::InvalidValue("time is not finite".into()));
+        }
+        // Surface objects are fixed in their body: one conversion from stored coordinates,
+        // independent of how the host's inertial state is sourced.
+        if let Some((body, position)) = scenario.surface_body_fixed(name)? {
+            if body != BodyId::Earth {
+                // Guard: coordinates are only labelled body-fixed when the body has a rotation
+                // model; without one (e.g. Titan, Phobos) there is no such frame to report in.
+                let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+                stkcraft_scenario::BodyFrame::body_fixed(body)
+                    .transform_from_icrf(position, tai)
+                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?;
+            }
+            return Ok(ObjectState { position, velocity: stkcraft_math::Vec3::ZERO, frame: Frame::Fixed, parent_body: body });
+        }
+        let dt_minutes = 0.5 / 60.0;
+        let (position, owner) = self.body_fixed_position_with_gm(name, minutes, gm)?;
+        let (before, _) = self.body_fixed_position_with_gm(name, minutes - dt_minutes, gm)?;
+        let (after, _) = self.body_fixed_position_with_gm(name, minutes + dt_minutes, gm)?;
+        // Central difference over 1 s, as for every other mission velocity.
+        Ok(ObjectState { position, velocity: after - before, frame: Frame::Fixed, parent_body: owner })
+    }
+
+    /// The ICRF mission state minus the host state it was built from, rotated once into the owner's frame.
+    fn body_fixed_position_with_gm(
+        &self,
+        name: &str,
+        minutes: f64,
+        gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
+    ) -> Result<(stkcraft_math::Vec3, BodyId), ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let state = self.mission_state_with_gm(name, Frame::Icrf, minutes, gm)?;
+        let owner = state.parent_body;
+        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+        let satellite = match scenario.object(name) {
+            Some(ObjectRef::Satellite(satellite)) => Some(satellite),
+            Some(ObjectRef::Sensor(sensor)) => scenario.satellite(&sensor.parent).ok(),
+            _ => None,
+        };
+        let host = if satellite.is_some_and(|satellite| matches!(satellite.orbit_source, OrbitSource::Elements(_))) {
+            self.element_host_state(owner, tai)?.0
+        } else {
+            self.resolved_host_state(owner, tai, 0)?.0
+        };
+        let relative = state.position - host.position_km;
+        let position = if owner == BodyId::Earth {
+            let eop = scenario.eop.clone().unwrap_or_default();
+            stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, relative, tai, &eop)?
+        } else {
+            stkcraft_scenario::BodyFrame::body_fixed(owner)
+                .transform_from_icrf(relative, tai)
+                .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?
+        };
+        Ok((position, owner))
+    }
+
     /// Interactive rendering is fail-closed until external PCK verification is asynchronous.
     pub fn interactive_mission_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
         if let Some(scenario) = &self.scenario {
@@ -1775,6 +1877,18 @@ impl Engine {
             ));
         }
         self.analytic_object_state(name, frame, minutes)
+    }
+}
+
+/// Error class for traces: scenario errors may carry object names, which are never recorded.
+fn scenario_error_class(error: &ScenarioError) -> &'static str {
+    match error {
+        ScenarioError::UnknownObject(_) => "unknown_object",
+        ScenarioError::InvalidParent(_) => "invalid_parent",
+        ScenarioError::NoState(_) => "no_state",
+        ScenarioError::Time(_) => "time",
+        ScenarioError::Frames(_) => "frames",
+        _ => "invalid_value",
     }
 }
 
@@ -2354,3 +2468,7 @@ mod scene_revision_tests;
 #[cfg(test)]
 #[path = "unit_tests/owner_chain_tests.rs"]
 mod owner_chain_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/body_fixed_state_tests.rs"]
+mod body_fixed_state_tests;

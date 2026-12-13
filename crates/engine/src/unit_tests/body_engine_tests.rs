@@ -170,7 +170,7 @@ fn synthetic_spk_earth_ssb() -> Vec<u8> {
 }
 
 /// Synthetic SPK type 9 edge target->center with broad coverage at the sample epoch.
-fn synthetic_spk_edge(target: i32, center: i32, x: f64, y: f64, z: f64) -> Vec<u8> {
+pub(crate) fn synthetic_spk_edge(target: i32, center: i32, x: f64, y: f64, z: f64) -> Vec<u8> {
     let mut bytes = vec![0u8; 1024 * 9];
     bytes[0..8].copy_from_slice(b"DAF/SPK ");
     push_i32(&mut bytes, 8, 2);

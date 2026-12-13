@@ -40,6 +40,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   航天器，在每个数值入口（`resolved_host_state`、`mission_host_position`、场景天体位置、`object.state` 的全局、相对与
   SSB 结果）上与手工求和、并用手写帧偏差旋转的合成 SPK 边比较。链断开时报错，从不回退到解析星历。卫星属主的开普勒根数
   与内核宿主上的地面对象仍被明确拒绝。
+- `object.state` 的 body-fixed 结果经任务状态服务（`MissionSnapshot`）求得。设施、目标及其上的传感器直接由存储的经纬高
+  一次换算（地球用 WGS84，其他天体用参考椭球），速度为零，与宿主惯性状态的来源无关；没有自转模型的天体（如 Titan、
+  Phobos）明确拒绝。卫星及其上的传感器取 ICRF 任务状态（同一已校验 GM 与同样的拒绝规则），减去构成它的宿主状态后
+  旋转一次：地球用场景 EOP 转到 ITRF，其他天体用 IAU 自转模型；速度为 1 s TAI 中心差分。SPK 卫星仍被拒绝。
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

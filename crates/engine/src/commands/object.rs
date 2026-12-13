@@ -448,8 +448,8 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
         if satellite.is_some_and(|satellite| satellite.orbit_source.spk_target().is_some()) {
             return Err(invalid_params("SPK satellites support only the ICRF frame"));
         }
-        let state = scenario.object_state_body_fixed(name, minutes)?;
-        return Ok(json!({
+        let state = mission.mission_state_body_fixed(name, minutes)?;
+        let mut result = json!({
             "name": name,
             "frame": "bodyfixed",
             "body": body_slug(state.parent_body),
@@ -466,7 +466,19 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
             "vz": unit.from_km(state.velocity.z),
             "unit": unit.symbol(),
             "velocityUnit": format!("{}/s", unit.symbol()),
-        }));
+        });
+        let surface = match scenario.object(name) {
+            Some(ObjectRef::Facility(_) | ObjectRef::Target(_)) => true,
+            Some(ObjectRef::Sensor(sensor)) => matches!(scenario.object(&sensor.parent), Some(ObjectRef::Facility(_))),
+            _ => false,
+        };
+        if surface {
+            result["positionModel"] = json!("stored surface coordinates");
+        } else {
+            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+            state_provenance(engine, &mission, element_owner, state.parent_body, tai, &mut result)?;
+        }
+        return Ok(result);
     }
     let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
 
@@ -516,6 +528,20 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
         "velocityUnit": format!("{}/s", unit.symbol()),
         "velocityTimeScale": "TAI",
     });
+    state_provenance(engine, &mission, element_owner, state.parent_body, tai, &mut result)?;
+    Ok(result)
+}
+
+/// Source labels shared by the ICRF and body-fixed `object.state` branches; traced at the
+/// `engine::cmd_object_state` boundary.
+fn state_provenance(
+    engine: &Engine,
+    mission: &crate::MissionSnapshot<'_>,
+    element_owner: Option<&Satellite>,
+    parent_body: BodyId,
+    tai: Epoch,
+    result: &mut Value,
+) -> Result<(), EngineError> {
     if let Some(satellite) = element_owner
         && let Some(binding) = mission.orbit_gm_bindings().get(&satellite.name)
     {
@@ -523,13 +549,13 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
         let (_, host_source) = engine.element_host_state(satellite.body, tai)?;
         result["orbitModel"] = json!({"type":"two-body","perturbations":"none","elementEpochTai":satellite.orbit_source.elements().and_then(|v| v.epoch_tai.parts().ok()),"dynamicalConvention":binding.dynamical_convention,"timeConversionModel":if binding.dynamical_convention == DynamicalConvention::BarycentricTdbScaled { "TDB-scaled elements unavailable" } else { "TT-TAI fixed offset" },"hostStateSource":host_source});
     } else {
-        let (_, source) = engine.resolved_host_state(state.parent_body, tai, 0)?;
+        let (_, source) = engine.resolved_host_state(parent_body, tai, 0)?;
         result["parentSource"] = json!(source);
         if source == "analytic" {
             result["parentAccuracy"] = json!("unverified");
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 pub(crate) fn cmd_object_subpoint(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {

@@ -43,6 +43,13 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   results of `object.state`) with synthetic SPK edges summed by hand and rotated with a hand-written frame bias. A
   broken chain is an error, never an analytic fallback. Keplerian elements owned by a moon and surface objects on a
   kernel-described host remain explicitly refused.
+- Body-fixed `object.state` results come from the mission state service (`MissionSnapshot`). Facilities, targets and
+  sensors on them are converted once from their stored latitude, longitude and height (WGS84 for Earth, the reference
+  ellipsoid elsewhere), with zero velocity, independently of how the host's inertial state is sourced; bodies with no
+  rotation model (such as Titan and Phobos) are refused. Satellites and sensors on them take the ICRF mission state
+  (the same verified GM and refusals), subtract the host state it was built from and rotate once: to ITRF with the
+  scenario EOP for Earth, with the IAU rotation model elsewhere; velocity is a 1 s TAI central difference. SPK
+  satellites remain refused.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

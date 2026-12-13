@@ -4,6 +4,30 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.74] - 2026-12-13
+
+### Changes
+
+- Plan stage P1b (same object/TAI/frame/origin gives the same input across entry points): the body-fixed branch of `object.state` called `Scenario::object_state_body_fixed` directly and bypassed the mission state service: it added and then subtracted an analytic host position, ignored kernel hosts, verified GM bindings and the 0.1.70 no-fallback rules, and had no trace. It now goes through the new `MissionSnapshot::mission_state_body_fixed` / `Engine::mission_state_body_fixed`, sharing one snapshot with the ICRF branch.
+- Surface objects (facilities, targets and sensors on facilities) are converted once from their stored latitude, longitude and height by the new `Scenario::surface_body_fixed`: the WGS84 geodetic formula for Earth, the reference ellipsoid elsewhere, with zero velocity. The result does not depend on how the host's inertial state is sourced, so with a kernel-described Mars host the ICRF result stays refused while the body-fixed result is available and unchanged. Bodies with no rotation model (such as Titan) stay refused.
+- Satellites and sensors on them: the ICRF mission state (the same GM snapshot and refusals), minus the host state it was built from (`element_host_state` for element satellites, `resolved_host_state` otherwise), rotated once: to ITRF with the scenario EOP for Earth, with the IAU rotation model elsewhere; velocity remains a 1 s TAI central difference. SPK satellites stay refused.
+- Behaviour changes: Earth TLE results are unchanged within 1e-9 km; surface positions are unchanged within about 1e-9 km and their velocity becomes exactly zero instead of round-trip rounding noise; Earth element satellites with a verified `geocentricTtScaled` GM bound, previously always refused in body-fixed, are now available and report `gmSource`. Surface results gain `positionModel`; satellite results gain `parentSource`/`parentAccuracy` or `gmSource`/`orbitModel`, as in the ICRF branch.
+- New DEBUG traces `engine::mission_state_body_fixed` (object kind, minutes, time scale; owner NAIF id, body-fixed position and velocity, or an error class) and `Scenario::surface_body_fixed` (owner and position, or an error class); neither records object names, and errors are recorded by class only. The `object.state` provenance fields moved into a shared helper.
+
+### Validation
+
+- 6 new engine tests: with a non-default EOP, an Earth TLE satellite's body-fixed state equals its ICRF `object.state` rotated independently to ITRF, the `itrf` result and the old scenario route (1e-9 km); an Earth facility equals the WGS84 formula written out in the test, a Mars facility the reference-ellipsoid formula written out in the test, a sensor its facility, all with zero velocity; with a Mars SPK loaded the ICRF result is refused and the body-fixed result is unchanged; a Titan facility is refused; an Earth element satellite with a verified GM has a body-fixed state equal to its ICRF state rotated to ITRF, where the old route failed; a Mars element satellite is refused for the same reason in ICRF and body-fixed, an SPK satellite is refused, and the trace has success and failure records with no object names.
+- Mutation check (8 mutations, each making the new tests fail; they pass after restoring, with nothing left in the source): the command calling the scenario route again; Earth rotation ignoring the scenario EOP; no rotation; a wrong velocity scale; a sphere instead of the reference ellipsoid; a non-zero surface velocity; no rotation-model gate; the snapshot GM dropped.
+- Only Earth-owned satellites can produce a state today, so skipping the host subtraction or using the analytic host are not observable in tests and were not counted.
+- engine (154 tests, 5 ignored), scenario (61), automation, CLI and ui-egui (101, 1 ignored) tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Other routes that still bypass the mission state service are left for later P1b iterations: `object.subpoint`; facility/target latitude and longitude in access; per-row host re-evaluation in the orbit report; the GUI report PNG export using `interactive_mission_state` with an empty GM map; the silent analytic fallback for scene bodies in render; `universe_scene_options` with an empty GM map.
+- Element satellites are still refused in the `ecef`/`itrf` frames, inconsistently with body-fixed; aligning them is a separate iteration. Body-fixed SPK states wait for coordinate-scale-aware provenance. IAU rotation accuracy is unmeasured (`unverified`).
+- P1a leftovers: the owner defaults to Earth when no body is given; `body.set` accepts 3 of the 32 bodies the UI offers; `render::CentralBody` keeps its own string tables.
+
 ## [0.1.73] - 2026-12-13
 
 ### Changes

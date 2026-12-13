@@ -4,6 +4,30 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.74] - 2026-12-13
+
+### Changes
+
+- 计划阶段 P1b（同一对象/TAI/frame/origin 跨入口输入相同）：`object.state` 的 body-fixed 分支此前直接调用 `Scenario::object_state_body_fixed`，绕过任务状态服务：它用解析星历的宿主位置先加后减，不看内核宿主、已校验 GM 绑定或 0.1.70 的无回退规则，也没有跟踪。现在改由新的 `MissionSnapshot::mission_state_body_fixed` / `Engine::mission_state_body_fixed` 求得，与 ICRF 分支共用同一快照。
+- 地面对象（设施、目标及设施上的传感器）由新增的 `Scenario::surface_body_fixed` 从存储的经纬高一次换算：地球用 WGS84 大地坐标公式，其他天体用参考椭球；速度为零。结果与宿主惯性状态的来源无关，因此内核描述的火星宿主下 ICRF 结果仍被拒绝、body-fixed 结果可用且数值不变。没有自转模型的天体（如 Titan）仍明确拒绝。
+- 卫星及其上的传感器：取 ICRF 任务状态（同一 GM 快照与拒绝规则），减去构成它的宿主状态（根数卫星用 `element_host_state`，其余用 `resolved_host_state`），再旋转一次：地球用场景 EOP 转到 ITRF，其他天体用 IAU 自转模型；速度仍为 1 s TAI 中心差分。SPK 卫星仍被拒绝。
+- 行为变化：地球 TLE 卫星结果在 1e-9 km 内不变；地面对象位置在约 1e-9 km 内不变，速度由往返舍入噪声变为精确零；绑定已校验 `geocentricTtScaled` GM 的地球根数卫星，body-fixed 由此前一律拒绝变为可用，并报告 `gmSource`。地面对象结果新增 `positionModel`，卫星结果新增 `parentSource`/`parentAccuracy` 或 `gmSource`/`orbitModel`，与 ICRF 分支一致。
+- 新增 DEBUG 跟踪 `engine::mission_state_body_fixed`（对象种类、分钟数、时标；属主 NAIF id、body-fixed 位置与速度，或错误类别）与 `Scenario::surface_body_fixed`（属主、位置，或错误类别），均不记录对象名；错误只记类别。`object.state` 的来源字段提取为共用函数。
+
+### Validation
+
+- 新增 6 项 engine 测试：设置非默认 EOP 后，地球 TLE 卫星 body-fixed 与 ICRF `object.state` 独立旋转到 ITRF 的结果、与 `itrf` 结果及原 scenario 路线一致（1e-9 km）；地球设施等于手写 WGS84 公式，火星设施等于手写参考椭球公式，传感器等于其设施，速度为零；加载火星 SPK 后 ICRF 被拒绝而 body-fixed 不变；Titan 设施被拒绝；绑定已校验 GM 的地球根数卫星 body-fixed 等于其 ICRF 结果旋转到 ITRF，原路线对此报错；火星根数卫星在 ICRF 与 body-fixed 下以相同原因被拒绝，SPK 卫星被拒绝，跟踪有成功与失败记录且不含对象名。
+- 变异检查（8 项，均使新测试失败；恢复后通过，源码无残留）：命令改回 scenario 路线；地球旋转忽略场景 EOP；不做旋转；速度比例错误；用球面替代参考椭球；地面速度非零；去掉自转模型检查；丢弃快照 GM。
+- 现阶段只有地球属主的卫星能给出状态，因此"不减宿主"与"改用解析宿主"两种变异在测试中不可观测，未计入。
+- engine（154 项，5 项忽略）、scenario（61 项）、automation、CLI、ui-egui（101 项，1 项忽略）测试通过，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 其他仍绕过任务状态服务的路径留待后续 P1b 迭代：`object.subpoint`；访问计算中设施/目标的经纬度；轨道报告逐行重新求宿主状态；界面报告 PNG 导出使用空 GM 的 `interactive_mission_state`；渲染中场景天体的静默解析回退；`universe_scene_options` 使用空 GM。
+- 根数卫星在 `ecef`/`itrf` 坐标系下仍被拒绝，与 body-fixed 不一致，留待单独迭代统一。SPK 卫星的 body-fixed 状态等待坐标尺度感知的来源标识。IAU 自转精度未经实测（`unverified`）。
+- P1a 遗留：未给 body 时属主默认地球；`body.set` 只接受界面 32 个天体中的 3 个；`render::CentralBody` 仍有各自的字符串表。
+
 ## [0.1.73] - 2026-12-13
 
 ### Changes

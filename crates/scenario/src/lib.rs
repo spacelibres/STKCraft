@@ -1485,6 +1485,54 @@ impl Scenario {
         Ok(ObjectState { position, velocity, frame: Frame::Fixed, parent_body })
     }
 
+    /// Body-fixed position of a surface object (facility, target, or a sensor on a facility)
+    /// straight from its stored latitude, longitude and height: Earth uses the WGS84 geodetic
+    /// conversion that defines its ECEF position, other bodies their reference ellipsoid. Returns
+    /// `Ok(None)` for satellites and sensors on satellites, which move relative to the body.
+    pub fn surface_body_fixed(&self, name: &str) -> Result<Option<(BodyId, Vec3)>, ScenarioError> {
+        let result = self.surface_body_fixed_untraced(name);
+        // Object names and stored coordinates are user data; only the owner and result are traced.
+        stkcraft_trace::function_result("Scenario::surface_body_fixed", || {
+            let output = match &result {
+                Ok(Some((body, p))) => {
+                    stkcraft_trace::json!({"surface": true, "owner_naif_id": body.naif_id(), "frame": "bodyfixed", "units": "km", "position_km": [p.x, p.y, p.z]})
+                }
+                Ok(None) => stkcraft_trace::json!({"surface": false}),
+                Err(_) => stkcraft_trace::Value::Null,
+            };
+            let error = result.as_ref().err().map(|error| match error {
+                ScenarioError::UnknownObject(_) => "unknown_object",
+                ScenarioError::InvalidParent(_) => "invalid_parent",
+                _ => "invalid_value",
+            });
+            stkcraft_trace::json!({"output": output, "error_class": error})
+        });
+        result
+    }
+
+    fn surface_body_fixed_untraced(&self, name: &str) -> Result<Option<(BodyId, Vec3)>, ScenarioError> {
+        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+        let (body, lat_deg, lon_deg, height_km) = match object {
+            ObjectRef::Satellite(_) => return Ok(None),
+            ObjectRef::Facility(facility) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
+            ObjectRef::Target(target) => (target.body, target.lat_deg, target.lon_deg, target.height_km),
+            ObjectRef::Sensor(sensor) => match self.object(&sensor.parent) {
+                Some(ObjectRef::Satellite(_)) => return Ok(None),
+                Some(ObjectRef::Facility(facility)) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
+                _ => return Err(ScenarioError::InvalidParent(sensor.parent.clone())),
+            },
+        };
+        if ![lat_deg, lon_deg, height_km].iter().all(|value| value.is_finite()) {
+            return Err(ScenarioError::InvalidValue("surface coordinates must be finite".to_string()));
+        }
+        let position = if body == BodyId::Earth {
+            stkcraft_frames::geodetic_to_ecef(lat_deg.to_radians(), lon_deg.to_radians(), height_km)
+        } else {
+            Self::surface_offset(body, lat_deg, lon_deg, height_km)
+        };
+        Ok(Some((body, position)))
+    }
+
     fn body_fixed_position(&self, name: &str, minutes: f64) -> Result<Vec3, ScenarioError> {
         let time = self.time_at(minutes)?;
         let eop = self.eop.clone().unwrap_or_default();
