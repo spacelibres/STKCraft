@@ -21,6 +21,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   them (such as Phoebe) as unsupported, distinct from an unknown name: project files fail with
   `ScenarioError::UnsupportedOwner`, and command parameters fail with "<key>: <id> is in the catalogue but is not
   supported as a dynamical owner".
+- Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
+  never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
+  galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock
+  and published object states unchanged.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

@@ -4,6 +4,23 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.69] - 2026-12-13
+
+### Changes
+
+- 计划阶段 P1a（相机焦点不改变任务数据，项目计划第 67 行）：只新增测试，不改生产代码，无行为变化。核对代码后确认：界面的 `StkApp::central_body` 是视图状态，只从引擎读取（`sync_engine_display`），从不写回引擎；选天体时显示中心天体与相机焦点一起改变，属于两个视图设置之间的联动，不涉及任务数据。原有测试只检查引擎的显示中心天体与坐标系，没有覆盖属主、单位、已保存轨道等。
+- 新增 ui-egui 测试 `camera_focus_and_body_selection_never_change_owners_units_or_saved_orbits`：场景含 Mars 设施、长度单位设为 `nmi`，依次对 32 个天体执行 `select_body`，对 mars、titan、sun、STATION、earth 执行 `set_focus`，执行 `view.solar_inner`、`view.solar_system`、`view.galaxy`、`view.focus.moon`、`view.focus.jupiter` 与相机重置，之后断言已保存项目字节、场景修订号、撤销历史、引擎时钟以及 ISS、MARS-BASE、STATION 的 ICRF `object.state` 均不变。
+
+### Validation
+
+- 变异检查：在 `select_body` 中加入 `frame.set`、在 `focus_universe` 中推进引擎时钟、在命令面板的 `view.focus.*` 中加入 `body.set`，新测试各自失败（前后两项报“已保存项目改变”，中间一项报“引擎时钟改变”）；恢复后通过，源码中无残留。
+- ui-egui 101 项通过、1 项忽略，`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 测试只覆盖 `StkApp` 的方法与命令入口，没有模拟真实鼠标操作；DEBUG 跟踪未改动（没有新增或修改生产函数）。界面选天体时仍同时改变显示中心天体与相机焦点（视图层设计，未拆分）；`render::CentralBody` 的字符串表、引擎只接受 3 个显示中心天体而界面提供 32 个、创建对象时缺省属主为 Earth，仍留待后续迭代。
+
 ## [0.1.68] - 2026-12-13
 
 ### Changes

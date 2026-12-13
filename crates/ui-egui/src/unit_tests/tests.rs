@@ -189,6 +189,48 @@ fn hierarchy_navigation_preserves_mission_body_and_frame() {
     }
 }
 
+/// Everything camera navigation must leave untouched: saved project bytes (owners, units, orbits),
+/// scene revision, undo history, engine clock and the published states of a terrestrial and a Mars object.
+fn mission_fingerprint(engine: &Engine) -> (Vec<u8>, Option<stkcraft_engine::SceneRevision>, bool, f64, Vec<serde_json::Value>) {
+    let bytes = engine.scenario.as_ref().unwrap().to_json_bytes().unwrap();
+    let mut probe = Engine::new();
+    probe.scenario = engine.scenario.clone();
+    probe.minutes = engine.minutes;
+    let states = ["ISS (ZARYA)", "MARS-BASE", "STATION"]
+        .iter()
+        .map(|name| probe.execute("object.state", &json!({"name": name, "frame": "icrf"})).unwrap())
+        .collect();
+    (bytes, engine.scene_revision(), engine.can_undo(), engine.minutes, states)
+}
+
+#[test]
+fn camera_focus_and_body_selection_never_change_owners_units_or_saved_orbits() {
+    let mut engine = engine_with_objects();
+    engine.execute("object.create.facility", &json!({"name": "MARS-BASE", "body": "mars", "lat": 1.0, "lon": 2.0, "height": 0.0})).unwrap();
+    engine.execute("scenario.set", &json!({"lengthUnit": "nmi"})).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let before = mission_fingerprint(&shared.lock().unwrap());
+    assert_eq!(before.4[1]["parentBody"], "mars");
+    assert_eq!(before.4[0]["unit"], "nmi");
+    let mut app = StkApp::new(Arc::clone(&shared));
+    for body in CentralBody::ALL {
+        app.select_body(body);
+    }
+    for id in ["mars", "titan", "sun", "STATION", "earth"] {
+        app.set_focus(id);
+    }
+    for command in ["view.solar_inner", "view.solar_system", "view.galaxy", "view.focus.moon", "view.focus.jupiter"] {
+        app.run_command(command);
+    }
+    app.reset_universe_camera();
+    let after = mission_fingerprint(&shared.lock().unwrap());
+    assert!(after.0 == before.0, "camera navigation changed the saved project (owners, units or orbits)");
+    assert_eq!(after.1, before.1, "camera navigation changed the scene revision");
+    assert_eq!(after.2, before.2, "camera navigation added undo history");
+    assert_eq!(after.3, before.3, "camera navigation moved the engine clock");
+    assert_eq!(after.4, before.4, "camera navigation changed a published object state");
+}
+
 #[test]
 fn welcome_is_default_and_solar_navigation_preserves_mission_body() {
     let engine = Arc::new(Mutex::new(engine_with_objects()));

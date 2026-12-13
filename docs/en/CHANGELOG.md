@@ -4,6 +4,23 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.69] - 2026-12-13
+
+### Changes
+
+- Plan stage P1a (camera focus never changes mission data, project plan line 67): a test only; no production code changes and no behaviour change. Reading the code confirmed that the UI's `StkApp::central_body` is view state: it is read from the engine (`sync_engine_display`) and never written back. Selecting a body changes the display central body and the camera focus together, which couples two view settings, not mission data. Existing tests only checked the engine's display central body and frame, not owners, units or saved orbits.
+- New ui-egui test `camera_focus_and_body_selection_never_change_owners_units_or_saved_orbits`: with a Mars facility and the length unit set to `nmi`, it runs `select_body` for all 32 bodies, `set_focus` for mars, titan, sun, STATION and earth, `view.solar_inner`, `view.solar_system`, `view.galaxy`, `view.focus.moon`, `view.focus.jupiter` and a camera reset, then asserts that the saved project bytes, scene revision, undo history, engine clock and the ICRF `object.state` of ISS, MARS-BASE and STATION are unchanged.
+
+### Validation
+
+- Mutation check: adding `frame.set` to `select_body`, advancing the engine clock in `focus_universe`, and adding `body.set` to the palette's `view.focus.*` each make the new test fail (the first and third report a changed saved project, the second a moved engine clock); it passes after restoring, with nothing left in the source.
+- ui-egui passes 101 tests with 1 ignored; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The test drives `StkApp` methods and command entry points, not real mouse input; DEBUG traces are unchanged because no production function was added or changed. Selecting a body in the UI still changes both the display central body and the camera focus (a view-layer design left as is); the `render::CentralBody` string tables, the engine accepting 3 display central bodies while the UI offers 32, and the Earth default owner when creating objects are left for later iterations.
+
 ## [0.1.68] - 2026-12-13
 
 ### Changes
