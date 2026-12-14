@@ -103,6 +103,13 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   control channel all use only that result. While it is not published or no longer matches the scenario, element
   satellites are refused with "pending background PCK verification"; TLE satellites are unaffected, and the UI thread
   never reads PCK files. `scenario.info` reports binding status from the same source.
+- Scene inputs (kernel body positions, bodies a loaded SPK describes but cannot place, ET, body trajectories, orbit
+  periods and GM sources) have one source: `Engine::scene_inputs` builds a `SceneInputs` from one `scene_states()` call
+  and `Engine::scene_orbit_inputs` (the mission snapshot's periods and GM sources, or TLE periods only and no GM sources
+  without one), and `SceneOptions::from_inputs` turns it into render options. The CLI `render`, the headless screenshot
+  and the control-channel screenshot all go through this pair; the GUI 3D/Orbit2d views, 2D map and PNG export use the
+  same cached view inputs (`view_scene_inputs`), and the export refreshes that cache for the current epoch first, so it
+  writes the inputs the view shows. `SceneOptions` has one default (label avoidance on).
 - The GUI scene PNG export (Orbit2d, 3D and map views) uses the same background-verified GM mission snapshot as the
   interactive view. Element satellites are exported only when that snapshot matches the current scenario and every
   element satellite, and every sensor on one, resolves from it. With no snapshot, a stale one or an unresolvable

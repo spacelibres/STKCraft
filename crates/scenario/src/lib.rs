@@ -441,6 +441,20 @@ impl AccessSettings {
 pub use stkcraft_ephem::BodyId;
 pub use stkcraft_ephem::{BodyFrame, GlobalOrigin, Origin};
 
+/// Inputs of one rendered scene, taken from one engine snapshot: kernel body positions, bodies a
+/// loaded SPK describes but cannot place, ET, body trajectories, orbit periods and GM sources.
+/// Every view, export and screenshot builds its render options from one of these
+/// (`Engine::scene_inputs`, or the GUI view's cached inputs), so no entry assembles its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneInputs {
+    pub body_positions: std::collections::HashMap<String, Vec3>,
+    pub epoch_et: Option<f64>,
+    pub kernel_unavailable_bodies: std::collections::BTreeSet<String>,
+    pub body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectories>,
+    pub orbit_periods_minutes: std::collections::HashMap<String, f64>,
+    pub orbit_gm_sources: std::collections::HashMap<String, GmBinding>,
+}
+
 /// Lower-case body name used by the JSON project format and command results.
 pub fn body_slug(body: BodyId) -> String {
     body.name().to_ascii_lowercase()

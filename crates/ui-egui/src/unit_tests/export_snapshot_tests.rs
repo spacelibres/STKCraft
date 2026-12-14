@@ -107,8 +107,9 @@ fn verified_element_scene_exports_from_the_snapshot() {
     assert_private(&sink, &dir.display().to_string());
     // Each export builds its scene options from its own verified snapshot: Probe has a period and
     // a GM source next to the two TLE satellites.
-    let scene_records = scene_option_records(&sink);
-    assert_eq!(scene_records.len(), 3, "one scene-option build per export: {scene_records:?}");
+    assert!(scene_option_records(&sink).is_empty(), "the export reads no scene states of its own");
+    let scene_records = view_input_records(&sink);
+    assert_eq!(scene_records.len(), 3, "one view scene-input build per export: {scene_records:?}");
     for record in &scene_records {
         assert_eq!(record["input"]["gm_source"], "verified", "{record}");
         assert_eq!(record["output"]["gm_bindings"], 1, "{record}");
@@ -216,6 +217,10 @@ fn scene_status_lines_order_hidden_reasons_then_the_analytic_label() {
     assert!(analytic_scene_label(Language::En, &[]).is_none());
     let zh = analytic_scene_label(Language::ZhHans, &["sun"]).unwrap();
     assert!(zh.starts_with("解析星历（精度未验证）"), "{zh}");
+}
+
+fn view_input_records(sink: &TraceCapture) -> Vec<serde_json::Value> {
+    sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::view_scene_inputs").cloned().collect()
 }
 
 fn scene_option_records(sink: &TraceCapture) -> Vec<serde_json::Value> {
@@ -430,4 +435,108 @@ fn gui_commands_share_the_published_background_verification() {
     let withdrawn = shared.lock().unwrap().execute("object.state", &state_params).unwrap_err().to_string();
     assert!(withdrawn.contains(PENDING), "re-verification withdraws the published result: {withdrawn}");
     let _ = std::fs::remove_file(pck);
+}
+
+/// The view, the map and the PNG export take one set of scene inputs: the view's cached kernel
+/// positions, unavailable list, ET and trajectories. The export refreshes them for the current
+/// epoch before writing, so it never pairs fresh states with a stale cache.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_takes_the_view_scene_inputs_refreshed_for_the_current_epoch() {
+    let dir = std::env::temp_dir().join(format!("stkcraft-view-inputs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Default::default()).unwrap();
+    crate::time_fixture::load(&mut engine);
+    for (target, center, position, velocity) in [
+        (3, 0, [-26_543_210.0, 132_876_540.0, 57_612_300.0], [-29.71, -5.03, -2.18]),
+        (399, 3, [-4_671.2, 1_203.8, 520.6], [-0.0121, -0.0105, -0.0040]),
+        (301, 3, [379_560.4, -97_830.1, -42_310.7], [0.985, 0.851, 0.325]),
+    ] {
+        let bytes = spk_edge(target, center, position, velocity);
+        let path = dir.join(format!("edge_{target}_{center}.bsp"));
+        std::fs::write(&path, &bytes).unwrap();
+        engine.execute("kernel.load", &json!({"path": path, "sha256": format!("{:x}", sha2::Sha256::digest(&bytes))})).unwrap();
+    }
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    app.language = Language::En;
+    app.view = View::Map;
+    assert_eq!(app.scene_inputs_gate(&shared.lock().unwrap()), Err("stale"), "nothing cached yet");
+    app.refresh_spice_positions();
+    {
+        let guard = shared.lock().unwrap();
+        assert_eq!(app.scene_inputs_gate(&guard), Ok(()));
+        let states = guard.scene_states().unwrap();
+        let inputs = app.view_scene_inputs(&guard, None);
+        assert!(inputs.body_positions.contains_key("moon"));
+        assert_eq!(inputs.body_positions, states.body_positions);
+        assert_eq!(inputs.kernel_unavailable_bodies, states.kernel_unavailable);
+        assert_eq!(inputs.epoch_et, states.epoch_et);
+        assert_eq!(inputs.orbit_periods_minutes, guard.interactive_orbit_periods());
+        let map = app.map_scene_options(&guard, None);
+        assert_eq!(map.body_positions, inputs.body_positions);
+        assert_eq!(map.kernel_unavailable_bodies, inputs.kernel_unavailable_bodies);
+        assert_eq!(map.epoch_et, inputs.epoch_et);
+        assert_eq!(map.orbit_periods_minutes, inputs.orbit_periods_minutes);
+        assert_eq!(map.map_body.as_deref(), Some("earth"));
+        assert!(map.label_avoidance);
+    }
+    // Time moves without a frame: the cache is stale until the export refreshes it.
+    shared.lock().unwrap().minutes += 30.0;
+    assert_eq!(app.scene_inputs_gate(&shared.lock().unwrap()), Err("stale"));
+    let sink = Arc::new(TraceCapture::default());
+    let trace = stkcraft_trace::install(sink.clone());
+    let path = dir.join("map.png");
+    app.export_png_to(&path.to_string_lossy(), 320, 200);
+    drop(trace);
+    assert!(app.status.starts_with("Exported"), "{}", app.status);
+    {
+        let guard = shared.lock().unwrap();
+        assert_eq!(app.scene_inputs_gate(&guard), Ok(()), "the export refreshed the view inputs");
+        assert_eq!(app.spice_positions, guard.scene_states().unwrap().body_positions);
+    }
+    let gates: Vec<serde_json::Value> =
+        sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::scene_inputs_gate").cloned().collect();
+    assert_eq!(gates.len(), 1, "{gates:?}");
+    assert_eq!(gates[0]["output"]["class"], "current");
+    let inputs = view_input_records(&sink);
+    assert_eq!(inputs.len(), 1, "{inputs:?}");
+    assert_eq!(inputs[0]["output"]["body_count"], app.spice_positions.len());
+    assert!(scene_option_records(&sink).is_empty(), "the export reads no scene states of its own");
+    // A failed refresh refuses the export class by class.
+    app.spice_error = Some("kernel failure".into());
+    assert_eq!(app.scene_inputs_gate(&shared.lock().unwrap()), Err("kernel_error"));
+    assert_private(&sink, &dir.display().to_string());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `view_scene_inputs` carries every cached input of the view, so the views, the map and the
+/// export cannot drop the trajectories or the unplaceable-body list on their own.
+#[test]
+fn view_scene_inputs_carry_every_cached_input() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Default::default()).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    app.spice_positions = [("moon".to_string(), stkcraft_math::Vec3::new(1.0, 2.0, 3.0))].into();
+    app.spice_kernel_unavailable = ["titan".to_string()].into();
+    app.spice_et = Some(12.5);
+    app.body_trajectories = vec![stkcraft_ephem::trajectory::BodyTrajectories {
+        host_id: "earth".into(),
+        epoch_et: 12.5,
+        trajectories: Vec::new(),
+        unavailable: Vec::new(),
+    }];
+    let guard = shared.lock().unwrap();
+    let inputs = app.view_scene_inputs(&guard, None);
+    assert_eq!(inputs.body_positions, app.spice_positions);
+    assert_eq!(inputs.kernel_unavailable_bodies, app.spice_kernel_unavailable);
+    assert_eq!(inputs.epoch_et, Some(12.5));
+    assert_eq!(inputs.body_trajectories, app.body_trajectories);
+    assert_eq!(inputs.orbit_periods_minutes, guard.interactive_orbit_periods());
+    assert!(inputs.orbit_gm_sources.is_empty());
+    let map = app.map_scene_options(&guard, None);
+    assert_eq!(map.kernel_unavailable_bodies, inputs.kernel_unavailable_bodies);
+    assert_eq!(map.body_trajectories, inputs.body_trajectories);
 }

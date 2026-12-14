@@ -414,9 +414,9 @@ fn screenshot_untraced(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, heig
     let guard = engine.lock().map_err(|_| scene("engine lock poisoned".to_string()))?;
     let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
     ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", message))?;
-    let states = guard.scene_states().map_err(|err| scene(err.to_string()))?;
+    let has_kernel_bodies = !guard.scene_states().map_err(|err| scene(err.to_string()))?.body_positions.is_empty();
     let before = ScreenshotInputs::of(&guard).map_err(scene)?;
-    let queries = if states.body_positions.is_empty() {
+    let queries = if !has_kernel_bodies {
         Vec::new()
     } else {
         ["earth", "sun"]
@@ -430,15 +430,10 @@ fn screenshot_untraced(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, heig
     let after = ScreenshotInputs::of(&guard).map_err(|message| ("inputs_changed", message))?;
     ensure_screenshot_inputs_unchanged(&before, &after).map_err(|message| ("inputs_changed", message))?;
     let mission = guard.mission_snapshot();
-    let options = stkcraft_render::SceneOptions {
-        body_positions: states.body_positions,
-        epoch_et: states.epoch_et,
-        kernel_unavailable_bodies: states.kernel_unavailable,
-        body_trajectories: trajectories,
-        orbit_periods_minutes: mission.orbit_periods(),
-        orbit_gm_sources: mission.orbit_gm_bindings(),
-        ..stkcraft_render::SceneOptions::new()
-    };
+    // The same scene inputs as every other entry; the trajectories were sampled above without the lock.
+    let mut inputs = guard.scene_inputs(Some(&mission), &[]).map_err(|err| scene(err.to_string()))?;
+    inputs.body_trajectories = trajectories;
+    let options = stkcraft_render::SceneOptions::from_inputs(inputs);
     let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
     // Scenario objects can change while the lock is released for sampling.
     ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", message))?;
@@ -866,5 +861,47 @@ mod screenshot_reply_tests {
                 assert!(error.contains("changed while sampling"), "{what}: {error}");
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod scene_input_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn screenshot_takes_its_scene_inputs_from_the_engine() {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let periods = engine.mission_snapshot().orbit_periods().len();
+        let dir = std::env::temp_dir().join(format!("stkcraft-automation-scene-inputs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let output = dir.join("shot.png");
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let result = screenshot(&Arc::new(Mutex::new(engine)), output.to_str().unwrap(), 64, 64);
+        drop(guard);
+        result.unwrap();
+        let records = sink.0.lock().unwrap();
+        let scene: Vec<_> = records.iter().filter(|record| record["function"] == "engine::scene_inputs").collect();
+        assert_eq!(scene.len(), 1, "one scene-input snapshot per screenshot: {scene:?}");
+        assert_eq!(scene[0]["input"]["gm_source"], "snapshot");
+        assert_eq!(scene[0]["input"]["hosts"], 0, "the screenshot samples its trajectories itself, outside the lock");
+        assert_eq!(scene[0]["output"]["periods"], periods);
+        assert!(records.iter().any(|record| record["function"] == "render::scene_options_from_inputs"));
+        drop(records);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -4,6 +4,35 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.87] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（显式来源、无静默回退）：六处入口各自手工组装渲染场景输入，且彼此不一致。界面三维/Orbit2d 视图与 2D 地图各写一份；界面 PNG 导出把新读取的 `scene_states()` 与视图缓存的天体轨迹混在一起，二者可能属于不同历元；控制通道截图因够不到界面层的轨道数据规则而另写一份；CLI `render` 漏掉了“内核描述但无法定位的天体”列表。`SceneOptions` 还有两个默认值：派生的 `Default` 关闭标签避让，`new()` 开启。
+- scenario：新增纯数据结构 `SceneInputs`（内核天体位置、无法定位的天体、ET、天体轨迹、轨道周期、GM 来源）。
+- render：`SceneOptions::default()` 等于 `new()`（开启标签避让）；新增 `SceneOptions::from_inputs`，DEBUG 跟踪 `render::scene_options_from_inputs` 只记录计数。
+- engine：新增 `Engine::scene_orbit_inputs`（由界面层移入：有任务快照时取其周期与 GM 来源，否则只取 TLE 周期、无 GM 来源；跟踪 `engine::scene_orbit_inputs` 记录来源类别与计数）与 `Engine::scene_inputs`（同一次 `scene_states()`、轨道数据，以及在有内核天体时按给定宿主采样的轨迹；跟踪 `engine::scene_inputs` 记录 GM 来源类别、宿主数、内核代数、TAI 历元与计数或错误类别）。
+- 调用方：CLI `render` 与控制通道截图改用 `scene_inputs` + `from_inputs`（控制通道仍在释放锁时采样轨迹，并保留前后一致性检查）；无界面截图经 `universe_scene_options_with_tracks`，它与 `universe_scene_options` 现在只是这一对函数的跟踪包装。界面的三维/Orbit2d 视图、2D 地图与 PNG 导出都从新的 `view_scene_inputs`（视图缓存的输入加 `scene_orbit_inputs`）构造选项；导出先按当前历元刷新视图缓存，再经新的 `scene_inputs_gate`（current/kernel_error/stale）检查后写出，不再单独读取场景状态。新增 DEBUG 跟踪 `ui::view_scene_inputs` 与 `ui::scene_inputs_gate`。
+
+### Migration
+
+- 命令、控制协议与项目文件不变。CLI `render` 现在与界面、截图一样隐藏内核描述但无法定位的天体。界面 PNG 导出使用与所见视图相同的天体轨迹与位置；内核刷新失败时导出报告该错误。
+
+### Validation
+
+- 新增 1 项 render 测试：`default()` 与 `new()` 相同且开启标签避让；`from_inputs` 保留每个输入，跟踪只记录计数。
+- 新增 2 项 engine 测试：合成 SPK（地月质心、地球、月球，以及缺少到太阳系质心链的土卫六）下 `scene_inputs` 的位置、无法定位列表与 ET 等于 `scene_states()`，轨迹只按给定宿主采样且与 `scene_body_trajectories` 相同，空宿主列表不采样，未知宿主报错；没有内核时无位置与轨迹，无快照时只有 TLE 周期、无 GM 来源，有快照时等于快照的周期与 GM 来源，无场景时报 NoScenario；两个跟踪按顺序记录来源类别、计数与错误类别，不含名称或路径。
+- 新增 1 项 automation 测试：控制通道截图恰好产生一条 `engine::scene_inputs` 记录，GM 来源为 snapshot、宿主数为 0、周期数与快照一致，并经过 `from_inputs`。
+- 新增 2 项 ui-egui 测试：其一，视图输入带上缓存的每一项（位置、无法定位列表、ET、轨迹、仅 TLE 周期），地图选项同样带上；其二，刷新前门控为 stale；刷新后视图输入与地图选项等于 `scene_states()` 的结果；时间前进后缓存变为 stale，导出先刷新再写出，导出只产生一条 current 门控记录与一条视图输入记录，不再调用 `ui::universe_scene_options`；刷新失败时门控为 kernel_error。原有导出测试改为检查导出的视图输入记录。
+- 变异检查（13 项，均使测试失败；恢复后通过，源码无残留：`from_inputs` 丢掉无法定位列表；默认值关闭标签避让；`scene_orbit_inputs` 忽略任务快照；其跟踪类别对调；`scene_inputs` 不按宿主采样轨迹；`scene_inputs` 丢掉无法定位列表；门控跳过历元检查；门控类别对调；导出不先刷新缓存；导出改回自行读取场景状态；视图输入丢掉轨迹；视图输入丢掉无法定位列表；控制通道截图不用任务快照。首轮中视图输入的两项未被抓到（夹具中二者为空），新增 `view_scene_inputs_carry_every_cached_input` 后均被抓到）。
+- engine（178 项，5 项忽略）、ui-egui（111 项，1 项忽略）、render（81 项，5 项忽略）、CLI（44 项）、automation（含控制通道 23 项）、scenario 与应用测试通过；首次完整 CI 发现 render 新测试的数字分组与 automation 新测试模块的 `unwrap` 两处 clippy 错误，修正后无告警；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- CLI `render` 仍是固定的样例场景、第 0 分钟、无拒绝检查与解析天体标注，也不采样天体轨迹；它的改动没有单独测试（`render_writes_a_png` 仍通过）。
+- 界面导出仍会画出在视图中隐藏的对象；各入口采样轨迹的宿主仍不同（控制通道固定为地球与太阳，无界面截图为焦点及其父天体，界面为中心天体）；轨道根数轨迹缺失时的拒绝检查在应用与 automation 中各有一份。
+- 审计确认、仍需用户决定的 P1b 项：`object.state` 对 SPK 卫星的策略；未校验 SPK 的策略；内核父天体下的解析天体；零 EOP 是否改为拒绝。可直接继续的：多段自然卫星链覆盖窗口测试；`body.set` 仍只接受 32 个天体中的 3 个。
+
 ## [0.1.86] - 2026-12-14
 
 ### Changes

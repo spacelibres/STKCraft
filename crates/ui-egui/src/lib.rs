@@ -273,21 +273,8 @@ fn kind_text(language: Language, kind: ObjectKind) -> &'static str {
     }
 }
 
-/// Orbit periods and GM sources of a scene from exactly one source: a verified mission snapshot,
-/// or without one the engine's GM-independent interactive rule (TLE periods only, no GM sources).
-/// There is no other default; every scene builder goes through here.
-pub(crate) fn orbit_scene_inputs(
-    engine: &Engine,
-    mission: Option<&stkcraft_engine::MissionSnapshot<'_>>,
-) -> (std::collections::HashMap<String, f64>, std::collections::HashMap<String, stkcraft_scenario::GmBinding>) {
-    match mission {
-        Some(mission) => (mission.orbit_periods(), mission.orbit_gm_bindings()),
-        None => (engine.interactive_orbit_periods(), std::collections::HashMap::new()),
-    }
-}
-
-/// Scene options from the engine's synchronous scene states, with orbit data from
-/// `orbit_scene_inputs`. DEBUG contract `ui::universe_scene_options`: GM source class (verified or
+/// Synchronous scene options from `Engine::scene_inputs` (scene states plus orbit data from
+/// `Engine::scene_orbit_inputs`). DEBUG contract `ui::universe_scene_options`: GM source class (verified or
 /// none), whether a scenario is loaded, kernel generation and scenario epoch (TAI) in; body,
 /// kernel-unavailable, orbit period and GM source counts out, or an error class. Object names,
 /// paths and error texts are never recorded.
@@ -296,7 +283,16 @@ pub fn universe_scene_options(
     selected: Option<String>,
     mission: Option<&stkcraft_engine::MissionSnapshot<'_>>,
 ) -> Result<SceneOptions, stkcraft_engine::EngineError> {
-    let result = universe_scene_options_untraced(engine, selected, mission);
+    traced_scene_options(engine, selected, mission, &[])
+}
+
+fn traced_scene_options(
+    engine: &Engine,
+    selected: Option<String>,
+    mission: Option<&stkcraft_engine::MissionSnapshot<'_>>,
+    hosts: &[&str],
+) -> Result<SceneOptions, stkcraft_engine::EngineError> {
+    let result = universe_scene_options_untraced(engine, selected, mission, hosts);
     stkcraft_trace::function_result("ui::universe_scene_options", || {
         let input = json!({"gm_source": if mission.is_some() { "verified" } else { "none" }, "has_scenario": engine.scenario.is_some(),
             "kernel_generation": engine.kernel_generation(), "epoch_tai": engine.current_epoch().ok().and_then(|epoch| epoch.parts().ok()),
@@ -324,32 +320,25 @@ fn universe_scene_options_untraced(
     engine: &Engine,
     selected: Option<String>,
     mission: Option<&stkcraft_engine::MissionSnapshot<'_>>,
+    hosts: &[&str],
 ) -> Result<SceneOptions, stkcraft_engine::EngineError> {
-    let mut options = SceneOptions { selected, ..SceneOptions::default() };
-    if engine.scenario.is_some() {
-        let states = engine.scene_states()?;
-        options.body_positions = states.body_positions;
-        options.kernel_unavailable_bodies = states.kernel_unavailable;
-        options.epoch_et = states.epoch_et;
-        (options.orbit_periods_minutes, options.orbit_gm_sources) = orbit_scene_inputs(engine, mission);
+    if engine.scenario.is_none() {
+        return Ok(SceneOptions { selected, ..SceneOptions::default() });
     }
+    let mut options = SceneOptions::from_inputs(engine.scene_inputs(mission, hosts)?);
+    options.selected = selected;
     Ok(options)
 }
 
-/// Build a synchronous export snapshot from the same engine trajectory service.
+/// Synchronous scene options with body trajectories sampled about `hosts` (the headless
+/// screenshot), from the same `Engine::scene_inputs` and traced as `ui::universe_scene_options`.
 pub fn universe_scene_options_with_tracks(
     engine: &Engine,
     selected: Option<String>,
     mission: Option<&stkcraft_engine::MissionSnapshot<'_>>,
     hosts: &[&str],
 ) -> Result<SceneOptions, stkcraft_engine::EngineError> {
-    let mut options = universe_scene_options(engine, selected, mission)?;
-    if engine.scenario.is_some() && !options.body_positions.is_empty() {
-        for host in hosts {
-            options.body_trajectories.push(engine.scene_body_trajectories(host)?);
-        }
-    }
-    Ok(options)
+    traced_scene_options(engine, selected, mission, hosts)
 }
 
 fn scene_image_key(image: &SceneImage) -> u64 {

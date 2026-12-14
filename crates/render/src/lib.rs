@@ -403,7 +403,7 @@ fn map_sun_source(options: &SceneOptions) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct SceneOptions {
     pub selected: Option<String>,
     pub label_avoidance: bool,
@@ -423,6 +423,14 @@ pub struct SceneOptions {
     pub kernel_unavailable_bodies: std::collections::BTreeSet<String>,
 }
 
+/// The one default: the same as `SceneOptions::new()` (label avoidance on), so options built with
+/// `..Default::default()` and with `new()` cannot differ.
+impl Default for SceneOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SceneOptions {
     pub fn new() -> Self {
         Self {
@@ -436,6 +444,30 @@ impl SceneOptions {
             orbit_gm_sources: HashMap::new(),
             kernel_unavailable_bodies: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Options from one scene-input snapshot. Presentation fields (`selected`, `map_body`) keep
+    /// their defaults for the caller to set. DEBUG contract `render::scene_options_from_inputs`:
+    /// position, kernel-unavailable, trajectory, period and GM source counts and whether ET is set.
+    /// Body and object names are never recorded.
+    pub fn from_inputs(inputs: stkcraft_scenario::SceneInputs) -> Self {
+        let stkcraft_scenario::SceneInputs {
+            body_positions,
+            epoch_et,
+            kernel_unavailable_bodies,
+            body_trajectories,
+            orbit_periods_minutes,
+            orbit_gm_sources,
+        } = inputs;
+        let options =
+            Self { body_positions, epoch_et, kernel_unavailable_bodies, body_trajectories, orbit_periods_minutes, orbit_gm_sources, ..Self::new() };
+        stkcraft_trace::function_result("render::scene_options_from_inputs", || {
+            stkcraft_trace::json!({"output": {"body_count": options.body_positions.len(),
+                "kernel_unavailable_count": options.kernel_unavailable_bodies.len(), "trajectories": options.body_trajectories.len(),
+                "periods": options.orbit_periods_minutes.len(), "gm_bindings": options.orbit_gm_sources.len(),
+                "has_epoch_et": options.epoch_et.is_some()}})
+        });
+        options
     }
 
     /// Mark a catalog body as kernel-described without a state at this epoch.
@@ -1991,5 +2023,73 @@ mod map_sun_tests {
             let text = record.to_string();
             assert!(!text.contains("ISS") && !text.contains("GPS") && !text.contains("no kernel chain"), "name or error text in trace: {text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod scene_options_from_inputs_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn default_equals_new_and_from_inputs_keeps_every_input() {
+        let default = SceneOptions::default();
+        assert!(default.label_avoidance, "one default, with label avoidance on");
+        assert_eq!(format!("{default:?}"), format!("{:?}", SceneOptions::new()));
+        let binding = stkcraft_scenario::GmBinding {
+            dynamical_convention: stkcraft_scenario::DynamicalConvention::GeocentricTtScaled,
+            naif_id: 399,
+            path: "earth.tpc".into(),
+            sha256: "0".repeat(64),
+            variable: "BODY399_GM".into(),
+            gm_bits: format!("{:016x}", 4000.0_f64.to_bits()),
+            source_kind: "user-supplied".into(),
+        };
+        let trajectories = stkcraft_ephem::trajectory::BodyTrajectories {
+            host_id: "earth".into(),
+            epoch_et: 12.5,
+            trajectories: Vec::new(),
+            unavailable: Vec::new(),
+        };
+        let inputs = stkcraft_scenario::SceneInputs {
+            body_positions: [("moon".to_string(), Vec3::new(1.0, 2.0, 3.0))].into(),
+            epoch_et: Some(12.5),
+            kernel_unavailable_bodies: ["titan".to_string()].into(),
+            body_trajectories: vec![trajectories],
+            orbit_periods_minutes: [("SAT-A".to_string(), 92.5)].into(),
+            orbit_gm_sources: [("SAT-A".to_string(), binding)].into(),
+        };
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let options = SceneOptions::from_inputs(inputs.clone());
+        drop(guard);
+        assert_eq!(options.body_positions, inputs.body_positions);
+        assert_eq!(options.epoch_et, inputs.epoch_et);
+        assert_eq!(options.kernel_unavailable_bodies, inputs.kernel_unavailable_bodies);
+        assert_eq!(options.body_trajectories, inputs.body_trajectories);
+        assert_eq!(options.orbit_periods_minutes, inputs.orbit_periods_minutes);
+        assert_eq!(options.orbit_gm_sources, inputs.orbit_gm_sources);
+        assert!(options.label_avoidance && options.selected.is_none() && options.map_body.is_none());
+        let records = sink.0.lock().unwrap();
+        let traced: Vec<_> = records.iter().filter(|record| record["function"] == "render::scene_options_from_inputs").collect();
+        assert_eq!(traced.len(), 1, "{traced:?}");
+        let output = &traced[0]["output"];
+        for key in ["body_count", "kernel_unavailable_count", "trajectories", "periods", "gm_bindings"] {
+            assert_eq!(output[key], 1, "{key}: {output}");
+        }
+        assert_eq!(output["has_epoch_et"], true);
+        let text = traced[0].to_string();
+        assert!(!text.contains("moon") && !text.contains("titan") && !text.contains("SAT-A") && !text.contains("earth.tpc"), "{text}");
     }
 }

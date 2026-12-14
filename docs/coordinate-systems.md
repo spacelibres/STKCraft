@@ -77,6 +77,12 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   界面应用在后台校验一次并发布给引擎：画布、侧栏、PNG 导出、访问与报告面板以及界面进程内的控制通道都只用这一结果；
   结果未发布或与当前场景不一致时，轨道根数卫星以 "pending background PCK verification" 拒绝，TLE 卫星不受影响，
   界面线程不读取 PCK 文件。`scenario.info` 的绑定状态取自同一来源。
+- 场景输入（内核天体位置、内核描述但无法定位的天体、ET、天体轨迹、轨道周期与 GM 来源）只有一个来源：
+  `Engine::scene_inputs` 由同一次 `scene_states()` 与 `Engine::scene_orbit_inputs`（有任务快照时取快照的周期与 GM 来源，
+  否则只取 TLE 周期、无 GM 来源）组成 `SceneInputs`，`SceneOptions::from_inputs` 把它转为渲染选项。CLI `render`、
+  无界面截图与控制通道截图都经过这一对函数；界面的三维/Orbit2d 视图、2D 地图与 PNG 导出使用视图缓存的同一组输入
+  （`view_scene_inputs`），导出前先按当前历元刷新该缓存，因此导出与所见画面使用同一组输入。`SceneOptions` 只有一个默认值
+  （开启标签避让）。
 - 界面场景 PNG 导出（Orbit2d、三维与地图视图）与交互视图使用同一个后台校验 GM 的任务状态快照：轨道根数卫星只在快照与当前
   场景一致、且每颗根数卫星（及其上的传感器）都能由快照求出状态时导出；没有快照、快照过期或有卫星无法求解时拒绝导出，
   不写文件，不会让对象从图中静默消失。轨道周期与 GM 来源也取自该快照。

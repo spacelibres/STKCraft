@@ -275,37 +275,70 @@ impl StkApp {
         );
     }
 
-    /// Options of the interactive 2D map: the same SPICE scene inputs as `world_for_view`, so the
-    /// map applies the same analytic-label rule to its terminator Sun, and orbit data from
-    /// `orbit_scene_inputs`.
+    /// Options of the interactive 2D map: `view_scene_inputs`, the same inputs as `world_for_view`
+    /// and the PNG export, so the map applies the same analytic-label rule to its terminator Sun.
     pub(crate) fn map_scene_options(&self, engine: &Engine, mission: Option<&stkcraft_engine::MissionSnapshot<'_>>) -> SceneOptions {
-        let (orbit_periods_minutes, orbit_gm_sources) = orbit_scene_inputs(engine, mission);
-        SceneOptions {
-            selected: self.selected.clone(),
-            label_avoidance: true,
-            map_body: Some(self.central_body.body_id().to_string()),
+        let mut options = SceneOptions::from_inputs(self.view_scene_inputs(engine, mission));
+        options.selected = self.selected.clone();
+        options.map_body = Some(self.central_body.body_id().to_string());
+        options
+    }
+
+    /// The scene inputs of everything the GUI shows and exports: the view's cached SPICE positions,
+    /// kernel-unavailable list, ET and body trajectories, with orbit data from
+    /// `Engine::scene_orbit_inputs`. Callers check `scene_inputs_gate` first. DEBUG contract
+    /// `ui::view_scene_inputs`: GM source class and whether a scenario is loaded in; position,
+    /// unavailable, trajectory, period and GM source counts out. Names are never recorded.
+    pub(crate) fn view_scene_inputs(
+        &self,
+        engine: &Engine,
+        mission: Option<&stkcraft_engine::MissionSnapshot<'_>>,
+    ) -> stkcraft_scenario::SceneInputs {
+        let (orbit_periods_minutes, orbit_gm_sources) = engine.scene_orbit_inputs(mission);
+        let inputs = stkcraft_scenario::SceneInputs {
             body_positions: self.spice_positions.clone(),
-            kernel_unavailable_bodies: self.spice_kernel_unavailable.clone(),
             epoch_et: self.spice_et,
+            kernel_unavailable_bodies: self.spice_kernel_unavailable.clone(),
+            body_trajectories: self.body_trajectories.clone(),
             orbit_periods_minutes,
             orbit_gm_sources,
-            ..SceneOptions::default()
-        }
+        };
+        stkcraft_trace::function_result("ui::view_scene_inputs", || {
+            stkcraft_trace::json!({"input": {"gm_source": if mission.is_some() { "verified" } else { "none" }, "has_scenario": engine.scenario.is_some()},
+                "output": {"body_count": inputs.body_positions.len(), "kernel_unavailable_count": inputs.kernel_unavailable_bodies.len(),
+                    "trajectories": inputs.body_trajectories.len(), "periods": inputs.orbit_periods_minutes.len(),
+                    "gm_bindings": inputs.orbit_gm_sources.len()}})
+        });
+        inputs
+    }
+
+    /// Whether the view's cached scene inputs belong to the engine's current epoch and refreshed
+    /// without error. `Err("kernel_error")` when the last refresh failed, `Err("stale")` when the
+    /// cache belongs to another epoch. DEBUG contract `ui::scene_inputs_gate`: whether a scenario is
+    /// loaded and the scenario epoch (TAI) in; the class out (current, kernel_error or stale).
+    pub(crate) fn scene_inputs_gate(&self, engine: &Engine) -> Result<(), &'static str> {
+        let current = engine.current_epoch().ok();
+        let result = if engine.scenario.is_none() {
+            Ok(())
+        } else if self.spice_error.is_some() {
+            Err("kernel_error")
+        } else if self.spice_epoch != current {
+            Err("stale")
+        } else {
+            Ok(())
+        };
+        stkcraft_trace::function_result("ui::scene_inputs_gate", || {
+            stkcraft_trace::json!({"input": {"has_scenario": engine.scenario.is_some(),
+                "epoch_tai": current.and_then(|epoch| epoch.parts().ok()), "time_scale": "TAI"},
+                "output": {"class": match result { Ok(()) => "current", Err(class) => class }}})
+        });
+        result
     }
 
     pub(crate) fn world_for_view(&self, engine: &Engine) -> Result<WorldSnapshot, universe::UniverseError> {
         let mission = self.gm_validation.mission(engine).snapshot();
-        let (orbit_periods_minutes, orbit_gm_sources) = orbit_scene_inputs(engine, mission.as_ref());
-        let options = SceneOptions {
-            selected: self.selected.clone(),
-            body_positions: self.spice_positions.clone(),
-            kernel_unavailable_bodies: self.spice_kernel_unavailable.clone(),
-            epoch_et: self.spice_et,
-            body_trajectories: self.body_trajectories.clone(),
-            orbit_periods_minutes,
-            orbit_gm_sources,
-            ..SceneOptions::default()
-        };
+        let mut options = SceneOptions::from_inputs(self.view_scene_inputs(engine, mission.as_ref()));
+        options.selected = self.selected.clone();
         let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
             let mut scenario = Scenario::sample();
             scenario.satellites.clear();

@@ -9,6 +9,9 @@ impl StkApp {
     /// class, element satellite count, scenario epoch (TAI) and kernel generation in; an outcome
     /// class out. The export path, object names and error texts are never recorded.
     pub(crate) fn export_png_to(&mut self, path: &str, width: u32, height: u32) {
+        // The export writes exactly the inputs of the view it exports: refresh the view's cached
+        // scene inputs for the current epoch, as the next frame would, then use them.
+        self.refresh_spice_positions();
         // A poisoned engine lock leaves no engine to trace through; nothing is written.
         let Ok(guard) = self.engine.lock() else {
             return;
@@ -18,11 +21,15 @@ impl StkApp {
         let verified = self.gm_validation.mission(engine);
         let gm_source = verified.class();
         let mission = verified.snapshot();
-        let options = universe_scene_options(engine, self.selected.clone(), mission.as_ref());
         let mut analytic = Vec::new();
-        let (outcome, status) = match options {
-            Ok(options) => self.export_png_outcome(engine, mission.as_ref(), options, path, (width, height), &mut analytic),
-            Err(error) => ("scene_error", format!("Export PNG: {error}")),
+        let (outcome, status) = match self.scene_inputs_gate(engine) {
+            Ok(()) => {
+                let mut options = SceneOptions::from_inputs(self.view_scene_inputs(engine, mission.as_ref()));
+                options.selected = self.selected.clone();
+                self.export_png_outcome(engine, mission.as_ref(), options, path, (width, height), &mut analytic)
+            }
+            Err("kernel_error") => ("scene_error", format!("Export PNG: {}", self.spice_error.as_deref().unwrap_or("scene inputs unavailable"))),
+            Err(_) => ("refused_stale_scene_inputs", "Export PNG: scene inputs changed; retry export".to_string()),
         };
         if matches!(outcome, "exported" | "render_error" | "unavailable_on_web") {
             self.frame_selected = false;
@@ -43,12 +50,10 @@ impl StkApp {
         self.status = status;
     }
 
-    /// Export presentation options on top of `universe_scene_options`, whose orbit periods and GM
-    /// sources already come from the export's verified snapshot (or the TLE-only interactive rule).
+    /// Export presentation on top of the view's scene inputs: only the map body. Every scene input,
+    /// trajectories included, already comes from `view_scene_inputs`.
     pub(crate) fn export_options(&self, mut options: SceneOptions) -> SceneOptions {
-        options.label_avoidance = true;
         options.map_body = Some(self.central_body.body_id().to_string());
-        options.body_trajectories = self.body_trajectories.clone();
         options
     }
 

@@ -4,6 +4,35 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.87] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (explicit sources, no silent fallback): six entries assembled their render scene inputs by hand and disagreed. The GUI 3D/Orbit2d view and the 2D map each had a copy; the GUI PNG export mixed a freshly read `scene_states()` with the view's cached body trajectories, which could belong to another epoch; the control-channel screenshot had its own copy because the orbit-data rule lived in the GUI layer; the CLI `render` left out the list of bodies a loaded SPK describes but cannot place. `SceneOptions` also had two defaults: the derived `Default` turned label avoidance off, `new()` turned it on.
+- scenario: a new plain data struct `SceneInputs` (kernel body positions, unplaceable bodies, ET, body trajectories, orbit periods, GM sources).
+- render: `SceneOptions::default()` equals `new()` (label avoidance on); new `SceneOptions::from_inputs`, with a DEBUG trace `render::scene_options_from_inputs` that records counts only.
+- engine: new `Engine::scene_orbit_inputs` (moved from the GUI layer: the mission snapshot's periods and GM sources, or TLE periods only and no GM sources without one; trace `engine::scene_orbit_inputs` records the source class and counts) and `Engine::scene_inputs` (one `scene_states()` call, the orbit data and, when kernel bodies exist, trajectories sampled about the given hosts; trace `engine::scene_inputs` records the GM source class, host count, kernel generation, TAI epoch and counts or an error class).
+- Callers: the CLI `render` and the control-channel screenshot use `scene_inputs` + `from_inputs` (the control channel still samples trajectories with the lock released and keeps its before/after check); the headless screenshot goes through `universe_scene_options_with_tracks`, which with `universe_scene_options` is now only a traced wrapper over that pair. The GUI 3D/Orbit2d views, 2D map and PNG export build their options from the new `view_scene_inputs` (the view's cached inputs plus `scene_orbit_inputs`); the export first refreshes the view cache for the current epoch, then writes after the new `scene_inputs_gate` (current/kernel_error/stale), and no longer reads scene states on its own. New DEBUG traces `ui::view_scene_inputs` and `ui::scene_inputs_gate`.
+
+### Migration
+
+- Commands, the control protocol and project files are unchanged. The CLI `render` now hides bodies a kernel describes but cannot place, like the GUI and the screenshots. The GUI PNG export uses the same body trajectories and positions as the view it exports; when the kernel refresh fails the export reports that error.
+
+### Validation
+
+- 1 new render test: `default()` equals `new()` with label avoidance on; `from_inputs` keeps every input and the trace records counts only.
+- 2 new engine tests: with synthetic SPKs (Earth-Moon barycentre, Earth, Moon, and Titan without a chain to the solar-system barycentre) the positions, unplaceable list and ET of `scene_inputs` equal `scene_states()`, trajectories are sampled only about the given hosts and equal `scene_body_trajectories`, an empty host list samples none and an unknown host is an error; without kernels there are no positions or trajectories, without a snapshot only TLE periods and no GM sources, with one exactly the snapshot's periods and GM sources, and without a scenario NoScenario; both traces record source classes, counts and the error class in order, without names or paths.
+- 1 new automation test: a control-channel screenshot emits exactly one `engine::scene_inputs` record with GM source snapshot, 0 hosts and the snapshot's period count, and goes through `from_inputs`.
+- 2 new ui-egui tests: one checks that the view inputs carry every cached input (positions, unplaceable list, ET, trajectories, TLE-only periods) and so do the map options; in the other, before a refresh the gate is stale; after it the view inputs and the map options equal `scene_states()`; after time moves the cache is stale, the export refreshes it and writes, producing one current gate record and one view-input record and no `ui::universe_scene_options` call; a failed refresh makes the gate kernel_error. The existing export test now checks the export's view-input records.
+- Mutation check (13 mutations, each making the tests fail; they pass after restoring, with nothing left in the source: `from_inputs` dropping the unplaceable list; the default turning label avoidance off; `scene_orbit_inputs` ignoring the snapshot; its trace classes swapped; `scene_inputs` sampling no host trajectories; `scene_inputs` dropping the unplaceable list; the gate skipping the epoch check; the gate classes swapped; the export not refreshing the cache first; the export reading scene states on its own again; the view inputs dropping the trajectories; the view inputs dropping the unplaceable list; the control-channel screenshot not using the mission snapshot. In the first round the two view-input mutations survived (both are empty in the fixture); the new `view_scene_inputs_carry_every_cached_input` catches them).
+- engine (178 tests, 5 ignored), ui-egui (111 tests, 1 ignored), render (81 tests, 5 ignored), CLI (44), automation (including 23 control-channel tests), scenario and app tests pass; the first full CI run found two clippy errors, inconsistent digit grouping in the new render test and `unwrap` in the new automation test module, both fixed; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The CLI `render` still draws the fixed sample scenario at minute 0, with no refusal checks or analytic labels and no body trajectories; its change has no test of its own (`render_writes_a_png` still passes).
+- The GUI export still draws objects hidden in the view; the trajectory hosts still differ per entry (Earth and the Sun for the control channel, the focus and its parent for the headless screenshot, the central body for the GUI); the refusal for a missing element track is duplicated in the app and automation.
+- Audit-confirmed P1b items that still need owner decisions: the `object.state` policy for SPK satellites; the unverified-SPK policy; analytic bodies under a kernel parent; whether zero EOP should be refused. Ready to continue: a coverage-window test for a multi-edge natural-satellite chain; `body.set` still accepts 3 of the 32 bodies.
+
 ## [0.1.86] - 2026-12-14
 
 ### Changes

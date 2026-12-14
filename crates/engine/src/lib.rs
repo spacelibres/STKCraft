@@ -1680,6 +1680,72 @@ impl Engine {
         periods
     }
 
+    /// Orbit periods and GM sources of a scene from exactly one source: a mission snapshot, or
+    /// without one the GM-independent interactive rule (TLE periods only, no GM sources). There is
+    /// no other default; every scene goes through here. DEBUG contract `engine::scene_orbit_inputs`:
+    /// the source class (snapshot or interactive) in; period and GM source counts out. Object names
+    /// are never recorded.
+    pub fn scene_orbit_inputs(&self, mission: Option<&MissionSnapshot<'_>>) -> (HashMap<String, f64>, HashMap<String, GmBinding>) {
+        let (class, periods, sources) = match mission {
+            Some(mission) => ("snapshot", mission.orbit_periods(), mission.orbit_gm_bindings()),
+            None => ("interactive", self.interactive_orbit_periods(), HashMap::new()),
+        };
+        stkcraft_trace::function_result(
+            "engine::scene_orbit_inputs",
+            || json!({"input": {"gm_source": class}, "output": {"periods": periods.len(), "gm_bindings": sources.len()}}),
+        );
+        (periods, sources)
+    }
+
+    /// Scene inputs from one engine snapshot: `scene_states()` (kernel positions, unavailable
+    /// bodies, ET), `scene_orbit_inputs(mission)` and, only when kernel positions exist, body
+    /// trajectories sampled about each of `trajectory_hosts` (an empty list leaves sampling to the
+    /// caller). DEBUG contract `engine::scene_inputs`: GM source class, host count, kernel generation
+    /// and scenario epoch (TAI) in; position, unavailable, trajectory, period and GM source counts out,
+    /// or an error class. Names, paths and error texts are never recorded.
+    pub fn scene_inputs(
+        &self,
+        mission: Option<&MissionSnapshot<'_>>,
+        trajectory_hosts: &[&str],
+    ) -> Result<stkcraft_scenario::SceneInputs, EngineError> {
+        let result = self.scene_inputs_untraced(mission, trajectory_hosts);
+        stkcraft_trace::function_result("engine::scene_inputs", || {
+            let input = json!({"gm_source": if mission.is_some() { "snapshot" } else { "interactive" }, "hosts": trajectory_hosts.len(),
+                "kernel_generation": self.kernel_generation(), "epoch_tai": self.current_epoch().ok().and_then(|epoch| epoch.parts().ok()),
+                "time_scale": "TAI"});
+            match &result {
+                Ok(inputs) => json!({"input": input, "output": {"body_count": inputs.body_positions.len(),
+                    "kernel_unavailable_count": inputs.kernel_unavailable_bodies.len(), "trajectories": inputs.body_trajectories.len(),
+                    "periods": inputs.orbit_periods_minutes.len(), "gm_bindings": inputs.orbit_gm_sources.len()}}),
+                Err(error) => json!({"input": input, "error_class": error_class(error)}),
+            }
+        });
+        result
+    }
+
+    fn scene_inputs_untraced(
+        &self,
+        mission: Option<&MissionSnapshot<'_>>,
+        trajectory_hosts: &[&str],
+    ) -> Result<stkcraft_scenario::SceneInputs, EngineError> {
+        let states = self.scene_states()?;
+        let mut body_trajectories = Vec::new();
+        if !states.body_positions.is_empty() {
+            for host in trajectory_hosts {
+                body_trajectories.push(self.scene_body_trajectories(host)?);
+            }
+        }
+        let (orbit_periods_minutes, orbit_gm_sources) = self.scene_orbit_inputs(mission);
+        Ok(stkcraft_scenario::SceneInputs {
+            body_positions: states.body_positions,
+            epoch_et: states.epoch_et,
+            kernel_unavailable_bodies: states.kernel_unavailable,
+            body_trajectories,
+            orbit_periods_minutes,
+            orbit_gm_sources,
+        })
+    }
+
     fn orbit_periods_with_gm(&self, gm: &HashMap<i32, (GmBinding, Result<f64, String>)>) -> HashMap<String, f64> {
         self.scenario
             .as_ref()
@@ -2780,3 +2846,7 @@ mod eop_source_tests;
 #[cfg(test)]
 #[path = "unit_tests/gm_snapshot_policy_tests.rs"]
 mod gm_snapshot_policy_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/scene_inputs_tests.rs"]
+mod scene_inputs_tests;

@@ -390,3 +390,26 @@ fn sun_source_follows_the_scene_kernel_positions() {
     assert_position(position, &expected, "resolved Sun");
     assert_velocity(velocity, &expected, "resolved Sun");
 }
+
+/// `Engine::scene_inputs` carries exactly the scene states of the same snapshot, including the
+/// bodies a loaded SPK describes but cannot place, and samples trajectories only about the hosts
+/// it is given.
+#[test]
+fn scene_inputs_carry_the_scene_states_and_host_trajectories() {
+    let mut setup = Setup::new();
+    // Titan about the Saturn barycentre, with no edge from that barycentre to the SSB.
+    setup.load(&[&EMB_SSB, &EARTH_EMB, &MOON_EMB, &TITAN_SATURN_BARY]);
+    let engine = &setup.engine;
+    let states = engine.scene_states().unwrap();
+    assert!(states.body_positions.contains_key("moon"));
+    assert!(!states.kernel_unavailable.is_empty(), "a described body without a chain: {:?}", states.kernel_unavailable);
+    let inputs = engine.scene_inputs(None, &["earth", "sun"]).unwrap();
+    assert_eq!(inputs.body_positions, states.body_positions);
+    assert_eq!(inputs.kernel_unavailable_bodies, states.kernel_unavailable);
+    assert_eq!(inputs.epoch_et, states.epoch_et);
+    let hosts: Vec<&str> = inputs.body_trajectories.iter().map(|tracks| tracks.host_id.as_str()).collect();
+    assert_eq!(hosts, ["earth", "sun"]);
+    assert_eq!(inputs.body_trajectories[0], engine.scene_body_trajectories("earth").unwrap());
+    assert!(engine.scene_inputs(None, &[]).unwrap().body_trajectories.is_empty(), "an empty host list leaves sampling to the caller");
+    assert!(engine.scene_inputs(None, &["not-a-body"]).is_err(), "an unknown trajectory host is an error");
+}
