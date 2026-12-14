@@ -1825,10 +1825,18 @@ impl Engine {
                 let naif = body.naif_id();
                 return match kernel_described_coverage(&spks, naif) {
                     None => Ok(None),
-                    Some((start, stop)) => Err(ScenarioError::InvalidValue(format!(
-                        "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s; analytic fallback is not used for a kernel-described body",
-                        body.name()
-                    ))),
+                    // The body's own segments can cover this ET while another edge of its chain to
+                    // Earth does not; say which, so the span is not read as "data covers this time".
+                    Some((start, stop)) => Err(ScenarioError::InvalidValue(match chain_gap_class(start, stop, et) {
+                        "own_segment_covers" => format!(
+                            "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} cover this ET (span ET {start:.3} to {stop:.3} s) but another edge of its chain to Earth does not; load SPK data covering the intermediate edges; analytic fallback is not used for a kernel-described body",
+                            body.name()
+                        ),
+                        _ => format!(
+                            "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s; analytic fallback is not used for a kernel-described body",
+                            body.name()
+                        ),
+                    })),
                 };
             }
             Err(error) => return Err(ScenarioError::InvalidValue(format!("host kernel state: {error}"))),
@@ -2211,6 +2219,19 @@ fn kernel_described_coverage(spks: &[&Spk], naif: i32) -> Option<(f64, f64)> {
             Some((start, stop)) => Some((start.min(segment.start_et), stop.max(segment.stop_et))),
         },
     )
+}
+
+/// Why a kernel-described body has no SPK chain to Earth at `et`: its own segments cover `et`
+/// (`own_segment_covers`, so another edge of the chain ends) or they do not
+/// (`outside_own_coverage`). DEBUG contract `engine::chain_gap_class`: query ET and the body's
+/// segment span (TDB seconds) in; the class out. No names or paths.
+fn chain_gap_class(start_et: f64, stop_et: f64, et: f64) -> &'static str {
+    let class = if et >= start_et && et <= stop_et { "own_segment_covers" } else { "outside_own_coverage" };
+    stkcraft_trace::function_result(
+        "engine::chain_gap_class",
+        || json!({"input": {"et": et, "start_et": start_et, "stop_et": stop_et, "time_scale": "TDB"}, "output": {"class": class}}),
+    );
+    class
 }
 
 /// Class of an element host-state label for traces; kernel labels name files and are not recorded.

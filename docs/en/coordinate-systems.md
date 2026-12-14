@@ -103,6 +103,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   control channel all use only that result. While it is not published or no longer matches the scenario, element
   satellites are refused with "pending background PCK verification"; TLE satellites are unaffected, and the UI thread
   never reads PCK files. `scenario.info` reports binding status from the same source.
+- A multi-edge SPK chain (for example Titan -> Saturn barycentre -> solar-system barycentre -> Earth-Moon barycentre ->
+  Earth) is usable only where every edge covers the time: outside any edge's coverage the host resolver, the scene,
+  body trajectories and SPK spacecraft states refuse or leave a gap, never using the analytic ephemeris and never drawing
+  a line across the boundary. When the body's own segments cover the time but another edge of the chain does not, the
+  error says so, distinct from the body's own segments ending (`engine::chain_gap_class`).
 - Scene inputs (kernel body positions, bodies a loaded SPK describes but cannot place, ET, body trajectories, orbit
   periods and GM sources) have one source: `Engine::scene_inputs` builds a `SceneInputs` from one `scene_states()` call
   and `Engine::scene_orbit_inputs` (the mission snapshot's periods and GM sources, or TLE periods only and no GM sources

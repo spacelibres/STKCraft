@@ -126,6 +126,12 @@ fn assert_velocity(actual: V3, expected: &Expected, what: &str) {
 }
 
 fn spk_bytes(edge: &Edge) -> Vec<u8> {
+    spk_bytes_spanning(edge, -ET_SPAN, ET_SPAN)
+}
+
+/// One segment whose summary covers only [start_et, stop_et]; the two records stay at +/-ET_SPAN on
+/// the line p + v * ET, so `chain` and `edge_position` stay exact inside the narrower span.
+fn spk_bytes_spanning(edge: &Edge, start_et: f64, stop_et: f64) -> Vec<u8> {
     fn i32_at(bytes: &mut [u8], offset: usize, value: i32) {
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
@@ -141,8 +147,8 @@ fn spk_bytes(edge: &Edge) -> Vec<u8> {
     f64_at(&mut bytes, 1032, 0.0);
     f64_at(&mut bytes, 1040, 1.0);
     let summary = 1048;
-    f64_at(&mut bytes, summary, -ET_SPAN);
-    f64_at(&mut bytes, summary + 8, ET_SPAN);
+    f64_at(&mut bytes, summary, start_et);
+    f64_at(&mut bytes, summary + 8, stop_et);
     // Frame 1 is J2000; type 9 is Lagrange interpolation over the two records below.
     for (offset, value) in [(16, edge.target), (20, edge.center), (24, 1), (28, 9), (32, 1025), (36, 1041)] {
         i32_at(&mut bytes, summary + offset, value);
@@ -189,6 +195,21 @@ impl Setup {
             std::fs::write(&path, spk_bytes(edge)).unwrap();
             self.engine.execute("kernel.load", &fixture_kernel_params(&path)).unwrap();
         }
+    }
+
+    /// Load one edge whose segment covers only [start_et, stop_et]; the file name carries the span so
+    /// the same edge can be loaded more than once.
+    fn load_spanning(&mut self, edge: &Edge, start_et: f64, stop_et: f64) {
+        let name = format!("edge_{}_{}_{start_et:.0}_{stop_et:.0}.bsp", edge.target, edge.center).replace('-', "m");
+        let path = self.dir.join(name);
+        std::fs::write(&path, spk_bytes_spanning(edge, start_et, stop_et)).unwrap();
+        self.engine.execute("kernel.load", &fixture_kernel_params(&path)).unwrap();
+    }
+
+    /// The scenario epoch shifted by `seconds` (TAI) and its ET.
+    fn shifted(&self, seconds: f64) -> (Epoch, f64) {
+        let tai = self.tai.checked_add(TimeSpan::from_seconds_f64(seconds).unwrap()).unwrap();
+        (tai, self.engine.spice_et(tai).unwrap())
     }
 
     fn host(&self, body: BodyId) -> (V3, V3, &'static str) {
@@ -412,4 +433,159 @@ fn scene_inputs_carry_the_scene_states_and_host_trajectories() {
     assert_eq!(inputs.body_trajectories[0], engine.scene_body_trajectories("earth").unwrap());
     assert!(engine.scene_inputs(None, &[]).unwrap().body_trajectories.is_empty(), "an empty host list leaves sampling to the caller");
     assert!(engine.scene_inputs(None, &["not-a-body"]).is_err(), "an unknown trajectory host is an error");
+}
+
+const DAY: f64 = 86_400.0;
+
+#[derive(Default)]
+struct TraceCapture(std::sync::Mutex<Vec<Value>>);
+
+impl stkcraft_trace::Sink for TraceCapture {
+    fn debug_enabled(&self) -> bool {
+        true
+    }
+    fn record_debug(&self, _event: &'static str, fields: Value) {
+        self.0.lock().unwrap().push(fields);
+    }
+}
+
+const TITAN_TERMS: [(&Edge, f64); 4] = [(&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)];
+
+/// A multi-edge chain is usable only where every edge covers the time: with the Saturn barycentre
+/// to SSB edge covering one day either side of the epoch, Titan and a spacecraft it owns resolve
+/// inside that window (equal to the hand sum) and are refused outside it everywhere (host resolver,
+/// mission host, scene, object state), never answered by the analytic Titan. The error says that
+/// another edge of the chain ends, unlike a body whose own segments end.
+#[test]
+fn multi_edge_chain_coverage_is_the_intersection_of_its_edges() {
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let mut setup = Setup::new();
+    setup.engine.execute("object.create.satellite", &json!({"name":"TITAN-PROBE", "body":"titan", "spkTarget":-43})).unwrap();
+    setup.load(&[&TITAN_PROBE, &TITAN_SATURN_BARY, &EMB_SSB, &EARTH_EMB]);
+    let et0 = setup.et;
+    setup.load_spanning(&SATURN_BARY_SSB, et0 - DAY, et0 + DAY);
+
+    let titan = chain(et0, &TITAN_TERMS);
+    let (position, velocity, source) = setup.host(BodyId::Titan);
+    assert_eq!(source, "kernel");
+    assert_position(position, &titan, "Titan at the epoch");
+    assert_velocity(velocity, &titan, "Titan at the epoch");
+    assert_position(vec3(setup.engine.mission_host_position(BodyId::Titan, 0.0).unwrap()), &titan, "mission host Titan at the epoch");
+    assert_position(vec3(*setup.engine.scene_states().unwrap().body_positions.get("titan").unwrap()), &titan, "scene Titan at the epoch");
+    assert!(setup.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_ok());
+
+    for minutes in [2.0 * 1440.0, -2.0 * 1440.0] {
+        let (tai, et) = setup.shifted(minutes * 60.0);
+        let error = setup.engine.resolved_host_state(BodyId::Titan, tai, 0).unwrap_err().to_string();
+        assert!(error.contains("no loaded SPK chain to Earth") && error.contains("NAIF 606"), "{minutes}: {error}");
+        assert!(error.contains("cover this ET") && error.contains("another edge of its chain to Earth does not"), "{minutes}: {error}");
+        assert!(setup.engine.mission_host_position(BodyId::Titan, minutes).is_err(), "{minutes}: the analytic Titan is not used");
+        setup.engine.minutes = minutes;
+        let scene = setup.engine.scene_states().unwrap();
+        assert!(!scene.body_positions.contains_key("titan"), "{minutes}");
+        assert!(scene.kernel_unavailable.contains("titan"), "{minutes}: {:?}", scene.kernel_unavailable);
+        assert!(setup.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_err(), "{minutes}");
+        assert!(et.abs() < ET_SPAN);
+    }
+    // One minute inside the window either side: resolved again, equal to the hand sum.
+    for minutes in [1439.0, -1439.0] {
+        let (tai, et) = setup.shifted(minutes * 60.0);
+        let (state, source) = setup.engine.resolved_host_state(BodyId::Titan, tai, 0).unwrap();
+        assert_eq!(source, "kernel");
+        assert_position(vec3(state.position_km), &chain(et, &TITAN_TERMS), "Titan inside the window");
+        setup.engine.minutes = minutes;
+        assert!(setup.engine.scene_states().unwrap().body_positions.contains_key("titan"), "{minutes}");
+        assert!(setup.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_ok(), "{minutes}");
+    }
+
+    // Contrast: Titan's own edge ends while the rest of the chain covers the time.
+    let mut own = Setup::new();
+    own.load(&[&SATURN_BARY_SSB, &EMB_SSB, &EARTH_EMB]);
+    let et0 = own.et;
+    own.load_spanning(&TITAN_SATURN_BARY, et0 - DAY, et0 + DAY);
+    assert_eq!(own.host(BodyId::Titan).2, "kernel");
+    let (tai, _) = own.shifted(2.0 * DAY);
+    let error = own.engine.resolved_host_state(BodyId::Titan, tai, 0).unwrap_err().to_string();
+    assert!(error.contains("no loaded SPK chain to Earth") && error.contains("NAIF 606") && error.contains("span ET"), "{error}");
+    assert!(!error.contains("another edge"), "the body's own segments end here: {error}");
+    drop(guard);
+
+    let records = sink.0.lock().unwrap();
+    let classes: Vec<&str> = records
+        .iter()
+        .filter(|record| record["function"] == "engine::chain_gap_class")
+        .map(|record| record["output"]["class"].as_str().unwrap())
+        .collect();
+    assert!(classes.contains(&"own_segment_covers") && classes.contains(&"outside_own_coverage"), "{classes:?}");
+    let dirs = [setup.dir.display().to_string(), own.dir.display().to_string()];
+    for record in records.iter().filter(|record| record["function"] == "engine::chain_gap_class") {
+        assert_eq!(record["input"]["time_scale"], "TDB");
+        let text = record.to_string();
+        assert!(!text.contains("TITAN") && !text.contains("Titan") && dirs.iter().all(|dir| !text.contains(dir.as_str())), "{text}");
+    }
+}
+
+/// Titan's trajectory about Saturn never bridges a coverage boundary of either edge of its chain:
+/// with Titan's edge narrowed, samples outside it are gaps and samples inside equal the hand sum;
+/// with Saturn's edge split by a one-second gap, the trajectory carries a gap marker there instead
+/// of a line across it.
+#[test]
+fn trajectory_never_bridges_a_chain_edge_boundary() {
+    let mut full = Setup::new();
+    full.load(&[&TITAN_SATURN_BARY, &SATURN_SATURN_BARY]);
+    let tracks = full.engine.scene_body_trajectories("saturn").unwrap();
+    let titan = tracks.trajectories.iter().find(|track| track.body_id == "titan").expect("Titan trajectory with full coverage");
+    let window = titan.stop_et - titan.start_et;
+    let et0 = full.et;
+    let half = (window / 16.0).min((ET_SPAN - et0.abs()) * 0.5);
+    assert!(half > 0.0 && half < window * 0.5, "window {window}, half {half}");
+    let terms = [(&TITAN_SATURN_BARY, 1.0), (&SATURN_SATURN_BARY, -1.0)];
+
+    // Titan's own edge covers [et0 - half, et0 + half].
+    let mut narrow = Setup::new();
+    narrow.load(&[&SATURN_SATURN_BARY]);
+    narrow.load_spanning(&TITAN_SATURN_BARY, et0 - half, et0 + half);
+    let tracks = narrow.engine.scene_body_trajectories("saturn").unwrap();
+    let titan = tracks.trajectories.iter().find(|track| track.body_id == "titan").expect("Titan trajectory");
+    assert!(!titan.sources.is_empty());
+    let (lo, hi) = (et0 - half, et0 + half);
+    let mut inside = 0;
+    let mut outside = 0;
+    for sample in &titan.samples {
+        match sample.position_km {
+            Some(position) => {
+                assert!(sample.et >= lo && sample.et <= hi, "a position outside the edge coverage at ET {}", sample.et);
+                assert_position(vec3(position), &chain(sample.et, &terms), "Titan about Saturn");
+                inside += 1;
+            }
+            None => {
+                assert!(sample.et < lo || sample.et > hi, "a gap inside the edge coverage at ET {}", sample.et);
+                outside += 1;
+            }
+        }
+    }
+    assert!(inside >= 3 && outside >= 2, "inside {inside}, outside {outside}");
+
+    // Saturn's edge split by a one-second gap after the epoch; Titan's edge covers everything.
+    let mut split = Setup::new();
+    split.load(&[&TITAN_SATURN_BARY]);
+    let cut = et0 + half;
+    split.load_spanning(&SATURN_SATURN_BARY, -ET_SPAN, cut);
+    split.load_spanning(&SATURN_SATURN_BARY, cut + 1.0, ET_SPAN);
+    let tracks = split.engine.scene_body_trajectories("saturn").unwrap();
+    let titan = tracks.trajectories.iter().find(|track| track.body_id == "titan").expect("Titan trajectory");
+    for pair in titan.samples.windows(2) {
+        let bridged = pair[0].position_km.is_some() && pair[1].position_km.is_some() && pair[0].et <= cut && pair[1].et >= cut + 1.0;
+        assert!(!bridged, "a line across the gap from ET {} to {}", pair[0].et, pair[1].et);
+    }
+    let marker =
+        titan.samples.iter().any(|sample| sample.position_km.is_none() && sample.et > cut - window / 128.0 && sample.et < cut + 1.0 + window / 128.0);
+    assert!(marker, "a gap sample at the split");
+    let before = titan.samples.iter().filter(|sample| sample.position_km.is_some() && sample.et <= cut).count();
+    let after = titan.samples.iter().filter(|sample| sample.position_km.is_some() && sample.et >= cut + 1.0).count();
+    assert!(before > 0 && after > 0, "positions on both sides of the split: {before} / {after}");
+    for sample in titan.samples.iter().filter(|sample| sample.position_km.is_some()) {
+        assert_position(vec3(sample.position_km.unwrap()), &chain(sample.et, &terms), "Titan about Saturn across the split");
+    }
 }

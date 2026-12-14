@@ -4,6 +4,31 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.88] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (independent numerical tests for natural-satellite chains): a multi-edge SPK chain's coverage is decided one time at a time by the coverage of every edge, but every synthetic edge in the existing tests covered the same span, so no test had a chain whose edges cover different times. Writing the test found one misleading message: when a middle edge (for example Saturn barycentre -> solar-system barycentre) ends, the host resolver's error reported the span of the body's own segments, which contains the requested time and so read as if the data covered it.
+- engine: when the body's own segments cover the requested ET but another edge of the chain does not, the error now says "its own segments cover this ET but another edge of its chain to Earth does not; load SPK data covering the intermediate edges"; when its own segments have ended the text is unchanged. The analytic ephemeris is still never used. A new `chain_gap_class` gives the cause class (own_segment_covers / outside_own_coverage); its DEBUG trace `engine::chain_gap_class` records only the ET and the segment span (TDB seconds) and the class, no names or paths.
+- Test fixture: synthetic edges in `owner_chain_tests.rs` can cover only a given ET span (`spk_bytes_spanning`, `Setup::load_spanning`); the records stay on the +/-ET_SPAN line, so the hand sums stay exact.
+
+### Migration
+
+- Only the host-resolver error text changes, and only when a middle edge of the chain does not cover the requested time while the body's own segments do; results, commands and project files are unchanged.
+
+### Validation
+
+- 2 new engine tests, with expected values summed by hand over the edges and rotated by the frame bias:
+  - With the Saturn barycentre -> solar-system barycentre edge covering one day either side of the epoch, Titan's host state, mission host and scene position equal the hand sum at the epoch and an SPK probe on Titan resolves; two days either side the host resolver refuses with the new text, the mission host fails (no analytic Titan), the scene lists Titan as unplaceable and the probe state is refused; at 1439 minutes either side they resolve again and equal the hand sum. Contrast: when Titan's own edge ends the old text stays. The trace shows both classes and holds no names or paths.
+  - Titan's trajectory about Saturn: with Titan's edge narrowed, every sample with a position lies inside the coverage and equals the hand sum and samples outside are gaps; with Saturn's edge split by a one-second gap, the trajectory carries a gap sample there, never a line across it, and positions on both sides equal the hand sum.
+- Mutation check (8 mutations, each making the tests fail; they pass after restoring, with nothing left in the source: `SpkSet` ignoring a segment's stop time; ignoring its start time; the host resolver using the analytic ephemeris for a kernel-described body; the scene no longer marking unplaceable bodies; the trajectory no longer inserting the boundary gap sample; `chain_gap_class` always returning outside_own_coverage; the middle-edge error text lost; the trace recording the wrong class).
+- engine (180 tests, 5 ignored), ephem (64 tests, 8 ignored), ui-egui (111 tests, 1 ignored), render (81 tests, 5 ignored), CLI (44), automation (including 23 control-channel tests) and app tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- `kernel.trajectory` still fails as a whole on any coverage gap instead of splitting; body trajectories still need the body placed at the epoch; a breadth-first search taking another route when one edge does not cover the time is untested; the access preflight against a chain-limited host is untested.
+- P1b items that still need owner decisions: the `object.state` policy for SPK satellites; the unverified-SPK policy; analytic bodies under a kernel parent; whether zero EOP should be refused. Ready to continue: `body.set` still accepts 3 of the 32 bodies; the GUI export draws hidden objects, trajectory hosts differ per entry, the element-track refusal is duplicated, and the CLI `render` uses minute 0.
+
 ## [0.1.87] - 2026-12-15
 
 ### Changes
