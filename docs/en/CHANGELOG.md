@@ -4,6 +4,30 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.77] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (same object/TAI/frame/origin gives the same input in the CLI, control channel, GUI/PNG, reports and access): the GUI scene PNG export (`StkApp::export_png_to`, which lives in the report panel file and was called "the GUI report PNG export" in earlier limitations) refused every scenario containing an element satellite, even after its GM had been verified in the background and the orbit was on screen. It resolved states with `interactive_mission_state`, which uses an empty GM map, and took orbit periods and GM sources from `universe_scene_options`, also with an empty GM map, so the export and the view read different state sources.
+- The export and the interactive views now share the mission snapshot from `GmValidationCache::mission` (no result, stale, or verified); the canvas, map and sidebar call the same entry point with unchanged behaviour. With a current snapshot the export resolves states and takes orbit periods and GM sources from it. Every element satellite, and every sensor on one, is first resolved from the snapshot, and any failure refuses the export with the existing message (no new translations) instead of letting the object silently disappear from the image. Without a snapshot, or with a stale one, the export is still refused and nothing is written. SPK satellites remain refused.
+- The report preview, the TXT/CSV save and the chart export go through the `report.generate`/`report.chart` commands, which already used the mission snapshot, and are unchanged.
+- New DEBUG trace `ui::export_png_to` (view, pixel size, GM source class none/stale/verified, element satellite count, scenario TAI epoch and kernel generation; an outcome class), with no export path, object names or error text. New `Engine::debug_trace_scope` lets UI operations that run outside `execute` write their traces to the session log under `--debug-log`, as commands do.
+- Behaviour changes: scenarios with only TLE and ground objects export exactly as before; scenarios with an Earth element satellite and a bound, verified `geocentricTtScaled` GM now export instead of being refused.
+
+### Validation
+
+- 3 new ui-egui tests: with a verified snapshot, the element satellite in the export world sits at the snapshot's ICRF mission state with a track, at the same position as in the interactive view, and Map, Orbit2d and Globe exports succeed; with no snapshot and with a stale one (the GM binding changed directly) all three views refuse without overwriting an existing file; with a verified snapshot but a second, Mars element satellite that has no GM, the export is refused. Trace classes are checked record by record, and the traces contain no object names or paths. The existing export refusal tests needed no change.
+- Mutation check (7 mutations, each making tests fail; they pass after restoring, with nothing left in the source): the export resolver back to `interactive_mission_state`; element satellites refused unconditionally; the element gate dropped; the empty-GM orbit periods kept; snapshot staleness ignored; a wrong GM source class traced; the per-satellite pre-resolution dropped.
+- ui-egui (104 tests, 1 ignored) and engine tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Left for later P1b iterations: the silent analytic fallback for scene bodies in render; `universe_scene_options` still uses an empty GM map for its other callers (the export now overrides its orbit periods and GM sources from the snapshot).
+- The export depends on the background GM verification; the web build has no background verification, so scenarios with element satellites still cannot be exported there. `BarycentricTdbScaled` element satellites have no track even when verified.
+- Element satellites are still refused in the `ecef`/`itrf` frames; SPK satellite export remains refused.
+- P1a leftovers: the owner defaults to Earth when no body is given; `body.set` accepts 3 of the 32 bodies the UI offers; `render::CentralBody` keeps its own string tables.
+
 ## [0.1.76] - 2026-12-14
 
 ### Changes

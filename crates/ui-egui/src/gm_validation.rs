@@ -1,7 +1,7 @@
 //! Bounded background PCK validation for the interactive view.
 
 use std::sync::Arc;
-use stkcraft_engine::{Engine, GmValidationKey, ValidatedGm};
+use stkcraft_engine::{Engine, GmValidationKey, MissionSnapshot, ValidatedGm};
 
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
@@ -83,6 +83,33 @@ mod tests {
     }
 }
 
+/// The mission snapshot the interactive views and the scene PNG export resolve states from.
+pub enum VerifiedMission<'e> {
+    /// No background verification result exists yet.
+    None,
+    /// A result exists but belongs to an earlier scenario, binding or kernel generation.
+    Stale,
+    Verified(MissionSnapshot<'e>),
+}
+
+impl<'e> VerifiedMission<'e> {
+    /// Trace class of the outcome; carries no names or paths.
+    pub fn class(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Stale => "stale",
+            Self::Verified(_) => "verified",
+        }
+    }
+
+    pub fn snapshot(self) -> Option<MissionSnapshot<'e>> {
+        match self {
+            Self::Verified(mission) => Some(mission),
+            Self::None | Self::Stale => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct GmValidationCache {
     key: Option<GmValidationKey>,
@@ -96,6 +123,24 @@ pub struct GmValidationCache {
 impl GmValidationCache {
     pub fn snapshot(&self) -> Option<&ValidatedGm> {
         self.ready.as_deref()
+    }
+
+    /// The single place a verified result becomes a mission snapshot: used by every interactive
+    /// view and by the scene PNG export, so they cannot resolve states from different sources.
+    /// Runs every frame, so it is not traced itself; the export trace records its class.
+    pub fn mission<'e>(&self, engine: &'e Engine) -> VerifiedMission<'e> {
+        match self.ready.as_deref() {
+            None => VerifiedMission::None,
+            Some(validated) => engine.mission_snapshot_from_validation(validated).map_or(VerifiedMission::Stale, VerifiedMission::Verified),
+        }
+    }
+
+    /// Publish a verification result synchronously (tests only; production uses the worker).
+    #[cfg(test)]
+    pub(crate) fn publish_for_test(&mut self, validated: ValidatedGm) {
+        self.key = Some(validated.key().clone());
+        self.ready = Some(Arc::new(validated));
+        self.status = None;
     }
 
     /// Explicit refresh discards the previous verification before starting another.

@@ -16,6 +16,7 @@ stkcraft-astro.workspace = true
 stkcraft-scenario.workspace = true
 stkcraft-engine.workspace = true
 stkcraft-render.workspace = true
+stkcraft-trace.workspace = true
 eframe.workspace = true
 egui.workspace = true
 image.workspace = true

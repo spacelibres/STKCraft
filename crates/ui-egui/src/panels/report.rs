@@ -1,64 +1,115 @@
 //! Report, chart and PNG export actions and the report panel.
 
 use crate::*;
+use stkcraft_engine::MissionSnapshot;
 
 impl StkApp {
+    /// Scene PNG export (Orbit2d, universe views or map) from the same verified mission snapshot
+    /// as the interactive view. DEBUG contract `ui::export_png_to`: view, pixel size, GM source
+    /// class, element satellite count, scenario epoch (TAI) and kernel generation in; an outcome
+    /// class out. The export path, object names and error texts are never recorded.
     pub(crate) fn export_png_to(&mut self, path: &str, width: u32, height: u32) {
+        // A poisoned engine lock leaves no engine to trace through; nothing is written.
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        let mut options = match universe_scene_options(&mut engine, self.selected.clone()) {
-            Ok(options) => options,
-            Err(error) => {
-                self.status = format!("Export PNG: {error}");
-                return;
-            }
+        let options = universe_scene_options(&mut engine, self.selected.clone());
+        let engine: &Engine = &engine;
+        let trace_scope = engine.debug_trace_scope();
+        let verified = self.gm_validation.mission(engine);
+        let gm_source = verified.class();
+        let mission = verified.snapshot();
+        let (outcome, status) = match options {
+            Ok(options) => self.export_png_outcome(engine, mission.as_ref(), options, path, width, height),
+            Err(error) => ("scene_error", format!("Export PNG: {error}")),
         };
-        let Some(scenario) = &engine.scenario else {
-            self.status = "Export PNG: no scenario".to_string();
-            return;
-        };
-        if scenario.satellites.iter().any(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))) {
-            self.status = format!(
-                "{}: {}",
-                self.language.t("Export PNG"),
-                self.language.t("Interactive element export unavailable pending background PCK verification")
-            );
-            return;
+        if matches!(outcome, "exported" | "render_error" | "unavailable_on_web") {
+            self.frame_selected = false;
         }
-        if scenario.satellites.iter().any(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Spk(_))) {
-            self.status = format!(
-                "{}: {}",
-                self.language.t("Export PNG"),
-                self.language.t("SPK mission object export unavailable until coordinate-scale-aware states are implemented")
-            );
-            return;
+        let elements = engine.scenario.as_ref().map_or(0, |scenario| {
+            scenario.satellites.iter().filter(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))).count()
+        });
+        let view = self.view.trace_name();
+        stkcraft_trace::function_result("ui::export_png_to", || {
+            stkcraft_trace::json!({
+                "input": {"view": view, "width_px": width, "height_px": height, "gm_source": gm_source, "element_satellites": elements,
+                    "epoch_tai": engine.current_epoch().ok().and_then(|epoch| epoch.parts().ok()), "time_scale": "TAI",
+                    "kernel_generation": engine.kernel_generation()},
+                "output": {"outcome": outcome},
+            })
+        });
+        drop(trace_scope);
+        self.status = status;
+    }
+
+    /// Scene options of the export: the synchronous scene states plus, with a verified snapshot,
+    /// that snapshot's orbit periods and GM sources (the empty-GM defaults drop element orbits).
+    pub(crate) fn export_options(&self, mut options: SceneOptions, mission: Option<&MissionSnapshot<'_>>) -> SceneOptions {
+        if let Some(mission) = mission {
+            options.orbit_periods_minutes = mission.orbit_periods();
+            options.orbit_gm_sources = mission.orbit_gm_bindings();
         }
         options.label_avoidance = true;
         options.map_body = Some(self.central_body.body_id().to_string());
         options.body_trajectories = self.body_trajectories.clone();
-        let world = match WorldSnapshot::build_with_resolvers(
+        options
+    }
+
+    /// The world the Orbit2d and universe exports render, resolved like the interactive view.
+    pub(crate) fn export_world(
+        &self,
+        engine: &Engine,
+        mission: Option<&MissionSnapshot<'_>>,
+        options: &SceneOptions,
+    ) -> Result<WorldSnapshot, String> {
+        let scenario = engine.scenario.as_ref().ok_or_else(|| "no scenario".to_string())?;
+        WorldSnapshot::build_with_resolvers(
             scenario,
             engine.minutes,
-            &options,
-            &|name, frame, minutes| engine.interactive_mission_state(name, frame, minutes),
+            options,
+            &|name, frame, minutes| export_state(engine, mission, name, frame, minutes),
             &|body, minutes| engine.mission_host_position(body, minutes),
-        ) {
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    fn export_png_outcome(
+        &self,
+        engine: &Engine,
+        mission: Option<&MissionSnapshot<'_>>,
+        options: SceneOptions,
+        path: &str,
+        width: u32,
+        height: u32,
+    ) -> (&'static str, String) {
+        let label = self.language.t("Export PNG");
+        let Some(scenario) = &engine.scenario else {
+            return ("no_scenario", "Export PNG: no scenario".to_string());
+        };
+        if !export_elements_resolve(engine, scenario, mission) {
+            return (
+                "refused_unverified_elements",
+                format!("{label}: {}", self.language.t("Interactive element export unavailable pending background PCK verification")),
+            );
+        }
+        if scenario.satellites.iter().any(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Spk(_))) {
+            return (
+                "refused_spk",
+                format!("{label}: {}", self.language.t("SPK mission object export unavailable until coordinate-scale-aware states are implemented")),
+            );
+        }
+        let options = self.export_options(options, mission);
+        let world = match self.export_world(engine, mission, &options) {
             Ok(world) => world,
-            Err(error) => {
-                self.status = format!("{}: {error}", self.language.t("Export PNG"));
-                return;
-            }
+            Err(error) => return ("scene_error", format!("{label}: {error}")),
         };
         if let Some(notice) = world.notices.first() {
-            self.status = format!("{}: {}", self.language.t("Export PNG"), scene_notice_text(self.language, notice));
-            return;
+            return ("refused_notice", format!("{label}: {}", scene_notice_text(self.language, notice)));
         }
-        self.frame_selected = false;
         #[cfg(not(target_arch = "wasm32"))]
         let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
         if self.view == View::Orbit2d {
-            self.status = match stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)) {
+            return match stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)) {
                 Ok(mut scene) => {
                     for (index, note) in scene.notes.iter().take(5).enumerate() {
                         scene.labels.push(stkcraft_render::Label {
@@ -69,18 +120,17 @@ impl StkApp {
                         });
                     }
                     match render_png(&scene, width, height, Path::new(path)) {
-                        Ok(()) => format!("Exported {path} ({width}x{height})"),
-                        Err(error) => format!("Export PNG failed: {error}"),
+                        Ok(()) => ("exported", format!("Exported {path} ({width}x{height})")),
+                        Err(error) => ("render_error", format!("Export PNG failed: {error}")),
                     }
                 }
-                Err(error) => format!("Export PNG failed: {error}"),
+                Err(error) => ("render_error", format!("Export PNG failed: {error}")),
             };
-            return;
         }
         if self.view != View::Map {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                self.status = match (|| {
+                return match (|| {
                     let mut world = world;
                     if let Some(access) = &overlay {
                         world.add_access(&access.from, &access.to, access.color)?;
@@ -89,15 +139,14 @@ impl StkApp {
                     camera.set_reference(self.display_frame, &world)?;
                     universe::render_png(&world, &camera, width, height, self.selected.as_deref(), Path::new(path))
                 })() {
-                    Ok(()) => format!("Exported {path} ({width}x{height})"),
-                    Err(err) => format!("Export PNG failed: {err}"),
+                    Ok(()) => ("exported", format!("Exported {path} ({width}x{height})")),
+                    Err(err) => ("render_error", format!("Export PNG failed: {err}")),
                 };
             }
             #[cfg(target_arch = "wasm32")]
             {
-                self.status = "3D PNG export is not available on web yet".to_string();
+                return ("unavailable_on_web", "3D PNG export is not available on web yet".to_string());
             }
-            return;
         }
         let mut scene = build_map_with_options(
             scenario,
@@ -105,16 +154,16 @@ impl StkApp {
             width,
             height,
             &options,
-            &|name, frame, t| engine.interactive_mission_state(name, frame, t),
+            &|name, frame, t| export_state(engine, mission, name, frame, t),
             &|body, t| engine.mission_host_position(body, t),
         );
         for (index, note) in scene.notes.iter().take(4).enumerate() {
             scene.labels.push(stkcraft_render::Label { x: 8.0, y: 16.0 + index as f32 * 13.0, text: note.clone(), color: [235, 185, 95] });
         }
-        self.status = match render_png(&scene, width, height, Path::new(path)) {
-            Ok(()) => format!("Exported {path} ({width}x{height})"),
-            Err(err) => format!("Export PNG failed: {err}"),
-        };
+        match render_png(&scene, width, height, Path::new(path)) {
+            Ok(()) => ("exported", format!("Exported {path} ({width}x{height})")),
+            Err(err) => ("render_error", format!("Export PNG failed: {err}")),
+        }
     }
 
     pub(crate) fn report_params(&self) -> serde_json::Value {
@@ -238,4 +287,35 @@ impl StkApp {
         });
         ui.label(&self.report_status);
     }
+}
+
+/// The export's single state resolver: the verified snapshot when present, otherwise the
+/// interactive resolver (reached only for scenarios without element satellites).
+fn export_state(
+    engine: &Engine,
+    mission: Option<&MissionSnapshot<'_>>,
+    name: &str,
+    frame: stkcraft_scenario::Frame,
+    minutes: f64,
+) -> Result<stkcraft_scenario::ObjectState, stkcraft_scenario::ScenarioError> {
+    mission.map_or_else(|| engine.interactive_mission_state(name, frame, minutes), |mission| mission.mission_state(name, frame, minutes))
+}
+
+/// Element satellites, and sensors on them, are exported only when every one resolves from the
+/// verified snapshot: an unverified GM refuses the export instead of dropping the object.
+fn export_elements_resolve(engine: &Engine, scenario: &Scenario, mission: Option<&MissionSnapshot<'_>>) -> bool {
+    let elements: Vec<&str> = scenario
+        .satellites
+        .iter()
+        .filter(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_)))
+        .map(|satellite| satellite.name.as_str())
+        .collect();
+    if elements.is_empty() {
+        return true;
+    }
+    let Some(mission) = mission else {
+        return false;
+    };
+    let sensors = scenario.sensors.iter().filter(|sensor| elements.contains(&sensor.parent.as_str())).map(|sensor| sensor.name.as_str());
+    elements.iter().copied().chain(sensors).all(|name| mission.mission_state(name, stkcraft_scenario::Frame::Icrf, engine.minutes).is_ok())
 }

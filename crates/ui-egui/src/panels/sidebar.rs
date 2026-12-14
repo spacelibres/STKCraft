@@ -279,7 +279,7 @@ impl StkApp {
                 } else {
                     ui.label(self.language.t("unavailable"));
                 }
-                let mission = self.gm_validation.snapshot().and_then(|snapshot| engine.mission_snapshot_from_validation(snapshot).ok());
+                let mission = self.gm_validation.mission(&engine).snapshot();
                 let state = mission.as_ref().map_or_else(
                     || engine.interactive_mission_state(&satellite.name, stkcraft_scenario::Frame::Icrf, engine.minutes),
                     |mission| mission.mission_state(&satellite.name, stkcraft_scenario::Frame::Icrf, engine.minutes),

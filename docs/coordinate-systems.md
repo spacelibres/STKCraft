@@ -49,6 +49,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   传感器与 SPK 卫星仍被拒绝。
 - 轨道报告（`report.generate kind=orbit`）的来源列 `parent_state_source` 使用报告自身的采样网格（`orbit_sample_minutes`，
   11 个时刻），并通过任务状态快照的 `orbit_host_source` 查询宿主状态来源；行数与网格不一致时命令报错，不会产生错位的列。
+- 界面场景 PNG 导出（Orbit2d、三维与地图视图）与交互视图使用同一个后台校验 GM 的任务状态快照：轨道根数卫星只在快照与当前
+  场景一致、且每颗根数卫星（及其上的传感器）都能由快照求出状态时导出；没有快照、快照过期或有卫星无法求解时拒绝导出，
+  不写文件，不会让对象从图中静默消失。轨道周期与 GM 来源也取自该快照。
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

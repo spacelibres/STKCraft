@@ -775,6 +775,14 @@ impl Engine {
         }
     }
 
+    /// Install this session's DEBUG log as the thread's trace sink for an interactive operation
+    /// that runs outside `execute` (for example the GUI scene export), as `execute` does for a
+    /// command. Without `--debug-log` there is no log and nothing is installed; dropping the guard
+    /// removes the sink.
+    pub fn debug_trace_scope(&self) -> Option<stkcraft_trace::SinkGuard> {
+        self.diagnostics.clone().map(|log| stkcraft_trace::install(std::sync::Arc::new(log)))
+    }
+
     /// Record only catalog identities and aggregate counts; never log project object names.
     pub fn record_visualization(
         &self,

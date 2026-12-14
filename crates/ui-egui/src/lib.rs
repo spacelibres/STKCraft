@@ -63,6 +63,19 @@ pub enum View {
     Galaxy,
 }
 
+impl View {
+    /// Stable view name for diagnostics and traces.
+    pub(crate) fn trace_name(self) -> &'static str {
+        match self {
+            View::SolarSystem => "solar-system",
+            View::Globe => "globe",
+            View::Orbit2d => "orbit-2d",
+            View::Map => "map",
+            View::Galaxy => "galaxy",
+        }
+    }
+}
+
 /// Time span of a scenario in minutes after the epoch (0 .. duration).
 pub fn time_range(scenario: &Scenario) -> (f64, f64) {
     let span = scenario.stop.duration_since(scenario.start).map_or(f64::NAN, |span| span.seconds_f64() / 60.0);
@@ -2030,3 +2043,7 @@ impl eframe::App for StkApp {
 #[cfg(test)]
 #[path = "unit_tests/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "unit_tests/export_snapshot_tests.rs"]
+mod export_snapshot_tests;

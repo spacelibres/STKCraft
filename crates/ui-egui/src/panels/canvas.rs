@@ -275,8 +275,7 @@ impl StkApp {
     }
 
     pub(crate) fn world_for_view(&self, engine: &Engine) -> Result<WorldSnapshot, universe::UniverseError> {
-        let verified = self.gm_validation.snapshot();
-        let mission = verified.and_then(|snapshot| engine.mission_snapshot_from_validation(snapshot).ok());
+        let mission = self.gm_validation.mission(engine).snapshot();
         let options = SceneOptions {
             selected: self.selected.clone(),
             body_positions: self.spice_positions.clone(),
@@ -327,13 +326,7 @@ impl StkApp {
                 stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id } => (*body_id, *kernel_parent_id),
             })
             .collect();
-        let view = match self.view {
-            View::SolarSystem => "solar-system",
-            View::Globe => "globe",
-            View::Orbit2d => "orbit-2d",
-            View::Map => "map",
-            View::Galaxy => "galaxy",
-        };
+        let view = self.view.trace_name();
         engine.record_visualization(
             view,
             self.central_body.body_id(),
@@ -564,7 +557,7 @@ impl StkApp {
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
         let overlay = self.access_overlay();
-        let mission = self.gm_validation.snapshot().and_then(|snapshot| engine.mission_snapshot_from_validation(snapshot).ok());
+        let mission = self.gm_validation.mission(&engine).snapshot();
         let options = SceneOptions {
             selected: self.selected.clone(),
             label_avoidance: true,

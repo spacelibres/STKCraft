@@ -57,6 +57,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - The orbit report (`report.generate kind=orbit`) fills its `parent_state_source` column on the report's own sample
   grid (`orbit_sample_minutes`, 11 times) and asks the mission snapshot's `orbit_host_source` for the host-state
   source; if the rows and the grid differ in length the command fails instead of shifting the column.
+- The GUI scene PNG export (Orbit2d, 3D and map views) uses the same background-verified GM mission snapshot as the
+  interactive view. Element satellites are exported only when that snapshot matches the current scenario and every
+  element satellite, and every sensor on one, resolves from it. With no snapshot, a stale one or an unresolvable
+  satellite the export is refused and nothing is written, so no object silently disappears from the image. Orbit
+  periods and GM sources come from the same snapshot.
 - A `BodyState` is always reported in the selected global `Origin` and carries the
   root-to-body `parent_chain`, including the body itself.
 - Angles are radians in code; catalogue constants below are written in degrees because their

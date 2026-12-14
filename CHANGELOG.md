@@ -4,6 +4,30 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.77] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（同一对象/TAI/frame/origin 在 CLI、控制通道、GUI/PNG、报告与访问中输入相同）：界面场景 PNG 导出（`StkApp::export_png_to`，位于报告面板文件中，此前的限制条目称为“界面报告 PNG 导出”）此前对任何含轨道根数卫星的场景一律拒绝，即使 GM 已在后台校验、轨道已显示在视图中；其状态由使用空 GM 的 `interactive_mission_state` 求出，轨道周期与 GM 来源取自空 GM 的 `universe_scene_options`。导出与视图因此读取不同的状态来源。
+- 现在导出与交互视图共用 `GmValidationCache::mission`（无结果、过期或已校验三种情形）得到的任务状态快照；画布、地图与侧栏改为调用同一入口，行为不变。有当前快照时，导出用快照求对象状态并取快照的轨道周期与 GM 来源；每颗根数卫星及其上的传感器先由快照求解，任何一个失败都拒绝导出（沿用原有提示，不新增翻译），不会让对象从图中静默消失。没有快照或快照过期时仍拒绝且不写文件。SPK 卫星仍被拒绝。
+- 报告预览、TXT/CSV 保存与图表导出经 `report.generate`/`report.chart` 命令，原本就使用任务状态快照，未改动。
+- 新增 DEBUG 跟踪 `ui::export_png_to`（视图、像素尺寸、GM 来源类别 none/stale/verified、根数卫星数、场景 TAI 历元与内核代数；结果类别），不记录导出路径、对象名或错误文本。新增 `Engine::debug_trace_scope`，让在 `execute` 之外运行的界面操作在启用 `--debug-log` 时把跟踪写入会话日志，与命令执行时相同。
+- 行为变化：只含 TLE 与地面对象的场景导出结果不变；绑定并校验地球 `geocentricTtScaled` GM 的根数卫星场景由拒绝变为可导出。
+
+### Validation
+
+- 新增 3 项 ui-egui 测试：已校验快照下导出世界中的根数卫星位置等于快照的 ICRF 任务状态并有轨迹，也等于交互视图中的位置，地图、Orbit2d 与 Globe 导出成功；无快照与快照过期（直接修改 GM 绑定）时三种视图都拒绝且不覆盖已有文件；快照已校验但另一颗火星根数卫星无 GM 时拒绝。跟踪类别逐项核对，且不含对象名与路径。原有导出拒绝测试无需修改。
+- 变异检查（7 项，均使测试失败；恢复后通过，源码无残留）：导出解析器改回 `interactive_mission_state`；根数卫星无条件拒绝；去掉根数卫星闸门；保留空 GM 的轨道周期；忽略快照过期；跟踪错误的 GM 来源类别；去掉逐颗根数卫星的预先求解。
+- ui-egui（104 项，1 项忽略）与 engine 测试通过；`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 仍留待后续 P1b 迭代：渲染中场景天体的静默解析回退；`universe_scene_options` 对其他调用者仍使用空 GM（导出已用快照覆盖轨道周期与 GM 来源）。
+- 导出依赖后台 GM 校验结果；web 版没有后台校验，因此含根数卫星的场景在 web 上仍不能导出。`BarycentricTdbScaled` 根数卫星即使已校验也没有轨迹线。
+- 根数卫星在 `ecef`/`itrf` 坐标系下仍被拒绝；SPK 卫星的导出仍被拒绝。
+- P1a 遗留：未给 body 时属主默认地球；`body.set` 只接受界面 32 个天体中的 3 个；`render::CentralBody` 仍有各自的字符串表。
+
 ## [0.1.76] - 2026-12-14
 
 ### Changes
