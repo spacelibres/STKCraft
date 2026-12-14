@@ -4,6 +4,29 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.79] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (same object/TAI/frame/origin gives the same input across entry points): the mission state service accepted element satellites only in ICRF and refused every other frame with "element states require finite time and ICRF frame". Even with a verified GM, `object.state` in `ecef`, `itrf`, `teme` and other frames failed although `bodyfixed` gave the same ITRF position through another entry point, and access, which resolves states in ECEF, could not use element satellites.
+- Earth-owned element satellites now answer in every geocentric frame. The existing composition (verified GM, Kepler state plus host state, now `element_icrf_state_with_gm`) gives the ICRF state; the position is rotated with `frames::transform` and the velocity is a 1 s TAI central difference in the target frame, the convention `Scenario::object_state_in_origin` uses for TLE and ground objects. ICRF and `bodyfixed` results are unchanged.
+- Element satellites owned by other bodies stay ICRF-only ("non-Earth objects support only the ICRF frame", the scenario rule); TDB elements, an unverified GM, non-finite times and `ned`/`enu`, which need an observer, stay refused.
+- New DEBUG trace `engine::element_frame_state` (frame, minutes, time scale, owner NAIF id; position and velocity, or an error class), without object names.
+
+### Validation
+
+- 4 new engine tests: in seven geocentric frames the position equals the ICRF mission state put through the same transform and the velocity equals the central difference of the transformed positions (1e-9), with the radius preserved; `object.state` in `ecef` matches `bodyfixed` in position and velocity, and `object.subpoint` equals the geodetic coordinates of the ECEF position; a one-day access from a facility to the element satellite has windows, and the elevation at each window midpoint and each gap midpoint, computed independently from the geodetic normal, is respectively above and below the 10 degree constraint; a Mars element satellite in ECEF gets an explicit error, `ned`, NaN and an unverified GM are refused, and the trace has success and failure records with no object names or paths.
+- Mutation check (5 mutations, each making the new tests fail; they pass after restoring, with nothing left in the source): the position not rotated; the velocity as the rotated inertial velocity instead of the central difference; the Earth-owner check dropped; ICRF-only restored; a wrong frame traced.
+- engine, access, render, automation and ui-egui tests pass and the existing tests needed no change; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The 2D map ground track of element satellites is resolved through the same ECEF mission state, but has no dedicated UI test.
+- `universe_scene_options` still provides empty-GM orbit period and GM source defaults (both production callers override them from a mission snapshot); an analytic Sun on the 2D map is not separately labelled; the automation screenshot reply does not return the analytic body list; analytic bodies under a kernel parent remain hidden.
+- Element satellites owned by other bodies have only ICRF and `bodyfixed` states.
+- P1a leftovers: the owner defaults to Earth when no body is given; `body.set` accepts 3 of the 32 bodies the UI offers; `render::CentralBody` keeps its own string tables.
+
 ## [0.1.78] - 2026-12-14
 
 ### Changes

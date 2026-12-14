@@ -34,6 +34,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   `KernelStateUnavailable`（向上追溯到地球为止的祖先同样适用）；PNG 导出与自动化截图遇到该提示时拒绝。没有任何 SPK
   描述的天体在有内核天体时仍用解析星历绘制，并标注“解析星历（精度未验证）”，不阻止导出；地球是精确的地心原点，
   不在此列。没有内核时的全解析场景保持原有说明。DEBUG 跟踪 `render::scene_bodies` 记录各来源的天体数量与目录 id。
+- 地球属主的轨道根数卫星（GM 已校验）在所有地心坐标系（`ecef`、`itrf`、`j2000`、`gcrf`、`mod`、`tod`、`teme`）中给出状态，
+  约定与场景对象相同：位置由同一 ICRF 任务状态经 `frames::transform` 旋转，速度为目标坐标系中 1 s TAI 中心差分。`ecef`
+  结果与 `bodyfixed` 一致，访问计算因此可以使用根数卫星。非地球属主的根数卫星仍只提供 ICRF；`ned`/`enu` 需要观测站，
+  仍被拒绝。DEBUG 跟踪 `engine::element_frame_state` 记录坐标系、分钟数、时标与属主 NAIF 编号。
 - Access solving checks its state dependencies first: both endpoints are evaluated at the window start and stop
   through the same path sampling uses, before any interior sample or refinement. A state that cannot be
   resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a

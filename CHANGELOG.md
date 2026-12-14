@@ -4,6 +4,29 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.79] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（同一对象/TAI/frame/origin 跨入口输入相同）：任务状态服务此前对轨道根数卫星只接受 ICRF，其他坐标系一律报“element states require finite time and ICRF frame”。即使 GM 已校验，`object.state` 的 `ecef`/`itrf`/`teme` 等坐标系也失败，而 `bodyfixed` 经另一入口能给出同一 ITRF 位置；访问计算以 ECEF 求状态，因此无法使用根数卫星。
+- 现在地球属主的根数卫星在所有地心坐标系中给出状态：先由原有组合（已校验 GM、开普勒状态加宿主状态，提取为 `element_icrf_state_with_gm`）求 ICRF 状态，位置经 `frames::transform` 旋转，速度为目标坐标系中 1 s TAI 中心差分，与 `Scenario::object_state_in_origin` 对 TLE 与地面对象的约定相同。ICRF 与 `bodyfixed` 结果不变。
+- 非地球属主的根数卫星仍只提供 ICRF（与场景规则相同的“non-Earth objects support only the ICRF frame”）；TDB 根数、未校验 GM、非有限时刻与需要观测站的 `ned`/`enu` 仍被拒绝。
+- 新增 DEBUG 跟踪 `engine::element_frame_state`（坐标系、分钟数、时标、属主 NAIF 编号；位置与速度，或错误类别），不记录对象名。
+
+### Validation
+
+- 新增 4 项 engine 测试：七个地心坐标系中位置等于 ICRF 任务状态经同一变换的结果、速度等于变换后位置的中心差分（1e-9），半径不变；`object.state` 的 `ecef` 与 `bodyfixed` 在位置与速度上一致，`object.subpoint` 等于 ECEF 位置的大地坐标；设施到根数卫星的一天访问计算得到窗口，每个窗口中点与窗口间隙中点的仰角由独立的大地法向量计算并分别满足/不满足 10° 约束；火星根数卫星在 ECEF 下给出明确错误，`ned`、NaN 与未校验 GM 被拒绝，跟踪含成功与失败记录且不含对象名与路径。
+- 变异检查（5 项，均使新测试失败；恢复后通过，源码无残留）：位置不旋转；速度改为旋转后的惯性速度而非中心差分；去掉地球属主检查；恢复只接受 ICRF；跟踪错误的坐标系。
+- engine、access、render、automation、ui-egui 测试通过，原有测试无需修改；`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 2D 地图的根数卫星地面轨迹同样经 ECEF 任务状态求得，但没有单独的界面测试。
+- `universe_scene_options` 仍提供空 GM 的轨道周期与 GM 来源默认值（两个生产调用者均以任务状态快照覆盖）；2D 地图上的解析太阳未单独标注；自动化截图回复不返回解析天体列表；内核父天体下的解析天体仍被隐藏。
+- 非地球属主的根数卫星只有 ICRF 与 `bodyfixed` 状态。
+- P1a 遗留：未给 body 时属主默认地球；`body.set` 只接受界面 32 个天体中的 3 个；`render::CentralBody` 仍有各自的字符串表。
+
 ## [0.1.78] - 2026-12-14
 
 ### Changes

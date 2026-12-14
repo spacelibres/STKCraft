@@ -1896,28 +1896,13 @@ impl Engine {
             return self.analytic_object_state(name, frame, minutes);
         };
         if let OrbitSource::Elements(elements) = &satellite.orbit_source {
-            if frame != Frame::Icrf || !minutes.is_finite() {
-                return Err(ScenarioError::InvalidValue("element states require finite time and ICRF frame".into()));
+            if !minutes.is_finite() {
+                return Err(ScenarioError::InvalidValue("element states require a finite time".into()));
             }
-            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-            let gm = self.verified_element_gm_with(satellite, elements, gm)?;
-            if elements.dynamical_convention == DynamicalConvention::BarycentricTdbScaled {
-                // ObjectState carries no BCRS/GCRS spatial-scale identity; publishing
-                // this state would let render and other consumers mix conventions.
-                return Err(ScenarioError::InvalidValue(
-                    "TDB-scaled elements unavailable until coordinate-scale-aware states are implemented".into(),
-                ));
+            if frame == Frame::Icrf {
+                return self.element_icrf_state_with_gm(satellite, elements, minutes, gm);
             }
-            let current = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-            let elapsed = current.duration_since(elements.epoch_tai)?.seconds_f64();
-            let (relative_position, relative_velocity) = stkcraft_scenario::orbital_elements_state(elements, gm, elapsed)?;
-            let (host, _) = self.element_host_state(satellite.body, tai)?;
-            let position = host.position_km + relative_position;
-            let velocity = host.velocity_km_s + relative_velocity;
-            if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
-                return Err(ScenarioError::InvalidValue("non-finite composed element state".into()));
-            }
-            return Ok(ObjectState { position, velocity, frame, parent_body: satellite.body });
+            return self.element_frame_state_with_gm(satellite, elements, frame, minutes, gm);
         }
         if satellite.orbit_source.spk_target().is_some() {
             return Err(ScenarioError::InvalidValue(
@@ -1925,6 +1910,90 @@ impl Engine {
             ));
         }
         self.analytic_object_state(name, frame, minutes)
+    }
+
+    /// ICRF state of an element satellite: verified GM, Kepler state relative to the owner, plus
+    /// the owner's host state. Every other frame of an element satellite is derived from this.
+    fn element_icrf_state_with_gm(
+        &self,
+        satellite: &stkcraft_scenario::Satellite,
+        elements: &stkcraft_scenario::OrbitElements,
+        minutes: f64,
+        gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
+    ) -> Result<ObjectState, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        if !minutes.is_finite() {
+            return Err(ScenarioError::InvalidValue("element states require a finite time".into()));
+        }
+        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+        let gm = self.verified_element_gm_with(satellite, elements, gm)?;
+        if elements.dynamical_convention == DynamicalConvention::BarycentricTdbScaled {
+            // ObjectState carries no BCRS/GCRS spatial-scale identity; publishing
+            // this state would let render and other consumers mix conventions.
+            return Err(ScenarioError::InvalidValue("TDB-scaled elements unavailable until coordinate-scale-aware states are implemented".into()));
+        }
+        let elapsed = tai.duration_since(elements.epoch_tai)?.seconds_f64();
+        let (relative_position, relative_velocity) = stkcraft_scenario::orbital_elements_state(elements, gm, elapsed)?;
+        let (host, _) = self.element_host_state(satellite.body, tai)?;
+        let position = host.position_km + relative_position;
+        let velocity = host.velocity_km_s + relative_velocity;
+        if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue("non-finite composed element state".into()));
+        }
+        Ok(ObjectState { position, velocity, frame: Frame::Icrf, parent_body: satellite.body })
+    }
+
+    /// DEBUG contract `engine::element_frame_state`: frame, minutes, time scale (TAI) and owner
+    /// NAIF id in; position (km) and velocity (km/s) in that frame, or an error class out. Object
+    /// names are never recorded.
+    fn element_frame_state_with_gm(
+        &self,
+        satellite: &stkcraft_scenario::Satellite,
+        elements: &stkcraft_scenario::OrbitElements,
+        frame: Frame,
+        minutes: f64,
+        gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
+    ) -> Result<ObjectState, ScenarioError> {
+        let result = self.element_frame_state_untraced(satellite, elements, frame, minutes, gm);
+        stkcraft_trace::function_result("engine::element_frame_state", || {
+            let input = json!({"frame": format!("{frame:?}").to_ascii_lowercase(), "minutes": minutes, "time_scale": "TAI",
+                "owner_naif_id": satellite.body.naif_id()});
+            match &result {
+                Ok(state) => json!({"input": input, "output": {"units": "km",
+                    "position_km": [state.position.x, state.position.y, state.position.z],
+                    "velocity_km_s": [state.velocity.x, state.velocity.y, state.velocity.z]}}),
+                Err(error) => json!({"input": input, "error_class": scenario_error_class(error)}),
+            }
+        });
+        result
+    }
+
+    /// Same convention as `Scenario::object_state_in_origin`: the position is rotated from the
+    /// composed ICRF state, and the velocity is a 1 s TAI central difference in the target frame.
+    /// Only Earth-owned satellites are geocentric, so other owners stay ICRF-only.
+    fn element_frame_state_untraced(
+        &self,
+        satellite: &stkcraft_scenario::Satellite,
+        elements: &stkcraft_scenario::OrbitElements,
+        frame: Frame,
+        minutes: f64,
+        gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
+    ) -> Result<ObjectState, ScenarioError> {
+        if satellite.body != BodyId::Earth {
+            return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".into()));
+        }
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let eop = scenario.eop.clone().unwrap_or_default();
+        let position_at = |at: f64| -> Result<stkcraft_math::Vec3, ScenarioError> {
+            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(at * 60.0)?)?;
+            let icrf = self.element_icrf_state_with_gm(satellite, elements, at, gm)?;
+            Ok(stkcraft_frames::transform(Frame::Icrf, frame, icrf.position, tai, &eop)?)
+        };
+        let dt_minutes = 0.5 / 60.0;
+        let position = position_at(minutes)?;
+        let before = position_at(minutes - dt_minutes)?;
+        let after = position_at(minutes + dt_minutes)?;
+        Ok(ObjectState { position, velocity: after - before, frame, parent_body: satellite.body })
     }
 }
 
@@ -2555,3 +2624,7 @@ mod subpoint_tests;
 #[cfg(test)]
 #[path = "unit_tests/report_provenance_tests.rs"]
 mod report_provenance_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/element_frame_tests.rs"]
+mod element_frame_tests;

@@ -37,6 +37,12 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   unverified", and does not block export; Earth, the exact geocentric origin, is never labelled. The all-analytic
   scene without kernels keeps its existing note. The DEBUG trace `render::scene_bodies` records per-source counts and
   catalog ids.
+- Earth-owned element satellites with a verified GM answer in every geocentric frame (`ecef`, `itrf`, `j2000`,
+  `gcrf`, `mod`, `tod`, `teme`) by the scenario convention: the position is the same ICRF mission state rotated with
+  `frames::transform`, and the velocity is a 1 s TAI central difference in the target frame. The `ecef` result equals
+  the `bodyfixed` one, so access can use element satellites. Element satellites owned by other bodies stay ICRF-only;
+  `ned`/`enu` need an observer and stay refused. The DEBUG trace `engine::element_frame_state` records the frame,
+  minutes, time scale and owner NAIF id.
 - Access solving checks its state dependencies first: both endpoints are evaluated at the window start and stop
   through the same path sampling uses, before any interior sample or refinement. A state that cannot be
   resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a
