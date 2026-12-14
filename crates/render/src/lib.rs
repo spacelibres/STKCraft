@@ -567,81 +567,19 @@ impl CentralBody {
         Self::Charon,
     ];
 
+    /// Display name of the typed body (`BodyId::name`). A const mapping: its callers trace it.
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Earth => "Earth",
-            Self::Sun => "Sun",
-            Self::Moon => "Moon",
-            Self::Mercury => "Mercury",
-            Self::Venus => "Venus",
-            Self::Mars => "Mars",
-            Self::Jupiter => "Jupiter",
-            Self::Saturn => "Saturn",
-            Self::Uranus => "Uranus",
-            Self::Neptune => "Neptune",
-            Self::Pluto => "Pluto",
-            Self::Phobos => "Phobos",
-            Self::Deimos => "Deimos",
-            Self::Io => "Io",
-            Self::Europa => "Europa",
-            Self::Ganymede => "Ganymede",
-            Self::Callisto => "Callisto",
-            Self::Mimas => "Mimas",
-            Self::Enceladus => "Enceladus",
-            Self::Tethys => "Tethys",
-            Self::Dione => "Dione",
-            Self::Rhea => "Rhea",
-            Self::Titan => "Titan",
-            Self::Hyperion => "Hyperion",
-            Self::Iapetus => "Iapetus",
-            Self::Miranda => "Miranda",
-            Self::Ariel => "Ariel",
-            Self::Umbriel => "Umbriel",
-            Self::Titania => "Titania",
-            Self::Oberon => "Oberon",
-            Self::Triton => "Triton",
-            Self::Charon => "Charon",
-        }
+        self.typed_body().name()
     }
 
-    pub const fn engine_code(self) -> &'static str {
-        match self {
-            Self::Earth => "earth",
-            Self::Sun => "sun",
-            Self::Moon => "moon",
-            Self::Mercury => "mercury",
-            Self::Venus => "venus",
-            Self::Mars => "mars",
-            Self::Jupiter => "jupiter",
-            Self::Saturn => "saturn",
-            Self::Uranus => "uranus",
-            Self::Neptune => "neptune",
-            Self::Pluto => "pluto",
-            Self::Phobos => "phobos",
-            Self::Deimos => "deimos",
-            Self::Io => "io",
-            Self::Europa => "europa",
-            Self::Ganymede => "ganymede",
-            Self::Callisto => "callisto",
-            Self::Mimas => "mimas",
-            Self::Enceladus => "enceladus",
-            Self::Tethys => "tethys",
-            Self::Dione => "dione",
-            Self::Rhea => "rhea",
-            Self::Titan => "titan",
-            Self::Hyperion => "hyperion",
-            Self::Iapetus => "iapetus",
-            Self::Miranda => "miranda",
-            Self::Ariel => "ariel",
-            Self::Umbriel => "umbriel",
-            Self::Titania => "titania",
-            Self::Oberon => "oberon",
-            Self::Triton => "triton",
-            Self::Charon => "charon",
-        }
+    /// Lowercase catalogue id of the typed body, resolved by NAIF id in the ephemeris catalogue.
+    /// Every variant has a catalogue row (tested); a missing row gives "", which no catalogue
+    /// lookup accepts. A pure identity mapping used every frame: its callers trace it.
+    pub fn engine_code(self) -> &'static str {
+        catalog_id_for_naif(self.typed_body().naif_id()).unwrap_or("")
     }
 
-    pub const fn body_id(self) -> &'static str {
+    pub fn body_id(self) -> &'static str {
         self.engine_code()
     }
 
@@ -727,43 +665,28 @@ impl CentralBody {
         Self::from_body_id(body.body_id())
     }
 
+    /// Variant for an exact, case-sensitive catalogue id (`--body`, `view.focus.<id>`).
+    /// Catalogue-only bodies such as Phoebe have no variant and give `None`.
+    /// DEBUG contract `render::CentralBody::from_id`: the resolved NAIF id or null; the input text
+    /// is never recorded.
     pub fn from_id(id: &str) -> Option<Self> {
-        match id {
-            "earth" => Some(Self::Earth),
-            "sun" => Some(Self::Sun),
-            "moon" => Some(Self::Moon),
-            "mercury" => Some(Self::Mercury),
-            "venus" => Some(Self::Venus),
-            "mars" => Some(Self::Mars),
-            "jupiter" => Some(Self::Jupiter),
-            "saturn" => Some(Self::Saturn),
-            "uranus" => Some(Self::Uranus),
-            "neptune" => Some(Self::Neptune),
-            "pluto" => Some(Self::Pluto),
-            "phobos" => Some(Self::Phobos),
-            "deimos" => Some(Self::Deimos),
-            "io" => Some(Self::Io),
-            "europa" => Some(Self::Europa),
-            "ganymede" => Some(Self::Ganymede),
-            "callisto" => Some(Self::Callisto),
-            "mimas" => Some(Self::Mimas),
-            "enceladus" => Some(Self::Enceladus),
-            "tethys" => Some(Self::Tethys),
-            "dione" => Some(Self::Dione),
-            "rhea" => Some(Self::Rhea),
-            "titan" => Some(Self::Titan),
-            "hyperion" => Some(Self::Hyperion),
-            "iapetus" => Some(Self::Iapetus),
-            "miranda" => Some(Self::Miranda),
-            "ariel" => Some(Self::Ariel),
-            "umbriel" => Some(Self::Umbriel),
-            "titania" => Some(Self::Titania),
-            "oberon" => Some(Self::Oberon),
-            "triton" => Some(Self::Triton),
-            "charon" => Some(Self::Charon),
-            _ => None,
-        }
+        let result = Self::from_id_untraced(id);
+        stkcraft_trace::function_result(
+            "render::CentralBody::from_id",
+            || stkcraft_trace::json!({"output": {"naif_id": result.map(|body| body.typed_body().naif_id())}}),
+        );
+        result
     }
+
+    fn from_id_untraced(id: &str) -> Option<Self> {
+        let spec = BodyCatalog::get(id)?;
+        BodyId::ALL.into_iter().find(|body| body.naif_id() == spec.naif_id).map(Self::from_body_id)
+    }
+}
+
+/// Catalogue id for a NAIF id: an untraced scan of the ephemeris catalogue for per-frame getters.
+fn catalog_id_for_naif(naif_id: i32) -> Option<&'static str> {
+    BODIES.iter().find(|spec| spec.naif_id == naif_id).map(|spec| spec.id)
 }
 
 fn engine_frame(frame: DisplayFrame) -> stkcraft_frames::Frame {
@@ -1805,21 +1728,98 @@ mod tests {
 
     #[test]
     fn central_body_variants_map_one_to_one_onto_typed_bodies() {
+        // UI-visible output pinned byte for byte; production derives it from the typed catalogue.
+        let golden = [
+            (CentralBody::Earth, "Earth", "earth"),
+            (CentralBody::Sun, "Sun", "sun"),
+            (CentralBody::Moon, "Moon", "moon"),
+            (CentralBody::Mercury, "Mercury", "mercury"),
+            (CentralBody::Venus, "Venus", "venus"),
+            (CentralBody::Mars, "Mars", "mars"),
+            (CentralBody::Jupiter, "Jupiter", "jupiter"),
+            (CentralBody::Saturn, "Saturn", "saturn"),
+            (CentralBody::Uranus, "Uranus", "uranus"),
+            (CentralBody::Neptune, "Neptune", "neptune"),
+            (CentralBody::Pluto, "Pluto", "pluto"),
+            (CentralBody::Phobos, "Phobos", "phobos"),
+            (CentralBody::Deimos, "Deimos", "deimos"),
+            (CentralBody::Io, "Io", "io"),
+            (CentralBody::Europa, "Europa", "europa"),
+            (CentralBody::Ganymede, "Ganymede", "ganymede"),
+            (CentralBody::Callisto, "Callisto", "callisto"),
+            (CentralBody::Mimas, "Mimas", "mimas"),
+            (CentralBody::Enceladus, "Enceladus", "enceladus"),
+            (CentralBody::Tethys, "Tethys", "tethys"),
+            (CentralBody::Dione, "Dione", "dione"),
+            (CentralBody::Rhea, "Rhea", "rhea"),
+            (CentralBody::Titan, "Titan", "titan"),
+            (CentralBody::Hyperion, "Hyperion", "hyperion"),
+            (CentralBody::Iapetus, "Iapetus", "iapetus"),
+            (CentralBody::Miranda, "Miranda", "miranda"),
+            (CentralBody::Ariel, "Ariel", "ariel"),
+            (CentralBody::Umbriel, "Umbriel", "umbriel"),
+            (CentralBody::Titania, "Titania", "titania"),
+            (CentralBody::Oberon, "Oberon", "oberon"),
+            (CentralBody::Triton, "Triton", "triton"),
+            (CentralBody::Charon, "Charon", "charon"),
+        ];
+        assert_eq!(golden.len(), CentralBody::ALL.len());
+        for (index, (central, title, lower)) in golden.into_iter().enumerate() {
+            assert_eq!(CentralBody::ALL.get(index).copied(), Some(central), "UI order");
+            assert_eq!(central.as_str(), title);
+            assert_eq!(central.engine_code(), lower);
+            assert_eq!(central.body_id(), lower);
+            assert_eq!(central.as_str(), central.typed_body().name());
+            assert_eq!(central.engine_code(), stkcraft_scenario::body_slug(central.typed_body()));
+            assert_eq!(Some(central.engine_code()), central.typed_body().catalog_body().map(|spec| spec.id));
+            assert_eq!(CentralBody::from_id(lower), Some(central));
+        }
         for body in BodyId::ALL {
             let central = CentralBody::from_body_id(body);
             assert_eq!(central.typed_body(), body);
-            assert_eq!(central.engine_code(), stkcraft_scenario::body_slug(body), "{body:?}");
-            assert_eq!(CentralBody::from_id(central.engine_code()), Some(central));
-        }
-        for central in CentralBody::ALL {
-            assert_eq!(CentralBody::from_body_id(central.typed_body()), central);
+            assert!(!central.engine_code().is_empty(), "{body:?} has a catalogue row");
         }
         for display in stkcraft_scenario::CentralBody::ALL {
             let central = CentralBody::from_scenario(display);
             assert_eq!(central.typed_body(), display.body_id());
             assert_eq!(central.engine_code(), display.as_str());
         }
-        assert_eq!(CentralBody::from_id("phoebe"), None);
+        let accepted = BodyCatalog::all().iter().filter(|spec| CentralBody::from_id(spec.id).is_some()).count();
+        assert_eq!(accepted, 32, "only the 32 typed bodies are central bodies");
+        for rejected in ["phoebe", "amalthea", "Earth", "EARTH", " earth", "earth ", ""] {
+            assert_eq!(CentralBody::from_id(rejected), None, "{rejected:?}");
+        }
+        assert_eq!(catalog_id_for_naif(i32::MIN), None);
+    }
+
+    #[derive(Default)]
+    struct CentralTrace(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for CentralTrace {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn central_body_parse_trace_records_only_the_resolved_naif_id() {
+        let sink = std::sync::Arc::new(CentralTrace::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        assert_eq!(CentralBody::from_id("titan"), Some(CentralBody::Titan));
+        assert_eq!(CentralBody::from_id("Secret Moon Name"), None);
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        let traced: Vec<_> = records.iter().filter(|record| record["function"] == "render::CentralBody::from_id").collect();
+        assert_eq!(traced.len(), 2);
+        assert_eq!(traced[0]["output"]["naif_id"], 606);
+        assert!(traced[1]["output"]["naif_id"].is_null());
+        for record in &traced {
+            let text = record.to_string();
+            assert!(!text.contains("titan") && !text.contains("Secret"), "input text in trace: {text}");
+        }
     }
 
     #[test]

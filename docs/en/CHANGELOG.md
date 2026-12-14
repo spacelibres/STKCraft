@@ -4,6 +4,27 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.80] - 2026-12-14
+
+### Changes
+
+- Plan stage P1a (unique identities, no parallel string tables; gap G06): `render::CentralBody` had three hand-written string tables (`as_str`, `engine_code`/`body_id` and `from_id`, about 140 lines) duplicating `BodyId::name()`, `body_slug` and the body catalogue ids, kept consistent only by one test. Display names now come from `BodyId::name()`, lowercase ids from the catalogue by NAIF id through the untraced `catalog_id_for_naif`, and `from_id` resolves an exact catalogue id with `BodyCatalog::get` and maps it to the typed body. The three tables are deleted; the typed mapping to `BodyId` is the only hand-written table left.
+- Behaviour is unchanged: the 32 names and ids are byte-identical and the UI order and default are kept; `from_id` stays case-sensitive without trimming, and catalogue-only bodies such as Phoebe still give none. The per-frame getters do not use the traced catalogue lookups, so they cannot exhaust the trace record budget.
+- New DEBUG trace `render::CentralBody::from_id` (the parse boundary of the `--body` argument and the palette `view.focus.<id>` suffix): only the resolved NAIF id or null is recorded, never the input text.
+
+### Validation
+
+- The render consistency test is extended: the names and ids of all 32 variants match a byte-for-byte golden table kept in the test and equal `BodyId::name()`, `body_slug` and the catalogue id, and `from_id` round-trips; exactly 32 catalogue rows are accepted; `phoebe`, `amalthea`, `Earth`, `EARTH`, leading or trailing spaces and the empty string are rejected. 1 new render trace test: accepted and rejected parses are recorded without the input text. The existing ui-egui tests needed no change.
+- Mutation check (6 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): names as lowercase ids; ids as title-case names; case-insensitive `from_id`; `from_id` accepting catalogue-only bodies; the catalogue lookup always returning the first row; the trace recording the input text.
+- render (79 tests, 5 ignored), ui-egui (105 tests, 1 ignored), engine and automation tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- P1a items awaiting an owner decision: the owner defaults to Earth when no body is given (making it required changes a public command contract); `body.set` accepts 3 of the 32 bodies (widening it needs a project-file schema policy).
+- The string `render::CentralBody::body_id()` still shares its name with the typed `body_id()`; a rename is left for later.
+- P1b tails: `universe_scene_options` still provides empty-GM defaults (both production callers override them from a snapshot); an analytic Sun on the 2D map is not separately labelled; the automation screenshot reply does not return the analytic body list.
+
 ## [0.1.79] - 2026-12-14
 
 ### Changes

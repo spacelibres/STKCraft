@@ -17,6 +17,8 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - The display central body types convert through `BodyId`, not strings: `scenario::CentralBody` (Earth, Sun,
   Moon) has `body_id()` and the parser `CentralBody::parse`; the 32-variant `render::CentralBody` has the total
   mappings `typed_body()`, `from_body_id()` and `from_scenario()`.
+  `render::CentralBody` 不再有自己的字符串表：显示名称取自 `BodyId::name()`，小写 id 按 NAIF 编号取自天体目录，
+  `from_id` 经目录精确（区分大小写）解析，只接受这 32 个类型化天体；手写的只剩与 `BodyId` 的类型映射。
 - Only the 32 typed bodies can be dynamical owners. `scenario::parse_owner_body` reports a catalogue body outside
   them (such as Phoebe) as unsupported, distinct from an unknown name: project files fail with
   `ScenarioError::UnsupportedOwner`, and command parameters fail with "<key>: <id> is in the catalogue but is not

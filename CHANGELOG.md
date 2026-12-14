@@ -4,6 +4,27 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.80] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1a（身份唯一、不保留平行字符串表；缺口 G06）：`render::CentralBody` 此前有三张手写字符串表（`as_str`、`engine_code`/`body_id`、`from_id`，约 140 行），重复 `BodyId::name()`、`body_slug` 与天体目录 id，只由一个测试保证一致。现在显示名称取自 `BodyId::name()`，小写 id 由未跟踪的 `catalog_id_for_naif` 按 NAIF 编号从目录取得，`from_id` 经 `BodyCatalog::get` 精确解析后映射到类型化天体；三张表已删除，手写的只剩与 `BodyId` 的类型映射。
+- 行为不变：32 个名称与 id 逐字节相同，界面顺序与默认值不变；`from_id` 仍区分大小写、不去空白，目录中非类型化天体（如 Phoebe）仍返回空。每帧调用的取值函数不经带跟踪的目录查询，避免占满跟踪记录上限。
+- 新增 DEBUG 跟踪 `render::CentralBody::from_id`（`--body` 参数与命令面板 `view.focus.<id>` 的解析边界）：只记录解析出的 NAIF 编号或空，不记录输入文本。
+
+### Validation
+
+- 扩充 render 一致性测试：32 个变体的名称与 id 和测试内的逐字节黄金表一致，并分别等于 `BodyId::name()`、`body_slug` 与目录 id，`from_id` 往返；目录中恰有 32 行被接受；`phoebe`、`amalthea`、`Earth`、`EARTH`、首尾空白与空串被拒绝。新增 1 项 render 跟踪测试：接受与拒绝各有记录，且不含输入文本。原有 ui-egui 测试无需修改。
+- 变异检查（6 项，均使测试失败；恢复后通过，源码无残留）：名称改为小写 id；id 改为首字母大写名称；`from_id` 不区分大小写；`from_id` 接受目录中非类型化天体；目录查找总返回第一行；跟踪记录输入文本。
+- render（79 项，5 项忽略）、ui-egui（105 项，1 项忽略）、engine、automation 测试通过；`cargo clippy --workspace --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows），含 WASM、知识包、54 份双语文档与 22 个包的分层检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- P1a 仍待用户决定：未给 body 时属主默认地球（改为必填会改变公开命令约定）；`body.set` 只接受 32 个天体中的 3 个（扩展需要项目文件 schema 策略）。
+- 字符串版 `render::CentralBody::body_id()` 与类型化的 `body_id()` 同名，留待后续改名。
+- P1b 尾项：`universe_scene_options` 仍提供空 GM 默认值（两个生产调用者均以快照覆盖）；2D 地图上的解析太阳未单独标注；自动化截图回复不返回解析天体列表。
+
 ## [0.1.79] - 2026-12-14
 
 ### Changes
