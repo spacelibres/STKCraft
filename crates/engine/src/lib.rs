@@ -1578,8 +1578,36 @@ impl Engine {
         Ok(period)
     }
 
-    pub fn mission_orbit_periods(&self) -> HashMap<String, f64> {
-        self.orbit_periods_with_gm(&HashMap::new())
+    /// GM-independent orbit periods for the interactive scene while no verified GM snapshot exists:
+    /// the same rule as `interactive_mission_state`. Only TLE satellites have a period here; element
+    /// satellites need a verified snapshot (`MissionSnapshot::orbit_periods`) and SPK satellites have
+    /// none, so both are excluded by orbit-source kind. DEBUG contract
+    /// `engine::interactive_orbit_periods`: satellite count and time scale in; TLE period and
+    /// excluded element, SPK and invalid counts out. Object names are never recorded.
+    pub fn interactive_orbit_periods(&self) -> HashMap<String, f64> {
+        let mut periods = HashMap::new();
+        let (mut excluded_elements, mut excluded_spk, mut invalid) = (0_usize, 0_usize, 0_usize);
+        let satellites = self.scenario.as_ref().map_or(&[][..], |scenario| scenario.satellites.as_slice());
+        for satellite in satellites {
+            match &satellite.orbit_source {
+                OrbitSource::Tle { tle, .. } => {
+                    let period = tle.period_minutes();
+                    if period.is_finite() && period > 0.0 {
+                        periods.insert(satellite.name.clone(), period);
+                    } else {
+                        invalid += 1;
+                    }
+                }
+                OrbitSource::Elements(_) => excluded_elements += 1,
+                OrbitSource::Spk(_) => excluded_spk += 1,
+            }
+        }
+        stkcraft_trace::function_result("engine::interactive_orbit_periods", || {
+            json!({"input": {"satellite_count": satellites.len(), "time_scale": "TAI"},
+                "output": {"tle_periods": periods.len(), "excluded_elements": excluded_elements, "excluded_spk": excluded_spk,
+                    "invalid_periods": invalid}})
+        });
+        periods
     }
 
     fn orbit_periods_with_gm(&self, gm: &HashMap<i32, (GmBinding, Result<f64, String>)>) -> HashMap<String, f64> {
@@ -1593,10 +1621,6 @@ impl Engine {
                     .collect()
             })
             .unwrap_or_default()
-    }
-
-    pub fn mission_orbit_gm_bindings(&self) -> HashMap<String, GmBinding> {
-        HashMap::new()
     }
 
     fn orbit_gm_bindings_with_gm(&self, gm: &HashMap<i32, (GmBinding, Result<f64, String>)>) -> HashMap<String, GmBinding> {
@@ -2674,3 +2698,7 @@ mod element_frame_tests;
 #[cfg(test)]
 #[path = "unit_tests/owner_required_tests.rs"]
 mod owner_required_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/interactive_orbit_tests.rs"]
+mod interactive_orbit_tests;

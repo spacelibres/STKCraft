@@ -26,6 +26,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - 创建卫星、设施与目标（`object.create.satellite`/`facility`/`target`）必须显式给出属主（`body` 或 `parentBody`），
   不再默认地球，与项目文件必须含 `body` 的规则一致；缺少属主时报 "body: explicit dynamical owner required"，场景与撤销历史不变。
   DEBUG 跟踪 `engine::object_body_param` 只记录两个键是否出现、属主 NAIF 编号或拒绝类别，不记录输入文本。
+- 场景的轨道周期与 GM 来源只有一个出处：已校验的任务快照（`MissionSnapshot::orbit_periods`/`orbit_gm_bindings`）；
+  没有快照时用与 `interactive_mission_state` 相同、不依赖 GM 的规则 `Engine::interactive_orbit_periods`：只给 TLE 卫星周期，
+  根数与 SPK 卫星按轨道来源类型排除，GM 来源为空。界面、导出与无界面截图都经 `orbit_scene_inputs`/`universe_scene_options`。
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

@@ -277,14 +277,15 @@ impl StkApp {
 
     pub(crate) fn world_for_view(&self, engine: &Engine) -> Result<WorldSnapshot, universe::UniverseError> {
         let mission = self.gm_validation.mission(engine).snapshot();
+        let (orbit_periods_minutes, orbit_gm_sources) = orbit_scene_inputs(engine, mission.as_ref());
         let options = SceneOptions {
             selected: self.selected.clone(),
             body_positions: self.spice_positions.clone(),
             kernel_unavailable_bodies: self.spice_kernel_unavailable.clone(),
             epoch_et: self.spice_et,
             body_trajectories: self.body_trajectories.clone(),
-            orbit_periods_minutes: mission.as_ref().map_or_else(|| engine.mission_orbit_periods(), |mission| mission.orbit_periods()),
-            orbit_gm_sources: mission.as_ref().map_or_else(|| engine.mission_orbit_gm_bindings(), |mission| mission.orbit_gm_bindings()),
+            orbit_periods_minutes,
+            orbit_gm_sources,
             ..SceneOptions::default()
         };
         let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
@@ -561,12 +562,13 @@ impl StkApp {
         let height = rect.height().max(1.0) as u32;
         let overlay = self.access_overlay();
         let mission = self.gm_validation.mission(&engine).snapshot();
+        let (orbit_periods_minutes, orbit_gm_sources) = orbit_scene_inputs(&engine, mission.as_ref());
         let options = SceneOptions {
             selected: self.selected.clone(),
             label_avoidance: true,
             map_body: Some(self.central_body.body_id().to_string()),
-            orbit_periods_minutes: mission.as_ref().map_or_else(|| engine.mission_orbit_periods(), |mission| mission.orbit_periods()),
-            orbit_gm_sources: mission.as_ref().map_or_else(|| engine.mission_orbit_gm_bindings(), |mission| mission.orbit_gm_bindings()),
+            orbit_periods_minutes,
+            orbit_gm_sources,
             ..SceneOptions::default()
         };
         self.frame_selected = false;

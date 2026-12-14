@@ -79,10 +79,8 @@ fn main() -> anyhow::Result<()> {
         if let Some(parent) = stkcraft_render::BodyCatalog::get(host).and_then(|body| body.parent) {
             hosts.push(parent);
         }
-        let mut options = stkcraft_ui_egui::universe_scene_options_with_tracks(&mut engine, None, &hosts)?;
         let mission = engine.mission_snapshot();
-        options.orbit_periods_minutes = mission.orbit_periods();
-        options.orbit_gm_sources = mission.orbit_gm_bindings();
+        let options = stkcraft_ui_egui::universe_scene_options_with_tracks(&engine, None, Some(&mission), &hosts)?;
         let world = WorldSnapshot::build_with_resolvers(
             &scenario,
             engine.minutes,

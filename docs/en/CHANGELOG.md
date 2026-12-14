@@ -4,6 +4,31 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.82] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (one state source, no silent fallback): scene orbit periods and GM sources had a second, implicit source. The public `Engine::mission_orbit_periods` computed periods with an empty GM map (element satellites were dropped silently through `.ok()`), and `Engine::mission_orbit_gm_bindings` was always empty. `universe_scene_options` always filled the scene from them, the GUI canvas fell back to them when no verified snapshot existed, and the export and headless screenshot relied on overwriting them afterwards. A read-only audit (three sweeps plus a line-by-line verification) confirmed this.
+- Both empty-GM methods are removed. The new `Engine::interactive_orbit_periods` names the GM-independent rule shared with `interactive_mission_state`: TLE satellites have a period; element and SPK satellites are excluded by orbit-source kind instead of by a swallowed error.
+- ui-egui: `universe_scene_options(engine: &Engine, selected, mission)` and `universe_scene_options_with_tracks` take the verified snapshot. The new `orbit_scene_inputs` is the only origin: the snapshot's periods and GM sources when there is one, otherwise the TLE rule above with no GM sources. Both canvas sites, the PNG export and `stkcraft --screenshot` use it and their overrides are deleted; `export_options` no longer takes a snapshot. Images, labels and refusals are unchanged.
+- New DEBUG traces `engine::interactive_orbit_periods` (satellite count and time scale; TLE period, excluded element/SPK and invalid period counts) and `ui::universe_scene_options` (GM source class verified/none, whether a scenario is loaded, kernel generation and scenario TAI epoch; body, kernel-unavailable, period and GM source counts or an error class). Only counts are recorded, never object names or paths.
+
+### Migration
+
+- Internal Rust API only: `Engine::mission_orbit_periods` becomes `interactive_orbit_periods`, `Engine::mission_orbit_gm_bindings` is removed, and `universe_scene_options`/`universe_scene_options_with_tracks` take `&Engine` and `Option<&MissionSnapshot>`. Commands, the control protocol and project files are unchanged.
+
+### Validation
+
+- 2 new engine tests: TLE periods match an independent 1440/mean-motion value (1e-9 min), and element, SPK and unbound element satellites have no interactive period; in the verified snapshot the element period equals 2π·sqrt(a³/GM)/60 computed independently with the PCK GM (1e-9), TLE periods are the same on both sides, and only the bound element satellite has a GM source; the trace records counts only.
+- 2 new ui-egui tests: without a snapshot the periods equal the TLE rule and the GM sources are empty, with one they equal the snapshot exactly, with no scenario they are the defaults, and the trace records none/verified without names or paths; before verification the view has the TLE track but no element track, and after the validation result is published it has both. The existing export test (export state within 1e-9 of the snapshot) passes with the new signature.
+- Mutation check (7 mutations, each finally making the tests fail; they pass after restoring, with nothing left in the source): the no-snapshot path using a synchronously verified snapshot; the no-snapshot path dropping TLE periods; the interactive rule including element satellites; the snapshot path ignoring its GM sources; the trace GM source labels swapped; the canvas using its own empty maps; the export not passing its snapshot. In the first run the last one was not detected (the export test only checked that a file was written); the verified export test now also asserts the export scene-option trace (verified, 1 GM source, 3 periods), and the rerun detected it.
+- engine (171 tests, 5 ignored), ui-egui (107 tests, 1 ignored), automation, CLI and app tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Audit-confirmed P1b items left for later: the analytic body list in the screenshot reply; labelling an analytic Sun on the 2D map (needs a host-position path that keeps its source); a test of the automation screenshot invalidation guard; `object.state` answering SPK satellites unlike the other entries (a common policy needs an owner decision); the GUI access/report panels using a different GM snapshot than the canvas, with `Engine::verified_gm` as a third GM view; inconsistent unverified-SPK policy; a missing EOP silently treated as zero EOP; each screenshot/export entry assembling its own scene inputs.
+- Analytic bodies under a kernel parent stay hidden (needs an owner policy decision); `body.set` still accepts 3 of the 32 bodies.
+
 ## [0.1.81] - 2026-12-14
 
 ### Changes

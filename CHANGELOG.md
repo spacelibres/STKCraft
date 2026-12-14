@@ -4,6 +4,31 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.82] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（单一状态来源、无静默回退）：场景的轨道周期与 GM 来源此前有第二个隐式来源。公开的 `Engine::mission_orbit_periods` 以空 GM 计算周期（根数卫星经 `.ok()` 静默丢弃），`Engine::mission_orbit_gm_bindings` 恒为空；`universe_scene_options` 总是用它们填充，界面画布在没有已校验快照时也回退到它们，导出与无界面截图要靠事后覆盖。只读审计（三路检查加逐条复核）确认此问题。
+- 两个空 GM 方法已删除。新的 `Engine::interactive_orbit_periods` 明确命名与 `interactive_mission_state` 相同、不依赖 GM 的规则：只给 TLE 卫星周期，根数与 SPK 卫星按轨道来源类型排除（不再依赖错误被吞掉）。
+- ui-egui：`universe_scene_options(engine: &Engine, selected, mission)` 与 `universe_scene_options_with_tracks` 接收已校验快照；新的 `orbit_scene_inputs` 是唯一出处，有快照用快照的周期与 GM 来源，没有则用上述 TLE 规则且 GM 来源为空。画布两处、PNG 导出与 `stkcraft --screenshot` 都改用它，删除了各自的覆盖代码；`export_options` 不再接收快照。图像、标注与拒绝行为不变。
+- 新增 DEBUG 跟踪 `engine::interactive_orbit_periods`（卫星数与时标；TLE 周期、被排除的根数/SPK 与无效周期数量）与 `ui::universe_scene_options`（GM 来源类别 verified/none、是否有场景、内核代次、场景 TAI 历元；天体、内核不可用、周期与 GM 来源数量或错误类别）。只记录数量，不记录对象名或路径。
+
+### Migration
+
+- 仅内部 Rust API：`Engine::mission_orbit_periods` 改为 `interactive_orbit_periods`，`Engine::mission_orbit_gm_bindings` 删除，`universe_scene_options`/`universe_scene_options_with_tracks` 改为接收 `&Engine` 与 `Option<&MissionSnapshot>`。命令、控制协议与项目文件不变。
+
+### Validation
+
+- 新增 2 项 engine 测试：TLE 周期与独立的 1440/平均运动一致（1e-9 分钟），根数、SPK 与未绑定 GM 的根数卫星均无交互周期；已校验快照中根数周期等于用 PCK GM 独立计算的 2π·sqrt(a³/GM)/60（1e-9），TLE 周期两边相同，只有绑定的根数卫星有 GM 来源；跟踪只记录数量。
+- 新增 2 项 ui-egui 测试：无快照时周期等于 TLE 规则、GM 来源为空，有快照时与快照完全相同，无场景时为默认值，跟踪记录 none/verified 且不含名称或路径；校验前画面有 TLE 轨迹而无根数轨迹，发布校验结果后两者都有。原有导出测试（导出状态与快照相差小于 1e-9）改用新签名后通过。
+- 变异检查（7 项，最终均使测试失败；恢复后通过，源码无残留）：无快照时改用同步校验快照的周期；无快照时丢弃 TLE 周期；交互规则包含根数卫星；有快照时忽略其 GM 来源；跟踪的 GM 来源标签对调；画布改用自己的空表；导出不传入快照。首轮中“导出不传入快照”未被发现（导出测试只检查写出了文件），已在已校验导出测试中加入对导出场景选项跟踪（verified、1 个 GM 来源、3 个周期）的断言，重跑后被发现。
+- engine（171 项，5 项忽略）、ui-egui（107 项，1 项忽略）、automation、CLI 与应用测试通过；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 审计确认、留待后续的 P1b 项：截图回复补充解析天体列表；2D 地图标注解析太阳（需要保留来源的宿主位置接口）；自动化截图失效检查的测试；`object.state` 对 SPK 卫星与其他入口不一致（统一策略需要用户决定）；界面访问/报告面板与画布使用不同的 GM 快照，`Engine::verified_gm` 是第三份 GM 视图；未校验 SPK 的策略不统一；缺少 EOP 时静默使用零 EOP；各截图/导出入口各自组装场景输入。
+- 内核父天体下的解析天体仍被隐藏（需要用户决定策略）；`body.set` 仍只接受 32 个天体中的 3 个。
+
 ## [0.1.81] - 2026-12-14
 
 ### Changes

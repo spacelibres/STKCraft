@@ -29,6 +29,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   fails with "body: explicit dynamical owner required" and leaves the scenario and undo history unchanged. The DEBUG
   trace `engine::object_body_param` records only which keys were present and the owner NAIF id or refusal class,
   never the input text.
+- Scene orbit periods and GM sources have one origin: the verified mission snapshot
+  (`MissionSnapshot::orbit_periods`/`orbit_gm_bindings`). Without a snapshot the GM-independent rule
+  `Engine::interactive_orbit_periods`, the same as `interactive_mission_state`, gives TLE periods only; element and SPK
+  satellites are excluded by orbit-source kind and there are no GM sources. The view, the export and the headless
+  screenshot all go through `orbit_scene_inputs`/`universe_scene_options`.
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

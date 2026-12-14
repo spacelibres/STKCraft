@@ -69,11 +69,11 @@ fn verified_element_scene_exports_from_the_snapshot() {
     app.language = Language::En;
     app.gm_validation.publish_for_test(validated);
     {
-        let mut guard = shared.lock().unwrap();
-        let base = universe_scene_options(&mut guard, None).unwrap();
+        let guard = shared.lock().unwrap();
         let engine: &Engine = &guard;
         let mission = app.gm_validation.mission(engine).snapshot().expect("a current verified snapshot");
-        let options = app.export_options(base, Some(&mission));
+        let base = universe_scene_options(engine, None, Some(&mission)).unwrap();
+        let options = app.export_options(base);
         assert!(options.orbit_periods_minutes.contains_key("Probe"), "the export takes the snapshot's orbit periods");
         let world = app.export_world(engine, Some(&mission), &options).unwrap();
         let object = world.objects.iter().find(|object| object.id == "Probe").expect("Probe in the export world");
@@ -105,6 +105,15 @@ fn verified_element_scene_exports_from_the_snapshot() {
         assert_eq!(record["output"]["outcome"], "exported");
     }
     assert_private(&sink, &dir.display().to_string());
+    // Each export builds its scene options from its own verified snapshot: Probe has a period and
+    // a GM source next to the two TLE satellites.
+    let scene_records = scene_option_records(&sink);
+    assert_eq!(scene_records.len(), 3, "one scene-option build per export: {scene_records:?}");
+    for record in &scene_records {
+        assert_eq!(record["input"]["gm_source"], "verified", "{record}");
+        assert_eq!(record["output"]["gm_bindings"], 1, "{record}");
+        assert_eq!(record["output"]["periods"], 3, "{record}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
     let _ = std::fs::remove_file(pck);
 }
@@ -207,4 +216,73 @@ fn scene_status_lines_order_hidden_reasons_then_the_analytic_label() {
     assert!(analytic_scene_label(Language::En, &[]).is_none());
     let zh = analytic_scene_label(Language::ZhHans, &["sun"]).unwrap();
     assert!(zh.starts_with("解析星历（精度未验证）"), "{zh}");
+}
+
+fn scene_option_records(sink: &TraceCapture) -> Vec<serde_json::Value> {
+    sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::universe_scene_options").cloned().collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scene_orbit_data_come_from_the_snapshot_or_the_tle_only_rule() {
+    let (engine, pck) = engine_with_probe("scene-options");
+    let validated = engine.prepare_gm_validation().unwrap().validate();
+    let mission = engine.mission_snapshot_from_validation(&validated).unwrap();
+    let sink = Arc::new(TraceCapture::default());
+    let trace = stkcraft_trace::install(sink.clone());
+    let plain = universe_scene_options(&engine, None, None).unwrap();
+    let verified = universe_scene_options(&engine, None, Some(&mission)).unwrap();
+    let no_scenario = universe_scene_options(&Engine::new(), None, None).unwrap();
+    drop(trace);
+    // Without a verified snapshot: the TLE-only interactive rule and no GM sources.
+    assert_eq!(plain.orbit_periods_minutes, engine.interactive_orbit_periods());
+    assert!(plain.orbit_periods_minutes.contains_key("ISS (ZARYA)"), "TLE periods stay available");
+    assert!(!plain.orbit_periods_minutes.contains_key("Probe"), "no unverified element period");
+    assert!(plain.orbit_gm_sources.is_empty());
+    // With one: exactly the snapshot's periods and GM sources.
+    assert_eq!(verified.orbit_periods_minutes, mission.orbit_periods());
+    assert_eq!(verified.orbit_gm_sources, mission.orbit_gm_bindings());
+    assert!(verified.orbit_periods_minutes.contains_key("Probe") && verified.orbit_gm_sources.contains_key("Probe"));
+    assert_eq!(verified.body_positions.len(), plain.body_positions.len(), "scene bodies do not depend on the GM source");
+    assert!(no_scenario.orbit_periods_minutes.is_empty() && no_scenario.orbit_gm_sources.is_empty() && no_scenario.body_positions.is_empty());
+    let records = scene_option_records(&sink);
+    assert_eq!(records.len(), 3, "{records:?}");
+    assert_eq!(records[0]["input"]["gm_source"], "none");
+    assert_eq!(records[0]["input"]["time_scale"], "TAI");
+    assert_eq!(records[0]["output"]["periods"], plain.orbit_periods_minutes.len());
+    assert_eq!(records[0]["output"]["gm_bindings"], 0);
+    assert_eq!(records[1]["input"]["gm_source"], "verified");
+    assert_eq!(records[1]["output"]["periods"], verified.orbit_periods_minutes.len());
+    assert_eq!(records[1]["output"]["gm_bindings"], 1);
+    assert_eq!(records[2]["input"]["has_scenario"], false);
+    let path = pck.display().to_string();
+    for record in &records {
+        let text = record.to_string();
+        assert!(!text.contains("Probe") && !text.contains("ISS") && !text.contains(&path), "name or path in trace: {text}");
+    }
+    drop(mission);
+    std::fs::remove_file(pck).unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn view_keeps_tle_tracks_and_adds_element_tracks_only_once_verified() {
+    let (engine, pck) = engine_with_probe("view-tracks");
+    let validated = engine.prepare_gm_validation().unwrap().validate();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    let has_path = |world: &WorldSnapshot, id: &str| world.paths.iter().any(|path| path.object_id.as_deref() == Some(id));
+    {
+        let guard = shared.lock().unwrap();
+        let before = app.world_for_view(&guard).unwrap();
+        assert!(has_path(&before, "ISS (ZARYA)"), "TLE track before verification");
+        assert!(!has_path(&before, "Probe"), "no element track before verification");
+    }
+    app.gm_validation.publish_for_test(validated);
+    {
+        let guard = shared.lock().unwrap();
+        let after = app.world_for_view(&guard).unwrap();
+        assert!(has_path(&after, "ISS (ZARYA)") && has_path(&after, "Probe"), "both tracks once verified");
+    }
+    std::fs::remove_file(pck).unwrap();
 }

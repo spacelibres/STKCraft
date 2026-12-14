@@ -1800,7 +1800,7 @@ fn scene_objects_match_engine_states_at_multiple_times() {
     let mut engine = engine_with_objects();
     for minutes in [0.0, 5.0] {
         engine.minutes = minutes;
-        let options = universe_scene_options(&mut engine, None).unwrap();
+        let options = universe_scene_options(&engine, None, None).unwrap();
         let scenario = engine.scenario.as_ref().unwrap();
         let world = WorldSnapshot::build_with_resolvers(
             scenario,

@@ -10,15 +10,15 @@ impl StkApp {
     /// class out. The export path, object names and error texts are never recorded.
     pub(crate) fn export_png_to(&mut self, path: &str, width: u32, height: u32) {
         // A poisoned engine lock leaves no engine to trace through; nothing is written.
-        let Ok(mut engine) = self.engine.lock() else {
+        let Ok(guard) = self.engine.lock() else {
             return;
         };
-        let options = universe_scene_options(&mut engine, self.selected.clone());
-        let engine: &Engine = &engine;
+        let engine: &Engine = &guard;
         let trace_scope = engine.debug_trace_scope();
         let verified = self.gm_validation.mission(engine);
         let gm_source = verified.class();
         let mission = verified.snapshot();
+        let options = universe_scene_options(engine, self.selected.clone(), mission.as_ref());
         let mut analytic = Vec::new();
         let (outcome, status) = match options {
             Ok(options) => self.export_png_outcome(engine, mission.as_ref(), options, path, (width, height), &mut analytic),
@@ -43,13 +43,9 @@ impl StkApp {
         self.status = status;
     }
 
-    /// Scene options of the export: the synchronous scene states plus, with a verified snapshot,
-    /// that snapshot's orbit periods and GM sources (the empty-GM defaults drop element orbits).
-    pub(crate) fn export_options(&self, mut options: SceneOptions, mission: Option<&MissionSnapshot<'_>>) -> SceneOptions {
-        if let Some(mission) = mission {
-            options.orbit_periods_minutes = mission.orbit_periods();
-            options.orbit_gm_sources = mission.orbit_gm_bindings();
-        }
+    /// Export presentation options on top of `universe_scene_options`, whose orbit periods and GM
+    /// sources already come from the export's verified snapshot (or the TLE-only interactive rule).
+    pub(crate) fn export_options(&self, mut options: SceneOptions) -> SceneOptions {
         options.label_avoidance = true;
         options.map_body = Some(self.central_body.body_id().to_string());
         options.body_trajectories = self.body_trajectories.clone();
@@ -99,7 +95,7 @@ impl StkApp {
                 format!("{label}: {}", self.language.t("SPK mission object export unavailable until coordinate-scale-aware states are implemented")),
             );
         }
-        let options = self.export_options(options, mission);
+        let options = self.export_options(options);
         let world = match self.export_world(engine, mission, &options) {
             Ok(world) => world,
             Err(error) => return ("scene_error", format!("{label}: {error}")),
