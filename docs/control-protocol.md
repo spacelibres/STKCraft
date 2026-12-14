@@ -140,7 +140,7 @@ V0.1.0 的控制通道**强制会话 token**，没有"无鉴权模式"。
 | `time.step` | `seconds`（可负） | `time` | 步进；默认用场景步长 |
 | `time.play` | `rate`（默认 1.0，范围 0.01–1000） | `time`、`playing` | 开始/继续播放 |
 | `time.pause` | 无 | `time`、`playing` | 暂停；时间保持不变 |
-| `ui.screenshot` | `path`、`format`（`png`） | `path`、`width`、`height`、`bytes` | 抓取当前窗口帧；无头会话回 `unsupported` |
+| `ui.screenshot` | `path`、`width`、`height` | `path`、`width`、`height`、`analyticBodies` | 按当前场景渲染 PNG；`analyticBodies` 列出与内核天体同框、用解析星历绘制的天体目录 id（没有内核天体时为空），栅格图本身不含文字；拒绝时回 `screenshot_failed` |
 | `ui.render` | `path`、`width`、`height`、`time`、`camera`、`background` | `path`、`pngBase64`（WASM）、`width`、`height` | 无头渲染；不依赖窗口是否可见 |
 | `project.inspect` | `includeView` | `scenario`、`objectTree`、`accesses`、`reports`、`viewState`、`warnings` | 一次调用拿到项目全貌，供 Agent 规划下一步 |
 | `standards.import` | `path`、`recursive`、`limit`、`tags` | `imported`、`skipped`、`errors`、`libraryVersion` | 导入用户资料（PDF/文本/XML/KVN/JSON Schema）；只读挂载，不改原文件 |

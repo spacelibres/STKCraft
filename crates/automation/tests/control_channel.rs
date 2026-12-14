@@ -142,6 +142,8 @@ fn scenario_sample_state_and_screenshot() {
     let shot = harness.dir.join("shot.png");
     let screenshot = client.send(&authed(&harness.token, 3, "ui.screenshot", json!({"path": shot.to_string_lossy(), "width": 320, "height": 200})));
     assert_eq!(screenshot.get("ok").and_then(Value::as_bool), Some(true), "screenshot: {screenshot}");
+    // Without kernel bodies every body is analytic, so nothing needs a label.
+    assert_eq!(screenshot["result"]["analyticBodies"], json!([]), "screenshot: {screenshot}");
     let bytes = std::fs::read(&shot).expect("screenshot file");
     assert!(bytes.len() > 100, "png has content");
     assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);

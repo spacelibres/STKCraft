@@ -29,6 +29,8 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - 场景的轨道周期与 GM 来源只有一个出处：已校验的任务快照（`MissionSnapshot::orbit_periods`/`orbit_gm_bindings`）；
   没有快照时用与 `interactive_mission_state` 相同、不依赖 GM 的规则 `Engine::interactive_orbit_periods`：只给 TLE 卫星周期，
   根数与 SPK 卫星按轨道来源类型排除，GM 来源为空。界面、导出与无界面截图都经 `orbit_scene_inputs`/`universe_scene_options`。
+- 控制通道 `ui.screenshot` 成功时回复 `analyticBodies`：与界面导出标注相同的解析天体目录 id（`WorldSnapshot::analytic_body_ids`）。
+  采样轨迹时释放了引擎锁，前后的历元、内核代次与场景修订由 `ensure_screenshot_inputs_unchanged` 比较，任一变化即拒绝。
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

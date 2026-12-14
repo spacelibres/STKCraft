@@ -13,6 +13,7 @@ stkcraft-engine.workspace = true
 stkcraft-render.workspace = true
 stkcraft-scenario.workspace = true
 stkcraft-time.workspace = true
+stkcraft-trace.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

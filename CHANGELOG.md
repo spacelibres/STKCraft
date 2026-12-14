@@ -4,6 +4,31 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.83] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（界面/PNG 与控制通道消费同一状态并标明来源）：界面导出自 0.1.78 起标注与内核天体同框的解析星历天体，而控制通道 `ui.screenshot` 画出同样的天体，回复却只有 `path`/`width`/`height`，3D 栅格图也不含文字，脚本无法知道图中哪些天体来自解析星历。现在成功回复新增 `analyticBodies`（`WorldSnapshot::analytic_body_ids` 的目录 id；没有内核天体时为空，与界面标注规则相同）。
+- 截图在释放引擎锁采样轨迹前后比较历元、内核代次与场景修订；该检查此前内联且无测试，现抽为 `ensure_screenshot_inputs_unchanged`（`ScreenshotInputs`），报错文本不变。
+- 新增 DEBUG 跟踪 `automation::screenshot`：像素尺寸、场景 TAI 历元与内核代次；结果类别（written/no_scenario/refused_spk/scene_error/inputs_changed/refused_notice/refused_elements/io_error/render_error）与解析天体目录 id。不记录输出路径、对象名或错误文本。automation 新增对 L0 `stkcraft-trace` 的依赖。
+- 拒绝条件、写出的文件与图像不变。
+- 文档：控制协议 `ui.screenshot` 一行改为实际参数与输出（此前列出的 `bytes` 从未返回）。
+
+### Migration
+
+- 仅控制通道回复新增字段 `analyticBodies`；错误码与其他字段不变。
+
+### Validation
+
+- 新增 3 项 automation 测试：合成 SPK（地月质心—太阳系质心、地球与月球—地月质心）下截图写出 PNG，`analyticBodies` 含太阳与火星、不含地球与月球，跟踪记录 written、相同目录 id、TAI 历元与内核代次且不含路径或对象名，`dispatch` 回复携带同一列表；只加载地球链时月球成为内核父天体下的解析子天体而被拒绝、不写文件，跟踪记录 refused_notice，无场景时记录 no_scenario；检查函数对相同输入通过，对历元、内核代次或场景修订任一变化（两个方向）都拒绝。控制通道测试核对无内核时 `analyticBodies` 为空数组。
+- 变异检查（7 项，均使测试失败；恢复后通过，源码无残留）：回复丢掉 `analyticBodies`；列表恒为空；检查忽略历元；忽略内核代次；忽略场景修订；跟踪记录输出路径；拒绝被记为 written。
+- automation（单元 9 项、控制通道 23 项）、engine、render、ui-egui、CLI 与应用测试通过；`cargo clippy -p stkcraft-automation --all-targets -D warnings` 无告警；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 审计确认、留待后续的 P1b 项：2D 地图标注解析太阳；`object.state` 对 SPK 卫星与其他入口不一致（统一策略需要用户决定）；界面访问/报告面板与画布使用不同的 GM 快照，`Engine::verified_gm` 是第三份 GM 视图；未校验 SPK 的策略不统一；缺少 EOP 时静默使用零 EOP；各截图/导出入口各自组装场景输入；多段自然卫星链覆盖窗口的测试。
+- 内核父天体下的解析天体仍被隐藏并使截图被拒（需要用户决定策略）；`body.set` 仍只接受 32 个天体中的 3 个。
+
 ## [0.1.82] - 2026-12-14
 
 ### Changes

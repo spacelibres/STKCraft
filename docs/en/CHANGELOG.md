@@ -4,6 +4,31 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.83] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (GUI/PNG and the control channel consume the same state with its source named): since 0.1.78 the GUI export labels bodies drawn from the analytic ephemeris beside kernel bodies, while the control-channel `ui.screenshot` drew the same bodies but replied only `path`/`width`/`height`, and the 3D raster carries no text, so a script could not tell which bodies in its PNG were analytic. A successful reply now adds `analyticBodies` (the catalog ids from `WorldSnapshot::analytic_body_ids`; empty when no kernel body is present, the same rule as the GUI label).
+- The screenshot compares the epoch, kernel generation and scene revision before and after sampling trajectories with the engine lock released. The check was inline and untested; it is now `ensure_screenshot_inputs_unchanged` (`ScreenshotInputs`), with the same error text.
+- New DEBUG trace `automation::screenshot`: pixel size, scenario TAI epoch and kernel generation in; the outcome class (written/no_scenario/refused_spk/scene_error/inputs_changed/refused_notice/refused_elements/io_error/render_error) and the analytic catalog ids out. The output path, object names and error texts are never recorded. automation gains a dependency on the L0 `stkcraft-trace` crate.
+- Refusals, written files and images are unchanged.
+- Docs: the control-protocol `ui.screenshot` row now lists the actual parameters and outputs (the `bytes` listed before was never returned).
+
+### Migration
+
+- The control-channel reply gains the field `analyticBodies` only; error codes and the other fields are unchanged.
+
+### Validation
+
+- 3 new automation tests: with synthetic SPKs (Earth-Moon barycentre about the SSB, Earth and Moon about the barycentre) the screenshot writes a PNG, `analyticBodies` contains the Sun and Mars but not Earth or the Moon, the trace records written, the same catalog ids, the TAI epoch and the kernel generation without paths or object names, and the `dispatch` reply carries the same list; with only the Earth chain loaded the Moon is an analytic child under a kernel parent, so the screenshot is refused without writing, traced as refused_notice, and no scenario is traced as no_scenario; the check passes identical inputs and refuses any change of epoch, kernel generation or scene revision in both directions. The control-channel test checks that `analyticBodies` is an empty array without kernels.
+- Mutation check (7 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the reply dropping `analyticBodies`; an always-empty list; the check ignoring the epoch; ignoring the kernel generation; ignoring the scene revision; the trace recording the output path; a refusal traced as written.
+- automation (9 unit and 23 control-channel tests), engine, render, ui-egui, CLI and app tests pass; `cargo clippy -p stkcraft-automation --all-targets -D warnings` is clean; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Audit-confirmed P1b items left for later: labelling an analytic Sun on the 2D map; `object.state` answering SPK satellites unlike the other entries (a common policy needs an owner decision); the GUI access/report panels using a different GM snapshot than the canvas, with `Engine::verified_gm` as a third GM view; inconsistent unverified-SPK policy; a missing EOP silently treated as zero EOP; each screenshot/export entry assembling its own scene inputs; a coverage-window test for a multi-edge natural-satellite chain.
+- Analytic bodies under a kernel parent stay hidden and make the screenshot refuse (needs an owner policy decision); `body.set` still accepts 3 of the 32 bodies.
+
 ## [0.1.82] - 2026-12-14
 
 ### Changes

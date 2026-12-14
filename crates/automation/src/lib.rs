@@ -275,7 +275,9 @@ fn dispatch_with_spk_prepare(
             let height = params.get("height").and_then(Value::as_u64).unwrap_or(800).clamp(1, 8192) as u32;
             let result = screenshot(engine, path, width, height);
             return match result {
-                Ok(()) => json!({"id": id, "ok": true, "result": {"path": path, "width": width, "height": height}}),
+                Ok(analytic) => {
+                    json!({"id": id, "ok": true, "result": {"path": path, "width": width, "height": height, "analyticBodies": analytic}})
+                }
                 Err(message) => json!({"id": id, "ok": false, "error": {"code": "screenshot_failed", "message": message}}),
             };
         }
@@ -353,28 +355,80 @@ pub fn ensure_screenshot_scene_supported(world: &stkcraft_render::universe::Worl
     }
 }
 
-fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<(), String> {
-    let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
-    ensure_screenshot_mission_supported(guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?)?;
-    let states = guard.scene_states().map_err(|err| err.to_string())?;
-    let epoch = guard.current_epoch().map_err(|err| err.to_string())?;
-    let generation = guard.kernel_generation();
-    let revision = guard.scene_revision();
+/// Engine inputs a screenshot depends on. Trajectories are sampled without the engine lock, so
+/// they are read before and after sampling and must agree.
+#[derive(Clone, Debug, PartialEq)]
+struct ScreenshotInputs {
+    epoch: stkcraft_time::Epoch,
+    kernel_generation: usize,
+    scene_revision: Option<stkcraft_engine::SceneRevision>,
+}
+
+impl ScreenshotInputs {
+    fn of(engine: &Engine) -> Result<Self, String> {
+        Ok(Self {
+            epoch: engine.current_epoch().map_err(|err| err.to_string())?,
+            kernel_generation: engine.kernel_generation(),
+            scene_revision: engine.scene_revision(),
+        })
+    }
+}
+
+/// Refuse a screenshot whose scenario, time or loaded kernels changed while it sampled
+/// trajectories, so the PNG never mixes states from two engine revisions.
+fn ensure_screenshot_inputs_unchanged(before: &ScreenshotInputs, after: &ScreenshotInputs) -> Result<(), String> {
+    let epoch_changed = before.epoch != after.epoch;
+    let kernels_changed = before.kernel_generation != after.kernel_generation;
+    let scene_changed = before.scene_revision != after.scene_revision;
+    if epoch_changed || kernels_changed || scene_changed {
+        return Err("scenario, time or loaded kernels changed while sampling; retry screenshot".into());
+    }
+    Ok(())
+}
+
+/// Control-channel screenshot. On success returns the catalog ids of bodies drawn from the analytic
+/// ephemeris beside kernel bodies (`WorldSnapshot::analytic_body_ids`), the same list the GUI export
+/// labels; the 3D raster itself carries no text. DEBUG contract `automation::screenshot`: pixel
+/// size, scenario epoch (TAI) and kernel generation in; an outcome class and the analytic catalog
+/// ids out. The output path, object names and error texts are never recorded.
+fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<Vec<&'static str>, String> {
+    let (trace_scope, epoch_tai, kernel_generation) = match engine.lock() {
+        Ok(guard) => (guard.debug_trace_scope(), guard.current_epoch().ok().and_then(|epoch| epoch.parts().ok()), Some(guard.kernel_generation())),
+        Err(_) => (None, None, None),
+    };
+    let result = screenshot_untraced(engine, path, width, height);
+    stkcraft_trace::function_result("automation::screenshot", || {
+        let input =
+            json!({"width_px": width, "height_px": height, "epoch_tai": epoch_tai, "time_scale": "TAI", "kernel_generation": kernel_generation});
+        match &result {
+            Ok(analytic) => json!({"input": input, "output": {"outcome": "written", "analytic_bodies": analytic}}),
+            Err((class, _)) => json!({"input": input, "output": {"outcome": class, "analytic_bodies": []}}),
+        }
+    });
+    drop(trace_scope);
+    result.map_err(|(_, message)| message)
+}
+
+fn screenshot_untraced(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<Vec<&'static str>, (&'static str, String)> {
+    let scene = |message: String| ("scene_error", message);
+    let guard = engine.lock().map_err(|_| scene("engine lock poisoned".to_string()))?;
+    let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
+    ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", message))?;
+    let states = guard.scene_states().map_err(|err| scene(err.to_string()))?;
+    let before = ScreenshotInputs::of(&guard).map_err(scene)?;
     let queries = if states.body_positions.is_empty() {
         Vec::new()
     } else {
         ["earth", "sun"]
             .into_iter()
-            .map(|host| guard.prepare_body_trajectories(host).map_err(|err| err.to_string()))
+            .map(|host| guard.prepare_body_trajectories(host).map_err(|err| scene(err.to_string())))
             .collect::<Result<Vec<_>, _>>()?
     };
     drop(guard);
-    let trajectories = queries.iter().map(|query| query.sample().map_err(|err| err.to_string())).collect::<Result<Vec<_>, _>>()?;
-    let guard = engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
-    if guard.current_epoch().map_err(|err| err.to_string())? != epoch || guard.kernel_generation() != generation || guard.scene_revision() != revision
-    {
-        return Err("scenario, time or loaded kernels changed while sampling; retry screenshot".into());
-    }
+    let trajectories = queries.iter().map(|query| query.sample().map_err(|err| scene(err.to_string()))).collect::<Result<Vec<_>, _>>()?;
+    let guard = engine.lock().map_err(|_| scene("engine lock poisoned".to_string()))?;
+    let after = ScreenshotInputs::of(&guard).map_err(|message| ("inputs_changed", message))?;
+    ensure_screenshot_inputs_unchanged(&before, &after).map_err(|message| ("inputs_changed", message))?;
     let mission = guard.mission_snapshot();
     let options = stkcraft_render::SceneOptions {
         body_positions: states.body_positions,
@@ -385,9 +439,9 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         orbit_gm_sources: mission.orbit_gm_bindings(),
         ..stkcraft_render::SceneOptions::new()
     };
-    let scenario = guard.scenario.as_ref().ok_or_else(|| "no scenario loaded".to_string())?;
+    let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
     // Scenario objects can change while the lock is released for sampling.
-    ensure_screenshot_mission_supported(scenario)?;
+    ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", message))?;
     let world = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
         scenario,
         guard.minutes,
@@ -395,12 +449,12 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         &|name, frame, minutes| mission.mission_state(name, frame, minutes),
         &|body, minutes| guard.mission_host_position(body, minutes),
     )
-    .map_err(|err| err.to_string())?;
+    .map_err(|err| scene(err.to_string()))?;
     if let Some(notice) = world.notices.first() {
         let (body, kernel_body) = notice.bodies();
         guard.record_screenshot_refusal(notice.reason(), body, kernel_body);
     }
-    ensure_screenshot_scene_supported(&world)?;
+    ensure_screenshot_scene_supported(&world).map_err(|message| ("refused_notice", message))?;
     for satellite in &scenario.satellites {
         if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))
             && (!world.objects.iter().any(|object| object.id == satellite.name)
@@ -408,17 +462,21 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         {
             let reason =
                 world.notes.iter().find(|note| note.contains(&satellite.name)).cloned().unwrap_or_else(|| "element orbit track unavailable".into());
-            return Err(format!("screenshot unavailable: {reason}"));
+            return Err(("refused_elements", format!("screenshot unavailable: {reason}")));
         }
     }
+    // Bodies drawn from the analytic ephemeris beside kernel bodies, as the GUI export labels them.
+    let analytic = world.analytic_body_ids();
+    drop(mission);
     drop(guard);
     if let Some(parent) = Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|err| format!("cannot create screenshot directory: {err}"))?;
+            std::fs::create_dir_all(parent).map_err(|err| ("io_error", format!("cannot create screenshot directory: {err}")))?;
         }
     }
     stkcraft_render::universe::render_png(&world, &stkcraft_render::universe::Camera3d::default(), width, height, None, Path::new(path))
-        .map_err(|err| err.to_string())
+        .map_err(|err| ("render_error", err.to_string()))?;
+    Ok(analytic)
 }
 
 fn set_owner_only(path: &Path) -> std::io::Result<()> {
@@ -639,5 +697,174 @@ mod scene_notice_tests {
         )
         .unwrap();
         assert!(super::ensure_screenshot_scene_supported(&labelled).is_ok(), "labelled analytic bodies do not block the screenshot");
+    }
+}
+
+#[cfg(test)]
+mod screenshot_reply_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use sha2::Digest;
+
+    #[derive(Default)]
+    struct TraceCapture(Mutex<Vec<Value>>);
+
+    impl stkcraft_trace::Sink for TraceCapture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    const ET_SPAN: f64 = 1.0e9;
+    /// Earth-Moon barycentre about the SSB, Earth and Moon about the barycentre (km, km/s at ET 0).
+    const EMB_SSB: (i32, i32, [f64; 3], [f64; 3]) = (3, 0, [-26_543_210.0, 132_876_540.0, 57_612_300.0], [-29.71, -5.03, -2.18]);
+    const EARTH_EMB: (i32, i32, [f64; 3], [f64; 3]) = (399, 3, [-4_671.2, 1_203.8, 520.6], [-0.0121, -0.0105, -0.0040]);
+    const MOON_EMB: (i32, i32, [f64; 3], [f64; 3]) = (301, 3, [379_560.4, -97_830.1, -42_310.7], [0.985, 0.851, 0.325]);
+
+    /// One SPK type 9 segment (two records on the line p + v * ET) of `target` about `center`, J2000.
+    fn spk_bytes((target, center, position, velocity): (i32, i32, [f64; 3], [f64; 3])) -> Vec<u8> {
+        fn i32_at(bytes: &mut [u8], offset: usize, value: i32) {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        fn f64_at(bytes: &mut [u8], offset: usize, value: f64) {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut bytes = vec![0u8; 1024 * 9];
+        bytes[..8].copy_from_slice(b"DAF/SPK ");
+        i32_at(&mut bytes, 8, 2);
+        i32_at(&mut bytes, 12, 6);
+        i32_at(&mut bytes, 76, 2);
+        f64_at(&mut bytes, 1024, 0.0);
+        f64_at(&mut bytes, 1032, 0.0);
+        f64_at(&mut bytes, 1040, 1.0);
+        let summary = 1048;
+        f64_at(&mut bytes, summary, -ET_SPAN);
+        f64_at(&mut bytes, summary + 8, ET_SPAN);
+        for (offset, value) in [(16, target), (20, center), (24, 1), (28, 9), (32, 1025), (36, 1041)] {
+            i32_at(&mut bytes, summary + offset, value);
+        }
+        let data = 8192;
+        f64_at(&mut bytes, data, 0.0);
+        f64_at(&mut bytes, data + 8, 1.0);
+        f64_at(&mut bytes, data + 16, 2.0);
+        let mut word = data + 24;
+        for time in [-ET_SPAN, ET_SPAN] {
+            let at = |axis: usize| position[axis] + velocity[axis] * time;
+            for value in [time, at(0), at(1), at(2), velocity[0], velocity[1], velocity[2]] {
+                f64_at(&mut bytes, word, value);
+                word += 8;
+            }
+        }
+        bytes
+    }
+
+    /// Sample scenario with the LSK fixture and the given synthetic SPK segments loaded.
+    fn engine_with(tag: &str, edges: &[(i32, i32, [f64; 3], [f64; 3])]) -> (Engine, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("stkcraft-screenshot-{tag}-{}-{}", std::process::id(), TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        crate::time_fixture::load(&mut engine);
+        for edge in edges {
+            let bytes = spk_bytes(*edge);
+            let path = dir.join(format!("edge_{}_{}.bsp", edge.0, edge.1));
+            std::fs::write(&path, &bytes).unwrap();
+            engine.execute("kernel.load", &json!({"path": path, "sha256": format!("{:x}", sha2::Sha256::digest(&bytes))})).unwrap();
+        }
+        (engine, dir)
+    }
+
+    fn screenshot_records(sink: &TraceCapture) -> Vec<Value> {
+        sink.0.lock().unwrap().iter().filter(|record| record["function"] == "automation::screenshot").cloned().collect()
+    }
+
+    #[test]
+    fn screenshot_reports_analytic_bodies_beside_kernel_bodies() {
+        let (engine, dir) = engine_with("labelled", &[EMB_SSB, EARTH_EMB, MOON_EMB]);
+        let generation = engine.kernel_generation();
+        let shared = Arc::new(Mutex::new(engine));
+        let output = dir.join("labelled.png");
+        let sink = Arc::new(TraceCapture::default());
+        let trace = stkcraft_trace::install(sink.clone());
+        let analytic = screenshot(&shared, output.to_str().unwrap(), 64, 64).unwrap();
+        drop(trace);
+        assert!(analytic.contains(&"sun") && analytic.contains(&"mars"), "analytic bodies beside the kernel Earth and Moon: {analytic:?}");
+        assert!(!analytic.contains(&"earth") && !analytic.contains(&"moon"), "kernel bodies are not analytic: {analytic:?}");
+        assert_eq!(&std::fs::read(&output).unwrap()[..4], b"\x89PNG");
+        let records = screenshot_records(&sink);
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0]["output"]["outcome"], "written");
+        assert_eq!(records[0]["output"]["analytic_bodies"], json!(analytic));
+        assert_eq!(records[0]["input"]["kernel_generation"], generation);
+        assert_eq!(records[0]["input"]["time_scale"], "TAI");
+        assert!(records[0]["input"]["epoch_tai"].is_object() || records[0]["input"]["epoch_tai"].is_array(), "{}", records[0]);
+        let text = records[0].to_string();
+        assert!(
+            !text.contains(&dir.display().to_string()) && !text.contains("labelled.png") && !text.contains("ISS"),
+            "path or name in trace: {text}"
+        );
+        // The control-channel reply carries the same list.
+        let request = json!({"id": 9, "token": "t", "method": "ui.screenshot", "params": {"path": output, "width": 64, "height": 64}});
+        let reply = dispatch(&request, "t", &shared, &AtomicBool::new(false));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["result"]["analyticBodies"], json!(analytic));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refused_screenshots_are_traced_by_class_and_write_nothing() {
+        // A kernel Earth without the Moon leaves an analytic child under a kernel parent.
+        let (engine, dir) = engine_with("refused", &[EMB_SSB, EARTH_EMB]);
+        let shared = Arc::new(Mutex::new(engine));
+        let output = dir.join("refused.png");
+        let sink = Arc::new(TraceCapture::default());
+        let trace = stkcraft_trace::install(sink.clone());
+        let refused = screenshot(&shared, output.to_str().unwrap(), 64, 64).unwrap_err();
+        let empty = screenshot(&Arc::new(Mutex::new(Engine::new())), output.to_str().unwrap(), 64, 64).unwrap_err();
+        drop(trace);
+        assert!(refused.contains("moon"), "{refused}");
+        assert!(empty.contains("no scenario"), "{empty}");
+        assert!(!output.exists(), "a refused screenshot wrote a file");
+        let records = screenshot_records(&sink);
+        assert_eq!(records.len(), 2, "{records:?}");
+        assert_eq!(records[0]["output"]["outcome"], "refused_notice");
+        assert_eq!(records[0]["output"]["analytic_bodies"], json!([]));
+        assert_eq!(records[1]["output"]["outcome"], "no_scenario");
+        assert!(records[1]["input"]["epoch_tai"].is_null());
+        for record in &records {
+            let text = record.to_string();
+            assert!(!text.contains("refused.png") && !text.contains("moon"), "path or error text in trace: {text}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inputs_guard_refuses_each_changed_field() {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let before = ScreenshotInputs::of(&engine).unwrap();
+        assert!(ensure_screenshot_inputs_unchanged(&before, &before.clone()).is_ok());
+        engine.minutes += 1.0;
+        let mut epoch = before.clone();
+        epoch.epoch = ScreenshotInputs::of(&engine).unwrap().epoch;
+        assert_ne!(epoch.epoch, before.epoch);
+        engine.minutes -= 1.0;
+        let mut generation = before.clone();
+        generation.kernel_generation += 1;
+        engine.execute("object.create.facility", &json!({"name": "GUARD", "body": "earth", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        let edited = ScreenshotInputs::of(&engine).unwrap();
+        assert_ne!(edited.scene_revision, before.scene_revision, "an edit changes the scene revision");
+        let mut revision = before.clone();
+        revision.scene_revision = edited.scene_revision;
+        for (what, changed) in [("epoch", epoch), ("kernel generation", generation), ("scene revision", revision)] {
+            for (first, second) in [(&before, &changed), (&changed, &before)] {
+                let error = ensure_screenshot_inputs_unchanged(first, second).unwrap_err();
+                assert!(error.contains("changed while sampling"), "{what}: {error}");
+            }
+        }
     }
 }

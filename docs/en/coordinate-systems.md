@@ -34,6 +34,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   `Engine::interactive_orbit_periods`, the same as `interactive_mission_state`, gives TLE periods only; element and SPK
   satellites are excluded by orbit-source kind and there are no GM sources. The view, the export and the headless
   screenshot all go through `orbit_scene_inputs`/`universe_scene_options`.
+- A successful control-channel `ui.screenshot` reply carries `analyticBodies`: the catalog ids of analytic bodies the GUI
+  export labels (`WorldSnapshot::analytic_body_ids`). Trajectories are sampled with the engine lock released, so
+  `ensure_screenshot_inputs_unchanged` compares the epoch, kernel generation and scene revision before and after and
+  refuses on any change.
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock
