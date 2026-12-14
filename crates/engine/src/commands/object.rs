@@ -54,9 +54,6 @@ pub(crate) fn cmd_object_create_satellite(engine: &mut Engine, params: &Value) -
         return Err(invalid_params("orbit sources are mutually exclusive"));
     }
     if elements.is_some() || spk_target.is_some() {
-        if params.get("body").is_none() && params.get("parentBody").is_none() {
-            return Err(invalid_params("body: explicit host required for elements or SPK"));
-        }
         if params.get("propagator").is_some() {
             return Err(invalid_params("propagator is unavailable for this orbit source"));
         }

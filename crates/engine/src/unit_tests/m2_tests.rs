@@ -79,7 +79,7 @@ fn eop_set_accepts_optional_values_and_rejects_out_of_range() {
 #[test]
 fn facility_state_round_trips_through_frames() {
     let mut engine = sample();
-    engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
     let icrf = engine.execute("object.state", &json!({"name": "FAC", "frame": "icrf"})).unwrap();
     let ecef = engine.execute("object.state", &json!({"name": "FAC", "frame": "ecef"})).unwrap();
     for point in [&icrf, &ecef] {
@@ -129,7 +129,7 @@ fn v2_load_rejects_and_preserves_file() {
 #[test]
 fn sensor_state_inherits_host_and_unknown_is_an_error() {
     let mut engine = sample();
-    engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
     engine.execute("object.create.sensor", &json!({"name": "SENSOR", "parent": "FAC", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0})).unwrap();
     let sensor = engine.execute("object.state", &json!({"name":"SENSOR"})).unwrap();
     let host = engine.execute("object.state", &json!({"name":"FAC"})).unwrap();

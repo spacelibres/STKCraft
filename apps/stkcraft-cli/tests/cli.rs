@@ -117,8 +117,8 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
     let path_text = path.to_string_lossy().to_string();
     let requests = [
         serde_json::json!({"method": "scenario.sample"}),
-        serde_json::json!({"method": "object.create.facility", "params": {"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}}),
-        serde_json::json!({"method": "object.create.target", "params": {"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1}}),
+        serde_json::json!({"method": "object.create.facility", "params": {"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}}),
+        serde_json::json!({"method": "object.create.target", "params": {"body": "earth", "name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1}}),
         serde_json::json!({"method": "object.create.sensor", "params": {"name": "SENSOR-1", "parent": "STATION", "halfAngleDeg": 45.0, "azDeg": 10.0, "elDeg": 5.0}}),
         serde_json::json!({"method": "units.set", "params": {"lengthUnit": "mi"}}),
         serde_json::json!({"method": "edit.undo"}),
@@ -154,7 +154,7 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
 fn run_script_reports_the_failing_line_number() {
     let requests = [
         serde_json::json!({"method": "scenario.sample"}),
-        serde_json::json!({"method": "object.create.facility", "params": {"name": "FAC", "lat": 91.0, "lon": 0.0, "height": 0.0}}),
+        serde_json::json!({"method": "object.create.facility", "params": {"body": "earth", "name": "FAC", "lat": 91.0, "lon": 0.0, "height": 0.0}}),
         serde_json::json!({"method": "object.list"}),
     ];
     let script = requests.iter().map(|request| serde_json::to_string(request).unwrap()).collect::<Vec<_>>().join("\n");
@@ -252,7 +252,7 @@ fn m4_workflow_sensor_facility_save_load_object_info() {
     let path_text = path.to_string_lossy().to_string();
     let requests = [
         serde_json::json!({"method": "scenario.sample"}),
-        serde_json::json!({"method": "object.create.facility", "params": {"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}}),
+        serde_json::json!({"method": "object.create.facility", "params": {"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}}),
         serde_json::json!({"method": "object.create.sensor", "params": {"name": "SENSOR", "parent": "STATION", "halfAngleDeg": 30.0, "azDeg": 10.0, "elDeg": 5.0}}),
         serde_json::json!({"method": "sensor.set", "params": {"name": "SENSOR", "fovType": "rect", "halfWidthDeg": 20.0, "halfHeightDeg": 10.0, "boresight": "tracking", "target": "ISS (ZARYA)"}}),
         serde_json::json!({"method": "object.info", "params": {"name": "SENSOR"}}),
@@ -289,7 +289,7 @@ fn m5_workflow_access_settings_compute_save_load() {
     let path_text = path.to_string_lossy().to_string();
     let requests = [
         serde_json::json!({"method": "scenario.sample"}),
-        serde_json::json!({"method": "object.create.facility", "params": {"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0}}),
+        serde_json::json!({"method": "object.create.facility", "params": {"body": "earth", "name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0}}),
         serde_json::json!({"method": "access.settings", "params": {"stepSeconds": 30.0, "toleranceSeconds": 0.5}}),
         serde_json::json!({"method": "access.compute", "params": {"from": "STATION", "to": "ISS (ZARYA)", "startMinutes": 0.0, "stopMinutes": 1440.0, "constraints": [{"type": "elevation", "minElevationDeg": 10.0}]}}),
         serde_json::json!({"method": "scenario.save", "params": {"path": path_text}}),
@@ -670,7 +670,7 @@ fn mcp_initialize_lists_tools_and_bridges_commands() {
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scenario.sample","arguments":{}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"object.list","arguments":{}}}"#,
-        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"object.create.facility","arguments":{"name":"GS","lat":0.0,"lon":0.0,"height":0.0}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"object.create.facility","arguments":{"name":"GS","body":"earth","lat":0.0,"lon":0.0,"height":0.0}}}"#,
         r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"access.compute","arguments":{"from":"GS","to":"ISS (ZARYA)","startMinutes":0.0,"stopMinutes":60.0,"constraints":[{"type":"range","minKm":0.0,"maxKm":1000000.0}]}}}"#,
         r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"report.generate","arguments":{"kind":"object","format":"txt"}}}"#,
         r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"kernel.list","arguments":{}}}"#,
@@ -1284,4 +1284,36 @@ fn object_state_bodyfixed_script_and_invalid_origin() {
     let failed = cli(&["run", "--script", &bad]);
     assert!(!failed.status.success());
     assert!(stderr(&failed).contains("line 2"), "invalid bodyfixed/origin: {}", stderr(&failed));
+}
+
+#[test]
+fn mcp_create_tools_require_an_explicit_owner() {
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scenario.sample","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"object.create.facility","arguments":{"name":"GS","lat":0.0,"lon":0.0,"height":0.0}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"object.list","arguments":{}}}"#,
+    ]
+    .join("\n");
+    let output = cli_mcp(&input);
+    assert!(output.status.success(), "mcp exited: {}", stderr(&output));
+    let responses = mcp_responses(&output);
+    assert_eq!(responses.len(), 5, "{responses:?}");
+    let tools = responses[1].get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).expect("tools");
+    for name in ["object.create.satellite", "object.create.facility"] {
+        let tool = tools.iter().find(|tool| tool.get("name").and_then(Value::as_str) == Some(name)).expect(name);
+        let schema = tool.get("inputSchema").expect("schema");
+        let required = schema.get("required").and_then(Value::as_array).expect("required");
+        assert!(required.iter().any(|key| key.as_str() == Some("body")), "{name} requires body: {schema}");
+        assert_eq!(schema.pointer("/properties/body/type").and_then(Value::as_str), Some("string"), "{name}");
+    }
+    let refused = &responses[3];
+    assert_eq!(refused.get("error").and_then(|e| e.get("code")).and_then(Value::as_i64), Some(-32603), "{refused}");
+    let message = refused.pointer("/error/message").and_then(Value::as_str).unwrap_or_default();
+    assert!(message.contains("explicit dynamical owner required"), "{message}");
+    let listed = tool_text(&responses[4]);
+    assert_eq!(listed.get("count").and_then(Value::as_u64), Some(2), "only the sample objects: {listed}");
+    let objects = listed.get("objects").and_then(Value::as_array).expect("objects");
+    assert!(objects.iter().all(|object| object.get("name").and_then(Value::as_str) != Some("GS")), "GS was not created: {listed}");
 }

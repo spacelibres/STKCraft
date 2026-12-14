@@ -99,7 +99,7 @@ fn subpoint_is_in_range_for_satellite_and_ground_object() {
     assert!((-90.0..=90.0).contains(&lat));
     assert!((-180.0..=180.0).contains(&lon));
     assert!(alt > 100.0 && alt < 10_000.0);
-    engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
     let facility = engine.execute("object.subpoint", &json!({"name": "FAC"})).unwrap();
     assert_eq!(facility.get("latDeg").and_then(Value::as_f64), Some(10.0));
     assert_eq!(facility.get("lonDeg").and_then(Value::as_f64), Some(20.0));

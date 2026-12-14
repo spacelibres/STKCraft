@@ -16,8 +16,8 @@ fn sample_engine() -> Engine {
 
 fn with_all_objects() -> Engine {
     let mut engine = sample_engine();
-    engine.execute("object.create.facility", &json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
-    engine.execute("object.create.target", &json!({"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+    engine.execute("object.create.target", &json!({"body": "earth", "name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1})).unwrap();
     engine
         .execute("object.create.sensor", &json!({"name": "SENSOR-1", "parent": "STATION", "halfAngleDeg": 45.0, "azDeg": 10.0, "elDeg": 5.0}))
         .unwrap();
@@ -75,9 +75,9 @@ fn create_all_object_kinds_and_reject_bad_input() {
     assert_eq!(sensor.get("parent").and_then(Value::as_str), Some("STATION"));
     assert_eq!(sensor.get("halfAngleDeg").and_then(Value::as_f64), Some(45.0));
 
-    assert!(engine.execute("object.create.facility", &json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})).is_err());
-    assert!(engine.execute("object.create.facility", &json!({"name": "BAD", "lat": 91.0, "lon": 0.0, "height": 0.0})).is_err());
-    assert!(engine.execute("object.create.target", &json!({"name": "T", "lat": 0.0, "lon": 0.0, "height": "high"})).is_err());
+    assert!(engine.execute("object.create.facility", &json!({"body": "earth", "name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})).is_err());
+    assert!(engine.execute("object.create.facility", &json!({"body": "earth", "name": "BAD", "lat": 91.0, "lon": 0.0, "height": 0.0})).is_err());
+    assert!(engine.execute("object.create.target", &json!({"body": "earth", "name": "T", "lat": 0.0, "lon": 0.0, "height": "high"})).is_err());
     assert!(
         engine
             .execute("object.create.sensor", &json!({"name": "S", "parent": "TARGET-1", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0}))
@@ -86,8 +86,8 @@ fn create_all_object_kinds_and_reject_bad_input() {
     assert!(
         engine.execute("object.create.sensor", &json!({"name": "S", "parent": "STATION", "halfAngleDeg": 0.0, "azDeg": 0.0, "elDeg": 0.0})).is_err()
     );
-    assert!(engine.execute("object.create.satellite", &json!({"name": "SAT-X", "tle": [L1, L2]})).is_ok());
-    assert!(engine.execute("object.create.satellite", &json!({"name": "SAT-X", "tle": [L1, L2]})).is_err());
+    assert!(engine.execute("object.create.satellite", &json!({"body": "earth", "name": "SAT-X", "tle": [L1, L2]})).is_ok());
+    assert!(engine.execute("object.create.satellite", &json!({"body": "earth", "name": "SAT-X", "tle": [L1, L2]})).is_err());
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn units_set_converts_positions_and_heights() {
     let name = first_satellite(&engine);
     let km_state = engine.execute("satellite.state", &json!({"name": name, "minutes": 0.0})).unwrap();
     let x_km = km_state.get("x").and_then(Value::as_f64).expect("x");
-    engine.execute("object.create.facility", &json!({"name": "STATION", "lat": 1.0, "lon": 2.0, "height": 1.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "STATION", "lat": 1.0, "lon": 2.0, "height": 1.0})).unwrap();
     let set = engine.execute("units.set", &json!({"lengthUnit": "mi"})).unwrap();
     assert_eq!(set.get("lengthUnit").and_then(Value::as_str), Some("mi"));
     let mi_state = engine.execute("satellite.state", &json!({"name": name, "minutes": 0.0})).unwrap();
@@ -179,7 +179,7 @@ fn undo_redo_sequence_and_redo_clearing() {
     assert!(engine.execute("edit.undo", &Value::Null).is_err());
     assert!(engine.execute("edit.redo", &Value::Null).is_err());
     let before = engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects());
-    engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
     assert_eq!(engine.undo_len(), 1);
     let undo = engine.execute("edit.undo", &Value::Null).unwrap();
     assert_eq!(undo.get("undone").and_then(Value::as_bool), Some(true));
@@ -189,7 +189,7 @@ fn undo_redo_sequence_and_redo_clearing() {
     assert_eq!(engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects()), before + 1);
     engine.execute("edit.undo", &Value::Null).unwrap();
     assert!(engine.can_redo());
-    engine.execute("object.create.target", &json!({"name": "T", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+    engine.execute("object.create.target", &json!({"body": "earth", "name": "T", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
     assert!(!engine.can_redo(), "a new edit clears redo");
     while engine.can_undo() {
         engine.execute("edit.undo", &Value::Null).unwrap();
@@ -203,7 +203,9 @@ fn undo_redo_sequence_and_redo_clearing() {
 fn undo_stack_is_capped_at_fifty() {
     let mut engine = sample_engine();
     for index in 0..55 {
-        engine.execute("object.create.target", &json!({"name": format!("TARGET-{index}"), "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+        engine
+            .execute("object.create.target", &json!({"body": "earth", "name": format!("TARGET-{index}"), "lat": 0.0, "lon": 0.0, "height": 0.0}))
+            .unwrap();
     }
     assert_eq!(engine.undo_len(), 50);
     for _ in 0..50 {
@@ -325,7 +327,7 @@ fn report_generate_orbit_txt_csv_and_file() {
 fn command_entry_points_match_the_mission_state_service() {
     let mut engine = sample_engine();
     let name = first_satellite(&engine);
-    engine.execute("object.create.facility", &json!({"name": "GS", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "GS", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
     let minutes = 12.5;
     let state = engine.execute("object.state", &json!({"name": name, "frame": "icrf", "minutes": minutes})).unwrap();
     let computed = engine.execute("access.compute", &json!({"from": "GS", "to": name, "startMinutes": 0.0, "stopMinutes": 1440.0})).unwrap();
@@ -369,7 +371,7 @@ fn access_and_orbit_report_never_use_a_saved_tle_for_an_spk_satellite() {
     let mut engine = sample_engine();
     let name = first_satellite(&engine);
     engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-4321);
-    engine.execute("object.create.facility", &json!({"name":"GS", "lat":0.0, "lon":0.0, "height":0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name":"GS", "lat":0.0, "lon":0.0, "height":0.0})).unwrap();
     let access = engine.execute("access.compute", &json!({"from":"GS", "to":name, "startMinutes":0.0, "stopMinutes":1.0})).unwrap_err();
     assert!(access.to_string().contains("SPK"), "{access}");
     let report = engine.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0})).unwrap_err();
@@ -389,7 +391,7 @@ fn report_generate_access_from_windows_and_compute() {
     let rows = report.get("rows").and_then(Value::as_array).unwrap();
     assert_eq!(rows.first().and_then(|row| row.get(2)).and_then(Value::as_str), Some("2.000"));
 
-    engine.execute("object.create.facility", &json!({"name": "GS", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "GS", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
     let computed = engine
             .execute(
                 "report.generate",

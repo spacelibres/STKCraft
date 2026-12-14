@@ -77,7 +77,7 @@ fn earth_elements_get_a_subpoint_from_the_verified_gm() {
 #[test]
 fn surface_sites_return_their_stored_coordinates_with_owner_and_datum() {
     let mut engine = sample();
-    engine.execute("object.create.facility", &json!({"name":"EARTH-BASE", "lat":35.0, "lon":-116.0, "height":1.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name":"EARTH-BASE", "lat":35.0, "lon":-116.0, "height":1.0})).unwrap();
     engine.execute("object.create.target", &json!({"name":"MARS-SITE", "body":"mars", "lat":10.0, "lon":20.0, "height":0.5})).unwrap();
     let earth = subpoint(&mut engine, "EARTH-BASE", 0.0);
     assert_eq!((number(&earth, "latDeg"), number(&earth, "lonDeg"), number(&earth, "altKm")), (35.0, -116.0, 1.0));
@@ -114,7 +114,7 @@ fn unsupported_subpoints_are_refused_and_traced_without_names() {
         )
         .unwrap();
     engine.execute("object.create.satellite", &json!({"name":"EARTH-PROBE", "body":"earth", "spkTarget":-42})).unwrap();
-    engine.execute("object.create.facility", &json!({"name":"STATION", "lat":10.0, "lon":20.0, "height":0.5})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name":"STATION", "lat":10.0, "lon":20.0, "height":0.5})).unwrap();
     engine.execute("object.create.sensor", &json!({"name":"SENSOR", "parent":"STATION", "halfAngleDeg":10.0, "azDeg":0.0, "elDeg":0.0})).unwrap();
     let sink = std::sync::Arc::new(TraceCapture::default());
     let guard = stkcraft_trace::install(sink.clone());

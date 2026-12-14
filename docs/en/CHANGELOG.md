@@ -4,6 +4,32 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.81] - 2026-12-14
+
+### Changes
+
+- Plan stage P1a (owner, focus and origin separate and explicit): `object.create.satellite`, `object.create.facility` and `object.create.target` silently put an object on Earth when neither `body` nor `parentBody` was given (`unwrap_or(BodyId::Earth)` in `object_body_param`), and the default was untraced. An explicit owner is now required; without one the command fails with "body: explicit dynamical owner required (for example \"earth\")" and the scenario, object count and undo history are unchanged. This matches the existing rules that project files require `body` and that UI creation always passes it. The unknown, unsupported and conflicting owner messages are unchanged.
+- The separate owner check for element and SPK satellites is folded into the general refusal; TLE satellites still require an Earth owner ("TLE requires Earth host"). `satellite.set` parses an owner only when `body` is given and is unaffected.
+- The MCP tools `object.create.satellite` and `object.create.facility` gain a `body` string in their input schema, listed in `required`.
+- New DEBUG trace `engine::object_body_param`: records only whether `body` and `parentBody` were present and the owner NAIF id or the refusal class (missing/not_string/unknown/unsupported/conflict), never the input text.
+
+### Migration
+
+- Scripts, control-channel clients and MCP calls that omitted `body` must add `"body":"earth"` (or `parentBody`); results are exactly what the old default gave. Saved project files are unaffected.
+
+### Validation
+
+- New engine tests `owner_required_tests` (4): each create command without an owner fails and leaves the project bytes, object count and undo length unchanged; `body` or `parentBody` alone gives NAIF 399; conflicting owners fail; a Mars facility gets a Mars owner; TLE with Mars is still refused; an SPK satellite without an owner gets the general refusal; the trace records 399 on success and the missing/unknown/conflict/not_string refusal classes without the input text. New CLI test: MCP `tools/list` requires `body` for both tools, and a `tools/call` without `body` returns -32603 and creates nothing.
+- Fixtures: 62 create calls now pass `"body": "earth"` explicitly (60 by script, 2 by hand); the existing error-path tests still fail for their original reasons.
+- Mutation check (6 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the Earth default restored; `parentBody` ignored; facility creation hard-coding Earth; the trace recording the raw `body` text; a missing owner recorded as unknown; `body` dropped from the MCP facility schema `required` list.
+- engine (169 tests, 5 ignored), CLI (44), automation, render and ui-egui (105, 1 ignored) tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The knowledge pack sets `requiredParams` for no engine command, so `body` being required shows only in command behaviour, the MCP schema and the docs.
+- `body.set` still accepts 3 of the 32 bodies (widening it needs a project-file schema policy). The generic `object.create` (`type`/`props`) example shape in the docs is not an engine command id and is left unchanged.
+- P1b tails: `universe_scene_options` still provides empty-GM defaults; an analytic Sun on the 2D map is not separately labelled; the automation screenshot reply does not return the analytic body list.
+
 ## [0.1.80] - 2026-12-14
 
 ### Changes

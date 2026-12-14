@@ -67,7 +67,7 @@ fn earth_satellite_body_fixed_matches_the_independently_rotated_icrf_state() {
 #[test]
 fn surface_objects_come_from_stored_coordinates_with_zero_velocity() {
     let mut engine = sample();
-    engine.execute("object.create.facility", &json!({"name":"EARTH-BASE", "lat":35.0, "lon":-116.0, "height":1.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name":"EARTH-BASE", "lat":35.0, "lon":-116.0, "height":1.0})).unwrap();
     engine.execute("object.create.facility", &json!({"name":"MARS-BASE", "body":"mars", "lat":10.0, "lon":20.0, "height":0.5})).unwrap();
     engine
         .execute("object.create.sensor", &json!({"name":"BASE-SENSOR", "parent":"EARTH-BASE", "halfAngleDeg":10.0, "azDeg":0.0, "elDeg":0.0}))

@@ -96,7 +96,7 @@ fn ecef_state_agrees_with_the_bodyfixed_state_and_the_subpoint() {
 fn access_to_an_element_satellite_matches_independent_elevations() {
     let (mut engine, dir) = engine_with_elements("access");
     let (lat_deg, lon_deg) = (28.5_f64, -80.6_f64);
-    engine.execute("object.create.facility", &json!({"name":"GS", "lat":lat_deg, "lon":lon_deg, "height":0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name":"GS", "lat":lat_deg, "lon":lon_deg, "height":0.0})).unwrap();
     let min_elevation = 10.0;
     let result = engine
         .execute(

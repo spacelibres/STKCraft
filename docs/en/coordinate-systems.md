@@ -24,6 +24,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   them (such as Phoebe) as unsupported, distinct from an unknown name: project files fail with
   `ScenarioError::UnsupportedOwner`, and command parameters fail with "<key>: <id> is in the catalogue but is not
   supported as a dynamical owner".
+- Creating a satellite, facility or target (`object.create.satellite`/`facility`/`target`) requires an explicit owner
+  (`body` or `parentBody`); there is no Earth default, matching project files, which require `body`. A missing owner
+  fails with "body: explicit dynamical owner required" and leaves the scenario and undo history unchanged. The DEBUG
+  trace `engine::object_body_param` records only which keys were present and the owner NAIF id or refusal class,
+  never the input text.
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

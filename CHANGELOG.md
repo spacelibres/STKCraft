@@ -4,6 +4,32 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.81] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1a（属主、焦点与原点分离且显式）：`object.create.satellite`、`object.create.facility` 与 `object.create.target` 此前在未给 `body`/`parentBody` 时静默把对象放到地球上（`object_body_param` 的 `unwrap_or(BodyId::Earth)`），且无跟踪。现在必须显式给出属主，缺少时报 "body: explicit dynamical owner required (for example \"earth\")"，场景、对象数与撤销历史均不变；与项目文件必须含 `body`、界面创建总是传入 `body` 的现有规则一致。未知、不支持与冲突属主的报错文本不变。
+- 根数/SPK 卫星原有的单独属主检查合并进通用拒绝；TLE 卫星仍要求地球属主（"TLE requires Earth host"）。`satellite.set` 只在给出 `body` 时解析属主，不受影响。
+- MCP 工具 `object.create.satellite` 与 `object.create.facility` 的输入 schema 新增 `body`（字符串），并列入 `required`。
+- 新增 DEBUG 跟踪 `engine::object_body_param`：只记录 `body`/`parentBody` 是否出现、属主 NAIF 编号或拒绝类别（missing/not_string/unknown/unsupported/conflict），不记录输入文本。
+
+### Migration
+
+- 省略 `body` 的脚本、控制通道客户端与 MCP 调用需加上 `"body":"earth"`（或 `parentBody`）；结果与此前默认完全相同。已保存的项目文件不受影响。
+
+### Validation
+
+- 新增 engine 测试 `owner_required_tests`（4 项）：三个创建命令缺少属主时报错且项目字节、对象数与撤销长度不变；单独 `body` 或 `parentBody` 均得到 NAIF 399；冲突属主报错；火星设施得到火星属主；TLE+火星仍被拒；无属主的 SPK 卫星得到通用拒绝；跟踪记录成功的 399 与 missing/unknown/conflict/not_string 拒绝类别，且不含输入文本。新增 CLI 测试：MCP `tools/list` 中两个工具都要求 `body`，缺少 `body` 的 `tools/call` 返回 -32603 且不创建对象。
+- 测试夹具：62 处创建调用改为显式 `"body": "earth"`（60 处脚本、2 处手改），原有错误路径测试仍因原来的原因失败。
+- 变异检查（6 项，均使测试失败；恢复后通过，源码无残留）：恢复地球默认；忽略 `parentBody`；设施创建硬编码地球；跟踪记录原始 `body` 文本；缺少属主被记为 unknown；MCP 设施 schema 的 `required` 去掉 `body`。
+- engine（169 项，5 项忽略）、CLI（44 项）、automation、render、ui-egui（105 项，1 项忽略）等测试通过；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 知识包未为任何引擎命令设置 `requiredParams`，因此 `body` 的必填只体现在命令行为、MCP schema 与文档中。
+- `body.set` 仍只接受 32 个天体中的 3 个（扩展需要项目文件 schema 策略）。文档中通用的 `object.create`（`type`/`props`）示例形态不是引擎命令 id，未改动。
+- P1b 尾项：`universe_scene_options` 仍提供空 GM 默认值；2D 地图上的解析太阳未单独标注；自动化截图回复不返回解析天体列表。
+
 ## [0.1.80] - 2026-12-14
 
 ### Changes

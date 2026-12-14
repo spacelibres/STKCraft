@@ -14,8 +14,8 @@ fn m1_scenario_workflow() {
     let mut engine = Engine::new();
     exec(&mut engine, "scenario.sample", Value::Null);
 
-    exec(&mut engine, "object.create.facility", json!({"name": "GS", "lat": 28.5, "lon": -80.6, "height": 0.02}));
-    exec(&mut engine, "object.create.target", json!({"name": "TGT", "lat": 10.0, "lon": 20.0, "height": 0.0}));
+    exec(&mut engine, "object.create.facility", json!({"body": "earth", "name": "GS", "lat": 28.5, "lon": -80.6, "height": 0.02}));
+    exec(&mut engine, "object.create.target", json!({"body": "earth", "name": "TGT", "lat": 10.0, "lon": 20.0, "height": 0.0}));
     exec(&mut engine, "object.create.sensor", json!({"name": "S1", "parent": "GS", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 90.0}));
 
     let list = exec(&mut engine, "object.list", Value::Null);

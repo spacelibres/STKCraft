@@ -1262,17 +1262,59 @@ fn origin_param(params: &Value) -> Result<Origin, EngineError> {
     }
 }
 
+/// Why an object-creation owner (`body` / `parentBody`) was refused. Recorded in the DEBUG trace
+/// instead of the raw text, which is arbitrary user input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnerParamRefusal {
+    Missing,
+    NotString,
+    Unknown,
+    Unsupported,
+    Conflict,
+}
+
+impl OwnerParamRefusal {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::NotString => "not_string",
+            Self::Unknown => "unknown",
+            Self::Unsupported => "unsupported",
+            Self::Conflict => "conflict",
+        }
+    }
+}
+
+/// Explicit dynamical owner of a created satellite, facility or target. There is no implicit
+/// Earth default: a missing owner is refused, matching project files, which require `body`.
 fn object_body_param(params: &Value) -> Result<BodyId, EngineError> {
-    let parse = |key: &str| -> Result<Option<BodyId>, EngineError> {
+    let body_present = params.get("body").is_some();
+    let parent_body_present = params.get("parentBody").is_some();
+    let result = object_body_param_untraced(params);
+    stkcraft_trace::function_result("engine::object_body_param", || {
+        let input = json!({"body_present": body_present, "parent_body_present": parent_body_present});
+        match &result {
+            Ok(body) => json!({"input": input, "output": {"naif_id": body.naif_id()}}),
+            Err((refusal, _)) => json!({"input": input, "refusal": refusal.as_str()}),
+        }
+    });
+    result.map_err(|(_, error)| error)
+}
+
+fn object_body_param_untraced(params: &Value) -> Result<BodyId, (OwnerParamRefusal, EngineError)> {
+    let parse = |key: &str| -> Result<Option<BodyId>, (OwnerParamRefusal, EngineError)> {
         params
             .get(key)
             .map(|value| {
-                let text = value.as_str().ok_or_else(|| invalid_params(format!("{key}: expected a body name")))?;
+                let text = value.as_str().ok_or_else(|| (OwnerParamRefusal::NotString, invalid_params(format!("{key}: expected a body name"))))?;
                 stkcraft_scenario::parse_owner_body(text).map_err(|error| match error {
-                    stkcraft_scenario::OwnerBodyError::Unknown => invalid_params(format!("{key}: unknown solar-system body")),
-                    stkcraft_scenario::OwnerBodyError::Unsupported(id) => {
-                        invalid_params(format!("{key}: {id} is in the catalogue but is not supported as a dynamical owner"))
+                    stkcraft_scenario::OwnerBodyError::Unknown => {
+                        (OwnerParamRefusal::Unknown, invalid_params(format!("{key}: unknown solar-system body")))
                     }
+                    stkcraft_scenario::OwnerBodyError::Unsupported(id) => (
+                        OwnerParamRefusal::Unsupported,
+                        invalid_params(format!("{key}: {id} is in the catalogue but is not supported as a dynamical owner")),
+                    ),
                 })
             })
             .transpose()
@@ -1280,9 +1322,9 @@ fn object_body_param(params: &Value) -> Result<BodyId, EngineError> {
     let body = parse("body")?;
     let parent = parse("parentBody")?;
     if body.is_some() && parent.is_some() && body != parent {
-        return Err(invalid_params("body and parentBody specify different hosts"));
+        return Err((OwnerParamRefusal::Conflict, invalid_params("body and parentBody specify different hosts")));
     }
-    Ok(body.or(parent).unwrap_or(BodyId::Earth))
+    body.or(parent).ok_or_else(|| (OwnerParamRefusal::Missing, invalid_params("body: explicit dynamical owner required (for example \"earth\")")))
 }
 
 fn optional_orbit_elements(params: &Value) -> Result<Option<OrbitElements>, EngineError> {
@@ -2628,3 +2670,7 @@ mod report_provenance_tests;
 #[cfg(test)]
 #[path = "unit_tests/element_frame_tests.rs"]
 mod element_frame_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/owner_required_tests.rs"]
+mod owner_required_tests;

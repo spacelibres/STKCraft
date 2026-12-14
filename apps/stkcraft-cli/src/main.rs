@@ -530,30 +530,32 @@ fn mcp_tools() -> Value {
         },
         {
             "name": "object.create.satellite",
-            "description": "Create a satellite from a two-line element set.",
+            "description": "Create a satellite from a two-line element set. The dynamical owner body is required and must be earth for a TLE.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
+                    "body": {"type": "string", "description": "Dynamical owner body, for example earth."},
                     "line1": {"type": "string"},
                     "line2": {"type": "string"},
                     "tle": {"type": "array", "items": {"type": "string"}}
                 },
-                "required": ["name"]
+                "required": ["name", "body"]
             }
         },
         {
             "name": "object.create.facility",
-            "description": "Create a ground facility.",
+            "description": "Create a ground facility on an explicit owner body.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
+                    "body": {"type": "string", "description": "Dynamical owner body, for example earth."},
                     "lat": {"type": "number"},
                     "lon": {"type": "number"},
                     "height": {"type": "number"}
                 },
-                "required": ["name", "lat", "lon", "height"]
+                "required": ["name", "body", "lat", "lon", "height"]
             }
         },
         {

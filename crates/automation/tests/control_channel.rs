@@ -243,8 +243,12 @@ fn m1_objects_create_rename_remove_with_sensor_cascade() {
     let mut client = Client::open(harness.server.port);
     client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
 
-    let facility =
-        client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
+    let facility = client.send(&authed(
+        &harness.token,
+        2,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}),
+    ));
     assert_eq!(facility.get("ok").and_then(Value::as_bool), Some(true), "facility: {facility}");
     let result = facility.get("result").expect("facility result");
     assert_eq!(result.get("kind").and_then(Value::as_str), Some("facility"));
@@ -252,8 +256,12 @@ fn m1_objects_create_rename_remove_with_sensor_cascade() {
     assert_eq!(result.get("heightKm").and_then(Value::as_f64), Some(0.5));
     assert_eq!(result.get("unit").and_then(Value::as_str), Some("km"));
 
-    let target =
-        client.send(&authed(&harness.token, 3, "object.create.target", json!({"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1})));
+    let target = client.send(&authed(
+        &harness.token,
+        3,
+        "object.create.target",
+        json!({"body": "earth", "name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1}),
+    ));
     assert_eq!(target.get("result").and_then(|r| r.get("kind")).and_then(Value::as_str), Some("target"));
 
     let sensor = client.send(&authed(
@@ -313,7 +321,12 @@ fn m1_units_and_time_formats() {
     let x_km = km.get("result").and_then(|r| r.get("x")).and_then(Value::as_f64).expect("x km");
     assert_eq!(km.get("result").and_then(|r| r.get("unit")).and_then(Value::as_str), Some("km"));
 
-    client.send(&authed(&harness.token, 3, "object.create.facility", json!({"name": "STATION", "lat": 1.0, "lon": 2.0, "height": 1.0})));
+    client.send(&authed(
+        &harness.token,
+        3,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 1.0, "lon": 2.0, "height": 1.0}),
+    ));
 
     let mi = client.send(&authed(&harness.token, 4, "units.set", json!({"lengthUnit": "mi"})));
     assert_eq!(mi.get("ok").and_then(Value::as_bool), Some(true));
@@ -369,7 +382,7 @@ fn m1_undo_redo_sequence() {
     assert_eq!(undo_empty.get("ok").and_then(Value::as_bool), Some(false));
     assert!(undo_empty.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("nothing to undo"));
 
-    client.send(&authed(&harness.token, 3, "object.create.facility", json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    client.send(&authed(&harness.token, 3, "object.create.facility", json!({"body": "earth", "name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})));
     let info = client.send(&authed(&harness.token, 4, "scenario.info", Value::Null));
     assert_eq!(info.get("result").and_then(|r| r.get("canUndo")).and_then(Value::as_bool), Some(true));
     assert_eq!(object_count(info.get("result").expect("info")), 3);
@@ -386,7 +399,7 @@ fn m1_undo_redo_sequence() {
     assert_eq!(object_count(redo.get("result").and_then(|r| r.get("info")).expect("redo info")), 3);
 
     client.send(&authed(&harness.token, 7, "edit.undo", Value::Null));
-    client.send(&authed(&harness.token, 8, "object.create.target", json!({"name": "T", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    client.send(&authed(&harness.token, 8, "object.create.target", json!({"body": "earth", "name": "T", "lat": 0.0, "lon": 0.0, "height": 0.0})));
     let info = client.send(&authed(&harness.token, 9, "scenario.info", Value::Null));
     assert_eq!(info.get("result").and_then(|r| r.get("canRedo")).and_then(Value::as_bool), Some(false), "a new edit clears redo");
 }
@@ -407,8 +420,18 @@ fn m4_v5_save_load_roundtrip_and_policy() {
         .and_then(Value::as_str)
         .expect("satellite name")
         .to_string();
-    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
-    client.send(&authed(&harness.token, 3, "object.create.target", json!({"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1})));
+    client.send(&authed(
+        &harness.token,
+        2,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}),
+    ));
+    client.send(&authed(
+        &harness.token,
+        3,
+        "object.create.target",
+        json!({"body": "earth", "name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1}),
+    ));
     client.send(&authed(
         &harness.token,
         4,
@@ -480,7 +503,7 @@ fn m1_bad_params_unknown_and_unloaded_errors() {
         let params = match *method {
             "units.set" => json!({"lengthUnit": "km"}),
             "time.format" => json!({"format": "iso"}),
-            "object.create.facility" => json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0}),
+            "object.create.facility" => json!({"name": "FAC", "body": "earth", "lat": 0.0, "lon": 0.0, "height": 0.0}),
             _ => Value::Null,
         };
         let response = client.send(&authed(&harness.token, index as u64 + 1, method, params));
@@ -493,12 +516,22 @@ fn m1_bad_params_unknown_and_unloaded_errors() {
     assert!(unknown.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or_default().contains("unknown command"));
 
     client.send(&authed(&harness.token, 11, "scenario.sample", Value::Null));
-    let missing_lat = client.send(&authed(&harness.token, 12, "object.create.facility", json!({"name": "FAC", "lon": 0.0, "height": 0.0})));
+    let missing_lat =
+        client.send(&authed(&harness.token, 12, "object.create.facility", json!({"body": "earth", "name": "FAC", "lon": 0.0, "height": 0.0})));
     assert_eq!(missing_lat.get("ok").and_then(Value::as_bool), Some(false));
-    let bad_lat = client.send(&authed(&harness.token, 13, "object.create.facility", json!({"name": "FAC", "lat": 91.0, "lon": 0.0, "height": 0.0})));
+    let bad_lat = client.send(&authed(
+        &harness.token,
+        13,
+        "object.create.facility",
+        json!({"body": "earth", "name": "FAC", "lat": 91.0, "lon": 0.0, "height": 0.0}),
+    ));
     assert_eq!(bad_lat.get("ok").and_then(Value::as_bool), Some(false));
-    let duplicate =
-        client.send(&authed(&harness.token, 14, "object.create.facility", json!({"name": "ISS (ZARYA)", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    let duplicate = client.send(&authed(
+        &harness.token,
+        14,
+        "object.create.facility",
+        json!({"body": "earth", "name": "ISS (ZARYA)", "lat": 0.0, "lon": 0.0, "height": 0.0}),
+    ));
     assert_eq!(duplicate.get("ok").and_then(Value::as_bool), Some(false));
     let missing_parent = client.send(&authed(
         &harness.token,
@@ -603,7 +636,12 @@ fn m2_body_frame_eop_and_object_state() {
     let bad_xp = client.send(&authed(&harness.token, 44, "eop.set", json!({"xpArcsec": 3.0})));
     assert_eq!(bad_xp.get("ok").and_then(Value::as_bool), Some(false));
 
-    client.send(&authed(&harness.token, 50, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
+    client.send(&authed(
+        &harness.token,
+        50,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}),
+    ));
     let response = client.send(&authed(&harness.token, 51, "object.state", json!({"name": "STATION", "frame": "ecef"})));
     let facility = payload(&response);
     let radius = (facility.get("x").and_then(Value::as_f64).unwrap_or(0.0).powi(2)
@@ -834,7 +872,12 @@ fn m3_propagators_and_subpoint() {
     let later = payload(&later);
     assert!((later.get("lonDeg").and_then(Value::as_f64).unwrap_or(lon) - lon).abs() > 1e-3, "subpoint moves with time");
 
-    client.send(&authed(&harness.token, 19, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
+    client.send(&authed(
+        &harness.token,
+        19,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}),
+    ));
     let facility = client.send(&authed(&harness.token, 20, "object.subpoint", json!({"name": "STATION"})));
     assert_eq!(facility.get("ok").and_then(Value::as_bool), Some(true), "facility subpoint: {facility}");
     assert_eq!(payload(&facility).get("latDeg").and_then(Value::as_f64), Some(10.0));
@@ -878,8 +921,18 @@ fn m4_sensor_fov_boresight_facility_and_target() {
     let harness = start();
     let mut client = Client::open(harness.server.port);
     client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
-    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
-    client.send(&authed(&harness.token, 3, "object.create.target", json!({"name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1})));
+    client.send(&authed(
+        &harness.token,
+        2,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}),
+    ));
+    client.send(&authed(
+        &harness.token,
+        3,
+        "object.create.target",
+        json!({"body": "earth", "name": "TARGET-1", "lat": -10.0, "lon": 30.0, "height": 0.1}),
+    ));
     let response = client.send(&authed(
         &harness.token,
         4,
@@ -975,7 +1028,12 @@ fn m4_v5_sensor_save_load_roundtrip() {
     let path_text = path.to_string_lossy().to_string();
     let mut client = Client::open(harness.server.port);
     client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
-    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5})));
+    client.send(&authed(
+        &harness.token,
+        2,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 10.0, "lon": 20.0, "height": 0.5}),
+    ));
     client.send(&authed(
         &harness.token,
         3,
@@ -1035,7 +1093,12 @@ fn m4_errors_for_sensor_ground_and_info() {
         assert_eq!(response.get("error").and_then(|e| e.get("code")).and_then(Value::as_str), Some("command_failed"));
     }
     client.send(&authed(&harness.token, 10, "scenario.sample", Value::Null));
-    client.send(&authed(&harness.token, 11, "object.create.facility", json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    client.send(&authed(
+        &harness.token,
+        11,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0}),
+    ));
     client.send(&authed(
         &harness.token,
         12,
@@ -1096,7 +1159,12 @@ fn m5_access_settings_and_compute() {
     let harness = start();
     let mut client = Client::open(harness.server.port);
     client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
-    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    client.send(&authed(
+        &harness.token,
+        2,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0}),
+    ));
 
     let response = client.send(&authed(&harness.token, 3, "access.settings", json!({"stepSeconds": 30.0, "toleranceSeconds": 0.5})));
     assert_eq!(response.get("ok").and_then(Value::as_bool), Some(true), "settings: {response}");
@@ -1176,7 +1244,12 @@ fn m5_v6_access_settings_save_load() {
     let path_text = path.to_string_lossy().to_string();
     let mut client = Client::open(harness.server.port);
     client.send(&authed(&harness.token, 1, "scenario.sample", Value::Null));
-    client.send(&authed(&harness.token, 2, "object.create.facility", json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    client.send(&authed(
+        &harness.token,
+        2,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0}),
+    ));
     client.send(&authed(&harness.token, 3, "access.settings", json!({"stepSeconds": 15.0, "toleranceSeconds": 0.25})));
 
     let response = client.send(&authed(&harness.token, 4, "scenario.save", json!({"path": path_text.clone()})));
@@ -1213,7 +1286,12 @@ fn m5_errors_for_access() {
         assert_eq!(response.get("error").and_then(|e| e.get("code")).and_then(Value::as_str), Some("command_failed"));
     }
     client.send(&authed(&harness.token, 10, "scenario.sample", Value::Null));
-    client.send(&authed(&harness.token, 11, "object.create.facility", json!({"name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0})));
+    client.send(&authed(
+        &harness.token,
+        11,
+        "object.create.facility",
+        json!({"body": "earth", "name": "STATION", "lat": 0.0, "lon": 0.0, "height": 0.0}),
+    ));
 
     for (id, params) in [
         (20, json!({"stepSeconds": 0.0})),

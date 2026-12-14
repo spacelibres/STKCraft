@@ -20,7 +20,7 @@ fn facility_under_iss(engine: &mut Engine) {
     let subpoint = engine.execute("object.subpoint", &json!({"name": "ISS (ZARYA)", "minutes": 0.0})).unwrap();
     let lat = subpoint.get("latDeg").and_then(Value::as_f64).expect("lat");
     let lon = subpoint.get("lonDeg").and_then(Value::as_f64).expect("lon");
-    engine.execute("object.create.facility", &json!({"name": "GS", "lat": lat, "lon": lon, "height": 0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "GS", "lat": lat, "lon": lon, "height": 0.0})).unwrap();
 }
 
 #[test]

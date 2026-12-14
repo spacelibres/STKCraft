@@ -119,7 +119,7 @@ fn terrestrial_states_reject_unimplemented_barycentric_conversion() {
     assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).is_err());
     assert!(engine.execute("object.state", &json!({"name": name, "origin": "bogus"})).is_err());
     assert!(engine.execute("object.state", &json!({"name": name, "origin": "heliocentric", "frame": "ecef"})).is_err());
-    engine.execute("object.create.facility", &json!({"name":"GROUND","lat":0.0,"lon":0.0,"height":0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name":"GROUND","lat":0.0,"lon":0.0,"height":0.0})).unwrap();
     engine.execute("object.create.sensor", &json!({"name":"SENSOR","parent":"GROUND","halfAngleDeg":10.0,"azDeg":0.0,"elDeg":0.0})).unwrap();
     for object in ["GROUND", "SENSOR"] {
         for origin in ["ssb", "heliocentric"] {
@@ -219,7 +219,9 @@ fn spk_is_shared_by_object_state_orbit_report_and_access() {
     )
     .unwrap();
     let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(ecef);
-    engine.execute("object.create.facility", &json!({"name":"GS", "lat":lat.to_degrees(), "lon":lon.to_degrees(), "height":0.0})).unwrap();
+    engine
+        .execute("object.create.facility", &json!({"body": "earth", "name":"GS", "lat":lat.to_degrees(), "lon":lon.to_degrees(), "height":0.0}))
+        .unwrap();
     let path = std::env::temp_dir().join(format!("stkcraft-state-service-{}.bsp", std::process::id()));
     let mut kernel = synthetic_spk_edge(-42, 399, 7000.0, 0.0, 0.0);
     let et = engine.spice_et(engine.require_scenario().unwrap().epoch).unwrap();
@@ -369,7 +371,7 @@ fn tdb_element_states_and_exports_fail_closed_even_with_verified_earth_gm() {
         )
         .unwrap();
     engine.execute("object.create.sensor", &json!({"name":"TDB-SENSOR","parent":"TDB-PROBE","halfAngleDeg":10.0,"azDeg":0.0,"elDeg":0.0})).unwrap();
-    engine.execute("object.create.facility", &json!({"name":"GROUND","lat":0.0,"lon":0.0,"height":0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name":"GROUND","lat":0.0,"lon":0.0,"height":0.0})).unwrap();
     let scenario = engine.require_scenario().unwrap();
     assert!(!scenario.facilities.is_empty());
     assert!(scenario.satellites.iter().any(|satellite| satellite.orbit_source.tle().is_some()));
@@ -778,7 +780,7 @@ fn untyped_catalogue_owner_is_rejected_as_unsupported() {
     let guard = stkcraft_trace::install(sink.clone());
     for key in ["body", "parentBody"] {
         let error = engine
-            .execute("object.create.facility", &json!({"name":"PHOEBE-BASE", key:" PHOEBE ", "lat":0.0, "lon":0.0, "height":0.0}))
+            .execute("object.create.facility", &json!({"body": "earth", "name":"PHOEBE-BASE", key:" PHOEBE ", "lat":0.0, "lon":0.0, "height":0.0}))
             .unwrap_err()
             .to_string();
         assert!(error.contains(&format!("{key}: phoebe is in the catalogue but is not supported as a dynamical owner")), "{error}");
@@ -1150,7 +1152,7 @@ fn create_tle_applies_requested_propagator() {
     let created = engine
         .execute(
             "object.create.satellite",
-            &json!({"name":"J2-SAT", "propagator":"j2", "tle":[
+            &json!({"body": "earth", "name":"J2-SAT", "propagator":"j2", "tle":[
                 "1 24876U 97035A   24001.50000000  .00000000  00000-0  00000-0 0  9999",
                 "2 24876  55.5000 200.0000 0050000 180.0000 180.0000  2.00560000 12345"
             ]}),
@@ -1423,7 +1425,7 @@ fn object_state_bodyfixed_matches_render_rotation_for_earth_and_mars() {
     let x = fixed.get("x").and_then(Value::as_f64).unwrap_or(0.0);
     assert!((x - expected.x).abs() < 1e-6, "Earth bodyfixed must match ITRF render path");
 
-    engine.execute("object.create.facility", &json!({"name": "EARTH-BASE", "lat": 35.0, "lon": -116.0, "height": 1.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "EARTH-BASE", "lat": 35.0, "lon": -116.0, "height": 1.0})).unwrap();
     let facility = engine.execute("object.state", &json!({"name": "EARTH-BASE", "frame": "bodyfixed"})).unwrap();
     assert_eq!(facility.get("frame").and_then(Value::as_str), Some("bodyfixed"));
     assert_eq!(facility.get("body").and_then(Value::as_str), Some("earth"));

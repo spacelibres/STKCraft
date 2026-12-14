@@ -23,7 +23,7 @@ fn object(engine: &mut Engine, name: &str) -> Value {
 #[test]
 fn facility_and_target_setters_and_info() {
     let mut engine = sample();
-    engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
     let info = object(&mut engine, "FAC");
     assert_eq!(info.get("kind").and_then(Value::as_str), Some("facility"));
     assert_eq!(info.get("latDeg").and_then(Value::as_f64), Some(10.0));
@@ -38,7 +38,7 @@ fn facility_and_target_setters_and_info() {
     assert!(engine.execute("facility.set", &json!({"name": "FAC", "color": [1, 2]})).is_err());
     assert!(engine.execute("facility.set", &json!({"name": "FAC", "color": [1, 2, 300]})).is_err());
 
-    engine.execute("object.create.target", &json!({"name": "TGT", "lat": 1.0, "lon": 2.0, "height": 0.1})).unwrap();
+    engine.execute("object.create.target", &json!({"body": "earth", "name": "TGT", "lat": 1.0, "lon": 2.0, "height": 0.1})).unwrap();
     engine.execute("target.set", &json!({"name": "TGT", "lon": 3.0, "elevationMaskDeg": 5.0})).unwrap();
     let info = object(&mut engine, "TGT");
     assert_eq!(info.get("lonDeg").and_then(Value::as_f64), Some(3.0));
@@ -48,8 +48,8 @@ fn facility_and_target_setters_and_info() {
 #[test]
 fn sensor_set_fov_and_boresight() {
     let mut engine = sample();
-    engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
-    engine.execute("object.create.target", &json!({"name": "TGT", "lat": 1.0, "lon": 2.0, "height": 0.1})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
+    engine.execute("object.create.target", &json!({"body": "earth", "name": "TGT", "lat": 1.0, "lon": 2.0, "height": 0.1})).unwrap();
     engine
             .execute(
                 "object.create.sensor",
@@ -84,7 +84,7 @@ fn sensor_set_fov_and_boresight() {
 #[test]
 fn sensor_set_is_undoable() {
     let mut engine = sample();
-    engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
     engine.execute("object.create.sensor", &json!({"name": "SENSOR", "parent": "FAC", "halfAngleDeg": 10.0, "azDeg": 0.0, "elDeg": 0.0})).unwrap();
     engine.execute("sensor.set", &json!({"name": "SENSOR", "fovType": "cone", "halfAngleDeg": 30.0})).unwrap();
     assert_eq!(object(&mut engine, "SENSOR").get("halfAngleDeg").and_then(Value::as_f64), Some(30.0));
@@ -98,7 +98,7 @@ fn v4_legacy_sensor_is_rejected() {
     let path = dir.join("v5.stkcraft");
     let v4_path = dir.join("v4.stkcraft");
     let mut engine = sample();
-    engine.execute("object.create.facility", &json!({"name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 0.0, "lon": 0.0, "height": 0.0})).unwrap();
     engine.execute("object.create.sensor", &json!({"name": "SENSOR", "parent": "FAC", "halfAngleDeg": 25.0, "azDeg": 10.0, "elDeg": 5.0})).unwrap();
     engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
     let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
