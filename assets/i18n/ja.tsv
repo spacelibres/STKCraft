@@ -318,3 +318,7 @@
 	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	天体は非表示です：解析座標をカーネルによる親天体の座標尺度と組み合わせられません
 	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	非表示の天体：解析座標をカーネルによる親天体の座標尺度と組み合わせられません
 	Additional hidden bodies	その他の非表示天体数
+	Body hidden: a loaded kernel describes this body but has no state at this epoch	天体は非表示です：読み込まれたカーネルはこの天体を記述していますが、この元期の状態がありません
+	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	非表示の天体：読み込まれたカーネルはこれらの天体を記述していますが、この元期の状態がありません
+	Analytic ephemeris, accuracy unverified	解析暦（精度未検証）
+	Additional analytic bodies	その他の解析天体数

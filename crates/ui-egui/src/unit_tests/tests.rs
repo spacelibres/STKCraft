@@ -106,7 +106,7 @@ fn structured_scale_notice_precedes_other_notes_in_both_views() {
     let frame = universe::prepare(&world, &universe::Camera3d::default(), 800, 400, None).unwrap();
     let notes = (0..8).map(|i| format!("ordinary note {i}")).collect::<Vec<_>>();
     for notices in [&scene.notices, &frame.notices] {
-        let shown = prioritized_scene_notes(Language::En, notices, &notes, "earth");
+        let shown = prioritized_scene_notes(Language::En, notices, &[], &notes, "earth");
         assert!(shown.first().unwrap().contains("analytic coordinates cannot be combined"), "{shown:?}");
         assert!(shown.first().unwrap().contains("moon") && shown.first().unwrap().contains("earth"), "{shown:?}");
     }
@@ -114,7 +114,7 @@ fn structured_scale_notice_precedes_other_notes_in_both_views() {
     let moon = stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id: "moon", kernel_parent_id: "earth" };
     let mut many = vec![other; 7];
     many.push(moon);
-    assert!(prioritized_scene_notes(Language::En, &many, &notes, "earth")[0].contains("moon"));
+    assert!(prioritized_scene_notes(Language::En, &many, &[], &notes, "earth")[0].contains("moon"));
 }
 
 #[test]
@@ -129,18 +129,18 @@ fn local_scene_notices_exclude_unrelated_bodies_and_global_summary_retains_all()
         Notice { body_id: "neptune", kernel_parent_id: "sun" },
     ];
     let notes = vec!["Saturn orbit trajectory".to_string()];
-    let saturn = prioritized_scene_notes(Language::En, &notices, &notes, "saturn");
+    let saturn = prioritized_scene_notes(Language::En, &notices, &[], &notes, "saturn");
     assert!(saturn.iter().any(|line| line.contains("titan")));
     assert!(saturn.iter().all(|line| !line.contains("mars") && !line.contains("jupiter") && !line.contains("uranus") && !line.contains("neptune")));
     assert!(saturn.contains(&notes[0]));
     for focus in ["earth", "moon"] {
-        let lines = prioritized_scene_notes(Language::En, &notices, &notes, focus);
+        let lines = prioritized_scene_notes(Language::En, &notices, &[], &notes, focus);
         assert!(lines.iter().any(|line| line.contains("moon") && line.contains("earth")));
         assert!(lines.iter().all(|line| !line.contains("titan") && !line.contains("mars")));
         assert!(lines.contains(&notes[0]));
     }
     for focus in ["solar-system", "milky-way"] {
-        let lines = prioritized_scene_notes(Language::En, &notices, &notes, focus);
+        let lines = prioritized_scene_notes(Language::En, &notices, &[], &notes, focus);
         let summary = lines.join(" ");
         for body in ["moon", "mars", "titan", "jupiter", "uranus", "neptune"] {
             assert!(summary.contains(body), "{focus} missing {body}: {summary}");
@@ -148,7 +148,7 @@ fn local_scene_notices_exclude_unrelated_bodies_and_global_summary_retains_all()
         assert!(lines.contains(&notes[0]));
     }
     let many = vec![Notice { body_id: "moon", kernel_parent_id: "earth" }; 100];
-    let lines = prioritized_scene_notes(Language::En, &many, &notes, "solar-system");
+    let lines = prioritized_scene_notes(Language::En, &many, &[], &notes, "solar-system");
     assert!(lines[0].contains("Additional hidden bodies: 88"), "{lines:?}");
     assert!(lines[0].len() < 500, "summary must be bounded");
     assert!(lines.contains(&notes[0]));
@@ -869,6 +869,10 @@ fn manual_spk_messages_exist_in_all_external_language_catalogs() {
         "Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale",
         "Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales",
         "Additional hidden bodies",
+        "Body hidden: a loaded kernel describes this body but has no state at this epoch",
+        "Bodies hidden: loaded kernels describe these bodies but have no state at this epoch",
+        "Analytic ephemeris, accuracy unverified",
+        "Additional analytic bodies",
     ];
     for language in ["en", "zh", "ko", "ja", "de", "es", "fr", "ru"] {
         let text = std::fs::read_to_string(root.join(format!("{language}.tsv"))).unwrap();
@@ -1870,6 +1874,7 @@ fn spice_refresh_falls_back_without_kernels_and_loads_local_spk_when_available()
         app.refresh_spice_positions();
         assert!(!app.spice_positions.is_empty(), "{}", app.spice_status);
         assert_eq!(app.spice_positions, shared.lock().unwrap().scene_states().unwrap().body_positions);
+        assert_eq!(app.spice_kernel_unavailable, shared.lock().unwrap().scene_states().unwrap().kernel_unavailable);
         assert!(app.spice_status.contains("SPICE"), "{}", app.spice_status);
         assert!(app.spice_positions.contains_key("moon"));
         assert!(app.spice_positions["moon"].norm() > 300_000.0);
@@ -1882,6 +1887,7 @@ fn spice_refresh_falls_back_without_kernels_and_loads_local_spk_when_available()
         });
         output.textures_delta.clear();
         assert_eq!(app.spice_positions, shared.lock().unwrap().scene_states().unwrap().body_positions);
+        assert_eq!(app.spice_kernel_unavailable, shared.lock().unwrap().scene_states().unwrap().kernel_unavailable);
     }
 }
 #[test]

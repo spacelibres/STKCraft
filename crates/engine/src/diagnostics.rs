@@ -364,7 +364,7 @@ mod tests {
         let log = Diagnostics::open_with_debug(&dir, true).unwrap();
         let mut engine = crate::Engine::new();
         engine.set_diagnostics(log);
-        engine.record_screenshot_refusal("mars", "sun");
+        engine.record_screenshot_refusal("incompatible_analytic_body", "mars", "sun");
         let records = read_records(&dir);
         assert_eq!(records[1]["event"], "screenshot.refused");
         assert_eq!(records[1]["fields"]["reason"], "incompatible_analytic_body");

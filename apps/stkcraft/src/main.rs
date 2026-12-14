@@ -90,8 +90,9 @@ fn main() -> anyhow::Result<()> {
             &|name, frame, minutes| mission.mission_state(name, frame, minutes),
             &|body, minutes| engine.mission_host_position(body, minutes),
         )?;
-        if let Some(stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id }) = world.notices.first() {
-            engine.record_screenshot_refusal(body_id, kernel_parent_id);
+        if let Some(notice) = world.notices.first() {
+            let (body, kernel_body) = notice.bodies();
+            engine.record_screenshot_refusal(notice.reason(), body, kernel_body);
         }
         for satellite in &scenario.satellites {
             if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))

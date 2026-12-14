@@ -56,6 +56,9 @@ const MAX_UNDO: usize = 50;
 pub struct SceneStates {
     pub body_positions: HashMap<String, stkcraft_math::Vec3>,
     pub epoch_et: Option<f64>,
+    /// Catalog ids that a loaded SPK describes but that have no SPK chain to Earth at this ET.
+    /// The host resolver refuses them, so scenes must hide them instead of drawing an analytic state.
+    pub kernel_unavailable: BTreeSet<String>,
 }
 
 /// Identity used to reject results from an obsolete scenario, kernel set or EOP.
@@ -763,12 +766,14 @@ impl Engine {
     }
 
     /// Catalog identities only: project names and screenshot paths are not logged.
-    pub fn record_screenshot_refusal(&self, body: &'static str, kernel_parent: &'static str) {
+    /// `reason` is a fixed code (`incompatible_analytic_body` or `kernel_state_unavailable`);
+    /// `kernel_body` is the kernel parent or the kernel-described ancestor without a state.
+    pub fn record_screenshot_refusal(&self, reason: &'static str, body: &'static str, kernel_body: &'static str) {
         if let Some(log) = &self.diagnostics {
             log.record(
                 diagnostics::Level::Warn,
                 "screenshot.refused",
-                json!({"reason":"incompatible_analytic_body", "body":body, "kernel_parent":kernel_parent,
+                json!({"reason":reason, "body":body, "kernel_parent":kernel_body,
                 "scenario_revision":self.scenario_revision, "kernel_generation":self.kernel_generation(),
                 "epoch_tai":self.current_epoch().ok().and_then(|epoch| epoch.parts().ok())}),
             );
@@ -789,7 +794,7 @@ impl Engine {
         view: &'static str,
         focus: &'static str,
         counts: [usize; 3],
-        notices: &[(&'static str, &'static str)],
+        notices: &[(&'static str, &'static str, &'static str)],
         note_count: usize,
     ) {
         if let Some(log) = &self.diagnostics {
@@ -797,7 +802,7 @@ impl Engine {
             let signature =
                 format!("{view}:{focus}:{bodies}:{objects}:{paths}:{notices:?}:{note_count}:{}:{}", self.scenario_revision, self.kernel_generation());
             let warnings: Vec<_> =
-                notices.iter().map(|(body, parent)| json!({"reason":"incompatible_analytic_body", "body":body, "kernel_parent":parent})).collect();
+                notices.iter().map(|(reason, body, parent)| json!({"reason":reason, "body":body, "kernel_parent":parent})).collect();
             log.visualization(
                 signature,
                 json!({"view":view,"focus":focus,"epoch_tai":self.current_epoch().ok().and_then(|epoch| epoch.parts().ok()),
@@ -855,7 +860,13 @@ impl Engine {
                         }
                         states.body_positions.insert(body.id.to_string(), state.position_km);
                     }
-                    Err(SpiceError::NoSegment { .. }) => {}
+                    // Same rule as the host resolver: a kernel-described body without a chain at this
+                    // ET is unavailable, never an analytic fallback; an undescribed body is omitted.
+                    Err(SpiceError::NoSegment { .. }) => {
+                        if kernel_described_coverage(&spks, body.naif_id).is_some() {
+                            states.kernel_unavailable.insert(body.id.to_string());
+                        }
+                    }
                     Err(error) => return Err(error.into()),
                 }
             }
@@ -876,7 +887,8 @@ impl Engine {
             // Refresh numeric evidence when simulation time crosses a minute boundary,
             // while avoiding a duplicate snapshot on every rendered frame.
             let minute = epoch_tai.parts().ok().map(|parts| parts.seconds.div_euclid(60));
-            let signature = format!("{}:{}:{minute:?}:{available:?}", self.scenario_revision, self.kernel_generation());
+            let kernel_unavailable: Vec<_> = states.kernel_unavailable.iter().cloned().collect();
+            let signature = format!("{}:{}:{minute:?}:{available:?}:{kernel_unavailable:?}", self.scenario_revision, self.kernel_generation());
             let positions: Vec<_> = available
                 .iter()
                 .filter_map(|body| states.body_positions.get(body).map(|p| json!({"body":body,"position_km":[p.x,p.y,p.z]})))
@@ -885,7 +897,7 @@ impl Engine {
                 signature,
                 json!({"function":"Engine::scene_states_inner", "time_function":"Engine::spice_et", "epoch_tai":epoch_tai.parts().ok(),"epoch_et_tdb":states.epoch_et,"frame":"ICRF","origin":"earth", "body_positions":positions,
                 "units":"km","time_model":self.kernel_time_model().ok().map(|source| json!({"model":"NAIF LSK ET/TDB", "sha256":source.sha256,"origin":source.load_origin,"physical_accuracy":"unverified"})),"scenario_revision":self.scenario_revision,"kernel_generation":self.kernel_generation(),
-                "kernels":kernels,"available_bodies":available,"no_kernel_state":missing}),
+                "kernels":kernels,"available_bodies":available,"no_kernel_state":missing,"kernel_unavailable":kernel_unavailable}),
             );
         }
         Ok(states)
@@ -1609,15 +1621,7 @@ impl Engine {
                 // that a loaded SPK does describe never falls back silently outside that kernel's
                 // coverage: the caller must load covering data or remove the kernel.
                 let naif = body.naif_id();
-                let coverage = spks
-                    .iter()
-                    .flat_map(|spk| spk.segments().iter())
-                    .filter(|segment| segment.target == naif || (segment.center == naif && segment.target > 0))
-                    .fold(None, |range: Option<(f64, f64)>, segment| match range {
-                        None => Some((segment.start_et, segment.stop_et)),
-                        Some((start, stop)) => Some((start.min(segment.start_et), stop.max(segment.stop_et))),
-                    });
-                return match coverage {
+                return match kernel_described_coverage(&spks, naif) {
                     None => Ok(None),
                     Some((start, stop)) => Err(ScenarioError::InvalidValue(format!(
                         "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s; analytic fallback is not used for a kernel-described body",
@@ -1922,6 +1926,20 @@ impl Engine {
         }
         self.analytic_object_state(name, frame, minutes)
     }
+}
+
+/// ET span of the loaded segments that describe a body: as segment target, or as the centre of a
+/// natural body. `None` means no loaded SPK describes it, so its labelled analytic ephemeris may be
+/// used; `Some` means the body is kernel-described and never falls back to the analytic model.
+/// Shared by the host resolver and the scene so both apply one rule; callers trace the outcome.
+fn kernel_described_coverage(spks: &[&Spk], naif: i32) -> Option<(f64, f64)> {
+    spks.iter().flat_map(|spk| spk.segments().iter()).filter(|segment| segment.target == naif || (segment.center == naif && segment.target > 0)).fold(
+        None,
+        |range: Option<(f64, f64)>, segment| match range {
+            None => Some((segment.start_et, segment.stop_et)),
+            Some((start, stop)) => Some((start.min(segment.start_et), stop.max(segment.stop_et))),
+        },
+    )
 }
 
 /// Class of an element host-state label for traces; kernel labels name files and are not recorded.

@@ -29,6 +29,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   accuracy. A host body that a loaded SPK does describe (as segment target, or as the centre of a natural body)
   never falls back to the analytic ephemeris: an epoch with no SPK chain to Earth is an error naming the NAIF id,
   the ET and the ET span of the loaded segments.
+- 场景天体与宿主遵循同一规则：已加载 SPK 描述（作为段目标，或作为自然天体段的中心）但在当前 ET 没有到地球链的天体，
+  `scene_states` 将其列入 `kernel_unavailable`，场景不再以解析星历绘制它，而是隐藏并给出结构化提示
+  `KernelStateUnavailable`（向上追溯到地球为止的祖先同样适用）；PNG 导出与自动化截图遇到该提示时拒绝。没有任何 SPK
+  描述的天体在有内核天体时仍用解析星历绘制，并标注“解析星历（精度未验证）”，不阻止导出；地球是精确的地心原点，
+  不在此列。没有内核时的全解析场景保持原有说明。DEBUG 跟踪 `render::scene_bodies` 记录各来源的天体数量与目录 id。
 - Access solving checks its state dependencies first: both endpoints are evaluated at the window start and stop
   through the same path sampling uses, before any interior sample or refinement. A state that cannot be
   resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a

@@ -318,3 +318,7 @@
 	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	Himmelskörper ausgeblendet: Analytische Koordinaten können nicht mit der Koordinatenskala des Kernel-Zentralkörpers kombiniert werden
 	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	Ausgeblendete Himmelskörper: Analytische Koordinaten können nicht mit den Koordinatenskalen der Kernel-Zentralkörper kombiniert werden
 	Additional hidden bodies	Weitere ausgeblendete Himmelskörper
+	Body hidden: a loaded kernel describes this body but has no state at this epoch	Himmelskörper ausgeblendet: Ein geladener Kernel beschreibt diesen Körper, hat aber zu dieser Epoche keinen Zustand
+	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	Ausgeblendete Himmelskörper: Geladene Kernel beschreiben diese Körper, haben aber zu dieser Epoche keinen Zustand
+	Analytic ephemeris, accuracy unverified	Analytische Ephemeride, Genauigkeit nicht verifiziert
+	Additional analytic bodies	Weitere analytische Himmelskörper

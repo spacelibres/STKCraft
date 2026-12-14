@@ -29,6 +29,14 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   accuracy. A host body that a loaded SPK does describe (as segment target, or as the centre of a natural body)
   never falls back to the analytic ephemeris: an epoch with no SPK chain to Earth is an error naming the NAIF id,
   the ET and the ET span of the loaded segments.
+- Scene bodies follow the same rule as hosts. A body that a loaded SPK describes (as segment target, or as the centre
+  of a natural body) but that has no chain to Earth at the current ET is listed in `scene_states().kernel_unavailable`;
+  the scene hides it with the structured notice `KernelStateUnavailable` instead of drawing an analytic state, and so
+  do its descendants up to Earth. The PNG export and the automation screenshot refuse such a scene. A body that no SPK
+  describes is still drawn from the analytic ephemeris beside kernel bodies, labelled "Analytic ephemeris, accuracy
+  unverified", and does not block export; Earth, the exact geocentric origin, is never labelled. The all-analytic
+  scene without kernels keeps its existing note. The DEBUG trace `render::scene_bodies` records per-source counts and
+  catalog ids.
 - Access solving checks its state dependencies first: both endpoints are evaluated at the window start and stop
   through the same path sampling uses, before any interior sample or refinement. A state that cannot be
   resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a

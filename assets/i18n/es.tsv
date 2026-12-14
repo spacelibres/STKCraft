@@ -318,3 +318,7 @@
 	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	Cuerpo oculto: las coordenadas analíticas no se pueden combinar con la escala de coordenadas del cuerpo principal del núcleo
 	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	Cuerpos ocultos: las coordenadas analíticas no se pueden combinar con las escalas de coordenadas de los cuerpos principales del núcleo
 	Additional hidden bodies	Otros cuerpos ocultos
+	Body hidden: a loaded kernel describes this body but has no state at this epoch	Cuerpo oculto: un núcleo cargado describe este cuerpo, pero no tiene estado en esta época
+	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	Cuerpos ocultos: los núcleos cargados describen estos cuerpos, pero no tienen estado en esta época
+	Analytic ephemeris, accuracy unverified	Efemérides analíticas, precisión no verificada
+	Additional analytic bodies	Otros cuerpos analíticos

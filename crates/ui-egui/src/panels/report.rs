@@ -19,8 +19,9 @@ impl StkApp {
         let verified = self.gm_validation.mission(engine);
         let gm_source = verified.class();
         let mission = verified.snapshot();
+        let mut analytic = Vec::new();
         let (outcome, status) = match options {
-            Ok(options) => self.export_png_outcome(engine, mission.as_ref(), options, path, width, height),
+            Ok(options) => self.export_png_outcome(engine, mission.as_ref(), options, path, (width, height), &mut analytic),
             Err(error) => ("scene_error", format!("Export PNG: {error}")),
         };
         if matches!(outcome, "exported" | "render_error" | "unavailable_on_web") {
@@ -35,7 +36,7 @@ impl StkApp {
                 "input": {"view": view, "width_px": width, "height_px": height, "gm_source": gm_source, "element_satellites": elements,
                     "epoch_tai": engine.current_epoch().ok().and_then(|epoch| epoch.parts().ok()), "time_scale": "TAI",
                     "kernel_generation": engine.kernel_generation()},
-                "output": {"outcome": outcome},
+                "output": {"outcome": outcome, "analytic_bodies": analytic},
             })
         });
         drop(trace_scope);
@@ -79,8 +80,8 @@ impl StkApp {
         mission: Option<&MissionSnapshot<'_>>,
         options: SceneOptions,
         path: &str,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
+        analytic: &mut Vec<&'static str>,
     ) -> (&'static str, String) {
         let label = self.language.t("Export PNG");
         let Some(scenario) = &engine.scenario else {
@@ -106,12 +107,15 @@ impl StkApp {
         if let Some(notice) = world.notices.first() {
             return ("refused_notice", format!("{label}: {}", scene_notice_text(self.language, notice)));
         }
+        // Bodies drawn from the analytic ephemeris beside kernel bodies are labelled, not refused.
+        *analytic = world.analytic_body_ids();
+        let analytic_label = analytic_scene_label(self.language, analytic);
         #[cfg(not(target_arch = "wasm32"))]
         let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
         if self.view == View::Orbit2d {
             return match stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)) {
                 Ok(mut scene) => {
-                    for (index, note) in scene.notes.iter().take(5).enumerate() {
+                    for (index, note) in analytic_label.iter().chain(scene.notes.iter()).take(5).enumerate() {
                         scene.labels.push(stkcraft_render::Label {
                             x: 8.0,
                             y: 16.0 + index as f32 * 13.0,
@@ -139,7 +143,14 @@ impl StkApp {
                     camera.set_reference(self.display_frame, &world)?;
                     universe::render_png(&world, &camera, width, height, self.selected.as_deref(), Path::new(path))
                 })() {
-                    Ok(()) => ("exported", format!("Exported {path} ({width}x{height})")),
+                    // The 3D raster carries no text, so the label goes with the status line.
+                    Ok(()) => (
+                        "exported",
+                        match &analytic_label {
+                            Some(line) => format!("Exported {path} ({width}x{height}); {line}"),
+                            None => format!("Exported {path} ({width}x{height})"),
+                        },
+                    ),
                     Err(err) => ("render_error", format!("Export PNG failed: {err}")),
                 };
             }

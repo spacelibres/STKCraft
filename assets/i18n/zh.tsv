@@ -318,3 +318,7 @@
 	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	天体已隐藏：解析坐标无法与内核所提供的父天体坐标尺度组合
 	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	以下天体已隐藏：解析坐标无法与内核所提供的父天体坐标尺度组合
 	Additional hidden bodies	其他隐藏天体数量
+	Body hidden: a loaded kernel describes this body but has no state at this epoch	天体已隐藏：已加载的内核描述了该天体，但在此历元没有状态
+	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	以下天体已隐藏：已加载的内核描述了这些天体，但在此历元没有状态
+	Analytic ephemeris, accuracy unverified	解析星历（精度未验证）
+	Additional analytic bodies	其他解析天体数量

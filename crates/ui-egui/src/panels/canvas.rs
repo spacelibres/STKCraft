@@ -167,6 +167,7 @@ impl StkApp {
             }
         };
         let focus = self.pending_body_focus.as_deref().unwrap_or(&self.universe.camera.target).to_string();
+        let analytic = world.analytic_body_ids();
         if let Some(notice) = focus_notice(&world.notices, &focus) {
             let galley =
                 painter.layout(scene_notice_text(self.language, notice), FontId::proportional(14.0), tokens.warn, (rect.width() - 24.0).max(1.0));
@@ -259,7 +260,7 @@ impl StkApp {
             );
         }
         let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 12.0 };
-        for note in prioritized_scene_notes(self.language, &frame.notices, &frame.notes, &focus) {
+        for note in prioritized_scene_notes(self.language, &frame.notices, &analytic, &frame.notes, &focus) {
             let galley = painter.layout(note, FontId::proportional(11.0), tokens.text_dim, (rect.width() - 24.0).max(1.0));
             let height = galley.size().y;
             painter.galley(egui::pos2(rect.left() + 12.0, note_y), galley, tokens.text_dim);
@@ -279,6 +280,7 @@ impl StkApp {
         let options = SceneOptions {
             selected: self.selected.clone(),
             body_positions: self.spice_positions.clone(),
+            kernel_unavailable_bodies: self.spice_kernel_unavailable.clone(),
             epoch_et: self.spice_et,
             body_trajectories: self.body_trajectories.clone(),
             orbit_periods_minutes: mission.as_ref().map_or_else(|| engine.mission_orbit_periods(), |mission| mission.orbit_periods()),
@@ -322,8 +324,9 @@ impl StkApp {
         let notices: Vec<_> = result
             .notices
             .iter()
-            .map(|notice| match notice {
-                stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id } => (*body_id, *kernel_parent_id),
+            .map(|notice| {
+                let (body, kernel_body) = notice.bodies();
+                (notice.reason(), body, kernel_body)
             })
             .collect();
         let view = self.view.trace_name();
@@ -459,7 +462,7 @@ impl StkApp {
             );
         }
         let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 8.0 };
-        for note in prioritized_scene_notes(self.language, &scene.notices, &scene.notes, self.central_body.body_id()) {
+        for note in prioritized_scene_notes(self.language, &scene.notices, &world.analytic_body_ids(), &scene.notes, self.central_body.body_id()) {
             let color = Tokens::get().text_dim;
             let galley = painter.layout(note, FontId::proportional(11.0), color, (rect.width() - 16.0).max(1.0));
             let height = galley.size().y;
@@ -737,6 +740,7 @@ impl StkApp {
         let Ok(engine) = self.engine.lock() else { return };
         if engine.scenario.is_none() {
             self.spice_positions.clear();
+            self.spice_kernel_unavailable.clear();
             self.spice_status = "Ephemeris: analytic".to_string();
             self.spice_error = None;
             self.spice_epoch = None;
@@ -746,6 +750,7 @@ impl StkApp {
         match engine.scene_states() {
             Ok(states) => {
                 self.spice_positions = states.body_positions;
+                self.spice_kernel_unavailable = states.kernel_unavailable;
                 self.spice_et = states.epoch_et;
                 self.spice_error = None;
                 self.spice_epoch = engine.current_epoch().ok();
@@ -757,6 +762,7 @@ impl StkApp {
             }
             Err(error) => {
                 self.spice_positions.clear();
+                self.spice_kernel_unavailable.clear();
                 self.spice_et = None;
                 self.spice_status = format!("SPICE: {error}");
                 self.spice_error = Some(error.to_string());

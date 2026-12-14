@@ -126,6 +126,7 @@ impl WorldSnapshot {
             notes: Vec::new(),
         };
         let eop = scenario.eop.clone().unwrap_or_default();
+        let mut omitted = 0usize;
         for body in BodyCatalog::all() {
             let state = match body_position(body.id, time, options, 0) {
                 Ok(state) => state,
@@ -133,9 +134,18 @@ impl WorldSnapshot {
                     result.notices.push(crate::SceneNotice::IncompatibleAnalyticBody { body_id: body.id, kernel_parent_id: parent });
                     continue;
                 }
-                Err(BodyPositionUnavailable::Missing) => continue,
+                Err(BodyPositionUnavailable::KernelUncovered(kernel_body_id)) => {
+                    result.notices.push(crate::SceneNotice::KernelStateUnavailable { body_id: body.id, kernel_body_id });
+                    continue;
+                }
+                // Bodies with no sourced model (no kernel, no analytic ephemeris) are counted in the trace.
+                Err(BodyPositionUnavailable::Missing) => {
+                    omitted += 1;
+                    continue;
+                }
             };
             if !super::camera::finite(state.position_km) {
+                omitted += 1;
                 continue;
             }
             let body_to_icrf = if body.id == "earth" {
@@ -160,6 +170,7 @@ impl WorldSnapshot {
                 color: crate::body_style(body.id).map(|s| s.color).unwrap_or([170, 180, 195]),
             });
         }
+        trace_scene_bodies(&result, epoch, omitted);
         for trajectories in &options.body_trajectories {
             add_body_trajectories(&mut result, trajectories);
         }
@@ -287,6 +298,16 @@ impl WorldSnapshot {
     }
     pub fn body(&self, id: &str) -> Option<&WorldBody> {
         self.bodies.iter().find(|b| b.id == id)
+    }
+
+    /// Catalog ids drawn from the analytic ephemeris (accuracy unverified) beside kernel bodies.
+    /// Empty when no body is kernel-backed (the labelled all-analytic scene); Earth is the exact
+    /// geocentric origin, not an analytic estimate, and is never listed.
+    pub fn analytic_body_ids(&self) -> Vec<&'static str> {
+        if !self.bodies.iter().any(|body| body.quality == StateQuality::Kernel) {
+            return Vec::new();
+        }
+        self.bodies.iter().filter(|body| body.quality == StateQuality::Analytic && body.id != "earth").map(|body| body.id).collect()
     }
     pub fn focus(&self, id: &str) -> Result<(Vec3, f64), UniverseError> {
         if id == "milky-way" {
@@ -494,6 +515,52 @@ pub(crate) fn galactic_center() -> Vec3 {
 enum BodyPositionUnavailable {
     Missing,
     MixedScale(&'static str),
+    /// The body, or an ancestor below Earth, is kernel-described without a state at this epoch.
+    KernelUncovered(&'static str),
+}
+
+/// DEBUG contract `render::scene_bodies`: scene epoch (TAI) in; per-source counts and catalog ids
+/// out (kernel, analytic beside kernel bodies, Earth identity, hidden by notice, omitted). Only
+/// catalog ids are recorded, never project object names.
+fn trace_scene_bodies(world: &WorldSnapshot, epoch: stkcraft_time::Epoch, omitted: usize) {
+    stkcraft_trace::function_result("render::scene_bodies", || {
+        let count = |quality: StateQuality| world.bodies.iter().filter(|body| body.quality == quality && body.id != "earth").count();
+        let hidden = |reason: &str| -> Vec<&'static str> {
+            world.notices.iter().filter(|notice| notice.reason() == reason).map(|notice| notice.bodies().0).collect()
+        };
+        stkcraft_trace::json!({
+            "input": {"epoch_tai": epoch.parts().ok(), "time_scale": "TAI", "frame": "ICRF", "origin": "earth"},
+            "output": {
+                "kernel": count(StateQuality::Kernel),
+                "analytic": count(StateQuality::Analytic),
+                "earth_identity": world.body("earth").is_some_and(|earth| earth.quality != StateQuality::Kernel),
+                "analytic_beside_kernel": world.analytic_body_ids(),
+                "kernel_state_unavailable": hidden("kernel_state_unavailable"),
+                "incompatible_analytic": hidden("incompatible_analytic_body"),
+                "omitted": omitted,
+            },
+        })
+    });
+}
+
+/// The first body on the parent chain up to Earth (inclusive) that the session marked as
+/// kernel-described without a state. The chain stops at Earth, the geocentric origin: a body
+/// below Earth is placed relative to Earth, not through the Sun. Bounded like `body_position`.
+fn kernel_unavailable_ancestor(id: &str, options: &SceneOptions) -> Option<&'static str> {
+    if options.kernel_unavailable_bodies.is_empty() {
+        return None;
+    }
+    let mut current = BodyCatalog::get(id)?;
+    for _ in 0..16 {
+        if options.kernel_unavailable_bodies.contains(current.id) {
+            return Some(current.id);
+        }
+        if current.id == "earth" {
+            return None;
+        }
+        current = BodyCatalog::get(current.parent?)?;
+    }
+    None
 }
 
 fn body_position(
@@ -507,6 +574,10 @@ fn body_position(
     }
     if let Some(position_km) = options.body_position(id) {
         return Ok(stkcraft_ephem::universe::Position { position_km, quality: StateQuality::Kernel });
+    }
+    // Same rule as the engine host resolver: a kernel-described body is never drawn analytically.
+    if let Some(kernel_body) = kernel_unavailable_ancestor(id, options) {
+        return Err(BodyPositionUnavailable::KernelUncovered(kernel_body));
     }
     let state = stkcraft_ephem::universe::position(id, time).map_err(|_| BodyPositionUnavailable::Missing)?;
     // Earth is the exact geocentric origin, independent of the Sun's position.
@@ -589,5 +660,91 @@ mod tests {
         assert_eq!(earth.quality, StateQuality::Analytic);
         assert!(world.objects.iter().any(|object| object.id == "GROUND"));
         assert!(world.objects.iter().any(|object| object.kind == AnchorKind::Satellite));
+    }
+
+    fn kernel_earth_and_moon() -> SceneOptions {
+        SceneOptions::new().with_body_position("earth", Vec3::ZERO).with_body_position("moon", Vec3::new(380_000.0, 400.0, 90.0))
+    }
+
+    #[test]
+    fn analytic_bodies_beside_kernel_bodies_are_kept_and_listed() {
+        let scenario = Scenario::sample();
+        let all_analytic = scene(&scenario, &SceneOptions::new());
+        assert!(all_analytic.analytic_body_ids().is_empty(), "the all-analytic scene keeps its generic note instead");
+        assert!(all_analytic.notes.iter().any(|note| note.starts_with("Analytic ephemerides")));
+        let world = scene(&scenario, &kernel_earth_and_moon());
+        assert!(world.notices.is_empty(), "{:?}", world.notices);
+        let analytic = world.analytic_body_ids();
+        for id in ["sun", "mars", "jupiter"] {
+            assert!(analytic.contains(&id), "{id} missing from {analytic:?}");
+            let expected = stkcraft_ephem::universe::position(id, scenario.epoch).unwrap();
+            let body = world.body(id).unwrap();
+            assert_eq!(body.position, expected.position_km, "{id}");
+            assert_eq!(body.quality, StateQuality::Analytic);
+        }
+        assert!(!analytic.contains(&"earth") && !analytic.contains(&"moon"), "{analytic:?}");
+        // Beside a kernel Sun, Earth stays the analytic geocentric origin and is never labelled.
+        let kernel_sun = scene(&scenario, &SceneOptions::new().with_body_position("sun", Vec3::new(42.0, 43.0, 44.0)));
+        let labelled = kernel_sun.analytic_body_ids();
+        assert_eq!(kernel_sun.body("earth").map(|earth| earth.quality), Some(StateQuality::Analytic));
+        assert!(!labelled.contains(&"earth") && labelled.contains(&"moon"), "{labelled:?}");
+    }
+
+    #[test]
+    fn kernel_described_body_without_state_is_hidden_with_its_ancestor() {
+        use crate::SceneNotice::KernelStateUnavailable;
+        let scenario = Scenario::sample();
+        let world = scene(&scenario, &kernel_earth_and_moon().with_kernel_unavailable_body("mars"));
+        assert!(world.body("mars").is_none() && world.body("phobos").is_none());
+        let mars = KernelStateUnavailable { body_id: "mars", kernel_body_id: "mars" };
+        assert!(world.notices.contains(&mars));
+        assert!(world.notices.contains(&KernelStateUnavailable { body_id: "phobos", kernel_body_id: "mars" }));
+        assert!(world.body("sun").is_some() && world.body("jupiter").is_some(), "undescribed bodies stay");
+        let view = crate::orbit2d::build(&world, "earth", 800, 400, 1.0).unwrap();
+        assert!(view.notices.contains(&mars), "2D must carry the structured reason");
+        let frame = crate::universe::prepare(&world, &crate::universe::Camera3d::default(), 800, 400, None).unwrap();
+        assert!(frame.notices.contains(&mars), "3D must carry the same structured reason");
+        // An uncovered Sun hides the planets, but Earth and the Moon are placed relative to Earth.
+        let sun = scene(&scenario, &kernel_earth_and_moon().with_kernel_unavailable_body("sun"));
+        assert!(sun.body("sun").is_none() && sun.body("mars").is_none());
+        assert!(sun.notices.contains(&KernelStateUnavailable { body_id: "mars", kernel_body_id: "sun" }));
+        assert!(sun.body("earth").is_some() && sun.body("moon").is_some());
+        // With an analytic Earth the walk still stops at the geocentric origin: Earth and the Moon stay.
+        let analytic_earth = scene(&scenario, &SceneOptions::new().with_kernel_unavailable_body("sun"));
+        assert!(analytic_earth.body("earth").is_some() && analytic_earth.body("moon").is_some(), "{:?}", analytic_earth.notices);
+        assert!(analytic_earth.body("mars").is_none());
+    }
+
+    #[derive(Default)]
+    struct TraceCapture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for TraceCapture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn scene_body_trace_counts_each_source_class() {
+        let scenario = Scenario::sample();
+        let sink = std::sync::Arc::new(TraceCapture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let world = scene(&scenario, &kernel_earth_and_moon().with_kernel_unavailable_body("mars"));
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        let record = records.iter().find(|record| record["function"] == "render::scene_bodies").expect("scene body trace");
+        let output = &record["output"];
+        assert_eq!(record["input"]["time_scale"], "TAI");
+        assert_eq!(output["kernel"], 1, "the kernel Moon; Earth is the origin");
+        assert_eq!(output["earth_identity"], false);
+        assert_eq!(output["analytic"].as_u64(), Some(world.analytic_body_ids().len() as u64));
+        assert!(output["analytic_beside_kernel"].as_array().unwrap().iter().any(|id| id == "sun"));
+        let hidden = output["kernel_state_unavailable"].as_array().unwrap();
+        assert!(hidden.iter().any(|id| id == "mars") && hidden.iter().any(|id| id == "phobos"), "{hidden:?}");
+        assert!(output["incompatible_analytic"].as_array().unwrap().is_empty());
+        assert!(output["omitted"].as_u64().is_some());
     }
 }

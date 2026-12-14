@@ -346,6 +346,9 @@ pub fn ensure_screenshot_scene_supported(world: &stkcraft_render::universe::Worl
         Some(stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id }) => {
             Err(format!("screenshot unavailable: {body_id} has no compatible state with kernel parent {kernel_parent_id}"))
         }
+        Some(stkcraft_render::SceneNotice::KernelStateUnavailable { body_id, kernel_body_id }) => Err(format!(
+            "screenshot unavailable: {body_id} has no state because a loaded SPK describes {kernel_body_id} without a chain to Earth at this epoch"
+        )),
         None => Ok(()),
     }
 }
@@ -376,6 +379,7 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
     let options = stkcraft_render::SceneOptions {
         body_positions: states.body_positions,
         epoch_et: states.epoch_et,
+        kernel_unavailable_bodies: states.kernel_unavailable,
         body_trajectories: trajectories,
         orbit_periods_minutes: mission.orbit_periods(),
         orbit_gm_sources: mission.orbit_gm_bindings(),
@@ -392,8 +396,9 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         &|body, minutes| guard.mission_host_position(body, minutes),
     )
     .map_err(|err| err.to_string())?;
-    if let Some(stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id }) = world.notices.first() {
-        guard.record_screenshot_refusal(body_id, kernel_parent_id);
+    if let Some(notice) = world.notices.first() {
+        let (body, kernel_body) = notice.bodies();
+        guard.record_screenshot_refusal(notice.reason(), body, kernel_body);
     }
     ensure_screenshot_scene_supported(&world)?;
     for satellite in &scenario.satellites {
@@ -601,5 +606,38 @@ mod background_spk_tests {
         });
         assert!(panic_thread.join().is_err());
         assert!(!busy.load(Ordering::Acquire));
+    }
+}
+
+#[cfg(test)]
+mod scene_notice_tests {
+    #[test]
+    fn screenshot_refuses_a_kernel_described_body_without_state() {
+        let scenario = stkcraft_scenario::Scenario::sample();
+        let options = stkcraft_render::SceneOptions::new()
+            .with_body_position("earth", scenario.body_origin_icrf(stkcraft_scenario::BodyId::Earth, 0.0).unwrap())
+            .with_body_position("moon", scenario.body_origin_icrf(stkcraft_scenario::BodyId::Moon, 0.0).unwrap())
+            .with_kernel_unavailable_body("mars");
+        let world = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
+            &scenario,
+            0.0,
+            &options,
+            &|name, frame, minutes| scenario.object_state(name, frame, minutes),
+            &|body, minutes| scenario.body_origin_icrf(body, minutes),
+        )
+        .unwrap();
+        let error = super::ensure_screenshot_scene_supported(&world).unwrap_err();
+        assert!(error.contains("describes mars without a chain to Earth"), "{error}");
+        let labelled = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
+            &scenario,
+            0.0,
+            &stkcraft_render::SceneOptions::new()
+                .with_body_position("earth", scenario.body_origin_icrf(stkcraft_scenario::BodyId::Earth, 0.0).unwrap())
+                .with_body_position("moon", scenario.body_origin_icrf(stkcraft_scenario::BodyId::Moon, 0.0).unwrap()),
+            &|name, frame, minutes| scenario.object_state(name, frame, minutes),
+            &|body, minutes| scenario.body_origin_icrf(body, minutes),
+        )
+        .unwrap();
+        assert!(super::ensure_screenshot_scene_supported(&labelled).is_ok(), "labelled analytic bodies do not block the screenshot");
     }
 }

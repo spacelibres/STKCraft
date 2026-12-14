@@ -318,3 +318,7 @@
 	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	천체 숨김: 해석 좌표를 커널이 제공한 부모 천체의 좌표 척도와 결합할 수 없음
 	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	숨겨진 천체: 해석 좌표를 커널의 부모 천체 좌표 척도와 결합할 수 없음
 	Additional hidden bodies	추가로 숨겨진 천체 수
+	Body hidden: a loaded kernel describes this body but has no state at this epoch	천체 숨김: 로드된 커널이 이 천체를 기술하지만 이 시점의 상태가 없음
+	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	숨겨진 천체: 로드된 커널이 이 천체들을 기술하지만 이 시점의 상태가 없음
+	Analytic ephemeris, accuracy unverified	해석 천체력, 정확도 미검증
+	Additional analytic bodies	추가 해석 천체 수

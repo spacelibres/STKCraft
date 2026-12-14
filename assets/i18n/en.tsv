@@ -319,3 +319,7 @@
 	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale
 	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales
 	Additional hidden bodies	Additional hidden bodies
+	Body hidden: a loaded kernel describes this body but has no state at this epoch	Body hidden: a loaded kernel describes this body but has no state at this epoch
+	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch
+	Analytic ephemeris, accuracy unverified	Analytic ephemeris, accuracy unverified
+	Additional analytic bodies	Additional analytic bodies

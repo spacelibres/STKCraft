@@ -318,3 +318,7 @@
 	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	Corps masqué : les coordonnées analytiques ne peuvent pas être combinées à l’échelle de coordonnées du corps parent du noyau
 	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	Corps masqués : les coordonnées analytiques ne peuvent pas être combinées aux échelles de coordonnées des corps parents des noyaux
 	Additional hidden bodies	Autres corps masqués
+	Body hidden: a loaded kernel describes this body but has no state at this epoch	Corps masqué : un noyau chargé décrit ce corps mais n’a pas d’état à cette époque
+	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	Corps masqués : les noyaux chargés décrivent ces corps mais n’ont pas d’état à cette époque
+	Analytic ephemeris, accuracy unverified	Éphémérides analytiques, précision non vérifiée
+	Additional analytic bodies	Autres corps analytiques

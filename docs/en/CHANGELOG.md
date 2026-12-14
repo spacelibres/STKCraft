@@ -4,6 +4,33 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.78] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (one state service, explicit sources, no silent fallback): scene bodies in render silently fell back to the analytic ephemeris whenever no kernel position was supplied. With an SPK loaded, an uncovered Sun and planets were drawn analytically next to kernel bodies with no label, and a body that a loaded SPK describes but cannot place at the current epoch (for example Mars outside its coverage) was drawn analytically although the engine host resolver refuses it.
+- Engine: `scene_states` applies the host resolver's coverage rule (shared `kernel_described_coverage`) and lists kernel-described bodies without a chain to Earth in the new `SceneStates::kernel_unavailable`; the `scene` diagnostics event records the list and includes it in its dedup signature.
+- Render: those bodies, and their descendants up to Earth, are no longer drawn analytically; they are hidden with the new structured notice `SceneNotice::KernelStateUnavailable` (the hidden body and the kernel body that decided it). Bodies that no SPK describes keep their analytic position, as the user decided: `WorldSnapshot::analytic_body_ids` lists them, the 3D and 2D views label them "Analytic ephemeris, accuracy unverified", the Orbit2d export draws the label, the 3D export appends it to the status line, and they do not block export. Earth, the exact geocentric origin, is never labelled. The all-analytic scene without kernels is unchanged.
+- Unchanged rule: an analytic body under a kernel parent is still hidden with `IncompatibleAnalyticBody` and still blocks export.
+- The automation screenshot and the GUI export refuse the new notice; `record_screenshot_refusal` and `record_visualization` record a reason code. The sidebar body tree shows "kernel state unavailable" for such bodies. Four new UI strings are present in all 8 language catalogs.
+- New DEBUG trace `render::scene_bodies` (scene TAI epoch; counts and catalog ids of kernel, analytic, Earth-origin, hidden and omitted bodies); `ui::export_png_to` gains `analytic_bodies`. Only catalog ids are recorded, never object names.
+
+### Validation
+
+- 3 new render tests: beside a kernel Earth and Moon, the Sun, Mars and Jupiter keep their analytic positions and are listed while Earth and the Moon are not, and the all-analytic list is empty; with Mars kernel-unavailable, Mars and Phobos are hidden and point to Mars, with the notice present in the world, 2D and 3D, and with the Sun unavailable the planets are hidden while Earth and the Moon stay; trace counts.
+- 1 new engine test: a Mars SPK outside its coverage window puts only Mars in `kernel_unavailable`, the host resolver also refuses it, Mars is a kernel state again inside the window, and undescribed bodies are not listed.
+- 1 new automation test (the screenshot refuses the new notice and accepts a labelled analytic scene) and 1 new ui-egui test (status-line order, caps and the Chinese label); the SPICE refresh test also compares `kernel_unavailable`; the catalog test includes the new keys.
+- Mutation check (9 mutations, all finally making tests fail; they pass after restoring, with nothing left in the source): render ignores the kernel-unavailable set; the ancestor walk checks only the body itself; the walk passes Earth; the engine drops the coverage check; the analytic list is always empty; the analytic list includes Earth; the screenshot accepts the new notice; the trace reports a wrong kernel count; the UI drops the analytic label. In the first run, "walk passes Earth" and "analytic list includes Earth" survived because the tests used a kernel Earth; tests with an analytic Earth were added and both were then caught.
+- engine (161 tests, 5 ignored), render (78 tests, 5 ignored), automation and ui-egui (105 tests, 1 ignored) tests pass; `cargo clippy --workspace --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): WASM, knowledge pack, 54 bilingual documents and the layer check of 22 packages; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The 2D map does not use the scene body list: its Sun direction comes from the host resolver, which already refuses kernel-described uncovered hosts, and an analytic Sun is not separately labelled on the map.
+- The automation screenshot reply does not return the analytic body list; the 3D raster itself draws no text.
+- Analytic bodies under a kernel parent remain hidden; `universe_scene_options` still uses an empty GM map for its other callers; element satellites are still refused in `ecef`/`itrf`.
+- P1a leftovers: the owner defaults to Earth when no body is given; `body.set` accepts 3 of the 32 bodies the UI offers; `render::CentralBody` keeps its own string tables.
+
 ## [0.1.77] - 2026-12-14
 
 ### Changes

@@ -318,3 +318,7 @@
 	Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale	Тело скрыто: аналитические координаты нельзя объединять с масштабом координат родительского тела из ядра
 	Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales	Скрытые тела: аналитические координаты нельзя объединять с масштабами координат родительских тел из ядер
 	Additional hidden bodies	Другие скрытые тела
+	Body hidden: a loaded kernel describes this body but has no state at this epoch	Тело скрыто: загруженное ядро описывает это тело, но не содержит состояния на эту эпоху
+	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	Скрытые тела: загруженные ядра описывают эти тела, но не содержат состояний на эту эпоху
+	Analytic ephemeris, accuracy unverified	Аналитические эфемериды, точность не проверена
+	Additional analytic bodies	Другие аналитические тела

@@ -37,7 +37,13 @@ impl StkApp {
         let Some(node) = universe::node(id) else { return };
         let label = match node.body {
             Some(body) => {
-                let quality = if self.spice_positions.contains_key(id) { "kernel" } else { body.ephemeris_status() };
+                let quality = if self.spice_positions.contains_key(id) {
+                    "kernel"
+                } else if self.spice_kernel_unavailable.contains(id) {
+                    "kernel state unavailable"
+                } else {
+                    body.ephemeris_status()
+                };
                 format!("{} · {quality}", body.name)
             }
             None => {

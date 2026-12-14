@@ -338,7 +338,34 @@ pub struct SceneImage {
 /// Reasons for unavailable scene content, separate from localized presentation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SceneNotice {
-    IncompatibleAnalyticBody { body_id: &'static str, kernel_parent_id: &'static str },
+    IncompatibleAnalyticBody {
+        body_id: &'static str,
+        kernel_parent_id: &'static str,
+    },
+    /// A loaded SPK describes `kernel_body_id` (the body itself or an ancestor below Earth) but
+    /// has no chain to Earth at this epoch; the body is hidden rather than drawn analytically.
+    KernelStateUnavailable {
+        body_id: &'static str,
+        kernel_body_id: &'static str,
+    },
+}
+
+impl SceneNotice {
+    /// Fixed reason code for diagnostics and refusals.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::IncompatibleAnalyticBody { .. } => "incompatible_analytic_body",
+            Self::KernelStateUnavailable { .. } => "kernel_state_unavailable",
+        }
+    }
+
+    /// The hidden body and the kernel body that decided it (parent or uncovered ancestor).
+    pub fn bodies(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::IncompatibleAnalyticBody { body_id, kernel_parent_id } => (body_id, kernel_parent_id),
+            Self::KernelStateUnavailable { body_id, kernel_body_id } => (body_id, kernel_body_id),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -371,6 +398,9 @@ pub struct SceneOptions {
     /// Periods computed by the mission resolver using the selected dynamics model.
     pub orbit_periods_minutes: HashMap<String, f64>,
     pub orbit_gm_sources: HashMap<String, stkcraft_scenario::GmBinding>,
+    /// Catalog ids a loaded SPK describes but cannot place at this epoch (from the same engine
+    /// snapshot as `body_positions`); they and their descendants below Earth are never analytic.
+    pub kernel_unavailable_bodies: std::collections::BTreeSet<String>,
 }
 
 impl SceneOptions {
@@ -384,7 +414,14 @@ impl SceneOptions {
             body_trajectories: Vec::new(),
             orbit_periods_minutes: HashMap::new(),
             orbit_gm_sources: HashMap::new(),
+            kernel_unavailable_bodies: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Mark a catalog body as kernel-described without a state at this epoch.
+    pub fn with_kernel_unavailable_body(mut self, id: impl Into<String>) -> Self {
+        self.kernel_unavailable_bodies.insert(id.into());
+        self
     }
 
     pub fn with_map_body(mut self, id: impl Into<String>) -> Self {

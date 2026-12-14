@@ -278,6 +278,7 @@ pub fn universe_scene_options(engine: &mut Engine, selected: Option<String>) -> 
     if engine.scenario.is_some() {
         let states = engine.scene_states()?;
         options.body_positions = states.body_positions;
+        options.kernel_unavailable_bodies = states.kernel_unavailable;
         options.epoch_et = states.epoch_et;
         options.orbit_periods_minutes = engine.mission_orbit_periods();
         options.orbit_gm_sources = engine.mission_orbit_gm_bindings();
@@ -528,48 +529,75 @@ fn scene_notice_text(language: Language, notice: &stkcraft_render::SceneNotice) 
             "{} ({body_id}; {kernel_parent_id})",
             language.t("Body hidden: analytic coordinates cannot be combined with the kernel parent coordinate scale")
         ),
+        stkcraft_render::SceneNotice::KernelStateUnavailable { body_id, kernel_body_id } => {
+            format!("{} ({body_id}; {kernel_body_id})", language.t("Body hidden: a loaded kernel describes this body but has no state at this epoch"))
+        }
     }
 }
 
 fn focus_notice<'a>(notices: &'a [stkcraft_render::SceneNotice], focus: &str) -> Option<&'a stkcraft_render::SceneNotice> {
-    notices.iter().find(|notice| match notice {
-        stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, .. } => *body_id == focus,
-    })
+    notices.iter().find(|notice| notice.bodies().0 == focus)
 }
 
-fn prioritized_scene_notes(language: Language, notices: &[stkcraft_render::SceneNotice], notes: &[String], focus: &str) -> Vec<String> {
+const MAX_SHOWN_BODIES: usize = 12;
+
+/// A capped, comma-separated list with a localized overflow count.
+fn capped_body_list(language: Language, items: &[String], overflow_key: &'static str) -> String {
+    let shown = items.iter().take(MAX_SHOWN_BODIES).cloned().collect::<Vec<_>>().join(", ");
+    let extra = items.len().saturating_sub(MAX_SHOWN_BODIES);
+    if extra == 0 { shown } else { format!("{shown}; {}: {extra}", language.t(overflow_key)) }
+}
+
+/// Scene status lines in priority order: hidden bodies per reason (one line each), the label of
+/// bodies drawn from the analytic ephemeris beside kernel bodies, then the first unstructured notes.
+fn prioritized_scene_notes(
+    language: Language,
+    notices: &[stkcraft_render::SceneNotice],
+    analytic: &[&'static str],
+    notes: &[String],
+    focus: &str,
+) -> Vec<String> {
     let global = matches!(focus, "solar-system" | "milky-way");
-    let relevant = |notice: &&stkcraft_render::SceneNotice| match notice {
-        stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id } => {
-            global || *body_id == focus || *kernel_parent_id == focus
-        }
+    let relevant = |notice: &&stkcraft_render::SceneNotice| {
+        let (body, kernel_body) = notice.bodies();
+        global || body == focus || kernel_body == focus
     };
     let mut result = Vec::new();
-    let count = notices.iter().filter(relevant).count();
-    if count == 1 {
-        if let Some(notice) = notices.iter().find(|notice| relevant(notice)) {
-            result.push(scene_notice_text(language, notice));
+    for (reason, heading) in [
+        ("kernel_state_unavailable", "Bodies hidden: loaded kernels describe these bodies but have no state at this epoch"),
+        ("incompatible_analytic_body", "Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales"),
+    ] {
+        let group: Vec<_> = notices.iter().filter(relevant).filter(|notice| notice.reason() == reason).collect();
+        match group.as_slice() {
+            [] => {}
+            [notice] => result.push(scene_notice_text(language, notice)),
+            _ => {
+                let items: Vec<String> = group
+                    .iter()
+                    .map(|notice| {
+                        let (body, kernel_body) = notice.bodies();
+                        format!("{body} / {kernel_body}")
+                    })
+                    .collect();
+                result.push(format!("{}: {}", language.t(heading), capped_body_list(language, &items, "Additional hidden bodies")));
+            }
         }
-    } else if count > 1 {
-        const MAX_SHOWN_BODIES: usize = 12;
-        let bodies = notices
-            .iter()
-            .filter(relevant)
-            .take(MAX_SHOWN_BODIES)
-            .map(|notice| match notice {
-                stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id, kernel_parent_id } => format!("{body_id} / {kernel_parent_id}"),
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let extra = count.saturating_sub(MAX_SHOWN_BODIES);
-        let suffix = if extra == 0 { String::new() } else { format!("; {}: {extra}", language.t("Additional hidden bodies")) };
+    }
+    if !analytic.is_empty() {
+        let items: Vec<String> = analytic.iter().map(|id| (*id).to_string()).collect();
         result.push(format!(
-            "{}: {bodies}{suffix}",
-            language.t("Bodies hidden: analytic coordinates cannot be combined with kernel parent coordinate scales")
+            "{}: {}",
+            language.t("Analytic ephemeris, accuracy unverified"),
+            capped_body_list(language, &items, "Additional analytic bodies")
         ));
     }
-    result.extend(notes.iter().take(5 - result.len()).cloned());
+    result.extend(notes.iter().take(5usize.saturating_sub(result.len())).cloned());
     result
+}
+
+/// The analytic-ephemeris label line for exports, or none when every drawn body is sourced.
+fn analytic_scene_label(language: Language, analytic: &[&'static str]) -> Option<String> {
+    prioritized_scene_notes(language, &[], analytic, &[], "solar-system").into_iter().next()
 }
 
 #[derive(Clone, Debug)]
@@ -940,6 +968,8 @@ pub struct StkApp {
     image_textures: std::collections::HashMap<u64, egui::TextureHandle>,
     pending_body: Option<CentralBody>,
     spice_positions: std::collections::HashMap<String, Vec3>,
+    /// Kernel-described bodies without a state at the refreshed epoch (same engine snapshot).
+    spice_kernel_unavailable: std::collections::BTreeSet<String>,
     spice_status: String,
     spice_error: Option<String>,
     spice_epoch: Option<stkcraft_time::Epoch>,
@@ -1089,6 +1119,7 @@ impl StkApp {
             image_textures: std::collections::HashMap::new(),
             pending_body: None,
             spice_positions: std::collections::HashMap::new(),
+            spice_kernel_unavailable: std::collections::BTreeSet::new(),
             spice_status: "Ephemeris: analytic".to_string(),
             spice_error: None,
             spice_epoch: None,

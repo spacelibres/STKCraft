@@ -698,6 +698,37 @@ fn host_epoch_outside_a_loaded_spk_is_an_error_not_an_analytic_fallback() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn scene_states_mark_kernel_described_bodies_without_a_chain_instead_of_omitting_them() {
+    let mut engine = sample_engine();
+    crate::time_fixture::load(&mut engine);
+    let tai = engine.require_scenario().unwrap().epoch;
+    let et = engine.spice_et(tai).unwrap();
+    let dir = std::env::temp_dir().join(format!("stkcraft-scene-coverage-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let jupiter = dir.join("jupiter.bsp");
+    std::fs::write(&jupiter, synthetic_spk_edge(599, 399, 1000.0, 2000.0, 3000.0)).unwrap();
+    engine.execute("kernel.load", &fixture_kernel_params(&jupiter)).unwrap();
+    let scene = engine.scene_states().unwrap();
+    assert!(scene.kernel_unavailable.is_empty(), "undescribed bodies keep their labelled analytic state: {:?}", scene.kernel_unavailable);
+    // A Mars kernel covering only ET [et + 1000 s, et + 2000 s].
+    let mut bytes = synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0);
+    push_f64(&mut bytes, 1048, et + 1000.0);
+    push_f64(&mut bytes, 1056, et + 2000.0);
+    let mars = dir.join("mars-window.bsp");
+    std::fs::write(&mars, bytes).unwrap();
+    engine.execute("kernel.load", &fixture_kernel_params(&mars)).unwrap();
+    let scene = engine.scene_states().unwrap();
+    assert!(!scene.body_positions.contains_key("mars"));
+    assert_eq!(scene.kernel_unavailable.iter().map(String::as_str).collect::<Vec<_>>(), ["mars"], "only the kernel-described body");
+    assert!(engine.mission_host_position(BodyId::Mars, 0.0).is_err(), "the scene agrees with the host resolver");
+    // Inside the kernel window the body is a kernel state again.
+    engine.minutes = 25.0;
+    let inside = engine.scene_states().unwrap();
+    assert!(inside.body_positions.contains_key("mars") && inside.kernel_unavailable.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[derive(Default)]
 struct TraceCapture(std::sync::Mutex<Vec<serde_json::Value>>);
 

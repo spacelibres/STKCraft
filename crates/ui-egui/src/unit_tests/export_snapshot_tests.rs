@@ -180,3 +180,31 @@ fn verified_snapshot_still_refuses_an_unresolvable_element() {
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(pck);
 }
+
+#[test]
+fn scene_status_lines_order_hidden_reasons_then_the_analytic_label() {
+    use stkcraft_render::SceneNotice::{IncompatibleAnalyticBody, KernelStateUnavailable};
+    let notices = [
+        KernelStateUnavailable { body_id: "mars", kernel_body_id: "mars" },
+        KernelStateUnavailable { body_id: "phobos", kernel_body_id: "mars" },
+        IncompatibleAnalyticBody { body_id: "moon", kernel_parent_id: "earth" },
+    ];
+    let notes = vec!["first note".to_string()];
+    let lines = prioritized_scene_notes(Language::En, &notices, &["sun", "jupiter"], &notes, "solar-system");
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(
+        lines[0].starts_with("Bodies hidden: loaded kernels describe these bodies but have no state at this epoch: mars / mars, phobos / mars"),
+        "{lines:?}"
+    );
+    assert!(lines[1].starts_with("Body hidden: analytic coordinates cannot be combined"), "{lines:?}");
+    assert_eq!(lines[2], "Analytic ephemeris, accuracy unverified: sun, jupiter");
+    assert_eq!(lines[3], "first note");
+    assert!(focus_notice(&notices, "phobos").is_some_and(|notice| notice.reason() == "kernel_state_unavailable"));
+    assert!(scene_notice_text(Language::En, &notices[1]).contains("(phobos; mars)"));
+    let many: Vec<&'static str> = stkcraft_ephem::BodyCatalog::all().iter().map(|body| body.id).take(20).collect();
+    let label = analytic_scene_label(Language::En, &many).unwrap();
+    assert!(label.ends_with("Additional analytic bodies: 8"), "{label}");
+    assert!(analytic_scene_label(Language::En, &[]).is_none());
+    let zh = analytic_scene_label(Language::ZhHans, &["sun"]).unwrap();
+    assert!(zh.starts_with("解析星历（精度未验证）"), "{zh}");
+}
