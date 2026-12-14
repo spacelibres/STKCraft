@@ -185,9 +185,9 @@ pub(crate) fn cmd_scenario_info(engine: &mut Engine, _params: &Value) -> Result<
         "lengthUnit": scenario.display.length_unit.symbol(),
         "timeFormat": scenario.display.time_format.as_str(),
         "gmBindings": scenario.gm_bindings.iter().map(|binding| {
-            let status = engine.verified_gm.get(&binding.naif_id)
+            let status = engine.current_gm().0.get(&binding.naif_id)
                 .filter(|(verified, _)| verified == binding)
-                .map(|(_, result)| match result { Ok(_) => "last check: content matched; user-supplied source; revalidated before use".to_string(), Err(error) => format!("last check: {error}") })
+                .map(|(_, result)| match result { Ok(_) => "content matched; user-supplied source; revalidated before use".to_string(), Err(error) => format!("unverified: {error}") })
                 .unwrap_or_else(|| "unverified".to_string());
             json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"sourceKind":"user-supplied","dynamicalConvention":binding.dynamical_convention,"status":status})
         }).collect::<Vec<_>>(),
@@ -215,9 +215,7 @@ pub(crate) fn cmd_scenario_save(engine: &mut Engine, params: &Value) -> Result<V
 pub(crate) fn cmd_scenario_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let path = PathBuf::from(string_param(params, "path")?);
     let scenario = Scenario::load_from_path(&path)?;
-    let verified_gm = verify_gm_snapshot(&scenario);
     engine.scenario = Some(scenario);
-    engine.verified_gm = verified_gm;
     engine.minutes = 0.0;
     cmd_scenario_info(engine, &Value::Null)
 }

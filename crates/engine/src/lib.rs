@@ -262,7 +262,7 @@ pub struct Engine {
     kernels: Vec<LoadedKernel>,
     kernel_load_identity: Arc<()>,
     prepared_manual_spk: Option<PreparedManualSpk>,
-    verified_gm: HashMap<i32, (GmBinding, Result<f64, String>)>,
+    gm_policy: GmSnapshotPolicy,
     scenario_revision: u64,
     standards: Option<Library>,
     ai_config: AiConfig,
@@ -272,6 +272,25 @@ pub struct Engine {
     knowledge: Option<stkcraft_knowledge::KnowledgePack>,
     hidden_objects: BTreeSet<String>,
     diagnostics: Option<diagnostics::Diagnostics>,
+}
+
+/// Where a session's mission snapshots take verified PCK GM from. Headless sessions verify the bound
+/// files synchronously for each operation. A GUI session publishes its one background verification
+/// and every consumer in that process (views, panels, an in-process control channel) uses only it,
+/// refusing element states until it is current, so the UI thread never reads PCK files.
+enum GmSnapshotPolicy {
+    Synchronous,
+    Published(Option<Arc<ValidatedGm>>),
+}
+
+/// Reason a GUI-session consumer gets while its background PCK verification is not current.
+const GM_PENDING: &str = "pending background PCK verification";
+
+/// Verified GM per NAIF id: the binding and its verification result.
+type GmByNaifId = HashMap<i32, (GmBinding, Result<f64, String>)>;
+
+fn pending_gm(bindings: &[GmBinding]) -> GmByNaifId {
+    bindings.iter().map(|binding| (binding.naif_id, (binding.clone(), Err(GM_PENDING.to_string())))).collect()
 }
 
 /// One operation's immutable view of its externally verified GM bindings.
@@ -719,7 +738,7 @@ impl Engine {
             kernels: Vec::new(),
             kernel_load_identity: Arc::new(()),
             prepared_manual_spk: None,
-            verified_gm: HashMap::new(),
+            gm_policy: GmSnapshotPolicy::Synchronous,
             scenario_revision: 0,
             standards: None,
             ai_config: AiConfig::default(),
@@ -1465,10 +1484,6 @@ fn format_time(scenario: &Scenario, epoch: Epoch) -> Result<String, EngineError>
 }
 
 impl Engine {
-    fn refresh_gm_bindings(&mut self) {
-        self.verified_gm = self.scenario.as_ref().map(verify_gm_snapshot).unwrap_or_default();
-    }
-
     fn contains_unverified_spk(&self) -> bool {
         self.kernels.iter().any(|kernel| matches!(&kernel.data, KernelData::Spk(spk) if spk.verified_sha256().is_none()))
     }
@@ -1510,7 +1525,51 @@ impl Engine {
     }
 
     pub fn mission_snapshot(&self) -> MissionSnapshot<'_> {
-        MissionSnapshot { engine: self, gm: self.scenario.as_ref().map(verify_gm_snapshot).unwrap_or_default() }
+        MissionSnapshot { engine: self, gm: self.current_gm().0 }
+    }
+
+    /// Switch this session to the GUI policy: GM comes only from a published background
+    /// verification. Until one is published every element state is refused as pending.
+    pub fn enable_published_gm(&mut self) {
+        if matches!(self.gm_policy, GmSnapshotPolicy::Synchronous) {
+            self.gm_policy = GmSnapshotPolicy::Published(None);
+        }
+    }
+
+    /// Publish a background verification; it is used while its key matches the scenario. No effect
+    /// in a synchronous (headless) session.
+    pub fn publish_gm_validation(&mut self, validated: Arc<ValidatedGm>) {
+        if let GmSnapshotPolicy::Published(slot) = &mut self.gm_policy {
+            *slot = Some(validated);
+        }
+    }
+
+    /// Withdraw the published verification; element states are pending until the next one.
+    pub fn clear_published_gm(&mut self) {
+        if let GmSnapshotPolicy::Published(slot) = &mut self.gm_policy {
+            *slot = None;
+        }
+    }
+
+    /// GM of this session's mission snapshots from its single source. DEBUG contract
+    /// `engine::gm_snapshot`: binding count in; the source class (synchronous, published, pending or
+    /// stale) and the number of verified bindings out. Paths, object names and GM values are never
+    /// recorded.
+    pub(crate) fn current_gm(&self) -> (GmByNaifId, &'static str) {
+        let bindings: &[GmBinding] = self.scenario.as_ref().map_or(&[][..], |scenario| scenario.gm_bindings.as_slice());
+        let (gm, class) = match &self.gm_policy {
+            GmSnapshotPolicy::Synchronous => (self.scenario.as_ref().map(verify_gm_snapshot).unwrap_or_default(), "synchronous"),
+            GmSnapshotPolicy::Published(Some(validated)) if self.prepare_gm_validation().is_ok_and(|task| task.key == validated.key) => {
+                (validated.gm.clone(), "published")
+            }
+            GmSnapshotPolicy::Published(published) => (pending_gm(bindings), if published.is_some() { "stale" } else { "pending" }),
+        };
+        let verified = gm.values().filter(|(_, result)| result.is_ok()).count();
+        stkcraft_trace::function_result(
+            "engine::gm_snapshot",
+            || json!({"input": {"bindings": bindings.len()}, "output": {"class": class, "verified": verified}}),
+        );
+        (gm, class)
     }
 
     pub fn prepare_gm_validation(&self) -> Result<GmValidationTask, EngineError> {
@@ -2717,3 +2776,7 @@ mod interactive_orbit_tests;
 #[cfg(test)]
 #[path = "unit_tests/eop_source_tests.rs"]
 mod eop_source_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/gm_snapshot_policy_tests.rs"]
+mod gm_snapshot_policy_tests;

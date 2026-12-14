@@ -123,6 +123,9 @@ fn main() -> anyhow::Result<()> {
         println!("wrote {}", path.display());
         return Ok(());
     }
+    // The GUI process verifies PCK GM in the background; switch before the control channel starts so
+    // no request in this process verifies on its own.
+    engine.enable_published_gm();
     let shared = Arc::new(Mutex::new(engine));
     if let Some(port) = args.control {
         let server = start(shared.clone(), port)?;

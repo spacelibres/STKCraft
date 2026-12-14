@@ -72,7 +72,7 @@ impl StkApp {
                         .iter()
                         .filter_map(|binding| {
                             let status = binding.get("status")?.as_str()?;
-                            (!status.starts_with("last check: content matched;"))
+                            (!status.starts_with("content matched;") && !status.contains("pending background PCK verification"))
                                 .then(|| format!("{}: {status}", binding.get("variable").and_then(serde_json::Value::as_str).unwrap_or("?")))
                         })
                         .collect();

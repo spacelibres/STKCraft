@@ -386,3 +386,48 @@ fn map_export_and_view_label_an_analytic_sun_beside_kernel_bodies() {
     assert_private(&sink, &dir.display().to_string());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The GUI session's commands (panels, an in-process control channel) use the one background
+/// verification the cache publishes: element states are pending until it lands, equal the
+/// synchronous result afterwards, and are withdrawn again when the user re-verifies.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gui_commands_share_the_published_background_verification() {
+    const PENDING: &str = "pending background PCK verification";
+    let (mut engine, pck) = engine_with_probe("shared");
+    let state_params = json!({"name":"Probe", "frame":"icrf", "minutes": engine.minutes});
+    let synchronous = engine.execute("object.state", &state_params).expect("headless sessions verify synchronously");
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    let report = json!({"kind":"orbit", "target":"Probe", "fromMinutes":0.0, "toMinutes":1.0, "format":"csv"});
+    {
+        let mut guard = shared.lock().unwrap();
+        let refused = guard.execute("object.state", &state_params).unwrap_err().to_string();
+        assert!(refused.contains(PENDING), "the GUI enables the published policy: {refused}");
+        assert!(guard.execute("report.generate", &report).unwrap_err().to_string().contains(PENDING));
+        assert!(guard.execute("object.state", &json!({"name":"ISS (ZARYA)", "frame":"icrf"})).is_ok(), "TLE states need no GM");
+    }
+    let ctx = egui::Context::default();
+    for _ in 0..400 {
+        app.gm_validation.update(&mut shared.lock().unwrap(), &ctx);
+        if app.gm_validation.snapshot().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(app.gm_validation.snapshot().is_some(), "background verification finished: {:?}", app.gm_validation.status);
+    {
+        let mut guard = shared.lock().unwrap();
+        let published = guard.execute("object.state", &state_params).expect("published verification");
+        for axis in ["x", "y", "z"] {
+            let delta = published[axis].as_f64().unwrap() - synchronous[axis].as_f64().unwrap();
+            assert!(delta.abs() < 1e-9, "{axis}: {published} vs {synchronous}");
+        }
+        assert!(guard.execute("report.generate", &report).is_ok(), "the report panel uses the same verification");
+    }
+    app.gm_validation.invalidate();
+    app.gm_validation.update(&mut shared.lock().unwrap(), &ctx);
+    let withdrawn = shared.lock().unwrap().execute("object.state", &state_params).unwrap_err().to_string();
+    assert!(withdrawn.contains(PENDING), "re-verification withdraws the published result: {withdrawn}");
+    let _ = std::fs::remove_file(pck);
+}

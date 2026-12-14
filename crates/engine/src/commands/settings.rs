@@ -36,7 +36,6 @@ pub(crate) fn cmd_edit_undo(engine: &mut Engine, _params: &Value) -> Result<Valu
     let previous = engine.undo_stack.pop().ok_or(EngineError::NothingToUndo)?;
     push_limited(&mut engine.redo_stack, current);
     engine.scenario = Some(previous);
-    engine.refresh_gm_bindings();
     let info = cmd_scenario_info(engine, &Value::Null)?;
     Ok(json!({"undone": true, "canUndo": engine.can_undo(), "canRedo": engine.can_redo(), "info": info}))
 }
@@ -46,7 +45,6 @@ pub(crate) fn cmd_edit_redo(engine: &mut Engine, _params: &Value) -> Result<Valu
     let next = engine.redo_stack.pop().ok_or(EngineError::NothingToRedo)?;
     push_limited(&mut engine.undo_stack, current);
     engine.scenario = Some(next);
-    engine.refresh_gm_bindings();
     let info = cmd_scenario_info(engine, &Value::Null)?;
     Ok(json!({"redone": true, "canUndo": engine.can_undo(), "canRedo": engine.can_redo(), "info": info}))
 }

@@ -4,6 +4,35 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.86] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (explicit sources, no silent fallback): the GUI canvas, sidebar and PNG export use a background-verified GM snapshot and refuse element satellites until it is ready, but the access and report panels call `Engine::mission_snapshot()` through `access.compute`, `report.generate` and `report.chart`, which re-read every bound PCK synchronously on the UI thread. So the access panel could return windows for a satellite the canvas called unavailable, and after a PCK file changed the canvas kept drawing while access failed. `Engine::verified_gm` was a third GM view, refreshed only on load, bind, undo and redo, and `scenario.info` reported binding status from it, which could disagree with what states resolved.
+- engine: a new `GmSnapshotPolicy` (`Synchronous` by default, or `Published`) and one resolver, `current_gm`. Headless sessions (CLI, MCP, the headless screenshot) still verify synchronously for each operation. A GUI session, switched with `enable_published_gm`, uses only the background result given to `publish_gm_validation`; while none is published or its key no longer matches the scenario (stale), element satellites are refused with "pending background PCK verification" and TLE satellites are unaffected; `clear_published_gm` withdraws it. `mission_snapshot()` and `scenario.info` both take GM from `current_gm`; `verified_gm` and `refresh_gm_bindings` are removed.
+- ui-egui: `GmValidationCache::update` takes `&mut Engine`, publishes an accepted background result to the engine and withdraws it when the cache clears, is re-verified or its key changes. The app enables the published policy before it starts the control channel, and `StkApp::new` enables it too, so the canvas, panels and an in-process control channel share one snapshot and the UI thread no longer reads PCK files.
+- New DEBUG trace `engine::gm_snapshot`: binding count in; the source class (synchronous/published/pending/stale) and the number of verified bindings out. No paths, object names or GM values.
+
+### Migration
+
+- The text of `gmBindings[].status` in `scenario.info` changes: verified is "content matched; user-supplied source; revalidated before use" (without the "last check: " prefix); a failure is "unverified: <reason>" (was "last check: <reason>"); inside the GUI process before background verification finishes it is "pending background PCK verification". Scripts that match the prefix need updating.
+- Inside the GUI app process (including its control channel), state, access and report commands for element satellites return the pending error until background PCK verification completes; the headless CLI and MCP are unchanged. Project files and numerical results are unchanged.
+
+### Validation
+
+- 2 new engine tests: in the default synchronous session an element satellite's state and orbit report succeed and the status is matched; with the published policy and nothing published, the element state and report are refused as pending, TLE state and access work, and the status is pending; after publishing, the state matches the synchronous result within 1e-9 km and still resolves after the PCK file is deleted, while a synchronous session fails; a scenario edit makes the result stale and refused again, republishing restores it and withdrawing refuses it; the trace records synchronous/pending/published/stale with verified counts 1/0/1/0 in order, without paths, names or GM values.
+- 1 new ui-egui test: after `StkApp::new` the element state and report commands are refused as pending while TLE works; once the real background verification completes, the command result matches synchronous verification within 1e-9 km and the report is generated; re-verifying (the next update after `invalidate`) withdraws the result. The existing binding-status assertions still pass with the new text.
+- Mutation check (10 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): falling back to synchronous verification when nothing is published; ignoring the stale key check; publish doing nothing; withdraw doing nothing; the trace classes swapped; the verified count inverted; the status always matched; the GUI never enabling the published policy; the GUI not publishing an accepted result; a key change not withdrawing it.
+- engine (176 tests, 5 ignored), ui-egui (109 tests, 1 ignored), CLI (44), automation (23 control-channel tests), render and app tests pass; the first full CI run found clippy `type_complexity` on the return type of `current_gm`, fixed with a type alias; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- A published result goes stale only by the scenario key: if a PCK file changes after verification while the scenario does not, the GUI keeps using the verified values until it is re-verified in the kernels panel. This matches the canvas's earlier behaviour.
+- The app enabling the policy before it starts the control channel is not covered by a test: it is in the binary's `main`; `StkApp::new` enabling it is tested.
+- The WASM GUI has no background verification, so element satellites stay refused there (as before).
+- Audit-confirmed P1b items left for later: `object.state` answering SPK satellites unlike the other entries (a common policy needs an owner decision); inconsistent unverified-SPK policy (owner decision); each screenshot/export entry assembling its own scene inputs; a coverage-window test for a multi-edge natural-satellite chain.
+- Analytic bodies under a kernel parent stay hidden and whether zero EOP should be refused both need owner decisions; `body.set` still accepts 3 of the 32 bodies.
+
 ## [0.1.85] - 2026-12-14
 
 ### Changes

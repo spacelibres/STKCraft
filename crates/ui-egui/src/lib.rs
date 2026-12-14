@@ -1036,6 +1036,12 @@ pub struct StkApp {
 
 impl StkApp {
     pub fn new(engine: Arc<Mutex<Engine>>) -> Self {
+        // The GUI verifies PCK GM in the background and publishes it to the engine, so views,
+        // panels and an in-process control channel share one GM snapshot and the UI thread never
+        // reads PCK files.
+        if let Ok(mut guard) = engine.lock() {
+            guard.enable_published_gm();
+        }
         let mut app = Self {
             engine,
             playing: false,
@@ -1639,8 +1645,8 @@ impl StkApp {
             }
         }
         self.refresh_kernels_if_changed();
-        if let Ok(engine) = self.engine.lock() {
-            self.gm_validation.update(&engine, ui.ctx());
+        if let Ok(mut engine) = self.engine.lock() {
+            self.gm_validation.update(&mut engine, ui.ctx());
         }
         self.refresh_spice_positions();
         if let Some(id) = self.pending_body_focus.clone() {

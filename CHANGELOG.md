@@ -4,6 +4,35 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.86] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（显式来源、无静默回退）：界面的画布、侧栏与 PNG 导出使用后台校验的 GM 快照，校验完成前拒绝轨道根数卫星；访问与报告面板却经 `access.compute`、`report.generate`、`report.chart` 调用 `Engine::mission_snapshot()`，在界面线程上同步重读每个绑定的 PCK。因此画布说“不可用”时访问面板可能已给出窗口，PCK 文件变化后画布继续绘制而访问失败。`Engine::verified_gm` 是第三份 GM 视图，只在加载、绑定、撤销与重做时更新，`scenario.info` 据此报告绑定状态，可能与实际求解不一致。
+- engine：新的 `GmSnapshotPolicy`（默认 `Synchronous`，或 `Published`）与唯一的解析入口 `current_gm`。无界面会话（CLI、MCP、无界面截图）仍每次同步校验。界面会话经 `enable_published_gm` 切换后只用 `publish_gm_validation` 发布的后台结果；尚未发布或其键与当前场景不一致（过期）时，轨道根数卫星以 “pending background PCK verification” 拒绝，TLE 卫星不受影响；`clear_published_gm` 撤回结果。`mission_snapshot()` 与 `scenario.info` 都取自 `current_gm`；删除 `verified_gm` 与 `refresh_gm_bindings`。
+- ui-egui：`GmValidationCache::update` 改为取 `&mut Engine`，接受后台结果时发布给引擎，缓存清空、重新校验或键变化时撤回。应用在启动控制通道之前启用发布策略，`StkApp::new` 也会启用，因此画布、面板与界面进程内的控制通道共用同一快照，界面线程不再读取 PCK 文件。
+- 新增 DEBUG 跟踪 `engine::gm_snapshot`：输入绑定数；输出来源类别（synchronous/published/pending/stale）与已校验绑定数。不记录路径、对象名或 GM 数值。
+
+### Migration
+
+- `scenario.info` 的 `gmBindings[].status` 文本改变：已校验为 “content matched; user-supplied source; revalidated before use”（去掉前缀 “last check: ”）；失败为 “unverified: <原因>”（原为 “last check: <原因>”）；界面进程中后台校验未完成时为 “pending background PCK verification”。按前缀匹配的脚本需要更新。
+- 在界面应用进程内（含其控制通道），轨道根数卫星的状态、访问与报告命令在后台 PCK 校验完成前返回 pending 错误；无界面 CLI、MCP 不变。项目文件与数值结果不变。
+
+### Validation
+
+- 新增 2 项 engine 测试：默认同步会话中根数卫星的状态与轨道报告成功、状态为 matched；启用发布策略但未发布时，根数卫星的状态与报告以 pending 拒绝，TLE 状态与访问照常，状态为 pending；发布后状态与同步结果相差小于 1e-9 km，删除 PCK 文件后仍可求解，而同步会话失败；场景编辑使结果过期并再次拒绝，重新发布后恢复，撤回后拒绝；跟踪依次记录 synchronous/pending/published/stale 与已校验数 1/0/1/0，不含路径、名称或 GM 数值。
+- 新增 1 项 ui-egui 测试：`StkApp::new` 之后根数卫星的状态与报告命令以 pending 拒绝，TLE 照常；真实后台校验完成后命令结果与同步校验相差小于 1e-9 km，报告可生成；重新校验（`invalidate` 后的下一次更新）撤回结果。原有绑定状态断言按新文本仍通过。
+- 变异检查（10 项，均使测试失败；恢复后通过，源码无残留）：未发布时回退到同步校验；忽略过期键检查；发布无效；撤回无效；跟踪类别对调；已校验计数取反；状态总是 matched；界面不启用发布策略；界面接受结果时不发布；键变化时不撤回。
+- engine（176 项，5 项忽略）、ui-egui（109 项，1 项忽略）、CLI（44 项）、automation（控制通道 23 项）、render 与应用测试通过；首次完整 CI 发现 `current_gm` 的返回类型触发 clippy `type_complexity`，改用类型别名后无告警；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 发布的结果只按场景键判定是否过期；校验之后 PCK 文件被改动而场景未变时，界面继续使用已校验的数值，直到在内核面板重新校验。这与画布原有行为一致。
+- 应用在启动控制通道前启用发布策略这一点没有测试：它在可执行文件的 `main` 中；`StkApp::new` 启用策略有测试覆盖。
+- WASM 界面没有后台校验，根数卫星在界面中仍被拒绝（原有行为）。
+- 审计确认、留待后续的 P1b 项：`object.state` 对 SPK 卫星与其他入口不一致（统一策略需要用户决定）；未校验 SPK 的策略不统一（需要用户决定）；各截图/导出入口各自组装场景输入；多段自然卫星链覆盖窗口的测试。
+- 内核父天体下的解析天体仍被隐藏、零 EOP 是否改为拒绝，均需要用户决定；`body.set` 仍只接受 32 个天体中的 3 个。
+
 ## [0.1.85] - 2026-12-14
 
 ### Changes

@@ -31,7 +31,6 @@ pub(crate) fn cmd_kernel_bind_gm(engine: &mut Engine, params: &Value) -> Result<
     };
     binding.validate()?;
     engine.require_scenario_mut()?.set_gm_binding(binding.clone())?;
-    engine.verified_gm.insert(id, (binding.clone(), Ok(gm)));
     Ok(
         json!({"body":id,"variable":binding.variable,"path":binding.path,"sha256":binding.sha256,"gm":gm,"gmBits":binding.gm_bits,"unit":"km**3/s**2","sourceKind":"user-supplied","dynamicalConvention":convention,"integrity":"content-matched"}),
     )

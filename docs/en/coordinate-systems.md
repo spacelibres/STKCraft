@@ -97,6 +97,12 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - The orbit report (`report.generate kind=orbit`) fills its `parent_state_source` column on the report's own sample
   grid (`orbit_sample_minutes`, 11 times) and asks the mission snapshot's `orbit_host_source` for the host-state
   source; if the rows and the grid differ in length the command fails instead of shifting the column.
+- Each session has one GM snapshot source (`engine::gm_snapshot`). Headless sessions (CLI, MCP, the headless
+  screenshot) verify the bound PCKs synchronously for each operation. The GUI app verifies them once in the background
+  and publishes the result to the engine: the canvas, sidebar, PNG export, access and report panels and an in-process
+  control channel all use only that result. While it is not published or no longer matches the scenario, element
+  satellites are refused with "pending background PCK verification"; TLE satellites are unaffected, and the UI thread
+  never reads PCK files. `scenario.info` reports binding status from the same source.
 - The GUI scene PNG export (Orbit2d, 3D and map views) uses the same background-verified GM mission snapshot as the
   interactive view. Element satellites are exported only when that snapshot matches the current scenario and every
   element satellite, and every sensor on one, resolves from it. With no snapshot, a stale one or an unresolvable

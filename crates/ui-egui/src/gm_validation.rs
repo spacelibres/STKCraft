@@ -56,7 +56,7 @@ mod tests {
         };
         cache.invalidate();
         sender.send(task.validate()).unwrap();
-        cache.update(&engine, &egui::Context::default());
+        cache.update(&mut engine, &egui::Context::default());
         assert!(cache.snapshot().is_none(), "the pre-refresh result must not be published");
     }
 
@@ -150,13 +150,14 @@ impl GmValidationCache {
         self.request_generation = self.request_generation.saturating_add(1);
     }
 
-    pub fn update(&mut self, engine: &Engine, ctx: &egui::Context) {
+    pub fn update(&mut self, engine: &mut Engine, ctx: &egui::Context) {
         if !engine.scenario.as_ref().is_some_and(|scenario| {
             !scenario.gm_bindings.is_empty()
                 && scenario.satellites.iter().any(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_)))
         }) {
             self.key = None;
             self.ready = None;
+            engine.clear_published_gm();
             return;
         }
         let task = match engine.prepare_gm_validation() {
@@ -164,6 +165,7 @@ impl GmValidationCache {
             Err(_) => {
                 self.key = None;
                 self.ready = None;
+                engine.clear_published_gm();
                 return;
             }
         };
@@ -173,9 +175,11 @@ impl GmValidationCache {
             self.key = Some(key.clone());
             self.ready = None;
             self.status = None;
+            engine.clear_published_gm();
         }
         if self.request_generation == u64::MAX {
             self.ready = None;
+            engine.clear_published_gm();
             self.status = Some("PCK verification request counter exhausted".into());
             return;
         }
@@ -190,7 +194,10 @@ impl GmValidationCache {
                             && self.request_generation != u64::MAX;
                         self.worker = None;
                         if matches {
-                            self.ready = Some(Arc::new(value));
+                            // Every consumer in this process uses this one verification.
+                            let ready = Arc::new(value);
+                            engine.publish_gm_validation(Arc::clone(&ready));
+                            self.ready = Some(ready);
                             self.status = None;
                         }
                     }
