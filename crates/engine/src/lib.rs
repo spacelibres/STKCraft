@@ -1178,6 +1178,17 @@ fn frame_name(frame: Frame) -> &'static str {
     frame.as_str()
 }
 
+/// EOP policy behind an Earth-rotation result: `provided` when the scenario has EOP, `zero_default`
+/// when UT1-UTC = 0 and no polar motion are used because none was set. Replies carry it as
+/// `eopSource` so the default is never silent. DEBUG contract `engine::eop_source`: whether EOP is
+/// set in; the class out. EOP values, object names and paths are never recorded.
+pub(crate) fn eop_source(scenario: &stkcraft_scenario::Scenario) -> &'static str {
+    let has_eop = scenario.eop.is_some();
+    let source = if has_eop { "provided" } else { "zero_default" };
+    stkcraft_trace::function_result("engine::eop_source", || json!({"input": {"has_eop": has_eop}, "output": {"source": source}}));
+    source
+}
+
 fn eop_json(eop: Option<Eop>) -> Value {
     match eop {
         Some(eop) => json!({"ut1MinusUtcS": eop.ut1_minus_utc_s, "xpArcsec": eop.xp_arcsec, "ypArcsec": eop.yp_arcsec}),
@@ -2702,3 +2713,7 @@ mod owner_required_tests;
 #[cfg(test)]
 #[path = "unit_tests/interactive_orbit_tests.rs"]
 mod interactive_orbit_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/eop_source_tests.rs"]
+mod eop_source_tests;

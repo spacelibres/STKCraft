@@ -197,6 +197,7 @@ pub(crate) fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result
         "rows": report.rows,
         "count": report.rows.len(),
         "content": content,
+        "eopSource": eop_source(engine.require_scenario()?),
     });
     if let Some(binding) = gm_source {
         result["gmSource"] = json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"gm":binding.validate()?,"unit":"km**3/s**2","sourceKind":"user-supplied","dynamicalConvention":binding.dynamical_convention,"integrity":"content-matched"});
@@ -240,5 +241,6 @@ pub(crate) fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Va
         "height": height,
         "title": report.title,
         "count": report.rows.len(),
+        "eopSource": eop_source(scenario),
     }))
 }

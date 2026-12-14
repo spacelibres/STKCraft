@@ -44,6 +44,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   `sun`; without kernel bodies nothing is labelled. A failed Sun direction transform keeps its error text. The DEBUG
   trace `render::map_sun` records the Sun source class, whether the terminator was drawn and the EOP class (provided or
   zero default).
+- Without EOP, Earth-rotation results (Earth-fixed frames, ground objects in any frame, element satellites in geocentric
+  frames) use a zero EOP. State, subpoint, access and report replies name the policy in `eopSource`
+  (`provided`/`zero_default`), given by one helper `engine::eop_source` that records the class in DEBUG.
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

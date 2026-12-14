@@ -4,6 +4,30 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.85] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（显式来源、无静默回退）：未设置 EOP 时，地球自转相关计算（场景 `scenario` 的地固状态与地面对象、引擎的 body-fixed 与根数卫星地心坐标系、2D 地图）按 UT1-UTC = 0、无极移进行。界面状态栏会提示，但状态、访问与报告的结果本身不说明，脚本无法判断数值是否用了真实 EOP。
+- 新的 `engine::eop_source` 统一给出 EOP 策略：已设置为 `provided`，否则为 `zero_default`。`satellite.state`、`object.state`（含 SPK 分支）、`object.subpoint`、`access.compute`、`report.generate` 与 `report.chart` 的回复新增 `eopSource`。计算、拒绝条件、项目文件与 `scenario.info` 不变。
+- 新增 DEBUG 跟踪 `engine::eop_source`：只记录是否设置 EOP 与类别，不记录 EOP 数值、对象名或路径。
+
+### Migration
+
+- 仅回复新增字段 `eopSource`；其他字段与错误码不变。
+
+### Validation
+
+- 新增 2 项 engine 测试：样例场景未设置 EOP 时六个回复都为 `zero_default`，`eop.set` 后都为 `provided`；地面站的 ICRF 位置与 ISS 的 ECEF 位置随 EOP 变化超过 1 m，说明该字段标明的策略确实影响结果；跟踪按顺序记录未设置/已设置及对应类别，不含 EOP 数值或名称。原有 SPK 状态测试补充检查 SPK 分支的 `eopSource`。
+- 变异检查（9 项，均使测试失败；恢复后通过，源码无残留）：类别对调；跟踪记录错误的是否设置；`satellite.state`、`object.state` 的 SPK 分支与任务分支、`object.subpoint`、`access.compute`、`report.generate`、`report.chart` 各自丢掉 `eopSource`。
+- engine（174 项，5 项忽略）、CLI（44 项）、automation（控制通道 23 项）、render、ui-egui 与应用测试通过；`cargo clippy -p stkcraft-engine --all-targets -D warnings` 无告警；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 零 EOP 仍是默认策略；改为拒绝需要用户决定。2D 地图、3D 场景与 PNG 导出仍只在界面状态栏显示 EOP 状态。`propagate.track` 的回复是数组，加字段会改变回复结构，暂未加入。
+- 审计确认、留待后续的 P1b 项：`object.state` 对 SPK 卫星与其他入口不一致（统一策略需要用户决定）；界面访问/报告面板与画布使用不同的 GM 快照，`Engine::verified_gm` 是第三份 GM 视图；未校验 SPK 的策略不统一；各截图/导出入口各自组装场景输入；多段自然卫星链覆盖窗口的测试。
+- 内核父天体下的解析天体仍被隐藏（需要用户决定策略）；`body.set` 仍只接受 32 个天体中的 3 个。
+
 ## [0.1.84] - 2026-12-14
 
 ### Changes

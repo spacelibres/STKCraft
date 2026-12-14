@@ -74,5 +74,6 @@ pub(crate) fn cmd_access_compute(engine: &mut Engine, params: &Value) -> Result<
         "toleranceSeconds": tolerance_s,
         "count": windows.len(),
         "windows": windows,
+        "eopSource": eop_source(scenario),
     }))
 }

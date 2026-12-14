@@ -166,6 +166,8 @@ V0.1.0 的控制通道**强制会话 token**，没有"无鉴权模式"。
 
 **参数类型。** 时间参数接受 ISO 8601 字符串、UTCG 字符串、Unix 秒或 `{"tai": <秒>}`；角度参数单位由字段名后缀决定（`...Deg` 为度，`...Rad` 为弧度）；距离参数一律 km，除字段名带 `Meters`。同一参数多种写法时按最具体的一种校验，冲突回 `invalid_params`。
 
+**EOP 来源。** `satellite.state`、`object.state`、`object.subpoint`、`access.compute`、`report.generate` 与 `report.chart` 的回复带有 `eopSource`：`provided` 表示场景已用 `eop.set` 设置 EOP；`zero_default` 表示地球自转相关结果按 UT1-UTC = 0、无极移计算（精度未验证）。`propagate.track` 的回复是数组，暂不带该字段。
+
 ### standards.* 与 ai.* 方法契约
 
 这两组方法在 apiVersion 2 引入；standards.import 与 standards.search 只读本地资料库，ai.* 默认关闭、必须同意、只返回建议。

@@ -985,6 +985,7 @@ fn spacecraft_spk_state_uses_one_kernel_graph_and_shared_tdb_epoch() {
     let rate = engine.kernel_time_model().unwrap().model.rate_from_epoch(tai).unwrap();
     assert!((global["vx"].as_f64().unwrap() - expected.velocity_km_s.x * rate).abs() < 1e-12);
     assert_eq!(global["velocityTimeScale"], "TAI");
+    assert_eq!(global["eopSource"], "zero_default", "the SPK branch names the EOP policy too");
     assert!((global["relativeXKm"].as_f64().unwrap() - relative.position_km.x).abs() < 1e-6);
     let host_expected = set.state_between(499, 399, et).unwrap().position_km;
     let native = engine.execute("kernel.state", &json!({"target":-42,"center":399,"et":et})).unwrap();

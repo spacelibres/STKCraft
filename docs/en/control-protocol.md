@@ -195,6 +195,8 @@ angle units follow the field-name suffix (`...Deg` degrees, `...Rad` radians); d
 field name contains `Meters`. When one parameter has several forms, the most specific one is validated and conflicts
 return `invalid_params`.
 
+**EOP source.** Replies of `satellite.state`, `object.state`, `object.subpoint`, `access.compute`, `report.generate` and `report.chart` carry `eopSource`: `provided` means the scenario has EOP set with `eop.set`; `zero_default` means Earth-rotation results use UT1-UTC = 0 and no polar motion (accuracy unverified). The `propagate.track` reply is an array and does not carry the field yet.
+
 ### standards.* and ai.* method contract
 
 These two groups were introduced in apiVersion 2; standards.import and standards.search are read-only over the local

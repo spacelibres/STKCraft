@@ -34,6 +34,8 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - 2D 地图的晨昏线太阳与 3D 视图采用相同的解析标注规则：场景输入中有内核天体而太阳不在其中（也不是“内核描述但无链”）时，
   太阳来自解析星历，地图在界面与 PNG 导出中标注“解析星历（精度未验证）”，`Scene::analytic_bodies` 列出 `sun`；没有内核天体时不标注。
   太阳方向的坐标转换失败时保留错误原因。DEBUG 跟踪 `render::map_sun` 记录太阳来源类别、是否画出晨昏线与 EOP 类别（提供/零默认）。
+- 未设置 EOP 时，地球自转相关结果（地固坐标系、地面对象的任意坐标系、根数卫星的地心坐标系）按零 EOP 计算。状态、星下点、访问
+  与报告的回复用 `eopSource`（`provided`/`zero_default`）标明所用策略，由 `engine::eop_source` 统一给出并在 DEBUG 中记录类别。
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

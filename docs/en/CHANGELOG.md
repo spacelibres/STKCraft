@@ -4,6 +4,30 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.85] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (explicit sources, no silent fallback): without EOP, Earth-rotation calculations (Earth-fixed states and ground objects in `scenario`, the engine's body-fixed and geocentric element states, the 2D map) use UT1-UTC = 0 and no polar motion. The GUI status line says so, but state, access and report results did not, so a script could not tell whether the numbers used real EOP.
+- The new `engine::eop_source` gives the EOP policy in one place: `provided` when EOP is set, `zero_default` otherwise. Replies of `satellite.state`, `object.state` (including the SPK branch), `object.subpoint`, `access.compute`, `report.generate` and `report.chart` gain `eopSource`. Calculations, refusals, project files and `scenario.info` are unchanged.
+- New DEBUG trace `engine::eop_source`: records only whether EOP is set and the class, never EOP values, object names or paths.
+
+### Migration
+
+- Replies gain the field `eopSource` only; other fields and error codes are unchanged.
+
+### Validation
+
+- 2 new engine tests: in the sample scenario without EOP all six replies say `zero_default`, and after `eop.set` all say `provided`; a ground station's ICRF position and the ISS's ECEF position move by more than 1 m between the two, so the policy the field names really affects the results; the trace records unset/set and the matching class in order, without EOP values or names. The existing SPK state test also checks `eopSource` on the SPK branch.
+- Mutation check (9 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the classes swapped; the trace recording the wrong set/unset input; `eopSource` dropped from `satellite.state`, the SPK and mission branches of `object.state`, `object.subpoint`, `access.compute`, `report.generate` and `report.chart` in turn.
+- engine (174 tests, 5 ignored), CLI (44), automation (23 control-channel tests), render, ui-egui and app tests pass; `cargo clippy -p stkcraft-engine --all-targets -D warnings` is clean; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Zero EOP stays the default policy; refusing instead needs an owner decision. The 2D map, 3D scenes and PNG exports still show the EOP state only in the GUI status line. The `propagate.track` reply is an array, so adding the field would change its shape; it is left out for now.
+- Audit-confirmed P1b items left for later: `object.state` answering SPK satellites unlike the other entries (a common policy needs an owner decision); the GUI access/report panels using a different GM snapshot than the canvas, with `Engine::verified_gm` as a third GM view; inconsistent unverified-SPK policy; each screenshot/export entry assembling its own scene inputs; a coverage-window test for a multi-edge natural-satellite chain.
+- Analytic bodies under a kernel parent stay hidden (needs an owner policy decision); `body.set` still accepts 3 of the 32 bodies.
+
 ## [0.1.84] - 2026-12-14
 
 ### Changes

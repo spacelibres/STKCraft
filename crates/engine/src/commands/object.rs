@@ -287,6 +287,7 @@ pub(crate) fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result
         "unit": unit.symbol(),
         "velocityUnit": format!("{}/s", unit.symbol()),
         "velocityTimeScale": "TAI",
+        "eopSource": eop_source(scenario),
     }))
 }
 
@@ -500,7 +501,7 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
             "relativeFrame":"icrf",
             "parentSource":"kernel", "source":"kernel", "kernels":sources,
             "unit":unit.symbol(), "velocityUnit":format!("{}/s",unit.symbol()), "velocityTimeScale":"TAI",
-            "coordinateConvention":"unverified",
+            "coordinateConvention":"unverified", "eopSource":eop_source(scenario),
             "timeConversionModel":"NAIF LSK ET/TDB approximation; physical accuracy unverified",
             "timeKernel":{"sha256":time_source.sha256,"loadOrigin":time_source.load_origin}
         }));
@@ -524,6 +525,7 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
         "unit": unit.symbol(),
         "velocityUnit": format!("{}/s", unit.symbol()),
         "velocityTimeScale": "TAI",
+        "eopSource": eop_source(scenario),
     });
     state_provenance(engine, &mission, element_owner, state.parent_body, tai, &mut result)?;
     Ok(result)
@@ -604,7 +606,8 @@ fn cmd_object_subpoint_untraced(engine: &mut Engine, params: &Value) -> Result<V
         }
     };
     let datum = if owner == BodyId::Earth { "WGS84" } else { "reference ellipsoid" };
-    Ok(json!({"name": name, "minutes": minutes, "body": body_slug(owner), "datum": datum, "latDeg": lat_deg, "lonDeg": lon_deg, "altKm": alt_km}))
+    Ok(json!({"name": name, "minutes": minutes, "body": body_slug(owner), "datum": datum, "latDeg": lat_deg, "lonDeg": lon_deg, "altKm": alt_km,
+        "eopSource": eop_source(scenario)}))
 }
 
 pub(crate) fn cmd_propagator_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
