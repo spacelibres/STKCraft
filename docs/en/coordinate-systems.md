@@ -38,6 +38,12 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   export labels (`WorldSnapshot::analytic_body_ids`). Trajectories are sampled with the engine lock released, so
   `ensure_screenshot_inputs_unchanged` compares the epoch, kernel generation and scene revision before and after and
   refuses on any change.
+- The 2D map applies the 3D analytic-label rule to its terminator Sun: when the scene inputs hold kernel bodies but not
+  the Sun (and the Sun is not kernel-described without a chain), the Sun comes from the analytic ephemeris, so the map
+  labels it "analytic ephemeris (accuracy unverified)" on screen and in PNG exports and `Scene::analytic_bodies` lists
+  `sun`; without kernel bodies nothing is labelled. A failed Sun direction transform keeps its error text. The DEBUG
+  trace `render::map_sun` records the Sun source class, whether the terminator was drawn and the EOP class (provided or
+  zero default).
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

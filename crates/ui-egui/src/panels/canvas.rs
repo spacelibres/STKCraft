@@ -275,6 +275,24 @@ impl StkApp {
         );
     }
 
+    /// Options of the interactive 2D map: the same SPICE scene inputs as `world_for_view`, so the
+    /// map applies the same analytic-label rule to its terminator Sun, and orbit data from
+    /// `orbit_scene_inputs`.
+    pub(crate) fn map_scene_options(&self, engine: &Engine, mission: Option<&stkcraft_engine::MissionSnapshot<'_>>) -> SceneOptions {
+        let (orbit_periods_minutes, orbit_gm_sources) = orbit_scene_inputs(engine, mission);
+        SceneOptions {
+            selected: self.selected.clone(),
+            label_avoidance: true,
+            map_body: Some(self.central_body.body_id().to_string()),
+            body_positions: self.spice_positions.clone(),
+            kernel_unavailable_bodies: self.spice_kernel_unavailable.clone(),
+            epoch_et: self.spice_et,
+            orbit_periods_minutes,
+            orbit_gm_sources,
+            ..SceneOptions::default()
+        }
+    }
+
     pub(crate) fn world_for_view(&self, engine: &Engine) -> Result<WorldSnapshot, universe::UniverseError> {
         let mission = self.gm_validation.mission(engine).snapshot();
         let (orbit_periods_minutes, orbit_gm_sources) = orbit_scene_inputs(engine, mission.as_ref());
@@ -562,15 +580,7 @@ impl StkApp {
         let height = rect.height().max(1.0) as u32;
         let overlay = self.access_overlay();
         let mission = self.gm_validation.mission(&engine).snapshot();
-        let (orbit_periods_minutes, orbit_gm_sources) = orbit_scene_inputs(&engine, mission.as_ref());
-        let options = SceneOptions {
-            selected: self.selected.clone(),
-            label_avoidance: true,
-            map_body: Some(self.central_body.body_id().to_string()),
-            orbit_periods_minutes,
-            orbit_gm_sources,
-            ..SceneOptions::default()
-        };
+        let options = self.map_scene_options(&engine, mission.as_ref());
         self.frame_selected = false;
         let resolve = |name: &str, frame, t| {
             if engine.scenario.is_some() {
@@ -700,7 +710,10 @@ impl StkApp {
                 painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
             }
         }
-        for (index, note) in scene.notes.iter().take(4).enumerate() {
+        // The same analytic label as the 3D view when the terminator's Sun is analytic beside kernel bodies.
+        let map_notes: Vec<String> =
+            analytic_scene_label(self.language, &scene.analytic_bodies).into_iter().chain(scene.notes.iter().cloned()).collect();
+        for (index, note) in map_notes.iter().take(4).enumerate() {
             painter.text(
                 rect.min + egui::vec2(8.0, 8.0 + index as f32 * 15.0),
                 Align2::LEFT_TOP,

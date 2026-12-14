@@ -31,6 +31,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   根数与 SPK 卫星按轨道来源类型排除，GM 来源为空。界面、导出与无界面截图都经 `orbit_scene_inputs`/`universe_scene_options`。
 - 控制通道 `ui.screenshot` 成功时回复 `analyticBodies`：与界面导出标注相同的解析天体目录 id（`WorldSnapshot::analytic_body_ids`）。
   采样轨迹时释放了引擎锁，前后的历元、内核代次与场景修订由 `ensure_screenshot_inputs_unchanged` 比较，任一变化即拒绝。
+- 2D 地图的晨昏线太阳与 3D 视图采用相同的解析标注规则：场景输入中有内核天体而太阳不在其中（也不是“内核描述但无链”）时，
+  太阳来自解析星历，地图在界面与 PNG 导出中标注“解析星历（精度未验证）”，`Scene::analytic_bodies` 列出 `sun`；没有内核天体时不标注。
+  太阳方向的坐标转换失败时保留错误原因。DEBUG 跟踪 `render::map_sun` 记录太阳来源类别、是否画出晨昏线与 EOP 类别（提供/零默认）。
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

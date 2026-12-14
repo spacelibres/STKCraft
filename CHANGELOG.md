@@ -4,6 +4,33 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.84] - 2026-12-14
+
+### Changes
+
+- 计划阶段 P1b（显式来源、无静默回退）：2D 地图的晨昏线用宿主解析给出的太阳位置，但 `mission_host_position` 丢弃了来源，地图也没有收到场景的内核天体输入。因此加载 SPK 后地球与月球来自内核、太阳来自解析星历时，3D/Orbit2d 视图及其导出会标注太阳，2D 地图却不标注。坐标转换失败时，错误原因还被吞掉，只显示笼统提示。
+- render：`Scene` 新增 `analytic_bodies`（与 `WorldSnapshot::analytic_body_ids` 含义相同）。`build_map_with_options` 按场景输入判定太阳来源（`map_sun_source`：kernel / kernel_unavailable / analytic / analytic_only），与 3D 规则及引擎宿主解析的覆盖规则一致；画出晨昏线且来源为 analytic 时列出 `sun`。太阳方向转换失败时，提示保留错误文本。
+- ui-egui：交互地图的场景选项由新的 `map_scene_options` 提供，带上与 3D 视图相同的 SPICE 天体位置、内核不可用列表与 ET；地图提示前加上已有的本地化“解析星历（精度未验证）”标注。地图 PNG 导出同样加注，导出跟踪的 `analytic_bodies` 改为地图自己的列表，不再沿用 3D 世界的列表。没有新增界面文本。
+- 新增 DEBUG 跟踪 `render::map_sun`：场景 TAI 历元；太阳来源类别、太阳状态是否可用、是否画出晨昏线、EOP 类别（provided/zero_default）。不记录对象名、路径或错误文本。记录 EOP 类别使零 EOP 回退在 DEBUG 中可见，面向用户的标注仍待后续。
+
+### Migration
+
+- 无。render 的 `Scene` 新增一个字段；命令、协议与项目文件不变。
+
+### Validation
+
+- 新增 1 项 render 测试：内核地球与月球旁的太阳被列出；太阳为内核天体或没有内核天体时不列出；太阳为“内核描述但无链”且宿主解析失败时不画晨昏线、不列出，并给出“Sun state unavailable”；跟踪记录四种来源类别、晨昏线是否画出与 EOP 类别，不含名称或错误文本。
+- 新增 1 项 engine 测试（独立验证判定前提）：只加载地月质心、地球与月球 SPK 时，场景位置不含太阳，宿主解析对太阳报 analytic（约 1 au）；再加载太阳—太阳系质心边后，场景与宿主解析都给出内核太阳，并与手工求和再加帧偏差旋转的结果一致。
+- 新增 1 项 ui-egui 测试：合成 SPK（地月质心、地球、月球）下，交互地图选项带上与 `scene_states` 相同的位置、不可用列表与 ET；地图 PNG 导出成功，跟踪 `analytic_bodies` 为 `["sun"]`；没有内核时为空；跟踪不含路径或名称。
+- 变异检查（7 项，均使测试失败；恢复后通过，源码无残留）：没有内核天体时也标注太阳；内核太阳被标注；“内核描述但无链”被当作解析；交互地图选项丢掉 SPICE 位置；地图导出沿用 3D 世界的列表；跟踪的 EOP 类别对调；太阳从不列出。
+- engine（172 项，5 项忽略）、render（80 项，5 项忽略）、ui-egui（108 项，1 项忽略）、automation、CLI 与应用测试通过；`cargo clippy -p stkcraft-render -p stkcraft-ui-egui -p stkcraft-engine --all-targets -D warnings` 无告警；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 太阳方向坐标转换失败时保留错误文本这一点没有测试：用公开输入无法构造转换失败。
+- 审计确认、留待后续的 P1b 项：缺少 EOP 时静默使用零 EOP（面向用户的标注）；`object.state` 对 SPK 卫星与其他入口不一致（统一策略需要用户决定）；界面访问/报告面板与画布使用不同的 GM 快照，`Engine::verified_gm` 是第三份 GM 视图；未校验 SPK 的策略不统一；各截图/导出入口各自组装场景输入；多段自然卫星链覆盖窗口的测试。
+- 内核父天体下的解析天体仍被隐藏（需要用户决定策略）；`body.set` 仍只接受 32 个天体中的 3 个。
+
 ## [0.1.83] - 2026-12-14
 
 ### Changes

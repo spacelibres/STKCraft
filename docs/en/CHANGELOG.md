@@ -4,6 +4,33 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.84] - 2026-12-14
+
+### Changes
+
+- Plan stage P1b (explicit sources, no silent fallback): the 2D map draws its day/night terminator from the Sun position given by the host resolver, but `mission_host_position` drops the source and the map received no kernel scene inputs. With SPKs that place Earth and the Moon but not the Sun, the 3D/Orbit2d views and their exports labelled the analytic Sun and the 2D map did not; a failed coordinate transform was also reduced to a generic note.
+- render: `Scene` gains `analytic_bodies` (the same meaning as `WorldSnapshot::analytic_body_ids`). `build_map_with_options` decides the Sun's source from the scene inputs (`map_sun_source`: kernel / kernel_unavailable / analytic / analytic_only), the same rule as 3D and as the engine host resolver's coverage rule, and lists `sun` when the terminator is drawn from an analytic Sun. A failed Sun direction transform keeps its error text in the note.
+- ui-egui: the interactive map's scene options come from the new `map_scene_options`, with the same SPICE body positions, kernel-unavailable list and ET as the 3D view, and the map notes start with the existing localized "analytic ephemeris (accuracy unverified)" label. The map PNG export adds the same label, and its trace's `analytic_bodies` is now the map's own list instead of the 3D world's. No new UI text.
+- New DEBUG trace `render::map_sun`: scenario TAI epoch in; the Sun source class, whether the Sun state resolved, whether the terminator was drawn and the EOP class (provided/zero_default) out. No object names, paths or error texts. Recording the EOP class makes the zero-EOP fallback visible in DEBUG; a user-facing label is still pending.
+
+### Migration
+
+- None. render's `Scene` gains a field; commands, the protocol and project files are unchanged.
+
+### Validation
+
+- 1 new render test: the Sun beside kernel Earth and Moon is listed; a kernel Sun or a scene without kernel bodies is not; a Sun that is kernel-described without a chain, with a failing host resolver, draws no terminator, is not listed and gives "Sun state unavailable"; the trace records the four source classes, whether the terminator was drawn and the EOP class, without names or error text.
+- 1 new engine test (an independent check of the rule's premise): with only the Earth-Moon barycentre, Earth and Moon SPKs, the scene positions have no Sun and the host resolver reports an analytic Sun about 1 au away; after loading a Sun-SSB edge, the scene and the resolver both give the kernel Sun, matching a sum by hand rotated with the frame bias.
+- 1 new ui-egui test: with synthetic SPKs (barycentre, Earth, Moon) the interactive map options carry the same positions, unavailable list and ET as `scene_states`; the map PNG export succeeds with trace `analytic_bodies` `["sun"]`, and an empty list without kernels; the trace holds no paths or names.
+- Mutation check (7 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): labelling the Sun without kernel bodies; labelling a kernel Sun; treating kernel-described-without-chain as analytic; the interactive map options dropping the SPICE positions; the map export keeping the 3D world list; the trace EOP classes swapped; never listing the Sun.
+- engine (172 tests, 5 ignored), render (80 tests, 5 ignored), ui-egui (108 tests, 1 ignored), automation, CLI and app tests pass; `cargo clippy -p stkcraft-render -p stkcraft-ui-egui -p stkcraft-engine --all-targets -D warnings` is clean; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Keeping the error text of a failed Sun direction transform is untested: the public inputs cannot make the transform fail.
+- Audit-confirmed P1b items left for later: a missing EOP silently treated as zero EOP (user-facing label); `object.state` answering SPK satellites unlike the other entries (a common policy needs an owner decision); the GUI access/report panels using a different GM snapshot than the canvas, with `Engine::verified_gm` as a third GM view; inconsistent unverified-SPK policy; each screenshot/export entry assembling its own scene inputs; a coverage-window test for a multi-edge natural-satellite chain.
+- Analytic bodies under a kernel parent stay hidden (needs an owner policy decision); `body.set` still accepts 3 of the 32 bodies.
+
 ## [0.1.83] - 2026-12-14
 
 ### Changes

@@ -381,6 +381,26 @@ pub struct Scene {
     pub notices: Vec<SceneNotice>,
     /// An external resource is being fetched and the view needs another frame.
     pub resource_pending: bool,
+    /// Catalog ids drawn from the analytic ephemeris beside kernel bodies, with the same meaning as
+    /// `WorldSnapshot::analytic_body_ids`; consumers label them. The 2D map lists its terminator Sun.
+    pub analytic_bodies: Vec<&'static str>,
+}
+
+/// Source class of the Sun a 2D map draws its terminator from, decided from the same engine scene
+/// inputs and by the same rule as `WorldSnapshot::analytic_body_ids`: `kernel` when an SPK chain
+/// places the Sun, `kernel_unavailable` when a loaded SPK describes it without a chain at this
+/// epoch (the host resolver refuses it), `analytic` beside other kernel bodies (to be labelled),
+/// and `analytic_only` when no kernel body is present (nothing to label).
+fn map_sun_source(options: &SceneOptions) -> &'static str {
+    if options.body_positions.contains_key("sun") {
+        "kernel"
+    } else if options.kernel_unavailable_bodies.contains("sun") {
+        "kernel_unavailable"
+    } else if options.body_positions.is_empty() {
+        "analytic_only"
+    } else {
+        "analytic"
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1086,17 +1106,44 @@ pub fn build_map_with_options(
         Err(error) => scene.notes.push(error.to_string()),
     }
     let tai = time_at(scenario, minutes).ok();
-    let sun_ecef = match hosts(BodyId::Sun, minutes) {
-        Ok(position) => tai
-            .and_then(|tai| {
-                stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &scenario_eop(scenario)).ok()
-            })
-            .and_then(|direction| direction.normalized()),
+    // DEBUG contract `render::map_sun`: scenario TAI epoch in; the Sun's source class, whether its
+    // state resolved, whether the terminator was drawn and the EOP class (provided or the zero
+    // default) out. No object names or paths are recorded.
+    let sun_source = map_sun_source(options);
+    let mut sun_failure_noted = false;
+    let sun_state = hosts(BodyId::Sun, minutes);
+    let sun_state_available = sun_state.is_ok();
+    let sun_ecef = match sun_state {
+        Ok(position) => match tai {
+            Some(tai) => {
+                match stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &scenario_eop(scenario)) {
+                    Ok(direction) => direction.normalized(),
+                    Err(error) => {
+                        // Keep the reason instead of the generic note below.
+                        scene.notes.push(format!("Sun direction unavailable on Earth map: {error}"));
+                        sun_failure_noted = true;
+                        None
+                    }
+                }
+            }
+            None => None,
+        },
         Err(error) => {
             scene.notes.push(format!("Sun state unavailable: {error}"));
             None
         }
     };
+    let terminator_drawn = sun_ecef.is_some();
+    if terminator_drawn && sun_source == "analytic" {
+        scene.analytic_bodies.push("sun");
+    }
+    stkcraft_trace::function_result("render::map_sun", || {
+        stkcraft_trace::json!({
+            "input": {"epoch_tai": tai.and_then(|tai| tai.parts().ok()), "time_scale": "TAI"},
+            "output": {"source": sun_source, "sun_state_available": sun_state_available, "terminator_drawn": terminator_drawn,
+                "eop": if scenario.eop.is_some() { "provided" } else { "zero_default" }},
+        })
+    });
     if let Some(sun) = sun_ecef {
         let mut points: Vec<(f32, f32)> = Vec::new();
         for lon_deg in (0..=360).step_by(2) {
@@ -1117,7 +1164,7 @@ pub fn build_map_with_options(
         if points.len() > 1 {
             scene.lines.push(Line { points, color: [96, 148, 96], width: 1.6 });
         }
-    } else {
+    } else if !sun_failure_noted {
         scene.notes.push("Sun direction unavailable on Earth map".into());
     }
     for lon_deg in (0..360).step_by(15) {
@@ -1874,5 +1921,75 @@ mod tests {
         assert_eq!(image.width(), 320);
         assert_eq!(image.height(), 200);
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod map_sun_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[derive(Default)]
+    struct MapTrace(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for MapTrace {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    const TERMINATOR: [u8; 3] = [96, 148, 96];
+
+    fn map(scenario: &Scenario, options: &SceneOptions, sun_fails: bool) -> Scene {
+        let hosts = |body: BodyId, t: f64| {
+            if sun_fails && body == BodyId::Sun {
+                return Err(stkcraft_scenario::ScenarioError::InvalidValue("no kernel chain".into()));
+            }
+            scenario.body_origin_icrf(body, t)
+        };
+        build_map_with_options(scenario, 0.0, 800, 400, options, &|name, frame, t| scenario.object_state(name, frame, t), &hosts)
+    }
+
+    fn terminator(scene: &Scene) -> bool {
+        scene.lines.iter().any(|line| line.color == TERMINATOR)
+    }
+
+    #[test]
+    fn map_labels_an_analytic_sun_only_beside_kernel_bodies() {
+        let mut scenario = Scenario::sample();
+        scenario.eop = None;
+        let kernel_earth_moon =
+            SceneOptions::new().with_body_position("earth", Vec3::ZERO).with_body_position("moon", Vec3::new(384_400.0, 0.0, 0.0));
+        let sink = std::sync::Arc::new(MapTrace::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let analytic = map(&scenario, &kernel_earth_moon, false);
+        let kernel = map(&scenario, &kernel_earth_moon.clone().with_body_position("sun", Vec3::new(1.5e8, 0.0, 0.0)), false);
+        scenario.eop = Some(Default::default());
+        let all_analytic = map(&scenario, &SceneOptions::new(), false);
+        let unavailable = map(&scenario, &kernel_earth_moon.clone().with_kernel_unavailable_body("sun"), true);
+        drop(guard);
+        assert!(terminator(&analytic) && terminator(&kernel) && terminator(&all_analytic), "terminator drawn from a resolved Sun");
+        assert_eq!(analytic.analytic_bodies, vec!["sun"], "analytic Sun beside kernel Earth and Moon is listed");
+        assert!(kernel.analytic_bodies.is_empty(), "a kernel Sun is not analytic");
+        assert!(all_analytic.analytic_bodies.is_empty(), "without kernel bodies nothing is labelled");
+        assert!(!terminator(&unavailable) && unavailable.analytic_bodies.is_empty());
+        assert!(unavailable.notes.iter().any(|note| note.contains("Sun state unavailable")), "{:?}", unavailable.notes);
+        let records: Vec<_> = sink.0.lock().unwrap().iter().filter(|record| record["function"] == "render::map_sun").cloned().collect();
+        assert_eq!(records.len(), 4, "{records:?}");
+        let sources: Vec<String> = records.iter().map(|record| record["output"]["source"].as_str().unwrap().to_string()).collect();
+        assert_eq!(sources, ["analytic", "kernel", "analytic_only", "kernel_unavailable"]);
+        let drawn: Vec<bool> = records.iter().map(|record| record["output"]["terminator_drawn"].as_bool().unwrap()).collect();
+        assert_eq!(drawn, [true, true, true, false]);
+        assert_eq!(records[3]["output"]["sun_state_available"], false);
+        assert_eq!(records[0]["output"]["eop"], "zero_default");
+        assert_eq!(records[2]["output"]["eop"], "provided");
+        assert_eq!(records[0]["input"]["time_scale"], "TAI");
+        for record in &records {
+            let text = record.to_string();
+            assert!(!text.contains("ISS") && !text.contains("GPS") && !text.contains("no kernel chain"), "name or error text in trace: {text}");
+        }
     }
 }

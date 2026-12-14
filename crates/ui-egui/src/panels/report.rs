@@ -164,8 +164,12 @@ impl StkApp {
             &|name, frame, t| export_state(engine, mission, name, frame, t),
             &|body, t| engine.mission_host_position(body, t),
         );
-        for (index, note) in scene.notes.iter().take(4).enumerate() {
-            scene.labels.push(stkcraft_render::Label { x: 8.0, y: 16.0 + index as f32 * 13.0, text: note.clone(), color: [235, 185, 95] });
+        // The map draws only its terminator Sun from the scene bodies; label it like the 3D views and
+        // report the map's own list, not the 3D world's.
+        *analytic = scene.analytic_bodies.clone();
+        let notes: Vec<String> = analytic_scene_label(self.language, analytic).into_iter().chain(scene.notes.iter().cloned()).take(4).collect();
+        for (index, note) in notes.into_iter().enumerate() {
+            scene.labels.push(stkcraft_render::Label { x: 8.0, y: 16.0 + index as f32 * 13.0, text: note, color: [235, 185, 95] });
         }
         match render_png(&scene, width, height, Path::new(path)) {
             Ok(()) => ("exported", format!("Exported {path} ({width}x{height})")),

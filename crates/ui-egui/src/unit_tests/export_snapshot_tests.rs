@@ -286,3 +286,103 @@ fn view_keeps_tle_tracks_and_adds_element_tracks_only_once_verified() {
     }
     std::fs::remove_file(pck).unwrap();
 }
+
+/// One SPK type 9 segment (two records on the line p + v * ET) of `target` about `center`, J2000.
+fn spk_edge(target: i32, center: i32, position: [f64; 3], velocity: [f64; 3]) -> Vec<u8> {
+    const SPAN: f64 = 1.0e9;
+    fn i32_at(bytes: &mut [u8], offset: usize, value: i32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    fn f64_at(bytes: &mut [u8], offset: usize, value: f64) {
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    let mut bytes = vec![0u8; 1024 * 9];
+    bytes[..8].copy_from_slice(b"DAF/SPK ");
+    i32_at(&mut bytes, 8, 2);
+    i32_at(&mut bytes, 12, 6);
+    i32_at(&mut bytes, 76, 2);
+    f64_at(&mut bytes, 1024, 0.0);
+    f64_at(&mut bytes, 1032, 0.0);
+    f64_at(&mut bytes, 1040, 1.0);
+    let summary = 1048;
+    f64_at(&mut bytes, summary, -SPAN);
+    f64_at(&mut bytes, summary + 8, SPAN);
+    for (offset, value) in [(16, target), (20, center), (24, 1), (28, 9), (32, 1025), (36, 1041)] {
+        i32_at(&mut bytes, summary + offset, value);
+    }
+    let data = 8192;
+    f64_at(&mut bytes, data, 0.0);
+    f64_at(&mut bytes, data + 8, 1.0);
+    f64_at(&mut bytes, data + 16, 2.0);
+    let mut word = data + 24;
+    for time in [-SPAN, SPAN] {
+        let at = |axis: usize| position[axis] + velocity[axis] * time;
+        for value in [time, at(0), at(1), at(2), velocity[0], velocity[1], velocity[2]] {
+            f64_at(&mut bytes, word, value);
+            word += 8;
+        }
+    }
+    bytes
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn map_export_and_view_label_an_analytic_sun_beside_kernel_bodies() {
+    let dir = std::env::temp_dir().join(format!("stkcraft-map-sun-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Default::default()).unwrap();
+    crate::time_fixture::load(&mut engine);
+    // Earth-Moon barycentre about the SSB, Earth and Moon about the barycentre; no SPK describes the Sun.
+    for (target, center, position, velocity) in [
+        (3, 0, [-26_543_210.0, 132_876_540.0, 57_612_300.0], [-29.71, -5.03, -2.18]),
+        (399, 3, [-4_671.2, 1_203.8, 520.6], [-0.0121, -0.0105, -0.0040]),
+        (301, 3, [379_560.4, -97_830.1, -42_310.7], [0.985, 0.851, 0.325]),
+    ] {
+        let bytes = spk_edge(target, center, position, velocity);
+        let path = dir.join(format!("edge_{target}_{center}.bsp"));
+        std::fs::write(&path, &bytes).unwrap();
+        engine.execute("kernel.load", &json!({"path": path, "sha256": format!("{:x}", sha2::Sha256::digest(&bytes))})).unwrap();
+    }
+    let states = engine.scene_states().unwrap();
+    assert!(states.body_positions.contains_key("moon") && !states.body_positions.contains_key("sun"));
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    app.language = Language::En;
+    app.view = View::Map;
+    // The interactive map takes the same SPICE scene inputs as the 3D view.
+    app.spice_positions = states.body_positions.clone();
+    app.spice_kernel_unavailable = states.kernel_unavailable.clone();
+    app.spice_et = states.epoch_et;
+    {
+        let guard = shared.lock().unwrap();
+        let options = app.map_scene_options(&guard, None);
+        assert_eq!(options.body_positions, states.body_positions);
+        assert_eq!(options.kernel_unavailable_bodies, states.kernel_unavailable);
+        assert_eq!(options.epoch_et, states.epoch_et);
+    }
+    let sink = Arc::new(TraceCapture::default());
+    let trace = stkcraft_trace::install(sink.clone());
+    let path = dir.join("map.png");
+    app.export_png_to(&path.to_string_lossy(), 320, 200);
+    let plain_shared = Arc::new(Mutex::new({
+        let mut plain = Engine::new();
+        plain.execute("scenario.sample", &Default::default()).unwrap();
+        plain
+    }));
+    let mut plain = StkApp::new(Arc::clone(&plain_shared));
+    plain.language = Language::En;
+    plain.view = View::Map;
+    plain.export_png_to(&dir.join("plain.png").to_string_lossy(), 320, 200);
+    drop(trace);
+    assert!(app.status.starts_with("Exported"), "{}", app.status);
+    assert!(plain.status.starts_with("Exported"), "{}", plain.status);
+    assert!(path.exists());
+    let records = export_records(&sink);
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert_eq!(records[0]["input"]["view"], View::Map.trace_name());
+    assert_eq!(records[0]["output"]["analytic_bodies"], json!(["sun"]), "the map lists its own analytic Sun, not the 3D world's bodies");
+    assert_eq!(records[1]["output"]["analytic_bodies"], json!([]), "without kernel bodies nothing is labelled");
+    assert_private(&sink, &dir.display().to_string());
+    std::fs::remove_dir_all(dir).unwrap();
+}

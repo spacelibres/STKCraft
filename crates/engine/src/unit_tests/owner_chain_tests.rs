@@ -35,6 +35,7 @@ const SATURN_BARY_SSB: Edge =
 const TITAN_SATURN_BARY: Edge = Edge { target: 606, center: 6, position: [1_021_340.0, -403_120.0, 187_650.0], velocity: [1.92, 4.87, -1.31] };
 const SATURN_SATURN_BARY: Edge = Edge { target: 699, center: 6, position: [312.5, -204.75, 98.25], velocity: [0.0042, 0.0031, -0.0007] };
 const LUNAR_PROBE: Edge = Edge { target: -42, center: 301, position: [1_812.25, -304.5, 207.75], velocity: [0.112, 1.594, -0.207] };
+const SUN_SSB: Edge = Edge { target: 10, center: 0, position: [612_345.0, -401_250.0, -170_820.0], velocity: [0.0123, 0.0045, -0.0021] };
 const TITAN_PROBE: Edge = Edge { target: -43, center: 606, position: [-3_412.5, 2_105.25, -980.0], velocity: [-0.93, -1.42, 0.37] };
 
 fn add(a: V3, b: V3) -> V3 {
@@ -365,4 +366,27 @@ fn moon_owned_elements_and_surface_objects_on_a_kernel_moon_stay_refused() {
     assert!(setup.engine.execute("object.state", &json!({"name":"MOON-BASE", "frame":"icrf"})).is_err());
     let error = setup.engine.mission_state("LUNAR-ELEMENTS", Frame::Icrf, 0.0).unwrap_err().to_string();
     assert!(error.contains("coordinate-scale-aware"), "{error}");
+}
+
+/// The 2D map labels its Sun from the scene inputs (`body_positions`, `kernel_unavailable`); this
+/// checks independently that they agree with the host resolver's source for the Sun.
+#[test]
+fn sun_source_follows_the_scene_kernel_positions() {
+    let mut setup = Setup::new();
+    setup.load(&[&EMB_SSB, &EARTH_EMB, &MOON_EMB]);
+    let scene = setup.engine.scene_states().unwrap();
+    assert!(scene.body_positions.contains_key("moon"), "kernel bodies are present");
+    assert!(!scene.body_positions.contains_key("sun") && !scene.kernel_unavailable.contains("sun"), "no SPK describes the Sun");
+    let (analytic, _, source) = setup.host(BodyId::Sun);
+    assert_eq!(source, "analytic");
+    assert!((1.4e8..1.6e8).contains(&norm(analytic)), "analytic Sun about 1 au away: {}", norm(analytic));
+
+    setup.load(&[&SUN_SSB]);
+    let expected = chain(setup.et, &[(&SUN_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)]);
+    let scene = setup.engine.scene_states().unwrap();
+    assert_position(vec3(*scene.body_positions.get("sun").unwrap()), &expected, "scene Sun");
+    let (position, velocity, source) = setup.host(BodyId::Sun);
+    assert_eq!(source, "kernel");
+    assert_position(position, &expected, "resolved Sun");
+    assert_velocity(velocity, &expected, "resolved Sun");
 }
