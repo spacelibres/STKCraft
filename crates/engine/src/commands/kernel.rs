@@ -201,7 +201,7 @@ pub(crate) fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Resul
 pub(crate) fn spk_source_metadata(loaded: &[(&LoadedKernel, &Spk)], indices: &[usize]) -> Result<Vec<Value>, EngineError> {
     indices.iter().map(|index| {
         let (kernel, spk) = loaded.get(*index).ok_or_else(|| invalid_params("invalid SPK source index"))?;
-        let sha256 = spk.verified_sha256().ok_or_else(|| invalid_params("SPK source is not verified"))?;
+        let sha256 = crate::verified_spk_hash(spk)?;
         Ok(json!({"path":kernel.path,"sha256":sha256,"loadOrigin":match kernel.origin { KernelLoadOrigin::Manual => "user-supplied", KernelLoadOrigin::Managed => "managed-catalog" }}))
     }).collect()
 }
@@ -277,7 +277,7 @@ pub(crate) fn cmd_kernel_bodies(engine: &mut Engine, params: &Value) -> Result<V
                 return Err(invalid_params("SPK segment listing limit exceeded"));
             }
             let state = spk.segment_state(segment_index, sample_et)?;
-            let sha256 = spk.verified_sha256().ok_or_else(|| invalid_params("SPK source is not verified"))?;
+            let sha256 = crate::verified_spk_hash(spk)?;
             bodies.push(json!({
                 "target": segment.target,
                 "center": segment.center,

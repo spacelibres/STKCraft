@@ -170,6 +170,8 @@ V0.1.0 的控制通道**强制会话 token**，没有"无鉴权模式"。
 
 **SPK 航天器状态。** `object.state` 与 `satellite.state`、`object.subpoint`、访问和报告一样，在所有坐标系中拒绝 SPK 卫星及其上的传感器（"SPK mission state unavailable until coordinate-scale-aware source provenance is implemented"，传感器为 "SPK sensor state …"）。`origin` 只接受 `geocentric`，`ssb` 与 `heliocentric` 对所有对象返回 `invalid_params`。原始内核状态用 `kernel.state`：参数 `target`、`center`（默认 0）与 `et`（TDB 秒），回复 `x,y,z,vx,vy,vz`（速度按 TDB 时间率，`velocityTimeScale: TDB`）、`coordinateConvention: unverified` 与所用内核。
 
+**内核加载与校验。** `kernel.load` 参数为 `path`、可选 `sha256`（64 位十六进制）与可选 `expectedKind`（`spk` 或 `non-spk`）。SPK 与 LSK 必须给出 `sha256`，加载时按同一个打开的文件校验，缺少时返回 "SPK requires an explicit SHA-256" / "LSK requires an explicit SHA-256"，不一致时返回完整性错误，已加载内核不变。文本 PCK、FK 与元内核的 `sha256` 可选，给出时必须一致；二进制 PCK 与 CK 不接受 `sha256`。`expectedKind: non-spk` 遇到 SPK 内容时以同一 "SPK requires an explicit SHA-256" 拒绝，界面据此提示改用手动 SPK 字段；`expectedKind: spk` 遇到非 SPK 内容时拒绝。元内核只解析，不加载它列出的子内核。引擎持有的每个 SPK 都已校验；状态查询、宿主来源与段列表在遇到没有校验标识的 SPK 时一律以 "loaded SPK has no verified SHA-256" 拒绝，不会报告没有标识的来源。
+
 **GM 绑定状态。** `scenario.info` 的 `gmBindings[].status` 为 `content matched; user-supplied source; revalidated before use`、`unverified: <原因>`，或在界面应用进程内后台校验尚未完成时为 `pending background PCK verification`。界面应用启动的控制通道与界面共用后台校验结果：校验完成前，轨道根数卫星的状态、访问与报告请求返回同样的 pending 错误；TLE 卫星不受影响。无界面的 CLI 与 MCP 每次同步校验。
 
 ### standards.* 与 ai.* 方法契约

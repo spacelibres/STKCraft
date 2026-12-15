@@ -396,8 +396,9 @@ impl BodyTrajectoryQuery {
                                 .sources
                                 .iter()
                                 .filter_map(|path| self.kernels.iter().find(|(name, _)| name == path))
-                                .filter_map(|(_, spk)| spk.verified_sha256())
+                                .map(|(_, spk)| verified_spk_hash(spk).ok())
                                 .collect();
+                            let unverified_sources = hashes.iter().filter(|hash| hash.is_none()).count();
                             let indices = [0, track.samples.len() / 2, track.samples.len().saturating_sub(1)];
                             let sample_values: Vec<_> = indices
                                 .iter()
@@ -409,7 +410,7 @@ impl BodyTrajectoryQuery {
                                 .collect();
                             json!({"body":track.body_id,"start_et":track.start_et,"stop_et":track.stop_et,
                             "samples":track.samples.len(),"gaps":track.samples.iter().filter(|sample| sample.position_km.is_none()).count(),
-                            "representative_samples":sample_values,"source_sha256":hashes,"source_resolution":"trajectory aggregate; not per sample"})
+                            "representative_samples":sample_values,"source_sha256":hashes,"unverified_sources":unverified_sources,"source_resolution":"trajectory aggregate; not per sample"})
                         })
                         .collect();
                     let missing: Vec<_> = batch.unavailable.iter().map(|item| json!({"body":item.body_id,"reason":item.reason})).collect();
@@ -1485,7 +1486,7 @@ fn format_time(scenario: &Scenario, epoch: Epoch) -> Result<String, EngineError>
 
 impl Engine {
     fn contains_unverified_spk(&self) -> bool {
-        self.kernels.iter().any(|kernel| matches!(&kernel.data, KernelData::Spk(spk) if spk.verified_sha256().is_none()))
+        self.kernels.iter().any(|kernel| matches!(&kernel.data, KernelData::Spk(spk) if verified_spk_hash(spk).is_err()))
     }
 
     fn element_host_state(&self, body: BodyId, tai: Epoch) -> Result<(SpkState, String), ScenarioError> {
@@ -1515,7 +1516,7 @@ impl Engine {
         let mut sources = Vec::new();
         for index in indices {
             let (kernel, spk) = loaded.get(index).ok_or_else(|| ScenarioError::InvalidValue("invalid host SPK source index".into()))?;
-            let hash = spk.verified_sha256().ok_or_else(|| ScenarioError::InvalidValue("host SPK is unverified".into()))?;
+            let hash = verified_spk_hash(spk).map_err(|error| ScenarioError::InvalidValue(format!("host SPK: {error}")))?;
             sources.push(format!("{}#sha256={hash}", kernel.path.display()));
         }
         if sources.is_empty() {
@@ -2423,6 +2424,30 @@ fn parse_kernel_bytes(bytes: Vec<u8>) -> Result<KernelData, EngineError> {
     Err(SpiceError::Unsupported("kernel type is not recognised").into())
 }
 
+/// File load refusal for an SPK without a caller-supplied SHA-256. The GUI matches this text to
+/// point users at the manual SPK fields, so it is one constant.
+const SPK_HASH_REQUIRED: &str = "SPK requires an explicit SHA-256";
+const LSK_HASH_REQUIRED: &str = "LSK requires an explicit SHA-256";
+const EXPECTED_SPK: &str = "expected SPK file, but content is not SPK";
+const UNVERIFIED_SPK: &str = "loaded SPK has no verified SHA-256";
+
+/// The verified full-file SHA-256 of a loaded SPK.
+///
+/// Every path that puts an SPK into an engine verifies it first: file loads (`read_kernel_file`
+/// requires `sha256`), `prepare_verified_spk`/`install_verified_spk` and the prepared manual SPK.
+/// The guard stays so that a future insertion path cannot use unverified data silently: state
+/// queries, host provenance and segment listings refuse instead of reporting a source without an
+/// identity. DEBUG contract `engine::verified_spk_hash`: outcome `verified` with the SHA-256, or
+/// `unverified`; no paths.
+pub(crate) fn verified_spk_hash(spk: &Spk) -> Result<&str, SpiceError> {
+    let result = spk.verified_sha256().ok_or(SpiceError::Integrity(UNVERIFIED_SPK));
+    stkcraft_trace::function_result("engine::verified_spk_hash", || match &result {
+        Ok(hash) => json!({"outcome": "verified", "sha256": hash}),
+        Err(_) => json!({"outcome": "unverified", "error_class": "kernel_integrity"}),
+    });
+    result
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KernelExpectation {
     Any,
@@ -2430,7 +2455,43 @@ enum KernelExpectation {
     NonSpk,
 }
 
+/// DEBUG contract `engine::read_kernel_file`: the expectation class and whether a SHA-256 was
+/// given in; the loaded kind and byte count, or a refusal class, out. Paths, names and error text
+/// are never recorded. Every SPK it returns is verified (`verified_spk_hash`).
+/// `kernel_read_refusal_class` is covered at this boundary.
 fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&str>) -> Result<LoadedKernel, EngineError> {
+    let result = read_kernel_file_untraced(path, expected, sha256);
+    stkcraft_trace::function_result("engine::read_kernel_file", || {
+        let expected_class = match expected {
+            KernelExpectation::Any => "any",
+            KernelExpectation::Spk => "spk",
+            KernelExpectation::NonSpk => "non_spk",
+        };
+        let input = json!({"expected": expected_class, "hash_given": sha256.is_some()});
+        match &result {
+            Ok(loaded) => json!({
+                "input": input,
+                "outcome": if matches!(loaded.data, KernelData::Spk(_)) { "loaded_spk" } else { "loaded_other" },
+                "output": {"kind": loaded.kind(), "bytes": loaded.bytes},
+            }),
+            Err(error) => json!({"input": input, "outcome": kernel_read_refusal_class(expected, error)}),
+        }
+    });
+    result
+}
+
+/// Refusal class of `read_kernel_file`, from the error variant and the exact refusal constants.
+fn kernel_read_refusal_class(expected: KernelExpectation, error: &EngineError) -> &'static str {
+    match error {
+        EngineError::InvalidParams(message) if message == SPK_HASH_REQUIRED && expected == KernelExpectation::NonSpk => "refused_spk_in_non_spk_slot",
+        EngineError::InvalidParams(message) if message == SPK_HASH_REQUIRED || message == LSK_HASH_REQUIRED => "refused_missing_hash",
+        EngineError::InvalidParams(message) if message == EXPECTED_SPK => "refused_not_spk",
+        EngineError::Spice(SpiceError::Integrity(_)) => "refused_integrity",
+        _ => error_class(error),
+    }
+}
+
+fn read_kernel_file_untraced(path: &Path, expected: KernelExpectation, sha256: Option<&str>) -> Result<LoadedKernel, EngineError> {
     let mut file = std::fs::File::open(path).map_err(|error| SpiceError::Io(error.to_string()))?;
     let metadata = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?;
     if !metadata.is_file() {
@@ -2448,14 +2509,14 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
     let is_spk = read_total == header.len() && &header == b"DAF/SPK ";
     if is_spk {
         if expected == KernelExpectation::NonSpk {
-            return Err(invalid_params("SPK requires an explicit SHA-256"));
+            return Err(invalid_params(SPK_HASH_REQUIRED));
         }
-        let expected_sha = sha256.ok_or_else(|| invalid_params("SPK requires an explicit SHA-256"))?;
+        let expected_sha = sha256.ok_or_else(|| invalid_params(SPK_HASH_REQUIRED))?;
         if metadata.len() > MAX_KERNEL_BYTES {
             return Err(invalid_params("SPK exceeds size limit"));
         }
         let spk = Spk::from_verified_file(file, expected_sha)?;
-        let hash = spk.verified_sha256().ok_or_else(|| invalid_params("SPK verification identity unavailable"))?.to_string();
+        let hash = verified_spk_hash(&spk)?.to_string();
         let verified_bytes = spk.byte_len();
         return Ok(LoadedKernel {
             origin: KernelLoadOrigin::Manual,
@@ -2467,7 +2528,7 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
         });
     }
     if expected == KernelExpectation::Spk {
-        return Err(invalid_params("expected SPK file, but content is not SPK"));
+        return Err(invalid_params(EXPECTED_SPK));
     }
     let binary = header.starts_with(b"DAF/");
     let limit = if binary { MAX_BINARY_KERNEL_MEMORY_BYTES } else { MAX_TEXT_KERNEL_BYTES };
@@ -2485,7 +2546,7 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
     let text_sha256 = (!binary).then(|| content_sha256.clone());
     let data = parse_kernel_bytes(bytes)?;
     if matches!(data, KernelData::Lsk(_)) && sha256.is_none() {
-        return Err(invalid_params("LSK requires an explicit SHA-256"));
+        return Err(invalid_params(LSK_HASH_REQUIRED));
     }
     if let Some(expected) = sha256 {
         if !text_sha256.as_ref().is_some_and(|actual| actual.eq_ignore_ascii_case(expected)) {
@@ -2619,7 +2680,7 @@ impl Engine {
             return Err(invalid_params("SPK is not a regular file or exceeds the size limit"));
         }
         let spk = Spk::from_verified_file(file, expected)?;
-        let sha256 = spk.verified_sha256().ok_or_else(|| invalid_params("SPK verification identity unavailable"))?.to_string();
+        let sha256 = verified_spk_hash(&spk)?.to_string();
         let bytes = spk.byte_len();
         Ok(VerifiedSpk { path, bytes, sha256, spk })
     }

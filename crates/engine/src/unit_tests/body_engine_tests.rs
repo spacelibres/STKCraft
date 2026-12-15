@@ -1523,3 +1523,150 @@ fn object_state_refuses_spk_satellites_like_every_entry() {
     drop(records);
     std::fs::remove_file(path).unwrap();
 }
+
+/// Debug sink for the 0.1.92 kernel tests.
+#[derive(Default)]
+struct KernelTraceCapture(std::sync::Mutex<Vec<Value>>);
+
+impl stkcraft_trace::Sink for KernelTraceCapture {
+    fn debug_enabled(&self) -> bool {
+        true
+    }
+    fn record_debug(&self, _event: &'static str, fields: Value) {
+        self.0.lock().unwrap().push(fields);
+    }
+}
+
+/// `kernel.load` traces each attempt as a class without paths: a missing hash, a wrong hash, an SPK
+/// in a non-SPK slot (keeping the text the GUI matches), a non-SPK in an SPK slot, an LSK without a
+/// hash, and the two loads. Every SPK the engine then holds, from a file load or a prepared verified
+/// install, answers the one verified-SPK rule with its file hash.
+#[test]
+fn kernel_load_traces_refusal_classes_and_every_held_spk_is_verified() {
+    let dir = std::env::temp_dir().join(format!("stkcraft-0192-load-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let spk_path = dir.join("probe-0192.bsp");
+    let spk_bytes = synthetic_spk_edge(-42, 399, 7000.0, 0.0, 0.0);
+    std::fs::write(&spk_path, &spk_bytes).unwrap();
+    let spk_hash = format!("{:x}", Sha256::digest(&spk_bytes));
+    let lsk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/time-fixture.tls");
+    let lsk_hash = format!("{:x}", Sha256::digest(std::fs::read(&lsk_path).unwrap()));
+    let spk = spk_path.to_str().unwrap();
+    let lsk = lsk_path.to_str().unwrap();
+    let mut engine = Engine::new();
+    let sink = Arc::new(KernelTraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let attempts = [
+        json!({"path": spk}),
+        json!({"path": spk, "sha256": "0".repeat(64)}),
+        json!({"path": spk, "sha256": spk_hash, "expectedKind": "non-spk"}),
+        json!({"path": spk, "sha256": spk_hash}),
+        json!({"path": lsk, "sha256": lsk_hash, "expectedKind": "spk"}),
+        json!({"path": lsk}),
+        json!({"path": lsk, "sha256": lsk_hash}),
+    ];
+    let results: Vec<Result<Value, String>> =
+        attempts.iter().map(|params| engine.execute("kernel.load", params).map_err(|error| error.to_string())).collect();
+    drop(guard);
+    let error = |index: usize| results[index].clone().unwrap_err();
+    assert!(error(0).contains(SPK_HASH_REQUIRED), "{}", error(0));
+    assert!(error(1).contains("SHA-256 mismatch"), "{}", error(1));
+    assert!(error(2).contains(SPK_HASH_REQUIRED), "the GUI matches this text: {}", error(2));
+    assert_eq!(results[3].as_ref().unwrap()["kind"], "spk");
+    assert!(error(4).contains(EXPECTED_SPK), "{}", error(4));
+    assert!(error(5).contains(LSK_HASH_REQUIRED), "{}", error(5));
+    assert_eq!(results[6].as_ref().unwrap()["kind"], "lsk");
+
+    let records = sink.0.lock().unwrap();
+    let loads: Vec<&Value> = records.iter().filter(|record| record["function"] == "engine::read_kernel_file").collect();
+    let outcomes: Vec<&str> = loads.iter().map(|record| record["outcome"].as_str().unwrap_or("missing")).collect();
+    assert_eq!(
+        outcomes,
+        [
+            "refused_missing_hash",
+            "refused_integrity",
+            "refused_spk_in_non_spk_slot",
+            "loaded_spk",
+            "refused_not_spk",
+            "refused_missing_hash",
+            "loaded_other"
+        ]
+    );
+    let expected: Vec<&str> = loads.iter().map(|record| record["input"]["expected"].as_str().unwrap_or("missing")).collect();
+    assert_eq!(expected, ["any", "any", "non_spk", "any", "spk", "any", "any"]);
+    let hash_given: Vec<bool> = loads.iter().map(|record| record["input"]["hash_given"].as_bool().unwrap()).collect();
+    assert_eq!(hash_given, [false, true, true, true, true, false, true]);
+    assert_eq!(loads[3]["output"]["kind"], "spk");
+    assert_eq!(loads[3]["output"]["bytes"], spk_bytes.len());
+    assert_eq!(loads[6]["output"]["kind"], "lsk");
+    let dir_name = dir.file_name().unwrap().to_str().unwrap().to_string();
+    for record in
+        records.iter().filter(|record| record["function"] == "engine::read_kernel_file" || record["function"] == "engine::verified_spk_hash")
+    {
+        let text = record.to_string();
+        assert!(!text.contains("probe-0192") && !text.contains("time-fixture") && !text.contains(&dir_name), "path in trace: {text}");
+        assert!(record["error"].is_null(), "error text is not traced: {text}");
+    }
+    let verified: Vec<&Value> = records.iter().filter(|record| record["function"] == "engine::verified_spk_hash").collect();
+    assert!(!verified.is_empty() && verified.iter().all(|record| record["outcome"] == "verified" && record["sha256"] == spk_hash.as_str()));
+    drop(records);
+
+    let other_bytes = synthetic_spk_edge(-43, 399, 8000.0, 0.0, 0.0);
+    let other_path = dir.join("managed-0192.bsp");
+    std::fs::write(&other_path, &other_bytes).unwrap();
+    let other_hash = format!("{:x}", Sha256::digest(&other_bytes));
+    engine.install_verified_spk(Engine::prepare_verified_spk(&other_path, &other_hash).unwrap()).unwrap();
+    let mut held: Vec<String> = engine
+        .kernels
+        .iter()
+        .filter_map(|kernel| match &kernel.data {
+            KernelData::Spk(spk) => Some(verified_spk_hash(spk).unwrap().to_string()),
+            _ => None,
+        })
+        .collect();
+    held.sort();
+    let mut want = vec![spk_hash.clone(), other_hash];
+    want.sort();
+    assert_eq!(held, want, "every held SPK answers with its own file hash");
+    drop(engine);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The verified-SPK guard holds if a future insertion path ever puts an unverified (memory-backed)
+/// SPK into the engine: the helper refuses and traces `unverified`, and `kernel.state`, the segment
+/// listing and the element host refuse instead of reporting a source without an identity.
+#[test]
+fn an_unverified_spk_is_refused_by_every_guard_if_one_is_ever_held() {
+    let mut engine = sample_engine();
+    crate::time_fixture::load(&mut engine);
+    let bytes = synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0);
+    let spk = Spk::parse(bytes.clone()).unwrap();
+    let sink = Arc::new(KernelTraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let refused = verified_spk_hash(&spk).map(str::to_string);
+    drop(guard);
+    assert!(refused.unwrap_err().to_string().contains(UNVERIFIED_SPK));
+    let records = sink.0.lock().unwrap();
+    let helper: Vec<&Value> = records.iter().filter(|record| record["function"] == "engine::verified_spk_hash").collect();
+    assert_eq!(helper.len(), 1);
+    assert_eq!(helper[0]["outcome"], "unverified");
+    assert_eq!(helper[0]["error_class"], "kernel_integrity");
+    drop(records);
+
+    engine.kernels.push(LoadedKernel {
+        origin: KernelLoadOrigin::Manual,
+        path: std::env::temp_dir().join("stkcraft-0192-memory.bsp"),
+        bytes: bytes.len() as u64,
+        text_sha256: None,
+        content_sha256: format!("{:x}", Sha256::digest(&bytes)),
+        data: KernelData::Spk(spk),
+    });
+    let tai = engine.current_epoch().unwrap();
+    let et = engine.spice_et(tai).unwrap();
+    let state = engine.execute("kernel.state", &json!({"target":499, "center":399, "et":et})).unwrap_err().to_string();
+    assert!(state.contains(UNVERIFIED_SPK), "{state}");
+    let bodies = engine.execute("kernel.bodies", &json!({"et":et})).unwrap_err().to_string();
+    assert!(bodies.contains(UNVERIFIED_SPK), "{bodies}");
+    let host = engine.element_host_state(BodyId::Mars, tai).unwrap_err().to_string();
+    assert!(host.contains("SPK graph contains unverified files"), "{host}");
+}

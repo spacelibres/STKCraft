@@ -4,6 +4,33 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.92] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（SPK 策略，用户决定“加载时必须校验”）：文件加载早已拒绝没有 `sha256` 的 SPK（`read_kernel_file`），预置手动 SPK 与托管内核也都经过校验，但这一不变量没有成文、加载拒绝没有跟踪，下游又有六处以四种不同文本各自重查；轨迹诊断记录还会静默丢弃没有校验标识的来源。
+- engine：新的 `verified_spk_hash` 是唯一规则，说明每条插入路径都先校验、保留该检查是为了让将来的插入路径无法静默使用未校验数据；以 "loaded SPK has no verified SHA-256"（完整性错误类）拒绝。`contains_unverified_spk`、元素宿主来源、文件加载、`prepare_verified_spk`、`kernel.state` 的来源列表与 `kernel.bodies` 段列表都改为调用它。轨迹诊断改为对未校验来源记录 `null` 并计数 `unverified_sources`，不再丢弃。DEBUG 跟踪 `engine::verified_spk_hash` 记录 verified（含 SHA-256）或 unverified，不含路径。
+- `read_kernel_file` 有了 DEBUG 跟踪 `engine::read_kernel_file`：输入为期望类别（any/spk/non_spk）与是否给出哈希；输出为种类与字节数，或拒绝类别 `refused_missing_hash`、`refused_integrity`、`refused_spk_in_non_spk_slot`、`refused_not_spk`（其他错误取错误类）。不记录路径、名称或错误文本。拒绝文本改为命名常量；界面匹配的 "SPK requires an explicit SHA-256" 保持不变。
+- 控制协议文档（中英）新增 `kernel.load` 的加载与校验规则。
+
+### Migration
+
+- 无行为变化。理论上不可达的下游检查文本（"host SPK is unverified"、"SPK source is not verified"、"SPK verification identity unavailable"）统一为 "loaded SPK has no verified SHA-256"；轨迹诊断记录的 `source_sha256` 对未校验来源为 `null`，并新增 `unverified_sources`。
+
+### Validation
+
+- 新增 2 项 engine 测试：
+  - `kernel.load` 依次尝试 SPK 无哈希、错误哈希、`expectedKind: non-spk`、正确哈希，LSK 以 `expectedKind: spk`、无哈希与正确哈希：回复文本分别为 SPK/LSK 需要哈希、SHA-256 不一致与“非 SPK 内容”，界面匹配的文本不变；跟踪依次记录 refused_missing_hash、refused_integrity、refused_spk_in_non_spk_slot、loaded_spk、refused_not_spk、refused_missing_hash、loaded_other，以及期望类别、哈希标志、种类与字节数，不含路径或错误文本。随后经 `prepare_verified_spk`/`install_verified_spk` 安装第二个 SPK，引擎持有的每个 SPK 都以各自的文件哈希通过 `verified_spk_hash`。
+  - 直接把内存中的未校验 SPK 放入引擎：辅助函数拒绝并记录 unverified；`kernel.state` 与 `kernel.bodies` 以统一文本拒绝；元素宿主来源以 “SPK graph contains unverified files” 拒绝。
+- 已有的加载拒绝测试（`crates/engine/tests/kernel_integrity.rs` 中缺少与错误哈希时已加载内核不变、原位改写被拒绝）保持通过。
+- 变异检查（9 项，均使测试失败；恢复后通过，源码无残留）：辅助函数返回占位哈希；接受缺少的哈希；忽略 non-spk 期望；拒绝类别对调；加载类别对调；哈希标志恒真；跳过元素宿主检查；跳过 `kernel.state` 来源检查；跳过段列表检查。
+- engine（183 项，5 项忽略）、automation（12 项，另含控制通道 23 项）、ui-egui（114 项，1 项忽略）、CLI（44 项）与应用测试通过；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、mathlib、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 轨迹诊断记录中的 `unverified_sources` 与 `null` 哈希没有读取诊断记录的测试；当前没有任何路径能让引擎持有未校验 SPK，因此该字段在实际中恒为 0。
+- 剩余队列：各入口采样轨迹的宿主不同；CLI `render` 固定第 0 分钟；0.1.88 列出的链覆盖缺口。需要用户决定：`body.set` 的项目文件格式策略、内核父天体下的解析天体、零 EOP 是否改为拒绝。
+
 ## [0.1.91] - 2026-12-15
 
 ### Changes

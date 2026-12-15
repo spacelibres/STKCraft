@@ -4,6 +4,33 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.92] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (SPK policy, owner decision "verify at load"): file loads already refused an SPK without `sha256` (`read_kernel_file`), and the prepared manual SPK and managed kernels are verified too, but the invariant was not stated, the load refusals were not traced, and six downstream sites re-checked it with four different texts; the trajectory diagnostics record also silently dropped sources without a verified identity.
+- engine: the new `verified_spk_hash` is the one rule. It states that every insertion path verifies first and that the check stays so a future insertion path cannot use unverified data silently; it refuses with "loaded SPK has no verified SHA-256" (integrity error class). `contains_unverified_spk`, the element host source, file loads, `prepare_verified_spk`, the `kernel.state` source list and the `kernel.bodies` segment listing call it. The trajectory diagnostics record `null` for an unverified source and count `unverified_sources` instead of dropping it. The DEBUG trace `engine::verified_spk_hash` records verified (with the SHA-256) or unverified, without paths.
+- `read_kernel_file` has the DEBUG trace `engine::read_kernel_file`: the expectation class (any/spk/non_spk) and whether a hash was given in; the kind and byte count, or the refusal class `refused_missing_hash`, `refused_integrity`, `refused_spk_in_non_spk_slot` or `refused_not_spk` out (other errors give their error class). Paths, names and error text are never recorded. The refusal texts are named constants; "SPK requires an explicit SHA-256", which the GUI matches, is unchanged.
+- The control-protocol documents (zh/en) describe the `kernel.load` loading and verification rules.
+
+### Migration
+
+- No behaviour change. The texts of the downstream checks that cannot be reached today ("host SPK is unverified", "SPK source is not verified", "SPK verification identity unavailable") become "loaded SPK has no verified SHA-256"; in the trajectory diagnostics record `source_sha256` is `null` for an unverified source, and `unverified_sources` is new.
+
+### Validation
+
+- 2 new engine tests:
+  - `kernel.load` tries an SPK without a hash, with a wrong hash, with `expectedKind: non-spk` and with the right hash, then an LSK with `expectedKind: spk`, without a hash and with the right hash: the replies say an SPK/LSK hash is required, the SHA-256 does not match, and the content is not SPK, with the text the GUI matches unchanged; the trace records refused_missing_hash, refused_integrity, refused_spk_in_non_spk_slot, loaded_spk, refused_not_spk, refused_missing_hash, loaded_other, with the expectation class, the hash flag, the kind and the byte count, without paths or error text. A second SPK is then installed through `prepare_verified_spk`/`install_verified_spk`, and every SPK the engine holds passes `verified_spk_hash` with its own file hash.
+  - A memory-backed unverified SPK put into the engine directly: the helper refuses and records unverified; `kernel.state` and `kernel.bodies` refuse with the unified text; the element host source refuses with "SPK graph contains unverified files".
+- The existing load refusal tests (in `crates/engine/tests/kernel_integrity.rs`: loaded kernels unchanged after a missing or wrong hash, in-place changes refused) still pass.
+- Mutation check (9 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the helper returning a placeholder hash; a missing hash accepted; the non-spk expectation ignored; the refusal classes swapped; the load classes swapped; the hash flag always true; the element host check skipped; the `kernel.state` source check skipped; the segment listing check skipped.
+- engine (183 tests, 5 ignored), automation (12 tests, plus 23 control-channel tests), ui-egui (114 tests, 1 ignored), CLI (44) and app tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, mathlib, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The `unverified_sources` count and `null` hashes of the trajectory diagnostics record have no test that reads the diagnostics record; no path can put an unverified SPK into an engine today, so the field is always 0 in practice.
+- Remaining queue: the trajectory hosts differ per entry; the CLI `render` uses minute 0; the chain-coverage gaps listed in 0.1.88. Owner decisions: the `body.set` project-file schema policy, analytic bodies under a kernel parent, whether zero EOP should be refused.
+
 ## [0.1.91] - 2026-12-15
 
 ### Changes
