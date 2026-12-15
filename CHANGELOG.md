@@ -4,6 +4,32 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.91] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（SPK 策略，用户决定）：`object.state` 原是唯一回答 SPK 卫星的入口（ICRF 取内核状态并附属主相对字段，且只为 SPK 卫星接受 `origin` 为 `ssb`/`heliocentric`），而任务状态服务、访问、报告、星下点、轨迹、截图与界面导出都拒绝它们。按用户选择，`object.state` 现在与其他入口一致拒绝。
+- engine：删除 `object.state` 的 SPK 分支与 `kernel_state`。SPK 卫星及其上的传感器经任务状态服务求解，在 ICRF、其他坐标系与 body-fixed 中得到同一原因（"SPK mission state unavailable until coordinate-scale-aware source provenance is implemented"，传感器为 "SPK sensor state …"），body-fixed 不再给出单独的 "SPK satellites support only the ICRF frame"。`origin` 对所有对象只接受 `geocentric`，其余以 "global origin conversion unavailable …" 拒绝；只有 SPK 卫星能到达的日心坐标系检查随之删除。`spk_state_wrt_tai` 仍供宿主解析使用。
+- DEBUG 跟踪 `engine::cmd_object_state` 增加结果类别 `state`/`refused_spk`/`error`（SPK 卫星或其传感器的失败记为 `refused_spk`）；错误分支只记 `error_class`，不再记录可能含对象名的错误文本。
+- 原始内核状态仍由 `kernel.state` 提供（`target`、`center`、TDB 秒 `et`；TDB 时间率速度；`coordinateConvention: unverified`）。坐标系说明与控制协议文档（中英）已更新。
+
+### Migration
+
+- `object.state` 对 SPK 卫星及其上的传感器现在返回错误（此前返回 ICRF 内核状态及 `relativeXKm` 等属主相对字段）。需要原始数据的客户端改用 `kernel.state`，`center` 取 399（地球）、属主 NAIF id 或 0（太阳系质心）。
+- `origin` 为 `ssb` 或 `heliocentric` 时对所有对象返回 `invalid_params`；此前只对 SPK 卫星可用。
+
+### Validation
+
+- 新增回归测试 `object_state_refuses_spk_satellites_like_every_entry`：一颗内核链完整且已校验的 SPK 卫星及其传感器，`object.state` 在 icrf、ecef、bodyfixed 与 origin ssb 中均拒绝（卫星与传感器各用自己的原因），`satellite.state`、`object.subpoint`、`access.compute` 与 `report.generate` 同样拒绝；场景字节不变；`kernel.state` 仍给出 7000 km；跟踪依次记录 6 次 `refused_spk`、TLE 卫星的 `state` 与未知对象的 `error`，不含名称或错误文本。
+- 迁移的测试：天然卫星拥有的 SPK 航天器（Moon、Titan）对地球、属主与太阳系质心的手工求和改经 `kernel.state` 检查，并断言 `object.state` 拒绝；断链与多段链覆盖测试在相同 ET 上检查 `kernel.state` 的成功与失败；SSB 组合与地球偏移改经 `center` 0 的 `kernel.state` 检查，`object.state` 的 origin ssb 被拒绝；TDB 时间轴测试改为检查 `kernel.state` 的 TDB 速度（`velocityTimeScale: TDB`）。
+- 变异检查（7 项，均使测试失败；恢复后通过，源码无残留）：任务服务对 SPK 卫星回退到解析状态；跳过 SPK 传感器检查（传感器改得卫星的原因，补充按原因断言后被发现）；恢复非地心 origin；body-fixed 改回单独文本；跟踪类别对调；跟踪的 SPK 标志恒为假；`spk_object` 忽略传感器。
+- engine（181 项，5 项忽略）、automation（12 项，另含控制通道 23 项）、ui-egui（114 项，1 项忽略）、CLI（44 项）与应用测试通过；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、mathlib、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 坐标时间尺度感知的 SPK 任务状态尚未实现，SPK 卫星在所有任务入口仍不可用；`kernel.state` 的坐标约定标为 unverified。
+- 剩余队列：0.1.92 统一并测试“已加载 SPK 均已校验”的不变量；各入口采样轨迹的宿主不同；CLI `render` 固定第 0 分钟；0.1.88 列出的链覆盖缺口。需要用户决定：`body.set` 的项目文件格式策略、内核父天体下的解析天体、零 EOP 是否改为拒绝。
+
 ## [0.1.90] - 2026-12-15
 
 ### Changes

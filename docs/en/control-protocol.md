@@ -197,6 +197,8 @@ return `invalid_params`.
 
 **EOP source.** Replies of `satellite.state`, `object.state`, `object.subpoint`, `access.compute`, `report.generate` and `report.chart` carry `eopSource`: `provided` means the scenario has EOP set with `eop.set`; `zero_default` means Earth-rotation results use UT1-UTC = 0 and no polar motion (accuracy unverified). The `propagate.track` reply is an array and does not carry the field yet.
 
+**SPK spacecraft states.** Like `satellite.state`, `object.subpoint`, access and reports, `object.state` refuses SPK satellites and their sensors in every frame ("SPK mission state unavailable until coordinate-scale-aware source provenance is implemented"; "SPK sensor state …" for sensors). `origin` accepts only `geocentric`; `ssb` and `heliocentric` return `invalid_params` for every object. Raw kernel states come from `kernel.state`: parameters `target`, `center` (default 0) and `et` (TDB seconds); the reply has `x,y,z,vx,vy,vz` (TDB-rate velocity, `velocityTimeScale: TDB`), `coordinateConvention: unverified` and the kernels used.
+
 **GM binding status.** `gmBindings[].status` in `scenario.info` is `content matched; user-supplied source; revalidated before use`, `unverified: <reason>`, or, inside the GUI app while background verification has not finished, `pending background PCK verification`. A control channel started by the GUI app shares the GUI's background verification: until it completes, state, access and report requests for element satellites return the same pending error; TLE satellites are unaffected. The headless CLI and MCP verify synchronously on every request.
 
 ### standards.* and ai.* method contract

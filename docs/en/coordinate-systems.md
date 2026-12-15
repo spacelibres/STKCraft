@@ -13,7 +13,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   with the catalogue `parent` for every typed body.
 - A mission state (`ObjectState`) carries only the dynamical owner (`parent_body`). The scenario's display
   central body is a view setting: `object.state` reports it as `centralBody`, while `body` and `parentBody`
-  are always the object's owner on every path (ICRF, other frames, body-fixed and SPK).
+  are always the object's owner on every path (ICRF, other frames and body-fixed).
+- `object.state` refuses SPK satellites and their sensors in every frame with the mission state service's reason,
+  like every other entry, and accepts only `origin` `geocentric` for every object. Raw kernel states come from
+  `kernel.state` (`target`, `center`, `et` in TDB seconds; TDB-rate velocity; `coordinateConvention: unverified`).
+  This holds until coordinate-scale-aware SPK mission states are implemented.
 - The display central body types convert through `BodyId`, not strings: `scenario::CentralBody` (Earth, Sun,
   Moon) has `body_id()` and the parser `CentralBody::parse`; the 32-variant `render::CentralBody` has the total
   mappings `typed_body()`, `from_body_id()` and `from_scenario()`.
@@ -79,9 +83,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   without EOP. Both are computed on demand, so equal data gives equal digests in any engine or edit history.
 - Natural-satellite owner chains have independent numerical tests: Moon (through the Earth-Moon barycentre) and Titan
   (through the Saturn barycentre and the SSB) hosts, and the SPK spacecraft they own, are compared at every numeric
-  entry point (`resolved_host_state`, `mission_host_position`, scene body positions, and the global, relative and SSB
-  results of `object.state`) with synthetic SPK edges summed by hand and rotated with a hand-written frame bias. A
-  broken chain is an error, never an analytic fallback. Keplerian elements owned by a moon and surface objects on a
+  entry point (`resolved_host_state`, `mission_host_position`, scene body positions, and `kernel.state` about Earth, the
+  owner and the SSB) with synthetic SPK edges summed by hand and rotated with a hand-written frame bias. A broken chain
+  is an error, never an analytic fallback; `object.state` refuses these spacecraft. Keplerian elements owned by a moon and surface objects on a
   kernel-described host remain explicitly refused.
 - Body-fixed `object.state` results come from the mission state service (`MissionSnapshot`). Facilities, targets and
   sensors on them are converted once from their stored latitude, longitude and height (WGS84 for Earth, the reference
@@ -89,7 +93,7 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   rotation model (such as Titan and Phobos) are refused. Satellites and sensors on them take the ICRF mission state
   (the same verified GM and refusals), subtract the host state it was built from and rotate once: to ITRF with the
   scenario EOP for Earth, with the IAU rotation model elsewhere; velocity is a 1 s TAI central difference. SPK
-  satellites remain refused.
+  satellites and sensors on them are refused with the same reason as in ICRF.
 - `object.subpoint` converts a satellite's body-fixed mission state to WGS84 geodetic coordinates (the same GM
   snapshot and refusals) and is offered only for Earth-owned satellites; facilities and targets return their stored
   latitude, longitude and height. Results name the owner body (`body`) and the datum (`datum`: WGS84 for Earth, the
@@ -109,7 +113,7 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   follow their parent satellite, so a missing parent already refuses.
 - A multi-edge SPK chain (for example Titan -> Saturn barycentre -> solar-system barycentre -> Earth-Moon barycentre ->
   Earth) is usable only where every edge covers the time: outside any edge's coverage the host resolver, the scene,
-  body trajectories and SPK spacecraft states refuse or leave a gap, never using the analytic ephemeris and never drawing
+  body trajectories and `kernel.state` for SPK spacecraft refuse or leave a gap, never using the analytic ephemeris and never drawing
   a line across the boundary. When the body's own segments cover the time but another edge of the chain does not, the
   error says so, distinct from the body's own segments ending (`engine::chain_gap_class`).
 - Scene inputs (kernel body positions, bodies a loaded SPK describes but cannot place, ET, body trajectories, orbit

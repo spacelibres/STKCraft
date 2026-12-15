@@ -13,7 +13,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   with the catalogue `parent` for every typed body.
 - A mission state (`ObjectState`) carries only the dynamical owner (`parent_body`). The scenario's display
   central body is a view setting: `object.state` reports it as `centralBody`, while `body` and `parentBody`
-  are always the object's owner on every path (ICRF, other frames, body-fixed and SPK).
+  are always the object's owner on every path (ICRF, other frames and body-fixed).
+- `object.state` 与其他入口一样拒绝 SPK 卫星及其上的传感器（所有坐标系，原因为任务状态服务的同一文本），对所有对象只接受
+  `origin` 为 `geocentric`。原始内核状态由 `kernel.state` 给出（`target`、`center`、`et` 为 TDB 秒；速度按 TDB 时间率；
+  `coordinateConvention: unverified`）。在实现坐标时间尺度感知的 SPK 任务状态之前保持如此。
 - The display central body types convert through `BodyId`, not strings: `scenario::CentralBody` (Earth, Sun,
   Moon) has `body_id()` and the parser `CentralBody::parse`; the 32-variant `render::CentralBody` has the total
   mappings `typed_body()`, `from_body_id()` and `from_scenario()`.
@@ -61,13 +64,15 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   （二进制 PCK/CK 也计算）做的 SHA-256，不含路径；EOP 标识是对三个数值的规范化位模式（-0.0 视同 0.0）加 source 与
   version 做的 SHA-256，无 EOP 时为空。两者按需计算，相同数据在任何引擎与编辑历史下得到相同摘要。
 - 天然卫星属主链有独立数值测试：Moon（经地月质心）与 Titan（经土星质心和太阳系质心）宿主，以及它们拥有的 SPK
-  航天器，在每个数值入口（`resolved_host_state`、`mission_host_position`、场景天体位置、`object.state` 的全局、相对与
-  SSB 结果）上与手工求和、并用手写帧偏差旋转的合成 SPK 边比较。链断开时报错，从不回退到解析星历。卫星属主的开普勒根数
+  航天器，在每个数值入口（`resolved_host_state`、`mission_host_position`、场景天体位置、`kernel.state` 以地球、属主与
+  太阳系质心为中心的结果）上与手工求和、并用手写帧偏差旋转的合成 SPK 边比较。链断开时报错，从不回退到解析星历；
+  `object.state` 对这些航天器一律拒绝。卫星属主的开普勒根数
   与内核宿主上的地面对象仍被明确拒绝。
 - `object.state` 的 body-fixed 结果经任务状态服务（`MissionSnapshot`）求得。设施、目标及其上的传感器直接由存储的经纬高
   一次换算（地球用 WGS84，其他天体用参考椭球），速度为零，与宿主惯性状态的来源无关；没有自转模型的天体（如 Titan、
   Phobos）明确拒绝。卫星及其上的传感器取 ICRF 任务状态（同一已校验 GM 与同样的拒绝规则），减去构成它的宿主状态后
-  旋转一次：地球用场景 EOP 转到 ITRF，其他天体用 IAU 自转模型；速度为 1 s TAI 中心差分。SPK 卫星仍被拒绝。
+  旋转一次：地球用场景 EOP 转到 ITRF，其他天体用 IAU 自转模型；速度为 1 s TAI 中心差分。SPK 卫星及其上的传感器
+  以与 ICRF 相同的原因被拒绝。
 - `object.subpoint` 的卫星结果由 body-fixed 任务状态换算为 WGS84 大地坐标（同一 GM 快照与拒绝规则），只对地球属主的卫星
   提供；设施与目标返回存储的经纬高。结果标明属主天体（`body`）与基准（`datum`：地球为 WGS84，其他天体为参考椭球）。
   传感器与 SPK 卫星仍被拒绝。
@@ -81,7 +86,7 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   没有对象或没有轨道轨迹时拒绝截图，不让它从图中静默消失；拒绝原因取该卫星自己的世界注记（以“名称: ”开头），没有时给出
   通用原因。卫星上的传感器跟随父卫星，父卫星缺失时已被拒绝。
 - 多段 SPK 链（如土卫六 → 土星质心 → 太阳系质心 → 地月质心 → 地球）只在每一段都覆盖的时刻可用：宿主解析、场景、
-  天体轨迹与 SPK 航天器状态在任一段覆盖之外都明确拒绝或留出间隙，不改用解析星历，也不跨边界连线。天体自身的段覆盖该时刻、
+  天体轨迹与 SPK 航天器的 `kernel.state` 在任一段覆盖之外都明确拒绝或留出间隙，不改用解析星历，也不跨边界连线。天体自身的段覆盖该时刻、
   而链上其他段不覆盖时，错误会说明“另一段不覆盖”，与天体自身段已结束的情况区分（`engine::chain_gap_class`）。
 - 场景输入（内核天体位置、内核描述但无法定位的天体、ET、天体轨迹、轨道周期与 GM 来源）只有一个来源：
   `Engine::scene_inputs` 由同一次 `scene_states()` 与 `Engine::scene_orbit_inputs`（有任务快照时取快照的周期与 GM 来源，

@@ -230,7 +230,9 @@ fn spk_is_shared_by_object_state_orbit_report_and_access() {
     push_f64(&mut kernel, 1048, et - 0.1);
     std::fs::write(&path, kernel).unwrap();
     engine.execute("kernel.load", &fixture_kernel_params((path).as_ref())).unwrap();
-    let state = engine.execute("object.state", &json!({"name":name, "frame":"icrf", "origin":"geocentric"})).unwrap();
+    let refused = engine.execute("object.state", &json!({"name":name, "frame":"icrf", "origin":"geocentric"})).unwrap_err().to_string();
+    assert!(refused.contains(SPK_REFUSAL), "{refused}");
+    let state = engine.execute("kernel.state", &json!({"target":-42, "center":399, "et":et})).unwrap();
     assert!((state["x"].as_f64().unwrap() - 7000.0).abs() < 1e-6);
     assert!(engine.execute("satellite.state", &json!({"name":name, "minutes":0.0})).is_err());
     assert!(engine.execute("propagate.track", &json!({"name":name, "minutes":1.0, "step":0.5})).is_err());
@@ -260,9 +262,10 @@ fn spk_is_shared_by_object_state_orbit_report_and_access() {
     engine.execute("kernel.load", &fixture_kernel_params((moving_path).as_ref())).unwrap();
     engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-44);
     assert!(engine.mission_state(&name, Frame::Ecef, 0.0).is_err());
-    let moving_state = engine.execute("object.state", &json!({"name":name, "frame":"icrf"})).unwrap();
-    let rate = engine.kernel_time_model().unwrap().model.rate_from_epoch(engine.current_epoch().unwrap()).unwrap();
-    assert!((moving_state["vy"].as_f64().unwrap() - 7.0 * rate).abs() < 1e-12);
+    assert!(engine.execute("object.state", &json!({"name":name, "frame":"icrf"})).unwrap_err().to_string().contains(SPK_REFUSAL));
+    let moving_state = engine.execute("kernel.state", &json!({"target":-44, "center":399, "et":et})).unwrap();
+    assert_eq!(moving_state["velocityTimeScale"], "TDB");
+    assert!((moving_state["vy"].as_f64().unwrap() - 7.0).abs() < 1e-12);
     engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-43);
     assert!(engine.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0, "toMinutes":1.0})).is_err());
     assert!(engine.execute("access.compute", &json!({"from":"GS", "to":name, "startMinutes":0.0, "stopMinutes":1.0})).is_err());
@@ -846,7 +849,9 @@ fn object_state_body_is_the_owner_on_every_path_and_display_body_is_separate() {
             .iter()
             .any(|record| record["output"]["body"] == "mars" && record["output"]["centralBody"] == "moon" && record["input"]["frame"] == "bodyfixed")
     );
-    assert!(traced.iter().any(|record| record["error"].is_string() && record["input"]["origin"] == "heliocentric"));
+    assert!(
+        traced.iter().any(|record| record["outcome"] == "error" && record["error_class"].is_string() && record["input"]["origin"] == "heliocentric")
+    );
     assert!(traced.iter().all(|record| !record.to_string().contains("MARS-BASE")), "object names are not traced");
 }
 
@@ -968,8 +973,8 @@ fn spacecraft_spk_state_uses_one_kernel_graph_and_shared_tdb_epoch() {
     engine.execute("kernel.load", &fixture_kernel_params((local).as_ref())).unwrap();
     assert!(engine.execute("object.state", &json!({"name":"PROBE"})).is_err(), "missing SPK host chain must not be replaced by analytic data");
     engine.execute("kernel.load", &fixture_kernel_params((host).as_ref())).unwrap();
-    let global = engine.execute("object.state", &json!({"name":"PROBE"})).unwrap();
-    assert_eq!(global["parentSource"], "kernel");
+    let refused = engine.execute("object.state", &json!({"name":"PROBE"})).unwrap_err().to_string();
+    assert!(refused.contains(SPK_REFUSAL), "a complete kernel chain does not make an SPK mission state: {refused}");
     let spks: Vec<_> = engine
         .kernels
         .iter()
@@ -981,18 +986,14 @@ fn spacecraft_spk_state_uses_one_kernel_graph_and_shared_tdb_epoch() {
     let set = SpkSet::new(&spks);
     let expected = set.state_between(-42, 399, et).unwrap();
     let relative = set.state_between(-42, 499, et).unwrap();
-    assert!((global["x"].as_f64().unwrap() - expected.position_km.x).abs() < 1e-6);
-    let rate = engine.kernel_time_model().unwrap().model.rate_from_epoch(tai).unwrap();
-    assert!((global["vx"].as_f64().unwrap() - expected.velocity_km_s.x * rate).abs() < 1e-12);
-    assert_eq!(global["velocityTimeScale"], "TAI");
-    assert_eq!(global["eopSource"], "zero_default", "the SPK branch names the EOP policy too");
-    assert!((global["relativeXKm"].as_f64().unwrap() - relative.position_km.x).abs() < 1e-6);
     let host_expected = set.state_between(499, 399, et).unwrap().position_km;
     let native = engine.execute("kernel.state", &json!({"target":-42,"center":399,"et":et})).unwrap();
     assert_eq!(native["velocityTimeScale"], "TDB");
     assert_eq!(native["coordinateConvention"], "unverified");
-    assert_eq!(global["coordinateConvention"], "unverified");
+    assert!((native["x"].as_f64().unwrap() - expected.position_km.x).abs() < 1e-6);
     assert!((native["vx"].as_f64().unwrap() - expected.velocity_km_s.x).abs() < 1e-12);
+    let owner_relative = engine.execute("kernel.state", &json!({"target":-42,"center":499,"et":et})).unwrap();
+    assert!((owner_relative["x"].as_f64().unwrap() - relative.position_km.x).abs() < 1e-6);
     let before = engine.scenario.as_ref().unwrap().to_json_bytes().unwrap();
     let scene = engine.scene_states().unwrap();
     assert!((scene.body_positions.get("mars").unwrap().to_owned() - host_expected).norm() < 1e-6);
@@ -1355,7 +1356,7 @@ fn local_saturn_titan_state_matches_scene_and_sampled_trajectory() {
 }
 
 #[test]
-fn object_state_ssb_composes_across_loaded_kernels() {
+fn ssb_kernel_states_compose_across_loaded_kernels_while_object_state_refuses_the_origin() {
     let mut engine = sample_engine();
     crate::time_fixture::load(&mut engine);
     let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
@@ -1370,9 +1371,10 @@ fn object_state_ssb_composes_across_loaded_kernels() {
     engine.execute("kernel.load", &fixture_kernel_params((first.display().to_string()).as_ref())).unwrap();
     assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).is_err());
     engine.execute("kernel.load", &fixture_kernel_params((second.display().to_string()).as_ref())).unwrap();
-    let ssb = engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).unwrap();
-    assert_eq!(ssb.get("origin").and_then(Value::as_str), Some("ssb"));
-    assert_eq!(ssb.get("global").and_then(Value::as_bool), Some(true));
+    let refused = engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).unwrap_err().to_string();
+    assert!(refused.contains("global origin conversion unavailable"), "{refused}");
+    let et = engine.spice_et(engine.current_epoch().unwrap()).unwrap();
+    let ssb = engine.execute("kernel.state", &json!({"target": -42, "center": 0, "et": et})).unwrap();
     assert!((ssb["x"].as_f64().unwrap() - 8500.0).abs() < 1e-6);
     assert_eq!(ssb["kernels"].as_array().unwrap().len(), 3);
     engine.execute("object.create.sensor", &json!({"name":"SPK-SENSOR","parent":name,"halfAngleDeg":10.0,"azDeg":0.0,"elDeg":0.0})).unwrap();
@@ -1387,14 +1389,14 @@ fn object_state_ssb_composes_across_loaded_kernels() {
     std::fs::remove_file(probe).unwrap();
 }
 #[test]
-fn object_state_ssb_requires_kernel_and_adds_earth_offset() {
+fn ssb_kernel_state_adds_the_earth_offset_while_object_state_refuses_the_origin() {
     let mut engine = sample_engine();
     crate::time_fixture::load(&mut engine);
     let name = engine.scenario.as_ref().unwrap().satellites[0].name.clone();
     engine.require_scenario_mut().unwrap().satellites[0].orbit_source = OrbitSource::Spk(-42);
     let missing = engine.execute("object.state", &json!({"name": name, "origin": "ssb"}));
     assert!(missing.is_err());
-    assert!(missing.unwrap_err().to_string().contains("SPK"), "clear no-kernel error");
+    assert!(missing.unwrap_err().to_string().contains("global origin conversion unavailable"), "no object has a global state");
 
     let path = std::env::temp_dir().join(format!("stkcraft-ssb-{}.bsp", std::process::id()));
     let probe = std::env::temp_dir().join(format!("stkcraft-ssb-probe-earth-{}.bsp", std::process::id()));
@@ -1402,10 +1404,10 @@ fn object_state_ssb_requires_kernel_and_adds_earth_offset() {
     std::fs::write(&probe, synthetic_spk_edge(-42, 399, 7000.0, 0.0, 0.0)).unwrap();
     engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
     engine.execute("kernel.load", &fixture_kernel_params(&probe)).unwrap();
-    let geo = engine.execute("object.state", &json!({"name": name, "minutes": 0.0})).unwrap();
-    let ssb = engine.execute("object.state", &json!({"name": name, "minutes": 0.0, "origin": "ssb"})).unwrap();
-    assert_eq!(ssb.get("origin").and_then(Value::as_str), Some("ssb"));
-    assert_eq!(ssb.get("global").and_then(Value::as_bool), Some(true));
+    assert!(engine.execute("object.state", &json!({"name": name, "minutes": 0.0})).unwrap_err().to_string().contains(SPK_REFUSAL));
+    let et = engine.spice_et(engine.current_epoch().unwrap()).unwrap();
+    let geo = engine.execute("kernel.state", &json!({"target": -42, "center": 399, "et": et})).unwrap();
+    let ssb = engine.execute("kernel.state", &json!({"target": -42, "center": 0, "et": et})).unwrap();
     let dx = ssb.get("x").and_then(Value::as_f64).unwrap_or(0.0) - geo.get("x").and_then(Value::as_f64).unwrap_or(0.0);
     assert!(dx.abs() > 1.0e6, "SSB state should add the Earth-SSB offset: {dx}");
     assert!(engine.execute("object.state", &json!({"name": name, "origin": "ssb", "frame": "ecef"})).is_err());
@@ -1444,4 +1446,80 @@ fn object_state_bodyfixed_matches_render_rotation_for_earth_and_mars() {
 
     assert!(engine.execute("object.state", &json!({"name": name, "frame": "bodyfixed", "origin": "heliocentric"})).is_err());
     assert!(engine.execute("object.state", &json!({"name": name, "frame": "bodyfixed", "origin": "ssb"})).is_err());
+}
+
+/// Refusal every state entry gives an SPK satellite until coordinate-scale-aware states exist.
+const SPK_REFUSAL: &str = "SPK mission state unavailable until coordinate-scale-aware source provenance is implemented";
+
+/// Owner decision: `object.state` refuses an SPK satellite and its sensors in every frame and
+/// origin, like satellite.state, subpoint, access and reports, even with a complete verified kernel
+/// chain; the raw kernel state stays available through `kernel.state`. The trace records only an
+/// outcome class, never object names or error text.
+#[test]
+fn object_state_refuses_spk_satellites_like_every_entry() {
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<Value>>);
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+    let mut engine = sample_engine();
+    crate::time_fixture::load(&mut engine);
+    engine.execute("object.create.satellite", &json!({"name":"SPK-PROBE", "body":"earth", "spkTarget":-42})).unwrap();
+    engine.execute("object.create.sensor", &json!({"name":"SPK-SENSOR","parent":"SPK-PROBE","halfAngleDeg":10.0,"azDeg":0.0,"elDeg":0.0})).unwrap();
+    engine.execute("object.create.facility", &json!({"body":"earth", "name":"GS", "lat":0.0, "lon":0.0, "height":0.0})).unwrap();
+    let path = std::env::temp_dir().join(format!("stkcraft-spk-refusal-{}.bsp", std::process::id()));
+    std::fs::write(&path, synthetic_spk_edge(-42, 399, 7000.0, 0.0, 0.0)).unwrap();
+    engine.execute("kernel.load", &fixture_kernel_params(&path)).unwrap();
+    let before = engine.scenario.as_ref().unwrap().to_json_bytes().unwrap();
+    let sink = std::sync::Arc::new(Capture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    // A sensor keeps its own reason in every frame instead of inheriting the satellite's.
+    const SENSOR_REFUSAL: &str = "SPK sensor state unavailable until coordinate-scale-aware source provenance is implemented";
+    for (params, expected) in [
+        (json!({"name":"SPK-PROBE"}), SPK_REFUSAL),
+        (json!({"name":"SPK-PROBE", "frame":"ecef"}), SPK_REFUSAL),
+        (json!({"name":"SPK-PROBE", "frame":"bodyfixed"}), SPK_REFUSAL),
+        (json!({"name":"SPK-SENSOR"}), SENSOR_REFUSAL),
+        (json!({"name":"SPK-SENSOR", "frame":"bodyfixed"}), SENSOR_REFUSAL),
+    ] {
+        let error = engine.execute("object.state", &params).unwrap_err().to_string();
+        assert!(error.contains(expected), "{params}: {error}");
+    }
+    let origin = engine.execute("object.state", &json!({"name":"SPK-PROBE", "origin":"ssb"})).unwrap_err().to_string();
+    assert!(origin.contains("global origin conversion unavailable"), "{origin}");
+    let tle = engine.execute("object.state", &json!({"name":"ISS (ZARYA)"}));
+    let unknown = engine.execute("object.state", &json!({"name":"NO-SUCH-OBJECT"}));
+    drop(guard);
+    assert!(tle.is_ok() && unknown.is_err());
+    let satellite = engine.execute("satellite.state", &json!({"name":"SPK-PROBE"})).unwrap_err().to_string();
+    assert!(satellite.contains(SPK_REFUSAL), "{satellite}");
+    assert!(engine.execute("object.subpoint", &json!({"name":"SPK-PROBE"})).is_err());
+    assert!(engine.execute("access.compute", &json!({"from":"GS", "to":"SPK-PROBE", "startMinutes":0.0, "stopMinutes":1.0})).is_err());
+    assert!(engine.execute("report.generate", &json!({"kind":"orbit", "target":"SPK-PROBE", "fromMinutes":0.0, "toMinutes":1.0})).is_err());
+    assert_eq!(engine.scenario.as_ref().unwrap().to_json_bytes().unwrap(), before, "refusals leave the scenario unchanged");
+    let et = engine.spice_et(engine.current_epoch().unwrap()).unwrap();
+    let raw = engine.execute("kernel.state", &json!({"target":-42, "center":399, "et":et})).unwrap();
+    assert!((raw["x"].as_f64().unwrap() - 7000.0).abs() < 1e-6, "the raw kernel state stays available");
+    let records = sink.0.lock().unwrap();
+    let outcomes: Vec<String> = records
+        .iter()
+        .filter(|record| record["function"] == "engine::cmd_object_state")
+        .map(|record| record["output"]["outcome"].as_str().or_else(|| record["outcome"].as_str()).unwrap_or("missing").to_string())
+        .collect();
+    assert_eq!(outcomes, ["refused_spk", "refused_spk", "refused_spk", "refused_spk", "refused_spk", "refused_spk", "state", "error"]);
+    for record in records.iter().filter(|record| record["function"] == "engine::cmd_object_state") {
+        let text = record.to_string();
+        assert!(
+            !text.contains("SPK-PROBE") && !text.contains("SPK-SENSOR") && !text.contains("ISS") && !text.contains("NO-SUCH"),
+            "name in trace: {text}"
+        );
+        assert!(record["error"].is_null(), "error text is not traced: {text}");
+    }
+    drop(records);
+    std::fs::remove_file(path).unwrap();
 }

@@ -324,49 +324,15 @@ pub(crate) fn spk_state_wrt_tai(engine: &Engine, mut state: SpkState, tai: Epoch
     Ok(state)
 }
 
-pub(crate) fn kernel_state(
-    engine: &Engine,
-    satellite: &Satellite,
-    target: i32,
-    origin: Origin,
-    tai: Epoch,
-) -> Result<(SpkState, SpkState, Vec<Value>), EngineError> {
-    let loaded: Vec<_> = engine
-        .kernels
-        .iter()
-        .filter_map(|kernel| match &kernel.data {
-            KernelData::Spk(spk) => Some((kernel, spk)),
-            _ => None,
-        })
-        .collect();
-    let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
-    if spks.is_empty() {
-        return Err(invalid_params("no SPK kernel loaded"));
-    }
-    let set = SpkSet::new(&spks);
-    let et = engine.spice_et(tai)?;
-    let (relative, mut sources) = set.state_between_with_sources(target, satellite.body.naif_id(), et)?;
-    let relative = spk_state_wrt_tai(engine, relative, tai)?;
-    let center = match origin {
-        Origin::Geocentric => 399,
-        Origin::Heliocentric => 10,
-        Origin::Ssb => 0,
+/// An SPK satellite, or a sensor on one: objects every state entry refuses until
+/// coordinate-scale-aware SPK mission states exist.
+fn spk_object(scenario: &Scenario, name: &str) -> bool {
+    let satellite = match scenario.object(name) {
+        Some(ObjectRef::Satellite(satellite)) => Some(satellite),
+        Some(ObjectRef::Sensor(sensor)) => scenario.satellite(&sensor.parent).ok(),
+        _ => None,
     };
-    // A missing SPK path cannot be replaced by an analytically positioned host:
-    // its coordinate scaling has not been established as BCRS-compatible.
-    let (global, global_sources) = set.state_between_with_sources(target, center, et)?;
-    let global = spk_state_wrt_tai(engine, global, tai)?;
-    sources.extend(global_sources);
-    sources.sort_unstable();
-    sources.dedup();
-    let sources = spk_source_metadata(&loaded, &sources)?;
-    if [global.position_km, global.velocity_km_s, relative.position_km, relative.velocity_km_s]
-        .into_iter()
-        .any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite())
-    {
-        return Err(invalid_params("non-finite composed SPK spacecraft state"));
-    }
-    Ok((global, relative, sources))
+    satellite.is_some_and(|satellite| satellite.orbit_source.spk_target().is_some())
 }
 
 pub(crate) fn element_satellite<'a>(scenario: &'a Scenario, name: &str) -> Option<&'a Satellite> {
@@ -381,8 +347,16 @@ pub(crate) fn element_satellite<'a>(scenario: &'a Scenario, name: &str) -> Optio
 /// `object.state`: `body` and `parentBody` are always the object's dynamical owner; the scenario's
 /// display central body is reported separately as `centralBody` and never changes the state.
 pub(crate) fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let spk_object =
+        params.get("name").and_then(Value::as_str).is_some_and(|name| engine.scenario.as_ref().is_some_and(|scenario| spk_object(scenario, name)));
     let result = cmd_object_state_untraced(engine, params);
-    // Object names are user data and are not traced; only the identity and frame fields are.
+    // Object names are user data and are not traced, nor is error text, which can carry them;
+    // only the identity and frame fields and the outcome class are.
+    let outcome = match (&result, spk_object) {
+        (Ok(_), _) => "state",
+        (Err(_), true) => "refused_spk",
+        (Err(_), false) => "error",
+    };
     stkcraft_trace::function_result("engine::cmd_object_state", || {
         let input = json!({
             "frame": params.get("frame").or_else(|| params.get("displayFrame")).and_then(Value::as_str),
@@ -395,10 +369,10 @@ pub(crate) fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Va
                 "output": {
                     "frame": value.get("frame"), "origin": value.get("origin"), "body": value.get("body"),
                     "parentBody": value.get("parentBody"), "centralBody": value.get("centralBody"),
-                    "unit": value.get("unit"), "time_scale": "TAI",
+                    "unit": value.get("unit"), "time_scale": "TAI", "outcome": outcome,
                 },
             }),
-            Err(error) => json!({"input": input, "error": error.to_string()}),
+            Err(error) => json!({"input": input, "outcome": outcome, "error_class": crate::error_class(error)}),
         }
     });
     result
@@ -419,16 +393,10 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
         scenario.display_frame
     };
     let origin = origin_param(params)?;
-    if origin != Origin::Geocentric
-        && !matches!(scenario.object(name), Some(ObjectRef::Satellite(satellite)) if matches!(satellite.orbit_source, OrbitSource::Spk(_)))
-    {
+    // Only SPK satellites had a global (SSB or heliocentric) state; they are refused like every
+    // entry until coordinate-scale-aware SPK mission states exist, so no object has one.
+    if origin != Origin::Geocentric {
         return Err(invalid_params("global origin conversion unavailable: geocentric to barycentric coordinates are not implemented"));
-    }
-    if body_fixed && origin != Origin::Geocentric {
-        return Err(invalid_params("origin: bodyfixed states support only the geocentric origin"));
-    }
-    if origin != Origin::Geocentric && frame != Frame::Icrf {
-        return Err(invalid_params("origin: heliocentric states support only the ICRF frame"));
     }
     let minutes = f64_param(params, "minutes", engine.minutes)?;
     if !minutes.is_finite() {
@@ -436,16 +404,8 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
     }
     let unit = scenario.display.length_unit;
     if body_fixed {
-        // Body-fixed kernel spacecraft states are not implemented; never replace
-        // an explicitly selected SPK source with the object's orbit elements.
-        let satellite = match scenario.object(name) {
-            Some(ObjectRef::Satellite(satellite)) => Some(satellite),
-            Some(ObjectRef::Sensor(sensor)) => scenario.satellite(&sensor.parent).ok(),
-            _ => None,
-        };
-        if satellite.is_some_and(|satellite| satellite.orbit_source.spk_target().is_some()) {
-            return Err(invalid_params("SPK satellites support only the ICRF frame"));
-        }
+        // SPK satellites and their sensors are refused by the mission service itself, with the same
+        // reason in every frame and entry.
         let state = mission.mission_state_body_fixed(name, minutes)?;
         let mut result = json!({
             "name": name,
@@ -480,32 +440,6 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
     }
     let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
 
-    if let Some(ObjectRef::Satellite(satellite)) = scenario.object(name)
-        && let Some(target) = satellite.orbit_source.spk_target()
-    {
-        let (global, relative, sources) = kernel_state(engine, satellite, target, origin, tai)?;
-        let time_source = engine.kernel_time_model()?;
-        let (position, velocity) = if frame == Frame::Icrf {
-            (global.position_km, global.velocity_km_s)
-        } else {
-            let state = mission.mission_state(name, frame, minutes)?;
-            (state.position, state.velocity)
-        };
-        return Ok(json!({
-            "name":name, "frame":frame_name(frame), "body":body_slug(satellite.body),
-            "parentBody":body_slug(satellite.body), "centralBody":scenario.central_body.as_str(), "origin":origin.name(), "global":true,
-            "minutes":minutes, "x":unit.from_km(position.x), "y":unit.from_km(position.y), "z":unit.from_km(position.z),
-            "vx":unit.from_km(velocity.x), "vy":unit.from_km(velocity.y), "vz":unit.from_km(velocity.z),
-            "relativeXKm":relative.position_km.x, "relativeYKm":relative.position_km.y, "relativeZKm":relative.position_km.z,
-            "relativeVxKmS":relative.velocity_km_s.x, "relativeVyKmS":relative.velocity_km_s.y, "relativeVzKmS":relative.velocity_km_s.z,
-            "relativeFrame":"icrf",
-            "parentSource":"kernel", "source":"kernel", "kernels":sources,
-            "unit":unit.symbol(), "velocityUnit":format!("{}/s",unit.symbol()), "velocityTimeScale":"TAI",
-            "coordinateConvention":"unverified", "eopSource":eop_source(scenario),
-            "timeConversionModel":"NAIF LSK ET/TDB approximation; physical accuracy unverified",
-            "timeKernel":{"sha256":time_source.sha256,"loadOrigin":time_source.load_origin}
-        }));
-    }
     let state = mission.mission_state(name, frame, minutes)?;
     let mut result = json!({
         "name": name,

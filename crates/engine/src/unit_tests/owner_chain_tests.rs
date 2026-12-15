@@ -286,43 +286,52 @@ fn titan_owner_chain_through_saturn_and_the_ssb_matches_an_independent_sum() {
     assert_position(sub(position, saturn_position), &local_scale, "Titan relative to Saturn");
 }
 
+/// Refusal every state entry gives an SPK satellite until coordinate-scale-aware states exist.
+const SPK_REFUSAL: &str = "SPK mission state unavailable until coordinate-scale-aware source provenance is implemented";
+
+/// Raw kernel state of an SPK target about `center` at `et` (`kernel.state`, TDB-rate velocity).
+fn spk_kernel_state(engine: &mut Engine, target: i32, center: i32, et: f64) -> Result<Value, EngineError> {
+    engine.execute("kernel.state", &json!({"target": target, "center": center, "et": et}))
+}
+
+/// SPK spacecraft owned by natural satellites: their kernel states about Earth, their owner and the
+/// SSB equal the hand sums, while `object.state` refuses them like every other entry.
 #[test]
-fn spk_spacecraft_owned_by_a_natural_satellite_reports_global_and_relative_states() {
+fn spk_spacecraft_owned_by_a_natural_satellite_have_kernel_states_and_no_mission_state() {
     let mut setup = Setup::new();
     setup.engine.execute("object.create.satellite", &json!({"name":"LUNAR-PROBE", "body":"moon", "spkTarget":-42})).unwrap();
     setup.engine.execute("object.create.satellite", &json!({"name":"TITAN-PROBE", "body":"titan", "spkTarget":-43})).unwrap();
     setup.load(&[&LUNAR_PROBE, &TITAN_PROBE, &MOON_EMB, &EARTH_EMB, &EMB_SSB, &TITAN_SATURN_BARY, &SATURN_BARY_SSB]);
     let et = setup.et;
-    let cases: [(&str, &str, &Edge, Terms, Terms); 2] = [
+    let cases: [(&str, i32, i32, &Edge, Terms, Terms); 2] = [
         (
             "LUNAR-PROBE",
-            "moon",
+            -42,
+            301,
             &LUNAR_PROBE,
             vec![(&LUNAR_PROBE, 1.0), (&MOON_EMB, 1.0), (&EARTH_EMB, -1.0)],
             vec![(&LUNAR_PROBE, 1.0), (&MOON_EMB, 1.0), (&EMB_SSB, 1.0)],
         ),
         (
             "TITAN-PROBE",
-            "titan",
+            -43,
+            606,
             &TITAN_PROBE,
             vec![(&TITAN_PROBE, 1.0), (&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)],
             vec![(&TITAN_PROBE, 1.0), (&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0)],
         ),
     ];
-    for (name, owner, own_edge, geocentric_terms, ssb_terms) in cases {
-        let state = setup.engine.execute("object.state", &json!({"name": name})).unwrap();
-        assert_eq!(state["body"], owner, "{name}");
-        assert_eq!(state["parentBody"], owner, "{name}");
-        assert_eq!(state["parentSource"], "kernel", "{name}");
-        assert_eq!(state["origin"], "geocentric", "{name}");
+    for (name, target, owner, own_edge, geocentric_terms, ssb_terms) in cases {
+        let state = spk_kernel_state(&mut setup.engine, target, 399, et).unwrap();
         let global = chain(et, &geocentric_terms);
         assert_position(fields(&state, ["x", "y", "z"]), &global, name);
         assert_velocity(fields(&state, ["vx", "vy", "vz"]), &global, name);
-        let relative = chain(et, &[(own_edge, 1.0)]);
-        assert_position(fields(&state, ["relativeXKm", "relativeYKm", "relativeZKm"]), &relative, &format!("{name} relative to {owner}"));
-        let ssb = setup.engine.execute("object.state", &json!({"name": name, "origin": "ssb"})).unwrap();
-        assert_eq!(ssb["origin"], "ssb", "{name}");
+        let local = spk_kernel_state(&mut setup.engine, target, owner, et).unwrap();
+        assert_position(fields(&local, ["x", "y", "z"]), &chain(et, &[(own_edge, 1.0)]), &format!("{name} relative to NAIF {owner}"));
+        let ssb = spk_kernel_state(&mut setup.engine, target, 0, et).unwrap();
         assert_position(fields(&ssb, ["x", "y", "z"]), &chain(et, &ssb_terms), &format!("{name} from the SSB"));
+        let refused = setup.engine.execute("object.state", &json!({"name": name})).unwrap_err().to_string();
+        assert!(refused.contains(SPK_REFUSAL), "{name}: {refused}");
     }
 }
 
@@ -334,12 +343,13 @@ fn broken_natural_satellite_chain_fails_without_analytic_fallback() {
     let error = titan.engine.resolved_host_state(BodyId::Titan, titan.tai, 0).unwrap_err().to_string();
     assert!(error.contains("no loaded SPK chain to Earth") && error.contains("NAIF 606"), "{error}");
     assert!(titan.engine.mission_host_position(BodyId::Titan, 0.0).is_err());
-    assert!(titan.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_err());
+    assert!(spk_kernel_state(&mut titan.engine, -43, 399, titan.et).is_err(), "no kernel chain to Earth yet");
     assert!(!titan.engine.scene_states().unwrap().body_positions.contains_key("titan"));
     titan.load(&[&EMB_SSB, &EARTH_EMB]);
     let expected = chain(titan.et, &[(&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)]);
     assert_position(titan.host(BodyId::Titan).0, &expected, "Titan after the chain is completed");
-    assert!(titan.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_ok());
+    assert!(spk_kernel_state(&mut titan.engine, -43, 399, titan.et).is_ok());
+    assert!(titan.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).unwrap_err().to_string().contains(SPK_REFUSAL));
 
     let mut moon = Setup::new();
     let analytic = vec3(BodyId::Moon.state(Origin::Geocentric, moon.tai).unwrap().position_icrf_km);
@@ -454,7 +464,8 @@ const TITAN_TERMS: [(&Edge, f64); 4] = [(&TITAN_SATURN_BARY, 1.0), (&SATURN_BARY
 /// A multi-edge chain is usable only where every edge covers the time: with the Saturn barycentre
 /// to SSB edge covering one day either side of the epoch, Titan and a spacecraft it owns resolve
 /// inside that window (equal to the hand sum) and are refused outside it everywhere (host resolver,
-/// mission host, scene, object state), never answered by the analytic Titan. The error says that
+/// mission host, scene, the kernel state of a spacecraft it owns), never answered by the analytic
+/// Titan; the spacecraft's mission state is refused throughout, like every SPK satellite. The error says that
 /// another edge of the chain ends, unlike a body whose own segments end.
 #[test]
 fn multi_edge_chain_coverage_is_the_intersection_of_its_edges() {
@@ -473,7 +484,8 @@ fn multi_edge_chain_coverage_is_the_intersection_of_its_edges() {
     assert_velocity(velocity, &titan, "Titan at the epoch");
     assert_position(vec3(setup.engine.mission_host_position(BodyId::Titan, 0.0).unwrap()), &titan, "mission host Titan at the epoch");
     assert_position(vec3(*setup.engine.scene_states().unwrap().body_positions.get("titan").unwrap()), &titan, "scene Titan at the epoch");
-    assert!(setup.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_ok());
+    assert!(spk_kernel_state(&mut setup.engine, -43, 399, et0).is_ok());
+    assert!(setup.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).unwrap_err().to_string().contains(SPK_REFUSAL));
 
     for minutes in [2.0 * 1440.0, -2.0 * 1440.0] {
         let (tai, et) = setup.shifted(minutes * 60.0);
@@ -485,7 +497,7 @@ fn multi_edge_chain_coverage_is_the_intersection_of_its_edges() {
         let scene = setup.engine.scene_states().unwrap();
         assert!(!scene.body_positions.contains_key("titan"), "{minutes}");
         assert!(scene.kernel_unavailable.contains("titan"), "{minutes}: {:?}", scene.kernel_unavailable);
-        assert!(setup.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_err(), "{minutes}");
+        assert!(spk_kernel_state(&mut setup.engine, -43, 399, et).is_err(), "{minutes}");
         assert!(et.abs() < ET_SPAN);
     }
     // One minute inside the window either side: resolved again, equal to the hand sum.
@@ -496,7 +508,7 @@ fn multi_edge_chain_coverage_is_the_intersection_of_its_edges() {
         assert_position(vec3(state.position_km), &chain(et, &TITAN_TERMS), "Titan inside the window");
         setup.engine.minutes = minutes;
         assert!(setup.engine.scene_states().unwrap().body_positions.contains_key("titan"), "{minutes}");
-        assert!(setup.engine.execute("object.state", &json!({"name":"TITAN-PROBE"})).is_ok(), "{minutes}");
+        assert!(spk_kernel_state(&mut setup.engine, -43, 399, et).is_ok(), "{minutes}");
     }
 
     // Contrast: Titan's own edge ends while the rest of the chain covers the time.

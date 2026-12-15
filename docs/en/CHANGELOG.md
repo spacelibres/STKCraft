@@ -4,6 +4,32 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.91] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (SPK policy, owner decision): `object.state` was the only entry that answered an SPK satellite (an ICRF kernel state with owner-relative fields, and `origin` `ssb`/`heliocentric` accepted for SPK satellites only), while the mission state service, access, reports, subpoint, tracks, screenshots and the GUI export all refuse them. As the owner chose, `object.state` now refuses them like every other entry.
+- engine: the SPK branch of `object.state` and `kernel_state` are removed. SPK satellites and sensors on them go through the mission state service and get the same reason in ICRF, other frames and body-fixed ("SPK mission state unavailable until coordinate-scale-aware source provenance is implemented"; "SPK sensor state …" for sensors); body-fixed no longer gives its own "SPK satellites support only the ICRF frame". `origin` accepts only `geocentric` for every object, anything else is refused with "global origin conversion unavailable …"; the heliocentric frame check that only SPK satellites could reach is removed with it. `spk_state_wrt_tai` stays for the host resolver.
+- The DEBUG trace `engine::cmd_object_state` gains the outcome class `state`/`refused_spk`/`error` (a failure for an SPK satellite or its sensor is `refused_spk`); the error branch records only `error_class`, no longer error text that can carry object names.
+- Raw kernel states remain available from `kernel.state` (`target`, `center`, `et` in TDB seconds; TDB-rate velocity; `coordinateConvention: unverified`). The coordinate-system and control-protocol documents (zh/en) are updated.
+
+### Migration
+
+- `object.state` now fails for SPK satellites and sensors on them (it returned an ICRF kernel state with owner-relative fields such as `relativeXKm`). Clients that need the raw data use `kernel.state` with `center` 399 (Earth), the owner's NAIF id or 0 (the SSB).
+- `origin` `ssb` or `heliocentric` returns `invalid_params` for every object; it used to work for SPK satellites only.
+
+### Validation
+
+- New regression test `object_state_refuses_spk_satellites_like_every_entry`: for an SPK satellite with a complete verified kernel chain and a sensor on it, `object.state` refuses in icrf, ecef, bodyfixed and origin ssb (the satellite and the sensor each with their own reason), and so do `satellite.state`, `object.subpoint`, `access.compute` and `report.generate`; the scenario bytes are unchanged; `kernel.state` still gives 7000 km; the trace records six `refused_spk`, `state` for a TLE satellite and `error` for an unknown object, without names or error text.
+- Migrated tests: the hand sums for SPK spacecraft owned by natural satellites (Moon, Titan) about Earth, their owner and the SSB are checked through `kernel.state`, with `object.state` asserted to refuse; the broken-chain and multi-edge coverage tests check `kernel.state` success and failure at the same ETs; SSB composition and the Earth offset are checked through `kernel.state` with `center` 0, with `object.state` origin ssb refused; the TDB time-axis test checks the TDB velocity of `kernel.state` (`velocityTimeScale: TDB`).
+- Mutation check (7 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the mission service falling back to an analytic state for SPK satellites; the SPK sensor check skipped (the sensor then got the satellite's reason, caught after asserting each reason); the non-geocentric origin restored; a separate body-fixed text again; the trace classes swapped; the trace's SPK flag always false; `spk_object` ignoring sensors.
+- engine (181 tests, 5 ignored), automation (12 tests, plus 23 control-channel tests), ui-egui (114 tests, 1 ignored), CLI (44) and app tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, mathlib, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- Coordinate-scale-aware SPK mission states are not implemented, so SPK satellites remain unavailable in every mission entry; the coordinate convention of `kernel.state` is labelled unverified.
+- Remaining queue: 0.1.92 states and tests once the invariant that every loaded SPK is verified; the trajectory hosts differ per entry; the CLI `render` uses minute 0; the chain-coverage gaps listed in 0.1.88. Owner decisions: the `body.set` project-file schema policy, analytic bodies under a kernel parent, whether zero EOP should be refused.
+
 ## [0.1.90] - 2026-12-15
 
 ### Changes

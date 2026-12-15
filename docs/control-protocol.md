@@ -168,6 +168,8 @@ V0.1.0 的控制通道**强制会话 token**，没有"无鉴权模式"。
 
 **EOP 来源。** `satellite.state`、`object.state`、`object.subpoint`、`access.compute`、`report.generate` 与 `report.chart` 的回复带有 `eopSource`：`provided` 表示场景已用 `eop.set` 设置 EOP；`zero_default` 表示地球自转相关结果按 UT1-UTC = 0、无极移计算（精度未验证）。`propagate.track` 的回复是数组，暂不带该字段。
 
+**SPK 航天器状态。** `object.state` 与 `satellite.state`、`object.subpoint`、访问和报告一样，在所有坐标系中拒绝 SPK 卫星及其上的传感器（"SPK mission state unavailable until coordinate-scale-aware source provenance is implemented"，传感器为 "SPK sensor state …"）。`origin` 只接受 `geocentric`，`ssb` 与 `heliocentric` 对所有对象返回 `invalid_params`。原始内核状态用 `kernel.state`：参数 `target`、`center`（默认 0）与 `et`（TDB 秒），回复 `x,y,z,vx,vy,vz`（速度按 TDB 时间率，`velocityTimeScale: TDB`）、`coordinateConvention: unverified` 与所用内核。
+
 **GM 绑定状态。** `scenario.info` 的 `gmBindings[].status` 为 `content matched; user-supplied source; revalidated before use`、`unverified: <原因>`，或在界面应用进程内后台校验尚未完成时为 `pending background PCK verification`。界面应用启动的控制通道与界面共用后台校验结果：校验完成前，轨道根数卫星的状态、访问与报告请求返回同样的 pending 错误；TLE 卫星不受影响。无界面的 CLI 与 MCP 每次同步校验。
 
 ### standards.* 与 ai.* 方法契约
