@@ -75,7 +75,7 @@ fn verified_element_scene_exports_from_the_snapshot() {
         let base = universe_scene_options(engine, None, Some(&mission)).unwrap();
         let options = app.export_options(base);
         assert!(options.orbit_periods_minutes.contains_key("Probe"), "the export takes the snapshot's orbit periods");
-        let world = app.export_world(engine, Some(&mission), &options).unwrap();
+        let world = app.export_world(engine, Some(&mission), engine.scenario.as_ref().unwrap(), &options).unwrap();
         let object = world.objects.iter().find(|object| object.id == "Probe").expect("Probe in the export world");
         let state = mission.mission_state("Probe", Frame::Icrf, engine.minutes).unwrap();
         assert!((object.position - state.position).norm() < 1e-9, "export state differs from the verified snapshot");
@@ -539,4 +539,166 @@ fn view_scene_inputs_carry_every_cached_input() {
     let map = app.map_scene_options(&guard, None);
     assert_eq!(map.kernel_unavailable_bodies, inputs.kernel_unavailable_bodies);
     assert_eq!(map.body_trajectories, inputs.body_trajectories);
+}
+
+fn trace_records(sink: &TraceCapture, function: &str) -> Vec<serde_json::Value> {
+    sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+}
+
+fn object_ids(world: &WorldSnapshot) -> std::collections::BTreeSet<String> {
+    world.objects.iter().map(|object| object.id.clone()).collect()
+}
+
+/// The PNG export draws exactly the objects the view shows: a satellite hidden in the sidebar, and
+/// the sensors on or aimed at it, are absent from the exported 3D world and map as from the view,
+/// and come back once shown again.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_leaves_out_objects_hidden_in_the_view() {
+    const HIDDEN: &str = "ISS (ZARYA)";
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Default::default()).unwrap();
+    let removed = engine.scenario.clone().unwrap().remove_object(HIDDEN).unwrap().len();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    app.language = Language::En;
+    app.hidden.insert(HIDDEN.to_string());
+    app.hidden.insert("NOT-AN-OBJECT".to_string());
+    app.hidden.insert("ALSO-NOT-AN-OBJECT".to_string());
+    let sink = Arc::new(TraceCapture::default());
+    let trace = stkcraft_trace::install(sink.clone());
+    {
+        let guard = shared.lock().unwrap();
+        let engine: &Engine = &guard;
+        let full = engine.scenario.as_ref().unwrap();
+        let visible = app.visible_scenario(full);
+        assert!(visible.object(HIDDEN).is_none() && full.object(HIDDEN).is_some());
+        let options = app.export_options(SceneOptions::from_inputs(app.view_scene_inputs(engine, None)));
+        let exported = app.export_world(engine, None, &visible, &options).unwrap();
+        let viewed = app.world_for_view(engine).unwrap();
+        assert_eq!(object_ids(&exported), object_ids(&viewed), "the export draws the view's objects");
+        assert!(!object_ids(&exported).contains(HIDDEN));
+        let map = app.export_map_scene(engine, None, &visible, &options, (640, 320));
+        assert!(!map.labels.iter().any(|label| label.text.contains(HIDDEN)), "hidden satellite labelled on the map export");
+    }
+    let dir = std::env::temp_dir().join(format!("stkcraft-hidden-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for view in [View::Globe, View::Orbit2d, View::Map] {
+        app.view = view;
+        let path = dir.join(format!("{}.png", view.trace_name()));
+        app.export_png_to(&path.to_string_lossy(), 320, 200);
+        assert!(app.status.starts_with("Exported"), "{view:?}: {}", app.status);
+        assert!(path.exists(), "{view:?}");
+    }
+    drop(trace);
+    let records = trace_records(&sink, "ui::visible_scenario");
+    assert!(!records.is_empty());
+    for record in &records {
+        assert_eq!(record["input"]["hidden"], 3);
+        assert_eq!(record["output"]["removed"], removed, "{record}");
+        assert_eq!(record["output"]["unknown_hidden"], 2, "{record}");
+        let text = record.to_string();
+        assert!(!text.contains("ISS") && !text.contains("NOT-AN-OBJECT"), "name in trace: {text}");
+    }
+    app.hidden.clear();
+    {
+        let guard = shared.lock().unwrap();
+        let engine: &Engine = &guard;
+        let full = engine.scenario.as_ref().unwrap();
+        let visible = app.visible_scenario(full);
+        assert!(matches!(visible, std::borrow::Cow::Borrowed(_)), "nothing hidden borrows the scenario");
+        let options = app.export_options(SceneOptions::from_inputs(app.view_scene_inputs(engine, None)));
+        assert!(object_ids(&app.export_world(engine, None, &visible, &options).unwrap()).contains(HIDDEN), "shown again");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A hidden object does not gate the export either: a hidden unverified element satellite or a
+/// hidden SPK satellite no longer blocks a picture that leaves it out; shown again, each refuses as
+/// before without writing.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn hidden_objects_do_not_block_the_export() {
+    let dir = std::env::temp_dir().join(format!("stkcraft-hidden-gates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let original = b"existing image contents";
+
+    let (engine, pck) = engine_with_probe("hidden-gate");
+    let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+    app.language = Language::En;
+    app.view = View::Map;
+    let path = dir.join("elements.png");
+    app.hidden.insert("Probe".to_string());
+    app.export_png_to(&path.to_string_lossy(), 320, 200);
+    assert!(app.status.starts_with("Exported"), "a hidden unverified element satellite blocked the export: {}", app.status);
+    std::fs::write(&path, original).unwrap();
+    app.hidden.clear();
+    app.export_png_to(&path.to_string_lossy(), 320, 200);
+    assert!(app.status.contains("Interactive element export unavailable pending background PCK verification"), "{}", app.status);
+    assert!(std::fs::read(&path).unwrap() == original);
+
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Default::default()).unwrap();
+    engine.scenario.as_mut().unwrap().add_satellite_orbit("SPK-PROBE", BodyId::Earth, None, Some(42), None).unwrap();
+    let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+    app.language = Language::En;
+    let path = dir.join("spk.png");
+    for view in [View::Globe, View::Map] {
+        app.view = view;
+        app.hidden.insert("SPK-PROBE".to_string());
+        app.export_png_to(&path.to_string_lossy(), 320, 200);
+        assert!(app.status.starts_with("Exported"), "{view:?}: a hidden SPK satellite blocked the export: {}", app.status);
+        std::fs::write(&path, original).unwrap();
+        app.hidden.clear();
+        app.export_png_to(&path.to_string_lossy(), 320, 200);
+        assert!(app.status.contains("SPK mission object export unavailable"), "{view:?}: {}", app.status);
+        assert!(std::fs::read(&path).unwrap() == original, "{view:?}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_file(pck);
+}
+
+/// An access line whose endpoint the user hid is left out of a 3D export, as the view cannot draw
+/// it either, instead of failing the whole export; with both endpoints shown it is drawn.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_omits_an_access_line_to_a_hidden_endpoint() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Default::default()).unwrap();
+    engine.scenario.as_mut().unwrap().add_facility("STATION", 28.5, -80.6, 0.02, None).unwrap();
+    let scenario = engine.scenario.as_ref().unwrap();
+    let facility = scenario.facilities.first().unwrap().name.clone();
+    let satellite = scenario.satellites.first().unwrap().name.clone();
+    let minutes = engine.minutes;
+    let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+    app.language = Language::En;
+    app.view = View::Globe;
+    app.access_from = Some(facility.clone());
+    app.access_to = Some(satellite.clone());
+    app.access_windows = vec![(minutes - 1.0, minutes + 1.0)];
+    assert!(app.access_overlay().is_some_and(|access| access.active_at(minutes)));
+    let dir = std::env::temp_dir().join(format!("stkcraft-hidden-access-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("globe.png");
+    let sink = Arc::new(TraceCapture::default());
+    let trace = stkcraft_trace::install(sink.clone());
+    app.hidden.insert(satellite.clone());
+    app.export_png_to(&path.to_string_lossy(), 320, 200);
+    let hidden_status = app.status.clone();
+    app.hidden.clear();
+    app.export_png_to(&path.to_string_lossy(), 320, 200);
+    drop(trace);
+    assert!(hidden_status.starts_with("Exported") && hidden_status.ends_with("access line omitted: endpoint hidden"), "{hidden_status}");
+    assert!(app.status.starts_with("Exported") && !app.status.contains("access line omitted"), "{}", app.status);
+    let classes: Vec<String> = trace_records(&sink, "ui::export_access_overlay")
+        .iter()
+        .map(|record| record["output"]["class"].as_str().unwrap_or("error").to_string())
+        .collect();
+    assert_eq!(classes, ["endpoint_hidden", "drawn"]);
+    for record in trace_records(&sink, "ui::export_access_overlay") {
+        assert_eq!(record["input"]["active"], true);
+        let text = record.to_string();
+        assert!(!text.contains(&facility) && !text.contains(&satellite), "endpoint name in trace: {text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

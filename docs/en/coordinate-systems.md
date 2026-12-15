@@ -115,6 +115,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   and the control-channel screenshot all go through this pair; the GUI 3D/Orbit2d views, 2D map and PNG export use the
   same cached view inputs (`view_scene_inputs`), and the export refreshes that cache for the current epoch first, so it
   writes the inputs the view shows. `SceneOptions` has one default (label avoidance on).
+- The GUI 3D/Orbit2d views, 2D map and PNG export all draw from one visible scenario (`ui::visible_scenario`): objects
+  hidden in the sidebar, with the sensors on or aimed at them, are not drawn and do not take part in the export's
+  refusal checks (a hidden unverified element satellite or SPK satellite no longer blocks the export; shown again, it
+  refuses as before). When an access line's endpoint is hidden, a 3D export leaves the line out and says so in the
+  status line instead of failing.
 - The GUI scene PNG export (Orbit2d, 3D and map views) uses the same background-verified GM mission snapshot as the
   interactive view. Element satellites are exported only when that snapshot matches the current scenario and every
   element satellite, and every sensor on one, resolves from it. With no snapshot, a stale one or an unresolvable

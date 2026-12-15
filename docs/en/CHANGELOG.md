@@ -4,6 +4,33 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.89] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (exports match the view): objects hidden in the sidebar are not drawn in the 3D/Orbit2d views or the 2D map, but the GUI PNG export used the full scenario and still drew them; its refusal checks also ran on the full scenario, so a hidden unverified element satellite or SPK satellite still blocked an export that would not contain it, and a hidden access-line endpoint failed a 3D export as a whole. Extending `body.set` needs a project-file schema policy (an owner decision) and is not part of this iteration.
+- ui-egui: the new `StkApp::visible_scenario` is the one visible-scenario filter (it borrows the scenario when nothing is hidden, otherwise removes the hidden objects and the sensors on or aimed at them); its DEBUG trace `ui::visible_scenario` records the hidden-name, object, removed and unknown-hidden-name counts, never names. The 3D/Orbit2d view and the interactive map use it in place of their two copies.
+- Export: the element and SPK refusal checks, the 3D world (`export_world` gains a scenario parameter) and the map scene (the new `export_map_scene`) all use the visible scenario. The 3D export's access line goes through the new `export_access_overlay`: with a hidden endpoint the line is left out and the status line says "access line omitted: endpoint hidden"; any other endpoint error still fails the export. Its DEBUG trace `ui::export_access_overlay` records whether an access line is active and the class (none/drawn/endpoint_hidden), never endpoint names.
+
+### Migration
+
+- GUI PNG export only: hidden objects no longer appear in the export, and a hidden unverified element satellite or SPK satellite no longer blocks it; shown again, each refuses as before. Commands, the control-channel/headless/CLI screenshots and project files are unchanged.
+
+### Validation
+
+- 3 new ui-egui tests:
+  - With the ISS hidden (and two names not in the scenario), the exported 3D world has the same objects as the view and no ISS, the exported map has no ISS label, and Globe, Orbit2d and map exports write files; the trace's removed count equals what `remove_object` removes and the unknown-name count is 2, with no names; shown again, the scenario is borrowed and the ISS is back in the export.
+  - With an unverified element satellite hidden the map export succeeds, and shown again it refuses with the existing pending message without overwriting the file; with an SPK satellite hidden the Globe and map exports succeed, and shown again they refuse with the existing SPK message without overwriting.
+  - With the access line's satellite endpoint hidden the Globe export succeeds and notes the omission, and shown again the line is drawn with no note; the trace classes are endpoint_hidden then drawn, with no endpoint names.
+- Mutation check (10 mutations, each making the tests fail; they pass after restoring, with nothing left in the source: the filter removing nothing; the view not using the filter; the exported 3D world using the full scenario; the exported map using the full scenario; the export no longer switching to the visible scenario; the element check using the full scenario; the SPK check using the full scenario; a hidden endpoint still failing the export; the trace's removed count wrong; the trace's unknown-name count inverted. In the first round the last one survived (the test hid one existing and one unknown name, so both counts were 1); hiding two unknown names catches it).
+- ui-egui (114 tests, 1 ignored), engine (180 tests, 5 ignored), ephem (64 tests, 8 ignored), render (81 tests, 5 ignored), CLI (44), automation (including 23 control-channel tests) and app tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The interactive 2D map canvas uses the same filter, but it only paints to the screen and has no testable output, so that call site has no test or mutation check.
+- The removed count relies on the sensors `remove_object` removes with their parent, so hiding a satellite and its sensor together does not double-count.
+- Remaining queue: the trajectory hosts differ per entry; the element-track refusal is duplicated in the app and automation; the CLI `render` uses minute 0; the chain-coverage gaps listed in 0.1.88. Owner decisions: the `body.set` project-file schema policy, the SPK `object.state` policy, the unverified-SPK policy, analytic bodies under a kernel parent, whether zero EOP should be refused.
+
 ## [0.1.88] - 2026-12-15
 
 ### Changes

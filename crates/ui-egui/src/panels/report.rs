@@ -57,14 +57,15 @@ impl StkApp {
         options
     }
 
-    /// The world the Orbit2d and universe exports render, resolved like the interactive view.
+    /// The world the Orbit2d and universe exports render from the visible scenario, resolved like the
+    /// interactive view.
     pub(crate) fn export_world(
         &self,
         engine: &Engine,
         mission: Option<&MissionSnapshot<'_>>,
+        scenario: &Scenario,
         options: &SceneOptions,
     ) -> Result<WorldSnapshot, String> {
-        let scenario = engine.scenario.as_ref().ok_or_else(|| "no scenario".to_string())?;
         WorldSnapshot::build_with_resolvers(
             scenario,
             engine.minutes,
@@ -73,6 +74,26 @@ impl StkApp {
             &|body, minutes| engine.mission_host_position(body, minutes),
         )
         .map_err(|error| error.to_string())
+    }
+
+    /// The 2D map the export renders from the visible scenario, resolved like the interactive map.
+    pub(crate) fn export_map_scene(
+        &self,
+        engine: &Engine,
+        mission: Option<&MissionSnapshot<'_>>,
+        scenario: &Scenario,
+        options: &SceneOptions,
+        (width, height): (u32, u32),
+    ) -> stkcraft_render::Scene {
+        build_map_with_options(
+            scenario,
+            engine.minutes,
+            width,
+            height,
+            options,
+            &|name, frame, t| export_state(engine, mission, name, frame, t),
+            &|body, t| engine.mission_host_position(body, t),
+        )
     }
 
     fn export_png_outcome(
@@ -88,6 +109,9 @@ impl StkApp {
         let Some(scenario) = &engine.scenario else {
             return ("no_scenario", "Export PNG: no scenario".to_string());
         };
+        // Export exactly what the view shows: objects the user hid are neither drawn nor gating.
+        let visible = self.visible_scenario(scenario);
+        let scenario: &Scenario = &visible;
         if !export_elements_resolve(engine, scenario, mission) {
             return (
                 "refused_unverified_elements",
@@ -101,7 +125,7 @@ impl StkApp {
             );
         }
         let options = self.export_options(options);
-        let world = match self.export_world(engine, mission, &options) {
+        let world = match self.export_world(engine, mission, scenario, &options) {
             Ok(world) => world,
             Err(error) => return ("scene_error", format!("{label}: {error}")),
         };
@@ -135,23 +159,27 @@ impl StkApp {
         if self.view != View::Map {
             #[cfg(not(target_arch = "wasm32"))]
             {
+                let mut world = world;
+                let overlay_class = match export_access_overlay(&mut world, overlay.as_ref(), &self.hidden) {
+                    Ok(class) => class,
+                    Err(err) => return ("render_error", format!("Export PNG failed: {err}")),
+                };
                 return match (|| {
-                    let mut world = world;
-                    if let Some(access) = &overlay {
-                        world.add_access(&access.from, &access.to, access.color)?;
-                    }
                     let mut camera = self.universe.camera.clone();
                     camera.set_reference(self.display_frame, &world)?;
                     universe::render_png(&world, &camera, width, height, self.selected.as_deref(), Path::new(path))
                 })() {
                     // The 3D raster carries no text, so the label goes with the status line.
-                    Ok(()) => (
-                        "exported",
-                        match &analytic_label {
+                    Ok(()) => ("exported", {
+                        let mut status = match &analytic_label {
                             Some(line) => format!("Exported {path} ({width}x{height}); {line}"),
                             None => format!("Exported {path} ({width}x{height})"),
-                        },
-                    ),
+                        };
+                        if overlay_class == "endpoint_hidden" {
+                            status.push_str("; access line omitted: endpoint hidden");
+                        }
+                        status
+                    }),
                     Err(err) => ("render_error", format!("Export PNG failed: {err}")),
                 };
             }
@@ -160,15 +188,7 @@ impl StkApp {
                 return ("unavailable_on_web", "3D PNG export is not available on web yet".to_string());
             }
         }
-        let mut scene = build_map_with_options(
-            scenario,
-            engine.minutes,
-            width,
-            height,
-            &options,
-            &|name, frame, t| export_state(engine, mission, name, frame, t),
-            &|body, t| engine.mission_host_position(body, t),
-        );
+        let mut scene = self.export_map_scene(engine, mission, scenario, &options, (width, height));
         // The map draws only its terminator Sun from the scene bodies; label it like the 3D views and
         // report the map's own list, not the 3D world's.
         *analytic = scene.analytic_bodies.clone();
@@ -303,6 +323,31 @@ impl StkApp {
         });
         ui.label(&self.report_status);
     }
+}
+
+/// The access line of a 3D export: drawn when active and both endpoints are visible, omitted when
+/// the user hid an endpoint (the view cannot draw it either), and any other endpoint failure is an
+/// error. DEBUG contract `ui::export_access_overlay`: whether an overlay is active in; the class out
+/// (none, drawn or endpoint_hidden) or an error class. Endpoint names are never recorded.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_access_overlay(
+    world: &mut WorldSnapshot,
+    overlay: Option<&AccessOverlay>,
+    hidden: &std::collections::HashSet<String>,
+) -> Result<&'static str, universe::UniverseError> {
+    let result = match overlay {
+        None => Ok("none"),
+        Some(access) if hidden.contains(&access.from) || hidden.contains(&access.to) => Ok("endpoint_hidden"),
+        Some(access) => world.add_access(&access.from, &access.to, access.color).map(|()| "drawn"),
+    };
+    stkcraft_trace::function_result("ui::export_access_overlay", || {
+        let input = stkcraft_trace::json!({"active": overlay.is_some()});
+        match &result {
+            Ok(class) => stkcraft_trace::json!({"input": input, "output": {"class": class}}),
+            Err(_) => stkcraft_trace::json!({"input": input, "error_class": "endpoint_unavailable"}),
+        }
+    });
+    result
 }
 
 /// The export's single state resolver: the verified snapshot when present, otherwise the

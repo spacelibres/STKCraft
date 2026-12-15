@@ -335,11 +335,37 @@ impl StkApp {
         result
     }
 
+    /// The scenario as the user sees it: objects hidden in the sidebar removed, with the sensors
+    /// mounted on or aimed at them (`Scenario::remove_object`). Borrowed when nothing is hidden. The
+    /// views, the map and the PNG export all draw from this one filter. DEBUG contract
+    /// `ui::visible_scenario`: hidden-name and object counts in; removed object count and the number
+    /// of hidden names not in the scenario out. Object names are never recorded.
+    pub(crate) fn visible_scenario<'a>(&self, scenario: &'a Scenario) -> std::borrow::Cow<'a, Scenario> {
+        let count = |scenario: &Scenario| scenario.satellites.len() + scenario.facilities.len() + scenario.targets.len() + scenario.sensors.len();
+        let objects = count(scenario);
+        let unknown = self.hidden.iter().filter(|name| scenario.object(name.as_str()).is_none()).count();
+        let visible = if self.hidden.is_empty() {
+            std::borrow::Cow::Borrowed(scenario)
+        } else {
+            let mut visible = scenario.clone();
+            for name in &self.hidden {
+                let _ = visible.remove_object(name);
+            }
+            std::borrow::Cow::Owned(visible)
+        };
+        let removed = objects.saturating_sub(count(&visible));
+        stkcraft_trace::function_result(
+            "ui::visible_scenario",
+            || stkcraft_trace::json!({"input": {"hidden": self.hidden.len(), "objects": objects}, "output": {"removed": removed, "unknown_hidden": unknown}}),
+        );
+        visible
+    }
+
     pub(crate) fn world_for_view(&self, engine: &Engine) -> Result<WorldSnapshot, universe::UniverseError> {
         let mission = self.gm_validation.mission(engine).snapshot();
         let mut options = SceneOptions::from_inputs(self.view_scene_inputs(engine, mission.as_ref()));
         options.selected = self.selected.clone();
-        let mut scenario = engine.scenario.clone().unwrap_or_else(|| {
+        let base = engine.scenario.clone().unwrap_or_else(|| {
             let mut scenario = Scenario::sample();
             scenario.satellites.clear();
             scenario.facilities.clear();
@@ -347,9 +373,7 @@ impl StkApp {
             scenario.sensors.clear();
             scenario
         });
-        for name in &self.hidden {
-            let _ = scenario.remove_object(name);
-        }
+        let scenario = self.visible_scenario(&base);
         let result = if engine.scenario.is_some() {
             WorldSnapshot::build_with_resolvers(
                 &scenario,
@@ -600,15 +624,8 @@ impl StkApp {
             );
             return;
         };
-        let mut filtered: Option<Scenario> = None;
-        if !self.hidden.is_empty() {
-            let mut visible = scenario.clone();
-            for name in &self.hidden {
-                let _ = visible.remove_object(name);
-            }
-            filtered = Some(visible);
-        }
-        let scenario: &Scenario = filtered.as_ref().map_or(scenario, |visible| visible);
+        let visible = self.visible_scenario(scenario);
+        let scenario: &Scenario = &visible;
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
         let overlay = self.access_overlay();
