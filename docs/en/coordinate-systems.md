@@ -14,6 +14,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - A mission state (`ObjectState`) carries only the dynamical owner (`parent_body`). The scenario's display
   central body is a view setting: `object.state` reports it as `centralBody`, while `body` and `parentBody`
   are always the object's owner on every path (ICRF, other frames and body-fixed).
+- The display central body can be any of the 32 typed bodies (`scenario::CentralBody` maps one to one onto `BodyId`;
+  project files store the catalogue id, such as `titan`); `body.set` and `scenario.set centralBody` refuse other names
+  and leave the scenario unchanged. It only decides the view and never changes the owner of a mission state.
 - `object.state` refuses SPK satellites and their sensors in every frame with the mission state service's reason,
   like every other entry, and accepts only `origin` `geocentric` for every object. Raw kernel states come from
   `kernel.state` (`target`, `center`, `et` in TDB seconds; TDB-rate velocity; `coordinateConvention: unverified`).

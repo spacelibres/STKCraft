@@ -266,7 +266,7 @@ fn save_load_reject_hostile_files_and_paths() {
     std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
     assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-    let unknown_version = text.replace("\"schemaVersion\":11", "\"schemaVersion\":99");
+    let unknown_version = text.replace("\"schemaVersion\":12", "\"schemaVersion\":99");
     std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
     assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 
@@ -838,7 +838,7 @@ fn scenario_set_rejects_invalid_parameters_without_mutating() {
     assert!(engine.execute("scenario.set", &json!({"name": ""})).is_err());
     assert!(engine.execute("scenario.set", &json!({"epoch": "not-a-date"})).is_err());
     assert!(engine.execute("scenario.set", &json!({"duration": -1.0})).is_err());
-    assert!(engine.execute("scenario.set", &json!({"centralBody": "mars"})).is_err());
+    assert!(engine.execute("scenario.set", &json!({"centralBody": "phoebe"})).is_err());
     assert!(engine.execute("scenario.set", &json!({"lengthUnit": "parsec"})).is_err());
     assert!(engine.execute("scenario.set", &json!({"timeFormat": "nope"})).is_err());
     assert!(engine.execute("scenario.set", &json!({"display": {"lengthUnit": 5}})).is_err());

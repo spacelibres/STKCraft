@@ -20,7 +20,10 @@ use stkcraft_time::{Epoch, EpochParts, TimeSpan, utc_date};
 use thiserror::Error;
 
 /// Current .stkcraft schema version.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 11;
+pub const SCENARIO_SCHEMA_VERSION: u32 = 12;
+/// The previous project-file schema: identical fields, but the display central body could only be
+/// Earth, Sun or Moon. It is read and migrated; saving always writes `SCENARIO_SCHEMA_VERSION`.
+pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 11;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -279,16 +282,109 @@ pub enum CentralBody {
     Earth,
     Sun,
     Moon,
+    Mercury,
+    Venus,
+    Mars,
+    Jupiter,
+    Saturn,
+    Uranus,
+    Neptune,
+    Pluto,
+    Phobos,
+    Deimos,
+    Io,
+    Europa,
+    Ganymede,
+    Callisto,
+    Mimas,
+    Enceladus,
+    Tethys,
+    Dione,
+    Rhea,
+    Titan,
+    Hyperion,
+    Iapetus,
+    Miranda,
+    Ariel,
+    Umbriel,
+    Titania,
+    Oberon,
+    Triton,
+    Charon,
 }
 
 impl CentralBody {
-    pub const ALL: [Self; 3] = [Self::Earth, Self::Sun, Self::Moon];
+    /// Every typed body, Earth, Sun and Moon first (the UI order of `render::CentralBody`).
+    pub const ALL: [Self; 32] = [
+        Self::Earth,
+        Self::Sun,
+        Self::Moon,
+        Self::Mercury,
+        Self::Venus,
+        Self::Mars,
+        Self::Jupiter,
+        Self::Saturn,
+        Self::Uranus,
+        Self::Neptune,
+        Self::Pluto,
+        Self::Phobos,
+        Self::Deimos,
+        Self::Io,
+        Self::Europa,
+        Self::Ganymede,
+        Self::Callisto,
+        Self::Mimas,
+        Self::Enceladus,
+        Self::Tethys,
+        Self::Dione,
+        Self::Rhea,
+        Self::Titan,
+        Self::Hyperion,
+        Self::Iapetus,
+        Self::Miranda,
+        Self::Ariel,
+        Self::Umbriel,
+        Self::Titania,
+        Self::Oberon,
+        Self::Triton,
+        Self::Charon,
+    ];
 
+    /// Catalogue id of the body; also its project-file name (`body_slug` of `body_id`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Earth => "earth",
             Self::Sun => "sun",
             Self::Moon => "moon",
+            Self::Mercury => "mercury",
+            Self::Venus => "venus",
+            Self::Mars => "mars",
+            Self::Jupiter => "jupiter",
+            Self::Saturn => "saturn",
+            Self::Uranus => "uranus",
+            Self::Neptune => "neptune",
+            Self::Pluto => "pluto",
+            Self::Phobos => "phobos",
+            Self::Deimos => "deimos",
+            Self::Io => "io",
+            Self::Europa => "europa",
+            Self::Ganymede => "ganymede",
+            Self::Callisto => "callisto",
+            Self::Mimas => "mimas",
+            Self::Enceladus => "enceladus",
+            Self::Tethys => "tethys",
+            Self::Dione => "dione",
+            Self::Rhea => "rhea",
+            Self::Titan => "titan",
+            Self::Hyperion => "hyperion",
+            Self::Iapetus => "iapetus",
+            Self::Miranda => "miranda",
+            Self::Ariel => "ariel",
+            Self::Umbriel => "umbriel",
+            Self::Titania => "titania",
+            Self::Oberon => "oberon",
+            Self::Triton => "triton",
+            Self::Charon => "charon",
         }
     }
 
@@ -298,11 +394,46 @@ impl CentralBody {
             Self::Earth => BodyId::Earth,
             Self::Sun => BodyId::Sun,
             Self::Moon => BodyId::Moon,
+            Self::Mercury => BodyId::Mercury,
+            Self::Venus => BodyId::Venus,
+            Self::Mars => BodyId::Mars,
+            Self::Jupiter => BodyId::Jupiter,
+            Self::Saturn => BodyId::Saturn,
+            Self::Uranus => BodyId::Uranus,
+            Self::Neptune => BodyId::Neptune,
+            Self::Pluto => BodyId::Pluto,
+            Self::Phobos => BodyId::Phobos,
+            Self::Deimos => BodyId::Deimos,
+            Self::Io => BodyId::Io,
+            Self::Europa => BodyId::Europa,
+            Self::Ganymede => BodyId::Ganymede,
+            Self::Callisto => BodyId::Callisto,
+            Self::Mimas => BodyId::Mimas,
+            Self::Enceladus => BodyId::Enceladus,
+            Self::Tethys => BodyId::Tethys,
+            Self::Dione => BodyId::Dione,
+            Self::Rhea => BodyId::Rhea,
+            Self::Titan => BodyId::Titan,
+            Self::Hyperion => BodyId::Hyperion,
+            Self::Iapetus => BodyId::Iapetus,
+            Self::Miranda => BodyId::Miranda,
+            Self::Ariel => BodyId::Ariel,
+            Self::Umbriel => BodyId::Umbriel,
+            Self::Titania => BodyId::Titania,
+            Self::Oberon => BodyId::Oberon,
+            Self::Triton => BodyId::Triton,
+            Self::Charon => BodyId::Charon,
         }
     }
 
+    /// Whether schema 11 could store this central body: it allowed only Earth, Sun and Moon, so a
+    /// schema-11 file naming another body is corrupt rather than migrated.
+    pub const fn allowed_in_schema_11(self) -> bool {
+        matches!(self, Self::Earth | Self::Sun | Self::Moon)
+    }
+
     /// Parse a display central body name, ignoring ASCII case and surrounding whitespace.
-    /// Only Earth, Sun and Moon are display central bodies; any other name returns `None`.
+    /// Any of the 32 typed bodies is a display central body; any other name returns `None`.
     /// The input is untrusted text, so only its length is traced.
     pub fn parse(value: &str) -> Option<Self> {
         let body = Self::ALL.into_iter().find(|body| body.as_str().eq_ignore_ascii_case(value.trim()));
@@ -910,7 +1041,7 @@ impl EopFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct V11File {
+struct ScenarioFile {
     schema_version: u32,
     name: String,
     epoch_tai: EpochParts,
@@ -989,6 +1120,9 @@ struct ObjectFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     body: Option<String>,
 }
+
+/// Schema version read, load class and result of `Scenario::load_schema`.
+type SchemaLoad = (Option<u32>, &'static str, Result<Scenario, ScenarioError>);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1777,7 +1911,7 @@ impl Scenario {
                 ..ObjectFile::default()
             });
         }
-        let file = V11File {
+        let file = ScenarioFile {
             schema_version: SCENARIO_SCHEMA_VERSION,
             name: self.name.clone(),
             epoch_tai: self.epoch.parts()?,
@@ -1803,20 +1937,57 @@ impl Scenario {
         Ok(bytes)
     }
 
-    /// Parse the current schema; older schemas are rejected without changing their files.
+    /// Parse the current schema (12) or migrate schema 11, whose only difference is that its display
+    /// central body is Earth, Sun or Moon. Other schemas are rejected; input bytes are never changed.
+    /// DEBUG contract `scenario::load_schema`: the schema version in; the class (`current`,
+    /// `migrated_from_11`, `unsupported`, `corrupt`, `too_large` or `invalid`) and the central body
+    /// NAIF id out. Names, paths and error text are never recorded.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ScenarioError> {
-        if bytes.len() as u64 > MAX_SCENARIO_BYTES {
-            return Err(ScenarioError::TooLarge { size: bytes.len() as u64, limit: MAX_SCENARIO_BYTES });
-        }
-        let peek: VersionPeek = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
-        if peek.schema_version != SCENARIO_SCHEMA_VERSION {
-            return Err(ScenarioError::UnsupportedSchema(peek.schema_version));
-        }
-        let file: V11File = serde_json::from_slice(bytes).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
-        Self::from_v11(file)
+        let (version, class, result) = Self::load_schema(bytes);
+        stkcraft_trace::function_result("scenario::load_schema", || {
+            stkcraft_trace::json!({
+                "input": {"schema_version": version},
+                "output": {"class": class, "central_body_naif_id": result.as_ref().ok().map(|scenario| scenario.central_body.body_id().naif_id())},
+            })
+        });
+        result
     }
 
-    fn from_v11(file: V11File) -> Result<Self, ScenarioError> {
+    fn load_schema(bytes: &[u8]) -> SchemaLoad {
+        if bytes.len() as u64 > MAX_SCENARIO_BYTES {
+            return (None, "too_large", Err(ScenarioError::TooLarge { size: bytes.len() as u64, limit: MAX_SCENARIO_BYTES }));
+        }
+        let peek: VersionPeek = match serde_json::from_slice(bytes) {
+            Ok(peek) => peek,
+            Err(err) => return (None, "corrupt", Err(ScenarioError::Corrupt(err.to_string()))),
+        };
+        let version = peek.schema_version;
+        let migrated = if version == SCENARIO_SCHEMA_VERSION {
+            false
+        } else if version == LEGACY_SCENARIO_SCHEMA_VERSION {
+            true
+        } else {
+            return (Some(version), "unsupported", Err(ScenarioError::UnsupportedSchema(version)));
+        };
+        let file: ScenarioFile = match serde_json::from_slice(bytes) {
+            Ok(file) => file,
+            Err(err) => return (Some(version), "corrupt", Err(ScenarioError::Corrupt(err.to_string()))),
+        };
+        if migrated && !file.central_body.allowed_in_schema_11() {
+            return (
+                Some(version),
+                "corrupt",
+                Err(ScenarioError::Corrupt(format!("schema 11 allows only earth, sun or moon as central body, not {}", file.central_body.as_str()))),
+            );
+        }
+        let class = if migrated { "migrated_from_11" } else { "current" };
+        match Self::from_file(file) {
+            Ok(scenario) => (Some(version), class, Ok(scenario)),
+            Err(error) => (Some(version), "invalid", Err(error)),
+        }
+    }
+
+    fn from_file(file: ScenarioFile) -> Result<Self, ScenarioError> {
         let display_frame = Frame::parse(&file.display_frame)?;
         let eop = match file.eop {
             Some(eop) => {
@@ -2434,7 +2605,7 @@ mod tests {
     fn all_prior_schemas_are_rejected_without_modifying_input_bytes() {
         let scenario = super::Scenario::sample();
         let original: serde_json::Value = serde_json::from_slice(&scenario.to_json_bytes().unwrap()).unwrap();
-        for version in 1..=9 {
+        for version in 1..=10 {
             let mut value = original.clone();
             value["schemaVersion"] = serde_json::json!(version);
             let bytes = serde_json::to_vec(&value).unwrap();
@@ -2655,7 +2826,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":11"));
+        assert!(text.contains("\"schemaVersion\":12"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -2785,7 +2956,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":11", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":12", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -2987,22 +3158,32 @@ mod m2_tests {
                 self.0.lock().unwrap().push(fields);
             }
         }
-        let sink = std::sync::Arc::new(Capture::default());
-        let guard = stkcraft_trace::install(sink.clone());
+        // All 32 bodies parse outside the traced scope: the trace keeps 16 records per function.
         for body in CentralBody::ALL {
             assert_eq!(CentralBody::parse(body.as_str()), Some(body));
             assert_eq!(CentralBody::parse(&body.as_str().to_ascii_uppercase()), Some(body));
         }
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
         assert_eq!(CentralBody::parse(" Moon "), Some(CentralBody::Moon));
-        for bad in ["mars", "", "earth2", "phoebe"] {
+        assert_eq!(CentralBody::parse(" TITAN "), Some(CentralBody::Titan));
+        for bad in ["", "earth2", "phoebe", "amalthea"] {
             assert_eq!(CentralBody::parse(bad), None, "{bad}");
         }
         drop(guard);
-        assert_eq!(CentralBody::ALL.map(CentralBody::body_id).map(BodyId::naif_id), [399, 10, 301], "display bodies map to Earth, Sun and Moon");
+        assert_eq!(CentralBody::ALL.len(), 32);
+        assert_eq!(CentralBody::ALL[..3].iter().map(|body| body.body_id().naif_id()).collect::<Vec<_>>(), [399, 10, 301], "Earth, Sun, Moon first");
+        for body in BodyId::ALL {
+            let matches: Vec<_> = CentralBody::ALL.into_iter().filter(|central| central.body_id() == body).collect();
+            assert_eq!(matches.len(), 1, "{body:?} is a display central body exactly once");
+            assert_eq!(matches[0].as_str(), body_slug(body));
+            assert_eq!(serde_json::to_value(matches[0]).unwrap(), serde_json::json!(body_slug(body)), "project-file name of {body:?}");
+            assert_eq!(matches[0].allowed_in_schema_11(), matches!(body, BodyId::Earth | BodyId::Sun | BodyId::Moon));
+        }
         let records = sink.0.lock().unwrap();
         let parsed: Vec<_> = records.iter().filter(|record| record["function"] == "scenario::CentralBody::parse").collect();
         assert!(parsed.iter().any(|record| record["output"]["central_body"] == "moon" && record["output"]["naif_id"] == 301));
-        assert!(parsed.iter().any(|record| record["input"]["chars"] == 4 && record["output"]["central_body"].is_null()));
+        assert!(parsed.iter().any(|record| record["input"]["chars"] == 8 && record["output"]["central_body"].is_null()));
         assert!(parsed.iter().all(|record| !record.to_string().contains("phoebe")), "raw input text is not traced");
     }
 
@@ -3186,7 +3367,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":11"));
+        assert!(text.contains("\"schemaVersion\":12"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -3341,7 +3522,7 @@ mod m4_tests {
         let scenario = scenario_with_all();
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":11"));
+        assert!(text.contains("\"schemaVersion\":12"));
         assert!(text.contains("\"fov\":{"));
         assert!(text.contains("\"boresight\":{"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3509,7 +3690,7 @@ mod m5_tests {
         scenario.access = AccessSettings { step_seconds: 10.0, tolerance_seconds: 0.5 };
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":11"));
+        assert!(text.contains("\"schemaVersion\":12"));
         assert!(text.contains("\"access\":{"));
         assert!(text.contains("\"stepSeconds\":10.0"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3583,7 +3764,7 @@ mod body_tests {
 
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":11"));
+        assert!(text.contains("\"schemaVersion\":12"));
         assert!(text.contains("\"body\":\"mars\""));
         assert!(text.contains("\"orbitSource\""));
         let loaded = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3746,5 +3927,78 @@ mod eop_source_rule_tests {
         assert_eq!(records[1]["input"]["has_eop"], true);
         assert_eq!(records[1]["output"]["source"], "provided");
         assert!(records.iter().all(|record| !record.to_string().contains("0.4123")), "EOP values are not traced");
+    }
+}
+
+#[cfg(test)]
+mod schema_12_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    fn document(schema: u32, central_body: &str) -> Vec<u8> {
+        let mut value: serde_json::Value = serde_json::from_slice(&Scenario::sample().to_json_bytes().unwrap()).unwrap();
+        value["schemaVersion"] = serde_json::json!(schema);
+        value["centralBody"] = serde_json::json!(central_body);
+        serde_json::to_vec(&value).unwrap()
+    }
+
+    #[test]
+    fn every_typed_body_round_trips_as_a_schema_12_central_body() {
+        for body in CentralBody::ALL {
+            let mut scenario = Scenario::sample();
+            scenario.central_body = body;
+            let bytes = scenario.to_json_bytes().unwrap();
+            let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(saved["schemaVersion"], 12);
+            assert_eq!(saved["centralBody"], body.as_str());
+            assert_eq!(Scenario::from_json_bytes(&bytes).unwrap().central_body, body);
+        }
+    }
+
+    #[test]
+    fn schema_11_files_migrate_and_save_as_schema_12() {
+        // Fixtures first: building them saves (and so loads) a scenario, which is traced too.
+        let old = document(11, "moon");
+        let before = old.clone();
+        let fixtures = [document(11, "mars"), document(12, "mars"), document(12, "phoebe"), document(10, "earth"), document(13, "earth")];
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let migrated = Scenario::from_json_bytes(&old);
+        let [legacy_mars, current_mars, unknown, older, newer] = fixtures.map(|bytes| Scenario::from_json_bytes(&bytes));
+        drop(guard);
+        let migrated = migrated.unwrap();
+        assert_eq!(old, before, "the input bytes are never modified");
+        assert_eq!(migrated.central_body, CentralBody::Moon);
+        let resaved: serde_json::Value = serde_json::from_slice(&migrated.to_json_bytes().unwrap()).unwrap();
+        assert_eq!(resaved["schemaVersion"], 12, "a migrated file is saved as schema 12");
+        assert!(matches!(legacy_mars, Err(ScenarioError::Corrupt(ref text)) if text.contains("schema 11")), "{legacy_mars:?}");
+        assert_eq!(current_mars.unwrap().central_body, CentralBody::Mars);
+        assert!(matches!(unknown, Err(ScenarioError::Corrupt(_))), "{unknown:?}");
+        assert!(matches!(older, Err(ScenarioError::UnsupportedSchema(10))));
+        assert!(matches!(newer, Err(ScenarioError::UnsupportedSchema(13))));
+        let records: Vec<_> = sink.0.lock().unwrap().iter().filter(|record| record["function"] == "scenario::load_schema").cloned().collect();
+        let classes: Vec<&str> = records.iter().map(|record| record["output"]["class"].as_str().unwrap()).collect();
+        assert_eq!(classes, ["migrated_from_11", "corrupt", "current", "corrupt", "unsupported", "unsupported"]);
+        let versions: Vec<u64> = records.iter().map(|record| record["input"]["schema_version"].as_u64().unwrap()).collect();
+        assert_eq!(versions, [11, 11, 12, 12, 10, 13]);
+        assert_eq!(records[0]["output"]["central_body_naif_id"], 301);
+        assert_eq!(records[2]["output"]["central_body_naif_id"], 499);
+        assert!(records[1]["output"]["central_body_naif_id"].is_null());
+        for record in &records {
+            let text = record.to_string();
+            assert!(!text.contains("phoebe") && !text.contains("ISS") && !text.contains("allows only"), "text in trace: {text}");
+        }
     }
 }

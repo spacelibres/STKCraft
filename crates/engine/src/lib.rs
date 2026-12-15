@@ -1168,10 +1168,13 @@ fn hpop_json(options: HpopOptions) -> Value {
 /// Display central body parameter, parsed through the typed `CentralBody::parse`.
 fn body_param(params: &Value) -> Result<CentralBody, EngineError> {
     let value = params.get("body").or_else(|| params.get("centralBody")).and_then(Value::as_str);
-    let result = value.and_then(CentralBody::parse).ok_or_else(|| invalid_params("body: expected earth, sun or moon"));
+    let result = value
+        .and_then(CentralBody::parse)
+        .ok_or_else(|| invalid_params("body: expected one of the 32 typed bodies, such as earth, sun, moon, mars or titan"));
+    // The input is untrusted text, so neither it nor the error text is traced.
     stkcraft_trace::function_result("engine::body_param", || match &result {
         Ok(body) => json!({"input": {"present": value.is_some()}, "output": {"central_body": body.as_str(), "naif_id": body.body_id().naif_id()}}),
-        Err(error) => json!({"input": {"present": value.is_some()}, "error": error.to_string()}),
+        Err(error) => json!({"input": {"present": value.is_some()}, "error_class": error_class(error)}),
     });
     result
 }

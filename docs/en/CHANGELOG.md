@@ -4,6 +4,31 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.95] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (owner decision: `body.set` for all 32 bodies, project file bumped to schema 12): the display central body could only be Earth, Sun or Moon, the three values the schema-11 project file could hold.
+- scenario: `CentralBody` has the 32 typed bodies (Earth, Sun and Moon first), mapping one to one onto `BodyId`; project files store the catalogue id (such as `titan`); `allowed_in_schema_11` is new. `SCENARIO_SCHEMA_VERSION` is 12 and `LEGACY_SCENARIO_SCHEMA_VERSION` is 11: schema 12 loads directly, schema 11 is migrated on load and its central body must be earth, sun or moon (otherwise the file is corrupt), the input bytes are never modified, and saving always writes 12; other versions are refused as before. The DEBUG trace `scenario::load_schema` records the version, the class (current/migrated_from_11/unsupported/corrupt/too_large/invalid) and the central body NAIF id, never names, paths or error text.
+- engine: `body.set` and `scenario.set centralBody` accept any typed body; other names are refused with "expected one of the 32 typed bodies …" and leave the scenario unchanged. The `engine::body_param` trace records an error class instead of error text. The display central body still never changes the owner in state replies.
+- GUI: an engine central body beyond the three (set over the control channel or loaded from a schema-12 file) reaches the view; a body the user chose in the GUI still wins. The coordinate-system and control-protocol documents (zh/en) are updated.
+
+### Migration
+
+- Project files are saved as schema 12, which older versions of the program cannot open; schema-11 files open and become schema 12 on the next save.
+- Bodies `body.set`/`scenario.set` used to refuse (such as `mars` or `pluto`) are now accepted; the `body_param` refusal text changes.
+
+### Validation
+
+- New tests: parsing all 32 bodies (case and whitespace), the one-to-one mapping onto `BodyId`, file names equal to catalogue ids, the schema-11 flag; a schema-12 save and load for every body; a schema-11 file migrating with its input unchanged and saving again as 12, mars in schema 11 and phoebe in schema 12 refused, schemas 10 and 13 unsupported, with the traced classes and versions and no text; in the engine mars, titan, pluto and charon set, `centralBody` in `object.state` changing while `body` stays the owner, `scenario.set` setting titan, phoebe refused with the scenario bytes unchanged, a save in schema 12; the control channel accepting `body.set mars` and refusing phoebe; the GUI following an engine titan while a user choice wins. Older tests expecting schema 11 or using mars/pluto as invalid bodies were updated.
+- Mutation check (9 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): parsing only the first three bodies; titan mapped to saturn; one body name wrong; the schema-11 migration disabled; schema 11 accepting any body; the schema-11 flag always true; saving schema 11; the load classes swapped; the `body_param` trace recording error text.
+- Full `cargo xtask ci` passed (fmt, clippy `-D warnings`, all tests, including scenario 64, render 84 (5 ignored), engine 185 (5 ignored), automation 13 plus control channel 23, ui-egui 118 (1 ignored), CLI 44; WASM, mathlib, knowledge, 54 bilingual documents, layers for 22 packages, assets and changelog checks). No STK oracle measurement was run.
+
+### Limitations
+
+- The dated "schema 11" integration notes in the architecture, design-realignment and file-format parity documents are historical snapshots and are unchanged; parity rows are updated by maintainers in batches.
+- Remaining queue: the CLI `render` uses minute 0; the chain-coverage gaps listed in 0.1.88.
+
 ## [0.1.94] - 2026-12-15
 
 ### Changes

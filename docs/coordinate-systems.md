@@ -14,6 +14,8 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - A mission state (`ObjectState`) carries only the dynamical owner (`parent_body`). The scenario's display
   central body is a view setting: `object.state` reports it as `centralBody`, while `body` and `parentBody`
   are always the object's owner on every path (ICRF, other frames and body-fixed).
+- 显示中心天体可以是 32 个类型化天体中的任意一个（`scenario::CentralBody` 与 `BodyId` 一一对应，项目文件中用目录 id，
+  如 `titan`）；`body.set` 与 `scenario.set centralBody` 拒绝其他名称且不改场景。它只决定视图，不改变任何任务状态的属主。
 - `object.state` 与其他入口一样拒绝 SPK 卫星及其上的传感器（所有坐标系，原因为任务状态服务的同一文本），对所有对象只接受
   `origin` 为 `geocentric`。原始内核状态由 `kernel.state` 给出（`target`、`center`、`et` 为 TDB 秒；速度按 TDB 时间率；
   `coordinateConvention: unverified`）。在实现坐标时间尺度感知的 SPK 任务状态之前保持如此。

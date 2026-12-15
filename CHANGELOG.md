@@ -4,6 +4,31 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.95] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（用户决定：`body.set` 扩到全部 32 个天体，项目文件升级到 schema 12）：显示中心天体此前只能是地球、太阳、月球，即 schema 11 项目文件能保存的三个值。
+- scenario：`CentralBody` 包含 32 个类型化天体（地球、太阳、月球在前），与 `BodyId` 一一对应，项目文件中写目录 id（如 `titan`）；新增 `allowed_in_schema_11`。`SCENARIO_SCHEMA_VERSION` 为 12，`LEGACY_SCENARIO_SCHEMA_VERSION` 为 11：schema 12 直接加载，schema 11 迁移加载且中心天体必须是 earth、sun 或 moon（否则视为损坏），输入字节不被修改，保存一律写 12；其他版本照旧拒绝。DEBUG 跟踪 `scenario::load_schema` 记录版本、类别（current/migrated_from_11/unsupported/corrupt/too_large/invalid）与中心天体 NAIF id，不记录名称、路径或错误文本。
+- engine：`body.set` 与 `scenario.set centralBody` 接受任意类型化天体，其他名称以 “expected one of the 32 typed bodies …” 拒绝且不改场景；`engine::body_param` 跟踪改为记录错误类别，不再记录错误文本。显示中心天体仍不改变状态回复中的属主。
+- 界面：引擎中心天体为其他天体（经控制通道设置或从 schema 12 文件加载）时同步到视图；用户在界面中选择的天体仍优先。坐标系说明与控制协议文档（中英）已更新。
+
+### Migration
+
+- 保存的项目文件为 schema 12，旧版本程序无法打开；schema 11 文件可以打开，下次保存时成为 schema 12。
+- `body.set`/`scenario.set` 此前拒绝的天体（如 `mars`、`pluto`）现在被接受；`body_param` 拒绝的文本改变。
+
+### Validation
+
+- 新增测试：32 个天体的解析（大小写与空白）、与 `BodyId` 一一对应、文件名等于目录 id、schema 11 标志；每个天体的 schema 12 保存与加载；schema 11 文件迁移加载、输入不变、再保存为 12，schema 11 中的 mars 与 schema 12 中的 phoebe 被拒绝，schema 10 与 13 不受支持，跟踪类别与版本且不含文本；engine 中 mars、titan、pluto、charon 可设置，`object.state` 的 `centralBody` 变化而 `body` 仍为属主，`scenario.set` 可设置 titan，phoebe 被拒绝且场景字节不变，保存为 schema 12；控制通道 `body.set mars` 成功、phoebe 失败；界面同步引擎的 titan，用户选择优先。原有期望 schema 11 或以 mars/pluto 作为无效天体的测试已更新。
+- 变异检查（9 项，均使测试失败；恢复后通过，源码无残留）：解析只接受前三个天体；titan 映射到 saturn；一个天体名称错误；关闭 schema 11 迁移；schema 11 接受任意天体；schema 11 标志恒真；保存写 11；加载类别对调；`body_param` 跟踪记录错误文本。
+- 完整 `cargo xtask ci` 通过（fmt、clippy `-D warnings`、全部测试，其中 scenario 64、render 84（5 忽略）、engine 185（5 忽略）、automation 13 与控制通道 23、ui-egui 118（1 忽略）、CLI 44；WASM、mathlib、knowledge、54 篇中英文档、22 个包的分层、资源与 changelog 检查）。STK 对照测量未运行。
+
+### Limitations
+
+- 架构、设计校准与文件格式对等文档中注明日期的 “schema 11” 集成记录是历史快照，未改；对等文档的行由维护者批量更新。
+- 剩余队列：CLI `render` 固定第 0 分钟；0.1.88 列出的链覆盖缺口。
+
 ## [0.1.94] - 2026-12-15
 
 ### Changes

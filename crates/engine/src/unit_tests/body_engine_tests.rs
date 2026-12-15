@@ -808,7 +808,7 @@ fn display_body_parameter_is_typed_and_traced() {
     let sink = std::sync::Arc::new(TraceCapture::default());
     let guard = stkcraft_trace::install(sink.clone());
     let set = engine.execute("body.set", &json!({"body":" MOON "})).unwrap();
-    assert!(engine.execute("body.set", &json!({"body":"mars"})).is_err());
+    assert!(engine.execute("body.set", &json!({"body":"phoebe"})).is_err());
     assert!(engine.execute("body.set", &json!({})).is_err());
     drop(guard);
     assert_eq!(set["centralBody"], "moon");
@@ -816,8 +816,9 @@ fn display_body_parameter_is_typed_and_traced() {
     let records = sink.0.lock().unwrap();
     let traced: Vec<_> = records.iter().filter(|record| record["function"] == "engine::body_param").collect();
     assert!(traced.iter().any(|record| record["output"]["central_body"] == "moon" && record["output"]["naif_id"] == 301));
-    assert!(traced.iter().any(|record| record["input"]["present"] == true && record["error"].is_string()));
-    assert!(traced.iter().any(|record| record["input"]["present"] == false && record["error"].is_string()));
+    assert!(traced.iter().any(|record| record["input"]["present"] == true && record["error_class"] == "invalid_params"));
+    assert!(traced.iter().any(|record| record["input"]["present"] == false && record["error_class"] == "invalid_params"));
+    assert!(traced.iter().all(|record| record["error"].is_null() && !record.to_string().contains("phoebe")), "no input or error text");
 }
 
 #[test]
@@ -1669,4 +1670,30 @@ fn an_unverified_spk_is_refused_by_every_guard_if_one_is_ever_held() {
     assert!(bodies.contains(UNVERIFIED_SPK), "{bodies}");
     let host = engine.element_host_state(BodyId::Mars, tai).unwrap_err().to_string();
     assert!(host.contains("SPK graph contains unverified files"), "{host}");
+}
+
+/// Owner decision: `body.set` and `scenario.set centralBody` accept all 32 typed bodies. The display
+/// body never changes a mission state's owner, an unknown body leaves the scenario unchanged, and
+/// the project file stores the body in schema 12.
+#[test]
+fn every_typed_body_is_a_display_central_body_saved_in_schema_12() {
+    let mut engine = sample_engine();
+    for body in ["mars", "Titan", "pluto", "charon"] {
+        let reply = engine.execute("body.set", &json!({"body": body})).unwrap();
+        assert_eq!(reply["centralBody"], body.to_ascii_lowercase());
+    }
+    let state = engine.execute("object.state", &json!({"name": "ISS (ZARYA)", "frame": "icrf"})).unwrap();
+    assert_eq!(state["centralBody"], "charon");
+    assert_eq!(state["body"], "earth", "the owner is not the display body");
+    engine.execute("scenario.set", &json!({"centralBody": "titan"})).unwrap();
+    assert_eq!(engine.require_scenario().unwrap().central_body, CentralBody::Titan);
+    let before = engine.require_scenario().unwrap().to_json_bytes().unwrap();
+    let refused = engine.execute("body.set", &json!({"body": "phoebe"})).unwrap_err().to_string();
+    assert!(refused.contains("32 typed bodies"), "{refused}");
+    assert!(engine.execute("scenario.set", &json!({"centralBody": "phoebe"})).is_err());
+    assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), before, "refusals leave the scenario unchanged");
+    let saved: Value = serde_json::from_slice(&before).unwrap();
+    assert_eq!(saved["schemaVersion"], 12);
+    assert_eq!(saved["centralBody"], "titan");
+    assert_eq!(Scenario::from_json_bytes(&before).unwrap().central_body, CentralBody::Titan);
 }

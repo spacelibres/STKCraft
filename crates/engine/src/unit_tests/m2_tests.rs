@@ -56,7 +56,7 @@ fn frame_and_body_set_are_visible() {
     assert_eq!(list.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(list.get("displayFrame").and_then(Value::as_str), Some("ecef"));
     assert!(engine.execute("frame.set", &json!({"frame": "bogus"})).is_err());
-    assert!(engine.execute("body.set", &json!({"body": "pluto"})).is_err());
+    assert!(engine.execute("body.set", &json!({"body": "phoebe"})).is_err());
     assert!(engine.execute("frame.set", &json!({})).is_err());
 }
 

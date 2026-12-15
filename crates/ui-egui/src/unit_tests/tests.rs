@@ -376,7 +376,8 @@ fn display_state_parses_and_defaults() {
     assert_eq!(parse_display_frame("fixed"), Some(DisplayFrame::Itrf));
     assert_eq!(parse_central_body("sun"), Some(CentralBody::Sun));
     assert_eq!(parse_central_body("earth"), Some(CentralBody::Earth));
-    assert_eq!(parse_central_body("mars"), None);
+    assert_eq!(parse_central_body("mars"), Some(CentralBody::Mars));
+    assert_eq!(parse_central_body("phoebe"), None);
     assert_eq!(parse_central_body("MOON"), Some(CentralBody::Moon));
     for display in stkcraft_scenario::CentralBody::ALL {
         assert_eq!(parse_central_body(display.as_str()).map(|body| body.typed_body()), Some(display.body_id()));
@@ -2027,4 +2028,19 @@ fn every_view_and_screenshot_ask_for_trajectory_hosts_by_one_rule() {
     assert_eq!(trajectory_hosts(View::Orbit2d.trajectory_view(), "mars"), ["mars"]);
     assert!(trajectory_hosts(View::Map.trajectory_view(), "earth").is_empty());
     assert!(trajectory_hosts(View::Galaxy.trajectory_view(), "earth").is_empty());
+}
+
+/// An engine display central body beyond Earth, Sun and Moon (set over the control channel or loaded
+/// from a schema-12 file) reaches the view, unless the user chose a body in the GUI.
+#[test]
+fn engine_central_body_of_any_typed_body_reaches_the_view() {
+    let mut engine = engine_with_objects();
+    engine.execute("body.set", &serde_json::json!({"body": "titan"})).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    app.sync_engine_display();
+    assert_eq!(app.central_body, CentralBody::Titan);
+    app.select_body(CentralBody::Mars);
+    app.sync_engine_display();
+    assert_eq!(app.central_body, CentralBody::Mars, "the user's GUI choice is kept");
 }
