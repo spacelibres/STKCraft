@@ -32,6 +32,44 @@ pub enum ReportError {
     InvalidChart(&'static str),
     #[error("chart rendering failed: {0}")]
     Render(String),
+    /// The target's state is unavailable at a report bound, found before any interior sample.
+    #[error("report dependency unavailable at the {bound} bound ({minutes} min): {source}")]
+    Dependency { bound: &'static str, minutes: f64, source: Box<ReportError> },
+    /// The target's state became unavailable inside the range after both bounds passed; no partial
+    /// report is returned.
+    #[error("report dependency unavailable inside the interval at {minutes} min: {source}")]
+    InteriorDependency { minutes: f64, source: Box<ReportError> },
+}
+
+/// Error class for traces; target names and error texts are user data and are never traced.
+fn error_class(error: &ReportError) -> &'static str {
+    match error {
+        ReportError::UnknownTarget(_) => "unknown_target",
+        ReportError::NoState(_) => "no_state",
+        ReportError::State { .. } => "state",
+        ReportError::Empty => "empty",
+        ReportError::InvalidRequest(_) => "invalid_request",
+        ReportError::TooManyRows => "too_many_rows",
+        ReportError::InvalidChart(_) => "invalid_chart",
+        ReportError::Render(_) => "render",
+        ReportError::Dependency { .. } | ReportError::InteriorDependency { .. } => "dependency",
+    }
+}
+
+/// Minutes at which a dependency failed, for traces.
+fn failed_minutes(error: &ReportError) -> Option<f64> {
+    match error {
+        ReportError::Dependency { minutes, .. } | ReportError::InteriorDependency { minutes, .. } => Some(*minutes),
+        _ => None,
+    }
+}
+
+fn report_kind_class(kind: ReportKind) -> &'static str {
+    match kind {
+        ReportKind::Orbit => "orbit",
+        ReportKind::Access => "access",
+        ReportKind::Object => "object",
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +101,32 @@ fn generate(scenario: &Scenario, windows: &[AccessWindow], request: &ReportReque
     generate_with_resolver(scenario, windows, request, &|name, frame, minutes| scenario.object_state(name, frame, minutes))
 }
 
+/// Generate a report through the caller's state resolver (the engine's mission snapshot). An orbit
+/// report checks its target at both range bounds before any interior sample
+/// (`ReportError::Dependency` names the bound) and names the minute of a failure inside the range
+/// (`ReportError::InteriorDependency`); no partial report is returned. DEBUG contract
+/// `report::generate_with_resolver`: report kind, range (minutes from the scenario epoch, TAI) and
+/// window count in; the row count, or the error class and `failed_at_minutes`, out. Target names
+/// and error texts are never traced.
 pub fn generate_with_resolver(
+    scenario: &Scenario,
+    windows: &[AccessWindow],
+    request: &ReportRequest,
+    resolver: &StateResolver<'_>,
+) -> Result<Report, ReportError> {
+    let result = generate_with_resolver_untraced(scenario, windows, request, resolver);
+    stkcraft_trace::function_result("report::generate_with_resolver", || {
+        let input = stkcraft_trace::json!({"kind": report_kind_class(request.kind), "from_minutes": request.from_minutes,
+            "to_minutes": request.to_minutes, "time_scale": "TAI", "windows": windows.len()});
+        match &result {
+            Ok(report) => stkcraft_trace::json!({"input": input, "output": {"rows": report.rows.len()}}),
+            Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error), "failed_at_minutes": failed_minutes(error)}),
+        }
+    });
+    result
+}
+
+fn generate_with_resolver_untraced(
     scenario: &Scenario,
     windows: &[AccessWindow],
     request: &ReportRequest,
@@ -106,12 +169,36 @@ fn orbit_sample_minutes_untraced(request: &ReportRequest) -> Result<Vec<f64>, Re
     Ok(times)
 }
 
+/// Resolve the orbit-report target at the first and last report time, through the path the rows
+/// use, before any interior sample, so a missing state dependency (GM, host source, kernel
+/// coverage) fails at once and names the bound. DEBUG contract `report::preflight`: bound, minutes
+/// from the scenario epoch (TAI), frame and report kind in; `available` or the error class out.
+fn orbit_preflight(request: &ReportRequest, times: &[f64], resolver: &StateResolver<'_>) -> Result<(), ReportError> {
+    for (bound, minutes) in [("start", times.first()), ("stop", times.last())] {
+        let Some(&minutes) = minutes else { continue };
+        let result = resolve_checked(resolver, &request.target, Frame::Icrf, minutes)
+            .map(|_| ())
+            .map_err(|source| ReportError::State { target: request.target.clone(), source });
+        stkcraft_trace::function_result("report::preflight", || {
+            let input = stkcraft_trace::json!({"bound": bound, "minutes_from_scenario_epoch": minutes, "time_scale": "TAI", "frame": "ICRF",
+                "kind": "orbit"});
+            match &result {
+                Ok(()) => stkcraft_trace::json!({"input": input, "output": {"available": true}}),
+                Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error)}),
+            }
+        });
+        result.map_err(|source| ReportError::Dependency { bound, minutes, source: Box::new(source) })?;
+    }
+    Ok(())
+}
+
 fn orbit_report(scenario: &Scenario, request: &ReportRequest, resolver: &StateResolver<'_>) -> Result<Report, ReportError> {
     let times = orbit_sample_minutes(request)?;
     let target = scenario.object(&request.target).ok_or_else(|| ReportError::UnknownTarget(request.target.clone()))?;
     if matches!(target, ObjectRef::Sensor(_)) {
         return Err(ReportError::NoState(request.target.clone()));
     }
+    orbit_preflight(request, &times, resolver)?;
     let mut report = Report {
         title: format!("Orbit state: {}", request.target),
         columns: vec![
@@ -126,8 +213,10 @@ fn orbit_report(scenario: &Scenario, request: &ReportRequest, resolver: &StateRe
         rows: Vec::new(),
     };
     for t in times {
-        let state = resolve_checked(resolver, &request.target, Frame::Icrf, t)
-            .map_err(|source| ReportError::State { target: request.target.clone(), source })?;
+        let state = resolve_checked(resolver, &request.target, Frame::Icrf, t).map_err(|source| ReportError::InteriorDependency {
+            minutes: t,
+            source: Box::new(ReportError::State { target: request.target.clone(), source }),
+        })?;
         report.rows.push(vec![
             format!("{t:.3}"),
             format!("{:.3}", state.position.x),
@@ -507,6 +596,72 @@ mod tests {
             Ok(state)
         };
         assert!(generate_with_resolver(&scenario, &[], &request, &non_finite).unwrap_err().to_string().contains("non-finite"));
+    }
+
+    /// A target state missing at a bound fails before any interior sample and names the bound; one
+    /// missing only inside the range names the minute it failed at; no partial report is returned.
+    #[test]
+    fn orbit_report_preflights_its_bounds_and_names_interior_failures() {
+        let scenario = Scenario::sample();
+        let name = scenario.object_names().first().cloned().unwrap_or_default();
+        let request = sample_request(ReportKind::Orbit, &name);
+        let calls = std::cell::Cell::new(0_usize);
+        let failing_when = |fails: fn(f64) -> bool| {
+            let scenario = &scenario;
+            let calls = &calls;
+            move |name: &str, frame: Frame, minutes: f64| {
+                calls.set(calls.get() + 1);
+                if fails(minutes) {
+                    return Err(ScenarioError::InvalidValue("host coverage ends".into()));
+                }
+                scenario.object_state(name, frame, minutes)
+            }
+        };
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let stop = generate_with_resolver(&scenario, &[], &request, &failing_when(|minutes| minutes > 50.0)).unwrap_err();
+        let stop_calls = calls.get();
+        let start = generate_with_resolver(&scenario, &[], &request, &failing_when(|minutes| minutes < 1.0)).unwrap_err();
+        // The grid is 0, 6, ..., 60 minutes, so only the sample at minute 24 lies in (20, 25).
+        let inside = generate_with_resolver(&scenario, &[], &request, &failing_when(|minutes| minutes > 20.0 && minutes < 25.0)).unwrap_err();
+        let report = generate_with_resolver(&scenario, &[], &request, &|name, frame, minutes| scenario.object_state(name, frame, minutes)).unwrap();
+        drop(guard);
+        assert!(matches!(&stop, ReportError::Dependency { bound: "stop", minutes, .. } if *minutes == 60.0), "{stop}");
+        assert!(stop_calls <= 2, "{stop_calls} resolver calls; interior samples were evaluated before the stop bound");
+        let text = stop.to_string();
+        assert!(text.contains("report dependency unavailable at the stop bound (60 min)") && text.contains("host coverage ends"), "{text}");
+        assert!(matches!(&start, ReportError::Dependency { bound: "start", minutes, .. } if *minutes == 0.0), "{start}");
+        match &inside {
+            ReportError::InteriorDependency { minutes, source } => {
+                assert_eq!(*minutes, 24.0);
+                assert!(matches!(source.as_ref(), ReportError::State { .. }), "{source}");
+            }
+            other => panic!("expected an interior dependency error, got {other}"),
+        }
+        assert!(inside.to_string().contains("inside the interval at 24 min"), "{inside}");
+        assert_eq!(report.rows.len(), ORBIT_REPORT_SAMPLES + 1);
+        let records = sink.0.lock().unwrap();
+        let named = |function: &str| records.iter().filter(|record| record["function"] == function).cloned().collect::<Vec<_>>();
+        let preflight: Vec<String> = named("report::preflight")
+            .iter()
+            .map(|record| {
+                let bound = record["input"]["bound"].as_str().unwrap_or("?");
+                let outcome = if record["output"]["available"] == true { "ok" } else { record["error"].as_str().unwrap_or("?") };
+                format!("{bound}:{outcome}")
+            })
+            .collect();
+        assert_eq!(preflight, ["start:ok", "stop:state", "start:state", "start:ok", "stop:ok", "start:ok", "stop:ok"]);
+        let generated = named("report::generate_with_resolver");
+        let classes: Vec<&str> = generated.iter().filter_map(|record| record["error"].as_str()).collect();
+        assert_eq!(classes, ["dependency", "dependency", "dependency"]);
+        let failed: Vec<Option<f64>> = generated.iter().map(|record| record["failed_at_minutes"].as_f64()).collect();
+        assert_eq!(failed, [Some(60.0), Some(0.0), Some(24.0), None]);
+        assert_eq!(generated[3]["output"]["rows"], ORBIT_REPORT_SAMPLES + 1);
+        assert_eq!(generated[0]["input"]["kind"], "orbit");
+        for record in records.iter() {
+            let text = record.to_string();
+            assert!(!text.contains(name.as_str()) && !text.contains("coverage ends"), "name or error text in trace: {text}");
+        }
     }
 
     #[derive(Default)]

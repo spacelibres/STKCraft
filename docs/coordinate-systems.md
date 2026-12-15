@@ -79,6 +79,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   区间内部（两端已通过预检）的状态解析失败报 `AccessError::InteriorDependency`：“access dependency unavailable inside
   the interval at M min: …”，错误类别仍为 `dependency`，不返回任何窗口（DEBUG 跟踪 `access::interior_dependency`，
   计算跟踪带 `failed_at_minutes`）。非地球宿主的对象在任何宿主或链查询之前即被拒绝，因此受链覆盖限制的宿主目前不会进入访问计算。
+  轨道报告采用同一规则：在任何内部样本之前于首尾报告时刻解析目标（`report::preflight`），端点失败报
+  “report dependency unavailable at the {start|stop} bound (M min): …”，两端通过后内部失败报 “… inside the interval at M min: …”，
+  错误类别为 `dependency`，不返回部分报告（DEBUG 跟踪 `report::generate_with_resolver` 带 `failed_at_minutes`）。
 - 场景修订（`SceneRevision`）携带数据内容标识：内核集标识是按优先级对每个已加载内核的种类、来源与内容 SHA-256
   （二进制 PCK/CK 也计算）做的 SHA-256，不含路径；EOP 标识是对三个数值的规范化位模式（-0.0 视同 0.0）加 source 与
   version 做的 SHA-256，无 EOP 时为空。两者按需计算，相同数据在任何引擎与编辑历史下得到相同摘要。

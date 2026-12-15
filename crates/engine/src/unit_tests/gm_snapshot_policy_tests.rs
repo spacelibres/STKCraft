@@ -125,3 +125,33 @@ fn gm_snapshot_source_is_traced_by_class_and_count() {
     drop(records);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A report whose target state depends on GM verification that is not published yet is refused at
+/// the start bound, before any interior sample, through `report.generate`, and succeeds once the
+/// verification is published; the trace names the class and minute, never the target.
+#[test]
+fn orbit_report_names_the_bound_of_a_missing_gm_dependency() {
+    let (mut engine, dir, _pck) = engine_with_elements("report-bound");
+    engine.enable_published_gm();
+    let sink = Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let refused = orbit_report(&mut engine).unwrap_err().to_string();
+    drop(guard);
+    assert!(refused.contains("report dependency unavailable at the start bound (0 min)"), "{refused}");
+    assert!(refused.contains(PENDING), "the cause is kept: {refused}");
+    let records = sink.0.lock().unwrap();
+    let generated: Vec<&Value> = records.iter().filter(|record| record["function"] == "report::generate_with_resolver").collect();
+    assert_eq!(generated.len(), 1, "{generated:?}");
+    assert_eq!(generated[0]["error"], "dependency");
+    assert_eq!(generated[0]["failed_at_minutes"].as_f64(), Some(0.0));
+    let preflight: Vec<&Value> = records.iter().filter(|record| record["function"] == "report::preflight").collect();
+    assert_eq!(preflight.len(), 1, "the stop bound is not reached: {preflight:?}");
+    for record in records.iter().filter(|record| record["function"].as_str().is_some_and(|name| name.starts_with("report::"))) {
+        let text = record.to_string();
+        assert!(!text.contains("ELEMENTS") && !text.contains(PENDING), "name or text in trace: {text}");
+    }
+    drop(records);
+    engine.publish_gm_validation(Arc::new(engine.prepare_gm_validation().unwrap().validate()));
+    assert!(orbit_report(&mut engine).is_ok());
+    std::fs::remove_dir_all(dir).unwrap();
+}

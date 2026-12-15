@@ -4,6 +4,30 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.99] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（验收条件“缺依赖在求解前拒绝”）：访问计算已在区间两端预检依赖，轨道报告却在第一个失败样本处直接报出场景错误，不说明是哪一端或哪一分钟。
+- report：轨道报告在任何内部样本之前，经与行相同的 `resolve_checked` 路径在首尾报告时刻解析目标（`orbit_preflight`，DEBUG 跟踪 `report::preflight`：端点、分钟数、时标、坐标系与报告类别，输出可用或错误类别）。端点失败报 `ReportError::Dependency`：“report dependency unavailable at the {start|stop} bound (M min): …”；两端通过后区间内部失败报 `ReportError::InteriorDependency`：“report dependency unavailable inside the interval at M min: …”；两者都保留原因文本，错误类别为 `dependency`，不返回部分报告。`generate_with_resolver` 新增 DEBUG 跟踪 `report::generate_with_resolver`：报告类别、时间范围与窗口数，输出行数或错误类别与 `failed_at_minutes`，不记录目标名称或错误文本。对象清单报告不解析状态，不受影响。
+- engine：`report.generate` 与 `report.chart` 仍使用任务快照，错误带上述文本。坐标系说明与控制协议文档（中英）已更新。
+
+### Migration
+
+- 轨道报告的状态解析失败文本改为以 “report dependency unavailable at the … bound” 或 “… inside the interval at M min” 开头并保留原因。
+
+### Validation
+
+- 新增 report 测试：样例卫星 0 至 60 分钟、步长 6 分钟的轨道报告，解析器在 50 分钟后失败时在终点（60 分钟）以 `Dependency` 失败且解析器至多调用 2 次，在 1 分钟前失败时在起点（0 分钟）失败，只在 20 至 25 分钟之间失败时以 `InteriorDependency` 在第 24 分钟失败且原因为状态错误，正常解析器得到 11 行；预检与生成跟踪的端点、类别与分钟按顺序核对，跟踪不含目标名称或原因文本。
+- 新增 engine 测试：界面会话在 GM 校验发布之前，`report.generate` 对轨道根数卫星的轨道报告在起点（0 分钟）以依赖错误拒绝并保留 “pending background PCK verification”，只预检了起点，跟踪类别为 `dependency`、`failed_at_minutes` 为 0 且不含名称或原因；发布后报告成功。
+- 变异检查（7 项，均使测试失败；恢复后通过，源码无残留）：去掉预检；端点对调；内部失败报告错误分钟；内部失败类别不为 dependency；跟踪丢失分钟；预检跟踪类别错误；端点失败不包装。
+- 完整 `cargo xtask ci` 通过（fmt、clippy `-D warnings`、全部测试，其中 report 11、engine 191（5 忽略）、CLI 集成 45、控制通道 23，其余测试均通过；WASM、mathlib、knowledge、54 篇中英文档、22 个包的分层、资源与 changelog 检查）。外部内核与特定 GPU 的忽略测试未启用；STK 对照测量未运行。
+
+### Limitations
+
+- 跨入口一致性测试（同一对象与分钟在命令、轨迹、报告、场景、控制通道与 CLI 之间一致）留给 0.1.100。
+- CCSDS 科学交换（`formats::ccsds` 尚无任何入口调用）待用户决定先接哪种消息。
+
 ## [0.1.98] - 2026-12-15
 
 ### Changes

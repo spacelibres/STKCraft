@@ -105,6 +105,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   "access dependency unavailable inside the interval at M min: ...", still error class `dependency`, with no windows
   (DEBUG trace `access::interior_dependency`; the compute trace carries `failed_at_minutes`). Objects with a non-Earth
   host are refused before any host or chain lookup, so a chain-limited host cannot reach access solving today.
+  Orbit reports follow the same rule: the target is resolved at the first and last report time before any interior
+  sample (`report::preflight`); a bound failure gives "report dependency unavailable at the {start|stop} bound (M min):
+  ...", a later failure "... inside the interval at M min: ...", with error class `dependency` and no partial report
+  (the DEBUG trace `report::generate_with_resolver` carries `failed_at_minutes`).
 - `SceneRevision` carries data content identity: the kernel-set identity is a SHA-256 over each loaded kernel's
   kind, origin and content SHA-256 (binary PCK/CK included) in priority order, without paths; the EOP identity is a
   SHA-256 over the canonical bit patterns of the three values (-0.0 as 0.0) plus source and version, and is empty

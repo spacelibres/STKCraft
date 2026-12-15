@@ -4,6 +4,30 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.99] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (acceptance clause "missing dependencies are refused before solving"): access already checked its dependencies at both window bounds, but the orbit report failed at its first bad sample with a bare scenario error that named neither a bound nor a minute.
+- report: before any interior sample, the orbit report resolves its target at the first and last report time through the same `resolve_checked` path as its rows (`orbit_preflight`, DEBUG trace `report::preflight`: bound, minutes, time scale, frame and report kind in; available or the error class out). A bound failure is `ReportError::Dependency`: "report dependency unavailable at the {start|stop} bound (M min): ..."; a failure inside the range after both bounds passed is `ReportError::InteriorDependency`: "report dependency unavailable inside the interval at M min: ...". Both keep the cause text, have error class `dependency`, and return no partial report. `generate_with_resolver` gains the DEBUG trace `report::generate_with_resolver`: report kind, time range and window count in; the row count or the error class and `failed_at_minutes` out, never target names or error text. The object inventory report resolves no states and is unchanged.
+- engine: `report.generate` and `report.chart` keep the mission snapshot and carry these texts. The coordinate-system and control-protocol documents (zh/en) are updated.
+
+### Migration
+
+- An orbit report's state-resolution failure now starts with "report dependency unavailable at the ... bound" or "... inside the interval at M min" and keeps the cause.
+
+### Validation
+
+- New report test: for a sample-satellite orbit report over 0 to 60 minutes on a 6-minute grid, a resolver failing after minute 50 fails at the stop bound (60 min) with `Dependency` and at most 2 resolver calls, one failing before minute 1 fails at the start bound (0 min), one failing only between minutes 20 and 25 fails with `InteriorDependency` at minute 24 with a state-error source, and a working resolver gives 11 rows; the preflight and generate traces are checked in order for bounds, classes and minutes, and no trace holds the target name or the cause text.
+- New engine test: in a GUI session before GM verification is published, `report.generate` for an element satellite's orbit report is refused at the start bound (0 min) as a dependency error that keeps "pending background PCK verification", only the start bound is preflighted, and the trace has class `dependency` and `failed_at_minutes` 0 with no name or cause; after publication the report succeeds.
+- Mutation check (7 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the preflight removed; the bounds swapped; an interior failure reporting the wrong minute; the interior class not `dependency`; the traced minute dropped; the wrong preflight trace class; a bound failure not wrapped.
+- Full `cargo xtask ci` passed (fmt, clippy `-D warnings`, all tests, including report 11, engine 191 (5 ignored), CLI integration 45 and control channel 23, with the remaining suites passing; WASM, mathlib, knowledge, 54 bilingual documents, layers for 22 packages, assets and changelog checks). Ignored external-kernel and GPU tests were not enabled; no STK oracle measurement was run.
+
+### Limitations
+
+- The cross-entry consistency test (the same object and minute across commands, tracks, reports, scenes, the control channel and the CLI) is left for 0.1.100.
+- The CCSDS science exchange (`formats::ccsds` has no caller in any entry point yet) waits for the owner to choose which message comes first.
+
 ## [0.1.98] - 2026-12-15
 
 ### Changes
