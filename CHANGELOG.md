@@ -4,6 +4,35 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.96] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（剩余队列“CLI `render` 固定第 0 分钟”）：CLI `render` 只能画样例场景的第 0 分钟，也不运行其他无界面图像的检查；应用 `--screenshot` 的 `--minutes` 直接赋值，NaN 也会被画出；控制通道与应用各有一份构建后检查，顺序不同。
+- automation：新增 `set_headless_minutes`，经 `time.set`（引擎唯一的时刻规则，要求有限数）设置绘制时刻，DEBUG 跟踪 `automation::set_headless_minutes` 记录请求分钟（非有限时为 null）、是否有限、类别（set/invalid_time）与引擎当前分钟。新增 `check_headless_world`：先向引擎记录第一条场景提示，再拒绝带提示的场景（`refused_notice`），再拒绝未画出的根数卫星（`refused_elements`），成功时返回解析天体目录 id；DEBUG 跟踪 `automation::check_headless_world` 记录对象、轨迹与提示数、类别与解析天体 id，不记录名称或文本。控制通道 `ui.screenshot` 改用它，类别与文本不变。
+- CLI：`render --minutes M`（默认 0，允许负值）经 `set_headless_minutes` 设置时刻，在引擎当前时刻构建世界，运行 SPK 任务检查与 `check_headless_world`，拒绝时不创建目录、不写文件。新增 DEBUG 跟踪 `cli::render`：像素尺寸、请求分钟、所画 TAI 历元与结果类别（written/invalid_size/invalid_time/refused_*/scene_error/io_error/render_error）及 EOP 来源，不记录输出路径。
+- 应用：`--minutes` 经 `set_headless_minutes`；`--screenshot` 改用 `check_headless_world`（先检查场景提示，再检查根数卫星）。
+- 应用 `--screenshot` 与 CLI `render` 输出 `wrote <path> (minutes: M, eopSource: …)`，有解析天体时另加 `analyticBodies`。坐标系说明与控制协议文档（中英）已更新。
+
+### Migration
+
+- 应用 `--screenshot` 与 CLI `render` 的输出行增加 `minutes`。
+- 应用 `--minutes NaN`/`inf` 现在被拒绝（此前直接使用）。
+- CLI `render` 现在可能因场景提示或未画出的根数卫星而拒绝（样例场景两者都没有，输出不变）；CLI 新增对 `stkcraft-automation` 与 `stkcraft-trace` 的依赖（均为工作区内 crate）。
+- 应用同时有场景提示与未画出的根数卫星时，报告的拒绝原因改为场景提示，与控制通道一致。
+
+### Validation
+
+- 新增测试：`check_headless_world` 的三个类别、先查场景提示再查根数卫星、跟踪的计数与类别不含名称或文本、有提示时引擎诊断日志恰好记录一次拒绝；`set_headless_minutes` 接受 30 与 -15、拒绝 NaN 与无穷大且引擎时刻不变、跟踪类别与分钟；CLI 单元测试中第 0 与第 30 分钟写出不同的 PNG、NaN 与零宽度被拒绝且不改写已有文件、`cli::render` 跟踪类别、分钟、EOP 来源与不同历元且不含路径、两次写出都经过共用检查；CLI 集成测试中 `--minutes -15` 与 `30` 输出各自分钟且图像不同，`NaN` 与 `inf` 失败且不改写文件，`render_writes_a_png` 断言 `minutes: 0`。控制通道原有截图测试不变并通过。
+- 变异检查（9 项，均使测试失败；恢复后通过，源码无残留）：CLI 固定第 0 分钟；CLI 直接赋值分钟；CLI 跳过共用检查；CLI 输出行缺分钟；CLI 跟踪恒为 written；共用检查顺序对调；不记录场景提示；共用检查跟踪类别恒为 ok；`set_headless_minutes` 直接赋值。
+- 完整 `cargo xtask ci` 通过（fmt、clippy `-D warnings`、全部测试，其中 automation 16 与控制通道 23、CLI 单元 1 与集成 45、engine 185（5 忽略）、render 84（5 忽略）、scenario 64，ui-egui 与其余测试均通过；WASM、mathlib、knowledge、54 篇中英文档、22 个包的分层、资源与 changelog 检查）。STK 对照测量未运行。
+
+### Limitations
+
+- 应用 `main` 中 `--screenshot` 的调用点没有单独测试，它调用的是上述已测试的共用函数。
+- CLI `render` 仍只画样例场景且不加载内核，因此不采样天体轨迹。
+- 剩余队列：0.1.88 列出的链覆盖缺口。
+
 ## [0.1.95] - 2026-12-15
 
 ### Changes

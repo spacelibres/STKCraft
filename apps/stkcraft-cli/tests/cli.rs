@@ -64,7 +64,28 @@ fn render_writes_a_png() {
     let bytes = std::fs::read(&path).expect("rendered file");
     assert!(bytes.len() > 100, "png has content");
     assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
-    assert!(stdout(&output).contains("(eopSource: zero_default)"), "render names the EOP class: {}", stdout(&output));
+    assert!(stdout(&output).contains("(minutes: 0, eopSource: zero_default)"), "render names its time and EOP class: {}", stdout(&output));
+}
+
+#[test]
+fn render_draws_the_requested_minutes_and_refuses_a_non_finite_time() {
+    let earlier = temp_path("earlier.png");
+    let output = cli(&["render", "--out", earlier.to_string_lossy().as_ref(), "--width", "64", "--height", "64", "--minutes", "-15"]);
+    assert!(output.status.success(), "render failed: {}", stderr(&output));
+    assert!(stdout(&output).contains("(minutes: -15, eopSource: zero_default)"), "{}", stdout(&output));
+    let later = temp_path("later.png");
+    let output = cli(&["render", "--out", later.to_string_lossy().as_ref(), "--width", "64", "--height", "64", "--minutes", "30"]);
+    assert!(output.status.success(), "render failed: {}", stderr(&output));
+    assert!(stdout(&output).contains("(minutes: 30, eopSource: zero_default)"), "{}", stdout(&output));
+    assert_ne!(std::fs::read(&earlier).unwrap(), std::fs::read(&later).unwrap(), "different times draw different scenes");
+    for bad in ["NaN", "inf"] {
+        let path = temp_path("refused.png");
+        std::fs::write(&path, b"unchanged").unwrap();
+        let output = cli(&["render", "--out", path.to_string_lossy().as_ref(), "--width", "64", "--height", "64", "--minutes", bad]);
+        assert!(!output.status.success(), "{bad} was accepted: {}", stdout(&output));
+        assert!(stderr(&output).contains("minutes"), "{bad}: {}", stderr(&output));
+        assert_eq!(std::fs::read(&path).unwrap(), b"unchanged", "{bad} overwrote the file");
+    }
 }
 
 #[test]

@@ -163,7 +163,7 @@ All methods require `token`. The "Parameters" column uses JSON field names; the 
 | `time.step` | `seconds` (may be negative) | `time` | Step; uses the scenario step by default |
 | `time.play` | `rate` (default 1.0, range 0.01–1000) | `time`, `playing` | Start/resume playback |
 | `time.pause` | none | `time`, `playing` | Pause; time stays unchanged |
-| `ui.screenshot` | `path`, `width`, `height` | `path`, `width`, `height`, `analyticBodies` | Render the current scene to PNG; `analyticBodies` lists the catalog ids of bodies drawn from the analytic ephemeris beside kernel bodies (empty when no kernel body is present), since the raster carries no text; refusals return `screenshot_failed` |
+| `ui.screenshot` | `path`, `width`, `height` | `path`, `width`, `height`, `analyticBodies` | Render the current scene to PNG; `analyticBodies` lists the catalog ids of bodies drawn from the analytic ephemeris beside kernel bodies (empty when no kernel body is present), since the raster carries no text; drawn at the engine's current time (`time.set`), with the same checks as the app's `--screenshot` and the CLI `render --minutes` (`automation::check_headless_world`); refusals return `screenshot_failed` |
 | `ui.render` | `path`, `width`, `height`, `time`, `camera`, `background` | `path`, `pngBase64` (WASM), `width`, `height` | Headless render; independent of window visibility |
 | `project.inspect` | `includeView` | `scenario`, `objectTree`, `accesses`, `reports`, `viewState`, `warnings` | Full project picture in one call for agent planning |
 | `standards.import` | `path`, `recursive`, `limit`, `tags` | `imported`, `skipped`, `errors`, `libraryVersion` | Import user material (PDF/text/XML/KVN/JSON Schema); read-only mount, original files untouched |

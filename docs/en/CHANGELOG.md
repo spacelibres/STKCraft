@@ -4,6 +4,35 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.96] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (remaining-queue row "the CLI `render` uses minute 0"): the CLI `render` could only draw the sample scenario at minute 0 and skipped the checks every other headless image runs; the app's `--screenshot` assigned `--minutes` directly, so NaN was drawn; the control channel and the app each had their own post-build checks, in different orders.
+- automation: new `set_headless_minutes` sets the drawn time through `time.set`, the engine's one time rule (a finite number); its DEBUG trace `automation::set_headless_minutes` records the requested minutes (null when not finite), whether they are finite, the class (set/invalid_time) and the minutes the engine now holds. New `check_headless_world` records the first scene notice with the engine, refuses a scene with a notice (`refused_notice`), then refuses an undrawn element satellite (`refused_elements`), and on success returns the analytic catalog ids; its DEBUG trace `automation::check_headless_world` records object, path and notice counts, the class and the analytic ids, never names or text. The control-channel `ui.screenshot` uses it, with unchanged classes and texts.
+- CLI: `render --minutes M` (default 0, negative values allowed) sets the time through `set_headless_minutes`, builds the world at the engine's current time, and runs the SPK mission check and `check_headless_world`; a refusal creates no directory and writes no file. New DEBUG trace `cli::render`: pixel size, requested minutes, the TAI epoch drawn, the outcome class (written/invalid_size/invalid_time/refused_*/scene_error/io_error/render_error) and the EOP source, never the output path.
+- App: `--minutes` goes through `set_headless_minutes`; `--screenshot` uses `check_headless_world` (scene notice first, then element satellites).
+- The app's `--screenshot` and the CLI `render` print `wrote <path> (minutes: M, eopSource: …)`, plus `analyticBodies` when analytic bodies are drawn. The coordinate-system and control-protocol documents (zh/en) are updated.
+
+### Migration
+
+- The app's `--screenshot` and the CLI `render` output lines gain `minutes`.
+- The app's `--minutes NaN`/`inf` is now refused (it was used as given).
+- The CLI `render` can now refuse a scene with a notice or an undrawn element satellite (the sample scenario has neither, so its output is unchanged); the CLI now depends on `stkcraft-automation` and `stkcraft-trace` (both workspace crates).
+- When the app's scene has both a notice and an undrawn element satellite, the reported reason is now the notice, as in the control channel.
+
+### Validation
+
+- New tests: the three `check_headless_world` classes, the scene notice checked before element satellites, trace counts and classes without names or text, and exactly one refusal in the engine's diagnostic log for a notice; `set_headless_minutes` accepting 30 and -15, refusing NaN and infinity with the engine time unchanged, and its traced classes and minutes; a CLI unit test in which minutes 0 and 30 write different PNGs, NaN and a zero width are refused without rewriting an existing file, and the `cli::render` trace has the classes, minutes, EOP source and differing epochs but no path, with both written images passing the shared checks; CLI integration tests in which `--minutes -15` and `30` print their minutes and draw different images, `NaN` and `inf` fail without rewriting the file, and `render_writes_a_png` asserts `minutes: 0`. The existing control-channel screenshot tests pass unchanged.
+- Mutation check (9 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): CLI drawing minute 0; CLI assigning the minutes directly; CLI skipping the shared checks; the CLI line without minutes; the CLI trace always `written`; the shared check order swapped; the scene notice not recorded; the shared-check trace class always `ok`; `set_headless_minutes` assigning directly.
+- Full `cargo xtask ci` passed (fmt, clippy `-D warnings`, all tests, including automation 16 plus control channel 23, CLI 1 unit plus 45 integration, engine 185 (5 ignored), render 84 (5 ignored), scenario 64, with ui-egui and the remaining suites passing; WASM, mathlib, knowledge, 54 bilingual documents, layers for 22 packages, assets and changelog checks). No STK oracle measurement was run.
+
+### Limitations
+
+- The app's `--screenshot` call sites in its `main` have no test of their own; they call the tested shared functions above.
+- The CLI `render` still draws only the sample scenario and loads no kernels, so it samples no body trajectories.
+- Remaining queue: the chain-coverage gaps listed in 0.1.88.
+
 ## [0.1.95] - 2026-12-15
 
 ### Changes

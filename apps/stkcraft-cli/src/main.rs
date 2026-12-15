@@ -65,6 +65,9 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 800)]
         height: u32,
+        /// Scenario time to draw, in minutes from the scenario epoch (set through `time.set`).
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        minutes: f64,
     },
     /// Run JSON command lines (one request per line) headlessly.
     Run {
@@ -243,7 +246,7 @@ fn main() -> Result<()> {
     DEBUG_LOG.store(args.debug_log, Ordering::Relaxed);
     match args.command {
         Command::Info => info(),
-        Command::Render { out, width, height } => render(&out, width, height),
+        Command::Render { out, width, height, minutes } => render(&mut configured_engine(), &out, width, height, minutes),
         Command::Run { script } => run_script(&script),
         Command::Report { kind, target, from_object, to_object, start_minutes, stop_minutes, format, out, chart, width, height, scenario } => {
             run_report(
@@ -288,34 +291,72 @@ fn info() -> Result<()> {
     Ok(())
 }
 
-fn render(out: &Path, width: u32, height: u32) -> Result<()> {
-    if width == 0 || height == 0 {
-        bail!("render width and height must be non-zero");
-    }
-    if let Some(parent) = out.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
+/// Render the sample scenario at `minutes` from its epoch, as the app's `--screenshot` and the
+/// control-channel `ui.screenshot` draw: the time goes through `time.set`
+/// (`automation::set_headless_minutes`) and the image through the checks every headless image
+/// shares (`automation::check_headless_world`). DEBUG contract `cli::render`: pixel size, the
+/// requested minutes (null when not finite) and the TAI epoch drawn in; the outcome class
+/// (`written`, `invalid_size`, `invalid_time`, `refused_spk`, `refused_notice`, `refused_elements`,
+/// `scene_error`, `io_error` or `render_error`) and the EOP source out. The output path is never
+/// recorded.
+fn render(engine: &mut Engine, out: &Path, width: u32, height: u32, minutes: f64) -> Result<()> {
+    let trace_scope = engine.debug_trace_scope();
+    let result = render_untraced(engine, out, width, height, minutes);
+    let epoch_tai = engine.current_epoch().ok().and_then(|epoch| epoch.parts().ok());
+    stkcraft_trace::function_result("cli::render", || {
+        let requested = if minutes.is_finite() { serde_json::json!(minutes) } else { Value::Null };
+        let input = serde_json::json!({"width_px": width, "height_px": height, "minutes": requested, "epoch_tai": epoch_tai, "time_scale": "TAI"});
+        match &result {
+            Ok((_, eop_source)) => serde_json::json!({"input": input, "output": {"outcome": "written", "eop_source": eop_source}}),
+            Err((class, _)) => serde_json::json!({"input": input, "output": {"outcome": class}}),
         }
+    });
+    drop(trace_scope);
+    let (line, _) = result.map_err(|(_, error)| error)?;
+    println!("{line}");
+    Ok(())
+}
+
+/// The written line and EOP source, or the outcome class and the error.
+type RenderOutcome = std::result::Result<(String, &'static str), (&'static str, anyhow::Error)>;
+
+fn render_untraced(engine: &mut Engine, out: &Path, width: u32, height: u32, minutes: f64) -> RenderOutcome {
+    if width == 0 || height == 0 {
+        return Err(("invalid_size", anyhow::anyhow!("render width and height must be non-zero")));
     }
-    let mut engine = configured_engine();
-    engine.execute("scenario.sample", &serde_json::Value::Null)?;
+    let scene = |error: anyhow::Error| ("scene_error", error);
+    engine.execute("scenario.sample", &Value::Null).map_err(|error| scene(error.into()))?;
+    stkcraft_automation::set_headless_minutes(engine, minutes).map_err(|message| ("invalid_time", anyhow::anyhow!(message)))?;
+    let engine: &Engine = engine;
+    let scenario = engine.scenario.as_ref().context("no sample scenario").map_err(scene)?;
+    stkcraft_automation::ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", anyhow::anyhow!(message)))?;
     let mission = engine.mission_snapshot();
     // One source of scene inputs, including the kernel-unavailable list the GUI and screenshots use.
     // The default camera is an Earth globe: the same trajectory hosts as every globe about Earth.
     let host_ids = stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, "earth");
     let hosts: Vec<&str> = host_ids.iter().map(String::as_str).collect();
-    let options = SceneOptions::from_inputs(engine.scene_inputs(Some(&mission), &hosts)?);
-    let scenario = engine.scenario.as_ref().context("no sample scenario")?;
+    let options = SceneOptions::from_inputs(engine.scene_inputs(Some(&mission), &hosts).map_err(|error| scene(error.into()))?);
     let world = WorldSnapshot::build_with_resolvers(
         scenario,
-        0.0,
+        engine.minutes,
         &options,
         &|name, frame, minutes| mission.mission_state(name, frame, minutes),
         &|body, minutes| engine.mission_host_position(body, minutes),
-    )?;
-    universe::render_png(&world, &Camera3d::default(), width, height, None, out).with_context(|| format!("cannot write {}", out.display()))?;
-    println!("wrote {} (eopSource: {})", out.display(), world.eop_source);
-    Ok(())
+    )
+    .map_err(|error| scene(error.into()))?;
+    let analytic =
+        stkcraft_automation::check_headless_world(engine, scenario, &world).map_err(|(class, message)| (class, anyhow::anyhow!(message)))?;
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display())).map_err(|error| ("io_error", error))?;
+        }
+    }
+    universe::render_png(&world, &Camera3d::default(), width, height, None, out)
+        .with_context(|| format!("cannot write {}", out.display()))
+        .map_err(|error| ("render_error", error))?;
+    let analytic_suffix = if analytic.is_empty() { String::new() } else { format!(", analyticBodies: {}", analytic.join(",")) };
+    let line = format!("wrote {} (minutes: {}, eopSource: {}{analytic_suffix})", out.display(), engine.minutes, world.eop_source);
+    Ok((line, world.eop_source))
 }
 
 fn run_script(script: &str) -> Result<()> {
@@ -993,4 +1034,71 @@ fn configured_engine() -> Engine {
     }
     engine.set_ai_http_factory(stkcraft_ai::http_provider);
     engine
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    fn records(sink: &Capture, function: &str) -> Vec<Value> {
+        sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+    }
+
+    #[test]
+    fn render_draws_the_requested_time_and_traces_its_outcome() {
+        let dir = std::env::temp_dir().join(format!("stkcraft-cli-render-unit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at_zero = dir.join("zero.png");
+        let at_thirty = dir.join("thirty.png");
+        let refused = dir.join("refused.png");
+        std::fs::write(&refused, b"unchanged").unwrap();
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let mut first = Engine::new();
+        render(&mut first, &at_zero, 64, 64, 0.0).unwrap();
+        let mut later = Engine::new();
+        render(&mut later, &at_thirty, 64, 64, 30.0).unwrap();
+        let time = render(&mut Engine::new(), &refused, 64, 64, f64::NAN).unwrap_err().to_string();
+        let size = render(&mut Engine::new(), &refused, 0, 64, 0.0).unwrap_err().to_string();
+        drop(guard);
+        assert!((later.minutes - 30.0).abs() < f64::EPSILON, "the engine draws the requested time: {}", later.minutes);
+        assert!(time.contains("minutes"), "{time}");
+        assert!(size.contains("non-zero"), "{size}");
+        assert_eq!(std::fs::read(&refused).unwrap(), b"unchanged", "a refused render writes nothing");
+        assert_ne!(std::fs::read(&at_zero).unwrap(), std::fs::read(&at_thirty).unwrap(), "minute 30 draws a different scene than minute 0");
+        let traced = records(&sink, "cli::render");
+        let outcomes: Vec<&str> = traced.iter().map(|record| record["output"]["outcome"].as_str().unwrap()).collect();
+        assert_eq!(outcomes, ["written", "written", "invalid_time", "invalid_size"]);
+        let minutes: Vec<Value> = traced.iter().map(|record| record["input"]["minutes"].clone()).collect();
+        assert_eq!(minutes, [serde_json::json!(0.0), serde_json::json!(30.0), Value::Null, serde_json::json!(0.0)]);
+        assert_eq!(traced[0]["output"]["eop_source"], "zero_default");
+        assert_eq!(traced[0]["input"]["time_scale"], "TAI");
+        assert_ne!(traced[0]["input"]["epoch_tai"], traced[1]["input"]["epoch_tai"], "the traced epoch is the time drawn");
+        // Every written image went through the shared headless checks.
+        let checks: Vec<&str> = records(&sink, "automation::check_headless_world")
+            .iter()
+            .map(|record| record["output"]["class"].as_str().unwrap().to_string())
+            .map(|class| if class == "ok" { "ok" } else { "other" })
+            .collect();
+        assert_eq!(checks, ["ok", "ok"]);
+        for record in &traced {
+            let text = record.to_string();
+            assert!(!text.contains(".png") && !text.contains(&dir.display().to_string()) && !text.contains("ISS"), "path or name in trace: {text}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

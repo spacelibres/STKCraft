@@ -45,6 +45,14 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   export labels (`WorldSnapshot::analytic_body_ids`). Trajectories are sampled with the engine lock released, so
   `ensure_screenshot_inputs_unchanged` compares the epoch, kernel generation and scene revision before and after and
   refuses on any change.
+- Headless images (the control-channel `ui.screenshot`, the app's `--screenshot` and the CLI `render`) share one set of
+  checks once the world is built, `automation::check_headless_world`: it records the first scene notice with the
+  engine, refuses a scene with a notice, then refuses an undrawn element satellite; its DEBUG trace records object,
+  path and notice counts and the class (`ok`/`refused_notice`/`refused_elements`), never names or text. All of them draw
+  at a time set through `time.set` (`automation::set_headless_minutes`): the CLI `render --minutes M` (default 0) and
+  the app's `--minutes` refuse NaN and infinity and allow negative values before the scenario epoch; both print
+  `wrote <path> (minutes: M, eopSource: …)`, plus `analyticBodies` when analytic bodies are drawn. The CLI `render`
+  DEBUG trace is `cli::render`.
 - The 2D map applies the 3D analytic-label rule to its terminator Sun: when the scene inputs hold kernel bodies but not
   the Sun (and the Sun is not kernel-described without a chain), the Sun comes from the analytic ephemeris, so the map
   labels it "analytic ephemeris (accuracy unverified)" on screen and in PNG exports and `Scene::analytic_bodies` lists
@@ -59,7 +67,7 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   exports (drawn on the map and 2D orbit images, written to the status bar for 3D), show one line "EOP: zero default …
   set with eop.set" (`ui::eop_scene_label`) after the hidden-body lines and before the analytic-ephemeris label; the
   galaxy view shows none. The `ui.screenshot` reply carries `eopSource`, the app's `--screenshot` and the CLI `render`
-  print `(eopSource: …)`; `report.generate` writes the zero-EOP line under the TXT title and as a leading `# ` comment
+  print `eopSource: …` in their output line; `report.generate` writes the zero-EOP line under the TXT title and as a leading `# ` comment
   line in CSV, `report.chart` in its title; the `propagate.track` reply carries `eopSource`. None of it appears once
   EOP is set.
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but

@@ -391,6 +391,63 @@ pub fn ensure_screenshot_elements_drawn(
     }
 }
 
+/// Set the scenario time of a headless image through `time.set`, the one engine rule for it (a
+/// finite number of minutes from the scenario epoch), so the app's `--minutes` and the CLI
+/// `render --minutes` refuse what the control channel refuses. DEBUG contract
+/// `automation::set_headless_minutes`: the requested minutes (null when not finite) and whether they
+/// are finite in; the class (`set` or `invalid_time`) and the minutes the engine now holds out.
+pub fn set_headless_minutes(engine: &mut Engine, minutes: f64) -> Result<(), String> {
+    let trace_scope = engine.debug_trace_scope();
+    let result = engine.execute("time.set", &json!({"minutes": minutes})).map(|_| ()).map_err(|err| err.to_string());
+    stkcraft_trace::function_result("automation::set_headless_minutes", || {
+        let requested = if minutes.is_finite() { json!(minutes) } else { Value::Null };
+        let class = if result.is_ok() { "set" } else { "invalid_time" };
+        json!({"input": {"minutes": requested, "finite": minutes.is_finite()}, "output": {"class": class, "engine_minutes": engine.minutes}})
+    });
+    drop(trace_scope);
+    result
+}
+
+/// The checks every headless image runs once its world is built (control-channel `ui.screenshot`,
+/// the app's `--screenshot` and the CLI `render`), in one order: record the first world notice with
+/// the engine, refuse a scene with a notice (`refused_notice`), then refuse an undrawn element
+/// satellite (`refused_elements`). On success it returns the catalog ids of bodies drawn from the
+/// analytic ephemeris beside kernel bodies (`WorldSnapshot::analytic_body_ids`). DEBUG contract
+/// `automation::check_headless_world`: object, path and notice counts in; the class (`ok`,
+/// `refused_notice` or `refused_elements`) and the analytic catalog ids out. Names, note texts and
+/// error texts are never recorded.
+pub fn check_headless_world(
+    engine: &Engine,
+    scenario: &stkcraft_scenario::Scenario,
+    world: &stkcraft_render::universe::WorldSnapshot,
+) -> Result<Vec<&'static str>, (&'static str, String)> {
+    let trace_scope = engine.debug_trace_scope();
+    let result = check_headless_world_untraced(engine, scenario, world);
+    stkcraft_trace::function_result("automation::check_headless_world", || {
+        let input = json!({"objects": world.objects.len(), "paths": world.paths.len(), "notices": world.notices.len()});
+        match &result {
+            Ok(analytic) => json!({"input": input, "output": {"class": "ok", "analytic_bodies": analytic}}),
+            Err((class, _)) => json!({"input": input, "output": {"class": class, "analytic_bodies": []}}),
+        }
+    });
+    drop(trace_scope);
+    result
+}
+
+fn check_headless_world_untraced(
+    engine: &Engine,
+    scenario: &stkcraft_scenario::Scenario,
+    world: &stkcraft_render::universe::WorldSnapshot,
+) -> Result<Vec<&'static str>, (&'static str, String)> {
+    if let Some(notice) = world.notices.first() {
+        let (body, kernel_body) = notice.bodies();
+        engine.record_screenshot_refusal(notice.reason(), body, kernel_body);
+    }
+    ensure_screenshot_scene_supported(world).map_err(|message| ("refused_notice", message))?;
+    ensure_screenshot_elements_drawn(scenario, world).map_err(|message| ("refused_elements", message))?;
+    Ok(world.analytic_body_ids())
+}
+
 /// Engine inputs a screenshot depends on. Trajectories are sampled without the engine lock, so
 /// they are read before and after sampling and must agree.
 #[derive(Clone, Debug, PartialEq)]
@@ -488,14 +545,9 @@ fn screenshot_untraced(
         &|body, minutes| guard.mission_host_position(body, minutes),
     )
     .map_err(|err| scene(err.to_string()))?;
-    if let Some(notice) = world.notices.first() {
-        let (body, kernel_body) = notice.bodies();
-        guard.record_screenshot_refusal(notice.reason(), body, kernel_body);
-    }
-    ensure_screenshot_scene_supported(&world).map_err(|message| ("refused_notice", message))?;
-    ensure_screenshot_elements_drawn(scenario, &world).map_err(|message| ("refused_elements", message))?;
-    // Bodies drawn from the analytic ephemeris beside kernel bodies, as the GUI export labels them.
-    let analytic = world.analytic_body_ids();
+    // The checks every headless image shares; on success the bodies drawn from the analytic
+    // ephemeris beside kernel bodies, as the GUI export labels them.
+    let analytic = check_headless_world(&guard, scenario, &world)?;
     drop(mission);
     drop(guard);
     if let Some(parent) = Path::new(path).parent() {
@@ -1135,5 +1187,120 @@ mod element_track_tests {
             .collect();
         assert_eq!(classes, ["missing_object", "drawn"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// World of `scenario` with a kernel Earth and a kernel-unavailable Mars (a scene notice), where
+    /// `SAT` resolves as `proxy` but has no orbit period, so it also has no track.
+    fn world_with_notice(scenario: &Scenario, proxy: &str) -> WorldSnapshot {
+        let options = stkcraft_render::SceneOptions::new()
+            .with_body_position("earth", scenario.body_origin_icrf(BodyId::Earth, 0.0).unwrap())
+            .with_kernel_unavailable_body("mars");
+        WorldSnapshot::build_with_resolvers(
+            scenario,
+            0.0,
+            &options,
+            &|name, frame, minutes| scenario.object_state(if name == "SAT" { proxy } else { name }, frame, minutes),
+            &|body, minutes| scenario.body_origin_icrf(body, minutes),
+        )
+        .unwrap()
+    }
+
+    fn count_in_files(dir: &std::path::Path, needle: &str) -> usize {
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            count += if path.is_dir() {
+                count_in_files(&path, needle)
+            } else {
+                std::fs::read_to_string(&path).unwrap_or_default().matches(needle).count()
+            };
+        }
+        count
+    }
+
+    #[test]
+    fn headless_world_checks_run_in_one_order_and_trace_their_class() {
+        let engine = Engine::new();
+        let (scenario, proxy) = scenario_with_element(None);
+        let drawn = world(&scenario, &proxy, &[], true);
+        let undrawn = world(&scenario, &proxy, &[], false);
+        let both = world_with_notice(&scenario, &proxy);
+        assert!(!both.notices.is_empty(), "the fixture has a scene notice");
+        assert!(ensure_screenshot_elements_drawn(&scenario, &both).is_err(), "the fixture also has an undrawn element satellite");
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let ok = check_headless_world(&engine, &scenario, &drawn);
+        let elements = check_headless_world(&engine, &scenario, &undrawn);
+        let notice = check_headless_world(&engine, &scenario, &both);
+        drop(guard);
+        let analytic = ok.unwrap();
+        assert_eq!(analytic, drawn.analytic_body_ids());
+        let (class, message) = elements.unwrap_err();
+        assert_eq!(class, "refused_elements");
+        assert!(message.starts_with("screenshot unavailable: SAT: "), "{message}");
+        // The scene notice is checked before the element satellites, as in every headless entry.
+        let (class, message) = notice.unwrap_err();
+        assert_eq!(class, "refused_notice");
+        assert!(message.contains("mars"), "{message}");
+        let traced = records(&sink, "automation::check_headless_world");
+        let classes: Vec<&str> = traced.iter().map(|record| record["output"]["class"].as_str().unwrap()).collect();
+        assert_eq!(classes, ["ok", "refused_elements", "refused_notice"]);
+        assert_eq!(traced[0]["output"]["analytic_bodies"], json!(analytic));
+        let notices: Vec<u64> = traced.iter().map(|record| record["input"]["notices"].as_u64().unwrap()).collect();
+        assert_eq!(notices, [0, 0, both.notices.len() as u64]);
+        assert_eq!(traced[0]["input"]["objects"], drawn.objects.len());
+        assert_eq!(traced[0]["input"]["paths"], drawn.paths.len());
+        for record in &traced {
+            let text = record.to_string();
+            assert!(!text.contains("SAT") && !text.contains("ISS") && !text.contains("unavailable"), "name or text in trace: {text}");
+        }
+    }
+
+    #[test]
+    fn headless_world_check_records_the_notice_with_the_engine() {
+        let dir = std::env::temp_dir().join(format!("stkcraft-automation-headless-refusal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut engine = Engine::new();
+        engine.set_diagnostics(stkcraft_engine::diagnostics::Diagnostics::open_with_debug(&dir, false).unwrap());
+        let (scenario, proxy) = scenario_with_element(None);
+        assert!(check_headless_world(&engine, &scenario, &world(&scenario, &proxy, &[], true)).is_ok());
+        assert_eq!(count_in_files(&dir, "screenshot.refused"), 0, "a clean world records no refusal");
+        let refused = check_headless_world(&engine, &scenario, &world_with_notice(&scenario, &proxy));
+        assert_eq!(refused.unwrap_err().0, "refused_notice");
+        assert_eq!(count_in_files(&dir, "screenshot.refused"), 1, "the first notice is recorded once");
+        drop(engine);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn headless_minutes_go_through_time_set_and_are_traced() {
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let later = set_headless_minutes(&mut engine, 30.0);
+        let at_thirty = engine.minutes;
+        let earlier = set_headless_minutes(&mut engine, -15.0);
+        let nan = set_headless_minutes(&mut engine, f64::NAN);
+        let inf = set_headless_minutes(&mut engine, f64::INFINITY);
+        drop(guard);
+        assert_eq!(later, Ok(()));
+        assert!((at_thirty - 30.0).abs() < f64::EPSILON, "{at_thirty}");
+        assert_eq!(earlier, Ok(()), "the engine allows a time before the scenario epoch");
+        for refused in [&nan, &inf] {
+            let error = refused.as_ref().unwrap_err();
+            assert!(error.contains("minutes"), "{error}");
+        }
+        assert!((engine.minutes + 15.0).abs() < f64::EPSILON, "a refused time leaves the engine time unchanged: {}", engine.minutes);
+        let traced = records(&sink, "automation::set_headless_minutes");
+        let classes: Vec<&str> = traced.iter().map(|record| record["output"]["class"].as_str().unwrap()).collect();
+        assert_eq!(classes, ["set", "set", "invalid_time", "invalid_time"]);
+        let requested: Vec<Value> = traced.iter().map(|record| record["input"]["minutes"].clone()).collect();
+        assert_eq!(requested, [json!(30.0), json!(-15.0), Value::Null, Value::Null]);
+        let finite: Vec<bool> = traced.iter().map(|record| record["input"]["finite"].as_bool().unwrap()).collect();
+        assert_eq!(finite, [true, true, false, false]);
+        let held: Vec<f64> = traced.iter().map(|record| record["output"]["engine_minutes"].as_f64().unwrap()).collect();
+        assert_eq!(held, [30.0, -15.0, -15.0, -15.0]);
     }
 }

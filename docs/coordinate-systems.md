@@ -36,6 +36,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   根数与 SPK 卫星按轨道来源类型排除，GM 来源为空。界面、导出与无界面截图都经 `orbit_scene_inputs`/`universe_scene_options`。
 - 控制通道 `ui.screenshot` 成功时回复 `analyticBodies`：与界面导出标注相同的解析天体目录 id（`WorldSnapshot::analytic_body_ids`）。
   采样轨迹时释放了引擎锁，前后的历元、内核代次与场景修订由 `ensure_screenshot_inputs_unchanged` 比较，任一变化即拒绝。
+- 无界面图像（控制通道 `ui.screenshot`、应用 `--screenshot`、CLI `render`）在世界构建后共用一组检查 `automation::check_headless_world`：
+  先向引擎记录第一条场景提示，再拒绝带提示的场景，最后拒绝未画出的根数卫星；DEBUG 跟踪记录对象、轨迹与提示数及类别
+  （`ok`/`refused_notice`/`refused_elements`），不记录名称或文本。绘制时刻都经 `time.set`（`automation::set_headless_minutes`）：
+  CLI `render --minutes M`（默认 0）与应用 `--minutes` 拒绝 NaN 与无穷大，允许场景历元之前的负值；两者输出
+  `wrote <path> (minutes: M, eopSource: …)`，有解析天体时另加 `analyticBodies`。CLI `render` 的 DEBUG 跟踪为 `cli::render`。
 - 2D 地图的晨昏线太阳与 3D 视图采用相同的解析标注规则：场景输入中有内核天体而太阳不在其中（也不是“内核描述但无链”）时，
   太阳来自解析星历，地图在界面与 PNG 导出中标注“解析星历（精度未验证）”，`Scene::analytic_bodies` 列出 `sun`；没有内核天体时不标注。
   太阳方向的坐标转换失败时保留错误原因。DEBUG 跟踪 `render::map_sun` 记录太阳来源类别、是否画出晨昏线与 EOP 类别（提供/零默认）。
@@ -44,7 +49,7 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   `scenario::eop_source`），`engine::eop_source`、世界快照与场景（`WorldSnapshot::eop_source`、`Scene::eop_source`）都取自它。
   零默认值在每个界面上可见：3D、二维轨道与 2D 地图视图的状态行，以及 PNG 导出（地图与二维轨道画在图上，3D 写入状态栏）都显示
   一行“EOP：零默认值……可用 eop.set 设置”（`ui::eop_scene_label`），排在隐藏天体之后、解析星历标注之前；星系视图不显示。
-  `ui.screenshot` 回复带 `eopSource`，应用 `--screenshot` 与 CLI `render` 输出 `(eopSource: …)`；`report.generate` 的 TXT
+  `ui.screenshot` 回复带 `eopSource`，应用 `--screenshot` 与 CLI `render` 的输出行带 `eopSource: …`；`report.generate` 的 TXT
   在标题下、CSV 在首行（`# ` 注释）写入零 EOP 行，`report.chart` 写入标题；`propagate.track` 回复带 `eopSource`。设置 EOP 后都不再显示。
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or

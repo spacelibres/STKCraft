@@ -58,7 +58,8 @@ fn main() -> anyhow::Result<()> {
         engine.execute("scenario.demo", &serde_json::Value::Null)?;
     }
     if let Some(minutes) = args.minutes {
-        engine.minutes = minutes;
+        // The one engine rule for the scenario time, as `time.set` over the control channel.
+        stkcraft_automation::set_headless_minutes(&mut engine, minutes).map_err(anyhow::Error::msg)?;
     }
     if args.screenshot.is_some() {
         if let Some(dir) = &args.kernels {
@@ -85,11 +86,8 @@ fn main() -> anyhow::Result<()> {
             &|name, frame, minutes| mission.mission_state(name, frame, minutes),
             &|body, minutes| engine.mission_host_position(body, minutes),
         )?;
-        if let Some(notice) = world.notices.first() {
-            let (body, kernel_body) = notice.bodies();
-            engine.record_screenshot_refusal(notice.reason(), body, kernel_body);
-        }
-        stkcraft_automation::ensure_screenshot_elements_drawn(&scenario, &world).map_err(anyhow::Error::msg)?;
+        // The checks every headless image shares, in the control channel's order.
+        let analytic = stkcraft_automation::check_headless_world(&engine, &scenario, &world).map_err(|(_, message)| anyhow::Error::msg(message))?;
         let mut camera = Camera3d::default();
         if let Some(body) = &args.body {
             camera.focus(&body.to_ascii_lowercase(), &world)?;
@@ -104,7 +102,8 @@ fn main() -> anyhow::Result<()> {
             camera.pitch = f64::from(pitch).clamp(-1.45, 1.45);
         }
         render_headless_screenshot(&world, &camera, args.width, args.height, &path)?;
-        println!("wrote {} (eopSource: {})", path.display(), world.eop_source);
+        let analytic_suffix = if analytic.is_empty() { String::new() } else { format!(", analyticBodies: {}", analytic.join(",")) };
+        println!("wrote {} (minutes: {}, eopSource: {}{analytic_suffix})", path.display(), engine.minutes, world.eop_source);
         return Ok(());
     }
     // The GUI process verifies PCK GM in the background; switch before the control channel starts so
