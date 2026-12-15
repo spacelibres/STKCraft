@@ -50,7 +50,15 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   zero default).
 - Without EOP, Earth-rotation results (Earth-fixed frames, ground objects in any frame, element satellites in geocentric
   frames) use a zero EOP. State, subpoint, access and report replies name the policy in `eopSource`
-  (`provided`/`zero_default`), given by one helper `engine::eop_source` that records the class in DEBUG.
+  (`provided`/`zero_default`). The class has one rule, `Scenario::eop_source` (DEBUG trace `scenario::eop_source`);
+  `engine::eop_source`, the world snapshot and scenes (`WorldSnapshot::eop_source`, `Scene::eop_source`) take it from
+  there. The zero default is visible on every surface: the status lines of the 3D, 2D orbit and 2D map views, and PNG
+  exports (drawn on the map and 2D orbit images, written to the status bar for 3D), show one line "EOP: zero default …
+  set with eop.set" (`ui::eop_scene_label`) after the hidden-body lines and before the analytic-ephemeris label; the
+  galaxy view shows none. The `ui.screenshot` reply carries `eopSource`, the app's `--screenshot` and the CLI `render`
+  print `(eopSource: …)`; `report.generate` writes the zero-EOP line under the TXT title and as a leading `# ` comment
+  line in CSV, `report.chart` in its title; the `propagate.track` reply carries `eopSource`. None of it appears once
+  EOP is set.
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

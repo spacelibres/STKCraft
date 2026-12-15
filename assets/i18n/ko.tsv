@@ -322,3 +322,4 @@
 	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	숨겨진 천체: 로드된 커널이 이 천체들을 기술하지만 이 시점의 상태가 없음
 	Analytic ephemeris, accuracy unverified	해석 천체력, 정확도 미검증
 	Additional analytic bodies	추가 해석 천체 수
+	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP: 기본값 0 (UT1-UTC = 0, 극운동 없음, 정확도 미검증). eop.set으로 설정

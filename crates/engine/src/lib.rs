@@ -1204,7 +1204,7 @@ fn frame_name(frame: Frame) -> &'static str {
 /// set in; the class out. EOP values, object names and paths are never recorded.
 pub(crate) fn eop_source(scenario: &stkcraft_scenario::Scenario) -> &'static str {
     let has_eop = scenario.eop.is_some();
-    let source = if has_eop { "provided" } else { "zero_default" };
+    let source = scenario.eop_source();
     stkcraft_trace::function_result("engine::eop_source", || json!({"input": {"has_eop": has_eop}, "output": {"source": source}}));
     source
 }

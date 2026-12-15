@@ -184,10 +184,8 @@ pub(crate) fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result
             ]);
         }
     }
-    let content = match format.as_str() {
-        "csv" => to_csv(&report),
-        _ => to_txt(&report),
-    };
+    let eop = eop_source(engine.require_scenario()?);
+    let content = report_content_with_eop(&format, &report, eop);
     let mut result = json!({
         "kind": report_kind_name(request.kind),
         "target": request.target,
@@ -197,7 +195,7 @@ pub(crate) fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result
         "rows": report.rows,
         "count": report.rows.len(),
         "content": content,
-        "eopSource": eop_source(engine.require_scenario()?),
+        "eopSource": eop,
     });
     if let Some(binding) = gm_source {
         result["gmSource"] = json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"gm":binding.validate()?,"unit":"km**3/s**2","sourceKind":"user-supplied","dynamicalConvention":binding.dynamical_convention,"integrity":"content-matched"});
@@ -209,6 +207,35 @@ pub(crate) fn cmd_report_generate(engine: &mut Engine, params: &Value) -> Result
         result["bytes"] = json!(bytes);
     }
     Ok(result)
+}
+
+/// The line report files and charts carry when the zero-EOP default was used.
+pub(crate) const ZERO_EOP_REPORT_LINE: &str = "EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)";
+
+/// Report file content: TXT gets the zero-EOP line under its title and CSV a leading `# ` comment
+/// line, only when `eop` is `zero_default`. DEBUG contract `engine::report_content_with_eop`: format
+/// and EOP class in; whether the line was added and the content byte count out. Report text, object
+/// names and paths are never recorded.
+fn report_content_with_eop(format: &str, report: &stkcraft_report::Report, eop: &'static str) -> String {
+    let labelled = eop == "zero_default";
+    let csv = format == "csv";
+    let content = match (csv, labelled) {
+        (true, false) => to_csv(report),
+        (true, true) => format!("# {ZERO_EOP_REPORT_LINE}\n{}", to_csv(report)),
+        (false, false) => to_txt(report),
+        (false, true) => {
+            let text = to_txt(report);
+            match text.split_once('\n') {
+                Some((title, rest)) => format!("{title}\n{ZERO_EOP_REPORT_LINE}\n{rest}"),
+                None => format!("{text}\n{ZERO_EOP_REPORT_LINE}\n"),
+            }
+        }
+    };
+    stkcraft_trace::function_result(
+        "engine::report_content_with_eop",
+        || json!({"input": {"format": if csv { "csv" } else { "txt" }, "eop_source": eop}, "output": {"eop_line": labelled, "bytes": content.len()}}),
+    );
+    content
 }
 
 pub(crate) fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -225,7 +252,12 @@ pub(crate) fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Va
     }
     let windows = report_windows(engine, &mission, params, &request)?;
     let scenario = engine.require_scenario()?;
-    let report = generate_report(scenario, &windows, &request, &|name, frame, minutes| mission.mission_state(name, frame, minutes))?;
+    let mut report = generate_report(scenario, &windows, &request, &|name, frame, minutes| mission.mission_state(name, frame, minutes))?;
+    let eop = eop_source(scenario);
+    if eop == "zero_default" {
+        // The chart image carries the zero-EOP line in its title, like the report files.
+        report.title = format!("{} · {ZERO_EOP_REPORT_LINE}", report.title);
+    }
     let path = report_path(params)?;
     let bytes = match format.as_str() {
         "svg" => chart_svg(&report, width, height).into_bytes(),
@@ -241,6 +273,6 @@ pub(crate) fn cmd_report_chart(engine: &mut Engine, params: &Value) -> Result<Va
         "height": height,
         "title": report.title,
         "count": report.rows.len(),
-        "eopSource": eop_source(scenario),
+        "eopSource": eop,
     }))
 }

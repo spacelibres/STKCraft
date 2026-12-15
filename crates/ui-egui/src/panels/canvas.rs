@@ -260,7 +260,9 @@ impl StkApp {
             );
         }
         let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 12.0 };
-        for note in prioritized_scene_notes(self.language, &frame.notices, &analytic, &frame.notes, &focus) {
+        // The galaxy overview is not an Earth-rotation result, so it carries no EOP line.
+        let eop_source = if self.view == View::Galaxy { "" } else { world.eop_source };
+        for note in prioritized_scene_notes(self.language, &frame.notices, &analytic, eop_source, &frame.notes, &focus) {
             let galley = painter.layout(note, FontId::proportional(11.0), tokens.text_dim, (rect.width() - 24.0).max(1.0));
             let height = galley.size().y;
             painter.galley(egui::pos2(rect.left() + 12.0, note_y), galley, tokens.text_dim);
@@ -538,7 +540,14 @@ impl StkApp {
             );
         }
         let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 8.0 };
-        for note in prioritized_scene_notes(self.language, &scene.notices, &world.analytic_body_ids(), &scene.notes, self.central_body.body_id()) {
+        for note in prioritized_scene_notes(
+            self.language,
+            &scene.notices,
+            &world.analytic_body_ids(),
+            scene.eop_source,
+            &scene.notes,
+            self.central_body.body_id(),
+        ) {
             let color = Tokens::get().text_dim;
             let galley = painter.layout(note, FontId::proportional(11.0), color, (rect.width() - 16.0).max(1.0));
             let height = galley.size().y;
@@ -762,7 +771,7 @@ impl StkApp {
         }
         // The same analytic label as the 3D view when the terminator's Sun is analytic beside kernel bodies.
         let map_notes: Vec<String> =
-            analytic_scene_label(self.language, &scene.analytic_bodies).into_iter().chain(scene.notes.iter().cloned()).collect();
+            export_scene_labels(self.language, &scene.analytic_bodies, scene.eop_source).into_iter().chain(scene.notes.iter().cloned()).collect();
         for (index, note) in map_notes.iter().take(4).enumerate() {
             painter.text(
                 rect.min + egui::vec2(8.0, 8.0 + index as f32 * 15.0),

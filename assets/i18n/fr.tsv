@@ -322,3 +322,4 @@
 	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	Corps masqués : les noyaux chargés décrivent ces corps mais n’ont pas d’état à cette époque
 	Analytic ephemeris, accuracy unverified	Éphémérides analytiques, précision non vérifiée
 	Additional analytic bodies	Autres corps analytiques
+	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP : zéro par défaut (UT1-UTC = 0, sans mouvement du pôle ; précision non vérifiée) ; à définir avec eop.set

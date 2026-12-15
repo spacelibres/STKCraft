@@ -322,3 +322,4 @@
 	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	以下天体已隐藏：已加载的内核描述了这些天体，但在此历元没有状态
 	Analytic ephemeris, accuracy unverified	解析星历（精度未验证）
 	Additional analytic bodies	其他解析天体数量
+	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP：零默认值（UT1-UTC = 0，无极移；精度未验证），可用 eop.set 设置

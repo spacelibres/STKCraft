@@ -55,7 +55,7 @@ pub fn build(world: &WorldSnapshot, host_id: &str, width: u32, height: u32, zoom
     };
     let inside =
         |p: (f64, f64)| p.0.is_finite() && p.1.is_finite() && p.0 >= 0.0 && p.0 <= f64::from(width) && p.1 >= 0.0 && p.1 <= f64::from(height);
-    let mut scene = Scene::default();
+    let mut scene = Scene { eop_source: world.eop_source, ..Scene::default() };
     scene.notices.clone_from(&world.notices);
     for path in paths {
         for pair in path.points.windows(2) {

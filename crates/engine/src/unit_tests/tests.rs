@@ -307,7 +307,13 @@ fn report_generate_orbit_txt_csv_and_file() {
     let csv =
         engine.execute("report.generate", &json!({"kind": "orbit", "target": name, "fromMinutes": 0.0, "toMinutes": 60.0, "format": "csv"})).unwrap();
     let content = csv.get("content").and_then(Value::as_str).unwrap();
-    assert!(content.starts_with("minutes,"));
+    assert!(
+        content
+            .strip_prefix("# EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)\n")
+            .is_some_and(|rest| rest.starts_with("minutes,")),
+        "zero-EOP comment line, then the header: {}",
+        content
+    );
 
     let dir = temp_dir();
     let path = dir.join("orbit.csv");
@@ -319,7 +325,13 @@ fn report_generate_orbit_txt_csv_and_file() {
         .unwrap();
     assert!(written.get("bytes").and_then(Value::as_u64).unwrap_or(0) > 0);
     let stored = std::fs::read_to_string(&path).unwrap();
-    assert!(stored.starts_with("minutes,"));
+    assert!(
+        stored
+            .strip_prefix("# EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)\n")
+            .is_some_and(|rest| rest.starts_with("minutes,")),
+        "zero-EOP comment line, then the header: {}",
+        stored
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

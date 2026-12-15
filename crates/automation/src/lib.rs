@@ -275,8 +275,8 @@ fn dispatch_with_spk_prepare(
             let height = params.get("height").and_then(Value::as_u64).unwrap_or(800).clamp(1, 8192) as u32;
             let result = screenshot(engine, path, width, height);
             return match result {
-                Ok(analytic) => {
-                    json!({"id": id, "ok": true, "result": {"path": path, "width": width, "height": height, "analyticBodies": analytic}})
+                Ok((analytic, eop_source)) => {
+                    json!({"id": id, "ok": true, "result": {"path": path, "width": width, "height": height, "analyticBodies": analytic, "eopSource": eop_source}})
                 }
                 Err(message) => json!({"id": id, "ok": false, "error": {"code": "screenshot_failed", "message": message}}),
             };
@@ -427,7 +427,7 @@ fn ensure_screenshot_inputs_unchanged(before: &ScreenshotInputs, after: &Screens
 /// labels; the 3D raster itself carries no text. DEBUG contract `automation::screenshot`: pixel
 /// size, scenario epoch (TAI) and kernel generation in; an outcome class and the analytic catalog
 /// ids out. The output path, object names and error texts are never recorded.
-fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<Vec<&'static str>, String> {
+fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<(Vec<&'static str>, &'static str), String> {
     let (trace_scope, epoch_tai, kernel_generation) = match engine.lock() {
         Ok(guard) => (guard.debug_trace_scope(), guard.current_epoch().ok().and_then(|epoch| epoch.parts().ok()), Some(guard.kernel_generation())),
         Err(_) => (None, None, None),
@@ -437,7 +437,7 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
         let input =
             json!({"width_px": width, "height_px": height, "epoch_tai": epoch_tai, "time_scale": "TAI", "kernel_generation": kernel_generation});
         match &result {
-            Ok(analytic) => json!({"input": input, "output": {"outcome": "written", "analytic_bodies": analytic}}),
+            Ok((analytic, eop)) => json!({"input": input, "output": {"outcome": "written", "analytic_bodies": analytic, "eop_source": eop}}),
             Err((class, _)) => json!({"input": input, "output": {"outcome": class, "analytic_bodies": []}}),
         }
     });
@@ -445,7 +445,12 @@ fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) 
     result.map_err(|(_, message)| message)
 }
 
-fn screenshot_untraced(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<Vec<&'static str>, (&'static str, String)> {
+fn screenshot_untraced(
+    engine: &Arc<Mutex<Engine>>,
+    path: &str,
+    width: u32,
+    height: u32,
+) -> Result<(Vec<&'static str>, &'static str), (&'static str, String)> {
     let scene = |message: String| ("scene_error", message);
     let guard = engine.lock().map_err(|_| scene("engine lock poisoned".to_string()))?;
     let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
@@ -500,7 +505,7 @@ fn screenshot_untraced(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, heig
     }
     stkcraft_render::universe::render_png(&world, &stkcraft_render::universe::Camera3d::default(), width, height, None, Path::new(path))
         .map_err(|err| ("render_error", err.to_string()))?;
-    Ok(analytic)
+    Ok((analytic, world.eop_source))
 }
 
 fn set_owner_only(path: &Path) -> std::io::Result<()> {
@@ -851,7 +856,8 @@ mod screenshot_reply_tests {
         let output = dir.join("labelled.png");
         let sink = Arc::new(TraceCapture::default());
         let trace = stkcraft_trace::install(sink.clone());
-        let analytic = screenshot(&shared, output.to_str().unwrap(), 64, 64).unwrap();
+        let (analytic, eop) = screenshot(&shared, output.to_str().unwrap(), 64, 64).unwrap();
+        assert_eq!(eop, "zero_default", "the sample scenario has no EOP");
         drop(trace);
         assert!(analytic.contains(&"sun") && analytic.contains(&"mars"), "analytic bodies beside the kernel Earth and Moon: {analytic:?}");
         assert!(!analytic.contains(&"earth") && !analytic.contains(&"moon"), "kernel bodies are not analytic: {analytic:?}");
@@ -860,6 +866,7 @@ mod screenshot_reply_tests {
         assert_eq!(records.len(), 1, "{records:?}");
         assert_eq!(records[0]["output"]["outcome"], "written");
         assert_eq!(records[0]["output"]["analytic_bodies"], json!(analytic));
+        assert_eq!(records[0]["output"]["eop_source"], "zero_default");
         assert_eq!(records[0]["input"]["kernel_generation"], generation);
         assert_eq!(records[0]["input"]["time_scale"], "TAI");
         assert!(records[0]["input"]["epoch_tai"].is_object() || records[0]["input"]["epoch_tai"].is_array(), "{}", records[0]);
@@ -873,6 +880,11 @@ mod screenshot_reply_tests {
         let reply = dispatch(&request, "t", &shared, &AtomicBool::new(false));
         assert_eq!(reply["ok"], true, "{reply}");
         assert_eq!(reply["result"]["analyticBodies"], json!(analytic));
+        assert_eq!(reply["result"]["eopSource"], "zero_default");
+        shared.lock().unwrap().execute("eop.set", &json!({"ut1MinusUtcS": -0.2, "xpArcsec": 0.1, "ypArcsec": 0.3})).unwrap();
+        let provided = dispatch(&request, "t", &shared, &AtomicBool::new(false));
+        assert_eq!(provided["ok"], true, "{provided}");
+        assert_eq!(provided["result"]["eopSource"], "provided", "the reply follows eop.set");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

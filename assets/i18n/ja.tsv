@@ -322,3 +322,4 @@
 	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	非表示の天体：読み込まれたカーネルはこれらの天体を記述していますが、この元期の状態がありません
 	Analytic ephemeris, accuracy unverified	解析暦（精度未検証）
 	Additional analytic bodies	その他の解析天体数
+	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP：既定値ゼロ（UT1-UTC = 0、極運動なし。精度未検証）。eop.set で設定

@@ -189,7 +189,8 @@ pub(crate) fn cmd_propagate_track(engine: &mut Engine, params: &Value) -> Result
             "unit": unit.symbol(),
         }));
     }
-    Ok(Value::Array(points))
+    // An object, not a bare array, so the reply can name the EOP policy like every state reply.
+    Ok(json!({"points": points, "eopSource": eop_source(scenario)}))
 }
 
 pub(crate) fn cmd_satellite_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {

@@ -605,6 +605,7 @@ fn prioritized_scene_notes(
     language: Language,
     notices: &[stkcraft_render::SceneNotice],
     analytic: &[&'static str],
+    eop_source: &str,
     notes: &[String],
     focus: &str,
 ) -> Vec<String> {
@@ -634,6 +635,9 @@ fn prioritized_scene_notes(
             }
         }
     }
+    if let Some(line) = eop_scene_label(language, eop_source) {
+        result.push(line);
+    }
     if !analytic.is_empty() {
         let items: Vec<String> = analytic.iter().map(|id| (*id).to_string()).collect();
         result.push(format!(
@@ -646,9 +650,30 @@ fn prioritized_scene_notes(
     result
 }
 
-/// The analytic-ephemeris label line for exports, or none when every drawn body is sourced.
-fn analytic_scene_label(language: Language, analytic: &[&'static str]) -> Option<String> {
-    prioritized_scene_notes(language, &[], analytic, &[], "solar-system").into_iter().next()
+/// Label lines every export and the 2D map draw beside the scene: the zero-EOP line, then the
+/// analytic-ephemeris label, by the same rule as `prioritized_scene_notes`.
+fn export_scene_labels(language: Language, analytic: &[&'static str], eop_source: &str) -> Vec<String> {
+    prioritized_scene_notes(language, &[], analytic, eop_source, &[], "solar-system")
+}
+
+/// Localization key of the line shown wherever a result used the zero-EOP default.
+const ZERO_EOP_LABEL: &str = "EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set";
+
+/// The zero-EOP line for a scene built from a scenario without EOP (`Scenario::eop_source` is
+/// `zero_default`), or none when EOP is provided or the scene has no scenario. DEBUG contract
+/// `ui::eop_scene_label`: the EOP class in; whether the line is shown out.
+fn eop_scene_label(language: Language, eop_source: &str) -> Option<String> {
+    let shown = eop_source == "zero_default";
+    stkcraft_trace::function_result("ui::eop_scene_label", || {
+        let class = match eop_source {
+            "provided" => "provided",
+            "zero_default" => "zero_default",
+            "" => "none",
+            _ => "other",
+        };
+        stkcraft_trace::json!({"input": {"eop_source": class}, "output": {"shown": shown}})
+    });
+    shown.then(|| language.t(ZERO_EOP_LABEL).to_string())
 }
 
 #[derive(Clone, Debug)]

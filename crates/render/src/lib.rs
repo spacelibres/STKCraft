@@ -386,6 +386,9 @@ pub struct Scene {
     /// Catalog ids drawn from the analytic ephemeris beside kernel bodies, with the same meaning as
     /// `WorldSnapshot::analytic_body_ids`; consumers label them. The 2D map lists its terminator Sun.
     pub analytic_bodies: Vec<&'static str>,
+    /// EOP policy class of the scenario a map was built from (`Scenario::eop_source`), copied from the
+    /// world by the 2D orbit view; empty for a scene built without a scenario, which is never labelled.
+    pub eop_source: &'static str,
 }
 
 /// Source class of the Sun a 2D map draws its terminator from, decided from the same engine scene
@@ -1139,6 +1142,7 @@ pub fn build_map_with_options(
         }
         Err(error) => scene.notes.push(error.to_string()),
     }
+    scene.eop_source = scenario.eop_source();
     let tai = time_at(scenario, minutes).ok();
     // DEBUG contract `render::map_sun`: scenario TAI epoch in; the Sun's source class, whether its
     // state resolved, whether the terminator was drawn and the EOP class (provided or the zero
@@ -1175,7 +1179,7 @@ pub fn build_map_with_options(
         stkcraft_trace::json!({
             "input": {"epoch_tai": tai.and_then(|tai| tai.parts().ok()), "time_scale": "TAI"},
             "output": {"source": sun_source, "sun_state_available": sun_state_available, "terminator_drawn": terminator_drawn,
-                "eop": if scenario.eop.is_some() { "provided" } else { "zero_default" }},
+                "eop": scene.eop_source},
         })
     });
     if let Some(sun) = sun_ecef {
@@ -2020,6 +2024,12 @@ mod map_sun_tests {
         assert_eq!(records[3]["output"]["sun_state_available"], false);
         assert_eq!(records[0]["output"]["eop"], "zero_default");
         assert_eq!(records[2]["output"]["eop"], "provided");
+        assert_eq!(analytic.eop_source, "zero_default", "the scene names the class it was built with");
+        assert_eq!(all_analytic.eop_source, "provided");
+        let mut moon = SceneOptions::new();
+        moon.map_body = Some("moon".into());
+        assert_eq!(map(&scenario, &moon, false).eop_source, "", "an unavailable map is no Earth-rotation result");
+        assert_eq!(Scene::default().eop_source, "");
         assert_eq!(records[0]["input"]["time_scale"], "TAI");
         for record in &records {
             let text = record.to_string();

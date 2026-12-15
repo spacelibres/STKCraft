@@ -4,6 +4,34 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.94] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（用户决定：零 EOP 保持默认，但处处标注）：未设置 EOP 时地球自转相关结果按 UT1-UTC = 0、无极移计算。状态、星下点、访问与报告的回复已带 `eopSource`，但 3D、二维轨道与 2D 地图视图、PNG 导出、截图、报告文件与 `propagate.track` 都不显示这一默认值，2D 地图还自带一份判断。
+- scenario：`Scenario::eop_source` 是唯一规则（`provided`/`zero_default`），DEBUG 跟踪 `scenario::eop_source` 只记录是否设置与类别，不记录 EOP 数值；`engine::eop_source` 改为调用它。
+- render：`WorldSnapshot::eop_source` 与 `Scene::eop_source` 携带类别（地图由场景设置，二维轨道视图从世界快照复制，不由场景构建的场景为空、不标注）；`render::map_sun` 跟踪改用同一类别。
+- ui-egui：一行本地化文本“EOP：零默认值（UT1-UTC = 0，无极移；精度未验证），可用 eop.set 设置”（八种语言目录），由 `ui::eop_scene_label` 决定是否显示，排在隐藏天体之后、解析星历标注之前；3D、二维轨道与 2D 地图视图显示，星系视图不显示。PNG 导出中地图与二维轨道画在图上、3D 写入状态栏；`ui::export_png_to` 跟踪新增输入 `eop_source` 与输出 `eop_line`（是否画出该行，不记录文本）。
+- `ui.screenshot` 回复与 `automation::screenshot` 跟踪带 `eopSource`/`eop_source`；应用 `--screenshot` 与 CLI `render` 输出 `wrote <路径> (eopSource: …)`。
+- engine：`report.generate` 未设置 EOP 时，TXT 内容在标题下一行、CSV 内容以首行 `# ` 注释写入 `EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)`（DEBUG 跟踪 `engine::report_content_with_eop`）；`report.chart` 把该行写入标题；`propagate.track` 回复改为 `{"points": [...], "eopSource": ...}`。坐标系说明与控制协议文档（中英）已更新。
+
+### Migration
+
+- `propagate.track` 的回复由数组改为对象，点列在 `points` 中。
+- 未设置 EOP 时，`report.generate` 的 CSV 内容（包括写入的文件）首行是 `# EOP: zero_default …` 注释，表头在第二行；TXT 内容在标题下多一行；`report.chart` 的标题多出该行。设置 EOP 后与此前相同。
+- `ui.screenshot` 回复多出 `eopSource`；应用截图与 CLI `render` 的输出行多出 `(eopSource: …)`。
+
+### Validation
+
+- 新增测试：scenario 规则的两种类别与跟踪（不含 EOP 数值）；render 世界快照、二维轨道视图与地图的类别（不可用的月球地图与默认场景为空）；界面行的顺序（隐藏天体、EOP、解析标注、注记）、只在 `zero_default` 时显示、中文文本与跟踪类别；地图与二维轨道 PNG 导出在无 EOP 时画出该行、设置 EOP 后不画，跟踪记录 `eop_line` 与类别且不含路径；控制通道截图回复与跟踪在样例中为 `zero_default`、`eop.set` 后为 `provided`；报告 TXT/CSV 内容、图表标题与 `propagate.track` 在两种类别下的内容与跟踪；CLI `render` 输出类别。依赖 CSV 首行为表头的 engine 与 CLI 测试改为先检查零 EOP 注释行。
+- 变异检查（14 项，均使测试失败；恢复后通过，源码无残留）：scenario 规则对调；engine 不用规则；世界快照写死 provided；地图写死 provided；二维轨道不复制类别；界面规则忽略类别；EOP 行排在解析标注之后；3D/二维轨道导出与地图导出各自丢掉该行（起初存活，在导出跟踪增加 `eop_line` 并补充导出测试后被发现）；截图回复写死类别；报告行从不/总是写入；图表标题不标注；`propagate.track` 类别错误；CLI 输出写死类别。
+- scenario（62 项）、render（84 项，5 项忽略）、engine（184 项，5 项忽略）、automation（13 项，另含控制通道 23 项）、ui-egui（117 项，1 项忽略）、CLI（44 项）与应用测试通过；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、mathlib、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 3D 视图与 3D PNG 导出需要 GPU 才能在测试中运行；3D 导出与二维轨道导出共用同一组标签（已测试），3D 状态栏文本没有单独测试。应用 `--screenshot` 的输出行在可执行文件 `main` 中，没有单独测试。
+- 剩余队列：`body.set` 扩到 32 个天体并升 schema 12；CLI `render` 固定第 0 分钟；0.1.88 列出的链覆盖缺口。内核父天体下的解析天体按用户决定继续拒绝。
+
 ## [0.1.93] - 2026-12-15
 
 ### Changes

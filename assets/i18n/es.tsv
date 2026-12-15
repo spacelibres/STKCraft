@@ -322,3 +322,4 @@
 	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	Cuerpos ocultos: los núcleos cargados describen estos cuerpos, pero no tienen estado en esta época
 	Analytic ephemeris, accuracy unverified	Efemérides analíticas, precisión no verificada
 	Additional analytic bodies	Otros cuerpos analíticos
+	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP: cero por defecto (UT1-UTC = 0, sin movimiento polar; precisión no verificada); configúrelo con eop.set

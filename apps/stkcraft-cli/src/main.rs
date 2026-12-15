@@ -314,7 +314,7 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
         &|body, minutes| engine.mission_host_position(body, minutes),
     )?;
     universe::render_png(&world, &Camera3d::default(), width, height, None, out).with_context(|| format!("cannot write {}", out.display()))?;
-    println!("wrote {}", out.display());
+    println!("wrote {} (eopSource: {})", out.display(), world.eop_source);
     Ok(())
 }
 

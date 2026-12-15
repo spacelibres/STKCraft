@@ -38,7 +38,12 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   太阳来自解析星历，地图在界面与 PNG 导出中标注“解析星历（精度未验证）”，`Scene::analytic_bodies` 列出 `sun`；没有内核天体时不标注。
   太阳方向的坐标转换失败时保留错误原因。DEBUG 跟踪 `render::map_sun` 记录太阳来源类别、是否画出晨昏线与 EOP 类别（提供/零默认）。
 - 未设置 EOP 时，地球自转相关结果（地固坐标系、地面对象的任意坐标系、根数卫星的地心坐标系）按零 EOP 计算。状态、星下点、访问
-  与报告的回复用 `eopSource`（`provided`/`zero_default`）标明所用策略，由 `engine::eop_source` 统一给出并在 DEBUG 中记录类别。
+  与报告的回复用 `eopSource`（`provided`/`zero_default`）标明所用策略。类别只有一条规则 `Scenario::eop_source`（DEBUG 跟踪
+  `scenario::eop_source`），`engine::eop_source`、世界快照与场景（`WorldSnapshot::eop_source`、`Scene::eop_source`）都取自它。
+  零默认值在每个界面上可见：3D、二维轨道与 2D 地图视图的状态行，以及 PNG 导出（地图与二维轨道画在图上，3D 写入状态栏）都显示
+  一行“EOP：零默认值……可用 eop.set 设置”（`ui::eop_scene_label`），排在隐藏天体之后、解析星历标注之前；星系视图不显示。
+  `ui.screenshot` 回复带 `eopSource`，应用 `--screenshot` 与 CLI `render` 输出 `(eopSource: …)`；`report.generate` 的 TXT
+  在标题下、CSV 在首行（`# ` 注释）写入零 EOP 行，`report.chart` 写入标题；`propagate.track` 回复带 `eopSource`。设置 EOP 后都不再显示。
 - Body selection and camera focus in the UI are view state: `StkApp::central_body` is read from the engine but
   never written back. A UI test checks that selecting any of the 32 bodies, focusing, switching to solar-system or
   galaxy views and resetting the camera leave the saved project bytes, owners, units, undo history, engine clock

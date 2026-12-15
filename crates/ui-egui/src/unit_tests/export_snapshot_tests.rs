@@ -186,6 +186,7 @@ fn verified_snapshot_still_refuses_an_unresolvable_element() {
     assert_eq!(records[0]["input"]["gm_source"], "verified");
     assert_eq!(records[0]["input"]["element_satellites"], 2);
     assert_eq!(records[0]["output"]["outcome"], "refused_unverified_elements");
+    assert_eq!(records[0]["input"]["eop_source"], "zero_default", "the export trace names the EOP class");
     assert_private(&sink, &path.display().to_string());
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(pck);
@@ -200,22 +201,23 @@ fn scene_status_lines_order_hidden_reasons_then_the_analytic_label() {
         IncompatibleAnalyticBody { body_id: "moon", kernel_parent_id: "earth" },
     ];
     let notes = vec!["first note".to_string()];
-    let lines = prioritized_scene_notes(Language::En, &notices, &["sun", "jupiter"], &notes, "solar-system");
-    assert_eq!(lines.len(), 4, "{lines:?}");
+    let lines = prioritized_scene_notes(Language::En, &notices, &["sun", "jupiter"], "zero_default", &notes, "solar-system");
+    assert_eq!(lines.len(), 5, "{lines:?}");
     assert!(
         lines[0].starts_with("Bodies hidden: loaded kernels describe these bodies but have no state at this epoch: mars / mars, phobos / mars"),
         "{lines:?}"
     );
     assert!(lines[1].starts_with("Body hidden: analytic coordinates cannot be combined"), "{lines:?}");
-    assert_eq!(lines[2], "Analytic ephemeris, accuracy unverified: sun, jupiter");
-    assert_eq!(lines[3], "first note");
+    assert_eq!(lines[2], ZERO_EOP_LABEL, "the zero-EOP line follows the hidden bodies");
+    assert_eq!(lines[3], "Analytic ephemeris, accuracy unverified: sun, jupiter");
+    assert_eq!(lines[4], "first note");
     assert!(focus_notice(&notices, "phobos").is_some_and(|notice| notice.reason() == "kernel_state_unavailable"));
     assert!(scene_notice_text(Language::En, &notices[1]).contains("(phobos; mars)"));
     let many: Vec<&'static str> = stkcraft_ephem::BodyCatalog::all().iter().map(|body| body.id).take(20).collect();
-    let label = analytic_scene_label(Language::En, &many).unwrap();
+    let label = export_scene_labels(Language::En, &many, "").into_iter().next().unwrap();
     assert!(label.ends_with("Additional analytic bodies: 8"), "{label}");
-    assert!(analytic_scene_label(Language::En, &[]).is_none());
-    let zh = analytic_scene_label(Language::ZhHans, &["sun"]).unwrap();
+    assert!(export_scene_labels(Language::En, &[], "").into_iter().next().is_none());
+    let zh = export_scene_labels(Language::ZhHans, &["sun"], "").into_iter().next().unwrap();
     assert!(zh.starts_with("解析星历（精度未验证）"), "{zh}");
 }
 
@@ -700,5 +702,62 @@ fn export_omits_an_access_line_to_a_hidden_endpoint() {
         let text = record.to_string();
         assert!(!text.contains(&facility) && !text.contains(&satellite), "endpoint name in trace: {text}");
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Every view and export labels a scene built without EOP with one localized line, placed before
+/// the analytic label; a scenario with EOP, or a scene without a scenario, gets no line.
+#[test]
+fn zero_eop_line_is_shown_only_for_the_zero_default() {
+    let sink = Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let zero = export_scene_labels(Language::En, &["sun"], "zero_default");
+    let provided = export_scene_labels(Language::En, &["sun"], "provided");
+    let none = export_scene_labels(Language::En, &[], "");
+    drop(guard);
+    let analytic = "Analytic ephemeris, accuracy unverified: sun".to_string();
+    assert_eq!(zero, vec![ZERO_EOP_LABEL.to_string(), analytic.clone()]);
+    assert_eq!(provided, vec![analytic]);
+    assert!(none.is_empty());
+    assert!(export_scene_labels(Language::ZhHans, &[], "zero_default")[0].starts_with("EOP：零默认值"));
+    let records: Vec<serde_json::Value> =
+        sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::eop_scene_label").cloned().collect();
+    let classes: Vec<&str> = records.iter().map(|record| record["input"]["eop_source"].as_str().unwrap()).collect();
+    assert_eq!(classes, ["zero_default", "provided", "none"]);
+    let shown: Vec<bool> = records.iter().map(|record| record["output"]["shown"].as_bool().unwrap()).collect();
+    assert_eq!(shown, [true, false, false]);
+}
+
+/// The map and 2D orbit PNG exports draw the zero-EOP line among their labels only while no EOP is
+/// set; the export trace records whether it was drawn, never the text.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn map_and_orbit_exports_draw_the_zero_eop_line_only_without_eop() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &serde_json::Value::Null).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    let dir = std::env::temp_dir().join(format!("stkcraft-eop-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sink = Arc::new(TraceCapture::default());
+    let trace = stkcraft_trace::install(sink.clone());
+    for (index, view) in [View::Map, View::Orbit2d].into_iter().enumerate() {
+        app.view = view;
+        app.export_png_to(&dir.join(format!("zero-{index}.png")).to_string_lossy(), 320, 200);
+    }
+    shared.lock().unwrap().execute("eop.set", &serde_json::json!({"ut1MinusUtcS": -0.2, "xpArcsec": 0.1, "ypArcsec": 0.3})).unwrap();
+    for (index, view) in [View::Map, View::Orbit2d].into_iter().enumerate() {
+        app.view = view;
+        app.export_png_to(&dir.join(format!("provided-{index}.png")).to_string_lossy(), 320, 200);
+    }
+    drop(trace);
+    let records = export_records(&sink);
+    assert_eq!(records.len(), 4, "{records:?}");
+    assert!(records.iter().all(|record| record["output"]["outcome"] == "exported"), "{records:?}");
+    let drawn: Vec<bool> = records.iter().map(|record| record["output"]["eop_line"].as_bool().unwrap()).collect();
+    assert_eq!(drawn, [true, true, false, false]);
+    let classes: Vec<&str> = records.iter().map(|record| record["input"]["eop_source"].as_str().unwrap()).collect();
+    assert_eq!(classes, ["zero_default", "zero_default", "provided", "provided"]);
+    assert_private(&sink, &dir.display().to_string());
     std::fs::remove_dir_all(dir).unwrap();
 }

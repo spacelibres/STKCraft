@@ -104,7 +104,7 @@ fn main() -> anyhow::Result<()> {
             camera.pitch = f64::from(pitch).clamp(-1.45, 1.45);
         }
         render_headless_screenshot(&world, &camera, args.width, args.height, &path)?;
-        println!("wrote {}", path.display());
+        println!("wrote {} (eopSource: {})", path.display(), world.eop_source);
         return Ok(());
     }
     // The GUI process verifies PCK GM in the background; switch before the control channel starts so

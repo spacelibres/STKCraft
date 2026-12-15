@@ -53,6 +53,9 @@ pub struct Path3d {
 #[derive(Clone, Debug)]
 pub struct WorldSnapshot {
     pub eop: stkcraft_frames::Eop,
+    /// EOP policy class of the scenario this snapshot was built from (`Scenario::eop_source`); views,
+    /// exports and screenshots label `zero_default`.
+    pub eop_source: &'static str,
     /// Exact TAI instant of this snapshot; frames rotations use it directly.
     pub time: stkcraft_time::Epoch,
     pub epoch_et: Option<f64>,
@@ -115,6 +118,7 @@ impl WorldSnapshot {
         let time = epoch;
         let mut result = Self {
             eop: scenario.eop.clone().unwrap_or_default(),
+            eop_source: scenario.eop_source(),
             time: epoch,
             epoch_et: options.epoch_et,
             bodies: Vec::new(),
@@ -596,6 +600,19 @@ fn body_position(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_and_orbit_view_carry_the_scenario_eop_class() {
+        let mut scenario = Scenario::sample();
+        scenario.eop = None;
+        let world = scene(&scenario, &SceneOptions::new());
+        assert_eq!(world.eop_source, "zero_default");
+        assert_eq!(crate::orbit2d::build(&world, "earth", 400, 300, 1.0).unwrap().eop_source, "zero_default");
+        scenario.eop = Some(Default::default());
+        let world = scene(&scenario, &SceneOptions::new());
+        assert_eq!(world.eop_source, "provided");
+        assert_eq!(crate::orbit2d::build(&world, "earth", 400, 300, 1.0).unwrap().eop_source, "provided");
+    }
 
     fn scene(scenario: &Scenario, options: &SceneOptions) -> WorldSnapshot {
         WorldSnapshot::build_with_resolvers(

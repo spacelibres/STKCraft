@@ -3,6 +3,14 @@
 use crate::*;
 use stkcraft_engine::MissionSnapshot;
 
+/// What a PNG export drew beside its scene, for the export trace: the bodies drawn from the
+/// analytic ephemeris and whether the zero-EOP line was among the labels.
+#[derive(Default)]
+struct ExportDrawn {
+    analytic: Vec<&'static str>,
+    eop_line: bool,
+}
+
 impl StkApp {
     /// Scene PNG export (Orbit2d, universe views or map) from the same verified mission snapshot
     /// as the interactive view. DEBUG contract `ui::export_png_to`: view, pixel size, GM source
@@ -21,12 +29,12 @@ impl StkApp {
         let verified = self.gm_validation.mission(engine);
         let gm_source = verified.class();
         let mission = verified.snapshot();
-        let mut analytic = Vec::new();
+        let mut drawn = ExportDrawn::default();
         let (outcome, status) = match self.scene_inputs_gate(engine) {
             Ok(()) => {
                 let mut options = SceneOptions::from_inputs(self.view_scene_inputs(engine, mission.as_ref()));
                 options.selected = self.selected.clone();
-                self.export_png_outcome(engine, mission.as_ref(), options, path, (width, height), &mut analytic)
+                self.export_png_outcome(engine, mission.as_ref(), options, path, (width, height), &mut drawn)
             }
             Err("kernel_error") => ("scene_error", format!("Export PNG: {}", self.spice_error.as_deref().unwrap_or("scene inputs unavailable"))),
             Err(_) => ("refused_stale_scene_inputs", "Export PNG: scene inputs changed; retry export".to_string()),
@@ -38,12 +46,13 @@ impl StkApp {
             scenario.satellites.iter().filter(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))).count()
         });
         let view = self.view.trace_name();
+        let eop_class = engine.scenario.as_ref().map(|scenario| scenario.eop_source());
         stkcraft_trace::function_result("ui::export_png_to", || {
             stkcraft_trace::json!({
                 "input": {"view": view, "width_px": width, "height_px": height, "gm_source": gm_source, "element_satellites": elements,
                     "epoch_tai": engine.current_epoch().ok().and_then(|epoch| epoch.parts().ok()), "time_scale": "TAI",
-                    "kernel_generation": engine.kernel_generation()},
-                "output": {"outcome": outcome, "analytic_bodies": analytic},
+                    "kernel_generation": engine.kernel_generation(), "eop_source": eop_class},
+                "output": {"outcome": outcome, "analytic_bodies": drawn.analytic, "eop_line": drawn.eop_line},
             })
         });
         drop(trace_scope);
@@ -103,7 +112,7 @@ impl StkApp {
         options: SceneOptions,
         path: &str,
         (width, height): (u32, u32),
-        analytic: &mut Vec<&'static str>,
+        drawn: &mut ExportDrawn,
     ) -> (&'static str, String) {
         let label = self.language.t("Export PNG");
         let Some(scenario) = &engine.scenario else {
@@ -133,14 +142,16 @@ impl StkApp {
             return ("refused_notice", format!("{label}: {}", scene_notice_text(self.language, notice)));
         }
         // Bodies drawn from the analytic ephemeris beside kernel bodies are labelled, not refused.
-        *analytic = world.analytic_body_ids();
-        let analytic_label = analytic_scene_label(self.language, analytic);
+        drawn.analytic = world.analytic_body_ids();
+        let export_labels = export_scene_labels(self.language, &drawn.analytic, world.eop_source);
+        // Whether the zero-EOP line is among the labels this export draws (traced, never the text).
+        drawn.eop_line = export_labels.iter().any(|line| line.as_str() == self.language.t(ZERO_EOP_LABEL));
         #[cfg(not(target_arch = "wasm32"))]
         let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
         if self.view == View::Orbit2d {
             return match stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)) {
                 Ok(mut scene) => {
-                    for (index, note) in analytic_label.iter().chain(scene.notes.iter()).take(5).enumerate() {
+                    for (index, note) in export_labels.iter().chain(scene.notes.iter()).take(5).enumerate() {
                         scene.labels.push(stkcraft_render::Label {
                             x: 8.0,
                             y: 16.0 + index as f32 * 13.0,
@@ -171,10 +182,11 @@ impl StkApp {
                 })() {
                     // The 3D raster carries no text, so the label goes with the status line.
                     Ok(()) => ("exported", {
-                        let mut status = match &analytic_label {
-                            Some(line) => format!("Exported {path} ({width}x{height}); {line}"),
-                            None => format!("Exported {path} ({width}x{height})"),
-                        };
+                        let mut status = format!("Exported {path} ({width}x{height})");
+                        for line in &export_labels {
+                            status.push_str("; ");
+                            status.push_str(line);
+                        }
                         if overlay_class == "endpoint_hidden" {
                             status.push_str("; access line omitted: endpoint hidden");
                         }
@@ -191,8 +203,10 @@ impl StkApp {
         let mut scene = self.export_map_scene(engine, mission, scenario, &options, (width, height));
         // The map draws only its terminator Sun from the scene bodies; label it like the 3D views and
         // report the map's own list, not the 3D world's.
-        *analytic = scene.analytic_bodies.clone();
-        let notes: Vec<String> = analytic_scene_label(self.language, analytic).into_iter().chain(scene.notes.iter().cloned()).take(4).collect();
+        drawn.analytic = scene.analytic_bodies.clone();
+        let notes: Vec<String> =
+            export_scene_labels(self.language, &drawn.analytic, scene.eop_source).into_iter().chain(scene.notes.iter().cloned()).take(4).collect();
+        drawn.eop_line = notes.iter().any(|line| line.as_str() == self.language.t(ZERO_EOP_LABEL));
         for (index, note) in notes.into_iter().enumerate() {
             scene.labels.push(stkcraft_render::Label { x: 8.0, y: 16.0 + index as f32 * 13.0, text: note, color: [235, 185, 95] });
         }

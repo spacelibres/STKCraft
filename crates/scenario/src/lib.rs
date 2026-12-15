@@ -997,6 +997,21 @@ struct VersionPeek {
 }
 
 impl Scenario {
+    /// EOP policy behind every Earth-rotation result of this scenario: `provided` when `eop.set` gave
+    /// values, `zero_default` when UT1-UTC = 0 and no polar motion are used because none was set.
+    /// Replies, views, exports, screenshots and report files all label results by this one rule.
+    /// DEBUG contract `scenario::eop_source`: whether EOP is set in; the class out. EOP values are
+    /// never recorded.
+    pub fn eop_source(&self) -> &'static str {
+        let has_eop = self.eop.is_some();
+        let source = if has_eop { "provided" } else { "zero_default" };
+        stkcraft_trace::function_result(
+            "scenario::eop_source",
+            || stkcraft_trace::json!({"input": {"has_eop": has_eop}, "output": {"source": source}}),
+        );
+        source
+    }
+
     /// An opaque identity retained by the caller; clones and loaded scenarios receive new identities.
     pub fn identity(&self) -> ScenarioIdentity {
         self.identity.clone()
@@ -3694,5 +3709,42 @@ mod trace_tests {
         assert_eq!(classes, [Value::from("non_finite"), Value::from("out_of_range")]);
         assert!(traces.iter().all(|trace| trace["output"]["epoch_tai"].is_null()));
         assert!(traces[0]["input"]["minutes_after_scenario_epoch"].is_null(), "NaN has no JSON number form");
+    }
+}
+
+#[cfg(test)]
+mod eop_source_rule_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn eop_source_names_the_zero_default_and_traces_only_the_class() {
+        let mut scenario = Scenario::sample();
+        scenario.eop = None;
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        assert_eq!(scenario.eop_source(), "zero_default");
+        scenario.eop = Some(Eop { ut1_minus_utc_s: -0.4123, ..Default::default() });
+        assert_eq!(scenario.eop_source(), "provided");
+        drop(guard);
+        let records: Vec<_> = sink.0.lock().unwrap().iter().filter(|record| record["function"] == "scenario::eop_source").cloned().collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["input"]["has_eop"], false);
+        assert_eq!(records[0]["output"]["source"], "zero_default");
+        assert_eq!(records[1]["input"]["has_eop"], true);
+        assert_eq!(records[1]["output"]["source"], "provided");
+        assert!(records.iter().all(|record| !record.to_string().contains("0.4123")), "EOP values are not traced");
     }
 }

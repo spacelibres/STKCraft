@@ -4,6 +4,34 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.94] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (owner decision: keep zero EOP as the default but label it everywhere): without EOP, Earth-rotation results use UT1-UTC = 0 and no polar motion. State, subpoint, access and report replies already carried `eopSource`, but the 3D, 2D orbit and 2D map views, PNG exports, screenshots, report files and `propagate.track` did not show the default, and the 2D map kept its own copy of the rule.
+- scenario: `Scenario::eop_source` is the one rule (`provided`/`zero_default`); its DEBUG trace `scenario::eop_source` records only whether EOP is set and the class, never EOP values. `engine::eop_source` calls it.
+- render: `WorldSnapshot::eop_source` and `Scene::eop_source` carry the class (the map sets it from the scenario, the 2D orbit view copies it from the world, a scene not built from a scenario is empty and never labelled); the `render::map_sun` trace uses the same class.
+- ui-egui: one localized line "EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set" (all eight language catalogs), shown by `ui::eop_scene_label` after the hidden-body lines and before the analytic-ephemeris label in the 3D, 2D orbit and 2D map views; the galaxy view shows none. PNG exports draw it on the map and 2D orbit images and append it to the status line for 3D; the `ui::export_png_to` trace gains the input `eop_source` and the output `eop_line` (whether the line was drawn, never its text).
+- The `ui.screenshot` reply and the `automation::screenshot` trace carry `eopSource`/`eop_source`; the app's `--screenshot` and the CLI `render` print `wrote <path> (eopSource: …)`.
+- engine: without EOP, `report.generate` writes `EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)` under the title of TXT content and as a leading `# ` comment line of CSV content (DEBUG trace `engine::report_content_with_eop`); `report.chart` puts the line in its title; the `propagate.track` reply becomes `{"points": [...], "eopSource": ...}`. The coordinate-system and control-protocol documents (zh/en) are updated.
+
+### Migration
+
+- The `propagate.track` reply changes from an array to an object with the points in `points`.
+- Without EOP, `report.generate` CSV content (and the files written from it) starts with a `# EOP: zero_default …` comment line, with the header on the second line; TXT content gains one line under the title; the `report.chart` title gains the line. With EOP set, nothing changes.
+- The `ui.screenshot` reply gains `eopSource`; the app screenshot and CLI `render` output lines gain `(eopSource: …)`.
+
+### Validation
+
+- New tests: both classes of the scenario rule and its trace (without EOP values); the class of the render world snapshot, the 2D orbit view and the map (empty for an unavailable Moon map and the default scene); the order of the view lines (hidden bodies, EOP, analytic label, notes), the line shown only for `zero_default`, the Chinese text and the traced classes; map and 2D orbit PNG exports drawing the line without EOP and not after `eop.set`, with `eop_line` and the class traced and no paths; the control-channel screenshot reply and trace giving `zero_default` for the sample and `provided` after `eop.set`; report TXT/CSV content, chart titles and `propagate.track` under both classes, with their trace; the CLI `render` output naming the class. Engine and CLI tests that expected the CSV header on the first line now check the zero-EOP comment line first.
+- Mutation check (14 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the scenario rule swapped; the engine not using the rule; the world snapshot hard-coded to provided; the map hard-coded to provided; the 2D orbit view not copying the class; the view rule ignoring the class; the EOP line after the analytic label; the 3D/2D orbit export and the map export each dropping the line (these first survived and were caught after the export trace gained `eop_line` and export tests were added); the screenshot reply hard-coding the class; the report line never/always written; the chart title unlabelled; a wrong `propagate.track` class; the CLI output hard-coding the class.
+- scenario (62 tests), render (84 tests, 5 ignored), engine (184 tests, 5 ignored), automation (13 tests, plus 23 control-channel tests), ui-egui (117 tests, 1 ignored), CLI (44) and app tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, mathlib, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The 3D view and the 3D PNG export need a GPU to run in tests; the 3D export shares its label list with the tested 2D orbit export, but its status-line text has no test of its own. The app's `--screenshot` output line is in the binary's `main` and has no test of its own.
+- Remaining queue: `body.set` for all 32 bodies with schema 12; the CLI `render` uses minute 0; the chain-coverage gaps listed in 0.1.88. Analytic bodies under a kernel parent stay refused, as the owner decided.
+
 ## [0.1.93] - 2026-12-15
 
 ### Changes

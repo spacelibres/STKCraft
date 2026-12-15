@@ -322,3 +322,4 @@
 	Bodies hidden: loaded kernels describe these bodies but have no state at this epoch	Ausgeblendete Himmelskörper: Geladene Kernel beschreiben diese Körper, haben aber zu dieser Epoche keinen Zustand
 	Analytic ephemeris, accuracy unverified	Analytische Ephemeride, Genauigkeit nicht verifiziert
 	Additional analytic bodies	Weitere analytische Himmelskörper
+	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP: Nullvorgabe (UT1-UTC = 0, keine Polbewegung; Genauigkeit nicht verifiziert); mit eop.set setzen

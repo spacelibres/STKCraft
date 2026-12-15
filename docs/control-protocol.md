@@ -166,7 +166,7 @@ V0.1.0 的控制通道**强制会话 token**，没有"无鉴权模式"。
 
 **参数类型。** 时间参数接受 ISO 8601 字符串、UTCG 字符串、Unix 秒或 `{"tai": <秒>}`；角度参数单位由字段名后缀决定（`...Deg` 为度，`...Rad` 为弧度）；距离参数一律 km，除字段名带 `Meters`。同一参数多种写法时按最具体的一种校验，冲突回 `invalid_params`。
 
-**EOP 来源。** `satellite.state`、`object.state`、`object.subpoint`、`access.compute`、`report.generate` 与 `report.chart` 的回复带有 `eopSource`：`provided` 表示场景已用 `eop.set` 设置 EOP；`zero_default` 表示地球自转相关结果按 UT1-UTC = 0、无极移计算（精度未验证）。`propagate.track` 的回复是数组，暂不带该字段。
+**EOP 来源。** `satellite.state`、`object.state`、`object.subpoint`、`access.compute`、`report.generate` 与 `report.chart` 的回复带有 `eopSource`：`provided` 表示场景已用 `eop.set` 设置 EOP；`zero_default` 表示地球自转相关结果按 UT1-UTC = 0、无极移计算（精度未验证）。`propagate.track` 的回复为 `{"points": [...], "eopSource": ...}`（此前是数组），`ui.screenshot` 的回复也带 `eopSource`。未设置 EOP 时，`report.generate` 的内容另含一行 `EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)`：TXT 在标题下一行，CSV 作为首行 `# ` 注释；`report.chart` 把它写入标题。
 
 **SPK 航天器状态。** `object.state` 与 `satellite.state`、`object.subpoint`、访问和报告一样，在所有坐标系中拒绝 SPK 卫星及其上的传感器（"SPK mission state unavailable until coordinate-scale-aware source provenance is implemented"，传感器为 "SPK sensor state …"）。`origin` 只接受 `geocentric`，`ssb` 与 `heliocentric` 对所有对象返回 `invalid_params`。原始内核状态用 `kernel.state`：参数 `target`、`center`（默认 0）与 `et`（TDB 秒），回复 `x,y,z,vx,vy,vz`（速度按 TDB 时间率，`velocityTimeScale: TDB`）、`coordinateConvention: unverified` 与所用内核。
 

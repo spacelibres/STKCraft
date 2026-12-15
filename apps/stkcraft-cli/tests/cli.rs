@@ -64,6 +64,7 @@ fn render_writes_a_png() {
     let bytes = std::fs::read(&path).expect("rendered file");
     assert!(bytes.len() > 100, "png has content");
     assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    assert!(stdout(&output).contains("(eopSource: zero_default)"), "render names the EOP class: {}", stdout(&output));
 }
 
 #[test]
@@ -327,13 +328,25 @@ fn report_subcommand_generates_txt_csv_and_files() {
 
     let output = cli(&["report", "--kind", "orbit", "--target", "ISS (ZARYA)", "--stop-minutes", "60", "--format", "csv"]);
     assert!(output.status.success(), "report csv failed: {}", stderr(&output));
-    assert!(stdout(&output).starts_with("minutes,"));
+    assert!(
+        stdout(&output)
+            .strip_prefix("# EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)\n")
+            .is_some_and(|rest| rest.starts_with("minutes,")),
+        "zero-EOP comment line, then the header: {}",
+        stdout(&output)
+    );
 
     let path = temp_path("report.csv");
     let output = cli(&["report", "--kind", "object", "--format", "csv", "--out", path.to_string_lossy().as_ref()]);
     assert!(output.status.success(), "report file failed: {}", stderr(&output));
     let stored = std::fs::read_to_string(&path).expect("report file");
-    assert!(stored.starts_with("name,kind,parent"));
+    assert!(
+        stored
+            .strip_prefix("# EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)\n")
+            .is_some_and(|rest| rest.starts_with("name,kind,parent")),
+        "zero-EOP comment line, then the header: {}",
+        stored
+    );
 }
 
 #[test]
