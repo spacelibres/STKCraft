@@ -73,12 +73,9 @@ fn main() -> anyhow::Result<()> {
     if let Some(path) = args.screenshot {
         let scenario = engine.require_scenario()?.clone();
         stkcraft_automation::ensure_screenshot_mission_supported(&scenario).map_err(anyhow::Error::msg)?;
-        let focus = args.body.as_deref().unwrap_or("earth").to_ascii_lowercase();
-        let host = if focus == "solar-system" { "sun" } else { focus.as_str() };
-        let mut hosts = vec![host];
-        if let Some(parent) = stkcraft_render::BodyCatalog::get(host).and_then(|body| body.parent) {
-            hosts.push(parent);
-        }
+        // A globe about the focus: the same host rule as the GUI and the control-channel screenshot.
+        let host_ids = stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, args.body.as_deref().unwrap_or("earth"));
+        let hosts: Vec<&str> = host_ids.iter().map(String::as_str).collect();
         let mission = engine.mission_snapshot();
         let options = stkcraft_ui_egui::universe_scene_options_with_tracks(&engine, None, Some(&mission), &hosts)?;
         let world = WorldSnapshot::build_with_resolvers(

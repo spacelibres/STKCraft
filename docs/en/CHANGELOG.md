@@ -4,6 +4,31 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.93] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (remaining queue row "the trajectory hosts differ per entry"): body trajectories are sampled only about the hosts a caller asks for, and four entries each chose them with their own code: the GUI by view and central body (plus the catalog parent on a globe), the app's headless screenshot by focus plus parent, the control-channel screenshot with a hard-coded `["earth", "sun"]`, and the CLI `render` with none. The results mostly agreed only by coincidence (Earth's catalog parent is the Sun), and no test tied the copies together.
+- render: the new `trajectory_hosts(TrajectoryView, focus)` is the one rule: `None` takes none; the solar-system view or the focus `solar-system` takes the Sun; the 2D orbit view takes the focus; a globe takes the focus and its catalog parent. The focus is trimmed and lowercased; a focus outside the catalog is kept as given, without a parent. The DEBUG trace `render::trajectory_hosts` records the view class, whether the focus is a catalog body, the host count and the host ids; ids outside the catalog are recorded as `unknown`, never as their text.
+- The GUI's `View::trajectory_view` (the map and galaxy are `None`), the app's `--screenshot` (a globe about the focus), the control-channel screenshot and the CLI `render` (an Earth-globe default camera) all call it. The coordinate-system documents (zh/en) state the rule.
+
+### Migration
+
+- The hosts of the existing entries are unchanged. The CLI `render` now asks for Earth and the Sun, but it loads no kernels and samples nothing without kernel body positions, so its output is unchanged.
+
+### Validation
+
+- New render tests: the hosts for Earth, Titan, Moon and Sun globes, a focus with spaces and capitals, the focus `solar-system`, the solar-system view, the 2D orbit view, `None` and a focus outside the catalog; the trace records the view class, whether the focus is known, the host count and the host ids, with a focus outside the catalog recorded as `unknown` and its text absent.
+- New ui-egui test: the trajectory view class of all five views; the GUI Earth globe takes the same Earth and Sun as the control-channel screenshot and the CLI `render`, the solar-system view the same as a `--body solar-system` screenshot, and the map and galaxy none.
+- New automation test: with kernel body positions loaded, the control-channel screenshot calls the rule once, with view globe and hosts Earth and the Sun, the same as the GUI Earth globe.
+- Mutation check (8 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the globe parent dropped; a parent added to the 2D orbit view; the focus `solar-system` not mapped to the Sun; no lowercasing; the GUI map mapped to a globe; the control-channel screenshot using another focus; a wrong trace host count; host text outside the catalog written to the trace.
+- render (83 tests, 5 ignored), engine (183 tests, 5 ignored), automation (13 tests, plus 23 control-channel tests), ui-egui (115 tests, 1 ignored), CLI (44) and app tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, mathlib, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The app's `--screenshot` call site is in the binary's `main` and has no test of its own; it uses the same tested rule as the GUI globe.
+- Remaining queue: the CLI `render` uses minute 0; the chain-coverage gaps listed in 0.1.88. Owner decisions: the `body.set` project-file schema policy, analytic bodies under a kernel parent, whether zero EOP should be refused.
+
 ## [0.1.92] - 2026-12-15
 
 ### Changes

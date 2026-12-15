@@ -116,6 +116,13 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   body trajectories and `kernel.state` for SPK spacecraft refuse or leave a gap, never using the analytic ephemeris and never drawing
   a line across the boundary. When the body's own segments cover the time but another edge of the chain does not, the
   error says so, distinct from the body's own segments ending (`engine::chain_gap_class`).
+- The hosts body trajectories are sampled about have one rule (`render::trajectory_hosts`), called by every GUI
+  view, the PNG export, the app's headless screenshot, the control-channel screenshot and the CLI `render`: the
+  solar-system view (or the focus `solar-system`) takes the Sun; the 2D orbit view takes the focus body; a globe
+  takes the focus body and its catalog parent (Earth and the Sun for Earth, Titan and Saturn for Titan); the map and
+  galaxy views take none. The control-channel screenshot and the CLI `render` have an Earth-globe default camera, so
+  they take Earth and the Sun. The focus is trimmed and lowercased; a focus outside the catalog is kept as given,
+  without a parent, and the trajectory query reports it.
 - Scene inputs (kernel body positions, bodies a loaded SPK describes but cannot place, ET, body trajectories, orbit
   periods and GM sources) have one source: `Engine::scene_inputs` builds a `SceneInputs` from one `scene_states()` call
   and `Engine::scene_orbit_inputs` (the mission snapshot's periods and GM sources, or TLE periods only and no GM sources

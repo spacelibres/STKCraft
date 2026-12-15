@@ -88,6 +88,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - 多段 SPK 链（如土卫六 → 土星质心 → 太阳系质心 → 地月质心 → 地球）只在每一段都覆盖的时刻可用：宿主解析、场景、
   天体轨迹与 SPK 航天器的 `kernel.state` 在任一段覆盖之外都明确拒绝或留出间隙，不改用解析星历，也不跨边界连线。天体自身的段覆盖该时刻、
   而链上其他段不覆盖时，错误会说明“另一段不覆盖”，与天体自身段已结束的情况区分（`engine::chain_gap_class`）。
+- 天体轨迹围绕哪些宿主采样只有一条规则（`render::trajectory_hosts`），界面各视图、PNG 导出、应用的无界面截图、
+  控制通道截图与 CLI `render` 都调用它：太阳系视图（或焦点 `solar-system`）取太阳；二维轨道视图取焦点天体；
+  球体视图取焦点天体及其目录父天体（地球为地球与太阳，土卫六为土卫六与土星）；地图与星系视图不取。控制通道截图与
+  CLI `render` 的默认相机是地球球体，因此取地球与太阳。焦点去空白并转小写；目录外的焦点原样保留且没有父天体，由轨迹查询报错。
 - 场景输入（内核天体位置、内核描述但无法定位的天体、ET、天体轨迹、轨道周期与 GM 来源）只有一个来源：
   `Engine::scene_inputs` 由同一次 `scene_states()` 与 `Engine::scene_orbit_inputs`（有任务快照时取快照的周期与 GM 来源，
   否则只取 TLE 周期、无 GM 来源）组成 `SceneInputs`，`SceneOptions::from_inputs` 把它转为渲染选项。CLI `render`、

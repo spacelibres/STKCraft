@@ -455,9 +455,11 @@ fn screenshot_untraced(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, heig
     let queries = if !has_kernel_bodies {
         Vec::new()
     } else {
-        ["earth", "sun"]
+        // The screenshot camera (`Camera3d::default()`) is an Earth globe, so it asks for the hosts
+        // every globe about Earth asks for.
+        stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, "earth")
             .into_iter()
-            .map(|host| guard.prepare_body_trajectories(host).map_err(|err| scene(err.to_string())))
+            .map(|host| guard.prepare_body_trajectories(&host).map_err(|err| scene(err.to_string())))
             .collect::<Result<Vec<_>, _>>()?
     };
     drop(guard);
@@ -535,6 +537,43 @@ mod background_spk_tests {
         let error = result.expect_err("a screenshot with a missing mixed-scale child must be rejected");
         assert!(error.contains("moon") && error.contains("earth"), "{error}");
         assert_eq!(std::fs::read(&output).unwrap(), b"unchanged");
+    }
+
+    /// With kernel body positions, the control-channel screenshot (an Earth globe) asks the shared
+    /// host rule for its trajectory hosts, the same Earth and Sun every Earth globe asks for.
+    #[test]
+    fn screenshot_asks_the_shared_rule_for_earth_globe_trajectory_hosts() {
+        #[derive(Default)]
+        struct HostCapture(Mutex<Vec<Value>>);
+        impl stkcraft_trace::Sink for HostCapture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _event: &'static str, fields: Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+        let path = fixture();
+        let output = path.parent().unwrap().join("hosts.png");
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        crate::time_fixture::load(&mut engine);
+        engine.execute("kernel.load", &json!({"path":path,"sha256":HASH})).unwrap();
+        assert!(!engine.scene_states().unwrap().body_positions.is_empty(), "the fixture gives kernel body positions");
+        let sink = Arc::new(HostCapture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let _ = screenshot(&Arc::new(Mutex::new(engine)), output.to_str().unwrap(), 64, 64);
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        let hosts: Vec<&Value> = records.iter().filter(|record| record["function"] == "render::trajectory_hosts").collect();
+        assert_eq!(hosts.len(), 1, "{hosts:?}");
+        assert_eq!(hosts[0]["input"]["view"], "globe");
+        assert_eq!(hosts[0]["output"]["hosts"], json!(["earth", "sun"]));
+        assert_eq!(
+            hosts[0]["output"]["hosts"],
+            json!(stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, "earth")),
+            "the same hosts as the GUI globe and the app screenshot about Earth"
+        );
     }
 
     fn fixture() -> PathBuf {

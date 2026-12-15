@@ -2009,3 +2009,21 @@ fn shell_draws_both_views_with_grouped_tree() {
     });
     output.textures_delta.clear();
 }
+
+/// The GUI views take their trajectory hosts from the same rule as the app screenshot, the
+/// control-channel screenshot and the CLI render: a globe about Earth asks for Earth and the Sun, the
+/// solar-system view for the Sun like `--body solar-system`, and the map and galaxy for nothing.
+#[test]
+fn every_view_and_screenshot_ask_for_trajectory_hosts_by_one_rule() {
+    use stkcraft_render::{TrajectoryView, trajectory_hosts};
+    let views = [View::SolarSystem, View::Globe, View::Map, View::Orbit2d, View::Galaxy];
+    let classes: Vec<TrajectoryView> = views.iter().map(|view| view.trajectory_view()).collect();
+    assert_eq!(classes, [TrajectoryView::SolarSystem, TrajectoryView::Globe, TrajectoryView::None, TrajectoryView::Orbit2d, TrajectoryView::None]);
+    let earth_globe = trajectory_hosts(View::Globe.trajectory_view(), "earth");
+    assert_eq!(earth_globe, ["earth", "sun"], "the control-channel screenshot and the CLI render draw this globe");
+    assert_eq!(trajectory_hosts(View::Globe.trajectory_view(), "titan"), ["titan", "saturn"]);
+    assert_eq!(trajectory_hosts(View::SolarSystem.trajectory_view(), "earth"), trajectory_hosts(TrajectoryView::Globe, "solar-system"));
+    assert_eq!(trajectory_hosts(View::Orbit2d.trajectory_view(), "mars"), ["mars"]);
+    assert!(trajectory_hosts(View::Map.trajectory_view(), "earth").is_empty());
+    assert!(trajectory_hosts(View::Galaxy.trajectory_view(), "earth").is_empty());
+}

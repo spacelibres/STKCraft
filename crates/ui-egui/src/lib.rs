@@ -64,6 +64,17 @@ pub enum View {
 }
 
 impl View {
+    /// The trajectory view class whose hosts `stkcraft_render::trajectory_hosts` gives: the map and
+    /// the galaxy draw no body trajectories.
+    pub(crate) fn trajectory_view(self) -> stkcraft_render::TrajectoryView {
+        match self {
+            View::SolarSystem => stkcraft_render::TrajectoryView::SolarSystem,
+            View::Globe => stkcraft_render::TrajectoryView::Globe,
+            View::Orbit2d => stkcraft_render::TrajectoryView::Orbit2d,
+            View::Map | View::Galaxy => stkcraft_render::TrajectoryView::None,
+        }
+    }
+
     /// Stable view name for diagnostics and traces.
     pub(crate) fn trace_name(self) -> &'static str {
         match self {

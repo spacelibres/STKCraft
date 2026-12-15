@@ -841,13 +841,8 @@ impl StkApp {
             self.body_trajectories.clear();
             return;
         }
-        let host_id = if self.view == View::SolarSystem { "sun" } else { self.central_body.body_id() };
-        let mut hosts = vec![host_id.to_string()];
-        if self.view == View::Globe {
-            if let Some(parent) = BodyCatalog::get(host_id).and_then(|body| body.parent) {
-                hosts.push(parent.to_string());
-            }
-        }
+        // The same host rule as the PNG export and every screenshot.
+        let hosts = stkcraft_render::trajectory_hosts(self.view.trajectory_view(), self.central_body.body_id());
         let Ok(engine) = self.engine.lock() else { return };
         if self.spice_epoch != engine.current_epoch().ok() {
             self.body_trajectories.clear();

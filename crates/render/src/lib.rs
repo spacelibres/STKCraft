@@ -7,7 +7,9 @@ mod textures;
 pub use textures::load_kernel_catalog;
 pub use textures::{TextureError as ResourceError, load_interface_image, load_language_catalog};
 pub mod orbit2d;
+mod trajectory_host_rule;
 pub mod universe;
+pub use trajectory_host_rule::{TrajectoryView, trajectory_hosts};
 
 use std::collections::HashMap;
 use std::path::Path;

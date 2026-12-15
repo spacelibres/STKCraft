@@ -301,7 +301,10 @@ fn render(out: &Path, width: u32, height: u32) -> Result<()> {
     engine.execute("scenario.sample", &serde_json::Value::Null)?;
     let mission = engine.mission_snapshot();
     // One source of scene inputs, including the kernel-unavailable list the GUI and screenshots use.
-    let options = SceneOptions::from_inputs(engine.scene_inputs(Some(&mission), &[])?);
+    // The default camera is an Earth globe: the same trajectory hosts as every globe about Earth.
+    let host_ids = stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, "earth");
+    let hosts: Vec<&str> = host_ids.iter().map(String::as_str).collect();
+    let options = SceneOptions::from_inputs(engine.scene_inputs(Some(&mission), &hosts)?);
     let scenario = engine.scenario.as_ref().context("no sample scenario")?;
     let world = WorldSnapshot::build_with_resolvers(
         scenario,
