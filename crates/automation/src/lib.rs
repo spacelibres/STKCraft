@@ -355,6 +355,42 @@ pub fn ensure_screenshot_scene_supported(world: &stkcraft_render::universe::Worl
     }
 }
 
+/// Element satellites are drawn only from a verified mission state; one without a world object or
+/// without its orbit track must refuse the screenshot instead of vanishing from it. The reason is the
+/// satellite's own world note (`"{name}: ..."`), or a generic one. Shared by the control-channel and
+/// headless screenshots. DEBUG contract `automation::ensure_screenshot_elements_drawn`: element
+/// satellite count in; the class (drawn, missing_object or missing_track) and whether a note gave
+/// the reason out. Names and note texts are never recorded.
+pub fn ensure_screenshot_elements_drawn(
+    scenario: &stkcraft_scenario::Scenario,
+    world: &stkcraft_render::universe::WorldSnapshot,
+) -> Result<(), String> {
+    let elements = scenario.satellites.iter().filter(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_)));
+    let count = elements.clone().count();
+    let missing = elements.clone().find_map(|satellite| {
+        if !world.objects.iter().any(|object| object.id == satellite.name) {
+            Some((satellite.name.as_str(), "missing_object"))
+        } else if !world.paths.iter().any(|path| path.object_id.as_deref() == Some(satellite.name.as_str())) {
+            Some((satellite.name.as_str(), "missing_track"))
+        } else {
+            None
+        }
+    });
+    let note = missing.and_then(|(name, _)| {
+        let prefix = format!("{name}: ");
+        world.notes.iter().find(|note| note.starts_with(&prefix))
+    });
+    let class = missing.map_or("drawn", |(_, class)| class);
+    stkcraft_trace::function_result(
+        "automation::ensure_screenshot_elements_drawn",
+        || json!({"input": {"element_satellites": count}, "output": {"class": class, "reason_from_note": note.is_some()}}),
+    );
+    match missing {
+        None => Ok(()),
+        Some(_) => Err(format!("screenshot unavailable: {}", note.cloned().unwrap_or_else(|| "element orbit track unavailable".to_string()))),
+    }
+}
+
 /// Engine inputs a screenshot depends on. Trajectories are sampled without the engine lock, so
 /// they are read before and after sampling and must agree.
 #[derive(Clone, Debug, PartialEq)]
@@ -450,16 +486,7 @@ fn screenshot_untraced(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, heig
         guard.record_screenshot_refusal(notice.reason(), body, kernel_body);
     }
     ensure_screenshot_scene_supported(&world).map_err(|message| ("refused_notice", message))?;
-    for satellite in &scenario.satellites {
-        if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))
-            && (!world.objects.iter().any(|object| object.id == satellite.name)
-                || !world.paths.iter().any(|path| path.object_id.as_deref() == Some(satellite.name.as_str())))
-        {
-            let reason =
-                world.notes.iter().find(|note| note.contains(&satellite.name)).cloned().unwrap_or_else(|| "element orbit track unavailable".into());
-            return Err(("refused_elements", format!("screenshot unavailable: {reason}")));
-        }
-    }
+    ensure_screenshot_elements_drawn(scenario, &world).map_err(|message| ("refused_elements", message))?;
     // Bodies drawn from the analytic ephemeris beside kernel bodies, as the GUI export labels them.
     let analytic = world.analytic_body_ids();
     drop(mission);
@@ -902,6 +929,160 @@ mod scene_input_tests {
         assert_eq!(scene[0]["output"]["periods"], periods);
         assert!(records.iter().any(|record| record["function"] == "render::scene_options_from_inputs"));
         drop(records);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod element_track_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use sha2::Digest;
+    use stkcraft_render::universe::WorldSnapshot;
+    use stkcraft_scenario::{BodyId, DynamicalConvention, ElementFrame, OrbitElements, Scenario, ScenarioError};
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    fn records(sink: &Capture, function: &str) -> Vec<Value> {
+        sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+    }
+
+    /// Sample scenario (optionally renaming its first satellite) plus an Earth element satellite
+    /// `SAT`; returns the scenario and the name of a TLE satellite that stands in for `SAT`'s state.
+    fn scenario_with_element(rename_first: Option<&str>) -> (Scenario, String) {
+        let mut scenario = Scenario::sample();
+        let first = scenario.satellites.first().unwrap().name.clone();
+        let proxy = match rename_first {
+            Some(name) => {
+                scenario.rename_object(&first, name).unwrap();
+                name.to_string()
+            }
+            None => first,
+        };
+        let elements = OrbitElements {
+            dynamical_convention: DynamicalConvention::GeocentricTtScaled,
+            epoch_tai: scenario.epoch,
+            frame: ElementFrame::Icrf,
+            semi_major_axis_km: 7000.0,
+            eccentricity: 0.001,
+            inclination_deg: 51.6,
+            raan_deg: 10.0,
+            arg_perigee_deg: 20.0,
+            true_anomaly_deg: 30.0,
+        };
+        scenario.add_satellite_orbit("SAT", BodyId::Earth, Some(elements), None, None).unwrap();
+        (scenario, proxy)
+    }
+
+    /// World of `scenario` where the objects in `fail` cannot resolve, `SAT` resolves as `proxy`,
+    /// and `SAT` has an orbit period only when `period` is set.
+    fn world(scenario: &Scenario, proxy: &str, fail: &[&str], period: bool) -> WorldSnapshot {
+        let mut options = stkcraft_render::SceneOptions::new();
+        if period {
+            options.orbit_periods_minutes.insert("SAT".into(), 92.0);
+        }
+        WorldSnapshot::build_with_resolvers(
+            scenario,
+            0.0,
+            &options,
+            &|name, frame, minutes| {
+                if fail.contains(&name) {
+                    return Err(ScenarioError::InvalidValue(if name == "SAT" { "own failure".into() } else { "other failure".into() }));
+                }
+                scenario.object_state(if name == "SAT" { proxy } else { name }, frame, minutes)
+            },
+            &|body, minutes| scenario.body_origin_icrf(body, minutes),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn element_satellites_must_be_drawn_with_their_own_reason() {
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        // Drawn: the element satellite resolves and has a period.
+        let (scenario, proxy) = scenario_with_element(None);
+        assert_eq!(ensure_screenshot_elements_drawn(&scenario, &world(&scenario, &proxy, &[], true)), Ok(()));
+        // Missing object: its own note is the reason, not the note of SAT-2, whose name contains SAT.
+        let (scenario, proxy) = scenario_with_element(Some("SAT-2"));
+        let error = ensure_screenshot_elements_drawn(&scenario, &world(&scenario, &proxy, &["SAT", "SAT-2"], true)).unwrap_err();
+        assert!(error.starts_with("screenshot unavailable: SAT: ") && error.contains("own failure"), "{error}");
+        assert!(!error.contains("other failure"), "another object's reason: {error}");
+        // Missing track: resolved, but without a period there is no track.
+        let (scenario, proxy) = scenario_with_element(None);
+        let error = ensure_screenshot_elements_drawn(&scenario, &world(&scenario, &proxy, &[], false)).unwrap_err();
+        assert_eq!(error, "screenshot unavailable: SAT: track unavailable without verified host GM");
+        // Missing with no note of its own: the generic reason.
+        let plain = Scenario::sample();
+        let first = plain.satellites.first().unwrap().name.clone();
+        let error = ensure_screenshot_elements_drawn(&scenario, &world(&plain, &first, &[], true)).unwrap_err();
+        assert_eq!(error, "screenshot unavailable: element orbit track unavailable");
+        // No element satellites at all.
+        assert_eq!(ensure_screenshot_elements_drawn(&plain, &world(&plain, &first, &[], true)), Ok(()));
+        drop(guard);
+        let traced = records(&sink, "automation::ensure_screenshot_elements_drawn");
+        let classes: Vec<&str> = traced.iter().map(|record| record["output"]["class"].as_str().unwrap()).collect();
+        assert_eq!(classes, ["drawn", "missing_object", "missing_track", "missing_object", "drawn"]);
+        let from_note: Vec<bool> = traced.iter().map(|record| record["output"]["reason_from_note"].as_bool().unwrap()).collect();
+        assert_eq!(from_note, [false, true, true, false, false]);
+        let counts: Vec<u64> = traced.iter().map(|record| record["input"]["element_satellites"].as_u64().unwrap()).collect();
+        assert_eq!(counts, [1, 1, 1, 1, 0]);
+        for record in &traced {
+            let text = record.to_string();
+            assert!(!text.contains("SAT") && !text.contains("failure") && !text.contains("ISS"), "name or note in trace: {text}");
+        }
+    }
+
+    #[test]
+    fn control_channel_screenshot_refuses_an_undrawn_element_satellite() {
+        const PCK: &[u8] = b"KPL/PCK\n\\begindata\nBODY399_GM = 398600.4418\n";
+        let mut engine = Engine::new();
+        engine.execute("scenario.sample", &Value::Null).unwrap();
+        let orbit = json!({"epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf", "dynamicalConvention":"geocentricTtScaled",
+            "semiMajorAxisKm":7000.0, "eccentricity":0.001, "inclinationDeg":51.6, "raanDeg":10.0, "argPerigeeDeg":20.0, "trueAnomalyDeg":30.0});
+        engine.execute("object.create.satellite", &json!({"name":"ELEMENTS", "body":"earth", "orbit": orbit})).unwrap();
+        let dir = std::env::temp_dir().join(format!("stkcraft-automation-elements-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = dir.join("shot.png");
+        std::fs::write(&shot, b"unchanged").unwrap();
+        let shared = Arc::new(Mutex::new(engine));
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let refused = screenshot(&shared, shot.to_str().unwrap(), 64, 64);
+        let pck = dir.join("earth-gm.tpc");
+        std::fs::write(&pck, PCK).unwrap();
+        shared
+            .lock()
+            .unwrap()
+            .execute(
+                "kernel.bind_gm",
+                &json!({"body":399, "path":pck, "sha256":format!("{:x}", sha2::Sha256::digest(PCK)), "dynamicalConvention":"geocentricTtScaled"}),
+            )
+            .unwrap();
+        let written = screenshot(&shared, shot.to_str().unwrap(), 64, 64);
+        drop(guard);
+        let error = refused.expect_err("an element satellite without verified GM must refuse the screenshot");
+        assert!(error.starts_with("screenshot unavailable: ELEMENTS: "), "{error}");
+        assert!(written.is_ok(), "{written:?}");
+        assert_ne!(std::fs::read(&shot).unwrap(), b"unchanged", "the verified screenshot is written");
+        let outcomes: Vec<String> =
+            records(&sink, "automation::screenshot").iter().map(|record| record["output"]["outcome"].as_str().unwrap().to_string()).collect();
+        assert_eq!(outcomes, ["refused_elements", "written"]);
+        let classes: Vec<String> = records(&sink, "automation::ensure_screenshot_elements_drawn")
+            .iter()
+            .map(|record| record["output"]["class"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(classes, ["missing_object", "drawn"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

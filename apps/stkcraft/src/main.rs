@@ -92,20 +92,7 @@ fn main() -> anyhow::Result<()> {
             let (body, kernel_body) = notice.bodies();
             engine.record_screenshot_refusal(notice.reason(), body, kernel_body);
         }
-        for satellite in &scenario.satellites {
-            if matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_))
-                && (!world.objects.iter().any(|object| object.id == satellite.name)
-                    || !world.paths.iter().any(|path| path.object_id.as_deref() == Some(satellite.name.as_str())))
-            {
-                let reason = world
-                    .notes
-                    .iter()
-                    .find(|note| note.contains(&satellite.name))
-                    .cloned()
-                    .unwrap_or_else(|| "element orbit track unavailable".into());
-                anyhow::bail!("screenshot unavailable: {reason}");
-            }
-        }
+        stkcraft_automation::ensure_screenshot_elements_drawn(&scenario, &world).map_err(anyhow::Error::msg)?;
         let mut camera = Camera3d::default();
         if let Some(body) = &args.body {
             camera.focus(&body.to_ascii_lowercase(), &world)?;

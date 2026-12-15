@@ -4,6 +4,31 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.90] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（无静默丢失）：无界面 `--screenshot` 与控制通道 `ui.screenshot` 各有一份几乎相同的轨道根数卫星轨迹检查（缺少对象或轨迹时拒绝截图），两份都没有测试和跟踪。拒绝原因用 `note.contains(名称)` 查找，名称是另一对象名称一部分时（如 `SAT` 与 `SAT-2`）可能报出另一对象的原因。
+- automation：新的公共函数 `ensure_screenshot_elements_drawn` 是唯一的检查，与 `ensure_screenshot_mission_supported`、`ensure_screenshot_scene_supported` 并列；原因改为取以“名称: ”开头的注记，没有时用 “element orbit track unavailable”。DEBUG 跟踪 `automation::ensure_screenshot_elements_drawn` 记录根数卫星数、类别（drawn/missing_object/missing_track）以及原因是否来自注记，不记录名称或注记文本。
+- 控制通道截图（结果类别仍为 `refused_elements`）与应用的无界面截图都改为调用它，删除两份循环。
+
+### Migration
+
+- 拒绝条件与信息格式不变；名称互相包含时，拒绝原因现在属于正确的卫星。
+
+### Validation
+
+- 新增 2 项 automation 测试：
+  - 直接构造世界快照：根数卫星可求解且有周期时通过；求解失败时以自身注记拒绝，不取名称包含它的 `SAT-2` 的注记；有状态但无周期时以“track unavailable without verified host GM”拒绝；世界中缺少它且无注记时给出通用原因；没有根数卫星时通过。跟踪依次记录 drawn、missing_object、missing_track、missing_object、drawn 与对应的注记标志和卫星数，不含名称或注记文本。
+  - 控制通道截图：样例场景加一颗未绑定 GM 的地球根数卫星时拒绝截图（类别 `refused_elements`，原因以该卫星名称开头，原文件不被覆盖）；绑定可校验的 PCK GM 后截图写出。
+- 变异检查（7 项，均使测试失败；恢复后通过，源码无残留）：去掉对象检查；去掉轨迹检查；原因改回子串匹配；总用通用原因；类别对调；跟踪的注记标志错误；控制通道截图不调用检查。
+- automation（12 项，另含控制通道 23 项）、engine（180 项，5 项忽略）、ephem（64 项，8 项忽略）、ui-egui（114 项，1 项忽略）、render（81 项，5 项忽略）、CLI（44 项）与应用测试通过；完整本地 `cargo xtask ci` 通过（Windows），含 fmt、clippy `-D warnings`、WASM 检查、知识包、54 份双语文档、22 个包的分层检查与资产检查；未启用外部内核/特定 GPU 的忽略测试。
+
+### Limitations
+
+- 应用的无界面截图调用同一个已测试的函数，但调用点在可执行文件的 `main` 中，没有单独测试。
+- 剩余队列：各入口采样轨迹的宿主不同；CLI `render` 固定第 0 分钟；0.1.88 列出的链覆盖缺口。需要用户决定：`body.set` 的项目文件格式策略、SPK `object.state` 策略、未校验 SPK 策略、内核父天体下的解析天体、零 EOP 是否改为拒绝。
+
 ## [0.1.89] - 2026-12-15
 
 ### Changes

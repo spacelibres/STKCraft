@@ -77,6 +77,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   界面应用在后台校验一次并发布给引擎：画布、侧栏、PNG 导出、访问与报告面板以及界面进程内的控制通道都只用这一结果；
   结果未发布或与当前场景不一致时，轨道根数卫星以 "pending background PCK verification" 拒绝，TLE 卫星不受影响，
   界面线程不读取 PCK 文件。`scenario.info` 的绑定状态取自同一来源。
+- 无界面截图与控制通道截图共用一个检查（`automation::ensure_screenshot_elements_drawn`）：任何轨道根数卫星在世界快照中
+  没有对象或没有轨道轨迹时拒绝截图，不让它从图中静默消失；拒绝原因取该卫星自己的世界注记（以“名称: ”开头），没有时给出
+  通用原因。卫星上的传感器跟随父卫星，父卫星缺失时已被拒绝。
 - 多段 SPK 链（如土卫六 → 土星质心 → 太阳系质心 → 地月质心 → 地球）只在每一段都覆盖的时刻可用：宿主解析、场景、
   天体轨迹与 SPK 航天器状态在任一段覆盖之外都明确拒绝或留出间隙，不改用解析星历，也不跨边界连线。天体自身的段覆盖该时刻、
   而链上其他段不覆盖时，错误会说明“另一段不覆盖”，与天体自身段已结束的情况区分（`engine::chain_gap_class`）。

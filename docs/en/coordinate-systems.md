@@ -103,6 +103,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   control channel all use only that result. While it is not published or no longer matches the scenario, element
   satellites are refused with "pending background PCK verification"; TLE satellites are unaffected, and the UI thread
   never reads PCK files. `scenario.info` reports binding status from the same source.
+- The headless and control-channel screenshots share one check (`automation::ensure_screenshot_elements_drawn`): an
+  element satellite with no object or no orbit track in the world snapshot refuses the screenshot instead of silently
+  vanishing from it. The reason is the satellite's own world note (starting with "name: "), or a generic one. Sensors
+  follow their parent satellite, so a missing parent already refuses.
 - A multi-edge SPK chain (for example Titan -> Saturn barycentre -> solar-system barycentre -> Earth-Moon barycentre ->
   Earth) is usable only where every edge covers the time: outside any edge's coverage the host resolver, the scene,
   body trajectories and SPK spacecraft states refuse or leave a gap, never using the analytic ephemeris and never drawing

@@ -4,6 +4,31 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.90] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (no silent omission): the headless `--screenshot` and the control-channel `ui.screenshot` each carried a near-identical element-satellite track check (refuse when the object or its track is missing), neither tested nor traced. The reason was found with `note.contains(name)`, so a satellite whose name is part of another object's name (for example `SAT` and `SAT-2`) could report the other object's reason.
+- automation: the new public `ensure_screenshot_elements_drawn` is the one check, next to `ensure_screenshot_mission_supported` and `ensure_screenshot_scene_supported`; the reason is now the note starting with "name: ", or "element orbit track unavailable" without one. Its DEBUG trace `automation::ensure_screenshot_elements_drawn` records the element satellite count, the class (drawn/missing_object/missing_track) and whether a note gave the reason, never names or note text.
+- The control-channel screenshot (still class `refused_elements`) and the app's headless screenshot both call it; the two loops are removed.
+
+### Migration
+
+- The refusal condition and message format are unchanged; with overlapping names the reason now belongs to the right satellite.
+
+### Validation
+
+- 2 new automation tests:
+  - With world snapshots built directly: an element satellite that resolves and has a period passes; one that fails to resolve is refused with its own note, not that of `SAT-2`, whose name contains it; one with a state but no period is refused with "track unavailable without verified host GM"; one missing from the world without a note gets the generic reason; a scenario without element satellites passes. The trace records drawn, missing_object, missing_track, missing_object, drawn with the matching note flags and satellite counts, without names or note text.
+  - Control-channel screenshot: the sample scenario plus an Earth element satellite without a bound GM is refused (class `refused_elements`, reason starting with that satellite's name, existing file untouched); after binding a verifiable PCK GM the screenshot is written.
+- Mutation check (7 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the object check dropped; the track check dropped; the reason back to substring matching; the generic reason always used; the classes swapped; the trace's note flag wrong; the control-channel screenshot not calling the check.
+- automation (12 tests, plus 23 control-channel tests), engine (180 tests, 5 ignored), ephem (64 tests, 8 ignored), ui-egui (114 tests, 1 ignored), render (81 tests, 5 ignored), CLI (44) and app tests pass; complete local `cargo xtask ci` passes (Windows): fmt, clippy `-D warnings`, the WASM check, knowledge pack, 54 bilingual documents, the layer check of 22 packages and the asset check; external-kernel/specific GPU ignored tests were not enabled.
+
+### Limitations
+
+- The app's headless screenshot calls the same tested function, but its call site is in the binary's `main` and has no test of its own.
+- Remaining queue: the trajectory hosts differ per entry; the CLI `render` uses minute 0; the chain-coverage gaps listed in 0.1.88. Owner decisions: the `body.set` project-file schema policy, the SPK `object.state` policy, the unverified-SPK policy, analytic bodies under a kernel parent, whether zero EOP should be refused.
+
 ## [0.1.89] - 2026-12-15
 
 ### Changes
