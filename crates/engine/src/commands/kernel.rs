@@ -337,7 +337,98 @@ pub(crate) fn trajectory_coverage(engine: &Engine, target: i32, center: i32) -> 
     (has_spk, has_match, start, stop)
 }
 
+/// Most coverage probes `kernel.trajectory` makes between its samples.
+pub(crate) const MAX_GAP_PROBES: usize = 10_000;
+const ALL_UNCOVERED: &str = "every sample from startEt to stopEt is outside the SPK state coverage";
+const PROBE_LIMIT: &str = "trajectory coverage probe limit exceeded; use a smaller range or step";
+
+/// `kernel.trajectory`: SPK states of `target` about `center` on the grid `startEt + i*stepSeconds`.
+/// A time without an SPK route is an entry `{"et", "covered": false}` instead of an error, and a
+/// hole in coverage between two covered samples (found by probing once between consecutive
+/// segment boundaries, `spk_coverage_boundaries`) adds one such entry inside it, so no consumer
+/// joins states across missing data. It fails only when every sample is uncovered. DEBUG contract
+/// `engine::kernel_trajectory`: target and centre NAIF ids, the requested start, stop and step
+/// (TDB seconds) in; entries, gaps, probes, frame and the outcome (`ok`, `all_uncovered`,
+/// `probe_limit` or the error class) out. Kernel paths are never recorded.
 pub(crate) fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let mut probes = 0usize;
+    let result = kernel_trajectory_untraced(engine, params, &mut probes);
+    stkcraft_trace::function_result("engine::kernel_trajectory", || {
+        let number = |key: &str| params.get(key).and_then(Value::as_f64).filter(|value| value.is_finite());
+        let input = json!({"target": params.get("target").and_then(Value::as_i64), "center": params.get("center").and_then(Value::as_i64).unwrap_or(0),
+            "start_et": number("startEt"), "stop_et": number("stopEt"), "step_s": number("stepSeconds").or_else(|| number("step")), "time_scale": "TDB"});
+        match &result {
+            Ok(reply) => {
+                json!({"input": input, "output": {"outcome": "ok", "entries": reply["count"], "gaps": reply["gaps"], "probes": probes, "frame": reply["frame"]}})
+            }
+            Err(error) => {
+                let text = error.to_string();
+                let outcome = if text.contains(ALL_UNCOVERED) {
+                    "all_uncovered"
+                } else if text.contains(PROBE_LIMIT) {
+                    "probe_limit"
+                } else {
+                    error_class(error)
+                };
+                json!({"input": input, "output": {"outcome": outcome, "probes": probes}})
+            }
+        }
+    });
+    result
+}
+
+/// The ETs strictly between `after` and `before` where the SPK set has no `target`-`center` state:
+/// one probe at the middle of each interval between consecutive coverage boundaries (coverage is
+/// constant inside such an interval), one entry per uncovered run. Counts probes in `probes`.
+fn coverage_holes(
+    set: &SpkSet<'_>,
+    target: i32,
+    center: i32,
+    boundaries: &[f64],
+    after: f64,
+    before: f64,
+    probes: &mut usize,
+) -> Result<Vec<f64>, EngineError> {
+    let first = boundaries.partition_point(|boundary| *boundary <= after);
+    let last = boundaries.partition_point(|boundary| *boundary < before);
+    let inner = boundaries.get(first..last).unwrap_or(&[]);
+    if inner.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut points = Vec::with_capacity(inner.len() + 2);
+    points.push(after);
+    points.extend_from_slice(inner);
+    points.push(before);
+    let mut holes = Vec::new();
+    let mut in_hole = false;
+    for pair in points.windows(2) {
+        let (low, high) = match pair {
+            [low, high] => (*low, *high),
+            _ => continue,
+        };
+        let middle = low + (high - low) * 0.5;
+        if middle <= low || middle >= high {
+            continue;
+        }
+        *probes += 1;
+        if *probes > MAX_GAP_PROBES {
+            return Err(invalid_params(PROBE_LIMIT));
+        }
+        match set.state_between(target, center, middle) {
+            Ok(_) => in_hole = false,
+            Err(SpiceError::NoSegment { .. } | SpiceError::OutOfRange) => {
+                if !in_hole {
+                    holes.push(middle);
+                }
+                in_hole = true;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(holes)
+}
+
+fn kernel_trajectory_untraced(engine: &mut Engine, params: &Value, probes: &mut usize) -> Result<Value, EngineError> {
     let target = kernel_integer(params, &["target"])?;
     let center = match params.get("center") {
         Some(_) => kernel_integer(params, &["center"])?,
@@ -397,14 +488,30 @@ pub(crate) fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Resu
         .collect();
     let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
     let set = SpkSet::new(&spks);
+    let boundaries = crate::spk_coverage_boundaries(&spks)?;
     let mut frame = 0i32;
     let mut names: Vec<String> = Vec::new();
+    let mut gaps = 0usize;
+    let mut previous_covered: Option<f64> = None;
     for index in 0..sample_count {
         let et = start_et + index as f64 * step_seconds;
-        let (state, sources) = set.state_between_with_sources(target, center, et).map_err(|error| match error {
-            SpiceError::NoSegment { .. } => invalid_params(format!("et {et} is outside the SPK state coverage")),
-            other => other.into(),
-        })?;
+        let (state, sources) = match set.state_between_with_sources(target, center, et) {
+            Ok(found) => found,
+            Err(SpiceError::NoSegment { .. } | SpiceError::OutOfRange) => {
+                samples.push(json!({"et": et, "covered": false}));
+                gaps += 1;
+                previous_covered = None;
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(previous) = previous_covered {
+            for hole in coverage_holes(&set, target, center, &boundaries, previous, et, probes)? {
+                samples.push(json!({"et": hole, "covered": false}));
+                gaps += 1;
+            }
+        }
+        previous_covered = Some(et);
         frame = state.frame;
         let sample_sources = spk_source_metadata(&loaded, &sources)?;
         for source in sources {
@@ -417,6 +524,7 @@ pub(crate) fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Resu
         }
         samples.push(json!({
             "et": et,
+            "covered": true,
             "x": state.position_km.x,
             "y": state.position_km.y,
             "z": state.position_km.z,
@@ -426,6 +534,9 @@ pub(crate) fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Resu
             "sources": sample_sources,
         }));
     }
+    if gaps == samples.len() {
+        return Err(invalid_params(ALL_UNCOVERED));
+    }
     Ok(json!({
         "target": target,
         "center": center,
@@ -433,6 +544,7 @@ pub(crate) fn cmd_kernel_trajectory(engine: &mut Engine, params: &Value) -> Resu
         "stopEt": stop_et,
         "stepSeconds": step_seconds,
         "count": samples.len(),
+        "gaps": gaps,
         "frame": frame,
         "kernels": names,
         "unit": "km",

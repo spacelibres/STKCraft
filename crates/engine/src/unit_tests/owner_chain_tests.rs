@@ -601,3 +601,135 @@ fn trajectory_never_bridges_a_chain_edge_boundary() {
         assert_position(vec3(sample.position_km.unwrap()), &chain(sample.et, &terms), "Titan about Saturn across the split");
     }
 }
+
+/// Titan straight to the SSB: a second route beside Titan -> Saturn barycentre -> SSB, about 2,600 km
+/// from that route's sum so the two routes are told apart.
+const TITAN_SSB: Edge = Edge { target: 606, center: 0, position: [1_350_900_000.0, -504_720_000.0, -264_600_000.0], velocity: [5.03, 13.32, 2.05] };
+const TITAN_DIRECT_TERMS: [(&Edge, f64); 3] = [(&TITAN_SSB, 1.0), (&EMB_SSB, -1.0), (&EARTH_EMB, -1.0)];
+
+/// `kernel.trajectory` of Titan about Earth on an explicit grid.
+fn titan_trajectory(engine: &mut Engine, start: f64, stop: f64, step: f64) -> Value {
+    engine.execute("kernel.trajectory", &json!({"target": 606, "center": 399, "startEt": start, "stopEt": stop, "stepSeconds": step})).unwrap()
+}
+
+fn covered(reply: &Value) -> Vec<bool> {
+    reply["samples"].as_array().unwrap().iter().map(|sample| sample["covered"].as_bool().unwrap()).collect()
+}
+
+/// The chain search uses, at each time, the highest-priority segments that cover it (NAIF priority:
+/// the later load wins). With Titan -> Saturn barycentre loaded later but covering one day either
+/// side of the epoch, Titan follows that route inside the window and the direct Titan -> SSB edge
+/// outside it; both equal their own hand sums, `kernel.state` names the file of the route used, and
+/// `kernel.trajectory` across both hand-offs has no gap.
+#[test]
+fn chain_search_takes_the_covering_route_at_each_time() {
+    let mut setup = Setup::new();
+    setup.load(&[&TITAN_SSB, &SATURN_BARY_SSB, &EMB_SSB, &EARTH_EMB]);
+    let et0 = setup.et;
+    setup.load_spanning(&TITAN_SATURN_BARY, et0 - DAY, et0 + DAY);
+    assert!(norm(sub(chain(et0, &TITAN_TERMS).position, chain(et0, &TITAN_DIRECT_TERMS).position)) > 1_000.0, "the routes differ");
+    for minutes in [0.0, 1439.0, -1439.0] {
+        let (tai, et) = setup.shifted(minutes * 60.0);
+        let (state, source) = setup.engine.resolved_host_state(BodyId::Titan, tai, 0).unwrap();
+        assert_eq!(source, "kernel");
+        let expected = chain(et, &TITAN_TERMS);
+        assert_position(vec3(state.position_km), &expected, &format!("Titan via Saturn at {minutes} min"));
+        assert_velocity(vec3(state.velocity_km_s), &expected, &format!("Titan via Saturn at {minutes} min"));
+        let text = spk_kernel_state(&mut setup.engine, 606, 399, et).unwrap().to_string();
+        assert!(text.contains("edge_606_6_") && !text.contains("edge_606_0.bsp"), "{minutes}: {text}");
+    }
+    for minutes in [2.0 * 1440.0, -2.0 * 1440.0] {
+        let (tai, et) = setup.shifted(minutes * 60.0);
+        let (state, source) = setup.engine.resolved_host_state(BodyId::Titan, tai, 0).unwrap();
+        assert_eq!(source, "kernel");
+        let expected = chain(et, &TITAN_DIRECT_TERMS);
+        assert_position(vec3(state.position_km), &expected, &format!("Titan direct at {minutes} min"));
+        assert_velocity(vec3(state.velocity_km_s), &expected, &format!("Titan direct at {minutes} min"));
+        let text = spk_kernel_state(&mut setup.engine, 606, 399, et).unwrap().to_string();
+        assert!(text.contains("edge_606_0.bsp") && !text.contains("edge_606_6_"), "{minutes}: {text}");
+    }
+    // A hand-off between two routes that both cover the time is not a coverage gap.
+    let reply = titan_trajectory(&mut setup.engine, et0 - 2.0 * DAY, et0 + 2.0 * DAY, DAY);
+    assert_eq!(reply["count"], 5, "{reply}");
+    assert_eq!(reply["gaps"], 0, "{reply}");
+    assert_eq!(covered(&reply), [true; 5]);
+}
+
+/// Route selection never retries: where the higher-priority Titan -> Saturn barycentre edge covers
+/// the time but Saturn barycentre -> SSB does not, the direct Titan -> SSB edge stays shadowed, so
+/// Titan has no chain there (the middle-edge text), and `kernel.trajectory` marks that time
+/// uncovered instead of failing as a whole.
+#[test]
+fn a_covering_higher_priority_edge_shadows_the_alternative_route() {
+    let mut setup = Setup::new();
+    setup.load(&[&TITAN_SSB, &TITAN_SATURN_BARY, &EMB_SSB, &EARTH_EMB]);
+    let et0 = setup.et;
+    setup.load_spanning(&SATURN_BARY_SSB, et0 - DAY, et0 + DAY);
+    let (position, _, source) = setup.host(BodyId::Titan);
+    assert_eq!(source, "kernel");
+    assert_position(position, &chain(et0, &TITAN_TERMS), "Titan via Saturn at the epoch");
+    let (tai, et) = setup.shifted(2.0 * DAY);
+    let error = setup.engine.resolved_host_state(BodyId::Titan, tai, 0).unwrap_err().to_string();
+    assert!(error.contains("another edge of its chain to Earth does not"), "{error}");
+    assert!(spk_kernel_state(&mut setup.engine, 606, 399, et).is_err(), "no retry with the shadowed direct edge");
+    let step = DAY - 60.0;
+    let reply = titan_trajectory(&mut setup.engine, et0, et0 + 2.0 * step, step);
+    assert_eq!(covered(&reply), [true, true, false], "{reply}");
+    assert_eq!(reply["gaps"], 1);
+    assert_eq!(reply["count"], 3);
+    let last = &reply["samples"][2];
+    assert!(last.get("x").is_none() && last.get("sources").is_none(), "an uncovered entry carries no state: {last}");
+}
+
+/// A time between a body's own split segments is named as a gap in its own data, not blamed on
+/// another edge, and `kernel.trajectory` puts one uncovered entry inside that hole between two
+/// covered samples instead of joining them; a range with no covered sample still fails.
+#[test]
+fn a_gap_between_a_bodys_own_segments_is_named_and_split() {
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let mut setup = Setup::new();
+    setup.load(&[&SATURN_BARY_SSB, &EMB_SSB, &EARTH_EMB]);
+    let et0 = setup.et;
+    let (cut, resume) = (et0 + DAY, et0 + DAY + 3600.0);
+    setup.load_spanning(&TITAN_SATURN_BARY, -ET_SPAN, cut);
+    setup.load_spanning(&TITAN_SATURN_BARY, resume, ET_SPAN);
+    assert_position(setup.host(BodyId::Titan).0, &chain(et0, &TITAN_TERMS), "Titan at the epoch");
+
+    let (tai, et) = setup.shifted(DAY + 1800.0);
+    assert!(et > cut && et < resume, "the probe lies in the hole: {et}");
+    let error = setup.engine.resolved_host_state(BodyId::Titan, tai, 0).unwrap_err().to_string();
+    assert!(error.contains("NAIF 606") && error.contains("a gap between its own segments"), "{error}");
+    assert!(!error.contains("another edge"), "its own data has the gap: {error}");
+    let (tai, et) = setup.shifted(2.0 * DAY);
+    let (state, _) = setup.engine.resolved_host_state(BodyId::Titan, tai, 0).unwrap();
+    assert_position(vec3(state.position_km), &chain(et, &TITAN_TERMS), "Titan after the hole");
+
+    let start = cut - 600.0;
+    let reply = titan_trajectory(&mut setup.engine, start, start + 4801.0, 4800.0);
+    assert_eq!(covered(&reply), [true, false, true], "{reply}");
+    assert_eq!(reply["gaps"], 1);
+    let ets: Vec<f64> = reply["samples"].as_array().unwrap().iter().map(|sample| sample["et"].as_f64().unwrap()).collect();
+    assert!(ets[1] > cut && ets[1] < resume, "the uncovered entry lies in the hole: {ets:?}");
+    assert!(ets[0] < ets[1] && ets[1] < ets[2], "entries in time order: {ets:?}");
+    let hole = setup.engine.execute("kernel.trajectory", &json!({"target": 606, "center": 399, "startEt": cut + 1800.0, "stopEt": cut + 1800.0}));
+    let error = hole.unwrap_err().to_string();
+    assert!(error.contains("every sample from startEt to stopEt is outside the SPK state coverage"), "{error}");
+    drop(guard);
+
+    let records = sink.0.lock().unwrap();
+    let gaps: Vec<&Value> = records.iter().filter(|record| record["function"] == "engine::chain_gap_class").collect();
+    assert!(gaps.iter().any(|record| record["output"]["class"] == "inside_own_gap" && record["input"]["own_segments"] == 2), "{gaps:?}");
+    let traced: Vec<&Value> = records.iter().filter(|record| record["function"] == "engine::kernel_trajectory").collect();
+    let outcomes: Vec<&str> = traced.iter().map(|record| record["output"]["outcome"].as_str().unwrap()).collect();
+    assert_eq!(outcomes, ["ok", "all_uncovered"]);
+    assert_eq!(traced[0]["output"]["gaps"], 1);
+    assert_eq!(traced[0]["output"]["entries"], 3);
+    assert!(traced[0]["output"]["probes"].as_u64().unwrap() >= 1, "{}", traced[0]);
+    assert_eq!(traced[0]["input"]["target"], 606);
+    let dir = setup.dir.display().to_string();
+    for record in gaps.iter().chain(traced.iter()) {
+        let text = record.to_string();
+        assert!(!text.contains(dir.as_str()) && !text.contains(".bsp") && !text.contains("Titan"), "{text}");
+    }
+}

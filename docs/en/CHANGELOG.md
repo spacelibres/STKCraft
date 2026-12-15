@@ -4,6 +4,33 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.97] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (the chain-coverage gaps listed in 0.1.88, part one): `kernel.trajectory` failed as a whole on any coverage hole; the breadth-first chain search taking another route when one edge does not cover the time was untested; and exploration found that, at a time between two of a body's own segments, the host-resolver error judged by the span of those segments and wrongly said another edge did not cover the time.
+- engine: `chain_gap_class` tells three classes apart: `own_segment_covers` (one of its own segments covers the time and another edge ends; text unchanged), `inside_own_gap` (inside the span of its own segments but in none of them; the error names "a gap between its own segments" and asks for data covering that time) and `outside_own_coverage` (text unchanged). The own-segment test and "is kernel-described" share `segment_describes`; the DEBUG trace adds the own-segment count and still records no names or paths.
+- engine: the segment-boundary index is one function with a DEBUG trace, `spk_coverage_boundaries` (at most 200000 boundaries), shared by body trajectories and `kernel.trajectory`.
+- `kernel.trajectory`: a sample with no SPK route no longer fails the command; it becomes an entry with only `et` and `covered: false`, and covered samples carry `covered: true`. When coverage has a hole between two covered samples (probed once between consecutive segment boundaries, at most 10000 probes), one `covered: false` entry is inserted inside it; a continuous hand-off between kernels is not a hole. The reply gains `gaps`; when every sample is uncovered it fails with "every sample from startEt to stopEt is outside the SPK state coverage". New DEBUG trace `engine::kernel_trajectory`: NAIF ids, time range, entries, gaps, probes, frame and the outcome class (ok/all_uncovered/probe_limit/error class), never paths.
+- The coordinate-system document (chain-coverage paragraph: NAIF priority without retry, the three gap classes) and the control-protocol document (a new `kernel.trajectory` note) are updated in zh and en.
+
+### Migration
+
+- `kernel.trajectory` succeeds over a partly covered range, with `covered: false` entries, where it used to fail as a whole; every sample gains `covered`, the reply gains `gaps`, and `count` includes uncovered entries; the all-uncovered error text changes.
+- At a time between two of a body's own segments the host-resolver error text changes (it used to blame another edge).
+
+### Validation
+
+- New engine tests, against values summed by hand over the edges and rotated by the frame bias: with a direct Titan -> solar-system barycentre edge and the route through Saturn's barycentre both loaded, the latter loaded later and covering one day either side of the epoch, positions and velocities inside the window (the epoch and +/-1439 min) equal the hand sum through Saturn's barycentre and `kernel.state` names that edge's file, outside it (+/-2 days) they equal the direct route's hand sum and name the direct file, and `kernel.trajectory` across both hand-offs has no gap; where the higher-priority Titan -> Saturn barycentre edge covers the time but Saturn barycentre -> SSB does not, the direct route is not retried, the host resolver says another edge does not cover the time, and `kernel.trajectory` marks that time uncovered instead of failing; with Titan's own edge split by a one-hour hole, the error inside the hole names a gap in its own data and no other edge, after the hole it equals the hand sum again, `kernel.trajectory` across the hole is covered/uncovered/covered with the uncovered entry inside the hole, a range only inside the hole fails as all uncovered, and the trace holds `inside_own_gap` (two own segments) and ok/all_uncovered with no names or paths.
+- CLI integration test: `kernel --trajectory` over a range past the coverage succeeds with `count` 4 and `gaps` 1, the last entry uncovered and without a state; a covered range has `gaps` 0. The existing `kernel.trajectory` tests (including two samples across a hand-off between kernels and "outside" when everything is outside the coverage) pass unchanged.
+- Mutation check (8 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the gap class judged by the span again; the own-gap text lost; `SpkSet` keeping the earlier-loaded segment; a probed hole not inserted; a hole inserted at every boundary; all-uncovered accepted; holes not counted in `gaps`; the wrong trace outcome.
+- Full `cargo xtask ci` passed (fmt, clippy `-D warnings`, all tests, including engine 188 (5 ignored), ephem 64 (8 ignored), CLI integration 45, automation 16 plus control channel 23, with render, ui-egui and the remaining suites passing; WASM, mathlib, knowledge, 54 bilingual documents, layers for 22 packages, assets and changelog checks). Ignored external-kernel and GPU tests were not enabled; no STK oracle measurement was run.
+
+### Limitations
+
+- The `kernel.trajectory` probe limit (10000) has no test of its own, and the synthetic tests cannot produce `OutOfRange`, so treating it as uncovered is untested. Body trajectories still insert a gap sample conservatively at every segment boundary.
+- 0.1.98 continues: a body that cannot be placed at the epoch is labelled in trajectories instead of silently dropped, and access names the minute of a dependency failure inside the interval.
+
 ## [0.1.96] - 2026-12-15
 
 ### Changes

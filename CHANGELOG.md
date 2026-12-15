@@ -4,6 +4,33 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.97] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（0.1.88 列出的链覆盖缺口，第一部分）：`kernel.trajectory` 遇到任何覆盖空洞都整体报错；广度优先链搜索在某段不覆盖时改走其他路径的情况没有测试；探查中还发现，时刻落在天体自身两段之间的空隙时，宿主解析的错误按段的总跨度判断，误称“另一段不覆盖”。
+- engine：`chain_gap_class` 区分三类：`own_segment_covers`（自身某段覆盖，另一段结束，文本不变）、`inside_own_gap`（在自身段的跨度内但没有一段覆盖，错误说明 “a gap between its own segments”，要求加载覆盖该时刻的数据）、`outside_own_coverage`（文本不变）；自身段的判定与“是否由内核描述”共用 `segment_describes`；DEBUG 跟踪增加自身段数，仍不记录名称或路径。
+- engine：段边界索引改为一个带 DEBUG 跟踪的函数 `spk_coverage_boundaries`（上限 200000），天体轨迹与 `kernel.trajectory` 共用。
+- `kernel.trajectory`：没有 SPK 路径的样本不再使整个命令失败，而是成为只有 `et` 的 `covered: false` 项；覆盖样本带 `covered: true`。两个覆盖样本之间若有覆盖空洞（在相邻段边界之间各探测一次，最多 10000 次），在空洞内插入一个 `covered: false` 项；不同内核之间的连续交接不算空洞。回复增加 `gaps`；所有样本都未覆盖时返回 “every sample from startEt to stopEt is outside the SPK state coverage”。新增 DEBUG 跟踪 `engine::kernel_trajectory`：NAIF id、时间范围、项数、空洞数、探测数、坐标系与结果类别（ok/all_uncovered/probe_limit/错误类别），不记录路径。
+- 坐标系说明（链覆盖段落：NAIF 优先级与不重试、三种间隙类别）与控制协议文档（新增 `kernel.trajectory` 说明）中英文已更新。
+
+### Migration
+
+- `kernel.trajectory` 在部分覆盖的范围上成功返回，含 `covered: false` 项，此前整体报错；每个样本增加 `covered`，回复增加 `gaps`，`count` 包含未覆盖项；全部未覆盖时的错误文本改变。
+- 时刻落在天体自身两段之间时，宿主解析的错误文本改变（此前误称另一段不覆盖）。
+
+### Validation
+
+- 新增 engine 测试（与按段手工求和并经帧偏差旋转的期望值比较）：直达土卫六 → 太阳系质心与经土星质心的两条路径同时加载、后者较晚加载且只覆盖历元前后一天时，窗口内（历元与 ±1439 分钟）位置与速度等于经土星质心的手工求和、`kernel.state` 的来源是该段文件，窗口外（±2 天）等于直达路径的手工求和、来源是直达文件，`kernel.trajectory` 跨两次交接没有空洞；较高优先级的土卫六 → 土星质心段覆盖而土星质心 → 太阳系质心段不覆盖时，不改用直达路径重试，宿主解析给出“另一段不覆盖”，`kernel.trajectory` 把该时刻标为未覆盖而不整体失败；土卫六自身段被一小时空隙分开时，空隙内的错误说明自身数据的间隙而不提另一段，空隙之后再次等于手工求和，跨空隙的 `kernel.trajectory` 为 覆盖/未覆盖/覆盖 且未覆盖项落在空隙内，只在空隙内的范围返回全部未覆盖错误，跟踪中有 `inside_own_gap`（自身段数 2）与 ok/all_uncovered，且不含名称或路径。
+- CLI 集成测试：`kernel --trajectory` 范围超出覆盖时成功，`count` 4、`gaps` 1，最后一项未覆盖且无状态；完全覆盖的范围 `gaps` 为 0。原有 `kernel.trajectory` 测试（包括跨内核交接只有 2 个样本、全部在覆盖外时报 “outside”）不变并通过。
+- 变异检查（8 项，均使测试失败；恢复后通过，源码无残留）：间隙类别改回按跨度判断；自身空隙文本丢失；`SpkSet` 保留先加载的段；不插入探测到的空洞；每个边界都插入空洞；接受全部未覆盖；空洞不计入 `gaps`；跟踪结果类别错误。
+- 完整 `cargo xtask ci` 通过（fmt、clippy `-D warnings`、全部测试，其中 engine 188（5 忽略）、ephem 64（8 忽略）、CLI 集成 45、automation 16 与控制通道 23，render、ui-egui 与其余测试均通过；WASM、mathlib、knowledge、54 篇中英文档、22 个包的分层、资源与 changelog 检查）。外部内核与特定 GPU 的忽略测试未启用；STK 对照测量未运行。
+
+### Limitations
+
+- `kernel.trajectory` 的探测上限（10000）没有单独测试；合成测试无法产生 `OutOfRange`，因此“`OutOfRange` 视为未覆盖”没有测试。天体轨迹仍在每个段边界保守地插入间隙样本。
+- 0.1.98 继续：无法在历元定位的天体在轨迹中加以标注（不再静默丢弃）；访问计算在区间内部依赖失败时给出所在分钟。
+
 ## [0.1.96] - 2026-12-15
 
 ### Changes

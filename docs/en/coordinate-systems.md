@@ -134,7 +134,12 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   Earth) is usable only where every edge covers the time: outside any edge's coverage the host resolver, the scene,
   body trajectories and `kernel.state` for SPK spacecraft refuse or leave a gap, never using the analytic ephemeris and never drawing
   a line across the boundary. When the body's own segments cover the time but another edge of the chain does not, the
-  error says so, distinct from the body's own segments ending (`engine::chain_gap_class`).
+  error says so, distinct from the body's own segments ending (`engine::chain_gap_class`); a time between two of the
+  body's own segments is classed `inside_own_gap` and the error names a gap in its own data ("a gap between its own
+  segments"), not another edge. Where several segments of one target cover a time, NAIF priority applies (the last
+  loaded wins): when a higher-priority segment does not cover the time another route is used automatically; when it
+  covers the time but a later edge of its route does not, no other route is retried and there is no chain at that time
+  (`SpkSet` selects one segment per target at each time).
 - The hosts body trajectories are sampled about have one rule (`render::trajectory_hosts`), called by every GUI
   view, the PNG export, the app's headless screenshot, the control-channel screenshot and the CLI `render`: the
   solar-system view (or the focus `solar-system`) takes the Sun; the 2D orbit view takes the focus body; a globe

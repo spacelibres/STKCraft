@@ -443,7 +443,6 @@ impl BodyTrajectoryQuery {
     fn sample_inner(&self) -> Result<BodyTrajectories, EngineError> {
         const SAMPLES: usize = 129;
         const MAX_CHILDREN: usize = 256;
-        const MAX_BOUNDARIES: usize = 200_000;
         const MAX_WINDOW_SECONDS: f64 = 250.0 * 365.25 * 86_400.0;
         let host = stkcraft_ephem::BodyCatalog::get(&self.host_id).ok_or_else(|| invalid_params("unknown trajectory host"))?;
         let epoch_et = self.epoch_et;
@@ -452,20 +451,9 @@ impl BodyTrajectoryQuery {
             return Err(invalid_params("natural-body trajectory count exceeds limit"));
         }
         let loaded = &self.kernels;
-        let mut boundaries = Vec::new();
-        for (_, kernel) in loaded {
-            for segment in kernel.segments() {
-                // Unknown coverage changes must never be bridged by a line; bound this index.
-                if boundaries.len() > MAX_BOUNDARIES - 2 {
-                    return Err(invalid_params("SPK coverage boundary limit exceeded"));
-                }
-                boundaries.push(segment.start_et);
-                boundaries.push(segment.stop_et);
-            }
-        }
-        boundaries.sort_unstable_by(f64::total_cmp);
-        boundaries.dedup_by(|a, b| *a == *b);
         let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| spk).collect();
+        // Unknown coverage changes must never be bridged by a line.
+        let boundaries = spk_coverage_boundaries(&spks)?;
         let set = SpkSet::new(&spks);
         let mut batch = BodyTrajectories { host_id: host.id.into(), epoch_et, trajectories: Vec::new(), unavailable: Vec::new() };
         for body in children {
@@ -1831,9 +1819,13 @@ impl Engine {
                     None => Ok(None),
                     // The body's own segments can cover this ET while another edge of its chain to
                     // Earth does not; say which, so the span is not read as "data covers this time".
-                    Some((start, stop)) => Err(ScenarioError::InvalidValue(match chain_gap_class(start, stop, et) {
+                    Some((start, stop)) => Err(ScenarioError::InvalidValue(match chain_gap_class(&spks, naif, start, stop, et) {
                         "own_segment_covers" => format!(
                             "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} cover this ET (span ET {start:.3} to {stop:.3} s) but another edge of its chain to Earth does not; load SPK data covering the intermediate edges; analytic fallback is not used for a kernel-described body",
+                            body.name()
+                        ),
+                        "inside_own_gap" => format!(
+                            "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s but none covers this ET (a gap between its own segments); load SPK data covering this time; analytic fallback is not used for a kernel-described body",
                             body.name()
                         ),
                         _ => format!(
@@ -2216,7 +2208,7 @@ impl Engine {
 /// used; `Some` means the body is kernel-described and never falls back to the analytic model.
 /// Shared by the host resolver and the scene so both apply one rule; callers trace the outcome.
 fn kernel_described_coverage(spks: &[&Spk], naif: i32) -> Option<(f64, f64)> {
-    spks.iter().flat_map(|spk| spk.segments().iter()).filter(|segment| segment.target == naif || (segment.center == naif && segment.target > 0)).fold(
+    spks.iter().flat_map(|spk| spk.segments().iter()).filter(|segment| segment_describes(segment, naif)).fold(
         None,
         |range: Option<(f64, f64)>, segment| match range {
             None => Some((segment.start_et, segment.stop_et)),
@@ -2225,15 +2217,71 @@ fn kernel_described_coverage(spks: &[&Spk], naif: i32) -> Option<(f64, f64)> {
     )
 }
 
-/// Why a kernel-described body has no SPK chain to Earth at `et`: its own segments cover `et`
-/// (`own_segment_covers`, so another edge of the chain ends) or they do not
-/// (`outside_own_coverage`). DEBUG contract `engine::chain_gap_class`: query ET and the body's
-/// segment span (TDB seconds) in; the class out. No names or paths.
-fn chain_gap_class(start_et: f64, stop_et: f64, et: f64) -> &'static str {
-    let class = if et >= start_et && et <= stop_et { "own_segment_covers" } else { "outside_own_coverage" };
+/// Most distinct segment start/stop times `spk_coverage_boundaries` indexes.
+pub(crate) const MAX_COVERAGE_BOUNDARIES: usize = 200_000;
+
+/// Sorted, distinct start and stop ETs (TDB seconds) of every loaded SPK segment. Coverage, and so
+/// the SPK route at a time, can change only at these times, so body trajectories and
+/// `kernel.trajectory` split their samples with this one index. Bounded by
+/// `MAX_COVERAGE_BOUNDARIES`. DEBUG contract `engine::spk_coverage_boundaries`: kernel and segment
+/// counts in; the boundary count or the error class out. No paths.
+pub(crate) fn spk_coverage_boundaries(spks: &[&Spk]) -> Result<Vec<f64>, EngineError> {
+    let segments: usize = spks.iter().map(|spk| spk.segments().len()).sum();
+    let result = (|| {
+        let mut boundaries = Vec::new();
+        for segment in spks.iter().flat_map(|spk| spk.segments().iter()) {
+            if boundaries.len() > MAX_COVERAGE_BOUNDARIES - 2 {
+                return Err(invalid_params("SPK coverage boundary limit exceeded"));
+            }
+            boundaries.push(segment.start_et);
+            boundaries.push(segment.stop_et);
+        }
+        boundaries.sort_unstable_by(f64::total_cmp);
+        boundaries.dedup_by(|a, b| *a == *b);
+        Ok(boundaries)
+    })();
+    stkcraft_trace::function_result("engine::spk_coverage_boundaries", || {
+        let input = json!({"kernels": spks.len(), "segments": segments, "time_scale": "TDB"});
+        match &result {
+            Ok(boundaries) => json!({"input": input, "output": {"boundaries": boundaries.len()}}),
+            Err(error) => json!({"input": input, "error_class": error_class(error)}),
+        }
+    });
+    result
+}
+
+/// Whether a loaded segment describes body `naif`: as its target, or as the centre of a natural
+/// body. The one filter for the kernel-described span and for the chain-gap class.
+fn segment_describes(segment: &stkcraft_ephem::spice::SpkSegment, naif: i32) -> bool {
+    segment.target == naif || (segment.center == naif && segment.target > 0)
+}
+
+/// Why a kernel-described body has no SPK chain to Earth at `et`, given the hull `start_et..stop_et`
+/// of its own segments (`kernel_described_coverage`):
+/// - `own_segment_covers`: one of its own segments covers `et`, so another edge of the chain ends;
+/// - `inside_own_gap`: `et` lies inside the hull but between its own segments, so its own data has a
+///   gap there (the hull alone would wrongly blame another edge);
+/// - `outside_own_coverage`: `et` lies outside the hull.
+///
+/// DEBUG contract `engine::chain_gap_class`: query ET, the hull (TDB seconds) and the number of the
+/// body's own segments in; the class out. No names or paths.
+fn chain_gap_class(spks: &[&Spk], naif: i32, start_et: f64, stop_et: f64, et: f64) -> &'static str {
+    let own: Vec<(f64, f64)> = spks
+        .iter()
+        .flat_map(|spk| spk.segments().iter())
+        .filter(|segment| segment_describes(segment, naif))
+        .map(|segment| (segment.start_et, segment.stop_et))
+        .collect();
+    let class = if own.iter().any(|(start, stop)| et >= *start && et <= *stop) {
+        "own_segment_covers"
+    } else if et >= start_et && et <= stop_et {
+        "inside_own_gap"
+    } else {
+        "outside_own_coverage"
+    };
     stkcraft_trace::function_result(
         "engine::chain_gap_class",
-        || json!({"input": {"et": et, "start_et": start_et, "stop_et": stop_et, "time_scale": "TDB"}, "output": {"class": class}}),
+        || json!({"input": {"et": et, "start_et": start_et, "stop_et": stop_et, "own_segments": own.len(), "time_scale": "TDB"}, "output": {"class": class}}),
     );
     class
 }

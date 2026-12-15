@@ -1200,6 +1200,35 @@ fn kernel_trajectory_samples_segments_and_errors() {
     assert_eq!(trajectory.get("count").and_then(Value::as_u64), Some(5));
     let samples = trajectory.get("samples").and_then(Value::as_array).expect("samples");
     assert_eq!(samples.first().and_then(|sample| sample.get("et")).and_then(Value::as_f64), Some(-60.0));
+    assert_eq!(trajectory.get("gaps").and_then(Value::as_u64), Some(0));
+
+    // A range running past the SPK coverage is split, not refused: the uncovered time is an entry
+    // with `covered: false` and no state.
+    let output = cli(&[
+        "kernel",
+        "--load",
+        &path_text,
+        "--trajectory",
+        "--target",
+        "42",
+        "--center",
+        "0",
+        "--start-et",
+        "-60",
+        "--stop-et",
+        "120",
+        "--step-seconds",
+        "60",
+    ]);
+    assert!(output.status.success(), "a partly covered range must not fail: {}", stderr(&output));
+    let text = stdout(&output);
+    let line = text.lines().rfind(|line| !line.trim().is_empty()).expect("trajectory line");
+    let partial: Value = serde_json::from_str(line).expect("trajectory JSON");
+    assert_eq!(partial.get("count").and_then(Value::as_u64), Some(4), "{partial}");
+    assert_eq!(partial.get("gaps").and_then(Value::as_u64), Some(1), "{partial}");
+    let covered: Vec<bool> = partial["samples"].as_array().expect("samples").iter().map(|sample| sample["covered"].as_bool().unwrap()).collect();
+    assert_eq!(covered, [true, true, true, false]);
+    assert!(partial["samples"][3].get("x").is_none(), "{partial}");
 
     let output = cli(&["kernel", "--trajectory", "--target", "42"]);
     assert!(!output.status.success(), "no kernels must fail");
