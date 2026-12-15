@@ -413,7 +413,8 @@ impl BodyTrajectoryQuery {
                             "representative_samples":sample_values,"source_sha256":hashes,"unverified_sources":unverified_sources,"source_resolution":"trajectory aggregate; not per sample"})
                         })
                         .collect();
-                    let missing: Vec<_> = batch.unavailable.iter().map(|item| json!({"body":item.body_id,"reason":item.reason})).collect();
+                    let missing: Vec<_> =
+                        batch.unavailable.iter().map(|item| json!({"body":item.body_id,"class":item.reason_class,"reason":item.reason})).collect();
                     log.record(
                         diagnostics::Level::Debug,
                         "trajectory.sample",
@@ -460,7 +461,17 @@ impl BodyTrajectoryQuery {
             let current = match set.state_between(body.naif_id, host.naif_id, epoch_et) {
                 Ok(value) => value,
                 Err(SpiceError::NoSegment { .. } | SpiceError::OutOfRange) => {
-                    batch.unavailable.push(TrajectoryUnavailable { body_id: body.id.into(), reason: "kernel state unavailable at epoch".into() });
+                    // The window is sized from the epoch state, so no trajectory is sampled; say whether
+                    // loaded SPK data describes the body (at other times or through another edge).
+                    let (reason_class, reason) = if kernel_described_coverage(&spks, body.naif_id).is_some() {
+                        (
+                            "uncovered_at_epoch",
+                            "kernel state unavailable at epoch; loaded SPK data describes this body at other times or through another edge",
+                        )
+                    } else {
+                        ("not_kernel_described", "kernel state unavailable at epoch; no loaded SPK describes this body")
+                    };
+                    batch.unavailable.push(TrajectoryUnavailable { body_id: body.id.into(), reason_class, reason: reason.into() });
                     continue;
                 }
                 Err(error) => return Err(error.into()),
@@ -472,16 +483,22 @@ impl BodyTrajectoryQuery {
             // https://spsweb.fltops.jpl.nasa.gov/portaldataops/mpg/MPG_Docs/MPG%20Book/Release/Chapter7-OrbitalMechanics.pdf
             let window = std::f64::consts::TAU * r * r / momentum;
             if !r.is_finite() || r <= 0.0 || !momentum.is_finite() || momentum <= 0.0 || !window.is_finite() || window <= 0.0 {
-                batch
-                    .unavailable
-                    .push(TrajectoryUnavailable { body_id: body.id.into(), reason: "sampling window cannot be estimated from state".into() });
+                batch.unavailable.push(TrajectoryUnavailable {
+                    body_id: body.id.into(),
+                    reason_class: "window_unestimable",
+                    reason: "sampling window cannot be estimated from state".into(),
+                });
                 continue;
             }
             let window = window.clamp(60.0, MAX_WINDOW_SECONDS);
             let start_et = epoch_et - window * 0.5;
             let stop_et = epoch_et + window * 0.5;
             if !start_et.is_finite() || !stop_et.is_finite() || start_et >= epoch_et || stop_et <= epoch_et {
-                batch.unavailable.push(TrajectoryUnavailable { body_id: body.id.into(), reason: "sampling window is outside time precision".into() });
+                batch.unavailable.push(TrajectoryUnavailable {
+                    body_id: body.id.into(),
+                    reason_class: "window_precision",
+                    reason: "sampling window is outside time precision".into(),
+                });
                 continue;
             }
             let mut samples: Vec<BodyTrajectorySample> = Vec::with_capacity(SAMPLES * 2 - 1);

@@ -4,6 +4,34 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.98] - 2026-12-15
+
+### Changes
+
+- 计划阶段 P1b（0.1.88 列出的链覆盖缺口，第二部分，按用户决定）：历元处没有状态的天体保持“不采样轨迹”的要求，但要标注而不是静默丢弃；访问计算在区间内部依赖失败时给出所在分钟。
+- ephem：`TrajectoryUnavailable` 增加固定类别 `reason_class`。engine：历元处没有状态的天体在已加载 SPK 描述它时归为 `uncovered_at_epoch`（文本说明 SPK 在其他时刻或经另一段描述它），否则为 `not_kernel_described`；窗口无法估计与时间精度两类分别为 `window_unestimable`、`window_precision`；界面后台采样的历元越界为 `outside_sampled_coverage`。`trajectory.sample` 诊断记录带类别。
+- render：`add_body_trajectories` 遇到天体或宿主不在场景中的轨迹时注记 “{id}: SPK trajectory not drawn (body has no kernel state at the epoch)”（宿主缺失时另有文本），每个 `uncovered_at_epoch` 天体单独注记，原有的计数注记保留。新增 DEBUG 跟踪 `render::add_body_trajectories`：宿主目录 id、轨迹与不可用数、`uncovered_at_epoch` 数，输出绘制数、路径数、缺失天体或宿主数与新增注记数。
+- access：新增 `AccessError::InteriorDependency { minutes, source }`，文本 “access dependency unavailable inside the interval at M min: …”，错误类别 `dependency`；采样循环与边界细化中的状态解析失败经新增函数 `interior_dependency` 包装（DEBUG 跟踪 `access::interior_dependency`：分钟数、时标与源类别），不返回任何窗口；`access::compute_access_with_resolver` 跟踪在失败时带 `failed_at_minutes`。
+- 坐标系说明（轨迹类别与注记、区间内部依赖与非地球宿主）与控制协议文档（`access.compute` 行）中英文已更新。
+
+### Migration
+
+- 访问计算在区间内部的依赖失败由原始的场景错误改为 `InteriorDependency`，文本以 “access dependency unavailable inside the interval at M min:” 开头并保留原因，错误类别从 `scenario` 变为 `dependency`。
+- 场景注记增加：未绘制的轨迹与 `uncovered_at_epoch` 天体各有一条注记。`TrajectoryUnavailable` 构造需要 `reason_class`。
+
+### Validation
+
+- 新增 access 测试：解析器只在第 2 至 4 分钟之间失败时，两端预检通过，计算以 `InteriorDependency` 失败，分钟落在 (2, 4]，源为场景错误，文本含原因，计算跟踪类别为 `dependency` 且 `failed_at_minutes` 与之相同，`access::interior_dependency` 记录源类别 `scenario`，跟踪不含对象名或原因文本；另一测试使窗口边界恰在两个采样点正中、解析器只在边界附近失败，错误给出的分钟等于边界细化实际失败的分钟，而不是细化区间端点。
+- 新增 engine 测试：土卫六的边只覆盖历元后 1 至 3 天时，土星的轨迹批次不含土卫六，土卫六类别为 `uncovered_at_epoch`，没有 SPK 数据的土卫五为 `not_kernel_described`；在土卫六链于区间内有空洞的情况下，月面设施与土卫六根数卫星的 `access.compute` 均以非地球宿主拒绝，跟踪类别为 `non_earth_host` 且没有内部依赖记录。
+- 新增 render 测试：天体不在场景中的轨迹不绘制并注记 “not drawn”，`uncovered_at_epoch` 天体有单独注记而 `not_kernel_described` 没有，计数注记保留，跟踪记录 1 个缺失、0 个绘制与 3 条注记。
+- 变异检查（9 项，均使测试失败；恢复后通过，源码无残留）：类别对调；未绘制轨迹静默丢弃；缺少单独注记；跟踪缺失数恒为 0；内部失败不包装；采样循环报告上一分钟；细化报告区间端点（首轮存活，补上细化测试后捕获）；跟踪丢失分钟；去掉卫星的非地球检查。
+- 完整 `cargo xtask ci` 通过（fmt、clippy `-D warnings`、全部测试，其中 access 18、render 85（5 忽略）、engine 190（5 忽略）、ephem 64（8 忽略）、CLI 集成 45、automation 16 与控制通道 23，ui-egui 与其余测试均通过；WASM、mathlib、knowledge、54 篇中英文档、22 个包的分层、资源与 changelog 检查）。外部内核与特定 GPU 的忽略测试未启用；STK 对照测量未运行。
+
+### Limitations
+
+- 历元处没有状态的天体仍不采样轨迹（按用户决定）；访问几何仍只支持地球宿主。
+- 0.1.88 列出的链覆盖缺口至此全部处理；剩余队列为空，下一步回到项目计划。
+
 ## [0.1.97] - 2026-12-15
 
 ### Changes

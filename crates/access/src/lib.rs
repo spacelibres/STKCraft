@@ -31,6 +31,10 @@ pub enum AccessError {
     /// An endpoint state is unavailable at a window bound, found before any interior sampling.
     #[error("access dependency unavailable at the {bound} bound ({minutes} min): {source}")]
     Dependency { bound: &'static str, minutes: f64, source: Box<AccessError> },
+    /// A state became unavailable inside the window after both bounds passed the preflight, for
+    /// example where a host's SPK chain has a hole; no windows are returned.
+    #[error("access dependency unavailable inside the interval at {minutes} min: {source}")]
+    InteriorDependency { minutes: f64, source: Box<AccessError> },
     #[error(transparent)]
     Scenario(#[from] ScenarioError),
 }
@@ -317,7 +321,7 @@ fn refine(
             break;
         }
         let mid = 0.5 * (a + b);
-        let mid_ok = evaluate(scenario, request, mid, resolver)?;
+        let mid_ok = evaluate(scenario, request, mid, resolver).map_err(|error| interior_dependency(mid, error))?;
         if mid_ok == lo_ok {
             a = mid;
         } else {
@@ -344,7 +348,7 @@ fn error_class(error: &AccessError) -> &'static str {
         AccessError::TrackingTargetMissing(_) => "tracking_target_missing",
         AccessError::NonEarthHost(_) => "non_earth_host",
         AccessError::TooManySamples => "too_many_samples",
-        AccessError::Dependency { .. } => "dependency",
+        AccessError::Dependency { .. } | AccessError::InteriorDependency { .. } => "dependency",
         AccessError::Scenario(_) => "scenario",
     }
 }
@@ -375,6 +379,31 @@ fn preflight(scenario: &Scenario, request: &AccessRequest, resolver: &StateResol
     Ok(())
 }
 
+/// A state resolution that failed at `minutes` inside the window, after the preflight passed both
+/// bounds, becomes `InteriorDependency` naming that minute; structural errors keep their variant.
+/// DEBUG contract `access::interior_dependency`: the minutes from the scenario epoch (TAI) and the
+/// source error class in; the resulting class out. Object names and error texts are never traced.
+fn interior_dependency(minutes: f64, error: AccessError) -> AccessError {
+    let source_class = error_class(&error);
+    let result = match error {
+        AccessError::Scenario(_) => AccessError::InteriorDependency { minutes, source: Box::new(error) },
+        other => other,
+    };
+    stkcraft_trace::function_result("access::interior_dependency", || {
+        stkcraft_trace::json!({"input": {"minutes_from_scenario_epoch": minutes, "time_scale": "TAI", "source": source_class},
+            "output": {"class": error_class(&result)}})
+    });
+    result
+}
+
+/// Minutes at which a dependency failed, for traces.
+fn failed_minutes(error: &AccessError) -> Option<f64> {
+    match error {
+        AccessError::Dependency { minutes, .. } | AccessError::InteriorDependency { minutes, .. } => Some(*minutes),
+        _ => None,
+    }
+}
+
 pub fn compute_access_with_resolver(
     scenario: &Scenario,
     request: &AccessRequest,
@@ -388,7 +417,7 @@ pub fn compute_access_with_resolver(
         });
         match &result {
             Ok(windows) => stkcraft_trace::json!({"input": input, "output": {"windows": windows.len()}}),
-            Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error)}),
+            Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error), "failed_at_minutes": failed_minutes(error)}),
         }
     });
     result
@@ -417,13 +446,13 @@ fn compute_access_untraced(scenario: &Scenario, request: &AccessRequest, resolve
     let mut windows = Vec::new();
     let mut current_start: Option<f64> = None;
     let mut previous_time = request.start_minutes;
-    let mut previous_ok = evaluate(scenario, request, previous_time, resolver)?;
+    let mut previous_ok = evaluate(scenario, request, previous_time, resolver).map_err(|error| interior_dependency(previous_time, error))?;
     if previous_ok {
         current_start = Some(previous_time);
     }
     for index in 1..=steps {
         let time = if index == steps { request.stop_minutes } else { request.start_minutes + index as f64 * step_minutes };
-        let ok = evaluate(scenario, request, time, resolver)?;
+        let ok = evaluate(scenario, request, time, resolver).map_err(|error| interior_dependency(time, error))?;
         if ok != previous_ok {
             let boundary = refine(scenario, request, previous_time, time, previous_ok, tolerance_minutes, resolver)?;
             if ok {
@@ -530,6 +559,79 @@ mod tests {
             records.iter().all(|record| !record.to_string().contains(ISS) && !record.to_string().contains("\"EQ\"")),
             "object names are not traced"
         );
+    }
+
+    /// A state that fails only inside the window (after both bounds passed the preflight) names the
+    /// minute it failed at, returns no windows, and is traced by class and minute without names.
+    #[test]
+    fn a_dependency_failing_inside_the_interval_names_its_minute() {
+        let scenario = equator_facility();
+        let failing_inside = |name: &str, frame: Frame, minutes: f64| {
+            if name == ISS && minutes > 2.0 && minutes < 4.0 {
+                return Err(ScenarioError::InvalidValue("SPK host coverage has a hole".into()));
+            }
+            straight_pass(name, frame, minutes)
+        };
+        let request = window_request("EQ", ISS, (-10.0, 10.0), 60.0, 0.5, vec![AccessConstraint::MinElevationDeg(10.0)]);
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let error = compute_access_with_resolver(&scenario, &request, &failing_inside).unwrap_err();
+        drop(guard);
+        let failed = match &error {
+            AccessError::InteriorDependency { minutes, source } => {
+                assert!(matches!(source.as_ref(), AccessError::Scenario(_)), "{source}");
+                *minutes
+            }
+            other => panic!("expected an interior dependency error, got {other}"),
+        };
+        assert!(failed > 2.0 && failed <= 4.0, "the failing minute lies in the hole: {failed}");
+        let text = error.to_string();
+        assert!(text.contains("inside the interval at") && text.contains("SPK host coverage has a hole"), "{text}");
+        let records = sink.0.lock().unwrap();
+        let named = |name: &str| records.iter().filter(|record| record["function"] == name).cloned().collect::<Vec<_>>();
+        let preflight = named("access::preflight");
+        assert_eq!(preflight.len(), 2, "{preflight:?}");
+        assert!(preflight.iter().all(|record| record["output"]["available"] == true), "both bounds pass: {preflight:?}");
+        let computed = named("access::compute_access_with_resolver");
+        assert_eq!(computed.len(), 1);
+        assert_eq!(computed[0]["error"], "dependency");
+        assert_eq!(computed[0]["failed_at_minutes"].as_f64(), Some(failed));
+        let interior = named("access::interior_dependency");
+        assert_eq!(interior.len(), 1, "{interior:?}");
+        assert_eq!(interior[0]["input"]["source"], "scenario");
+        assert_eq!(interior[0]["output"]["class"], "dependency");
+        assert!(records.iter().all(|record| !record.to_string().contains(ISS) && !record.to_string().contains("hole")), "names or text in traces");
+    }
+
+    /// A state that fails only near a window boundary, between two grid samples, fails during the
+    /// boundary refinement; the error names the minute the refinement evaluated, not a bracket end.
+    #[test]
+    fn a_dependency_failing_during_refinement_names_the_refined_minute() {
+        let scenario = equator_facility();
+        let constraints = vec![AccessConstraint::MinElevationDeg(10.0)];
+        let clear =
+            compute_access_with_resolver(&scenario, &window_request("EQ", ISS, (-10.0, 10.0), 60.0, 0.5, constraints.clone()), &straight_pass)
+                .unwrap();
+        let rise = clear.first().expect("one pass").start_minutes;
+        // The grid puts the rise exactly halfway between two samples, so only refinement goes near it.
+        let request = window_request("EQ", ISS, (rise - 9.5, rise + 10.5), 60.0, 0.5, constraints);
+        let failures = std::cell::RefCell::new(Vec::new());
+        let failing_near_rise = |name: &str, frame: Frame, minutes: f64| {
+            if name == ISS && (minutes - rise).abs() < 0.2 {
+                failures.borrow_mut().push(minutes);
+                return Err(ScenarioError::InvalidValue("SPK host coverage has a hole".into()));
+            }
+            straight_pass(name, frame, minutes)
+        };
+        let error = compute_access_with_resolver(&scenario, &request, &failing_near_rise).unwrap_err();
+        let first_failure = *failures.borrow().first().expect("the refinement reached the failing band");
+        match &error {
+            AccessError::InteriorDependency { minutes, .. } => {
+                assert_eq!(*minutes, first_failure, "the error names the minute that failed");
+                assert!((minutes - rise).abs() < 0.2, "{minutes} vs rise {rise}");
+            }
+            other => panic!("expected an interior dependency error, got {other}"),
+        }
     }
 
     fn request(from: &str, to: &str, constraints: Vec<AccessConstraint>) -> AccessRequest {

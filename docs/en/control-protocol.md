@@ -156,7 +156,7 @@ All methods require `token`. The "Parameters" column uses JSON field names; the 
 | `object.set` | `path`, `props` | `object` | Partial update; omitted fields kept; validation failure applies nothing |
 | `object.delete` | `path`, `cascade` (default false) | `deleted`, `removedObjects` | With children and `cascade=false` returns `conflict` |
 | `propagator.compute` | `object`, `propagator`, `start`, `stop`, `step`, `forces` | `ephemeris` (frame, time range, sample array), `metadata` | Headless computation; results are read-only and never written into the scenario automatically |
-| `access.compute` | `from`, `to`, `constraints`, `start`, `stop`, `sampling` | `access` (id, intervals, total duration), `metadata` | Interval boundary accuracy is in [architecture.md](architecture.md#access) |
+| `access.compute` | `from`, `to`, `constraints`, `start`, `stop`, `sampling` | `access` (id, intervals, total duration), `metadata` | Interval boundary accuracy is in [architecture.md](architecture.md#access); a dependency failing inside the interval gives "access dependency unavailable inside the interval at M min" and no windows |
 | `report.compute` | `type` (`object`/`orbit`/`access`), `target`, `accessId`, `format` | `report` (id, columns, rows, rowCount) | Build a table in memory; writes no file |
 | `report.export` | `reportId` or `type` parameters, `format` (`txt`/`csv`), `path` | `path`, `format`, `bytes` | Write a file; failure leaves no half-product |
 | `time.set` | `tai`, `utc` or `scenarioSeconds` (one of), `step` | `time` (TAI, UTC, scenario seconds) | Jump time; outside the scenario range returns `invalid_params` |

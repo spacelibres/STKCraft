@@ -4,6 +4,34 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.98] - 2026-12-15
+
+### Changes
+
+- Plan stage P1b (the chain-coverage gaps listed in 0.1.88, part two, as the owner decided): a body without a state at the epoch keeps the rule that no trajectory is sampled, but it is labelled instead of dropped silently; access names the minute when a dependency fails inside the interval.
+- ephem: `TrajectoryUnavailable` gains a fixed `reason_class`. engine: a body without a state at the epoch is `uncovered_at_epoch` when a loaded SPK describes it (the text says SPK data describes it at other times or through another edge) and `not_kernel_described` otherwise; the window classes are `window_unestimable` and `window_precision`; the GUI's background sampling uses `outside_sampled_coverage`. The `trajectory.sample` diagnostic record carries the class.
+- render: `add_body_trajectories` notes a trajectory whose body or host is not in the scene ("{id}: SPK trajectory not drawn (body has no kernel state at the epoch)", with its own text for a missing host), and notes every `uncovered_at_epoch` body on its own; the count note stays. New DEBUG trace `render::add_body_trajectories`: host catalog id, trajectory and unavailable counts and the `uncovered_at_epoch` count in; drawn trajectories, paths, missing bodies or hosts and notes added out.
+- access: new `AccessError::InteriorDependency { minutes, source }` with the text "access dependency unavailable inside the interval at M min: ..." and error class `dependency`; a state resolution failing in the sampling loop or in boundary refinement is wrapped by the new `interior_dependency` (DEBUG trace `access::interior_dependency`: minutes, time scale and source class) and no windows are returned; the `access::compute_access_with_resolver` trace carries `failed_at_minutes` on failure.
+- The coordinate-system document (trajectory classes and notes, interior dependencies and non-Earth hosts) and the control-protocol document (the `access.compute` row) are updated in zh and en.
+
+### Migration
+
+- An access dependency failing inside the interval is `InteriorDependency` instead of the bare scenario error; its text starts with "access dependency unavailable inside the interval at M min:" and keeps the cause, and its error class changes from `scenario` to `dependency`.
+- New scene notes: one for a trajectory not drawn and one per `uncovered_at_epoch` body. Constructing `TrajectoryUnavailable` needs `reason_class`.
+
+### Validation
+
+- New access test: with a resolver failing only between minutes 2 and 4, both bounds pass the preflight and the computation fails with `InteriorDependency` at a minute in (2, 4] with a scenario source and the cause in its text; the compute trace has class `dependency` and the same `failed_at_minutes`, `access::interior_dependency` records the source class `scenario`, and no trace holds object names or the cause text; a second test puts a window boundary exactly halfway between two samples with a resolver failing only near it, and the error names the minute the boundary refinement actually failed at, not a bracket end.
+- New engine tests: with Titan's edge covering only one to three days after the epoch, Saturn's trajectory batch has no Titan, Titan is `uncovered_at_epoch` and Rhea, without SPK data, `not_kernel_described`; with a hole in Titan's chain inside the interval, `access.compute` for a lunar facility and a Titan element satellite is refused as a non-Earth host, traced as `non_earth_host`, with no interior-dependency record.
+- New render test: a trajectory whose body is not in the scene is not drawn and is noted "not drawn", an `uncovered_at_epoch` body has its own note while a `not_kernel_described` one has none, the count note stays, and the trace records one missing, none drawn and three notes.
+- Mutation check (9 mutations, each making the tests fail; they pass after restoring, with nothing left in the source): the classes swapped; an undrawn trajectory dropped silently; the per-body note missing; the traced missing count always 0; interior failures not wrapped; the sampling loop reporting the previous minute; refinement reporting the interval end (it survived the first run and was caught once the refinement test was added); the traced minute dropped; the satellite non-Earth check removed.
+- Full `cargo xtask ci` passed (fmt, clippy `-D warnings`, all tests, including access 18, render 85 (5 ignored), engine 190 (5 ignored), ephem 64 (8 ignored), CLI integration 45, automation 16 plus control channel 23, with ui-egui and the remaining suites passing; WASM, mathlib, knowledge, 54 bilingual documents, layers for 22 packages, assets and changelog checks). Ignored external-kernel and GPU tests were not enabled; no STK oracle measurement was run.
+
+### Limitations
+
+- A body without a state at the epoch still gets no sampled trajectory (the owner's decision); access geometry still supports only Earth hosts.
+- Every chain-coverage gap listed in 0.1.88 is now handled; the remaining queue is empty and work returns to the project plan.
+
 ## [0.1.97] - 2026-12-15
 
 ### Changes

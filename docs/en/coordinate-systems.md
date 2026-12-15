@@ -86,6 +86,11 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   unverified", and does not block export; Earth, the exact geocentric origin, is never labelled. The all-analytic
   scene without kernels keeps its existing note. The DEBUG trace `render::scene_bodies` records per-source counts and
   catalog ids.
+- A body trajectory's sampling window is sized from the epoch state, so a body without a state at the epoch is not
+  sampled; the engine gives its class in `unavailable`: `uncovered_at_epoch` (a loaded SPK describes it but gives no
+  state about the host at the epoch) or `not_kernel_described`. The view notes every `uncovered_at_epoch` body on its
+  own, and a trajectory whose body or host is not in the scene is noted "SPK trajectory not drawn" instead of being
+  dropped silently (DEBUG trace `render::add_body_trajectories`: drawn trajectories, missing bodies or hosts, notes).
 - Earth-owned element satellites with a verified GM answer in every geocentric frame (`ecef`, `itrf`, `j2000`,
   `gcrf`, `mod`, `tod`, `teme`) by the scenario convention: the position is the same ICRF mission state rotated with
   `frames::transform`, and the velocity is a 1 s TAI central difference in the target frame. The `ecef` result equals
@@ -96,6 +101,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   through the same path sampling uses, before any interior sample or refinement. A state that cannot be
   resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a
   non-Earth host or a missing tracking target keep their own error.
+  A state that fails inside the window, after both bounds passed, fails as `AccessError::InteriorDependency`:
+  "access dependency unavailable inside the interval at M min: ...", still error class `dependency`, with no windows
+  (DEBUG trace `access::interior_dependency`; the compute trace carries `failed_at_minutes`). Objects with a non-Earth
+  host are refused before any host or chain lookup, so a chain-limited host cannot reach access solving today.
 - `SceneRevision` carries data content identity: the kernel-set identity is a SHA-256 over each loaded kernel's
   kind, origin and content SHA-256 (binary PCK/CK included) in priority order, without paths; the EOP identity is a
   SHA-256 over the canonical bit patterns of the three values (-0.0 as 0.0) plus source and version, and is empty

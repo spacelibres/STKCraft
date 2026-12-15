@@ -602,6 +602,60 @@ fn trajectory_never_bridges_a_chain_edge_boundary() {
     }
 }
 
+/// A body without a kernel state at the epoch gets no trajectory, because its sampling window is
+/// sized from that state; the engine says whether loaded SPK data describes it (`uncovered_at_epoch`)
+/// or not (`not_kernel_described`), so the view can label it instead of dropping it silently.
+#[test]
+fn a_body_without_a_state_at_the_epoch_is_reported_by_class() {
+    let mut setup = Setup::new();
+    setup.load(&[&SATURN_SATURN_BARY]);
+    let et0 = setup.et;
+    setup.load_spanning(&TITAN_SATURN_BARY, et0 + DAY, et0 + 3.0 * DAY);
+    let tracks = setup.engine.scene_body_trajectories("saturn").unwrap();
+    assert!(tracks.trajectories.iter().all(|track| track.body_id != "titan"), "no Titan trajectory without an epoch state");
+    let titan = tracks.unavailable.iter().find(|item| item.body_id == "titan").expect("Titan is reported");
+    assert_eq!(titan.reason_class, "uncovered_at_epoch");
+    assert!(titan.reason.contains("loaded SPK data describes this body"), "{}", titan.reason);
+    let other = tracks.unavailable.iter().find(|item| item.body_id == "rhea").expect("Rhea has no SPK data");
+    assert_eq!(other.reason_class, "not_kernel_described");
+    assert!(other.reason.contains("no loaded SPK describes this body"), "{}", other.reason);
+}
+
+/// Access geometry uses Earth ECEF, so every non-Earth object is refused before any host or chain
+/// lookup, even where that host's SPK chain has a hole inside the interval; this is why a
+/// chain-limited host cannot reach the access sampling today.
+#[test]
+fn access_refuses_non_earth_hosts_before_any_chain_lookup() {
+    let mut setup = Setup::new();
+    setup.load(&[&TITAN_SATURN_BARY, &MOON_EMB, &EMB_SSB, &EARTH_EMB]);
+    let et0 = setup.et;
+    setup.load_spanning(&SATURN_BARY_SSB, et0 - DAY, et0 + DAY);
+    let orbit = json!({"epochTai":{"seconds":0,"nanoseconds":0}, "frame":"icrf", "dynamicalConvention":"barycentricTdbScaled",
+        "semiMajorAxisKm":5000.0, "eccentricity":0.01, "inclinationDeg":10.0, "raanDeg":0.0, "argPerigeeDeg":0.0, "trueAnomalyDeg":0.0});
+    setup.engine.execute("object.create.facility", &json!({"name":"MOON-BASE", "body":"moon", "lat":0.0, "lon":0.0, "height":0.0})).unwrap();
+    setup.engine.execute("object.create.satellite", &json!({"name":"TITAN-ELEMENTS", "body":"titan", "orbit": orbit})).unwrap();
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    for (from, to) in [("MOON-BASE", "ISS (ZARYA)"), ("ISS (ZARYA)", "TITAN-ELEMENTS")] {
+        let error = setup
+            .engine
+            .execute("access.compute", &json!({"from": from, "to": to, "startMinutes": 0.0, "stopMinutes": 3.0 * 1440.0}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("non-Earth host"), "{from} -> {to}: {error}");
+        assert!(!error.contains("inside the interval") && !error.contains("no loaded SPK chain"), "{from} -> {to}: {error}");
+    }
+    drop(guard);
+    let records = sink.0.lock().unwrap();
+    let classes: Vec<&str> = records
+        .iter()
+        .filter(|record| record["function"] == "access::compute_access_with_resolver")
+        .map(|record| record["error"].as_str().unwrap())
+        .collect();
+    assert_eq!(classes, ["non_earth_host", "non_earth_host"]);
+    assert!(records.iter().all(|record| record["function"] != "access::interior_dependency"), "no interior sampling");
+}
+
 /// Titan straight to the SSB: a second route beside Titan -> Saturn barycentre -> SSB, about 2,600 km
 /// from that route's sum so the two routes are told apart.
 const TITAN_SSB: Edge = Edge { target: 606, center: 0, position: [1_350_900_000.0, -504_720_000.0, -264_600_000.0], velocity: [5.03, 13.32, 2.05] };

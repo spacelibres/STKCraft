@@ -95,6 +95,80 @@ mod tests {
         assert!(world.notes.iter().any(|note| note.contains("synthetic.bsp")));
     }
 
+    #[derive(Default)]
+    struct TraceCapture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for TraceCapture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            if let Ok(mut records) = self.0.lock() {
+                records.push(fields);
+            }
+        }
+    }
+
+    /// A trajectory whose body has no kernel state at the epoch is not drawn and gets its own note;
+    /// a body the engine could not sample although loaded SPK data describes it
+    /// (`uncovered_at_epoch`) gets a per-body note, other unavailable classes only the count.
+    #[test]
+    fn trajectories_of_unplaced_bodies_are_noted_not_dropped() {
+        use stkcraft_ephem::trajectory::{BodyTrajectories, BodyTrajectory, BodyTrajectorySample, TrajectoryUnavailable};
+        use stkcraft_math::Vec3;
+        let mut scenario = stkcraft_scenario::Scenario::sample();
+        scenario.satellites.clear();
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        let et =
+            stkcraft_time::SpiceTimeModel::new(32.184, 0.001657, 0.01671, 6.239996, 1.99096871e-7).unwrap().et_from_epoch(scenario.epoch).unwrap();
+        let host = Vec3::new(100_000_000.0, 200_000_000.0, 0.0);
+        let relative = Vec3::new(10_000.0, 20_000.0, 0.0);
+        let mut options = crate::SceneOptions::new().with_body_position("saturn", host).with_kernel_unavailable_body("titan");
+        options.epoch_et = Some(et);
+        let unavailable =
+            |body: &str, reason_class: &'static str| TrajectoryUnavailable { body_id: body.into(), reason_class, reason: "test".into() };
+        options.body_trajectories.push(BodyTrajectories {
+            host_id: "saturn".into(),
+            epoch_et: et,
+            trajectories: vec![BodyTrajectory {
+                body_id: "titan".into(),
+                host_id: "saturn".into(),
+                epoch_et: et,
+                start_et: et - 1.0,
+                stop_et: et + 1.0,
+                window_method: "test",
+                samples: vec![
+                    BodyTrajectorySample { et: et - 1.0, position_km: Some(relative) },
+                    BodyTrajectorySample { et, position_km: Some(relative) },
+                    BodyTrajectorySample { et: et + 1.0, position_km: Some(relative) },
+                ],
+                sources: vec!["synthetic.bsp".into()],
+            }],
+            unavailable: vec![unavailable("mimas", "uncovered_at_epoch"), unavailable("rhea", "not_kernel_described")],
+        });
+        let sink = std::sync::Arc::new(TraceCapture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let world = scenario_snapshot(&scenario, 0.0, &options).unwrap();
+        drop(guard);
+        assert!(world.body("titan").is_none(), "Titan is not placed");
+        assert!(world.paths.iter().all(|path| path.object_id.as_deref() != Some("titan")), "nothing drawn for Titan");
+        assert!(world.body_trajectories.is_empty());
+        let has = |text: &str| world.notes.iter().any(|note| note.contains(text));
+        assert!(has("titan: SPK trajectory not drawn (body has no kernel state at the epoch)"), "{:?}", world.notes);
+        assert!(has("mimas: SPK trajectory unavailable (no kernel state at the epoch"), "{:?}", world.notes);
+        assert!(!has("rhea: SPK trajectory unavailable"), "only uncovered_at_epoch gets its own note: {:?}", world.notes);
+        assert!(has("2 body trajectories unavailable"), "{:?}", world.notes);
+        let records = sink.0.lock().unwrap();
+        let traced: Vec<_> = records.iter().filter(|record| record["function"] == "render::add_body_trajectories").collect();
+        assert_eq!(traced.len(), 1, "{traced:?}");
+        assert_eq!(traced[0]["input"]["uncovered_at_epoch"], 1);
+        assert_eq!(traced[0]["output"]["missing_body_or_host"], 1);
+        assert_eq!(traced[0]["output"]["drawn"], 0);
+        assert_eq!(traced[0]["output"]["notes"], 3);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native GPU adapter"]

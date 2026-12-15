@@ -36,6 +36,7 @@ fn rebase(batch: &BodyTrajectories, epoch_et: f64, positions: &HashMap<String, V
         } else {
             result.unavailable.push(TrajectoryUnavailable {
                 body_id: trajectory.body_id.clone(),
+                reason_class: "outside_sampled_coverage",
                 reason: "current epoch outside sampled continuous coverage".into(),
             });
         }

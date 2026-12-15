@@ -133,7 +133,7 @@ V0.1.0 的控制通道**强制会话 token**，没有"无鉴权模式"。
 | `object.set` | `path`、`props` | `object` | 局部更新；未给字段保留；校验失败整体不生效 |
 | `object.delete` | `path`、`cascade`（默认 false） | `deleted`、`removedObjects` | 有子对象且 `cascade=false` 时回 `conflict` |
 | `propagator.compute` | `object`、`propagator`、`start`、`stop`、`step`、`forces` | `ephemeris`（帧、时间范围、采样点数组）、`metadata` | 无头计算；结果只读，不自动写入场景 |
-| `access.compute` | `from`、`to`、`constraints`、`start`、`stop`、`sampling` | `access`（id、区间、总时长）、`metadata` | 区间边界精度见 [architecture.md](architecture.md#访问) |
+| `access.compute` | `from`、`to`、`constraints`、`start`、`stop`、`sampling` | `access`（id、区间、总时长）、`metadata` | 区间边界精度见 [architecture.md](architecture.md#访问)；区间内部依赖失败时报 "access dependency unavailable inside the interval at M min"，不返回窗口 |
 | `report.compute` | `type`（`object`/`orbit`/`access`）、`target`、`accessId`、`format` | `report`（id、columns、rows、rowCount） | 在内存生成表格；不写文件 |
 | `report.export` | `reportId` 或 `type` 参数、`format`（`txt`/`csv`）、`path` | `path`、`format`、`bytes` | 写文件；失败不留半成品 |
 | `time.set` | `tai`、`utc`、`scenarioSeconds` 三选一；`step` | `time`（TAI、UTC、场景秒） | 跳转时间；超出场景范围回 `invalid_params` |

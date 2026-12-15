@@ -64,6 +64,10 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   `KernelStateUnavailable`（向上追溯到地球为止的祖先同样适用）；PNG 导出与自动化截图遇到该提示时拒绝。没有任何 SPK
   描述的天体在有内核天体时仍用解析星历绘制，并标注“解析星历（精度未验证）”，不阻止导出；地球是精确的地心原点，
   不在此列。没有内核时的全解析场景保持原有说明。DEBUG 跟踪 `render::scene_bodies` 记录各来源的天体数量与目录 id。
+- 天体轨迹的采样窗口由历元状态确定，历元处没有状态的天体不采样；引擎在 `unavailable` 中给出类别：`uncovered_at_epoch`
+  （已加载 SPK 描述它，但历元处没有到宿主的状态）或 `not_kernel_described`。视图为每个 `uncovered_at_epoch` 天体单独注记，
+  轨迹的天体或宿主不在场景中时注记 “SPK trajectory not drawn”，不再静默丢弃（DEBUG 跟踪 `render::add_body_trajectories`
+  记录绘制数、缺失天体或宿主数与注记数）。
 - 地球属主的轨道根数卫星（GM 已校验）在所有地心坐标系（`ecef`、`itrf`、`j2000`、`gcrf`、`mod`、`tod`、`teme`）中给出状态，
   约定与场景对象相同：位置由同一 ICRF 任务状态经 `frames::transform` 旋转，速度为目标坐标系中 1 s TAI 中心差分。`ecef`
   结果与 `bodyfixed` 一致，访问计算因此可以使用根数卫星。非地球属主的根数卫星仍只提供 ICRF；`ned`/`enu` 需要观测站，
@@ -72,6 +76,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   through the same path sampling uses, before any interior sample or refinement. A state that cannot be
   resolved at a bound fails as `AccessError::Dependency` naming the bound; configuration errors such as a
   non-Earth host or a missing tracking target keep their own error.
+  区间内部（两端已通过预检）的状态解析失败报 `AccessError::InteriorDependency`：“access dependency unavailable inside
+  the interval at M min: …”，错误类别仍为 `dependency`，不返回任何窗口（DEBUG 跟踪 `access::interior_dependency`，
+  计算跟踪带 `failed_at_minutes`）。非地球宿主的对象在任何宿主或链查询之前即被拒绝，因此受链覆盖限制的宿主目前不会进入访问计算。
 - 场景修订（`SceneRevision`）携带数据内容标识：内核集标识是按优先级对每个已加载内核的种类、来源与内容 SHA-256
   （二进制 PCK/CK 也计算）做的 SHA-256，不含路径；EOP 标识是对三个数值的规范化位模式（-0.0 视同 0.0）加 source 与
   version 做的 SHA-256，无 EOP 时为空。两者按需计算，相同数据在任何引擎与编辑历史下得到相同摘要。

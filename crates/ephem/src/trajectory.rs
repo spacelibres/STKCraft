@@ -28,6 +28,9 @@ pub struct BodyTrajectory {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrajectoryUnavailable {
     pub body_id: String,
+    /// Fixed class of `reason` for notes and traces, for example `uncovered_at_epoch` (a loaded
+    /// SPK describes the body but gives no state at the epoch) or `not_kernel_described`.
+    pub reason_class: &'static str,
     pub reason: String,
 }
 

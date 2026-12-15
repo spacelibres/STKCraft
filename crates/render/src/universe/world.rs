@@ -333,20 +333,52 @@ impl WorldSnapshot {
     }
 }
 
+/// Draw the engine's body trajectories about one host into the world. A trajectory whose body or
+/// host is not in the world (it has no kernel state at the epoch) is never dropped silently: it gets
+/// a note, and so does every body the engine could not sample because a loaded SPK describes it but
+/// gives no state at the epoch (`uncovered_at_epoch`). DEBUG contract `render::add_body_trajectories`:
+/// the host catalog id and trajectory/unavailable counts in; drawn trajectories, paths, trajectories
+/// whose body or host is missing and notes added out.
 fn add_body_trajectories(world: &mut WorldSnapshot, trajectories: &stkcraft_ephem::trajectory::BodyTrajectories) {
+    let (notes_before, paths_before, drawn_before) = (world.notes.len(), world.paths.len(), world.body_trajectories.len());
+    let missing = add_body_trajectories_untraced(world, trajectories);
+    stkcraft_trace::function_result("render::add_body_trajectories", || {
+        let uncovered = trajectories.unavailable.iter().filter(|item| item.reason_class == "uncovered_at_epoch").count();
+        stkcraft_trace::json!({
+            "input": {"host": trajectories.host_id, "trajectories": trajectories.trajectories.len(),
+                "unavailable": trajectories.unavailable.len(), "uncovered_at_epoch": uncovered},
+            "output": {"drawn": world.body_trajectories.len().saturating_sub(drawn_before), "paths": world.paths.len().saturating_sub(paths_before),
+                "missing_body_or_host": missing, "notes": world.notes.len().saturating_sub(notes_before)},
+        })
+    });
+}
+
+/// Returns the number of trajectories whose body or host is not in the world.
+fn add_body_trajectories_untraced(world: &mut WorldSnapshot, trajectories: &stkcraft_ephem::trajectory::BodyTrajectories) -> usize {
     const MAX_TRAJECTORIES: usize = 256;
     const MAX_SAMPLES: usize = 8193;
     let Some(epoch_et) = world.epoch_et.filter(|value| value.is_finite()) else {
         world.notes.push("SPK trajectories unavailable: invalid scene time".into());
-        return;
+        return 0;
     };
     if !trajectories.epoch_et.is_finite() || (trajectories.epoch_et - epoch_et).abs() > 1e-5 || trajectories.trajectories.len() > MAX_TRAJECTORIES {
         world.notes.push("SPK trajectories unavailable: epoch or count mismatch".into());
-        return;
+        return 0;
     }
+    let mut missing = 0usize;
     for trajectory in &trajectories.trajectories {
-        let Some(body) = world.body(&trajectory.body_id).cloned() else { continue };
-        let Some(host) = world.body(&trajectory.host_id).cloned() else { continue };
+        let Some(body) = world.body(&trajectory.body_id).cloned() else {
+            world.notes.push(format!("{}: SPK trajectory not drawn (body has no kernel state at the epoch)", trajectory.body_id));
+            missing += 1;
+            continue;
+        };
+        let Some(host) = world.body(&trajectory.host_id).cloned() else {
+            world
+                .notes
+                .push(format!("{}: SPK trajectory not drawn (host {} has no kernel state at the epoch)", trajectory.body_id, trajectory.host_id));
+            missing += 1;
+            continue;
+        };
         if trajectory.host_id != trajectories.host_id
             || body.parent != Some(host.id)
             || body.quality != StateQuality::Kernel
@@ -435,9 +467,16 @@ fn add_body_trajectories(world: &mut WorldSnapshot, trajectories: &stkcraft_ephe
         world.notes.push(format!("{}: SPK samples ET {:.0}–{:.0}; interval estimated; {source}", body.name, trajectory.start_et, trajectory.stop_et));
         world.body_trajectories.push(trajectory.clone());
     }
+    for item in trajectories.unavailable.iter().filter(|item| item.reason_class == "uncovered_at_epoch") {
+        world.notes.push(format!(
+            "{}: SPK trajectory unavailable (no kernel state at the epoch; loaded SPK data describes it at other times or through another edge)",
+            item.body_id
+        ));
+    }
     if !trajectories.unavailable.is_empty() {
         world.notes.push(format!("{} body trajectories unavailable", trajectories.unavailable.len()));
     }
+    missing
 }
 
 fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario) {
