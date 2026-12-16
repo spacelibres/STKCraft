@@ -1,6 +1,7 @@
 //! Reference frames, precession/nutation and ellipsoid geometry.
 
 use crate::registry::{Domain, FormulaSpec, LeanRef, Source, SourceKind};
+use stkcraft_trace::json;
 
 use super::public_spec;
 
@@ -14,14 +15,48 @@ pub const WGS84_A_KM: f64 = 6_378.137;
 /// WGS84 flattening.
 pub const WGS84_F: f64 = 1.0 / 298.257_223_563;
 
-fn rotation3(angle: f64) -> Matrix3 {
+/// Seconds in one Julian century (36 525 days of 86 400 s).
+const SECONDS_PER_JULIAN_CENTURY: f64 = 3_155_760_000.0;
+/// Largest |TT seconds from J2000.0| accepted by the precession polynomials (hostile-input bound).
+const MAX_TT_SECONDS: f64 = 1.0e14;
+const ARCSEC_TO_RAD: f64 = std::f64::consts::PI / 648_000.0;
+/// IAU 2006/2000 frame-bias components (IERS Conventions 2010, sec. 5.4.4).
+const FRAME_BIAS_DPSI_ARCSEC: f64 = -0.041_775;
+const FRAME_BIAS_DEPS_ARCSEC: f64 = -0.006_819_2;
+const FRAME_BIAS_DRA_ARCSEC: f64 = -0.014_6;
+const J2000_OBLIQUITY_ARCSEC: f64 = 84_381.448;
+/// Nutation angles above this (about 2000", a hundred times the largest real term) are rejected
+/// as hostile input rather than rotated.
+const MAX_NUTATION_RAD: f64 = 1.0e-2;
+
+/// IERS/ERFA R1, R2, R3 rotate the coordinate frame (passive) by `angle`: R_i(a) is the transpose
+/// of the active (vector) rotation by `a`. Every published formula in this module is written with
+/// these, as `stkcraft-frames` writes them through `frame_rot_x/y/z` since 0.1.73.
+fn frame_rotation1(angle: f64) -> Matrix3 {
     let (sin, cos) = angle.sin_cos();
-    [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]]
+    [[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]]
 }
 
-fn rotation2(angle: f64) -> Matrix3 {
+fn frame_rotation2(angle: f64) -> Matrix3 {
     let (sin, cos) = angle.sin_cos();
-    [[cos, 0.0, sin], [0.0, 1.0, 0.0], [-sin, 0.0, cos]]
+    [[cos, 0.0, -sin], [0.0, 1.0, 0.0], [sin, 0.0, cos]]
+}
+
+fn frame_rotation3(angle: f64) -> Matrix3 {
+    let (sin, cos) = angle.sin_cos();
+    [[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]]
+}
+
+fn transpose(matrix: &Matrix3) -> Matrix3 {
+    let mut out = [[0.0_f64; 3]; 3];
+    for (row, line) in matrix.iter().enumerate() {
+        for (column, value) in line.iter().enumerate() {
+            if let Some(slot) = out.get_mut(column).and_then(|target| target.get_mut(row)) {
+                *slot = *value;
+            }
+        }
+    }
+    out
 }
 
 fn multiply(left: &Matrix3, right: &Matrix3) -> Matrix3 {
@@ -58,30 +93,88 @@ fn transform(matrix: &Matrix3, vector: [f64; 3]) -> Option<[f64; 3]> {
     if out.iter().all(|value| value.is_finite()) { Some(out) } else { None }
 }
 
-/// IAU 2006 (P03) precession angles in radians for TT seconds since J2000.
+/// Error class for a TT time argument, or `None` when it is usable.
+fn tt_error_class(tt_seconds_since_j2000: f64) -> Option<&'static str> {
+    if !tt_seconds_since_j2000.is_finite() {
+        Some("non_finite")
+    } else if tt_seconds_since_j2000.abs() > MAX_TT_SECONDS {
+        Some("time_out_of_range")
+    } else {
+        None
+    }
+}
+
+/// IAU 2006 (P03) precession angles in radians for TT seconds since J2000.0 (TT).
 ///
-/// Returns (zeta_A, z_A, theta_A), computed from the published P03 polynomials.
+/// Returns (zeta_A, z_A, theta_A) from the published P03 polynomials in Julian centuries of TT
+/// (Capitaine, Wallace & Chapront 2003, eq. 40). Traced as `mathlib::frames::precession_angles_iau2006`.
 pub fn precession_angles_iau2006(tt_seconds_since_j2000: f64) -> Option<[f64; 3]> {
-    if !tt_seconds_since_j2000.is_finite() || tt_seconds_since_j2000.abs() > 1.0e14 {
+    let result = precession_angles_untraced(tt_seconds_since_j2000);
+    stkcraft_trace::function_result("mathlib::frames::precession_angles_iau2006", || {
+        json!({
+            "input": {"tt_seconds_since_j2000": tt_seconds_since_j2000, "time_scale": "TT"},
+            "output": result.map(|[zeta, z, theta]| json!({"zeta_a_rad": zeta, "z_a_rad": z, "theta_a_rad": theta})),
+            "error_class": tt_error_class(tt_seconds_since_j2000),
+        })
+    });
+    result
+}
+
+fn precession_angles_untraced(tt_seconds_since_j2000: f64) -> Option<[f64; 3]> {
+    if tt_error_class(tt_seconds_since_j2000).is_some() {
         return None;
     }
-    let t = tt_seconds_since_j2000 / 3_155_760_000_000.0;
+    let t = tt_seconds_since_j2000 / SECONDS_PER_JULIAN_CENTURY;
     let t2 = t * t;
     let t3 = t2 * t;
     let t4 = t3 * t;
     let t5 = t4 * t;
-    let arcsec_to_rad = std::f64::consts::PI / (180.0 * 3_600.0);
-    let zeta = -2.650_545 + 2_306.083_227 * t + 0.298_849_9 * t2 + 0.018_018_28 * t3 - 0.000_005_971 * t4 - 0.000_000_317_3 * t5;
-    let z = 2.650_545 + 2_306.077_181 * t + 1.092_734_8 * t2 + 0.018_268_37 * t3 - 0.000_028_596 * t4 - 0.000_000_290_4 * t5;
+    let zeta = 2.650_545 + 2_306.083_227 * t + 0.298_849_9 * t2 + 0.018_018_28 * t3 - 0.000_005_971 * t4 - 0.000_000_317_3 * t5;
+    let z = -2.650_545 + 2_306.077_181 * t + 1.092_734_8 * t2 + 0.018_268_37 * t3 - 0.000_028_596 * t4 - 0.000_000_290_4 * t5;
     let theta = 2_004.191_903 * t - 0.429_493_4 * t2 - 0.041_822_64 * t3 - 0.000_007_089 * t4 - 0.000_000_127_4 * t5;
-    Some([zeta * arcsec_to_rad, z * arcsec_to_rad, theta * arcsec_to_rad])
+    Some([zeta * ARCSEC_TO_RAD, z * ARCSEC_TO_RAD, theta * ARCSEC_TO_RAD])
 }
 
-/// IAU 2006 (P03) precession matrix from the GCRF/J2000 mean equator.
+/// IAU 2006 (P03) precession matrix from the mean equator and equinox of J2000.0 to the mean
+/// equator and equinox of date: P = R3(-z_A) R2(theta_A) R3(-zeta_A) with frame (passive)
+/// rotations. The frame bias (ICRF to mean J2000.0) is not included. Traced as
+/// `mathlib::frames::precession_iau2006`.
 pub fn precession_iau2006(tt_seconds_since_j2000: f64) -> Option<Matrix3> {
+    let result = precession_iau2006_untraced(tt_seconds_since_j2000);
+    stkcraft_trace::function_result("mathlib::frames::precession_iau2006", || {
+        json!({
+            "input": {"tt_seconds_since_j2000": tt_seconds_since_j2000, "time_scale": "TT"},
+            "output": result.map(|matrix| json!({"from": "mean_j2000", "to": "mean_of_date", "matrix_row_major": matrix})),
+            "error_class": result.is_none().then(|| tt_error_class(tt_seconds_since_j2000).unwrap_or("non_finite_result")),
+        })
+    });
+    result
+}
+
+fn precession_iau2006_untraced(tt_seconds_since_j2000: f64) -> Option<Matrix3> {
     let [zeta, z, theta] = precession_angles_iau2006(tt_seconds_since_j2000)?;
-    let matrix = multiply(&multiply(&rotation3(-z), &rotation2(theta)), &rotation3(-zeta));
+    let matrix = multiply(&multiply(&frame_rotation3(-z), &frame_rotation2(theta)), &frame_rotation3(-zeta));
     if matrix.iter().flatten().all(|value| value.is_finite()) { Some(matrix) } else { None }
+}
+
+/// IAU 2006 mean obliquity of the ecliptic in radians (Capitaine, Wallace & Chapront 2003, eq. 39).
+/// Pure; traced at the `mathlib::frames::teme_to_icrf` boundary.
+fn mean_obliquity_iau2006(julian_centuries_tt: f64) -> f64 {
+    let t = julian_centuries_tt;
+    let arcsec =
+        84_381.406 - 46.836_769 * t - 0.000_183_1 * t * t + 0.002_003_40 * t.powi(3) - 0.000_000_576 * t.powi(4) - 0.000_000_043_4 * t.powi(5);
+    arcsec * ARCSEC_TO_RAD
+}
+
+/// Frame bias from the ICRF to the mean equator and equinox of J2000.0 (IERS Conventions 2010,
+/// sec. 5.4.4): R1(-deps_b) R2(dpsi_b sin eps_0) R3(dalpha_0) with frame rotations. Pure; traced at
+/// the `mathlib::frames::teme_to_icrf` boundary.
+fn frame_bias_icrf_to_j2000() -> Matrix3 {
+    let dpsi = FRAME_BIAS_DPSI_ARCSEC * ARCSEC_TO_RAD;
+    let deps = FRAME_BIAS_DEPS_ARCSEC * ARCSEC_TO_RAD;
+    let dra = FRAME_BIAS_DRA_ARCSEC * ARCSEC_TO_RAD;
+    let eps0 = J2000_OBLIQUITY_ARCSEC * ARCSEC_TO_RAD;
+    multiply(&multiply(&frame_rotation1(-deps), &frame_rotation2(dpsi * eps0.sin())), &frame_rotation3(dra))
 }
 
 /// WGS84 geodetic latitude/longitude/height to Earth-centered Earth-fixed coordinates.
@@ -130,23 +223,59 @@ pub fn ecef_to_geodetic(x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
     if lat.is_finite() && lon.is_finite() && height.is_finite() { Some([lat, lon, height]) } else { None }
 }
 
-/// Approximate TEME-to-ICRF rotation: IAU 2006 precession combined with GMST.
+/// TEME to ICRF rotation of a state (km, km/s) at TT seconds since J2000.0.
 ///
-/// This is the mean-equinox geometric rotation. Nutation and polar motion are applied by the
-/// frames crate; the formula metadata records that limitation.
-pub fn teme_to_icrf(state: [f64; 6], epoch_seconds_since_j2000: f64) -> Option<[f64; 6]> {
-    if !epoch_seconds_since_j2000.is_finite() || state.iter().any(|value| !value.is_finite()) {
-        return None;
+/// TEME is the quasi-inertial true equator, mean equinox of date frame used by SGP4, so no Earth
+/// rotation (GMST) appears. The chain is r_ICRF = B^T P^T N^T R3(-E_e) r_TEME: frame bias B,
+/// IAU 2006 precession P, nutation N = R1(-(eps_A + deps)) R3(-dpsi) R1(eps_A) and the equation
+/// of the equinoxes E_e = dpsi cos eps_A, all frame rotations, the same chain as `stkcraft-frames`.
+/// The nutation angles `[dpsi, deps]` (radians) are inputs so the nutation series is implemented
+/// once, in `stkcraft-frames`. Velocity is rotated by the same matrix; the rotation rate of the
+/// frame (about 1e-11 rad/s) is neglected. Traced as `mathlib::frames::teme_to_icrf`.
+pub fn teme_to_icrf(state: [f64; 6], tt_seconds_since_j2000: f64, nutation_rad: [f64; 2]) -> Option<[f64; 6]> {
+    let result = teme_to_icrf_untraced(state, tt_seconds_since_j2000, nutation_rad);
+    stkcraft_trace::function_result("mathlib::frames::teme_to_icrf", || {
+        json!({
+            "input": {
+                "from": "teme",
+                "to": "icrf",
+                "tt_seconds_since_j2000": tt_seconds_since_j2000,
+                "time_scale": "TT",
+                "delta_psi_rad": nutation_rad[0],
+                "delta_epsilon_rad": nutation_rad[1],
+                "position_km": [state[0], state[1], state[2]],
+                "velocity_km_s": [state[3], state[4], state[5]],
+            },
+            "output": result.as_ref().ok().map(|out| json!({
+                "position_km": [out[0], out[1], out[2]],
+                "velocity_km_s": [out[3], out[4], out[5]],
+            })),
+            "error_class": result.as_ref().err(),
+        })
+    });
+    result.ok()
+}
+
+fn teme_to_icrf_untraced(state: [f64; 6], tt_seconds_since_j2000: f64, nutation_rad: [f64; 2]) -> Result<[f64; 6], &'static str> {
+    if state.iter().chain(nutation_rad.iter()).any(|value| !value.is_finite()) {
+        return Err("non_finite");
     }
-    let jd = 2_451_545.0 + epoch_seconds_since_j2000 / 86_400.0;
-    let t = (jd - 2_451_545.0) / 36_525.0;
-    let gmst_seconds = 67_310.548_41 + (876_600.0 * 3_600.0 + 8_640_184.812_866) * t + 0.093_104 * t * t - 6.2e-6 * t * t * t;
-    let gmst = gmst_seconds * std::f64::consts::PI / 43_200.0;
-    let precession = precession_iau2006(epoch_seconds_since_j2000)?;
-    let matrix = multiply(&precession, &rotation3(-gmst));
-    let position = transform(&matrix, [state[0], state[1], state[2]])?;
-    let velocity = transform(&matrix, [state[3], state[4], state[5]])?;
-    Some([position[0], position[1], position[2], velocity[0], velocity[1], velocity[2]])
+    if let Some(class) = tt_error_class(tt_seconds_since_j2000) {
+        return Err(class);
+    }
+    let [dpsi, deps] = nutation_rad;
+    if dpsi.abs() > MAX_NUTATION_RAD || deps.abs() > MAX_NUTATION_RAD {
+        return Err("nutation_out_of_range");
+    }
+    let precession = precession_iau2006(tt_seconds_since_j2000).ok_or("non_finite_result")?;
+    let eps_a = mean_obliquity_iau2006(tt_seconds_since_j2000 / SECONDS_PER_JULIAN_CENTURY);
+    let nutation = multiply(&multiply(&frame_rotation1(-(eps_a + deps)), &frame_rotation3(-dpsi)), &frame_rotation1(eps_a));
+    let equation_of_equinoxes = dpsi * eps_a.cos();
+    let icrf_to_tod = multiply(&multiply(&nutation, &precession), &frame_bias_icrf_to_j2000());
+    let matrix = multiply(&transpose(&icrf_to_tod), &frame_rotation3(-equation_of_equinoxes));
+    let position = transform(&matrix, [state[0], state[1], state[2]]).ok_or("non_finite_result")?;
+    let velocity = transform(&matrix, [state[3], state[4], state[5]]).ok_or("non_finite_result")?;
+    Ok([position[0], position[1], position[2], velocity[0], velocity[1], velocity[2]])
 }
 
 /// Compose two scalar-last unit quaternions (q1 after q2) and normalize the result.
@@ -204,10 +333,10 @@ pub fn specs() -> Vec<FormulaSpec> {
             "frames.teme.icrf",
             "TEME to ICRF rotation",
             Domain::Frames,
-            "r_{ICRF} = R_{TEME\\to ICRF}(t)\\,r_{TEME}",
+            "r_{ICRF} = B^{T} P^{T}(t)\\,N^{T}(t)\\,R_3(-E_e)\\,r_{TEME},\\quad E_e = \\Delta\\psi\\cos\\varepsilon_A",
             Source::new(SourceKind::Paper, "Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753").with_doi("10.2514/6.2006-6753"),
-            &["R", "r_TEME"],
-            &[("teme", "km,km/s"), ("epoch", "s")],
+            &["B", "P", "N", "E_e", "delta_psi", "delta_epsilon", "epsilon_A", "r_TEME"],
+            &[("teme", "km,km/s"), ("tt", "s"), ("delta_psi", "rad"), ("delta_epsilon", "rad")],
             &[("icrf", "km,km/s")],
             "formulas::frames",
             "teme_to_icrf",
@@ -249,7 +378,7 @@ mod tests {
                 assert!(close(*value, expected, 1e-15));
             }
         }
-        let matrix = precession_iau2006(3_155_760_000_000.0).expect("one century");
+        let matrix = precession_iau2006(SECONDS_PER_JULIAN_CENTURY).expect("one century");
         let norm = matrix.iter().flatten().map(|value| value * value).sum::<f64>();
         assert!(close(norm, 3.0, 1e-12));
         assert!(precession_iau2006(f64::NAN).is_none());
@@ -270,11 +399,225 @@ mod tests {
     #[test]
     fn teme_rotation_preserves_position_norm() {
         let state = [7_000.0, -500.0, 300.0, 0.2, 7.4, 0.1];
-        let rotated = teme_to_icrf(state, 0.0).expect("rotation");
+        let rotated = teme_to_icrf(state, 0.0, [-6.0e-5, 4.0e-5]).expect("rotation");
         let before = (state[0] * state[0] + state[1] * state[1] + state[2] * state[2]).sqrt();
         let after = (rotated[0] * rotated[0] + rotated[1] * rotated[1] + rotated[2] * rotated[2]).sqrt();
         assert!(close(before, after, 1e-9));
         assert!(rotated.iter().all(|value| value.is_finite()));
+    }
+
+    const ARCSEC: f64 = std::f64::consts::PI / 648_000.0;
+
+    /// ICRF to mean J2000.0 frame-bias matrix rb (ERFA bp00 test values, IERS 2003/2010).
+    const PUBLISHED_RB: Matrix3 = [
+        [0.999_999_999_999_994, -7.078_279_744_199_20e-8, 8.056_217_146_976_13e-8],
+        [7.078_279_477_857_34e-8, 0.999_999_999_999_997, 3.306_041_454_222_14e-8],
+        [-8.056_217_380_986_97e-8, -3.306_040_883_980_55e-8, 0.999_999_999_999_996],
+    ];
+
+    /// ERFA pmat06 test matrix rbp = P B at TT = MJD 50123.9999.
+    const PUBLISHED_PMAT06: Matrix3 = [
+        [0.999_999_550_517_601, 8.695_404_617_348_21e-4, 3.779_735_201_865_59e-4],
+        [-8.695_404_723_772_03e-4, 0.999_999_621_949_603, -1.361_752_497_080_27e-7],
+        [-3.779_734_957_034_09e-4, -1.924_880_847_894_46e-7, 0.999_999_928_567_997],
+    ];
+
+    /// Matrix that `stkcraft_frames::transform` applies from `from` to `to`, column by column.
+    fn frames_matrix(from: stkcraft_frames::Frame, to: stkcraft_frames::Frame, t: stkcraft_time::Epoch) -> Matrix3 {
+        let mut out = [[0.0; 3]; 3];
+        for (column, axis) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().enumerate() {
+            let v = stkcraft_frames::transform(from, to, stkcraft_math::Vec3::new(axis[0], axis[1], axis[2]), t, &stkcraft_frames::Eop::default())
+                .expect("frames transform");
+            out[0][column] = v.x;
+            out[1][column] = v.y;
+            out[2][column] = v.z;
+        }
+        out
+    }
+
+    /// Frames-crate epoch for TT seconds since J2000.0 (the epoch origin is 43 135.816 s before it).
+    fn frames_epoch(tt_seconds_since_j2000: f64) -> stkcraft_time::Epoch {
+        stkcraft_time::Epoch::from_tai_nanoseconds(((tt_seconds_since_j2000 + 43_135.816) * 1.0e9).round() as i128)
+    }
+
+    #[test]
+    fn precession_angles_use_the_published_p03_constant_terms() {
+        // Capitaine, Wallace & Chapront 2003: zeta_A = +2.650545" + ..., z_A = -2.650545" + ...
+        let [zeta, z, theta] = precession_angles_iau2006(0.0).expect("J2000");
+        assert!(close(zeta / ARCSEC, 2.650_545, 1e-12), "zeta_A(0) = {}\"", zeta / ARCSEC);
+        assert!(close(z / ARCSEC, -2.650_545, 1e-12), "z_A(0) = {}\"", z / ARCSEC);
+        assert!(close(theta, 0.0, 1e-18));
+        // One Julian century of TT: the linear rates dominate (2306.08", 2306.08", 2004.19").
+        let [zeta, z, theta] = precession_angles_iau2006(3_155_760_000.0).expect("one century");
+        assert!(close(zeta / ARCSEC, 2.650_545 + 2_306.083_227 + 0.298_849_9 + 0.018_018_28 - 0.000_005_971 - 0.000_000_317_3, 1e-9));
+        assert!(close(z / ARCSEC, -2.650_545 + 2_306.077_181 + 1.092_734_8 + 0.018_268_37 - 0.000_028_596 - 0.000_000_290_4, 1e-9));
+        assert!(close(theta / ARCSEC, 2_004.191_903 - 0.429_493_4 - 0.041_822_64 - 0.000_007_089 - 0.000_000_127_4, 1e-9));
+    }
+
+    #[test]
+    fn precession_with_published_bias_matches_erfa_pmat06() {
+        let tt = (2_400_000.5 + 50_123.999_9 - 2_451_545.0) * 86_400.0;
+        let rbp = multiply(&precession_iau2006(tt).expect("precession"), &PUBLISHED_RB);
+        // Model differences are below 1 mas (5e-9 rad); an inverted precession is wrong by about 1.7e-3.
+        for row in 0..3 {
+            for column in 0..3 {
+                assert!((rbp[row][column] - PUBLISHED_PMAT06[row][column]).abs() < 5e-8, "rbp[{row}][{column}] = {}", rbp[row][column]);
+            }
+        }
+    }
+
+    #[test]
+    fn precession_moves_the_j2000_equinox_north_and_east() {
+        // 26 Julian years of TT: a star at RA 0 gains about m = 46.12"/yr in RA and n = 20.04"/yr in declination.
+        let years: f64 = 26.0;
+        let matrix = precession_iau2006(years * 365.25 * 86_400.0).expect("precession");
+        let v = transform(&matrix, [1.0, 0.0, 0.0]).expect("vector");
+        let ra = v[1].atan2(v[0]) / ARCSEC;
+        let dec = v[2].asin() / ARCSEC;
+        assert!((ra - 46.12 * years).abs() < 2.0, "RA {ra}\"");
+        assert!((dec - 20.04 * years).abs() < 2.0, "declination {dec}\"");
+    }
+
+    #[test]
+    fn precession_matches_the_frames_crate_over_a_century() {
+        // The frames crate omits the t^5 terms (about 1.5e-12 rad at one century). Swapping the
+        // zeta_A and z_A constant terms moves elements by about 2.5e-7 here.
+        let tt = 3_155_760_000.0;
+        let t = frames_epoch(tt);
+        let expected = frames_matrix(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Mod, t);
+        let bias = stkcraft_frames::frame_bias_icrf_to_j2000().m;
+        let actual = multiply(&precession_iau2006(tt).expect("precession"), &bias);
+        for row in 0..3 {
+            for column in 0..3 {
+                assert!(
+                    (actual[row][column] - expected[row][column]).abs() < 1e-11,
+                    "P B [{row}][{column}] = {} vs {}",
+                    actual[row][column],
+                    expected[row][column]
+                );
+            }
+        }
+    }
+
+    /// Nutation angles (dpsi, deps) the frames crate applies at `t`, read back from its MOD to TOD
+    /// matrix: column 0 of N = R1(-eps) R3(-dpsi) R1(eps_A) is (cos dpsi, sin dpsi cos eps, sin dpsi sin eps).
+    fn frames_nutation(tt_seconds_since_j2000: f64, t: stkcraft_time::Epoch) -> [f64; 2] {
+        let n = frames_matrix(stkcraft_frames::Frame::Mod, stkcraft_frames::Frame::Tod, t);
+        let (cos_dpsi, a, b) = (n[0][0], n[1][0], n[2][0]);
+        let sign = if a < 0.0 { -1.0 } else { 1.0 };
+        let dpsi = (sign * a.hypot(b)).atan2(cos_dpsi);
+        let eps = (sign * b).atan2(sign * a);
+        [dpsi, eps - mean_obliquity_iau2006(tt_seconds_since_j2000 / SECONDS_PER_JULIAN_CENTURY)]
+    }
+
+    #[test]
+    fn teme_to_icrf_matches_the_frames_crate() {
+        let mut largest_dpsi = 0.0_f64;
+        for tai_seconds_from_origin in [800_000_000.0, -300_000_000.0, 1_500_000_000.0, 300_000_000.0] {
+            let tt = tai_seconds_from_origin - 43_135.816;
+            let t = frames_epoch(tt);
+            let nutation = frames_nutation(tt, t);
+            largest_dpsi = largest_dpsi.max(nutation[0].abs());
+            let state = [7_000.0, -1_200.0, 3_400.0, 1.0, 7.0, -0.5];
+            let to_icrf = frames_matrix(stkcraft_frames::Frame::Teme, stkcraft_frames::Frame::Icrf, t);
+            let expected_r = transform(&to_icrf, [state[0], state[1], state[2]]).expect("position");
+            let expected_v = transform(&to_icrf, [state[3], state[4], state[5]]).expect("velocity");
+            let actual = teme_to_icrf(state, tt, nutation).expect("teme");
+            // 1e-7 km is 0.1 mm; GMST in the chain moves positions by thousands of km, an inverted
+            // precession by tens of km, a missing equation of the equinoxes by about 0.4 km.
+            for axis in 0..3 {
+                assert!(close(actual[axis], expected_r[axis], 1e-7), "r[{axis}] = {} vs {}", actual[axis], expected_r[axis]);
+                assert!(close(actual[axis + 3], expected_v[axis], 1e-10), "v[{axis}] = {} vs {}", actual[axis + 3], expected_v[axis]);
+            }
+        }
+        // At least one epoch must exercise a large equation of the equinoxes.
+        assert!(largest_dpsi > 5.0 * ARCSEC, "the check needs a non-trivial nutation: {largest_dpsi}");
+    }
+
+    #[test]
+    fn teme_to_icrf_is_quasi_inertial_and_rejects_hostile_input() {
+        // No Earth rotation: half a sidereal day later only precession has moved the axes (about
+        // 2.3 m at 7000 km); an Earth-rotation (GMST) term would move the point by about 14 000 km.
+        let state = [7_000.0, 0.0, 0.0, 0.0, 7.5, 0.0];
+        let nutation = [-6.0e-5, 4.0e-5];
+        let now = teme_to_icrf(state, 0.0, nutation).expect("now");
+        let later = teme_to_icrf(state, 43_082.0, nutation).expect("later");
+        let moved = ((now[0] - later[0]).powi(2) + (now[1] - later[1]).powi(2) + (now[2] - later[2]).powi(2)).sqrt();
+        assert!(moved < 1e-2, "TEME must not rotate with the Earth: moved {moved} km");
+        assert!(teme_to_icrf([f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, nutation).is_none());
+        assert!(teme_to_icrf(state, f64::INFINITY, nutation).is_none());
+        assert!(teme_to_icrf(state, 2.0e14, nutation).is_none());
+        assert!(teme_to_icrf(state, 0.0, [f64::NAN, 0.0]).is_none());
+        assert!(teme_to_icrf(state, 0.0, [0.0, 0.5]).is_none());
+        assert!(precession_angles_iau2006(-2.0e14).is_none());
+    }
+
+    mod traces {
+        use super::*;
+        use std::sync::{Arc, Mutex};
+        use stkcraft_trace::{Sink, Value};
+
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<Value>>);
+
+        impl Sink for Capture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _event: &'static str, fields: Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+
+        fn traces(function: &str, run: impl FnOnce()) -> Vec<Value> {
+            let sink = Arc::new(Capture::default());
+            let guard = stkcraft_trace::install(sink.clone());
+            run();
+            drop(guard);
+            sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+        }
+
+        #[test]
+        fn precession_traces_time_scale_angles_and_matrix() {
+            let records = traces("mathlib::frames::precession_angles_iau2006", || {
+                precession_angles_iau2006(SECONDS_PER_JULIAN_CENTURY).unwrap();
+            });
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0]["input"]["tt_seconds_since_j2000"], SECONDS_PER_JULIAN_CENTURY);
+            assert_eq!(records[0]["input"]["time_scale"], "TT");
+            assert!(records[0]["output"]["zeta_a_rad"].as_f64().is_some_and(|zeta| zeta > 0.011));
+            assert!(records[0]["error_class"].is_null());
+            let failed = traces("mathlib::frames::precession_angles_iau2006", || assert!(precession_angles_iau2006(f64::NAN).is_none()));
+            assert_eq!(failed[0]["error_class"], "non_finite");
+            assert!(failed[0]["output"].is_null());
+
+            let matrix = traces("mathlib::frames::precession_iau2006", || {
+                precession_iau2006(0.0).unwrap();
+            });
+            assert_eq!(matrix[0]["output"]["from"], "mean_j2000");
+            assert_eq!(matrix[0]["output"]["matrix_row_major"][0][0], 1.0);
+            let out_of_range = traces("mathlib::frames::precession_iau2006", || assert!(precession_iau2006(2.0e14).is_none()));
+            assert_eq!(out_of_range[0]["error_class"], "time_out_of_range");
+        }
+
+        #[test]
+        fn teme_to_icrf_traces_frames_time_nutation_and_state() {
+            let state = [7_000.0, -1_200.0, 3_400.0, 1.0, 7.0, -0.5];
+            let mut output = [0.0; 6];
+            let records = traces("mathlib::frames::teme_to_icrf", || output = teme_to_icrf(state, 1_000.0, [-6.0e-5, 4.0e-5]).unwrap());
+            assert_eq!(records.len(), 1);
+            let record = &records[0];
+            assert_eq!(record["input"]["from"], "teme");
+            assert_eq!(record["input"]["to"], "icrf");
+            assert_eq!(record["input"]["time_scale"], "TT");
+            assert_eq!(record["input"]["delta_psi_rad"], -6.0e-5);
+            assert_eq!(record["input"]["position_km"][0], 7_000.0);
+            assert_eq!(record["output"]["velocity_km_s"][2].as_f64(), Some(output[5]));
+            assert!(record["error_class"].is_null());
+            let failed = traces("mathlib::frames::teme_to_icrf", || assert!(teme_to_icrf(state, 0.0, [0.0, 0.5]).is_none()));
+            assert_eq!(failed[0]["error_class"], "nutation_out_of_range");
+            assert!(failed[0]["output"].is_null());
+        }
     }
 
     #[test]

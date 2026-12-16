@@ -4,6 +4,33 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.100] - 2026-12-16
+
+### Changes
+
+- Corrected the IAU 2006 precession in `stkcraft-mathlib` (numerical behaviour change of `precession_iau2006` and `precession_angles_iau2006`), the limitation recorded in 0.1.73. The matrix P = R3(-z_A) R2(theta_A) R3(-zeta_A) is now written with frame (passive) rotations, as `frames` has been since 0.1.73, so it is no longer applied in the inverse direction. The zeta_A and z_A constant terms now carry the published signs (zeta_A = +2.650545", z_A = -2.650545", Capitaine, Wallace & Chapront 2003). The polynomial argument is now Julian centuries of TT: the function had divided TT seconds by the seconds in a Julian millennium, which made every angle 1000 times too small; this fourth defect was found while writing the tests and was not in the 0.1.73 note. The input is TT seconds since J2000.0 and the matrix excludes the frame bias, as its documentation now says.
+- `teme_to_icrf` is now a TEME to ICRF rotation: r_ICRF = B^T P^T N^T R3(-E_e) r_TEME with frame bias, IAU 2006 precession, nutation and the equation of the equinoxes E_e = dpsi cos eps_A, the same chain as `frames`. The GMST (Earth rotation) term is gone; it does not belong to the quasi-inertial TEME frame. The nutation angles are inputs so the nutation series stays implemented once, in `frames`. The IAU 2006 mean obliquity and the IERS 2010 frame bias are computed in mathlib. Non-finite input, |TT| above 1e14 s and nutation angles above 1e-2 rad return `None`. The `frames.teme.icrf` formula, symbols and inputs describe the new chain; ids and sources are unchanged.
+- New DEBUG traces `mathlib::frames::precession_angles_iau2006`, `mathlib::frames::precession_iau2006` and `mathlib::frames::teme_to_icrf`: TT seconds and time scale, nutation angles in rad, source and target frames, input and output states in km and km/s, the angles or the row-major matrix, or an error class (`non_finite`, `time_out_of_range`, `nutation_out_of_range`, `non_finite_result`). The pure helpers (frame rotations, mean obliquity, frame bias) are covered at the `teme_to_icrf` boundary. `stkcraft-mathlib` gains a dependency on `stkcraft-trace` (L0) and test-only dependencies on `stkcraft-frames`, `stkcraft-math` and `stkcraft-time` (L0).
+- No product code calls these functions (only the formula registry and tests), so application results are unchanged.
+
+### Migration
+
+- `stkcraft_mathlib::formulas::frames::teme_to_icrf` changed from `(state, epoch_seconds_since_j2000)` to `(state, tt_seconds_since_j2000, [dpsi, deps])`; callers supply the nutation angles in radians. There are no callers outside mathlib.
+
+### Validation
+
+- 7 new mathlib tests: the P03 angles at J2000.0 and at one century match the published polynomial terms; precession with the published IERS rb bias matrix matches the ERFA pmat06 test matrix (TT = MJD 50123.9999) within 5e-8; over 26 years the J2000 equinox moves east and north at the published annual rates (about 46.12"/yr, 20.04"/yr) within 2"; P times the `frames` bias matches the `frames` ICRF to MOD matrix at one century within 1e-11; `teme_to_icrf` matches the `frames` TEME to ICRF transform at four epochs from 1990 to 2047 within 1e-7 km and 1e-10 km/s, with the nutation angles read back from the `frames` MOD to TOD matrix (one epoch has dpsi above 5"); half a sidereal day changes the rotated position by only about 2.3 m (precession), where a GMST term would move it about 14 000 km; hostile inputs return `None`; two trace tests cover success and failure records. Two existing tests were updated for the century argument and the new signature.
+- The five numerical tests (angles, pmat06, equinox direction, century cross-check, TEME cross-check) failed on the unchanged mathlib code, which is identical on this line since 0.1.73.
+- Mutation check (9 mutations, each failing at least one new test; restored with nothing left in the source): active precession rotations; swapped constant terms; millennium divisor; GMST back in the TEME chain; no equation of the equinoxes; inverted nutation; no frame bias; untransposed chain; the TEME trace losing its error class.
+- `stkcraft-mathlib` tests: 46 unit tests and the catalog and gate tests pass.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 905 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (18 formulas, docs in sync), the regenerated knowledge pack (only its version fields changed), WASM, 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- `frames` still has its own copies of the precession polynomials (without the t^5 terms), mean obliquity and frame bias. Making `frames` call mathlib, as the single-implementation rule in `docs/mathlib.md` requires, is a separate migration; the registry `used_by` entries for these formulas are unchanged.
+- Callers of `teme_to_icrf` must supply nutation angles; the `frames` series is truncated and its accuracy is unmeasured (`unverified`). Velocity is rotated with the same matrix and the frame rotation rate (about 1e-11 rad/s) is neglected.
+- The cross-entry consistency tests planned for 0.1.100 in the 0.1.99 note move to the next version.
+
 ## [0.1.99] - 2026-12-15
 
 ### Changes

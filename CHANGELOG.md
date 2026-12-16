@@ -4,6 +4,33 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.100] - 2026-12-16
+
+### Changes
+
+- 修正 `stkcraft-mathlib` 中的 IAU 2006 岁差（`precession_iau2006` 与 `precession_angles_iau2006` 数值行为变化），即 0.1.73 局限中记录的问题。矩阵 P = R3(-z_A) R2(θ_A) R3(-ζ_A) 改用坐标系（被动）旋转书写，与 0.1.73 起的 `frames` 一致，不再按反方向施加。ζ_A 与 z_A 常数项改为公布的符号（ζ_A = +2.650545″，z_A = -2.650545″，Capitaine、Wallace 与 Chapront 2003）。多项式自变量改为 TT 儒略世纪数：此前用 TT 秒数除以儒略千年的秒数，所有角度都小了 1000 倍；这第四个缺陷是编写测试时发现的，0.1.73 的说明中没有列出。输入为自 J2000.0 起的 TT 秒，矩阵不含帧偏差，文档已写明。
+- `teme_to_icrf` 改为真正的 TEME→ICRF 旋转：r_ICRF = B^T P^T N^T R3(-E_e) r_TEME，含帧偏差、IAU 2006 岁差、章动与二分差 E_e = Δψ cos ε_A，与 `frames` 的链一致。去掉了不属于准惯性 TEME 系的 GMST（地球自转）项。章动角改为输入，章动级数仍只在 `frames` 实现一份。IAU 2006 平黄赤交角与 IERS 2010 帧偏差在 mathlib 中计算。非有限输入、|TT| 超过 1e14 s、章动角超过 1e-2 rad 时返回 `None`。`frames.teme.icrf` 的公式、符号与输入改为描述新链；id 与出处不变。
+- 新增 DEBUG 记录 `mathlib::frames::precession_angles_iau2006`、`mathlib::frames::precession_iau2006` 与 `mathlib::frames::teme_to_icrf`：TT 秒与时标、章动角（rad）、源与目标坐标系、输入输出状态（km、km/s）、角度或按行矩阵，或错误类别（`non_finite`、`time_out_of_range`、`nutation_out_of_range`、`non_finite_result`）。纯辅助函数（坐标系旋转、平黄赤交角、帧偏差）在 `teme_to_icrf` 边界覆盖。`stkcraft-mathlib` 新增依赖 `stkcraft-trace`（L0），测试依赖 `stkcraft-frames`、`stkcraft-math`、`stkcraft-time`（L0）。
+- 产品代码不调用这些函数（只有公式注册表和测试引用），应用结果不变。
+
+### Migration
+
+- `stkcraft_mathlib::formulas::frames::teme_to_icrf` 的签名由 `(state, epoch_seconds_since_j2000)` 改为 `(state, tt_seconds_since_j2000, [dpsi, deps])`，调用者须提供以弧度表示的章动角。mathlib 之外没有调用者。
+
+### Validation
+
+- 新增 7 项 mathlib 测试：J2000.0 与一个世纪处的 P03 角度符合公布的多项式各项；岁差乘以公布的 IERS rb 帧偏差矩阵后与 ERFA pmat06 测试矩阵（TT = MJD 50123.9999）相差小于 5e-8；26 年内 J2000 春分点按公布年变化率（约 46.12″/年、20.04″/年）向东、向北移动，误差小于 2″；一个世纪处 P 乘以 `frames` 帧偏差与 `frames` 的 ICRF→MOD 矩阵相差小于 1e-11；`teme_to_icrf` 在 1990 至 2047 年的四个历元与 `frames` 的 TEME→ICRF 转换相差小于 1e-7 km 和 1e-10 km/s，章动角从 `frames` 的 MOD→TOD 矩阵反解（其中一个历元 Δψ 超过 5″）；半个恒星日后旋转结果只因岁差移动约 2.3 m，若含 GMST 项会移动约 14 000 km；恶意输入返回 `None`；两项跟踪测试覆盖成功与失败记录。两项已有测试按世纪自变量和新签名更新。
+- 五项数值测试（角度、pmat06、春分点方向、世纪交叉检查、TEME 交叉检查）在未改动的 mathlib 代码上均失败；本线自 0.1.73 起 mathlib 代码未变。
+- 变异检查（9 项，均使至少一项新测试失败；恢复后源码无残留）：岁差改回主动旋转；常数项互换；千年除数；TEME 链重新加入 GMST；去掉二分差；章动取反；去掉帧偏差；链不转置；TEME 跟踪丢失错误类别。
+- `stkcraft-mathlib` 测试：46 项单元测试及目录、门禁测试通过。
+- 完整本地 `cargo xtask ci` 通过（Windows）：fmt、`clippy -D warnings`、全工作区测试 905 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（18 个公式，文档同步）、重新生成的知识包（仅版本字段变化）、WASM、54 份双语文档、22 个包的分层、资源与 changelog 检查。STK 对照测量未运行。
+
+### Limitations
+
+- `frames` 仍有自己的岁差多项式（不含 t^5 项）、平黄赤交角与帧偏差副本。按 `docs/mathlib.md` 的唯一实现规则让 `frames` 改为调用 mathlib 属于单独的迁移；这些公式在注册表中的 `used_by` 不变。
+- `teme_to_icrf` 的调用者须提供章动角；`frames` 的章动级数是截断的，精度未经实测（`unverified`）。速度用同一矩阵旋转，忽略坐标系自身的转动速率（约 1e-11 rad/s）。
+- 0.1.99 说明中计划在 0.1.100 做的跨入口一致性测试顺延到下一个版本。
+
 ## [0.1.99] - 2026-12-15
 
 ### Changes
