@@ -4,6 +4,34 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.101] - 2026-12-16
+
+### Changes
+
+- Single implementation of the IAU 2006 precession, mean obliquity and frame bias, as `docs/mathlib.md` requires: `frames` now calls `stkcraft-mathlib` (`precession_iau2006`, `mean_obliquity_iau2006`, `frame_bias_icrf_to_j2000`) and its own constants and polynomial copies are removed. `mean_obliquity_iau2006` and `frame_bias_icrf_to_j2000` are now public in mathlib. `stkcraft-frames` gains a dependency on `stkcraft-mathlib` (both L0). The public `frames::frame_bias_icrf_to_j2000` keeps its signature.
+- Numerical effect: `frames` now includes the t^5 terms of the P03 precession angles and the IAU 2006 obliquity that its copies omitted. They are about 1e-12 rad at one century from J2000.0 and below 1e-15 rad near 2026, so MOD, TOD, TEME and ITRF results change only at that level.
+- Transforms to or from MOD, TOD, TEME and ITRF at epochs more than 1e14 s of TT from J2000.0 (about 3 million years) now return `FrameError::TimeOutOfRange` instead of a matrix built from polynomials far outside their range. ICRF to J2000 is unaffected (the bias has no time argument).
+- To keep the dependency one-way, mathlib no longer has test dependencies on `frames`, `math` or `time`. Its two cross-checks against `frames` would now compare mathlib with itself and are removed; the TEME to ICRF cross-check moved to `frames`, where the `frames` chain (its nutation matrix and equation of the equinoxes) is compared with mathlib's independently written `teme_to_icrf`.
+- DEBUG: the precession is traced by mathlib as `mathlib::frames::precession_iau2006` on every `frames` transform that needs it (TT seconds and time scale in, the matrix or error class out); a range failure is traced at `frames::transform` with error class `time_out_of_range`. The mean obliquity and frame bias are pure and covered at the `frames::transform` and `mathlib::frames::teme_to_icrf` boundaries.
+
+### Migration
+
+- None for callers of `frames::transform`, other than the new `TimeOutOfRange` for epochs millions of years away. No project-file or protocol change.
+
+### Validation
+
+- New `frames` tests: at -5, 0.26 and 5 centuries the `frames` mean obliquity equals mathlib's exactly and the ICRF to MOD matrix equals mathlib's P B within 1e-15, with the bias equal element by element; transforms to and from MOD, TOD and TEME at 2e14 s of TT are `TimeOutOfRange` while ICRF to J2000 still succeeds; `frames` TEME to ICRF matches mathlib `teme_to_icrf` at four epochs from 1990 to 2047 within 1e-7 km (one epoch has dpsi above 5"); a trace test checks the mathlib precession record and the `time_out_of_range` transform record.
+- New mathlib test: the frame bias matches the published IERS rb matrix within 1e-14 and the obliquity matches 84381.406" at J2000.0 and the published polynomial at one century.
+- Before the migration the obliquity test and the out-of-range test failed (the `frames` copy lacked the t^5 term and the range bound); the TEME cross-check already passed.
+- Mutation check (8 mutations, each failing at least one test; restored with nothing left in the source): `frames` back on its old obliquity polynomial; an identity matrix instead of the range error; an identity frame bias; centuries passed as seconds; no obliquity in the equation of the equinoxes; the bias right-ascension sign flipped in mathlib; the obliquity t^5 sign flipped; the precession trace renamed.
+- `frames` 30 and `stkcraft-mathlib` 45 unit tests pass.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 908 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (18 formulas, docs in sync), the regenerated knowledge pack (only its version fields changed), WASM, 54 bilingual documents, the layer check of 22 packages (frames to mathlib is L0 to L0), assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- The nutation series stays in `frames` and is truncated; it has no mathlib entry and its accuracy is unmeasured (`unverified`). GMST and the Earth rotation chain are not migrated.
+- The mean obliquity and frame bias are public mathlib functions without registry entries of their own; they are covered by the `frames.precession.iau2006` and `frames.teme.icrf` sources and tests.
+
 ## [0.1.100] - 2026-12-16
 
 ### Changes

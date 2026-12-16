@@ -16,6 +16,3 @@ thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-stkcraft-frames.workspace = true
-stkcraft-math.workspace = true
-stkcraft-time.workspace = true

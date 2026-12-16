@@ -157,9 +157,10 @@ fn precession_iau2006_untraced(tt_seconds_since_j2000: f64) -> Option<Matrix3> {
     if matrix.iter().flatten().all(|value| value.is_finite()) { Some(matrix) } else { None }
 }
 
-/// IAU 2006 mean obliquity of the ecliptic in radians (Capitaine, Wallace & Chapront 2003, eq. 39).
-/// Pure; traced at the `mathlib::frames::teme_to_icrf` boundary.
-fn mean_obliquity_iau2006(julian_centuries_tt: f64) -> f64 {
+/// IAU 2006 mean obliquity of the ecliptic in radians for Julian centuries of TT since J2000.0
+/// (Capitaine, Wallace & Chapront 2003, eq. 39). This is the single implementation; `stkcraft-frames`
+/// calls it. Pure; traced at the `mathlib::frames::teme_to_icrf` and `frames::transform` boundaries.
+pub fn mean_obliquity_iau2006(julian_centuries_tt: f64) -> f64 {
     let t = julian_centuries_tt;
     let arcsec =
         84_381.406 - 46.836_769 * t - 0.000_183_1 * t * t + 0.002_003_40 * t.powi(3) - 0.000_000_576 * t.powi(4) - 0.000_000_043_4 * t.powi(5);
@@ -167,9 +168,10 @@ fn mean_obliquity_iau2006(julian_centuries_tt: f64) -> f64 {
 }
 
 /// Frame bias from the ICRF to the mean equator and equinox of J2000.0 (IERS Conventions 2010,
-/// sec. 5.4.4): R1(-deps_b) R2(dpsi_b sin eps_0) R3(dalpha_0) with frame rotations. Pure; traced at
-/// the `mathlib::frames::teme_to_icrf` boundary.
-fn frame_bias_icrf_to_j2000() -> Matrix3 {
+/// sec. 5.4.4): R1(-deps_b) R2(dpsi_b sin eps_0) R3(dalpha_0) with frame rotations. This is the single
+/// implementation; `stkcraft-frames` calls it. Pure (no input); traced at the
+/// `mathlib::frames::teme_to_icrf` and `frames::transform` boundaries.
+pub fn frame_bias_icrf_to_j2000() -> Matrix3 {
     let dpsi = FRAME_BIAS_DPSI_ARCSEC * ARCSEC_TO_RAD;
     let deps = FRAME_BIAS_DEPS_ARCSEC * ARCSEC_TO_RAD;
     let dra = FRAME_BIAS_DRA_ARCSEC * ARCSEC_TO_RAD;
@@ -422,24 +424,6 @@ mod tests {
         [-3.779_734_957_034_09e-4, -1.924_880_847_894_46e-7, 0.999_999_928_567_997],
     ];
 
-    /// Matrix that `stkcraft_frames::transform` applies from `from` to `to`, column by column.
-    fn frames_matrix(from: stkcraft_frames::Frame, to: stkcraft_frames::Frame, t: stkcraft_time::Epoch) -> Matrix3 {
-        let mut out = [[0.0; 3]; 3];
-        for (column, axis) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().enumerate() {
-            let v = stkcraft_frames::transform(from, to, stkcraft_math::Vec3::new(axis[0], axis[1], axis[2]), t, &stkcraft_frames::Eop::default())
-                .expect("frames transform");
-            out[0][column] = v.x;
-            out[1][column] = v.y;
-            out[2][column] = v.z;
-        }
-        out
-    }
-
-    /// Frames-crate epoch for TT seconds since J2000.0 (the epoch origin is 43 135.816 s before it).
-    fn frames_epoch(tt_seconds_since_j2000: f64) -> stkcraft_time::Epoch {
-        stkcraft_time::Epoch::from_tai_nanoseconds(((tt_seconds_since_j2000 + 43_135.816) * 1.0e9).round() as i128)
-    }
-
     #[test]
     fn precession_angles_use_the_published_p03_constant_terms() {
         // Capitaine, Wallace & Chapront 2003: zeta_A = +2.650545" + ..., z_A = -2.650545" + ...
@@ -479,59 +463,17 @@ mod tests {
     }
 
     #[test]
-    fn precession_matches_the_frames_crate_over_a_century() {
-        // The frames crate omits the t^5 terms (about 1.5e-12 rad at one century). Swapping the
-        // zeta_A and z_A constant terms moves elements by about 2.5e-7 here.
-        let tt = 3_155_760_000.0;
-        let t = frames_epoch(tt);
-        let expected = frames_matrix(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Mod, t);
-        let bias = stkcraft_frames::frame_bias_icrf_to_j2000().m;
-        let actual = multiply(&precession_iau2006(tt).expect("precession"), &bias);
+    fn frame_bias_matches_the_published_rb_matrix_and_obliquity_its_published_value() {
+        // IERS rb matrix within 1e-14 per element; eps_A(J2000.0) = 84381.406" (IAU 2006).
+        let bias = frame_bias_icrf_to_j2000();
         for row in 0..3 {
             for column in 0..3 {
-                assert!(
-                    (actual[row][column] - expected[row][column]).abs() < 1e-11,
-                    "P B [{row}][{column}] = {} vs {}",
-                    actual[row][column],
-                    expected[row][column]
-                );
+                assert!((bias[row][column] - PUBLISHED_RB[row][column]).abs() < 1e-14, "rb[{row}][{column}] = {}", bias[row][column]);
             }
         }
-    }
-
-    /// Nutation angles (dpsi, deps) the frames crate applies at `t`, read back from its MOD to TOD
-    /// matrix: column 0 of N = R1(-eps) R3(-dpsi) R1(eps_A) is (cos dpsi, sin dpsi cos eps, sin dpsi sin eps).
-    fn frames_nutation(tt_seconds_since_j2000: f64, t: stkcraft_time::Epoch) -> [f64; 2] {
-        let n = frames_matrix(stkcraft_frames::Frame::Mod, stkcraft_frames::Frame::Tod, t);
-        let (cos_dpsi, a, b) = (n[0][0], n[1][0], n[2][0]);
-        let sign = if a < 0.0 { -1.0 } else { 1.0 };
-        let dpsi = (sign * a.hypot(b)).atan2(cos_dpsi);
-        let eps = (sign * b).atan2(sign * a);
-        [dpsi, eps - mean_obliquity_iau2006(tt_seconds_since_j2000 / SECONDS_PER_JULIAN_CENTURY)]
-    }
-
-    #[test]
-    fn teme_to_icrf_matches_the_frames_crate() {
-        let mut largest_dpsi = 0.0_f64;
-        for tai_seconds_from_origin in [800_000_000.0, -300_000_000.0, 1_500_000_000.0, 300_000_000.0] {
-            let tt = tai_seconds_from_origin - 43_135.816;
-            let t = frames_epoch(tt);
-            let nutation = frames_nutation(tt, t);
-            largest_dpsi = largest_dpsi.max(nutation[0].abs());
-            let state = [7_000.0, -1_200.0, 3_400.0, 1.0, 7.0, -0.5];
-            let to_icrf = frames_matrix(stkcraft_frames::Frame::Teme, stkcraft_frames::Frame::Icrf, t);
-            let expected_r = transform(&to_icrf, [state[0], state[1], state[2]]).expect("position");
-            let expected_v = transform(&to_icrf, [state[3], state[4], state[5]]).expect("velocity");
-            let actual = teme_to_icrf(state, tt, nutation).expect("teme");
-            // 1e-7 km is 0.1 mm; GMST in the chain moves positions by thousands of km, an inverted
-            // precession by tens of km, a missing equation of the equinoxes by about 0.4 km.
-            for axis in 0..3 {
-                assert!(close(actual[axis], expected_r[axis], 1e-7), "r[{axis}] = {} vs {}", actual[axis], expected_r[axis]);
-                assert!(close(actual[axis + 3], expected_v[axis], 1e-10), "v[{axis}] = {} vs {}", actual[axis + 3], expected_v[axis]);
-            }
-        }
-        // At least one epoch must exercise a large equation of the equinoxes.
-        assert!(largest_dpsi > 5.0 * ARCSEC, "the check needs a non-trivial nutation: {largest_dpsi}");
+        assert!(close(mean_obliquity_iau2006(0.0) / ARCSEC, 84_381.406, 1e-9));
+        let one_century = 84_381.406 - 46.836_769 - 0.000_183_1 + 0.002_003_40 - 0.000_000_576 - 0.000_000_043_4;
+        assert!(close(mean_obliquity_iau2006(1.0) / ARCSEC, one_century, 1e-9));
     }
 
     #[test]

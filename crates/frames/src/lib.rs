@@ -24,11 +24,8 @@ const ORIGIN_TO_J2000_NOON_NS: i128 = 43_200 * NANOS_PER_SECOND;
 const ORIGIN_TO_J2000_TT_NS: i128 = 43_200 * NANOS_PER_SECOND - 64_184_000_000;
 const TAU: f64 = std::f64::consts::TAU;
 const ARCSEC_TO_RAD: f64 = std::f64::consts::PI / (180.0 * 3600.0);
-/// IAU 2006/2000 frame-bias components, ERFA bi00 / IERS Conventions (2010).
-const FRAME_BIAS_DPSI_ARCSEC: f64 = -0.041_775;
-const FRAME_BIAS_DEPS_ARCSEC: f64 = -0.006_819_2;
-const FRAME_BIAS_DRA_ARCSEC: f64 = -0.014_6;
-const J2000_OBLIQUITY_ARCSEC: f64 = 84_381.448;
+/// Seconds in one Julian century of TT, to pass TT seconds since J2000.0 to `stkcraft-mathlib`.
+const SECONDS_PER_JULIAN_CENTURY: f64 = 3_155_760_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frame {
@@ -328,10 +325,10 @@ fn centuries_tt(t: Epoch) -> f64 {
     centuries
 }
 
+/// IAU 2006 mean obliquity of date, from the single implementation in `stkcraft-mathlib`.
+/// Traced through `frames::centuries_tt`; the mathlib function is pure.
 fn mean_obliquity_rad(t: Epoch) -> f64 {
-    let tc = centuries_tt(t);
-    let arcsec = 84_381.406 - 46.836_769 * tc - 0.000_183_1 * tc * tc + 0.002_003_40 * tc.powi(3) - 0.000_000_576 * tc.powi(4);
-    arcsec * ARCSEC_TO_RAD
+    stkcraft_mathlib::formulas::frames::mean_obliquity_iau2006(centuries_tt(t))
 }
 
 /// Truncated IAU 2000A nutation: returns (delta psi, delta epsilon) in radians.
@@ -366,14 +363,10 @@ fn frame_rot_z(angle: f64) -> Mat3 {
 }
 
 /// Frame bias matrix from GCRS/ICRF to mean equator and equinox of J2000.0 (IERS
-/// Conventions 2010 sec. 5.4.4): R1(-deps_b) R2(dpsi_b sin eps0) R3(dalpha_0) with frame
-/// rotations. Pure; traced at the `frames::transform` boundary.
+/// Conventions 2010 sec. 5.4.4), from the single implementation in `stkcraft-mathlib`.
+/// Pure; traced at the `frames::transform` boundary.
 pub fn frame_bias_icrf_to_j2000() -> Mat3 {
-    let dpsibi = FRAME_BIAS_DPSI_ARCSEC * ARCSEC_TO_RAD;
-    let depsbi = FRAME_BIAS_DEPS_ARCSEC * ARCSEC_TO_RAD;
-    let dra0 = FRAME_BIAS_DRA_ARCSEC * ARCSEC_TO_RAD;
-    let eps0 = J2000_OBLIQUITY_ARCSEC * ARCSEC_TO_RAD;
-    frame_rot_x(-depsbi).mul_mat(frame_rot_y(dpsibi * eps0.sin())).mul_mat(frame_rot_z(dra0))
+    Mat3 { m: stkcraft_mathlib::formulas::frames::frame_bias_icrf_to_j2000() }
 }
 
 /// Frame bias matrix from mean J2000.0 to GCRS/ICRF (the transpose of the SOFA rb matrix).
@@ -381,14 +374,14 @@ pub fn frame_bias_j2000_to_icrf() -> Mat3 {
     frame_bias_icrf_to_j2000().transpose()
 }
 
-/// Mean J2000.0 to mean of date: R3(-z_A) R2(theta_A) R3(-zeta_A) with frame rotations
-/// (IAU 2006 angles). Pure; traced at the `frames::transform` boundary.
-fn precession_matrix(t: Epoch) -> Mat3 {
-    let tc = centuries_tt(t);
-    let zeta = (2.650_545 + 2_306.083_227 * tc + 0.298_849_9 * tc * tc + 0.018_018_28 * tc.powi(3) - 0.000_005_971 * tc.powi(4)) * ARCSEC_TO_RAD;
-    let z = (-2.650_545 + 2_306.077_181 * tc + 1.092_734_8 * tc * tc + 0.018_268_37 * tc.powi(3) - 0.000_028_596 * tc.powi(4)) * ARCSEC_TO_RAD;
-    let theta = (2_004.191_903 * tc - 0.429_493_4 * tc * tc - 0.041_822_64 * tc.powi(3) - 0.000_007_089 * tc.powi(4)) * ARCSEC_TO_RAD;
-    frame_rot_z(-z).mul_mat(frame_rot_y(theta)).mul_mat(frame_rot_z(-zeta))
+/// Mean J2000.0 to mean of date: the IAU 2006 (P03) precession matrix from the single
+/// implementation in `stkcraft-mathlib` (traced there as `mathlib::frames::precession_iau2006`).
+/// Outside the polynomials' bound (|TT| above 1e14 s) this is `TimeOutOfRange`, never a
+/// matrix extrapolated from meaningless angles.
+fn precession_matrix(t: Epoch) -> Result<Mat3, FrameError> {
+    stkcraft_mathlib::formulas::frames::precession_iau2006(centuries_tt(t) * SECONDS_PER_JULIAN_CENTURY)
+        .map(|m| Mat3 { m })
+        .ok_or(FrameError::TimeOutOfRange)
 }
 
 /// Mean of date to true of date: R1(-(eps_A + deps)) R3(-dpsi) R1(eps_A) with frame
@@ -400,12 +393,12 @@ fn nutation_matrix(t: Epoch) -> Mat3 {
 }
 
 /// J2000 (equatorial) to true equator/equinox of date.
-fn icrf_to_tod_matrix_no_bias(t: Epoch) -> Mat3 {
-    nutation_matrix(t).mul_mat(precession_matrix(t))
+fn icrf_to_tod_matrix_no_bias(t: Epoch) -> Result<Mat3, FrameError> {
+    Ok(nutation_matrix(t).mul_mat(precession_matrix(t)?))
 }
 
-fn icrf_to_tod_matrix(t: Epoch) -> Mat3 {
-    icrf_to_tod_matrix_no_bias(t).mul_mat(frame_bias_icrf_to_j2000())
+fn icrf_to_tod_matrix(t: Epoch) -> Result<Mat3, FrameError> {
+    Ok(icrf_to_tod_matrix_no_bias(t)?.mul_mat(frame_bias_icrf_to_j2000()))
 }
 
 fn teme_to_tod_matrix(t: Epoch) -> Mat3 {
@@ -418,7 +411,7 @@ fn icrf_to_itrf_matrix(t: Epoch, eop: &Eop) -> Result<Mat3, FrameError> {
     let yp = eop.yp_arcsec * ARCSEC_TO_RAD;
     // TIRS to ITRS is the transpose of W = R2(xp) R1(yp) (s' neglected): R1(-yp) R2(-xp).
     let polar = frame_rot_x(-yp).mul_mat(frame_rot_y(-xp));
-    Ok(polar.mul_mat(frame_rot_z(theta)).mul_mat(icrf_to_tod_matrix(t)))
+    Ok(polar.mul_mat(frame_rot_z(theta)).mul_mat(icrf_to_tod_matrix(t)?))
 }
 
 fn to_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
@@ -426,9 +419,9 @@ fn to_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameErro
         Frame::Icrf | Frame::Gcrf => Ok(p),
         Frame::J2000 => Ok(frame_bias_j2000_to_icrf().mul_vec(p)),
         Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.transpose().mul_vec(p)),
-        Frame::Mod => Ok(frame_bias_j2000_to_icrf().mul_mat(precession_matrix(t).transpose()).mul_vec(p)),
-        Frame::Tod => Ok(frame_bias_j2000_to_icrf().mul_mat(icrf_to_tod_matrix_no_bias(t).transpose()).mul_vec(p)),
-        Frame::Teme => Ok(icrf_to_tod_matrix(t).transpose().mul_mat(teme_to_tod_matrix(t)).mul_vec(p)),
+        Frame::Mod => Ok(frame_bias_j2000_to_icrf().mul_mat(precession_matrix(t)?.transpose()).mul_vec(p)),
+        Frame::Tod => Ok(frame_bias_j2000_to_icrf().mul_mat(icrf_to_tod_matrix_no_bias(t)?.transpose()).mul_vec(p)),
+        Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)).mul_vec(p)),
         Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
     }
 }
@@ -438,9 +431,9 @@ fn from_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameEr
         Frame::Icrf | Frame::Gcrf => Ok(p),
         Frame::J2000 => Ok(frame_bias_icrf_to_j2000().mul_vec(p)),
         Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.mul_vec(p)),
-        Frame::Mod => Ok(precession_matrix(t).mul_mat(frame_bias_icrf_to_j2000()).mul_vec(p)),
-        Frame::Tod => Ok(icrf_to_tod_matrix(t).mul_vec(p)),
-        Frame::Teme => Ok(icrf_to_tod_matrix(t).transpose().mul_mat(teme_to_tod_matrix(t)).transpose().mul_vec(p)),
+        Frame::Mod => Ok(precession_matrix(t)?.mul_mat(frame_bias_icrf_to_j2000()).mul_vec(p)),
+        Frame::Tod => Ok(icrf_to_tod_matrix(t)?.mul_vec(p)),
+        Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)).transpose().mul_vec(p)),
         Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
     }
 }
@@ -711,6 +704,66 @@ mod tests {
     }
 
     #[test]
+    fn precession_obliquity_and_bias_come_from_mathlib() {
+        use stkcraft_mathlib::formulas::frames as mathlib;
+        // At five centuries the t^5 terms that an older frames copy omitted are about 5e-9 rad in
+        // the precession angles and 7e-10 rad in the obliquity.
+        for centuries in [-5.0_f64, 0.26, 5.0] {
+            let tt_seconds = centuries * 3_155_760_000.0;
+            let t = Epoch::from_tai_nanoseconds(((tt_seconds + 43_135.816) * 1.0e9).round() as i128);
+            let tc = centuries_tt(t);
+            assert_eq!(mean_obliquity_rad(t), mathlib::mean_obliquity_iau2006(tc), "obliquity at {centuries} centuries");
+            let precession = mathlib::precession_iau2006(tc * 3_155_760_000.0).unwrap();
+            let bias = mathlib::frame_bias_icrf_to_j2000();
+            let expected = Mat3 { m: precession }.mul_mat(Mat3 { m: bias }).m;
+            let rbp = icrf_matrix(Frame::Mod, t, &Eop::default());
+            for row in 0..3 {
+                for column in 0..3 {
+                    assert!(
+                        (rbp[row][column] - expected[row][column]).abs() < 1e-15,
+                        "P B [{row}][{column}] at {centuries} centuries: {} vs {}",
+                        rbp[row][column],
+                        expected[row][column]
+                    );
+                    assert_eq!(frame_bias_icrf_to_j2000().m[row][column], bias[row][column], "bias [{row}][{column}]");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn precession_outside_the_polynomial_range_is_an_error() {
+        // 2e14 s of TT (about 6 million years) is beyond the 1e14 s bound of the P03 polynomials.
+        let t = Epoch::from_tai_nanoseconds(200_000_000_000_000 * NANOS_PER_SECOND);
+        let p = Vec3::new(7_000.0, 0.0, 0.0);
+        for frame in [Frame::Mod, Frame::Tod, Frame::Teme] {
+            assert!(matches!(transform(Frame::Icrf, frame, p, t, &Eop::default()), Err(FrameError::TimeOutOfRange)), "to {frame:?}");
+            assert!(matches!(transform(frame, Frame::Icrf, p, t, &Eop::default()), Err(FrameError::TimeOutOfRange)), "from {frame:?}");
+        }
+        assert!(transform(Frame::Icrf, Frame::J2000, p, t, &Eop::default()).is_ok(), "the frame bias has no time argument");
+    }
+
+    #[test]
+    fn teme_to_icrf_matches_the_mathlib_formula() {
+        // frames builds TEME -> ICRF from its nutation matrix and equation of the equinoxes; mathlib
+        // writes the same published chain independently from the nutation angles.
+        use stkcraft_mathlib::formulas::frames as mathlib;
+        let mut largest_dpsi = 0.0_f64;
+        for tai_seconds in [800_000_000_i128, -300_000_000, 1_500_000_000, 300_000_000] {
+            let t = Epoch::from_tai_nanoseconds(tai_seconds * NANOS_PER_SECOND);
+            let (dpsi, deps) = nutation_angles(t);
+            largest_dpsi = largest_dpsi.max(dpsi.abs());
+            let r = Vec3::new(7_000.0, -1_200.0, 3_400.0);
+            let expected = mathlib::teme_to_icrf([r.x, r.y, r.z, 0.0, 0.0, 0.0], centuries_tt(t) * 3_155_760_000.0, [dpsi, deps]).unwrap();
+            let actual = transform(Frame::Teme, Frame::Icrf, r, t, &Eop::default()).unwrap();
+            // 1e-7 km is 0.1 mm; a missing equation of the equinoxes is about 0.4 km.
+            let error = (actual - Vec3::new(expected[0], expected[1], expected[2])).norm();
+            assert!(error < 1e-7, "TEME -> ICRF differs by {error} km at {tai_seconds} s");
+        }
+        assert!(largest_dpsi > 5.0 * ARCSEC_TO_RAD, "the check needs a non-trivial nutation: {largest_dpsi}");
+    }
+
+    #[test]
     fn polar_motion_places_the_celestial_pole_at_xp_minus_yp_in_itrs() {
         let t = Epoch::from_tai_nanoseconds(820_497_600_000_000_000);
         let eop = Eop { xp_arcsec: 0.2, yp_arcsec: 0.3, ..Eop::default() };
@@ -923,6 +976,24 @@ mod tests {
             run();
             drop(guard);
             sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+        }
+
+        #[test]
+        fn precession_is_traced_by_mathlib_and_range_errors_by_transform() {
+            let t = Epoch::from_tai_nanoseconds(800_000_000 * NANOS_PER_SECOND);
+            let p = Vec3::new(7_000.0, 0.0, 0.0);
+            let precession = traces("mathlib::frames::precession_iau2006", || {
+                transform(Frame::Icrf, Frame::Mod, p, t, &Eop::default()).unwrap();
+            });
+            assert_eq!(precession.len(), 1);
+            assert_eq!(precession[0]["input"]["time_scale"], "TT");
+            assert_eq!(precession[0]["input"]["tt_seconds_since_j2000"].as_f64(), Some(centuries_tt(t) * SECONDS_PER_JULIAN_CENTURY));
+            let far = Epoch::from_tai_nanoseconds(200_000_000_000_000 * NANOS_PER_SECOND);
+            let failed = traces("frames::transform", || {
+                assert!(transform(Frame::Icrf, Frame::Mod, p, far, &Eop::default()).is_err());
+            });
+            assert_eq!(failed[0]["error_class"], "time_out_of_range");
+            assert!(failed[0]["output"]["position_km"].is_null());
         }
 
         #[test]

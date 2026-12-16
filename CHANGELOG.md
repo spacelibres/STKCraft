@@ -4,6 +4,34 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.101] - 2026-12-16
+
+### Changes
+
+- 按 `docs/mathlib.md` 的唯一实现规则统一 IAU 2006 岁差、平黄赤交角与帧偏差：`frames` 改为调用 `stkcraft-mathlib`（`precession_iau2006`、`mean_obliquity_iau2006`、`frame_bias_icrf_to_j2000`），删除自身的常数和多项式副本。mathlib 中 `mean_obliquity_iau2006` 与 `frame_bias_icrf_to_j2000` 改为公开。`stkcraft-frames` 新增依赖 `stkcraft-mathlib`（均为 L0）。公开的 `frames::frame_bias_icrf_to_j2000` 签名不变。
+- 数值影响：`frames` 现在包含其副本缺少的 P03 岁差角与 IAU 2006 平黄赤交角的 t^5 项，距 J2000.0 一个世纪时约 1e-12 rad，2026 年附近小于 1e-15 rad，MOD、TOD、TEME、ITRF 结果只在这个量级变化。
+- 距 J2000.0 超过 1e14 s TT（约 300 万年）时，涉及 MOD、TOD、TEME、ITRF 的转换返回 `FrameError::TimeOutOfRange`，不再用远超适用范围的多项式算出矩阵。ICRF→J2000 不受影响（帧偏差与时间无关）。
+- 为保持单向依赖，mathlib 不再有对 `frames`、`math`、`time` 的测试依赖。两项与 `frames` 的交叉检查此后会变成 mathlib 自己比自己，已删除；TEME→ICRF 交叉检查移到 `frames`，用 `frames` 自己的链（章动矩阵与二分差）对照 mathlib 独立书写的 `teme_to_icrf`。
+- DEBUG：岁差在每次需要它的 `frames` 转换中由 mathlib 记录为 `mathlib::frames::precession_iau2006`（输入 TT 秒与时标，输出矩阵或错误类别）；超范围失败在 `frames::transform` 记录，错误类别为 `time_out_of_range`。平黄赤交角与帧偏差是纯函数，在 `frames::transform` 与 `mathlib::frames::teme_to_icrf` 边界覆盖。
+
+### Migration
+
+- `frames::transform` 的调用者无需修改，仅数百万年外的历元新增 `TimeOutOfRange`。项目文件与协议不变。
+
+### Validation
+
+- 新增 `frames` 测试：在 -5、0.26、5 个世纪处，`frames` 的平黄赤交角与 mathlib 完全相等，ICRF→MOD 矩阵与 mathlib 的 P B 相差小于 1e-15，帧偏差逐元素相等；2e14 s TT 处转换到 MOD、TOD、TEME 及其反向均为 `TimeOutOfRange`，ICRF→J2000 仍成功；1990 至 2047 年四个历元上 `frames` 的 TEME→ICRF 与 mathlib `teme_to_icrf` 相差小于 1e-7 km（其中一个历元 Δψ 超过 5″）；跟踪测试核对 mathlib 岁差记录和 `time_out_of_range` 转换记录。
+- 新增 mathlib 测试：帧偏差与公布的 IERS rb 矩阵相差小于 1e-14，平黄赤交角在 J2000.0 为 84381.406″，一个世纪处符合公布多项式。
+- 迁移前，平黄赤交角测试与超范围测试均失败（`frames` 副本缺少 t^5 项和范围限制）；TEME 交叉检查迁移前已通过。
+- 变异检查（8 项，均使至少一项测试失败；恢复后源码无残留）：`frames` 改回旧的平黄赤交角多项式；超范围时改用单位阵；帧偏差改为单位阵；把世纪数当秒传入；二分差不乘平黄赤交角；mathlib 帧偏差赤经符号取反；平黄赤交角 t^5 项符号取反；岁差跟踪改名。
+- `frames` 30 项与 `stkcraft-mathlib` 45 项单元测试通过。
+- 完整本地 `cargo xtask ci` 通过（Windows）：fmt、`clippy -D warnings`、全工作区测试 908 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（18 个公式，文档同步）、重新生成的知识包（仅版本字段变化）、WASM、54 份双语文档、22 个包的分层（frames 到 mathlib 为 L0 到 L0）、资源与 changelog 检查。STK 对照测量未运行。
+
+### Limitations
+
+- 章动级数仍在 `frames` 中且是截断的，没有 mathlib 条目，精度未经实测（`unverified`）。GMST 与地球自转链未迁移。
+- 平黄赤交角与帧偏差是 mathlib 公开函数，但没有单独的注册表条目，由 `frames.precession.iau2006` 与 `frames.teme.icrf` 的出处和测试覆盖。
+
 ## [0.1.100] - 2026-12-16
 
 ### Changes
