@@ -4,6 +4,62 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.105] - 2026-12-17
+
+### Changes
+
+- 计划阶段 P1b/P3（科学交换），用户选定的 CCSDS OEM 星历导入的第三步：新增 `formats::oem`，检查已解析的 OEM（ODM 502.0-B-3）能否用于计算，并在覆盖范围内求值。`oem_ephemeris` 把消息放到内部 TAI 时间轴上，单位为 ICRF km 与 km/s；`OemEphemeris::state_at` 返回插值状态、中心天体、段号与窗口。此前 OEM 只做语法解析，历元是原始字符串，没有任何数值用途。
+- 可计算性规则（各有稳定的错误类别）：
+  - 全消息只用一个时间系统（UTC、TAI、TT、GPS、TDB，经 `formats::timecode` 转换），且只描述一个对象；
+  - 段内历元严格递增，并落在 START/STOP 内；
+  - 可用区间为 USEABLE_START/STOP_TIME，未给出时为首末数据行，必须落在数据行内；相邻段的可用区间只能共享端点；
+  - REF_FRAME 接受 ICRF、GCRF（按 ICRF 轴使用）和 EME2000/J2000（经 `stkcraft-frames` 常值帧偏差旋转位置与速度）；其他坐标系暂时拒绝；
+  - CENTER_NAME 必须是 `stkcraft-ephem` 天体层级中的天体；
+  - 必须给出 INTERPOLATION 与阶数（用户决定：不使用默认方法，缺少时为 `missing_interpolation`）。LAGRANGE 阶数 d 用 d+1 点，最多 64 点；HERMITE 阶数 d ≥ 2 用 ⌊(d+2)/2⌋ 个位置与速度节点，最多 32 个；LINEAR 阶数必须为 1；数据行数不足时拒绝。
+- 求值：只用包含请求时刻的段，共享端点处用后一段，不同段的数据行从不混用，可用区间之外返回 `outside_coverage`，不外推。窗口与插值复用 0.1.104 的 `mathlib::num::centred_window`、`lagrange` 和 `hermite_with_derivative`；可用区间之外、但在数据行内的点可以进入窗口。
+- 解析器（`formats::ccsds`）：
+  - `OemSegment` 新增 `useable_start_time`、`useable_stop_time`，不再放入 `extra`；
+  - 新增 `accelerations`，接受带加速度的 10 字段数据行（用户决定：保存并写回，暂不用于插值），7 与 10 字段可混用，其他字段数仍拒绝；
+  - 协方差块现在明确拒绝为 `Unsupported("OEM covariance")`，不再报成误导性的数据行错误；
+  - `FormatError` 新增 `class()` 与 `line()`。
+- `stkcraft-formats`（L3）新增对 `stkcraft-mathlib`、`stkcraft-frames`、`stkcraft-ephem`（均为 L0）的依赖。mathlib 登记表中 `num.interp.lagrange` 与 `num.interp.hermite` 的 used_by 加入 `crate:stkcraft-formats`。
+- DEBUG：
+  - `formats::ccsds::parse_oem` 记录字节数、段数、数据行数、加速度行数，或错误类别与行号；
+  - `formats::ccsds::write_oem` 记录计数与输出字节数；
+  - `formats::oem::oem_ephemeris` 记录时间系统、每段（最多 16 段）的中心、坐标系、方法、阶数、点数与可用区间（TAI），或错误类别、段号、行号与关键字；
+  - `formats::oem::OemEphemeris::state_at` 记录 TAI 历元、段号、中心、窗口起点与大小、位置（km）与速度（km/s）模长，或错误类别。
+  - 均不记录对象名称或原文。
+- 文档：`docs/coordinate-systems.md` 与英文版新增“CCSDS OEM 星历求值”一节；`docs/mathlib.md` 与英文版更新 used_by。gaps 行 FF3（CCSDS OEM 读写）部分推进，由维护者批量更新。
+- 尚无命令或场景使用 `formats::oem`。
+
+### Migration
+
+- `OemSegment` 新增三个公开字段（`useable_start_time`、`useable_stop_time`、`accelerations`）；直接构造该结构的代码需要补上这些字段（仓库内只有 `formats` 自己构造它）。
+- 含 USEABLE 时间的 OEM 现在把它们读成字段并写回到 STOP_TIME 之后，不再作为未知字段保留。
+- 带加速度的 OEM 以前解析失败，现在可以读取。项目文件格式不变。
+
+### Validation
+
+- 新增 9 项 `formats` 测试：
+  - LAGRANGE 3 阶与 HERMITE 3 阶在不等间隔历元上重现三次多项式及其导数（位置 1e-8 km、速度 1e-10 km/s），含两端窗口平移；
+  - 每 60 s 采样的二体圆轨道，LAGRANGE 与 HERMITE 7 阶对闭式解在 1e-6 km 与 1e-9 km/s 内；
+  - LINEAR 给出中点；
+  - EME2000 与 J2000 等于 ICRF 结果乘以帧偏差，且位移大于 0.1 m；GCRF 等于 ICRF；
+  - 两段消息共享端点时用后一段，端点前后 1 纳秒各用各段，覆盖之外为 `outside_coverage`；
+  - 较窄的可用区间：边界上可求值，外侧 1 纳秒拒绝，窗口用到可用区间之外的数据行；未给出 USEABLE 时首行之前拒绝；
+  - 25 种不可计算的消息按类别拒绝（含 MET、闰秒冻结后的 23:59:60、重复与乱序历元、混合时间系统与对象、可用区间重叠、无段）；
+  - 解析器：USEABLE 与加速度往返一致，8 与 11 字段行按行号拒绝，协方差为 `unsupported`；
+  - 跟踪测试核对记录内容，且不含对象名、对象编号或原文时间码。
+- 变异检查（15 项，脚本在仓库外，恢复后源码一致）：不检查历元顺序；忽略覆盖（外推）；Hermite 节点数差一；帧偏差用错坐标系；不比较时间系统；可用区间默认取 START；不检查数据行数；共享端点取前一段；跟踪名称改动；Lagrange 点数 d+2；不检查可用区间重叠；不检查 STOP；接受混合对象；写回时丢弃加速度；协方差当作数据。各项均使至少一项测试失败。
+- `stkcraft-formats` 55 项单元测试通过；`cargo clippy -p stkcraft-formats -p stkcraft-mathlib --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows）：fmt、`clippy -D warnings`、全工作区测试 939 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（20 个公式，文档同步）、知识包（版本 35，已是最新）、WASM、54 份双语文档、22 个包的分层（含 formats 新增的三个 L0 依赖）、资源与 changelog 检查。STK 对照测量未运行。
+
+### Limitations
+
+- 还没有导入 OEM 的命令，场景也不能把 OEM 用作轨道来源；这是下一轮（场景 schema 13、engine、render、ui）。
+- TEME、TOD、MOD 与地固系 OEM 需要 `frames` 的速度传递，暂时拒绝；OEM 协方差与 NDM/XML 形式的 OEM 未实现；加速度不参与插值。
+- 精度只与闭式结果核对过，未与外部 oracle 对照，标为 `unverified`。
+
 ## [0.1.104] - 2026-12-17
 
 ### Changes

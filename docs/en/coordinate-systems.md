@@ -329,3 +329,58 @@ Both types use control word + 1 consecutive states, chosen by `mathlib::num::cen
 This reader accepts at most 64 type 9 points and a type 13 window of at most 32. These are STKCraft's hostile-input bounds, not NAIF limits.
 
 Before 0.1.104 the reader used an invented layout (the first three words read as mid/radius/n, then 7-word records), so real type 9/13 kernels were refused or misread; files written in that old layout are now refused. The interpolation is checked only against closed-form polynomials and independent calculations, not against an owner-run CSPICE comparison, so its accuracy is `unverified`.
+
+## CCSDS OEM evaluation
+
+`formats::oem::oem_ephemeris` checks whether a parsed OEM (CCSDS ODM 502.0-B-3) can be computed with and places it on the internal TAI timeline in ICRF km and km/s. `OemEphemeris::state_at` interpolates only inside coverage.
+
+**Time**
+
+- The whole message must use one TIME_SYSTEM (UTC, TAI, TT, GPS or TDB).
+- Every epoch is converted through `formats::timecode`.
+- Other time systems are refused by class.
+
+**Object and center**
+
+- All segments must describe the same object: OBJECT_NAME and OBJECT_ID must both match.
+- CENTER_NAME must name a body of the `stkcraft-ephem` hierarchy (case-insensitive). Barycenters and other names are refused.
+- States are relative to that center.
+
+**Frames**
+
+- ICRF and GCRF are used as ICRF axes.
+- EME2000 and J2000 positions and velocities are rotated by the constant `stkcraft-frames` frame bias.
+- Frames that need velocity transport, such as TEME, TOD, MOD and ITRF, are refused for now (`unsupported_frame`).
+
+**Interpolation**
+
+INTERPOLATION and INTERPOLATION_DEGREE are both required; no default method is assumed.
+
+| Method | Degree | Data lines used | How |
+|---|---|---|---|
+| LAGRANGE | d ≥ 1 | d+1, at most 64 points | interpolates all six components |
+| HERMITE | d ≥ 2 | floor((d+2)/2), at most 32 nodes | fits positions and velocities; the velocity is the derivative of the polynomial |
+| LINEAR | d = 1 | 2 | — |
+
+- Each segment must hold at least that many data lines.
+- The window is chosen as for SPK types 9 and 13, by `mathlib::num::centred_window`.
+
+**Coverage**
+
+- Epochs strictly increase within a segment and lie in [START_TIME, STOP_TIME].
+- The useable span is USEABLE_START/STOP_TIME when given, otherwise the first and last data lines. Either way it must lie within the data lines.
+- Consecutive useable spans may share only an endpoint.
+- Evaluation uses only the segment whose useable span holds the request, and the later segment at a shared endpoint.
+- A segment boundary is a discontinuity, so data lines of different segments are never mixed.
+- Outside every useable span the result is `outside_coverage`; nothing is extrapolated.
+- Data lines outside the useable span but inside the data range may still feed the interpolation window.
+
+**Parser**
+
+`formats::ccsds::parse_oem` now:
+
+- keeps the USEABLE times;
+- accepts 10-field data lines with accelerations, which are stored and written back but not used for interpolation;
+- refuses covariance blocks explicitly as `unsupported`.
+
+The interpolation is checked only against closed-form polynomials and the closed-form circular two-body orbit, not against an external oracle, so its accuracy is `unverified`.

@@ -191,8 +191,8 @@ verification method. That is not "no source"; see [Provenance rules](#provenance
 | id | name | source | used_by | status | proof |
 |---|---|---|---|---|---|
 | num.integrate.rk4 | Classical fourth-order Runge-Kutta step | Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1 | crate:stkcraft-astro, command:propagate.compute | public | unproved |
-| num.interp.hermite | Hermite interpolation through values and first derivatives (divided differences on doubled nodes) | Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4 | crate:stkcraft-ephem, command:kernel.state | public | unproved |
-| num.interp.lagrange | Lagrange interpolation through a centred window of nodes | Burden & Faires 2011, Numerical Analysis (9th ed.), §3.1 | crate:stkcraft-ephem, command:kernel.state | public | unproved |
+| num.interp.hermite | Hermite interpolation through values and first derivatives (divided differences on doubled nodes) | Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4 | crate:stkcraft-ephem, crate:stkcraft-formats, command:kernel.state | public | unproved |
+| num.interp.lagrange | Lagrange interpolation through a centred window of nodes | Burden & Faires 2011, Numerical Analysis (9th ed.), §3.1 | crate:stkcraft-ephem, crate:stkcraft-formats, command:kernel.state | public | unproved |
 | num.root.brent | Brent root finder with bisection fallback | Brent 1973, Algorithms for Minimization without Derivatives, ch. 4 | crate:stkcraft-access, command:access.compute | public | unproved |
 
 ### Time

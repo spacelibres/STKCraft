@@ -336,7 +336,7 @@ pub fn specs() -> Vec<FormulaSpec> {
             &[("H", "state"), ("dH/dt", "state/s")],
             "formulas::num",
             "hermite_with_derivative",
-            &["crate:stkcraft-ephem", "command:kernel.state"],
+            &["crate:stkcraft-ephem", "crate:stkcraft-formats", "command:kernel.state"],
             "num.interp.hermite.property",
         ),
         public_spec(
@@ -350,7 +350,7 @@ pub fn specs() -> Vec<FormulaSpec> {
             &[("L", "state")],
             "formulas::num",
             "lagrange",
-            &["crate:stkcraft-ephem", "command:kernel.state"],
+            &["crate:stkcraft-ephem", "crate:stkcraft-formats", "command:kernel.state"],
             "num.interp.lagrange.property",
         ),
     ]

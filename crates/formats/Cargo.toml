@@ -10,6 +10,9 @@ workspace = true
 
 [dependencies]
 stkcraft-math.workspace = true
+stkcraft-mathlib.workspace = true
+stkcraft-frames.workspace = true
+stkcraft-ephem.workspace = true
 stkcraft-time.workspace = true
 stkcraft-trace.workspace = true
 chrono.workspace = true

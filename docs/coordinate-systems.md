@@ -278,3 +278,58 @@ R_i(a) = rot_i(-a)。frames 中所有公开公式都经 `frame_rot_x/y/z` 书写
 本读取器把 type 9 的点数限制在 64 以内、type 13 的窗口限制在 32 以内。这是 STKCraft 对恶意输入设的上限，不是 NAIF 的限制。
 
 0.1.104 之前的读取器使用一种自造布局（开头三个字当作 mid/radius/n，之后每条记录 7 个数），因此真实的 type 9/13 内核会被拒绝或读错；按那种旧布局写出的文件现在会被拒绝。插值结果只与多项式闭式结果和独立计算核对过，尚未与 CSPICE 做 owner-run 对照，精度标为 `unverified`。
+
+## CCSDS OEM 星历求值
+
+`formats::oem::oem_ephemeris` 检查已解析的 OEM（CCSDS ODM 502.0-B-3）能否用于计算，并把它放到内部 TAI 时间轴上，单位为 ICRF km 与 km/s。`OemEphemeris::state_at` 只在覆盖范围内插值。
+
+**时间**
+
+- 整份消息只能使用一个 TIME_SYSTEM（UTC、TAI、TT、GPS 或 TDB）。
+- 所有历元经 `formats::timecode` 转换。
+- 其他时间系统按类别拒绝。
+
+**对象与中心**
+
+- 所有段必须属于同一对象，即 OBJECT_NAME 与 OBJECT_ID 都相同。
+- CENTER_NAME 必须是 `stkcraft-ephem` 天体层级中的天体名称，不区分大小写。质心等其他名称会被拒绝。
+- 状态相对于该中心。
+
+**坐标系**
+
+- ICRF 与 GCRF 直接按 ICRF 轴使用。
+- EME2000 与 J2000 用 `stkcraft-frames` 的常值帧偏差旋转位置与速度。
+- TEME、TOD、MOD、ITRF 等需要速度传递的坐标系暂时拒绝（`unsupported_frame`）。
+
+**插值**
+
+必须同时给出 INTERPOLATION 与 INTERPOLATION_DEGREE，程序不使用默认方法。
+
+| 方法 | 阶数要求 | 使用的数据行 | 做法 |
+|---|---|---|---|
+| LAGRANGE | d ≥ 1 | d+1 条，最多 64 点 | 六个分量各自插值 |
+| HERMITE | d ≥ 2 | ⌊(d+2)/2⌋ 条，最多 32 个节点 | 用位置和速度拟合，速度取多项式的导数 |
+| LINEAR | d = 1 | 2 条 | — |
+
+- 每段的数据行数不得少于所需点数。
+- 窗口选择与 SPK type 9/13 相同，使用 `mathlib::num::centred_window`。
+
+**覆盖**
+
+- 段内历元必须严格递增，并落在 [START_TIME, STOP_TIME] 内。
+- 可用区间：给出 USEABLE_START/STOP_TIME 时用它；未给出时为首末两条数据行之间的范围。无论哪种，它都必须落在数据行范围内。
+- 相邻段的可用区间只能共享端点。
+- 求值只用包含请求时刻的那一段，共享端点处用后一段。
+- 段边界是不连续点，不同段的数据行从不混用。
+- 请求时刻在所有可用区间之外时返回 `outside_coverage`，不外推。
+- 落在可用区间之外、但在数据行范围内的行仍可进入插值窗口。
+
+**解析器**
+
+`formats::ccsds::parse_oem` 现在：
+
+- 保留 USEABLE 时间；
+- 接受带加速度的 10 字段数据行，加速度会保存并写回，但不用于插值；
+- 把协方差块明确拒绝为 `unsupported`。
+
+插值只与多项式闭式结果和二体圆轨道的闭式解核对过，尚未与外部 oracle 对照，精度标为 `unverified`。

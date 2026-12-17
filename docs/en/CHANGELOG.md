@@ -4,6 +4,62 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.105] - 2026-12-17
+
+### Changes
+
+- Plan stage P1b/P3 (scientific exchange), third step of the owner-chosen CCSDS OEM ephemeris import: new `formats::oem` checks whether a parsed OEM (ODM 502.0-B-3) can be computed with and evaluates it inside its coverage. `oem_ephemeris` places the message on the internal TAI timeline in ICRF km and km/s; `OemEphemeris::state_at` returns the interpolated state, center body, segment and window. Until now an OEM was only parsed for syntax, with raw-string epochs and no numerical use.
+- Computability rules, each with a stable error class:
+  - one time system for the whole message (UTC, TAI, TT, GPS or TDB, converted through `formats::timecode`) and one object;
+  - epochs strictly increase within a segment and lie in START/STOP;
+  - the useable span is USEABLE_START/STOP_TIME, or the first and last data lines when absent, and must lie within the data lines; consecutive useable spans may share only an endpoint;
+  - REF_FRAME ICRF and GCRF (used as ICRF axes) and EME2000/J2000 (positions and velocities rotated by the constant `stkcraft-frames` frame bias); other frames are refused for now;
+  - CENTER_NAME must be a body of the `stkcraft-ephem` hierarchy;
+  - INTERPOLATION and its degree are required (owner decision: no default method; a missing one is `missing_interpolation`). LAGRANGE degree d uses d+1 points, at most 64; HERMITE degree d ≥ 2 uses floor((d+2)/2) position-and-velocity nodes, at most 32; LINEAR needs degree 1; too few data lines are refused.
+- Evaluation uses only the segment whose useable span holds the request, takes the later segment at a shared endpoint, never mixes data lines of different segments, and returns `outside_coverage` outside every useable span instead of extrapolating. Windows and interpolation reuse the 0.1.104 `mathlib::num::centred_window`, `lagrange` and `hermite_with_derivative`; data lines outside the useable span but inside the data may feed the window.
+- Parser (`formats::ccsds`):
+  - `OemSegment` gains `useable_start_time` and `useable_stop_time`, no longer kept in `extra`;
+  - it gains `accelerations` and accepts 10-field data lines with accelerations (owner decision: stored and written back, not used for interpolation yet); 7- and 10-field lines may be mixed, and any other field count is still refused;
+  - covariance blocks are now refused as `Unsupported("OEM covariance")` instead of a misleading data-line error;
+  - `FormatError` gains `class()` and `line()`.
+- `stkcraft-formats` (L3) now depends on `stkcraft-mathlib`, `stkcraft-frames` and `stkcraft-ephem` (all L0). The mathlib registry adds `crate:stkcraft-formats` to used_by of `num.interp.lagrange` and `num.interp.hermite`.
+- DEBUG:
+  - `formats::ccsds::parse_oem` records the byte count and the segment, data-line and acceleration counts, or the error class and line;
+  - `formats::ccsds::write_oem` records the counts and output bytes;
+  - `formats::oem::oem_ephemeris` records the time system and, for up to 16 segments, the center, frame, method, degree, points and useable span (TAI), or the error class, segment, line index and keyword;
+  - `formats::oem::OemEphemeris::state_at` records the TAI epoch, segment, center, window start and size, and the position (km) and velocity (km/s) norms, or the error class.
+  - None of them records object names or raw text.
+- Documentation: a new "CCSDS OEM evaluation" section in `docs/coordinate-systems.md` and its English mirror; used_by updated in `docs/mathlib.md` and its mirror. Gap row FF3 (CCSDS OEM read/write) is partly addressed, for maintainers to update in their batch.
+- No command or scenario uses `formats::oem` yet.
+
+### Migration
+
+- `OemSegment` has three new public fields (`useable_start_time`, `useable_stop_time`, `accelerations`); code that builds it directly must add them (only `formats` itself does so in this repository).
+- USEABLE times in an OEM are now read as fields and written after STOP_TIME rather than kept as unknown fields.
+- OEMs with accelerations, which failed to parse before, are now read. The project file format is unchanged.
+
+### Validation
+
+- 9 new `formats` tests:
+  - LAGRANGE degree 3 and HERMITE degree 3 reproduce a cubic and its derivative on unequal epochs (1e-8 km in position, 1e-10 km/s in velocity), including the shifted windows at both ends;
+  - for a circular two-body orbit sampled every 60 s, LAGRANGE and HERMITE degree 7 match the closed form within 1e-6 km and 1e-9 km/s;
+  - LINEAR gives the midpoint;
+  - EME2000 and J2000 equal the ICRF result times the frame bias and move the position by more than 0.1 m; GCRF equals ICRF;
+  - in a two-segment message the later segment owns the shared endpoint, one nanosecond either side uses its own segment, and outside coverage is `outside_coverage`;
+  - with a narrower useable span the boundary is evaluated, one nanosecond outside is refused and the window uses data lines outside the useable span; without USEABLE, times before the first data line are refused;
+  - 25 uncomputable messages are refused by class (including MET, 23:59:60 after the leap-second freeze, repeated and out-of-order epochs, mixed time systems and objects, overlapping useable spans and no segments);
+  - parser: USEABLE times and accelerations round-trip, 8- and 11-field lines are refused with their line number, and covariance is `unsupported`;
+  - trace tests check the records and that object names, object ids and raw time codes are absent.
+- Mutation check (15 mutations, script outside the repository, sources identical after restore): epoch order unchecked; coverage ignored (extrapolation); Hermite node count off by one; frame bias on the wrong frame; time systems not compared; useable span defaulting to START; data-line count unchecked; earlier segment at a shared endpoint; trace renamed; Lagrange using d+2 points; useable overlap unchecked; STOP unchecked; mixed objects accepted; accelerations dropped on write; covariance read as data. Each failed at least one test.
+- `stkcraft-formats` 55 unit tests pass; `cargo clippy -p stkcraft-formats -p stkcraft-mathlib --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 939 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (20 formulas, docs in sync), the knowledge pack (version 35, up to date), WASM, 54 bilingual documents, the layer check of 22 packages (including the three new L0 dependencies of formats), assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- No command imports an OEM and no scenario can use one as an orbit source yet; that is the next iteration (scenario schema 13, engine, render, ui).
+- TEME, TOD, MOD and Earth-fixed OEMs need velocity transport in `frames` and are refused for now; OEM covariance and OEM in NDM/XML are not implemented; accelerations are not used for interpolation.
+- Accuracy is checked only against closed forms, not an external oracle, and is labelled `unverified`.
+
 ## [0.1.104] - 2026-12-17
 
 ### Changes

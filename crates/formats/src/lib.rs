@@ -5,6 +5,7 @@
 
 pub mod ccsds;
 pub mod ndm_xml;
+pub mod oem;
 pub mod stk_sc;
 pub mod timecode;
 
@@ -30,4 +31,30 @@ pub enum FormatError {
     Unsupported(&'static str),
     #[error("element {path}: {message}")]
     Xml { path: String, message: String },
+}
+
+impl FormatError {
+    /// Stable, text-free class for traces and callers. A pure helper with no runtime I/O; it is
+    /// exercised through the traced `formats::ccsds::parse_oem` boundary.
+    pub const fn class(&self) -> &'static str {
+        match self {
+            Self::Parse { .. } => "parse",
+            Self::TooLarge => "too_large",
+            Self::Missing(_) => "missing",
+            Self::MissingKey { .. } => "missing_key",
+            Self::DuplicateKey { .. } => "duplicate_key",
+            Self::BadValue { .. } => "bad_value",
+            Self::Limit(_) => "limit",
+            Self::Unsupported(_) => "unsupported",
+            Self::Xml { .. } => "xml",
+        }
+    }
+
+    /// The message line the error refers to, when it has one.
+    pub const fn line(&self) -> Option<usize> {
+        match self {
+            Self::Parse { line, .. } | Self::MissingKey { line, .. } | Self::DuplicateKey { line, .. } | Self::BadValue { line, .. } => Some(*line),
+            _ => None,
+        }
+    }
 }

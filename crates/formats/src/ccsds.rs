@@ -17,6 +17,7 @@
 //! unknown extra fields where they appear as KVN keys, but are not typed.
 
 use crate::FormatError;
+use stkcraft_trace::json;
 
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -177,7 +178,13 @@ pub struct OemSegment {
     pub stop_time: String,
     pub interpolation: Option<String>,
     pub interpolation_degree: Option<u32>,
+    /// USEABLE_START_TIME and USEABLE_STOP_TIME as written; checked by `crate::oem`.
+    pub useable_start_time: Option<String>,
+    pub useable_stop_time: Option<String>,
     pub states: Vec<StateVector>,
+    /// Accelerations in km/s^2, parallel to `states`; `None` for a line without them. They are
+    /// kept and written back but not used for interpolation.
+    pub accelerations: Vec<Option<[f64; 3]>>,
     pub extra: Vec<ExtraField>,
 }
 
@@ -192,6 +199,8 @@ struct OemSegmentBuilder {
     stop_time: Option<String>,
     interpolation: Option<String>,
     interpolation_degree: Option<u32>,
+    useable_start_time: Option<String>,
+    useable_stop_time: Option<String>,
     states: Vec<StateVector>,
     extra: Vec<ExtraField>,
     seen: HashSet<String>,
@@ -209,6 +218,9 @@ impl OemSegmentBuilder {
             stop_time: required_text(self.stop_time, line, "STOP_TIME")?,
             interpolation: self.interpolation,
             interpolation_degree: self.interpolation_degree,
+            useable_start_time: self.useable_start_time,
+            useable_stop_time: self.useable_stop_time,
+            accelerations: self.states.iter().map(|_| None).collect(),
             states: self.states,
             extra: self.extra,
         };
@@ -335,18 +347,23 @@ pub(crate) fn covariance_name(row: usize, column: usize) -> &'static str {
     KEYS.iter().find(|(_, r, c)| *r == row && *c == column).map(|(name, _, _)| *name).unwrap_or("CX_X")
 }
 
-fn parse_state_line(line_number: usize, line: &str) -> Result<StateVector, FormatError> {
-    let fields: Vec<&str> = line.split_whitespace().collect();
-    if fields.len() != 7 {
-        return Err(FormatError::Parse { line: line_number, message: "state vector needs epoch and six numbers".to_string() });
+/// One OEM ephemeris data line: an epoch and six numbers, or nine with accelerations. At most
+/// eleven fields are collected, so an overlong line cannot force a large allocation. Runs only
+/// inside the traced `formats::ccsds::parse_oem` boundary, whose error class and line cover it.
+fn parse_oem_state_line(line_number: usize, line: &str) -> Result<(StateVector, Option<[f64; 3]>), FormatError> {
+    let fields: Vec<&str> = line.split_whitespace().take(11).collect();
+    if fields.len() != 7 && fields.len() != 10 {
+        return Err(FormatError::Parse { line: line_number, message: "ephemeris line needs an epoch and six or nine numbers".to_string() });
     }
     let epoch = fields.first().copied().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing epoch".to_string() })?;
     let epoch = epoch_value(line_number, epoch.to_string())?;
-    let mut numbers = [0.0_f64; 6];
-    for (index, value) in fields.iter().skip(1).enumerate() {
-        numbers[index] = number_value(line_number, "STATE", value)?;
+    let mut numbers = [0.0_f64; 9];
+    for (slot, value) in numbers.iter_mut().zip(fields.iter().skip(1)) {
+        *slot = number_value(line_number, "STATE", value)?;
     }
-    Ok(StateVector { epoch, position: [numbers[0], numbers[1], numbers[2]], velocity: [numbers[3], numbers[4], numbers[5]] })
+    let [x, y, z, vx, vy, vz, ax, ay, az] = numbers;
+    let acceleration = if fields.len() == 10 { Some([ax, ay, az]) } else { None };
+    Ok((StateVector { epoch, position: [x, y, z], velocity: [vx, vy, vz] }, acceleration))
 }
 
 pub fn parse_opm(text: &str) -> Result<Opm, FormatError> {
@@ -594,7 +611,32 @@ pub fn write_omm(omm: &Omm) -> String {
     out
 }
 
+/// Parse a KVN OEM (syntax only; `crate::oem::oem_ephemeris` checks computability). Traced as
+/// `formats::ccsds::parse_oem`: byte length, segment/state/acceleration counts, or the error class
+/// and line. Object names and other text are never traced.
 pub fn parse_oem(text: &str) -> Result<Oem, FormatError> {
+    let result = parse_oem_untraced(text);
+    stkcraft_trace::function_result("formats::ccsds::parse_oem", || {
+        let oem = result.as_ref().ok();
+        json!({
+            "input": {"bytes": text.len()},
+            "output": {
+                "segments": oem.map(|oem| oem.segments.len()),
+                "states": oem.map(|oem| oem.segments.iter().map(|segment| segment.states.len()).sum::<usize>()),
+                "accelerations": oem.map(|oem| oem
+                    .segments
+                    .iter()
+                    .map(|segment| segment.accelerations.iter().filter(|value| value.is_some()).count())
+                    .sum::<usize>()),
+            },
+            "error_class": result.as_ref().err().map(FormatError::class),
+            "error_line": result.as_ref().err().and_then(FormatError::line),
+        })
+    });
+    result
+}
+
+fn parse_oem_untraced(text: &str) -> Result<Oem, FormatError> {
     ensure_size(text)?;
     let mut seen = HashSet::new();
     let mut first_key = true;
@@ -671,6 +713,8 @@ pub fn parse_oem(text: &str) -> Result<Oem, FormatError> {
                     }
                     segment.interpolation_degree = Some(degree as u32);
                 }
+                "USEABLE_START_TIME" => segment.useable_start_time = Some(text_value(line_number, "USEABLE_START_TIME", value)?),
+                "USEABLE_STOP_TIME" => segment.useable_stop_time = Some(text_value(line_number, "USEABLE_STOP_TIME", value)?),
                 other => segment.extra.push(ExtraField { key: other.to_string(), value }),
             }
             continue;
@@ -698,16 +742,20 @@ pub fn parse_oem(text: &str) -> Result<Oem, FormatError> {
             }
             continue;
         }
+        if line.eq_ignore_ascii_case("COVARIANCE_START") {
+            return Err(FormatError::Unsupported("OEM covariance"));
+        }
         if segments.is_empty() {
             return Err(FormatError::Parse { line: line_number, message: "state vector before any OEM segment".to_string() });
         }
-        let state = parse_state_line(line_number, line)?;
+        let (state, acceleration) = parse_oem_state_line(line_number, line)?;
         total_states += 1;
         if total_states > MAX_STATE_VECTORS {
             return Err(FormatError::Limit("OEM state vector limit exceeded"));
         }
         let segment = segments.last_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing OEM segment".to_string() })?;
         segment.states.push(state);
+        segment.accelerations.push(acceleration);
     }
     if in_meta {
         return Err(FormatError::Parse { line: last_line, message: "META_STOP is missing".to_string() });
@@ -735,7 +783,29 @@ pub fn parse_oem(text: &str) -> Result<Oem, FormatError> {
     })
 }
 
+/// Write a KVN OEM, including USEABLE times and accelerations. Traced as
+/// `formats::ccsds::write_oem`: segment/state/acceleration counts and output bytes, never text.
 pub fn write_oem(oem: &Oem) -> String {
+    let out = write_oem_untraced(oem);
+    stkcraft_trace::function_result("formats::ccsds::write_oem", || {
+        json!({
+            "input": {
+                "segments": oem.segments.len(),
+                "states": oem.segments.iter().map(|segment| segment.states.len()).sum::<usize>(),
+                "accelerations": oem
+                    .segments
+                    .iter()
+                    .map(|segment| segment.accelerations.iter().filter(|value| value.is_some()).count())
+                    .sum::<usize>(),
+            },
+            "output": {"bytes": out.len()},
+            "error_class": Option::<&str>::None,
+        })
+    });
+    out
+}
+
+fn write_oem_untraced(oem: &Oem) -> String {
     let mut out = String::new();
     push_field(&mut out, "CCSDS_OEM_VERS", &oem.version);
     push_field(&mut out, "CREATION_DATE", &oem.creation_date);
@@ -752,6 +822,12 @@ pub fn write_oem(oem: &Oem) -> String {
         push_field(&mut out, "TIME_SYSTEM", &segment.time_system);
         push_field(&mut out, "START_TIME", &segment.start_time);
         push_field(&mut out, "STOP_TIME", &segment.stop_time);
+        if let Some(useable_start) = &segment.useable_start_time {
+            push_field(&mut out, "USEABLE_START_TIME", useable_start);
+        }
+        if let Some(useable_stop) = &segment.useable_stop_time {
+            push_field(&mut out, "USEABLE_STOP_TIME", useable_stop);
+        }
         if let Some(interpolation) = &segment.interpolation {
             push_field(&mut out, "INTERPOLATION", interpolation);
         }
@@ -760,8 +836,8 @@ pub fn write_oem(oem: &Oem) -> String {
         }
         push_extra(&mut out, &segment.extra);
         out.push_str("META_STOP\n");
-        for state in &segment.states {
-            push_state_line(&mut out, state);
+        for (index, state) in segment.states.iter().enumerate() {
+            push_state_line(&mut out, state, segment.accelerations.get(index).copied().flatten());
         }
     }
     out
@@ -784,9 +860,9 @@ fn format_number(value: f64) -> String {
     if value == 0.0 { "0.0".to_string() } else { format!("{value}") }
 }
 
-fn push_state_line(out: &mut String, state: &StateVector) {
+fn push_state_line(out: &mut String, state: &StateVector, acceleration: Option<[f64; 3]>) {
     out.push_str(&state.epoch);
-    for value in state.position.iter().chain(state.velocity.iter()) {
+    for value in state.position.iter().chain(state.velocity.iter()).chain(acceleration.iter().flatten()) {
         out.push(' ');
         out.push_str(&format_number(*value));
     }
@@ -892,6 +968,96 @@ mod ndm_tests {
             ));
         }
         assert!(matches!(parse_oem(&text), Err(FormatError::Limit(_))));
+    }
+
+    #[test]
+    fn oem_keeps_useable_times_and_accelerations() {
+        let text = OEM
+            .replace(
+                "STOP_TIME = 2026-01-01T00:01:00Z\nINTERPOLATION",
+                "STOP_TIME = 2026-01-01T00:01:00Z\nUSEABLE_START_TIME = 2026-01-01T00:00:10Z\nUSEABLE_STOP_TIME = 2026-01-01T00:00:50Z\nINTERPOLATION",
+            )
+            .replace("2026-01-01T00:01:00Z 7000.0 100.0 0.0 0.0 7.5 0.0", "2026-01-01T00:01:00Z 7000.0 100.0 0.0 0.0 7.5 0.0 -0.008 0.0 0.0001");
+        let oem = parse_oem(&text).unwrap();
+        let first = &oem.segments[0];
+        assert_eq!(first.useable_start_time.as_deref(), Some("2026-01-01T00:00:10Z"));
+        assert_eq!(first.useable_stop_time.as_deref(), Some("2026-01-01T00:00:50Z"));
+        assert_eq!(first.extra.len(), 1, "USEABLE times are fields, not extra keys");
+        assert_eq!(first.accelerations, vec![None, Some([-0.008, 0.0, 0.0001])]);
+        assert_eq!(oem.segments[1].accelerations, vec![None]);
+        assert!(oem.segments[1].useable_start_time.is_none());
+        let written = write_oem(&oem);
+        assert!(written.contains("USEABLE_START_TIME = 2026-01-01T00:00:10Z\n"));
+        assert!(written.contains(" -0.008 0.0 0.0001\n"));
+        assert_eq!(parse_oem(&written).unwrap(), oem);
+    }
+
+    #[test]
+    fn oem_refuses_other_line_shapes_and_covariance() {
+        for extra in [" 1.0", " 1.0 2.0 3.0 4.0"] {
+            let text = OEM.replace("7000.0 0.0 0.0 0.0 7.5 0.0", &format!("7000.0 0.0 0.0 0.0 7.5 0.0{extra}"));
+            let error = parse_oem(&text).unwrap_err();
+            assert!(matches!(error, FormatError::Parse { line: 16, .. }), "{error:?}");
+            assert_eq!((error.class(), error.line()), ("parse", Some(16)));
+        }
+        let covariance = format!("{OEM}COVARIANCE_START\nEPOCH = 2026-01-01T00:00:00Z\nCOVARIANCE_STOP\n");
+        let error = parse_oem(&covariance).unwrap_err();
+        assert!(matches!(error, FormatError::Unsupported("OEM covariance")));
+        assert_eq!((error.class(), error.line()), ("unsupported", None));
+    }
+
+    mod oem_traces {
+        use super::*;
+        use std::sync::{Arc, Mutex};
+        use stkcraft_trace::{Sink, Value};
+
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<Value>>);
+
+        impl Sink for Capture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _event: &'static str, fields: Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+
+        fn traces(function: &str, run: impl FnOnce()) -> Vec<Value> {
+            let sink = Arc::new(Capture::default());
+            let guard = stkcraft_trace::install(sink.clone());
+            run();
+            drop(guard);
+            sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+        }
+
+        #[test]
+        fn oem_parse_and_write_trace_counts_but_never_text() {
+            let mut parsed = None;
+            let records = traces("formats::ccsds::parse_oem", || {
+                parsed = Some(parse_oem(OEM).unwrap());
+            });
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0]["input"]["bytes"], OEM.len());
+            assert_eq!(records[0]["output"]["segments"], 2);
+            assert_eq!(records[0]["output"]["states"], 3);
+            assert_eq!(records[0]["output"]["accelerations"], 0);
+            assert!(records[0]["error_class"].is_null());
+            assert!(!records[0].to_string().contains("SAT-A"));
+            let failed = traces("formats::ccsds::parse_oem", || {
+                assert!(parse_oem(&OEM.replace("7000.0 0.0 0.0 0.0 7.5 0.0", "7000.0 0.0 0.0 0.0 7.5")).is_err());
+            });
+            assert_eq!(failed[0]["error_class"], "parse");
+            assert_eq!(failed[0]["error_line"], 16);
+            assert!(failed[0]["output"]["segments"].is_null());
+            let parsed = parsed.unwrap();
+            let written = traces("formats::ccsds::write_oem", || {
+                write_oem(&parsed);
+            });
+            assert_eq!(written[0]["input"]["states"], 3);
+            assert!(written[0]["output"]["bytes"].as_u64().unwrap() > 0);
+            assert!(!written[0].to_string().contains("SAT-A"));
+        }
     }
 
     #[test]
