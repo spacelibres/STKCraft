@@ -206,6 +206,11 @@ impl WorldSnapshot {
             if sat.orbit_source.spk_target().is_some() {
                 continue;
             }
+            if sat.orbit_source.oem().is_some() {
+                // A sampled ephemeris has no period; coverage-aware OEM paths are a later iteration.
+                result.notes.push(format!("{}: OEM path drawing is not available yet", sat.name));
+                continue;
+            }
             if result.paths.len() >= 128 {
                 continue;
             }

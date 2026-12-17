@@ -68,6 +68,7 @@ fn command_is_mutating(id: &str) -> bool {
             | "scenario.sample"
             | "scenario.load"
             | "scenario.import.sc"
+            | "object.import.oem"
             | "object.create.satellite"
             | "object.create.facility"
             | "object.create.target"
@@ -99,7 +100,7 @@ fn command_applies_to(id: &str) -> Vec<String> {
         "object.create.facility" => vec!["Facility"],
         "object.create.target" => vec!["Target"],
         "object.create.sensor" => vec!["Sensor"],
-        "propagate.track" | "satellite.state" | "propagator.set" => vec!["Satellite"],
+        "propagate.track" | "satellite.state" | "propagator.set" | "object.import.oem" | "oem.reverify" => vec!["Satellite"],
         "access.settings" | "access.compute" => vec!["Access"],
         "report.generate" | "report.chart" => vec!["Access", "Satellite", "Facility", "Target", "Sensor"],
         "object.rename" | "object.remove" | "object.delete" => AVAILABLE_OBJECTS.to_vec(),

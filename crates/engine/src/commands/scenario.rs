@@ -217,6 +217,9 @@ pub(crate) fn cmd_scenario_load(engine: &mut Engine, params: &Value) -> Result<V
     let scenario = Scenario::load_from_path(&path)?;
     engine.scenario = Some(scenario);
     engine.minutes = 0.0;
+    // Each OEM file is read once and checked against its pinned identity; a missing or changed file
+    // leaves that satellite unavailable instead of failing the whole project.
+    engine.verify_oem_sources();
     cmd_scenario_info(engine, &Value::Null)
 }
 

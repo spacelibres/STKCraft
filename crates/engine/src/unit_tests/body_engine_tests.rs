@@ -1678,9 +1678,9 @@ fn an_unverified_spk_is_refused_by_every_guard_if_one_is_ever_held() {
 
 /// Owner decision: `body.set` and `scenario.set centralBody` accept all 32 typed bodies. The display
 /// body never changes a mission state's owner, an unknown body leaves the scenario unchanged, and
-/// the project file stores the body in schema 12.
+/// the project file stores the body in the current schema (13).
 #[test]
-fn every_typed_body_is_a_display_central_body_saved_in_schema_12() {
+fn every_typed_body_is_a_display_central_body_saved_in_the_current_schema() {
     let mut engine = sample_engine();
     for body in ["mars", "Titan", "pluto", "charon"] {
         let reply = engine.execute("body.set", &json!({"body": body})).unwrap();
@@ -1697,7 +1697,7 @@ fn every_typed_body_is_a_display_central_body_saved_in_schema_12() {
     assert!(engine.execute("scenario.set", &json!({"centralBody": "phoebe"})).is_err());
     assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), before, "refusals leave the scenario unchanged");
     let saved: Value = serde_json::from_slice(&before).unwrap();
-    assert_eq!(saved["schemaVersion"], 12);
+    assert_eq!(saved["schemaVersion"], 13);
     assert_eq!(saved["centralBody"], "titan");
     assert_eq!(Scenario::from_json_bytes(&before).unwrap().central_body, CentralBody::Titan);
 }

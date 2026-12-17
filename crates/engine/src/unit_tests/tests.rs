@@ -266,7 +266,7 @@ fn save_load_reject_hostile_files_and_paths() {
     std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
     assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
 
-    let unknown_version = text.replace("\"schemaVersion\":12", "\"schemaVersion\":99");
+    let unknown_version = text.replace("\"schemaVersion\":13", "\"schemaVersion\":99");
     std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
     assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
 

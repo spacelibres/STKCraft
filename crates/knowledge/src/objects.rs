@@ -36,7 +36,11 @@ pub fn default_objects() -> Vec<ObjectDefinition> {
                 Property::new("attitude", "object", "Attitude representation"),
                 Property::new("mass", "mass", "Spacecraft mass").with_unit("kg"),
             ])
-            .with_constraints([Constraint::new("oneOf", ["orbit.classical", "orbit.cartesian", "orbit.tle"], "Exactly one orbit representation")])
+            .with_constraints([Constraint::new(
+                "oneOf",
+                ["orbit.classical", "orbit.cartesian", "orbit.tle", "orbit.oem"],
+                "Exactly one orbit representation; orbit.oem is an imported CCSDS OEM file pinned by SHA-256, evaluated only inside its coverage",
+            )])
             .with_formulas([
                 FormulaRef::new("orbit.sgp4.initl", "propagator"),
                 FormulaRef::new("orbit.twobody.kepler", "propagator"),

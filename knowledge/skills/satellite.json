@@ -36,6 +36,18 @@
   ],
   "commands": [
     {
+      "id": "object.import.oem",
+      "label": "Import OEM Ephemeris",
+      "readOnly": false,
+      "requiredParams": []
+    },
+    {
+      "id": "oem.reverify",
+      "label": "Re-verify OEM Files",
+      "readOnly": true,
+      "requiredParams": []
+    },
+    {
       "id": "object.create.satellite",
       "label": "Create Satellite",
       "readOnly": false,
@@ -96,9 +108,10 @@
       "fields": [
         "orbit.classical",
         "orbit.cartesian",
-        "orbit.tle"
+        "orbit.tle",
+        "orbit.oem"
       ],
-      "description": "Exactly one orbit representation"
+      "description": "Exactly one orbit representation; orbit.oem is an imported CCSDS OEM file pinned by SHA-256, evaluated only inside its coverage"
     }
   ],
   "formulas": [
@@ -129,5 +142,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "cf9c60671c05"
+  "contentHash": "f1412df1dce8"
 }

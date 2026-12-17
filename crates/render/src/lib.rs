@@ -1235,6 +1235,9 @@ pub fn build_map_with_options(
         let samples = if sat.orbit_source.tle_model().is_some_and(|(propagator, _)| propagator == Propagator::Hpop) { 48 } else { 240 };
         if sat.orbit_source.spk_target().is_some() {
             scene.notes.push(format!("{}: SPK ground track unavailable", sat.name));
+        } else if sat.orbit_source.oem().is_some() {
+            // A sampled ephemeris has no period; coverage-aware OEM tracks are a later iteration.
+            scene.notes.push(format!("{}: OEM ground track drawing is not available yet", sat.name));
         } else if period.is_finite() && period > 0.0 {
             for i in 0..=samples {
                 let t = minutes + period * f64::from(i) / f64::from(samples);
@@ -1614,6 +1617,38 @@ mod tests {
         let scene = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new(), &wrong_host, &hosts);
         assert!(!scene.labels.iter().any(|label| label.text == name));
         assert!(scene.notes.iter().any(|note| note.contains("Earth")));
+    }
+
+    #[test]
+    fn map_places_an_oem_satellite_but_notes_its_track_instead_of_fabricating_one() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites.truncate(1);
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Oem(stkcraft_scenario::OemSource {
+            path: "C:/data/sat.oem".into(),
+            sha256: "ab".repeat(32),
+            source_kind: stkcraft_scenario::OemSource::SOURCE_KIND.into(),
+            coverage_start_tai: stkcraft_time::EpochParts { seconds: 0, nanoseconds: 0 },
+            coverage_stop_tai: stkcraft_time::EpochParts { seconds: 3600, nanoseconds: 0 },
+            segments: 1,
+        });
+        let name = scenario.satellites[0].name.clone();
+        let resolve = |_: &str, frame, _: f64| {
+            Ok(stkcraft_scenario::ObjectState {
+                position: stkcraft_frames::geodetic_to_ecef(0.0, 0.0, 400.0),
+                velocity: Vec3::ZERO,
+                frame,
+                parent_body: BodyId::Earth,
+            })
+        };
+        let hosts = |body, t| scenario.body_origin_icrf(body, t);
+        let scene = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new(), &resolve, &hosts);
+        let color = scenario.satellites[0].color;
+        assert!(!scene.lines.iter().any(|line| line.color == color), "no ground track is drawn for a sampled ephemeris");
+        assert!(scene.notes.iter().any(|note| note.contains(&name) && note.contains("OEM ground track")), "{:?}", scene.notes);
+        assert!(scene.labels.iter().any(|label| label.text == name), "the satellite itself is still placed");
     }
 
     #[test]

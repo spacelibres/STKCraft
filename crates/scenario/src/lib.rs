@@ -19,11 +19,16 @@ use stkcraft_math::Vec3;
 use stkcraft_time::{Epoch, EpochParts, TimeSpan, utc_date};
 use thiserror::Error;
 
-/// Current .stkcraft schema version.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 12;
-/// The previous project-file schema: identical fields, but the display central body could only be
-/// Earth, Sun or Moon. It is read and migrated; saving always writes `SCENARIO_SCHEMA_VERSION`.
+/// Current .stkcraft schema version. Schema 13 adds the `oem` orbit source.
+pub const SCENARIO_SCHEMA_VERSION: u32 = 13;
+/// Schema 12: identical to 13 except that it has no `oem` orbit source. It is read and migrated;
+/// saving always writes `SCENARIO_SCHEMA_VERSION`.
+pub const PREVIOUS_SCENARIO_SCHEMA_VERSION: u32 = 12;
+/// Schema 11: no `oem` orbit source, and the display central body could only be Earth, Sun or
+/// Moon. It is read and migrated; saving always writes `SCENARIO_SCHEMA_VERSION`.
 pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 11;
+/// Most distinct OEM files one scenario may reference.
+pub const MAX_OEM_SOURCES: usize = 16;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
 /// Largest scenario file accepted, in bytes.
@@ -645,12 +650,80 @@ impl OrbitElements {
 
 #[derive(Clone, Debug)]
 pub enum OrbitSource {
-    Tle { tle: Tle, propagator: Propagator, hpop: Option<HpopOptions> },
+    Tle {
+        tle: Tle,
+        propagator: Propagator,
+        hpop: Option<HpopOptions>,
+    },
     Elements(OrbitElements),
     Spk(i32),
+    /// An imported CCSDS OEM. The scenario keeps only the file identity; the engine verifies the
+    /// file and evaluates it. The satellite's `body` is the OEM center.
+    Oem(OemSource),
+}
+
+/// Identity of an external CCSDS OEM file used as an orbit source: the canonical path, the pinned
+/// SHA-256 of its bytes, its useable coverage (TAI) and segment count. The file is referenced, never
+/// embedded, and is never read or written by this crate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct OemSource {
+    pub path: String,
+    pub sha256: String,
+    pub source_kind: String,
+    pub coverage_start_tai: EpochParts,
+    pub coverage_stop_tai: EpochParts,
+    pub segments: u32,
+}
+
+impl OemSource {
+    pub const SOURCE_KIND: &'static str = "user-supplied";
+    /// Matches the OEM parser's segment cap.
+    pub const MAX_SEGMENTS: u32 = 1_000;
+
+    /// First and last useable TAI epochs.
+    pub fn coverage(&self) -> Result<(Epoch, Epoch), ScenarioError> {
+        Ok((Epoch::from_parts(self.coverage_start_tai)?, Epoch::from_parts(self.coverage_stop_tai)?))
+    }
+
+    /// Check the identity and bounds. DEBUG contract `scenario::OemSource::validate`: segment
+    /// count, path length and the first 12 hex digits of the hash in; the coverage length in
+    /// seconds and the failing field out. The path itself is never recorded.
+    pub fn validate(&self) -> Result<(), ScenarioError> {
+        let result = self.validate_untraced();
+        stkcraft_trace::function_result("scenario::OemSource::validate", || {
+            stkcraft_trace::json!({
+                "input": {"segments": self.segments, "path_bytes": self.path.len(), "sha256_prefix": self.sha256.get(..12)},
+                "output": {"coverage_seconds": self.coverage().ok().and_then(|(start, stop)| stop.duration_since(start).ok()).map(TimeSpan::seconds_f64)},
+                "error_field": result.as_ref().err().map(|(field, _)| *field),
+            })
+        });
+        result.map_err(|(_, error)| error)
+    }
+
+    fn validate_untraced(&self) -> Result<(), (&'static str, ScenarioError)> {
+        validate_scenario_path(Path::new(&self.path)).map_err(|error| ("path", error))?;
+        if self.sha256.len() != 64 || !self.sha256.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(("sha256", ScenarioError::Corrupt("OEM SHA-256 must be 64 lowercase hexadecimal digits".into())));
+        }
+        if self.source_kind != Self::SOURCE_KIND {
+            return Err(("source_kind", ScenarioError::Corrupt("OEM source kind must be user-supplied".into())));
+        }
+        if self.segments == 0 || self.segments > Self::MAX_SEGMENTS {
+            return Err(("segments", ScenarioError::Corrupt("OEM segment count is out of range".into())));
+        }
+        let (start, stop) = self.coverage().map_err(|error| ("coverage", error))?;
+        if start >= stop {
+            return Err(("coverage", ScenarioError::Corrupt("OEM coverage must start before it stops".into())));
+        }
+        Ok(())
+    }
 }
 
 impl OrbitSource {
+    pub fn oem(&self) -> Option<&OemSource> {
+        if let Self::Oem(source) = self { Some(source) } else { None }
+    }
     pub fn tle(&self) -> Option<&Tle> {
         if let Self::Tle { tle, .. } = self { Some(tle) } else { None }
     }
@@ -1093,6 +1166,7 @@ enum OrbitFile {
     Tle { tle: [String; 2], propagator: Propagator, hpop: Option<HpopOptions> },
     Elements { elements: OrbitElements },
     Spk { target: i32 },
+    Oem { oem: OemSource },
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -1336,6 +1410,41 @@ impl Scenario {
         let color = color.unwrap_or_else(|| self.next_color());
         self.satellites.push(Satellite { name: name.to_string(), body, orbit_source, color });
         self.satellites.last().ok_or_else(|| ScenarioError::Corrupt("satellite disappeared".to_string()))
+    }
+
+    /// Create a satellite whose orbit source is an imported CCSDS OEM; `body` is the OEM center.
+    /// Only the file identity is stored: the engine reads, verifies and evaluates the file.
+    /// DEBUG contract `scenario::Scenario::add_satellite_oem`: body NAIF id, segment count and
+    /// satellite count in; success out. Names and paths are never recorded.
+    pub fn add_satellite_oem(&mut self, name: &str, body: BodyId, source: OemSource, color: Option<[u8; 3]>) -> Result<&Satellite, ScenarioError> {
+        let (segments, before) = (source.segments, self.satellites.len());
+        let result = self.add_satellite_oem_untraced(name, body, source, color);
+        stkcraft_trace::function_result("scenario::Scenario::add_satellite_oem", || {
+            stkcraft_trace::json!({
+                "input": {"body_naif_id": body.naif_id(), "segments": segments, "satellites": before},
+                "output": {"added": result.is_ok()},
+            })
+        });
+        result?;
+        self.satellites.last().ok_or_else(|| ScenarioError::Corrupt("satellite disappeared".to_string()))
+    }
+
+    fn add_satellite_oem_untraced(&mut self, name: &str, body: BodyId, source: OemSource, color: Option<[u8; 3]>) -> Result<(), ScenarioError> {
+        self.ensure_new_name(name)?;
+        self.ensure_capacity()?;
+        source.validate()?;
+        let distinct = {
+            let mut paths: HashSet<&str> =
+                self.satellites.iter().filter_map(|satellite| satellite.orbit_source.oem()).map(|oem| oem.path.as_str()).collect();
+            paths.insert(source.path.as_str());
+            paths.len()
+        };
+        if distinct > MAX_OEM_SOURCES {
+            return Err(ScenarioError::InvalidValue(format!("a scenario may reference at most {MAX_OEM_SOURCES} OEM files")));
+        }
+        let color = color.unwrap_or_else(|| self.next_color());
+        self.satellites.push(Satellite { name: name.to_string(), body, orbit_source: OrbitSource::Oem(source), color });
+        Ok(())
     }
 
     pub fn add_facility_on_body(
@@ -1724,6 +1833,10 @@ impl Scenario {
         if matches!(object, ObjectRef::Satellite(satellite) if satellite.orbit_source.spk_target().is_some()) {
             return Err(ScenarioError::InvalidValue(format!("{name}: selected SPK state requires a kernel-aware service")));
         }
+        // The scenario never reads files: an OEM state needs the engine's verified OEM service.
+        if matches!(object, ObjectRef::Satellite(satellite) if satellite.orbit_source.oem().is_some()) {
+            return Err(ScenarioError::InvalidValue(format!("{name}: OEM state requires the verified OEM service")));
+        }
         if let ObjectRef::Sensor(sensor) = object {
             let host = self.object(&sensor.parent).ok_or_else(|| ScenarioError::InvalidParent(sensor.parent.clone()))?;
             // Only a satellite or facility may host a sensor, bounding attachment traversal to one step.
@@ -1870,6 +1983,7 @@ impl Scenario {
                     }
                     OrbitSource::Elements(elements) => OrbitFile::Elements { elements: *elements },
                     OrbitSource::Spk(target) => OrbitFile::Spk { target: *target },
+                    OrbitSource::Oem(source) => OrbitFile::Oem { oem: source.clone() },
                 }),
                 ..ObjectFile::default()
             });
@@ -1937,11 +2051,12 @@ impl Scenario {
         Ok(bytes)
     }
 
-    /// Parse the current schema (12) or migrate schema 11, whose only difference is that its display
-    /// central body is Earth, Sun or Moon. Other schemas are rejected; input bytes are never changed.
+    /// Parse the current schema (13) or migrate schema 12 or 11. Neither older schema has the `oem`
+    /// orbit source, and schema 11 also limits the display central body to Earth, Sun or Moon. Other
+    /// schemas are rejected; input bytes are never changed.
     /// DEBUG contract `scenario::load_schema`: the schema version in; the class (`current`,
-    /// `migrated_from_11`, `unsupported`, `corrupt`, `too_large` or `invalid`) and the central body
-    /// NAIF id out. Names, paths and error text are never recorded.
+    /// `migrated_from_12`, `migrated_from_11`, `unsupported`, `corrupt`, `too_large` or `invalid`)
+    /// and the central body NAIF id out. Names, paths and error text are never recorded.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ScenarioError> {
         let (version, class, result) = Self::load_schema(bytes);
         stkcraft_trace::function_result("scenario::load_schema", || {
@@ -1962,10 +2077,12 @@ impl Scenario {
             Err(err) => return (None, "corrupt", Err(ScenarioError::Corrupt(err.to_string()))),
         };
         let version = peek.schema_version;
-        let migrated = if version == SCENARIO_SCHEMA_VERSION {
-            false
+        let class = if version == SCENARIO_SCHEMA_VERSION {
+            "current"
+        } else if version == PREVIOUS_SCENARIO_SCHEMA_VERSION {
+            "migrated_from_12"
         } else if version == LEGACY_SCENARIO_SCHEMA_VERSION {
-            true
+            "migrated_from_11"
         } else {
             return (Some(version), "unsupported", Err(ScenarioError::UnsupportedSchema(version)));
         };
@@ -1973,14 +2090,16 @@ impl Scenario {
             Ok(file) => file,
             Err(err) => return (Some(version), "corrupt", Err(ScenarioError::Corrupt(err.to_string()))),
         };
-        if migrated && !file.central_body.allowed_in_schema_11() {
+        if version == LEGACY_SCENARIO_SCHEMA_VERSION && !file.central_body.allowed_in_schema_11() {
             return (
                 Some(version),
                 "corrupt",
                 Err(ScenarioError::Corrupt(format!("schema 11 allows only earth, sun or moon as central body, not {}", file.central_body.as_str()))),
             );
         }
-        let class = if migrated { "migrated_from_11" } else { "current" };
+        if version != SCENARIO_SCHEMA_VERSION && file.objects.iter().any(|object| matches!(object.orbit_source, Some(OrbitFile::Oem { .. }))) {
+            return (Some(version), "corrupt", Err(ScenarioError::Corrupt(format!("schema {version} has no OEM orbit source"))));
+        }
         match Self::from_file(file) {
             Ok(scenario) => (Some(version), class, Ok(scenario)),
             Err(error) => (Some(version), "invalid", Err(error)),
@@ -2046,6 +2165,7 @@ impl Scenario {
         let mut facilities = Vec::new();
         let mut targets = Vec::new();
         let mut sensors = Vec::new();
+        let mut oem_paths: HashSet<String> = HashSet::new();
         for object in objects {
             validate_object_name(&object.name)?;
             if !names.insert(object.name.clone()) {
@@ -2075,6 +2195,14 @@ impl Scenario {
                             OrbitSource::Elements(elements)
                         }
                         OrbitFile::Spk { target } => OrbitSource::Spk(target),
+                        OrbitFile::Oem { oem } => {
+                            oem.validate()?;
+                            oem_paths.insert(oem.path.clone());
+                            if oem_paths.len() > MAX_OEM_SOURCES {
+                                return Err(ScenarioError::Corrupt("too many distinct OEM files".into()));
+                            }
+                            OrbitSource::Oem(oem)
+                        }
                         _ => return Err(ScenarioError::Corrupt("TLE requires Earth host".into())),
                     };
                     satellites.push(Satellite { name: object.name, body, orbit_source, color: object.color });
@@ -2826,7 +2954,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":12"));
+        assert!(text.contains("\"schemaVersion\":13"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -2956,7 +3084,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":12", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":13", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -3367,7 +3495,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":12"));
+        assert!(text.contains("\"schemaVersion\":13"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -3522,7 +3650,7 @@ mod m4_tests {
         let scenario = scenario_with_all();
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":12"));
+        assert!(text.contains("\"schemaVersion\":13"));
         assert!(text.contains("\"fov\":{"));
         assert!(text.contains("\"boresight\":{"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3690,7 +3818,7 @@ mod m5_tests {
         scenario.access = AccessSettings { step_seconds: 10.0, tolerance_seconds: 0.5 };
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":12"));
+        assert!(text.contains("\"schemaVersion\":13"));
         assert!(text.contains("\"access\":{"));
         assert!(text.contains("\"stepSeconds\":10.0"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3764,7 +3892,7 @@ mod body_tests {
 
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":12"));
+        assert!(text.contains("\"schemaVersion\":13"));
         assert!(text.contains("\"body\":\"mars\""));
         assert!(text.contains("\"orbitSource\""));
         let loaded = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3955,50 +4083,177 @@ mod schema_12_tests {
     }
 
     #[test]
-    fn every_typed_body_round_trips_as_a_schema_12_central_body() {
+    fn every_typed_body_round_trips_as_a_schema_13_central_body() {
         for body in CentralBody::ALL {
             let mut scenario = Scenario::sample();
             scenario.central_body = body;
             let bytes = scenario.to_json_bytes().unwrap();
             let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(saved["schemaVersion"], 12);
+            assert_eq!(saved["schemaVersion"], 13);
             assert_eq!(saved["centralBody"], body.as_str());
             assert_eq!(Scenario::from_json_bytes(&bytes).unwrap().central_body, body);
         }
     }
 
     #[test]
-    fn schema_11_files_migrate_and_save_as_schema_12() {
+    fn schema_11_and_12_files_migrate_and_save_as_schema_13() {
         // Fixtures first: building them saves (and so loads) a scenario, which is traced too.
         let old = document(11, "moon");
         let before = old.clone();
-        let fixtures = [document(11, "mars"), document(12, "mars"), document(12, "phoebe"), document(10, "earth"), document(13, "earth")];
+        let fixtures =
+            [document(11, "mars"), document(12, "mars"), document(12, "phoebe"), document(10, "earth"), document(14, "earth"), document(13, "mars")];
         let sink = std::sync::Arc::new(Capture::default());
         let guard = stkcraft_trace::install(sink.clone());
         let migrated = Scenario::from_json_bytes(&old);
-        let [legacy_mars, current_mars, unknown, older, newer] = fixtures.map(|bytes| Scenario::from_json_bytes(&bytes));
+        let [legacy_mars, previous_mars, unknown, older, newer, current_mars] = fixtures.map(|bytes| Scenario::from_json_bytes(&bytes));
         drop(guard);
         let migrated = migrated.unwrap();
         assert_eq!(old, before, "the input bytes are never modified");
         assert_eq!(migrated.central_body, CentralBody::Moon);
         let resaved: serde_json::Value = serde_json::from_slice(&migrated.to_json_bytes().unwrap()).unwrap();
-        assert_eq!(resaved["schemaVersion"], 12, "a migrated file is saved as schema 12");
+        assert_eq!(resaved["schemaVersion"], 13, "a migrated file is saved as schema 13");
         assert!(matches!(legacy_mars, Err(ScenarioError::Corrupt(ref text)) if text.contains("schema 11")), "{legacy_mars:?}");
+        let previous_mars = previous_mars.unwrap();
+        assert_eq!(previous_mars.central_body, CentralBody::Mars);
+        let resaved: serde_json::Value = serde_json::from_slice(&previous_mars.to_json_bytes().unwrap()).unwrap();
+        assert_eq!(resaved["schemaVersion"], 13, "a schema 12 file is saved as schema 13");
         assert_eq!(current_mars.unwrap().central_body, CentralBody::Mars);
         assert!(matches!(unknown, Err(ScenarioError::Corrupt(_))), "{unknown:?}");
         assert!(matches!(older, Err(ScenarioError::UnsupportedSchema(10))));
-        assert!(matches!(newer, Err(ScenarioError::UnsupportedSchema(13))));
+        assert!(matches!(newer, Err(ScenarioError::UnsupportedSchema(14))));
         let records: Vec<_> = sink.0.lock().unwrap().iter().filter(|record| record["function"] == "scenario::load_schema").cloned().collect();
         let classes: Vec<&str> = records.iter().map(|record| record["output"]["class"].as_str().unwrap()).collect();
-        assert_eq!(classes, ["migrated_from_11", "corrupt", "current", "corrupt", "unsupported", "unsupported"]);
+        assert_eq!(classes, ["migrated_from_11", "corrupt", "migrated_from_12", "corrupt", "unsupported", "unsupported", "current"]);
         let versions: Vec<u64> = records.iter().map(|record| record["input"]["schema_version"].as_u64().unwrap()).collect();
-        assert_eq!(versions, [11, 11, 12, 12, 10, 13]);
+        assert_eq!(versions, [11, 11, 12, 12, 10, 14, 13]);
         assert_eq!(records[0]["output"]["central_body_naif_id"], 301);
         assert_eq!(records[2]["output"]["central_body_naif_id"], 499);
+        assert_eq!(records[6]["output"]["central_body_naif_id"], 499);
         assert!(records[1]["output"]["central_body_naif_id"].is_null());
         for record in &records {
             let text = record.to_string();
             assert!(!text.contains("phoebe") && !text.contains("ISS") && !text.contains("allows only"), "text in trace: {text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod oem_source_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    fn source(path: &str) -> OemSource {
+        OemSource {
+            path: path.to_string(),
+            sha256: "ab".repeat(32),
+            source_kind: OemSource::SOURCE_KIND.to_string(),
+            coverage_start_tai: EpochParts { seconds: 820_540_837, nanoseconds: 0 },
+            coverage_stop_tai: EpochParts { seconds: 820_627_237, nanoseconds: 500 },
+            segments: 2,
+        }
+    }
+
+    #[test]
+    fn oem_satellites_round_trip_in_schema_13_and_are_never_evaluated_here() {
+        let mut scenario = Scenario::sample();
+        scenario.add_satellite_oem("OEM-1", BodyId::Earth, source("C:/data/sat.oem"), None).unwrap();
+        let bytes = scenario.to_json_bytes().unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(saved["schemaVersion"], 13);
+        let object = saved["objects"].as_array().unwrap().iter().find(|object| object["name"] == "OEM-1").unwrap();
+        assert_eq!(object["orbitSource"]["type"], "oem");
+        assert_eq!(object["orbitSource"]["oem"]["sha256"], "ab".repeat(32));
+        assert_eq!(object["orbitSource"]["oem"]["segments"], 2);
+        let loaded = Scenario::from_json_bytes(&bytes).unwrap();
+        let satellite = loaded.satellites.iter().find(|satellite| satellite.name == "OEM-1").unwrap();
+        assert_eq!(satellite.orbit_source.oem(), Some(&source("C:/data/sat.oem")));
+        assert!(satellite.orbit_source.spk_target().is_none() && satellite.orbit_source.elements().is_none());
+        let error = loaded.object_state("OEM-1", Frame::Icrf, 0.0).unwrap_err();
+        assert!(error.to_string().contains("verified OEM service"), "{error}");
+
+        for schema in [11, 12] {
+            let mut old: serde_json::Value = saved.clone();
+            old["schemaVersion"] = serde_json::json!(schema);
+            let error = Scenario::from_json_bytes(&serde_json::to_vec(&old).unwrap()).unwrap_err();
+            assert!(matches!(error, ScenarioError::Corrupt(ref text) if text.contains("no OEM orbit source")), "schema {schema}: {error:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_oem_identities_are_refused_without_changing_the_scenario() {
+        let mut bad = Vec::new();
+        let mut upper = source("C:/data/sat.oem");
+        upper.sha256 = "AB".repeat(32);
+        bad.push(upper);
+        let mut short = source("C:/data/sat.oem");
+        short.sha256.pop();
+        bad.push(short);
+        let mut kind = source("C:/data/sat.oem");
+        kind.source_kind = "bundled".to_string();
+        bad.push(kind);
+        for segments in [0, OemSource::MAX_SEGMENTS + 1] {
+            let mut wrong = source("C:/data/sat.oem");
+            wrong.segments = segments;
+            bad.push(wrong);
+        }
+        let mut reversed = source("C:/data/sat.oem");
+        reversed.coverage_stop_tai = reversed.coverage_start_tai;
+        bad.push(reversed);
+        bad.push(source("C:/data/../escape.oem"));
+        bad.push(source(""));
+        let mut scenario = Scenario::sample();
+        let before = scenario.satellites.len();
+        for (index, oem) in bad.into_iter().enumerate() {
+            assert!(oem.validate().is_err(), "case {index} must be invalid");
+            assert!(scenario.add_satellite_oem(&format!("BAD-{index}"), BodyId::Earth, oem, None).is_err(), "case {index}");
+            assert_eq!(scenario.satellites.len(), before);
+        }
+
+        for index in 0..MAX_OEM_SOURCES {
+            scenario.add_satellite_oem(&format!("OEM-{index}"), BodyId::Earth, source(&format!("C:/data/sat-{index}.oem")), None).unwrap();
+        }
+        scenario.add_satellite_oem("OEM-shared", BodyId::Earth, source("C:/data/sat-0.oem"), None).unwrap();
+        let error = scenario.add_satellite_oem("OEM-extra", BodyId::Earth, source("C:/data/sat-extra.oem"), None).unwrap_err();
+        assert!(error.to_string().contains("at most 16 OEM files"), "{error}");
+        assert!(scenario.to_json_bytes().is_ok(), "sixteen distinct files are allowed");
+    }
+
+    #[test]
+    fn oem_identity_traces_never_record_the_path() {
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let mut scenario = Scenario::sample();
+        scenario.add_satellite_oem("SECRET-SAT", BodyId::Earth, source("C:/secret-folder/sat.oem"), None).unwrap();
+        let mut bad = source("C:/secret-folder/sat.oem");
+        bad.segments = 0;
+        assert!(bad.validate().is_err());
+        drop(guard);
+        let records = sink.0.lock().unwrap().clone();
+        let validations: Vec<_> = records.iter().filter(|record| record["function"] == "scenario::OemSource::validate").collect();
+        assert_eq!(validations.len(), 2);
+        assert_eq!(validations[0]["input"]["segments"], 2);
+        assert_eq!(validations[0]["input"]["sha256_prefix"], "abababababab");
+        assert!((validations[0]["output"]["coverage_seconds"].as_f64().unwrap() - 86_400.0000005).abs() < 1e-6);
+        assert!(validations[0]["error_field"].is_null());
+        assert_eq!(validations[1]["error_field"], "segments");
+        let added: Vec<_> = records.iter().filter(|record| record["function"] == "scenario::Scenario::add_satellite_oem").collect();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0]["input"]["body_naif_id"], 399);
+        assert_eq!(added[0]["output"]["added"], true);
+        for record in records {
+            let text = record.to_string();
+            assert!(!text.contains("secret-folder") && !text.contains("SECRET-SAT"), "text in trace: {text}");
         }
     }
 }

@@ -156,7 +156,7 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
     assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
 
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(12));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
     assert!(saved.get("policyId").and_then(Value::as_str).is_some());
 
     let list: Value = serde_json::from_str(lines[8]).expect("list json");
@@ -219,7 +219,7 @@ fn m2_workflow_body_frame_eop_state_save_load_info() {
     assert_eq!(state.get("body").and_then(Value::as_str), Some("earth"), "body is the owner, not the display body");
     assert_eq!(state.get("centralBody").and_then(Value::as_str), Some("moon"));
     let saved: Value = serde_json::from_str(lines[5]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(12));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
     let info: Value = serde_json::from_str(lines[7]).expect("info json");
     assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("ecef"));
@@ -256,7 +256,7 @@ fn m3_workflow_propagator_state_subpoint_save_load_info() {
     assert!((-90.0..=90.0).contains(&lat));
     assert!((-180.0..=180.0).contains(&lon));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(12));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
     let info: Value = serde_json::from_str(lines[6]).expect("info json");
     assert!(
         info.get("propagators")
@@ -299,7 +299,7 @@ fn m4_workflow_sensor_facility_save_load_object_info() {
     let facility: Value = serde_json::from_str(lines[5]).expect("facility.set json");
     assert_eq!(facility.get("elevationMaskDeg").and_then(Value::as_f64), Some(15.0));
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(12));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
     let loaded: Value = serde_json::from_str(lines[8]).expect("loaded object.info json");
     assert_eq!(loaded.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(20.0));
     assert_eq!(loaded.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
@@ -332,7 +332,7 @@ fn m5_workflow_access_settings_compute_save_load() {
     assert!(access.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "access windows: {access}");
     assert!(access.get("windows").and_then(Value::as_array).map(|windows| !windows.is_empty()).unwrap_or(false));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(12));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
     let after_load: Value = serde_json::from_str(lines[6]).expect("access after load json");
     assert_eq!(after_load.get("stepSeconds").and_then(Value::as_f64), Some(30.0), "settings survive save/load");
     assert_eq!(after_load.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));

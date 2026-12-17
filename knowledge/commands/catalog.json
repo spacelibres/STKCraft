@@ -80,6 +80,26 @@
     "requiredParams": []
   },
   {
+    "id": "object.import.oem",
+    "label": "Import OEM Ephemeris",
+    "namespace": "object",
+    "readOnly": false,
+    "appliesTo": [
+      "Satellite"
+    ],
+    "requiredParams": []
+  },
+  {
+    "id": "oem.reverify",
+    "label": "Re-verify OEM Files",
+    "namespace": "oem",
+    "readOnly": true,
+    "appliesTo": [
+      "Satellite"
+    ],
+    "requiredParams": []
+  },
+  {
     "id": "object.list",
     "label": "List Objects",
     "namespace": "object",

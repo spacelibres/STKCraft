@@ -141,6 +141,46 @@ impl StkApp {
         self.status = "Saving local files is not available on web yet".to_string();
     }
 
+    /// `object.import.oem` from a menu or the palette: choose the file, then run the command. Only
+    /// this interactive path opens a dialog; programmatic calls pass `path` directly. Tested from the
+    /// chosen path on in `unit_tests/oem_import_ui_tests.rs`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn import_oem_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("CCSDS OEM", &["oem", "txt"]).pick_file() {
+            self.import_oem_path(&path);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn import_oem_dialog(&mut self) {
+        self.status = "Importing local OEM files is not available on web yet".to_string();
+    }
+
+    /// Run `object.import.oem` for a chosen file and report the satellite and its coverage, or the
+    /// refusal, in the status line. The satellite name defaults to the OEM OBJECT_NAME.
+    pub(crate) fn import_oem_path(&mut self, path: &std::path::Path) {
+        let params = serde_json::json!({"path": path.display().to_string()});
+        let status = {
+            let Ok(mut engine) = self.engine.lock() else {
+                return;
+            };
+            match engine.execute("object.import.oem", &params) {
+                Ok(result) => {
+                    let text = |value: &serde_json::Value| value.as_str().unwrap_or("?").to_string();
+                    format!(
+                        "{}: {} ({} – {})",
+                        self.language.t("OEM imported"),
+                        text(&result["object"]),
+                        text(&result["coverage"]["startUtc"]),
+                        text(&result["coverage"]["stopUtc"])
+                    )
+                }
+                Err(err) => format!("{}: {err}", self.language.t("OEM import failed")),
+            }
+        };
+        self.status = status;
+    }
+
     pub(crate) fn request_file(&mut self, action: PendingFile) {
         self.pending_file = Some(action);
     }
@@ -287,3 +327,7 @@ impl StkApp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../unit_tests/oem_import_ui_tests.rs"]
+mod oem_import_ui_tests;

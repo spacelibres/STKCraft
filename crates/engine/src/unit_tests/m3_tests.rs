@@ -149,7 +149,7 @@ fn schema_v10_round_trips_and_v3_is_rejected() {
     let name = satellite(&engine);
     engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 4, "stepSeconds": 45.0})).unwrap();
     let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(12));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
     let mut loaded = Engine::new();
     loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
     assert_eq!(

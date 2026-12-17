@@ -38,9 +38,10 @@
       "fields": [
         "orbit.classical",
         "orbit.cartesian",
-        "orbit.tle"
+        "orbit.tle",
+        "orbit.oem"
       ],
-      "description": "Exactly one orbit representation"
+      "description": "Exactly one orbit representation; orbit.oem is an imported CCSDS OEM file pinned by SHA-256, evaluated only inside its coverage"
     }
   ]
 }

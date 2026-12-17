@@ -1,10 +1,10 @@
 # STKCraft system knowledge
 
 - schemaVersion: 1
-- knowledgeVersion: 35
+- knowledgeVersion: 36
 - generatedAt: 2026-11-08T00:00:00Z
 - objects: 12 (skills: 12)
-- commands: 58 | formulas: 20 | docs: 142
+- commands: 60 | formulas: 20 | docs: 142
 
 ## Read-only rules
 

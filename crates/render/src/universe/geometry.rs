@@ -1188,6 +1188,33 @@ mod tests {
     }
 
     #[test]
+    fn oem_satellites_are_placed_but_get_a_note_instead_of_a_path() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Oem(stkcraft_scenario::OemSource {
+            path: "C:/data/sat.oem".into(),
+            sha256: "ab".repeat(32),
+            source_kind: stkcraft_scenario::OemSource::SOURCE_KIND.into(),
+            coverage_start_tai: stkcraft_time::EpochParts { seconds: 0, nanoseconds: 0 },
+            coverage_stop_tai: stkcraft_time::EpochParts { seconds: 3600, nanoseconds: 0 },
+            segments: 1,
+        });
+        let name = scenario.satellites[0].name.clone();
+        let offset = Vec3::new(7000.0, 50.0, -10.0);
+        let objects = |object: &str, frame, minutes| {
+            if object == name {
+                Ok(stkcraft_scenario::ObjectState { position: offset, velocity: Vec3::ZERO, frame, parent_body: stkcraft_ephem::BodyId::Earth })
+            } else {
+                scenario.object_state(object, frame, minutes)
+            }
+        };
+        let hosts = |body, minutes| scenario.body_origin_icrf(body, minutes);
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &objects, &hosts).unwrap();
+        assert!(world.objects.iter().any(|object| object.id == name), "the satellite is placed from its state");
+        assert!(world.notes.iter().any(|note| note.contains(&name) && note.contains("OEM path")), "{:?}", world.notes);
+        assert!(!world.paths.iter().any(|path| path.object_id.as_deref() == Some(name.as_str())), "no path is fabricated");
+    }
+
+    #[test]
     fn visible_crescent_is_pickable_when_its_center_is_occluded() {
         let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
         world.bodies.retain(|body| matches!(body.id, "earth" | "moon" | "sun"));

@@ -4,6 +4,37 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.106] - 2026-12-17
+
+### Changes
+
+- 计划阶段 P1b/P3（科学交换），用户选定的 CCSDS OEM 星历导入的第四步：卫星可以把导入的 OEM 文件用作轨道来源。用户决定：项目文件引用 OEM 文件并固定其 SHA-256（不嵌入内容）；本轮只做核心功能，按覆盖区间绘制轨迹放到下一轮；报告与访问的时间超出覆盖区间时拒绝；导入只在当前场景中添加一颗卫星，不改场景时间。
+- 新命令 `object.import.oem`（菜单“场景 ▸ 导入 OEM 星历”）：参数 `path`、可选 `name`（默认 OBJECT_NAME，重名时加 `-2` 等后缀）与可选 `sha256`。文件只读读取，最大 8 MiB，必须是 UTF-8，经 `formats::ccsds::parse_oem` 与 0.1.105 的 `formats::oem::oem_ephemeris` 检查可计算后，按 OEM 中心天体添加卫星。回复给出 SHA-256、`integrity: content-matched`、中心、时间系统、各段方法与点数、覆盖区间（TAI 与 UTC）和警告（加速度未使用、覆盖区间与场景时间不重叠）。菜单与命令面板先打开文件选择框（网页版提示暂不可用）；程序化调用从不打开对话框。新命令 `oem.reverify` 重新读取并核对场景引用的全部 OEM 文件。
+- scenario：新增 `OrbitSource::Oem(OemSource)`，`OemSource` 只记录规范路径、小写十六进制 SHA-256、来源类型 `user-supplied`、可用区间（TAI）与段数，并有 `validate()`；新增 `add_satellite_oem`，每个场景最多引用 16 个不同的 OEM 文件。scenario 自身从不读取文件，求 OEM 卫星状态时拒绝（需要引擎的已核验 OEM 服务），不以其他数据代替。项目文件升到 schema 13：schema 12 与 11 迁移加载（两者都不能含 `oem` 轨道来源），保存一律写 13。
+- engine：会话内按 SHA-256 缓存已核验的星历。打开项目（`scenario.load`）时每个 OEM 文件读取一次并核对哈希与记录的覆盖区间；文件缺失或改动时该卫星保留在场景中，但状态、报告与访问都返回 `OEM file unavailable` 及原因，不改用其他模型。OEM 卫星的 ICRF 状态为中心天体的宿主状态加上插值的相对状态；其他地心坐标系（仅地球中心）的位置由 ICRF 旋转得到，速度为 R·v 加坐标系旋转率项（只在 ±0.5 s 处求坐标系，不在覆盖区间外求 OEM，因此到区间端点都有状态）。覆盖区间外的状态、以及时间跨出区间的报告与访问，返回带 UTC 区间的 `outside OEM coverage` 错误。OEM 卫星没有轨道周期；OEM 卫星上的传感器暂不支持。`object.info` 的 `orbitType` 为 `oem`，`oem` 字段只给文件名、SHA-256、段数与覆盖区间。
+- render：二维地图与三维视图放置 OEM 卫星，但星下点轨迹与轨道路径暂不绘制，显示“not available yet”说明，不编造轨迹。
+- 知识包：Satellite 对象的轨道表示加入 `orbit.oem`；`object.import.oem` 为变更类命令，与 `oem.reverify` 都归属 Satellite。
+- DEBUG：`engine::read_oem_file`（是否给出期望哈希；字节数、哈希前 12 位、段数、数据行数、时间系统，或失败阶段）、`engine::verify_oem_sources`（OEM 卫星数；已核验与不可用文件数）、`engine::oem_state`（坐标系、分钟、TAI、属主 NAIF id；km 与 km/s 状态或错误类别）、`scenario::OemSource::validate`（段数、路径长度、哈希前缀；覆盖时长或失败字段）、`scenario::Scenario::add_satellite_oem`（属主 NAIF id、段数、卫星数；是否添加）；`scenario::load_schema` 新增类别 `migrated_from_12`；`engine::interactive_orbit_periods` 新增 `excluded_oem`。均不记录路径、对象名或文件内容。
+- 文档：`docs/control-protocol.md` 与英文版更新为 schema 13 并说明两条新命令。gaps 行 FF3（CCSDS OEM 读写）进一步推进（导入路径已可用；OEM 导出、协方差仍缺），由维护者批量更新。
+
+### Migration
+
+- 项目文件保存为 schema 13，旧版本程序无法打开；schema 12 与 11 文件可以打开，下次保存时成为 schema 13。
+- 含 OEM 卫星的项目引用外部 OEM 文件：移动或修改该文件后卫星不可用，恢复原文件后执行 `oem.reverify` 即可。
+- 新增的 `OrbitSource::Oem` 变体使穷尽匹配 `OrbitSource` 的库代码需要补分支（仓库内已全部处理）。
+
+### Validation
+
+- 新增测试：scenario 3 项（schema 13 往返且 scenario 自身不求 OEM 状态、schema 11/12 中的 OEM 被拒；九种无效身份与 16 文件上限、拒绝时场景不变；跟踪不含路径与名称），schema 迁移测试改为 11 与 12 迁移、10 与 14 不受支持；engine 6 项（导入后 ICRF 状态与 `formats` 插值一致到 1e-9 km、ITRF 速度与中心差分一致且区间端点可求、区间外与 `satellite.state` 拒绝、`object.info` 只给文件名、重名加后缀、撤销；12 种拒绝情形且场景与撤销栈不变；保存重开、改动文件后不可用、恢复后 `oem.reverify` 可用、删除文件后不可用、未核验会话拒绝；报告与访问区间外拒绝、区间内可算；月心 OEM 等于月球宿主状态加相对状态且非 ICRF 拒绝、OEM 卫星上的传感器拒绝；跟踪不含路径与名称）；render 2 项（二维与三维放置卫星、显示说明且不画轨迹）；ui-egui 1 项（选择文件后导入成功与失败的状态栏）。原先断言 schema 12 的 scenario、engine、automation 与 CLI 测试改为 13。
+- 变异检查（17 项，脚本在仓库外，恢复后源码一致）：scenario 自行求 OEM 状态；接受大写哈希；schema 11/12 中接受 OEM；16 文件上限差一；schema 12 记为 current；不加宿主状态；不比较期望哈希；覆盖错误不带区间；打开项目不核验；去掉坐标系旋转率项；导入不可撤销；允许 OEM 卫星上的传感器；默认名称总加后缀；跟踪改名；跳过 OEM 分支；二维说明丢失；三维说明丢失。各项均使至少一项测试失败（其中三项多行模式因 CRLF 未命中，改用单行模式重跑后被捕获）。
+- 工作区 `cargo clippy --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows）：fmt、`clippy -D warnings`、全工作区测试 951 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（20 个公式，文档同步）、重新生成的知识包（版本 36）、WASM、54 份双语文档、22 个包的分层、资源与 changelog 检查。第一次运行在 clippy 处失败（新 UI 测试模块以 `cfg(all(test, not(wasm32)))` 注册，测试辅助函数中的 `unwrap()` 未被视为测试代码），改为 `cfg(test)` 后重跑通过。STK 对照测量未运行。
+
+### Limitations
+
+- 按覆盖区间绘制 OEM 星下点轨迹与三维路径、CLI `convert --to stkcraft` 导入 OEM、OEM 导出、OEM 协方差、TEME 与地固系 OEM、OEM 卫星上的传感器，都尚未实现。
+- 打开项目时在引擎锁内同步读取 OEM 文件（每个最多 8 MiB）。插值精度只与闭式结果核对过，未与外部 oracle 对照，标为 `unverified`；STK 对照测量未运行。
+
 ## [0.1.105] - 2026-12-17
 
 ### Changes

@@ -37,6 +37,10 @@ impl StkApp {
                 self.tools_window_open = true;
                 return;
             }
+            "object.import.oem" => {
+                self.import_oem_dialog();
+                return;
+            }
             "ui.window.tree" => {
                 self.tree_window_open = !self.tree_window_open;
                 return;

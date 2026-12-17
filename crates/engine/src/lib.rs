@@ -260,6 +260,8 @@ pub struct Engine {
     undo_stack: Vec<Scenario>,
     redo_stack: Vec<Scenario>,
     kernels: Vec<LoadedKernel>,
+    /// Verified OEM ephemerides of this session by SHA-256, or why a referenced file is unavailable.
+    oem_sources: HashMap<String, Result<Arc<stkcraft_formats::oem::OemEphemeris>, String>>,
     kernel_load_identity: Arc<()>,
     prepared_manual_spk: Option<PreparedManualSpk>,
     gm_policy: GmSnapshotPolicy,
@@ -688,6 +690,8 @@ impl Engine {
                 CommandSpec { id: "scenario.save", label: "Save Scenario", menu: "Scenario", run: cmd_scenario_save },
                 CommandSpec { id: "scenario.load", label: "Open Scenario", menu: "Scenario", run: cmd_scenario_load },
                 CommandSpec { id: "scenario.import.sc", label: "Import STK Scenario", menu: "Scenario", run: cmd_scenario_import_sc },
+                CommandSpec { id: "object.import.oem", label: "Import OEM Ephemeris", menu: "Scenario", run: cmd_object_import_oem },
+                CommandSpec { id: "oem.reverify", label: "Re-verify OEM Files", menu: "Scenario", run: cmd_oem_reverify },
                 CommandSpec { id: "object.list", label: "List Objects", menu: "Scenario", run: cmd_object_list },
                 CommandSpec { id: "object.create.satellite", label: "Create Satellite", menu: "Object", run: cmd_object_create_satellite },
                 CommandSpec { id: "object.create.facility", label: "Create Facility", menu: "Object", run: cmd_object_create_facility },
@@ -742,6 +746,7 @@ impl Engine {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             kernels: Vec::new(),
+            oem_sources: HashMap::new(),
             kernel_load_identity: Arc::new(()),
             prepared_manual_spk: None,
             gm_policy: GmSnapshotPolicy::Synchronous,
@@ -1049,6 +1054,7 @@ fn is_history_mutation(id: &str) -> bool {
             | "target.set"
             | "access.settings"
             | "kernel.bind_gm"
+            | "object.import.oem"
     )
 }
 
@@ -1441,9 +1447,18 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
                 OrbitSource::Tle { .. } => "tle",
                 OrbitSource::Elements(_) => "elements",
                 OrbitSource::Spk(_) => "spk",
+                OrbitSource::Oem(_) => "oem",
             });
             value["elements"] = serde_json::to_value(satellite.orbit_source.elements()).unwrap_or(Value::Null);
             value["spkTarget"] = json!(satellite.orbit_source.spk_target());
+            if let Some(source) = satellite.orbit_source.oem() {
+                value["oem"] = json!({
+                    "file": Path::new(&source.path).file_name().and_then(|name| name.to_str()),
+                    "sha256": source.sha256,
+                    "segments": source.segments,
+                    "coverage": {"startTai": source.coverage_start_tai, "stopTai": source.coverage_stop_tai},
+                });
+            }
             if let Some((propagator, hpop)) = satellite.orbit_source.tle_model() {
                 value["propagator"] = json!(propagator.as_str());
                 value["hpop"] = match hpop {
@@ -1650,6 +1665,7 @@ impl Engine {
                 std::f64::consts::TAU * (elements.semi_major_axis_km.powi(3) / gm).sqrt() / 60.0
             }
             OrbitSource::Spk(_) => return Err(ScenarioError::InvalidValue("SPK orbit period is unavailable".into())),
+            OrbitSource::Oem(_) => return Err(ScenarioError::InvalidValue("OEM orbit period is unavailable for a sampled ephemeris".into())),
         };
         if !period.is_finite() || period <= 0.0 {
             return Err(ScenarioError::InvalidValue("invalid orbit period".into()));
@@ -1665,7 +1681,7 @@ impl Engine {
     /// excluded element, SPK and invalid counts out. Object names are never recorded.
     pub fn interactive_orbit_periods(&self) -> HashMap<String, f64> {
         let mut periods = HashMap::new();
-        let (mut excluded_elements, mut excluded_spk, mut invalid) = (0_usize, 0_usize, 0_usize);
+        let (mut excluded_elements, mut excluded_spk, mut excluded_oem, mut invalid) = (0_usize, 0_usize, 0_usize, 0_usize);
         let satellites = self.scenario.as_ref().map_or(&[][..], |scenario| scenario.satellites.as_slice());
         for satellite in satellites {
             match &satellite.orbit_source {
@@ -1679,12 +1695,13 @@ impl Engine {
                 }
                 OrbitSource::Elements(_) => excluded_elements += 1,
                 OrbitSource::Spk(_) => excluded_spk += 1,
+                OrbitSource::Oem(_) => excluded_oem += 1,
             }
         }
         stkcraft_trace::function_result("engine::interactive_orbit_periods", || {
             json!({"input": {"satellite_count": satellites.len(), "time_scale": "TAI"},
                 "output": {"tle_periods": periods.len(), "excluded_elements": excluded_elements, "excluded_spk": excluded_spk,
-                    "invalid_periods": invalid}})
+                    "excluded_oem": excluded_oem, "invalid_periods": invalid}})
         });
         periods
     }
@@ -2030,7 +2047,7 @@ impl Engine {
             Some(ObjectRef::Sensor(sensor)) => scenario.satellite(&sensor.parent).ok(),
             _ => None,
         };
-        let host = if satellite.is_some_and(|satellite| matches!(satellite.orbit_source, OrbitSource::Elements(_))) {
+        let host = if satellite.is_some_and(|satellite| matches!(satellite.orbit_source, OrbitSource::Elements(_) | OrbitSource::Oem(_))) {
             self.element_host_state(owner, tai)?.0
         } else {
             self.resolved_host_state(owner, tai, 0)?.0
@@ -2113,11 +2130,17 @@ impl Engine {
                     "SPK sensor state unavailable until coordinate-scale-aware source provenance is implemented".into(),
                 ));
             }
+            if matches!(parent, ObjectRef::Satellite(satellite) if satellite.orbit_source.oem().is_some()) {
+                return Err(ScenarioError::InvalidValue("sensors on OEM satellites are not supported yet".into()));
+            }
             return self.mission_state_with_gm(&sensor.parent, frame, minutes, gm);
         }
         let ObjectRef::Satellite(satellite) = object else {
             return self.analytic_object_state(name, frame, minutes);
         };
+        if let Some(source) = satellite.orbit_source.oem() {
+            return self.oem_state(satellite, source, frame, minutes);
+        }
         if let OrbitSource::Elements(elements) = &satellite.orbit_source {
             if !minutes.is_finite() {
                 return Err(ScenarioError::InvalidValue("element states require a finite time".into()));
@@ -2218,6 +2241,109 @@ impl Engine {
         let after = position_at(minutes + dt_minutes)?;
         Ok(ObjectState { position, velocity: after - before, frame, parent_body: satellite.body })
     }
+
+    /// State of an OEM satellite from its verified ephemeris, only inside the OEM coverage.
+    /// DEBUG contract `engine::oem_state`: frame, minutes, time scale (TAI) and owner NAIF id in;
+    /// position (km) and velocity (km/s) in that frame, or an error class out. Object names and
+    /// paths are never recorded.
+    fn oem_state(
+        &self,
+        satellite: &Satellite,
+        source: &stkcraft_scenario::OemSource,
+        frame: Frame,
+        minutes: f64,
+    ) -> Result<ObjectState, ScenarioError> {
+        let result = if frame == Frame::Icrf {
+            self.oem_icrf_state(satellite, source, minutes)
+        } else {
+            self.oem_frame_state(satellite, source, frame, minutes)
+        };
+        stkcraft_trace::function_result("engine::oem_state", || {
+            let input = json!({"frame": format!("{frame:?}").to_ascii_lowercase(), "minutes": minutes, "time_scale": "TAI",
+                "owner_naif_id": satellite.body.naif_id()});
+            match &result {
+                Ok(state) => json!({"input": input, "output": {"units": "km",
+                    "position_km": [state.position.x, state.position.y, state.position.z],
+                    "velocity_km_s": [state.velocity.x, state.velocity.y, state.velocity.z]}}),
+                Err(error) => json!({"input": input, "error_class": scenario_error_class(error)}),
+            }
+        });
+        result
+    }
+
+    /// ICRF state: the owner's host state plus the interpolated OEM state relative to the OEM center.
+    fn oem_icrf_state(&self, satellite: &Satellite, source: &stkcraft_scenario::OemSource, minutes: f64) -> Result<ObjectState, ScenarioError> {
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        if !minutes.is_finite() {
+            return Err(ScenarioError::InvalidValue("OEM states require a finite time".into()));
+        }
+        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+        let ephemeris = match self.oem_sources.get(&source.sha256) {
+            Some(Ok(ephemeris)) => ephemeris,
+            Some(Err(reason)) => return Err(ScenarioError::InvalidValue(format!("{}: OEM file unavailable: {reason}", satellite.name))),
+            None => {
+                return Err(ScenarioError::InvalidValue(format!("{}: OEM file is not verified in this session; run oem.reverify", satellite.name)));
+            }
+        };
+        let state = ephemeris.state_at(tai).map_err(|error| {
+            if error.kind == stkcraft_formats::oem::OemErrorKind::OutsideCoverage {
+                ScenarioError::InvalidValue(format!("{}: outside OEM coverage {}", satellite.name, oem_coverage_text(source)))
+            } else {
+                ScenarioError::InvalidValue(format!("{}: {error}", satellite.name))
+            }
+        })?;
+        if state.center != satellite.body {
+            return Err(ScenarioError::InvalidValue(format!("{}: OEM center differs from the satellite's body", satellite.name)));
+        }
+        let (host, _) = self.element_host_state(satellite.body, tai)?;
+        let [x, y, z] = state.position_km;
+        let [vx, vy, vz] = state.velocity_kms;
+        let position = host.position_km + stkcraft_math::Vec3::new(x, y, z);
+        let velocity = host.velocity_km_s + stkcraft_math::Vec3::new(vx, vy, vz);
+        if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue("non-finite composed OEM state".into()));
+        }
+        Ok(ObjectState { position, velocity, frame: Frame::Icrf, parent_body: satellite.body })
+    }
+
+    /// Other (geocentric, Earth-owned) frames: the position rotated from the ICRF state, and the
+    /// velocity d(R r)/dt = R v + (dR/dt) r, where dR/dt r is a 1 s TAI central difference of the
+    /// frame rotation applied to the fixed ICRF position. Only the frame is evaluated at t +/- 0.5 s,
+    /// never the OEM, so states hold right up to the coverage bounds.
+    fn oem_frame_state(
+        &self,
+        satellite: &Satellite,
+        source: &stkcraft_scenario::OemSource,
+        frame: Frame,
+        minutes: f64,
+    ) -> Result<ObjectState, ScenarioError> {
+        if satellite.body != BodyId::Earth {
+            return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".into()));
+        }
+        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+        let eop = scenario.eop.clone().unwrap_or_default();
+        let icrf = self.oem_icrf_state(satellite, source, minutes)?;
+        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+        let half = TimeSpan::from_nanoseconds(500_000_000);
+        let rotate = |vector: stkcraft_math::Vec3, at: Epoch| stkcraft_frames::transform(Frame::Icrf, frame, vector, at, &eop);
+        let position = rotate(icrf.position, tai)?;
+        let rotated_velocity = rotate(icrf.velocity, tai)?;
+        let before = rotate(icrf.position, tai.checked_sub(half)?)?;
+        let after = rotate(icrf.position, tai.checked_add(half)?)?;
+        Ok(ObjectState { position, velocity: rotated_velocity + (after - before), frame, parent_body: satellite.body })
+    }
+}
+
+/// Coverage of an OEM source in UTC for error messages; a formatter inside `engine::oem_state`.
+fn oem_coverage_text(source: &stkcraft_scenario::OemSource) -> String {
+    let text = |parts: stkcraft_time::EpochParts| {
+        Epoch::from_parts(parts)
+            .ok()
+            .and_then(|epoch| epoch.to_utc().ok())
+            .map(|time| time.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    };
+    format!("{} to {}", text(source.coverage_start_tai), text(source.coverage_stop_tai))
 }
 
 /// ET span of the loaded segments that describe a body: as segment target, or as the centre of a
