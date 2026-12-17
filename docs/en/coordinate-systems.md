@@ -383,4 +383,10 @@ INTERPOLATION and INTERPOLATION_DEGREE are both required; no default method is a
 - accepts 10-field data lines with accelerations, which are stored and written back but not used for interpolation;
 - refuses covariance blocks explicitly as `unsupported`.
 
+**Drawing**
+
+- An OEM satellite has no orbit period. Its 2D ground track and 3D orbit path show its whole useable coverage within the scenario span (`render::oem_track_minutes`): evenly sampled, at least 10 s apart, at most 2,001 points, both ends included, fixed while time animates.
+- Where a sample has no state (a gap between segments, an unavailable file) the line breaks; when the coverage does not overlap the scenario span nothing is drawn and a note is shown.
+- As for other satellites, the 3D path is drawn as the state at each time minus the host position at that time plus the current host position.
+
 The interpolation is checked only against closed-form polynomials and the closed-form circular two-body orbit, not against an external oracle, so its accuracy is `unverified`.

@@ -206,9 +206,53 @@ impl WorldSnapshot {
             if sat.orbit_source.spk_target().is_some() {
                 continue;
             }
-            if sat.orbit_source.oem().is_some() {
-                // A sampled ephemeris has no period; coverage-aware OEM paths are a later iteration.
-                result.notes.push(format!("{}: OEM path drawing is not available yet", sat.name));
+            if let Some(source) = sat.orbit_source.oem() {
+                // A sampled ephemeris has no period: draw its whole coverage inside the scenario span
+                // about the host's current position, one path per run between gaps without data.
+                match crate::oem_track_minutes(scenario, source) {
+                    Ok(times) => {
+                        let host_now = result.body(&sat.body.name().to_ascii_lowercase()).map(|b| b.position);
+                        let (mut runs, mut run, mut failed) = (Vec::new(), Vec::new(), 0_usize);
+                        for t in times {
+                            let point = resolved_object(objects, &sat.name, sat.body, t).ok().and_then(|state| {
+                                let then = hosts(sat.body, t).ok()?;
+                                let point = state.position - then + host_now?;
+                                (super::camera::finite(then) && super::camera::finite(point)).then_some(point)
+                            });
+                            match point {
+                                Some(point) => run.push(point),
+                                None => {
+                                    failed += 1;
+                                    if !run.is_empty() {
+                                        runs.push(std::mem::take(&mut run));
+                                    }
+                                }
+                            }
+                        }
+                        if !run.is_empty() {
+                            runs.push(run);
+                        }
+                        if runs.is_empty() {
+                            result.notes.push(format!("{}: OEM path unavailable: no state inside the coverage", sat.name));
+                        } else if failed > 0 {
+                            result.notes.push(format!("{}: OEM path has gaps without data", sat.name));
+                        }
+                        for points in runs.into_iter().filter(|run| run.len() > 1) {
+                            if result.paths.len() >= 128 {
+                                break;
+                            }
+                            result.paths.push(Path3d {
+                                points,
+                                color: sat.color,
+                                width: 1.7,
+                                host_id: Some(sat.body.name().to_ascii_lowercase()),
+                                object_id: Some(sat.name.clone()),
+                            });
+                        }
+                    }
+                    Err("no_overlap") => result.notes.push(format!("{}: OEM path outside the scenario time span", sat.name)),
+                    Err(class) => result.notes.push(format!("{}: OEM path unavailable: {class}", sat.name)),
+                }
                 continue;
             }
             if result.paths.len() >= 128 {

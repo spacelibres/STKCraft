@@ -4,6 +4,31 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.107] - 2026-12-17
+
+### Changes
+
+- Plan stage P1b/P3 (scientific exchange), fifth step of the owner-chosen CCSDS OEM ephemeris import: OEM satellites get ground tracks and 3D orbit paths. Owner decision: draw the satellite's whole OEM coverage within the scenario span, with up to about 2,000 evenly spaced samples (finer for short files), breaking the line where there is no data, drawing nothing outside the coverage, and keeping the track fixed while time animates.
+- render: new `oem_track_minutes`: the sample times are the intersection of the useable coverage and the scenario span, evenly spaced, at least 10 s apart (`MIN_OEM_TRACK_STEP_SECONDS`), at most 2,001 (`MAX_OEM_TRACK_SAMPLES`), both ends included; error classes `invalid_coverage`, `no_overlap` and `time_range`. The 2D map draws the OEM ground track at these times and breaks the line where a sample fails (instead of dropping the whole track as the period path does); dateline splitting moves into a shared `push_track_lines` (TLE and element satellites are unchanged). The 3D view draws the path at the same times, each point the state minus the host position at that time plus the current host position, one `Path3d` per run of data, still within the 128-path cap. Notes are shown for gaps, for a track with no state at all, and for coverage outside the scenario span. The 0.1.106 "not available yet" notes are gone.
+- DEBUG: `render::oem_track_minutes` records the coverage and scenario span (TAI seconds) and the sample count with the first and last minute, or the error class; no paths or names.
+- Documentation: `docs/coordinate-systems.md`, `docs/control-protocol.md` and their English mirrors describe the OEM track rules. Gap row FF3 advances further, for maintainers to update in their batch.
+
+### Migration
+
+- None. The project file format is unchanged (schema 13). Opening a scenario with OEM satellites now draws their tracks over the coverage.
+
+### Validation
+
+- 4 new render tests: sample times (361 at 10 s for one hour; clipped to the scenario start and stop; 2,001 for ten days; no overlap and reversed coverage refused by class); the trace records the sample count and error class and no path; in 2D a gap in the middle gives two lines and a note, and no state at all gives no line and a note; in 3D, with a host that moves over time, two paths whose first and last points equal the state minus the host then plus the host now, and a gaps note. The 0.1.106 2D and 3D OEM tests still pass (coverage outside the scenario span: a note and no track). `stkcraft-render` 91 unit tests pass; the engine, ui-egui and automation tests pass.
+- Mutation check (9 mutations, script outside the repository, sources identical after restore): a 2D gap does not break the line; no clipping to the scenario start; the 10 s floor removed; the sample cap off by two; the 2D gaps note dropped; the trace renamed; the 3D host composition dropped; the 3D path not split at a gap; the 3D gaps note dropped. Each failed at least one test.
+- Workspace `cargo clippy --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 955 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (20 formulas, docs in sync), the knowledge pack (version 36, up to date), WASM, 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- There is no end-to-end test from an engine OEM import to the map; track drawing is tested at the render resolver level.
+- Each OEM track evaluates up to 2,001 states every time a scene is built; UI performance with long ephemerides is unmeasured. CLI `convert --to stkcraft`, OEM export, OEM covariance, TEME and Earth-fixed OEMs, and sensors on OEM satellites are still not implemented. Accuracy is `unverified`; STK oracle measurements were not run.
+
 ## [0.1.106] - 2026-12-17
 
 ### Changes

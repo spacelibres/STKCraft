@@ -1188,6 +1188,53 @@ mod tests {
     }
 
     #[test]
+    fn oem_paths_follow_the_coverage_about_the_host_and_break_at_gaps() {
+        let mut scenario = Scenario::sample();
+        scenario.start = scenario.epoch;
+        scenario.stop = scenario.epoch.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(7200.0).unwrap()).unwrap();
+        let at =
+            |minutes: f64| scenario.epoch.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0).unwrap()).unwrap().parts().unwrap();
+        let source = stkcraft_scenario::OemSource {
+            path: "C:/data/sat.oem".into(),
+            sha256: "ab".repeat(32),
+            source_kind: stkcraft_scenario::OemSource::SOURCE_KIND.into(),
+            coverage_start_tai: at(0.0),
+            coverage_stop_tai: at(60.0),
+            segments: 2,
+        };
+        scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Oem(source);
+        let name = scenario.satellites[0].name.clone();
+        let shift = Vec3::new(10_000.0, 20_000.0, 30_000.0);
+        let options = SceneOptions::new().with_body_position("earth", shift);
+        let objects = |object: &str, frame, minutes: f64| {
+            if object == name {
+                if minutes > 20.0 && minutes < 30.0 {
+                    return Err(stkcraft_scenario::ScenarioError::InvalidValue("outside OEM coverage".into()));
+                }
+                // The host moves (see `hosts`); the satellite state includes the host's motion.
+                Ok(stkcraft_scenario::ObjectState {
+                    position: shift + Vec3::new(7000.0, minutes, minutes),
+                    velocity: Vec3::ZERO,
+                    frame,
+                    parent_body: stkcraft_ephem::BodyId::Earth,
+                })
+            } else {
+                scenario.object_state(object, frame, minutes)
+            }
+        };
+        let hosts = |body, minutes: f64| {
+            if body == stkcraft_ephem::BodyId::Earth { Ok(shift + Vec3::new(0.0, 0.0, minutes)) } else { scenario.body_origin_icrf(body, minutes) }
+        };
+        let world = WorldSnapshot::build_with_resolvers(&scenario, 0.0, &options, &objects, &hosts).unwrap();
+        let paths: Vec<_> = world.paths.iter().filter(|path| path.object_id.as_deref() == Some(name.as_str())).collect();
+        assert_eq!(paths.len(), 2, "one path before and one after the gap");
+        assert!((paths[0].points[0] - shift - Vec3::new(7000.0, 0.0, 0.0)).norm() < 1e-9, "state - host then + host now");
+        let last = *paths[1].points.last().unwrap();
+        assert!((last - shift - Vec3::new(7000.0, 60.0, 0.0)).norm() < 1e-6, "the path ends at the coverage stop");
+        assert!(world.notes.iter().any(|note| note.contains(&name) && note.contains("gaps")), "{:?}", world.notes);
+    }
+
+    #[test]
     fn oem_satellites_are_placed_but_get_a_note_instead_of_a_path() {
         let mut scenario = Scenario::sample();
         scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Oem(stkcraft_scenario::OemSource {

@@ -306,6 +306,82 @@ pub struct Line {
     pub width: f32,
 }
 
+/// Most samples in an OEM ground track or 3D path, both ends included.
+pub const MAX_OEM_TRACK_SAMPLES: usize = 2_001;
+/// Smallest spacing between OEM track samples, in seconds.
+pub const MIN_OEM_TRACK_STEP_SECONDS: f64 = 10.0;
+
+/// Sample times (minutes from the scenario epoch, TAI) for drawing an OEM satellite: its whole
+/// useable coverage clipped to the scenario span, evenly spaced, at least 10 s apart and at most
+/// `MAX_OEM_TRACK_SAMPLES` samples including both ends. The track does not move with the current
+/// time. Errors are classes: `invalid_coverage`, `no_overlap` or `time_range`.
+/// DEBUG contract `render::oem_track_minutes`: coverage and scenario span (TAI seconds) in; sample
+/// count and first and last minute out, or the error class. Names and paths are never recorded.
+pub fn oem_track_minutes(scenario: &Scenario, source: &stkcraft_scenario::OemSource) -> Result<Vec<f64>, &'static str> {
+    let result = oem_track_minutes_untraced(scenario, source);
+    stkcraft_trace::function_result("render::oem_track_minutes", || {
+        let times = result.as_ref().ok();
+        stkcraft_trace::json!({
+            "input": {"coverage_start_tai_s": source.coverage_start_tai.seconds, "coverage_stop_tai_s": source.coverage_stop_tai.seconds,
+                "scenario_start_tai_s": scenario.start.parts().ok().map(|parts| parts.seconds),
+                "scenario_stop_tai_s": scenario.stop.parts().ok().map(|parts| parts.seconds), "time_scale": "TAI"},
+            "output": {"samples": times.map(Vec::len), "first_minutes": times.and_then(|times| times.first().copied()),
+                "last_minutes": times.and_then(|times| times.last().copied())},
+            "error_class": result.as_ref().err().copied(),
+        })
+    });
+    result
+}
+
+fn oem_track_minutes_untraced(scenario: &Scenario, source: &stkcraft_scenario::OemSource) -> Result<Vec<f64>, &'static str> {
+    let (start, stop) = source.coverage().map_err(|_| "invalid_coverage")?;
+    if start >= stop {
+        return Err("invalid_coverage");
+    }
+    let from = start.max(scenario.start);
+    let to = stop.min(scenario.stop);
+    if from > to {
+        return Err("no_overlap");
+    }
+    let first = from.duration_since(scenario.epoch).map_err(|_| "time_range")?.seconds_f64() / 60.0;
+    let last = to.duration_since(scenario.epoch).map_err(|_| "time_range")?.seconds_f64() / 60.0;
+    let span_seconds = to.duration_since(from).map_err(|_| "time_range")?.seconds_f64();
+    if !(first.is_finite() && last.is_finite() && span_seconds.is_finite()) {
+        return Err("time_range");
+    }
+    if span_seconds <= 0.0 {
+        return Ok(vec![first]);
+    }
+    let most = (MAX_OEM_TRACK_SAMPLES - 1) as f64;
+    let step = (span_seconds / most).max(MIN_OEM_TRACK_STEP_SECONDS);
+    // Finite and clamped to [1, 2000], so the conversion cannot truncate or overflow.
+    let intervals = (span_seconds / step).floor().clamp(1.0, most) as usize;
+    let mut times = Vec::with_capacity(intervals + 1);
+    for index in 0..intervals {
+        times.push(first + (last - first) * index as f64 / intervals as f64);
+    }
+    times.push(last);
+    Ok(times)
+}
+
+/// Push one run of map points as lines, split where the track wraps across the map edge.
+fn push_track_lines(scene: &mut Scene, run: &[(f32, f32)], color: [u8; 3], width: f32, map_width: f32) {
+    let mut part = Vec::new();
+    for point in run {
+        if part.last().is_some_and(|previous: &(f32, f32)| (previous.0 - point.0).abs() > map_width * 0.5) {
+            if part.len() > 1 {
+                scene.lines.push(Line { points: std::mem::take(&mut part), color, width });
+            } else {
+                part.clear();
+            }
+        }
+        part.push(*point);
+    }
+    if part.len() > 1 {
+        scene.lines.push(Line { points: part, color, width });
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Point {
     pub x: f32,
@@ -1226,6 +1302,7 @@ pub fn build_map_with_options(
     for sat in &scenario.satellites {
         let selected = options.selected.as_deref() == Some(sat.name.as_str());
         let mut points = Vec::new();
+        let mut oem_runs: Vec<Vec<(f32, f32)>> = Vec::new();
         let period = sat
             .orbit_source
             .tle()
@@ -1235,9 +1312,42 @@ pub fn build_map_with_options(
         let samples = if sat.orbit_source.tle_model().is_some_and(|(propagator, _)| propagator == Propagator::Hpop) { 48 } else { 240 };
         if sat.orbit_source.spk_target().is_some() {
             scene.notes.push(format!("{}: SPK ground track unavailable", sat.name));
-        } else if sat.orbit_source.oem().is_some() {
-            // A sampled ephemeris has no period; coverage-aware OEM tracks are a later iteration.
-            scene.notes.push(format!("{}: OEM ground track drawing is not available yet", sat.name));
+        } else if let Some(source) = sat.orbit_source.oem() {
+            // A sampled ephemeris has no period: draw its whole coverage inside the scenario span and
+            // break the line wherever no state exists (gaps between OEM segments).
+            match oem_track_minutes(scenario, source) {
+                Ok(times) => {
+                    let mut run = Vec::new();
+                    let (mut failed, mut first_error) = (0_usize, None);
+                    for t in times {
+                        match map_object_position(&sat.name, t, width, height, resolver) {
+                            Ok(point) => {
+                                run.push(point);
+                                points.push(point);
+                            }
+                            Err(error) => {
+                                failed += 1;
+                                if first_error.is_none() {
+                                    first_error = Some(error.to_string());
+                                }
+                                if !run.is_empty() {
+                                    oem_runs.push(std::mem::take(&mut run));
+                                }
+                            }
+                        }
+                    }
+                    if !run.is_empty() {
+                        oem_runs.push(run);
+                    }
+                    if points.is_empty() {
+                        scene.notes.push(format!("{}: OEM ground track unavailable: {}", sat.name, first_error.unwrap_or_default()));
+                    } else if failed > 0 {
+                        scene.notes.push(format!("{}: OEM ground track has gaps without data", sat.name));
+                    }
+                }
+                Err("no_overlap") => scene.notes.push(format!("{}: OEM ground track outside the scenario time span", sat.name)),
+                Err(class) => scene.notes.push(format!("{}: OEM ground track unavailable: {class}", sat.name)),
+            }
         } else if period.is_finite() && period > 0.0 {
             for i in 0..=samples {
                 let t = minutes + period * f64::from(i) / f64::from(samples);
@@ -1255,19 +1365,13 @@ pub fn build_map_with_options(
         }
         let color = if selected { [250, 248, 236] } else { sat.color };
         let line_width = if selected { 2.6 } else { 1.4 };
-        let mut part = Vec::new();
-        for point in &points {
-            if part.last().is_some_and(|previous: &(f32, f32)| (previous.0 - point.0).abs() > map_viewport(width, height).2 * 0.5) {
-                if part.len() > 1 {
-                    scene.lines.push(Line { points: std::mem::take(&mut part), color, width: line_width });
-                } else {
-                    part.clear();
-                }
+        let map_width = map_viewport(width, height).2;
+        if sat.orbit_source.oem().is_some() {
+            for run in &oem_runs {
+                push_track_lines(&mut scene, run, color, line_width, map_width);
             }
-            part.push(*point);
-        }
-        if part.len() > 1 {
-            scene.lines.push(Line { points: part, color, width: line_width });
+        } else {
+            push_track_lines(&mut scene, &points, color, line_width, map_width);
         }
         for (index, point) in points.iter().enumerate() {
             if index % 12 == 0 {
@@ -1649,6 +1753,108 @@ mod tests {
         assert!(!scene.lines.iter().any(|line| line.color == color), "no ground track is drawn for a sampled ephemeris");
         assert!(scene.notes.iter().any(|note| note.contains(&name) && note.contains("OEM ground track")), "{:?}", scene.notes);
         assert!(scene.labels.iter().any(|label| label.text == name), "the satellite itself is still placed");
+    }
+
+    fn scenario_spanning(minutes: f64) -> Scenario {
+        let mut scenario = Scenario::sample();
+        scenario.start = scenario.epoch;
+        scenario.stop = scenario.epoch.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0).unwrap()).unwrap();
+        scenario
+    }
+
+    fn oem_window(scenario: &Scenario, start_minutes: f64, stop_minutes: f64) -> stkcraft_scenario::OemSource {
+        let at =
+            |minutes: f64| scenario.epoch.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0).unwrap()).unwrap().parts().unwrap();
+        stkcraft_scenario::OemSource {
+            path: "C:/data/sat.oem".into(),
+            sha256: "ab".repeat(32),
+            source_kind: stkcraft_scenario::OemSource::SOURCE_KIND.into(),
+            coverage_start_tai: at(start_minutes),
+            coverage_stop_tai: at(stop_minutes),
+            segments: 2,
+        }
+    }
+
+    #[test]
+    fn oem_track_minutes_cover_the_overlap_with_a_bounded_step() {
+        let scenario = scenario_spanning(120.0);
+        let times = oem_track_minutes(&scenario, &oem_window(&scenario, 0.0, 60.0)).unwrap();
+        assert_eq!(times.len(), 361, "one hour at the 10 s floor");
+        assert_eq!(times[0], 0.0);
+        assert!((times[360] - 60.0).abs() < 1e-9);
+        assert!(times.windows(2).all(|pair| (pair[1] - pair[0] - 10.0 / 60.0).abs() < 1e-9));
+        let clipped = oem_track_minutes(&scenario, &oem_window(&scenario, -30.0, 200.0)).unwrap();
+        assert_eq!(clipped.first(), Some(&0.0), "clipped to the scenario start");
+        assert!((clipped.last().unwrap() - 120.0).abs() < 1e-9, "clipped to the scenario stop");
+        let long = scenario_spanning(14_400.0);
+        let times = oem_track_minutes(&long, &oem_window(&long, 0.0, 14_400.0)).unwrap();
+        assert_eq!(times.len(), MAX_OEM_TRACK_SAMPLES);
+        assert!((times.last().unwrap() - 14_400.0).abs() < 1e-9);
+        assert_eq!(oem_track_minutes(&scenario, &oem_window(&scenario, 130.0, 150.0)), Err("no_overlap"));
+        let mut reversed = oem_window(&scenario, 10.0, 20.0);
+        std::mem::swap(&mut reversed.coverage_start_tai, &mut reversed.coverage_stop_tai);
+        assert_eq!(oem_track_minutes(&scenario, &reversed), Err("invalid_coverage"));
+    }
+
+    #[derive(Default)]
+    struct OemTraceCapture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for OemTraceCapture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn oem_track_minutes_traces_counts_and_classes_but_never_paths() {
+        let scenario = scenario_spanning(120.0);
+        let sink = std::sync::Arc::new(OemTraceCapture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        assert!(oem_track_minutes(&scenario, &oem_window(&scenario, 0.0, 60.0)).is_ok());
+        assert!(oem_track_minutes(&scenario, &oem_window(&scenario, 130.0, 150.0)).is_err());
+        drop(guard);
+        let records: Vec<_> = sink.0.lock().unwrap().iter().filter(|record| record["function"] == "render::oem_track_minutes").cloned().collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["output"]["samples"], 361);
+        assert!(records[0]["error_class"].is_null());
+        assert_eq!(records[1]["error_class"], "no_overlap");
+        assert!(records.iter().all(|record| !record.to_string().contains("sat.oem")));
+    }
+
+    #[test]
+    fn map_draws_the_oem_coverage_and_breaks_the_track_at_gaps() {
+        let mut scenario = scenario_spanning(120.0);
+        scenario.satellites.truncate(1);
+        scenario.facilities.clear();
+        scenario.targets.clear();
+        scenario.sensors.clear();
+        scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Oem(oem_window(&scenario, 0.0, 60.0));
+        let name = scenario.satellites[0].name.clone();
+        let color = scenario.satellites[0].color;
+        let resolve = |_: &str, frame, t: f64| {
+            if t > 20.0 && t < 30.0 {
+                return Err(stkcraft_scenario::ScenarioError::InvalidValue("outside OEM coverage".into()));
+            }
+            Ok(stkcraft_scenario::ObjectState {
+                position: stkcraft_frames::geodetic_to_ecef(0.0, t * 0.001, 400.0),
+                velocity: Vec3::ZERO,
+                frame,
+                parent_body: BodyId::Earth,
+            })
+        };
+        let hosts = |body, t| scenario.body_origin_icrf(body, t);
+        let scene = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new(), &resolve, &hosts);
+        assert_eq!(scene.lines.iter().filter(|line| line.color == color).count(), 2, "one line before and one after the gap");
+        assert!(scene.notes.iter().any(|note| note.contains(&name) && note.contains("gaps")), "{:?}", scene.notes);
+        assert!(scene.labels.iter().any(|label| label.text == name));
+
+        let none = |_: &str, _, _: f64| Err(stkcraft_scenario::ScenarioError::InvalidValue("OEM file unavailable".into()));
+        let scene = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new(), &none, &hosts);
+        assert!(!scene.lines.iter().any(|line| line.color == color));
+        assert!(scene.notes.iter().any(|note| note.contains(&name) && note.contains("OEM ground track unavailable")), "{:?}", scene.notes);
     }
 
     #[test]
