@@ -4,6 +4,32 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.103] - 2026-12-17
+
+### Changes
+
+- 计划阶段 P1b/P3（科学交换），用户选定的 CCSDS OEM 星历导入的第一步：新增 `formats::timecode`，按声明的时间系统读取 CCSDS 301.0-B-4 ASCII 时间码 A（`YYYY-MM-DDThh:mm:ss[.d..d][Z]`）与 B（`YYYY-DDDThh:mm:ss[.d..d][Z]`），返回精确的内部 TAI `Epoch`。此前 `formats::ccsds` 只检查历元中是否含有 `T`，任何 OEM、OPM、OMM 历元都无法放到 TAI 时间轴上。
+- 时间系统：UTC 经版本化闰秒表换算；TAI、TT、GPS 为固定时钟偏移（`ClockReading`）；TDB 使用 `stkcraft-time` 现有的单正弦模型（精度未经验证）。`TimeSystem::parse` 接受任意 ASCII 大小写的 UTC、TAI、TT、GPS、TDB；GMST、MET、MRT、SCLK、TCB、TCG、UT1 识别为合法但不支持（`unsupported_time_system`）；其他名称为 `unknown_time_system`。
+- 规则：日期与时刻必须完整；小数秒最多 9 位，更细的精度拒绝而不舍入；秒为 60 只在 UTC 中、且只在闰秒表有记录的日子接受；2027-05-20 起一律拒绝（`leap_second_after_freeze`）；1972 年前的 UTC 为 `before_utc_table`；不存在的日期与时刻各有错误类别。日历运算经 chrono。输入上限 64 个 ASCII 字节，不会 panic。
+- DEBUG：`formats::timecode::parse_ascii_time` 记录时间系统、字节长度、时间码形式（日历或年积日）与闰秒标记，输出 TAI 历元或错误类别；`formats::timecode::TimeSystem::parse` 记录长度与解析结果或错误类别。两者都不记录原文。
+- 新模块暂无调用者：OEM/OPM/OMM 解析与所有命令不变。
+
+### Migration
+
+- 无。这是 `stkcraft-formats` 新增的公开接口。
+
+### Validation
+
+- 新增 6 项 `formats` 测试：内部原点 2000-01-01T00:00:00 UTC 等于 00:00:32 TAI、00:01:04.184 TT、00:00:13 GPS，2026-01-01T00:00:00 UTC 等于 00:00:37 TAI；J2000.0 TDB 在时间 crate 的模型中对应 0 TDB 秒，误差小于 1e-6 s；日历与年积日形式表示同一时刻（含 2024-02-29 与 2016-12-31 闰秒），1 纳秒小数即 1 纳秒；2016-12-31 闰秒比 23:59:59 晚 1.5 s、比次日零时早 0.5 s，2015-06-30 23:59:60 接受，2016-06-30 23:59:60 不在表中，2027-05-19T23:59:59.999999999 比 2027-05-20 早 1 纳秒，2027-06-30 与 2030-12-31 的 23:59:60 拒绝；16 种畸形或恶意时间码与超长时间码按类别拒绝；时间系统名称按类别解析或拒绝；跟踪测试核对记录内容且不含原文。
+- 变异检查（10 项，恢复后源码无残留）：TT 按 TAI 读；GPS 按 TAI 读；TDB 从午夜而非正午起算；去掉冻结检查；UTC 之外允许秒为 60；小数位不缩放；去掉长度上限；不再识别 UT1；跟踪记录原文。以上各项均使至少一项测试失败。第十项（放宽显式 9 位检查）存活，属于等价变异：本轮加入的位数减法检查对同样的输入返回 `too_precise`。
+- `stkcraft-formats` 44 项单元测试通过；`cargo clippy -p stkcraft-formats --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows）：fmt、`clippy -D warnings`、全工作区测试 919 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（19 个公式，文档同步）、重新生成的知识包（仅版本字段变化）、WASM、54 份双语文档、22 个包的分层、资源与 changelog 检查。STK 对照测量未运行。
+
+### Limitations
+
+- 尚未接入 OEM、OPM、OMM 的历元，也没有导入 OEM 的命令；这些是后续迭代（OEM 可计算性与插值，然后是导入命令）。
+- 截断时间码、二进制 CCSDS 时间码（CUC、CDS、CCS）与时间码写出未实现。TDB 换算经 f64 秒与未经验证的单正弦模型。
+
 ## [0.1.102] - 2026-12-17
 
 ### Changes

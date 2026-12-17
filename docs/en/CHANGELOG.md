@@ -4,6 +4,32 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.103] - 2026-12-17
+
+### Changes
+
+- Plan stage P1b/P3 (scientific exchange), first step of the owner-chosen CCSDS OEM ephemeris import: new `formats::timecode` reads CCSDS 301.0-B-4 ASCII time codes A (`YYYY-MM-DDThh:mm:ss[.d..d][Z]`) and B (`YYYY-DDDThh:mm:ss[.d..d][Z]`) in a declared time system and returns the exact internal TAI `Epoch`. Until now `formats::ccsds` only checked that an epoch contained a `T`, so no OEM, OPM or OMM epoch could be placed on the TAI timeline.
+- Time systems: UTC through the versioned leap-second table; TAI, TT and GPS as fixed clock offsets (`ClockReading`); TDB through the existing `stkcraft-time` single-sine model (unverified accuracy). `TimeSystem::parse` accepts UTC, TAI, TT, GPS and TDB in any ASCII case; GMST, MET, MRT, SCLK, TCB, TCG and UT1 are recognised and refused as `unsupported_time_system`; any other name is `unknown_time_system`.
+- Rules: the full date and time of day are required; at most nine fractional-second digits, finer precision is refused rather than rounded; second 60 only in UTC and only on a leap second in the table; from 2027-05-20 on it is refused as `leap_second_after_freeze`; UTC before 1972 is `before_utc_table`; impossible dates and times of day have their own classes. Calendar arithmetic goes through chrono. Input is capped at 64 ASCII bytes and never panics.
+- DEBUG: `formats::timecode::parse_ascii_time` records the time system, byte length, code variant (calendar or day of year) and leap-second flag, and the TAI epoch or an error class; `formats::timecode::TimeSystem::parse` records the length and the parsed system or error class. Neither records the raw text.
+- Nothing calls the new module yet: OEM/OPM/OMM parsing and every command are unchanged.
+
+### Migration
+
+- None. This is new public API in `stkcraft-formats`.
+
+### Validation
+
+- 6 new `formats` tests: the internal origin is 2000-01-01T00:00:00 UTC = 00:00:32 TAI = 00:01:04.184 TT = 00:00:13 GPS, and 2026-01-01T00:00:00 UTC = 00:00:37 TAI; J2000.0 TDB maps to zero TDB seconds in the time crate's model within 1e-6 s; calendar and day-of-year codes name the same instant (including 2024-02-29 and the 2016-12-31 leap second) and one fractional nanosecond is one nanosecond; the 2016-12-31 leap second is 1.5 s after 23:59:59 and 0.5 s before the next midnight, 2015-06-30 23:59:60 is accepted, 2016-06-30 23:59:60 is not in the table, 2027-05-19T23:59:59.999999999 is one nanosecond before 2027-05-20, and 23:59:60 on 2027-06-30 and 2030-12-31 is refused; 16 malformed or hostile codes and an over-length code are refused with their classes; time-system names are parsed or refused by class; a trace test checks the records and that the raw text is absent.
+- Mutation check (10 mutations, restored with nothing left in the source): TT read as TAI; GPS read as TAI; TDB counted from midnight instead of noon; no freeze check; second 60 allowed outside UTC; fractional digits unscaled; no length cap; UT1 no longer recognised; the raw text traced. Each failed at least one test. The tenth (the explicit nine-digit guard widened) survived as an equivalent mutant: the checked digit subtraction added in this iteration refuses the same inputs as `too_precise`.
+- `stkcraft-formats` 44 unit tests pass; `cargo clippy -p stkcraft-formats --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 919 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (19 formulas, docs in sync), the regenerated knowledge pack (only its version fields changed), WASM, 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- Not yet wired into OEM, OPM or OMM epochs, and no command imports an OEM; those are the next iterations (OEM computability and interpolation, then the import command).
+- Truncated time codes, the binary CCSDS time codes (CUC, CDS, CCS) and writing time codes are not implemented. TDB conversion goes through f64 seconds and the unverified single-sine model.
+
 ## [0.1.102] - 2026-12-17
 
 ### Changes

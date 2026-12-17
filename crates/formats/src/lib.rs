@@ -6,6 +6,7 @@
 pub mod ccsds;
 pub mod ndm_xml;
 pub mod stk_sc;
+pub mod timecode;
 
 use thiserror::Error;
 
