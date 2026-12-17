@@ -579,7 +579,7 @@ mod background_spk_tests {
     use sha2::Digest;
     use std::sync::mpsc;
 
-    const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+    const HASH: &str = "2989b5bc64ad91b37a7fe6759c0690b316d06d927ffb17717cd3560d2360385b";
 
     #[test]
     fn screenshot_rejects_mixed_scale_notice_before_writing() {
@@ -640,13 +640,13 @@ mod background_spk_tests {
         let path = dir.join("verified.kernel");
         let mut bytes = vec![0u8; 9216];
         bytes[..8].copy_from_slice(b"DAF/SPK ");
-        for (offset, value) in [(8, 2i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1041)] {
+        for (offset, value) in [(8, 2i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1040)] {
             bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
         for (offset, value) in [(1024, 0.0f64), (1032, 0.0), (1040, 1.0), (1048, -60.0), (1056, 60.0)] {
             bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
         }
-        for (index, value) in [0.0f64, 1.0, 2.0, -60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0, 60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0].iter().enumerate() {
+        for (index, value) in [7000.0f64, 0.0, 0.0, 0.0, 7.5, 0.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0, -60.0, 60.0, 1.0, 2.0].iter().enumerate() {
             let offset = 8192 + index * 8;
             bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
         }
@@ -861,20 +861,22 @@ mod screenshot_reply_tests {
         let summary = 1048;
         f64_at(&mut bytes, summary, -ET_SPAN);
         f64_at(&mut bytes, summary + 8, ET_SPAN);
-        for (offset, value) in [(16, target), (20, center), (24, 1), (28, 9), (32, 1025), (36, 1041)] {
+        for (offset, value) in [(16, target), (20, center), (24, 1), (28, 9), (32, 1025), (36, 1040)] {
             i32_at(&mut bytes, summary + offset, value);
         }
         let data = 8192;
-        f64_at(&mut bytes, data, 0.0);
-        f64_at(&mut bytes, data + 8, 1.0);
-        f64_at(&mut bytes, data + 16, 2.0);
-        let mut word = data + 24;
+        let mut word = data;
         for time in [-ET_SPAN, ET_SPAN] {
             let at = |axis: usize| position[axis] + velocity[axis] * time;
-            for value in [time, at(0), at(1), at(2), velocity[0], velocity[1], velocity[2]] {
+            for value in [at(0), at(1), at(2), velocity[0], velocity[1], velocity[2]] {
                 f64_at(&mut bytes, word, value);
                 word += 8;
             }
+        }
+        // NAIF type 9 layout after the states: the epochs, the degree (1) and N (2).
+        for value in [-ET_SPAN, ET_SPAN, 1.0, 2.0] {
+            f64_at(&mut bytes, word, value);
+            word += 8;
         }
         bytes
     }

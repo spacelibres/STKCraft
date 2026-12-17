@@ -47,10 +47,10 @@ fn spk() -> Vec<u8> {
     f64_at(&mut bytes, 1040, 1.0);
     f64_at(&mut bytes, 1048, -60.0);
     f64_at(&mut bytes, 1056, 60.0);
-    for (offset, value) in [(1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1041)] {
+    for (offset, value) in [(1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1040)] {
         i32_at(&mut bytes, offset, value);
     }
-    for (index, value) in [0.0, 1.0, 2.0, -60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0, 60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0].into_iter().enumerate() {
+    for (index, value) in [7000.0, 0.0, 0.0, 0.0, 7.5, 0.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0, -60.0, 60.0, 1.0, 2.0].into_iter().enumerate() {
         f64_at(&mut bytes, 8192 + 8 * index, value);
     }
     bytes
@@ -100,7 +100,7 @@ fn explicitly_verified_spk_rejects_in_place_data_changes() {
     assert!((state["x"].as_f64().unwrap() - 6950.0).abs() < 1.0);
     let original_size = fs::metadata(&path).unwrap().len();
     let mut file = OpenOptions::new().write(true).open(&path).unwrap();
-    file.seek(SeekFrom::Start(8192 + 4 * 8)).unwrap();
+    file.seek(SeekFrom::Start(8192)).unwrap();
     file.write_all(&7100.0_f64.to_le_bytes()).unwrap();
     file.flush().unwrap();
     assert_eq!(fs::metadata(&path).unwrap().len(), original_size);

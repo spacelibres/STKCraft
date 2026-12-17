@@ -304,3 +304,28 @@ polar-motion matrices used the active helpers directly, so each was applied in t
 MOD/TOD/ITRF differed by about twice the precession angle (about 0.67 degrees in 2026). The bias now matches the
 published IERS rb matrix within 1e-14, bias with precession matches the ERFA pmat06 test matrix within 5e-8,
 nutation matches its closed form, and polar motion places the CIP at (xp, -yp, 1) in the ITRS.
+
+## SPK types 9 and 13
+
+`ephem::spice` reads these two unequal-step state segments in the layout of the NAIF SPK Required Reading. A segment holds, in order:
+
+1. N six-component states (km, km/s);
+2. N epochs (TDB seconds past J2000);
+3. a directory of every 100th epoch, floor((N - 1) / 100) entries;
+4. the degree (type 9) or the window size minus one (type 13);
+5. N.
+
+The segment must hold exactly 7N + floor((N - 1) / 100) + 2 words, and the epochs must be finite and strictly increasing; otherwise it is refused (`Malformed`). A request outside the first and last epochs is `OutOfRange` and is never extrapolated.
+
+Both types use control word + 1 consecutive states, chosen by `mathlib::num::centred_window`:
+
+- with an even count, the request lies between the two middle states;
+- with an odd count, the window is centred on the nearest state, taking the earlier one on a tie;
+- near either end of the segment, the window keeps its size and includes the first or last state.
+
+- **Type 9** interpolates all six components with Lagrange polynomials (`num.interp.lagrange`), so velocity comes from the stored velocities.
+- **Type 13** fits each position component and its velocity with a Hermite polynomial (`num.interp.hermite`) and takes the velocity as the derivative of that polynomial.
+
+This reader accepts at most 64 type 9 points and a type 13 window of at most 32. These are STKCraft's hostile-input bounds, not NAIF limits.
+
+Before 0.1.104 the reader used an invented layout (the first three words read as mid/radius/n, then 7-word records), so real type 9/13 kernels were refused or misread; files written in that old layout are now refused. The interpolation is checked only against closed-form polynomials and independent calculations, not against an owner-run CSPICE comparison, so its accuracy is `unverified`.

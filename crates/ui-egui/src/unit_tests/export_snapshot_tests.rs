@@ -314,20 +314,22 @@ fn spk_edge(target: i32, center: i32, position: [f64; 3], velocity: [f64; 3]) ->
     let summary = 1048;
     f64_at(&mut bytes, summary, -SPAN);
     f64_at(&mut bytes, summary + 8, SPAN);
-    for (offset, value) in [(16, target), (20, center), (24, 1), (28, 9), (32, 1025), (36, 1041)] {
+    for (offset, value) in [(16, target), (20, center), (24, 1), (28, 9), (32, 1025), (36, 1040)] {
         i32_at(&mut bytes, summary + offset, value);
     }
     let data = 8192;
-    f64_at(&mut bytes, data, 0.0);
-    f64_at(&mut bytes, data + 8, 1.0);
-    f64_at(&mut bytes, data + 16, 2.0);
-    let mut word = data + 24;
+    let mut word = data;
     for time in [-SPAN, SPAN] {
         let at = |axis: usize| position[axis] + velocity[axis] * time;
-        for value in [time, at(0), at(1), at(2), velocity[0], velocity[1], velocity[2]] {
+        for value in [at(0), at(1), at(2), velocity[0], velocity[1], velocity[2]] {
             f64_at(&mut bytes, word, value);
             word += 8;
         }
+    }
+    // NAIF type 9 layout after the states: the epochs, the degree (1) and N (2).
+    for value in [-SPAN, SPAN, 1.0, 2.0] {
+        f64_at(&mut bytes, word, value);
+        word += 8;
     }
     bytes
 }

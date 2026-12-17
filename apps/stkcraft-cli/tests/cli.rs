@@ -480,18 +480,20 @@ fn synthetic_spk() -> Vec<u8> {
     push_i32(&mut bytes, summary + 24, 1);
     push_i32(&mut bytes, summary + 28, 9);
     push_i32(&mut bytes, summary + 32, 1025);
-    push_i32(&mut bytes, summary + 36, 1041);
+    push_i32(&mut bytes, summary + 36, 1040);
     let data = 8192;
-    push_f64(&mut bytes, data, 0.0);
-    push_f64(&mut bytes, data + 8, 1.0);
-    push_f64(&mut bytes, data + 16, 2.0);
     let states = [(-60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0), (60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0)];
-    let mut word = data + 24;
-    for (time, x, y, z, vx, vy, vz) in states {
-        for value in [time, x, y, z, vx, vy, vz] {
+    let mut word = data;
+    for (_, x, y, z, vx, vy, vz) in states {
+        for value in [x, y, z, vx, vy, vz] {
             push_f64(&mut bytes, word, value);
             word += 8;
         }
+    }
+    // NAIF type 9 layout after the states: the epochs, the degree (1) and N (2).
+    for value in states.map(|state| state.0).into_iter().chain([1.0, 2.0]) {
+        push_f64(&mut bytes, word, value);
+        word += 8;
     }
     bytes
 }
@@ -501,8 +503,8 @@ fn naif_kernel(name: &str) -> Option<PathBuf> {
 }
 
 // Hashes are for this test's synthetic byte fixtures, not an assertion of external provenance.
-const SYNTHETIC_SPK_SHA256: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
-const SECOND_SPK_SHA256: &str = "1255100c6eb60360cbf9e9da52aab7e2a1b7883162b874be1f421d0004a6a938";
+const SYNTHETIC_SPK_SHA256: &str = "2989b5bc64ad91b37a7fe6759c0690b316d06d927ffb17717cd3560d2360385b";
+const SECOND_SPK_SHA256: &str = "991d637479e6dd7c6868ca7c0386e015db8ad619d04e2417bce89debeb3ee9fd";
 
 fn spk_load_spec(path: &std::path::Path, hash: &str) -> String {
     format!("spk:{hash}:{}", path.display())
@@ -516,8 +518,8 @@ fn kernel_load_specs_preserve_mixed_order_and_spk_priority() {
     let second = root.join("a-last.bsp");
     let pck = root.join("params.tpc");
     let mut second_bytes = synthetic_spk();
-    push_f64(&mut second_bytes, 8224, 8000.0);
-    push_f64(&mut second_bytes, 8280, 7900.0);
+    push_f64(&mut second_bytes, 8192, 8000.0);
+    push_f64(&mut second_bytes, 8192 + 6 * 8, 7900.0);
     std::fs::write(&first, synthetic_spk()).unwrap();
     std::fs::write(&second, second_bytes).unwrap();
     std::fs::write(&pck, "KPL/PCK\n\\begindata\nBODY499_GM = 42828.0\n").unwrap();

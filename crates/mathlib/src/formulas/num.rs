@@ -1,8 +1,161 @@
-//! Numerical methods: integration and root finding.
+//! Numerical methods: integration, root finding and interpolation.
 
 use crate::registry::{Domain, FormulaSpec, Source, SourceKind};
+use stkcraft_trace::json;
 
 use super::public_spec;
+
+/// Largest number of interpolation nodes accepted (counting each Hermite node twice). This is a
+/// hostile-input bound of this crate, not a limit from any published format.
+pub const MAX_INTERPOLATION_POINTS: usize = 64;
+
+fn strictly_increasing_finite(times: &[f64]) -> bool {
+    times.iter().all(|time| time.is_finite()) && times.windows(2).all(|pair| matches!(pair, [a, b] if a < b))
+}
+
+/// Start index of the `count` consecutive nodes used to interpolate at `t`, chosen as for NAIF SPK
+/// types 8, 9, 12 and 13 (SPK Required Reading): an even count puts `t` between the two middle
+/// nodes, an odd count centres the window on the node nearest `t` (the earlier one on a tie), and
+/// near either end the window keeps its size and includes the first or last node. `times` must be
+/// finite and strictly increasing and contain `t`. Traced as `mathlib::num::centred_window`.
+pub fn centred_window(times: &[f64], count: usize, t: f64) -> Option<usize> {
+    let result = centred_window_untraced(times, count, t);
+    stkcraft_trace::function_result("mathlib::num::centred_window", || {
+        json!({
+            "input": {"nodes": times.len(), "count": count, "t": t, "first": times.first(), "last": times.last()},
+            "output": {"start": result.as_ref().ok()},
+            "error_class": result.as_ref().err(),
+        })
+    });
+    result.ok()
+}
+
+fn centred_window_untraced(times: &[f64], count: usize, t: f64) -> Result<usize, &'static str> {
+    let n = times.len();
+    if count == 0 || count > n {
+        return Err("bad_count");
+    }
+    if !strictly_increasing_finite(times) {
+        return Err("bad_times");
+    }
+    let (Some(first), Some(last)) = (times.first(), times.last()) else {
+        return Err("bad_count");
+    };
+    if !t.is_finite() || t < *first || t > *last {
+        return Err("outside_nodes");
+    }
+    // Last node at or before t, kept below the final node so that a bracketing pair exists.
+    let lower = times.partition_point(|time| *time <= t).saturating_sub(1).min(n.saturating_sub(2));
+    let half = i64::try_from(count / 2).map_err(|_| "bad_count")?;
+    let lower_i = i64::try_from(lower).map_err(|_| "bad_count")?;
+    let start = if count % 2 == 0 {
+        lower_i + 1 - half
+    } else {
+        let nearest = match (times.get(lower), times.get(lower + 1)) {
+            (Some(below), Some(above)) if above - t < t - below => lower_i + 1,
+            _ => lower_i,
+        };
+        nearest - half
+    };
+    let latest = i64::try_from(n - count).map_err(|_| "bad_count")?;
+    usize::try_from(start.clamp(0, latest)).map_err(|_| "bad_count")
+}
+
+/// Lagrange interpolation at `t` through the nodes (`times`, `values`): the unique polynomial of
+/// degree `times.len() - 1` through them. Times must be finite and strictly increasing; at most
+/// `MAX_INTERPOLATION_POINTS` nodes. Traced as `mathlib::num::lagrange`.
+pub fn lagrange(times: &[f64], values: &[f64], t: f64) -> Option<f64> {
+    let result = lagrange_untraced(times, values, t);
+    stkcraft_trace::function_result("mathlib::num::lagrange", || {
+        json!({
+            "input": {"nodes": times.len(), "t": t, "first": times.first(), "last": times.last()},
+            "output": {"value": result.as_ref().ok()},
+            "error_class": result.as_ref().err(),
+        })
+    });
+    result.ok()
+}
+
+fn lagrange_untraced(times: &[f64], values: &[f64], t: f64) -> Result<f64, &'static str> {
+    if times.is_empty() || times.len() != values.len() {
+        return Err("bad_count");
+    }
+    if times.len() > MAX_INTERPOLATION_POINTS {
+        return Err("too_many_nodes");
+    }
+    if !strictly_increasing_finite(times) {
+        return Err("bad_times");
+    }
+    if !t.is_finite() || values.iter().any(|value| !value.is_finite()) {
+        return Err("non_finite");
+    }
+    let mut sum = 0.0;
+    for (i, (ti, value)) in times.iter().zip(values).enumerate() {
+        let weight = times.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, tj)| (t - tj) / (ti - tj)).product::<f64>();
+        sum += value * weight;
+    }
+    if sum.is_finite() { Ok(sum) } else { Err("non_finite_result") }
+}
+
+/// Hermite interpolation at `t` through nodes with values and first derivatives: the unique
+/// polynomial of degree `2 * times.len() - 1` matching both, built from divided differences on
+/// doubled nodes. Returns the value and its derivative at `t`. Times must be finite and strictly
+/// increasing; at most `MAX_INTERPOLATION_POINTS / 2` nodes. Traced as
+/// `mathlib::num::hermite_with_derivative`.
+pub fn hermite_with_derivative(times: &[f64], values: &[f64], derivatives: &[f64], t: f64) -> Option<(f64, f64)> {
+    let result = hermite_untraced(times, values, derivatives, t);
+    stkcraft_trace::function_result("mathlib::num::hermite_with_derivative", || {
+        json!({
+            "input": {"nodes": times.len(), "t": t, "first": times.first(), "last": times.last()},
+            "output": result.as_ref().ok().map(|(value, derivative)| json!({"value": value, "derivative": derivative})),
+            "error_class": result.as_ref().err(),
+        })
+    });
+    result.ok()
+}
+
+fn hermite_untraced(times: &[f64], values: &[f64], derivatives: &[f64], t: f64) -> Result<(f64, f64), &'static str> {
+    let k = times.len();
+    if k == 0 || values.len() != k || derivatives.len() != k {
+        return Err("bad_count");
+    }
+    if k > MAX_INTERPOLATION_POINTS / 2 {
+        return Err("too_many_nodes");
+    }
+    if !strictly_increasing_finite(times) {
+        return Err("bad_times");
+    }
+    if !t.is_finite() || values.iter().chain(derivatives).any(|value| !value.is_finite()) {
+        return Err("non_finite");
+    }
+    let nodes: Vec<f64> = times.iter().flat_map(|time| [*time, *time]).collect();
+    let mut coefficients: Vec<f64> = values.iter().flat_map(|value| [*value, *value]).collect();
+    let m = nodes.len();
+    for level in 1..m {
+        for j in (level..m).rev() {
+            let (Some(&current), Some(&previous), Some(&upper), Some(&lower)) =
+                (coefficients.get(j), coefficients.get(j - 1), nodes.get(j), nodes.get(j - level))
+            else {
+                return Err("bad_count");
+            };
+            // A doubled node's first divided difference is the supplied derivative.
+            let next = if level == 1 && j % 2 == 1 { *derivatives.get(j / 2).ok_or("bad_count")? } else { (current - previous) / (upper - lower) };
+            if let Some(slot) = coefficients.get_mut(j) {
+                *slot = next;
+            }
+        }
+    }
+    let mut value = *coefficients.last().ok_or("bad_count")?;
+    let mut derivative = 0.0;
+    for index in (0..m - 1).rev() {
+        let (Some(&node), Some(&coefficient)) = (nodes.get(index), coefficients.get(index)) else {
+            return Err("bad_count");
+        };
+        derivative = derivative * (t - node) + value;
+        value = value * (t - node) + coefficient;
+    }
+    if value.is_finite() && derivative.is_finite() { Ok((value, derivative)) } else { Err("non_finite_result") }
+}
 
 /// One classical fourth-order Runge-Kutta step for a first-order ODE y' = f(t, y).
 ///
@@ -132,18 +285,13 @@ where
 
 /// Cubic Hermite interpolation between two states with position and velocity (or value/slope).
 ///
-/// The fraction s is in [0, 1] and h is the interval length.
+/// The fraction s is in [0, 1] and h is the interval length. This is the two-node case of
+/// [`hermite_with_derivative`], which it calls.
 pub fn hermite(p0: f64, m0: f64, p1: f64, m1: f64, h: f64, s: f64) -> Option<f64> {
     if ![p0, m0, p1, m1, h, s].iter().all(|value| value.is_finite()) || h <= 0.0 || !(0.0..=1.0).contains(&s) {
         return None;
     }
-    let s2 = s * s;
-    let s3 = s2 * s;
-    let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
-    let h10 = s3 - 2.0 * s2 + s;
-    let h01 = -2.0 * s3 + 3.0 * s2;
-    let h11 = s3 - s2;
-    Some(h00 * p0 + h10 * h * m0 + h01 * p1 + h11 * h * m1)
+    hermite_with_derivative(&[0.0, h], &[p0, p1], &[m0, m1], s * h).map(|(value, _)| value)
 }
 
 /// Numerical-method entries (public).
@@ -179,17 +327,31 @@ pub fn specs() -> Vec<FormulaSpec> {
         ),
         public_spec(
             "num.interp.hermite",
-            "Cubic Hermite interpolation with continuous position and velocity",
+            "Hermite interpolation through values and first derivatives (divided differences on doubled nodes)",
             Domain::Num,
-            "p(t) = h_{00}(s)p_0 + h_{10}(s)h\\,m_0 + h_{01}(s)p_1 + h_{11}(s)h\\,m_1",
-            Source::new(SourceKind::Paper, "Fritsch & Carlson 1980, SIAM J. Numer. Anal. 17(2):238-246").with_doi("10.1137/0717021"),
-            &["p0", "m0", "p1", "m1", "h", "s"],
-            &[("p0", "state"), ("m0", "state/s"), ("p1", "state"), ("m1", "state/s"), ("h", "s")],
-            &[("p", "state")],
+            "H_{2k-1}(t) = \\sum_{j=0}^{2k-1} f[z_0,\\dots,z_j] \\prod_{i<j} (t - z_i),\\quad z_{2i} = z_{2i+1} = t_i,\\ f[z_{2i}, z_{2i+1}] = f'(t_i)",
+            Source::new(SourceKind::Book, "Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4"),
+            &["t_i", "f_i", "f_prime_i", "z", "H"],
+            &[("t_i", "s"), ("f_i", "state"), ("f_prime_i", "state/s"), ("t", "s")],
+            &[("H", "state"), ("dH/dt", "state/s")],
             "formulas::num",
-            "hermite",
-            &["crate:stkcraft-ephem", "crate:stkcraft-report"],
+            "hermite_with_derivative",
+            &["crate:stkcraft-ephem", "command:kernel.state"],
             "num.interp.hermite.property",
+        ),
+        public_spec(
+            "num.interp.lagrange",
+            "Lagrange interpolation through a centred window of nodes",
+            Domain::Num,
+            "L(t) = \\sum_{i} f_i \\prod_{j \\ne i} \\frac{t - t_j}{t_i - t_j}",
+            Source::new(SourceKind::Book, "Burden & Faires 2011, Numerical Analysis (9th ed.), §3.1"),
+            &["t_i", "f_i", "L"],
+            &[("t_i", "s"), ("f_i", "state"), ("t", "s")],
+            &[("L", "state")],
+            "formulas::num",
+            "lagrange",
+            &["crate:stkcraft-ephem", "command:kernel.state"],
+            "num.interp.lagrange.property",
         ),
     ]
 }
@@ -217,5 +379,131 @@ mod tests {
         assert_eq!(hermite(0.0, 1.0, 1.0, 1.0, 1.0, 0.0), Some(0.0));
         assert_eq!(hermite(0.0, 1.0, 1.0, 1.0, 1.0, 1.0), Some(1.0));
         assert!((hermite(0.0, 1.0, 1.0, 1.0, 1.0, 0.5).expect("midpoint") - 0.5).abs() < 1e-12);
+        // The cubic Hermite basis on [2, 5] for x^4: closed form h00..h11.
+        let (t0, t1, t) = (2.0_f64, 5.0_f64, 3.2_f64);
+        let (h, s) = (t1 - t0, (t - t0) / (t1 - t0));
+        let expected = (2.0 * s.powi(3) - 3.0 * s * s + 1.0) * t0.powi(4)
+            + (s.powi(3) - 2.0 * s * s + s) * h * 4.0 * t0.powi(3)
+            + (-2.0 * s.powi(3) + 3.0 * s * s) * t1.powi(4)
+            + (s.powi(3) - s * s) * h * 4.0 * t1.powi(3);
+        let actual = hermite(t0.powi(4), 4.0 * t0.powi(3), t1.powi(4), 4.0 * t1.powi(3), h, s).expect("cubic");
+        assert!((actual - expected).abs() < 1e-11 * expected.abs(), "{actual} vs {expected}");
+    }
+
+    const UNEVEN: [f64; 6] = [0.0, 11.0, 24.0, 39.0, 56.0, 75.0];
+
+    #[test]
+    fn lagrange_reproduces_polynomials_up_to_its_degree_on_uneven_nodes() {
+        let cubic = |t: f64| 3.0 - 2.0 * t + 0.5 * t * t - 1.0e-3 * t.powi(3);
+        let times = &UNEVEN[1..5];
+        let values: Vec<f64> = times.iter().map(|t| cubic(*t)).collect();
+        for t in [11.0, 17.5, 30.0, 56.0] {
+            let value = lagrange(times, &values, t).expect("value");
+            assert!((value - cubic(t)).abs() < 1e-10 * cubic(t).abs().max(1.0), "{t}: {value}");
+        }
+        // A quartic is not reproduced by four nodes; the error at 30 is the nodal product times 1e-4.
+        let quartic_values: Vec<f64> = times.iter().map(|t| 1.0e-4 * t.powi(4)).collect();
+        let nodal: f64 = times.iter().map(|ti| 30.0 - ti).product();
+        let error = 1.0e-4 * 30.0_f64.powi(4) - lagrange(times, &quartic_values, 30.0).expect("value");
+        assert!((error - 1.0e-4 * nodal).abs() < 1e-9, "{error} vs {}", 1.0e-4 * nodal);
+    }
+
+    #[test]
+    fn hermite_with_derivative_reproduces_a_quintic_and_its_derivative() {
+        let p = |t: f64| 1.0 + 0.5 * t - 2.0e-3 * t.powi(2) + 3.0e-5 * t.powi(3) - 1.0e-7 * t.powi(4) + 2.0e-10 * t.powi(5);
+        let dp = |t: f64| 0.5 - 4.0e-3 * t + 9.0e-5 * t.powi(2) - 4.0e-7 * t.powi(3) + 1.0e-9 * t.powi(4);
+        let times = &UNEVEN[2..5];
+        let values: Vec<f64> = times.iter().map(|t| p(*t)).collect();
+        let rates: Vec<f64> = times.iter().map(|t| dp(*t)).collect();
+        for t in [24.0, 30.0, 47.5, 56.0] {
+            let (value, derivative) = hermite_with_derivative(times, &values, &rates, t).expect("value");
+            assert!((value - p(t)).abs() < 1e-11 * p(t).abs().max(1.0), "{t}: {value}");
+            assert!((derivative - dp(t)).abs() < 1e-11, "{t}: {derivative}");
+        }
+    }
+
+    #[test]
+    fn centred_window_follows_the_even_odd_and_end_rules() {
+        // Even counts bracket t with the middle pair.
+        assert_eq!(centred_window(&UNEVEN, 2, 30.0), Some(2));
+        assert_eq!(centred_window(&UNEVEN, 4, 30.0), Some(1));
+        // Odd counts centre on the nearest node (39 is nearer to 35 than 24 is; ties take the earlier).
+        assert_eq!(centred_window(&UNEVEN, 3, 35.0), Some(2));
+        assert_eq!(centred_window(&UNEVEN, 3, 25.0), Some(1));
+        assert_eq!(centred_window(&UNEVEN, 3, 31.5), Some(1));
+        assert_eq!(centred_window(&UNEVEN, 1, 70.0), Some(5));
+        // At the ends the window shifts inward and keeps its size.
+        assert_eq!(centred_window(&UNEVEN, 3, 0.0), Some(0));
+        assert_eq!(centred_window(&UNEVEN, 4, 2.0), Some(0));
+        assert_eq!(centred_window(&UNEVEN, 4, 75.0), Some(2));
+        assert_eq!(centred_window(&UNEVEN, 6, 40.0), Some(0));
+        assert_eq!(centred_window(&[5.0], 1, 5.0), Some(0));
+    }
+
+    #[test]
+    fn interpolation_rejects_hostile_input() {
+        assert!(centred_window(&UNEVEN, 0, 30.0).is_none());
+        assert!(centred_window(&UNEVEN, 7, 30.0).is_none());
+        assert!(centred_window(&UNEVEN, 2, -1.0).is_none());
+        assert!(centred_window(&UNEVEN, 2, f64::NAN).is_none());
+        assert!(centred_window(&[0.0, 2.0, 1.0], 2, 0.5).is_none());
+        assert!(centred_window(&[0.0, 0.0], 2, 0.0).is_none());
+        assert!(centred_window(&[], 1, 0.0).is_none());
+        assert!(lagrange(&[0.0, 1.0], &[1.0], 0.5).is_none());
+        assert!(lagrange(&[1.0, 0.0], &[1.0, 2.0], 0.5).is_none());
+        assert!(lagrange(&[0.0, 1.0], &[1.0, f64::INFINITY], 0.5).is_none());
+        let many: Vec<f64> = (0..=MAX_INTERPOLATION_POINTS).map(|i| i as f64).collect();
+        assert!(lagrange(&many, &many, 1.5).is_none());
+        assert!(hermite_with_derivative(&many[..33], &many[..33], &many[..33], 1.5).is_none());
+        assert!(hermite_with_derivative(&[0.0, 1.0], &[0.0, 1.0], &[1.0], 0.5).is_none());
+        assert!(hermite_with_derivative(&[0.0, 0.0], &[0.0, 1.0], &[1.0, 1.0], 0.5).is_none());
+        assert!(hermite_with_derivative(&[], &[], &[], 0.5).is_none());
+    }
+
+    mod traces {
+        use super::*;
+        use std::sync::{Arc, Mutex};
+        use stkcraft_trace::{Sink, Value};
+
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<Value>>);
+
+        impl Sink for Capture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _event: &'static str, fields: Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+
+        fn traces(function: &str, run: impl FnOnce()) -> Vec<Value> {
+            let sink = Arc::new(Capture::default());
+            let guard = stkcraft_trace::install(sink.clone());
+            run();
+            drop(guard);
+            sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+        }
+
+        #[test]
+        fn interpolation_traces_counts_span_and_result_or_class() {
+            let window = traces("mathlib::num::centred_window", || {
+                centred_window(&UNEVEN, 3, 35.0).unwrap();
+                assert!(centred_window(&UNEVEN, 3, 99.0).is_none());
+            });
+            assert_eq!(window[0]["input"]["nodes"], 6);
+            assert_eq!(window[0]["output"]["start"], 2);
+            assert_eq!(window[1]["error_class"], "outside_nodes");
+            let lag = traces("mathlib::num::lagrange", || {
+                lagrange(&[0.0, 1.0], &[0.0, 2.0], 0.5).unwrap();
+            });
+            assert_eq!(lag[0]["output"]["value"], 1.0);
+            assert_eq!(lag[0]["input"]["last"], 1.0);
+            let her = traces("mathlib::num::hermite_with_derivative", || {
+                assert!(hermite_with_derivative(&[1.0, 0.0], &[0.0, 0.0], &[0.0, 0.0], 0.5).is_none());
+            });
+            assert_eq!(her[0]["error_class"], "bad_times");
+            assert!(her[0]["output"].is_null());
+        }
     }
 }

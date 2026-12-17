@@ -4,6 +4,34 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.104] - 2026-12-17
+
+### Changes
+
+- 计划阶段 P1b/P3（科学交换），为 OEM 星历导入做准备时发现并修正的产品缺陷：`ephem::spice` 原先按一种自造布局读取 SPK type 9/13（开头三个字当作 mid/radius/n，每条记录 7 个数，type 9 固定 5 点 Lagrange，type 13 只用两点 Hermite），真实内核会被拒绝或读错。现在按 NAIF SPK Required Reading 的布局读取：N 个状态、N 个历元、每 100 个历元的目录、阶数或窗口大小减 1、N。段总字数必须为 7N + ⌊(N−1)/100⌋ + 2，历元必须有限且严格递增；请求时刻在首末历元之外返回 `OutOfRange`，不外推。
+- 共享插值移入 mathlib（`stkcraft-ephem` 新增对 `stkcraft-mathlib` 的依赖，两者同属 L0）：`num::centred_window` 按 NAIF 规则选窗口（偶数点包夹请求时刻，奇数点以最近节点为中心、距离相等取较早节点，两端平移且窗口大小不变）；`num::lagrange` 为任意阶 Lagrange 插值；`num::hermite_with_derivative` 以重节点差商同时给出 Hermite 值与导数，原两点 `hermite` 改为调用它。点数上限 `MAX_INTERPOLATION_POINTS = 64`，Hermite 最多 32 个节点。登记表：`num.interp.hermite` 指向新实现（Burden & Faires 2011 §3.4，used_by `crate:stkcraft-ephem` 与 `command:kernel.state`），新增 `num.interp.lagrange`（Burden & Faires 2011 §3.1），公式总数 19 → 20。
+- type 9 对六个分量各做 Lagrange 插值；type 13 对每个位置分量用位置与速度做 Hermite 插值，速度取导数。读取器上限为 type 9 最多 64 点、type 13 窗口最多 32，这是 STKCraft 对恶意输入的上限，不是 NAIF 限制。
+- DEBUG：`mathlib::num::centred_window`、`mathlib::num::lagrange`、`mathlib::num::hermite_with_derivative` 记录点数与请求时刻，输出窗口起点或结果，或错误类别（`bad_count`、`bad_times`、`outside_nodes`、`too_many_nodes`、`non_finite`、`non_finite_result`）；`ephem::spice::evaluate_states` 记录数据类型、目标、中心、TDB 秒、段字数，输出状态、窗口大小与起点，或错误类别（`out_of_range`、`malformed`、`other`）。
+- 测试用的合成 type 9 内核夹具改写为 NAIF 布局（N = 2、阶数 1，16 个字），涉及 engine、automation、ui-egui 与 CLI 测试；文件中的偏移与固定的 SHA-256 随之更新，期望值不变。
+- 文档：`docs/coordinate-systems.md` 与英文版新增“SPK type 9 与 13”一节；`docs/mathlib.md` 目录与英文版同步到 20 个公式。
+
+### Migration
+
+- 按 0.1.104 之前的自造布局写出的 type 9/13 文件现在会被拒绝；按 NAIF 布局写出的真实内核现在可以读取。仓库中的合成测试夹具已改写，其固定哈希随之改变（例如 `a3f1fc47…` → `2989b5bc…`，`1255100c…` → `991d6374…`）。项目文件格式不变。
+
+### Validation
+
+- 新增 mathlib 测试：三次 Hermite 闭式结果；Lagrange 重现多项式并符合节点乘积误差；五次 Hermite 及其导数；窗口规则；恶意输入；跟踪记录。`stkcraft-mathlib` 53 项单元测试与目录、门禁测试通过（文档同步）。
+- 新增 ephem 测试：type 9 在不等间隔历元上重现三次多项式；窗口居中且在两端平移；type 13 在窗口内同时使用位置与速度；N = 250 的段带历元目录可原位读取；畸形段按类别拒绝；跟踪记录类型、窗口与错误类别。其中 5 项在旧读取器上失败，修正后通过。`stkcraft-ephem` 68 项通过、8 项忽略。
+- 变异检查（11 项，恢复后源码无残留）：奇偶规则互换；两端不平移；取较远节点；Lagrange 符号；Hermite 导数节点；N 与控制字互换；忽略目录；type 13 速度单独插值；不返回 `OutOfRange`；跟踪名称改动（补上 ephem 跟踪测试后被捕获），均使至少一项测试失败。“不检查历元顺序”存活，属于等价变异：mathlib `centred_window` 对同样的输入返回 `bad_times`。
+- 工作区 `cargo clippy --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows）：fmt、`clippy -D warnings`、全工作区测试 928 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（20 个公式，文档同步）、重新生成的知识包（版本 35）、54 份双语文档、22 个包的分层、资源与 changelog 检查。STK 对照测量未运行。
+
+### Limitations
+
+- 插值结果只与多项式闭式结果和独立计算核对过，尚未与 CSPICE 做 owner-run 对照，精度标为 `unverified`。
+- OEM 仍未接入：OEM 可计算性与插值、导入命令是后续迭代。
+
 ## [0.1.103] - 2026-12-17
 
 ### Changes

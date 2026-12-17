@@ -150,20 +150,22 @@ fn spk_bytes_spanning(edge: &Edge, start_et: f64, stop_et: f64) -> Vec<u8> {
     f64_at(&mut bytes, summary, start_et);
     f64_at(&mut bytes, summary + 8, stop_et);
     // Frame 1 is J2000; type 9 is Lagrange interpolation over the two records below.
-    for (offset, value) in [(16, edge.target), (20, edge.center), (24, 1), (28, 9), (32, 1025), (36, 1041)] {
+    for (offset, value) in [(16, edge.target), (20, edge.center), (24, 1), (28, 9), (32, 1025), (36, 1040)] {
         i32_at(&mut bytes, summary + offset, value);
     }
     let data = 8192;
-    f64_at(&mut bytes, data, 0.0);
-    f64_at(&mut bytes, data + 8, 1.0);
-    f64_at(&mut bytes, data + 16, 2.0);
-    let mut word = data + 24;
+    let mut word = data;
     for time in [-ET_SPAN, ET_SPAN] {
         let position = edge_position(edge, time);
-        for value in [time, position[0], position[1], position[2], edge.velocity[0], edge.velocity[1], edge.velocity[2]] {
+        for value in [position[0], position[1], position[2], edge.velocity[0], edge.velocity[1], edge.velocity[2]] {
             f64_at(&mut bytes, word, value);
             word += 8;
         }
+    }
+    // NAIF type 9 layout after the states: the epochs, the degree (1) and N (2).
+    for value in [-ET_SPAN, ET_SPAN, 1.0, 2.0] {
+        f64_at(&mut bytes, word, value);
+        word += 8;
     }
     bytes
 }

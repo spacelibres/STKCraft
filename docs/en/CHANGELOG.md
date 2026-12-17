@@ -4,6 +4,34 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.104] - 2026-12-17
+
+### Changes
+
+- Plan stage P1b/P3 (scientific exchange): a product defect found while preparing the OEM ephemeris import is fixed. `ephem::spice` read SPK types 9 and 13 in an invented layout (the first three words as mid/radius/n, 7-word records, a fixed 5-point Lagrange for type 9 and a two-point Hermite for type 13), so real kernels were refused or misread. It now reads the layout of the NAIF SPK Required Reading: N states, N epochs, a directory of every 100th epoch, the degree or the window size minus one, then N. A segment must hold exactly 7N + floor((N - 1) / 100) + 2 words with finite, strictly increasing epochs; a request outside the first and last epochs is `OutOfRange` and is never extrapolated.
+- Shared interpolation moves into mathlib (`stkcraft-ephem` now depends on `stkcraft-mathlib`; both are L0): `num::centred_window` chooses the window by the NAIF rule (an even count brackets the request, an odd count centres on the nearest node and takes the earlier one on a tie, and the window shifts at the ends without changing size); `num::lagrange` interpolates at any degree; `num::hermite_with_derivative` gives the Hermite value and derivative from divided differences on doubled nodes, and the two-point `hermite` now calls it. The point cap is `MAX_INTERPOLATION_POINTS = 64`, with at most 32 Hermite nodes. Registry: `num.interp.hermite` points to the new implementation (Burden & Faires 2011 §3.4, used_by `crate:stkcraft-ephem` and `command:kernel.state`), and `num.interp.lagrange` is new (Burden & Faires 2011 §3.1); 19 → 20 formulas.
+- Type 9 interpolates all six components with Lagrange; type 13 fits each position component and its velocity with Hermite and takes the velocity as the derivative. This reader accepts at most 64 type 9 points and a type 13 window of at most 32. These are STKCraft's hostile-input bounds, not NAIF limits.
+- DEBUG: `mathlib::num::centred_window`, `mathlib::num::lagrange` and `mathlib::num::hermite_with_derivative` record the point count and request time, and the window start or result, or an error class (`bad_count`, `bad_times`, `outside_nodes`, `too_many_nodes`, `non_finite`, `non_finite_result`); `ephem::spice::evaluate_states` records the data type, target, center, TDB seconds and segment words, and the state, window size and start, or an error class (`out_of_range`, `malformed`, `other`).
+- The synthetic type 9 kernel fixtures in the tests are rewritten to the NAIF layout (N = 2, degree 1, 16 words) in the engine, automation, ui-egui and CLI tests; file offsets and pinned SHA-256 values change with them, and the expected values do not.
+- Documentation: a new "SPK types 9 and 13" section in `docs/coordinate-systems.md` and its English mirror; the `docs/mathlib.md` catalog and its mirror list 20 formulas.
+
+### Migration
+
+- Type 9/13 files written in the invented pre-0.1.104 layout are now refused; real kernels in the NAIF layout are now read. The synthetic fixtures in the repository are rewritten and their pinned hashes change (for example `a3f1fc47…` → `2989b5bc…` and `1255100c…` → `991d6374…`). The project file format is unchanged.
+
+### Validation
+
+- New mathlib tests: the cubic Hermite closed form; Lagrange reproduces polynomials and matches the nodal-product error; a quintic Hermite and its derivative; the window rules; hostile input; traces. `stkcraft-mathlib` 53 unit tests and the catalog and gate tests pass (docs in sync).
+- New ephem tests: type 9 reproduces a cubic on unequal epochs; the window is centred and shifted at the ends; type 13 uses positions and velocities in its window; an N = 250 segment with an epoch directory is read in place; malformed segments are refused by class; a trace test checks the type, window and error class. Five of them failed on the old reader and pass now. `stkcraft-ephem` 68 passed, 8 ignored.
+- Mutation check (11 mutations, restored with nothing left in the source): even and odd rules swapped; no shift at the ends; the farther node taken; Lagrange sign; Hermite derivative nodes; N and the control word swapped; directory ignored; type 13 velocity interpolated separately; no `OutOfRange`; the trace renamed (caught once the ephem trace test was added). Each failed at least one test. "Epoch order unchecked" survived as an equivalent mutant: mathlib `centred_window` refuses the same inputs as `bad_times`.
+- Workspace `cargo clippy --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 928 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (20 formulas, docs in sync), the regenerated knowledge pack (version 35), 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- The interpolation is checked only against closed-form polynomials and independent calculations, not against an owner-run CSPICE comparison, so its accuracy is `unverified`.
+- OEM is not wired yet: OEM computability and interpolation, then the import command, are the next iterations.
+
 ## [0.1.103] - 2026-12-17
 
 ### Changes

@@ -8,7 +8,7 @@ Apache-2.0, reusable and publishable) and the **formal layer `stkcraft-formal`**
 product). `stkcraft-mathlib` registers every algorithm used in mission analysis as an auditable `FormulaSpec`
 recording the algorithm's source, assumptions, units, implementation path, test vectors and use sites; core
 identities additionally get a `lean` proof reference and a `proofStatus` from the formal layer. V0.1.0 mathlib is
-**M13 (65–105 agent-hours)** and the formal layer is **M17 (60–100 agent-hours)**; 19 formulas are currently
+**M13 (65–105 agent-hours)** and the formal layer is **M17 (60–100 agent-hours)**; 20 formulas are currently
 implemented and marked `public`; the catalogue blocks are generated from the registry, and every accuracy and
 performance number remains `target` or `estimated` — none is `measured`.
 
@@ -89,7 +89,7 @@ Hence three hard rules:
 | Formal layer (Lean 4/mathlib4) | M17 60–100 agent-hours; 10–15 core identities | estimated |
 | Public formulas | Numerical methods, time, coordinates and reference frames, orbital mechanics, access geometry, sensor geometry and statistics, seven domains each registered and tested; counts follow the M13 plan | target |
 | Rule formulas (planned) | Cover later-version formulas such as FOM; spec registered only, not claimed usable | target |
-| Current implementation | 19 formulas are `public` (pure Rust implementations); the formal layer remains planned | measured |
+| Current implementation | 20 formulas are `public` (pure Rust implementations); the formal layer remains planned | measured |
 
 ## Repository layout and artefacts
 
@@ -176,7 +176,7 @@ how to fill the fields, and `status` becomes `public` once V0.1.0 implements it 
 
 ## Formula catalogue (by domain)
 
-The catalogue blocks below fix the format and acceptance basis; **all 19 entries are currently `public`**;
+The catalogue blocks below fix the format and acceptance basis; **all 20 entries are currently `public`**;
 implementations and tests are in `crates/mathlib/src/formulas/`, and sources and test vectors are in the registry.
 The blocks are generated from the registry; hand-written text only explains grouping and selection rationale.
 
@@ -191,7 +191,8 @@ verification method. That is not "no source"; see [Provenance rules](#provenance
 | id | name | source | used_by | status | proof |
 |---|---|---|---|---|---|
 | num.integrate.rk4 | Classical fourth-order Runge-Kutta step | Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1 | crate:stkcraft-astro, command:propagate.compute | public | unproved |
-| num.interp.hermite | Cubic Hermite interpolation with continuous position and velocity | Fritsch & Carlson 1980, SIAM J. Numer. Anal. 17(2):238-246 DOI 10.1137/0717021 | crate:stkcraft-ephem, crate:stkcraft-report | public | unproved |
+| num.interp.hermite | Hermite interpolation through values and first derivatives (divided differences on doubled nodes) | Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4 | crate:stkcraft-ephem, command:kernel.state | public | unproved |
+| num.interp.lagrange | Lagrange interpolation through a centred window of nodes | Burden & Faires 2011, Numerical Analysis (9th ed.), §3.1 | crate:stkcraft-ephem, command:kernel.state | public | unproved |
 | num.root.brent | Brent root finder with bisection fallback | Brent 1973, Algorithms for Minimization without Derivatives, ch. 4 | crate:stkcraft-access, command:access.compute | public | unproved |
 
 ### Time

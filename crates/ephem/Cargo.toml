@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 stkcraft-math.workspace = true
 stkcraft-frames.workspace = true
+stkcraft-mathlib.workspace = true
 stkcraft-time.workspace = true
 stkcraft-trace.workspace = true
 thiserror.workspace = true

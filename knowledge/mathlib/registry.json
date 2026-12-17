@@ -50,10 +50,17 @@
   },
   {
     "id": "num.interp.hermite",
-    "name": "Cubic Hermite interpolation with continuous position and velocity",
+    "name": "Hermite interpolation through values and first derivatives (divided differences on doubled nodes)",
     "domain": "num",
     "status": "public",
-    "source": "Fritsch & Carlson 1980, SIAM J. Numer. Anal. 17(2):238-246"
+    "source": "Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4"
+  },
+  {
+    "id": "num.interp.lagrange",
+    "name": "Lagrange interpolation through a centred window of nodes",
+    "domain": "num",
+    "status": "public",
+    "source": "Burden & Faires 2011, Numerical Analysis (9th ed.), §3.1"
   },
   {
     "id": "num.root.brent",

@@ -512,18 +512,20 @@ fn synthetic_spk() -> Vec<u8> {
     push_i32(&mut bytes, summary + 24, 1);
     push_i32(&mut bytes, summary + 28, 9);
     push_i32(&mut bytes, summary + 32, 1025);
-    push_i32(&mut bytes, summary + 36, 1041);
+    push_i32(&mut bytes, summary + 36, 1040);
     let data = 8192;
-    push_f64(&mut bytes, data, 0.0);
-    push_f64(&mut bytes, data + 8, 1.0);
-    push_f64(&mut bytes, data + 16, 2.0);
     let states = [(-60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0), (60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0)];
-    let mut word = data + 24;
-    for (time, x, y, z, vx, vy, vz) in states {
-        for value in [time, x, y, z, vx, vy, vz] {
+    let mut word = data;
+    for (_, x, y, z, vx, vy, vz) in states {
+        for value in [x, y, z, vx, vy, vz] {
             push_f64(&mut bytes, word, value);
             word += 8;
         }
+    }
+    // NAIF type 9 layout after the states: the epochs, the degree (1) and N (2).
+    for value in states.map(|state| state.0).into_iter().chain([1.0, 2.0]) {
+        push_f64(&mut bytes, word, value);
+        word += 8;
     }
     bytes
 }
@@ -1106,8 +1108,8 @@ fn managed_install_never_overrides_an_existing_manual_spk() {
     let managed = dir.join("z-managed.bsp");
     let first = synthetic_spk();
     let mut second = first.clone();
-    push_f64(&mut second, 8192 + 24 + 8, 8000.0);
-    push_f64(&mut second, 8192 + 24 + 7 * 8 + 8, 7900.0);
+    push_f64(&mut second, 8192, 8000.0);
+    push_f64(&mut second, 8192 + 6 * 8, 7900.0);
     std::fs::write(&manual, &first).unwrap();
     std::fs::write(&managed, &second).unwrap();
     let mut engine = Engine::new();

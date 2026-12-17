@@ -153,18 +153,20 @@ fn synthetic_spk_earth_ssb() -> Vec<u8> {
     push_i32(&mut bytes, summary + 24, 1);
     push_i32(&mut bytes, summary + 28, 9);
     push_i32(&mut bytes, summary + 32, 1025);
-    push_i32(&mut bytes, summary + 36, 1041);
+    push_i32(&mut bytes, summary + 36, 1040);
     let data = 8192;
-    push_f64(&mut bytes, data, 0.0);
-    push_f64(&mut bytes, data + 8, 1.0);
-    push_f64(&mut bytes, data + 16, 2.0);
     let states = [(-1.0e9, 1.5e8, 0.0, 0.0, 0.0, 29.78, 0.0), (1.0e9, 1.5e8, 0.0, 0.0, 0.0, 29.78, 0.0)];
-    let mut word = data + 24;
-    for (time, x, y, z, vx, vy, vz) in states {
-        for value in [time, x, y, z, vx, vy, vz] {
+    let mut word = data;
+    for (_, x, y, z, vx, vy, vz) in states {
+        for value in [x, y, z, vx, vy, vz] {
             push_f64(&mut bytes, word, value);
             word += 8;
         }
+    }
+    // NAIF type 9 layout after the states: the epochs, the degree (1) and N (2).
+    for value in states.map(|state| state.0).into_iter().chain([1.0, 2.0]) {
+        push_f64(&mut bytes, word, value);
+        word += 8;
     }
     bytes
 }
@@ -187,18 +189,20 @@ pub(crate) fn synthetic_spk_edge(target: i32, center: i32, x: f64, y: f64, z: f6
     push_i32(&mut bytes, summary + 24, 1);
     push_i32(&mut bytes, summary + 28, 9);
     push_i32(&mut bytes, summary + 32, 1025);
-    push_i32(&mut bytes, summary + 36, 1041);
+    push_i32(&mut bytes, summary + 36, 1040);
     let data = 8192;
-    push_f64(&mut bytes, data, 0.0);
-    push_f64(&mut bytes, data + 8, 1.0);
-    push_f64(&mut bytes, data + 16, 2.0);
     let states = [(-1.0e9, x, y, z, 0.0, 0.0, 0.0), (1.0e9, x, y, z, 0.0, 0.0, 0.0)];
-    let mut word = data + 24;
-    for (time, px, py, pz, vx, vy, vz) in states {
-        for value in [time, px, py, pz, vx, vy, vz] {
+    let mut word = data;
+    for (_, px, py, pz, vx, vy, vz) in states {
+        for value in [px, py, pz, vx, vy, vz] {
             push_f64(&mut bytes, word, value);
             word += 8;
         }
+    }
+    // NAIF type 9 layout after the states: the epochs, the degree (1) and N (2).
+    for value in states.map(|state| state.0).into_iter().chain([1.0, 2.0]) {
+        push_f64(&mut bytes, word, value);
+        word += 8;
     }
     bytes
 }
@@ -256,8 +260,8 @@ fn spk_is_shared_by_object_state_orbit_report_and_access() {
     let moving_path = std::env::temp_dir().join(format!("stkcraft-moving-service-{}.bsp", std::process::id()));
     let mut moving = synthetic_spk_edge(-44, 399, 7000.0, 0.0, 0.0);
     push_f64(&mut moving, 1048, et - 0.1);
-    push_f64(&mut moving, 8192 + 24 + 5 * 8, 7.0);
-    push_f64(&mut moving, 8192 + 24 + 7 * 8 + 5 * 8, 7.0);
+    push_f64(&mut moving, 8192 + 4 * 8, 7.0);
+    push_f64(&mut moving, 8192 + 10 * 8, 7.0);
     std::fs::write(&moving_path, moving).unwrap();
     engine.execute("kernel.load", &fixture_kernel_params((moving_path).as_ref())).unwrap();
     engine.require_scenario_mut().unwrap().satellites.first_mut().unwrap().orbit_source = OrbitSource::Spk(-44);
@@ -441,7 +445,7 @@ fn element_state_rejects_unverified_or_modified_host_spk() {
     assert!(engine.mission_state(&name, Frame::Icrf, 0.0).unwrap_err().to_string().contains("coordinate-scale-aware"));
     assert!(engine.element_host_state(BodyId::Mars, Epoch::from_tai_seconds_f64(epoch).unwrap()).is_ok());
     let mut changed = spk_bytes;
-    changed[8192 + 24] ^= 1;
+    changed[8192 + 12 * 8] ^= 1;
     std::fs::write(&spk_path, changed).unwrap();
     assert!(engine.mission_state(&name, Frame::Icrf, 0.0).is_err());
     assert!(engine.element_host_state(BodyId::Mars, Epoch::from_tai_seconds_f64(epoch).unwrap()).is_err());
@@ -598,7 +602,7 @@ fn invalid_host_kernel_state_is_not_replaced_by_analytic_data() {
     engine.execute("object.create.facility", &json!({"name":"MARS-BASE", "body":"mars", "latDeg":0.0, "lonDeg":0.0, "heightKm":0.0})).unwrap();
     let path = std::env::temp_dir().join(format!("stkcraft-mars-invalid-host-{}.bsp", std::process::id()));
     let mut bytes = synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0);
-    push_f64(&mut bytes, 8192 + 24 + 8, f64::NAN);
+    push_f64(&mut bytes, 8192, f64::NAN);
     std::fs::write(&path, bytes).unwrap();
     engine.execute("kernel.load", &fixture_kernel_params((path).as_ref())).unwrap();
     assert!(engine.mission_state("MARS-BASE", Frame::Icrf, 0.0).is_err());
@@ -963,10 +967,10 @@ fn spacecraft_spk_state_uses_one_kernel_graph_and_shared_tdb_epoch() {
     let et = engine.spice_et(tai).unwrap();
     let mut probe = synthetic_spk_edge(-42, 499, 0.0, 20.0, 30.0);
     // Linear x(t)=ET and vx=1 makes a mistaken TAI-as-ET query observable.
-    push_f64(&mut probe, 8192 + 24 + 8, -1.0e9);
-    push_f64(&mut probe, 8192 + 24 + 4 * 8, 1.0);
-    push_f64(&mut probe, 8192 + 24 + 7 * 8 + 8, 1.0e9);
-    push_f64(&mut probe, 8192 + 24 + 7 * 8 + 4 * 8, 1.0);
+    push_f64(&mut probe, 8192, -1.0e9);
+    push_f64(&mut probe, 8192 + 3 * 8, 1.0);
+    push_f64(&mut probe, 8192 + 6 * 8, 1.0e9);
+    push_f64(&mut probe, 8192 + 9 * 8, 1.0);
     let local = std::env::temp_dir().join(format!("stkcraft-probe-local-{}.bsp", std::process::id()));
     let host = std::env::temp_dir().join(format!("stkcraft-probe-host-{}.bsp", std::process::id()));
     std::fs::write(&local, probe).unwrap();
@@ -1026,8 +1030,8 @@ fn scene_trajectory_keeps_epoch_and_coverage_gaps() {
     let mut bytes = synthetic_spk_edge(301, 399, 384_400.0, 0.0, 0.0);
     push_f64(&mut bytes, 1048, et - 100.0);
     push_f64(&mut bytes, 1056, et + 100.0);
-    push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
-    push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
+    push_f64(&mut bytes, 8192 + 4 * 8, 1.0);
+    push_f64(&mut bytes, 8192 + 10 * 8, 1.0);
     std::fs::write(&path, bytes).unwrap();
     engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
     let tracks = engine.scene_body_trajectories("earth").unwrap();
@@ -1052,8 +1056,8 @@ fn scene_trajectory_uses_latest_covering_kernel() {
     for (name, radius) in [("early.bsp", 384_400.0), ("late.bsp", 400_000.0)] {
         let path = dir.join(name);
         let mut bytes = synthetic_spk_edge(301, 399, radius, 0.0, 0.0);
-        push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
-        push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
+        push_f64(&mut bytes, 8192 + 4 * 8, 1.0);
+        push_f64(&mut bytes, 8192 + 10 * 8, 1.0);
         std::fs::write(&path, bytes).unwrap();
         engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
         if name == "early.bsp" {
@@ -1086,8 +1090,8 @@ fn scene_trajectory_never_bridges_narrow_coverage_gaps() {
         let mut bytes = synthetic_spk_edge(301, 399, 384_400.0, 0.0, 0.0);
         push_f64(&mut bytes, 1048, start);
         push_f64(&mut bytes, 1056, stop);
-        push_f64(&mut bytes, 8192 + 24 + 5 * 8, 1.0);
-        push_f64(&mut bytes, 8192 + 24 + 56 + 5 * 8, 1.0);
+        push_f64(&mut bytes, 8192 + 4 * 8, 1.0);
+        push_f64(&mut bytes, 8192 + 10 * 8, 1.0);
         std::fs::write(&path, bytes).unwrap();
         engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
     }

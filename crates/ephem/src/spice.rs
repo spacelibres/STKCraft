@@ -816,25 +816,7 @@ impl Spk {
         let words = |index: usize| reader.read_word(begin + index as i32);
         let state = match segment.data_type {
             2 | 3 => self.evaluate_chebyshev(segment, et, 0.0, 0, 0, words, begin, end),
-            9 | 13 => {
-                let mid = words(0)?;
-                let radius = words(1)?;
-                let n = words(2)?;
-                if !radius.is_finite() || radius <= 0.0 || !n.is_finite() || n <= 0.0 || n.fract() != 0.0 {
-                    return Err(SpiceError::Malformed("invalid SPK record header"));
-                }
-                let n = n as usize;
-                if n > MAX_TABLE_ENTRIES {
-                    return Err(SpiceError::Malformed("SPK record count is too large"));
-                }
-                let remaining = count - 3;
-                if remaining % n != 0 {
-                    return Err(SpiceError::Malformed("SPK record sizes do not divide evenly"));
-                }
-                let record_len = remaining / n;
-                let _ = mid;
-                self.evaluate_states(segment, et, n, record_len, words)
-            }
+            9 | 13 => evaluate_states(segment, et, count, words),
             _ => Err(SpiceError::Unsupported("unsupported SPK data type")),
         }?;
         j2000_to_icrf(state, et)
@@ -928,85 +910,108 @@ impl Spk {
         };
         Ok(SpkState { position_km: Vec3::new(px, py, pz), velocity_km_s: Vec3::new(vx, vy, vz), frame: segment.frame })
     }
+}
 
-    fn evaluate_states(
-        &self,
-        segment: &SpkSegment,
-        et: f64,
-        n: usize,
-        record_len: usize,
-        words: impl Fn(usize) -> Result<f64, SpiceError>,
-    ) -> Result<SpkState, SpiceError> {
-        if record_len != 7 {
-            return Err(SpiceError::Unsupported("state-record types 9/13 must use 7 doubles per record"));
-        }
-        let mut states = Vec::with_capacity(n);
-        for index in 0..n {
-            let base = 3 + index * record_len;
-            states.push((
-                words(base)?,
-                Vec3::new(words(base + 1)?, words(base + 2)?, words(base + 3)?),
-                Vec3::new(words(base + 4)?, words(base + 5)?, words(base + 6)?),
-            ));
-        }
-        if states.is_empty() {
-            return Err(SpiceError::Malformed("empty state table"));
-        }
-        if segment.data_type == 13 {
-            if states.len() == 1 {
-                return Ok(SpkState { position_km: states[0].1, velocity_km_s: states[0].2, frame: segment.frame });
-            }
-            for pair in states.windows(2) {
-                let (t0, p0, v0) = pair[0];
-                let (t1, p1, v1) = pair[1];
-                if et >= t0 && et <= t1 {
-                    let dt = t1 - t0;
-                    if dt <= 0.0 {
-                        return Err(SpiceError::Malformed("non-increasing state times"));
-                    }
-                    let s = (et - t0) / dt;
-                    let s2 = s * s;
-                    let s3 = s2 * s;
-                    let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
-                    let h10 = s3 - 2.0 * s2 + s;
-                    let h01 = -2.0 * s3 + 3.0 * s2;
-                    let h11 = s3 - s2;
-                    let position = p0.scale(h00) + v0.scale(h10 * dt) + p1.scale(h01) + v1.scale(h11 * dt);
-                    let h00d = 6.0 * s2 - 6.0 * s;
-                    let h10d = 3.0 * s2 - 4.0 * s + 1.0;
-                    let h01d = -6.0 * s2 + 6.0 * s;
-                    let h11d = 3.0 * s2 - 2.0 * s;
-                    let velocity = p0.scale(h00d / dt) + v0.scale(h10d) + p1.scale(h01d / dt) + v1.scale(h11d);
-                    return Ok(SpkState { position_km: position, velocity_km_s: velocity, frame: segment.frame });
-                }
-            }
-            return Err(SpiceError::OutOfRange);
-        }
-        if et < states[0].0 || et > states[states.len() - 1].0 {
-            return Err(SpiceError::OutOfRange);
-        }
-        let start = states.iter().position(|(t, _, _)| *t >= et).unwrap_or(states.len() - 1);
-        let first = start.saturating_sub(2);
-        let last = (start + 3).min(states.len());
-        let selected = &states[first..last];
-        let mut position = Vec3::new(0.0, 0.0, 0.0);
-        let mut velocity = Vec3::new(0.0, 0.0, 0.0);
-        for (index, (time, p, v)) in selected.iter().enumerate() {
-            let mut weight = 1.0;
-            for (other_index, (other_time, _, _)) in selected.iter().enumerate() {
-                if other_index != index {
-                    let denominator = *time - *other_time;
-                    if denominator.abs() < 1e-12 {
-                        return Err(SpiceError::Malformed("duplicate state time"));
-                    }
-                    weight *= (et - *other_time) / denominator;
-                }
-            }
-            position = position + p.scale(weight);
-            velocity = velocity + v.scale(weight);
-        }
-        Ok(SpkState { position_km: position, velocity_km_s: velocity, frame: segment.frame })
+/// Largest type 9 interpolation window (degree + 1) and type 13 window this reader accepts. These
+/// are hostile-input bounds of STKCraft (the mathlib interpolation caps), not NAIF limits.
+const MAX_TYPE9_POINTS: usize = stkcraft_mathlib::formulas::num::MAX_INTERPOLATION_POINTS;
+const MAX_TYPE13_WINDOW: usize = stkcraft_mathlib::formulas::num::MAX_INTERPOLATION_POINTS / 2;
+
+/// SPK types 9 (Lagrange) and 13 (Hermite), unequal time steps, laid out as in the NAIF SPK Required
+/// Reading: N states of six words (km, km/s), then N epochs (TDB seconds past J2000), then
+/// floor((N - 1) / 100) directory epochs, then the degree (type 9) or the window size minus one
+/// (type 13), then N. Both control words give a window of `control + 1` states, centred on `et` by
+/// `mathlib::num::centred_window`. Type 9 interpolates all six components with Lagrange polynomials;
+/// type 13 fits each position component and its velocity with a Hermite polynomial and takes the
+/// velocity as its derivative. Traced as `ephem::spice::evaluate_states` (type, target, center, ET,
+/// N, window size and start, or an error class).
+fn evaluate_states(segment: &SpkSegment, et: f64, count: usize, words: impl Fn(usize) -> Result<f64, SpiceError>) -> Result<SpkState, SpiceError> {
+    let result = evaluate_states_untraced(segment, et, count, &words);
+    stkcraft_trace::function_result("ephem::spice::evaluate_states", || {
+        stkcraft_trace::json!({
+            "input": {"data_type": segment.data_type, "target": segment.target, "center": segment.center, "et_tdb": et, "words": count},
+            "output": result.as_ref().ok().map(|(_, n, window, start)| stkcraft_trace::json!({"states": n, "window": window, "start": start})),
+            "error_class": result.as_ref().err().map(|error| match error {
+                SpiceError::OutOfRange => "out_of_range",
+                SpiceError::Malformed(_) => "malformed",
+                _ => "other",
+            }),
+        })
+    });
+    result.map(|(state, _, _, _)| state)
+}
+
+fn evaluate_states_untraced(
+    segment: &SpkSegment,
+    et: f64,
+    count: usize,
+    words: &impl Fn(usize) -> Result<f64, SpiceError>,
+) -> Result<(SpkState, usize, usize, usize), SpiceError> {
+    use stkcraft_mathlib::formulas::num::{centred_window, hermite_with_derivative, lagrange};
+    let n_word = words(count.checked_sub(1).ok_or(SpiceError::Malformed("SPK state segment is too short"))?)?;
+    let control = words(count.checked_sub(2).ok_or(SpiceError::Malformed("SPK state segment is too short"))?)?;
+    if !n_word.is_finite() || n_word < 1.0 || n_word.fract() != 0.0 || n_word > MAX_TABLE_ENTRIES as f64 {
+        return Err(SpiceError::Malformed("invalid SPK state count"));
     }
+    let n = n_word as usize;
+    if !control.is_finite() || control < 1.0 || control.fract() != 0.0 || control > MAX_TYPE9_POINTS as f64 {
+        return Err(SpiceError::Malformed("invalid SPK degree or window size"));
+    }
+    let window = control as usize + 1;
+    let limit = if segment.data_type == 13 { MAX_TYPE13_WINDOW } else { MAX_TYPE9_POINTS };
+    if window > limit {
+        return Err(SpiceError::Malformed("SPK interpolation window exceeds this reader's limit"));
+    }
+    if window > n {
+        return Err(SpiceError::Malformed("SPK segment has fewer states than its interpolation window"));
+    }
+    let directory = (n - 1) / 100;
+    let expected = n.checked_mul(7).and_then(|words| words.checked_add(directory + 2));
+    if expected != Some(count) {
+        return Err(SpiceError::Malformed("SPK state segment size does not match N"));
+    }
+    let epoch_base = 6 * n;
+    let mut epochs = Vec::with_capacity(n);
+    for index in 0..n {
+        let epoch = words(epoch_base + index)?;
+        if !epoch.is_finite() || epochs.last().is_some_and(|previous| epoch <= *previous) {
+            return Err(SpiceError::Malformed("SPK epochs are not finite and strictly increasing"));
+        }
+        epochs.push(epoch);
+    }
+    let (Some(first), Some(last)) = (epochs.first(), epochs.last()) else {
+        return Err(SpiceError::Malformed("empty state table"));
+    };
+    if !et.is_finite() || et < *first || et > *last {
+        return Err(SpiceError::OutOfRange);
+    }
+    let start = centred_window(&epochs, window, et).ok_or(SpiceError::Malformed("SPK interpolation window"))?;
+    let times = epochs.get(start..start + window).ok_or(SpiceError::Malformed("SPK interpolation window"))?;
+    let mut components = [[0.0_f64; MAX_TYPE9_POINTS]; 6];
+    for offset in 0..window {
+        for (component, column) in components.iter_mut().enumerate() {
+            let value = words(6 * (start + offset) + component)?;
+            if let Some(slot) = column.get_mut(offset) {
+                *slot = value;
+            }
+        }
+    }
+    let column = |component: usize| components.get(component).and_then(|values| values.get(..window)).unwrap_or(&[]);
+    let failed = || SpiceError::Malformed("SPK interpolation failed");
+    let mut out = [0.0_f64; 6];
+    if segment.data_type == 13 {
+        for axis in 0..3 {
+            let (position, velocity) = hermite_with_derivative(times, column(axis), column(axis + 3), et).ok_or_else(failed)?;
+            out[axis] = position;
+            out[axis + 3] = velocity;
+        }
+    } else {
+        for (component, slot) in out.iter_mut().enumerate() {
+            *slot = lagrange(times, column(component), et).ok_or_else(failed)?;
+        }
+    }
+    let state = SpkState { position_km: Vec3::new(out[0], out[1], out[2]), velocity_km_s: Vec3::new(out[3], out[4], out[5]), frame: segment.frame };
+    Ok((state, n, window, start))
 }
 
 fn chebyshev(words: &impl Fn(usize) -> Result<f64, SpiceError>, offset: usize, count: usize, tau: f64) -> Result<f64, SpiceError> {
@@ -2651,23 +2656,217 @@ mod tests {
         assert_eq!(state.velocity_km_s, j2000_to_icrf(Vec3::new(2.0, 3.0, 4.0)));
     }
 
-    fn state_table() -> Vec<f64> {
-        vec![0.0, 1000.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    /// SPK types 9 and 13 as laid out in the NAIF SPK Required Reading: N six-component states,
+    /// then the N epochs, then every 100th epoch as a directory, then the polynomial degree (type 9)
+    /// or the window size minus one (type 13), then N.
+    fn naif_state_segment(epochs: &[f64], states: &[[f64; 6]], control: f64) -> Vec<f64> {
+        let mut data: Vec<f64> = states.iter().flatten().copied().collect();
+        data.extend_from_slice(epochs);
+        let n = epochs.len();
+        data.extend((1..=(n - 1) / 100).map(|k| epochs[k * 100 - 1]));
+        data.push(control);
+        data.push(n as f64);
+        data
+    }
+
+    /// Unevenly spaced epochs t_i = 10 i + i^2 (0, 11, 24, 39, ...).
+    fn uneven_epochs(count: usize) -> Vec<f64> {
+        (0..count)
+            .map(|i| {
+                let i = i as f64;
+                10.0 * i + i * i
+            })
+            .collect()
+    }
+
+    /// One segment for target 10 around center 0 covering exactly the epochs.
+    fn state_spk(data_type: i32, epochs: &[f64], states: &[[f64; 6]], control: f64) -> Spk {
+        let start = epochs[0];
+        let stop = epochs[epochs.len() - 1];
+        Spk::parse(build_spk(data_type, &naif_state_segment(epochs, states, control), start, stop)).unwrap()
+    }
+
+    fn assert_state(spk: &Spk, et: f64, expected: [f64; 6], tolerance: f64) {
+        let state = spk.state_at(10, 0, et).unwrap();
+        let position = j2000_to_icrf(Vec3::new(expected[0], expected[1], expected[2]));
+        let velocity = j2000_to_icrf(Vec3::new(expected[3], expected[4], expected[5]));
+        assert!((state.position_km - position).norm() <= tolerance * position.norm().max(1.0), "et {et}: {:?} vs {position:?}", state.position_km);
+        assert!(
+            (state.velocity_km_s - velocity).norm() <= tolerance * velocity.norm().max(1.0),
+            "et {et}: {:?} vs {velocity:?}",
+            state.velocity_km_s
+        );
+    }
+
+    /// Independent Lagrange evaluation through the given (t, value) nodes.
+    fn lagrange_through(nodes: &[(f64, f64)], t: f64) -> f64 {
+        nodes
+            .iter()
+            .enumerate()
+            .map(|(i, (ti, value))| {
+                value * nodes.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (tj, _))| (t - tj) / (ti - tj)).product::<f64>()
+            })
+            .sum()
     }
 
     #[test]
-    fn type9_lagrange_interpolates() {
-        let spk = Spk::parse(build_spk(9, &state_table(), 0.0, 10.0)).unwrap();
-        let state = spk.state_at(10, 0, 5.0).unwrap();
-        assert!((state.position_km.x - 5.0).abs() < 1e-12);
+    fn type9_lagrange_reproduces_a_cubic_on_uneven_epochs() {
+        // Degree 3 Lagrange through 4 states reproduces a cubic position and its quadratic
+        // velocity exactly, whichever window is chosen; velocity is interpolated from the stored
+        // velocities, not differentiated.
+        let x = |t: f64| 7_000.0 + 2.0 * t - 3.0e-3 * t * t + 1.0e-5 * t * t * t;
+        let vx = |t: f64| 2.0 - 6.0e-3 * t + 3.0e-5 * t * t;
+        let y = |t: f64| 100.0 - t + 2.0e-4 * t * t;
+        let vy = |t: f64| -1.0 + 4.0e-4 * t;
+        let epochs = uneven_epochs(8);
+        let states: Vec<[f64; 6]> = epochs.iter().map(|&t| [x(t), y(t), 50.0, vx(t), vy(t), 0.0]).collect();
+        let spk = state_spk(9, &epochs, &states, 3.0);
+        for et in [0.0, 1.5, 30.0, 61.25, 118.0, epochs[7]] {
+            assert_state(&spk, et, [x(et), y(et), 50.0, vx(et), vy(et), 0.0], 1e-12);
+        }
     }
 
     #[test]
-    fn type13_hermite_interpolates() {
-        let spk = Spk::parse(build_spk(13, &state_table(), 0.0, 10.0)).unwrap();
-        let state = spk.state_at(10, 0, 5.0).unwrap();
-        assert!((state.position_km.x - 6.25).abs() < 1e-12);
-        assert!((state.velocity_km_s.x - 1.25).abs() < 1e-12);
+    fn type9_window_is_centred_and_shifted_at_the_ends() {
+        // x = t^3 is not reproduced by degrees 1 or 2, so the value shows which states were used.
+        let epochs = uneven_epochs(8);
+        let states: Vec<[f64; 6]> = epochs.iter().map(|&t| [t * t * t, 0.0, 0.0, 3.0 * t * t, 0.0, 0.0]).collect();
+        let node = |i: usize| (epochs[i], epochs[i].powi(3));
+        let rate = |i: usize| (epochs[i], 3.0 * epochs[i].powi(2));
+        // Degree 1 (two states, even): the pair bracketing the request.
+        let linear = state_spk(9, &epochs, &states, 1.0);
+        let et = 30.0; // between 24 (index 2) and 39 (index 3)
+        let expected = [lagrange_through(&[node(2), node(3)], et), 0.0, 0.0, lagrange_through(&[rate(2), rate(3)], et), 0.0, 0.0];
+        assert_state(&linear, et, expected, 1e-12);
+        // Degree 2 (three states, odd): centred on the nearest state, here index 3 (t = 39).
+        let quadratic = state_spk(9, &epochs, &states, 2.0);
+        let et = 35.0;
+        let expected = [lagrange_through(&[node(2), node(3), node(4)], et), 0.0, 0.0, lagrange_through(&[rate(2), rate(3), rate(4)], et), 0.0, 0.0];
+        assert_state(&quadratic, et, expected, 1e-12);
+        // Near the ends the window keeps its size but includes the first or last state.
+        let et = 2.0;
+        let expected = [lagrange_through(&[node(0), node(1), node(2)], et), 0.0, 0.0, lagrange_through(&[rate(0), rate(1), rate(2)], et), 0.0, 0.0];
+        assert_state(&quadratic, et, expected, 1e-12);
+        let et = epochs[7] - 1.0;
+        let expected = [lagrange_through(&[node(5), node(6), node(7)], et), 0.0, 0.0, lagrange_through(&[rate(5), rate(6), rate(7)], et), 0.0, 0.0];
+        assert_state(&quadratic, et, expected, 1e-12);
+    }
+
+    #[test]
+    fn type13_hermite_uses_positions_and_velocities_in_its_window() {
+        // Window size 3 (stored as 2) fits degree 5 through three positions and velocities, so a
+        // quintic is exact and the velocity is the derivative of the position polynomial.
+        let p = |t: f64| 6_500.0 + 0.5 * t - 2.0e-3 * t.powi(2) + 3.0e-5 * t.powi(3) - 1.0e-7 * t.powi(4) + 2.0e-10 * t.powi(5);
+        let dp = |t: f64| 0.5 - 4.0e-3 * t + 9.0e-5 * t.powi(2) - 4.0e-7 * t.powi(3) + 1.0e-9 * t.powi(4);
+        let epochs = uneven_epochs(7);
+        let states: Vec<[f64; 6]> = epochs.iter().map(|&t| [p(t), -p(t), 10.0, dp(t), -dp(t), 0.0]).collect();
+        let spk = state_spk(13, &epochs, &states, 2.0);
+        for et in [0.0, 5.5, 47.0, 80.0, epochs[6]] {
+            assert_state(&spk, et, [p(et), -p(et), 10.0, dp(et), -dp(et), 0.0], 1e-11);
+        }
+        // Window size 2 (stored as 1) is the cubic Hermite between the bracketing states.
+        let q = |t: f64| t.powi(4);
+        let dq = |t: f64| 4.0 * t.powi(3);
+        let states: Vec<[f64; 6]> = epochs.iter().map(|&t| [q(t), 0.0, 0.0, dq(t), 0.0, 0.0]).collect();
+        let spk = state_spk(13, &epochs, &states, 1.0);
+        let (t0, t1, et) = (epochs[2], epochs[3], 30.0);
+        let h = t1 - t0;
+        let s = (et - t0) / h;
+        let cubic = (2.0 * s.powi(3) - 3.0 * s * s + 1.0) * q(t0)
+            + (s.powi(3) - 2.0 * s * s + s) * h * dq(t0)
+            + (-2.0 * s.powi(3) + 3.0 * s * s) * q(t1)
+            + (s.powi(3) - s * s) * h * dq(t1);
+        let slope = (6.0 * s * s - 6.0 * s) / h * q(t0)
+            + (3.0 * s * s - 4.0 * s + 1.0) * dq(t0)
+            + (-6.0 * s * s + 6.0 * s) / h * q(t1)
+            + (3.0 * s * s - 2.0 * s) * dq(t1);
+        assert_state(&spk, et, [cubic, 0.0, 0.0, slope, 0.0, 0.0], 1e-12);
+    }
+
+    #[test]
+    fn state_segments_with_an_epoch_directory_are_read_in_place() {
+        // 250 states store a two-entry directory (epochs 100 and 200) between the epochs and the
+        // control words; reading at the wrong offsets would not reproduce the linear motion.
+        let epochs = uneven_epochs(250);
+        let states: Vec<[f64; 6]> = epochs.iter().map(|&t| [1_000.0 + 0.25 * t, 2.0 * t, -t, 0.25, 2.0, -1.0]).collect();
+        for (data_type, control) in [(9, 1.0), (13, 1.0)] {
+            let spk = state_spk(data_type, &epochs, &states, control);
+            for et in [5.0, epochs[150] + 3.0, epochs[249] - 0.5] {
+                assert_state(&spk, et, [1_000.0 + 0.25 * et, 2.0 * et, -et, 0.25, 2.0, -1.0], 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn state_segment_evaluation_traces_type_window_and_error_class() {
+        use std::sync::{Arc, Mutex};
+        use stkcraft_trace::{Sink, Value};
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<Value>>);
+        impl Sink for Capture {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _event: &'static str, fields: Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+        let records = |run: &dyn Fn()| -> Vec<Value> {
+            let sink = Arc::new(Capture::default());
+            let guard = stkcraft_trace::install(sink.clone());
+            run();
+            drop(guard);
+            sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ephem::spice::evaluate_states").cloned().collect()
+        };
+        let epochs = uneven_epochs(6);
+        let states: Vec<[f64; 6]> = epochs.iter().map(|&t| [t, 0.0, 0.0, 1.0, 0.0, 0.0]).collect();
+        let spk = state_spk(13, &epochs, &states, 2.0);
+        // Window 3 at ET 30 centres on 24 (index 2), the nearer of 24 and 39, so it starts at index 1.
+        let ok = records(&|| {
+            spk.state_at(10, 0, 30.0).unwrap();
+        });
+        assert_eq!(ok.len(), 1);
+        assert_eq!(ok[0]["input"]["data_type"], 13);
+        assert_eq!(ok[0]["input"]["target"], 10);
+        assert_eq!(ok[0]["input"]["et_tdb"], 30.0);
+        assert_eq!(ok[0]["output"]["states"], 6);
+        assert_eq!(ok[0]["output"]["window"], 3);
+        assert_eq!(ok[0]["output"]["start"], 1);
+        assert!(ok[0]["error_class"].is_null());
+        let late: Vec<f64> = epochs.iter().map(|t| t + 5.0).collect();
+        let late_spk = Spk::parse(build_spk(9, &naif_state_segment(&late, &states, 1.0), 0.0, late[5])).unwrap();
+        let failed = records(&|| {
+            assert!(late_spk.state_at(10, 0, 1.0).is_err());
+        });
+        assert_eq!(failed[0]["error_class"], "out_of_range");
+        assert!(failed[0]["output"].is_null());
+    }
+
+    #[test]
+    fn malformed_state_segments_are_refused() {
+        let epochs = uneven_epochs(4);
+        let states: Vec<[f64; 6]> = epochs.iter().map(|&t| [t, 0.0, 0.0, 1.0, 0.0, 0.0]).collect();
+        let state = |data_type: i32, data: Vec<f64>, et: f64| Spk::parse(build_spk(data_type, &data, 0.0, epochs[3])).unwrap().state_at(10, 0, et);
+        // Type 9 needs more states than its degree; type 13 needs at least its window.
+        assert!(matches!(state(9, naif_state_segment(&epochs, &states, 4.0), 5.0), Err(SpiceError::Malformed(_))));
+        assert!(matches!(state(13, naif_state_segment(&epochs, &states, 4.0), 5.0), Err(SpiceError::Malformed(_))));
+        for bad_control in [0.0, -1.0, 1.5, f64::NAN] {
+            assert!(matches!(state(9, naif_state_segment(&epochs, &states, bad_control), 5.0), Err(SpiceError::Malformed(_))), "{bad_control}");
+        }
+        let mut extra = naif_state_segment(&epochs, &states, 1.0);
+        extra.insert(0, 0.0);
+        assert!(matches!(state(9, extra, 5.0), Err(SpiceError::Malformed(_))), "word count must match N");
+        let mut reversed = epochs.clone();
+        reversed.swap(1, 2);
+        assert!(matches!(state(9, naif_state_segment(&reversed, &states, 1.0), 5.0), Err(SpiceError::Malformed(_))), "epochs must increase");
+        let mut wrong_n = naif_state_segment(&epochs, &states, 1.0);
+        *wrong_n.last_mut().unwrap() = 1.0e12;
+        assert!(matches!(state(9, wrong_n, 5.0), Err(SpiceError::Malformed(_))));
+        // Inside the summary interval but before the first epoch.
+        let late: Vec<f64> = epochs.iter().map(|t| t + 5.0).collect();
+        let states_late: Vec<[f64; 6]> = late.iter().map(|&t| [t, 0.0, 0.0, 1.0, 0.0, 0.0]).collect();
+        let spk = Spk::parse(build_spk(9, &naif_state_segment(&late, &states_late, 1.0), 0.0, late[3])).unwrap();
+        assert!(matches!(spk.state_at(10, 0, 1.0), Err(SpiceError::OutOfRange)));
     }
 
     #[test]

@@ -157,7 +157,7 @@ fn local_scene_notices_exclude_unrelated_bodies_and_global_summary_retains_all()
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn export_rejects_unpresented_structured_notice_before_overwriting() {
-    const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+    const HASH: &str = "2989b5bc64ad91b37a7fe6759c0690b316d06d927ffb17717cd3560d2360385b";
     let mut engine = engine_with_objects();
     crate::time_fixture::load(&mut engine);
     let source = manual_spk_fixture("notice-export");
@@ -705,7 +705,7 @@ fn kernel_panel_lists_and_reports_errors() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn kernel_state_panel_displays_actual_source_and_scale_metadata() {
-    const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+    const HASH: &str = "2989b5bc64ad91b37a7fe6759c0690b316d06d927ffb17717cd3560d2360385b";
     let shared = Arc::new(Mutex::new(engine_with_objects()));
     let managed = manual_spk_fixture("query-unused-managed");
     let prepared = Engine::prepare_verified_spk(&managed, HASH).unwrap();
@@ -739,13 +739,13 @@ fn kernel_load_command_opens_the_manual_kernel_panel() {
 fn manual_spk_fixture(label: &str) -> std::path::PathBuf {
     let mut bytes = vec![0_u8; 9 * 1024];
     bytes[..8].copy_from_slice(b"DAF/SPK ");
-    for (offset, value) in [(8, 2_i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1041)] {
+    for (offset, value) in [(8, 2_i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1040)] {
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
     for (offset, value) in [(1040, 1.0_f64), (1048, -60.0), (1056, 60.0)] {
         bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
-    for (index, value) in [0.0_f64, 1.0, 2.0, -60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0, 60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0].into_iter().enumerate() {
+    for (index, value) in [7000.0_f64, 0.0, 0.0, 0.0, 7.5, 0.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0, -60.0, 60.0, 1.0, 2.0].into_iter().enumerate() {
         let offset = 8192 + index * 8;
         bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
@@ -796,7 +796,7 @@ fn manual_spk_rejects_stale_completion_after_another_load() {
     let mut app = StkApp::new(Arc::clone(&shared));
     let ctx = egui::Context::default();
     app.manual_spk_path = manual_spk_fixture("stale").to_string_lossy().into_owned();
-    app.manual_spk_sha256 = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22".into();
+    app.manual_spk_sha256 = "2989b5bc64ad91b37a7fe6759c0690b316d06d927ffb17717cd3560d2360385b".into();
     app.start_manual_spk(&ctx);
     let pck = std::env::temp_dir().join(format!("stkcraft-spk-stale-{}.tpc", std::process::id()));
     std::fs::write(&pck, "KPL/PCK\n\\begindata\nBODY499_GM = 4000\n").unwrap();
@@ -809,7 +809,7 @@ fn manual_spk_rejects_stale_completion_after_another_load() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn manual_spk_installs_after_managed_and_uses_captured_inputs() {
-    const HASH: &str = "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22";
+    const HASH: &str = "2989b5bc64ad91b37a7fe6759c0690b316d06d927ffb17717cd3560d2360385b";
     let shared = Arc::new(Mutex::new(engine_with_objects()));
     let managed = manual_spk_fixture("managed");
     let prepared = Engine::prepare_verified_spk(&managed, HASH).unwrap();
@@ -939,19 +939,19 @@ fn kernel_panel_tracks_managed_kernel_installation() {
     assert_eq!(app.kernel_list_text, app.language.t("No kernels loaded"));
     let mut bytes = vec![0_u8; 9 * 1024];
     bytes[..8].copy_from_slice(b"DAF/SPK ");
-    for (offset, value) in [(8, 2_i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1041)] {
+    for (offset, value) in [(8, 2_i32), (12, 6), (76, 2), (1064, 42), (1068, 0), (1072, 1), (1076, 9), (1080, 1025), (1084, 1040)] {
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
     for (offset, value) in [(1040, 1.0_f64), (1048, -60.0), (1056, 60.0)] {
         bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
-    for (index, value) in [0.0_f64, 1.0, 2.0, -60.0, 7000.0, 0.0, 0.0, 0.0, 7.5, 0.0, 60.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0].into_iter().enumerate() {
+    for (index, value) in [7000.0_f64, 0.0, 0.0, 0.0, 7.5, 0.0, 6900.0, 0.0, 0.0, 0.0, 7.4, 0.0, -60.0, 60.0, 1.0, 2.0].into_iter().enumerate() {
         let offset = 8192 + index * 8;
         bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     let path = std::env::temp_dir().join(format!("stkcraft-managed-panel-{}.bsp", std::process::id()));
     std::fs::write(&path, bytes).unwrap();
-    let prepared = Engine::prepare_verified_spk(&path, "a3f1fc4785ac43668274e4f1e7a3bc002c7003c57d427bcc9dec44f7e895af22").unwrap();
+    let prepared = Engine::prepare_verified_spk(&path, "2989b5bc64ad91b37a7fe6759c0690b316d06d927ffb17717cd3560d2360385b").unwrap();
     shared.lock().unwrap().install_verified_spk(prepared).unwrap();
     let mut output = context.run_ui(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
