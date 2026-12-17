@@ -2,7 +2,7 @@
 
 # STKCraft 数学公式库（mathlib）
 
-STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Rust，MIT OR Apache-2.0，可复用、可发布）与**形式化层 `stkcraft-formal`**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，只做定义与证明，不进产品）。`stkcraft-mathlib` 把任务分析中用到的每个算法登记为一条可审计的 `FormulaSpec`，记录算法出处、假设、单位、实现路径、测试向量与使用点；核心恒等式另由形式化层给出 `lean` 证明引用与 `proofStatus`。V0.1.0 的 mathlib 属于 **M13（65–105 agent-hours）**，形式化层属于 **M17（60–100 agent-hours）**，当前 18 条公式已实现并标为 `public`；目录区块由注册表生成，所有精度与性能数字仍是 `target` 或 `estimated`，没有一项是 `measured`。
+STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Rust，MIT OR Apache-2.0，可复用、可发布）与**形式化层 `stkcraft-formal`**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，只做定义与证明，不进产品）。`stkcraft-mathlib` 把任务分析中用到的每个算法登记为一条可审计的 `FormulaSpec`，记录算法出处、假设、单位、实现路径、测试向量与使用点；核心恒等式另由形式化层给出 `lean` 证明引用与 `proofStatus`。V0.1.0 的 mathlib 属于 **M13（65–105 agent-hours）**，形式化层属于 **M17（60–100 agent-hours）**，当前 19 条公式已实现并标为 `public`；目录区块由注册表生成，所有精度与性能数字仍是 `target` 或 `estimated`，没有一项是 `measured`。
 
 数字口径：V0.1.0 剩余 **1,260–1,950 agent-hours**，全对标剩余 **3,840–5,890**；「数值保真/精度」维度权重 12%、V0.1.0 目标 35%（含形式化证明对可审计性的提升）。大盘数字与测量方法见 [target-app-parity.md](target-app-parity.md)，里程碑与排期见 [roadmap.md](roadmap.md)。
 
@@ -50,7 +50,7 @@ STKCraft 的数学分两层：**运行时公共库 `stkcraft-mathlib`**（纯 Ru
 | 形式化层（Lean 4/mathlib4） | M17 60–100 agent-hours；10–15 条核心恒等式 | estimated |
 | 公开公式（public） | 数值方法、时间、坐标与参考系、轨道力学、访问几何、传感器几何、统计七个域各有注册与测试；数量以 M13 计划为准 | target |
 | 规则公式（planned） | 覆盖 FOM 等后续版本公式，只登记 spec，不宣称可用 | target |
-| 当前实现 | 18 条公式为 `public`（纯 Rust 实现）；形式化层仍为 planned | measured |
+| 当前实现 | 19 条公式为 `public`（纯 Rust 实现）；形式化层仍为 planned | measured |
 
 ## 目录与产物
 
@@ -128,7 +128,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 ## 公式目录（按域）
 
-以下目录区块用于固定格式与验收口径，**当前 18 条均为 `public`**；实现与测试在 `crates/mathlib/src/formulas/`，出处与测试向量见注册表。区块由注册表生成，手写文本只解释分组与选择理由。
+以下目录区块用于固定格式与验收口径，**当前 19 条均为 `public`**；实现与测试在 `crates/mathlib/src/formulas/`，出处与测试向量见注册表。区块由注册表生成，手写文本只解释分组与选择理由。
 
 `access`、`sensor`、`coverage` 三个域包含纯几何定义，没有「原始论文」可引，出处登记为 `kind=derived` 加规范依据（WGS84/IERS/IAU 的具体条款）与验证方式；这不是「无出处」，规则见[出处规范](#出处规范)。
 
@@ -156,6 +156,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
 | frames.geodetic.wgs84 | WGS84 geodetic to ECEF and inverse | NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition | crate:stkcraft-frames, crate:stkcraft-scenario, command:object.create | public | unproved |
+| frames.nutation.truncated | Low-accuracy nutation (four leading terms) and equation of the equinoxes | Meeus 1998, Astronomical Algorithms (2nd ed.), ch. 22 (low-accuracy nutation) | crate:stkcraft-frames, command:propagate.compute | public | unproved |
 | frames.precession.iau2006 | IAU 2006 (P03) precession matrix | Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3 DOI 10.1051/0004-6361:20031527 | crate:stkcraft-frames, command:propagate.compute | public | unproved |
 | frames.rotation.compose | Quaternion composition is associative | Shoemake 1985, Computer Graphics 19(3):245-254, §2 DOI 10.1145/325165.325242 | crate:stkcraft-frames, crate:stkcraft-render | public | lean:compose_assoc |
 | frames.teme.icrf | TEME to ICRF rotation | Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute | public | unproved |

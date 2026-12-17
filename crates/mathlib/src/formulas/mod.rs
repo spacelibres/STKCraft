@@ -80,7 +80,7 @@ pub fn registry() -> Result<Registry, SpecError> {
 
 /// Number of public entries in the formula catalog.
 pub const fn catalog_len() -> usize {
-    18
+    19
 }
 
 /// Domains that must be present in the public catalog.

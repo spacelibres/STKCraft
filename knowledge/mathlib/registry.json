@@ -14,6 +14,13 @@
     "source": "NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition"
   },
   {
+    "id": "frames.nutation.truncated",
+    "name": "Low-accuracy nutation (four leading terms) and equation of the equinoxes",
+    "domain": "frames",
+    "status": "public",
+    "source": "Meeus 1998, Astronomical Algorithms (2nd ed.), ch. 22 (low-accuracy nutation)"
+  },
+  {
     "id": "frames.precession.iau2006",
     "name": "IAU 2006 (P03) precession matrix",
     "domain": "frames",

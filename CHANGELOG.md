@@ -4,6 +4,34 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.102] - 2026-12-17
+
+### Changes
+
+- 按 `docs/mathlib.md` 的唯一实现规则，章动级数与二分差迁入 `stkcraft-mathlib`：新增公开函数 `nutation_truncated(julian_centuries_tt) -> Option<[dpsi, deps]>` 与 `equation_of_equinoxes(dpsi, julian_centuries_tt)`。`frames`（章动矩阵、TEME、GAST）改为调用它们并删除自身副本；mathlib 的 `teme_to_icrf` 也使用同一个二分差。数值逐位不变。
+- 更正出处：该级数是 Meeus 1998《Astronomical Algorithms》（第 2 版）第 22 章的四项低精度章动（标称精度 Δψ 约 0.5″、Δε 约 0.1″），并非 `frames` 模块注释所写的截断 IAU 2000A；注释已改正。
+- 新增注册表条目 `frames.nutation.truncated`（书籍出处、公布测试向量，使用点 `crate:stkcraft-frames` 与 `command:propagate.compute`），目录共 19 个公式。`docs/mathlib.md`（重新生成的区块）与 `docs/en/mathlib.md` 已列出该条目并更新数量。
+- 范围：级数接受 |T| 不超过 1e14 s TT（与岁差相同的界），非有限输入返回 `None`；`frames` 在章动矩阵、TEME 与 GAST 中将其映射为 `TimeOutOfRange`。实际上 UTC 换算和岁差已先拒绝这类历元。
+- DEBUG：`mathlib::frames::nutation_truncated` 记录 TT 儒略世纪数与时标、章动角（rad）或错误类别（`non_finite`、`time_out_of_range`、`non_finite_result`）。二分差是纯函数，在 `frames::gast`、`frames::transform` 与 `mathlib::frames::teme_to_icrf` 边界覆盖。
+
+### Migration
+
+- 无。`frames::transform` 与 `frames::gast` 的签名和数值不变；章动函数是新增的 mathlib 公开接口。
+
+### Validation
+
+- 新增 mathlib 测试：Meeus 第 22 章 1987-04-10 0h TD 示例（完整级数 Δψ −3.788″、Δε +9.443″）在标称 0.5″ 与 0.1″ 之内；两个世纪内章动角不超过各项振幅之和（18.96″、9.96″）且分别超过 17″ 与 9″；非有限与超范围输入返回 `None`；二分差等于 Δψ cos ε_A；注册表条目出处为 Meeus 且使用点含 `frames`；跟踪测试覆盖成功与 `time_out_of_range` 记录。
+- 新增 `frames` 测试：1990 至 2047 年四个历元上，`frames` 的章动与二分差与 mathlib 完全相等，GAST − GMST 与 mathlib 二分差相差小于 1e-12 rad；跟踪测试核对 TOD 转换会留下带时间参数的 mathlib 章动记录。
+- 迁移前注册表测试失败（没有 `frames.nutation.truncated` 条目）；`frames` 一致性测试在没有 mathlib 函数时无法编译。
+- 变异检查（9 项，均使至少一项测试失败；恢复后源码无残留）：Δψ 中太阳 2L 项符号；Δε 中太阳 2L 项符号；升交点速率符号；去掉范围限制；二分差不乘平黄赤交角；mathlib TEME 链去掉二分差；章动跟踪改名；`frames` 丢弃 Δε；GAST 不加二分差。
+- `frames` 32 项与 `stkcraft-mathlib` 48 项单元测试、目录与门禁测试通过；`cargo xtask mathlib --check` 通过（19 个公式，文档同步）。
+- 完整本地 `cargo xtask ci` 通过（Windows）：fmt、`clippy -D warnings`、全工作区测试 913 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（19 个公式，文档同步）、重新生成的知识包（因新注册条目，知识版本 33 升到 34）、WASM、54 份双语文档、22 个包的分层、资源与 changelog 检查。STK 对照测量未运行。
+
+### Limitations
+
+- 该级数精度低（约 0.5″，本项目未实测，`unverified`），不是 `docs/architecture.md` 为 MOD/TOD 设定的 IAU 2000A（< 1 mas）目标。换成 IAU 2000A/2000B 属于单独工作；mathlib 条目与测试把当前模型写明。
+- GMST 与地球自转链仍在 `frames` 中实现，没有 mathlib 条目。
+
 ## [0.1.101] - 2026-12-16
 
 ### Changes

@@ -4,6 +4,34 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.102] - 2026-12-17
+
+### Changes
+
+- The nutation series and the equation of the equinoxes move to `stkcraft-mathlib`, the single implementation `docs/mathlib.md` requires: new public `nutation_truncated(julian_centuries_tt) -> Option<[dpsi, deps]>` and `equation_of_equinoxes(dpsi, julian_centuries_tt)`. `frames` (nutation matrix, TEME, GAST) now calls them and its own copy is removed; mathlib's `teme_to_icrf` uses the same equation of the equinoxes. Values are bit-for-bit unchanged.
+- Corrected provenance: the series is the four-term low-accuracy nutation of Meeus 1998, Astronomical Algorithms (2nd ed.), ch. 22 (stated accuracy about 0.5" in dpsi and 0.1" in deps), not a truncated IAU 2000A as the `frames` module comment said. The comment now says so.
+- New registry entry `frames.nutation.truncated` (book source, published test vector, used by `crate:stkcraft-frames` and `command:propagate.compute`); the catalog has 19 formulas. `docs/mathlib.md` (regenerated block) and `docs/en/mathlib.md` list it and the new count.
+- Bounds: the series accepts |T| up to 1e14 s of TT (the precession bound) and returns `None` for non-finite input; `frames` maps that to `TimeOutOfRange` in the nutation matrix, TEME and GAST. In practice the UTC conversion and the precession already reject such epochs.
+- DEBUG: `mathlib::frames::nutation_truncated` records Julian centuries of TT and time scale, the angles in rad, or an error class (`non_finite`, `time_out_of_range`, `non_finite_result`). The equation of the equinoxes is pure and covered at the `frames::gast`, `frames::transform` and `mathlib::frames::teme_to_icrf` boundaries.
+
+### Migration
+
+- None. `frames::transform` and `frames::gast` keep their signatures and values; the nutation functions are new public mathlib API.
+
+### Validation
+
+- New mathlib tests: the 1987-04-10 0h TD example of Meeus ch. 22 (dpsi -3.788", deps +9.443" from the full series) within the stated 0.5" and 0.1"; over two centuries the angles stay inside the sum of the term amplitudes (18.96", 9.96") and exceed 17" and 9"; non-finite and out-of-range input returns `None`; the equation of the equinoxes equals dpsi cos eps_A; the registry entry cites Meeus and names `frames` as a user; a trace test covers the success and `time_out_of_range` records.
+- New `frames` tests: at four epochs from 1990 to 2047 the `frames` nutation and equation of the equinoxes equal mathlib's exactly and GAST - GMST equals the mathlib equation of the equinoxes within 1e-12 rad; a trace test checks that a TOD transform leaves the mathlib nutation record with its time argument.
+- Before the migration the registry test failed (no `frames.nutation.truncated` entry); the `frames` consistency tests could not compile without the mathlib functions.
+- Mutation check (9 mutations, each failing at least one test; restored with nothing left in the source): the 2L sun term sign in dpsi; the 2L sun term sign in deps; the node rate sign; no range bound; no obliquity in the equation of the equinoxes; no equation of the equinoxes in mathlib's TEME chain; the nutation trace renamed; `frames` dropping deps; GAST without the equation of the equinoxes.
+- `frames` 32 and `stkcraft-mathlib` 48 unit tests, the catalog and gate tests pass; `cargo xtask mathlib --check` passes (19 formulas, docs in sync).
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 913 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (19 formulas, docs in sync), the regenerated knowledge pack (knowledge version 33 to 34 for the new registry entry), WASM, 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- The series is low accuracy (about 0.5", `unverified` in this code base) and is not the IAU 2000A model that `docs/architecture.md` targets for MOD/TOD (< 1 mas). Replacing it with IAU 2000A/2000B is separate work; the mathlib entry and its tests make the current model explicit.
+- GMST and the Earth-rotation chain are still implemented in `frames` without a mathlib entry.
+
 ## [0.1.101] - 2026-12-16
 
 ### Changes

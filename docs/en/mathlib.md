@@ -8,7 +8,7 @@ Apache-2.0, reusable and publishable) and the **formal layer `stkcraft-formal`**
 product). `stkcraft-mathlib` registers every algorithm used in mission analysis as an auditable `FormulaSpec`
 recording the algorithm's source, assumptions, units, implementation path, test vectors and use sites; core
 identities additionally get a `lean` proof reference and a `proofStatus` from the formal layer. V0.1.0 mathlib is
-**M13 (65–105 agent-hours)** and the formal layer is **M17 (60–100 agent-hours)**; 18 formulas are currently
+**M13 (65–105 agent-hours)** and the formal layer is **M17 (60–100 agent-hours)**; 19 formulas are currently
 implemented and marked `public`; the catalogue blocks are generated from the registry, and every accuracy and
 performance number remains `target` or `estimated` — none is `measured`.
 
@@ -89,7 +89,7 @@ Hence three hard rules:
 | Formal layer (Lean 4/mathlib4) | M17 60–100 agent-hours; 10–15 core identities | estimated |
 | Public formulas | Numerical methods, time, coordinates and reference frames, orbital mechanics, access geometry, sensor geometry and statistics, seven domains each registered and tested; counts follow the M13 plan | target |
 | Rule formulas (planned) | Cover later-version formulas such as FOM; spec registered only, not claimed usable | target |
-| Current implementation | 18 formulas are `public` (pure Rust implementations); the formal layer remains planned | measured |
+| Current implementation | 19 formulas are `public` (pure Rust implementations); the formal layer remains planned | measured |
 
 ## Repository layout and artefacts
 
@@ -176,7 +176,7 @@ how to fill the fields, and `status` becomes `public` once V0.1.0 implements it 
 
 ## Formula catalogue (by domain)
 
-The catalogue blocks below fix the format and acceptance basis; **all 18 entries are currently `public`**;
+The catalogue blocks below fix the format and acceptance basis; **all 19 entries are currently `public`**;
 implementations and tests are in `crates/mathlib/src/formulas/`, and sources and test vectors are in the registry.
 The blocks are generated from the registry; hand-written text only explains grouping and selection rationale.
 
@@ -208,6 +208,7 @@ verification method. That is not "no source"; see [Provenance rules](#provenance
 | id | name | source | used_by | status | proof |
 |---|---|---|---|---|---|
 | frames.geodetic.wgs84 | WGS84 geodetic to ECEF and inverse | NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition | crate:stkcraft-frames, crate:stkcraft-scenario, command:object.create | public | unproved |
+| frames.nutation.truncated | Low-accuracy nutation (four leading terms) and equation of the equinoxes | Meeus 1998, Astronomical Algorithms (2nd ed.), ch. 22 (low-accuracy nutation) | crate:stkcraft-frames, command:propagate.compute | public | unproved |
 | frames.precession.iau2006 | IAU 2006 (P03) precession matrix | Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3 DOI 10.1051/0004-6361:20031527 | crate:stkcraft-frames, command:propagate.compute | public | unproved |
 | frames.rotation.compose | Quaternion composition is associative | Shoemake 1985, Computer Graphics 19(3):245-254, §2 DOI 10.1145/325165.325242 | crate:stkcraft-frames, crate:stkcraft-render | public | lean:compose_assoc |
 | frames.teme.icrf | TEME to ICRF rotation | Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753 DOI 10.2514/6.2006-6753 | crate:stkcraft-astro, command:propagate.compute | public | unproved |

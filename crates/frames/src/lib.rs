@@ -1,5 +1,6 @@
 //! Reference frames and Earth orientation. Internal state is ICRF. M2 adds the IAU 2006
-//! precession and a truncated IAU 2000A nutation (arcsecond target), EOP-driven ITRF, TEME,
+//! precession and a low-accuracy four-term nutation series (Meeus ch. 22, about 0.5"; not IAU
+//! 2000A), both from `stkcraft-mathlib`, EOP-driven ITRF, TEME,
 //! and local NED/ENU helpers. Algorithms are written from public equations; no GPL code copied.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -304,7 +305,7 @@ fn gmst_from_ut1_days(du: f64) -> f64 {
 
 /// Greenwich apparent sidereal time (rad) at a TAI epoch with EOP.
 pub fn gast(t: Epoch, eop: &Eop) -> Result<f64, FrameError> {
-    let result = ut1_days_since_j2000(t, eop).map(|du| (gmst_from_ut1_days(du) + equation_of_equinoxes(t)).rem_euclid(TAU));
+    let result = ut1_days_since_j2000(t, eop).and_then(|du| equation_of_equinoxes(t).map(|ee| (gmst_from_ut1_days(du) + ee).rem_euclid(TAU)));
     stkcraft_trace::function_result("frames::gast", || {
         json!({
             "input": {"epoch_tai": epoch_json(t), "eop": eop_json(eop)},
@@ -331,20 +332,18 @@ fn mean_obliquity_rad(t: Epoch) -> f64 {
     stkcraft_mathlib::formulas::frames::mean_obliquity_iau2006(centuries_tt(t))
 }
 
-/// Truncated IAU 2000A nutation: returns (delta psi, delta epsilon) in radians.
-fn nutation_angles(t: Epoch) -> (f64, f64) {
-    let tc = centuries_tt(t);
-    let omega = (125.044_52 - 1_934.136_261 * tc + 0.002_070_8 * tc * tc + tc.powi(3) / 450_000.0).to_radians();
-    let l_sun = (280.4665 + 36_000.769_8 * tc).to_radians();
-    let l_moon = (218.3165 + 481_267.881_3 * tc).to_radians();
-    let dpsi_arcsec = -17.20 * omega.sin() - 1.32 * (2.0 * l_sun).sin() - 0.23 * (2.0 * l_moon).sin() + 0.21 * (2.0 * omega).sin();
-    let deps_arcsec = 9.20 * omega.cos() + 0.57 * (2.0 * l_sun).cos() + 0.10 * (2.0 * l_moon).cos() - 0.09 * (2.0 * omega).cos();
-    (dpsi_arcsec * ARCSEC_TO_RAD, deps_arcsec * ARCSEC_TO_RAD)
+/// Low-accuracy nutation (delta psi, delta epsilon) in radians from the single implementation in
+/// `stkcraft-mathlib` (traced there as `mathlib::frames::nutation_truncated`). Outside the
+/// series' bound (|TT| above 1e14 s) this is `TimeOutOfRange`.
+fn nutation_angles(t: Epoch) -> Result<(f64, f64), FrameError> {
+    stkcraft_mathlib::formulas::frames::nutation_truncated(centuries_tt(t)).map(|[dpsi, deps]| (dpsi, deps)).ok_or(FrameError::TimeOutOfRange)
 }
 
-fn equation_of_equinoxes(t: Epoch) -> f64 {
-    let (dpsi, _) = nutation_angles(t);
-    dpsi * mean_obliquity_rad(t).cos()
+/// Equation of the equinoxes from `stkcraft-mathlib`. Pure; traced at the `frames::gast` and
+/// `frames::transform` boundaries.
+fn equation_of_equinoxes(t: Epoch) -> Result<f64, FrameError> {
+    let (dpsi, _) = nutation_angles(t)?;
+    Ok(stkcraft_mathlib::formulas::frames::equation_of_equinoxes(dpsi, centuries_tt(t)))
 }
 
 /// IERS/ERFA rotation matrices R1, R2, R3 rotate the coordinate frame (passive), while
@@ -386,23 +385,23 @@ fn precession_matrix(t: Epoch) -> Result<Mat3, FrameError> {
 
 /// Mean of date to true of date: R1(-(eps_A + deps)) R3(-dpsi) R1(eps_A) with frame
 /// rotations. Pure; traced at the `frames::transform` boundary.
-fn nutation_matrix(t: Epoch) -> Mat3 {
-    let (dpsi, deps) = nutation_angles(t);
+fn nutation_matrix(t: Epoch) -> Result<Mat3, FrameError> {
+    let (dpsi, deps) = nutation_angles(t)?;
     let eps0 = mean_obliquity_rad(t);
-    frame_rot_x(-(eps0 + deps)).mul_mat(frame_rot_z(-dpsi)).mul_mat(frame_rot_x(eps0))
+    Ok(frame_rot_x(-(eps0 + deps)).mul_mat(frame_rot_z(-dpsi)).mul_mat(frame_rot_x(eps0)))
 }
 
 /// J2000 (equatorial) to true equator/equinox of date.
 fn icrf_to_tod_matrix_no_bias(t: Epoch) -> Result<Mat3, FrameError> {
-    Ok(nutation_matrix(t).mul_mat(precession_matrix(t)?))
+    Ok(nutation_matrix(t)?.mul_mat(precession_matrix(t)?))
 }
 
 fn icrf_to_tod_matrix(t: Epoch) -> Result<Mat3, FrameError> {
     Ok(icrf_to_tod_matrix_no_bias(t)?.mul_mat(frame_bias_icrf_to_j2000()))
 }
 
-fn teme_to_tod_matrix(t: Epoch) -> Mat3 {
-    Mat3::rot_z(equation_of_equinoxes(t))
+fn teme_to_tod_matrix(t: Epoch) -> Result<Mat3, FrameError> {
+    Ok(Mat3::rot_z(equation_of_equinoxes(t)?))
 }
 
 fn icrf_to_itrf_matrix(t: Epoch, eop: &Eop) -> Result<Mat3, FrameError> {
@@ -421,7 +420,7 @@ fn to_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameErro
         Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.transpose().mul_vec(p)),
         Frame::Mod => Ok(frame_bias_j2000_to_icrf().mul_mat(precession_matrix(t)?.transpose()).mul_vec(p)),
         Frame::Tod => Ok(frame_bias_j2000_to_icrf().mul_mat(icrf_to_tod_matrix_no_bias(t)?.transpose()).mul_vec(p)),
-        Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)).mul_vec(p)),
+        Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)?).mul_vec(p)),
         Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
     }
 }
@@ -433,7 +432,7 @@ fn from_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameEr
         Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.mul_vec(p)),
         Frame::Mod => Ok(precession_matrix(t)?.mul_mat(frame_bias_icrf_to_j2000()).mul_vec(p)),
         Frame::Tod => Ok(icrf_to_tod_matrix(t)?.mul_vec(p)),
-        Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)).transpose().mul_vec(p)),
+        Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)?).transpose().mul_vec(p)),
         Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
     }
 }
@@ -589,7 +588,7 @@ mod tests {
         // At the internal epoch UTC is 2000-01-01 00:00:00 and TAI-UTC is 32 s.
         // With UT1-UTC=0, the UT1 Julian date is 2451544.5.
         let time = Epoch::default();
-        let actual_gmst = (gast(time, &Eop::default()).unwrap() - equation_of_equinoxes(time)).rem_euclid(TAU);
+        let actual_gmst = (gast(time, &Eop::default()).unwrap() - equation_of_equinoxes(time).unwrap()).rem_euclid(TAU);
         let expected_gmst = gmst_from_ut1_days(-0.5);
         assert!((actual_gmst - expected_gmst).abs() < 5e-9, "{actual_gmst} vs {expected_gmst}");
     }
@@ -693,7 +692,7 @@ mod tests {
     #[test]
     fn nutation_moves_the_mean_equinox_by_delta_psi_along_the_ecliptic() {
         let t = Epoch::from_tai_nanoseconds(820_497_600_000_000_000);
-        let (dpsi, deps) = nutation_angles(t);
+        let (dpsi, deps) = nutation_angles(t).unwrap();
         let eps = mean_obliquity_rad(t) + deps;
         assert!(dpsi.abs() > 1.0 * ARCSEC_TO_RAD, "the check needs a non-trivial nutation");
         // N = R1(-eps) R3(-dpsi) R1(eps_A) sends the mean equinox to (cos dpsi, sin dpsi cos eps, sin dpsi sin eps).
@@ -751,7 +750,7 @@ mod tests {
         let mut largest_dpsi = 0.0_f64;
         for tai_seconds in [800_000_000_i128, -300_000_000, 1_500_000_000, 300_000_000] {
             let t = Epoch::from_tai_nanoseconds(tai_seconds * NANOS_PER_SECOND);
-            let (dpsi, deps) = nutation_angles(t);
+            let (dpsi, deps) = nutation_angles(t).unwrap();
             largest_dpsi = largest_dpsi.max(dpsi.abs());
             let r = Vec3::new(7_000.0, -1_200.0, 3_400.0);
             let expected = mathlib::teme_to_icrf([r.x, r.y, r.z, 0.0, 0.0, 0.0], centuries_tt(t) * 3_155_760_000.0, [dpsi, deps]).unwrap();
@@ -761,6 +760,23 @@ mod tests {
             assert!(error < 1e-7, "TEME -> ICRF differs by {error} km at {tai_seconds} s");
         }
         assert!(largest_dpsi > 5.0 * ARCSEC_TO_RAD, "the check needs a non-trivial nutation: {largest_dpsi}");
+    }
+
+    #[test]
+    fn nutation_and_equation_of_the_equinoxes_come_from_mathlib() {
+        use stkcraft_mathlib::formulas::frames as mathlib;
+        for tai_seconds in [800_000_000_i128, -300_000_000, 1_500_000_000, 300_000_000] {
+            let t = Epoch::from_tai_nanoseconds(tai_seconds * NANOS_PER_SECOND);
+            let tc = centuries_tt(t);
+            let [dpsi, deps] = mathlib::nutation_truncated(tc).unwrap();
+            assert_eq!(nutation_angles(t).unwrap(), (dpsi, deps), "nutation at {tai_seconds} s");
+            let ee = mathlib::equation_of_equinoxes(dpsi, tc);
+            assert_eq!(equation_of_equinoxes(t).unwrap(), ee, "equation of the equinoxes at {tai_seconds} s");
+            // GAST = GMST + E_e: the Earth-rotation chain uses the same mathlib angle.
+            let gmst = gmst_from_ut1_days(ut1_days_since_j2000(t, &Eop::default()).unwrap());
+            let gast_value = gast(t, &Eop::default()).unwrap();
+            assert!((gast_value - gmst - ee).sin().abs() < 1e-12, "GAST - GMST - E_e at {tai_seconds} s");
+        }
     }
 
     #[test]
@@ -994,6 +1010,17 @@ mod tests {
             });
             assert_eq!(failed[0]["error_class"], "time_out_of_range");
             assert!(failed[0]["output"]["position_km"].is_null());
+        }
+
+        #[test]
+        fn nutation_is_traced_by_mathlib_with_its_time_argument() {
+            let t = Epoch::from_tai_nanoseconds(800_000_000 * NANOS_PER_SECOND);
+            let records = traces("mathlib::frames::nutation_truncated", || {
+                transform(Frame::Icrf, Frame::Tod, Vec3::new(7_000.0, 0.0, 0.0), t, &Eop::default()).unwrap();
+            });
+            assert!(!records.is_empty());
+            assert_eq!(records[0]["input"]["tt_julian_centuries_since_j2000"].as_f64(), Some(centuries_tt(t)));
+            assert!(records[0]["output"]["delta_psi_rad"].as_f64().is_some());
         }
 
         #[test]

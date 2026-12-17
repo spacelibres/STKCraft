@@ -179,6 +179,60 @@ pub fn frame_bias_icrf_to_j2000() -> Matrix3 {
     multiply(&multiply(&frame_rotation1(-deps), &frame_rotation2(dpsi * eps0.sin())), &frame_rotation3(dra))
 }
 
+/// Largest |Julian centuries of TT| accepted by the nutation series: the same bound as the
+/// precession polynomials (1e14 s, about 3 million years).
+const MAX_TT_CENTURIES: f64 = MAX_TT_SECONDS / SECONDS_PER_JULIAN_CENTURY;
+
+/// Error class for a Julian-centuries time argument, or `None` when it is usable.
+fn centuries_error_class(julian_centuries_tt: f64) -> Option<&'static str> {
+    if !julian_centuries_tt.is_finite() {
+        Some("non_finite")
+    } else if julian_centuries_tt.abs() > MAX_TT_CENTURIES {
+        Some("time_out_of_range")
+    } else {
+        None
+    }
+}
+
+/// Low-accuracy nutation in longitude and obliquity `[dpsi, deps]` in radians for Julian centuries
+/// of TT since J2000.0: the four leading terms in the longitude of the Moon's ascending node and
+/// twice the mean longitudes of the Sun and the Moon (Meeus 1998, Astronomical Algorithms, 2nd ed.,
+/// ch. 22; stated accuracy about 0.5" in dpsi and 0.1" in deps). This is not IAU 2000A. It is the
+/// single implementation; `stkcraft-frames` calls it. Traced as `mathlib::frames::nutation_truncated`.
+pub fn nutation_truncated(julian_centuries_tt: f64) -> Option<[f64; 2]> {
+    let result = nutation_truncated_untraced(julian_centuries_tt);
+    stkcraft_trace::function_result("mathlib::frames::nutation_truncated", || {
+        json!({
+            "input": {"tt_julian_centuries_since_j2000": julian_centuries_tt, "time_scale": "TT"},
+            "output": result.map(|[dpsi, deps]| json!({"delta_psi_rad": dpsi, "delta_epsilon_rad": deps})),
+            "error_class": result.is_none().then(|| centuries_error_class(julian_centuries_tt).unwrap_or("non_finite_result")),
+        })
+    });
+    result
+}
+
+fn nutation_truncated_untraced(julian_centuries_tt: f64) -> Option<[f64; 2]> {
+    if centuries_error_class(julian_centuries_tt).is_some() {
+        return None;
+    }
+    let tc = julian_centuries_tt;
+    let omega = (125.044_52 - 1_934.136_261 * tc + 0.002_070_8 * tc * tc + tc.powi(3) / 450_000.0).to_radians();
+    let l_sun = (280.4665 + 36_000.769_8 * tc).to_radians();
+    let l_moon = (218.3165 + 481_267.881_3 * tc).to_radians();
+    let dpsi_arcsec = -17.20 * omega.sin() - 1.32 * (2.0 * l_sun).sin() - 0.23 * (2.0 * l_moon).sin() + 0.21 * (2.0 * omega).sin();
+    let deps_arcsec = 9.20 * omega.cos() + 0.57 * (2.0 * l_sun).cos() + 0.10 * (2.0 * l_moon).cos() - 0.09 * (2.0 * omega).cos();
+    let out = [dpsi_arcsec * ARCSEC_TO_RAD, deps_arcsec * ARCSEC_TO_RAD];
+    if out.iter().all(|value| value.is_finite()) { Some(out) } else { None }
+}
+
+/// Equation of the equinoxes E_e = dpsi cos eps_A in radians (the angle from the mean to the true
+/// equinox along the true equator), with the IAU 2006 mean obliquity at Julian centuries of TT. The
+/// single implementation used by `teme_to_icrf` and by `stkcraft-frames` (TEME and GAST). Pure;
+/// traced at the `mathlib::frames::teme_to_icrf`, `frames::gast` and `frames::transform` boundaries.
+pub fn equation_of_equinoxes(delta_psi_rad: f64, julian_centuries_tt: f64) -> f64 {
+    delta_psi_rad * mean_obliquity_iau2006(julian_centuries_tt).cos()
+}
+
 /// WGS84 geodetic latitude/longitude/height to Earth-centered Earth-fixed coordinates.
 pub fn geodetic_to_ecef(lat_rad: f64, lon_rad: f64, height_km: f64) -> Option<[f64; 3]> {
     if !lat_rad.is_finite()
@@ -231,8 +285,8 @@ pub fn ecef_to_geodetic(x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
 /// rotation (GMST) appears. The chain is r_ICRF = B^T P^T N^T R3(-E_e) r_TEME: frame bias B,
 /// IAU 2006 precession P, nutation N = R1(-(eps_A + deps)) R3(-dpsi) R1(eps_A) and the equation
 /// of the equinoxes E_e = dpsi cos eps_A, all frame rotations, the same chain as `stkcraft-frames`.
-/// The nutation angles `[dpsi, deps]` (radians) are inputs so the nutation series is implemented
-/// once, in `stkcraft-frames`. Velocity is rotated by the same matrix; the rotation rate of the
+/// The nutation angles `[dpsi, deps]` (radians) are inputs, for example from `nutation_truncated`,
+/// so a caller can supply a better series. Velocity is rotated by the same matrix; the rotation rate of the
 /// frame (about 1e-11 rad/s) is neglected. Traced as `mathlib::frames::teme_to_icrf`.
 pub fn teme_to_icrf(state: [f64; 6], tt_seconds_since_j2000: f64, nutation_rad: [f64; 2]) -> Option<[f64; 6]> {
     let result = teme_to_icrf_untraced(state, tt_seconds_since_j2000, nutation_rad);
@@ -272,9 +326,9 @@ fn teme_to_icrf_untraced(state: [f64; 6], tt_seconds_since_j2000: f64, nutation_
     let precession = precession_iau2006(tt_seconds_since_j2000).ok_or("non_finite_result")?;
     let eps_a = mean_obliquity_iau2006(tt_seconds_since_j2000 / SECONDS_PER_JULIAN_CENTURY);
     let nutation = multiply(&multiply(&frame_rotation1(-(eps_a + deps)), &frame_rotation3(-dpsi)), &frame_rotation1(eps_a));
-    let equation_of_equinoxes = dpsi * eps_a.cos();
+    let ee = equation_of_equinoxes(dpsi, tt_seconds_since_j2000 / SECONDS_PER_JULIAN_CENTURY);
     let icrf_to_tod = multiply(&multiply(&nutation, &precession), &frame_bias_icrf_to_j2000());
-    let matrix = multiply(&transpose(&icrf_to_tod), &frame_rotation3(-equation_of_equinoxes));
+    let matrix = multiply(&transpose(&icrf_to_tod), &frame_rotation3(-ee));
     let position = transform(&matrix, [state[0], state[1], state[2]]).ok_or("non_finite_result")?;
     let velocity = transform(&matrix, [state[3], state[4], state[5]]).ok_or("non_finite_result")?;
     Ok([position[0], position[1], position[2], velocity[0], velocity[1], velocity[2]])
@@ -316,6 +370,20 @@ pub fn specs() -> Vec<FormulaSpec> {
             "precession_iau2006",
             &["crate:stkcraft-frames", "command:propagate.compute"],
             "frames.precession.iau2006.published",
+        ),
+        public_spec(
+            "frames.nutation.truncated",
+            "Low-accuracy nutation (four leading terms) and equation of the equinoxes",
+            Domain::Frames,
+            "\\Delta\\psi = \\sum_{i=1}^{4} a_i \\sin\\phi_i(T),\\quad \\Delta\\varepsilon = \\sum_{i=1}^{4} b_i \\cos\\phi_i(T),\\quad E_e = \\Delta\\psi\\cos\\varepsilon_A",
+            Source::new(SourceKind::Book, "Meeus 1998, Astronomical Algorithms (2nd ed.), ch. 22 (low-accuracy nutation)"),
+            &["delta_psi", "delta_epsilon", "Omega", "L", "L_prime", "E_e", "epsilon_A"],
+            &[("tt", "julian centuries")],
+            &[("delta_psi", "rad"), ("delta_epsilon", "rad")],
+            "formulas::frames",
+            "nutation_truncated",
+            &["crate:stkcraft-frames", "command:propagate.compute"],
+            "frames.nutation.truncated.published",
         ),
         public_spec(
             "frames.geodetic.wgs84",
@@ -494,6 +562,40 @@ mod tests {
         assert!(precession_angles_iau2006(-2.0e14).is_none());
     }
 
+    #[test]
+    fn nutation_matches_the_published_low_accuracy_example_and_its_amplitudes() {
+        // Meeus 1998, example 22.a: 1987-04-10 0h TD (JDE 2446895.5) has dpsi = -3.788" and
+        // deps = +9.443" from the full series; the four-term series is stated to be within 0.5"
+        // and 0.1". A sign error in any leading term moves dpsi by at least 0.4" or deps by 0.2".
+        let tc = (2_446_895.5 - 2_451_545.0) / 36_525.0;
+        let [dpsi, deps] = nutation_truncated(tc).expect("nutation");
+        assert!((dpsi / ARCSEC + 3.788).abs() < 0.5, "dpsi = {}\"", dpsi / ARCSEC);
+        assert!((deps / ARCSEC - 9.443).abs() < 0.1, "deps = {}\"", deps / ARCSEC);
+        assert_eq!(equation_of_equinoxes(dpsi, tc), dpsi * mean_obliquity_iau2006(tc).cos());
+        // Over two centuries the series stays inside the sum of its amplitudes (18.96", 9.96")
+        // and reaches its dominant 18.6-year term.
+        let (mut largest_dpsi, mut largest_deps) = (0.0_f64, 0.0_f64);
+        for step in -2_000..=2_000 {
+            let [dpsi, deps] = nutation_truncated(f64::from(step) / 2_000.0).expect("sample");
+            largest_dpsi = largest_dpsi.max(dpsi.abs() / ARCSEC);
+            largest_deps = largest_deps.max(deps.abs() / ARCSEC);
+        }
+        assert!(largest_dpsi > 17.0 && largest_dpsi <= 18.96 + 1e-9, "max |dpsi| = {largest_dpsi}\"");
+        assert!(largest_deps > 9.0 && largest_deps <= 9.96 + 1e-9, "max |deps| = {largest_deps}\"");
+        assert!(nutation_truncated(f64::NAN).is_none());
+        assert!(nutation_truncated(f64::INFINITY).is_none());
+        assert!(nutation_truncated(2.0e14 / SECONDS_PER_JULIAN_CENTURY).is_none());
+        assert!(nutation_truncated(-0.9e14 / SECONDS_PER_JULIAN_CENTURY).is_some());
+    }
+
+    #[test]
+    fn nutation_is_registered_with_its_source_and_frames_use() {
+        let spec = specs().into_iter().find(|spec| spec.id == "frames.nutation.truncated").expect("nutation registry entry");
+        assert!(spec.source.citation.contains("Meeus"), "{}", spec.source.citation);
+        assert!(spec.used_by.iter().any(|user| user == "crate:stkcraft-frames"), "{:?}", spec.used_by);
+        assert_eq!(spec.implementation.module, "formulas::frames");
+    }
+
     mod traces {
         use super::*;
         use std::sync::{Arc, Mutex};
@@ -540,6 +642,21 @@ mod tests {
             assert_eq!(matrix[0]["output"]["matrix_row_major"][0][0], 1.0);
             let out_of_range = traces("mathlib::frames::precession_iau2006", || assert!(precession_iau2006(2.0e14).is_none()));
             assert_eq!(out_of_range[0]["error_class"], "time_out_of_range");
+        }
+
+        #[test]
+        fn nutation_traces_time_scale_angles_and_error_class() {
+            let records = traces("mathlib::frames::nutation_truncated", || {
+                nutation_truncated(0.25).unwrap();
+            });
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0]["input"]["tt_julian_centuries_since_j2000"], 0.25);
+            assert_eq!(records[0]["input"]["time_scale"], "TT");
+            assert!(records[0]["output"]["delta_psi_rad"].as_f64().is_some());
+            assert!(records[0]["error_class"].is_null());
+            let failed = traces("mathlib::frames::nutation_truncated", || assert!(nutation_truncated(1.0e9).is_none()));
+            assert_eq!(failed[0]["error_class"], "time_out_of_range");
+            assert!(failed[0]["output"].is_null());
         }
 
         #[test]
