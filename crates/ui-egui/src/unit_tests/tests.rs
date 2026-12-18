@@ -2027,6 +2027,16 @@ fn saving_recent_projects_traces_counts_and_the_failing_stage_but_never_paths() 
     assert_eq!((records[1]["output"]["saved"].as_bool(), records[1]["error_class"].as_str()), (Some(false), Some("create_dir")));
     let dir_text = dir.display().to_string();
     assert!(records.iter().all(|record| !record.to_string().contains("SECRET") && !record.to_string().contains(&dir_text)), "{records:?}");
+    let writes: Vec<serde_json::Value> =
+        sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::write_recent_file").cloned().collect();
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert_eq!((writes[0]["input"]["entries"].as_u64(), writes[0]["output"]["written"].as_bool()), (Some(8), Some(true)));
+    assert!(writes[0]["error_class"].is_null());
+    assert_eq!((writes[1]["output"]["written"].as_bool(), writes[1]["error_class"].as_str()), (Some(false), Some("create_dir")));
+    assert!(
+        writes.iter().all(|record| !record.to_string().contains("SECRET") && !record.to_string().contains("stkcraft-recent-trace")),
+        "{writes:?}"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
