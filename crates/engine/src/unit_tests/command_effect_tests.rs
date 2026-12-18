@@ -185,3 +185,47 @@ fn with_effect_traces_read_only_and_confirmation_outcomes() {
         "ids and labels are not traced"
     );
 }
+
+/// `Engine::new` traces the registered command count and the count per declared effect.
+#[test]
+fn engine_new_traces_command_counts_per_effect() {
+    let sink = Arc::new(Capture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let engine = Engine::new();
+    drop(guard);
+    let records = sink.0.lock().unwrap().clone();
+    let record = records.iter().find(|record| record["function"] == "engine::Engine::new").expect("no engine::Engine::new record");
+    assert_eq!(record["output"]["commands"].as_u64(), Some(engine.commands().len() as u64));
+    for effect in [Effect::ReadOnly, Effect::Mutating, Effect::Destructive, Effect::External] {
+        let expected = engine.commands().iter().filter(|spec| spec.effect == effect).count() as u64;
+        assert_eq!(record["output"][effect.as_str()].as_u64(), Some(expected), "{effect:?}");
+    }
+}
+
+/// Pack generation traces counts on success and only the error class on rejection.
+#[test]
+fn knowledge_pack_generation_traces_counts_or_error_class() {
+    let mut engine = Engine::new();
+    let sink = Arc::new(Capture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    engine.execute("knowledge.status", &Value::Null).unwrap();
+    let duplicate = stkcraft_knowledge::CommandInfo::new("secret.cmd", "Secret Label", "secret");
+    let zero = stkcraft_knowledge::KnowledgePack::generate(&[], &[], &[], 0).unwrap_err();
+    let twice = stkcraft_knowledge::KnowledgePack::generate(&[duplicate.clone(), duplicate], &[], &[], 1).unwrap_err();
+    drop(guard);
+    assert_eq!((zero.class(), twice.class()), ("invalid_version", "duplicate_command"));
+    let records = sink.0.lock().unwrap().clone();
+    let generated: Vec<&Value> = records.iter().filter(|record| record["function"] == "knowledge::KnowledgePack::generate_with").collect();
+    assert_eq!(generated.len(), 3, "{generated:?}");
+    let success = generated.iter().find(|record| record.get("output").is_some()).expect("no successful generation");
+    assert_eq!(success["output"]["skills"].as_u64(), Some(12));
+    assert_eq!(success["output"]["commands"].as_u64(), Some(engine.commands().len() as u64));
+    let read_only = engine.commands().iter().filter(|spec| spec.effect.is_read_only()).count() as u64;
+    assert_eq!(success["output"]["read_only_commands"].as_u64(), Some(read_only));
+    let classes: Vec<&str> = generated.iter().filter_map(|record| record["error_class"].as_str()).collect();
+    assert_eq!(classes, ["invalid_version", "duplicate_command"]);
+    assert!(
+        generated.iter().all(|record| !record.to_string().contains("secret") && !record.to_string().contains("Secret")),
+        "ids and labels are not traced"
+    );
+}

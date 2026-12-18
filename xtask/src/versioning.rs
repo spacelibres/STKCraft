@@ -100,13 +100,19 @@ fn compare_with_remote(
         return Err(format!("remote changelog does not start with its manifest version {remote}"));
     }
     let local_base = Version::new(local.major, local.minor, local.patch);
+    // A new line of candidates starts at rc.1; after rc.N only rc.N+1 or the final release follows.
+    let first_step = local.pre.is_empty() || rc_number(local) == Some(1);
+    let next_candidate = rc_number(remote).and_then(|number| number.checked_add(1));
     let relation = if local == remote {
         "same version"
     } else if local < remote {
         return Err(format!("local version {local} is behind the remote {remote}; branch from the fetched remote first"));
-    } else if ["patch", "minor", "major"].iter().any(|level| bump(remote, level).is_ok_and(|next| next == local_base)) {
+    } else if first_step && ["patch", "minor", "major"].iter().any(|level| bump(remote, level).is_ok_and(|next| next == local_base)) {
         "next version"
-    } else if !remote.pre.is_empty() && local_base == Version::new(remote.major, remote.minor, remote.patch) {
+    } else if !remote.pre.is_empty()
+        && local_base == Version::new(remote.major, remote.minor, remote.patch)
+        && (local.pre.is_empty() || (next_candidate.is_some() && rc_number(local) == next_candidate))
+    {
         "next release candidate or final"
     } else {
         return Err(format!("local version {local} skips ahead of the remote {remote}; use its next patch, minor or major version"));
@@ -115,6 +121,11 @@ fn compare_with_remote(
         return Err(format!("local changelog lacks the remote record {missing} ({date}); rebase on the remote first"));
     }
     Ok(relation)
+}
+
+/// The N of a `-rc.N` prerelease (validated by `parse_version`).
+fn rc_number(version: &Version) -> Option<u64> {
+    version.pre.as_str().strip_prefix("rc.").and_then(|number| number.parse::<u64>().ok())
 }
 
 fn read_text(path: &Path) -> Result<String> {
@@ -391,6 +402,26 @@ mod tests {
         redated[1].1 = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
         assert!(compare_with_remote(&next, &redated, &remote, &remote_log).is_err());
         assert!(compare_with_remote(&remote, &remote_log, &remote, &entries(&["0.1.111"])).is_err());
+    }
+
+    #[test]
+    fn remote_check_refuses_skipped_release_candidate_numbers() {
+        let candidate = parse_version("0.2.0-rc.1").unwrap();
+        let candidate_log = entries(&["0.2.0-rc.1", "0.1.112"]);
+        let next = parse_version("0.2.0-rc.2").unwrap();
+        assert_eq!(
+            compare_with_remote(&next, &entries(&["0.2.0-rc.2", "0.2.0-rc.1", "0.1.112"]), &candidate, &candidate_log).unwrap(),
+            "next release candidate or final"
+        );
+        let skipped = parse_version("0.2.0-rc.100").unwrap();
+        let error = compare_with_remote(&skipped, &entries(&["0.2.0-rc.100", "0.2.0-rc.1", "0.1.112"]), &candidate, &candidate_log).unwrap_err();
+        assert!(error.contains("skips"), "{error}");
+        let remote = parse_version("0.1.112").unwrap();
+        let remote_log = entries(&["0.1.112"]);
+        let late_start = parse_version("0.2.0-rc.3").unwrap();
+        assert!(compare_with_remote(&late_start, &entries(&["0.2.0-rc.3", "0.1.112"]), &remote, &remote_log).unwrap_err().contains("skips"));
+        assert_eq!(rc_number(&candidate), Some(1));
+        assert_eq!(rc_number(&remote), None);
     }
 
     #[test]
