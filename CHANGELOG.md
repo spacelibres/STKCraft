@@ -11,7 +11,9 @@
 - CI 修复：公开仓库 main（0.1.111）的首次 GitHub CI 在共享 gate 的 `cargo clippy --workspace --all-targets -D warnings` 步骤失败。CI 使用 Rust 1.100，本地默认 1.99；新版 clippy 报出旧代码中的 5 个错误，本地旧版不报。
 - formats：OPM 协方差下三角写出处的双重下标循环触发 4 个 `needless_range_loop`（KVN `ccsds::write_opm` 与 XML `ndm_xml::write_opm_xml`）。新增 `covariance_lower_triangle`，按 CX_X 到 CVZ_VZ 的顺序给出（行, 列, 值），两个写出函数改用它；写出的字节不变。
 - ui-egui：formats 修好后显露出 `save_recent_to` 的 `needless_bool`（只在 Windows 目标上触发，因为 unix 权限段被编译掉）。拆为外层 `save_recent_to` 与内层 `write_recent_file`，后者返回失败阶段；行为不变。
-- DEBUG：新增 `formats::ccsds::write_opm`（是否有协方差、扩展字段数；输出字节数）、`formats::ndm_xml::write_opm_xml`（是否有协方差；输出字节数）与 `ui::save_recent_to`（项目数；是否保存、写入条数，或失败阶段 `create_dir`、`serialize`、`write`）。均不记录文本、对象名、项目名或路径。`covariance_lower_triangle` 与 `write_recent_file` 只在这些边界内运行。
+- render：PR 上的 Linux gate 中 3 个 automation 截图测试报 `resource unavailable: milkyway.jpg`。贴图已在仓库 `crates/render/assets/textures/` 中，但 `load_texture` 只向上找 6 层寻找含 `Cargo.toml` 的检出根；Rust 1.100 的 cargo 把测试程序放在 `target/debug/build/<包>/<hash>/out/`，检出根在第 7 层（另设 `CARGO_TARGET_DIR` 时第 8 层）。main 首次 CI 在 clippy 即停，测试未运行，所以此前未暴露。查找层数改为 10（`CHECKOUT_SEARCH_DEPTH`，与同文件另两个加载函数同样有界），候选目录生成拆为 `texture_candidates`，每个候选带来源类别；加载顺序与 `STKCRAFT_ASSETS_DIR` 优先规则不变。新增 `TextureError::class`。
+- formats：按 PR 上的评审意见（函数诊断规则只允许常量函数与日志内部借用外层跟踪），`covariance_lower_triangle` 改为用 21 项（行, 列）常量表生成定长数组，不分配内存，并有自己的跟踪。
+- DEBUG：新增 `formats::ccsds::write_opm`（是否有协方差、扩展字段数；输出字节数）、`formats::ndm_xml::write_opm_xml`（是否有协方差；输出字节数）、`formats::ccsds::covariance_lower_triangle`（矩阵行数；条目数、首末项的行列、非有限值个数，不记录数值）、`ui::save_recent_to`（项目数；是否保存、写入条数，或失败阶段 `create_dir`、`serialize`、`write`）、`ui::write_recent_file`（条目数；是否写入或失败阶段）、`render::texture_candidates`（是否给出可执行文件与工作目录、层数上限；候选数与检出根所在层）与 `render::load_texture`（固定列表中的贴图名、是否设置覆盖目录；来源类别与图像尺寸 px，或错误类别）。均不记录文本、对象名、项目名或路径。
 
 ### Migration
 
@@ -22,11 +24,13 @@
 - 本地另装 Rust 1.100.1（默认工具链不变）复现：修复前 `cargo +1.100.1 clippy --workspace --all-targets -D warnings` 在 formats 报 4 个错误；formats 修好后在 ui-egui 报 1 个；全部修复后 0 个错误，只剩 3 个清单告警（xtask 未用的 `anyhow`，workspace.package 未用的 `authors`、`repository`），不阻断。
 - 新增 formats 测试 4 项：KVN 与 XML 各一项完整 21 项协方差往返（各项值互不相同，写出顺序等于 CX_X…CVZ_VZ，解析回来不变）和一项跟踪测试（记录计数与字节数，不含对象名）。新增 ui-egui 测试 1 项：保存到新目录成功（10 项写入 8 项），父路径被文件占住时失败且阶段为 `create_dir`，跟踪不含路径或项目名。这些行为测试在修复前后都应通过，用来证明输出不变；修复本身由 clippy 结果证明。
 - 变异检查（脚本在仓库外，恢复后源码一致）：formats 5 项（迭代少取对角线；行列互换；两个跟踪改名；XML 取错单元）与 ui-egui 3 项（跟踪改名；阶段名改错；外层恒返回 true）均使测试失败。
-- 完整本地 `cargo xtask ci` 通过（Windows，Rust 1.99）：fmt、`clippy -D warnings`、全工作区测试 965 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（20 个公式，文档同步）、知识包（版本 37，已是最新）、WASM 检查（仍有 0.1.106 起已存在的 `import_oem_path` 未使用告警，不阻断）、54 份双语文档、22 个包的分层、资源与 changelog 检查。之后用 Rust 1.100.1 对整个工作区跑 `clippy --all-targets -D warnings`，0 个错误。GitHub CI 在 PR 上运行，结果以 PR 为准。STK 对照测量未运行。
+- 贴图查找复现：修复前 `cargo +1.100.1 test -p stkcraft-automation --lib screenshot` 中 3 个测试以 `milkyway.jpg` 不可用失败，测试程序位于 `debug/build/stkcraft-automation/<hash>/out/`；修复后 8 项全部通过。新增 render 测试 2 项：在临时检出目录中，`target/debug/deps`、`target/debug/build/pkg/hash/out` 与多一层目标目录三种布局都找到检出根的贴图目录，第 11 层以下找不到（查找有界），按工作目录给出两个候选；跟踪记录检出根层数 7、候选数、来源类别与错误类别，不含路径或非法名称。新增 formats 测试 1 项：迭代器跟踪记录 21 项、首项 (0,0)、末项 (5,5)、一个 NaN 计为 1 个非有限值，不含数值。ui-egui 测试补充 `ui::write_recent_file` 成功与 `create_dir` 失败的断言。
+- 第二组变异检查 6 项（查找层数改回 6；删掉检出根候选；贴图名不经白名单记录；迭代器跟踪改名；首项改为末项；`write_recent_file` 跟踪改名，fmt 拆行后改用多行写法补跑）均使测试失败，恢复后源码一致。
+- 完整本地 `cargo xtask ci` 通过（Windows，Rust 1.99）：fmt、`clippy -D warnings`、全工作区测试 968 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（20 个公式，文档同步）、知识包（版本 37，已是最新）、WASM 检查（仍有 0.1.106 起已存在的 `import_oem_path` 未使用告警，不阻断）、54 份双语文档、22 个包的分层、资源与 changelog 检查。Rust 1.100.1 下整个工作区 `clippy --all-targets -D warnings` 0 个错误（首次复跑时新测试辅助函数报 `unwrap_used`，测试模块按 render 现有写法加 allow 后消除），整个工作区 `cargo test` 968 项通过、22 项忽略。GitHub CI 在 PR 上运行，结果以 PR 为准。STK 对照测量未运行。
 
 ### Limitations
 
-- 清单告警未处理。CI 使用不固定的 stable 工具链，以后的 clippy 版本可能再报新错误。STK 对照测量未运行。
+- 清单告警未处理。CI 使用不固定的 stable 工具链，以后的 clippy 版本可能再报新错误。0.1.108–0.1.110 已在 main 上的 `OemEphemeris::uncovered`、`engine::oem_utc_text`、`render::wrap_note`、`label_char_width` 仍只依赖外层跟踪，另开 PR 补齐。`universe/gpu.rs` 的 `load_user_galaxy` 仍查找 6 层，它读取的是不入库的可选用户资源，未修改。STK 对照测量未运行。
 
 ## [0.1.111] - 2026-12-18
 

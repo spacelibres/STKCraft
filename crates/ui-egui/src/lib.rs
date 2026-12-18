@@ -160,19 +160,35 @@ fn save_recent_to(path: &std::path::Path, projects: &[String]) -> bool {
     result.is_ok()
 }
 
-/// The file work of `save_recent_to`, inside its traced boundary: the failing stage as an error.
+/// The file work of `save_recent_to`: creates the folder, writes the JSON and makes it owner-only
+/// on unix, returning the failing stage as an error. DEBUG contract `ui::write_recent_file`: the
+/// entry count in; whether it was written, or the failing stage (`create_dir`, `serialize` or
+/// `write`), out. Paths and project names are never recorded.
 fn write_recent_file(path: &std::path::Path, values: &[&str]) -> Result<(), &'static str> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|_| "create_dir")?;
-    }
-    let bytes = serde_json::to_vec_pretty(values).map_err(|_| "serialize")?;
-    std::fs::write(path, bytes).map_err(|_| "write")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    let result: Result<(), &'static str> = 'write: {
+        if let Some(parent) = path.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                break 'write Err("create_dir");
+            }
+        }
+        let Ok(bytes) = serde_json::to_vec_pretty(values) else {
+            break 'write Err("serialize");
+        };
+        if std::fs::write(path, bytes).is_err() {
+            break 'write Err("write");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    };
+    stkcraft_trace::function_result(
+        "ui::write_recent_file",
+        || stkcraft_trace::json!({"input": {"entries": values.len()}, "output": {"written": result.is_ok()}, "error_class": result.err()}),
+    );
+    result
 }
 
 fn load_recent_projects() -> Vec<String> {

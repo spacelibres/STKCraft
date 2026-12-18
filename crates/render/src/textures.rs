@@ -36,6 +36,21 @@ pub enum TextureError {
     InvalidText(String),
 }
 
+impl TextureError {
+    /// Fixed class for diagnostics, without the resource text.
+    pub const fn class(&self) -> &'static str {
+        match self {
+            Self::InvalidName(_) => "invalid_name",
+            Self::Unavailable(_) => "unavailable",
+            #[cfg(target_arch = "wasm32")]
+            Self::Pending(_) => "pending",
+            Self::TooLarge(_) => "too_large",
+            Self::InvalidImage(_) => "invalid_image",
+            Self::InvalidText(_) => "invalid_text",
+        }
+    }
+}
+
 const MAX_CATALOG_BYTES: u64 = 1024 * 1024;
 
 fn validate_language_code(code: &str) -> Result<(), TextureError> {
@@ -207,36 +222,78 @@ fn load_from_directory(root: &std::path::Path, name: &str) -> Result<image::Rgba
     decode_image(name, &bytes)
 }
 
+/// How many parent directories of the executable are searched for the checkout (a directory with
+/// `Cargo.toml`). The checkout is 2 levels up from target/{profile}, 4 from target/{profile}/deps,
+/// 7 from cargo's target/{profile}/build/{package}/{hash}/out test layout (Rust 1.100 CI) and 8 when
+/// a per-agent CARGO_TARGET_DIR adds a level; 10 leaves headroom while keeping the walk bounded.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn load_texture(name: &str) -> Result<image::RgbaImage, TextureError> {
-    validate_name(name)?;
-    if let Some(dir) = std::env::var_os("STKCRAFT_ASSETS_DIR") {
-        return load_from_directory(&std::path::PathBuf::from(dir).join("textures"), name);
-    }
+const CHECKOUT_SEARCH_DEPTH: usize = 10;
+
+/// Texture directories to try, in order, each with its source class: beside the executable
+/// (`exe_dir`), in a macOS bundle (`bundle`), in a development checkout found structurally above
+/// the executable (`checkout`), then under the working directory (`cwd`). No build-machine path is
+/// embedded. DEBUG contract `render::texture_candidates`: whether an executable and working
+/// directory were given and the depth limit in; the candidate count and the level of the nearest
+/// checkout (null when none) out. Paths are never recorded.
+#[cfg(not(target_arch = "wasm32"))]
+fn texture_candidates(exe: Option<&std::path::Path>, cwd: Option<&std::path::Path>) -> Vec<(&'static str, std::path::PathBuf)> {
     let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
+    let mut checkout_level: Option<usize> = None;
+    if let Some(exe) = exe {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("assets/textures"));
-            candidates.push(dir.join("../Resources/assets/textures"));
+            candidates.push(("exe_dir", dir.join("assets/textures")));
+            candidates.push(("bundle", dir.join("../Resources/assets/textures")));
         }
-        // Development executables live under target/{profile} or target/{profile}/deps.
-        // Discover the checkout structurally rather than embedding a build-machine path.
-        for ancestor in exe.ancestors().skip(1).take(6) {
+        for (index, ancestor) in exe.ancestors().skip(1).take(CHECKOUT_SEARCH_DEPTH).enumerate() {
             if ancestor.join("Cargo.toml").is_file() {
-                candidates.push(ancestor.join("crates/render/assets/textures"));
+                candidates.push(("checkout", ancestor.join("crates/render/assets/textures")));
+                checkout_level.get_or_insert(index + 1);
             }
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("assets/textures"));
-        candidates.push(cwd.join("crates/render/assets/textures"));
+    if let Some(cwd) = cwd {
+        candidates.push(("cwd", cwd.join("assets/textures")));
+        candidates.push(("cwd", cwd.join("crates/render/assets/textures")));
     }
-    for root in candidates {
-        if root.join(name).is_file() {
-            return load_from_directory(&root, name);
+    stkcraft_trace::function_result("render::texture_candidates", || {
+        stkcraft_trace::json!({"input": {"has_exe": exe.is_some(), "has_cwd": cwd.is_some(), "depth_limit": CHECKOUT_SEARCH_DEPTH},
+            "output": {"candidates": candidates.len(), "checkout_level": checkout_level}})
+    });
+    candidates
+}
+
+/// Load a declared celestial texture: from `STKCRAFT_ASSETS_DIR/textures` when set, otherwise from
+/// the first `texture_candidates` directory that holds it. DEBUG contract `render::load_texture`:
+/// the texture name (from the fixed list, else `unknown`) and whether the override is set in; the
+/// source class and image size (px), or the error class, out. Paths are never recorded.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_texture(name: &str) -> Result<image::RgbaImage, TextureError> {
+    let env_dir = std::env::var_os("STKCRAFT_ASSETS_DIR");
+    let result: Result<(&'static str, image::RgbaImage), TextureError> = 'load: {
+        if let Err(error) = validate_name(name) {
+            break 'load Err(error);
         }
-    }
-    Err(TextureError::Unavailable(format!("{name}: configure STKCRAFT_ASSETS_DIR or install assets/textures beside the application")))
+        if let Some(dir) = &env_dir {
+            break 'load load_from_directory(&std::path::PathBuf::from(dir).join("textures"), name).map(|image| ("env", image));
+        }
+        let exe = std::env::current_exe().ok();
+        let cwd = std::env::current_dir().ok();
+        for (source, root) in texture_candidates(exe.as_deref(), cwd.as_deref()) {
+            if root.join(name).is_file() {
+                break 'load load_from_directory(&root, name).map(|image| (source, image));
+            }
+        }
+        Err(TextureError::Unavailable(format!("{name}: configure STKCRAFT_ASSETS_DIR or install assets/textures beside the application")))
+    };
+    stkcraft_trace::function_result("render::load_texture", || {
+        let (source, size) = match &result {
+            Ok((source, image)) => (Some(*source), Some([image.width(), image.height()])),
+            Err(_) => (None, None),
+        };
+        stkcraft_trace::json!({"input": {"name": if NAMES.contains(&name) { name } else { "unknown" }, "env_override": env_dir.is_some()},
+            "output": {"source": source, "size_px": size}, "error_class": result.as_ref().err().map(TextureError::class)})
+    });
+    result.map(|(_, image)| image)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -372,6 +429,7 @@ mod web {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]
@@ -435,5 +493,75 @@ mod tests {
             let image = load_from_directory(&root, name).unwrap_or_else(|error| panic!("{name}: {error}"));
             assert!(image.width() > 0 && image.height() > 0, "{name}");
         }
+    }
+
+    /// A checkout root with `Cargo.toml` and the render texture folder, in a fresh temp folder.
+    fn fake_checkout(tag: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("stkcraft-texture-candidates-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("crates/render/assets/textures")).unwrap();
+        std::fs::write(root.join("Cargo.toml"), b"[workspace]\n").unwrap();
+        root
+    }
+
+    fn checkout_candidate(candidates: &[(&'static str, std::path::PathBuf)]) -> Option<std::path::PathBuf> {
+        candidates.iter().find(|(source, _)| *source == "checkout").map(|(_, path)| path.clone())
+    }
+
+    /// Test binaries sit 4 levels below the checkout in target/debug/deps, 7 in cargo's
+    /// target/debug/build/<package>/<hash>/out layout (Rust 1.100 CI) and 8 with an extra
+    /// target-dir level; all find the checkout textures, and the walk stays bounded.
+    #[test]
+    fn texture_candidates_find_the_checkout_from_every_cargo_build_layout() {
+        let root = fake_checkout("layouts");
+        let textures = root.join("crates/render/assets/textures");
+        for exe in ["target/debug/deps/bin.exe", "target/debug/build/pkg/hash/out/bin.exe", "target/agent/debug/build/pkg/hash/out/bin.exe"] {
+            let candidates = texture_candidates(Some(&root.join(exe)), None);
+            assert_eq!(checkout_candidate(&candidates), Some(textures.clone()), "{exe}");
+        }
+        let too_deep = root.join("a/b/c/d/e/f/g/h/i/j/bin.exe");
+        assert_eq!(checkout_candidate(&texture_candidates(Some(&too_deep), None)), None, "the search is bounded");
+        let from_cwd = texture_candidates(None, Some(&root));
+        assert_eq!(from_cwd.iter().map(|(source, _)| *source).collect::<Vec<_>>(), ["cwd", "cwd"]);
+        assert!(from_cwd.iter().any(|(_, path)| *path == textures));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn texture_lookups_trace_source_level_and_class_but_never_paths() {
+        let root = fake_checkout("trace");
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let candidates = texture_candidates(Some(&root.join("target/debug/build/pkg/hash/out/bin.exe")), None);
+        let earth = load_texture("earth.jpg");
+        let refused = load_texture("../secret.jpg");
+        drop(guard);
+        assert!(earth.is_ok(), "{:?}", earth.err());
+        assert!(matches!(refused, Err(TextureError::InvalidName(_))));
+        let records = sink.0.lock().unwrap().clone();
+        let of = |function: &str| records.iter().filter(|record| record["function"] == function).cloned().collect::<Vec<_>>();
+        let searches = of("render::texture_candidates");
+        assert_eq!(searches[0]["output"]["checkout_level"], 7);
+        assert_eq!(searches[0]["output"]["candidates"], candidates.len());
+        assert_eq!(searches[0]["input"]["depth_limit"], 10);
+        let loads = of("render::load_texture");
+        assert_eq!(loads.len(), 2, "{loads:?}");
+        assert_eq!(loads[0]["input"]["name"], "earth.jpg");
+        assert!(loads[0]["output"]["source"].is_string() && loads[0]["output"]["size_px"].is_array(), "{loads:?}");
+        assert!(loads[0]["error_class"].is_null());
+        assert_eq!((loads[1]["input"]["name"].as_str(), loads[1]["error_class"].as_str()), (Some("unknown"), Some("invalid_name")));
+        assert!(records.iter().all(|record| !record.to_string().contains("stkcraft-texture-candidates") && !record.to_string().contains("secret")));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -347,11 +347,50 @@ pub(crate) fn covariance_name(row: usize, column: usize) -> &'static str {
     KEYS.iter().find(|(_, r, c)| *r == row && *c == column).map(|(name, _, _)| *name).unwrap_or("CX_X")
 }
 
-/// The 21 lower-triangle covariance entries as (row, column, value), row by row from CX_X to
-/// CVZ_VZ, the order of `covariance_name`. A pure iterator that runs only inside the traced
-/// `formats::ccsds::write_opm` and `formats::ndm_xml::write_opm_xml` boundaries.
-pub(crate) fn covariance_lower_triangle(matrix: &[[f64; 6]; 6]) -> impl Iterator<Item = (usize, usize, f64)> + '_ {
-    matrix.iter().enumerate().flat_map(|(row, values)| values.iter().enumerate().take(row + 1).map(move |(column, value)| (row, column, *value)))
+/// (row, column) of the 21 lower-triangle covariance entries, row by row from CX_X to CVZ_VZ.
+const LOWER_TRIANGLE: [(usize, usize); 21] = [
+    (0, 0),
+    (1, 0),
+    (1, 1),
+    (2, 0),
+    (2, 1),
+    (2, 2),
+    (3, 0),
+    (3, 1),
+    (3, 2),
+    (3, 3),
+    (4, 0),
+    (4, 1),
+    (4, 2),
+    (4, 3),
+    (4, 4),
+    (5, 0),
+    (5, 1),
+    (5, 2),
+    (5, 3),
+    (5, 4),
+    (5, 5),
+];
+
+/// The 21 lower-triangle covariance entries as (row, column, value), in the order of
+/// `covariance_name` (CX_X to CVZ_VZ). DEBUG contract `formats::ccsds::covariance_lower_triangle`:
+/// the matrix size in; the entry count, the first and last (row, column) and the number of
+/// non-finite values out. Covariance values are never recorded.
+pub(crate) fn covariance_lower_triangle(matrix: &[[f64; 6]; 6]) -> [(usize, usize, f64); 21] {
+    let entries =
+        LOWER_TRIANGLE.map(|(row, column)| (row, column, matrix.get(row).and_then(|values| values.get(column)).copied().unwrap_or(f64::NAN)));
+    stkcraft_trace::function_result("formats::ccsds::covariance_lower_triangle", || {
+        json!({
+            "input": {"rows": matrix.len()},
+            "output": {
+                "entries": entries.len(),
+                "first": entries.first().map(|(row, column, _)| [*row, *column]),
+                "last": entries.last().map(|(row, column, _)| [*row, *column]),
+                "non_finite": entries.iter().filter(|(_, _, value)| !value.is_finite()).count(),
+            },
+        })
+    });
+    entries
 }
 
 /// One OEM ephemeris data line: an epoch and six numbers, or nine with accelerations. At most
@@ -938,7 +977,7 @@ mod ndm_tests {
                 assert_eq!((covariance.get(row, column), covariance.get(column, row)), (index as f64 + 0.5, index as f64 + 0.5));
             }
         }
-        let entries: Vec<(usize, usize, f64)> = covariance_lower_triangle(&covariance.matrix).collect();
+        let entries: Vec<(usize, usize, f64)> = covariance_lower_triangle(&covariance.matrix).to_vec();
         assert_eq!(entries.iter().map(|(row, column, _)| covariance_name(*row, *column)).collect::<Vec<_>>(), COVARIANCE_NAMES);
         assert_eq!(entries.iter().map(|(_, _, value)| *value).collect::<Vec<_>>(), (1..=21).map(|n| n as f64 + 0.5).collect::<Vec<_>>());
         let written = write_opm(&opm);
@@ -1079,6 +1118,23 @@ mod ndm_tests {
             run();
             drop(guard);
             sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+        }
+
+        #[test]
+        fn covariance_lower_triangle_traces_its_shape_but_never_values() {
+            let mut matrix = [[0.25_f64; 6]; 6];
+            matrix[3][1] = f64::NAN;
+            let mut entries = Vec::new();
+            let records = traces("formats::ccsds::covariance_lower_triangle", || entries = covariance_lower_triangle(&matrix).to_vec());
+            assert_eq!(entries.len(), 21);
+            assert_eq!((entries[0].0, entries[0].1, entries[20].0, entries[20].1), (0, 0, 5, 5));
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0]["input"]["rows"], 6);
+            assert_eq!(records[0]["output"]["entries"], 21);
+            assert_eq!(records[0]["output"]["first"], stkcraft_trace::json!([0, 0]));
+            assert_eq!(records[0]["output"]["last"], stkcraft_trace::json!([5, 5]));
+            assert_eq!(records[0]["output"]["non_finite"], 1);
+            assert!(!records[0].to_string().contains("0.25"), "values are never traced");
         }
 
         #[test]
