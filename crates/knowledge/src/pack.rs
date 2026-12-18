@@ -79,6 +79,43 @@ pub enum KnowledgeError {
     Serialization(String),
 }
 
+impl KnowledgeError {
+    /// Stable class name for traces; never carries the ids, paths or text inside the error.
+    pub const fn class(&self) -> &'static str {
+        match self {
+            Self::InvalidVersion => "invalid_version",
+            Self::UnsupportedSchemaVersion { .. } => "unsupported_schema_version",
+            Self::EmptyPack => "empty_pack",
+            Self::TooManyObjects(_) => "too_many_objects",
+            Self::TooManyCommands(_) => "too_many_commands",
+            Self::DuplicateCommand(_) => "duplicate_command",
+            Self::DuplicateFormula(_) => "duplicate_formula",
+            Self::DuplicateDoc(_) => "duplicate_doc",
+            Self::DuplicateObject(_) => "duplicate_object",
+            Self::MissingRequiredObject(_) => "missing_required_object",
+            Self::EmptyProperties(_) => "empty_properties",
+            Self::UnknownParent { .. } => "unknown_parent",
+            Self::UnknownFormula { .. } => "unknown_formula",
+            Self::UnknownDoc { .. } => "unknown_doc",
+            Self::UnknownCommand { .. } => "unknown_command",
+            Self::CommandNotApplicable { .. } => "command_not_applicable",
+            Self::MutatingCommandOnIncomplete { .. } => "mutating_command_on_incomplete",
+            Self::MissingSkill(_) => "missing_skill",
+            Self::SkillObjectMismatch { .. } => "skill_object_mismatch",
+            Self::MissingGeneratedAt => "missing_generated_at",
+            Self::EmptyAppVersion => "empty_app_version",
+            Self::InvalidApiVersion => "invalid_api_version",
+            Self::EmptyGenerator => "empty_generator",
+            Self::InvalidCompatibility => "invalid_compatibility",
+            Self::InvalidSourceHash => "invalid_source_hash",
+            Self::ManifestSourceMismatch { .. } => "manifest_source_mismatch",
+            Self::ManifestCountsMismatch { .. } => "manifest_counts_mismatch",
+            Self::VersionOverflow => "version_overflow",
+            Self::Serialization(_) => "serialization",
+        }
+    }
+}
+
 /// Counters and version of a generated pack (what `packInfo` returns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackInfo {
@@ -98,7 +135,34 @@ impl KnowledgePack {
     }
 
     /// Generate the pack from explicit object definitions (used by tests and by the future xtask).
+    /// DEBUG contract `knowledge::KnowledgePack::generate_with`: object, command, formula and
+    /// document counts and the version in; skill, command and read-only command counts out, or the
+    /// error class. Ids, labels and paths are never recorded.
     pub fn generate_with(
+        objects: &[ObjectDefinition],
+        commands: &[CommandInfo],
+        formulas: &[FormulaInfo],
+        docs: &[DocEntry],
+        version: u32,
+    ) -> Result<Self, KnowledgeError> {
+        let result = Self::build(objects, commands, formulas, docs, version);
+        stkcraft_trace::function_result("knowledge::KnowledgePack::generate_with", || {
+            let input = stkcraft_trace::json!({
+                "objects": objects.len(), "commands": commands.len(), "formulas": formulas.len(), "docs": docs.len(), "version": version
+            });
+            match &result {
+                Ok(pack) => stkcraft_trace::json!({"input": input, "output": {
+                    "skills": pack.skills.len(),
+                    "commands": pack.commands.len(),
+                    "read_only_commands": pack.commands.iter().filter(|command| command.read_only).count()
+                }}),
+                Err(error) => stkcraft_trace::json!({"input": input, "error_class": error.class()}),
+            }
+        });
+        result
+    }
+
+    fn build(
         objects: &[ObjectDefinition],
         commands: &[CommandInfo],
         formulas: &[FormulaInfo],

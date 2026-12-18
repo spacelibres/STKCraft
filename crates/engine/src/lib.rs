@@ -710,7 +710,25 @@ impl Engine {
         self.prepare_body_trajectories(host_id)?.sample()
     }
 
+    /// DEBUG contract `engine::Engine::new`: no inputs; the number of registered commands and the
+    /// count per declared effect out.
     pub fn new() -> Self {
+        let engine = Self::with_registered_commands();
+        stkcraft_trace::function_result("engine::Engine::new", || {
+            let count = |effect: Effect| engine.commands.iter().filter(|spec| spec.effect == effect).count();
+            json!({"output": {
+                "commands": engine.commands.len(),
+                "read_only": count(Effect::ReadOnly),
+                "mutating": count(Effect::Mutating),
+                "destructive": count(Effect::Destructive),
+                "external": count(Effect::External)
+            }})
+        });
+        engine
+    }
+
+    /// The engine with every command registered and its effect declared; traced by [`Engine::new`].
+    fn with_registered_commands() -> Self {
         Self {
             scenario: None,
             minutes: 0.0,
