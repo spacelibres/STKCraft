@@ -95,7 +95,7 @@ fn dispatch(command: &str, args: &[String]) -> Result<()> {
         "parity" => Err("parity oracle measurements are not available; native test success is not STK parity".into()),
         "help" | "--help" | "-h" => {
             println!(
-                "xtask ci|fmt|clippy|test|layers|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]]|changelog [--check]|mathlib [--check|--write-docs]|i18n [de es fr ja ko ru ...]"
+                "xtask ci|fmt|clippy|test|layers|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs]|i18n [de es fr ja ko ru ...]"
             );
             Ok(())
         }

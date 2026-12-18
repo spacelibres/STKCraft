@@ -22,7 +22,7 @@ Use `X.Y.Z-rc.N` only for explicit release candidates, with positive N. Advance/
 
 ## Per-iteration procedure
 
-1. Define delivery and acceptance; read the current version without declaring checks passed early.
+1. Run `git fetch origin`, branch from the latest `origin/main` and run `cargo xtask version remote-check`; define delivery and acceptance; read the current version without declaring checks passed early.
 2. Reproduce regressions, implement and perform focused validation.
 3. Prepend the next version to CHANGELOG.md and docs/en/CHANGELOG.md with changes, actual validation, limits and migration effects; no empty shells or placeholders.
 4. Run `cargo xtask version bump patch`. Use minor/major after an explicit milestone decision; use set for a specific candidate. Tooling checks bilingual records first, edits the manifest and refreshes Cargo.lock offline, restoring both files on failure.
@@ -36,6 +36,7 @@ cargo xtask version bump minor
 cargo xtask version bump major
 cargo xtask version set 0.2.0-rc.1
 cargo xtask changelog --check
+cargo xtask version remote-check
 ```
 
 Version/log commands, wasm compilation and skills checking are implemented. Knowledge outputs must be regenerated before checks when source documents change. Progress/release-notes aggregation and STK parity oracle measurement remain unavailable; consult actual execution and the project plan.
@@ -134,11 +135,19 @@ Artifact naming is `<app>-<version>-<platform>-<arch>.<ext>`, written to `dist/r
 - The public repository is `spacelibres/STKCraft`. main is a protected branch: changes arrive only through pull requests, and force pushes and deletion are refused.
 - Public commits use a GitHub noreply address, never a personal address. Before the first publication on 2026-12-18 the author addresses were rewritten, which changed every commit id; commit ids in earlier changelog records (for example "source commit") refer to the commits before the rewrite and cannot be found in the public repository. SHA-256 file hashes are unaffected.
 - Internal PATCH versions create no tag or Release; formal releases still need separate human approval as described above.
+- The required check on main is the shared CI's `gate / gate (ubuntu-24.04)`; a pull request whose check fails cannot be merged.
+
+## GitHub is the single version line
+
+- `main` in GitHub `spacelibres/STKCraft` is the only product version line. Local `main` only tracks `origin/main` and is fast-forwarded after each merge; it never advances on its own.
+- Each iteration branches from a freshly fetched `origin/main`; its version is GitHub `main`'s next PATCH (or a decided MINOR/MAJOR); one version per pull request; numbers already used on GitHub or in an open pull request are never reused.
+- `cargo xtask version remote-check [<ref>]` (default `origin/main`) reads git objects only: the local version must equal the reference's version or be exactly its next version, and the local changelog must keep every record (version and date) of the reference; otherwise it fails. The owner runs it before committing and before merging; it is not part of `xtask ci`, so the shared CI is unchanged.
+- On 2026-12-18 the local repository was aligned with this rule: local `main` points at GitHub `main` (0.1.112), local branches equal to GitHub or already merged were deleted, and the local solar-system line points at GitHub `archive/solar-system-overview`; every old reference is kept as a local backup reference, and no public history was rewritten.
 
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
-| 2026-12-18 | minor | Parallel lines and duplicate versions (the 0.1.56–0.1.90 parallel line archived and explained in 0.1.111); public repository, protected main, noreply authorship and rewritten commit ids |
+| 2026-12-18 | minor | GitHub `main` as the single version line, `version remote-check` and local alignment, the required check on main; parallel lines and duplicate versions (the 0.1.56–0.1.90 parallel line archived and explained in 0.1.111); public repository, protected main, noreply authorship and rewritten commit ids |
 | 2026-11-09 | major | Owner-defined iteration/intermediate/major semantics; per-iteration bilingual changelogs, real version tooling with rollback and separate publication |
 | 2026-11-08 | major | Rewrite: single version source and current state, 0.x semantics, main→release→draft and RC flow, artifact naming/SHA256SUMS/signing, app id and WiX UpgradeCode/file types, no CHANGELOG.md and PR+parity-delta generation, 8-section template and human review/prohibitions, RFC-0017 and optional fragments, 0.x compatibility and migration, suite/fonts/format references, acceptance and FAQ |

@@ -175,6 +175,7 @@ impl KnowledgePack {
                     id: command.id.clone(),
                     label: command.label.clone(),
                     read_only: command.read_only,
+                    effect: command.effect.clone(),
                     required_params: command.required_params.clone(),
                 });
             }

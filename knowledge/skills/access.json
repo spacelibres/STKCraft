@@ -45,42 +45,49 @@
       "id": "object.rename",
       "label": "Rename Object",
       "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "object.remove",
       "label": "Remove Object",
       "readOnly": false,
+      "effect": "destructive",
       "requiredParams": []
     },
     {
       "id": "object.delete",
       "label": "Delete Object",
       "readOnly": false,
+      "effect": "destructive",
       "requiredParams": []
     },
     {
       "id": "access.settings",
       "label": "Access Settings",
       "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "access.compute",
       "label": "Compute Access",
       "readOnly": true,
+      "effect": "read_only",
       "requiredParams": []
     },
     {
       "id": "report.generate",
       "label": "Generate Report",
-      "readOnly": true,
+      "readOnly": false,
+      "effect": "external",
       "requiredParams": []
     },
     {
       "id": "report.chart",
       "label": "Export Chart",
-      "readOnly": true,
+      "readOnly": false,
+      "effect": "external",
       "requiredParams": []
     }
   ],
@@ -114,5 +121,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "e70e6a3d8bb3"
+  "contentHash": "680834c4ade6"
 }

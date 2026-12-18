@@ -22,7 +22,7 @@
 
 ## 每轮执行规程
 
-1. 定义本轮交付边界与验收；读取当前版本，不预先标注通过。
+1. 先 `git fetch origin`，从最新的 `origin/main` 开本轮分支并运行 `cargo xtask version remote-check`；定义本轮交付边界与验收；读取当前版本，不预先标注通过。
 2. 先补回归并复现问题，再实现和进行针对性验证。
 3. 在根 `CHANGELOG.md` 与 `docs/en/CHANGELOG.md` 最前方写下一版本的记录，包含变化、实际验证、限制和迁移影响；不留空壳或占位文字。
 4. 执行 `cargo xtask version bump patch`。阶段升版需明确决定后用 `minor`/`major`；特定候选版本用 `version set`。工具先核对双语记录，再修改 manifest 并离线刷新 Cargo.lock；失败恢复 manifest 和 lock。
@@ -36,6 +36,7 @@ cargo xtask version bump minor
 cargo xtask version bump major
 cargo xtask version set 0.2.0-rc.1
 cargo xtask changelog --check
+cargo xtask version remote-check
 ```
 
 版本/日志、wasm 编译和 skills 检查入口已实现；文档或定义变更后须先重新生成知识产物。progress/release-notes 合并器和 STK parity oracle 测量仍不可用，状态以执行结果及全局规划为准。
@@ -134,11 +135,19 @@ cargo xtask changelog --check
 - 公开仓库为 `spacelibres/STKCraft`。main 受分支保护：只经 PR 合入，禁止强推和删除。
 - 公开提交使用 GitHub noreply 邮箱，不使用个人邮箱。2026-12-18 首次公开前改写了作者邮箱，所有提交号随之改变；CHANGELOG 更早条目中的提交号（例如“源提交”）指改写前的提交，在公开仓库中查不到。文件的 SHA-256 哈希不受影响。
 - 内部 PATCH 版本不打 tag、不建 Release；正式发布仍按上文另经人工批准。
+- main 的必需检查是共享 CI 的 `gate / gate (ubuntu-24.04)`；检查未通过的 PR 不能合入。
+
+## GitHub 是唯一版本线
+
+- GitHub `spacelibres/STKCraft` 的 `main` 是唯一产品版本线。本地 `main` 只跟踪 `origin/main`，合入后快进，不在本地另行推进。
+- 每轮从最新拉取的 `origin/main` 开分支；版本号取 GitHub `main` 的下一个 PATCH（或经决定的 MINOR/MAJOR）；一个 PR 一个版本；GitHub 或未合入 PR 已用过的号不再使用。
+- `cargo xtask version remote-check [<ref>]`（默认 `origin/main`）只读 git 对象：本地版本必须等于该引用的版本或恰好是它的下一个版本，本地 CHANGELOG 必须保留该引用的全部记录（版本与日期）；否则报错。提交前和合入前由负责人运行；它不加入 `xtask ci`，共享 CI 不变。
+- 2026-12-18 按本规则整理了本地仓库：本地 `main` 指向 GitHub `main`（0.1.112），删除已与 GitHub 相同或已并入的本地分支，本地 solar-system 线改指 GitHub `archive/solar-system-overview`；原引用全部保留在本地备份引用中，未改写任何公开历史。
 
 ## Revision history
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
-| 2026-12-18 | minor | 并行开发线与重号的处理（0.1.56–0.1.90 并行线存档并以 0.1.111 说明）；公开仓库、main 分支保护、noreply 作者信息与改写后提交号 |
+| 2026-12-18 | minor | GitHub `main` 为唯一版本线、`version remote-check` 与本地同步、main 必需检查；并行开发线与重号的处理（0.1.56–0.1.90 并行线存档并以 0.1.111 说明）；公开仓库、main 分支保护、noreply 作者信息与改写后提交号 |
 | 2026-11-09 | major | 用户确立三段内部迭代/中期/大版本语义；每轮双语 CHANGELOG；真实升版工具与失败恢复；发布独立 |
 | 2026-11-08 | major | 重写：版本唯一来源与当前实现状态、0.x 语义、main→release→draft 与 RC 流程、产物命名/SHA256SUMS/签名、app id 与 WiX UpgradeCode/文件类型、无 CHANGELOG.md 与 PR+parity delta 生成、8 节模板与人工审校/禁止项、RFC-0017 与可选片段、0.x 兼容迁移、套件/字体/格式引用、验收与常见问题 |

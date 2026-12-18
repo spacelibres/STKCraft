@@ -34,36 +34,42 @@
       "id": "object.create.sensor",
       "label": "Create Sensor",
       "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "object.rename",
       "label": "Rename Object",
       "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "object.remove",
       "label": "Remove Object",
       "readOnly": false,
+      "effect": "destructive",
       "requiredParams": []
     },
     {
       "id": "object.delete",
       "label": "Delete Object",
       "readOnly": false,
+      "effect": "destructive",
       "requiredParams": []
     },
     {
       "id": "report.generate",
       "label": "Generate Report",
-      "readOnly": true,
+      "readOnly": false,
+      "effect": "external",
       "requiredParams": []
     },
     {
       "id": "report.chart",
       "label": "Export Chart",
-      "readOnly": true,
+      "readOnly": false,
+      "effect": "external",
       "requiredParams": []
     }
   ],
@@ -93,5 +99,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "b5ed45b122f3"
+  "contentHash": "eb1e60cf1169"
 }

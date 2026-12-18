@@ -245,11 +245,44 @@ impl AiProvider {
 
 pub type CommandFn = fn(&mut Engine, &Value) -> Result<Value, EngineError>;
 
+/// What running a command may do, seen from its caller. MCP tool annotations, the knowledge pack's
+/// read-only flag and the AI rule "read-only commands run, everything else needs the user's
+/// confirmation" all come from this one declaration; nothing is inferred from the command id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Reads the session and scenario only: changes neither, writes no file, sends nothing out.
+    ReadOnly,
+    /// Changes scenario or session state in a way another command can reverse.
+    Mutating,
+    /// Replaces or removes scenario content: a new, loaded or imported scenario, removed objects.
+    Destructive,
+    /// Writes a file or sends data outside the application (save, report or chart file, AI request).
+    External,
+}
+
+impl Effect {
+    /// Stable name for the knowledge pack, MCP and diagnostics.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::Mutating => "mutating",
+            Self::Destructive => "destructive",
+            Self::External => "external",
+        }
+    }
+
+    /// Whether a caller may run the command without the user's confirmation.
+    pub const fn is_read_only(self) -> bool {
+        matches!(self, Self::ReadOnly)
+    }
+}
+
 #[derive(Clone)]
 pub struct CommandSpec {
     pub id: &'static str,
     pub label: &'static str,
     pub menu: &'static str,
+    pub effect: Effect,
     pub run: CommandFn,
 }
 
@@ -682,66 +715,192 @@ impl Engine {
             scenario: None,
             minutes: 0.0,
             commands: vec![
-                CommandSpec { id: "scenario.new", label: "New Scenario", menu: "Scenario", run: cmd_scenario_new },
-                CommandSpec { id: "scenario.sample", label: "Load Sample", menu: "Scenario", run: cmd_scenario_sample },
-                CommandSpec { id: "scenario.demo", label: "Load Demo Scenario", menu: "Scenario", run: cmd_scenario_demo },
-                CommandSpec { id: "scenario.set", label: "Set Scenario", menu: "Scenario", run: cmd_scenario_set },
-                CommandSpec { id: "scenario.info", label: "Scenario Info", menu: "Scenario", run: cmd_scenario_info },
-                CommandSpec { id: "scenario.save", label: "Save Scenario", menu: "Scenario", run: cmd_scenario_save },
-                CommandSpec { id: "scenario.load", label: "Open Scenario", menu: "Scenario", run: cmd_scenario_load },
-                CommandSpec { id: "scenario.import.sc", label: "Import STK Scenario", menu: "Scenario", run: cmd_scenario_import_sc },
-                CommandSpec { id: "object.import.oem", label: "Import OEM Ephemeris", menu: "Scenario", run: cmd_object_import_oem },
-                CommandSpec { id: "oem.reverify", label: "Re-verify OEM Files", menu: "Scenario", run: cmd_oem_reverify },
-                CommandSpec { id: "object.list", label: "List Objects", menu: "Scenario", run: cmd_object_list },
-                CommandSpec { id: "object.create.satellite", label: "Create Satellite", menu: "Object", run: cmd_object_create_satellite },
-                CommandSpec { id: "object.create.facility", label: "Create Facility", menu: "Object", run: cmd_object_create_facility },
-                CommandSpec { id: "object.create.target", label: "Create Target", menu: "Object", run: cmd_object_create_target },
-                CommandSpec { id: "object.create.sensor", label: "Create Sensor", menu: "Object", run: cmd_object_create_sensor },
-                CommandSpec { id: "object.rename", label: "Rename Object", menu: "Object", run: cmd_object_rename },
-                CommandSpec { id: "object.remove", label: "Remove Object", menu: "Object", run: cmd_object_remove },
-                CommandSpec { id: "object.delete", label: "Delete Object", menu: "Object", run: cmd_object_delete },
-                CommandSpec { id: "propagate.track", label: "Propagate Track", menu: "Satellite", run: cmd_propagate_track },
-                CommandSpec { id: "satellite.set", label: "Set Satellite", menu: "Satellite", run: cmd_satellite_set },
-                CommandSpec { id: "satellite.state", label: "Satellite State", menu: "Satellite", run: cmd_satellite_state },
-                CommandSpec { id: "body.set", label: "Set Central Body", menu: "Tools", run: cmd_body_set },
-                CommandSpec { id: "frame.set", label: "Set Display Frame", menu: "Tools", run: cmd_frame_set },
-                CommandSpec { id: "eop.set", label: "Set Earth Orientation", menu: "Tools", run: cmd_eop_set },
-                CommandSpec { id: "object.state", label: "Object State", menu: "Object", run: cmd_object_state },
-                CommandSpec { id: "object.info", label: "Object Info", menu: "Object", run: cmd_object_info },
-                CommandSpec { id: "object.visible", label: "Set Object Visibility", menu: "Object", run: cmd_object_visible },
-                CommandSpec { id: "sensor.set", label: "Set Sensor FOV", menu: "Object", run: cmd_sensor_set },
-                CommandSpec { id: "facility.set", label: "Set Facility", menu: "Object", run: cmd_facility_set },
-                CommandSpec { id: "target.set", label: "Set Target", menu: "Object", run: cmd_target_set },
-                CommandSpec { id: "object.subpoint", label: "Object Subpoint", menu: "Object", run: cmd_object_subpoint },
-                CommandSpec { id: "propagator.set", label: "Set Propagator", menu: "Satellite", run: cmd_propagator_set },
-                CommandSpec { id: "access.settings", label: "Access Settings", menu: "Access", run: cmd_access_settings },
-                CommandSpec { id: "access.compute", label: "Compute Access", menu: "Access", run: cmd_access_compute },
-                CommandSpec { id: "report.generate", label: "Generate Report", menu: "Report", run: cmd_report_generate },
-                CommandSpec { id: "report.chart", label: "Export Chart", menu: "Report", run: cmd_report_chart },
-                CommandSpec { id: "kernel.load", label: "Load SPICE Kernel", menu: "Kernel", run: cmd_kernel_load },
-                CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", run: cmd_kernel_list },
-                CommandSpec { id: "kernel.constants", label: "Body Kernel Constants", menu: "Kernel", run: cmd_kernel_constants },
-                CommandSpec { id: "kernel.bind_gm", label: "Bind Host GM", menu: "Kernel", run: cmd_kernel_bind_gm },
-                CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", run: cmd_kernel_state },
-                CommandSpec { id: "kernel.bodies", label: "SPK Bodies", menu: "Kernel", run: cmd_kernel_bodies },
-                CommandSpec { id: "kernel.trajectory", label: "SPK Trajectory", menu: "Kernel", run: cmd_kernel_trajectory },
-                CommandSpec { id: "kernel.orientation", label: "Kernel Orientation", menu: "Kernel", run: cmd_kernel_orientation },
-                CommandSpec { id: "standards.mount", label: "Mount Standards Library", menu: "Standards", run: cmd_standards_mount },
-                CommandSpec { id: "standards.status", label: "Standards Status", menu: "Standards", run: cmd_standards_status },
-                CommandSpec { id: "standards.search", label: "Search Standards", menu: "Standards", run: cmd_standards_search },
-                CommandSpec { id: "standards.get", label: "Standards Document", menu: "Standards", run: cmd_standards_get },
-                CommandSpec { id: "ai.status", label: "AI Status", menu: "AI", run: cmd_ai_status },
-                CommandSpec { id: "ai.ask", label: "Ask AI", menu: "AI", run: cmd_ai_ask },
-                CommandSpec { id: "knowledge.status", label: "Knowledge Status", menu: "Knowledge", run: knowledge::cmd_knowledge_status },
-                CommandSpec { id: "knowledge.list", label: "Knowledge List", menu: "Knowledge", run: knowledge::cmd_knowledge_list },
-                CommandSpec { id: "knowledge.search", label: "Search Knowledge", menu: "Knowledge", run: knowledge::cmd_knowledge_search },
-                CommandSpec { id: "knowledge.skill", label: "Knowledge Skill", menu: "Knowledge", run: knowledge::cmd_knowledge_skill },
-                CommandSpec { id: "knowledge.system", label: "Knowledge System Page", menu: "Knowledge", run: knowledge::cmd_knowledge_system },
-                CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", run: cmd_units_set },
-                CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", run: cmd_time_format },
-                CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", run: cmd_time_set },
-                CommandSpec { id: "edit.undo", label: "Undo", menu: "Edit", run: cmd_edit_undo },
-                CommandSpec { id: "edit.redo", label: "Redo", menu: "Edit", run: cmd_edit_redo },
+                CommandSpec { id: "scenario.new", label: "New Scenario", menu: "Scenario", effect: Effect::Destructive, run: cmd_scenario_new },
+                CommandSpec { id: "scenario.sample", label: "Load Sample", menu: "Scenario", effect: Effect::Destructive, run: cmd_scenario_sample },
+                CommandSpec {
+                    id: "scenario.demo",
+                    label: "Load Demo Scenario",
+                    menu: "Scenario",
+                    effect: Effect::Destructive,
+                    run: cmd_scenario_demo,
+                },
+                CommandSpec { id: "scenario.set", label: "Set Scenario", menu: "Scenario", effect: Effect::Mutating, run: cmd_scenario_set },
+                CommandSpec { id: "scenario.info", label: "Scenario Info", menu: "Scenario", effect: Effect::ReadOnly, run: cmd_scenario_info },
+                CommandSpec { id: "scenario.save", label: "Save Scenario", menu: "Scenario", effect: Effect::External, run: cmd_scenario_save },
+                CommandSpec { id: "scenario.load", label: "Open Scenario", menu: "Scenario", effect: Effect::Destructive, run: cmd_scenario_load },
+                CommandSpec {
+                    id: "scenario.import.sc",
+                    label: "Import STK Scenario",
+                    menu: "Scenario",
+                    effect: Effect::Destructive,
+                    run: cmd_scenario_import_sc,
+                },
+                CommandSpec {
+                    id: "object.import.oem",
+                    label: "Import OEM Ephemeris",
+                    menu: "Scenario",
+                    effect: Effect::Mutating,
+                    run: cmd_object_import_oem,
+                },
+                CommandSpec { id: "oem.reverify", label: "Re-verify OEM Files", menu: "Scenario", effect: Effect::Mutating, run: cmd_oem_reverify },
+                CommandSpec { id: "object.list", label: "List Objects", menu: "Scenario", effect: Effect::ReadOnly, run: cmd_object_list },
+                CommandSpec {
+                    id: "object.create.satellite",
+                    label: "Create Satellite",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_object_create_satellite,
+                },
+                CommandSpec {
+                    id: "object.create.facility",
+                    label: "Create Facility",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_object_create_facility,
+                },
+                CommandSpec {
+                    id: "object.create.target",
+                    label: "Create Target",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_object_create_target,
+                },
+                CommandSpec {
+                    id: "object.create.sensor",
+                    label: "Create Sensor",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_object_create_sensor,
+                },
+                CommandSpec { id: "object.rename", label: "Rename Object", menu: "Object", effect: Effect::Mutating, run: cmd_object_rename },
+                CommandSpec { id: "object.remove", label: "Remove Object", menu: "Object", effect: Effect::Destructive, run: cmd_object_remove },
+                CommandSpec { id: "object.delete", label: "Delete Object", menu: "Object", effect: Effect::Destructive, run: cmd_object_delete },
+                CommandSpec {
+                    id: "propagate.track",
+                    label: "Propagate Track",
+                    menu: "Satellite",
+                    effect: Effect::ReadOnly,
+                    run: cmd_propagate_track,
+                },
+                CommandSpec { id: "satellite.set", label: "Set Satellite", menu: "Satellite", effect: Effect::Mutating, run: cmd_satellite_set },
+                CommandSpec {
+                    id: "satellite.state",
+                    label: "Satellite State",
+                    menu: "Satellite",
+                    effect: Effect::ReadOnly,
+                    run: cmd_satellite_state,
+                },
+                CommandSpec { id: "body.set", label: "Set Central Body", menu: "Tools", effect: Effect::Mutating, run: cmd_body_set },
+                CommandSpec { id: "frame.set", label: "Set Display Frame", menu: "Tools", effect: Effect::Mutating, run: cmd_frame_set },
+                CommandSpec { id: "eop.set", label: "Set Earth Orientation", menu: "Tools", effect: Effect::Mutating, run: cmd_eop_set },
+                CommandSpec { id: "object.state", label: "Object State", menu: "Object", effect: Effect::ReadOnly, run: cmd_object_state },
+                CommandSpec { id: "object.info", label: "Object Info", menu: "Object", effect: Effect::ReadOnly, run: cmd_object_info },
+                CommandSpec {
+                    id: "object.visible",
+                    label: "Set Object Visibility",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_object_visible,
+                },
+                CommandSpec { id: "sensor.set", label: "Set Sensor FOV", menu: "Object", effect: Effect::Mutating, run: cmd_sensor_set },
+                CommandSpec { id: "facility.set", label: "Set Facility", menu: "Object", effect: Effect::Mutating, run: cmd_facility_set },
+                CommandSpec { id: "target.set", label: "Set Target", menu: "Object", effect: Effect::Mutating, run: cmd_target_set },
+                CommandSpec { id: "object.subpoint", label: "Object Subpoint", menu: "Object", effect: Effect::ReadOnly, run: cmd_object_subpoint },
+                CommandSpec { id: "propagator.set", label: "Set Propagator", menu: "Satellite", effect: Effect::Mutating, run: cmd_propagator_set },
+                CommandSpec { id: "access.settings", label: "Access Settings", menu: "Access", effect: Effect::Mutating, run: cmd_access_settings },
+                CommandSpec { id: "access.compute", label: "Compute Access", menu: "Access", effect: Effect::ReadOnly, run: cmd_access_compute },
+                CommandSpec { id: "report.generate", label: "Generate Report", menu: "Report", effect: Effect::External, run: cmd_report_generate },
+                CommandSpec { id: "report.chart", label: "Export Chart", menu: "Report", effect: Effect::External, run: cmd_report_chart },
+                CommandSpec { id: "kernel.load", label: "Load SPICE Kernel", menu: "Kernel", effect: Effect::Mutating, run: cmd_kernel_load },
+                CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", effect: Effect::ReadOnly, run: cmd_kernel_list },
+                CommandSpec {
+                    id: "kernel.constants",
+                    label: "Body Kernel Constants",
+                    menu: "Kernel",
+                    effect: Effect::ReadOnly,
+                    run: cmd_kernel_constants,
+                },
+                CommandSpec { id: "kernel.bind_gm", label: "Bind Host GM", menu: "Kernel", effect: Effect::Mutating, run: cmd_kernel_bind_gm },
+                CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", effect: Effect::ReadOnly, run: cmd_kernel_state },
+                CommandSpec { id: "kernel.bodies", label: "SPK Bodies", menu: "Kernel", effect: Effect::ReadOnly, run: cmd_kernel_bodies },
+                CommandSpec {
+                    id: "kernel.trajectory",
+                    label: "SPK Trajectory",
+                    menu: "Kernel",
+                    effect: Effect::ReadOnly,
+                    run: cmd_kernel_trajectory,
+                },
+                CommandSpec {
+                    id: "kernel.orientation",
+                    label: "Kernel Orientation",
+                    menu: "Kernel",
+                    effect: Effect::ReadOnly,
+                    run: cmd_kernel_orientation,
+                },
+                CommandSpec {
+                    id: "standards.mount",
+                    label: "Mount Standards Library",
+                    menu: "Standards",
+                    effect: Effect::Mutating,
+                    run: cmd_standards_mount,
+                },
+                CommandSpec {
+                    id: "standards.status",
+                    label: "Standards Status",
+                    menu: "Standards",
+                    effect: Effect::ReadOnly,
+                    run: cmd_standards_status,
+                },
+                CommandSpec {
+                    id: "standards.search",
+                    label: "Search Standards",
+                    menu: "Standards",
+                    effect: Effect::ReadOnly,
+                    run: cmd_standards_search,
+                },
+                CommandSpec { id: "standards.get", label: "Standards Document", menu: "Standards", effect: Effect::ReadOnly, run: cmd_standards_get },
+                CommandSpec { id: "ai.status", label: "AI Status", menu: "AI", effect: Effect::ReadOnly, run: cmd_ai_status },
+                CommandSpec { id: "ai.ask", label: "Ask AI", menu: "AI", effect: Effect::External, run: cmd_ai_ask },
+                CommandSpec {
+                    id: "knowledge.status",
+                    label: "Knowledge Status",
+                    menu: "Knowledge",
+                    effect: Effect::ReadOnly,
+                    run: knowledge::cmd_knowledge_status,
+                },
+                CommandSpec {
+                    id: "knowledge.list",
+                    label: "Knowledge List",
+                    menu: "Knowledge",
+                    effect: Effect::ReadOnly,
+                    run: knowledge::cmd_knowledge_list,
+                },
+                CommandSpec {
+                    id: "knowledge.search",
+                    label: "Search Knowledge",
+                    menu: "Knowledge",
+                    effect: Effect::ReadOnly,
+                    run: knowledge::cmd_knowledge_search,
+                },
+                CommandSpec {
+                    id: "knowledge.skill",
+                    label: "Knowledge Skill",
+                    menu: "Knowledge",
+                    effect: Effect::ReadOnly,
+                    run: knowledge::cmd_knowledge_skill,
+                },
+                CommandSpec {
+                    id: "knowledge.system",
+                    label: "Knowledge System Page",
+                    menu: "Knowledge",
+                    effect: Effect::ReadOnly,
+                    run: knowledge::cmd_knowledge_system,
+                },
+                CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", effect: Effect::Mutating, run: cmd_units_set },
+                CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", effect: Effect::Mutating, run: cmd_time_format },
+                CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", effect: Effect::Mutating, run: cmd_time_set },
+                CommandSpec { id: "edit.undo", label: "Undo", menu: "Edit", effect: Effect::Mutating, run: cmd_edit_undo },
+                CommandSpec { id: "edit.redo", label: "Redo", menu: "Edit", effect: Effect::Mutating, run: cmd_edit_redo },
             ],
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -3132,3 +3291,7 @@ mod gm_snapshot_policy_tests;
 #[cfg(test)]
 #[path = "unit_tests/scene_inputs_tests.rs"]
 mod scene_inputs_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/command_effect_tests.rs"]
+mod command_effect_tests;

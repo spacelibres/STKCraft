@@ -135,6 +135,7 @@ fn validate_catches_tampering() {
         id: "unknown.command".to_string(),
         label: "Unknown".to_string(),
         read_only: true,
+        effect: "read_only".to_string(),
         required_params: Vec::new(),
     });
     assert!(matches!(pack.validate(), Err(KnowledgeError::UnknownCommand { .. })));

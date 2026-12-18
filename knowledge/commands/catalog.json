@@ -4,6 +4,7 @@
     "label": "New Scenario",
     "namespace": "scenario",
     "readOnly": false,
+    "effect": "destructive",
     "appliesTo": [
       "Scenario"
     ],
@@ -14,6 +15,7 @@
     "label": "Load Sample",
     "namespace": "scenario",
     "readOnly": false,
+    "effect": "destructive",
     "appliesTo": [
       "Scenario"
     ],
@@ -23,7 +25,8 @@
     "id": "scenario.demo",
     "label": "Load Demo Scenario",
     "namespace": "scenario",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "destructive",
     "appliesTo": [
       "Scenario"
     ],
@@ -33,7 +36,8 @@
     "id": "scenario.set",
     "label": "Set Scenario",
     "namespace": "scenario",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -44,6 +48,7 @@
     "label": "Scenario Info",
     "namespace": "scenario",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -53,7 +58,8 @@
     "id": "scenario.save",
     "label": "Save Scenario",
     "namespace": "scenario",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "external",
     "appliesTo": [
       "Scenario"
     ],
@@ -64,6 +70,7 @@
     "label": "Open Scenario",
     "namespace": "scenario",
     "readOnly": false,
+    "effect": "destructive",
     "appliesTo": [
       "Scenario"
     ],
@@ -74,6 +81,7 @@
     "label": "Import STK Scenario",
     "namespace": "scenario",
     "readOnly": false,
+    "effect": "destructive",
     "appliesTo": [
       "Scenario"
     ],
@@ -84,6 +92,7 @@
     "label": "Import OEM Ephemeris",
     "namespace": "object",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Satellite"
     ],
@@ -93,7 +102,8 @@
     "id": "oem.reverify",
     "label": "Re-verify OEM Files",
     "namespace": "oem",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Satellite"
     ],
@@ -104,6 +114,7 @@
     "label": "List Objects",
     "namespace": "object",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -114,6 +125,7 @@
     "label": "Create Satellite",
     "namespace": "object",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Satellite"
     ],
@@ -124,6 +136,7 @@
     "label": "Create Facility",
     "namespace": "object",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Facility"
     ],
@@ -134,6 +147,7 @@
     "label": "Create Target",
     "namespace": "object",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Target"
     ],
@@ -144,6 +158,7 @@
     "label": "Create Sensor",
     "namespace": "object",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Sensor"
     ],
@@ -154,6 +169,7 @@
     "label": "Rename Object",
     "namespace": "object",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario",
       "Satellite",
@@ -172,6 +188,7 @@
     "label": "Remove Object",
     "namespace": "object",
     "readOnly": false,
+    "effect": "destructive",
     "appliesTo": [
       "Scenario",
       "Satellite",
@@ -190,6 +207,7 @@
     "label": "Delete Object",
     "namespace": "object",
     "readOnly": false,
+    "effect": "destructive",
     "appliesTo": [
       "Scenario",
       "Satellite",
@@ -208,6 +226,7 @@
     "label": "Propagate Track",
     "namespace": "propagate",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Satellite"
     ],
@@ -217,7 +236,8 @@
     "id": "satellite.set",
     "label": "Set Satellite",
     "namespace": "satellite",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -228,6 +248,7 @@
     "label": "Satellite State",
     "namespace": "satellite",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Satellite"
     ],
@@ -238,6 +259,7 @@
     "label": "Set Central Body",
     "namespace": "body",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -248,6 +270,7 @@
     "label": "Set Display Frame",
     "namespace": "frame",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -258,6 +281,7 @@
     "label": "Set Earth Orientation",
     "namespace": "eop",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -268,6 +292,7 @@
     "label": "Object State",
     "namespace": "object",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -278,6 +303,7 @@
     "label": "Object Info",
     "namespace": "object",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -287,7 +313,8 @@
     "id": "object.visible",
     "label": "Set Object Visibility",
     "namespace": "object",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -298,6 +325,7 @@
     "label": "Set Sensor FOV",
     "namespace": "sensor",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -308,6 +336,7 @@
     "label": "Set Facility",
     "namespace": "facility",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -318,6 +347,7 @@
     "label": "Set Target",
     "namespace": "target",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -328,6 +358,7 @@
     "label": "Object Subpoint",
     "namespace": "object",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -338,6 +369,7 @@
     "label": "Set Propagator",
     "namespace": "propagator",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Satellite"
     ],
@@ -348,6 +380,7 @@
     "label": "Access Settings",
     "namespace": "access",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Access"
     ],
@@ -358,6 +391,7 @@
     "label": "Compute Access",
     "namespace": "access",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Access"
     ],
@@ -367,7 +401,8 @@
     "id": "report.generate",
     "label": "Generate Report",
     "namespace": "report",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "external",
     "appliesTo": [
       "Access",
       "Satellite",
@@ -381,7 +416,8 @@
     "id": "report.chart",
     "label": "Export Chart",
     "namespace": "report",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "external",
     "appliesTo": [
       "Access",
       "Satellite",
@@ -396,6 +432,7 @@
     "label": "Load SPICE Kernel",
     "namespace": "kernel",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -406,6 +443,7 @@
     "label": "List SPICE Kernels",
     "namespace": "kernel",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -416,6 +454,7 @@
     "label": "Body Kernel Constants",
     "namespace": "kernel",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -425,7 +464,8 @@
     "id": "kernel.bind_gm",
     "label": "Bind Host GM",
     "namespace": "kernel",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -436,6 +476,7 @@
     "label": "SPK State",
     "namespace": "kernel",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -446,6 +487,7 @@
     "label": "SPK Bodies",
     "namespace": "kernel",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -456,6 +498,7 @@
     "label": "SPK Trajectory",
     "namespace": "kernel",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -466,6 +509,7 @@
     "label": "Kernel Orientation",
     "namespace": "kernel",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -476,6 +520,7 @@
     "label": "Mount Standards Library",
     "namespace": "standards",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -486,6 +531,7 @@
     "label": "Standards Status",
     "namespace": "standards",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -496,6 +542,7 @@
     "label": "Search Standards",
     "namespace": "standards",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -506,6 +553,7 @@
     "label": "Standards Document",
     "namespace": "standards",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -516,6 +564,7 @@
     "label": "AI Status",
     "namespace": "ai",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -525,7 +574,8 @@
     "id": "ai.ask",
     "label": "Ask AI",
     "namespace": "ai",
-    "readOnly": true,
+    "readOnly": false,
+    "effect": "external",
     "appliesTo": [
       "Scenario"
     ],
@@ -536,6 +586,7 @@
     "label": "Knowledge Status",
     "namespace": "knowledge",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -546,6 +597,7 @@
     "label": "Knowledge List",
     "namespace": "knowledge",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -556,6 +608,7 @@
     "label": "Search Knowledge",
     "namespace": "knowledge",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -566,6 +619,7 @@
     "label": "Knowledge Skill",
     "namespace": "knowledge",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -576,6 +630,7 @@
     "label": "Knowledge System Page",
     "namespace": "knowledge",
     "readOnly": true,
+    "effect": "read_only",
     "appliesTo": [
       "Scenario"
     ],
@@ -586,6 +641,7 @@
     "label": "Set Length Unit",
     "namespace": "units",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -596,6 +652,7 @@
     "label": "Set Time Format",
     "namespace": "time",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -606,6 +663,7 @@
     "label": "Set Time",
     "namespace": "time",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -616,6 +674,7 @@
     "label": "Undo",
     "namespace": "edit",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
@@ -626,6 +685,7 @@
     "label": "Redo",
     "namespace": "edit",
     "readOnly": false,
+    "effect": "mutating",
     "appliesTo": [
       "Scenario"
     ],
