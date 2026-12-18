@@ -347,6 +347,13 @@ pub(crate) fn covariance_name(row: usize, column: usize) -> &'static str {
     KEYS.iter().find(|(_, r, c)| *r == row && *c == column).map(|(name, _, _)| *name).unwrap_or("CX_X")
 }
 
+/// The 21 lower-triangle covariance entries as (row, column, value), row by row from CX_X to
+/// CVZ_VZ, the order of `covariance_name`. A pure iterator that runs only inside the traced
+/// `formats::ccsds::write_opm` and `formats::ndm_xml::write_opm_xml` boundaries.
+pub(crate) fn covariance_lower_triangle(matrix: &[[f64; 6]; 6]) -> impl Iterator<Item = (usize, usize, f64)> + '_ {
+    matrix.iter().enumerate().flat_map(|(row, values)| values.iter().enumerate().take(row + 1).map(move |(column, value)| (row, column, *value)))
+}
+
 /// One OEM ephemeris data line: an epoch and six numbers, or nine with accelerations. At most
 /// eleven fields are collected, so an overlong line cannot force a large allocation. Runs only
 /// inside the traced `formats::ccsds::parse_oem` boundary, whose error class and line cover it.
@@ -466,7 +473,21 @@ pub fn parse_opm(text: &str) -> Result<Opm, FormatError> {
     })
 }
 
+/// Write a KVN OPM. Traced as `formats::ccsds::write_opm`: whether a covariance is written, the
+/// extra-field count and the output bytes; never text or names.
 pub fn write_opm(opm: &Opm) -> String {
+    let out = write_opm_untraced(opm);
+    stkcraft_trace::function_result("formats::ccsds::write_opm", || {
+        json!({
+            "input": {"covariance": opm.covariance.is_some(), "extra_fields": opm.extra.len()},
+            "output": {"bytes": out.len()},
+            "error_class": Option::<&str>::None,
+        })
+    });
+    out
+}
+
+fn write_opm_untraced(opm: &Opm) -> String {
     let mut out = String::new();
     push_field(&mut out, "CCSDS_OPM_VERS", &opm.version);
     push_field(&mut out, "CREATION_DATE", &opm.creation_date);
@@ -486,10 +507,8 @@ pub fn write_opm(opm: &Opm) -> String {
     push_field(&mut out, "VY", &format_number(opm.state.velocity[1]));
     push_field(&mut out, "VZ", &format_number(opm.state.velocity[2]));
     if let Some(covariance) = &opm.covariance {
-        for row in 0..6 {
-            for column in 0..=row {
-                push_field(&mut out, covariance_name(row, column), &format_number(covariance.matrix[row][column]));
-            }
+        for (row, column, value) in covariance_lower_triangle(&covariance.matrix) {
+            push_field(&mut out, covariance_name(row, column), &format_number(value));
         }
     }
     push_extra(&mut out, &opm.extra);
@@ -898,6 +917,37 @@ mod ndm_tests {
         assert_eq!(again, opm);
     }
 
+    /// The 21 lower-triangle covariance keys in the order an OPM is written.
+    const COVARIANCE_NAMES: [&str; 21] = [
+        "CX_X", "CY_X", "CY_Y", "CZ_X", "CZ_Y", "CZ_Z", "CVX_X", "CVX_Y", "CVX_Z", "CVX_VX", "CVY_X", "CVY_Y", "CVY_Z", "CVY_VX", "CVY_VY", "CVZ_X",
+        "CVZ_Y", "CVZ_Z", "CVZ_VX", "CVZ_VY", "CVZ_VZ",
+    ];
+
+    /// A full covariance (21 distinct values, the n-th key holding n + 0.5) is read, iterated in
+    /// key order and written back in that order, so the KVN writer keeps every entry.
+    #[test]
+    fn opm_writes_the_full_covariance_lower_triangle_in_order() {
+        let lines: String = COVARIANCE_NAMES.iter().enumerate().map(|(index, name)| format!("{name} = {}.5\n", index + 1)).collect();
+        let text = OPM.replace("CX_X = 1.0\nCY_X = 0.1\nCY_Y = 2.0\n", &lines);
+        let opm = parse_opm(&text).unwrap();
+        let covariance = opm.covariance.as_ref().unwrap();
+        let mut index = 0;
+        for row in 0..6 {
+            for column in 0..=row {
+                index += 1;
+                assert_eq!((covariance.get(row, column), covariance.get(column, row)), (index as f64 + 0.5, index as f64 + 0.5));
+            }
+        }
+        let entries: Vec<(usize, usize, f64)> = covariance_lower_triangle(&covariance.matrix).collect();
+        assert_eq!(entries.iter().map(|(row, column, _)| covariance_name(*row, *column)).collect::<Vec<_>>(), COVARIANCE_NAMES);
+        assert_eq!(entries.iter().map(|(_, _, value)| *value).collect::<Vec<_>>(), (1..=21).map(|n| n as f64 + 0.5).collect::<Vec<_>>());
+        let written = write_opm(&opm);
+        let order: Vec<&str> =
+            written.lines().filter_map(|line| line.split('=').next()).map(str::trim).filter(|key| COVARIANCE_NAMES.contains(key)).collect();
+        assert_eq!(order, COVARIANCE_NAMES);
+        assert_eq!(parse_opm(&written).unwrap(), opm);
+    }
+
     #[test]
     fn opm_rejects_bad_values_with_line_numbers() {
         let bad_number = OPM.replace("X = 7000.0", "X = not-a-number");
@@ -1029,6 +1079,18 @@ mod ndm_tests {
             run();
             drop(guard);
             sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+        }
+
+        #[test]
+        fn opm_write_trace_records_counts_but_never_text() {
+            let opm = parse_opm(OPM).unwrap();
+            let mut text = String::new();
+            let records = traces("formats::ccsds::write_opm", || text = write_opm(&opm));
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0]["input"]["covariance"], true);
+            assert_eq!(records[0]["input"]["extra_fields"], 1);
+            assert_eq!(records[0]["output"]["bytes"], text.len());
+            assert!(!records[0].to_string().contains("SAT-A"));
         }
 
         #[test]

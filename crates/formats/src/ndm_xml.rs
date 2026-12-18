@@ -20,7 +20,10 @@
 use std::collections::BTreeMap;
 
 use crate::FormatError;
-use crate::ccsds::{AdmSegment, Aem, Apm, AttitudeState, Cdm, Covariance, MAX_VALUE, Omm, Opm, Prm, StateVector, covariance_key, covariance_name};
+use crate::ccsds::{
+    AdmSegment, Aem, Apm, AttitudeState, Cdm, Covariance, MAX_VALUE, Omm, Opm, Prm, StateVector, covariance_key, covariance_lower_triangle,
+    covariance_name,
+};
 
 pub const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_XML_DEPTH: usize = 64;
@@ -1275,7 +1278,21 @@ fn push_number(out: &mut String, indent: &str, name: &str, value: f64) {
     push_leaf(out, indent, name, &xml_number(value));
 }
 
+/// Write an OPM in NDM/XML. Traced as `formats::ndm_xml::write_opm_xml`: whether a covariance is
+/// written and the output bytes; never text or names.
 pub fn write_opm_xml(opm: &Opm) -> String {
+    let out = write_opm_xml_untraced(opm);
+    stkcraft_trace::function_result("formats::ndm_xml::write_opm_xml", || {
+        stkcraft_trace::json!({
+            "input": {"covariance": opm.covariance.is_some()},
+            "output": {"bytes": out.len()},
+            "error_class": Option::<&str>::None,
+        })
+    });
+    out
+}
+
+fn write_opm_xml_untraced(opm: &Opm) -> String {
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n");
     out.push_str("  <opm version=\"");
@@ -1303,10 +1320,8 @@ pub fn write_opm_xml(opm: &Opm) -> String {
     out.push_str("          </stateVector>\n");
     if let Some(covariance) = &opm.covariance {
         out.push_str("          <covarianceMatrix>\n");
-        for row in 0..6 {
-            for column in 0..=row {
-                push_number(&mut out, "            ", covariance_name(row, column), covariance.matrix[row][column]);
-            }
+        for (row, column, value) in covariance_lower_triangle(&covariance.matrix) {
+            push_number(&mut out, "            ", covariance_name(row, column), value);
         }
         out.push_str("          </covarianceMatrix>\n");
     }
@@ -1371,6 +1386,61 @@ mod tests {
         assert_eq!(text, write_opm_xml(&opm));
         assert_eq!(parse_opm_xml(&text).unwrap(), opm);
         assert!(text.contains("<CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE>"));
+    }
+
+    const COVARIANCE_NAMES: [&str; 21] = [
+        "CX_X", "CY_X", "CY_Y", "CZ_X", "CZ_Y", "CZ_Z", "CVX_X", "CVX_Y", "CVX_Z", "CVX_VX", "CVY_X", "CVY_Y", "CVY_Z", "CVY_VX", "CVY_VY", "CVZ_X",
+        "CVZ_Y", "CVZ_Z", "CVZ_VX", "CVZ_VY", "CVZ_VZ",
+    ];
+
+    /// A full covariance (the n-th key holding n + 0.5) is written back as XML in key order and
+    /// read back unchanged.
+    #[test]
+    fn opm_xml_writes_the_full_covariance_lower_triangle_in_order() {
+        let lines: String =
+            COVARIANCE_NAMES.iter().enumerate().map(|(index, name)| format!("            <{name}>{}.5</{name}>\n", index + 1)).collect();
+        let text = OPM.replace("            <CX_X>1.0</CX_X>\n            <CY_X>0.1</CY_X>\n            <CY_Y>2.0</CY_Y>\n", &lines);
+        let opm = parse_opm_xml(&text).unwrap();
+        let covariance = opm.covariance.as_ref().unwrap();
+        assert_eq!(covariance.get(5, 5), 21.5);
+        assert_eq!(covariance.get(0, 5), 16.5);
+        let written = write_opm_xml(&opm);
+        let order: Vec<&str> = written
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix('<'))
+            .filter_map(|line| line.split('>').next())
+            .filter(|tag| COVARIANCE_NAMES.contains(tag))
+            .collect();
+        assert_eq!(order, COVARIANCE_NAMES);
+        assert!(written.contains("<CVZ_VZ>21.5</CVZ_VZ>"), "{written}");
+        assert_eq!(parse_opm_xml(&written).unwrap(), opm);
+    }
+
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn opm_xml_write_trace_records_counts_but_never_text() {
+        let opm = parse_opm_xml(OPM).unwrap();
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let text = write_opm_xml(&opm);
+        drop(guard);
+        let records: Vec<_> =
+            sink.0.lock().unwrap().iter().filter(|record| record["function"] == "formats::ndm_xml::write_opm_xml").cloned().collect();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["input"]["covariance"], true);
+        assert_eq!(records[0]["output"]["bytes"], text.len());
+        assert!(!records[0].to_string().contains("SAT"));
     }
 
     #[test]

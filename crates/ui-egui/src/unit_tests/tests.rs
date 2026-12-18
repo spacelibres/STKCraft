@@ -1991,6 +1991,45 @@ fn recent_projects_round_trip_caps_at_eight_and_ignores_bad_json() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[derive(Default)]
+struct RecentTrace(std::sync::Mutex<Vec<serde_json::Value>>);
+
+impl stkcraft_trace::Sink for RecentTrace {
+    fn debug_enabled(&self) -> bool {
+        true
+    }
+    fn record_debug(&self, _event: &'static str, fields: serde_json::Value) {
+        self.0.lock().unwrap().push(fields);
+    }
+}
+
+/// Saving the recent list succeeds into a new folder and fails, without writing, when the folder
+/// cannot be created because a file is in the way; the trace names the stage, never a path or name.
+#[test]
+fn saving_recent_projects_traces_counts_and_the_failing_stage_but_never_paths() {
+    let dir = std::env::temp_dir().join(format!("stkcraft-recent-trace-{}-{}", std::process::id(), TEST_COUNTER.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocker = dir.join("blocker");
+    std::fs::write(&blocker, b"a file, not a folder").unwrap();
+    let projects: Vec<String> = (0..10).map(|index| format!("C:/missions/SECRET-{index}.stkcraft")).collect();
+    let sink = std::sync::Arc::new(RecentTrace::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    assert!(save_recent_to(&dir.join("nested").join("recent.json"), &projects));
+    assert!(!save_recent_to(&blocker.join("inner").join("recent.json"), &projects));
+    drop(guard);
+    assert!(!blocker.join("inner").exists());
+    let records: Vec<serde_json::Value> =
+        sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::save_recent_to").cloned().collect();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["input"]["projects"], 10);
+    assert_eq!((records[0]["output"]["saved"].as_bool(), records[0]["output"]["entries"].as_u64()), (Some(true), Some(8)));
+    assert!(records[0]["error_class"].is_null());
+    assert_eq!((records[1]["output"]["saved"].as_bool(), records[1]["error_class"].as_str()), (Some(false), Some("create_dir")));
+    let dir_text = dir.display().to_string();
+    assert!(records.iter().all(|record| !record.to_string().contains("SECRET") && !record.to_string().contains(&dir_text)), "{records:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn shell_draws_both_views_with_grouped_tree() {
     let engine = engine_with_objects();
