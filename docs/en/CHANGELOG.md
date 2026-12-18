@@ -4,6 +4,44 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.110] - 2026-12-18
+
+### Changes
+
+- UI fix, following 0.1.109: in PNG export (the ICRF 2D orbit view and the Earth map), notes were written as labels at a fixed 13 px line pitch while the `draw_label` backing is 20 px tall, so neighbouring notes covered each other. Each label was also cut at 64 characters without wrapping, so a long OEM gap error lost both gap ends and could run off a narrow image.
+- render: new `note_labels`. Notes wrap at spaces to the image width less 16 px (hard-breaking a word that is too long), each line has at most 64 characters (`LABEL_MAX_CHARS`, which `draw_label` now uses too), and lines are stacked 22 px apart (`NOTE_LINE_PITCH`, the 20 px backing plus a 2 px gap) from a first baseline at 24 px. A line whose backing would pass the image bottom, and every line after it, is not drawn. The note caps are unchanged (5 in the orbit view, 4 on the map), as are the note text and colour. The `draw_label` backing is unchanged.
+- ui-egui: both export paths in `report.rs` use `note_labels`.
+- DEBUG: `render::note_labels` records the note count, image width and height (px) and the cap, and outputs the notes drawn whole, the line count, the notes dropped and whether drawing stopped at the bottom. It never records note text, which can name objects. The inner `wrap_note` runs only inside that boundary.
+- The UI-parity gap rows are for maintainers to update in their batch.
+
+### Migration
+
+- None. The project file format is unchanged (schema 13). Notes in exported PNGs now wrap and no longer overlap.
+
+### Validation
+
+- 2 new render tests:
+  - On a 640 px wide image, the roughly 190-character gap note becomes at least 3 lines. Each line fits the width and has at most 64 characters, and the lines join back to the original text, so both gap ends are kept.
+  - Neighbouring lines are at least 21 px apart, so the backings do not overlap, and the first backing stays inside the top.
+  - At 2000 px wide every line still has at most 64 characters.
+  - Of 6 notes, 4 are drawn.
+  - On a 60 px tall image only part is drawn and nothing passes the bottom.
+  - After rasterising, rows 27–28 between the first two backings stay the background colour.
+  - The trace records the counts and whether drawing stopped, and no note text.
+- The 21 existing ui-egui export tests still pass.
+- Mutation check (6 mutations, script outside the repository, sources identical after restore): no wrapping; line pitch back to 13 px; the bottom bound removed; the 64-character cap removed; the note cap ignored; the trace renamed. Each failed the tests.
+- App check (release build, driven over the control channel, no clicks):
+  - A two-segment OEM was imported and the time set to minute 70.
+  - `ui.screenshot` was refused by the existing automation policy "mars has no compatible state with kernel parent sun". That refusal has been there since 0.1.107 and is unrelated to this change, and that path does not go through `report.rs`.
+  - The UI export can only be started from the menu and a file dialog, which needs clicks, so it was not checked in the app.
+  - The app was stopped by its PID and wrote no new error log.
+- `cargo clippy -p stkcraft-render -p stkcraft-ui-egui --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 960 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (20 formulas, docs in sync), the knowledge pack (version 36, up to date), the WASM check (still with the existing `import_oem_path` unused warning from 0.1.106, not blocking), 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- Notes in the UI PNG export were not inspected in the running app; they are covered by the render unit tests and the raster check. The built-in PNG label glyphs cover ASCII only, and other characters still render as boxes (an existing limitation). STK oracle measurements were not run.
+
 ## [0.1.109] - 2026-12-18
 
 ### Changes

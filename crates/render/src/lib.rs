@@ -1570,8 +1570,84 @@ fn glyph(character: char) -> [u8; 7] {
     }
 }
 
+/// Most characters `draw_label` draws in one PNG label.
+const LABEL_MAX_CHARS: usize = 64;
+/// Most characters of one note that `note_labels` reads, which bounds the wrapping work.
+const NOTE_MAX_CHARS: usize = 4096;
+/// Vertical distance between stacked PNG note lines: the 20 px label box plus a 2 px gap.
+pub const NOTE_LINE_PITCH: f32 = 22.0;
+
+/// Width in pixels of one glyph in a PNG label (`draw_label`): ASCII 12 px, other characters 18 px.
+fn label_char_width(character: char) -> f32 {
+    if character.is_ascii() { 12.0 } else { 18.0 }
+}
+
+/// Splits one note into PNG label lines no wider than `max_width` px and no longer than
+/// `LABEL_MAX_CHARS`, breaking at whitespace and hard-breaking a word that is too long. Runs only
+/// inside the traced `render::note_labels` boundary.
+fn wrap_note(note: &str, max_width: f32) -> Vec<String> {
+    let fits = |text: &str| text.chars().count() <= LABEL_MAX_CHARS && text.chars().map(label_char_width).sum::<f32>() <= max_width;
+    let note: String = note.chars().take(NOTE_MAX_CHARS).collect();
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in note.split_whitespace() {
+        let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if fits(&candidate) {
+            line = candidate;
+            continue;
+        }
+        if !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+        }
+        for character in word.chars() {
+            line.push(character);
+            if !fits(&line) {
+                line.pop();
+                if !line.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                }
+                line.push(character);
+            }
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Note labels for an exported PNG, in its top-left corner. At most `limit` notes; each note is
+/// wrapped (`wrap_note`) to the image width less 16 px and its lines are stacked `NOTE_LINE_PITCH`
+/// apart from a first baseline at 24 px, so the 20 px label boxes of `draw_label` never overlap. A
+/// line whose box would pass the image bottom, and everything after it, is dropped. DEBUG contract
+/// `render::note_labels`: note count, image size (px) and limit in; notes drawn whole, lines,
+/// notes dropped and whether drawing stopped at the bottom out. Note text is never recorded.
+pub fn note_labels(notes: &[String], width: u32, height: u32, limit: usize, color: [u8; 3]) -> Vec<Label> {
+    let max_width = (width as f32 - 16.0).max(18.0);
+    let mut labels = Vec::new();
+    let mut whole = 0usize;
+    let mut cut = false;
+    let mut y = 24.0_f32;
+    'notes: for note in notes.iter().take(limit) {
+        for line in wrap_note(note, max_width) {
+            if y + 3.0 > height as f32 {
+                cut = true;
+                break 'notes;
+            }
+            labels.push(Label { x: 8.0, y, text: line, color });
+            y += NOTE_LINE_PITCH;
+        }
+        whole += 1;
+    }
+    stkcraft_trace::function_result("render::note_labels", || {
+        stkcraft_trace::json!({"input": {"notes": notes.len(), "width_px": width, "height_px": height, "limit": limit},
+            "output": {"whole_notes": whole, "lines": labels.len(), "dropped_notes": notes.len().saturating_sub(whole), "cut_at_bottom": cut}})
+    });
+    labels
+}
+
 fn draw_label(img: &mut RgbaImage, label: &Label) {
-    let text_width = label.text.chars().take(64).map(|character| if character.is_ascii() { 12.0 } else { 18.0 }).sum::<f32>();
+    let text_width = label.text.chars().take(LABEL_MAX_CHARS).map(label_char_width).sum::<f32>();
     let left = label.x.round() as i32 - 3;
     let top = label.y.round() as i32 - 17;
     let emphasized = label.color == [250, 248, 236] || label.color == [255, 255, 255];
@@ -1590,7 +1666,7 @@ fn draw_label(img: &mut RgbaImage, label: &Label) {
     }
     let mut x = label.x.round() as i32;
     let y = label.y.round() as i32 - 15;
-    for character in label.text.chars().take(64) {
+    for character in label.text.chars().take(LABEL_MAX_CHARS) {
         let pattern = glyph(character);
         for (row, bits) in pattern.iter().enumerate() {
             for column in 0..5 {
@@ -2186,6 +2262,66 @@ mod tests {
         assert_eq!(body_style("titan").and_then(|style| style.texture), None);
         assert_eq!(body_style("styx").and_then(|style| style.texture), None);
         assert!(body_style("not-a-body").is_none());
+    }
+
+    const GAP_NOTE: &str = "SECRET-SAT: invalid value: SECRET-SAT: no OEM data between segments from 2026-11-08T01:00:00.000Z to \
+                            2026-11-08T01:20:00.000Z (OEM coverage 2026-11-08T00:00:00.000Z to 2026-11-08T03:00:00.000Z)";
+
+    /// Exported notes wrap inside the image, keep every word (both gap ends), stack without their
+    /// 20 px boxes overlapping, respect the cap and stop before the bottom.
+    #[test]
+    fn export_notes_wrap_stack_and_stop_at_the_bottom() {
+        let color = [235, 185, 95];
+        let gap = vec![GAP_NOTE.to_string()];
+        let joined = |labels: &[Label]| labels.iter().map(|label| label.text.as_str()).collect::<Vec<_>>().join(" ");
+        let lines = note_labels(&gap, 640, 480, 4, color);
+        assert!(lines.len() >= 3, "{lines:?}");
+        assert_eq!(joined(&lines), GAP_NOTE, "no text lost");
+        for label in &lines {
+            let width: f32 = label.text.chars().map(label_char_width).sum();
+            assert!(label.x + width <= 632.0 && label.text.chars().count() <= LABEL_MAX_CHARS, "{label:?}");
+            assert!(label.y - 17.0 >= 0.0, "{label:?}");
+        }
+        for pair in lines.windows(2) {
+            assert!(pair[1].y - pair[0].y >= 21.0, "label boxes overlap: {lines:?}");
+        }
+        let wide = note_labels(&gap, 2000, 480, 4, color);
+        assert!(wide.iter().all(|label| label.text.chars().count() <= LABEL_MAX_CHARS), "{wide:?}");
+        assert_eq!(joined(&wide), GAP_NOTE);
+        let six: Vec<String> = ["one", "two", "three", "four", "five", "six"].iter().map(|note| note.to_string()).collect();
+        assert_eq!(note_labels(&six, 640, 480, 4, color).len(), 4);
+        let short = note_labels(&gap, 640, 60, 4, color);
+        assert!(!short.is_empty() && short.len() < lines.len(), "{short:?}");
+        assert!(short.iter().all(|label| label.y + 3.0 <= 60.0), "{short:?}");
+        // Rows 27-28 lie between the first two label boxes and stay the canvas background.
+        let scene = Scene { labels: note_labels(&gap, 640, 200, 4, color), ..Default::default() };
+        let dir = std::env::temp_dir().join(format!("stkcraft-note-labels-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.png");
+        render_png(&scene, 640, 200, &path).unwrap();
+        let image = image::open(&path).unwrap().to_rgba8();
+        for row in [27, 28] {
+            assert_eq!(image.get_pixel(20, row).0, [6, 10, 16, 255], "row {row} between the first two notes");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_note_trace_records_counts_but_never_text() {
+        let sink = std::sync::Arc::new(OemTraceCapture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let notes: Vec<String> = [GAP_NOTE, "two", "three", "four", "five", "six"].iter().map(|note| note.to_string()).collect();
+        let _ = note_labels(&notes, 640, 480, 4, [235, 185, 95]);
+        let _ = note_labels(&notes, 640, 60, 4, [235, 185, 95]);
+        drop(guard);
+        let records: Vec<_> = sink.0.lock().unwrap().iter().filter(|record| record["function"] == "render::note_labels").cloned().collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["input"]["notes"], 6);
+        assert_eq!(records[0]["output"]["whole_notes"], 4);
+        assert_eq!(records[0]["output"]["dropped_notes"], 2);
+        assert_eq!(records[0]["output"]["cut_at_bottom"], false);
+        assert_eq!(records[1]["output"]["cut_at_bottom"], true);
+        assert!(records.iter().all(|record| !record.to_string().contains("SECRET")), "{records:?}");
     }
 
     #[test]

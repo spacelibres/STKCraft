@@ -151,14 +151,8 @@ impl StkApp {
         if self.view == View::Orbit2d {
             return match stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)) {
                 Ok(mut scene) => {
-                    for (index, note) in export_labels.iter().chain(scene.notes.iter()).take(5).enumerate() {
-                        scene.labels.push(stkcraft_render::Label {
-                            x: 8.0,
-                            y: 16.0 + index as f32 * 13.0,
-                            text: note.clone(),
-                            color: [235, 185, 95],
-                        });
-                    }
+                    let notes: Vec<String> = export_labels.iter().chain(scene.notes.iter()).cloned().collect();
+                    scene.labels.extend(stkcraft_render::note_labels(&notes, width, height, 5, [235, 185, 95]));
                     match render_png(&scene, width, height, Path::new(path)) {
                         Ok(()) => ("exported", format!("Exported {path} ({width}x{height})")),
                         Err(error) => ("render_error", format!("Export PNG failed: {error}")),
@@ -207,9 +201,7 @@ impl StkApp {
         let notes: Vec<String> =
             export_scene_labels(self.language, &drawn.analytic, scene.eop_source).into_iter().chain(scene.notes.iter().cloned()).take(4).collect();
         drawn.eop_line = notes.iter().any(|line| line.as_str() == self.language.t(ZERO_EOP_LABEL));
-        for (index, note) in notes.into_iter().enumerate() {
-            scene.labels.push(stkcraft_render::Label { x: 8.0, y: 16.0 + index as f32 * 13.0, text: note, color: [235, 185, 95] });
-        }
+        scene.labels.extend(stkcraft_render::note_labels(&notes, width, height, 4, [235, 185, 95]));
         match render_png(&scene, width, height, Path::new(path)) {
             Ok(()) => ("exported", format!("Exported {path} ({width}x{height})")),
             Err(err) => ("render_error", format!("Export PNG failed: {err}")),
