@@ -126,6 +126,12 @@ pub enum OemErrorKind {
     TooFewStates,
     TimeRange,
     OutsideCoverage,
+    /// The request lies between two useable spans: after `previous_stop` and before `next_start`.
+    /// Segments are never interpolated across, so there is no state there.
+    CoverageGap {
+        previous_stop: Epoch,
+        next_start: Epoch,
+    },
     InterpolationFailed,
 }
 
@@ -152,6 +158,7 @@ impl OemErrorKind {
             Self::TooFewStates => "too_few_states",
             Self::TimeRange => "time_range",
             Self::OutsideCoverage => "outside_coverage",
+            Self::CoverageGap { .. } => "coverage_gap",
             Self::InterpolationFailed => "interpolation_failed",
         }
     }
@@ -405,6 +412,30 @@ impl OemEphemeris {
         result
     }
 
+    /// Why no useable span holds `epoch`: a gap between two spans (`coverage_gap`, with the later
+    /// segment and both bounds) or before the first or after the last span (`outside_coverage`).
+    /// Spans are ordered and never overlap (`useable_overlap`), so the gap is bounded by the last
+    /// span that stops before the request and the span after it. Runs only inside the traced
+    /// `formats::oem::OemEphemeris::state_at` boundary, whose error class and segment cover it.
+    fn uncovered(&self, epoch: Epoch) -> OemError {
+        let outside = OemError::new(None, None, None, OemErrorKind::OutsideCoverage);
+        let Some(previous) = self.segments.iter().rposition(|segment| segment.useable_stop < epoch) else {
+            return outside;
+        };
+        let Some(next) = previous.checked_add(1) else {
+            return outside;
+        };
+        match (self.segments.get(previous), self.segments.get(next)) {
+            (Some(before), Some(after)) if epoch < after.useable_start => OemError::new(
+                Some(next),
+                None,
+                None,
+                OemErrorKind::CoverageGap { previous_stop: before.useable_stop, next_start: after.useable_start },
+            ),
+            _ => outside,
+        }
+    }
+
     fn state_at_untraced(&self, epoch: Epoch) -> Result<OemState, OemError> {
         let (number, segment) = self
             .segments
@@ -412,7 +443,7 @@ impl OemEphemeris {
             .enumerate()
             .rev()
             .find(|(_, segment)| segment.useable_start <= epoch && epoch <= segment.useable_stop)
-            .ok_or(OemError::new(None, None, None, OemErrorKind::OutsideCoverage))?;
+            .ok_or_else(|| self.uncovered(epoch))?;
         let fail = |kind: OemErrorKind| OemError::new(Some(number), None, None, kind);
         let first = *segment.epochs.first().ok_or_else(|| fail(OemErrorKind::InterpolationFailed))?;
         let at = epoch.duration_since(first).map_err(|_| fail(OemErrorKind::TimeRange))?.seconds_f64();

@@ -4,6 +4,31 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.108] - 2026-12-18
+
+### Changes
+
+- Plan stage P1b/P3 (scientific exchange), a fix to the CCSDS OEM ephemeris import. In the app check, a time inside an OEM's overall coverage but in a gap between two segments was reported as `outside OEM coverage`, naming the whole window, which contradicted the time being inside it. The gap is now reported on its own, with both of its ends.
+- formats: `OemErrorKind` gains `CoverageGap { previous_stop, next_start }`, class `coverage_gap`, with `segment` set to the segment after the gap. A time before the first segment or after the last is still `outside_coverage`. Nothing is interpolated across segments.
+- engine: in a gap, an OEM satellite's states, reports and access return "<satellite>: no OEM data between segments from <UTC> to <UTC> (OEM coverage <start> to <stop>)"; the `outside OEM coverage` text outside the coverage is unchanged.
+- DEBUG: in a gap, the `formats::oem::OemEphemeris::state_at` trace records class `coverage_gap` and the segment. The new functions `OemEphemeris::uncovered` and `engine::oem_utc_text` run only inside the traced `formats::oem::OemEphemeris::state_at` and `engine::oem_state` boundaries. No paths or names are recorded.
+- Documentation: `docs/coordinate-systems.md`, `docs/control-protocol.md` and their English mirrors describe the gap error. Gap row FF3 is for maintainers to update in their batch.
+
+### Migration
+
+- Code that matches exhaustively on `OemErrorKind` needs a `CoverageGap` arm. The error text for a time in a gap changes from `outside OEM coverage` to `no OEM data between segments`. The project file format is unchanged (schema 13).
+
+### Validation
+
+- New formats test: between two segments (0–60 s and 80–120 s), 1 ns after 60 s, 70 s and 1 ns before 80 s return `coverage_gap` with segment 1 and gap ends 60 s and 80 s; both segment endpoints still have states; before the first and after the last segment is still `outside_coverage`; the trace records the class and segment. New engine test: a two-segment OEM (0–30 min and 40–60 min) is imported; a state in the gap (including 1 s from each end) gives an error naming both ends in UTC and not `outside OEM coverage`; after the coverage it is still `outside OEM coverage`; a report across the gap returns the gap error.
+- Mutation check (6 mutations, script outside the repository, sources identical after restore): the gap never detected; the earlier segment reported; the gap ends swapped; the engine falling back to the old text; the class renamed. Each of these five failed at least one test. The sixth, removing the `epoch < after.useable_start` guard, still passes: `state_at` calls `uncovered` only when no useable span holds the time, so the segment after the last one stopping before the request must start after it and the guard can never be false. It is an equivalent mutant, and the guard is kept as a defence.
+- `cargo clippy -p stkcraft-formats -p stkcraft-engine --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 957 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (20 formulas, docs in sync), the knowledge pack (version 36, up to date), WASM, 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- Nothing is interpolated in a gap and no state is given there. The fix has not been rechecked in the app. Accuracy is `unverified`; STK oracle measurements were not run.
+
 ## [0.1.107] - 2026-12-17
 
 ### Changes

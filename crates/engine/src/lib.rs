@@ -2285,12 +2285,19 @@ impl Engine {
                 return Err(ScenarioError::InvalidValue(format!("{}: OEM file is not verified in this session; run oem.reverify", satellite.name)));
             }
         };
-        let state = ephemeris.state_at(tai).map_err(|error| {
-            if error.kind == stkcraft_formats::oem::OemErrorKind::OutsideCoverage {
+        let state = ephemeris.state_at(tai).map_err(|error| match error.kind {
+            stkcraft_formats::oem::OemErrorKind::OutsideCoverage => {
                 ScenarioError::InvalidValue(format!("{}: outside OEM coverage {}", satellite.name, oem_coverage_text(source)))
-            } else {
-                ScenarioError::InvalidValue(format!("{}: {error}", satellite.name))
             }
+            // Inside the overall coverage but between two segments: name the gap, not the whole window.
+            stkcraft_formats::oem::OemErrorKind::CoverageGap { previous_stop, next_start } => ScenarioError::InvalidValue(format!(
+                "{}: no OEM data between segments from {} to {} (OEM coverage {})",
+                satellite.name,
+                oem_utc_text(previous_stop),
+                oem_utc_text(next_start),
+                oem_coverage_text(source)
+            )),
+            _ => ScenarioError::InvalidValue(format!("{}: {error}", satellite.name)),
         })?;
         if state.center != satellite.body {
             return Err(ScenarioError::InvalidValue(format!("{}: OEM center differs from the satellite's body", satellite.name)));
@@ -2336,14 +2343,13 @@ impl Engine {
 
 /// Coverage of an OEM source in UTC for error messages; a formatter inside `engine::oem_state`.
 fn oem_coverage_text(source: &stkcraft_scenario::OemSource) -> String {
-    let text = |parts: stkcraft_time::EpochParts| {
-        Epoch::from_parts(parts)
-            .ok()
-            .and_then(|epoch| epoch.to_utc().ok())
-            .map(|time| time.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-            .unwrap_or_else(|| "unknown".to_string())
-    };
+    let text = |parts: stkcraft_time::EpochParts| Epoch::from_parts(parts).map(oem_utc_text).unwrap_or_else(|_| "unknown".to_string());
     format!("{} to {}", text(source.coverage_start_tai), text(source.coverage_stop_tai))
+}
+
+/// One epoch in UTC for OEM error messages; a formatter inside `engine::oem_state`.
+fn oem_utc_text(epoch: Epoch) -> String {
+    epoch.to_utc().map(|time| time.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()).unwrap_or_else(|_| "unknown".to_string())
 }
 
 /// ET span of the loaded segments that describe a body: as segment target, or as the centre of a

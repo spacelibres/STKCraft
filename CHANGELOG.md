@@ -4,6 +4,31 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.108] - 2026-12-18
+
+### Changes
+
+- 计划阶段 P1b/P3（科学交换），CCSDS OEM 星历导入的修正：应用检查中，落在 OEM 整个可用区间之内、但位于两段之间空档的时刻被报告为 `outside OEM coverage`，并给出整个区间，与该时刻在区间内相矛盾。现在空档单独报告，并给出空档两端。
+- formats：`OemErrorKind` 新增 `CoverageGap { previous_stop, next_start }`，类别 `coverage_gap`，`segment` 为空档之后的段。请求时刻在第一段开始之前或最后一段结束之后时仍为 `outside_coverage`。段间仍不插值。
+- engine：OEM 卫星的状态、报告与访问在空档内返回“<卫星>: no OEM data between segments from <UTC> to <UTC> (OEM coverage <开始> to <结束>)”；区间外的 `outside OEM coverage` 文本不变。
+- DEBUG：`formats::oem::OemEphemeris::state_at` 的跟踪记录在空档内给出类别 `coverage_gap` 与段号。新函数 `OemEphemeris::uncovered` 与 `engine::oem_utc_text` 只在已跟踪的 `formats::oem::OemEphemeris::state_at` 与 `engine::oem_state` 边界内运行。不记录路径或名称。
+- 文档：`docs/coordinate-systems.md`、`docs/control-protocol.md` 及英文版说明空档错误。gaps 行 FF3 由维护者批量更新。
+
+### Migration
+
+- 对 `OemErrorKind` 做穷尽匹配的代码需要新增 `CoverageGap` 分支。空档内时刻的错误文本由 `outside OEM coverage` 改为 `no OEM data between segments`。项目文件格式不变（schema 13）。
+
+### Validation
+
+- 新增 formats 测试：两段（0–60 s、80–120 s）之间的 60 s 后 1 ns、70 s、80 s 前 1 ns 返回 `coverage_gap`，段号为 1，空档两端为 60 s 与 80 s；两段端点仍有状态；首段之前与末段之后仍为 `outside_coverage`；跟踪记录类别与段号。新增 engine 测试：导入两段 OEM（0–30 min、40–60 min），空档内（含距两端 1 s 处）状态的错误给出两端 UTC 且不含 `outside OEM coverage`；区间之后仍为 `outside OEM coverage`；跨越空档的报告返回空档错误。
+- 变异检查（6 项，脚本在仓库外，恢复后源码一致）：从不识别空档；段号取前一段；空档两端互换；引擎退回旧文本；类别改名。这五项均使至少一项测试失败。第六项去掉 `epoch < after.useable_start` 判断后测试仍通过：`state_at` 只在没有可用区间包含该时刻时调用 `uncovered`，此时“最后一个在请求前结束的段”的下一段必然在请求之后开始，该判断不可能为假，属等价变异，作为防御保留。
+- `cargo clippy -p stkcraft-formats -p stkcraft-engine --all-targets -D warnings` 无告警。
+- 完整本地 `cargo xtask ci` 通过（Windows）：fmt、`clippy -D warnings`、全工作区测试 957 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（20 个公式，文档同步）、知识包（版本 36，已是最新）、WASM、54 份双语文档、22 个包的分层、资源与 changelog 检查。STK 对照测量未运行。
+
+### Limitations
+
+- 空档内仍不插值，也不给出状态。修正后未在应用中重新检查。精度标为 `unverified`；STK 对照测量未运行。
+
 ## [0.1.107] - 2026-12-17
 
 ### Changes

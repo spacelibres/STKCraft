@@ -373,6 +373,7 @@ INTERPOLATION and INTERPOLATION_DEGREE are both required; no default method is a
 - Evaluation uses only the segment whose useable span holds the request, and the later segment at a shared endpoint.
 - A segment boundary is a discontinuity, so data lines of different segments are never mixed.
 - Outside every useable span the result is `outside_coverage`; nothing is extrapolated.
+- Between two useable spans the result is `coverage_gap`, carrying the later segment and both ends of the gap; nothing is interpolated across it.
 - Data lines outside the useable span but inside the data range may still feed the interpolation window.
 
 **Parser**

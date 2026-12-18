@@ -272,6 +272,40 @@ fn a_moon_centred_oem_adds_the_moon_host_state_and_sensors_on_oem_satellites_are
     assert!(error.contains("sensors on OEM satellites"), "{error}");
 }
 
+#[test]
+fn a_time_between_oem_segments_names_the_gap_not_the_whole_coverage() {
+    let dir = TempDir::new();
+    let mut engine = sample_engine();
+    let epoch = epoch_of(&engine);
+    let mut text = oem_text(epoch, "GAPSAT", LAGRANGE7, 30);
+    text.push_str(&format!(
+        "META_START\nOBJECT_NAME = GAPSAT\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = {}\nSTOP_TIME = {}\n{LAGRANGE7}META_STOP\n",
+        stamp(epoch, 40 * 60),
+        stamp(epoch, 60 * 60)
+    ));
+    for minute in 40..=60 {
+        let [x, y, z, vx, vy, vz] = circular((minute * 60) as f64);
+        text.push_str(&format!("{} {x} {y} {z} {vx} {vy} {vz}\n", stamp(epoch, minute * 60)));
+    }
+    let (path, _) = write(&dir, "gap.oem", text.as_bytes());
+    engine.execute("object.import.oem", &json!({"path": path})).unwrap();
+    assert!(engine.mission_state("GAPSAT", Frame::Icrf, 30.0).is_ok());
+    assert!(engine.mission_state("GAPSAT", Frame::Icrf, 40.0).is_ok());
+    for minutes in [35.0, 30.0 + 1.0 / 60.0, 40.0 - 1.0 / 60.0] {
+        let error = engine.mission_state("GAPSAT", Frame::Icrf, minutes).unwrap_err().to_string();
+        assert!(error.contains("no OEM data between segments"), "{error}");
+        assert!(error.contains(&stamp(epoch, 30 * 60)) && error.contains(&stamp(epoch, 40 * 60)), "both gap bounds: {error}");
+        assert!(!error.contains("outside OEM coverage"), "{error}");
+    }
+    let error = engine.mission_state("GAPSAT", Frame::Icrf, 61.0).unwrap_err().to_string();
+    assert!(error.contains("outside OEM coverage"), "{error}");
+    let error = engine
+        .execute("report.generate", &json!({"kind": "orbit", "target": "GAPSAT", "fromMinutes": 0.0, "toMinutes": 60.0}))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no OEM data between segments"), "a report across the gap names it: {error}");
+}
+
 #[derive(Default)]
 struct Capture(Mutex<Vec<Value>>);
 

@@ -196,6 +196,34 @@ fn the_later_segment_owns_a_shared_endpoint_and_segments_are_never_mixed() {
 }
 
 #[test]
+fn a_time_between_segments_is_a_coverage_gap_with_both_bounds() {
+    let a = [7000.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let b = [8000.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let text = message(&[
+        (meta("ICRF", 0, 60 * MICROS, LINEAR), vec![data_line(0, a), data_line(60 * MICROS, a)]),
+        (meta("ICRF", 80 * MICROS, 120 * MICROS, LINEAR), vec![data_line(80 * MICROS, b), data_line(120 * MICROS, b)]),
+    ]);
+    let ephemeris = ephemeris(&text).unwrap();
+    assert_eq!(ephemeris.state_at(at(60 * MICROS)).unwrap().segment, 0);
+    assert_eq!(ephemeris.state_at(at(80 * MICROS)).unwrap().segment, 1);
+    let gap = OemErrorKind::CoverageGap { previous_stop: at(60 * MICROS), next_start: at(80 * MICROS) };
+    for inside in [nudge(at(60 * MICROS), 1), at(70 * MICROS), nudge(at(80 * MICROS), -1)] {
+        let error = ephemeris.state_at(inside).unwrap_err();
+        assert_eq!((error.class(), error.segment, &error.kind), ("coverage_gap", Some(1), &gap));
+    }
+    for outside in [nudge(at(0), -1), nudge(at(120 * MICROS), 1)] {
+        let error = ephemeris.state_at(outside).unwrap_err();
+        assert_eq!((error.class(), error.segment), ("outside_coverage", None));
+    }
+    let records = traces("formats::oem::OemEphemeris::state_at", || {
+        assert!(ephemeris.state_at(at(70 * MICROS)).is_err());
+    });
+    assert_eq!(records[0]["error_class"], "coverage_gap");
+    assert_eq!(records[0]["error_segment"], 1);
+    assert!(!records[0].to_string().contains("SECRET"));
+}
+
+#[test]
 fn only_the_useable_span_is_evaluated_but_extra_lines_feed_the_window() {
     let useable = format!("{}USEABLE_START_TIME = {}\nUSEABLE_STOP_TIME = {}\n", lagrange_meta(3), stamp(20 * MICROS), stamp(80 * MICROS));
     let text = message(&[(meta("ICRF", 0, 100 * MICROS, &useable), sampled(&steps(0, 100, 10), ramp))]);
