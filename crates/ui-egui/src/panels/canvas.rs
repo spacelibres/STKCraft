@@ -2,6 +2,42 @@
 
 use crate::*;
 
+/// Most notes the 2D map shows at once.
+pub(crate) const MAP_NOTE_LIMIT: usize = 4;
+
+/// The 2D map's notes in its top-left corner. Each note is wrapped to the canvas width, drawn on a
+/// translucent canvas-coloured backing so it stays readable over the map image, and stacked by its
+/// measured height, as the 3D view stacks its notes. At most `MAP_NOTE_LIMIT` notes are drawn; a
+/// note that would pass the canvas bottom, and every note after it, is dropped. Returns the backing
+/// rectangles. DEBUG contract `ui::paint_map_notes`: note count, canvas size (px) and limit in;
+/// drawn and dropped counts and the stacked height (px) out. Note text is never recorded, because
+/// it can name objects.
+pub(crate) fn paint_map_notes(painter: &egui::Painter, rect: egui::Rect, notes: &[String]) -> Vec<egui::Rect> {
+    let canvas = Tokens::get().canvas;
+    let backing = Color32::from_rgba_unmultiplied(canvas.r(), canvas.g(), canvas.b(), 215);
+    let color = Color32::from_rgb(235, 185, 95);
+    let wrap = (rect.width() - 24.0).max(1.0);
+    let mut y = rect.top() + 8.0;
+    let mut drawn = Vec::new();
+    for note in notes.iter().take(MAP_NOTE_LIMIT) {
+        let galley = painter.layout(note.clone(), FontId::proportional(11.0), color, wrap);
+        let size = galley.size();
+        let back = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, y), egui::vec2(size.x + 8.0, size.y + 4.0));
+        if back.bottom() > rect.bottom() {
+            break;
+        }
+        painter.rect_filled(back, 3.0, backing);
+        painter.galley(egui::pos2(rect.left() + 12.0, y + 2.0), galley, color);
+        drawn.push(back);
+        y = back.bottom() + 3.0;
+    }
+    stkcraft_trace::function_result("ui::paint_map_notes", || {
+        stkcraft_trace::json!({"input": {"notes": notes.len(), "width_px": rect.width(), "height_px": rect.height(), "limit": MAP_NOTE_LIMIT},
+            "output": {"drawn": drawn.len(), "dropped": notes.len().saturating_sub(drawn.len()), "stacked_height_px": y - rect.top()}})
+    });
+    drawn
+}
+
 impl StkApp {
     pub(crate) fn ensure_brand(&mut self, ctx: &egui::Context) {
         if self.brand_image.is_none() {
@@ -772,15 +808,7 @@ impl StkApp {
         // The same analytic label as the 3D view when the terminator's Sun is analytic beside kernel bodies.
         let map_notes: Vec<String> =
             export_scene_labels(self.language, &scene.analytic_bodies, scene.eop_source).into_iter().chain(scene.notes.iter().cloned()).collect();
-        for (index, note) in map_notes.iter().take(4).enumerate() {
-            painter.text(
-                rect.min + egui::vec2(8.0, 8.0 + index as f32 * 15.0),
-                Align2::LEFT_TOP,
-                note,
-                FontId::proportional(11.0),
-                Color32::from_rgb(235, 185, 95),
-            );
-        }
+        paint_map_notes(&painter, rect, &map_notes);
         if empty_mission {
             let card = egui::Rect::from_center_size(rect.center(), egui::vec2(540.0, 96.0));
             painter.rect_filled(card, 8.0, Color32::from_rgba_unmultiplied(8, 14, 22, 220));

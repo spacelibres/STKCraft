@@ -4,6 +4,40 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.109] - 2026-12-18
+
+### Changes
+
+- UI fix: in the 0.1.108 app check, the Earth 2D map showed three notes at an OEM gap time. The third note, the gap error, was drawn at a fixed 15 px line pitch over the top edge of the map image, where its orange text sat on the white polar clouds and could not be read.
+- ui-egui: new `paint_map_notes` (`MAP_NOTE_LIMIT` = 4, the same cap as before). Each note wraps to the canvas width, as in the 3D view, is drawn on a translucent canvas-coloured backing (`theme::Tokens::canvas`), and is stacked by its measured height. A note that would pass the canvas bottom, and every note after it, is not drawn. Note text and colour are unchanged.
+- DEBUG: `ui::paint_map_notes` records the note count, canvas width and height (px) and the cap, and outputs the drawn and dropped counts and the stacked height (px). It never records note text, which can name objects.
+- The UI-parity gap rows are for maintainers to update in their batch.
+
+### Migration
+
+- None. The project file format is unchanged (schema 13). Map notes now have a backing, and long notes wrap.
+
+### Validation
+
+- New ui-egui test:
+  - On a 400×300 canvas, 4 of 6 notes are drawn. Their backings lie inside the canvas and do not overlap.
+  - The long gap note wraps (taller than 1.5 lines).
+  - Each note has exactly one backing and one text shape.
+  - On a 60 px canvas only 1–2 notes are drawn and none passes the bottom.
+  - The trace records the counts and no note text.
+- Mutation check (6 mutations, script outside the repository, sources identical after restore): backing removed; no wrapping; no stacking by height; the 4-note cap removed; the bottom bound removed; the trace renamed. Each failed the test. The map call site itself is not unit-tested; the app check covers it.
+- App check (release build, driven over the control channel, no clicks, window-only capture):
+  - A two-segment OEM was imported and the time set to minute 70.
+  - All three notes sit on dark backing, the gap error is fully readable, and it no longer blends into the map.
+  - The error log has 5 lines, all for the refused requests, and no panic.
+  - The app was stopped by its PID.
+- `cargo clippy -p stkcraft-ui-egui --all-targets -D warnings` is clean.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 958 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (20 formulas, docs in sync), the knowledge pack (version 36, up to date), the WASM check (still with the existing `import_oem_path` unused warning from 0.1.106, not blocking), 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- Notes in the PNG export are still written as labels at a fixed line pitch without a backing; this iteration does not change them. STK oracle measurements were not run.
+
 ## [0.1.108] - 2026-12-18
 
 ### Changes

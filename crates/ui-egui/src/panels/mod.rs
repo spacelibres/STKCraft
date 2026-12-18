@@ -12,3 +12,6 @@ mod menubar;
 mod palette;
 mod report;
 mod sidebar;
+
+#[cfg(test)]
+pub(crate) use canvas::{MAP_NOTE_LIMIT, paint_map_notes};

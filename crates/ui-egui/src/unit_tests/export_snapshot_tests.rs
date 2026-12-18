@@ -763,3 +763,64 @@ fn map_and_orbit_exports_draw_the_zero_eop_line_only_without_eop() {
     assert_private(&sink, &dir.display().to_string());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn painted_map_notes(rect: egui::Rect, notes: &[String]) -> Vec<egui::Rect> {
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 700.0))), ..Default::default() };
+    let ctx = egui::Context::default();
+    let mut boxes = Vec::new();
+    let mut output = ctx.run_ui(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| boxes = crate::panels::paint_map_notes(ui.painter(), rect, notes));
+    });
+    output.textures_delta.clear();
+    // Every drawn note is one text shape on one translucent backing rectangle at its returned box.
+    let backings: Vec<egui::Rect> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) if shape.fill.a() == 215 => Some(shape.rect),
+            _ => None,
+        })
+        .collect();
+    let texts = output.shapes.iter().filter(|clipped| matches!(clipped.shape, egui::Shape::Text(_))).count();
+    assert_eq!(backings, boxes, "each note has a backing");
+    assert_eq!(texts, boxes.len(), "one text per drawn note");
+    boxes
+}
+
+/// The 2D map's notes wrap inside the canvas on a backing and stack by height, so a long note (an
+/// OEM gap error) neither runs off the canvas nor sits bare on the map image; at most
+/// `MAP_NOTE_LIMIT` are drawn and none passes the canvas bottom.
+#[test]
+fn map_notes_wrap_inside_the_canvas_on_a_backing_and_stop_at_the_bottom() {
+    let long = "SECRET-SAT: invalid value: SECRET-SAT: no OEM data between segments from 2026-11-08T01:00:00.000Z to \
+                2026-11-08T01:20:00.000Z (OEM coverage 2026-11-08T00:00:00.000Z to 2026-11-08T03:00:00.000Z)";
+    let notes: Vec<String> = ["EOP: zero default", "SECRET-SAT: OEM ground track has gaps without data", long, "four", "five", "six"]
+        .iter()
+        .map(|note| note.to_string())
+        .collect();
+    let sink = Arc::new(TraceCapture::default());
+    let trace = stkcraft_trace::install(sink.clone());
+    let canvas = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 300.0));
+    let boxes = painted_map_notes(canvas, &notes);
+    assert_eq!(boxes.len(), crate::panels::MAP_NOTE_LIMIT);
+    for backing in &boxes {
+        assert!(canvas.contains_rect(*backing), "{backing:?} leaves {canvas:?}");
+    }
+    for pair in boxes.windows(2) {
+        assert!(pair[0].bottom() < pair[1].top(), "notes overlap: {boxes:?}");
+    }
+    assert!(boxes[2].height() > 1.5 * boxes[0].height(), "the long note wraps: {boxes:?}");
+    let short = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 60.0));
+    let few = painted_map_notes(short, &notes);
+    assert!(!few.is_empty() && few.len() < 3, "{few:?}");
+    assert!(few.iter().all(|backing| short.contains_rect(*backing)), "{few:?}");
+    drop(trace);
+    let records = trace_records(&sink, "ui::paint_map_notes");
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        (records[0]["input"]["notes"].as_u64(), records[0]["output"]["drawn"].as_u64(), records[0]["output"]["dropped"].as_u64()),
+        (Some(6), Some(4), Some(2))
+    );
+    assert_eq!(records[1]["output"]["drawn"].as_u64(), Some(few.len() as u64));
+    assert!(records.iter().all(|record| !record.to_string().contains("SECRET")), "{records:?}");
+}
