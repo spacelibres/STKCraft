@@ -4,6 +4,30 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.112] - 2026-12-18
+
+### Changes
+
+- CI 修复：公开仓库 main（0.1.111）的首次 GitHub CI 在共享 gate 的 `cargo clippy --workspace --all-targets -D warnings` 步骤失败。CI 使用 Rust 1.100，本地默认 1.99；新版 clippy 报出旧代码中的 5 个错误，本地旧版不报。
+- formats：OPM 协方差下三角写出处的双重下标循环触发 4 个 `needless_range_loop`（KVN `ccsds::write_opm` 与 XML `ndm_xml::write_opm_xml`）。新增 `covariance_lower_triangle`，按 CX_X 到 CVZ_VZ 的顺序给出（行, 列, 值），两个写出函数改用它；写出的字节不变。
+- ui-egui：formats 修好后显露出 `save_recent_to` 的 `needless_bool`（只在 Windows 目标上触发，因为 unix 权限段被编译掉）。拆为外层 `save_recent_to` 与内层 `write_recent_file`，后者返回失败阶段；行为不变。
+- DEBUG：新增 `formats::ccsds::write_opm`（是否有协方差、扩展字段数；输出字节数）、`formats::ndm_xml::write_opm_xml`（是否有协方差；输出字节数）与 `ui::save_recent_to`（项目数；是否保存、写入条数，或失败阶段 `create_dir`、`serialize`、`write`）。均不记录文本、对象名、项目名或路径。`covariance_lower_triangle` 与 `write_recent_file` 只在这些边界内运行。
+
+### Migration
+
+- 无。写出的 OPM 字节、最近项目文件和项目文件格式都不变（schema 13）。
+
+### Validation
+
+- 本地另装 Rust 1.100.1（默认工具链不变）复现：修复前 `cargo +1.100.1 clippy --workspace --all-targets -D warnings` 在 formats 报 4 个错误；formats 修好后在 ui-egui 报 1 个；全部修复后 0 个错误，只剩 3 个清单告警（xtask 未用的 `anyhow`，workspace.package 未用的 `authors`、`repository`），不阻断。
+- 新增 formats 测试 4 项：KVN 与 XML 各一项完整 21 项协方差往返（各项值互不相同，写出顺序等于 CX_X…CVZ_VZ，解析回来不变）和一项跟踪测试（记录计数与字节数，不含对象名）。新增 ui-egui 测试 1 项：保存到新目录成功（10 项写入 8 项），父路径被文件占住时失败且阶段为 `create_dir`，跟踪不含路径或项目名。这些行为测试在修复前后都应通过，用来证明输出不变；修复本身由 clippy 结果证明。
+- 变异检查（脚本在仓库外，恢复后源码一致）：formats 5 项（迭代少取对角线；行列互换；两个跟踪改名；XML 取错单元）与 ui-egui 3 项（跟踪改名；阶段名改错；外层恒返回 true）均使测试失败。
+- 完整本地 `cargo xtask ci` 通过（Windows，Rust 1.99）：fmt、`clippy -D warnings`、全工作区测试 965 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁（20 个公式，文档同步）、知识包（版本 37，已是最新）、WASM 检查（仍有 0.1.106 起已存在的 `import_oem_path` 未使用告警，不阻断）、54 份双语文档、22 个包的分层、资源与 changelog 检查。之后用 Rust 1.100.1 对整个工作区跑 `clippy --all-targets -D warnings`，0 个错误。GitHub CI 在 PR 上运行，结果以 PR 为准。STK 对照测量未运行。
+
+### Limitations
+
+- 清单告警未处理。CI 使用不固定的 stable 工具链，以后的 clippy 版本可能再报新错误。STK 对照测量未运行。
+
 ## [0.1.111] - 2026-12-18
 
 ### Changes

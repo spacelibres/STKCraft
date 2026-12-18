@@ -145,25 +145,34 @@ fn load_recent_from(path: &std::path::Path) -> Vec<String> {
     projects
 }
 
+/// Saves the recent-project list (at most 8 entries) as JSON, owner-only on unix. DEBUG contract
+/// `ui::save_recent_to`: the project count in; whether it was saved, the entries written and the
+/// failing stage (`create_dir`, `serialize` or `write`) out. Paths and project names are never
+/// recorded.
 fn save_recent_to(path: &std::path::Path, projects: &[String]) -> bool {
-    if let Some(parent) = path.parent() {
-        if std::fs::create_dir_all(parent).is_err() {
-            return false;
-        }
-    }
     let values: Vec<&str> = projects.iter().take(8).map(String::as_str).collect();
-    let Ok(bytes) = serde_json::to_vec_pretty(&values) else {
-        return false;
-    };
-    if std::fs::write(path, bytes).is_err() {
-        return false;
+    let result = write_recent_file(path, &values);
+    stkcraft_trace::function_result("ui::save_recent_to", || {
+        stkcraft_trace::json!({"input": {"projects": projects.len()},
+            "output": {"saved": result.is_ok(), "entries": if result.is_ok() { values.len() } else { 0 }},
+            "error_class": result.err()})
+    });
+    result.is_ok()
+}
+
+/// The file work of `save_recent_to`, inside its traced boundary: the failing stage as an error.
+fn write_recent_file(path: &std::path::Path, values: &[&str]) -> Result<(), &'static str> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| "create_dir")?;
     }
+    let bytes = serde_json::to_vec_pretty(values).map_err(|_| "serialize")?;
+    std::fs::write(path, bytes).map_err(|_| "write")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
-    true
+    Ok(())
 }
 
 fn load_recent_projects() -> Vec<String> {

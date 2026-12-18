@@ -4,6 +4,30 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.112] - 2026-12-18
+
+### Changes
+
+- CI fix: the first GitHub CI run of the public repository's main (0.1.111) failed at the shared gate's `cargo clippy --workspace --all-targets -D warnings` step. CI uses Rust 1.100 while the local default is 1.99; the newer clippy reports 5 errors in existing code that the older one does not.
+- formats: the indexed double loops that write the OPM covariance lower triangle raised 4 `needless_range_loop` errors (KVN `ccsds::write_opm` and XML `ndm_xml::write_opm_xml`). The new `covariance_lower_triangle` yields (row, column, value) in the order CX_X to CVZ_VZ, and both writers use it; the written bytes are unchanged.
+- ui-egui: once formats compiled, `save_recent_to` raised `needless_bool` (only for Windows targets, where the unix permission block is compiled out). It is split into an outer `save_recent_to` and an inner `write_recent_file` that returns the failing stage; behaviour is unchanged.
+- DEBUG: new `formats::ccsds::write_opm` (whether a covariance is present, the extra-field count; output bytes), `formats::ndm_xml::write_opm_xml` (whether a covariance is present; output bytes) and `ui::save_recent_to` (project count; whether saved and entries written, or the failing stage `create_dir`, `serialize` or `write`). None records text, object or project names, or paths. `covariance_lower_triangle` and `write_recent_file` run only inside these boundaries.
+
+### Migration
+
+- None. Written OPM bytes, the recent-project file and the project file format are unchanged (schema 13).
+
+### Validation
+
+- Reproduced with a separately installed Rust 1.100.1 (the default toolchain is unchanged): before the fix `cargo +1.100.1 clippy --workspace --all-targets -D warnings` reported 4 errors in formats; with formats fixed it reported 1 in ui-egui; after both fixes it reports 0 errors and only 3 manifest warnings (the unused `anyhow` in xtask and the unused `authors` and `repository` in workspace.package), which do not fail the build.
+- 4 new formats tests: one full 21-entry covariance round trip each in KVN and XML (distinct values, written in the order CX_X…CVZ_VZ, parsed back unchanged) and one trace test each (counts and bytes, no object name). 1 new ui-egui test: saving into a new folder succeeds (8 of 10 entries written), saving where a file blocks the parent folder fails with stage `create_dir`, and the trace holds no path or project name. These behaviour tests pass before and after the fix and show the output is unchanged; the fix itself is shown by the clippy result.
+- Mutation check (script outside the repository, sources identical after restore): 5 in formats (the diagonal dropped from the iterator; row and column swapped; each trace renamed; XML value from the wrong cell) and 3 in ui-egui (trace renamed; stage name changed; outer function always true). Each failed the tests.
+- Complete local `cargo xtask ci` passes (Windows, Rust 1.99): fmt, `clippy -D warnings`, whole-workspace tests 965 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (20 formulas, docs in sync), the knowledge pack (version 37, up to date), the WASM check (still with the existing `import_oem_path` unused warning from 0.1.106, not blocking), 54 bilingual documents, the layer check of 22 packages, assets and changelog. Rust 1.100.1 `clippy --workspace --all-targets -D warnings` then reports 0 errors. GitHub CI runs on the pull request, which is the authority for its result. STK oracle measurements were not run.
+
+### Limitations
+
+- The manifest warnings are not handled. CI uses an unpinned stable toolchain, so a later clippy release can report new errors. STK oracle measurements were not run.
+
 ## [0.1.111] - 2026-12-18
 
 ### Changes
