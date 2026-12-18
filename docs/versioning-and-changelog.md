@@ -1,6 +1,6 @@
 # 版本控制与变更记录
 
-> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** active owner policy
+> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor · **Status:** active owner policy
 
 用户于 2026-11-09 明确要求：最小段用于每次内部迭代，中间段用于中期版本，第一段用于大版本；每次都维护 CHANGELOG。本规则取代旧的“不提交 CHANGELOG”“PATCH 只修缺陷”“版本必须另开独立 PR”等相冲突规定。总体顺序见 [全局规划](project-plan.md)。
 
@@ -122,9 +122,23 @@ cargo xtask changelog --check
 - 套件内保持一致：launcher catalog 与桌面入口使用同一 app id 和同一组扩展名；launcher `Launch{app,args}` 把文件路径原样传给 argv，STKCraft 作为被启动方接收。
 - 验收：四平台各安装一次，双击 `.stkcraft` 打开正确文档；`.sc` 走导入并给出逐项保真报告；故意损坏的文件给出可诊断错误且不崩溃；卸载后关联消失。
 
+## 并行开发线与重号
+
+- 同一时期只有一条主线推进产品版本号。并行开发线不得各自推进主线版本号；并行工作在合入主线时才取下一个 PATCH 版本。
+- 已发生的重号不改写历史记录，也不重新编号：在主线 CHANGELOG 增加一条说明，写清并行线名称、日期范围和同号版本范围。
+- 2026-12-12 至 2026-12-13，并行线 `codex/solar-system-overview` 记录了 0.1.56–0.1.90，与主线同号记录的内容和日期不同。该线以 `archive/solar-system-overview` 分支存档，说明见 CHANGELOG 0.1.111；其功能以后逐项经 PR 合入 main，每项取新的 PATCH 版本。
+- 存档线命名为 `archive/<名称>`，只读，不再推进版本号。
+
+## 公开仓库与作者信息
+
+- 公开仓库为 `spacelibres/STKCraft`。main 受分支保护：只经 PR 合入，禁止强推和删除。
+- 公开提交使用 GitHub noreply 邮箱，不使用个人邮箱。2026-12-18 首次公开前改写了作者邮箱，所有提交号随之改变；CHANGELOG 更早条目中的提交号（例如“源提交”）指改写前的提交，在公开仓库中查不到。文件的 SHA-256 哈希不受影响。
+- 内部 PATCH 版本不打 tag、不建 Release；正式发布仍按上文另经人工批准。
+
 ## Revision history
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-12-18 | minor | 并行开发线与重号的处理（0.1.56–0.1.90 并行线存档并以 0.1.111 说明）；公开仓库、main 分支保护、noreply 作者信息与改写后提交号 |
 | 2026-11-09 | major | 用户确立三段内部迭代/中期/大版本语义；每轮双语 CHANGELOG；真实升版工具与失败恢复；发布独立 |
 | 2026-11-08 | major | 重写：版本唯一来源与当前实现状态、0.x 语义、main→release→draft 与 RC 流程、产物命名/SHA256SUMS/签名、app id 与 WiX UpgradeCode/文件类型、无 CHANGELOG.md 与 PR+parity delta 生成、8 节模板与人工审校/禁止项、RFC-0017 与可选片段、0.x 兼容迁移、套件/字体/格式引用、验收与常见问题 |

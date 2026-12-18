@@ -392,7 +392,7 @@
   {
     "title": "Versioning and changelog",
     "path": "docs/en/versioning-and-changelog.md",
-    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** active owner policy"
+    "summary": "> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor · **Status:** active owner policy"
   },
   {
     "title": "文件格式与互操作保真度",
@@ -707,6 +707,6 @@
   {
     "title": "版本控制与变更记录",
     "path": "docs/versioning-and-changelog.md",
-    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** active owner policy"
+    "summary": "> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor · **Status:** active owner policy"
   }
 ]

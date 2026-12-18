@@ -1,6 +1,6 @@
 # Versioning and changelog
 
-> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** active owner policy
+> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor · **Status:** active owner policy
 
 On 2026-11-09 the owner required the smallest component for every internal iteration, the middle for intermediate milestones and the first for major versions, with a changelog every time. This supersedes prohibitions on committed changelogs, bugfix-only PATCH and separate version-only PRs. See the [project plan](project-plan.md).
 
@@ -122,9 +122,23 @@ Artifact naming is `<app>-<version>-<platform>-<arch>.<ext>`, written to `dist/r
 - Suite consistency: launcher catalog and desktop entries use the same app id and extension set; launcher `Launch{app,args}` passes file paths to argv unchanged, with STKCraft as the launched side.
 - Acceptance: install on four platforms, double-click `.stkcraft` opens the correct document; `.sc` goes through import with a per-item fidelity report; deliberately corrupt files produce diagnosable errors without crashing; uninstall removes associations.
 
+## Parallel lines and duplicate versions
+
+- Only one main line advances the product version at a time. A parallel line does not advance the main-line version itself; parallel work takes the next PATCH version when it is merged into the main line.
+- Versions already used twice are not rewritten or renumbered: the main-line changelog gains a record that names the parallel line, its date range and the duplicated version range.
+- From 2026-12-12 to 2026-12-13 the parallel line `codex/solar-system-overview` recorded 0.1.56–0.1.90, whose content and dates differ from the main-line records with the same numbers. That line is kept as the branch `archive/solar-system-overview`, explained in changelog 0.1.111; its features are merged into main later one by one through pull requests, each with a new PATCH version.
+- Archive lines are named `archive/<name>`, are read-only and never advance the version.
+
+## Public repository and authorship
+
+- The public repository is `spacelibres/STKCraft`. main is a protected branch: changes arrive only through pull requests, and force pushes and deletion are refused.
+- Public commits use a GitHub noreply address, never a personal address. Before the first publication on 2026-12-18 the author addresses were rewritten, which changed every commit id; commit ids in earlier changelog records (for example "source commit") refer to the commits before the rewrite and cannot be found in the public repository. SHA-256 file hashes are unaffected.
+- Internal PATCH versions create no tag or Release; formal releases still need separate human approval as described above.
+
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-18 | minor | Parallel lines and duplicate versions (the 0.1.56–0.1.90 parallel line archived and explained in 0.1.111); public repository, protected main, noreply authorship and rewritten commit ids |
 | 2026-11-09 | major | Owner-defined iteration/intermediate/major semantics; per-iteration bilingual changelogs, real version tooling with rollback and separate publication |
 | 2026-11-08 | major | Rewrite: single version source and current state, 0.x semantics, main→release→draft and RC flow, artifact naming/SHA256SUMS/signing, app id and WiX UpgradeCode/file types, no CHANGELOG.md and PR+parity-delta generation, 8-section template and human review/prohibitions, RFC-0017 and optional fragments, 0.x compatibility and migration, suite/fonts/format references, acceptance and FAQ |

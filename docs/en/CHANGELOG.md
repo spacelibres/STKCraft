@@ -4,6 +4,28 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.111] - 2026-12-18
+
+### Changes
+
+- Version-history clarification and publishing rules, in preparation for the first push to the public repository `spacelibres/STKCraft`. The owner chose this line (0.1.110) as main; its history is not renumbered.
+- The records 0.1.56–0.1.90 made on the parallel line `codex/solar-system-overview` from 2026-12-12 to 2026-12-13 are not the same versions as the records with those numbers here: the two lines forked around 0.1.70, and records with the same number differ in content and date. That line is kept in the public repository as the read-only archive branch `archive/solar-system-overview` and never advances the version; its UI and packaging features are merged into main later one by one through pull requests, each with a new PATCH version.
+- Before the first publication the personal author address is rewritten to a GitHub noreply address, which changes every commit id. Commit ids cited in earlier records here ("source commit", the documentation-branch integration and so on) refer to the commits before the rewrite and cannot be found in the public repository; SHA-256 file hashes are unaffected.
+- Documentation: `docs/versioning-and-changelog.md` and its English mirror gain the sections "Parallel lines and duplicate versions" and "Public repository and authorship": one main line advances the version and parallel work takes a version when merged; duplicate versions are explained by a record, never rewritten; archive lines are named `archive/<name>`; main is protected and changes only through pull requests; public commits use a noreply address; internal versions get no tag. The status line and revision history are updated.
+
+### Migration
+
+- Application code and the project file format are unchanged (schema 13). Local old branches have different commit ids from the public repository; continue from `origin/main` or the archive branch, and do not push old branches directly.
+
+### Validation
+
+- Read-only checks: the fork point of the two lines; the 35 duplicated versions 0.1.56–0.1.90 differ in date and content; 7 lines in each language of this changelog cite commit ids.
+- Complete local `cargo xtask ci` passes (Windows): fmt, `clippy -D warnings`, whole-workspace tests 960 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate (20 formulas, docs in sync), the knowledge pack (the docs index changed, now version 37, up to date), the WASM check (still with the existing `import_oem_path` unused warning from 0.1.106, not blocking), 54 bilingual documents, the layer check of 22 packages, assets and changelog. STK oracle measurements were not run.
+
+### Limitations
+
+- The parallel line's UI and packaging features are not yet merged into main. Duplicate versions are only explained; `cargo xtask changelog --check` does not check for duplicates across branches. STK oracle measurements were not run.
+
 ## [0.1.110] - 2026-12-18
 
 ### Changes
