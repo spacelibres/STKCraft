@@ -39,66 +39,77 @@
       "id": "object.import.oem",
       "label": "Import OEM Ephemeris",
       "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "oem.reverify",
       "label": "Re-verify OEM Files",
-      "readOnly": true,
+      "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "object.create.satellite",
       "label": "Create Satellite",
       "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "object.rename",
       "label": "Rename Object",
       "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "object.remove",
       "label": "Remove Object",
       "readOnly": false,
+      "effect": "destructive",
       "requiredParams": []
     },
     {
       "id": "object.delete",
       "label": "Delete Object",
       "readOnly": false,
+      "effect": "destructive",
       "requiredParams": []
     },
     {
       "id": "propagate.track",
       "label": "Propagate Track",
       "readOnly": true,
+      "effect": "read_only",
       "requiredParams": []
     },
     {
       "id": "satellite.state",
       "label": "Satellite State",
       "readOnly": true,
+      "effect": "read_only",
       "requiredParams": []
     },
     {
       "id": "propagator.set",
       "label": "Set Propagator",
       "readOnly": false,
+      "effect": "mutating",
       "requiredParams": []
     },
     {
       "id": "report.generate",
       "label": "Generate Report",
-      "readOnly": true,
+      "readOnly": false,
+      "effect": "external",
       "requiredParams": []
     },
     {
       "id": "report.chart",
       "label": "Export Chart",
-      "readOnly": true,
+      "readOnly": false,
+      "effect": "external",
       "requiredParams": []
     }
   ],
@@ -142,5 +153,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "f1412df1dce8"
+  "contentHash": "3b1478f2356c"
 }

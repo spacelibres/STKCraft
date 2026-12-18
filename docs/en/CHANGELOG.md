@@ -4,6 +4,32 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.113] - 2026-12-18
+
+### Changes
+
+- Command effects: `CommandSpec` gains `effect` (`Effect::ReadOnly`, `Mutating`, `Destructive`, `External`), and all 60 commands declare one: 23 read-only, 26 mutating, 7 destructive and 4 external (`scenario.save`, `report.generate`, `report.chart`, `ai.ask`). This is the base of stage A of the AI/MCP plan: later, read-only commands may run automatically while every other command is gathered into a command plan that runs only after the user confirms it; the class comes only from the command's own declaration, and an undeclared command counts as mutating.
+- Knowledge pack: the hand-kept `command_is_mutating` list in the engine is removed, and the catalog's read-only flag now comes from the declared effect. The old list called 10 commands read-only although they change the session, write a file or send data out: `scenario.demo`, `scenario.set`, `scenario.save`, `oem.reverify`, `satellite.set`, `object.visible`, `report.generate`, `report.chart`, `kernel.bind_gm` and `ai.ask`. The pack's `CommandInfo` and the skills' `SkillCommand` gain an `effect` field; knowledge pack version 39.
+- One version line: GitHub `main` is the only product version line. New `cargo xtask version remote-check [<ref>]` (default `origin/main`) reads git objects only and requires the local version to equal the reference's or be exactly its next version, with the local changelog keeping every record of the reference; references that look like options or contain `:`, `..` or other characters are refused. The owner runs it before committing and before merging; it is not part of `xtask ci`. The versioning document gains a "GitHub is the single version line" section, names main's required check `gate / gate (ubuntu-24.04)`, and step 1 of the per-iteration procedure now fetches and branches from `origin/main`.
+- The local repository was aligned with this rule (outside the repository; public history unaffected): local `main` points at GitHub `main` (0.1.112), 8 local branches equal to GitHub or already merged were deleted, the main working folder is on `main`, and the local solar-system line points at GitHub `archive/solar-system-overview`; every old reference is kept as a local backup reference.
+- DEBUG: new `knowledge::CommandInfo::new`, `knowledge::CommandInfo::mutating`, `knowledge::CommandInfo::with_effect` (namespace or effect name; effect and read-only flag, never the command id or label) and `engine::knowledge_commands` (command count; count per effect), which is also the traced boundary for the const `Effect::as_str` and `Effect::is_read_only`. The knowledge package now depends on `stkcraft-trace`.
+
+### Migration
+
+- Knowledge pack version 39: command entries in `knowledge/commands/catalog.json` and `knowledge/skills/*.json` gain `effect`; it reads as an empty string from older packs. The 10 commands above change `readOnly` from true to false. The project file format is unchanged (schema 13).
+
+### Validation
+
+- 6 new engine tests: command ids are unique and all four effects are used; the 10 commands above are not read-only, `ai.ask` is external and `object.delete` destructive; every read-only command, run on the sample scenario with no parameters and with representative ones, leaves the scenario, revision, time, hidden objects, undo/redo depth, kernel count and standards mount unchanged, with at least 16 successful calls; each command's `readOnly` and `effect` read back through `knowledge.skill` equal its declaration; the `engine::knowledge_commands` trace counts equal the commands per effect (`with_effect` records are capped at 16 per function, and with the `suppressed` count they add up to the command count); the `with_effect` trace is right for both the read-only and the confirmation outcome and holds no command id or label.
+- 3 new xtask tests: `remote-check` accepts the same version, the next PATCH/MINOR/MAJOR, the next RC and an RC becoming final; it refuses a version behind, a skipped version, history missing or re-dating a remote record, and a remote changelog that does not match its manifest; it refuses references such as `--upload-pack=x`, `-n`, `main:Cargo.toml` and `main..HEAD` without running git. Run against `origin/main` it reports "same version" (0.1.112); with `-n` it fails.
+- 4 mutation checks (script outside the repository, sources byte-identical after restore): `ai.ask` made read-only; `with_effect` always read-only; skills not copying `effect`; `is_read_only` always true. Each failed the tests.
+- `cargo xtask layers` passes (22 packages; knowledge depending on trace is allowed) and `cargo xtask docs` passes (54 bilingual documents).
+- Complete local `cargo xtask ci` passes (Windows, Rust 1.99): fmt, `clippy -D warnings`, whole-workspace tests 977 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate, the knowledge pack (version 39, up to date), the WASM check (still with the existing `import_oem_path` unused warning from 0.1.106, not blocking), bilingual documents, the layer check of 22 packages, assets and changelog. Under Rust 1.100.1, whole-workspace `clippy --all-targets -D warnings` reports 0 errors (only the 3 manifest warnings recorded in 0.1.112), and whole-workspace `cargo test` passes 977 with 22 ignored. GitHub CI runs on the pull request, which is the authority for its result.
+
+### Limitations
+
+- Parameter self-description (schemars `ParamSpec` and parameter validation in `Engine::execute`) moves to 0.1.114. The effect declarations are used only by the knowledge pack and tests so far; AI and MCP running or confirming commands by effect come in later stages. xtask is developer tooling and has no DEBUG traces. `remote-check` is not in the shared CI and must be run by hand. The manifest warnings and the traces for `OemEphemeris::uncovered` and the other functions listed in 0.1.112 are still open. STK oracle measurements were not run.
+
 ## [0.1.112] - 2026-12-18
 
 ### Changes

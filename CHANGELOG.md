@@ -4,6 +4,32 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.113] - 2026-12-18
+
+### Changes
+
+- 命令效果：`CommandSpec` 新增 `effect`（`Effect::ReadOnly`、`Mutating`、`Destructive`、`External`），全部 60 个命令都已声明：只读 23、修改 26、破坏性 7、对外 4（`scenario.save`、`report.generate`、`report.chart`、`ai.ask`）。这是 AI/MCP 计划 A 阶段的基础：以后只读命令可以自动执行，其余命令汇成命令计划，经用户确认后才执行；分类只来自命令自己的声明，未声明的按修改处理。
+- 知识包：删除 engine 中手写的 `command_is_mutating` 列表，目录中的只读标记改由声明的效果生成。旧列表把 10 个会改变会话、写文件或向外发送数据的命令错标为只读：`scenario.demo`、`scenario.set`、`scenario.save`、`oem.reverify`、`satellite.set`、`object.visible`、`report.generate`、`report.chart`、`kernel.bind_gm`、`ai.ask`。知识包的 `CommandInfo` 与 skill 中的 `SkillCommand` 新增 `effect` 字段；知识包版本 39。
+- 版本统一：GitHub `main` 是唯一产品版本线。新增 `cargo xtask version remote-check [<ref>]`（默认 `origin/main`），只读 git 对象，要求本地版本等于该引用的版本或恰好是它的下一个版本，且本地 CHANGELOG 保留该引用的全部记录；引用中不得出现选项形式、`:`、`..` 或其它字符。它由负责人在提交和合入前运行，不加入 `xtask ci`。版本文档新增“GitHub 是唯一版本线”一节，写明 main 的必需检查 `gate / gate (ubuntu-24.04)`，每轮规程第 1 步改为先拉取并从 `origin/main` 开分支。
+- 本地仓库已按此规则整理（仓库外的操作，不影响公开历史）：本地 `main` 指向 GitHub `main`（0.1.112），删除 8 个与 GitHub 相同或已并入的本地分支，主工作目录切到 `main`，本地 solar-system 线改指 GitHub `archive/solar-system-overview`；原引用全部留作本地备份引用。
+- DEBUG：新增 `knowledge::CommandInfo::new`、`knowledge::CommandInfo::mutating`、`knowledge::CommandInfo::with_effect`（命名空间或效果名；效果与只读标记，不记录命令 id 或名称）和 `engine::knowledge_commands`（命令数；各效果的计数），后者也是常量函数 `Effect::as_str`、`Effect::is_read_only` 的跟踪边界。knowledge 包新增依赖 `stkcraft-trace`。
+
+### Migration
+
+- 知识包版本 39：`knowledge/commands/catalog.json` 与 `knowledge/skills/*.json` 的命令条目新增 `effect`；读取旧包时该字段为空字符串。上述 10 个命令的 `readOnly` 由 true 改为 false。项目文件格式不变（schema 13）。
+
+### Validation
+
+- 新增 engine 测试 6 项：命令 id 唯一且四种效果都有使用；上述 10 个命令不是只读，`ai.ask` 为对外、`object.delete` 为破坏性；在示例场景上逐个以空参数和代表参数运行全部只读命令，场景、修订号、时间、隐藏对象、撤销/重做深度、内核数与标准库挂载都不变，且至少 16 次调用成功；`knowledge.skill` 读出的每个命令的 `readOnly` 与 `effect` 等于声明；`engine::knowledge_commands` 的跟踪计数等于各效果的命令数（`with_effect` 记录受每函数 16 条上限约束，与 `suppressed` 计数相加等于命令数）；`with_effect` 的跟踪对只读与需确认两种结果都正确，且不含命令 id 或名称。
+- 新增 xtask 测试 3 项：`remote-check` 接受相同版本、下一 PATCH/MINOR/MAJOR、下一 RC 及 RC 转正；拒绝落后、跳号、缺少远端记录和改日期的历史、远端 CHANGELOG 与清单版本不符；拒绝 `--upload-pack=x`、`-n`、`main:Cargo.toml`、`main..HEAD` 等引用，且不运行 git。对 `origin/main` 实际运行报告“same version”（0.1.112），对 `-n` 报错。
+- 变异检查 4 项（脚本在仓库外，恢复后源码逐字节一致）：`ai.ask` 改为只读；`with_effect` 恒为只读；skill 不复制 `effect`；`is_read_only` 恒为 true。均使测试失败。
+- `cargo xtask layers` 通过（22 个包，knowledge 依赖 trace 合规），`cargo xtask docs` 通过（54 份双语文档）。
+- å®æ´æ¬å° `cargo xtask ci` éè¿ï¼Windowsï¼Rust 1.99ï¼ï¼fmtã`clippy -D warnings`ãå¨å·¥ä½åºæµè¯ 977 é¡¹éè¿ã22 é¡¹å¿½ç¥ï¼éå¤é¨åæ ¸æç¹å® GPUï¼æªå¯ç¨ï¼ãmathlib é¨ç¦ãç¥è¯åï¼çæ¬ 39ï¼å·²æ¯ææ°ï¼ãWASM æ£æ¥ï¼ä»æ 0.1.106 èµ·å·²å­å¨ç `import_oem_path` æªä½¿ç¨åè­¦ï¼ä¸é»æ­ï¼ãåè¯­ææ¡£ã22 ä¸ªåçåå±ãèµæºä¸ changelog æ£æ¥ãRust 1.100.1 ä¸æ´ä¸ªå·¥ä½åº `clippy --all-targets -D warnings` 0 ä¸ªéè¯¯ï¼åªå© 0.1.112 å·²è®°å½ç 3 ä¸ªæ¸ååè­¦ï¼ï¼æ´ä¸ªå·¥ä½åº `cargo test` 977 é¡¹éè¿ã22 é¡¹å¿½ç¥ãGitHub CI å¨ PR ä¸è¿è¡ï¼ç»æä»¥ PR ä¸ºåã
+
+### Limitations
+
+- 参数自描述（schemars `ParamSpec` 与 `Engine::execute` 中的参数校验）推迟到 0.1.114。效果声明目前只用于知识包与测试；AI 与 MCP 按效果自动执行或请求确认在后续阶段实现。xtask 是开发工具，不带 DEBUG 跟踪。`remote-check` 不在共享 CI 中，需人工运行。0.1.112 列出的清单告警与 `OemEphemeris::uncovered` 等函数的跟踪仍待另行处理。STK 对照测量未运行。
+
 ## [0.1.112] - 2026-12-18
 
 ### Changes

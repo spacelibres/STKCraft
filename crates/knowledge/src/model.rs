@@ -184,17 +184,55 @@ pub struct CommandInfo {
     pub label: String,
     pub namespace: String,
     pub read_only: bool,
+    /// The command's declared effect (`read_only`, `mutating`, `destructive` or `external`);
+    /// `read_only` above is true exactly when this is `read_only`. Empty in packs written before it.
+    #[serde(default)]
+    pub effect: String,
     pub applies_to: Vec<String>,
     pub required_params: Vec<String>,
 }
 
 impl CommandInfo {
+    /// A read-only catalog entry. DEBUG contract `knowledge::CommandInfo::new`: the namespace in;
+    /// the effect out. Ids and labels are public command metadata but are not recorded.
     pub fn new(id: impl Into<String>, label: impl Into<String>, namespace: impl Into<String>) -> Self {
-        Self { id: id.into(), label: label.into(), namespace: namespace.into(), read_only: true, applies_to: Vec::new(), required_params: Vec::new() }
+        let info = Self {
+            id: id.into(),
+            label: label.into(),
+            namespace: namespace.into(),
+            read_only: true,
+            effect: "read_only".to_string(),
+            applies_to: Vec::new(),
+            required_params: Vec::new(),
+        };
+        stkcraft_trace::function_result(
+            "knowledge::CommandInfo::new",
+            || stkcraft_trace::json!({"input": {"namespace": info.namespace}, "output": {"effect": info.effect, "read_only": info.read_only}}),
+        );
+        info
     }
 
+    /// Mark the entry as changing state. DEBUG contract `knowledge::CommandInfo::mutating`: the
+    /// previous effect in; the new effect and read-only flag out.
     pub fn mutating(mut self) -> Self {
+        let previous = std::mem::replace(&mut self.effect, "mutating".to_string());
         self.read_only = false;
+        stkcraft_trace::function_result(
+            "knowledge::CommandInfo::mutating",
+            || stkcraft_trace::json!({"input": {"previous_effect": previous}, "output": {"effect": self.effect, "read_only": self.read_only}}),
+        );
+        self
+    }
+
+    /// Set the declared effect by name; only `read_only` keeps the command read-only. DEBUG
+    /// contract `knowledge::CommandInfo::with_effect`: the effect name in; the read-only flag out.
+    pub fn with_effect(mut self, effect: &str) -> Self {
+        self.read_only = effect == "read_only";
+        self.effect = effect.to_string();
+        stkcraft_trace::function_result(
+            "knowledge::CommandInfo::with_effect",
+            || stkcraft_trace::json!({"input": {"effect": self.effect}, "output": {"read_only": self.read_only}}),
+        );
         self
     }
 
@@ -256,6 +294,9 @@ pub struct SkillCommand {
     pub id: String,
     pub label: String,
     pub read_only: bool,
+    /// The catalog command's declared effect; empty in skills written before it existed.
+    #[serde(default)]
+    pub effect: String,
     pub required_params: Vec<String>,
 }
 

@@ -12,8 +12,14 @@ use super::Result;
 
 const LOGS: [&str; 2] = ["CHANGELOG.md", "docs/en/CHANGELOG.md"];
 const MAX_TEXT: u64 = 8 * 1024 * 1024;
+/// GitHub `main` is the single product version line; every iteration starts from it.
+const DEFAULT_REMOTE_REF: &str = "origin/main";
+const REMOTE_CHECK_USAGE: &str = "usage: cargo xtask version remote-check [<git ref, default origin/main>]";
 
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
+    if args.first().is_some_and(|action| action == "remote-check") {
+        return remote_check(root, args.get(1..).unwrap_or_default());
+    }
     let original = read_text(&root.join("Cargo.toml"))?;
     let current = manifest_version(&original)?;
     if args.is_empty() {
@@ -23,7 +29,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let next = match args {
         [action, level] if action == "bump" => bump(&current, level)?,
         [action, version] if action == "set" => parse_version(version)?,
-        _ => return Err("usage: cargo xtask version [bump patch|minor|major|set X.Y.Z[-rc.N]]".into()),
+        _ => return Err("usage: cargo xtask version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]".into()),
     };
     update(root, &next, refresh_lock)?;
     println!("{current} -> {next} (internal version; no tag or release created)");
@@ -35,6 +41,80 @@ pub fn check(root: &Path) -> Result<()> {
     check_logs(root, &version)?;
     println!("changelog: ok (bilingual history matches workspace version {version})");
     Ok(())
+}
+
+/// Compare the working tree's version line with a fetched git reference (default `origin/main`):
+/// the local version must equal the reference's or be exactly its next version, and the local
+/// changelog must keep every record the reference has. Owner-run before commit and merge; it
+/// reads git objects only and is deliberately not part of `xtask ci` (CI stays shared).
+pub fn remote_check(root: &Path, args: &[String]) -> Result<()> {
+    let reference = match args {
+        [] => DEFAULT_REMOTE_REF,
+        [reference] => reference.as_str(),
+        _ => return Err(REMOTE_CHECK_USAGE.into()),
+    };
+    validate_reference(reference)?;
+    let remote_version = manifest_version(&git_show(root, reference, "Cargo.toml")?).map_err(|e| format!("{reference}: {e}"))?;
+    let remote_log = history(&git_show(root, reference, LOGS[0])?.replace("\r\n", "\n")).map_err(|e| format!("{reference}:{}: {e}", LOGS[0]))?;
+    let local_version = manifest_version(&read_text(&root.join("Cargo.toml"))?)?;
+    let local_log = history(&read_text(&root.join(LOGS[0]))?.replace("\r\n", "\n")).map_err(|e| format!("{}: {e}", LOGS[0]))?;
+    let relation = compare_with_remote(&local_version, &local_log, &remote_version, &remote_log)?;
+    println!("version remote-check: ok (local {local_version}, {reference} {remote_version}: {relation})");
+    Ok(())
+}
+
+/// A reference is passed to `git show <ref>:<path>`; refuse anything that could be read as an
+/// option or change which object is addressed.
+fn validate_reference(reference: &str) -> Result<()> {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-');
+    if reference.is_empty() || reference.len() > 200 || reference.starts_with('-') || reference.contains("..") || !reference.chars().all(allowed) {
+        return Err(format!("invalid git reference for remote-check; {REMOTE_CHECK_USAGE}"));
+    }
+    Ok(())
+}
+
+fn git_show(root: &Path, reference: &str, path: &str) -> Result<String> {
+    let output = Command::new("git")
+        .args(["show", &format!("{reference}:{path}")])
+        .current_dir(root)
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("git show {reference}:{path} failed; run git fetch origin first"));
+    }
+    if output.stdout.len() as u64 > MAX_TEXT {
+        return Err(format!("{reference}:{path} exceeds the 8 MiB text limit"));
+    }
+    String::from_utf8(output.stdout).map_err(|_| format!("{reference}:{path} is not UTF-8"))
+}
+
+/// The local line is the remote line or exactly one step ahead of it, and keeps its history.
+fn compare_with_remote(
+    local: &Version,
+    local_log: &[(Version, NaiveDate)],
+    remote: &Version,
+    remote_log: &[(Version, NaiveDate)],
+) -> Result<&'static str> {
+    if remote_log.first().map(|(version, _)| version) != Some(remote) {
+        return Err(format!("remote changelog does not start with its manifest version {remote}"));
+    }
+    let local_base = Version::new(local.major, local.minor, local.patch);
+    let relation = if local == remote {
+        "same version"
+    } else if local < remote {
+        return Err(format!("local version {local} is behind the remote {remote}; branch from the fetched remote first"));
+    } else if ["patch", "minor", "major"].iter().any(|level| bump(remote, level).is_ok_and(|next| next == local_base)) {
+        "next version"
+    } else if !remote.pre.is_empty() && local_base == Version::new(remote.major, remote.minor, remote.patch) {
+        "next release candidate or final"
+    } else {
+        return Err(format!("local version {local} skips ahead of the remote {remote}; use its next patch, minor or major version"));
+    };
+    if let Some((missing, date)) = remote_log.iter().find(|entry| !local_log.contains(entry)) {
+        return Err(format!("local changelog lacks the remote record {missing} ({date}); rebase on the remote first"));
+    }
+    Ok(relation)
 }
 
 fn read_text(path: &Path) -> Result<String> {
@@ -274,6 +354,56 @@ mod tests {
         assert!(error.contains("restored"));
         assert_eq!(read_text(&fixture.0.join("Cargo.toml")).unwrap(), MANIFEST);
         assert_eq!(read_text(&fixture.0.join("Cargo.lock")).unwrap(), "original lock");
+    }
+
+    fn entries(versions: &[&str]) -> Vec<(Version, NaiveDate)> {
+        versions.iter().map(|version| (parse_version(version).unwrap(), NaiveDate::from_ymd_opt(2026, 12, 18).unwrap())).collect()
+    }
+
+    #[test]
+    fn remote_check_accepts_the_remote_version_or_its_next_step_with_full_history() {
+        let remote = parse_version("0.1.112").unwrap();
+        let remote_log = entries(&["0.1.112", "0.1.111"]);
+        assert_eq!(compare_with_remote(&remote, &remote_log, &remote, &remote_log).unwrap(), "same version");
+        for next in ["0.1.113", "0.2.0", "1.0.0", "0.2.0-rc.1"] {
+            let local_log = entries(&[next, "0.1.112", "0.1.111"]);
+            assert_eq!(compare_with_remote(&parse_version(next).unwrap(), &local_log, &remote, &remote_log).unwrap(), "next version", "{next}");
+        }
+        let candidate = parse_version("0.2.0-rc.1").unwrap();
+        let candidate_log = entries(&["0.2.0-rc.1", "0.1.112"]);
+        let final_log = entries(&["0.2.0", "0.2.0-rc.1", "0.1.112"]);
+        assert!(compare_with_remote(&parse_version("0.2.0").unwrap(), &final_log, &candidate, &candidate_log).is_ok());
+    }
+
+    #[test]
+    fn remote_check_refuses_behind_skipped_and_rewritten_history() {
+        let remote = parse_version("0.1.112").unwrap();
+        let remote_log = entries(&["0.1.112", "0.1.111"]);
+        let behind = compare_with_remote(&parse_version("0.1.111").unwrap(), &entries(&["0.1.111"]), &remote, &remote_log).unwrap_err();
+        assert!(behind.contains("behind"), "{behind}");
+        let skipped =
+            compare_with_remote(&parse_version("0.1.114").unwrap(), &entries(&["0.1.114", "0.1.112", "0.1.111"]), &remote, &remote_log).unwrap_err();
+        assert!(skipped.contains("skips"), "{skipped}");
+        let next = parse_version("0.1.113").unwrap();
+        let missing = compare_with_remote(&next, &entries(&["0.1.113", "0.1.112"]), &remote, &remote_log).unwrap_err();
+        assert!(missing.contains("0.1.111"), "{missing}");
+        let mut redated = entries(&["0.1.113", "0.1.112", "0.1.111"]);
+        redated[1].1 = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+        assert!(compare_with_remote(&next, &redated, &remote, &remote_log).is_err());
+        assert!(compare_with_remote(&remote, &remote_log, &remote, &entries(&["0.1.111"])).is_err());
+    }
+
+    #[test]
+    fn remote_check_refuses_option_like_or_malformed_references_before_running_git() {
+        for reference in ["", "--upload-pack=x", "-n", "main:Cargo.toml", "main..HEAD", "main ref", "main;ls"] {
+            assert!(validate_reference(reference).is_err(), "{reference:?}");
+        }
+        for reference in ["origin/main", "main", "refs/remotes/origin/main", "68661bb", "origin/release-0.1"] {
+            assert!(validate_reference(reference).is_ok(), "{reference}");
+        }
+        let fixture = Fixture::new();
+        assert!(remote_check(&fixture.0, &["a".into(), "b".into()]).unwrap_err().starts_with("usage"));
+        assert!(remote_check(&fixture.0, &["-n".into()]).unwrap_err().contains("invalid git reference"));
     }
 
     #[test]

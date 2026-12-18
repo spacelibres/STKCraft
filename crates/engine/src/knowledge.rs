@@ -61,39 +61,6 @@ fn command_namespace(id: &str) -> String {
     id.split('.').next().unwrap_or("misc").to_string()
 }
 
-fn command_is_mutating(id: &str) -> bool {
-    matches!(
-        id,
-        "scenario.new"
-            | "scenario.sample"
-            | "scenario.load"
-            | "scenario.import.sc"
-            | "object.import.oem"
-            | "object.create.satellite"
-            | "object.create.facility"
-            | "object.create.target"
-            | "object.create.sensor"
-            | "object.rename"
-            | "object.remove"
-            | "object.delete"
-            | "sensor.set"
-            | "facility.set"
-            | "target.set"
-            | "propagator.set"
-            | "body.set"
-            | "frame.set"
-            | "eop.set"
-            | "units.set"
-            | "time.format"
-            | "time.set"
-            | "access.settings"
-            | "edit.undo"
-            | "edit.redo"
-            | "kernel.load"
-            | "standards.mount"
-    )
-}
-
 fn command_applies_to(id: &str) -> Vec<String> {
     let names: Vec<&str> = match id {
         "object.create.satellite" => vec!["Satellite"],
@@ -109,17 +76,25 @@ fn command_applies_to(id: &str) -> Vec<String> {
     names.into_iter().map(str::to_string).collect()
 }
 
+/// The knowledge catalog projection of the command registry. DEBUG contract
+/// `engine::knowledge_commands`: the command count in; the count per declared effect out. It is
+/// also the traced boundary for the const `Effect::as_str` it calls.
 fn knowledge_commands(commands: &[CommandSpec]) -> Vec<CommandInfo> {
-    commands
+    let infos: Vec<CommandInfo> = commands
         .iter()
         .map(|spec| {
-            let mut info = CommandInfo::new(spec.id, spec.label, command_namespace(spec.id));
-            if command_is_mutating(spec.id) {
-                info = info.mutating();
-            }
-            info.with_applies_to(command_applies_to(spec.id))
+            // The read-only flag is the command's own declared effect, never a list kept here.
+            CommandInfo::new(spec.id, spec.label, command_namespace(spec.id))
+                .with_effect(spec.effect.as_str())
+                .with_applies_to(command_applies_to(spec.id))
         })
-        .collect()
+        .collect();
+    stkcraft_trace::function_result("engine::knowledge_commands", || {
+        let count = |effect: &str| infos.iter().filter(|info| info.effect == effect).count();
+        json!({"input": {"commands": commands.len()},
+            "output": {"read_only": count("read_only"), "mutating": count("mutating"), "destructive": count("destructive"), "external": count("external")}})
+    });
+    infos
 }
 
 fn math_formula_status(status: MathFormulaStatus) -> FormulaStatus {
