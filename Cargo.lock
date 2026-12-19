@@ -661,6 +661,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "dyn-clone"
+version = "1.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
 name = "ecb"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2432,6 +2438,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ref-cast"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+dependencies = [
+ "ref-cast-impl",
+]
+
+[[package]]
+name = "ref-cast-impl"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2577,6 +2603,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "schemars"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
+dependencies = [
+ "dyn-clone",
+ "ref-cast",
+ "schemars_derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2630,6 +2681,17 @@ name = "serde_derive"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
+name = "serde_derive_internals"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2770,7 +2832,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stkcraft"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "anyhow",
  "clap",
@@ -2790,7 +2852,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-access"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "stkcraft-frames",
  "stkcraft-math",
@@ -2802,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ai"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "serde_json",
  "stkcraft-ai-api",
@@ -2813,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ai-api"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "serde",
  "serde_json",
@@ -2823,7 +2885,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-astro"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "stkcraft-ephem",
  "stkcraft-frames",
@@ -2835,7 +2897,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-automation"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "serde",
  "serde_json",
@@ -2850,7 +2912,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-cli"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "anyhow",
  "clap",
@@ -2866,9 +2928,11 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-engine"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "chrono",
+ "schemars",
+ "serde",
  "serde_json",
  "sha2",
  "stkcraft-access",
@@ -2890,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ephem"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "sha2",
  "stkcraft-frames",
@@ -2903,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-formats"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "chrono",
  "stkcraft-ephem",
@@ -2917,7 +2981,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-frames"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "stkcraft-math",
  "stkcraft-mathlib",
@@ -2927,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-knowledge"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "serde",
  "serde_json",
@@ -2938,11 +3002,11 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-math"
-version = "0.1.113"
+version = "0.1.114"
 
 [[package]]
 name = "stkcraft-mathlib"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "serde",
  "serde_json",
@@ -2952,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-render"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "image",
  "js-sys",
@@ -2973,7 +3037,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-report"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "image",
  "stkcraft-access",
@@ -2987,7 +3051,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-scenario"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "serde",
  "serde_json",
@@ -3002,7 +3066,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-standards"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "pdf-extract",
  "serde_json",
@@ -3012,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-time"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "chrono",
  "serde",
@@ -3022,14 +3086,14 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-trace"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "stkcraft-ui-egui"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "eframe",
  "egui",
@@ -4162,7 +4226,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.113"
+version = "0.1.114"
 dependencies = [
  "anyhow",
  "chrono",

@@ -63,7 +63,9 @@
       "label": "Generate Report",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "kind"
+      ]
     },
     {
       "id": "report.chart",
@@ -86,5 +88,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "a6293c74b60c"
+  "contentHash": "7abbf176ef78"
 }

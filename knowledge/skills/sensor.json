@@ -63,7 +63,9 @@
       "label": "Generate Report",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "kind"
+      ]
     },
     {
       "id": "report.chart",
@@ -99,5 +101,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "eb1e60cf1169"
+  "contentHash": "7b55079e7725"
 }

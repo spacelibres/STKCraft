@@ -42,7 +42,13 @@
       "label": "Create Facility",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name",
+        "lat",
+        "lon",
+        "height",
+        "body"
+      ]
     },
     {
       "id": "object.rename",
@@ -70,7 +76,9 @@
       "label": "Generate Report",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "kind"
+      ]
     },
     {
       "id": "report.chart",
@@ -112,5 +120,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "86eabf78e279"
+  "contentHash": "7e9a7f430eac"
 }

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub mod diagnostics;
 mod knowledge;
+mod params;
 // Command handlers live in `commands/<domain>.rs`; the registry below refers to them by name.
 mod commands;
 use commands::*;
@@ -18,6 +19,7 @@ use commands::*;
 mod time_fixture;
 
 pub use knowledge::{KnowledgeCheckReport, KnowledgeWriteReport, check_knowledge_files, write_knowledge_files};
+pub use params::ParamSpec;
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
@@ -284,6 +286,9 @@ pub struct CommandSpec {
     pub menu: &'static str,
     pub effect: Effect,
     pub run: CommandFn,
+    /// Declared parameters: the JSON Schema and the unknown-key check run before the command;
+    /// `None` while the command is not described yet.
+    pub params: Option<ParamSpec>,
 }
 
 pub struct Engine {
@@ -733,25 +738,69 @@ impl Engine {
             scenario: None,
             minutes: 0.0,
             commands: vec![
-                CommandSpec { id: "scenario.new", label: "New Scenario", menu: "Scenario", effect: Effect::Destructive, run: cmd_scenario_new },
-                CommandSpec { id: "scenario.sample", label: "Load Sample", menu: "Scenario", effect: Effect::Destructive, run: cmd_scenario_sample },
+                CommandSpec {
+                    id: "scenario.new",
+                    label: "New Scenario",
+                    menu: "Scenario",
+                    effect: Effect::Destructive,
+                    run: cmd_scenario_new,
+                    params: Some(params::spec::<params::ScenarioNew>()),
+                },
+                CommandSpec {
+                    id: "scenario.sample",
+                    label: "Load Sample",
+                    menu: "Scenario",
+                    effect: Effect::Destructive,
+                    run: cmd_scenario_sample,
+                    params: Some(params::spec::<params::NoParams>()),
+                },
                 CommandSpec {
                     id: "scenario.demo",
                     label: "Load Demo Scenario",
                     menu: "Scenario",
                     effect: Effect::Destructive,
                     run: cmd_scenario_demo,
+                    params: None,
                 },
-                CommandSpec { id: "scenario.set", label: "Set Scenario", menu: "Scenario", effect: Effect::Mutating, run: cmd_scenario_set },
-                CommandSpec { id: "scenario.info", label: "Scenario Info", menu: "Scenario", effect: Effect::ReadOnly, run: cmd_scenario_info },
-                CommandSpec { id: "scenario.save", label: "Save Scenario", menu: "Scenario", effect: Effect::External, run: cmd_scenario_save },
-                CommandSpec { id: "scenario.load", label: "Open Scenario", menu: "Scenario", effect: Effect::Destructive, run: cmd_scenario_load },
+                CommandSpec {
+                    id: "scenario.set",
+                    label: "Set Scenario",
+                    menu: "Scenario",
+                    effect: Effect::Mutating,
+                    run: cmd_scenario_set,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "scenario.info",
+                    label: "Scenario Info",
+                    menu: "Scenario",
+                    effect: Effect::ReadOnly,
+                    run: cmd_scenario_info,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "scenario.save",
+                    label: "Save Scenario",
+                    menu: "Scenario",
+                    effect: Effect::External,
+                    run: cmd_scenario_save,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "scenario.load",
+                    label: "Open Scenario",
+                    menu: "Scenario",
+                    effect: Effect::Destructive,
+                    run: cmd_scenario_load,
+                    params: None,
+                },
                 CommandSpec {
                     id: "scenario.import.sc",
                     label: "Import STK Scenario",
                     menu: "Scenario",
                     effect: Effect::Destructive,
                     run: cmd_scenario_import_sc,
+                    params: None,
                 },
                 CommandSpec {
                     id: "object.import.oem",
@@ -759,15 +808,31 @@ impl Engine {
                     menu: "Scenario",
                     effect: Effect::Mutating,
                     run: cmd_object_import_oem,
+                    params: None,
                 },
-                CommandSpec { id: "oem.reverify", label: "Re-verify OEM Files", menu: "Scenario", effect: Effect::Mutating, run: cmd_oem_reverify },
-                CommandSpec { id: "object.list", label: "List Objects", menu: "Scenario", effect: Effect::ReadOnly, run: cmd_object_list },
+                CommandSpec {
+                    id: "oem.reverify",
+                    label: "Re-verify OEM Files",
+                    menu: "Scenario",
+                    effect: Effect::Mutating,
+                    run: cmd_oem_reverify,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "object.list",
+                    label: "List Objects",
+                    menu: "Scenario",
+                    effect: Effect::ReadOnly,
+                    run: cmd_object_list,
+                    params: Some(params::spec::<params::NoParams>()),
+                },
                 CommandSpec {
                     id: "object.create.satellite",
                     label: "Create Satellite",
                     menu: "Object",
                     effect: Effect::Mutating,
                     run: cmd_object_create_satellite,
+                    params: Some(params::spec::<params::SatelliteCreate>()),
                 },
                 CommandSpec {
                     id: "object.create.facility",
@@ -775,6 +840,7 @@ impl Engine {
                     menu: "Object",
                     effect: Effect::Mutating,
                     run: cmd_object_create_facility,
+                    params: Some(params::spec::<params::FacilityCreate>()),
                 },
                 CommandSpec {
                     id: "object.create.target",
@@ -782,6 +848,7 @@ impl Engine {
                     menu: "Object",
                     effect: Effect::Mutating,
                     run: cmd_object_create_target,
+                    params: None,
                 },
                 CommandSpec {
                     id: "object.create.sensor",
@@ -789,64 +856,210 @@ impl Engine {
                     menu: "Object",
                     effect: Effect::Mutating,
                     run: cmd_object_create_sensor,
+                    params: None,
                 },
-                CommandSpec { id: "object.rename", label: "Rename Object", menu: "Object", effect: Effect::Mutating, run: cmd_object_rename },
-                CommandSpec { id: "object.remove", label: "Remove Object", menu: "Object", effect: Effect::Destructive, run: cmd_object_remove },
-                CommandSpec { id: "object.delete", label: "Delete Object", menu: "Object", effect: Effect::Destructive, run: cmd_object_delete },
+                CommandSpec {
+                    id: "object.rename",
+                    label: "Rename Object",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_object_rename,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "object.remove",
+                    label: "Remove Object",
+                    menu: "Object",
+                    effect: Effect::Destructive,
+                    run: cmd_object_remove,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "object.delete",
+                    label: "Delete Object",
+                    menu: "Object",
+                    effect: Effect::Destructive,
+                    run: cmd_object_delete,
+                    params: None,
+                },
                 CommandSpec {
                     id: "propagate.track",
                     label: "Propagate Track",
                     menu: "Satellite",
                     effect: Effect::ReadOnly,
                     run: cmd_propagate_track,
+                    params: None,
                 },
-                CommandSpec { id: "satellite.set", label: "Set Satellite", menu: "Satellite", effect: Effect::Mutating, run: cmd_satellite_set },
+                CommandSpec {
+                    id: "satellite.set",
+                    label: "Set Satellite",
+                    menu: "Satellite",
+                    effect: Effect::Mutating,
+                    run: cmd_satellite_set,
+                    params: None,
+                },
                 CommandSpec {
                     id: "satellite.state",
                     label: "Satellite State",
                     menu: "Satellite",
                     effect: Effect::ReadOnly,
                     run: cmd_satellite_state,
+                    params: None,
                 },
-                CommandSpec { id: "body.set", label: "Set Central Body", menu: "Tools", effect: Effect::Mutating, run: cmd_body_set },
-                CommandSpec { id: "frame.set", label: "Set Display Frame", menu: "Tools", effect: Effect::Mutating, run: cmd_frame_set },
-                CommandSpec { id: "eop.set", label: "Set Earth Orientation", menu: "Tools", effect: Effect::Mutating, run: cmd_eop_set },
-                CommandSpec { id: "object.state", label: "Object State", menu: "Object", effect: Effect::ReadOnly, run: cmd_object_state },
-                CommandSpec { id: "object.info", label: "Object Info", menu: "Object", effect: Effect::ReadOnly, run: cmd_object_info },
+                CommandSpec { id: "body.set", label: "Set Central Body", menu: "Tools", effect: Effect::Mutating, run: cmd_body_set, params: None },
+                CommandSpec {
+                    id: "frame.set",
+                    label: "Set Display Frame",
+                    menu: "Tools",
+                    effect: Effect::Mutating,
+                    run: cmd_frame_set,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "eop.set",
+                    label: "Set Earth Orientation",
+                    menu: "Tools",
+                    effect: Effect::Mutating,
+                    run: cmd_eop_set,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "object.state",
+                    label: "Object State",
+                    menu: "Object",
+                    effect: Effect::ReadOnly,
+                    run: cmd_object_state,
+                    params: None,
+                },
+                CommandSpec { id: "object.info", label: "Object Info", menu: "Object", effect: Effect::ReadOnly, run: cmd_object_info, params: None },
                 CommandSpec {
                     id: "object.visible",
                     label: "Set Object Visibility",
                     menu: "Object",
                     effect: Effect::Mutating,
                     run: cmd_object_visible,
+                    params: None,
                 },
-                CommandSpec { id: "sensor.set", label: "Set Sensor FOV", menu: "Object", effect: Effect::Mutating, run: cmd_sensor_set },
-                CommandSpec { id: "facility.set", label: "Set Facility", menu: "Object", effect: Effect::Mutating, run: cmd_facility_set },
-                CommandSpec { id: "target.set", label: "Set Target", menu: "Object", effect: Effect::Mutating, run: cmd_target_set },
-                CommandSpec { id: "object.subpoint", label: "Object Subpoint", menu: "Object", effect: Effect::ReadOnly, run: cmd_object_subpoint },
-                CommandSpec { id: "propagator.set", label: "Set Propagator", menu: "Satellite", effect: Effect::Mutating, run: cmd_propagator_set },
-                CommandSpec { id: "access.settings", label: "Access Settings", menu: "Access", effect: Effect::Mutating, run: cmd_access_settings },
-                CommandSpec { id: "access.compute", label: "Compute Access", menu: "Access", effect: Effect::ReadOnly, run: cmd_access_compute },
-                CommandSpec { id: "report.generate", label: "Generate Report", menu: "Report", effect: Effect::External, run: cmd_report_generate },
-                CommandSpec { id: "report.chart", label: "Export Chart", menu: "Report", effect: Effect::External, run: cmd_report_chart },
-                CommandSpec { id: "kernel.load", label: "Load SPICE Kernel", menu: "Kernel", effect: Effect::Mutating, run: cmd_kernel_load },
-                CommandSpec { id: "kernel.list", label: "List SPICE Kernels", menu: "Kernel", effect: Effect::ReadOnly, run: cmd_kernel_list },
+                CommandSpec {
+                    id: "sensor.set",
+                    label: "Set Sensor FOV",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_sensor_set,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "facility.set",
+                    label: "Set Facility",
+                    menu: "Object",
+                    effect: Effect::Mutating,
+                    run: cmd_facility_set,
+                    params: None,
+                },
+                CommandSpec { id: "target.set", label: "Set Target", menu: "Object", effect: Effect::Mutating, run: cmd_target_set, params: None },
+                CommandSpec {
+                    id: "object.subpoint",
+                    label: "Object Subpoint",
+                    menu: "Object",
+                    effect: Effect::ReadOnly,
+                    run: cmd_object_subpoint,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "propagator.set",
+                    label: "Set Propagator",
+                    menu: "Satellite",
+                    effect: Effect::Mutating,
+                    run: cmd_propagator_set,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "access.settings",
+                    label: "Access Settings",
+                    menu: "Access",
+                    effect: Effect::Mutating,
+                    run: cmd_access_settings,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "access.compute",
+                    label: "Compute Access",
+                    menu: "Access",
+                    effect: Effect::ReadOnly,
+                    run: cmd_access_compute,
+                    params: Some(params::spec::<params::AccessCompute>()),
+                },
+                CommandSpec {
+                    id: "report.generate",
+                    label: "Generate Report",
+                    menu: "Report",
+                    effect: Effect::External,
+                    run: cmd_report_generate,
+                    params: Some(params::spec::<params::ReportGenerate>()),
+                },
+                CommandSpec {
+                    id: "report.chart",
+                    label: "Export Chart",
+                    menu: "Report",
+                    effect: Effect::External,
+                    run: cmd_report_chart,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "kernel.load",
+                    label: "Load SPICE Kernel",
+                    menu: "Kernel",
+                    effect: Effect::Mutating,
+                    run: cmd_kernel_load,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "kernel.list",
+                    label: "List SPICE Kernels",
+                    menu: "Kernel",
+                    effect: Effect::ReadOnly,
+                    run: cmd_kernel_list,
+                    params: Some(params::spec::<params::NoParams>()),
+                },
                 CommandSpec {
                     id: "kernel.constants",
                     label: "Body Kernel Constants",
                     menu: "Kernel",
                     effect: Effect::ReadOnly,
                     run: cmd_kernel_constants,
+                    params: None,
                 },
-                CommandSpec { id: "kernel.bind_gm", label: "Bind Host GM", menu: "Kernel", effect: Effect::Mutating, run: cmd_kernel_bind_gm },
-                CommandSpec { id: "kernel.state", label: "SPK State", menu: "Kernel", effect: Effect::ReadOnly, run: cmd_kernel_state },
-                CommandSpec { id: "kernel.bodies", label: "SPK Bodies", menu: "Kernel", effect: Effect::ReadOnly, run: cmd_kernel_bodies },
+                CommandSpec {
+                    id: "kernel.bind_gm",
+                    label: "Bind Host GM",
+                    menu: "Kernel",
+                    effect: Effect::Mutating,
+                    run: cmd_kernel_bind_gm,
+                    params: None,
+                },
+                CommandSpec {
+                    id: "kernel.state",
+                    label: "SPK State",
+                    menu: "Kernel",
+                    effect: Effect::ReadOnly,
+                    run: cmd_kernel_state,
+                    params: Some(params::spec::<params::KernelState>()),
+                },
+                CommandSpec {
+                    id: "kernel.bodies",
+                    label: "SPK Bodies",
+                    menu: "Kernel",
+                    effect: Effect::ReadOnly,
+                    run: cmd_kernel_bodies,
+                    params: None,
+                },
                 CommandSpec {
                     id: "kernel.trajectory",
                     label: "SPK Trajectory",
                     menu: "Kernel",
                     effect: Effect::ReadOnly,
                     run: cmd_kernel_trajectory,
+                    params: None,
                 },
                 CommandSpec {
                     id: "kernel.orientation",
@@ -854,6 +1067,7 @@ impl Engine {
                     menu: "Kernel",
                     effect: Effect::ReadOnly,
                     run: cmd_kernel_orientation,
+                    params: None,
                 },
                 CommandSpec {
                     id: "standards.mount",
@@ -861,6 +1075,7 @@ impl Engine {
                     menu: "Standards",
                     effect: Effect::Mutating,
                     run: cmd_standards_mount,
+                    params: Some(params::spec::<params::StandardsMount>()),
                 },
                 CommandSpec {
                     id: "standards.status",
@@ -868,6 +1083,7 @@ impl Engine {
                     menu: "Standards",
                     effect: Effect::ReadOnly,
                     run: cmd_standards_status,
+                    params: Some(params::spec::<params::NoParams>()),
                 },
                 CommandSpec {
                     id: "standards.search",
@@ -875,16 +1091,39 @@ impl Engine {
                     menu: "Standards",
                     effect: Effect::ReadOnly,
                     run: cmd_standards_search,
+                    params: Some(params::spec::<params::StandardsSearch>()),
                 },
-                CommandSpec { id: "standards.get", label: "Standards Document", menu: "Standards", effect: Effect::ReadOnly, run: cmd_standards_get },
-                CommandSpec { id: "ai.status", label: "AI Status", menu: "AI", effect: Effect::ReadOnly, run: cmd_ai_status },
-                CommandSpec { id: "ai.ask", label: "Ask AI", menu: "AI", effect: Effect::External, run: cmd_ai_ask },
+                CommandSpec {
+                    id: "standards.get",
+                    label: "Standards Document",
+                    menu: "Standards",
+                    effect: Effect::ReadOnly,
+                    run: cmd_standards_get,
+                    params: Some(params::spec::<params::StandardsGet>()),
+                },
+                CommandSpec {
+                    id: "ai.status",
+                    label: "AI Status",
+                    menu: "AI",
+                    effect: Effect::ReadOnly,
+                    run: cmd_ai_status,
+                    params: Some(params::spec::<params::NoParams>()),
+                },
+                CommandSpec {
+                    id: "ai.ask",
+                    label: "Ask AI",
+                    menu: "AI",
+                    effect: Effect::External,
+                    run: cmd_ai_ask,
+                    params: Some(params::spec::<params::AiAsk>()),
+                },
                 CommandSpec {
                     id: "knowledge.status",
                     label: "Knowledge Status",
                     menu: "Knowledge",
                     effect: Effect::ReadOnly,
                     run: knowledge::cmd_knowledge_status,
+                    params: Some(params::spec::<params::NoParams>()),
                 },
                 CommandSpec {
                     id: "knowledge.list",
@@ -892,6 +1131,7 @@ impl Engine {
                     menu: "Knowledge",
                     effect: Effect::ReadOnly,
                     run: knowledge::cmd_knowledge_list,
+                    params: Some(params::spec::<params::NoParams>()),
                 },
                 CommandSpec {
                     id: "knowledge.search",
@@ -899,6 +1139,7 @@ impl Engine {
                     menu: "Knowledge",
                     effect: Effect::ReadOnly,
                     run: knowledge::cmd_knowledge_search,
+                    params: Some(params::spec::<params::KnowledgeSearch>()),
                 },
                 CommandSpec {
                     id: "knowledge.skill",
@@ -906,6 +1147,7 @@ impl Engine {
                     menu: "Knowledge",
                     effect: Effect::ReadOnly,
                     run: knowledge::cmd_knowledge_skill,
+                    params: Some(params::spec::<params::KnowledgeSkill>()),
                 },
                 CommandSpec {
                     id: "knowledge.system",
@@ -913,12 +1155,20 @@ impl Engine {
                     menu: "Knowledge",
                     effect: Effect::ReadOnly,
                     run: knowledge::cmd_knowledge_system,
+                    params: Some(params::spec::<params::NoParams>()),
                 },
-                CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", effect: Effect::Mutating, run: cmd_units_set },
-                CommandSpec { id: "time.format", label: "Set Time Format", menu: "Tools", effect: Effect::Mutating, run: cmd_time_format },
-                CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", effect: Effect::Mutating, run: cmd_time_set },
-                CommandSpec { id: "edit.undo", label: "Undo", menu: "Edit", effect: Effect::Mutating, run: cmd_edit_undo },
-                CommandSpec { id: "edit.redo", label: "Redo", menu: "Edit", effect: Effect::Mutating, run: cmd_edit_redo },
+                CommandSpec { id: "units.set", label: "Set Length Unit", menu: "Tools", effect: Effect::Mutating, run: cmd_units_set, params: None },
+                CommandSpec {
+                    id: "time.format",
+                    label: "Set Time Format",
+                    menu: "Tools",
+                    effect: Effect::Mutating,
+                    run: cmd_time_format,
+                    params: None,
+                },
+                CommandSpec { id: "time.set", label: "Set Time", menu: "Tools", effect: Effect::Mutating, run: cmd_time_set, params: None },
+                CommandSpec { id: "edit.undo", label: "Undo", menu: "Edit", effect: Effect::Mutating, run: cmd_edit_undo, params: None },
+                CommandSpec { id: "edit.redo", label: "Redo", menu: "Edit", effect: Effect::Mutating, run: cmd_edit_redo, params: None },
             ],
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -1023,6 +1273,23 @@ impl Engine {
         &self.commands
     }
 
+    /// JSON Schema of a command's declared parameters; `None` for an unknown or undescribed
+    /// command. DEBUG contract `engine::Engine::param_schema`: the command namespace in; the property
+    /// and required-key counts out, or `not_described`.
+    pub fn param_schema(&self, id: &str) -> Option<Value> {
+        let schema = self.commands.iter().find(|spec| spec.id == id).and_then(|spec| spec.params).map(|declared| (declared.schema)());
+        stkcraft_trace::function_result("engine::Engine::param_schema", || {
+            let input = json!({"namespace": id.split('.').next().unwrap_or("misc")});
+            match &schema {
+                Some(schema) => {
+                    json!({"input": input, "output": {"properties": params::property_count(schema), "required": params::required_keys(schema).len()}})
+                }
+                None => json!({"input": input, "error_class": "not_described"}),
+            }
+        });
+        schema
+    }
+
     /// Resolve the same kernel graph and epoch for UI, CLI and control-channel
     /// scenes. Spacecraft states are resolved through `mission_state` directly.
     pub fn scene_states(&self) -> Result<SceneStates, EngineError> {
@@ -1125,9 +1392,22 @@ impl Engine {
         #[allow(clippy::disallowed_methods)]
         let started = std::time::Instant::now();
         let resets_history = matches!(id, "scenario.new" | "scenario.sample" | "scenario.demo" | "scenario.load");
-        let snapshot = if is_history_mutation(id) { self.scenario.clone() } else { None };
         // Lower-layer function traces reach this session log only while the command runs on this thread.
         let trace_scope = self.diagnostics.clone().map(|log| stkcraft_trace::install(std::sync::Arc::new(log)));
+        // Declared parameters are checked before anything runs or is snapshotted: an unknown key or a
+        // non-object is refused, and the session stays exactly as it was.
+        if let Err(error) = params::validate_params(id.split('.').next().unwrap_or("misc"), spec.params, params) {
+            drop(trace_scope);
+            if let Some(log) = &self.diagnostics {
+                log.record(
+                    diagnostics::Level::Error,
+                    "command.finish",
+                    json!({"command":spec.id,"result":"error","error_class":error_class(&error),"scenario_revision":self.scenario_revision}),
+                );
+            }
+            return Err(error);
+        }
+        let snapshot = if is_history_mutation(id) { self.scenario.clone() } else { None };
         let result = (spec.run)(self, params);
         drop(trace_scope);
         if result.is_ok() {
@@ -3313,3 +3593,7 @@ mod scene_inputs_tests;
 #[cfg(test)]
 #[path = "unit_tests/command_effect_tests.rs"]
 mod command_effect_tests;
+
+#[cfg(test)]
+#[path = "unit_tests/param_spec_tests.rs"]
+mod param_spec_tests;

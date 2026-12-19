@@ -4,6 +4,34 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.114] - 2026-12-19
+
+### Changes
+
+- Parameter self-description: commands can now declare their parameters. The new `crates/engine/src/params.rs` uses schemars (MIT) to generate a JSON Schema (draft 2020-12, inlined, `additionalProperties: false`) for each described command, with a description, unit and default per property; `CommandSpec` gains `params`. The first 20 described commands are the 14 MCP tools, `ai.status`, `ai.ask` and `standards.mount`, `standards.status`, `standards.search` and `standards.get`; the other 40 are not described yet. This is the second part of stage A of the AI/MCP plan: AI and MCP read parameters from the commands themselves instead of from a copy.
+- Parameter check: `Engine::execute` checks a described command's parameters before the command runs and before any undo snapshot. An unknown key, or parameters that are neither an object nor null, return `invalid params`; the message names the key and never echoes a value, and the session is unchanged. Types, ranges and nested shapes are still checked by each command as before, so apart from unknown keys nothing accepted before is refused. Aliases (such as `latDeg`, `parentBody`, `start` and `rel_tol`) stay as their own parameters, marked `deprecated` in the schema; `required` lists the canonical keys only.
+- New `Engine::param_schema(id)`. The knowledge pack's `CommandInfo` gains `paramSchema`, and `requiredParams` now comes from the schema's `required` (it was always empty before); `knowledge.status` gains `describedCommands`.
+- MCP: `tools/list` in `stkcraft-cli mcp` now uses the engine's schemas, and the 14 hand-written schemas are removed. They no longer matched the commands: `access.compute`, for example, lacked `stepSeconds`, `toleranceSeconds` and the aliases, and `report.generate` lacked `windows`, `from`, `to` and `path`.
+- DEBUG: new `engine::validate_params` (command namespace, whether described, parameter kind null/object/other and key count; `ok` or the error class `not_an_object` or `unknown_parameter`), `engine::Engine::param_schema` (namespace; property and required-key counts, or `not_described`), `engine::params::schema_of` (property and required-key counts) and `knowledge::CommandInfo::with_param_schema` (property count; required-key count, or `not_an_object`); `check_with` is traced through its boundary `validate_params`. The `engine::knowledge_commands` trace gains the described-command count. None records key names, values, ids or labels.
+
+### Migration
+
+- Intended behaviour change: for the 20 commands above, extra keys and non-object parameters are now refused instead of silently ignored. Every in-repository caller (UI, CLI, automation and tests) was checked and sends only keys the commands already read. The `kernel.state` diagnostics test used to send an extra `token` key to show secrets never reach the log; it is now two tests: the numeric trace as before, and the extra key refused with `secret` absent from the log.
+- With `--debug-log`, every command execution writes one more DEBUG record, `engine::validate_params`.
+- Knowledge pack version 40: described commands in `knowledge/commands/catalog.json` gain `paramSchema` and a filled `requiredParams`; both read as empty from older packs. The project file format is unchanged (schema 13).
+- New dependencies schemars 1.2.3 and schemars_derive 1.2.3 (MIT), plus dyn-clone, ref-cast, ref-cast-impl and serde_derive_internals (MIT OR Apache-2.0), all on the licence allowlist; the engine now depends on serde directly.
+
+### Validation
+
+- 9 new engine tests (`param_spec_tests.rs`): exactly 20 commands are described, each schema is a closed object schema without `$schema`, `title` or `$defs`, every required key is a property and every property has a description; the required keys and alias markings of `access.compute`, `object.create.facility`, `object.create.satellite`, `report.generate`, `kernel.state`, `ai.ask` and `standards.get`; for all 20 commands null and `{}` give the same result and error class, and the check adds no error of its own; canonical keys and every alias form succeed on the sample scenario; unknown keys on 5 commands and 4 kinds of non-object parameters are refused with the session unchanged and a message that names the key but not the value, while undescribed commands stay lenient; the knowledge pack reports `describedCommands` 20 with correct `requiredParams` and `paramSchema`; the four new traces record success and failure without key names or values. Also 1 diagnostics test (the extra key is refused and never logged) and 1 CLI test (all 14 `tools/list` entries use the engine schemas, `access.compute` requires from and to, and an unknown key sent through MCP is refused without echoing its value).
+- 7 mutation checks (script outside the repository, sources byte-identical after restore): `execute` skipping the check; non-objects treated as empty; `deny_unknown_fields` removed from `AccessCompute`; `kernel.state`'s `target` made optional; the check trace renamed; the knowledge pack not attaching schemas; `with_param_schema` accepting a non-object. Each failed the tests.
+- Before the new tests were added, whole-workspace `cargo test` passed 981 (with the UI, automation, AI and CLI MCP tests running under the new check), showing that no in-repository caller is refused by it.
+- Complete local `cargo xtask ci` passes (Windows, Rust 1.99): fmt, `clippy -D warnings`, whole-workspace tests 991 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate, the knowledge pack (version 40, up to date), the WASM check (schemars compiles for wasm32; still with the existing `import_oem_path` unused warning from 0.1.106, not blocking), 54 bilingual documents, the layer check of 22 packages, assets and changelog. Under Rust 1.100.1, whole-workspace `clippy --all-targets -D warnings` reports 0 errors (only the 3 manifest warnings recorded in 0.1.112), and whole-workspace `cargo test` passes 991 with 22 ignored. GitHub CI runs on the pull request, which is the authority for its result.
+
+### Limitations
+
+- The other 40 commands are not described yet and still ignore unknown keys; they follow in batches. The schemas check key names only: types, ranges, nested shapes and relations such as "`body` or `parentBody`" are still checked by the commands, and the schema only documents them. MCP is still the hand-written JSON-RPC server (protocol 2024-11-05); the rmcp rewrite is stage B. The manifest warnings and the traces for `OemEphemeris::uncovered` and the other functions listed in 0.1.112 are still open. STK oracle measurements were not run.
+
 ## [0.1.113] - 2026-12-18
 
 ### Changes

@@ -1382,3 +1382,31 @@ fn mcp_create_tools_require_an_explicit_owner() {
     let objects = listed.get("objects").and_then(Value::as_array).expect("objects");
     assert!(objects.iter().all(|object| object.get("name").and_then(Value::as_str) != Some("GS")), "GS was not created: {listed}");
 }
+
+/// MCP tool schemas are the engine's declared parameter schemas, and a key a tool does not
+/// declare is refused without echoing its value.
+#[test]
+fn mcp_tool_schemas_come_from_the_engine_and_unknown_keys_are_refused() {
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"scenario.sample","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"object.list","arguments":{"bogus":"SECRET-VALUE"}}}"#,
+    ]
+    .join("\n");
+    let output = cli_mcp(&input);
+    assert!(output.status.success(), "mcp exited: {}", stderr(&output));
+    let responses = mcp_responses(&output);
+    assert_eq!(responses.len(), 3, "{responses:?}");
+    let tools = responses[0].get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).expect("tools");
+    assert_eq!(tools.len(), 14);
+    let access = tools.iter().find(|tool| tool.get("name").and_then(Value::as_str) == Some("access.compute")).expect("access.compute");
+    let schema = &access["inputSchema"];
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(schema["required"], serde_json::json!(["from", "to"]));
+    assert_eq!(schema["properties"]["stepSeconds"]["type"], "number");
+    assert!(tools.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false), "every listed tool is described");
+    let refused = responses[2].get("error").expect("unknown key refused");
+    let message = refused.get("message").and_then(Value::as_str).unwrap_or_default();
+    assert!(message.contains("bogus") && !message.contains("SECRET-VALUE"), "{message}");
+}

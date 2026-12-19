@@ -77,22 +77,29 @@ fn command_applies_to(id: &str) -> Vec<String> {
 }
 
 /// The knowledge catalog projection of the command registry. DEBUG contract
-/// `engine::knowledge_commands`: the command count in; the count per declared effect out. It is
-/// also the traced boundary for the const `Effect::as_str` it calls.
+/// `engine::knowledge_commands`: the command count in; the count per declared effect and the count
+/// of commands with declared parameters out. It is also the traced boundary for the const
+/// `Effect::as_str` it calls.
 fn knowledge_commands(commands: &[CommandSpec]) -> Vec<CommandInfo> {
     let infos: Vec<CommandInfo> = commands
         .iter()
         .map(|spec| {
             // The read-only flag is the command's own declared effect, never a list kept here.
-            CommandInfo::new(spec.id, spec.label, command_namespace(spec.id))
+            let info = CommandInfo::new(spec.id, spec.label, command_namespace(spec.id))
                 .with_effect(spec.effect.as_str())
-                .with_applies_to(command_applies_to(spec.id))
+                .with_applies_to(command_applies_to(spec.id));
+            // Required parameters come from the declared schema, never from a list kept here.
+            match spec.params {
+                Some(declared) => info.with_param_schema((declared.schema)()),
+                None => info,
+            }
         })
         .collect();
     stkcraft_trace::function_result("engine::knowledge_commands", || {
         let count = |effect: &str| infos.iter().filter(|info| info.effect == effect).count();
         json!({"input": {"commands": commands.len()},
-            "output": {"read_only": count("read_only"), "mutating": count("mutating"), "destructive": count("destructive"), "external": count("external")}})
+            "output": {"read_only": count("read_only"), "mutating": count("mutating"), "destructive": count("destructive"), "external": count("external"),
+                "described": infos.iter().filter(|info| info.param_schema.is_some()).count()}})
     });
     infos
 }
@@ -346,6 +353,7 @@ pub(crate) fn cmd_knowledge_status(engine: &mut Engine, _params: &Value) -> Resu
         "skills": summary.skills,
         "formulas": summary.formulas,
         "docs": summary.docs,
+        "describedCommands": pack.commands.iter().filter(|command| command.param_schema.is_some()).count(),
         "requiredObjectsCovered": true,
     }))
 }
