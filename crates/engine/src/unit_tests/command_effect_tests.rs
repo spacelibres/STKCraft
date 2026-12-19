@@ -75,7 +75,7 @@ fn representative_params(id: &str) -> Value {
         "access.compute" => json!({"from": ISS, "to": GPS, "stopMinutes": 120.0}),
         "kernel.constants" => json!({"body": 399}),
         "kernel.state" => json!({"target": 399, "center": 0, "et": 0.0}),
-        "kernel.trajectory" => json!({"target": 399, "center": 0, "start": 0.0, "stop": 60.0, "step": 60.0}),
+        "kernel.trajectory" => json!({"target": 399, "center": 0, "startEt": 0.0, "stopEt": 60.0, "stepSeconds": 60.0}),
         "kernel.orientation" => json!({"body": 399, "et": 0.0}),
         "standards.search" => json!({"query": "orbit"}),
         "standards.get" => json!({"path": "missing.txt"}),

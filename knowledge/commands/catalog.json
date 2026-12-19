@@ -46,7 +46,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "scenario.set",
@@ -57,7 +62,63 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Change scenario properties: name, epoch, duration, central body and display units; at least\none must be given.",
+      "properties": {
+        "body": {
+          "deprecated": true,
+          "description": "Older name for `centralBody`; wins when both are given.",
+          "type": "string"
+        },
+        "centralBody": {
+          "description": "Scenario central body, for example earth.",
+          "type": "string"
+        },
+        "display": {
+          "additionalProperties": true,
+          "description": "Display settings: lengthUnit (km, mi or nmi) and timeFormat or format (iso, utcg, jd or mjd).",
+          "type": "object"
+        },
+        "duration": {
+          "description": "Scenario duration, minutes (finite, at least 0).",
+          "format": "double",
+          "type": "number"
+        },
+        "durationMinutes": {
+          "deprecated": true,
+          "description": "Older name for `duration`.",
+          "format": "double",
+          "type": "number"
+        },
+        "epoch": {
+          "description": "Scenario epoch: decimal TAI seconds, an RFC 3339 / ISO date-time, or {seconds, nanoseconds}."
+        },
+        "epochTai": {
+          "deprecated": true,
+          "description": "Older name for `epoch`."
+        },
+        "format": {
+          "deprecated": true,
+          "description": "Older name for `timeFormat`.",
+          "type": "string"
+        },
+        "lengthUnit": {
+          "description": "Display length unit: km, mi or nmi (used when display.lengthUnit is absent).",
+          "type": "string"
+        },
+        "name": {
+          "description": "Scenario name.",
+          "type": "string"
+        },
+        "timeFormat": {
+          "description": "Display time format: iso, utcg, jd or mjd (used when display.timeFormat is absent).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
   },
   {
     "id": "scenario.info",
@@ -68,7 +129,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "scenario.save",
@@ -79,7 +145,23 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "path"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Save or open a scenario file.",
+      "properties": {
+        "path": {
+          "description": "Scenario file path (.stkcraft).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "scenario.load",
@@ -90,7 +172,23 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "path"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Save or open a scenario file.",
+      "properties": {
+        "path": {
+          "description": "Scenario file path (.stkcraft).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "scenario.import.sc",
@@ -101,7 +199,32 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "path"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Import an STK scenario folder read-only and report what was mapped.",
+      "properties": {
+        "import": {
+          "description": "Replace the current scenario with the import; default false (report only).",
+          "type": "boolean"
+        },
+        "importScenario": {
+          "deprecated": true,
+          "description": "Older name for `import`.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "The .sc scenario folder or file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.import.oem",
@@ -112,7 +235,31 @@
     "appliesTo": [
       "Satellite"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "path"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Import a CCSDS OEM ephemeris file as a satellite.",
+      "properties": {
+        "name": {
+          "description": "Satellite name; default the OEM OBJECT_NAME, made unique.",
+          "type": "string"
+        },
+        "path": {
+          "description": "OEM file path.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Expected SHA-256 of the file, 64 hex digits.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "oem.reverify",
@@ -123,7 +270,12 @@
     "appliesTo": [
       "Satellite"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "object.list",
@@ -387,7 +539,73 @@
     "appliesTo": [
       "Target"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name",
+      "lat",
+      "lon",
+      "height",
+      "body"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Create a ground target on an explicit owner body.",
+      "properties": {
+        "body": {
+          "description": "Dynamical owner body, for example earth.",
+          "type": "string"
+        },
+        "height": {
+          "description": "Height above the body's ellipsoid, km.",
+          "format": "double",
+          "type": "number"
+        },
+        "heightKm": {
+          "deprecated": true,
+          "description": "Older name for `height`.",
+          "format": "double",
+          "type": "number"
+        },
+        "lat": {
+          "description": "Geodetic latitude, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "latDeg": {
+          "deprecated": true,
+          "description": "Older name for `lat`.",
+          "format": "double",
+          "type": "number"
+        },
+        "lon": {
+          "description": "Geodetic longitude, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "lonDeg": {
+          "deprecated": true,
+          "description": "Older name for `lon`.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        },
+        "parentBody": {
+          "deprecated": true,
+          "description": "Older name for `body`; if both are given they must name the same body.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "lat",
+        "lon",
+        "height",
+        "body"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.create.sensor",
@@ -398,7 +616,96 @@
     "appliesTo": [
       "Sensor"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name",
+      "parent"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Create a sensor on a parent object, either as a cone with a fixed boresight or with explicit\nfovType and boresight.",
+      "properties": {
+        "az": {
+          "deprecated": true,
+          "description": "Older name for `azDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "azDeg": {
+          "description": "Fixed boresight azimuth, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "boresight": {
+          "description": "Boresight: fixed (azDeg, elDeg) or tracking (target); when given, fovType is required too.",
+          "type": "string"
+        },
+        "el": {
+          "deprecated": true,
+          "description": "Older name for `elDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "elDeg": {
+          "description": "Fixed boresight elevation, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "fovType": {
+          "description": "Field of view: cone, rect or rectangular; when given, boresight is required too.",
+          "type": "string"
+        },
+        "halfAngle": {
+          "deprecated": true,
+          "description": "Older name for `halfAngleDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfAngleDeg": {
+          "description": "Cone half angle, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfHeight": {
+          "deprecated": true,
+          "description": "Older name for `halfHeightDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfHeightDeg": {
+          "description": "Rectangular half height, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfWidth": {
+          "deprecated": true,
+          "description": "Older name for `halfWidthDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfWidthDeg": {
+          "description": "Rectangular half width, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Sensor name.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Name of the object carrying the sensor.",
+          "type": "string"
+        },
+        "target": {
+          "description": "Tracked object name (boresight tracking).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "parent"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.rename",
@@ -417,7 +724,29 @@
       "Planet",
       "Star"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name",
+      "newName"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Rename an object.",
+      "properties": {
+        "name": {
+          "description": "Current object name.",
+          "type": "string"
+        },
+        "newName": {
+          "description": "New object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "newName"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.remove",
@@ -436,7 +765,23 @@
       "Planet",
       "Star"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "One object, by name.",
+      "properties": {
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.delete",
@@ -455,7 +800,23 @@
       "Planet",
       "Star"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "One object, by name.",
+      "properties": {
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "propagate.track",
@@ -466,7 +827,33 @@
     "appliesTo": [
       "Satellite"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "A satellite's ground track.",
+      "properties": {
+        "minutes": {
+          "description": "Track length, minutes, 0 to 10080; default 60.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Satellite name.",
+          "type": "string"
+        },
+        "step": {
+          "description": "Sample step, minutes, above 0 and up to 1440; default 1.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "satellite.set",
@@ -477,7 +864,81 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Change a satellite's orbit source (TLE, orbit elements or SPK target), propagator, owner body or\ncolour; at least one must be given.",
+      "properties": {
+        "body": {
+          "description": "Dynamical owner body.",
+          "type": "string"
+        },
+        "color": {
+          "description": "Display colour, three integers 0 to 255.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "line1": {
+          "deprecated": true,
+          "description": "Older name for `tle1`.",
+          "type": "string"
+        },
+        "line2": {
+          "deprecated": true,
+          "description": "Older name for `tle2`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Satellite name.",
+          "type": "string"
+        },
+        "orbit": {
+          "additionalProperties": true,
+          "description": "Osculating elements, as for object.create.satellite.",
+          "type": "object"
+        },
+        "parentBody": {
+          "deprecated": true,
+          "description": "Older name for `body`; if both are given they must name the same body.",
+          "type": "string"
+        },
+        "propagator": {
+          "description": "TLE propagator: sgp4, twobody, j2, j4 or hpop (HPOP options take their defaults here).",
+          "type": "string"
+        },
+        "spkTarget": {
+          "description": "NAIF id of an SPK segment that gives the trajectory.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "tle": {
+          "description": "The two TLE lines; not together with tle1/tle2/line1/line2.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tle1": {
+          "description": "TLE line 1.",
+          "type": "string"
+        },
+        "tle2": {
+          "description": "TLE line 2.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "satellite.state",
@@ -488,7 +949,28 @@
     "appliesTo": [
       "Satellite"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "One object at a scenario time.",
+      "properties": {
+        "minutes": {
+          "description": "Minutes after the scenario epoch; default the current scenario time.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "body.set",
@@ -499,7 +981,28 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "body"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Set the scenario central body.",
+      "properties": {
+        "body": {
+          "description": "Central body, for example earth or mars.",
+          "type": "string"
+        },
+        "centralBody": {
+          "deprecated": true,
+          "description": "Older name for `body`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "frame.set",
@@ -510,7 +1013,28 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "frame"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Set the scenario display frame.",
+      "properties": {
+        "displayFrame": {
+          "deprecated": true,
+          "description": "Older name for `frame`.",
+          "type": "string"
+        },
+        "frame": {
+          "description": "Display frame: icrf, j2000, gcrf, ecef, itrf, tod, mod, teme, ned or enu.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "eop.set",
@@ -521,7 +1045,47 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Set Earth orientation parameters; each value defaults to the current one.",
+      "properties": {
+        "ut1": {
+          "deprecated": true,
+          "description": "Older name for `ut1MinusUtcS`.",
+          "format": "double",
+          "type": "number"
+        },
+        "ut1MinusUtcS": {
+          "description": "UT1 − UTC, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "xp": {
+          "deprecated": true,
+          "description": "Older name for `xpArcsec`.",
+          "format": "double",
+          "type": "number"
+        },
+        "xpArcsec": {
+          "description": "Polar motion x, arcseconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "yp": {
+          "deprecated": true,
+          "description": "Older name for `ypArcsec`.",
+          "format": "double",
+          "type": "number"
+        },
+        "ypArcsec": {
+          "description": "Polar motion y, arcseconds.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    }
   },
   {
     "id": "object.state",
@@ -532,7 +1096,41 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "An object's state vector at a scenario time.",
+      "properties": {
+        "displayFrame": {
+          "deprecated": true,
+          "description": "Older name for `frame`.",
+          "type": "string"
+        },
+        "frame": {
+          "description": "Output frame (icrf, j2000, gcrf, ecef, itrf, tod, mod, teme, ned, enu or bodyfixed); default\nthe scenario display frame.",
+          "type": "string"
+        },
+        "minutes": {
+          "description": "Minutes after the scenario epoch; default the current scenario time.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "Origin: geocentric (default; other origins are refused for now).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.info",
@@ -543,7 +1141,23 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "One object, by name.",
+      "properties": {
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.visible",
@@ -554,7 +1168,27 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Show, hide or query an object's visibility.",
+      "properties": {
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        },
+        "visible": {
+          "description": "New visibility; when absent the current visibility is returned.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "sensor.set",
@@ -565,7 +1199,90 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Change an existing sensor's field of view and/or boresight.",
+      "properties": {
+        "az": {
+          "deprecated": true,
+          "description": "Older name for `azDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "azDeg": {
+          "description": "Fixed boresight azimuth, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "boresight": {
+          "description": "Boresight: fixed or tracking; keeps the current one when absent.",
+          "type": "string"
+        },
+        "el": {
+          "deprecated": true,
+          "description": "Older name for `elDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "elDeg": {
+          "description": "Fixed boresight elevation, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "fovType": {
+          "description": "Field of view: cone or rect; keeps the current one when absent.",
+          "type": "string"
+        },
+        "halfAngle": {
+          "deprecated": true,
+          "description": "Older name for `halfAngleDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfAngleDeg": {
+          "description": "Cone half angle, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfHeight": {
+          "deprecated": true,
+          "description": "Older name for `halfHeightDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfHeightDeg": {
+          "description": "Rectangular half height, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfWidth": {
+          "deprecated": true,
+          "description": "Older name for `halfWidthDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "halfWidthDeg": {
+          "description": "Rectangular half width, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Sensor name.",
+          "type": "string"
+        },
+        "target": {
+          "description": "Tracked object name (boresight tracking).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "facility.set",
@@ -576,7 +1293,77 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Change a facility's or target's position, elevation mask or colour; each keeps its current value\nwhen absent.",
+      "properties": {
+        "color": {
+          "description": "Display colour, three integers 0 to 255.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "elevationMask": {
+          "deprecated": true,
+          "description": "Older name for `elevationMaskDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "elevationMaskDeg": {
+          "description": "Minimum elevation for access, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "height": {
+          "description": "Height above the body's ellipsoid, km.",
+          "format": "double",
+          "type": "number"
+        },
+        "heightKm": {
+          "deprecated": true,
+          "description": "Older name for `height`.",
+          "format": "double",
+          "type": "number"
+        },
+        "lat": {
+          "description": "Geodetic latitude, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "latDeg": {
+          "deprecated": true,
+          "description": "Older name for `lat`.",
+          "format": "double",
+          "type": "number"
+        },
+        "lon": {
+          "description": "Geodetic longitude, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "lonDeg": {
+          "deprecated": true,
+          "description": "Older name for `lon`.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "target.set",
@@ -587,7 +1374,77 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Change a facility's or target's position, elevation mask or colour; each keeps its current value\nwhen absent.",
+      "properties": {
+        "color": {
+          "description": "Display colour, three integers 0 to 255.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "elevationMask": {
+          "deprecated": true,
+          "description": "Older name for `elevationMaskDeg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "elevationMaskDeg": {
+          "description": "Minimum elevation for access, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "height": {
+          "description": "Height above the body's ellipsoid, km.",
+          "format": "double",
+          "type": "number"
+        },
+        "heightKm": {
+          "deprecated": true,
+          "description": "Older name for `height`.",
+          "format": "double",
+          "type": "number"
+        },
+        "lat": {
+          "description": "Geodetic latitude, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "latDeg": {
+          "deprecated": true,
+          "description": "Older name for `lat`.",
+          "format": "double",
+          "type": "number"
+        },
+        "lon": {
+          "description": "Geodetic longitude, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "lonDeg": {
+          "deprecated": true,
+          "description": "Older name for `lon`.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.subpoint",
@@ -598,7 +1455,28 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "One object at a scenario time.",
+      "properties": {
+        "minutes": {
+          "description": "Minutes after the scenario epoch; default the current scenario time.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "propagator.set",
@@ -609,7 +1487,112 @@
     "appliesTo": [
       "Satellite"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name",
+      "propagator"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Change a TLE satellite's propagator; HPOP options are read only for hpop.",
+      "properties": {
+        "area": {
+          "deprecated": true,
+          "description": "Older name for `areaM2`.",
+          "format": "double",
+          "type": "number"
+        },
+        "areaM2": {
+          "description": "HPOP cross-section area, m².",
+          "format": "double",
+          "type": "number"
+        },
+        "cd": {
+          "deprecated": true,
+          "description": "Older name for `dragCd`.",
+          "format": "double",
+          "type": "number"
+        },
+        "cr": {
+          "deprecated": true,
+          "description": "Older name for `srpCr`.",
+          "format": "double",
+          "type": "number"
+        },
+        "drag": {
+          "description": "HPOP atmospheric drag; default false.",
+          "type": "boolean"
+        },
+        "dragCd": {
+          "description": "HPOP drag coefficient.",
+          "format": "double",
+          "type": "number"
+        },
+        "gravityDegree": {
+          "description": "HPOP gravity degree.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "integrator": {
+          "description": "HPOP integrator: rk4 or rkf45.",
+          "type": "string"
+        },
+        "mass": {
+          "deprecated": true,
+          "description": "Older name for `massKg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "massKg": {
+          "description": "HPOP spacecraft mass, kg.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Satellite name.",
+          "type": "string"
+        },
+        "propagator": {
+          "description": "Propagator: sgp4, twobody, j2, j4 or hpop.",
+          "type": "string"
+        },
+        "relTol": {
+          "description": "HPOP adaptive integrator relative tolerance.",
+          "format": "double",
+          "type": "number"
+        },
+        "rel_tol": {
+          "deprecated": true,
+          "description": "Older name for `relTol`.",
+          "format": "double",
+          "type": "number"
+        },
+        "srp": {
+          "description": "HPOP solar radiation pressure; default false.",
+          "type": "boolean"
+        },
+        "srpCr": {
+          "description": "HPOP radiation pressure coefficient.",
+          "format": "double",
+          "type": "number"
+        },
+        "stepSeconds": {
+          "description": "HPOP integrator step, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "thirdBody": {
+          "description": "HPOP third-body gravity; default false.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "propagator"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "access.settings",
@@ -620,7 +1603,36 @@
     "appliesTo": [
       "Access"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Change the scenario's access sampling step and event tolerance.",
+      "properties": {
+        "step": {
+          "deprecated": true,
+          "description": "Older name for `stepSeconds`.",
+          "format": "double",
+          "type": "number"
+        },
+        "stepSeconds": {
+          "description": "Access sampling step, seconds; keeps the current value when absent.",
+          "format": "double",
+          "type": "number"
+        },
+        "tolerance": {
+          "deprecated": true,
+          "description": "Older name for `toleranceSeconds`.",
+          "format": "double",
+          "type": "number"
+        },
+        "toleranceSeconds": {
+          "description": "Access event time tolerance, seconds; keeps the current value when absent.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    }
   },
   {
     "id": "access.compute",
@@ -798,7 +1810,89 @@
       "Target",
       "Sensor"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "kind",
+      "format",
+      "path"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Write an orbit, access or object report as an SVG or PNG chart file.",
+      "properties": {
+        "constraints": {
+          "description": "Access constraints, as for access.compute.",
+          "items": true,
+          "type": "array"
+        },
+        "format": {
+          "description": "Chart format: svg or png.",
+          "type": "string"
+        },
+        "from": {
+          "description": "Access source object (kind access without windows).",
+          "type": "string"
+        },
+        "fromMinutes": {
+          "description": "Chart start, minutes after the scenario epoch; default 0.",
+          "format": "double",
+          "type": "number"
+        },
+        "height": {
+          "description": "Image height, pixels; default 500.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "Report kind: orbit, access or object.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Chart file to write.",
+          "type": "string"
+        },
+        "stepSeconds": {
+          "description": "Access sampling step, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "target": {
+          "description": "Object the report is about.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Access target object (kind access without windows).",
+          "type": "string"
+        },
+        "toMinutes": {
+          "description": "Chart stop, minutes after the scenario epoch; default the scenario stop.",
+          "format": "double",
+          "type": "number"
+        },
+        "toleranceSeconds": {
+          "description": "Access event time tolerance, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "width": {
+          "description": "Image width, pixels; default 800.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "windows": {
+          "description": "Precomputed access windows ({startMinutes, endMinutes}); when given, access is not recomputed.",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "format",
+        "path"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "kernel.load",
@@ -809,7 +1903,31 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "path"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Load a SPICE kernel read-only, optionally verified by SHA-256.",
+      "properties": {
+        "expectedKind": {
+          "description": "Expected kernel kind: spk or non-spk.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Kernel file path.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Expected SHA-256 of the file, 64 hex digits.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "kernel.list",
@@ -836,7 +1954,24 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "body"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "A body's constants from the loaded text kernels.",
+      "properties": {
+        "body": {
+          "description": "NAIF id of the body.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "kernel.bind_gm",
@@ -847,7 +1982,42 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "body",
+      "dynamicalConvention",
+      "path",
+      "sha256"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Bind a body's GM from a verified kernel file.",
+      "properties": {
+        "body": {
+          "description": "NAIF id of the body.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "dynamicalConvention": {
+          "description": "GM convention: geocentricTtScaled (body 399 only) or barycentricTdbScaled.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Kernel file path.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Expected SHA-256 of the file, 64 hex digits.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "body",
+        "dynamicalConvention",
+        "path",
+        "sha256"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "kernel.state",
@@ -898,7 +2068,19 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The bodies covered by the loaded SPK segments.",
+      "properties": {
+        "et": {
+          "description": "Ephemeris time, TDB seconds past J2000; default each segment's midpoint.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    }
   },
   {
     "id": "kernel.trajectory",
@@ -909,7 +2091,50 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "target"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Sample an SPK trajectory.",
+      "properties": {
+        "center": {
+          "description": "NAIF id of the center body; default 0 (solar system barycenter).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "startEt": {
+          "description": "Start, ephemeris time in TDB seconds past J2000; default the scenario time or segment start.",
+          "format": "double",
+          "type": "number"
+        },
+        "step": {
+          "deprecated": true,
+          "description": "Older name for `stepSeconds`.",
+          "format": "double",
+          "type": "number"
+        },
+        "stepSeconds": {
+          "description": "Sample step, seconds; default 60.",
+          "format": "double",
+          "type": "number"
+        },
+        "stopEt": {
+          "description": "Stop, ephemeris time in TDB seconds past J2000; default the segment stop.",
+          "format": "double",
+          "type": "number"
+        },
+        "target": {
+          "description": "NAIF id of the target body.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "kernel.orientation",
@@ -920,7 +2145,41 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "et",
+      "frame"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "A body's or instrument's orientation from the loaded kernels.",
+      "properties": {
+        "body": {
+          "description": "NAIF id of a body (when no instrument is given).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "et": {
+          "description": "Ephemeris time, TDB seconds past J2000.",
+          "format": "double",
+          "type": "number"
+        },
+        "frame": {
+          "description": "NAIF id of the reference frame.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "instrument": {
+          "description": "NAIF id of an instrument; when given, body is not read.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "et",
+        "frame"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "standards.mount",
@@ -1194,7 +2453,23 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "lengthUnit"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Set the display length unit.",
+      "properties": {
+        "lengthUnit": {
+          "description": "Length unit: km, mi or nmi.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lengthUnit"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "time.format",
@@ -1205,7 +2480,23 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "format"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Set the display time format.",
+      "properties": {
+        "format": {
+          "description": "Time format: iso, utcg, jd or mjd.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "format"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "time.set",
@@ -1216,7 +2507,24 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "minutes"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Set the current scenario time.",
+      "properties": {
+        "minutes": {
+          "description": "Minutes after the scenario epoch.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "minutes"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "edit.undo",
@@ -1227,7 +2535,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "edit.redo",
@@ -1238,6 +2551,11 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   }
 ]

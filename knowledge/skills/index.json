@@ -4,32 +4,32 @@
     {
       "id": "skill.scenario",
       "objectType": "Scenario",
-      "contentHash": "b0e37c563e20"
+      "contentHash": "57676a2f0db2"
     },
     {
       "id": "skill.satellite",
       "objectType": "Satellite",
-      "contentHash": "1e2144f9163d"
+      "contentHash": "b25a5dbbcf8b"
     },
     {
       "id": "skill.facility",
       "objectType": "Facility",
-      "contentHash": "7e9a7f430eac"
+      "contentHash": "321a73c7e15d"
     },
     {
       "id": "skill.target",
       "objectType": "Target",
-      "contentHash": "7abbf176ef78"
+      "contentHash": "d035fb1f39fd"
     },
     {
       "id": "skill.area-target",
       "objectType": "AreaTarget",
-      "contentHash": "102a3fcfe1ba"
+      "contentHash": "f4afbc6c44de"
     },
     {
       "id": "skill.sensor",
       "objectType": "Sensor",
-      "contentHash": "7b55079e7725"
+      "contentHash": "06c80efcf8f4"
     },
     {
       "id": "skill.constellation",
@@ -44,7 +44,7 @@
     {
       "id": "skill.access",
       "objectType": "Access",
-      "contentHash": "8d165a218d62"
+      "contentHash": "445bb237018a"
     },
     {
       "id": "skill.coverage",
@@ -54,12 +54,12 @@
     {
       "id": "skill.planet",
       "objectType": "Planet",
-      "contentHash": "46963f362cca"
+      "contentHash": "057c52f6a376"
     },
     {
       "id": "skill.star",
       "objectType": "Star",
-      "contentHash": "b1687cfb264f"
+      "contentHash": "2cfad945b97a"
     }
   ]
 }
