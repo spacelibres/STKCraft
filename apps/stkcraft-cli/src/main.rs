@@ -555,15 +555,24 @@ const MCP_TOOLS: [(&str, &str); 14] = [
 ];
 
 /// The MCP tool list: name, description and the engine's declared parameter schema. A command
-/// without a declaration (none of the listed ones today) is offered as an open object.
+/// without a declaration (none of the listed ones today) is offered as an open object. DEBUG
+/// contract `cli::mcp_tools`: no inputs; the tool count and the count with a declared schema out.
 fn mcp_tools(engine: &Engine) -> Value {
+    let mut described = 0usize;
     let tools: Vec<Value> = MCP_TOOLS
         .iter()
         .map(|(name, description)| {
-            let schema = engine.param_schema(name).unwrap_or_else(|| serde_json::json!({"type": "object"}));
+            let schema = match engine.param_schema(name) {
+                Some(schema) => {
+                    described += 1;
+                    schema
+                }
+                None => serde_json::json!({"type": "object"}),
+            };
             serde_json::json!({"name": name, "description": description, "inputSchema": schema})
         })
         .collect();
+    stkcraft_trace::function_result("cli::mcp_tools", || serde_json::json!({"output": {"tools": tools.len(), "described": described}}));
     Value::Array(tools)
 }
 
@@ -575,26 +584,42 @@ fn mcp_error(id: Value, code: i64, message: String) -> Value {
     serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
+/// Run one MCP tool call through the engine. DEBUG contract `cli::mcp_tools_call`: whether
+/// arguments were sent in; the outcome (`ok`, `invalid_request`, `unknown_tool` or
+/// `engine_error`) out. Tool names and arguments are not recorded.
 fn mcp_tools_call(id: Value, params: Option<&Value>, engine: &mut Engine) -> Value {
+    let (outcome, response) = mcp_tools_call_outcome(id, params, engine);
+    stkcraft_trace::function_result(
+        "cli::mcp_tools_call",
+        || serde_json::json!({"input": {"has_arguments": params.and_then(|params| params.get("arguments")).is_some()}, "output": {"outcome": outcome}}),
+    );
+    response
+}
+
+/// The response to one tool call and its outcome class; traced by [`mcp_tools_call`].
+fn mcp_tools_call_outcome(id: Value, params: Option<&Value>, engine: &mut Engine) -> (&'static str, Value) {
     let Some(params) = params.and_then(Value::as_object) else {
-        return mcp_error(id, -32602, "invalid params: expected an object with name and arguments".to_string());
+        return ("invalid_request", mcp_error(id, -32602, "invalid params: expected an object with name and arguments".to_string()));
     };
     let Some(name) = params.get("name").and_then(Value::as_str) else {
-        return mcp_error(id, -32602, "invalid params: tool name is missing".to_string());
+        return ("invalid_request", mcp_error(id, -32602, "invalid params: tool name is missing".to_string()));
     };
     if !MCP_TOOLS.iter().any(|(tool, _)| *tool == name) {
-        return mcp_error(id, -32602, format!("unknown tool {name}"));
+        return ("unknown_tool", mcp_error(id, -32602, format!("unknown tool {name}")));
     }
     let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
     match engine.execute(name, &arguments) {
-        Ok(result) => mcp_success(
-            id,
-            serde_json::json!({
-                "content": [{"type": "text", "text": result.to_string()}],
-                "isError": false
-            }),
+        Ok(result) => (
+            "ok",
+            mcp_success(
+                id,
+                serde_json::json!({
+                    "content": [{"type": "text", "text": result.to_string()}],
+                    "isError": false
+                }),
+            ),
         ),
-        Err(error) => mcp_error(id, -32603, error.to_string()),
+        Err(error) => ("engine_error", mcp_error(id, -32603, error.to_string())),
     }
 }
 
@@ -942,6 +967,38 @@ mod tests {
 
     fn records(sink: &Capture, function: &str) -> Vec<Value> {
         sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
+    }
+
+    /// The tool list and tool calls trace counts and outcome classes, never tool names or arguments.
+    #[test]
+    fn mcp_tool_list_and_calls_trace_counts_and_outcomes() {
+        let mut engine = Engine::new();
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let tools = mcp_tools(&engine);
+        let calls = [
+            serde_json::json!({"name": "scenario.sample", "arguments": {}}),
+            serde_json::json!({"name": "object.list", "arguments": {"bogus": "SECRET-VALUE"}}),
+            serde_json::json!({"name": "no.such.tool"}),
+            serde_json::json!("not an object"),
+        ];
+        let responses: Vec<Value> = calls.iter().map(|call| mcp_tools_call(Value::from(1), Some(call), &mut engine)).collect();
+        drop(guard);
+        assert_eq!(tools.as_array().map(Vec::len), Some(14));
+        assert!(responses[0].get("result").is_some() && responses[1].get("error").is_some());
+        let listed = records(&sink, "cli::mcp_tools");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["output"], serde_json::json!({"tools": 14, "described": 14}));
+        let outcomes: Vec<String> =
+            records(&sink, "cli::mcp_tools_call").iter().map(|record| record["output"]["outcome"].as_str().unwrap().to_string()).collect();
+        assert_eq!(outcomes, ["ok", "engine_error", "unknown_tool", "invalid_request"]);
+        let traced = records(&sink, "cli::mcp_tools_call");
+        assert_eq!(traced[0]["input"]["has_arguments"], true);
+        assert_eq!(traced[2]["input"]["has_arguments"], false);
+        for record in sink.0.lock().unwrap().iter() {
+            let text = record.to_string();
+            assert!(!text.contains("SECRET-VALUE") && !text.contains("bogus") && !text.contains("no.such.tool"), "{text}");
+        }
     }
 
     #[test]

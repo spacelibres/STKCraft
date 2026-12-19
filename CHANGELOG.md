@@ -12,7 +12,7 @@
 - 参数检查：`Engine::execute` 在命令运行、生成撤销快照之前检查已描述命令的参数。不认识的键，或既不是对象也不是空值的参数，返回 `invalid params`，错误只说出键名，不回显值；会话保持不变。类型、取值范围和嵌套结构仍由各命令按原来的方式检查，所以除未知键外，以前能用的输入都不会被拒。别名（如 `latDeg`、`parentBody`、`start`、`rel_tol`）作为单独的参数保留，在 Schema 中标为 `deprecated`，`required` 只列规范键名。
 - 新增 `Engine::param_schema(id)`。知识包的 `CommandInfo` 新增 `paramSchema`，`requiredParams` 改由 Schema 的 `required` 生成（以前一直为空）；`knowledge.status` 新增 `describedCommands`。
 - MCP：`stkcraft-cli mcp` 的 `tools/list` 改用引擎生成的 Schema，删除 14 份手写 Schema。手写版已与实际不符，例如 `access.compute` 缺少 `stepSeconds`、`toleranceSeconds` 及别名，`report.generate` 缺少 `windows`、`from`、`to`、`path` 等。
-- DEBUG：新增 `engine::validate_params`（命令命名空间、是否已描述、参数种类 null/object/other 与键数；`ok` 或错误类别 `not_an_object`、`unknown_parameter`）、`engine::Engine::param_schema`（命名空间；属性数与必需键数，或 `not_described`）、`engine::params::schema_of`（属性数与必需键数）与 `knowledge::CommandInfo::with_param_schema`（属性数；必需键数，或 `not_an_object`）；`check_with` 以 `validate_params` 为跟踪边界。`engine::knowledge_commands` 的跟踪新增已描述命令数。均不记录键名、值、id 或名称。
+- DEBUG：新增 `engine::validate_params`（命令命名空间、是否已描述、参数种类 null/object/other 与键数；`ok` 或错误类别 `not_an_object`、`unknown_parameter`）、`engine::Engine::param_schema`（命名空间；属性数与必需键数，或 `not_described`）、`engine::params::schema_of`（属性数与必需键数）与 `knowledge::CommandInfo::with_param_schema`（属性数；必需键数，或 `not_an_object`）；`check_with` 以 `validate_params` 为跟踪边界。`engine::knowledge_commands` 的跟踪新增已描述命令数。均不记录键名、值、id 或名称。按 PR 评审意见，改动过的 `cmd_knowledge_status`、新增的 `params::spec`、`property_count`、`required_keys` 与命令行的 `mcp_tools`、`mcp_tools_call` 也有了自己的跟踪：`engine::cmd_knowledge_status`（知识包版本、命令数与已描述数，或错误类别）、`engine::params::spec`（参数结构的类型名）、`engine::params::property_count` 与 `engine::params::required_keys`（键是否存在；计数）、`cli::mcp_tools`（工具数与已描述数）、`cli::mcp_tools_call`（是否带参数；结果 `ok`、`invalid_request`、`unknown_tool` 或 `engine_error`），同样不记录工具名、键名或值。
 
 ### Migration
 
@@ -25,8 +25,9 @@
 
 - 新增 engine 测试 9 项（`param_spec_tests.rs`）：恰好 20 个命令已描述，每个 Schema 是封闭的对象 Schema、无 `$schema`/`title`/`$defs`、必需键都是属性、每个属性都有说明；`access.compute`、`object.create.facility`、`object.create.satellite`、`report.generate`、`kernel.state`、`ai.ask`、`standards.get` 的必需键与别名标记；对 20 个命令，空值与 `{}` 的结果和错误类别相同，且检查不添加自己的错误；规范键与全部别名形式在示例场景上成功；5 个命令带未知键、4 种非对象参数被拒绝，会话不变，消息含键名不含值，未描述命令保持宽松；知识包 `describedCommands` 为 20、`requiredParams` 与 `paramSchema` 正确；四个新跟踪的成功与失败记录，不含键名或值。另有 diagnostics 测试 1 项（多余的键被拒绝且不入日志）与 CLI 测试 1 项（`tools/list` 的 14 个工具都用引擎 Schema，`access.compute` 的必需键为 from、to，未知键经 MCP 被拒且不回显值）。
 - 变异检查 7 项（脚本在仓库外，恢复后源码逐字节一致）：`execute` 跳过检查；非对象当作空；`AccessCompute` 去掉 `deny_unknown_fields`；`kernel.state` 的 `target` 改为非必需；检查跟踪改名；知识包不附 Schema；`with_param_schema` 接受非对象。均使测试失败。
+- 按 PR 评审意见补充：engine 测试 2 项（Schema 辅助函数与声明构造的跟踪只含计数与类型名；`knowledge.status` 的跟踪含版本与计数）与命令行单元测试 1 项（工具列表与四种调用结果的跟踪，不含工具名、键名或值）。第二组变异检查 7 项（五个新跟踪分别改名；`unknown_tool` 改为 `invalid_request`；`engine_error` 改为 `ok`）均使测试失败，恢复后源码一致。
 - 加入新测试前，整个工作区 `cargo test` 981 项通过（界面、自动化、AI 与 CLI MCP 测试已在新检查下运行），说明仓库内没有调用方被新检查拒绝。
-- 完整本地 `cargo xtask ci` 通过（Windows，Rust 1.99）：fmt、`clippy -D warnings`、全工作区测试 991 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁、知识包（版本 40，已是最新）、WASM 检查（schemars 在 wasm32 下编译通过；仍有 0.1.106 起已存在的 `import_oem_path` 未使用告警，不阻断）、54 份双语文档、22 个包的分层、资源与 changelog 检查。Rust 1.100.1 下整个工作区 `clippy --all-targets -D warnings` 0 个错误（只剩 0.1.112 已记录的 3 个清单告警），整个工作区 `cargo test` 991 项通过、22 项忽略。GitHub CI 在 PR 上运行，结果以 PR 为准。
+- 完整本地 `cargo xtask ci` 通过（Windows，Rust 1.99）：fmt、`clippy -D warnings`、全工作区测试 994 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁、知识包（版本 40，已是最新）、WASM 检查（schemars 在 wasm32 下编译通过；仍有 0.1.106 起已存在的 `import_oem_path` 未使用告警，不阻断）、54 份双语文档、22 个包的分层、资源与 changelog 检查。Rust 1.100.1 下整个工作区 `clippy --all-targets -D warnings` 0 个错误（只剩 0.1.112 已记录的 3 个清单告警），整个工作区 `cargo test` 994 项通过、22 项忽略。GitHub CI 在 PR 上运行，结果以 PR 为准。
 
 ### Limitations
 
