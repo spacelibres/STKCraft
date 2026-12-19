@@ -31,9 +31,15 @@ pub struct ParamSpec {
     pub check: fn(&Value) -> Result<(), String>,
 }
 
-/// The declaration for parameter struct `T`.
+/// The declaration for parameter struct `T`. DEBUG contract `engine::params::spec`: no inputs; the
+/// parameter struct's own name (a fixed Rust type name, never user data) out.
 pub fn spec<T: JsonSchema + DeserializeOwned>() -> ParamSpec {
-    ParamSpec { schema: schema_of::<T>, check: check_with::<T> }
+    let declared = ParamSpec { schema: schema_of::<T>, check: check_with::<T> };
+    stkcraft_trace::function_result(
+        "engine::params::spec",
+        || json!({"output": {"params_type": std::any::type_name::<T>().rsplit("::").next().unwrap_or("unknown")}}),
+    );
+    declared
 }
 
 /// JSON Schema (draft 2020-12, inlined, without `$schema` and `title`) for `T`. DEBUG contract
@@ -58,18 +64,29 @@ pub fn check_with<T: DeserializeOwned>(params: &Value) -> Result<(), String> {
     T::deserialize(params).map(|_| ()).map_err(|error| error.to_string().chars().take(MAX_ERROR_CHARS).collect())
 }
 
-/// The schema's top-level property count.
+/// The schema's top-level property count. DEBUG contract `engine::params::property_count`: whether
+/// the schema has a `properties` object in; the count out. (Calls made while another trace record
+/// is built are not recorded again.)
 pub fn property_count(schema: &Value) -> usize {
-    schema.get("properties").and_then(Value::as_object).map_or(0, Map::len)
+    let properties = schema.get("properties").and_then(Value::as_object);
+    let count = properties.map_or(0, Map::len);
+    stkcraft_trace::function_result(
+        "engine::params::property_count",
+        || json!({"input": {"has_properties": properties.is_some()}, "output": {"properties": count}}),
+    );
+    count
 }
 
-/// The schema's required keys, in schema order.
+/// The schema's required keys, in schema order. DEBUG contract `engine::params::required_keys`:
+/// whether the schema has a `required` array in; the key count out (never the key names).
 pub fn required_keys(schema: &Value) -> Vec<String> {
-    schema
-        .get("required")
-        .and_then(Value::as_array)
-        .map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default()
+    let listed = schema.get("required").and_then(Value::as_array);
+    let keys: Vec<String> = listed.map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    stkcraft_trace::function_result(
+        "engine::params::required_keys",
+        || json!({"input": {"has_required": listed.is_some()}, "output": {"required": keys.len()}}),
+    );
+    keys
 }
 
 /// Check `params` against a command's declaration before it runs. `Null` counts as no parameters;

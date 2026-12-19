@@ -252,3 +252,40 @@ fn command_info_takes_required_parameters_from_an_object_schema_only() {
     assert_eq!(attached[1]["error_class"], "not_an_object");
     assert!(!serde_json::to_string(&records).unwrap().contains("SPK State"));
 }
+
+/// The schema helpers and the declaration constructor trace counts and the struct name only.
+#[test]
+fn schema_helpers_and_declarations_trace_counts_only() {
+    let schema = Engine::new().param_schema("kernel.state").unwrap();
+    let ((properties, required, empty_properties, empty_required, declared), records) = traced(|| {
+        (
+            params::property_count(&schema),
+            params::required_keys(&schema),
+            params::property_count(&json!("no schema")),
+            params::required_keys(&json!({"type": "object"})),
+            params::spec::<params::KernelState>(),
+        )
+    });
+    assert_eq!((properties, required.len(), empty_properties, empty_required.len()), (3, 2, 0, 0));
+    assert!((declared.check)(&json!({"target": 1, "et": 0.0})).is_ok());
+    let counts: Vec<&Value> = records.iter().filter(|record| record["function"] == "engine::params::property_count").collect();
+    assert_eq!(counts[0], &json!({"function": "engine::params::property_count", "input": {"has_properties": true}, "output": {"properties": 3}}));
+    assert_eq!(counts[1]["input"]["has_properties"], false);
+    let keys: Vec<&Value> = records.iter().filter(|record| record["function"] == "engine::params::required_keys").collect();
+    assert_eq!(keys[0]["output"]["required"], 2);
+    assert_eq!(keys[1]["input"]["has_required"], false);
+    let spec = records.iter().find(|record| record["function"] == "engine::params::spec").unwrap();
+    assert_eq!(spec["output"]["params_type"], "KernelState");
+    assert!(!serde_json::to_string(&records).unwrap().contains("\"target\""), "key names are not traced");
+}
+
+/// `knowledge.status` traces the pack version and counts.
+#[test]
+fn knowledge_status_traces_version_and_counts() {
+    let mut engine = Engine::new();
+    let (status, records) = traced(|| engine.execute("knowledge.status", &Value::Null).unwrap());
+    let record = records.iter().find(|record| record["function"] == "engine::cmd_knowledge_status").unwrap();
+    assert_eq!(record["output"]["described"], 20);
+    assert_eq!(record["output"]["commands"], status["commands"]);
+    assert_eq!(record["output"]["knowledge_version"], status["knowledgeVersion"]);
+}

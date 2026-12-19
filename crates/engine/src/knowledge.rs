@@ -342,7 +342,20 @@ impl Engine {
     }
 }
 
+/// DEBUG contract `engine::cmd_knowledge_status`: no inputs; the pack version and the command and
+/// described-command counts out, or the error class.
 pub(crate) fn cmd_knowledge_status(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
+    let status = knowledge_status(engine);
+    stkcraft_trace::function_result("engine::cmd_knowledge_status", || match &status {
+        Ok(value) => {
+            json!({"output": {"knowledge_version": value["knowledgeVersion"], "commands": value["commands"], "described": value["describedCommands"]}})
+        }
+        Err(error) => json!({"error_class": crate::error_class(error)}),
+    });
+    status
+}
+
+fn knowledge_status(engine: &mut Engine) -> Result<Value, EngineError> {
     let pack = engine.knowledge_pack()?;
     let summary = pack.summary();
     Ok(json!({
