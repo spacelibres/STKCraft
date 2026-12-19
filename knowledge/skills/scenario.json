@@ -93,21 +93,27 @@
       "label": "Save Scenario",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "path"
+      ]
     },
     {
       "id": "scenario.load",
       "label": "Open Scenario",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "path"
+      ]
     },
     {
       "id": "scenario.import.sc",
       "label": "Import STK Scenario",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "path"
+      ]
     },
     {
       "id": "object.list",
@@ -121,42 +127,55 @@
       "label": "Rename Object",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name",
+        "newName"
+      ]
     },
     {
       "id": "object.remove",
       "label": "Remove Object",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "object.delete",
       "label": "Delete Object",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "satellite.set",
       "label": "Set Satellite",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "body.set",
       "label": "Set Central Body",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "body"
+      ]
     },
     {
       "id": "frame.set",
       "label": "Set Display Frame",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "frame"
+      ]
     },
     {
       "id": "eop.set",
@@ -170,56 +189,72 @@
       "label": "Object State",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "object.info",
       "label": "Object Info",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "object.visible",
       "label": "Set Object Visibility",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "sensor.set",
       "label": "Set Sensor FOV",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "facility.set",
       "label": "Set Facility",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "target.set",
       "label": "Set Target",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "object.subpoint",
       "label": "Object Subpoint",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "kernel.load",
       "label": "Load SPICE Kernel",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "path"
+      ]
     },
     {
       "id": "kernel.list",
@@ -233,14 +268,21 @@
       "label": "Body Kernel Constants",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "body"
+      ]
     },
     {
       "id": "kernel.bind_gm",
       "label": "Bind Host GM",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "body",
+        "dynamicalConvention",
+        "path",
+        "sha256"
+      ]
     },
     {
       "id": "kernel.state",
@@ -264,14 +306,19 @@
       "label": "SPK Trajectory",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "target"
+      ]
     },
     {
       "id": "kernel.orientation",
       "label": "Kernel Orientation",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "et",
+        "frame"
+      ]
     },
     {
       "id": "standards.mount",
@@ -365,21 +412,27 @@
       "label": "Set Length Unit",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "lengthUnit"
+      ]
     },
     {
       "id": "time.format",
       "label": "Set Time Format",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "format"
+      ]
     },
     {
       "id": "time.set",
       "label": "Set Time",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "minutes"
+      ]
     },
     {
       "id": "edit.undo",
@@ -426,5 +479,5 @@
       "path": "docs/target-app-parity.md"
     }
   ],
-  "contentHash": "b0e37c563e20"
+  "contentHash": "57676a2f0db2"
 }

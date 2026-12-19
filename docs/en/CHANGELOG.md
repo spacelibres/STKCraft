@@ -4,6 +4,33 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.115] - 2026-12-19
+
+### Changes
+
+- Parameter self-description now covers every command: the other 40 commands declare their parameters too, so all 60 commands have a closed JSON Schema generated with schemars, and `Engine::execute` refuses unknown keys and non-object parameters for every command before it runs. `crates/engine/src/params.rs` gains 31 parameter structs, shared where commands take the same keys (for example `ObjectName` for `object.info`, `object.remove` and `object.delete`, `ObjectAtTime` for `satellite.state` and `object.subpoint`, `SiteSet` for `facility.set` and `target.set`, and `NoParams` for `scenario.info`, `scenario.demo`, `oem.reverify`, `edit.undo` and `edit.redo`).
+- The key sets come from checking how each command actually reads its parameters: all 40 read fixed top-level keys only; none iterates the parameter object or hands it whole to another parser. Aliases (such as `latDeg`, `centralBody`, `displayFrame`, `ut1`, `xp`, `yp`, `step`, `tolerance`, `elevationMask`, `importScenario`, `durationMinutes` and `epochTai`) stay accepted and are marked `deprecated` in the schema; keys read only for certain values (such as the HPOP options of `propagator.set`, the field-of-view and boresight sub-keys of `sensor.set` and the access keys of `report.chart`) are declared too.
+- `kernel.load`'s engine-internal marker `__preparedManualSpk` (the second step of a manual SPK load) is still accepted but kept out of the public schema with `#[schemars(skip)]`.
+- Knowledge pack version 41: all 60 commands carry `paramSchema` with a filled `requiredParams`, and `knowledge.status` reports `describedCommands` 60.
+- No production function's logic or trace changed: this version only adds parameter declarations and switches registrations from `None` to them; the 0.1.114 traces (`validate_params`, `Engine::param_schema`, `params::spec` and the others) cover the path.
+
+### Migration
+
+- Intended behaviour change: for these 40 commands, extra keys and non-object parameters are now refused instead of silently ignored. Every in-repository caller (UI, CLI, control channel, automation and tests) was checked and sends only keys the commands already read, except two tests, now corrected: the lenient example in `param_spec_tests` that sent `object.info` an extra `bogus` key is now a refusal example, and `command_effect_tests` sent `kernel.trajectory` the keys `start` and `stop`, which it never read (its keys are `startEt` and `stopEt`); it now sends `startEt`, `stopEt` and `stepSeconds`.
+- The automation channel handles a manual SPK load with SHA-256 without going through `Engine::execute`, so extra keys on that path are not seen by the new check (unchanged behaviour).
+- Knowledge pack version 41; the project file format is unchanged (schema 13). No new dependency.
+
+### Validation
+
+- `param_spec_tests` now covers all 60 commands: every command is described with a closed object schema, every required key is a property and every property has a description; the required keys of `object.info`, `report.chart` and `kernel.bind_gm`, zero properties for the five keyless commands, and `kernel.load`'s internal marker absent from its schema; null and `{}` give the same result and error class for all 60 commands; new alias and canonical-key calls (`object.create.target`, `target.set`, `facility.set`, `access.settings`, `eop.set`, `frame.set`, `object.state`, `propagate.track`, `object.visible`, `scenario.set`, `units.set`, `time.format`, `time.set`, `object.rename`, `edit.undo`, `edit.redo` and `body.set`) succeed on the sample scenario; unknown keys on `object.info`, `time.set`, `kernel.trajectory`, `edit.undo`, `units.set`, `report.chart`, `scenario.set` and `object.delete` are refused with the session unchanged and a message that names the key but not the value, and a refused chart writes no file; the knowledge pack reports `describedCommands` 60 with a schema on every catalog entry; the undescribed path is checked by calling `validate_params` directly.
+- 6 mutation checks (script outside the repository, sources byte-identical after restore): `deny_unknown_fields` removed from `TimeSet`; `kernel.load`'s internal marker field removed (caught by the manual SPK load test); `object.info` back to undescribed; `eop.set`'s alias `ut1` removed; `time.set`'s `minutes` made optional; `access.compute`'s alias `start` removed. Each failed the tests.
+- Whole-workspace `cargo test` passes 994 with 22 ignored under the new check, showing that no in-repository caller is refused.
+- Complete local `cargo xtask ci` passes (Windows, Rust 1.99): fmt, `clippy -D warnings`, whole-workspace tests 994 passed and 22 ignored (external kernels or specific GPUs, not enabled), the mathlib gate, the knowledge pack (version 41, up to date), the WASM check (still with the existing `import_oem_path` unused warning from 0.1.106, not blocking), 54 bilingual documents, the layer check of 22 packages, assets and changelog. Under Rust 1.100.1, whole-workspace `clippy --all-targets -D warnings` reports 0 errors (only the 3 manifest warnings recorded in 0.1.112), and whole-workspace `cargo test` passes 994 with 22 ignored. GitHub CI runs on the pull request, which is the authority for its result.
+
+### Limitations
+
+- The schemas check key names only: types, ranges, nested shapes and relations such as "`body` or `parentBody`" are still checked by the commands, and the schema only documents them. Keys inside `scenario.set`'s `display` object are not checked for unknown names (unchanged). MCP still exposes 14 tools; the rmcp rewrite that exposes the other commands by effect is stage B. The manifest warnings and the traces for `OemEphemeris::uncovered` and the other functions listed in 0.1.112 are still open. STK oracle measurements were not run.
+
 ## [0.1.114] - 2026-12-19
 
 ### Changes

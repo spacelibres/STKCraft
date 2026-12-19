@@ -46,21 +46,28 @@
       "label": "Rename Object",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name",
+        "newName"
+      ]
     },
     {
       "id": "object.remove",
       "label": "Remove Object",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "object.delete",
       "label": "Delete Object",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "access.settings",
@@ -93,7 +100,11 @@
       "label": "Export Chart",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "kind",
+        "format",
+        "path"
+      ]
     }
   ],
   "constraints": [
@@ -126,5 +137,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "8d165a218d62"
+  "contentHash": "445bb237018a"
 }

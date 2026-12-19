@@ -35,21 +35,28 @@
       "label": "Rename Object",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name",
+        "newName"
+      ]
     },
     {
       "id": "object.remove",
       "label": "Remove Object",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "object.delete",
       "label": "Delete Object",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     }
   ],
   "constraints": [],
@@ -60,5 +67,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "b1687cfb264f"
+  "contentHash": "2cfad945b97a"
 }

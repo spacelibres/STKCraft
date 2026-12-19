@@ -4,6 +4,33 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.115] - 2026-12-19
+
+### Changes
+
+- 参数自描述覆盖全部命令：其余 40 个命令也声明了参数，现在 60 个命令全部有 schemars 生成的封闭 JSON Schema，`Engine::execute` 对所有命令在运行前拒绝未知键和非对象参数。`crates/engine/src/params.rs` 新增 31 个参数结构（按相同键集合并：例如 `ObjectName` 用于 `object.info`、`object.remove`、`object.delete`，`ObjectAtTime` 用于 `satellite.state`、`object.subpoint`，`SiteSet` 用于 `facility.set`、`target.set`，`NoParams` 用于 `scenario.info`、`scenario.demo`、`oem.reverify`、`edit.undo`、`edit.redo`）。
+- 键集合来自对每个命令实际读取方式的逐一核对：40 个命令都只读取固定的顶层键，没有遍历参数对象或把整个参数对象交给其它解析器的情况。别名（如 `latDeg`、`centralBody`、`displayFrame`、`ut1`、`xp`、`yp`、`step`、`tolerance`、`elevationMask`、`importScenario`、`durationMinutes`、`epochTai`）照旧可用，在 Schema 中标为 `deprecated`；只在某些取值下读取的键（如 `propagator.set` 的 HPOP 选项、`sensor.set` 的视场与指向子键、`report.chart` 的访问参数）也都声明在内。
+- `kernel.load` 的引擎内部标记 `__preparedManualSpk`（手动 SPK 加载的第二步）仍被接受，但用 `#[schemars(skip)]` 排除在公开 Schema 之外。
+- 知识包版本 41：60 个命令都带 `paramSchema`，`requiredParams` 全部有值；`knowledge.status` 的 `describedCommands` 为 60。
+- 没有新增或改动生产函数的逻辑与跟踪：只新增参数声明并把注册项从 `None` 改为声明；`validate_params`、`Engine::param_schema`、`params::spec` 等 0.1.114 的跟踪照样覆盖。
+
+### Migration
+
+- 行为变化（有意）：对这 40 个命令，多余的键与非对象参数现在被拒绝，以前会被静默忽略。仓库内的界面、命令行、控制通道、自动化与测试调用方已逐一核对，只发送命令本来就读取的键；只有两处测试例外，已改正：`param_spec_tests` 中故意给 `object.info` 多传 `bogus` 的宽松示例改为拒绝示例；`command_effect_tests` 给 `kernel.trajectory` 传的 `start`、`stop`（该命令从不读取，实际键为 `startEt`、`stopEt`）改为 `startEt`、`stopEt`、`stepSeconds`。
+- 自动化通道对带 SHA-256 的手动 SPK 加载会绕过 `Engine::execute` 直接处理参数，这条路径上多余的键不经过新检查（行为与以前相同）。
+- 知识包版本 41；项目文件格式不变（schema 13）。没有新依赖。
+
+### Validation
+
+- `param_spec_tests` 改为覆盖全部 60 个命令：每个命令都已描述且 Schema 为封闭对象、必需键都是属性、每个属性都有说明；`object.info`、`report.chart`、`kernel.bind_gm` 的必需键，五个无参数命令的属性数为 0，`kernel.load` 的内部标记不出现在 Schema 中；60 个命令的空值与 `{}` 结果和错误类别相同；新增的别名与规范键调用（`object.create.target`、`target.set`、`facility.set`、`access.settings`、`eop.set`、`frame.set`、`object.state`、`propagate.track`、`object.visible`、`scenario.set`、`units.set`、`time.format`、`time.set`、`object.rename`、`edit.undo`、`edit.redo`、`body.set`）在示例场景上成功；`object.info`、`time.set`、`kernel.trajectory`、`edit.undo`、`units.set`、`report.chart`、`scenario.set`、`object.delete` 带未知键被拒绝，会话不变，消息含键名不含值，被拒的图表不写文件；知识包 `describedCommands` 为 60、每个目录条目都有 Schema；未描述路径直接调用 `validate_params` 检查。
+- 变异检查 6 项（脚本在仓库外，恢复后源码逐字节一致）：`TimeSet` 去掉 `deny_unknown_fields`；删去 `kernel.load` 的内部标记字段（被手动 SPK 加载测试抓住）；`object.info` 改回未描述；删去 `eop.set` 的别名 `ut1`；`time.set` 的 `minutes` 改为非必需；删去 `access.compute` 的别名 `start`。均使测试失败。
+- 整个工作区 `cargo test` 在新检查下 994 项通过、22 项忽略，说明仓库内没有调用方被拒。
+- 完整本地 `cargo xtask ci` 通过（Windows，Rust 1.99）：fmt、`clippy -D warnings`、全工作区测试 994 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁、知识包（版本 41，已是最新）、WASM 检查（仍有 0.1.106 起已存在的 `import_oem_path` 未使用告警，不阻断）、54 份双语文档、22 个包的分层、资源与 changelog 检查。Rust 1.100.1 下整个工作区 `clippy --all-targets -D warnings` 0 个错误（只剩 0.1.112 已记录的 3 个清单告警），整个工作区 `cargo test` 994 项通过、22 项忽略。GitHub CI 在 PR 上运行，结果以 PR 为准。
+
+### Limitations
+
+- Schema 只检查键名；类型、范围、嵌套结构与“`body` 或 `parentBody` 二选一”这类关系仍由命令自身检查，Schema 只作说明。`scenario.set` 的 `display` 对象内部的键不做未知键检查（与以前相同）。MCP 仍只开放 14 个工具，用 rmcp 重写并按效果开放其余命令在 B 阶段。0.1.112 列出的清单告警与 `OemEphemeris::uncovered` 等函数的跟踪仍待另行处理。STK 对照测量未运行。
+
 ## [0.1.114] - 2026-12-19
 
 ### Changes

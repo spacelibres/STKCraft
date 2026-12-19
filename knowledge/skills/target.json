@@ -35,28 +35,41 @@
       "label": "Create Target",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name",
+        "lat",
+        "lon",
+        "height",
+        "body"
+      ]
     },
     {
       "id": "object.rename",
       "label": "Rename Object",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name",
+        "newName"
+      ]
     },
     {
       "id": "object.remove",
       "label": "Remove Object",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "object.delete",
       "label": "Delete Object",
       "readOnly": false,
       "effect": "destructive",
-      "requiredParams": []
+      "requiredParams": [
+        "name"
+      ]
     },
     {
       "id": "report.generate",
@@ -72,7 +85,11 @@
       "label": "Export Chart",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "kind",
+        "format",
+        "path"
+      ]
     }
   ],
   "constraints": [],
@@ -88,5 +105,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "7abbf176ef78"
+  "contentHash": "d035fb1f39fd"
 }
