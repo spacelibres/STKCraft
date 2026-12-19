@@ -238,14 +238,32 @@ mod tests {
         let dir = directory();
         let mut engine = crate::Engine::new();
         engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
-        assert!(engine.execute("kernel.state", &json!({"target":399,"center":10,"et":42.5,"token":"secret"})).is_err());
+        assert!(engine.execute("kernel.state", &json!({"target":399,"center":10,"et":42.5})).is_err());
         let records = read_records(&dir);
-        let trace = records.iter().find(|record| record["event"] == "function.result").unwrap();
-        assert_eq!(trace["fields"]["function"], "cmd_kernel_state");
+        let trace = records.iter().find(|record| record["event"] == "function.result" && record["fields"]["function"] == "cmd_kernel_state").unwrap();
         assert_eq!(trace["fields"]["input"]["target"], 399);
         assert_eq!(trace["fields"]["input"]["et_tdb_s"], 42.5);
         assert_eq!(trace["fields"]["result"], "error");
-        assert!(!serde_json::to_string(&records).unwrap().contains("secret"));
+    }
+
+    /// A key `kernel.state` does not declare is refused before the command runs; the log names the
+    /// error class only and never the key's value.
+    #[test]
+    fn kernel_state_refuses_unknown_keys_without_logging_values() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
+        let error = engine.execute("kernel.state", &json!({"target":399,"center":10,"et":42.5,"token":"secret"})).unwrap_err();
+        assert!(matches!(error, crate::EngineError::InvalidParams(_)), "{error}");
+        let records = read_records(&dir);
+        let content = serde_json::to_string(&records).unwrap();
+        assert!(!content.contains("secret"));
+        assert!(!records.iter().any(|record| record["fields"]["function"] == "cmd_kernel_state"), "the command must not run");
+        let check = records.iter().find(|record| record["fields"]["function"] == "engine::validate_params").unwrap();
+        assert_eq!(check["fields"]["error_class"], "unknown_parameter");
+        assert_eq!(check["fields"]["input"]["keys"], 4);
+        let finish = records.iter().find(|record| record["event"] == "command.finish").unwrap();
+        assert_eq!(finish["fields"]["error_class"], "invalid_params");
     }
 
     #[test]
@@ -345,15 +363,20 @@ mod tests {
         engine.execute("scenario.sample", &Value::Null).unwrap();
         assert!(engine.execute("secret-command-text", &json!({"token":"private-token"})).is_err());
         assert!(engine.execute("kernel.load", &json!({"path":"private-token"})).is_err());
-        let records = read_records(&dir);
-        let content = serde_json::to_string(&records).unwrap();
+        let all = read_records(&dir);
+        let content = serde_json::to_string(&all).unwrap();
         assert!(!content.contains("private-token"));
         assert!(!content.contains("secret-command-text"));
+        // The DEBUG parameter-check traces sit between the command records; they carry counts only.
+        let checks: Vec<&Value> = all.iter().filter(|record| record["fields"]["function"] == "engine::validate_params").collect();
+        assert_eq!(checks.len(), 2);
+        assert!(checks.iter().all(|record| record["fields"]["input"].as_object().is_some_and(|input| input.len() == 4)));
+        let records: Vec<&Value> = all.iter().filter(|record| record["event"] != "function.result").collect();
         assert_eq!(records.len(), 4);
         assert_eq!(records[1]["fields"]["command"], "scenario.sample");
         assert_eq!(records[2]["fields"]["error_class"], "unknown_command");
         assert_eq!(records[3]["fields"]["command"], "kernel.load");
-        for (index, record) in records.iter().enumerate() {
+        for (index, record) in all.iter().enumerate() {
             assert_eq!(record["sequence"], index + 1);
         }
     }

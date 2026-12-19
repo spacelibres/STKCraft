@@ -4,6 +4,34 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.114] - 2026-12-19
+
+### Changes
+
+- 参数自描述：命令现在可以声明自己的参数。新增 `crates/engine/src/params.rs`，用 schemars（MIT）为每个已描述的命令生成 JSON Schema（draft 2020-12，内联，`additionalProperties: false`），属性带说明、单位与默认值；`CommandSpec` 新增 `params`。第一批描述 20 个命令：MCP 的 14 个工具、`ai.status`、`ai.ask` 以及 `standards.mount`、`standards.status`、`standards.search`、`standards.get`，其余 40 个暂为未描述。这是 AI/MCP 计划 A 阶段的第二部分：AI 和 MCP 从命令本身读取参数，不再另抄一份。
+- 参数检查：`Engine::execute` 在命令运行、生成撤销快照之前检查已描述命令的参数。不认识的键，或既不是对象也不是空值的参数，返回 `invalid params`，错误只说出键名，不回显值；会话保持不变。类型、取值范围和嵌套结构仍由各命令按原来的方式检查，所以除未知键外，以前能用的输入都不会被拒。别名（如 `latDeg`、`parentBody`、`start`、`rel_tol`）作为单独的参数保留，在 Schema 中标为 `deprecated`，`required` 只列规范键名。
+- 新增 `Engine::param_schema(id)`。知识包的 `CommandInfo` 新增 `paramSchema`，`requiredParams` 改由 Schema 的 `required` 生成（以前一直为空）；`knowledge.status` 新增 `describedCommands`。
+- MCP：`stkcraft-cli mcp` 的 `tools/list` 改用引擎生成的 Schema，删除 14 份手写 Schema。手写版已与实际不符，例如 `access.compute` 缺少 `stepSeconds`、`toleranceSeconds` 及别名，`report.generate` 缺少 `windows`、`from`、`to`、`path` 等。
+- DEBUG：新增 `engine::validate_params`（命令命名空间、是否已描述、参数种类 null/object/other 与键数；`ok` 或错误类别 `not_an_object`、`unknown_parameter`）、`engine::Engine::param_schema`（命名空间；属性数与必需键数，或 `not_described`）、`engine::params::schema_of`（属性数与必需键数）与 `knowledge::CommandInfo::with_param_schema`（属性数；必需键数，或 `not_an_object`）；`check_with` 以 `validate_params` 为跟踪边界。`engine::knowledge_commands` 的跟踪新增已描述命令数。均不记录键名、值、id 或名称。
+
+### Migration
+
+- 行为变化（有意）：对上述 20 个命令，多余的键与非对象参数现在被拒绝，以前会被静默忽略。仓库内的界面、命令行、自动化与测试调用方已逐一核对，只发送命令本来就读取的键。`kernel.state` 的诊断测试原本多传一个 `token` 键来证明密钥不进日志，现拆为两项：数值跟踪照旧；多余的键被拒绝且 `secret` 不出现在日志中。
+- 开启 `--debug-log` 时，每次执行命令多一条 DEBUG 记录 `engine::validate_params`。
+- 知识包版本 40：`knowledge/commands/catalog.json` 中已描述的命令新增 `paramSchema`，`requiredParams` 有值；读取旧包时这两个字段为空。项目文件格式不变（schema 13）。
+- 新依赖 schemars 1.2.3 与 schemars_derive 1.2.3（MIT），以及 dyn-clone、ref-cast、ref-cast-impl、serde_derive_internals（MIT OR Apache-2.0），均在许可名单内；engine 新增直接依赖 serde。
+
+### Validation
+
+- 新增 engine 测试 9 项（`param_spec_tests.rs`）：恰好 20 个命令已描述，每个 Schema 是封闭的对象 Schema、无 `$schema`/`title`/`$defs`、必需键都是属性、每个属性都有说明；`access.compute`、`object.create.facility`、`object.create.satellite`、`report.generate`、`kernel.state`、`ai.ask`、`standards.get` 的必需键与别名标记；对 20 个命令，空值与 `{}` 的结果和错误类别相同，且检查不添加自己的错误；规范键与全部别名形式在示例场景上成功；5 个命令带未知键、4 种非对象参数被拒绝，会话不变，消息含键名不含值，未描述命令保持宽松；知识包 `describedCommands` 为 20、`requiredParams` 与 `paramSchema` 正确；四个新跟踪的成功与失败记录，不含键名或值。另有 diagnostics 测试 1 项（多余的键被拒绝且不入日志）与 CLI 测试 1 项（`tools/list` 的 14 个工具都用引擎 Schema，`access.compute` 的必需键为 from、to，未知键经 MCP 被拒且不回显值）。
+- 变异检查 7 项（脚本在仓库外，恢复后源码逐字节一致）：`execute` 跳过检查；非对象当作空；`AccessCompute` 去掉 `deny_unknown_fields`；`kernel.state` 的 `target` 改为非必需；检查跟踪改名；知识包不附 Schema；`with_param_schema` 接受非对象。均使测试失败。
+- 加入新测试前，整个工作区 `cargo test` 981 项通过（界面、自动化、AI 与 CLI MCP 测试已在新检查下运行），说明仓库内没有调用方被新检查拒绝。
+- 完整本地 `cargo xtask ci` 通过（Windows，Rust 1.99）：fmt、`clippy -D warnings`、全工作区测试 991 项通过、22 项忽略（需外部内核或特定 GPU，未启用）、mathlib 门禁、知识包（版本 40，已是最新）、WASM 检查（schemars 在 wasm32 下编译通过；仍有 0.1.106 起已存在的 `import_oem_path` 未使用告警，不阻断）、54 份双语文档、22 个包的分层、资源与 changelog 检查。Rust 1.100.1 下整个工作区 `clippy --all-targets -D warnings` 0 个错误（只剩 0.1.112 已记录的 3 个清单告警），整个工作区 `cargo test` 991 项通过、22 项忽略。GitHub CI 在 PR 上运行，结果以 PR 为准。
+
+### Limitations
+
+- 其余 40 个命令尚未描述，仍忽略未知键；后续按批补齐。Schema 只检查键名，类型、范围、嵌套结构与“`body` 或 `parentBody` 二选一”这类关系仍由命令自身检查，Schema 只作说明。MCP 仍是手写的 JSON-RPC（协议 2024-11-05），基于 rmcp 的重写在 B 阶段。0.1.112 列出的清单告警与 `OemEphemeris::uncovered` 等函数的跟踪仍待另行处理。STK 对照测量未运行。
+
 ## [0.1.113] - 2026-12-18
 
 ### Changes

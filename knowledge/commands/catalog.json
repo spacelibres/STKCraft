@@ -8,7 +8,18 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Create a new, empty scenario.",
+      "properties": {
+        "name": {
+          "description": "Scenario name; default \"Scenario\".",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
   },
   {
     "id": "scenario.sample",
@@ -19,7 +30,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "scenario.demo",
@@ -118,7 +134,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "object.create.satellite",
@@ -129,7 +150,156 @@
     "appliesTo": [
       "Satellite"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name",
+      "body"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Create a satellite from a TLE (`tle` or `line1`/`line2`, Earth only), from `orbit` elements or\nfrom an SPK target.",
+      "properties": {
+        "area": {
+          "deprecated": true,
+          "description": "Older name for `areaM2`.",
+          "format": "double",
+          "type": "number"
+        },
+        "areaM2": {
+          "description": "HPOP cross-section area, m².",
+          "format": "double",
+          "type": "number"
+        },
+        "body": {
+          "description": "Dynamical owner body, for example earth; a TLE needs earth.",
+          "type": "string"
+        },
+        "cd": {
+          "deprecated": true,
+          "description": "Older name for `dragCd`.",
+          "format": "double",
+          "type": "number"
+        },
+        "cr": {
+          "deprecated": true,
+          "description": "Older name for `srpCr`.",
+          "format": "double",
+          "type": "number"
+        },
+        "drag": {
+          "description": "HPOP atmospheric drag; default false.",
+          "type": "boolean"
+        },
+        "dragCd": {
+          "description": "HPOP drag coefficient.",
+          "format": "double",
+          "type": "number"
+        },
+        "gravityDegree": {
+          "description": "HPOP gravity degree.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "integrator": {
+          "description": "HPOP integrator: rk4 or rkf45.",
+          "type": "string"
+        },
+        "line1": {
+          "description": "TLE line 1, used when `tle` is absent.",
+          "type": "string"
+        },
+        "line2": {
+          "description": "TLE line 2, used when `tle` is absent.",
+          "type": "string"
+        },
+        "mass": {
+          "deprecated": true,
+          "description": "Older name for `massKg`.",
+          "format": "double",
+          "type": "number"
+        },
+        "massKg": {
+          "description": "HPOP spacecraft mass, kg.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        },
+        "orbit": {
+          "additionalProperties": true,
+          "description": "Osculating elements: epochTai, frame \"icrf\", dynamicalConvention, semiMajorAxisKm,\neccentricity, inclinationDeg, raanDeg, argPerigeeDeg, trueAnomalyDeg (all required).",
+          "type": "object"
+        },
+        "parentBody": {
+          "deprecated": true,
+          "description": "Older name for `body`; if both are given they must name the same body.",
+          "type": "string"
+        },
+        "propagator": {
+          "description": "TLE propagator: sgp4 (default), twobody, j2, j4 or hpop; not allowed with orbit or spkTarget.",
+          "type": "string"
+        },
+        "relTol": {
+          "description": "HPOP adaptive integrator relative tolerance.",
+          "format": "double",
+          "type": "number"
+        },
+        "rel_tol": {
+          "deprecated": true,
+          "description": "Older name for `relTol`.",
+          "format": "double",
+          "type": "number"
+        },
+        "spkTarget": {
+          "description": "NAIF id of an SPK segment that gives the trajectory.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "srp": {
+          "description": "HPOP solar radiation pressure; default false.",
+          "type": "boolean"
+        },
+        "srpCr": {
+          "description": "HPOP radiation pressure coefficient.",
+          "format": "double",
+          "type": "number"
+        },
+        "stepSeconds": {
+          "description": "HPOP integrator step, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "thirdBody": {
+          "description": "HPOP third-body gravity; default false.",
+          "type": "boolean"
+        },
+        "tle": {
+          "description": "The two TLE lines.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tle1": {
+          "deprecated": true,
+          "description": "Marks a TLE source only; the lines are read from `tle` or `line1`/`line2`.",
+          "type": "string"
+        },
+        "tle2": {
+          "deprecated": true,
+          "description": "Marks a TLE source only; the lines are read from `tle` or `line1`/`line2`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "body"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.create.facility",
@@ -140,7 +310,73 @@
     "appliesTo": [
       "Facility"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "name",
+      "lat",
+      "lon",
+      "height",
+      "body"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Create a ground facility on an explicit owner body.",
+      "properties": {
+        "body": {
+          "description": "Dynamical owner body, for example earth.",
+          "type": "string"
+        },
+        "height": {
+          "description": "Height above the body's ellipsoid, km.",
+          "format": "double",
+          "type": "number"
+        },
+        "heightKm": {
+          "deprecated": true,
+          "description": "Older name for `height`.",
+          "format": "double",
+          "type": "number"
+        },
+        "lat": {
+          "description": "Geodetic latitude, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "latDeg": {
+          "deprecated": true,
+          "description": "Older name for `lat`.",
+          "format": "double",
+          "type": "number"
+        },
+        "lon": {
+          "description": "Geodetic longitude, degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "lonDeg": {
+          "deprecated": true,
+          "description": "Older name for `lon`.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        },
+        "parentBody": {
+          "deprecated": true,
+          "description": "Older name for `body`; if both are given they must name the same body.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "lat",
+        "lon",
+        "height",
+        "body"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "object.create.target",
@@ -395,7 +631,78 @@
     "appliesTo": [
       "Access"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "from",
+      "to"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Compute access windows between two objects.",
+      "properties": {
+        "constraints": {
+          "description": "Constraints: \"los\" or \"tracking\", or objects with type minElevation, range, los, cone, rect\nor tracking and their limits.",
+          "items": true,
+          "type": "array"
+        },
+        "from": {
+          "description": "Source object name.",
+          "type": "string"
+        },
+        "start": {
+          "deprecated": true,
+          "description": "Older name for `startMinutes`.",
+          "format": "double",
+          "type": "number"
+        },
+        "startMinutes": {
+          "description": "Interval start, minutes after the scenario epoch; default 0.",
+          "format": "double",
+          "type": "number"
+        },
+        "step": {
+          "deprecated": true,
+          "description": "Older name for `stepSeconds`.",
+          "format": "double",
+          "type": "number"
+        },
+        "stepSeconds": {
+          "description": "Sampling step, seconds; default the scenario's access step.",
+          "format": "double",
+          "type": "number"
+        },
+        "stop": {
+          "deprecated": true,
+          "description": "Older name for `stopMinutes`.",
+          "format": "double",
+          "type": "number"
+        },
+        "stopMinutes": {
+          "description": "Interval stop, minutes after the scenario epoch; default the scenario stop.",
+          "format": "double",
+          "type": "number"
+        },
+        "to": {
+          "description": "Target object name.",
+          "type": "string"
+        },
+        "tolerance": {
+          "deprecated": true,
+          "description": "Older name for `toleranceSeconds`.",
+          "format": "double",
+          "type": "number"
+        },
+        "toleranceSeconds": {
+          "description": "Event time tolerance, seconds; default the scenario's access tolerance.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "report.generate",
@@ -410,7 +717,73 @@
       "Target",
       "Sensor"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "kind"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Generate an orbit, access or object report as text or CSV, optionally written to a file.",
+      "properties": {
+        "constraints": {
+          "description": "Access constraints, as for access.compute.",
+          "items": true,
+          "type": "array"
+        },
+        "format": {
+          "description": "Output format: txt (default) or csv.",
+          "type": "string"
+        },
+        "from": {
+          "description": "Access source object (kind access without windows).",
+          "type": "string"
+        },
+        "fromMinutes": {
+          "description": "Report start, minutes after the scenario epoch; default 0.",
+          "format": "double",
+          "type": "number"
+        },
+        "kind": {
+          "description": "Report kind: orbit, access or object.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File to write; when given, the report is written there.",
+          "type": "string"
+        },
+        "stepSeconds": {
+          "description": "Access sampling step, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "target": {
+          "description": "Object the report is about.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Access target object (kind access without windows).",
+          "type": "string"
+        },
+        "toMinutes": {
+          "description": "Report stop, minutes after the scenario epoch; default the scenario stop.",
+          "format": "double",
+          "type": "number"
+        },
+        "toleranceSeconds": {
+          "description": "Access event time tolerance, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "windows": {
+          "description": "Precomputed access windows ({startMinutes, endMinutes}); when given, access is not recomputed.",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "report.chart",
@@ -447,7 +820,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "kernel.constants",
@@ -480,7 +858,36 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "target",
+      "et"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Query an SPK state at an ephemeris time.",
+      "properties": {
+        "center": {
+          "description": "NAIF id of the center body; default 0 (solar system barycenter).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "et": {
+          "description": "Ephemeris time, TDB seconds past J2000.",
+          "format": "double",
+          "type": "number"
+        },
+        "target": {
+          "description": "NAIF id of the target body.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "target",
+        "et"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "kernel.bodies",
@@ -524,7 +931,23 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "path"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Mount a folder of standards read-only.",
+      "properties": {
+        "path": {
+          "description": "Folder to mount.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "standards.status",
@@ -535,7 +958,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "standards.search",
@@ -546,7 +974,29 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "query"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Search the mounted standards library.",
+      "properties": {
+        "limit": {
+          "description": "Maximum hits, 1 to 100; default 8.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Search text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "standards.get",
@@ -557,7 +1007,28 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Read one document of the mounted standards library by path or SHA-256 (path wins).",
+      "properties": {
+        "page": {
+          "description": "Page number to return.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Document path inside the library.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Document SHA-256, used when path is absent.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
   },
   {
     "id": "ai.status",
@@ -568,7 +1039,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "ai.ask",
@@ -579,7 +1055,27 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "question"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Ask the configured AI provider a question; nothing is sent without consent.",
+      "properties": {
+        "consent": {
+          "description": "Must be true: explicit consent to send the question out.",
+          "type": "boolean"
+        },
+        "question": {
+          "description": "The question.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "knowledge.status",
@@ -590,7 +1086,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "knowledge.list",
@@ -601,7 +1102,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "knowledge.search",
@@ -612,7 +1118,29 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "query"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Search commands, objects, skills, formulas and documents in the knowledge pack.",
+      "properties": {
+        "limit": {
+          "description": "Maximum hits, 0 to 50; default 20.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Search text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "knowledge.skill",
@@ -623,7 +1151,23 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [
+      "id"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Read one object skill by object type or skill id.",
+      "properties": {
+        "id": {
+          "description": "Object type or skill id, for example Satellite.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
   },
   {
     "id": "knowledge.system",
@@ -634,7 +1178,12 @@
     "appliesTo": [
       "Scenario"
     ],
-    "requiredParams": []
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
   },
   {
     "id": "units.set",

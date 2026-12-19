@@ -190,6 +190,9 @@ pub struct CommandInfo {
     pub effect: String,
     pub applies_to: Vec<String>,
     pub required_params: Vec<String>,
+    /// JSON Schema of the command's declared parameters; absent while it is not described.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param_schema: Option<serde_json::Value>,
 }
 
 impl CommandInfo {
@@ -204,6 +207,7 @@ impl CommandInfo {
             effect: "read_only".to_string(),
             applies_to: Vec::new(),
             required_params: Vec::new(),
+            param_schema: None,
         };
         stkcraft_trace::function_result(
             "knowledge::CommandInfo::new",
@@ -251,6 +255,31 @@ impl CommandInfo {
         S: Into<String>,
     {
         self.required_params = params.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Attach the declared parameter schema; the required parameters become the schema's
+    /// `required` keys. DEBUG contract `knowledge::CommandInfo::with_param_schema`: the schema's
+    /// property count in; the required-key count out, or `not_an_object` when the schema is not an
+    /// object schema (then nothing is attached).
+    pub fn with_param_schema(mut self, schema: serde_json::Value) -> Self {
+        let properties = schema.get("properties").and_then(serde_json::Value::as_object).map_or(0, serde_json::Map::len);
+        let attached = schema.is_object();
+        if attached {
+            self.required_params = schema
+                .get("required")
+                .and_then(serde_json::Value::as_array)
+                .map(|keys| keys.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            self.param_schema = Some(schema);
+        }
+        stkcraft_trace::function_result("knowledge::CommandInfo::with_param_schema", || {
+            if attached {
+                stkcraft_trace::json!({"input": {"properties": properties}, "output": {"required": self.required_params.len()}})
+            } else {
+                stkcraft_trace::json!({"input": {"properties": properties}, "error_class": "not_an_object"})
+            }
+        });
         self
     }
 }

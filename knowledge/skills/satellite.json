@@ -54,7 +54,10 @@
       "label": "Create Satellite",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "name",
+        "body"
+      ]
     },
     {
       "id": "object.rename",
@@ -103,7 +106,9 @@
       "label": "Generate Report",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "kind"
+      ]
     },
     {
       "id": "report.chart",
@@ -153,5 +158,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "3b1478f2356c"
+  "contentHash": "1e2144f9163d"
 }

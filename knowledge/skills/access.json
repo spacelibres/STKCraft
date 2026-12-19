@@ -74,14 +74,19 @@
       "label": "Compute Access",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "from",
+        "to"
+      ]
     },
     {
       "id": "report.generate",
       "label": "Generate Report",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "kind"
+      ]
     },
     {
       "id": "report.chart",
@@ -121,5 +126,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "680834c4ade6"
+  "contentHash": "8d165a218d62"
 }

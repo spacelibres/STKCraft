@@ -247,7 +247,10 @@
       "label": "SPK State",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "target",
+        "et"
+      ]
     },
     {
       "id": "kernel.bodies",
@@ -275,7 +278,9 @@
       "label": "Mount Standards Library",
       "readOnly": false,
       "effect": "mutating",
-      "requiredParams": []
+      "requiredParams": [
+        "path"
+      ]
     },
     {
       "id": "standards.status",
@@ -289,7 +294,9 @@
       "label": "Search Standards",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "query"
+      ]
     },
     {
       "id": "standards.get",
@@ -310,7 +317,9 @@
       "label": "Ask AI",
       "readOnly": false,
       "effect": "external",
-      "requiredParams": []
+      "requiredParams": [
+        "question"
+      ]
     },
     {
       "id": "knowledge.status",
@@ -331,14 +340,18 @@
       "label": "Search Knowledge",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "query"
+      ]
     },
     {
       "id": "knowledge.skill",
       "label": "Knowledge Skill",
       "readOnly": true,
       "effect": "read_only",
-      "requiredParams": []
+      "requiredParams": [
+        "id"
+      ]
     },
     {
       "id": "knowledge.system",
@@ -413,5 +426,5 @@
       "path": "docs/target-app-parity.md"
     }
   ],
-  "contentHash": "a79933e7f1e5"
+  "contentHash": "b0e37c563e20"
 }
