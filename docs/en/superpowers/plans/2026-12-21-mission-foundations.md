@@ -2115,3 +2115,10 @@ The project format is unchanged. Recompute historical deep-space states and depe
 
 - Keep model pins and host-only provisioning separate from persisted data. Check invalid paths and altered catalog selections before reading the kernel pair. Exercise the snapshot and DEBUG contracts with `cargo test -p stkcraft-engine --lib managed::tests::project_base -- --include-ignored`.
 - Reuse the P1b files and tolerances. Run `cargo test -p stkcraft-ephem --lib de440s_matches_published_earth_barycentric_components -- --ignored --nocapture` and `cargo test -p stkcraft-cli --test managed_naif -- --include-ignored --nocapture`. Independent reference values come solely from the pinned original testpo.440. Ephemeris, detached project and CLI/MCP comparisons to 11 position and 15 velocity components from JPL testpo.440 gave maxima of 1.4901161193847656e-8 km and 7.105427357601002e-15 km per TDB second.
+
+### P2dp · F2 and S1 covariance elimination
+
+2026-12-28 · 0.1.116 assembly branch
+
+- Pin [STKCraft-MathLib4 0.1.1](https://github.com/spacelibres/STKCraft-MathLib4/tree/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384). Verify the signed integer recurrence including singular blocks against real quadratic form nonnegativity. Keep all implementation obligations visible.
+- `cargo xtask lean --export-bundle <file>` · SHA-256 `96070fe37f9f1467240c40e6a509133aea3de480cf7071017180c6278bcf2c7b` · `cargo xtask mathlib --check-bundle <file> <sha256>` · `cargo test -p stkcraft-mcp --lib read_only_module_discovery_matches_engine_and_skill`

@@ -1345,7 +1345,10 @@ fn knowledge_status_reports_bindings_without_claiming_authorization_or_liveness(
     let query = &modules["safety"]["covarianceCheck"]["formula"];
     let record = engine.execute("knowledge.search", &json!({"query":query})).unwrap();
     let evidence = &record["formula"]["evidence"];
-    assert_eq!(evidence["scopedProof"]["theorem"], "Stkcraft.covariance_pivot");
+    assert_eq!(evidence["scopedProof"]["theorem"], "Stkcraft.covariance_elimination");
+    let statement = evidence["scopedProof"]["statement"].as_str().unwrap();
+    assert!(statement.contains("Fin n → Fin n → ℤ") && statement.contains("↔ covarianceChecks n a"));
+    assert!(evidence["scopedProof"]["remaining"].as_str().unwrap().contains("statistical calibration"));
     assert_eq!(evidence["algorithmStatus"], "unproved");
     assert_eq!(evidence["rustCorrespondence"], "unverified");
     assert_eq!(evidence["regression"], "covariance_matches_principal_minors");

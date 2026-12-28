@@ -265,7 +265,7 @@ verification method. That is not "no source"; see [Provenance rules](#provenance
 
 | id | name | source | used_by | status | proof |
 |---|---|---|---|---|---|
-| stats.covariance.psd | Exact positive semidefiniteness of a state covariance | Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664 | crate:stkcraft-engine | public | scoped: Stkcraft.covariance_pivot / algorithm: unproved |
+| stats.covariance.psd | Exact positive semidefiniteness of a state covariance | Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664 | crate:stkcraft-engine | public | scoped: Stkcraft.covariance_elimination / algorithm: unproved |
 | stats.mean.sample | Sample arithmetic mean | Standard definition of the arithmetic mean; validation by hand-computed unit vectors | crate:stkcraft-report | public | scoped: Stkcraft.mean_unique / algorithm: unproved |
 
 <!-- generated:mathlib-catalog:end -->

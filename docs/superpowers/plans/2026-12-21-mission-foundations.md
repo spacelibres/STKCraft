@@ -2115,3 +2115,10 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 
 - 各端复用固定模型摘要，宿主选择不写入工程。在内核读取前拒绝越界路径和被替换的目录项。执行 `cargo test -p stkcraft-engine --lib managed::tests::project_base -- --include-ignored` 检查工程原文和 DEBUG 记录。
 - 沿用 P1b 的外部文件与容差。执行 `cargo test -p stkcraft-ephem --lib de440s_matches_published_earth_barycentric_components -- --ignored --nocapture` 和 `cargo test -p stkcraft-cli --test managed_naif -- --include-ignored --nocapture`。独立期望值仅来自固定摘要的原始 testpo.440。星历库、新装载入口及 CLI/MCP 对照 JPL testpo.440 的 11 个位置分量与 15 个速度分量，最大差为 1.4901161193847656e-8 km 与 7.105427357601002e-15 km/TDB 秒。
+
+### P2dp · F2 与 S1 协方差消元
+
+2026-12-28 · 0.1.116 总装分支
+
+- 固定 [STKCraft-MathLib4 0.1.1](https://github.com/spacelibres/STKCraft-MathLib4/tree/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384)。按实二次型非负判据核验有符号整数递归，包括奇异块。保留所有执行层的未证明项。
+- `cargo xtask lean --export-bundle <file>` · SHA-256 `96070fe37f9f1467240c40e6a509133aea3de480cf7071017180c6278bcf2c7b` · `cargo xtask mathlib --check-bundle <file> <sha256>` · `cargo test -p stkcraft-mcp --lib read_only_module_discovery_matches_engine_and_skill`

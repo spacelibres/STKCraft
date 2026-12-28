@@ -31,10 +31,10 @@ pub mod geometry {
 
 /// The verifier checks these host pins before using upstream evidence.
 pub mod formal {
-    pub const VERSION: &str = "0.1.0";
+    pub const VERSION: &str = "0.1.1";
     pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
-    pub const REVISION: &str = "cf841edb12702c8d241a9db3d9aba8d2e0538102";
-    pub const BUNDLE_SHA256: &str = "0f8676560e56509fe2c27192c164180d52b19ecf91fe0420b7822e1d0aeb359d";
+    pub const REVISION: &str = "e1a4b584b1a3bfc5e78fefa74dfecea1112cb384";
+    pub const BUNDLE_SHA256: &str = "96070fe37f9f1467240c40e6a509133aea3de480cf7071017180c6278bcf2c7b";
 }
 
 pub const ATTITUDE_FORMULA: &str = "frames.rotation.quaternion";
@@ -61,7 +61,7 @@ pub mod releases {
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
         ("geometry", "STKCraft-Geocalc", "c6502d16e0d5eaa884e9759b523ff84459815b276a7ba399b5cd762f44fd421b"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
-        ("formal", "STKCraft-MathLib4", "1a3ca907819485c8d5c2c57cc4aadd0e215d59b38bb58ed5256ccd460f566371"),
+        ("formal", "STKCraft-MathLib4", "1a07a0de0d2e3450a38acf9fdc94c9c4d79724c239fe7044c0c4fc5bb12ba1a8"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
@@ -79,7 +79,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2do",
+        "planRevision":"P2dp",
         "updated":"2026-12-28"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));

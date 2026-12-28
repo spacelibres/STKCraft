@@ -1,4 +1,4 @@
-> **Last reviewed:** 2026-12-27 · **Last updated:** 2026-12-27 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-12-28 · **Last updated:** 2026-12-28 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # Formal methods: Lean 4 + mathlib4 (Formal Methods)
 
@@ -9,13 +9,13 @@ STKCraft's mathematics has two layers: **runtime numerical implementations** (pu
 The project requires mathematical justification and explicit proof obligations for every scientific algorithm. **The registry covers 48 scoped propositions and six individual Kepler outputs. Zero complete Rust algorithms have a refinement proof.** The denominator for project-wide coverage is unknown. Passing a build, finding an article, or observing agreement with an example cannot authorize a stronger claim.
 
 1. Register a stable formula ID and a real Rust entry point. Specify the published model, units, frames, time scale, coefficient normalization, assumptions, failures and use sites. Resolve references at the call site before claiming that a command uses a particular implementation.
-2. State the precise mathematical proposition in [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/cf841edb12702c8d241a9db3d9aba8d2e0538102/formal/Stkcraft/Scientific.lean) with its formula ID, scope and outstanding obligations. `Basic.lean` supplies shared definitions. A proof over the reals only applies under its hypotheses. Each theorem has one registry owner.
+2. State the precise mathematical proposition in [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384/formal/Stkcraft/Scientific.lean) with its formula ID, scope and outstanding obligations. `Basic.lean` supplies shared definitions. A proof over the reals only applies under its hypotheses. Each theorem has one registry owner.
 3. Establish correspondence to the executable path, including finite precision, exceptional inputs, convergence, conditioning and tolerances. Keep input provenance, observational uncertainty, independent checks and reproducible reference comparisons separate. Do not manufacture an error bound from a test category.
 4. `FormulaSpec.lean` identifies a scoped theorem. `proofStatus` covers the complete algorithm. The registry rejects `proved` until an executable proof format and verifier exist. The current gate neither generates such certificates nor disables existing exploratory calculations. A verified-only consumer must refuse unresolved paths.
 
 ## Reproduction and trust boundary
 
-Lean 4.7.0 (commit prefix `6fce8f7d5cd1`) uses the mathlib4 revision `a45ae63747140c1b2cbad9d46f518015c047047a` in [lake-manifest.json](https://github.com/spacelibres/STKCraft-MathLib4/blob/cf841edb12702c8d241a9db3d9aba8d2e0538102/formal/lake-manifest.json). Lean and mathlib4 are Apache-2.0 development inputs. No proof executable or Lean library ships inside the product. See the [build instructions](../../formal/README.md).
+Lean 4.7.0 (commit prefix `6fce8f7d5cd1`) uses the mathlib4 revision `a45ae63747140c1b2cbad9d46f518015c047047a` in [lake-manifest.json](https://github.com/spacelibres/STKCraft-MathLib4/blob/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384/formal/lake-manifest.json). Lean and mathlib4 are Apache-2.0 development inputs. No proof executable or Lean library ships inside the product. See the [build instructions](../../formal/README.md).
 
 - `cargo xtask lean` checks the compiler and each pinned Git checkout, rebuilds the local modules with warnings as errors, then imports the package root and checks each declaration with `#print axioms`. It accepts only `propext`, `Classical.choice` and `Quot.sound`. The prepared dependency cache and compiler are trusted inputs. This check does not rebuild the upstream library from scratch.
 - `cargo xtask lean --write-evidence` repeats the verification before replacing `crates/mathlib/proof-evidence.json`. Review its diff. The SHA-256 binding covers LF-normalized proof sources, toolchain and Lake inputs, the formula builder, evidence definitions and test criteria, each domain source file, serialized specification without its generated Lean reference and the audited axiom list. It does not cover transitive runtime callers or certify the correspondence of the statement to Rust.
@@ -25,7 +25,7 @@ Lean 4.7.0 (commit prefix `6fce8f7d5cd1`) uses the mathlib4 revision `a45ae63747
 
 The math library checks a symmetric block quadratic form in `stats.covariance.psd` using [Boyd and Vandenberghe, Appendix A.5.5](https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664). Write $p$ for the pivot, $b$ for the residual column and $C$ for the trailing block. For a positive pivot, test $pC-bb^T$ for positive semidefiniteness. A zero pivot requires $b=0$ and a test of $C$. A negative pivot fails immediately.
 
-`Stkcraft.covariance_pivot` proves the equivalence for one step under positive scaling. Rust scales the inputs by a common power of two and uses integers to avoid floating-point overflow, underflow and cancellation. The proof leaves binary decoding, indexing, integer library implementation and composition across all elimination steps open. The evidence digest binds the versions and checksums of the integer dependencies. Passing cannot establish statistical calibration.
+`Stkcraft.covariance_elimination` proves by induction on the order of a symmetric integer matrix that the division-free recursion accepts exactly when the positively scaled real quadratic form is nonnegative for every real vector. The proof uses `Stkcraft.covariance_pivot` at each step, including zero pivots and singular blocks. The empty matrix terminates the recursion. Order six covers the mathematical model used for state covariances. Rust scales the input by a common power of two. Its binary64 decoding, choice of scale, array indexing, in-place updates and integer library implementation remain unproved. This test cannot establish statistical calibration.
 
 ## Remaining inventory
 
@@ -138,7 +138,7 @@ The Rust solver retains a signed principal angle, uses Newton steps strictly ins
 
 ## Proof for one output
 
-[Kepler.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/cf841edb12702c8d241a9db3d9aba8d2e0538102/formal/Stkcraft/Kepler.lean) checks the two-body equation at the epoch of [Vallado et al., AIAA 2006-6753 Rev 3, p. 32, case 00005](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev3.pdf#page=32). After parsing the published elements, Rust supplies the following IEEE 754 binary64 values for eccentricity, mean anomaly and the computed eccentric anomaly. Both angles use radians.
+[Kepler.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384/formal/Stkcraft/Kepler.lean) checks the two-body equation at the epoch of [Vallado et al., AIAA 2006-6753 Rev 3, p. 32, case 00005](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev3.pdf#page=32). After parsing the published elements, Rust supplies the following IEEE 754 binary64 values for eccentricity, mean anomaly and the computed eccentric anomaly. Both angles use radians.
 
 | Quantity | Hexadecimal bits | Exact rational |
 |---|---|---|
@@ -152,7 +152,7 @@ Lean applies `Real.sin_bound` to sin(x / 3¹¹) and checks eleven triple-angle s
 
 ## Signed output checks
 
-[KeplerInterval.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/cf841edb12702c8d241a9db3d9aba8d2e0538102/formal/Stkcraft/KeplerInterval.lean) checks the five additional binary64 triples for case 00005 at −40, −15, +15, +40 and +59 minutes relative to its epoch. These are derived TwoBody inputs, not published SGP4 outputs. Each exact triple has an absolute eccentric anomaly bound of 10⁻¹⁵ rad. The engine replay test checks the actual signed solver trace against each record. TLE epoch DDD.dddddddd retains the original digits. Each fractional tick is 864,000 ns. An edited epoch field takes precedence over stale source text.
+[KeplerInterval.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384/formal/Stkcraft/KeplerInterval.lean) checks the five additional binary64 triples for case 00005 at −40, −15, +15, +40 and +59 minutes relative to its epoch. These are derived TwoBody inputs, not published SGP4 outputs. Each exact triple has an absolute eccentric anomaly bound of 10⁻¹⁵ rad. The engine replay test checks the actual signed solver trace against each record. TLE epoch DDD.dddddddd retains the original digits. Each fractional tick is 864,000 ns. An edited epoch field takes precedence over stale source text.
 
 The Rust development tool selects a common denominator of 2ᵖ × 3ⁿ to represent the binary64 magnitudes exactly. It rounds the lower sine endpoint down and the upper endpoint up. Lean checks the initial small-angle enclosure, every triple-angle transition, the final residual inequalities and reflection for negative angles. Kepler certificates are still generated offline. The verifier and the runtime covariance check share num-bigint and its dependency num-integer under MIT OR Apache-2.0. Rust decoding, the compiler, upstream caches, original data and the model remain separate trust boundaries.
 
@@ -177,6 +177,7 @@ Use `stkcraft_mathlib::evidence::records()` with `formulas::registry()`, or read
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-28 | minor | P2dp Check the full integer covariance recursion. |
 | 2026-12-23 | minor | P2bp Document difference, XOR and handoff claims. |
 | 2026-12-23 | minor | P2bm Bind archived groups to explicit offline checks. |
 | 2026-12-23 | minor | P2bl Document gap grouping proofs and knowledge lookup. |
