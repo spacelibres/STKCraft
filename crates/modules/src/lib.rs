@@ -15,6 +15,7 @@ use stkcraft_trace::function_result;
 pub mod time {
     pub mod bulletin;
     pub mod julian;
+    pub mod tle;
     /// Host limit on the final DELTET/DELTA_AT table, including appended rows.
     pub const MAX_LSK_TRANSITIONS: usize = 128;
     pub use upstream_time::calendar::{checked_jdn_to_calendar, gregorian_to_jdn};
@@ -83,7 +84,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2dy",
+        "planRevision":"P2dz",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -110,6 +111,7 @@ pub fn catalog() -> Value {
                      "SclkKernel.ticks_to_et","SclkKernel.et_to_ticks"],
             "julian":time::julian::contract(),
             "bulletinA":time::bulletin::contract(),
+            "tleEpoch":time::tle::contract(),
             "spacecraftClock":{"entry":"stkcraft_ephem::spice::Type1Clock","type":1,"ticks":"continuous encoded",
                 "parallel":["TDB","TDT"],"tdtModel":"UNITIM","et":"TDB seconds past J2000",
                 "identity":["spacecraftId","sclkSha256"],"tdtRequires":"lskSha256","certified":false,

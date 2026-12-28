@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.122] - 2026-12-29
+
+### Changes
+
+- P2dz · 2026-12-29 · T2 / H4. The time adapter decodes TLE epochs and recovers decimal ticks. Propagation no longer reads raw lines. MCP and Skill share the contract.
+
+### Migration
+
+- P2dz · Both import modes check epoch columns and retain legal space padding. Day 000 maps to the previous December 31. Correct signed fields, exponents and incomplete fractions before replay. Project format unchanged.
+
+### Validation
+
+- P2dz · Reproduced acceptance of signed years and rejection of day 000 on the previous build. An external Rust consumer checked 329,625 valid labels and 560,358 adjacent edits. The 666 Vallado states, lunisolar replay and Lean 4.7.0 axiom audit for `Stkcraft.module_tle_epoch` passed.
+
+### Limitations
+
+- P2dz · Two-digit years span 1957–2056. No pre-1972 TAI conversion. The integer proof excludes floating point, calendars, Rust and full SGP4. STK parity unmeasured.
+
 ## [0.1.121] - 2026-12-29
 
 ### Changes

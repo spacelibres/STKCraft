@@ -50,6 +50,8 @@ description: Analyze STKCraft mission projects through its local MCP server or R
 
 ## Check module boundaries
 
+Check `knowledge.status` → `modules.time.tleEpoch` before TLE import. Keep line 1 columns 19–32 intact, including legal leading spaces. Interpret YY in 1957–2056 and day 000 as the preceding December 31. The eight fractional digits resolve 864,000 ns per tick on a nominal day and cannot encode 23:59:60. Use the shared mission conversion for TAI from 1972 onward. Earlier labels support relative propagation only. `Stkcraft.module_tle_epoch` covers the year window and integer ticks. It does not verify parsing, floating point, Rust or SGP4.
+
 Read `knowledge.status` → `modules.time.bulletinA` for the daily Earth orientation policy. Check the original file SHA-256. Use `DailyUt1::window` for UT1 only and `Finals2000A::sample` for combined Earth rotation. At UTC midnight check that row alone. Otherwise check both adjacent rows for each of `polarPredicted` and `ut1Predicted`. Keep `allowPredicted` off without explicit permission. Never fill gaps or extrapolate. `Stkcraft.module_eop_support` covers flags and permission, while `Stkcraft.module_dut1` covers the real offset identity. Neither establishes data accuracy or Rust correspondence.
 
 Read `knowledge.status` → `modules.time.julian` before displaying UTC JD or MJD. Look up its three formula IDs with `knowledge.search`. Nine decimal places round to the nearest 86,400 ns, ties to even. A leap-second label requires ISO UTC. Keep exact TAI nanoseconds for replay, since a rounded label can carry to the next day. `Stkcraft.module_julian` covers integer rounding, carry and the offset only. Calendar conversion and Rust correspondence remain unproved.

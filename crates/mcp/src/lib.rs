@@ -889,6 +889,17 @@ mod tests {
         assert_eq!(bulletin["wholeAlgorithmProof"], false);
         assert!(WORKFLOW_SKILL.contains("modules.time.bulletinA"));
         assert!(WORKFLOW_SKILL.contains("Stkcraft.module_eop_support"));
+        let epoch = &routes["time"]["tleEpoch"];
+        assert_eq!(epoch["columns"], serde_json::json!([19, 32]));
+        assert_eq!(epoch["yearWindow"], serde_json::json!([1957, 2056]));
+        assert_eq!(epoch["dayZero"], "previous December 31");
+        assert_eq!(epoch["nsPerTick"], 864_000);
+        assert_eq!(epoch["ticksPerDay"], 100_000_000);
+        assert_eq!(epoch["taiFromYear"], 1972);
+        assert_eq!(epoch["theorem"], "Stkcraft.module_tle_epoch");
+        assert_eq!(epoch["wholeAlgorithmProof"], false);
+        assert!(WORKFLOW_SKILL.contains("modules.time.tleEpoch"));
+        assert!(WORKFLOW_SKILL.contains("Stkcraft.module_tle_epoch"));
         let clock = &response["result"]["structuredContent"]["modules"]["time"]["spacecraftClock"];
         assert_eq!(clock["tdtRequires"], "lskSha256");
         assert_eq!(clock["evidence"], serde_json::json!({"server":"stkcraft-time","tool":"scientific_evidence","arguments":{"algorithm":"sclk"}}));

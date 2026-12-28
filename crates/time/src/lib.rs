@@ -15,7 +15,7 @@ mod spice_model;
 mod ut1;
 pub use epoch::{ClockReading, ClockScale, Epoch, EpochParts, ModelUtc, TimeSpan};
 pub use lsk::LskLeap;
-pub use provider::{EtEvaluation, julian};
+pub use provider::{EtEvaluation, julian, tle};
 pub use spice_model::SpiceTimeModel;
 pub use ut1::{DailyUt1, DailyUt1Sample, MAX_DUT1_SECONDS, MAX_FINALS_BYTES, MAX_UT1_DAYS, Ut1Support, Ut1Window};
 
@@ -155,6 +155,33 @@ pub fn epoch_from_utc_ordinal(year: i32, day: f64) -> Result<Epoch, TimeError> {
         json!({
             "input":{"year_utc":year,"ordinal_day_utc":day,"source":"Gregorian"},
             "output":{"tai_ns":result.as_ref().ok().map(|e| e.tai_nanoseconds().to_string())},"error":result.is_err()
+        })
+    });
+    result
+}
+
+/// Resolve a normalized TLE epoch without depending on the original lines.
+/// The TLE grid is much coarser than a binary64 ulp throughout [1, 367).
+/// Only recover integer ticks if converting back gives the identical day.
+/// Preserve the general ordinal conversion for off-grid edits to public fields.
+pub fn epoch_from_tle(year: i32, day: f64) -> Result<Epoch, TimeError> {
+    let scale = f64::from(tle::TICKS_PER_DAY);
+    let fraction = if (1.0..367.0).contains(&day) {
+        let tick = (day * scale).round();
+        (tick / scale == day).then(|| (tick as u64 % u64::from(tle::TICKS_PER_DAY)) as u32)
+    } else {
+        None
+    };
+    let result = if let Some(ticks) = fraction {
+        epoch_from_utc_ordinal(year, day.floor())
+            .and_then(|midnight| midnight.checked_add(TimeSpan::from_nanoseconds(i128::from(ticks) * tle::NS_PER_TICK)))
+    } else {
+        epoch_from_utc_ordinal(year, day)
+    };
+    function_result("time::epoch_from_tle", || {
+        json!({
+            "input":{"source":"TLE","year_utc":year,"ordinal_day_utc":day,"fraction_ticks":fraction,"ns_per_tick":tle::NS_PER_TICK},
+            "output":{"tai_ns":result.as_ref().ok().map(|t|t.tai_nanoseconds().to_string())},"error":result.is_err()
         })
     });
     result

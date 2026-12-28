@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-29 · P2dy
+Updated 2026-12-29 · P2dz
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,12 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2dz · T2 / H4 TLE epochs
+
+1. The host time adapter owns [CelesTrak fields 1.7 and 1.8](https://celestrak.org/columns/v04n03/). Decode columns 19–32 once, before checking a strict checksum against the original bytes. Keep left space padding on integer fields. Reject signs, exponents, invalid ordinals and incomplete fractions in both import modes. Years span 1957–2056 before normalizing day 000 to the previous December 31.
+2. `stkcraft_time::epoch_from_tle` uses the existing mission UTC midnight and leap policy from 1972. Each of the 100,000,000 ticks in a nominal day spans 864,000 ns. The field cannot encode a leap second. Recover a tick only when the normalized day round-trips exactly. Preserve general ordinal conversion for finer edits. Relative propagation can use earlier labels without inventing a UTC offset.
+3. MCP and Skill expose `modules.time.tleEpoch`. `Stkcraft.module_tle_epoch` covers the year window and integer tick arithmetic. Parsing, calendar validation, floating point, Rust correspondence and SGP4 remain outside the theorem. The independent replay procedure is in [the implementation plan](superpowers/plans/2026-12-21-mission-foundations.md).
 
 ### P2dy · T2 / H4 Bulletin A support and forecast use
 
@@ -325,7 +331,7 @@ H4 requires H3's independent Cargo replay. Each prerequisite must precede its co
 | G1 | geometry | H1 | Replace spherical conversions in camera and non-Earth sensor paths. Check poles, zero and invalid inputs | Linked |
 | F1 | formal | T1 | Audit integral origin shift, fractional remainder, round trip and range in Lean | Stkcraft.module_epoch checked |
 | H3 | host | T1, G1 | External Cargo consumer checks state, time and direction with pinned LSK and DE440s | Replayed |
-| T2 | time | T1, F1 | Migrate equivalent parts of `time/spice_model.rs` and `frames/finals.rs`. Check ET inverse and derivative, missing EOP and predictions. Preserve distinct models | UT1, implicit ET and external LSK dates linked and replayed. See P2ck. P2cy integrates type-1 SCLK. P2dx shares Gregorian day numbers and ordinal validation. P2dy shares Bulletin A UT1 and forecast support |
+| T2 | time | T1, F1 | Migrate equivalent parts of `time/spice_model.rs` and `frames/finals.rs`. Check ET inverse and derivative, missing EOP and predictions. Preserve distinct models | UT1, implicit ET and external LSK dates linked and replayed. See P2ck. P2cy integrates type-1 SCLK. P2dx shares Gregorian day numbers and ordinal validation. P2dy shares Bulletin A UT1 and forecast support. P2dz shares TLE epoch decoding and decimal ticks |
 | G2 | geometry | G1, T2 | Migrate equivalent `ephem/spice.rs` evaluations and frame transforms. Retain file verification, block reads and axes guards. Compare per-type position and velocity | Integrated four SPK types, WGS84, owner-fixed sites and attitude. See P2ce for windows, P2ci for sites and P2co for orientation. P2cz covers binary PCK type 2 |
 | E1 | environment | H2, T1 | Authorized service discovery, validate tools, coefficients, axes, time and model domains. Reject missing inputs | Local atmosphere, two coefficient sets and four maps verified. P2cv checked per-call review. See I1 for online authorization |
 | E2 | environment | E1, G2 | Supply model-specific density samples to `astro/propagator.rs`. Check drag units, relative velocity, missing inputs and replay. Keep the legacy exponential approximation distinct from NRLMSISE | P2cf checked the atmosphere interface. P2cw checked per-stage review and offline replay across local sessions. P2dl checked GFZ observed drivers |

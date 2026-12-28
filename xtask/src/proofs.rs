@@ -898,6 +898,8 @@ mod tests {
         report.push_str("\n'Stkcraft.module_julian' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.module_eop_support' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.module_eop_support' depends on axioms: [propext, Classical.choice, Quot.sound]");
+        assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.module_tle_epoch' depends on axioms: [sorryAx]")).is_err());
+        report.push_str("\n'Stkcraft.module_tle_epoch' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &report).is_err());
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.interval_u128' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.interval_u128' depends on axioms: [propext, Classical.choice, Quot.sound]");

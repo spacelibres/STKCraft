@@ -141,12 +141,8 @@ impl Tle {
             if sat1 != sat2 || sat1.is_empty() {
                 return Err(AstroError::InvalidTle("satellite numbers differ"));
             }
-            let year2 = field(line1, 18, 20)?.trim().parse::<i32>().map_err(|_| AstroError::InvalidTle("epoch year"))?;
-            let epoch_year = if year2 >= 57 { 1900 + year2 } else { 2000 + year2 };
-            let epoch_day = number(line1, 20, 32, "epoch day")?;
-            if stkcraft_time::julian::ordinal(epoch_year, epoch_day).is_none() {
-                return Err(AstroError::InvalidTle("epoch day out of range"));
-            }
+            let (epoch_year, epoch_day) =
+                stkcraft_time::tle::decode(field(line1, 18, 32)?).ok_or(AstroError::InvalidTle("epoch columns 19-32 or ordinal day"))?;
             let inclination_deg = number(line2, 8, 16, "inclination")?;
             if !(0.0..=180.0).contains(&inclination_deg) {
                 return Err(AstroError::InvalidTle("inclination out of range"));
@@ -446,6 +442,58 @@ mod tests {
         for sign in [1., -1.] {
             assert!(propagate(&synchronous(), &Propagator::Sgp4, sign * 720. * 10_001.).is_err());
         }
+    }
+
+    #[test]
+    fn tle_epoch_checks_the_columns_even_when_the_checksum_matches() {
+        let checked = |epoch: &str| {
+            assert_eq!(epoch.len(), 14);
+            let mut one = V1.to_owned();
+            one.replace_range(18..32, epoch);
+            let checksum = tle_checksum(&one).unwrap();
+            one.replace_range(68..69, &checksum.to_string());
+            one
+        };
+        for field in ["-1179.78495062", "+1179.78495062", "00+79.78495062", "001.79000000e2", "00179.7849506 ", "00179.78 95062", "00  1.0000000+"] {
+            let one = checked(field);
+            assert!(matches!(Tle::parse_strict("test", &one, V2), Err(AstroError::InvalidTle(_))), "{field}");
+            assert!(Tle::parse("test", &one, V2).is_err());
+        }
+        for (field, year, day) in [
+            ("56  1.50000000", 2056, 1.5),
+            ("57001.50000000", 1957, 1.5),
+            (" 1 01.50000000", 2001, 1.5),
+            ("17000.99999999", 2016, 366.99999999),
+            ("00000.00000000", 1999, 365.),
+        ] {
+            let t = Tle::parse_strict("test", &checked(field), V2).unwrap();
+            assert_eq!((t.epoch_year, t.epoch_day), (year, day));
+            assert_eq!(t.line1.get(18..32), Some(field));
+        }
+    }
+
+    #[test]
+    fn tle_time_trace_reports_each_boundary_without_the_raw_field() {
+        let rows = test_trace::capture(|| {
+            let mut t = Tle::parse_strict("private", V1, V2).unwrap();
+            assert!(tle_epoch_tai(&t).is_ok());
+            t.epoch_year = 1960;
+            assert!(tle_epoch_tai(&t).is_err());
+            assert!(Tle::parse("private", &V1.replace("00179.78495062", "private-epoch!"), V2).is_err());
+            let _ = stkcraft_time::tle::contract();
+        });
+        for name in ["modules::time::tle::decode", "astro::Tle::parse", "time::epoch_from_tle", "astro::propagator::tle_epoch_tai"] {
+            for error in [true, false] {
+                assert!(rows.iter().any(|v| v["function"] == name && v["error"] == error), "{name} error={error}");
+            }
+        }
+        assert!(
+            rows.iter()
+                .any(|v| v["function"] == "time::epoch_from_tle" && v["input"]["fraction_ticks"] == 78_495_062 && v["output"]["tai_ns"].is_string())
+        );
+        assert!(rows.iter().any(|v| v["function"] == "modules::time::tle::contract" && v["output"]["wholeAlgorithmProof"] == false));
+        let log = stkcraft_trace::json!(rows).to_string();
+        assert!(!log.contains("private") && !log.contains("00179.78495062") && !log.contains(V2));
     }
 
     #[test]
