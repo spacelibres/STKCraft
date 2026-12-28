@@ -222,9 +222,17 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
         assert_eq!(row["deliverable"], json!({"zh":a.exit,"en":b.exit}));
         assert_eq!(row["status"], json!({"zh":a.state,"en":b.state}));
     }
-    let mut crlf = Vec::new();
-    write_plan(&PLAN.replace('\n', "\r\n"), MIRROR, &mut crlf)?;
-    assert_eq!(bytes, crlf);
+    // Git may already have checked out either document with CRLF. Adding
+    // another CR to that input would manufacture a stale header.
+    let zh = PLAN.replace("\r\n", "\n");
+    let en = MIRROR.replace("\r\n", "\n");
+    for primary in [&zh, &zh.replace('\n', "\r\n")] {
+        for mirror in [&en, &en.replace('\n', "\r\n")] {
+            let mut exported = Vec::new();
+            write_plan(primary, mirror, &mut exported)?;
+            assert_eq!(bytes, exported);
+        }
+    }
     Ok(())
 }
 

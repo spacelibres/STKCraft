@@ -8,6 +8,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- Corrected a test that doubled carriage returns after a clean Windows checkout. Compare exported bytes for all four LF and CRLF combinations while retaining genuine revision mismatch rejection. No runtime, data or model change.
 - Export component pins and check both plans against Cargo.lock. Pin STKCraft-MathLib4 0.1.0 by Git revision and digest and remove eight duplicate proof inputs. Cache the locked dependencies before offline use. Lean rechecked 48 scoped propositions and six output certificates. Complete algorithms remain unproved.
 - Protect selected host inputs against hard-link aliases. Trace deep-space intermediates and repeat the 666-state comparison. Keep division guarded at the poles and for zero vectors and refresh Rust evidence digests. No project format change.
 - Shared TLE model identifiers and HPOP settings. The sidebar uses degree 4, RK4 and 10 seconds by default. Readback includes effective defaults. Explicit settings and project encoding are unchanged. Rust emits `twobody` and accepts legacy input aliases. An independent Rust caller checked 60 states against read-only MCP.
