@@ -134,15 +134,16 @@ fn state_source(id: &StateIdentity) -> Result<Value, EngineError> {
             _ => None,
         };
         let drag = matches!(&id.inputs,StateInputs::Tle {propagator:Propagator::Hpop,hpop:Some(options),..} if options.drag)
-            .then_some(HpopConfig::DRAG_FRAME_MODEL);
+            .then_some((HpopConfig::DRAG_FRAME_MODEL, crate::modules::atmosphere::LEGACY_ID));
+        let gravity = harmonic.map(|_| (egm96::MODEL_ID, egm96::SUBSET_SHA256));
         let bytes = if forces.is_some() {
-            let gravity = harmonic.map(|_| (egm96::MODEL_ID, egm96::SUBSET_SHA256));
             serde_json::to_vec(&(&id.inputs, gravity, lunisolar::PINS, drag))
+        } else if let Some(models) = drag {
+            // The orientation and density profile both affect drag, even
+            // when high-degree gravity already requires the same EOP.
+            serde_json::to_vec(&(&id.inputs, gravity, models))
         } else if harmonic.is_some() {
             serde_json::to_vec(&(&id.inputs, egm96::MODEL_ID, egm96::SUBSET_SHA256))
-        } else if let Some(model) = drag {
-            // Degree 0 and 2 previously forced zero EOP even with an attached table.
-            serde_json::to_vec(&(&id.inputs, model))
         } else {
             serde_json::to_vec(&id.inputs)
         }
@@ -216,8 +217,9 @@ fn state_source(id: &StateIdentity) -> Result<Value, EngineError> {
             value["harmonicGravity"] = json!({"id":egm96::MODEL_ID,"degree":degree,"order":degree,
                 "subsetSha256":egm96::SUBSET_SHA256,"frame":"ITRF","algorithmStatus":"unproved"});
         }
-        if let Some(model) = drag {
+        if let Some((model, _)) = drag {
             value["dragFrameModel"] = json!(model);
+            value["dragDensityModel"] = crate::modules::atmosphere::legacy_profile();
         }
         if let Some(options) = forces {
             value["lunisolar"] = json!({"id":lunisolar::ID,"ephemeris":"de440s.bsp","spkSha256":lunisolar::SPK_SHA256,

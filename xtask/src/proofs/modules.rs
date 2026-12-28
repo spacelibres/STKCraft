@@ -1,5 +1,5 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 10] = [
+pub(super) const AUDITS: [(&str, &str); 11] = [
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
     ("Stkcraft.module_dut1", DUT1),
@@ -10,7 +10,25 @@ pub(super) const AUDITS: [(&str, &str); 10] = [
     ("Stkcraft.module_environment", ENVIRONMENT),
     ("Stkcraft.module_harmonic", HARMONIC),
     ("Stkcraft.module_lunisolar", LUNISOLAR),
+    ("Stkcraft.module_gfz", GFZ),
 ];
+
+// UTC bins, disjoint Ap lags, centred calendar window and unit conversions.
+// No claim about the supplied measurements, solar ephemeris or binary64.
+const GFZ: &str = r"
+theorem Stkcraft.module_gfz (s i j : ℤ) (flux a b gha east turn : ℝ)
+    (hs : 0 ≤ s ∧ s < 86400) (hi : 0 ≤ i ∧ i < 8) (ht : 0 < turn) :
+    (0 ≤ s / 10800 ∧ s / 10800 < 8 ∧
+      s / 10800 * 10800 ≤ s ∧ s < (s / 10800 + 1) * 10800) ∧
+    (12 ≤ 3*(4+i) ∧ 3*(4+i) ≤ 33 ∧ 36 ≤ 3*(12+i) ∧ 3*(12+i) ≤ 57) ∧
+    (0 ≤ j ∧ j < 81 ↔ -40 ≤ j-40 ∧ j-40 ≤ 40) ∧
+    flux / 81 * 81 = flux ∧ (a / 8 + b / 8) * 8 = a + b ∧
+    12 + (gha + turn + east) * 24 / turn =
+      12 + (gha + east) * 24 / turn + 24 := by
+  refine ⟨by omega, by omega, by omega, by ring, by ring, ?_⟩
+  field_simp [ne_of_gt ht]
+  ring
+";
 
 // One component of the differential attraction and the inverse-square
 // pressure conversion. No ephemeris, shadow or floating-point claim.

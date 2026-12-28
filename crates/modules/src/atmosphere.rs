@@ -1,6 +1,16 @@
-//! SpaceEnv MCP contract only. Host owns the process, deadlines, input
+//! SpaceEnv MCP contract and offline driver selection. Host owns the process, deadlines, input
 //! provenance, authorization, and request/response correlation. No model,
 //! coefficient table, session state or transport is linked into this crate.
+
+pub mod gfz;
+/// Identifies only the compatibility calculation in astro::drag_teme.
+pub const LEGACY_ID: &str = "hpop.drag.legacy-exponential.spherical.v1";
+
+pub fn legacy_profile() -> Value {
+    let profile = json!({"id":LEGACY_ID,"status":"unverified","height":"spherical","external":false});
+    function_result("modules::atmosphere::legacy_profile", || json!({"input":{},"output":profile,"error":false}));
+    profile
+}
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

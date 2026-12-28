@@ -802,6 +802,13 @@ mod tests {
         assert!(routes["safety"]["referenceVersion"].is_string());
         assert!(WORKFLOW_SKILL.contains("referenceVersion"));
         assert_eq!(routes["identity"], serde_json::json!({"binding":"privateService"}));
+        let weather = &routes["environment"]["drag"]["gfz"];
+        assert_eq!(weather["inputs"], serde_json::json!(["Fobs", "Ap", "ap"]));
+        assert_eq!(weather["centeredDays"], 81);
+        assert_eq!(weather["proof"], "Stkcraft.module_gfz");
+        assert_eq!(weather["certified"], false);
+        assert_eq!(weather["autoDownload"], false);
+        assert!(WORKFLOW_SKILL.contains("Stage::gfz_forcing"));
         let provider = &routes["formal"];
         assert_eq!(provider["version"], "0.1.0");
         assert_eq!(provider["revision"], "cf841edb12702c8d241a9db3d9aba8d2e0538102");

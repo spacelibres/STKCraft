@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use stkcraft_astro::{AstroError, LunisolarSource, State, propagate_hpop_from_sources, tle_epoch_tai};
 use stkcraft_frames::FrameError;
 use stkcraft_math::Vec3;
+pub use stkcraft_modules::atmosphere::gfz::{ApMode, GfzArchive, PinnedJson, WeatherError};
 pub use stkcraft_modules::atmosphere::{Activity, Ap, DensityRequest, Model, SpaceEnv};
 use stkcraft_modules::atmosphere::{Input, VERSION};
 use stkcraft_scenario::{BodyId, ObjectRef, OrbitSource, Propagator, StateIdentity};
@@ -21,6 +22,52 @@ pub struct Stage {
     pub latitude_rad: f64,
     pub longitude_rad: f64,
     pub height_m: f64,
+}
+
+/// Greenwich hour angle of the apparent Sun, west positive [0, 2π).
+/// The approved host supplies this angle at the exact trial epoch and
+/// pins the ephemeris and reduction policy. Mean solar time is unsuitable.
+#[derive(Clone, Copy, Debug)]
+pub struct ApparentSun {
+    pub epoch_tai: Epoch,
+    pub greenwich_hour_angle_rad: f64,
+    pub source_sha256: [u8; 32],
+    pub predicted: bool,
+}
+
+impl Stage {
+    /// USNO, The Equation of Time. Apparent noon has zero local hour
+    /// angle. The atmospheric longitude convention is east positive.
+    /// This prepares a local input only. Per-stage approval is still required.
+    pub fn gfz_forcing(self, archive: &GfzArchive, mode: ApMode, sun: ApparentSun) -> Result<Forcing, WeatherError> {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        let result = (|| {
+            if sun.epoch_tai != self.epoch_tai
+                || !(0.0..TAU).contains(&sun.greenwich_hour_angle_rad)
+                || !(-PI..=PI).contains(&self.longitude_rad)
+                || !(0.0..FRAC_PI_2).contains(&self.latitude_rad.abs())
+            {
+                return Err(WeatherError::SolarTime);
+            }
+            if !(0.0..=stkcraft_modules::atmosphere::NRL_MAX_M).contains(&self.height_m) {
+                return Err(WeatherError::Altitude);
+            }
+            let utc = self.epoch_tai.to_utc().map_err(|_| WeatherError::Time)?;
+            let last = (12. + (sun.greenwich_hour_angle_rad + self.longitude_rad) * 24. / TAU).rem_euclid(24.);
+            let (activity, source_sha256) = archive.activity(utc, mode, last, sun.source_sha256)?;
+            Ok(Forcing { stage: self, drivers: Drivers::Nrlmsise00(activity), source_sha256, predicted: sun.predicted })
+        })();
+        stkcraft_trace::function_result("engine::Stage::gfz_forcing", || {
+            json!({
+                "input":{"tai":self.epoch_tai.parts().ok(),"latitude_rad":self.latitude_rad,"east_longitude_rad":self.longitude_rad,"height_m":self.height_m,
+                    "sun_tai":sun.epoch_tai.parts().ok(),"greenwich_hour_angle_rad":sun.greenwich_hour_angle_rad,"solar_sha256":sun.source_sha256,
+                    "mode":format!("{mode:?}"),"model":stkcraft_modules::atmosphere::gfz::ID},
+                "output":result.as_ref().ok().map(|f|json!({"source_sha256":f.source_sha256,"predicted":f.predicted})),
+                "error":result.as_ref().err().map(|e|format!("{e:?}"))
+            })
+        });
+        result
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

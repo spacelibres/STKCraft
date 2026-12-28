@@ -70,7 +70,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2dk",
+        "planRevision":"P2dl",
         "updated":"2026-12-28"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -178,7 +178,13 @@ pub fn catalog() -> Value {
                     "missing":"unavailable_or_below_resolution","integral":"m^-2 s^-1","differential":"m^-2 s^-1 MeV^-1",
                     "differentialHalfWidthMeV":environment::STENCIL_MEV},
                 "proof":"Stkcraft.module_environment","certified":false},
-            "drag":{"legacy":"legacyExponential","frameModel":HpopConfig::DRAG_FRAME_MODEL,"hostEntry":"Engine::hpop_with_spaceenv","wind":"zero in ITRF",
+            "drag":{"legacy":"legacyExponential","legacyProfile":atmosphere::legacy_profile(),
+                "gfz":{"id":atmosphere::gfz::ID,"source":"https://kp.gfz.de/en/data","inputs":["Fobs","Ap","ap"],
+                    "centeredDays":atmosphere::gfz::CENTERED_DAYS,"flux":"previous UTC day and centered observed F10.7 in sfu",
+                    "magnetic":"definitive daily Ap or daily plus 20 three-hour ap bins",
+                    "solar":"epoch-matched west-positive apparent Sun GHA in radians with source SHA-256",
+                    "hostEntry":"Stage::gfz_forcing","retrospective":true,"autoDownload":false,"proof":"Stkcraft.module_gfz","certified":false},
+                "frameModel":HpopConfig::DRAG_FRAME_MODEL,"hostEntry":"Engine::hpop_with_spaceenv","wind":"zero in ITRF",
                 "velocity":"ITRF km/TAI s","acceleration":"TEME km/TAI s^2","selection":"each integrator stage",
                 "models":[{"tool":atmosphere::NRL_TOOL,"density":atmosphere::NRL_DENSITY,"altitudeM":[0,atmosphere::NRL_MAX_M],
                     "height":"WGS84 geodetic","inputs":"UTC day and seconds, apparent solar hours, observed F10.7 and Ap"},

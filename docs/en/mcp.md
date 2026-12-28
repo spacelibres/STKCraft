@@ -36,6 +36,8 @@ Read `modules.geometry.tlePropagation` in `knowledge.status`. Check model names 
 
 In a read-only session inspect `objects[]` in `object.list` or `propagators[]` in `scenario.info`. Omitted HPOP options yield effective defaults. Other models have a null `hpop` field. Check the integrator, configured step, gravity degree and force switches before comparing states. Ordinary `drag` uses a local approximation. External atmosphere samples require separate authorization.
 
+Check `stateContext.sources[].dragDensityModel`. The legacy profile is `unverified`. Match `knowledge.status.modules.environment.drag.gfz` to `modelPins.gfz`. An authorized Rust host can prepare historical drivers with `Stage::gfz_forcing`. Read-only MCP cannot load drivers, select a service or approve disclosure.
+
 ### SGP4 initialization evidence
 
 Check `modules.geometry.sgp4` in `knowledge.status`. Query a satellite in a read-only project through `object.state`. The command counts `minutes` from the scenario epoch. The Rust propagator counts minutes from the TLE epoch. Align epochs and request `frame: "teme"` for comparison with reference vectors.

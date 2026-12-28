@@ -1,5 +1,5 @@
-//! Owner-run contract test. Only the built-in spacecraft and synthetic
-//! drivers go to an explicitly selected, hash-pinned local stdio process.
+//! Owner-run contract test. Only public orbit fixtures and selected numerical
+//! inputs go to an explicitly selected, hash-pinned local stdio process.
 //! No client, executable or SpaceEnv code is shipped with the application.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -380,4 +380,152 @@ fn registered_products() {
         }
     }
     assert_eq!(engine.scene_revision().unwrap(), rev);
+}
+
+// Historical acceptance, separate from the synthetic model controls above.
+// Test-only USNO approximation for an explicit, epoch-bound solar input.
+// https://aa.usno.navy.mil/faq/sun_approx and /faq/eqtime. No production
+// default and no claim of precision ephemeris or measured density.
+struct Historical<'a> {
+    engine: &'a Engine,
+    archive: &'a GfzArchive,
+    host: Host,
+    mode: ApMode,
+}
+
+impl SpaceEnvHost for Historical<'_> {
+    type Permit = Grant;
+    fn forcing(&mut self, model: Model, stage: Stage) -> Option<Forcing> {
+        use chrono::{TimeZone, Utc};
+        assert_eq!(model, Model::Nrlmsise00);
+        let tai = stage.epoch_tai;
+        let eop = self.engine.scenario.as_ref()?.orientation_at(tai).ok()?;
+        let midnight = Utc.with_ymd_and_hms(2000, 1, 1, 12, 0, 0).single()?;
+        let dt = tai.to_utc().ok()?.signed_duration_since(midnight).num_microseconds()?;
+        let days = (dt as f64 / 1e6 + eop.value.ut1_minus_utc_s) / 86400.;
+        assert!((177.0..180.0).contains(&days));
+        let g = (357.529 + 0.98560028 * days).to_radians();
+        let lambda = (280.459 + 0.98564736 * days + 1.915 * g.sin() + 0.020 * (2. * g).sin()).to_radians();
+        let obliquity = (23.439 - 0.00000036 * days).to_radians();
+        let ra = (obliquity.cos() * lambda.sin()).atan2(lambda.cos());
+        let gast = stkcraft_frames::gast(tai, &eop.value).ok()?;
+        let sun = ApparentSun {
+            epoch_tai: tai,
+            greenwich_hour_angle_rad: (gast - ra).rem_euclid(std::f64::consts::TAU),
+            source_sha256: Sha256::digest(
+                b"USNO sun_approx UT1 + stkcraft GAST v1, finals2000A f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961",
+            )
+            .into(),
+            predicted: false,
+        };
+        stage.gfz_forcing(self.archive, self.mode, sun).ok()
+    }
+    fn authorize(&mut self, review: Review<'_>) -> Option<Grant> {
+        assert!(!review.forcing.predicted);
+        self.host.authorize(review)
+    }
+}
+
+#[test]
+#[ignore = "requires pinned GFZ snapshots, verified local SpaceEnv and IERS A"]
+fn gfz_vanguard_observations_and_authorized_density_replay() {
+    let read = |var: &str, expected: &str| {
+        let mut bytes = Vec::new();
+        std::fs::File::open(std::env::var_os(var).unwrap()).unwrap().take(65537).read_to_end(&mut bytes).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), expected);
+        bytes
+    };
+    let flux = read("STKCRAFT_GFZ_FOBS", "12763678ff88d26aeb02f06bde6167ec5852cb4b6e7d2386ee2dde5fb6b5fb61");
+    let daily = read("STKCRAFT_GFZ_DAILY", "d3d4211ef17177d6a94e354041874d8c7603d0f8a7ea6ae042ee66faa687bd29");
+    let three = read("STKCRAFT_GFZ_THREE", "30c4344caad120b528baad662cc26d3201cdfeb195e2077c13af48c8872fed58");
+    fn pin(bytes: &[u8]) -> PinnedJson<'_> {
+        PinnedJson { bytes, sha256: Sha256::digest(bytes).into() }
+    }
+    let archive = GfzArchive::open(pin(&flux), pin(&daily), Some(pin(&three))).unwrap();
+    let mut engine = Engine::new();
+    engine.execute("scenario.new", &json!({"name":"Vallado"})).unwrap();
+    engine.execute("scenario.set", &json!({"epoch":"2000-06-27T18:50:19.733568Z","startMinutes":0.,"durationMinutes":720})).unwrap();
+    engine
+        .execute(
+            "object.create.satellite",
+            &json!({"name":"Vanguard","body":"earth",
+                "line1":"1 00005U 58002B   00179.78495062  .00000023  00000-0  28098-4 0  4753",
+                "line2":"2 00005  34.2682 348.7242 1859667 331.7664  19.3264 10.82419157413667"
+            }),
+        )
+        .unwrap();
+    engine
+        .execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","drag":true,"gravityDegree":2,"stepSeconds":10.,"integrator":"rk4"}))
+        .unwrap();
+    engine
+        .execute(
+            "eop.load",
+            &json!({"path":std::env::var("STKCRAFT_IERS_A").unwrap(),
+        "sha256":"f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961"}),
+        )
+        .unwrap();
+    let revision = engine.scene_revision().unwrap();
+    let minutes = 10. / 60.;
+    let target = engine.scenario.as_ref().unwrap().state_identity("Vanguard", minutes).unwrap();
+    let scene = engine.scenario.as_ref().unwrap();
+    assert_eq!(scene.epoch, tle_epoch_tai(scene.satellites[0].orbit_source.tle().unwrap()).unwrap());
+    assert!(scene.start <= target.epoch_tai && target.epoch_tai <= scene.stop);
+    // Reference by calendar offsets from 16 May, independent of archive lookup.
+    // Centred days 2..82. At 18 UTC on day 42 the current 3h bin is 342.
+    let series = |bytes: &[u8], field: &str| {
+        serde_json::from_slice::<Value>(bytes).unwrap()[field].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>()
+    };
+    let f = series(&flux, "Fobs");
+    let tenths = f[2..=82].iter().map(|x| (10. * x).round() as i64).sum::<i64>();
+    let a = series(&three, "ap");
+    let day = series(&daily, "Ap")[42];
+    let bins = [day, a[342], a[341], a[340], a[339], a[331..=338].iter().sum::<f64>() / 8., a[323..=330].iter().sum::<f64>() / 8.];
+    let mut runs = Vec::new();
+    for mode in [ApMode::Daily, ApMode::History] {
+        let mut live = Local::open(&[]);
+        let workflow = live.tool(WORKFLOW, &json!({}));
+        let caps = live.tool(CAPABILITIES, &json!({}));
+        let service = SpaceEnv::discover(Model::Nrlmsise00, live.pin, &workflow, &caps).unwrap();
+        let trial = Experiment {
+            revision: &revision,
+            target: &target,
+            minutes,
+            service,
+            max_samples: 4,
+            allow_predicted_drivers: false,
+            replay_sha256: None,
+        };
+        let channel = Rc::new(RefCell::new(Session { live: Some(live), ..Default::default() }));
+        let mut host = Historical { engine: &engine, archive: &archive, host: Host(channel.clone()), mode };
+        let run = engine.hpop_with_spaceenv(trial, &mut host).unwrap();
+        assert_eq!(run.samples, 4);
+        assert!(!run.predicted_drivers && !run.predicted_eop);
+        channel.borrow_mut().live = None;
+        {
+            let session = channel.borrow();
+            assert_eq!(session.recorded.len(), 4);
+            for (args, _) in &session.recorded {
+                assert_eq!(args["daily_f107_sfu"], f[41]);
+                assert!((args["mean81_f107_sfu"].as_f64().unwrap() - tenths as f64 / 810.).abs() < 1e-12);
+                assert_eq!(
+                    args["ap"]["value"],
+                    match mode {
+                        ApMode::Daily => json!(day),
+                        ApMode::History => json!(bins),
+                    }
+                );
+            }
+            let (args, reply) = session.recorded.front().unwrap();
+            eprintln!(
+                "GFZ {mode:?} yesterday {} mean {tenths}/810 sfu, ap {:?}, solar {} h, GTD7D {} kg/m^3",
+                f[41], bins, args["local_apparent_solar_time_hours"], reply["structuredContent"]["effective_density_kg_m3"]
+            );
+        }
+        let replay = Experiment { replay_sha256: Some(run.replay_sha256), ..trial };
+        assert_eq!(run, engine.hpop_with_spaceenv(replay, &mut host).unwrap());
+        assert!(channel.borrow().recorded.is_empty());
+        runs.push(run);
+    }
+    assert_ne!(runs[0].replay_sha256, runs[1].replay_sha256);
+    assert_eq!(engine.scene_revision().as_ref(), Some(&revision));
 }

@@ -36,6 +36,8 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 只读会话用 `object.list` 的 `objects[]` 或 `scenario.info` 的 `propagators[]` 获取有效配置。HPOP 省略选项时返回默认值，其他模型的 `hpop` 字段为空。对照状态前先确认积分器、实际配置步长、重力阶数和各力开关。普通 `drag` 使用本地近似，独立大气取样需另行授权。
 
+检查 `stateContext.sources[].dragDensityModel`。旧剖面为 `unverified`。核对 `knowledge.status.modules.environment.drag.gfz` 和 `modelPins.gfz` 后，获授权的 Rust 宿主可用 `Stage::gfz_forcing` 组装历史驱动。只读 MCP 不能装载驱动、选择本地服务或授权传输。
+
 ### SGP4 初始化证据
 
 先查 `knowledge.status` 返回的 `modules.geometry.sgp4`。在只读工程中用 `object.state` 查询卫星。命令的 `minutes` 从场景历元起算，Rust 传播器的分钟数从 TLE 历元起算。对照参考向量时指定 `frame: "teme"` 并先对齐历元。

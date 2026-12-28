@@ -17,5 +17,7 @@ geometry = ["dep:stkcraft-geocalc"]
 upstream-time = { package = "stkcraft-time", version = "=0.2.10" }
 stkcraft-geocalc = { version = "=0.2.16", optional = true }
 stkcraft-trace.workspace = true
+chrono.workspace = true
+sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true

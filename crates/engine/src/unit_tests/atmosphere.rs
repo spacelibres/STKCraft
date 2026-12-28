@@ -288,3 +288,80 @@ fn missing_lunisolar_kernels_prevent_external_disclosure() {
     assert_eq!(engine.hpop_with_spaceenv(trial(&revision, &target, 0.1), &mut host), Err(Error::Orbit));
     assert!(host.requests.is_empty());
 }
+
+#[test]
+fn plain_drag_identifies_the_unverified_density_for_every_degree() {
+    let (mut engine, name) = sample("rk4");
+    let catalog = crate::modules::catalog();
+    let profile = &catalog["environment"]["drag"]["legacyProfile"];
+    assert_eq!(profile["status"], "unverified");
+    for degree in [0, 2, 4, 8] {
+        engine.execute("propagator.set", &json!({"name":name,"propagator":"hpop","gravityDegree":degree,"drag":true})).unwrap();
+        let state = engine.execute("object.state", &json!({"name":name,"minutes":0.1,"frame":"teme"})).unwrap();
+        let row = &state["stateContext"]["sources"][0];
+        assert_eq!(row["dragDensityModel"], *profile);
+        assert_eq!(row["dragFrameModel"], stkcraft_astro::HpopConfig::DRAG_FRAME_MODEL);
+        let identity = engine.scenario.as_ref().unwrap().state_identity(&name, 0.1).unwrap();
+        use crate::modules::{atmosphere::LEGACY_ID, propagation::egm96};
+        let field = (degree >= 4).then_some((egm96::MODEL_ID, egm96::SUBSET_SHA256));
+        let expected = serde_json::to_vec(&(&identity.inputs, field, (stkcraft_astro::HpopConfig::DRAG_FRAME_MODEL, LEGACY_ID))).unwrap();
+        assert_eq!(row["inputSha256"], format!("{:x}", Sha256::digest(expected)));
+        engine.execute("propagator.set", &json!({"name":name,"propagator":"hpop","gravityDegree":degree,"drag":false})).unwrap();
+        let other = engine.execute("object.state", &json!({"name":name,"minutes":0.1,"frame":"teme"})).unwrap();
+        assert!(other["stateContext"]["sources"][0].get("dragDensityModel").is_none());
+    }
+}
+
+#[test]
+fn gfz_solar_angle_is_stage_scoped_and_greenwich_noon_is_twelve() {
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let tai = stkcraft_time::Epoch::from_iso_utc("2024-01-01T12:00:00Z").unwrap();
+    let day = tai.to_utc().unwrap().date_naive();
+    let stamp = |i| (day + chrono::TimeDelta::days(i)).format("%Y-%m-%dT00:00:00Z").to_string();
+    let meta = json!({"source":"GFZ Potsdam","license":"CC BY 4.0"});
+    let f = json!({"meta":meta,"datetime":(-40..=40).map(stamp).collect::<Vec<_>>(),"Fobs":vec![150;81]}).to_string();
+    let d = json!({"meta":meta,"datetime":[stamp(0)],"Ap":[4],"Apstatus":["def"]}).to_string();
+    fn pin(s: &str) -> PinnedJson<'_> {
+        PinnedJson { bytes: s.as_bytes(), sha256: Sha256::digest(s.as_bytes()).into() }
+    }
+    let archive = GfzArchive::open(pin(&f), pin(&d), None).unwrap();
+    let point = Stage { epoch_tai: tai, latitude_rad: 0., longitude_rad: 0., height_m: 400000. };
+    let sun = ApparentSun { epoch_tai: tai, greenwich_hour_angle_rad: 0., source_sha256: [1; 32], predicted: true };
+    let trace = Arc::new(Capture::default());
+    let guard = stkcraft_trace::install(trace.clone());
+    for (west, east, hours) in [(0., 0., 12.), (0., FRAC_PI_2, 18.), (FRAC_PI_2, 0., 18.), (0., -FRAC_PI_2, 6.), (0., PI, 0.), (0., -PI, 0.)] {
+        let stage = Stage { longitude_rad: east, ..point };
+        let forcing = stage.gfz_forcing(&archive, ApMode::Daily, ApparentSun { greenwich_hour_angle_rad: west, ..sun }).unwrap();
+        assert!(forcing.predicted);
+        assert_eq!(forcing.stage, stage);
+        assert!(matches!(forcing.drivers,Drivers::Nrlmsise00(a) if a.local_apparent_solar_time_hours==hours));
+    }
+    let other = tai.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(1.).unwrap()).unwrap();
+    for invalid in [
+        ApparentSun { epoch_tai: other, ..sun },
+        ApparentSun { greenwich_hour_angle_rad: f64::NAN, ..sun },
+        ApparentSun { source_sha256: [0; 32], ..sun },
+    ] {
+        assert!(matches!(point.gfz_forcing(&archive, ApMode::Daily, invalid), Err(WeatherError::SolarTime)));
+    }
+    for invalid in [Stage { latitude_rad: FRAC_PI_2, ..point }, Stage { longitude_rad: f64::INFINITY, ..point }, Stage { height_m: -1., ..point }] {
+        assert!(invalid.gfz_forcing(&archive, ApMode::Daily, sun).is_err());
+    }
+    crate::modules::atmosphere::legacy_profile();
+    drop(guard);
+    let logs = trace.0.lock().unwrap();
+    let called = |entry: &&Value| entry["function"] == "engine::Stage::gfz_forcing";
+    assert!(logs.iter().filter(called).any(|v| v["error"].is_null() && v["output"]["predicted"] == true));
+    assert!(logs.iter().filter(called).any(|v| v["error"].is_string()));
+    assert!(logs.iter().any(|v| v["function"] == "modules::atmosphere::legacy_profile" && v["output"]["status"] == "unverified"));
+}

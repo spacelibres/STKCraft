@@ -2075,3 +2075,20 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 - 在独立 Git 树中改写英文验证正文，并在两份计划中同时换成未登记编号。旧检查分别接受了这两种错误。修复后运行 `cargo test -p xtask -- module_assembly versioning::`，核对缺失、重号、跳号、重写、候选版本顺序、换行差异、日期和四栏审查记录。
 - 提交前按[版本规则](../../versioning-and-changelog.md)对照已拉取的主线。导出[总装清单](../../module-assembly.md)，比对两个日志的 SHA-256 及只读 MCP 返回的 `knowledge.status.assembly`。按工作区版本、总装修订、Git 提交分别记录，保留原始工程和初始条件。回退时按提交恢复配套的计划、日志、组件清单和锁文件。
 - 本次限定在来源追溯。没有更改模型、物理参数、证明范围或服务授权。日志记录不能代替论文、标准、观测数据与独立实验。
+
+### P2dl · E2 历史太阳活动与地磁驱动
+
+2026-12-28 · 0.1.116 总装分支
+
+- 按 [NASA CCMC 的 NRLMSIS 00 驱动说明](https://ccmc.gsfc.nasa.gov/models/NRLMSIS~00/)、[三小时历史定义](https://www.mathworks.com/help/pdf_doc/aeroblks/aeroblks.pdf#page=1501)、[NOAA 指数说明](https://www.ngdc.noaa.gov/stp/GEOMAG/kp_ap.html)和 [USNO 视太阳时定义](https://aa.usno.navy.mil/faq/eqtime)选择数据。按 [STK HPOP 阻力配置](https://help.agi.com/stkEngineOnUNIX/Content/hpop/hpopDrag.htm)区分日值与三小时历史。本次未实现样条插值或测量 STK 差异。
+- [GFZ Potsdam 数据接口](https://kp.gfz.de/en/data)，`start=2000-05-16T00:00:00Z` / `end=2000-08-08T23:59:59Z`。地磁数据指定 `status=def`。原始字节由宿主保留，复核来源及许可后按下表提供。上游内容可能变化，禁止自动更新摘要。来源和署名见[资料记录](../../../ATTRIBUTION.md)。
+
+| GFZ | SHA-256 | Rust |
+|---|---|---|
+| [Fobs](https://kp.gfz.de/app/json/?start=2000-05-16T00:00:00Z&end=2000-08-08T23:59:59Z&index=Fobs) | `12763678ff88d26aeb02f06bde6167ec5852cb4b6e7d2386ee2dde5fb6b5fb61` | `STKCRAFT_GFZ_FOBS` |
+| [Ap](https://kp.gfz.de/app/json/?start=2000-05-16T00:00:00Z&end=2000-08-08T23:59:59Z&index=Ap&status=def) | `d3d4211ef17177d6a94e354041874d8c7603d0f8a7ea6ae042ee66faa687bd29` | `STKCRAFT_GFZ_DAILY` |
+| [ap](https://kp.gfz.de/app/json/?start=2000-05-16T00:00:00Z&end=2000-08-08T23:59:59Z&index=ap&status=def) | `30c4344caad120b528baad662cc26d3201cdfeb195e2077c13af48c8872fed58` | `STKCRAFT_GFZ_THREE` |
+
+- 沿用 P2cf 的程序与地球定向日表，显式指定分析起点和历元为 2000-06-27 18:50:19.733568 UTC。运行 `cargo test --locked -p stkcraft-engine --test spaceenv_mcp -- gfz_vanguard --ignored --nocapture`。测试以 [USNO 近似太阳赤经](https://aa.usno.navy.mil/faq/sun_approx)和地球定向模块的 GAST 估计时角。生产接口要求宿主提供带来源的同时刻视时角。试算使用公开 Vanguard 00005 轨道与配置默认阻力参数，这些参数没有针对卫星标定。
+- 独立 Rust 调用按连续序号检查 5 天共 40 个三小时区间的起点及末纳秒。另取 2026-09-27 至 12-20 的快照，正式日 Ap 只覆盖到 10-31，11-08 两种模式都返回 `MissingDailyAp`。不得把本次覆盖边界写死。
+- Vanguard 昨日 177.4 sfu，按 0.1 sfu 整数求和的居中均值为 153742/810 sfu。历史向量为 [18, 15, 15, 22, 9, 39.25, 11.875]。10 秒 RK4 的日值和历史模式各审核四次，关闭本地服务后均复现原状态与摘要。首点 GTD7D 模型输出约为 1.16102514×10⁻¹⁴ 和 1.17474702×10⁻¹⁴ kg/m³。未测量密度精度。Lean 审计 `Stkcraft.module_gfz` 的分箱、窗口边界、均值与时角周期恒等式，不覆盖数据正确性、浮点实现和传播器。

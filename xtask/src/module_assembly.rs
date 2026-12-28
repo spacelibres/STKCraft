@@ -211,7 +211,13 @@ pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Re
         plan["itemCount"] = rows.len().into();
         plan["countsByOwner"] = json!(counts);
         plan["items"] = rows.into();
-        plan["modelPins"] = json!({"egm96":field,"lunisolar":forces});
+        let activity = catalog.pointer("/environment/drag/gfz").context("missing GFZ input policy")?;
+        let policy = format!("- GFZ `{}` · Fobs / Ap / ap", stkcraft_modules::atmosphere::gfz::ID);
+        for doc in [zh, en] {
+            let mut rows = doc.lines().filter(|line| line.starts_with("- GFZ `"));
+            ensure!(rows.next() == Some(policy.as_str()) && rows.next().is_none(), "missing, ambiguous or stale GFZ policy");
+        }
+        plan["modelPins"] = json!({"egm96":field,"lunisolar":forces,"gfz":activity});
         plan["providerPins"] = provider_pins(zh, en, include_str!("../../Cargo.lock"))?;
         plan["planChangelog"] = super::versioning::plan_changelog([include_str!("../../CHANGELOG.md"), include_str!("../../docs/en/CHANGELOG.md")])
             .map_err(anyhow::Error::msg)?;
@@ -261,6 +267,7 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     assert_eq!(model["sourceSha256"], stkcraft_modules::propagation::egm96::SOURCE_SHA256);
     assert_eq!(model["subsetSha256"], stkcraft_modules::propagation::egm96::SUBSET_SHA256);
     assert_eq!(data["modelPins"]["lunisolar"], stkcraft_modules::catalog()["geometry"]["tlePropagation"]["hpop"]["lunisolar"]);
+    assert_eq!(data["modelPins"]["gfz"], stkcraft_modules::catalog()["environment"]["drag"]["gfz"]);
     let pins = &data["providerPins"];
     assert_eq!(pins["identity"], json!({"binding":"privateService"}));
     assert_eq!(pins["safety"]["referenceOnly"], true);
@@ -305,6 +312,10 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
 fn assembly_rejects_joint_revision_and_checksum_drift() -> Result<()> {
     let lock = include_str!("../../Cargo.lock");
     let pins = provider_pins(PLAN, MIRROR, lock)?;
+    let stale = |doc: &str| doc.replace(stkcraft_modules::atmosphere::gfz::ID, "stale");
+    let mut invalid = Vec::new();
+    assert!(write_plan(&stale(PLAN), &stale(MIRROR), &mut invalid).is_err());
+    assert!(invalid.is_empty());
     for name in ["time", "geometry", "environment", "formal", "safety"] {
         let revision = pins[name]["revision"].as_str().context("missing revision")?;
         let field = if name == "safety" { "referenceVersion" } else { "version" };

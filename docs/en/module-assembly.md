@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-28 · P2dk
+Updated 2026-12-28 · P2dl
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -130,6 +130,13 @@ The engine and clients that support `knowledge.status` can read the same ID from
 4. Assume wind-free corotation. Compute ITRF relative velocity once through `frames` and rotate physical acceleration back to TEME as a vector. Abort on incorrect model, echoed inputs or density. Offline replay matches each request and checks a SHA-256 covering the provider, model, EOP, orbit inputs, driver identities, prediction flags, ordered samples and output state. Retain original evidence for replay.
 5. Ordinary `drag:true` selects the legacy exponential profile and spherical height. All project drag uses scenario orientation with half a second of support beyond each end. Standalone `propagate` uses the zero EOP approximation. Existing projects remain readable. Recompute results with drag or RKF45. See [P2cf](superpowers/plans/2026-12-21-mission-foundations.md) for MCP evidence and limitations. Production host authorization, cross-client replay and independent accuracy checks remain under I1, H5 and H6.
 
+### P2dl · E2 historical activity
+
+- GFZ `nrlmsise00.gfz.observed.v1` · Fobs / Ap / ap
+- Pass [GFZ JSON](https://kp.gfz.de/en/data) and independently reviewed SHA-256 digests to `GfzArchive::open`, at most 2 MiB each. No path handling or network calls. Require previous-day Fobs and a complete 81 UTC day centered mean of observed flux in sfu. Never substitute adjusted values. Forty future days are required, so this route is retrospective.
+- Daily mode uses definitive Ap. History also needs the current and 19 preceding definitive three-hour ap values, in half-open UTC bins. Keep the current and three preceding values and average eight each at 12–33 and 36–57 hours of lag. No interpolation or forecast fill. See [P2dl](superpowers/plans/2026-12-21-mission-foundations.md) for sources and reproduction.
+- `Stage::gfz_forcing` prepares inputs locally. The host supplies a simultaneous apparent solar Greenwich hour angle in west-positive radians with a source digest and prediction flag. Each call still needs approval. The replay digest binds the selected files and solar source. `modelPins.gfz` identifies the input policy only. Ordinary state provenance marks `dragDensityModel` as `unverified`.
+
 ### E1 registered inputs and authorized samples
 
 `knowledge.status.modules.environment.samples` describes the shared entry and physical limits. Availability depends on the owner's standalone service. Follow the [SpaceEnv MCP contract](https://github.com/spacelibres/STKCraft-SpaceEnv/blob/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902/docs/MCP.md).
@@ -245,7 +252,7 @@ H4 requires H3's independent Cargo replay. Each prerequisite must precede its co
 | T2 | time | T1, F1 | Migrate equivalent parts of `time/spice_model.rs` and `frames/finals.rs`. Check ET inverse and derivative, missing EOP and predictions. Preserve distinct models | UT1, implicit ET and external LSK dates linked and replayed. See P2ck. P2cy integrates type-1 SCLK |
 | G2 | geometry | G1, T2 | Migrate equivalent `ephem/spice.rs` evaluations and frame transforms. Retain file verification, block reads and axes guards. Compare per-type position and velocity | Integrated four SPK types, WGS84, owner-fixed sites and attitude. See P2ce for windows, P2ci for sites and P2co for orientation. P2cz covers binary PCK type 2 |
 | E1 | environment | H2, T1 | Authorized service discovery, validate tools, coefficients, axes, time and model domains. Reject missing inputs | Local atmosphere, two coefficient sets and four maps verified. P2cv checked per-call review. See I1 for online authorization |
-| E2 | environment | E1, G2 | Supply model-specific density samples to `astro/propagator.rs`. Check drag units, relative velocity, missing inputs and replay. Keep the legacy exponential approximation distinct from NRLMSISE | P2cf checked the atmosphere interface. P2cw checked per-stage review and offline replay across local sessions |
+| E2 | environment | E1, G2 | Supply model-specific density samples to `astro/propagator.rs`. Check drag units, relative velocity, missing inputs and replay. Keep the legacy exponential approximation distinct from NRLMSISE | P2cf checked the atmosphere interface. P2cw checked per-stage review and offline replay across local sessions. P2dl checked GFZ observed drivers |
 | S1 | safety | H1 | Independent service boundary. Reuse mission states and the CCSDS covariance field order. Reject incomplete, mismatched and unauthorized pairs | Local contract tested |
 | F2 | formal | F1 | Import pinned independent evidence by formula ID, source hash and axioms, then remove duplicated local theorems | P2dg consumes the pinned 0.1.0 package. Duplicate proof inputs removed |
 | I1 | identity | H2 | Official login and project grants on both hosts. Test denial, revocation, isolation and minimal responses privately | P2dc verified local denial, revocation and empty responses to single-project checks. Live verification pending |

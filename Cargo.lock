@@ -3291,8 +3291,10 @@ dependencies = [
 name = "stkcraft-modules"
 version = "0.1.116"
 dependencies = [
+ "chrono",
  "serde",
  "serde_json",
+ "sha2",
  "stkcraft-geocalc",
  "stkcraft-time 0.2.10",
  "stkcraft-trace",

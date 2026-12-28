@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-28 · P2dk
+更新于 2026-12-28 · P2dl
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -130,6 +130,13 @@
 4. 采用地固无风假设。由 `frames` 一次性求出 ITRF 相对速度，物理加速度按向量转回 TEME。模型、输入回显或密度不符均停止。离线重放逐项匹配请求，并核对覆盖程序、模型、EOP、轨道输入、驱动来源、预报标记、顺序取样和输出状态的 SHA-256。摘要不能代替原始证据。
 5. `drag:true` 使用旧指数剖面和球形高度。所有工程内的阻力计算都采用场景定向策略，积分区间两端各需额外半秒。独立 `propagate` 使用零 EOP 近似。既有工程仍可读取，启用阻力或 RKF45 的结果需重算。真实 MCP 联调与限制见 [P2cf](superpowers/plans/2026-12-21-mission-foundations.md)。生产宿主授权、跨端重放和独立精度检验分别由 I1、H5、H6 验收。
 
+### P2dl · E2 历史观测驱动
+
+- GFZ `nrlmsise00.gfz.observed.v1` · Fobs / Ap / ap
+- 宿主按独立核对的 SHA-256 将 [GFZ JSON](https://kp.gfz.de/en/data) 交给 `GfzArchive::open`，每份最多 2 MiB。接口不读路径、不联网。仅用昨日 Fobs 与以当日为中心的连续 81 个 UTC 日观测值，单位 sfu。缺日、调整值、无效值都不能补入。窗口需要后续 40 天数据，限历史回放。
+- 日模式用当日正式 Ap。历史模式还需当前及此前 19 个连续的正式三小时 ap，按 UTC 左闭右开分箱。保留当前及前三档，另求滞后 12–33 和 36–57 小时各八档均值。不插值，不用预报补齐。模型说明、来源与复现见 [P2dl](superpowers/plans/2026-12-21-mission-foundations.md)。
+- `Stage::gfz_forcing` 仅在本地组装输入。宿主须为同一试算时刻提供太阳视格林尼治时角、西正弧度、来源摘要和预报标志。继续逐次授权，选择的文件和太阳来源写入回放摘要。总装清单 `modelPins.gfz` 仅登记输入规范。普通轨道状态的 `dragDensityModel` 保留 `unverified` 标记。
+
 ### E1 登记输入与授权取样
 
 `knowledge.status.modules.environment.samples` 公布共用入口和物理边界。实际可用性由用户选定的独立服务决定。接入遵循 [SpaceEnv MCP 接口](https://github.com/spacelibres/STKCraft-SpaceEnv/blob/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902/docs/MCP.md)。
@@ -245,7 +252,7 @@ H4 依赖 H3 的独立 Cargo 调用验证。每条前置关系只能引用更早
 | T2 | time | T1、F1 | 逐项迁移 `time/spice_model.rs`、`frames/finals.rs` 的同义能力。验证 ET 正反解、导数、EOP 缺测和预报，验证前保留不同模型 | UT1、隐式 ET 与外部 LSK 日期已接入并回放。见 P2ck。P2cy 已接入 1 型 SCLK |
 | G2 | geometry | G1、T2 | 迁移 `ephem/spice.rs` 求值与 `frames` 同义坐标变换。保留文件校验、分块读取、轴系约束，逐个类型比对位置速度 | 已接入四种 SPK、WGS84、天体站点与姿态。选窗见 P2ce，站点见 P2ci，定向见 P2co。P2cz 核验二进制 PCK 2 型 |
 | E1 | environment | H2、T1 | 由授权宿主发现环境服务，验证工具、系数摘要、坐标、输入历元与模型范围，拒绝缺项 | 大气、两份磁场系数和四份图谱的本地服务已核验。P2cv 通过逐次审核。线上鉴权见 I1 |
-| E2 | environment | E1、G2 | 为 `astro/propagator.rs` 提供指定模型的密度样本，分开验证阻力单位、相对速度、缺测与重放，禁止把旧指数近似标成 NRLMSISE | P2cf 核验大气接口。P2cw 完成本机跨会话逐次审核与离线回放 |
+| E2 | environment | E1、G2 | 为 `astro/propagator.rs` 提供指定模型的密度样本，分开验证阻力单位、相对速度、缺测与重放，禁止把旧指数近似标成 NRLMSISE | P2cf 核验大气接口。P2cw 完成本机跨会话逐次审核与离线回放。P2dl 验证 GFZ 观测驱动 |
 | S1 | safety | H1 | 定义独立服务边界。复用任务状态和 CCSDS 协方差顺序，拒绝不完整、不匹配或未获授权的数据对 | 已验证本地合同 |
 | F2 | formal | F1 | 独立证明仓发布可固定的证据包后，按公式 ID、源码摘要和公理集导入，移除本地同一定理副本 | P2dg 接入固定的 0.1.0 证据包，已移除重复证明输入 |
 | I1 | identity | H2 | 两端共用官方登录和工程授权，在私有服务验证拒绝、吊销、越权和最小返回字段 | P2dc 已核验本地拒绝、撤销和单工程核验的空响应，线上待验 |
