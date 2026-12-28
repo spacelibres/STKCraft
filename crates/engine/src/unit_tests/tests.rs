@@ -1334,6 +1334,7 @@ fn knowledge_status_reports_bindings_without_claiming_authorization_or_liveness(
     assert_eq!(
         modules["safety"],
         json!({"binding":"externalService","recipient":"spacesafety","exchange":["state","covariance"],"requiresAuthorization":true,
+             "revision":crate::modules::releases::SAFETY_REVISION,"referenceOnly":true,"referenceVersion":crate::modules::releases::SAFETY_REFERENCE_VERSION,
              "covarianceCheck":{"formula":"stats.covariance.psd","encoding":"lower21","dimension":6,"regularization":false}})
     );
     assert_eq!(modules["identity"], json!({"binding":"privateService"}));

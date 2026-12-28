@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-28 · P2di
+Updated 2026-12-28 · P2dj
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -16,7 +16,7 @@ Desktop and WASM share object, timeline, camera and command semantics. A host ch
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb) | Vector coordinates, body geometry and kernel evaluation | MIT 0.2.16. Spherical directions, WGS84, rotation matrix to quaternion conversion and selected SPK records. Time-only consumers omit geometry |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | Atmosphere, magnetic fields, radiation models and coefficients | 0.1.65 includes LGPL and pins time 0.1.30. Atmosphere, internal field and historical spectra tested through a standalone MCP service. No direct linkage or exchange of internal epoch values across versions |
 | [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/cf841edb12702c8d241a9db3d9aba8d2e0538102) | Formula IDs, theorems, assumptions and evidence releases | 0.1.0 pinned to the merged commit for verification only. Use `knowledge.search` for scoped evidence |
-| [spacesafety](https://github.com/spacelibres/spacesafety/tree/593366ac238cf9f5db06f4bbf703e081c37c9195) | Screening, covariance and collision risk | Independent service only. No source or linked dependency. Local Rust handoff requires per-pair authorization. No live transport |
+| [spacesafety](https://github.com/spacelibres/spacesafety/tree/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5) | Screening, covariance and collision risk | 0.1.237 is a repository reference only. Independent service. No source or linked dependency. Local Rust handoff requires per-pair authorization. No live transport |
 | Private identity and project service | Registration, authentication, recovery, grants, ownership and revision conflicts | Public clients consume authorized project operations. Keep passwords, personal data, private addresses and keys out of the public repository |
 
 ## Interoperability contract
@@ -61,9 +61,11 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - `stkcraft-astro` evaluates the static 4×4 and 8×8 fields. Every integration stage uses `stkcraft-frames` to rotate into fixed axes and rotate the force back to TEME. Projects use the selected Earth orientation. Standalone `propagate` assumes zero EOP. Use `propagate_hpop_with_orientation` for supplied data.
 - Only the exterior field at or above the reference radius is supported. Missing bound orientation or domain failures return errors. See [P2dh checks](superpowers/plans/2026-12-21-mission-foundations.md).
 
-## P2dg · Version control and scientific review
+## P2dg / P2dj · Version control and scientific review
 
-- `cargo xtask assembly` exports `providerPins`. Time and geometry use registry versions and package digests. Environment lists the service interface version. Formal evidence has a commit and a separate digest. The safety revision is a reference only, with an unknown service version. Keep private versions and history in the private repository. Halt adoption on conflicting pins, drift or missing evidence. Preserve the last verified inputs.
+- Match public versions, revisions and package digests to `stkcraft-modules`. Export rejects simultaneous drift in both plans. The `providerPins.*.changelog` link identifies the reviewed commit. See [P2dj](superpowers/plans/2026-12-21-mission-foundations.md) for upgrade and rollback checks.
+
+- `cargo xtask assembly` exports `providerPins`. Time and geometry use registry versions and package digests. Environment lists the service interface version. Formal evidence has a commit and a separate digest. Safety `referenceVersion` and `revision` describe the reviewed repository only. Service `version` remains null. Keep private versions and history in the private repository. Halt adoption on conflicting pins, drift or missing evidence. Preserve the last verified inputs.
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).

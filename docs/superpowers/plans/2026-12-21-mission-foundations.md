@@ -2058,3 +2058,12 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 - 回归命令为 `cargo test -p stkcraft-astro -p stkcraft-engine --lib lunisolar -- --include-ignored --nocapture`。核对三项原始数据摘要和两个 GM 值，测试缺失内核、无授权外发、传感器与卫星正反向一致、等半径交叠、全影、环食和 1001 个半影采样。固定位置的三体、光压加速度对照差分别为 3.69×10⁻²⁰、1.12×10⁻²³ km/s²，使用解析预览的同一输入。这是实现一致性检查。
 - 复现低阶阻力在绑定日表时仍报 `used=false`。修复后，所有工程阻力都使用场景定向。设置前述 `STKCRAFT_IERS_A` 和 `STKCRAFT_ISS_OEM_XML`，运行 `cargo test -p stkcraft-engine --lib daily_eop_ -- --ignored`，6 项通过。旧指数密度剖面仅供兼容。
 - 独立 Rust 客户端的优化构建以 Vanguard 00005 的两体状态为初值，中心引力、日月摄动与光压，1 秒 RK4，正反向各 3600 秒。共享初值、星历读数、时间和坐标转换。对照侧相减质心状态，直接计算引力差，按圆扇形和弦求交叠，独立递推位置。全光、全影、半影的试算次数为 21238、7494、68。两端最大位置差 4.41×10⁻¹¹ km 以内，速度差 1.99×10⁻¹⁴ km/s 以内。不能据此估计真实轨道精度。复跑 `cargo test --release -p stkcraft-astro --test lunisolar -- --ignored --nocapture`。
+
+### P2dj · H1 组件版本与来源核验
+
+2026-12-28 · 0.1.116 总装分支
+
+- 同时替换两份总装表中的同一提交，旧检查仍能导出未经审查的修订。对照各组件的固定提交和变更日志后，统一使用 `stkcraft-modules` 的记录。导出时校验两份清单、Rust 包注册源、版本、归档摘要与证明包来源。提交、候选后缀或摘要不一致时拒绝输出。
+- 核对包内 `.cargo_vcs_info.json` 和本地归档 SHA-256。[时间库 0.2.10](https://github.com/spacelibres/STKCraft-time/blob/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06/CHANGELOG.md) 和 [GeoCalc 0.2.16](https://github.com/spacelibres/STKCraft-Geocalc/blob/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb/CHANGELOG.md) 与锁文件和对应提交一致。[SpaceEnv 0.1.65](https://github.com/spacelibres/STKCraft-SpaceEnv/blob/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902/CHANGELOG.md) 只登记已审查的接口。[MathLib4 0.1.0](https://github.com/spacelibres/STKCraft-MathLib4/blob/cf841edb12702c8d241a9db3d9aba8d2e0538102/CHANGELOG.md) 保留 Git 和证据包双重核验。
+- [空间安全 0.1.237](https://github.com/spacelibres/spacesafety/blob/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5/CHANGELOG.md) 仅更新仓库参考。核对发布标签、两个清单和 0.1.218 至 0.1.237 的记录。未引入源码、执行服务或发送状态和协方差。实际服务版本仍为空。私有身份服务的版本和日志仅在私有工程核查。
+- 复核时运行 `cargo test -p xtask module_assembly` 和 `cargo xtask assembly`，用只读 `knowledge.status` 比对五条公开记录。导出过程离线，变更日志链接仅用于人工审核。升级时先查阅指定提交的日志和参数来源，重新检查原始包，并重跑受影响模型的对照。保留上一组已验记录以便回退。

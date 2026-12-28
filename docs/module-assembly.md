@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-28 · P2di
+更新于 2026-12-28 · P2dj
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -16,7 +16,7 @@
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.16。统一球面方向、WGS84 正逆解、旋转矩阵转四元数及选定星历记录求值。只用时间的工程无需编译几何 |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | 大气、磁场、辐射模型及系数 | 0.1.65 的许可包含 LGPL，时间依赖固定为 0.1.30。大气、内磁场和历史辐射谱已通过独立 MCP 服务联调，禁止直接链接或跨版本传内部 Epoch |
 | [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/cf841edb12702c8d241a9db3d9aba8d2e0538102) | 公式标识、定理、假设和证据发布 | 0.1.0 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
-| [spacesafety](https://github.com/spacelibres/spacesafety/tree/593366ac238cf9f5db06f4bbf703e081c37c9195) | 交会筛查、协方差与碰撞风险 | 独立服务。禁止引入源码或直接链接。Rust 在本地逐次提交授权审核，尚未启用网络传输 |
+| [spacesafety](https://github.com/spacelibres/spacesafety/tree/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5) | 交会筛查、协方差与碰撞风险 | 0.1.237 仅为仓库参考。独立服务。禁止引入源码或直接链接。Rust 在本地逐次提交授权审核，尚未启用网络传输 |
 | 私有身份与工程服务 | 注册、验证、账户恢复、授权、工程归属和修订冲突 | 公开端只消费授权结果与允许的工程操作。禁止带入密码实现、用户资料、内部地址或密钥 |
 
 ## 跨模块合同
@@ -61,9 +61,11 @@
 - `stkcraft-astro` 独立求解 4×4 和 8×8 的静态引力。积分每一步通过 `stkcraft-frames` 转入地固系求力并旋回 TEME。工程使用所选地球定向策略。独立 `propagate` 使用零 EOP 近似，有定向数据的调用方使用 `propagate_hpop_with_orientation`。
 - 只支持半径不小于参考半径的外部场。未知定向和越界请求必须返回错误。已验证范围见[主计划 P2dh](superpowers/plans/2026-12-21-mission-foundations.md)。
 
-## P2dg · 组件版本控制与科学审核
+## P2dg / P2dj · 组件版本控制与科学审核
 
-- `cargo xtask assembly` 导出 `providerPins`。时间与几何按 Cargo 版本和包摘要核对，环境服务登记接口版本，证明包登记提交及独立摘要。安全仓修订仅作参考，服务版本未知。私有版本和变更记录留在私有仓库。发现版本冲突、分支漂移或证据不全时，停止依赖升级并保留上一组已验输入。
+- 公开组件的版本、提交和包摘要以 `stkcraft-modules` 为准。两份计划同时改错也会拒绝导出。`providerPins.*.changelog` 指向登记提交的日志。升级和回退记录见[主计划 P2dj](superpowers/plans/2026-12-21-mission-foundations.md)。
+
+- `cargo xtask assembly` 导出 `providerPins`。时间与几何按 Cargo 版本和包摘要核对，环境服务登记接口版本，证明包登记提交及独立摘要。空间安全的 `referenceVersion` 与 `revision` 只表示已查阅的仓库版本，服务 `version` 保持空值。私有版本和变更记录留在私有仓库。发现版本冲突、分支漂移或证据不全时，停止依赖升级并保留上一组已验输入。
 - 每次组件变更在责任仓记录版本、变更原因、受影响模型、兼容性、回退方法和实测结果。宿主通过 PR 更新锁定版本、双语变更记录及验收项。保留旧输入、工具版本和参考值，在新旧版本回放相同工程，区分数值变化和接口变化。回退时恢复整组锁文件、组件提交和原始数据，重新检查后再生成派生结果。
 - 参数要有来源、版本、单位、参考系、时间尺度和有效范围。没有可靠来源的量标记缺测或未验证，不填入确定性模型。合成测试值只验证边界。STK 对齐须逐项记录同场景黑盒差异，独立检查公式、限定命题、Rust、MCP 和 Skill。未完成的检验不得计入对齐率。
 - F2 的 8 份证明输入由独立仓唯一维护。仅 `xtask` 使用固定 Git 修订。首次运行前执行 `cargo fetch --locked`，缓存后可离线核查。只读 MCP 的 `knowledge.status.modules.formal` 返回版本、修订与 `bundleSha256`。详见[核验记录](superpowers/plans/2026-12-21-mission-foundations.md)。

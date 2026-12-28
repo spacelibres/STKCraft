@@ -42,6 +42,10 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 当 `stateContext.sources[]` 的 `model` 为 `sgp4` 时，核对 `sgp4Initialization` 的 `gravity=WGS72` 和 `scope=initl`。以 `{"query":"orbit.sgp4.initl"}` 调用 `knowledge.search`，比对返回的 `formula.evidence.scopedProof.inputsSha256` 与该来源的 `sgp4Initialization.formula.inputsSha256`。摘要标识证明输入，轨道数据另有来源摘要。完整算法仍为 `unproved`。不能用 `object.list` 的原始周期判定近地或深空分支。`sgp4Xp=false` 表示不支持 SGP4-XP。若 TLE 第一行第 63 列为 4，普通 SGP4 查询失败，不返回坐标。
 
+### 提交与版本核对
+
+从 `knowledge.status.modules` 比对 `cargo xtask assembly` 的 `providerPins`，核对提交、版本、包摘要以及 `changelog` 链接所指的修订。空间安全的 `referenceVersion` 仅表示参考仓库，不能认定服务已部署。私有身份服务只公开绑定方式。
+
 ### HPOP 日月引力与太阳光压
 
 启用 `srp` 或 `thirdBody` 时，比对 `knowledge.status` 的 `modules.geometry.tlePropagation.hpop.lunisolar`、总装导出的 `modelPins.lunisolar` 和 `object.state` 的 `stateContext.sources[].lunisolar`。核对 `id`、`spkSha256`、`lskSha256`、`gmSha256` 以及状态中的两个开关。DE440s 与当前 naif0012.tls 由宿主装载。GM 摘要标识内置数值的来源。只读 MCP 不接受内核路径。缺失时报告不可用。模型目录只说明支持的能力，完整算法仍为 `unproved`。

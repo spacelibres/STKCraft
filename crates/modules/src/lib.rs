@@ -51,6 +51,19 @@ pub const ZONAL_FORCE_FORMULA: &str = "orbit.forces.j2j4";
 /// mean anomaly, so it does not depend on true-to-mean anomaly conversion.
 pub const ELLIPTIC_STATE_FORMULAS: [&str; 3] = [KEPLER_FORMULA, ZXZ_FORMULA, "orbit.twobody.elements"];
 
+/// Pins reviewed against public release metadata. Registry archives supply
+/// the source commit in .cargo_vcs_info.json. The service reference is
+/// metadata only and grants neither compatibility nor permission to send.
+pub mod releases {
+    pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
+    pub const TIME_SHA256: &str = "ee6696b75ef7161def77ad4021637a9578534b91e76030e19dad0184b5e7f402";
+    pub const GEOMETRY_REVISION: &str = "f256d21f62fcc419d6c34bc2ea94d46f6d2562bb";
+    pub const GEOMETRY_SHA256: &str = "cb4878bc32991d3e077ceb0f23f2d8c59e77d018236f5560e580d34b8512e7ea";
+    pub const ENVIRONMENT_REVISION: &str = "3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902";
+    pub const SAFETY_REVISION: &str = "b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5";
+    pub const SAFETY_REFERENCE_VERSION: &str = "0.1.237";
+}
+
 /// Recipient identity for private host review. This is never a network address or a grant.
 pub const SAFETY_RECIPIENT: &str = "spacesafety";
 
@@ -63,7 +76,7 @@ pub fn catalog() -> Value {
     use propagation::{HpopConfig, Integrator, PropagatorKind, egm96, lunisolar};
     let routes = json!({
         "time":{
-            "binding":"rust","package":"stkcraft-time","version":"0.2.10",
+            "binding":"rust","package":"stkcraft-time","version":"0.2.10","revision":releases::TIME_REVISION,"packageSha256":releases::TIME_SHA256,
             "calls":["utc_to_tai","tai_to_utc","delta_at_for_jdn","parse_kernel_date","convert.ut1_minus_utc",
                      "ImplicitEtModel.new","ImplicitEtModel.evaluate","ImplicitEtModel.epoch_from_et",
                      "SclkKernel.parse_native","SclkKernel.parallel_seconds","SclkKernel.ticks_from_parallel",
@@ -84,7 +97,7 @@ pub fn catalog() -> Value {
             }
         },
         "geometry":{
-            "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.16",
+            "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.16","revision":releases::GEOMETRY_REVISION,"packageSha256":releases::GEOMETRY_SHA256,
             "tlePropagation":{"provider":"stkcraft-astro","models":PropagatorKind::ALL,"defaultModel":PropagatorKind::default(),
                 "hpop":{"defaults":HpopConfig::DEFAULT,"gravityDegrees":HpopConfig::GRAVITY_DEGREES,"integrators":Integrator::ALL,
                     "lunisolar":{"id":lunisolar::ID,"ephemeris":"de440s.bsp","spkSha256":lunisolar::SPK_SHA256,"time":"naif0012.tls",
@@ -142,7 +155,7 @@ pub fn catalog() -> Value {
             }
         },
         "environment":{"binding":"externalMcp","discovery":[environment::WORKFLOW,environment::CAPABILITIES],
-            "version":environment::VERSION,"requiresAuthorization":true,
+            "version":environment::VERSION,"revision":releases::ENVIRONMENT_REVISION,"requiresAuthorization":true,
             "samples":{"hostEntry":"Engine::sample_spaceenv","pins":["providerSha256","dataSha256"],
                 "field":{"tool":environment::FIELD_TOOL,"models":["IGRF","WMM2025"],"scope":"internal only",
                     "input":"WGS84 deg, km, UTC decimal year","output":"geodetic NED T","wmmHeightKm":environment::WMM_HEIGHT_KM,
@@ -161,7 +174,8 @@ pub fn catalog() -> Value {
         "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
             "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
             "wholeAlgorithmProof":false},
-        "safety":{"binding":"externalService","recipient":SAFETY_RECIPIENT,"exchange":["state","covariance"],"requiresAuthorization":true,
+        "safety":{"binding":"externalService","referenceOnly":true,"referenceVersion":releases::SAFETY_REFERENCE_VERSION,
+            "revision":releases::SAFETY_REVISION,"recipient":SAFETY_RECIPIENT,"exchange":["state","covariance"],"requiresAuthorization":true,
             "covarianceCheck":{"formula":SAFETY_COVARIANCE_FORMULA,"encoding":"lower21","dimension":6,"regularization":false}},
         "identity":{"binding":"privateService"}
     });

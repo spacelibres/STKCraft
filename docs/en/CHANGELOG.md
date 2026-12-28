@@ -8,6 +8,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- P2dj · 2026-12-28 · Align five public component revisions and source records. Export immutable changelog links and verify time and geometry package digests.
+
 - P2di · 2026-12-28 · Compute Sun and Moon attraction and solar pressure in stage TEME. Scale pressure by actual range and include a continuous penumbra. Use project orientation for drag at low gravity degrees. Align model identities and sources across the assembly manifest, states, MCP and Skill.
 
 - P2dh · Correct 4×4 and 8×8 HPOP gravity. Restore missing zonals and replace the coefficient set with pinned ICGEM EGM96 data. Compute static attraction in fixed axes and rotate back to TEME using the project EOP policy. Share model and data identities across the work plan, MCP and Skill.
@@ -151,6 +153,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Migration
 
+- P2dj · Assembly v1 adds read-only `referenceVersion` for space safety. Its service `version` stays null. No new dependencies or data transfers.
+
 - P2di · Project formats are unchanged. With `srp` or `thirdBody`, the host must load pinned DE440s and activate naif0012.tls before mission queries. No automatic downloads. Sun and Moon catalog GM values now use TT-scaled DE440 values from gm_de440.tpc. Recompute affected trajectories, reports and replays. Drag needs orientation support over the integration interval plus half a second at either end.
 
 - P2dh · No project format or degree 0 or 2 gravity change. Propagate degree 4 and 8 again, including implicit HPOP defaults. Regenerate derived reports and replay digests. A bound daily file must cover propagation. Missing samples fail closed.
@@ -261,6 +265,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 - Recompute states and trajectories derived from these SPKs. Unlisted files retain the mean J2000 assumption. Check the [input axes](coordinate-systems.md#j2000-and-icrf-frame-bias) before interpreting results.
 
 ### Validation
+
+- P2dj · Reviewed changelogs at five pinned revisions and the origin and digests of two registry packages. Added tests for joint translation drift, prerelease suffixes and digest mismatches.
 
 - P2di · Verified the SPK, time kernel and GM file. Six daily orientation checks passed. An independent Rust project compared one-hour arcs in each direction at one-second steps. Maximum endpoint position difference was below 4.41×10⁻¹¹ km. Lean audited differential attraction algebra and pressure scaling. See the implementation plan.
 
@@ -384,6 +390,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 - `cargo xtask ci` passed with 1,237 regular tests. All 32 optional cases passed separately, including five GPU checks. Diagnostic tests now reserve fresh directories to prevent reused process IDs from mixing old logs into new cases. Compared with JPL `testpo.440`, maximum absolute Earth-to-SSB component residuals were 5.96e-8 km (11 positions) and 7.11e-15 km per TDB second (15 velocities). Both the Rust reader and CLI were checked.
 
 ### Limitations
+
+- P2dj · Offline checks validate consistency with reviewed inputs only. External service availability, authorization and scientific accuracy need separate verification.
 
 - P2di · Geocentric geometric ephemeris, TT-rate approximation and spherical Earth occultation only. Sun and Moon positions in standalone `propagate` are analytic previews. Whole trajectories remain unproved and STK comparisons unmeasured.
 

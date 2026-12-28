@@ -87,27 +87,35 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
         ] {
             let prefix = format!("| [{repo}](https://github.com/spacelibres/{repo}/tree/");
             let route = directory.get(domain).context("missing module")?;
+            // The same typo in both translations must not silently change a
+            // dependency or the source of its review record.
+            let revision = route["revision"].as_str().context("missing reviewed revision")?;
             let version = route.get("version").and_then(|s| s.as_str());
-            let mut revision = None;
+            let reference = domain == "safety";
+            let reviewed = if reference {
+                ensure!(version.is_none() && route["referenceOnly"] == true, "service reference cannot select a version");
+                route["referenceVersion"].as_str()
+            } else {
+                version
+            }
+            .context("missing reviewed version")?;
             for plan in [zh, en] {
                 let mut entries = plan.lines().filter_map(|line| line.strip_prefix(&prefix));
                 let row = entries.next().context("missing provider revision")?;
                 ensure!(entries.next().is_none(), "duplicate provider {domain}");
                 let (sha, rest) = row.split_once(") | ").context("invalid provider link")?;
                 ensure!(sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "invalid revision for {domain}");
-                ensure!(revision.replace(sha).is_none_or(|other| other == sha), "inconsistent revision for {domain}");
-                if let Some(v) = version {
-                    let note = rest.split_once(" | ").context("missing provider note")?.1;
-                    let first = note
-                        .split(|c: char| !c.is_ascii_digit() && c != '.')
-                        .map(|part| part.trim_end_matches('.'))
-                        .find(|part| semver::Version::parse(part).is_ok());
-                    ensure!(first == Some(v), "inconsistent version for {domain}");
-                }
+                ensure!(sha == revision, "unreviewed revision for {domain}");
+                let note = rest.split_once(" | ").context("missing provider note")?.1;
+                let version_note = note.strip_prefix("MIT ").unwrap_or(note);
+                let tail = version_note.strip_prefix(reviewed).context("missing expected version")?;
+                ensure!(tail.starts_with(' ') || tail.starts_with(". ") || tail.starts_with('。'), "inconsistent version for {domain}");
             }
             let mut pin = json!({"binding":route.get("binding"),"repository":repo,"revision":revision,"version":version});
-            if domain == "safety" {
+            pin["changelog"] = format!("https://github.com/spacelibres/{repo}/blob/{revision}/CHANGELOG.md").into();
+            if reference {
                 pin["referenceOnly"] = true.into();
+                pin["referenceVersion"] = reviewed.into();
             } else if domain != "environment" {
                 let package = if domain == "formal" {
                     "stkcraft-mathlib4"
@@ -120,8 +128,7 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
                 let source = entry.get("source").and_then(|v| v.as_str()).context("missing source")?;
                 if domain == "formal" {
                     ensure!(
-                        revision == Some(formal::REVISION)
-                            && source == format!("git+{}?rev={}#{}", formal::REPOSITORY, formal::REVISION, formal::REVISION),
+                        revision == formal::REVISION && source == format!("git+{}?rev={}#{}", formal::REPOSITORY, formal::REVISION, formal::REVISION),
                         "unreviewed proof revision"
                     );
                     pin["bundleSha256"] = formal::BUNDLE_SHA256.into();
@@ -129,6 +136,7 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
                     let digest = entry.get("checksum").and_then(|v| v.as_str()).context("missing package digest")?;
                     ensure!(
                         source == "registry+https://github.com/rust-lang/crates.io-index"
+                            && route["packageSha256"] == digest
                             && digest.len() == 64
                             && digest.bytes().all(|b| b.is_ascii_hexdigit()),
                         "unrecognized registry entry for {package}"
@@ -241,6 +249,13 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     assert_eq!(pins["identity"], json!({"binding":"privateService"}));
     assert_eq!(pins["safety"]["referenceOnly"], true);
     assert!(pins["safety"]["version"].is_null());
+    assert_eq!(pins["safety"]["referenceVersion"], stkcraft_modules::releases::SAFETY_REFERENCE_VERSION);
+    for key in ["time", "geometry", "environment", "formal", "safety"] {
+        let pin = &pins[key];
+        let repo = pin["repository"].as_str().context("missing repository")?;
+        let rev = pin["revision"].as_str().context("missing revision")?;
+        assert_eq!(pin["changelog"], format!("https://github.com/spacelibres/{repo}/blob/{rev}/CHANGELOG.md"));
+    }
     assert_eq!(pins["formal"]["bundleSha256"], stkcraft_mathlib4::SCOPED_V1_SHA256);
     assert_eq!(pins["time"]["version"], "0.2.10");
     assert_eq!(pins["geometry"]["version"], "0.2.16");
@@ -265,6 +280,37 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
             let mut exported = Vec::new();
             write_plan(primary, mirror, &mut exported)?;
             assert_eq!(bytes, exported);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn assembly_rejects_joint_revision_and_checksum_drift() -> Result<()> {
+    let lock = include_str!("../../Cargo.lock");
+    let pins = provider_pins(PLAN, MIRROR, lock)?;
+    for name in ["time", "geometry", "environment", "formal", "safety"] {
+        let revision = pins[name]["revision"].as_str().context("missing revision")?;
+        let field = if name == "safety" { "referenceVersion" } else { "version" };
+        let version = pins[name][field].as_str().context("missing release version")?;
+        let pre = format!("{version}-rc.1");
+        assert!(
+            provider_pins(&PLAN.replacen(version, &pre, 1), &MIRROR.replacen(version, &pre, 1), lock).is_err(),
+            "unreviewed prerelease in {name}"
+        );
+        let fake = "0".repeat(40);
+        let mut bytes = Vec::new();
+        let zh = PLAN.replace(revision, &fake);
+        let en = MIRROR.replace(revision, &fake);
+        assert_ne!(zh, PLAN);
+        assert_ne!(en, MIRROR);
+        assert!(write_plan(&zh, &en, &mut bytes).is_err(), "joint revision drift in {name}");
+        assert!(bytes.is_empty());
+        if matches!(name, "time" | "geometry") {
+            let sum = pins[name]["packageSha256"].as_str().context("missing package checksum")?;
+            let wrong = lock.replace(sum, &"0".repeat(64));
+            assert_ne!(wrong, lock);
+            assert!(provider_pins(PLAN, MIRROR, &wrong).is_err(), "changed package for {name}");
         }
     }
     Ok(())

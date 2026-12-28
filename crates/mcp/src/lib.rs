@@ -786,7 +786,19 @@ mod tests {
         let response = mcp_tools_call(Value::from(1), Some(&request), &mut engine, &mut session);
         assert_eq!(response["result"]["structuredContent"]["modules"], stkcraft_engine::modules::catalog());
         assert!(WORKFLOW_SKILL.contains("knowledge.status.modules"));
-        let provider = &response["result"]["structuredContent"]["modules"]["formal"];
+        let routes = &response["result"]["structuredContent"]["modules"];
+        for domain in ["time", "geometry", "environment", "safety", "formal"] {
+            assert_eq!(routes[domain]["revision"].as_str().unwrap().len(), 40);
+        }
+        for domain in ["time", "geometry"] {
+            assert_eq!(routes[domain]["packageSha256"].as_str().unwrap().len(), 64);
+        }
+        assert_eq!(routes["safety"]["referenceOnly"], true);
+        assert!(routes["safety"]["version"].is_null());
+        assert!(routes["safety"]["referenceVersion"].is_string());
+        assert!(WORKFLOW_SKILL.contains("referenceVersion"));
+        assert_eq!(routes["identity"], serde_json::json!({"binding":"privateService"}));
+        let provider = &routes["formal"];
         assert_eq!(provider["version"], "0.1.0");
         assert_eq!(provider["revision"], "cf841edb12702c8d241a9db3d9aba8d2e0538102");
         assert_eq!(provider["bundleSha256"], "0f8676560e56509fe2c27192c164180d52b19ecf91fe0420b7822e1d0aeb359d");
