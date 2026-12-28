@@ -870,6 +870,15 @@ mod tests {
         assert_eq!(provider["bundleSha256"], "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f");
         assert_eq!(provider["wholeAlgorithmProof"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal"));
+        let julian = &routes["time"]["julian"];
+        assert_eq!(julian["display"]["nsPerTick"], 86_400);
+        assert_eq!(julian["display"]["rounding"], "nearestTiesToEven");
+        assert_eq!(julian["display"]["leapSecond"], "reject");
+        assert_eq!(julian["display"]["forReplay"], false);
+        assert_eq!(julian["wholeAlgorithmProof"], false);
+        assert_eq!(julian["theorem"], "Stkcraft.module_julian");
+        assert!(WORKFLOW_SKILL.contains("modules.time.julian"));
+        assert!(WORKFLOW_SKILL.contains("Stkcraft.module_julian"));
         let clock = &response["result"]["structuredContent"]["modules"]["time"]["spacecraftClock"];
         assert_eq!(clock["tdtRequires"], "lskSha256");
         assert_eq!(clock["evidence"], serde_json::json!({"server":"stkcraft-time","tool":"scientific_evidence","arguments":{"algorithm":"sclk"}}));

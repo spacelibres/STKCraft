@@ -150,6 +150,23 @@ fn units_set_converts_positions_and_heights() {
 }
 
 #[test]
+fn julian_time_format_is_exact_and_rejection_preserves_the_previous_display() {
+    let mut engine = sample_engine();
+    engine.execute("scenario.set", &json!({"epoch":"2016-12-31T23:59:60.123456789Z"})).unwrap();
+    let before = engine.execute("scenario.info", &Value::Null).unwrap();
+    for key in ["jd", "mjd"] {
+        assert!(engine.execute("time.format", &json!({"format":key})).is_err());
+        assert_eq!(engine.execute("scenario.info", &Value::Null).unwrap(), before);
+    }
+    engine.execute("scenario.set", &json!({"epoch":"2000-01-01T00:00:00.000043201Z"})).unwrap();
+    for (key, expected) in [("jd", "2451544.500000001"), ("mjd", "51544.000000001")] {
+        let result = engine.execute("time.format", &json!({"format":key})).unwrap();
+        assert_eq!(result["epoch"], expected);
+        assert_eq!(engine.execute("scenario.info", &Value::Null).unwrap()["epoch"], expected);
+    }
+}
+
+#[test]
 fn time_format_changes_info_output() {
     let mut engine = sample_engine();
     let iso = engine.execute("scenario.info", &Value::Null).unwrap();

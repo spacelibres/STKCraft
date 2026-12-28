@@ -129,69 +129,80 @@ impl Tle {
     /// checksum column (synthetic test TLEs are accepted). Use `parse_strict` when the
     /// checksum must be enforced.
     pub fn parse(name: &str, line1: &str, line2: &str) -> Result<Self, AstroError> {
-        if line1.len() < 60 || line2.len() < 60 {
-            return Err(AstroError::InvalidTle("line shorter than 60 chars"));
-        }
-        if !line1.starts_with('1') || !line2.starts_with('2') {
-            return Err(AstroError::InvalidTle("wrong line number"));
-        }
-        let sat1 = field(line1, 2, 7)?.trim();
-        let sat2 = field(line2, 2, 7)?.trim();
-        if sat1 != sat2 || sat1.is_empty() {
-            return Err(AstroError::InvalidTle("satellite numbers differ"));
-        }
-        let year2 = field(line1, 18, 20)?.trim().parse::<i32>().map_err(|_| AstroError::InvalidTle("epoch year"))?;
-        let epoch_year = if year2 >= 57 { 1900 + year2 } else { 2000 + year2 };
-        let epoch_day = number(line1, 20, 32, "epoch day")?;
-        if !(1.0..367.0).contains(&epoch_day) {
-            return Err(AstroError::InvalidTle("epoch day out of range"));
-        }
-        let inclination_deg = number(line2, 8, 16, "inclination")?;
-        if !(0.0..=180.0).contains(&inclination_deg) {
-            return Err(AstroError::InvalidTle("inclination out of range"));
-        }
-        let raan_deg = number(line2, 17, 25, "raan")?;
-        let eccentricity = {
-            let text = format!("0.{}", field(line2, 26, 33)?.trim());
-            let value = text.parse::<f64>().map_err(|_| AstroError::InvalidTle("eccentricity"))?;
-            if !value.is_finite() {
-                return Err(AstroError::InvalidTle("eccentricity"));
+        let result: Result<Self, AstroError> = (|| {
+            if line1.len() < 60 || line2.len() < 60 {
+                return Err(AstroError::InvalidTle("line shorter than 60 chars"));
             }
-            value
-        };
-        let arg_perigee_deg = number(line2, 34, 42, "arg perigee")?;
-        let mean_anomaly_deg = number(line2, 43, 51, "mean anomaly")?;
-        let mean_motion_rev_day = number(line2, 52, 63, "mean motion")?;
-        if !(0.0..1.0).contains(&eccentricity) {
-            return Err(AstroError::InvalidTle("eccentricity out of range"));
-        }
-        if mean_motion_rev_day <= 0.0 {
-            return Err(AstroError::InvalidTle("mean motion must be positive"));
-        }
-        if !(0.0..=360.0).contains(&raan_deg) {
-            return Err(AstroError::InvalidTle("raan out of range"));
-        }
-        if !(0.0..=360.0).contains(&arg_perigee_deg) {
-            return Err(AstroError::InvalidTle("arg perigee out of range"));
-        }
-        if !(0.0..=360.0).contains(&mean_anomaly_deg) {
-            return Err(AstroError::InvalidTle("mean anomaly out of range"));
-        }
-        let bstar = implied_decimal(field(line1, 53, 61)?)?;
-        Ok(Self {
-            name: name.trim().to_string(),
-            line1: line1.trim_end().to_string(),
-            line2: line2.trim_end().to_string(),
-            epoch_year,
-            epoch_day,
-            inclination_deg,
-            raan_deg,
-            eccentricity,
-            arg_perigee_deg,
-            mean_anomaly_deg,
-            mean_motion_rev_day,
-            bstar,
-        })
+            if !line1.starts_with('1') || !line2.starts_with('2') {
+                return Err(AstroError::InvalidTle("wrong line number"));
+            }
+            let sat1 = field(line1, 2, 7)?.trim();
+            let sat2 = field(line2, 2, 7)?.trim();
+            if sat1 != sat2 || sat1.is_empty() {
+                return Err(AstroError::InvalidTle("satellite numbers differ"));
+            }
+            let year2 = field(line1, 18, 20)?.trim().parse::<i32>().map_err(|_| AstroError::InvalidTle("epoch year"))?;
+            let epoch_year = if year2 >= 57 { 1900 + year2 } else { 2000 + year2 };
+            let epoch_day = number(line1, 20, 32, "epoch day")?;
+            if stkcraft_time::julian::ordinal(epoch_year, epoch_day).is_none() {
+                return Err(AstroError::InvalidTle("epoch day out of range"));
+            }
+            let inclination_deg = number(line2, 8, 16, "inclination")?;
+            if !(0.0..=180.0).contains(&inclination_deg) {
+                return Err(AstroError::InvalidTle("inclination out of range"));
+            }
+            let raan_deg = number(line2, 17, 25, "raan")?;
+            let eccentricity = {
+                let text = format!("0.{}", field(line2, 26, 33)?.trim());
+                let value = text.parse::<f64>().map_err(|_| AstroError::InvalidTle("eccentricity"))?;
+                if !value.is_finite() {
+                    return Err(AstroError::InvalidTle("eccentricity"));
+                }
+                value
+            };
+            let arg_perigee_deg = number(line2, 34, 42, "arg perigee")?;
+            let mean_anomaly_deg = number(line2, 43, 51, "mean anomaly")?;
+            let mean_motion_rev_day = number(line2, 52, 63, "mean motion")?;
+            if !(0.0..1.0).contains(&eccentricity) {
+                return Err(AstroError::InvalidTle("eccentricity out of range"));
+            }
+            if mean_motion_rev_day <= 0.0 {
+                return Err(AstroError::InvalidTle("mean motion must be positive"));
+            }
+            if !(0.0..=360.0).contains(&raan_deg) {
+                return Err(AstroError::InvalidTle("raan out of range"));
+            }
+            if !(0.0..=360.0).contains(&arg_perigee_deg) {
+                return Err(AstroError::InvalidTle("arg perigee out of range"));
+            }
+            if !(0.0..=360.0).contains(&mean_anomaly_deg) {
+                return Err(AstroError::InvalidTle("mean anomaly out of range"));
+            }
+            let bstar = implied_decimal(field(line1, 53, 61)?)?;
+            Ok(Self {
+                name: name.trim().to_string(),
+                line1: line1.trim_end().to_string(),
+                line2: line2.trim_end().to_string(),
+                epoch_year,
+                epoch_day,
+                inclination_deg,
+                raan_deg,
+                eccentricity,
+                arg_perigee_deg,
+                mean_anomaly_deg,
+                mean_motion_rev_day,
+                bstar,
+            })
+        })();
+        stkcraft_trace::function_result("astro::Tle::parse", || {
+            stkcraft_trace::json!({
+                "input":{"source":"TLE","line_bytes":[line1.len(),line2.len()]},
+                "output":{"epoch_year_utc":result.as_ref().ok().map(|t| t.epoch_year),
+                    "epoch_day_utc":result.as_ref().ok().map(|t| t.epoch_day)},
+                "error":result.is_err()
+            })
+        });
+        result
     }
 
     /// Strict parse: `parse` plus TLE checksum verification on both lines.
@@ -371,6 +382,7 @@ mod tests {
             assert!(model.state_km(720. * 10_001.).is_err());
             assert!(t.sgp4_position_eci(0.).is_err());
             assert!(Tle::parse_strict("private", V1, V2).unwrap().sgp4_position_eci(0.).is_ok());
+            assert!(Tle::parse("private", &L1.replace("24001", "23366"), L2).is_err());
             let mut invalid = t.clone();
             invalid.epoch_day = f64::NAN;
             assert!(Sgp4::from_tle(&invalid).is_err());
@@ -385,6 +397,8 @@ mod tests {
             assert!(matches!(propagate(&error_case, &Propagator::Sgp4, 0.), Err(AstroError::Propagation("invalid deep-space periodic elements"))));
         });
         for name in [
+            "astro::Tle::parse",
+            "modules::time::julian::ordinal",
             "astro::Sgp4::from_tle",
             "astro::Sgp4::state_km",
             "astro::Sgp4::position_km",
@@ -431,6 +445,23 @@ mod tests {
     fn sgp4_rejects_unintegrated_resonance_tails() {
         for sign in [1., -1.] {
             assert!(propagate(&synchronous(), &Propagator::Sgp4, sign * 720. * 10_001.).is_err());
+        }
+    }
+
+    #[test]
+    fn ordinal_day_is_checked_on_import_and_again_for_edited_elements() {
+        let input = |year_day| Tle::parse("test", &L1.replace("24001", year_day), L2);
+        assert!(input("23366").is_err());
+        assert!(input("57365").is_ok());
+        let mut near = input("24366").unwrap();
+        assert!(Sgp4::from_tle(&near).is_ok());
+        near.epoch_year = 2023;
+        assert!(Sgp4::from_tle(&near).is_err());
+        let mut deep = synchronous();
+        deep.epoch_year = 2023;
+        for day in [366., f64::NAN, f64::INFINITY, 0.] {
+            deep.epoch_day = day;
+            assert!(Sgp4::from_tle(&deep).is_err());
         }
     }
 

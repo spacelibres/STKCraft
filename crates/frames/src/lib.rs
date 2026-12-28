@@ -90,7 +90,7 @@ use stkcraft_time::{Epoch, TimeSpan, tai_minus_utc, utc_date};
 use stkcraft_trace::{Value, json};
 
 pub const EARTH_ROTATION_RAD_S: f64 = 7.292_115_0e-5;
-pub const J2000_JD: f64 = 2_451_545.0;
+pub use stkcraft_time::julian::J2000_JD;
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 /// The epoch origin (2000-01-01T00:00:00 UTC) is 12 h before J2000.0 noon on the UTC/UT1 scale.
 const ORIGIN_TO_J2000_NOON_NS: i128 = 43_200 * NANOS_PER_SECOND;
@@ -308,13 +308,19 @@ fn parse_year(token: &str) -> Result<i32, FrameError> {
 }
 
 fn date_to_mjd(year: i32, month: i32, day: i32) -> Result<f64, FrameError> {
-    if !(1960..=2100).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return Err(FrameError::InvalidEop("date out of range"));
-    }
-    let month = u32::try_from(month).map_err(|_| FrameError::InvalidEop("month"))?;
-    let day = u32::try_from(day).map_err(|_| FrameError::InvalidEop("day"))?;
-    let dt = utc_date(year, month, day).map_err(|_| FrameError::InvalidEop("date"))?;
-    Ok(dt.timestamp() as f64 / 86_400.0 + 40_587.0)
+    let result = (|| {
+        if !(1960..=2100).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+            return Err(FrameError::InvalidEop("date out of range"));
+        }
+        let dt = utc_date(year, month as u32, day as u32).map_err(|_| FrameError::InvalidEop("date"))?;
+        Ok(stkcraft_time::julian::midnight(dt.date_naive()).mjd as f64)
+    })();
+    stkcraft_trace::function_result("frames::date_to_mjd", || {
+        json!({
+            "input":{"utc_date":[year,month,day],"source":"EOP"},"output":{"mjd_days":result.as_ref().ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
 fn validate_entry(mjd: f64, year: i32, month: i32, day: i32, xp: f64, yp: f64, ut1: f64) -> Result<(), FrameError> {

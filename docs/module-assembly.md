@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-29 · P2dw
+更新于 2026-12-29 · P2dx
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -12,7 +12,7 @@
 
 | 责任方 | 唯一维护的能力 | 当前调用方式和限制 |
 |---|---|---|
-| [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | 民用时、闰秒、时间尺度、EOP 时间分量 | MIT 0.2.10。已用独立库的 UTC ↔ TAI、闰秒数据、偏移查询、跨闰秒 UT1 插值、隐式 ET 正反解和速度导数。主工程保留存档纪元与政策版本 |
+| [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | 民用时、闰秒、时间尺度、EOP 时间分量 | MIT 0.2.10。已用独立库的公历日号、UTC ↔ TAI、闰秒数据、偏移查询、跨闰秒 UT1 插值、隐式 ET 正反解和速度导数。主工程保留存档纪元与政策版本 |
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.16。统一球面方向、WGS84 正逆解、旋转矩阵转四元数及选定星历记录求值。只用时间的工程无需编译几何 |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | 大气、磁场、辐射模型及系数 | 0.1.65 的许可包含 LGPL，时间依赖固定为 0.1.30。大气、内磁场和历史辐射谱已通过独立 MCP 服务联调，禁止直接链接或跨版本传内部 Epoch |
 | [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e881b8924aec3cc1c742e98c86d4b066aaf4c665) | 公式标识、定理、假设和证据发布 | 0.1.4 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
@@ -72,6 +72,12 @@
 - 每次组件变更在责任仓记录版本、变更原因、受影响模型、兼容性、回退方法和实测结果。宿主通过 PR 更新锁定版本、双语变更记录及验收项。保留旧输入、工具版本和参考值，在新旧版本回放相同工程，区分数值变化和接口变化。回退时恢复整组锁文件、组件提交和原始数据，重新检查后再生成派生结果。
 - 参数要有来源、版本、单位、参考系、时间尺度和有效范围。没有可靠来源的量标记缺测或未验证，不填入确定性模型。合成测试值只验证边界。STK 对齐须逐项记录同场景黑盒差异，独立检查公式、限定命题、Rust、MCP 和 Skill。未完成的检验不得计入对齐率。
 - F2 的 8 份证明输入由独立仓唯一维护。仅 `xtask` 使用固定 Git 修订。首次运行前执行 `cargo fetch --locked`，缓存后可离线核查。只读 MCP 的 `knowledge.status.modules.formal` 返回版本、修订与 `bundleSha256`。详见[核验记录](superpowers/plans/2026-12-21-mission-foundations.md)。
+
+### P2dx · T2 / H4 公历日号与 UTC 显示
+
+- Chrono 校验日期，STKCraft-time 0.2.10 负责公历日期与正午日号双向转换。UTC 显示、EOP 日期、深空 SGP4 和三个 `time.julian.*` 公式共用此入口。TLE 导入和两条传播路径都拒绝平年的第 366 天。年积日的小数舍入越日时，拒绝转成任务历元。
+- JD 在正午变更整数部分，UTC 约定无法表示闰秒标签（[NAIF](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/time.html)）。MJD 等于 JD − 2,400,000.5（[USNO](https://maia.usno.navy.mil/information/eo-values)）。九位小数采用项目约定，每步 86,400 ns，就近舍入，中点取偶。普通时刻的显示可以进位到正午或次日。闰秒用 ISO UTC 表达，回放保留 TAI 整纳秒。
+- MCP 通过 `knowledge.status` → `modules.time.julian` 查询。三个公式的审计输入绑定共用适配器及两个注册包。宿主定理 `Stkcraft.module_julian` 对整数日号及普通日内时刻证明 43,200 ns 误差界、中点取偶、进位条件及 JD 与 MJD 差值。历法转换、UTC 政策、Rust 对应关系与 SGP4 不在证明范围内。
 
 ### P2dw · F2 / S1 证明输入与判定
 
@@ -313,7 +319,7 @@ H4 依赖 H3 的独立 Cargo 调用验证。每条前置关系只能引用更早
 | G1 | geometry | H1 | 删除相机和非地球传感器重复球面转换，验证极点、零向量和非法输入 | 已接入 |
 | F1 | formal | T1 | 整数纪元换算的定义域、纳秒余数、双向恢复及溢出边界，执行 Lean 公理审计 | 已核验 Stkcraft.module_epoch |
 | H3 | host | T1、G1 | 外部 Cargo 客户端以固定 LSK 和 DE440s 核对状态、时间与方向 | 已回放 |
-| T2 | time | T1、F1 | 逐项迁移 `time/spice_model.rs`、`frames/finals.rs` 的同义能力。验证 ET 正反解、导数、EOP 缺测和预报，验证前保留不同模型 | UT1、隐式 ET 与外部 LSK 日期已接入并回放。见 P2ck。P2cy 已接入 1 型 SCLK |
+| T2 | time | T1、F1 | 逐项迁移 `time/spice_model.rs`、`frames/finals.rs` 的同义能力。验证 ET 正反解、导数、EOP 缺测和预报，验证前保留不同模型 | UT1、隐式 ET 与外部 LSK 日期已接入并回放。见 P2ck。P2cy 已接入 1 型 SCLK。P2dx 统一公历日号与年积日检查 |
 | G2 | geometry | G1、T2 | 迁移 `ephem/spice.rs` 求值与 `frames` 同义坐标变换。保留文件校验、分块读取、轴系约束，逐个类型比对位置速度 | 已接入四种 SPK、WGS84、天体站点与姿态。选窗见 P2ce，站点见 P2ci，定向见 P2co。P2cz 核验二进制 PCK 2 型 |
 | E1 | environment | H2、T1 | 由授权宿主发现环境服务，验证工具、系数摘要、坐标、输入历元与模型范围，拒绝缺项 | 大气、两份磁场系数和四份图谱的本地服务已核验。P2cv 通过逐次审核。线上鉴权见 I1 |
 | E2 | environment | E1、G2 | 为 `astro/propagator.rs` 提供指定模型的密度样本，分开验证阻力单位、相对速度、缺测与重放，禁止把旧指数近似标成 NRLMSISE | P2cf 核验大气接口。P2cw 完成本机跨会话逐次审核与离线回放。P2dl 验证 GFZ 观测驱动 |

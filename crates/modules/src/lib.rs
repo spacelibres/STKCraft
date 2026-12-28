@@ -13,6 +13,7 @@ use stkcraft_trace::function_result;
 
 /// Keep the upstream epoch distinct from the persisted mission epoch.
 pub mod time {
+    pub mod julian;
     /// Host limit on the final DELTET/DELTA_AT table, including appended rows.
     pub const MAX_LSK_TRANSITIONS: usize = 128;
     pub use upstream_time::calendar::{checked_jdn_to_calendar, gregorian_to_jdn};
@@ -81,7 +82,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2dw",
+        "planRevision":"P2dx",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -102,9 +103,11 @@ pub fn catalog() -> Value {
         "time":{
             "binding":"rust","package":"stkcraft-time","version":"0.2.10","revision":releases::TIME_REVISION,"packageSha256":releases::TIME_SHA256,
             "calls":["utc_to_tai","tai_to_utc","delta_at_for_jdn","parse_kernel_date","convert.ut1_minus_utc",
+                     "calendar.gregorian_to_jdn","calendar.checked_jdn_to_calendar",
                      "ImplicitEtModel.new","ImplicitEtModel.evaluate","ImplicitEtModel.epoch_from_et",
                      "SclkKernel.parse_native","SclkKernel.parallel_seconds","SclkKernel.ticks_from_parallel",
                      "SclkKernel.ticks_to_et","SclkKernel.et_to_ticks"],
+            "julian":time::julian::contract(),
             "spacecraftClock":{"entry":"stkcraft_ephem::spice::Type1Clock","type":1,"ticks":"continuous encoded",
                 "parallel":["TDB","TDT"],"tdtModel":"UNITIM","et":"TDB seconds past J2000",
                 "identity":["spacecraftId","sclkSha256"],"tdtRequires":"lskSha256","certified":false,

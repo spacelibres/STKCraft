@@ -4,7 +4,6 @@
 
 use super::{AstroError, MeanElements, Sgp4, Tle, X2O3, xke};
 use std::f64::consts::{PI, TAU};
-use stkcraft_time::utc_date;
 use stkcraft_trace::{function_result, json};
 
 const ROTATION_RAD_MIN: f64 = 4.375_269_088_011_3e-3;
@@ -147,7 +146,7 @@ struct Dscom {
 }
 
 fn gstime(jdut1: f64) -> f64 {
-    let tut1 = (jdut1 - 2_451_545.0) / 36_525.0;
+    let tut1 = (jdut1 - stkcraft_time::julian::J2000_JD) / 36_525.0;
     let mut temp = -6.2e-6 * tut1 * tut1 * tut1 + 0.093_104 * tut1 * tut1 + (876_600.0 * 3600.0 + 8_640_184.812_866) * tut1 + 67_310.548_41;
     temp = (temp * PI / 180.0 / 240.0) % TAU;
     if temp < 0.0 {
@@ -163,9 +162,9 @@ fn gstime(jdut1: f64) -> f64 {
 }
 
 fn tle_jd(tle: &Tle) -> Result<f64, AstroError> {
-    let result = utc_date(tle.epoch_year, 1, 1)
-        .map_err(|_| AstroError::InvalidTle("TLE epoch year"))
-        .map(|jan1| jan1.timestamp() as f64 / 86_400.0 + 2_440_587.5 + (tle.epoch_day - 1.0));
+    let result = stkcraft_time::julian::ordinal(tle.epoch_year, tle.epoch_day)
+        .map(|date| stkcraft_time::julian::midnight(date).jd + tle.epoch_day.fract())
+        .ok_or(AstroError::InvalidTle("TLE epoch year or day"));
     function_result("astro::sgp4::tle_jd", || {
         json!({
             "input":{"year_utc":tle.epoch_year,"day_utc":tle.epoch_day,"source":"TLE"},

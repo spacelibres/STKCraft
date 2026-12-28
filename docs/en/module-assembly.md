@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-29 · P2dw
+Updated 2026-12-29 · P2dx
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -12,7 +12,7 @@ Desktop and WASM share object, timeline, camera and command semantics. A host ch
 
 | Owner | Responsibility | Current route and limits |
 |---|---|---|
-| [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | Civil time, leap seconds, scales and EOP time components | MIT 0.2.10. UTC ↔ TAI, leap data, offset lookup, leap-aware UT1 interpolation, implicit ET, inverse and rate are linked. The host retains its persisted origin and policy version |
+| [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | Civil time, leap seconds, scales and EOP time components | MIT 0.2.10. Gregorian day numbers, UTC ↔ TAI, leap data, offset lookup, leap-aware UT1 interpolation, implicit ET, inverse and rate are linked. The host retains its persisted origin and policy version |
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb) | Vector coordinates, body geometry and kernel evaluation | MIT 0.2.16. Spherical directions, WGS84, rotation matrix to quaternion conversion and selected SPK records. Time-only consumers omit geometry |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | Atmosphere, magnetic fields, radiation models and coefficients | 0.1.65 includes LGPL and pins time 0.1.30. Atmosphere, internal field and historical spectra tested through a standalone MCP service. No direct linkage or exchange of internal epoch values across versions |
 | [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e881b8924aec3cc1c742e98c86d4b066aaf4c665) | Formula IDs, theorems, assumptions and evidence releases | 0.1.4 pinned to the merged commit for verification only. Use `knowledge.search` for scoped evidence |
@@ -72,6 +72,12 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2dx · T2 / H4 Gregorian days and UTC labels
+
+- Chrono checks the date. STKCraft-time 0.2.10 converts between Gregorian dates and noon JDNs. UTC display, EOP dates, deep-space SGP4 and the three `time.julian.*` formulas use the same adapter. TLE import and both propagation paths reject day 366 in a common year. A fractional ordinal rounded to another date fails conversion to a mission epoch.
+- JD changes its integer at noon. The UTC convention cannot encode a leap-second label ([NAIF](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/time.html)). MJD equals JD − 2,400,000.5 ([USNO](https://maia.usno.navy.mil/information/eo-values)). STKCraft chooses nearest with ties to even at nine decimal places, using one integer step of 86,400 ns. An ordinary label may round across noon or midnight. Use ISO UTC for leap seconds and exact TAI nanoseconds for replay.
+- Read `knowledge.status` → `modules.time.julian` over MCP. The audit binds the shared adapter and both registry packages to the three formula records. The host theorem `Stkcraft.module_julian` proves the 43,200 ns error bound, ties, carry and JD–MJD difference for integer days and ordinary instants. It does not prove calendar conversion, the UTC policy, Rust correspondence or SGP4.
 
 ### P2dw · F2 / S1 proof inputs and decisions
 
@@ -313,7 +319,7 @@ H4 requires H3's independent Cargo replay. Each prerequisite must precede its co
 | G1 | geometry | H1 | Replace spherical conversions in camera and non-Earth sensor paths. Check poles, zero and invalid inputs | Linked |
 | F1 | formal | T1 | Audit integral origin shift, fractional remainder, round trip and range in Lean | Stkcraft.module_epoch checked |
 | H3 | host | T1, G1 | External Cargo consumer checks state, time and direction with pinned LSK and DE440s | Replayed |
-| T2 | time | T1, F1 | Migrate equivalent parts of `time/spice_model.rs` and `frames/finals.rs`. Check ET inverse and derivative, missing EOP and predictions. Preserve distinct models | UT1, implicit ET and external LSK dates linked and replayed. See P2ck. P2cy integrates type-1 SCLK |
+| T2 | time | T1, F1 | Migrate equivalent parts of `time/spice_model.rs` and `frames/finals.rs`. Check ET inverse and derivative, missing EOP and predictions. Preserve distinct models | UT1, implicit ET and external LSK dates linked and replayed. See P2ck. P2cy integrates type-1 SCLK. P2dx shares Gregorian day numbers and ordinal validation |
 | G2 | geometry | G1, T2 | Migrate equivalent `ephem/spice.rs` evaluations and frame transforms. Retain file verification, block reads and axes guards. Compare per-type position and velocity | Integrated four SPK types, WGS84, owner-fixed sites and attitude. See P2ce for windows, P2ci for sites and P2co for orientation. P2cz covers binary PCK type 2 |
 | E1 | environment | H2, T1 | Authorized service discovery, validate tools, coefficients, axes, time and model domains. Reject missing inputs | Local atmosphere, two coefficient sets and four maps verified. P2cv checked per-call review. See I1 for online authorization |
 | E2 | environment | E1, G2 | Supply model-specific density samples to `astro/propagator.rs`. Check drag units, relative velocity, missing inputs and replay. Keep the legacy exponential approximation distinct from NRLMSISE | P2cf checked the atmosphere interface. P2cw checked per-stage review and offline replay across local sessions. P2dl checked GFZ observed drivers |
