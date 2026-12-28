@@ -830,6 +830,13 @@ mod tests {
         assert_eq!(opm["frameConversion"], false);
         assert_eq!(opm["automaticHandoff"], false);
         assert!(WORKFLOW_SKILL.contains("Opm::covariance_frame"));
+        let review = &opm["review"];
+        assert_eq!(review["mcpDelivery"], false);
+        assert_eq!(review["pin"], "SHA-256");
+        assert_eq!(review["timeSystems"], serde_json::json!(["UTC", "TAI", "TT", "GPS"]));
+        for field in ["api", "source"] {
+            assert!(WORKFLOW_SKILL.contains(review[field].as_str().unwrap()));
+        }
         let covariance_query = serde_json::json!({"name":"knowledge.search","arguments":{"query":routes["safety"]["covarianceCheck"]["formula"]}});
         let covariance = mcp_tools_call(Value::from(2), Some(&covariance_query), &mut engine, &mut session);
         let proof = &covariance["result"]["structuredContent"]["formula"]["evidence"];

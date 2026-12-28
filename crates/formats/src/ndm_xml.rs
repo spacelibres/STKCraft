@@ -12,7 +12,7 @@
 //!
 //! Unknown-element policy: structural and leaf elements outside the documented NDM subset are
 //! rejected with their element path. COMMENT elements are ignored. Optional standard elements that
-//! are not part of the core model (MEAN_ELEMENT_THEORY, REF_FRAME_EPOCH,
+//! are not part of the core model (MEAN_ELEMENT_THEORY, OMM REF_FRAME_EPOCH,
 //! MESSAGE_ID, OBJECT1_ID/OBJECT2_ID) are accepted and ignored. TDM observation element names are
 //! a documented whitelist of measurement types; unknown names fail with the observation path.
 //! Writers emit a deterministic, indented document with fixed element order.
@@ -487,7 +487,10 @@ fn opm_container(element: &XmlElement, allowed: &[&str]) -> Result<(), FormatErr
         for item in &element.children {
             if item.name != "COMMENT"
                 && !matches!(item.name.as_str(), "HEADER" | "BODY" | "SEGMENT" | "METADATA" | "DATA" | "STATEVECTOR" | "COVARIANCEMATRIX")
-                && (item.text.len() > crate::ccsds::MAX_TEXT || item.text.trim().chars().any(char::is_control) || !item.children.is_empty())
+                && (!item.attributes.is_empty()
+                    || item.text.len() > crate::ccsds::MAX_TEXT
+                    || item.text.trim().chars().any(char::is_control)
+                    || !item.children.is_empty())
             {
                 return Err(FormatError::Xml { path: item.path.clone(), message: "invalid OPM metadata field".into() });
             }
@@ -595,6 +598,10 @@ pub fn parse_opm_xml(text: &str) -> Result<Opm, FormatError> {
             if let Some(value) = optional_text(element, "COV_REF_FRAME")? {
                 extra.push(ExtraField { key: "COV_REF_FRAME".into(), value });
             }
+        }
+        // Preserve the frame epoch even for consumers that cannot evaluate it.
+        if let Some(value) = optional_text(metadata, "REF_FRAME_EPOCH")? {
+            extra.push(ExtraField { key: "REF_FRAME_EPOCH".into(), value });
         }
         let covariance = numbers
             .covariance(block.is_some())
@@ -1403,6 +1410,9 @@ pub fn write_opm_xml(opm: &Opm) -> String {
     }
     push_leaf(&mut out, "          ", "CENTER_NAME", &opm.center_name);
     push_leaf(&mut out, "          ", "REF_FRAME", &opm.ref_frame);
+    for field in opm.extra.iter().filter(|e| e.key == "REF_FRAME_EPOCH") {
+        push_leaf(&mut out, "          ", &field.key, &field.value);
+    }
     push_leaf(&mut out, "          ", "TIME_SYSTEM", &opm.time_system);
     out.push_str("        </metadata>\n        <data>\n          <stateVector>\n");
     push_leaf(&mut out, "            ", "EPOCH", &opm.state.epoch);

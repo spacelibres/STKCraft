@@ -2136,3 +2136,10 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 
 - KVN 和 XML 共用同一个 Rust 校验组件，拒绝缺失和重复的协方差字段，保留显式参考系。空间安全服务继续独立。
 - `cargo test --locked -p stkcraft-formats --test opm_covariance` · `cargo test --locked -p stkcraft-mcp --lib read_only_module_discovery_matches_engine_and_skill` · `cargo xtask ci`
+
+### P2ds · P1b / S1 OPM 对象对精确回放
+
+2026-12-28 · 0.1.116 总装分支
+
+- 逐次审核前核对原文摘要、独立对象编号、参考系、准确历元及状态。复用共同时标和半正定检查。保持服务独立。
+- `cargo test --locked -p stkcraft-engine --lib safety::tests` · `cargo test --locked -p stkcraft-formats --test opm_covariance` · `cargo xtask ci`

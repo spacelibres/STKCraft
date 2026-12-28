@@ -1340,7 +1340,10 @@ fn knowledge_status_reports_bindings_without_claiming_authorization_or_liveness(
              "revision":crate::modules::releases::SAFETY_REVISION,"referenceOnly":true,"referenceVersion":crate::modules::releases::SAFETY_REFERENCE_VERSION,
              "covarianceCheck":{"formula":"stats.covariance.psd","encoding":"lower21","dimension":6,"regularization":false,
              "opm":{"standard":"CCSDS 502.0-B-3","encodings":["KVN","XML"],"frame":"Opm::covariance_frame",
-                "entriesIfPresent":21,"implicitZeros":false,"frameConversion":false,"automaticHandoff":false}}})
+                "entriesIfPresent":21,"implicitZeros":false,"frameConversion":false,"automaticHandoff":false,
+                "review":{"api":"Engine::handoff_spacesafety_pair","source":"PairInput::Opm","version":"3.0","pin":"SHA-256",
+                  "requires":["objectId","objectName","stateIdentity","exactEpoch","exactState","psd","pairAuthorization"],
+                  "timeSystems":["UTC","TAI","TT","GPS"],"center":"EARTH","frame":"ICRF","frameEpoch":false,"mcpDelivery":false}}}})
     );
     assert_eq!(modules["identity"], json!({"binding":"privateService"}));
     assert!(modules.as_object().unwrap().values().all(|m| m.get("available").is_none()));

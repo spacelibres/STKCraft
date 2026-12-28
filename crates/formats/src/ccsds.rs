@@ -544,6 +544,9 @@ pub fn write_opm(opm: &Opm) -> String {
     }
     push_field(&mut out, "CENTER_NAME", &opm.center_name);
     push_field(&mut out, "REF_FRAME", &opm.ref_frame);
+    for field in opm.extra.iter().filter(|e| e.key == "REF_FRAME_EPOCH") {
+        push_field(&mut out, &field.key, &field.value);
+    }
     push_field(&mut out, "TIME_SYSTEM", &opm.time_system);
     push_field(&mut out, "EPOCH", &opm.state.epoch);
     for (key, value) in opm::COMPONENTS.into_iter().zip(opm.state.position.into_iter().chain(opm.state.velocity)) {
@@ -557,7 +560,7 @@ pub fn write_opm(opm: &Opm) -> String {
             push_field(&mut out, covariance_name(row, column), &format_number(value));
         }
     }
-    for field in opm.extra.iter().filter(|field| field.key != "COV_REF_FRAME") {
+    for field in opm.extra.iter().filter(|field| !matches!(field.key.as_str(), "COV_REF_FRAME" | "REF_FRAME_EPOCH")) {
         push_field(&mut out, &field.key, &field.value);
     }
     stkcraft_trace::function_result("formats::ccsds::write_opm", || {

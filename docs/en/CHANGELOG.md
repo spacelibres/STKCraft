@@ -8,6 +8,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- P2ds · 2026-12-28 · Bind two original OPM 3.0 messages to trusted IDs, SHA-256 pins and exact mission samples. Share the matrix and authorization checks. Publish local constraints in the Skill and MCP catalog.
 - P2dr · 2026-12-28 · Share the OPM numeric reader across KVN and XML. Check covariance order and completeness under CCSDS 502.0-B-3, retain its frame and reject incompatible units and nonzero values lost to underflow. Expose the limits to MCP and the skill.
 - P2dq · 2026-12-28 · Share `stkcraft_mathlib::binary64` between covariance validation and both Kepler certificate paths. Pin the common scaling proof from STKCraft-MathLib4 0.1.2 in the engine, MCP and skill. Limit decoder diagnostics to categories and conversion status. Check each function’s record limit and suppression count.
 - P2dp · 2026-12-28 · Pin STKCraft-MathLib4 0.1.1 for the full integer elimination recursion in `stats.covariance.psd`. Update the engine, MCP, skill and formula catalogs together.
@@ -164,6 +165,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Migration
 
+- P2ds · Keep the matrix API. Preserve REF_FRAME_EPOCH across KVN and XML. Reject attributed XML metadata scalars and unsupported frame epochs in exact replay. Use the original bytes for pins.
 - P2dr · Read complete legacy files with aliases such as VX. Writers use canonical names such as X_DOT. Partial matrices now fail. Revisit original messages when an older export already filled missing fields with zeros.
 - P2dq · Keep formula IDs and the project format. Refresh the bundle and host records. Both covariance and Kepler digests now include the shared decoder.
 - P2dp · The formula ID and project format stay stable. Review the theorem, commit and bundle digest together. Refresh host bindings before use. Old evidence does not match the new host.
@@ -288,6 +290,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Validation
 
+- P2ds · Passed 91 format tests, eight engine safety tests and 16 MCP tests. Covered both encodings, mixed pairs, four time systems, one nanosecond, adjacent binary64 values and redacted diagnostics.
 - P2dr · Remove and duplicate each of the 21 entries in both encodings. Check inherited and explicit frames, duplicate aliases, units, negative variance, underflow, minimum subnormal and trace redaction.
 - P2dq · Audit 48 Lean claims and axioms. Test 16,384 encodings across every exponent, both signs and four fraction fields, plus singular boundaries and nonfinite inputs.
 - P2dp · Rechecked 48 scoped claims and their axioms with Lean 4.7.0. Compared the single-step theorem returned by the previous read-only MCP with the new recursive result and retained the unproved status.
@@ -424,6 +427,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Limitations
 
+- P2ds · Strict replay requires independent trusted pins. No rounding tolerance, transfer over MCP, service verification, calibration or STK measurement.
 - P2dr · Scope is the OPM Cartesian state and covariance subset. Parsing does not transform frames or certify positive semidefiniteness or calibration. The independent service and STK remain unmeasured.
 - P2dq · The theorem assumes finite fields. Rust bit extraction, rejection of nonfinite values, indexing, in-place operations, integer execution and statistical calibration remain open. Service and STK measurements are pending.
 - P2dp · Binary decoding, scale choice, array indices, in-place updates, integer library implementation and statistical calibration remain open. Independent service and STK comparisons are pending.

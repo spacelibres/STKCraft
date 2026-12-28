@@ -2136,3 +2136,10 @@ The project format is unchanged. Recompute historical deep-space states and depe
 
 - Validate KVN and XML through one Rust component. Reject incomplete and duplicate covariance fields and retain the explicit frame. Keep the safety service independent.
 - `cargo test --locked -p stkcraft-formats --test opm_covariance` · `cargo test --locked -p stkcraft-mcp --lib read_only_module_discovery_matches_engine_and_skill` · `cargo xtask ci`
+
+### P2ds · P1b / S1 exact OPM pair replay
+
+2026-12-28 · 0.1.116 integration branch
+
+- Check original source pins, independent object IDs, frames, exact epoch and state before one local review. Reuse the shared time and PSD checks. Keep the service independent.
+- `cargo test --locked -p stkcraft-engine --lib safety::tests` · `cargo test --locked -p stkcraft-formats --test opm_covariance` · `cargo xtask ci`

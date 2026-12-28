@@ -79,7 +79,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2dr",
+        "planRevision":"P2ds",
         "updated":"2026-12-28"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -206,7 +206,10 @@ pub fn catalog() -> Value {
             "revision":releases::SAFETY_REVISION,"recipient":SAFETY_RECIPIENT,"exchange":["state","covariance"],"requiresAuthorization":true,
             "covarianceCheck":{"formula":SAFETY_COVARIANCE_FORMULA,"encoding":"lower21","dimension":6,"regularization":false,
              "opm":{"standard":"CCSDS 502.0-B-3","encodings":["KVN","XML"],"frame":"Opm::covariance_frame",
-                "entriesIfPresent":21,"implicitZeros":false,"frameConversion":false,"automaticHandoff":false}}},
+                "entriesIfPresent":21,"implicitZeros":false,"frameConversion":false,"automaticHandoff":false,
+                "review":{"api":"Engine::handoff_spacesafety_pair","source":"PairInput::Opm","version":"3.0","pin":"SHA-256",
+                  "requires":["objectId","objectName","stateIdentity","exactEpoch","exactState","psd","pairAuthorization"],
+                  "timeSystems":["UTC","TAI","TT","GPS"],"center":"EARTH","frame":"ICRF","frameEpoch":false,"mcpDelivery":false}}}},
         "identity":{"binding":"privateService"}
     });
     for (domain, repo, digest) in releases::PUBLIC {

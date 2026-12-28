@@ -40,6 +40,23 @@ fn kvn() -> String {
 }
 
 #[test]
+fn opm_retains_reference_epoch_separately_from_state_epoch() {
+    let source = kvn().replace("REF_FRAME = ICRF", "REF_FRAME = ICRF\nREF_FRAME_EPOCH = 2019-12-31T23:59:59Z");
+    let kv = ccsds::parse_opm(&source).unwrap();
+    let xml = ndm_xml::write_opm_xml(&ccsds::parse_opm(&kvn()).unwrap())
+        .replace("</REF_FRAME>", "</REF_FRAME>\n<REF_FRAME_EPOCH>2019-12-31T23:59:59Z</REF_FRAME_EPOCH>");
+    let parsed = ndm_xml::parse_opm_xml(&xml).unwrap();
+    assert_eq!(parsed, kv);
+    assert_eq!(parsed.state.epoch, "2020-01-02T00:00:00Z");
+    assert_eq!(ndm_xml::parse_opm_xml(&ndm_xml::write_opm_xml(&kv)).unwrap(), kv);
+    let out = ccsds::write_opm(&parsed);
+    assert!(out.find("REF_FRAME_EPOCH").unwrap() < out.find("TIME_SYSTEM").unwrap());
+    assert_eq!(ccsds::parse_opm(&out).unwrap(), parsed);
+    assert!(ndm_xml::parse_opm_xml(&xml.replace("<REF_FRAME_EPOCH>", "<REF_FRAME_EPOCH units=\"km\">")).is_err());
+    assert!(ndm_xml::parse_opm_xml(&xml.replace("<REF_FRAME>", "<REF_FRAME units=\"m\">")).is_err());
+}
+
+#[test]
 fn missing_is_never_zero_and_an_absent_block_stays_absent() {
     let none = ccsds::parse_opm(BASE).unwrap();
     assert!(none.covariance.is_none());
