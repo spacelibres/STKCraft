@@ -142,6 +142,11 @@ impl Engine {
             let mut digest = Sha256::new();
             hash_field(&mut digest, b"stkcraft.hpop.spaceenv.v1");
             hash_field(&mut digest, VERSION.as_bytes());
+            if stkcraft_astro::HpopConfig::EGM96_DEGREES.contains(&options.gravity_degree) {
+                use crate::modules::propagation::egm96;
+                hash_field(&mut digest, egm96::MODEL_ID.as_bytes());
+                hash_field(&mut digest, egm96::SUBSET_SHA256.as_bytes());
+            }
             hash_field(&mut digest, model.tool().as_bytes());
             digest.update(service.provider_sha256());
             digest.update(eop);

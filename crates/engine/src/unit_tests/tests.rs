@@ -268,6 +268,21 @@ fn zonal_gravity_evidence_tracks_the_configured_hpop_degree() {
         engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","gravityDegree":degree})).unwrap();
         let state = engine.execute("object.state", &json!({"name":"Vanguard","frame":"teme","minutes":1.})).unwrap();
         let source = &state["stateContext"]["sources"][0];
+        let scene = engine.require_scenario().unwrap();
+        let inputs = scene.state_identity("Vanguard", 1.).unwrap().inputs;
+        let old = format!("{:x}", Sha256::digest(serde_json::to_vec(&inputs).unwrap()));
+        if matches!(degree, 4 | 8) {
+            let harmonic = &source["harmonicGravity"];
+            assert_eq!(harmonic["id"], crate::modules::propagation::egm96::MODEL_ID);
+            assert_eq!(harmonic["degree"], degree);
+            assert_eq!(harmonic["order"], degree);
+            assert_eq!(harmonic["subsetSha256"], crate::modules::propagation::egm96::SUBSET_SHA256);
+            assert_eq!(harmonic["algorithmStatus"], "unproved");
+            assert_ne!(source["inputSha256"], old);
+        } else {
+            assert!(source.get("harmonicGravity").is_none());
+            assert_eq!(source["inputSha256"], old);
+        }
         if degree != 2 {
             assert!(source.get("zonalGravity").is_none());
             continue;
@@ -735,7 +750,7 @@ fn subpoint_contract_uses_vallado_earth_state_and_distinguishes_motion() {
 }
 
 // Vallado et al., AIAA 2006-6753 Rev 3, appendices D/E, case 00005.
-fn vallado_00005() -> Engine {
+pub(super) fn vallado_00005() -> Engine {
     let mut engine = Engine::new();
     engine.execute("scenario.new", &json!({"name":"Vallado"})).unwrap();
     engine.execute("scenario.set", &json!({"epoch":"2000-06-27T18:50:19.733568Z","durationMinutes":720})).unwrap();

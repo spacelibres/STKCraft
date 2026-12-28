@@ -1,6 +1,8 @@
 //! Contract for TLE propagation. No force evaluation or session state here.
 //! Projects and commands share identifiers. Parsers accept legacy spellings,
 //! but only canonical names are serialized into project files.
+pub mod egm96;
+
 use serde::{Deserialize, Serialize};
 use stkcraft_trace::{function_result, json};
 
@@ -146,7 +148,8 @@ impl HpopConfig {
         rel_tol: 1e-9,
     };
     pub const MAX_GRAVITY_DEGREE: u8 = 8;
-    pub const GRAVITY_DEGREES: [u8; 4] = [0, 2, 4, Self::MAX_GRAVITY_DEGREE];
+    pub const EGM96_DEGREES: [u8; 2] = [4, Self::MAX_GRAVITY_DEGREE];
+    pub const GRAVITY_DEGREES: [u8; 4] = [0, 2, Self::EGM96_DEGREES[0], Self::EGM96_DEGREES[1]];
     pub const MIN_PROJECT_STEP_S: f64 = 0.1;
     pub const MAX_PROJECT_STEP_S: f64 = 3_600.0;
 

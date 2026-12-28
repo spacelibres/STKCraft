@@ -255,3 +255,22 @@ fn stage_diagnostics_are_opt_in_and_cover_both_paths() {
         assert!(calls.iter().any(|e| e["error"].is_string() || e["error"] == true), "{function}");
     }
 }
+
+#[test]
+fn harmonic_gravity_binds_external_drag_replay() {
+    let (mut engine, name) = sample("rk4");
+    let mut previous = None;
+    for degree in [4, 8] {
+        engine.execute("propagator.set", &json!({"name":name,"propagator":"hpop","gravityDegree":degree,"drag":true,"stepSeconds":10.})).unwrap();
+        let revision = engine.scene_revision().unwrap();
+        let target = engine.require_scenario().unwrap().state_identity(&name, 0.1).unwrap();
+        let experiment = trial(&revision, &target, 0.1);
+        let result = engine.hpop_with_spaceenv(experiment, &mut Host::default()).unwrap();
+        let replay = Experiment { replay_sha256: Some(result.replay_sha256), ..experiment };
+        assert_eq!(engine.hpop_with_spaceenv(replay, &mut Host::default()).unwrap(), result);
+        if let Some(old) = previous {
+            assert_eq!(engine.hpop_with_spaceenv(Experiment { replay_sha256: Some(old), ..experiment }, &mut Host::default()), Err(Error::Replay));
+        }
+        previous = Some(result.replay_sha256);
+    }
+}

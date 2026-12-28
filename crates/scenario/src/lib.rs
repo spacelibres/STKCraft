@@ -2443,12 +2443,26 @@ impl Scenario {
             // The public scenario time is relative to its epoch; every TLE propagator,
             // including HPOP's force model, is anchored to the TLE reference instant.
             let tle_minutes = time.duration_since(tle_epoch)?.seconds_f64() / 60.0;
+            if let stkcraft_astro::Propagator::Hpop(config) = &propagator
+                && stkcraft_astro::HpopConfig::EGM96_DEGREES.contains(&config.gravity_degree)
+            {
+                // Keep actionable rebind / prediction errors at the scenario boundary.
+                let failed = std::cell::Cell::new(None);
+                let at = |t| {
+                    self.eop_at(t).map_err(|error| {
+                        failed.set(Some(error));
+                        stkcraft_frames::FrameError::InvalidEop("HPOP EOP unavailable")
+                    })
+                };
+                return stkcraft_astro::propagate_hpop_with_orientation(tle, config, tle_minutes, &self.rotation, &at)
+                    .map_err(|error| failed.take().unwrap_or(ScenarioError::from(error)));
+            }
             Ok(astro_propagate(tle, &propagator, tle_minutes)?)
         })();
         stkcraft_trace::function_result("scenario::Scenario::satellite_teme_state", || {
             stkcraft_trace::json!({
                 "input":{"object_id":satellite.object_id,"epoch_tai":time.parts().ok(),
-                    "model":satellite.orbit_source.tle_model().map(|(p,_)|p.as_str())},
+                    "model":satellite.orbit_source.tle_model().map(|(p,_)|p.as_str()),"rotation":self.rotation.model(),"eop_provided":self.eop.is_some()||self.daily.is_some()},
                 "output":{"resolved":result.is_ok(),"frame":"teme","units":["km","km/TAI s"]},"error":result.is_err()
             })
         });

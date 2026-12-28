@@ -8,6 +8,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- P2dh · Correct 4×4 and 8×8 HPOP gravity. Restore missing zonals and replace the coefficient set with pinned ICGEM EGM96 data. Compute static attraction in fixed axes and rotate back to TEME using the project EOP policy. Share model and data identities across the work plan, MCP and Skill.
+
 - Corrected a test that doubled carriage returns after a clean Windows checkout. Compare exported bytes for all four LF and CRLF combinations while retaining genuine revision mismatch rejection. No runtime, data or model change.
 - Export component pins and check both plans against Cargo.lock. Pin STKCraft-MathLib4 0.1.0 by Git revision and digest and remove eight duplicate proof inputs. Cache the locked dependencies before offline use. Lean rechecked 48 scoped propositions and six output certificates. Complete algorithms remain unproved.
 - Protect selected host inputs against hard-link aliases. Trace deep-space intermediates and repeat the 666-state comparison. Keep division guarded at the poles and for zero vectors and refresh Rust evidence digests. No project format change.
@@ -147,6 +149,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Migration
 
+- P2dh · No project format or degree 0 or 2 gravity change. Propagate degree 4 and 8 again, including implicit HPOP defaults. Regenerate derived reports and replay digests. A bound daily file must cover propagation. Missing samples fail closed.
+
 - Select a track to locate its endpoint. Select an object again to cycle through related lanes. The top right controls toggle the inspector and dock height. No project or export migration.
 - Windows start closed. Open them from the toolbar and drag the title bars. Esc restores the previous layout from scene focus. Positions last for the session. No project conversion is required.
 - P2cd Preserve SpiceTimeModel, the mission epoch, UTC policy, numeric limits and OutOfRange errors. No file migration.
@@ -253,6 +257,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 - Recompute states and trajectories derived from these SPKs. Unlisted files retain the mean J2000 assumption. Check the [input axes](coordinate-systems.md#j2000-and-icrf-frame-bias) before interpreting results.
 
 ### Validation
+
+- P2dh · Verified 42 coefficient pairs against the raw GFC. Maximum difference from 24 independent potential gradient comparisons was 4.97×10⁻¹⁴ km/s² after correction. Debug and release checks, daily IERS replay and 60 Rust versus MCP states passed. Lean checked the single-term gradient projection. See P2dh.
 
 - Checked 240 states from five ISS configurations, plus project and position requests before and after analysis over local mutual TLS. Chrome replay used real replies across ten viewport sizes.
 - Checked projection and picking at rectangular edges, native surface coverage and scale changes. Inspected the local read-only ISS workspace at 1072×990, 1440×760 and 360×720 in Chromium, including dragging, playback, focus and restoration. Inspected native offscreen Vulkan renders.
@@ -372,6 +378,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 - `cargo xtask ci` passed with 1,237 regular tests. All 32 optional cases passed separately, including five GPU checks. Diagnostic tests now reserve fresh directories to prevent reused process IDs from mixing old logs into new cases. Compared with JPL `testpo.440`, maximum absolute Earth-to-SSB component residuals were 5.96e-8 km (11 positions) and 7.11e-15 km per TDB second (15 velocities). Both the Rust reader and CLI were checked.
 
 ### Limitations
+
+- P2dh · Static tide-free truncation outside the reference sphere only. Whole trajectories remain unproved. STK accuracy is unmeasured. Standalone zero EOP is approximate.
 
 - Web 3D currently covers Earth-fixed positions. The texture is illustrative. Server state latency affects playback speed. Browser replay and Rust mutual TLS checks ran separately.
 - Desktop uses egui and the existing read-only Web client uses browser controls. They share the workspace model. Editing permissions, widgets and rendering still differ. Zoom cannot add detail beyond the source texture.

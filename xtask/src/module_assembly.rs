@@ -169,9 +169,20 @@ pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Re
                 "deliverable":{"zh":a.exit,"en":b.exit}, "status":{"zh":a.state,"en":b.state}
             }));
         }
+        // Refuse stale scientific inputs even if the package version did
+        // not change during parallel integration.
+        let catalog = stkcraft_modules::catalog();
+        let field = catalog.pointer("/geometry/tlePropagation/hpop/egm96").context("missing EGM96 model")?;
+        use stkcraft_modules::propagation::egm96::{MODEL_ID, SOURCE_SHA256, SUBSET_SHA256};
+        let pin = format!("- EGM96 `{MODEL_ID}` · GFC SHA-256 `{SOURCE_SHA256}` · 8×8 SHA-256 `{SUBSET_SHA256}`");
+        for doc in [zh, en] {
+            let mut rows = doc.lines().filter(|l| l.starts_with("- EGM96 `"));
+            ensure!(rows.next() == Some(pin.as_str()) && rows.next().is_none(), "missing, ambiguous or stale EGM96 pin");
+        }
         let plan = json!({
             "schema":"stkcraft.assembly.v1", "workspaceVersion":env!("CARGO_PKG_VERSION"), "planRevision":revision, "updated":date,
             "itemCount":rows.len(), "countsByOwner":counts, "items":rows,
+            "modelPins":{"egm96":field},
             "providerPins":provider_pins(zh, en, include_str!("../../Cargo.lock"))?
         });
         serde_json::to_writer(&mut out, &plan)?;
@@ -203,6 +214,11 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     assert_eq!(data["itemCount"], 18);
     assert_eq!(data["countsByOwner"]["host"], 6);
     assert_eq!(data["countsByOwner"]["geometry"], 2);
+    let model = &data["modelPins"]["egm96"];
+    assert_eq!(model, &stkcraft_modules::catalog()["geometry"]["tlePropagation"]["hpop"]["egm96"]);
+    assert_eq!(model["id"], stkcraft_modules::propagation::egm96::MODEL_ID);
+    assert_eq!(model["sourceSha256"], stkcraft_modules::propagation::egm96::SOURCE_SHA256);
+    assert_eq!(model["subsetSha256"], stkcraft_modules::propagation::egm96::SUBSET_SHA256);
     let pins = &data["providerPins"];
     assert_eq!(pins["identity"], json!({"binding":"privateService"}));
     assert_eq!(pins["safety"]["referenceOnly"], true);
@@ -234,6 +250,20 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn export_rejects_changes_to_either_gravity_record() {
+    let mut bytes = Vec::new();
+    for key in [
+        stkcraft_modules::propagation::egm96::MODEL_ID,
+        stkcraft_modules::propagation::egm96::SOURCE_SHA256,
+        stkcraft_modules::propagation::egm96::SUBSET_SHA256,
+    ] {
+        assert!(write_plan(&PLAN.replacen(key, "stale", 1), MIRROR, &mut bytes).is_err());
+        assert!(write_plan(PLAN, &MIRROR.replacen(key, "stale", 1), &mut bytes).is_err());
+        assert!(bytes.is_empty());
+    }
 }
 
 #[test]

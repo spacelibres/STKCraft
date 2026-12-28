@@ -1,7 +1,8 @@
 //! TLE propagation in TEME. SGP4 selects its deep-space perturbations
 //! after recovering mean motion. HPOP uses RK4 or adaptive RKF45 with simplified forces.
 
-use stkcraft_frames::{Eop, Frame, ecef_to_geodetic, transform};
+use crate::drag::HpopForces;
+use stkcraft_frames::{EarthRotation, Eop, Frame, FrameError, ecef_to_geodetic, transform};
 use stkcraft_math::Vec3;
 #[cfg(test)]
 use stkcraft_time::utc_date;
@@ -253,145 +254,12 @@ pub fn tle_epoch_tai(tle: &Tle) -> Result<Epoch, AstroError> {
     result
 }
 
-// EGM96 normalized C/S coefficients, degree 8. Source: public EGM96 data (egm96_data.h,
-// zlib licence, M300CO2 mirror); C20 is the EGM96 C20 value. The model is fully normalized.
-const EGM96_C: [[f64; 9]; 9] = [
-    [0.0; 9],
-    [0.0; 9],
-    [0.0, 0.0, -4.841_651_437_908_15e-4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 9.572_54e-7, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, -2.504_3e-7, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 6.853_23e-8, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.482_71e-7, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 9.097_89e-8, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.966_77e-8],
-];
-
-// Tesseral and higher-order terms are filled at runtime from the public table in EGM96_C_EXTRA
-// below to keep the array declarations readable.
-#[allow(clippy::type_complexity)]
-const EGM96_EXTRA: &[(usize, usize, f64, f64)] = &[
-    (2, 1, -1.869_88e-10, 1.195_28e-9),
-    (2, 2, 2.439_14e-6, -1.400_17e-6),
-    (3, 1, 2.029_99e-6, 2.485_13e-7),
-    (3, 2, 9.046_28e-7, -6.190_26e-7),
-    (3, 3, 7.210_73e-7, 1.414_36e-6),
-    (4, 1, -5.363_22e-7, -4.734_4e-7),
-    (4, 2, 3.506_94e-7, 6.626_72e-7),
-    (4, 3, 9.907_72e-7, -2.009_28e-7),
-    (4, 4, -1.885_61e-7, 3.088_53e-7),
-    (5, 1, -6.210_12e-8, -9.442_26e-8),
-    (5, 2, 6.524_38e-7, -3.233_5e-7),
-    (5, 3, -4.519_55e-7, -2.148_47e-7),
-    (5, 4, -2.953_02e-7, 4.966_59e-8),
-    (5, 5, 1.749_72e-7, -6.693_84e-7),
-    (6, 1, -7.608_79e-8, 2.628_91e-8),
-    (6, 2, 4.817_32e-8, -3.737_28e-7),
-    (6, 3, 5.717_31e-8, 9.026_95e-9),
-    (6, 4, -8.621_43e-8, -4.714_08e-7),
-    (6, 5, -2.671_33e-7, -5.364_88e-7),
-    (6, 6, 9.676_16e-9, -2.371_92e-7),
-    (7, 1, 2.798_73e-7, 9.543_37e-8),
-    (7, 2, 3.297_44e-7, 9.306_68e-8),
-    (7, 3, 2.503_99e-7, -2.171_99e-7),
-    (7, 4, -2.751_14e-7, -1.238e-7),
-    (7, 5, 1.937_66e-9, 1.773_78e-8),
-    (7, 6, -3.588_57e-7, 1.517_9e-7),
-    (7, 7, 1.091_85e-9, 2.444_16e-8),
-    (8, 1, 2.334_22e-8, 5.900_6e-8),
-    (8, 2, 8.029_79e-8, 6.541_75e-8),
-    (8, 3, -1.918_78e-8, -8.634_54e-8),
-    (8, 4, -2.446e-7, 7.002_33e-8),
-    (8, 5, -2.553_52e-8, 8.914_62e-8),
-    (8, 6, -6.573_62e-8, 3.092_38e-7),
-    (8, 7, 6.728_12e-8, 7.474_4e-8),
-    (8, 8, -1.240_92e-7, 1.205_33e-7),
-];
-
-fn egm96_coeff(n: usize, m: usize) -> (f64, f64) {
-    let mut c = EGM96_C[n][m];
-    let mut s = 0.0;
-    for &(en, em, ec, es) in EGM96_EXTRA {
-        if en == n && em == m {
-            c = ec;
-            s = es;
-        }
-    }
-    (c, s)
-}
-
-fn egm96_accel(r: Vec3, degree: u8) -> Result<Vec3, AstroError> {
-    let max_degree = usize::from(degree.min(8)).max(2);
-    let r2 = r.x * r.x + r.y * r.y + r.z * r.z;
-    let r_mag = r2.sqrt();
-    if !r_mag.is_finite() || r_mag < 1.0 {
-        return Err(AstroError::Propagation("HPOP radius became invalid"));
-    }
-    let x = r.z / r_mag;
-    let cos_phi = (1.0 - x * x).max(0.0).sqrt();
-    let sin_phi = x;
-    let lambda = r.y.atan2(r.x);
-    let (sin_l, cos_l) = lambda.sin_cos();
-    let mut p = [[0.0f64; 9]; 9];
-    let mut dp = [[0.0f64; 9]; 9];
-    p[0][0] = 1.0;
-    let sqrt3 = 3.0f64.sqrt();
-    p[1][0] = sqrt3 * x;
-    dp[1][0] = sqrt3;
-    p[1][1] = sqrt3 * cos_phi;
-    dp[1][1] = -sqrt3 * sin_phi;
-    for n in 2..=max_degree {
-        let nf = n as f64;
-        for m in 0..=n {
-            if m == n {
-                let factor = ((2.0 * nf + 1.0) / (2.0 * nf)).sqrt();
-                p[n][n] = factor * cos_phi * p[n - 1][n - 1];
-                dp[n][n] = factor * (-sin_phi * p[n - 1][n - 1] + cos_phi * dp[n - 1][n - 1]);
-            } else if m + 1 == n {
-                let factor = (2.0 * nf + 1.0).sqrt();
-                p[n][m] = factor * x * p[n - 1][m];
-                dp[n][m] = factor * (p[n - 1][m] + x * dp[n - 1][m]);
-            } else {
-                let mf = m as f64;
-                let a = (((2.0 * nf - 1.0) * (2.0 * nf + 1.0)) / ((nf - mf) * (nf + mf))).sqrt();
-                let b = (((2.0 * nf + 1.0) * (nf + mf - 1.0) * (nf - mf - 1.0)) / ((nf - mf) * (nf + mf) * (2.0 * nf - 3.0))).sqrt();
-                p[n][m] = a * x * p[n - 1][m] - b * p[n - 2][m];
-                dp[n][m] = a * (p[n - 1][m] + x * dp[n - 1][m]) - b * dp[n - 2][m];
-            }
-        }
-    }
-    let mut vr = 0.0;
-    let mut vphi = 0.0;
-    let mut vlam = 0.0;
-    for n in 2..=max_degree {
-        let ratio = (RE_KM / r_mag).powi(n as i32);
-        for m in 0..=n {
-            let (c, s) = egm96_coeff(n, m);
-            let mf = m as f64;
-            let (sin_ml, cos_ml) = (mf * lambda).sin_cos();
-            let harmonic = c * cos_ml + s * sin_ml;
-            let dharmonic = -c * sin_ml + s * cos_ml;
-            vr += (n as f64 + 1.0) * ratio * p[n][m] * harmonic;
-            vphi += ratio * (dp[n][m] * cos_phi) * harmonic;
-            vlam += ratio * p[n][m] * mf * dharmonic;
-        }
-    }
-    let mu_r2 = MU / (r_mag * r_mag);
-    let ar = -mu_r2 * vr;
-    let aphi = mu_r2 * vphi;
-    let alam = if cos_phi.abs() > 1e-9 { mu_r2 * vlam / cos_phi } else { 0.0 };
-    let e_r = Vec3::new(cos_phi * cos_l, cos_phi * sin_l, sin_phi);
-    let e_phi = Vec3::new(-sin_phi * cos_l, -sin_phi * sin_l, cos_phi);
-    let e_lam = Vec3::new(-sin_l, cos_l, 0.0);
-    Ok(e_r.scale(ar) + e_phi.scale(aphi) + e_lam.scale(alam))
-}
-
 /// Advance an exact epoch by a floating-point integration offset in seconds.
 fn offset_epoch(epoch: Epoch, seconds: f64) -> Result<Epoch, AstroError> {
     TimeSpan::from_seconds_f64(seconds).and_then(|span| epoch.checked_add(span)).map_err(|_| AstroError::Propagation("HPOP time is out of range"))
 }
 
-fn hpop_accel(r: Vec3, v: Vec3, tai: Epoch, config: &HpopConfig, atmosphere: &mut Option<HpopAtmosphere<'_>>) -> Result<Vec3, AstroError> {
+fn hpop_accel(r: Vec3, v: Vec3, tai: Epoch, config: &HpopConfig, atmosphere: &mut HpopForces<'_>) -> Result<Vec3, AstroError> {
     let result = (|| {
         let r2 = r.x * r.x + r.y * r.y + r.z * r.z;
         let r_mag = r2.sqrt();
@@ -404,9 +272,10 @@ fn hpop_accel(r: Vec3, v: Vec3, tai: Epoch, config: &HpopConfig, atmosphere: &mu
             let [x, y, z] = stkcraft_mathlib::formulas::orbit::j2j4_acceleration([r.x, r.y, r.z], [v.x, v.y, v.z], MU, J2, 0., 0., RE_KM)
                 .ok_or(AstroError::Propagation("invalid HPOP J2 state"))?;
             Vec3::new(x, y, z)
+        } else if config.gravity_degree == 0 {
+            r.scale(-MU / (r_mag * r_mag * r_mag))
         } else {
-            let central = r.scale(-MU / (r_mag * r_mag * r_mag));
-            if config.gravity_degree >= 4 { central + egm96_accel(r, config.gravity_degree)? } else { central }
+            crate::gravity::egm96_teme(r, tai, config.gravity_degree, atmosphere)?
         };
         if config.drag {
             acc = acc + crate::drag::drag_teme(tai, State { position_km: r, velocity_km_s: v }, config, atmosphere)?;
@@ -442,7 +311,7 @@ fn hpop_accel(r: Vec3, v: Vec3, tai: Epoch, config: &HpopConfig, atmosphere: &mu
     stkcraft_trace::function_result("astro::hpop_accel", || {
         stkcraft_trace::json!({
             "input":{"tai":tai.parts().ok(),"frame":"TEME","km":[r.x,r.y,r.z],"km_s":[v.x,v.y,v.z],
-                 "drag":config.drag,"external_density":atmosphere.is_some(),"gravity_degree":config.gravity_degree,"srp":config.srp,"third_body":config.third_body},
+                 "drag":config.drag,"external_density":atmosphere.density_at.is_some(),"gravity_degree":config.gravity_degree,"srp":config.srp,"third_body":config.third_body},
             "output":result.as_ref().ok().map(|a|stkcraft_trace::json!({"acceleration_km_s2":[a.x,a.y,a.z]})),"error":result.is_err()
         })
     });
@@ -459,14 +328,7 @@ fn third_body_accel(r: Vec3, body: Vec3, mu: f64) -> Result<Vec3, AstroError> {
     Ok(d.scale(mu / (d_mag * d_mag * d_mag)) - body.scale(mu / (b_mag * b_mag * b_mag)))
 }
 
-fn rk4_step(
-    r: Vec3,
-    v: Vec3,
-    dt: f64,
-    tai: Epoch,
-    config: &HpopConfig,
-    atmosphere: &mut Option<HpopAtmosphere<'_>>,
-) -> Result<(Vec3, Vec3), AstroError> {
+fn rk4_step(r: Vec3, v: Vec3, dt: f64, tai: Epoch, config: &HpopConfig, atmosphere: &mut HpopForces<'_>) -> Result<(Vec3, Vec3), AstroError> {
     let result = (|| {
         let t_mid = offset_epoch(tai, dt * 0.5)?;
         let a1 = hpop_accel(r, v, tai, config, atmosphere)?;
@@ -489,7 +351,7 @@ fn rk4_step(
     stkcraft_trace::function_result("astro::rk4_step", || {
         stkcraft_trace::json!({
             "input":{"tai":tai.parts().ok(),"frame":"TEME","km":[r.x,r.y,r.z],"km_s":[v.x,v.y,v.z],
-                 "drag":config.drag,"external_density":atmosphere.is_some(),"gravity_degree":config.gravity_degree,"srp":config.srp,"third_body":config.third_body,"dt_s":dt,"rel_tol":config.rel_tol},
+                 "drag":config.drag,"external_density":atmosphere.density_at.is_some(),"gravity_degree":config.gravity_degree,"srp":config.srp,"third_body":config.third_body,"dt_s":dt,"rel_tol":config.rel_tol},
             "output":result.as_ref().ok().map(|(p,v)|stkcraft_trace::json!({"km":[p.x,p.y,p.z],"km_s":[v.x,v.y,v.z]})),"error":result.is_err()
         })
     });
@@ -502,7 +364,7 @@ fn rkf45_step(
     dt: f64,
     tai: Epoch,
     config: &HpopConfig,
-    atmosphere: &mut Option<HpopAtmosphere<'_>>,
+    atmosphere: &mut HpopForces<'_>,
 ) -> Result<((Vec3, Vec3), f64), AstroError> {
     let result = (|| {
         let t = |offset: f64| offset_epoch(tai, dt * offset);
@@ -551,7 +413,7 @@ fn rkf45_step(
     stkcraft_trace::function_result("astro::rkf45_step", || {
         stkcraft_trace::json!({
             "input":{"tai":tai.parts().ok(),"frame":"TEME","km":[r.x,r.y,r.z],"km_s":[v.x,v.y,v.z],
-                 "drag":config.drag,"external_density":atmosphere.is_some(),"gravity_degree":config.gravity_degree,"srp":config.srp,"third_body":config.third_body,"dt_s":dt,"rel_tol":config.rel_tol},
+                 "drag":config.drag,"external_density":atmosphere.density_at.is_some(),"gravity_degree":config.gravity_degree,"srp":config.srp,"third_body":config.third_body,"dt_s":dt,"rel_tol":config.rel_tol},
             "output":result.as_ref().ok().map(|((p,v),e)|stkcraft_trace::json!({"km":[p.x,p.y,p.z],"km_s":[v.x,v.y,v.z],"error_ratio":e})),"error":result.is_err()
         })
     });
@@ -565,7 +427,12 @@ pub fn propagate_hpop_with_atmosphere(tle: &Tle, config: &HpopConfig, minutes: f
     let result = if !config.drag {
         Err(AstroError::Propagation("external atmosphere requires drag"))
     } else {
-        hpop_state(tle, config, minutes, Some(atmosphere))
+        hpop_state(
+            tle,
+            config,
+            minutes,
+            HpopForces { rotation: atmosphere.rotation, eop_at: atmosphere.eop_at, density_at: Some(atmosphere.density_at), policy: "host" },
+        )
     };
     stkcraft_trace::function_result("astro::propagate_hpop_with_atmosphere", || {
         stkcraft_trace::json!({
@@ -579,7 +446,31 @@ pub fn propagate_hpop_with_atmosphere(tle: &Tle, config: &HpopConfig, minutes: f
     result
 }
 
-fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64, mut atmosphere: Option<HpopAtmosphere<'_>>) -> Result<State, AstroError> {
+/// Propagate using the host's orientation for fixed gravity and corotating
+/// air. Without external density, drag still uses the legacy profile.
+pub fn propagate_hpop_with_orientation(
+    tle: &Tle,
+    config: &HpopConfig,
+    minutes: f64,
+    rotation: &EarthRotation,
+    eop_at: &dyn Fn(Epoch) -> Result<Eop, FrameError>,
+) -> Result<State, AstroError> {
+    let forces = HpopForces { rotation, eop_at, density_at: None, policy: "host" };
+    let result = hpop_state(tle, config, minutes, forces);
+    stkcraft_trace::function_result("astro::propagate_hpop_with_orientation", || {
+        stkcraft_trace::json!({
+            "input":{"tle_epoch_tai":tle_epoch_tai(tle).ok().and_then(|epoch|epoch.parts().ok()),"minutes_after_tle_epoch":minutes,
+                "rotation":rotation.model(),"gravity_degree":config.gravity_degree,"step_s":config.step_s,"drag":config.drag,
+                "srp":config.srp,"third_body":config.third_body},
+            "output":{"teme_km":result.as_ref().ok().map(|s|[s.position_km.x,s.position_km.y,s.position_km.z]),
+                "teme_km_s":result.as_ref().ok().map(|s|[s.velocity_km_s.x,s.velocity_km_s.y,s.velocity_km_s.z])},
+            "error":result.is_err()
+        })
+    });
+    result
+}
+
+fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64, mut atmosphere: HpopForces<'_>) -> Result<State, AstroError> {
     let result = (|| {
         let minutes = finite_minutes(minutes)?;
         config.validate().map_err(AstroError::Propagation)?;
@@ -653,7 +544,7 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64, mut atmosphere: Opti
     stkcraft_trace::function_result("astro::hpop_state", || {
         stkcraft_trace::json!({
             "input": {"tle_epoch_tai": tle_epoch_tai(tle).ok().and_then(|epoch| epoch.parts().ok()), "minutes_after_tle_epoch": minutes,
-                "step_s": config.step_s, "gravity_degree": config.gravity_degree, "drag": config.drag, "external_density":atmosphere.is_some(), "rel_tol":config.rel_tol, "srp": config.srp, "third_body": config.third_body},
+                "step_s": config.step_s, "gravity_degree": config.gravity_degree, "drag": config.drag, "external_density":atmosphere.density_at.is_some(), "rel_tol":config.rel_tol, "srp": config.srp, "third_body": config.third_body},
             "output": {"position_km": result.as_ref().ok().map(|s| [s.position_km.x, s.position_km.y, s.position_km.z]),
                 "velocity_km_s": result.as_ref().ok().map(|s| [s.velocity_km_s.x, s.velocity_km_s.y, s.velocity_km_s.z]), "frame": "TEME"},
             "error": result.as_ref().err().map(ToString::to_string),
@@ -662,6 +553,8 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64, mut atmosphere: Opti
     result
 }
 
+/// Standalone HPOP assumes zero polar motion and UT1 = UTC.
+/// Use propagate_hpop_with_orientation for a host EOP policy.
 pub fn propagate(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<State, AstroError> {
     let result = (|| {
         let minutes = finite_minutes(minutes)?;
@@ -670,7 +563,7 @@ pub fn propagate(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<Sta
             Propagator::TwoBody => two_body_state(tle, minutes),
             Propagator::J2 => zonal_state(tle, minutes, false),
             Propagator::J4 => zonal_state(tle, minutes, true),
-            Propagator::Hpop(config) => hpop_state(tle, config, minutes, None),
+            Propagator::Hpop(config) => hpop_state(tle, config, minutes, HpopForces::zero_eop()),
         }
     })();
     stkcraft_trace::function_result("astro::propagate", || {
@@ -715,6 +608,9 @@ fn subpoint_untraced(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result
     }
     Ok((lat, lon, alt))
 }
+
+#[cfg(test)]
+mod gravity_tests;
 
 #[cfg(test)]
 mod tests {
@@ -813,6 +709,35 @@ mod tests {
     }
 
     #[test]
+    fn egm96_resolves_eop_at_each_trial_and_never_falls_back() {
+        let t = tle(ISS1, ISS2);
+        let epoch = tle_epoch_tai(&t).unwrap();
+        let rows = crate::test_trace::capture(|| {
+            for integrator in [Integrator::Rk4, Integrator::Rkf45] {
+                let config = HpopConfig { gravity_degree: 8, integrator, ..Default::default() };
+                let trial = |at: &dyn Fn(Epoch) -> Result<Eop, FrameError>| {
+                    propagate_hpop_with_orientation(&t, &config, 1. / 60., &EarthRotation::Equinox, at)
+                };
+                let times = std::cell::RefCell::new(Vec::new());
+                let oriented = trial(&|time| {
+                    times.borrow_mut().push(time);
+                    // Synthetic orientation perturbation solely for sensitivity.
+                    Ok(Eop { ut1_minus_utc_s: 0.5, ..Eop::default() })
+                })
+                .unwrap();
+                let offsets: &[f64] = if integrator == Integrator::Rk4 { &[0., 0.5, 0.5, 1.] } else { &[0., 0.25, 0.375, 12. / 13., 1., 0.5] };
+                assert_eq!(times.into_inner(), offsets.iter().map(|s| offset_epoch(epoch, *s).unwrap()).collect::<Vec<_>>());
+                let standalone = propagate(&t, &Propagator::Hpop(config), 1. / 60.).unwrap();
+                assert_ne!(oriented.velocity_km_s, standalone.velocity_km_s);
+                assert!(trial(&|time| if time == epoch { Ok(Eop::default()) } else { Err(FrameError::InvalidEop("missing sample")) }).is_err());
+            }
+        });
+        for failed in [false, true] {
+            assert!(rows.iter().any(|r| r["function"] == "astro::propagate_hpop_with_orientation" && r["error"] == failed));
+        }
+    }
+
+    #[test]
     fn analytic_j2_acceleration_is_the_gradient_of_the_potential() {
         let tai = tle_epoch_tai(&tle(ISS1, ISS2)).unwrap();
         let cfg = HpopConfig { gravity_degree: 2, ..Default::default() };
@@ -831,12 +756,12 @@ mod tests {
                 (8. * pair(h) - pair(2. * h)) / (12. * h)
             };
             let reference = Vec3::new(gradient(Vec3::new(1., 0., 0.)), gradient(Vec3::new(0., 1., 0.)), gradient(Vec3::new(0., 0., 1.)));
-            let delta = (hpop_accel(r, v, tai, &cfg, &mut None).unwrap() - reference).norm();
+            let delta = (hpop_accel(r, v, tai, &cfg, &mut HpopForces::zero_eop()).unwrap() - reference).norm();
             assert!(delta < 5e-13, "{delta} km/s²");
             max = max.max(delta);
         }
         eprintln!("J2 potential gradient max {max} km/s²");
-        assert!(hpop_accel(Vec3::new(7000., 0., 0.), Vec3::new(f64::NAN, 0., 0.), tai, &cfg, &mut None).is_err());
+        assert!(hpop_accel(Vec3::new(7000., 0., 0.), Vec3::new(f64::NAN, 0., 0.), tai, &cfg, &mut HpopForces::zero_eop()).is_err());
     }
 
     #[test]
@@ -865,7 +790,7 @@ mod tests {
         for gravity_degree in [0, 2, 4, 8] {
             let rows = crate::test_trace::capture(|| {
                 let cfg = HpopConfig { gravity_degree, ..Default::default() };
-                hpop_accel(Vec3::new(6000., 3200., 800.), Vec3::new(-3., 6., 1.), tai, &cfg, &mut None).unwrap();
+                hpop_accel(Vec3::new(6000., 3200., 800.), Vec3::new(-3., 6., 1.), tai, &cfg, &mut HpopForces::zero_eop()).unwrap();
             });
             assert_eq!(rows.iter().filter(|r| r["function"] == "mathlib::orbit::j2j4_acceleration").count(), usize::from(gravity_degree == 2));
         }
@@ -1045,8 +970,8 @@ mod tests {
         let r = Vec3::new(RE_KM + 201., 0., 0.);
         let v = Vec3::new(0., 7.5, 0.);
         let config = HpopConfig { gravity_degree: 0, drag: true, area_m2: 20., mass_kg: 1000., drag_cd: 2., ..Default::default() };
-        let gravity = hpop_accel(r, v, tai, &HpopConfig { drag: false, ..config }, &mut None).unwrap();
-        let drag = hpop_accel(r, v, tai, &config, &mut None).unwrap() - gravity;
+        let gravity = hpop_accel(r, v, tai, &HpopConfig { drag: false, ..config }, &mut HpopForces::zero_eop()).unwrap();
+        let drag = hpop_accel(r, v, tai, &config, &mut HpopForces::zero_eop()).unwrap() - gravity;
         let (_, fixed) = stkcraft_frames::transform_state(Frame::Teme, Frame::Itrf, r, v, tai, &Eop::default()).unwrap();
         let rho = 2.5e-10 * (-1.0_f64 / 60.).exp();
         let force_n = 0.5 * rho * 2. * 20. * (fixed.norm() * 1000.).powi(2);
@@ -1061,7 +986,7 @@ mod tests {
         let c = HpopConfig { gravity_degree: 0, integrator: Integrator::Rkf45, ..Default::default() };
         for dt in [-0.00025, 0.00025] {
             for step_s in [c.step_s, 0.0001] {
-                let state = hpop_state(&t, &HpopConfig { step_s, ..c }, dt / 60., None).unwrap();
+                let state = hpop_state(&t, &HpopConfig { step_s, ..c }, dt / 60., HpopForces::zero_eop()).unwrap();
                 let drift = state.position_km - initial.position_km - initial.velocity_km_s.scale(dt);
                 assert!(drift.norm() < 1e-9, "drift {} km", drift.norm());
             }
@@ -1072,9 +997,9 @@ mod tests {
     fn e2_rkf45_respects_the_configured_error_ratio() {
         let t = tle(ISS1, ISS2);
         let c = HpopConfig { gravity_degree: 0, integrator: Integrator::Rkf45, step_s: 300., rel_tol: 1e-12, ..Default::default() };
-        let reference = hpop_state(&t, &HpopConfig { integrator: Integrator::Rk4, step_s: 1., ..c }, 5., None).unwrap();
-        let tight = hpop_state(&t, &c, 5., None).unwrap();
-        let loose = hpop_state(&t, &HpopConfig { rel_tol: 1e-3, ..c }, 5., None).unwrap();
+        let reference = hpop_state(&t, &HpopConfig { integrator: Integrator::Rk4, step_s: 1., ..c }, 5., HpopForces::zero_eop()).unwrap();
+        let tight = hpop_state(&t, &c, 5., HpopForces::zero_eop()).unwrap();
+        let loose = hpop_state(&t, &HpopConfig { rel_tol: 1e-3, ..c }, 5., HpopForces::zero_eop()).unwrap();
         let distance = (tight.position_km - reference.position_km).norm();
         let baseline = (loose.position_km - reference.position_km).norm();
         assert!(distance < 1e-6 && distance < baseline, "tight {distance} loose {baseline} km");

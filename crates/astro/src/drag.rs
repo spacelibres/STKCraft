@@ -16,6 +16,25 @@ pub struct HpopAtmosphere<'a> {
     pub density_at: &'a mut dyn FnMut(Epoch, Vec3) -> Result<f64, AstroError>,
 }
 
+type DensityAt<'a> = dyn FnMut(Epoch, Vec3) -> Result<f64, AstroError> + 'a;
+
+/// Shared by gravity and drag at every integrator stage. The public
+/// HpopAtmosphere contract still requires a density callback.
+pub(crate) struct HpopForces<'a> {
+    pub rotation: &'a EarthRotation,
+    pub eop_at: &'a dyn Fn(Epoch) -> Result<Eop, FrameError>,
+    pub density_at: Option<&'a mut DensityAt<'a>>,
+    pub policy: &'static str,
+}
+
+impl HpopForces<'_> {
+    // The standalone propagate entry has no host. Its approximation is
+    // recorded at the traced force boundary, never used on provider error.
+    pub const fn zero_eop() -> Self {
+        Self { rotation: &EarthRotation::Equinox, eop_at: &|_| Ok(Eop::default()), density_at: None, policy: "zeroEop" }
+    }
+}
+
 /// NASA Glenn, Drag Equation. D = Cd rho A V² / 2 in SI.
 /// Two km/s factors contribute 10^6 and m/s² to km/s² contributes 10^-3.
 /// The vector form is continuous at rest and opposes relative motion.
@@ -40,12 +59,8 @@ fn drag_itrf(v: Vec3, density: f64, config: &HpopConfig) -> Result<Vec3, AstroEr
     result
 }
 
-pub(crate) fn drag_teme(tai: Epoch, state: State, config: &HpopConfig, atmosphere: &mut Option<HpopAtmosphere<'_>>) -> Result<Vec3, AstroError> {
-    let default_at = |_: Epoch| Ok(Eop::default());
-    let (rotation, at, provider) = match atmosphere {
-        Some(air) => (air.rotation, air.eop_at, Some(&mut *air.density_at)),
-        None => (&EarthRotation::Equinox, &default_at as &dyn Fn(Epoch) -> Result<Eop, FrameError>, None),
-    };
+pub(crate) fn drag_teme(tai: Epoch, state: State, config: &HpopConfig, forces: &mut HpopForces<'_>) -> Result<Vec3, AstroError> {
+    let (rotation, at, provider) = (forces.rotation, forces.eop_at, forces.density_at.as_deref_mut());
     let external = provider.is_some();
     let result = (|| {
         // The rotation derivative removes atmospheric corotation exactly once.
@@ -72,7 +87,7 @@ pub(crate) fn drag_teme(tai: Epoch, state: State, config: &HpopConfig, atmospher
         stkcraft_trace::json!({
             "input":{"tai":tai.parts().ok(),"teme_km":[state.position_km.x,state.position_km.y,state.position_km.z],
                 "teme_km_s":[state.velocity_km_s.x,state.velocity_km_s.y,state.velocity_km_s.z],
-                "source":if external{"host"}else{"legacyExponentialZeroEop"},"rotation":rotation.model()},
+                "source":if external{"host"}else{"legacyExponential"},"eop":forces.policy,"rotation":rotation.model()},
             "output":{"teme_km_s2":result.as_ref().ok().map(|a|[a.x,a.y,a.z])},"error":result.is_err()
         })
     });

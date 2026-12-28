@@ -42,6 +42,10 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 当 `stateContext.sources[]` 的 `model` 为 `sgp4` 时，核对 `sgp4Initialization` 的 `gravity=WGS72` 和 `scope=initl`。以 `{"query":"orbit.sgp4.initl"}` 调用 `knowledge.search`，比对返回的 `formula.evidence.scopedProof.inputsSha256` 与该来源的 `sgp4Initialization.formula.inputsSha256`。摘要标识证明输入，轨道数据另有来源摘要。完整算法仍为 `unproved`。不能用 `object.list` 的原始周期判定近地或深空分支。`sgp4Xp=false` 表示不支持 SGP4-XP。若 TLE 第一行第 63 列为 4，普通 SGP4 查询失败，不返回坐标。
 
+### 4 阶与 8 阶地球重力
+
+核对 `knowledge.status.modules.geometry.tlePropagation.hpop.egm96` 和 `cargo xtask assembly` 的 `modelPins.egm96`。在 `stateContext.sources[].harmonicGravity` 对照模型标识、阶次和系数摘要。中心引力已计入。即使输出 TEME，也要检查 `eopSource`、`eopSha256` 和从 TLE 历元开始的日表覆盖。零 EOP 仅为近似。旧结果需重新传播。投影恒等式的证明不能用于认证完整算法。
+
 ### 带谐项证据
 
 对照 `knowledge.status.modules.geometry.zonalGravity` 与 `object.state` 的 `stateContext.sources[].zonalGravity`。用 `formula.id` 查询 `knowledge.search` 并核对 `formula.inputsSha256`。`secularJ2` 只标识 J2 长期项，`j2PartOfTruncatedJ4` 只标识截断 J4 中的 J2 部分，`centralAndJ2` 只标识 HPOP 2 阶配置中的中心引力和 J2。其他阶次不返回该字段。所有范围的 `algorithmStatus` 均为 `unproved`。

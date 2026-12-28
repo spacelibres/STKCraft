@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-28 · P2dg
+Updated 2026-12-28 · P2dh
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -46,6 +46,13 @@ The private host implements `SpaceSafetyHost` and checks current consent for the
 The format library checks CCSDS field presence, order, range and symmetry in `checked_covariance_entries`. The engine passes the 21 entries to `stats.covariance.psd` in the math library. Indefinite inputs fail before authorization review. The check uses the supplied binary floating-point values and accepts singular positive semidefinite matrices. Never fill missing data, clip negatives or change the diagonal. Passing this check cannot establish statistical calibration.
 
 The engine and clients that support `knowledge.status` can read the same ID from `modules.safety.covarianceCheck.formula` in the result. See [formal methods](formal-methods.md) for the scope. The independent service owns encounter and risk models. S2 service verification still depends on I1.
+
+## P2dh · H4 truncated gravity
+
+- EGM96 `egm96.tideFree.itrf.cartesian.v1` · GFC SHA-256 `5247a9e9c316dd2c8f8fd491d53be0e163cb5cb3676b021754240cc9e44cb43b` · 8×8 SHA-256 `6fd4f2fccbf7b67ac8db4c687a1b59e9aab4d65722b27ed326fadf40bb3d5b2c`
+- `stkcraft-modules` owns constants, version and coefficients. The assembly export reuses the MCP model record as `modelPins.egm96`. Reject export if either plan conflicts with the record. Revise the identifier and recompute trajectories when coefficients or evaluation conventions change.
+- `stkcraft-astro` evaluates the static 4×4 and 8×8 fields. Every integration stage uses `stkcraft-frames` to rotate into fixed axes and rotate the force back to TEME. Projects use the selected Earth orientation. Standalone `propagate` assumes zero EOP. Use `propagate_hpop_with_orientation` for supplied data.
+- Only the exterior field at or above the reference radius is supported. Missing bound orientation or domain failures return errors. See [P2dh checks](superpowers/plans/2026-12-21-mission-foundations.md).
 
 ## P2dg · Version control and scientific review
 
@@ -232,7 +239,7 @@ H4 requires H3's independent Cargo replay. Each prerequisite must precede its co
 | I1 | identity | H2 | Official login and project grants on both hosts. Test denial, revocation, isolation and minimal responses privately | P2dc verified local denial, revocation and empty responses to single-project checks. Live verification pending |
 | I2 | identity | I1 | Shared listing, open, save, revision precondition, conflicts and cross-host recovery with account isolation | Local isolation, conflicts and reopening tested. P2cn unified revision syntax. P2dc verified downloads across hosts and successive revision changes. Live verification pending |
 | S2 | safety | S1, G2, I1 | Verify the service and transport with the private host. Check covariance definiteness, approach time, miss distance and probability against independent references. No parallel propagation | Local definiteness tested in P2cm and per-request local review in P2cn. Service and result checks await I1 |
-| H4 | host | H3, T2, G2, I1 | Retain orchestration and data loading in hosts. Inventory callers, remove duplicate models and replay legacy projects | P2cj mapped six routes. P2cl and P2cp unified single and multiple source loading. P2co unified attitude assembly. P2cq covers GM and CIO binding. P2ct replays two projects through Rust and MCP. P2cu unifies native opening and daily EOP restoration. P2cw replays an atmosphere experiment. P2cy unifies DAF directories. P2cz shares the kernel set check for state and orientation. P2da unifies TLE diagnostics and analytic orbital geometry. P2db shares J2 secular terms and degree-two gravity. P2de unifies SGP4 and corrects deep-space resonance. P2df shares TLE configuration and readback. Awaiting I1 and full replay |
+| H4 | host | H3, T2, G2, I1 | Retain orchestration and data loading in hosts. Inventory callers, remove duplicate models and replay legacy projects | P2cj mapped six routes. P2cl and P2cp unified single and multiple source loading. P2co unified attitude assembly. P2cq covers GM and CIO binding. P2ct replays two projects through Rust and MCP. P2cu unifies native opening and daily EOP restoration. P2cw replays an atmosphere experiment. P2cy unifies DAF directories. P2cz shares the kernel set check for state and orientation. P2da unifies TLE diagnostics and analytic orbital geometry. P2db shares J2 secular terms and degree-two gravity. P2de unifies SGP4 and corrects deep-space resonance. P2df shares TLE configuration and readback. P2dh corrects degree 4 and 8 gravity and pins the model. Awaiting I1 and full replay |
 | H5 | host | H4, E2, S2, I2 | Replay one authorized project on desktop, Web, CLI and MCP. Compare provenance, values and errors | Waiting |
 | H6 | host | H5, F2 | Pin compatibility, migration and rollback records. Require layers, CI, proof, license and independent science review | Waiting |
 

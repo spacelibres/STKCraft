@@ -42,6 +42,10 @@ Check `modules.geometry.sgp4` in `knowledge.status`. Query a satellite in a read
 
 For a `stateContext.sources[]` entry with `model=sgp4`, check `gravity=WGS72` and `scope=initl` under `sgp4Initialization`. Call `knowledge.search` with `{"query":"orbit.sgp4.initl"}`. Compare its `formula.evidence.scopedProof.inputsSha256` with the source's `sgp4Initialization.formula.inputsSha256`. This digest identifies proof inputs. The orbital data has a separate source digest. The complete algorithm remains `unproved`. The raw period in `object.list` cannot determine the propagation branch. `sgp4Xp=false` means SGP4-XP is unsupported. A 4 in column 63 of TLE line 1 makes an ordinary SGP4 query fail without coordinates.
 
+### Degree 4 and 8 Earth gravity
+
+Compare `knowledge.status.modules.geometry.tlePropagation.hpop.egm96` with `modelPins.egm96` from `cargo xtask assembly`. Check the model ID, degree, order and coefficient digest against `stateContext.sources[].harmonicGravity`. Central attraction is included. Even for TEME output, check `eopSource`, `eopSha256` and daily support from the TLE epoch. Zero EOP is approximate. Recompute earlier trajectories. The projection identity cannot certify the complete algorithm.
+
 ### Zonal gravity evidence
 
 Compare `knowledge.status.modules.geometry.zonalGravity` with `stateContext.sources[].zonalGravity` in `object.state`. Look up `formula.id` with `knowledge.search` and verify `formula.inputsSha256`. The scopes are `secularJ2` for secular J2 terms, `j2PartOfTruncatedJ4` for only the J2 component of truncated J4 and `centralAndJ2` for central gravity and J2 in the HPOP degree 2 configuration. Other degrees omit this field. Every scope reports `algorithmStatus` as `unproved`.

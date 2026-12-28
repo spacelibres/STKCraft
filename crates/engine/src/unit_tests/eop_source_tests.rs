@@ -656,3 +656,54 @@ fn cartesian_track_respects_signed_bounds_units_and_tai_leap_and_traces_errors()
     assert!(snapshot.cartesian_track("YARL", Frame::Icrf, Some((0., f64::INFINITY)), 1.).is_err());
     assert!(snapshot.cartesian_track("YARL", Frame::Icrf, Some((1e9, 1e9 + 1e-6)), 1e-9).is_err());
 }
+
+#[test]
+#[ignore = "requires pinned STKCRAFT_IERS_A"]
+fn daily_eop_harmonics_cover_the_force_arc_even_for_teme_output() {
+    let mut engine = super::tests::vallado_00005();
+    let path = std::env::var("STKCRAFT_IERS_A").unwrap();
+    let request = json!({"name":"Vanguard","frame":"teme","minutes":2.});
+    engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","gravityDegree":8})).unwrap();
+    let zero = engine.execute("object.state", &request).unwrap();
+    engine.execute("eop.load", &json!({"path":path,"sha256":PIN})).unwrap();
+    let t = engine.require_scenario().unwrap().epoch;
+    let actual = engine.execute("object.state", &request).unwrap();
+    let support = &actual["stateContext"]["dailyEop"];
+    assert_eq!(support["used"], true);
+    assert_ne!(actual["vx"], zero["vx"]);
+    assert_eq!(support["supportStartTai"], json!(t));
+    assert_eq!(support["supportStopTai"], json!(t.checked_add(TimeSpan::from_seconds_f64(120.).unwrap()).unwrap()));
+    let back = engine.execute("object.state", &json!({"name":"Vanguard","frame":"teme","minutes":-1.})).unwrap();
+    let support = &back["stateContext"]["dailyEop"];
+    assert_eq!(support["supportStopTai"], json!(t));
+    assert_eq!(support["supportStartTai"], json!(t.checked_sub(TimeSpan::from_seconds_f64(60.).unwrap()).unwrap()));
+    let doc = engine.require_scenario().unwrap().to_json_bytes().unwrap();
+    engine.scenario = Some(Scenario::from_json_bytes(&doc).unwrap());
+    assert!(engine.execute("object.state", &request).unwrap_err().to_string().contains("eop.load"));
+    engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","gravityDegree":2})).unwrap();
+    assert_eq!(engine.execute("object.state", &request).unwrap()["stateContext"]["dailyEop"]["used"], false);
+}
+
+#[test]
+#[ignore = "requires pinned STKCRAFT_IERS_A"]
+fn daily_eop_harmonics_include_a_sensors_tracking_orbit() {
+    let mut engine = super::tests::vallado_00005();
+    let path = std::env::var("STKCRAFT_IERS_A").unwrap();
+    engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","gravityDegree":4})).unwrap();
+    for (name, lat) in [("Site", 0.), ("Other", 1.)] {
+        engine.execute("object.create.facility", &json!({"name":name,"body":"earth","lat":lat,"lon":0.,"height":0.})).unwrap();
+    }
+    engine
+        .execute(
+            "object.create.sensor",
+            &json!({"name":"Follow","parent":"Site","boresight":"tracking","target":"Vanguard","fovType":"cone","halfAngleDeg":10}),
+        )
+        .unwrap();
+    engine.execute("eop.load", &json!({"path":path,"sha256":PIN})).unwrap();
+    let t = engine.require_scenario().unwrap().epoch;
+    let pair = json!({"from":"Follow","to":"Other","startMinutes":1,"stopMinutes":2,"constraints":["los"]});
+    let access = engine.execute("access.compute", &pair).unwrap();
+    let support = &access["stateContext"]["dailyEop"];
+    assert_eq!(support["supportStartTai"], json!(t));
+    assert_eq!(support["supportStopTai"], json!(t.checked_add(TimeSpan::from_seconds_f64(120.5).unwrap()).unwrap()));
+}

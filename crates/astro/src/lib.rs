@@ -4,13 +4,17 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod drag;
+mod gravity;
 mod propagator;
 mod sgp4;
 
 use stkcraft_math::{Vec3, WGS84_MU_KM3_S2};
 
 pub use drag::HpopAtmosphere;
-pub use propagator::{Propagator, State, node_precession_rate_rad_s, propagate, propagate_hpop_with_atmosphere, subpoint, tle_epoch_tai};
+pub use propagator::{
+    Propagator, State, node_precession_rate_rad_s, propagate, propagate_hpop_with_atmosphere, propagate_hpop_with_orientation, subpoint,
+    tle_epoch_tai,
+};
 pub use sgp4::{Sgp4, Sgp4Info};
 pub use stkcraft_modules::propagation::{HpopConfig, Integrator, PropagatorKind};
 use thiserror::Error;

@@ -59,7 +59,7 @@ pub const SAFETY_COVARIANCE_FORMULA: &str = "stats.covariance.psd";
 /// Static integration routes. Never use these as grants, live service checks or proof evidence.
 pub fn catalog() -> Value {
     let geometry = if cfg!(feature = "geometry") { "rust" } else { "unlinked" };
-    use propagation::{HpopConfig, Integrator, PropagatorKind};
+    use propagation::{HpopConfig, Integrator, PropagatorKind, egm96};
     let routes = json!({
         "time":{
             "binding":"rust","package":"stkcraft-time","version":"0.2.10",
@@ -86,6 +86,12 @@ pub fn catalog() -> Value {
             "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.16",
             "tlePropagation":{"provider":"stkcraft-astro","models":PropagatorKind::ALL,"defaultModel":PropagatorKind::default(),
                 "hpop":{"defaults":HpopConfig::DEFAULT,"gravityDegrees":HpopConfig::GRAVITY_DEGREES,"integrators":Integrator::ALL,
+                    "egm96":{"id":egm96::MODEL_ID,"degrees":HpopConfig::EGM96_DEGREES,"order":"through degree",
+                        "source":egm96::SOURCE,"sourceSha256":egm96::SOURCE_SHA256,"subsetSha256":egm96::SUBSET_SHA256,
+                        "gmKm3S2":egm96::GM_KM3_S2,"radiusKm":egm96::RADIUS_KM,"normalization":"fully_normalized","tideSystem":"tide_free",
+                        "axes":"ITRF","unit":"km/s^2","centralIncluded":true,"orientation":"scenario at each TAI stage",
+                        "standalone":"propagate assumes zero EOP","orientedEntry":"propagate_hpop_with_orientation",
+                        "theorem":"Stkcraft.module_harmonic","proofScope":"single term gradient projection","certified":false},
                     "projectStepSeconds":[HpopConfig::MIN_PROJECT_STEP_S,HpopConfig::MAX_PROJECT_STEP_S]}},
             "sgp4":{"provider":"stkcraft-astro","entry":"Sgp4::from_tle","state":"Sgp4::state_km","configuration":"Sgp4::info",
                 "gravity":"WGS72","time":"minutes after TLE epoch","frame":"TEME","units":["km","km/s"],

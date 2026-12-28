@@ -835,6 +835,12 @@ mod tests {
         assert_eq!(sgp4["certified"], false);
         assert_eq!(sgp4["sgp4Xp"], false);
         assert!(WORKFLOW_SKILL.contains("modules.geometry.sgp4"));
+        let harmonic = &response["result"]["structuredContent"]["modules"]["geometry"]["tlePropagation"]["hpop"]["egm96"];
+        assert_eq!(harmonic["degrees"], serde_json::json!([4, 8]));
+        assert_eq!(harmonic["axes"], "ITRF");
+        assert_eq!(harmonic["certified"], false);
+        assert_eq!(harmonic["subsetSha256"].as_str().unwrap().len(), 64);
+        assert!(WORKFLOW_SKILL.contains("modules.geometry.tlePropagation.hpop.egm96"));
         let zonal = &response["result"]["structuredContent"]["modules"]["geometry"]["zonalGravity"];
         assert_eq!(zonal["secular"]["formula"], "orbit.j2.secular");
         assert_eq!(zonal["hpop"]["formula"], "orbit.forces.j2j4");

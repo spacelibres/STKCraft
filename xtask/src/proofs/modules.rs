@@ -1,5 +1,5 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 8] = [
+pub(super) const AUDITS: [(&str, &str); 9] = [
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
     ("Stkcraft.module_dut1", DUT1),
@@ -8,7 +8,27 @@ pub(super) const AUDITS: [(&str, &str); 8] = [
     ("Stkcraft.module_window", WINDOW),
     ("Stkcraft.module_drag", DRAG),
     ("Stkcraft.module_environment", ENVIRONMENT),
+    ("Stkcraft.module_harmonic", HARMONIC),
 ];
+
+// One normalized potential term along a dimensionless displacement d.
+// a is inverse radius normalized at the sample, dr = dot(u,d).
+// Assumes the angular derivative in the tangent direction d - u*dr.
+// No claim about EGM96 data, frame rotations, roundoff or propagation.
+const HARMONIC: &str = r"
+theorem Stkcraft.module_harmonic (n : ℕ) (a f : ℝ → ℝ)
+    (x y z dx dy dz gx gy gz dr : ℝ)
+    (hr : dr = x*dx + y*dy + z*dz)
+    (ha0 : a 0 = 1) (ha : HasDerivAt a (-dr) 0)
+    (hf : HasDerivAt f (gx*(dx - x*dr) + gy*(dy - y*dr) + gz*(dz - z*dr)) 0) :
+    let radial := x*gx + y*gy + z*gz + (n + 1 : ℝ) * f 0
+    HasDerivAt (fun t => a t ^ (n+1) * f t)
+      ((gx - x*radial)*dx + (gy - y*radial)*dy + (gz - z*radial)*dz) 0 := by
+  dsimp
+  convert (ha.pow (n+1)).mul hf using 1
+  simp only [ha0, one_pow, Nat.cast_add, Nat.cast_one, hr]
+  ring
+";
 
 // Exact epoch transport only. The astronomical source for the offset and
 // the provider's calendar algorithms need their own evidence.

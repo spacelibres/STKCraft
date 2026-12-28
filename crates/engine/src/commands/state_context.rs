@@ -1,5 +1,6 @@
 //! State provenance for the command boundary. Hash physical inputs once per
 //! reply, never in the sampling loop. No paths, object names or TLE text leave here.
+use crate::modules::propagation::{HpopConfig, egm96};
 use crate::*;
 use stkcraft_scenario::{StateIdentity, StateInputs, StateOrigin};
 
@@ -118,7 +119,22 @@ fn elliptic_kernel(inputs: &StateInputs) -> Option<Value> {
 
 fn state_source(id: &StateIdentity) -> Result<Value, EngineError> {
     let result: Result<Value, EngineError> = (|| {
-        let bytes = serde_json::to_vec(&id.inputs).map_err(|_| invalid_params("cannot encode state source"))?;
+        // A corrected gravity model must never alias a previous trajectory
+        // with identical TLE bytes and integrator settings.
+        let harmonic = match &id.inputs {
+            StateInputs::Tle { propagator: Propagator::Hpop, hpop: Some(options), .. }
+                if HpopConfig::EGM96_DEGREES.contains(&options.gravity_degree) =>
+            {
+                Some(options.gravity_degree)
+            }
+            _ => None,
+        };
+        let bytes = if harmonic.is_some() {
+            serde_json::to_vec(&(&id.inputs, egm96::MODEL_ID, egm96::SUBSET_SHA256))
+        } else {
+            serde_json::to_vec(&id.inputs)
+        }
+        .map_err(|_| invalid_params("cannot encode state source"))?;
         let mut value = match &id.inputs {
             StateInputs::Tle { line1, line2, propagator, .. } => {
                 let mut hash = Sha256::new();
@@ -184,6 +200,10 @@ fn state_source(id: &StateIdentity) -> Result<Value, EngineError> {
             }
             value["zonalGravity"] = json!({"scope":scope,"formula":formula,"algorithmStatus":"unproved"});
         }
+        if let Some(degree) = harmonic {
+            value["harmonicGravity"] = json!({"id":egm96::MODEL_ID,"degree":degree,"order":degree,
+                "subsetSha256":egm96::SUBSET_SHA256,"frame":"ITRF","algorithmStatus":"unproved"});
+        }
         if let Some(sample) = id.oem_sample {
             value["oemSample"] = json!(sample);
         }
@@ -199,7 +219,7 @@ fn state_source(id: &StateIdentity) -> Result<Value, EngineError> {
             "output":result.as_ref().ok().map(|v|json!({"kind":v.get("kind"),"input_sha256":v.get("inputSha256"),
                 "surface_reference":v.get("surfaceReference"),"elliptic_scope":v.get("ellipticKernel").and_then(|k|k.get("scope")),
                 "sgp4_initl":v.get("sgp4Initialization").is_some(),
-                "zonal_scope":v.get("zonalGravity").and_then(|k|k.get("scope")),"missing_interpolation":v.get("missingInterpolation"),"oem_sample":id.oem_sample})),
+                "harmonic":v.get("harmonicGravity"),"zonal_scope":v.get("zonalGravity").and_then(|k|k.get("scope")),"missing_interpolation":v.get("missingInterpolation"),"oem_sample":id.oem_sample})),
             "error":result.as_ref().err().map(error_class)
         })
     });
@@ -227,6 +247,9 @@ fn daily_for_states(
     let result: Result<Option<Value>, EngineError> = (|| {
         let Some((policy, table)) = scene.daily_eop() else { return Ok(None) };
         let mut daily = eop_json(scene);
+        let half = stkcraft_frames::ROTATION_HALF_STEP;
+        let mut lo = first.epoch_tai;
+        let mut hi = stop;
         for id in std::iter::once(first).chain(second) {
             if id.parent_body != BodyId::Earth {
                 continue;
@@ -237,14 +260,45 @@ fn daily_for_states(
                 StateInputs::Elements { .. } | StateInputs::Oem { .. } => Frame::Icrf,
                 StateInputs::Spk { .. } => return Err(invalid_params("SPK mission state unavailable")),
             };
-            required |= source.requires_eop(axes);
-            if second.is_some()
+            // An access sensor may follow a third orbit even when both
+            // endpoint positions are stationary in Earth-fixed axes.
+            let tracking = if second.is_some()
                 && let Some(ObjectRef::Sensor(sensor)) = scene.object_by_id(id.object_id)
             {
-                let links = scene.bound_sensor_links(sensor)?;
-                // Access resolves each tracking target as an ECEF state even
-                // when both endpoints themselves are Earth-fixed sites.
-                required |= matches!(links.tracking, Some(ObjectRef::Satellite(_)));
+                scene.bound_sensor_links(sensor)?.tracking
+            } else {
+                None
+            };
+            let stencil = source.requires_eop(axes) || matches!(tracking, Some(ObjectRef::Satellite(_)));
+            // Even a TEME result can require EOP throughout the force arc.
+            let position = if matches!(id.inputs, StateInputs::Tle { .. }) {
+                let Some(ObjectRef::Satellite(sat)) = scene.object_by_id(id.position_source_id) else {
+                    return Err(invalid_params("TLE position source unavailable"));
+                };
+                Some(ObjectRef::Satellite(sat))
+            } else {
+                None
+            };
+            for object in [position, tracking] {
+                let Some(ObjectRef::Satellite(sat)) = object else { continue };
+                let Some((Propagator::Hpop, Some(options))) = sat.orbit_source.resolved_tle_model() else { continue };
+                if !HpopConfig::EGM96_DEGREES.contains(&options.gravity_degree) {
+                    continue;
+                }
+                let tle = sat.orbit_source.tle().ok_or_else(|| invalid_params("HPOP TLE unavailable"))?;
+                let epoch = stkcraft_astro::tle_epoch_tai(tle).map_err(|_| invalid_params("HPOP epoch unavailable"))?;
+                if epoch != first.epoch_tai || epoch != stop {
+                    let begin = epoch.min(first.epoch_tai);
+                    let end = epoch.max(stop);
+                    lo = lo.min(if options.drag { begin.checked_sub(half)? } else { begin });
+                    hi = hi.max(if options.drag { end.checked_add(half)? } else { end });
+                    required = true;
+                }
+            }
+            if stencil {
+                required = true;
+                lo = lo.min(first.epoch_tai.checked_sub(half)?);
+                hi = hi.max(stop.checked_add(half)?);
             }
         }
         daily["used"] = json!(required);
@@ -253,12 +307,9 @@ fn daily_for_states(
             if stop < first.epoch_tai {
                 return Err(invalid_params("reversed EOP interval"));
             }
-            let half = stkcraft_frames::ROTATION_HALF_STEP;
-            let lo = first.epoch_tai.checked_sub(half)?;
-            let hi = stop.checked_add(half)?;
             let (pm, ut) = table.prediction_flags(lo, hi).map_err(ScenarioError::from)?;
             if !policy.allow_predicted && (pm || ut) {
-                return Err(invalid_params("state velocity support spans predicted EOP values; explicit allowPredicted required"));
+                return Err(invalid_params("state support spans predicted EOP values; explicit allowPredicted required"));
             }
             daily["supportStartTai"] = json!(lo);
             daily["supportStopTai"] = json!(hi);

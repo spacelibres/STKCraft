@@ -23,6 +23,7 @@ Generated-in-code assets are original and have no file to list:
 
 | Asset | Author | Source | Licence | Notes |
 |---|---|---|---|---|
+| `crates/modules/src/propagation/egm96.rs` | Lemoine et al., joint GSFC/NIMA EGM96, NASA/TP-1998-206861 | [ICGEM EGM96.gfc](https://icgem.gfz.de/getmodel/gfc/971b0a3b49a497910aad23cd85e066d4cd9af0aeafe7ce6301a696bed8570be3/EGM96.gfc) | LicenseRef-Public-Domain | Numeric model parameters only. GM, reference radius and 42 static C/S pairs through degree and order 8. File SHA-256 `5247a9e9c316dd2c8f8fd491d53be0e163cb5cb3676b021754240cc9e44cb43b`. No software, imagery or report text. |
 | `assets/icons/ui-*.svg` (63 files) | STKCraft contributors | Original 24-unit control drawings | MIT OR Apache-2.0 | Single-colour SVG shared by the Rust interfaces. |
 | `assets/icons/circle-check.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/circle-check.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
 | `assets/icons/circle-help.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/circle-help.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
