@@ -467,6 +467,9 @@ mod cli_tests {
 }
 
 #[cfg(test)]
+mod readme_gallery;
+
+#[cfg(test)]
 mod i18n_tests {
     use super::*;
 

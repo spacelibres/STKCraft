@@ -8,6 +8,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- 2026-12-29 · Add Chinese and English desktop captures of Earth, timeline layers, ground tracks, access windows, orbit reports and Saturn. Credit the assets and document integration through `main`. The images illustrate the interface. No migration is required.
 - P2dt · 2026-12-29 · Route access, AER and Earth-fixed velocity angles through GeoCalc. Preserve the separate sightline and velocity singularity rules. Correct direction and rate errors from subnormal components. Bind the adapter source and package identity.
 - P2ds · 2026-12-28 · Bind two original OPM 3.0 messages to trusted IDs, SHA-256 pins and exact mission samples. Share the matrix and authorization checks. Publish local constraints in the Skill and MCP catalog.
 - P2dr · 2026-12-28 · Share the OPM numeric reader across KVN and XML. Check covariance order and completeness under CCSDS 502.0-B-3, retain its frame and reject incompatible units and nonzero values lost to underflow. Expose the limits to MCP and the skill.
@@ -292,6 +293,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Validation
 
+- Decoded, measured and visually reviewed all 12 PNGs. Added regression checks for relative links, descriptions, assets and credits in both languages.
 - P2dt · Reproduced diagonal direction and radial projection errors. A separate Rust project checked 4,320 direction and rate cases and 36 matching library and read-only MCP report samples. Lean checked 48 scoped theorems and six output certificates.
 - P2ds · Passed 91 format tests, eight engine safety tests and 16 MCP tests. Covered both encodings, mixed pairs, four time systems, one nanosecond, adjacent binary64 values and redacted diagnostics.
 - P2dr · Remove and duplicate each of the 21 entries in both encodings. Check inherited and explicit frames, duplicate aliases, units, negative variance, underflow, minimum subnormal and trace redaction.

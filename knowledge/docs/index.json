@@ -132,7 +132,7 @@
   {
     "title": "README.md",
     "path": "docs/en/README.md",
-    "summary": "- **We target the workflow, not a screenshot.** The baseline is **Ansys STK 13.1.0 (2026 R1 baseline)**. STK's value"
+    "summary": "**3D scene and layered timeline** · The scene interval, Earth orientation data and station passes share one time axis. The red playhead marks the current instant. Close the floating timeline to see th"
   },
   {
     "title": "STKCraft roadmap",

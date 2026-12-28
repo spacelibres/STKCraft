@@ -80,6 +80,27 @@ These are not shipped assets, but they need a licence note all the same.
 | Spherical coordinates, WGS84 and selected SPK records | STKCraft-Geocalc | [0.2.16 attribution](https://github.com/spacelibres/STKCraft-Geocalc/blob/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb/ATTRIBUTION.md) | MIT | Rust dependency only. No fixtures, imagery or kernels imported. |
 | nyx-space, ANISE, hifitime (reference only) | Nyx Space | https://github.com/nyx-space | AGPL-3.0 / MPL-2.0 | Not dependencies, not linked, not vendored; see `docs/adr/0002-ccsds-first-and-spice-kernels.md`. |
 
+## README screenshots
+
+The following images are unmodified window captures from the native STKCraft demo, build 0.1.116, in Simplified Chinese and English. Captures use the supplied historical elements and IERS Bulletin A predictions for 2026-11-08. No project files, private accounts, credentials or external application windows appear. The images illustrate the user interface. They do not certify model accuracy.
+
+The interface is original project work with the icon credits above. The globe, map, background and Saturn views incorporate the [Solar System Scope textures](https://www.solarsystemscope.com/textures/) credited above, projected and shaded by the renderer under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The optional monochrome mark appears in the running application for product identification. The captures grant no separate trademark rights and do not package a logo master.
+
+| Capture | Credit | Source | Licence | View |
+|---|---|---|---|---|
+| `docs/screenshots/zh-earth.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Earth and ISS |
+| `docs/screenshots/zh-timeline.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Station passes |
+| `docs/screenshots/zh-ground-track.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Ground tracks |
+| `docs/screenshots/zh-access.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Access windows |
+| `docs/screenshots/zh-orbit-report.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | ICRF orbit report |
+| `docs/screenshots/zh-saturn.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Saturn and moons |
+| `docs/screenshots/en-earth.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Earth and ISS |
+| `docs/screenshots/en-timeline.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Station passes |
+| `docs/screenshots/en-ground-track.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Ground tracks |
+| `docs/screenshots/en-access.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Access windows |
+| `docs/screenshots/en-orbit-report.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | ICRF orbit report |
+| `docs/screenshots/en-saturn.png` | STKCraft contributors and Solar System Scope | [STKCraft desktop](https://github.com/spacelibres/STKCraft/tree/c7fee5f456d78ca572604951a5c803330ad3b2c7/apps/stkcraft) | CC-BY-4.0 | Saturn and moons |
+
 ## Rules for adding an asset
 
 1. Prefer original or code-generated assets; a texture or catalog needs a reason.
