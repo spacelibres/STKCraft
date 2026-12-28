@@ -213,18 +213,31 @@ impl Default for Eop {
 
 impl Eop {
     pub fn validate(&self) -> Result<(), FrameError> {
-        if !self.ut1_minus_utc_s.is_finite() || !self.xp_arcsec.is_finite() || !self.yp_arcsec.is_finite() {
-            return Err(FrameError::InvalidEop("non-finite value"));
-        }
-        if self.ut1_minus_utc_s.abs() > stkcraft_time::MAX_DUT1_SECONDS {
-            return Err(FrameError::InvalidEop("UT1-UTC out of range"));
-        }
-        if self.xp_arcsec.abs() > 2.0 || self.yp_arcsec.abs() > 2.0 {
-            return Err(FrameError::InvalidEop("polar motion out of range"));
-        }
-        Ok(())
+        let reason = if !self.ut1_minus_utc_s.is_finite() || !self.xp_arcsec.is_finite() || !self.yp_arcsec.is_finite() {
+            Some("non-finite value")
+        } else if self.ut1_minus_utc_s.abs() > stkcraft_time::MAX_DUT1_SECONDS {
+            Some("UT1-UTC out of range")
+        } else if self.xp_arcsec.abs() > 2.0 || self.yp_arcsec.abs() > 2.0 {
+            Some("polar motion out of range")
+        } else {
+            None
+        };
+        stkcraft_trace::function_result("frames::Eop::validate", || {
+            // Both public labels can contain private file names. Only emit known
+            // source classes. Finals2000A::sample records the computed file digest.
+            let source = match self.source.as_str() {
+                "finals2000A-A" => "finals2000A-A",
+                "scenario" => "scenario",
+                "none" => "none",
+                "" => "unlabelled",
+                _ => "external",
+            };
+            json!({"input":{"source":source,"ut1_minus_utc_s":self.ut1_minus_utc_s,
+                "xp_arcsec":self.xp_arcsec,"yp_arcsec":self.yp_arcsec},
+                "output":{"valid":reason.is_none(),"reason":reason},"error":reason.is_some()})
+        });
+        reason.map_or(Ok(()), |what| Err(FrameError::InvalidEop(what)))
     }
-
     /// Read finals2000A Bulletin A values or the compact six/eight-field legacy format.
     /// For inspection only. This legacy projection strips prediction flags.
     /// Use Finals2000A::sample to enforce forecast policy before a transformation.
@@ -1372,6 +1385,42 @@ mod tests {
             assert_eq!(rows[0]["input"]["to"], "base");
             assert_eq!(rows[0]["error"], false);
             assert_eq!(rows[1]["error"], true);
+        }
+
+        #[test]
+        fn direct_eop_validation_traces_each_outcome_without_user_labels() {
+            let rows = traces("frames::Eop::validate", || {
+                let mut eop = Eop {
+                    ut1_minus_utc_s: 0.125,
+                    xp_arcsec: -0.25,
+                    yp_arcsec: 0.375,
+                    source: "finals2000A-A".into(),
+                    version: "private-file".into(),
+                };
+                assert!(eop.validate().is_ok());
+                eop.source = "private-path".into();
+                eop.ut1_minus_utc_s = f64::NAN;
+                assert!(eop.validate().is_err());
+                eop.ut1_minus_utc_s = 11.;
+                assert!(eop.validate().is_err());
+                eop.ut1_minus_utc_s = 0.;
+                eop.yp_arcsec = -3.;
+                assert!(eop.validate().is_err());
+            });
+            assert_eq!(rows.len(), 4);
+            assert_eq!(rows[0]["input"]["source"], "finals2000A-A");
+            assert_eq!(rows[0]["input"]["ut1_minus_utc_s"], 0.125);
+            assert_eq!(rows[0]["input"]["xp_arcsec"], -0.25);
+            assert_eq!(rows[0]["input"]["yp_arcsec"], 0.375);
+            assert_eq!(rows[0]["error"], false);
+            assert_eq!(rows[0]["output"]["valid"], true);
+            for (row, reason) in rows.iter().skip(1).zip(["non-finite value", "UT1-UTC out of range", "polar motion out of range"]) {
+                assert_eq!(row["input"]["source"], "external");
+                assert_eq!(row["error"], true);
+                assert_eq!(row["output"]["valid"], false);
+                assert_eq!(row["output"]["reason"], reason);
+            }
+            assert!(!json!(rows).to_string().contains("private-"));
         }
 
         #[test]

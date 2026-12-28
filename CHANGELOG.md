@@ -8,7 +8,7 @@
 
 ### Changes
 
-- P2dy · 2026-12-29 · T2 / H4。由 STKCraft-time 0.2.10 解码 Bulletin A 的 UT1。时间入口统一 UTC 午夜、闰秒日插值支点和预报许可，坐标层只解码极移。MCP 和 Skill 公开相同边界。
+- P2dy · 2026-12-29 · T2 / H4。由 STKCraft-time 0.2.10 解码 Bulletin A 的 UT1。时间入口统一 UTC 午夜、闰秒日插值支点和预报许可，坐标层只解码极移。MCP 和 Skill 公开相同边界。 直接校验 EOP 时记录来源类别和判定，隐藏用户标签。
 
 ### Migration
 

@@ -8,7 +8,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
-- P2dy · 2026-12-29 · T2 / H4. STKCraft-time 0.2.10 decodes Bulletin A UT1. The time adapter owns UTC knots, leap-day support and UT1 forecast consent. Frames decodes polar motion. MCP and the Skill expose this boundary.
+- P2dy · 2026-12-29 · T2 / H4. STKCraft-time 0.2.10 decodes Bulletin A UT1. The time adapter owns UTC knots, leap-day support and UT1 forecast consent. Frames decodes polar motion. MCP and the Skill expose this boundary. Direct EOP validation records a source class and outcome with user labels omitted.
 
 ### Migration
 
