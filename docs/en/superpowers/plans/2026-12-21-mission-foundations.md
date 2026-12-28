@@ -2122,3 +2122,10 @@ The project format is unchanged. Recompute historical deep-space states and depe
 
 - Pin [STKCraft-MathLib4 0.1.1](https://github.com/spacelibres/STKCraft-MathLib4/tree/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384). Verify the signed integer recurrence including singular blocks against real quadratic form nonnegativity. Keep all implementation obligations visible.
 - `cargo xtask lean --export-bundle <file>` · SHA-256 `96070fe37f9f1467240c40e6a509133aea3de480cf7071017180c6278bcf2c7b` · `cargo xtask mathlib --check-bundle <file> <sha256>` · `cargo test -p stkcraft-mcp --lib read_only_module_discovery_matches_engine_and_skill`
+
+### P2dq · F2 and S1 binary64 scaling
+
+2026-12-28 · 0.1.116 assembly branch
+
+- Pin [STKCraft-MathLib4 0.1.2](https://github.com/spacelibres/STKCraft-MathLib4/tree/5fb0b1ec9463e378f720fd3db3ac329f340e6336). Use one decoder for covariance and both Kepler certificate paths. Check all exponent fields and both signs. Keep execution obligations visible.
+- `cargo test -p stkcraft-mathlib --test binary64 --test covariance` · `cargo xtask lean --export-bundle <file>` · SHA-256 `d2420011e8edc9500a4f885319c983ac9cf581a224d5736c492f34584323607b` · `cargo xtask mathlib --check-bundle <file> <sha256>`

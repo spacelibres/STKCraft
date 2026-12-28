@@ -151,13 +151,11 @@ fn bindings(root: &Path, specs: &BTreeMap<String, stkcraft_mathlib::FormulaSpec>
 // Restrict the decoder to those exponents rather than silently rounding a general input.
 fn exact_dyadic(bits: u64) -> Result<String> {
     audited!("exact_dyadic", serde_json::json!({"binary64":format!("{bits:016x}")}), {
-        let shift = match bits >> 52 {
-            1020 => 55,
-            1021 => 54,
-            _ => anyhow::bail!("unsupported certificate exponent or sign"),
-        };
-        let numerator = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
-        Ok(format!("{numerator}/{}", 1u64 << shift))
+        let d = stkcraft_mathlib::binary64::decode(f64::from_bits(bits)).context("nonfinite certificate value")?;
+        ensure!(d.coefficient > 0 && matches!(d.power, 1020 | 1021), "unsupported certificate exponent or sign");
+        let shift = stkcraft_mathlib::binary64::POWER_BIAS.checked_sub(d.power).context("certificate scale")?;
+        let denominator = 1u64.checked_shl(shift).context("certificate denominator")?;
+        Ok(format!("{}/{denominator}", d.coefficient))
     })
 }
 
@@ -277,6 +275,11 @@ fn expected(root: &Path, library: &bundle::Sources) -> Result<Vec<ScopedProof>> 
             let mut hash = digest.clone();
             hash.update(serde_json::to_vec(&spec)?);
             hash.update(source(root, &format!("crates/mathlib/src/formulas/{}.rs", spec.domain.as_str()))?);
+            // Both the PSD runtime and exact Kepler witnesses depend on this decoder.
+            // A change to its field interpretation must invalidate their bindings.
+            if matches!(id, "stats.covariance.psd" | "orbit.twobody.kepler") {
+                hash.update(source(root, "crates/mathlib/src/binary64.rs")?);
+            }
             if id == "stats.covariance.psd" {
                 for package in ["num-bigint", "num-integer", "num-traits"] {
                     hash.update(provider_identity(&lock, package)?.as_bytes());
@@ -813,7 +816,8 @@ mod tests {
     #[test]
     fn output_claim_binds_exact_dyadics_and_audits_the_additional_declaration() {
         assert_eq!(exact_dyadic(0.125_f64.to_bits()).unwrap(), "4503599627370496/36028797018963968");
-        for v in [-0.25, 0., 0.5, f64::NAN] {
+        assert_eq!(exact_dyadic(0.25_f64.to_bits()).unwrap(), "4503599627370496/18014398509481984");
+        for v in [-0.25, -0.0, 0., 0.125_f64.next_down(), 0.5, f64::NAN, f64::INFINITY] {
             assert!(exact_dyadic(v.to_bits()).is_err());
         }
         let root = super::super::repo_root();

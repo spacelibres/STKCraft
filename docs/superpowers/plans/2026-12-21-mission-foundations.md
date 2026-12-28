@@ -2122,3 +2122,10 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 
 - 固定 [STKCraft-MathLib4 0.1.1](https://github.com/spacelibres/STKCraft-MathLib4/tree/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384)。按实二次型非负判据核验有符号整数递归，包括奇异块。保留所有执行层的未证明项。
 - `cargo xtask lean --export-bundle <file>` · SHA-256 `96070fe37f9f1467240c40e6a509133aea3de480cf7071017180c6278bcf2c7b` · `cargo xtask mathlib --check-bundle <file> <sha256>` · `cargo test -p stkcraft-mcp --lib read_only_module_discovery_matches_engine_and_skill`
+
+### P2dq · F2 与 S1 的 binary64 缩放
+
+2026-12-28 · 0.1.116 总装分支
+
+- 固定 [STKCraft-MathLib4 0.1.2](https://github.com/spacelibres/STKCraft-MathLib4/tree/5fb0b1ec9463e378f720fd3db3ac329f340e6336)。协方差计算和两处开普勒证书生成复用同一解码器。核验全部指数字段和两种符号，保留执行层未证明项。
+- `cargo test -p stkcraft-mathlib --test binary64 --test covariance` · `cargo xtask lean --export-bundle <file>` · SHA-256 `d2420011e8edc9500a4f885319c983ac9cf581a224d5736c492f34584323607b` · `cargo xtask mathlib --check-bundle <file> <sha256>`

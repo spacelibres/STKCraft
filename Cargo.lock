@@ -3273,8 +3273,8 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-mathlib4"
-version = "0.1.1"
-source = "git+https://github.com/spacelibres/STKCraft-MathLib4?rev=e1a4b584b1a3bfc5e78fefa74dfecea1112cb384#e1a4b584b1a3bfc5e78fefa74dfecea1112cb384"
+version = "0.1.2"
+source = "git+https://github.com/spacelibres/STKCraft-MathLib4?rev=5fb0b1ec9463e378f720fd3db3ac329f340e6336#5fb0b1ec9463e378f720fd3db3ac329f340e6336"
 
 [[package]]
 name = "stkcraft-mcp"

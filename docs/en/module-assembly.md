@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-28 · P2dp
+Updated 2026-12-28 · P2dq
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -15,7 +15,7 @@ Desktop and WASM share object, timeline, camera and command semantics. A host ch
 | [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | Civil time, leap seconds, scales and EOP time components | MIT 0.2.10. UTC ↔ TAI, leap data, offset lookup, leap-aware UT1 interpolation, implicit ET, inverse and rate are linked. The host retains its persisted origin and policy version |
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb) | Vector coordinates, body geometry and kernel evaluation | MIT 0.2.16. Spherical directions, WGS84, rotation matrix to quaternion conversion and selected SPK records. Time-only consumers omit geometry |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | Atmosphere, magnetic fields, radiation models and coefficients | 0.1.65 includes LGPL and pins time 0.1.30. Atmosphere, internal field and historical spectra tested through a standalone MCP service. No direct linkage or exchange of internal epoch values across versions |
-| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e1a4b584b1a3bfc5e78fefa74dfecea1112cb384) | Formula IDs, theorems, assumptions and evidence releases | 0.1.1 pinned to the merged commit for verification only. Use `knowledge.search` for scoped evidence |
+| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/5fb0b1ec9463e378f720fd3db3ac329f340e6336) | Formula IDs, theorems, assumptions and evidence releases | 0.1.2 pinned to the merged commit for verification only. Use `knowledge.search` for scoped evidence |
 | [spacesafety](https://github.com/spacelibres/spacesafety/tree/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5) | Screening, covariance and collision risk | 0.1.237 is a repository reference only. Independent service. No source or linked dependency. Local Rust handoff requires per-pair authorization. No live transport |
 | Private identity and project service | Registration, authentication, recovery, grants, ownership and revision conflicts | Public clients consume authorized project operations. Keep passwords, personal data, private addresses and keys out of the public repository |
 
@@ -72,6 +72,10 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2dq · Shared binary64 decoding
+
+F2 and S1 share the Rust decoder with both Kepler certificate paths. Each consumer keeps its input domain. `knowledge.search` exposes the finite-field scaling theorem, the integer pivot criterion and the remaining execution obligations. Roll back the host, provider pin and generated evidence as a unit.
 
 ### P2dp · Covariance elimination across all pivots
 
@@ -276,7 +280,7 @@ H4 requires H3's independent Cargo replay. Each prerequisite must precede its co
 | E1 | environment | H2, T1 | Authorized service discovery, validate tools, coefficients, axes, time and model domains. Reject missing inputs | Local atmosphere, two coefficient sets and four maps verified. P2cv checked per-call review. See I1 for online authorization |
 | E2 | environment | E1, G2 | Supply model-specific density samples to `astro/propagator.rs`. Check drag units, relative velocity, missing inputs and replay. Keep the legacy exponential approximation distinct from NRLMSISE | P2cf checked the atmosphere interface. P2cw checked per-stage review and offline replay across local sessions. P2dl checked GFZ observed drivers |
 | S1 | safety | H1 | Independent service boundary. Reuse mission states and the CCSDS covariance field order. Reject incomplete, mismatched and unauthorized pairs | Local contract tested |
-| F2 | formal | F1 | Import pinned independent evidence by formula ID, source hash and axioms, then remove duplicated local theorems | P2dg consumes the pinned 0.1.0 package. Duplicate proof inputs removed. P2dp extends the covariance claim in 0.1.1 |
+| F2 | formal | F1 | Import pinned independent evidence by formula ID, source hash and axioms, then remove duplicated local theorems | P2dg consumes the pinned 0.1.0 package. Duplicate proof inputs removed. P2dp extends the covariance claim in 0.1.1. P2dq verifies finite field scaling in 0.1.2 |
 | I1 | identity | H2 | Official login and project grants on both hosts. Test denial, revocation, isolation and minimal responses privately | P2dc verified local denial, revocation and empty responses to single-project checks. Live verification pending |
 | I2 | identity | I1 | Shared listing, open, save, revision precondition, conflicts and cross-host recovery with account isolation | Local isolation, conflicts and reopening tested. P2cn unified revision syntax. P2dc verified downloads across hosts and successive revision changes. Live verification pending |
 | S2 | safety | S1, G2, I1 | Verify the service and transport with the private host. Check covariance definiteness, approach time, miss distance and probability against independent references. No parallel propagation | Local definiteness tested in P2cm and per-request local review in P2cn. Service and result checks await I1 |

@@ -24,6 +24,7 @@ pub const PROJECT_INVENTORY_COMPLETE: bool = false;
 /// the proposition and its proof, not the Rust implementation.
 pub const TRANSITION_PROOF_SHA256: &str = "721d4d10711a087ae982797ec5cd7fbaa824bdfd8e264c4a4105160cefb47e26";
 
+pub mod binary64;
 pub mod evidence;
 pub mod formulas;
 pub mod gate;

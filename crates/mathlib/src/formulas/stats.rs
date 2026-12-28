@@ -28,29 +28,23 @@ pub fn sample_mean(samples: &[f64]) -> Option<f64> {
 /// Each entry is an integer significand times a power of two. Multiply the
 /// entire matrix by one positive power of two (possibly a negative exponent)
 /// to make it integral. At a positive pivot use p*C - b*bᵀ, not a division.
-/// A zero pivot requires a zero residual column. See Stkcraft.covariance_pivot.
+/// A zero pivot requires a zero residual column. See Stkcraft.covariance_binary64.
 /// At most 2098 initial bits, then B' ≤ 2B+1 for five steps (67167 bits).
 pub fn covariance_psd(lower: &[f64; 21]) -> Option<bool> {
     let result = (|| {
-        if !lower.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        // A subnormal and the smallest normal share the same exponent
-        // after extracting the significand, but only normals have the hidden bit.
-        let exponent = |x: f64| ((x.to_bits() >> 52) & 0x7ff) as usize;
-        let base = lower.iter().filter(|&&x| x != 0.).map(|&x| exponent(x).max(1)).min().unwrap_or(1);
+        let decoded = lower.map(crate::binary64::decode);
+        // A common scale must include all nonzero entries, even the smallest subnormal.
+        // Zeros have no lower bound on the scale and need no shift.
+        let base = decoded.iter().flatten().filter(|d| d.coefficient != 0).map(|d| d.power).min().unwrap_or(1);
         let mut matrix: [[BigInt; 6]; 6] = Default::default();
-        let mut values = lower.iter();
+        let mut values = decoded.into_iter();
         for (i, row) in matrix.iter_mut().enumerate() {
             for slot in row.iter_mut().take(i + 1) {
-                let x = *values.next()?;
-                if x == 0. {
-                    continue;
+                // Reject a nonfinite field before any pivot can produce an early verdict.
+                let d = values.next()??;
+                if d.coefficient != 0 {
+                    *slot = BigInt::from(d.coefficient) << d.power.checked_sub(base)?;
                 }
-                let e = exponent(x);
-                let mantissa = (x.to_bits() & ((1u64 << 52) - 1)) | (u64::from(e != 0) << 52);
-                let exact = BigInt::from(mantissa) << e.max(1).checked_sub(base)?;
-                *slot = if x.is_sign_negative() { -exact } else { exact };
             }
         }
         for k in 0..6 {
@@ -91,7 +85,7 @@ pub fn specs() -> Vec<FormulaSpec> {
             "Exact positive semidefiniteness of a state covariance",
             Domain::Stats,
             r"p>0:\ C'=pC-bb^\top;\quad p=0:\ b=0,\ C'=C",
-            Source::new(SourceKind::Book, "Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement")
+            Source::new(SourceKind::Book, "Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement. Binary64 fields per Oracle Numerical Computation Guide, Table 2-4.")
                 .with_url("https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664"),
             &["p", "b", "C"],
             &[("lowerTriangle", "products of row and column units")],
@@ -211,15 +205,31 @@ mod tests {
             }
         }
         let sink = std::sync::Arc::new(Capture::default());
-        let _guard = stkcraft_trace::install(sink.clone());
+        let guard = stkcraft_trace::install(sink.clone());
         let mut matrix = [123.875; 21];
-        for (v, expected) in [(123.875, Some(true)), (0., Some(false)), (f64::NAN, None)] {
+        for (v, expected) in [(f64::NAN, None), (123.875, Some(true)), (0., Some(false))] {
             matrix[0] = v;
             assert_eq!(covariance_psd(&matrix), expected);
         }
-        let rows = sink.0.lock().unwrap();
+        // Finish the suppression report before inspecting the capture. An assertion
+        // under the sink lock must never poison a subsequent drop-time write.
+        drop(guard);
+        let records = std::mem::take(&mut *sink.0.lock().unwrap());
+        let decoder = "mathlib::binary64::decode";
+        let fields: Vec<_> = records.iter().filter(|r| r["function"] == decoder).collect();
+        let limit = stkcraft_trace::MAX_RECORDS_PER_FUNCTION as usize;
+        assert_eq!(fields.len(), limit);
+        assert_eq!(records.last().unwrap()["suppressed"][decoder], 3 * matrix.len() - limit);
+        for (i, field) in fields.iter().enumerate() {
+            let expected = if i == 0 { ("Nan", None) } else { ("Normal", Some(true)) };
+            assert_eq!(field["input"], serde_json::json!({"encoding":"IEEE 754 binary64","class":expected.0}));
+            assert_eq!(field["output"], serde_json::json!({"decoded":i != 0,"implicit_unit":expected.1}));
+            assert_eq!(field["error"], i == 0);
+        }
+        let rows: Vec<_> = records.iter().filter(|r| r["function"] == "mathlib::formulas::stats::covariance_psd").collect();
         assert_eq!(rows.len(), 3);
-        for (row, (value, error)) in rows.iter().zip([(Some(true), false), (Some(false), false), (None, true)]) {
+        assert_eq!(records.len(), rows.len() + fields.len() + 1);
+        for (row, (value, error)) in rows.iter().zip([(None, true), (Some(true), false), (Some(false), false)]) {
             assert_eq!(row["function"], "mathlib::formulas::stats::covariance_psd");
             assert_eq!(row["input"]["formula"], SAFETY_COVARIANCE_FORMULA);
             assert_eq!(row["output"]["positive_semidefinite"], serde_json::json!(value));

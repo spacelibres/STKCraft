@@ -338,7 +338,7 @@ mod tests {
             let check = |s: &str| check_catalog_document(&registry, s, language);
             assert!(check(&text.replace('\n', "\r\n")).is_ok());
             assert!(check(&text.replace("stats.covariance.psd", "unknown")).is_err());
-            assert!(check(&text.replace("Stkcraft.covariance_elimination", "Stkcraft.covariance_pivot")).is_err());
+            assert!(check(&text.replace("Stkcraft.covariance_binary64", "Stkcraft.covariance_elimination")).is_err());
             assert!(check(&text.replace(CATALOG_END, "")).is_err());
             let other = if language == CatalogLanguage::English { CatalogLanguage::Chinese } else { CatalogLanguage::English };
             assert!(check(&catalog_block(&registry, other)).is_err());

@@ -21,9 +21,10 @@ fn decode(v: f64) -> Result<(u64, u32)> {
     let bits = v.abs().to_bits();
     let result = (|| {
         ensure!(v.is_finite() && v.abs() <= std::f64::consts::PI, "expected a finite principal value");
-        let exp = (bits >> 52) as u32;
-        let mantissa = bits & ((1u64 << 52) - 1);
-        Ok(if exp == 0 { (mantissa, if mantissa == 0 { 0 } else { 1074 }) } else { (mantissa | (1u64 << 52), 1075 - exp) })
+        let d = stkcraft_mathlib::binary64::decode(v).context("nonfinite principal value")?;
+        let shift =
+            if d.coefficient == 0 { 0 } else { stkcraft_mathlib::binary64::POWER_BIAS.checked_sub(d.power).context("principal value scale")? };
+        Ok((d.coefficient.unsigned_abs(), shift))
     })();
     stkcraft_trace::function_result("xtask::proofs::kepler::decode", || {
         serde_json::json!({
@@ -251,6 +252,9 @@ mod tests {
         assert!(propose(0, e, -m, 15).unwrap().lean.contains("apply reflect"));
         assert!(propose(0, e, 0., 36).is_ok());
         assert_eq!(decode(f64::from_bits(1)).unwrap(), (1, 1074));
+        assert_eq!(decode(-0.0).unwrap(), (0, 0));
+        assert_eq!(decode(-1.0).unwrap(), (1u64 << 52, 52));
+        assert!(decode(std::f64::consts::PI.next_up()).is_err());
         assert!(decode(f64::INFINITY).is_err());
         for (ecc, angle, k) in [(1., m, 15), (e, f64::NAN, 15), (-1., m, 15), (e, 4., 15), (e, m, 0), (e, m, 37)] {
             assert!(propose(0, ecc, angle, k).is_err());
