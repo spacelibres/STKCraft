@@ -719,6 +719,17 @@ mod tests {
     }
 
     #[test]
+    fn project_queries_have_matching_read_only_mcp_schemas() {
+        let engine = Engine::new();
+        let tools = mcp_tools(&engine, true);
+        for id in stkcraft_engine::compute::PROJECT_QUERIES {
+            let tool = tools.iter().find(|t| t["name"] == id).expect(id);
+            assert_eq!(tool["annotations"]["readOnlyHint"], true, "{id}");
+            assert_eq!(tool["inputSchema"], engine.param_schema(id).unwrap(), "{id}");
+        }
+    }
+
+    #[test]
     fn read_only_sgp4_uses_the_resonance_branch_and_scoped_evidence() {
         use serde_json::json;
         let mut e = Engine::new();
@@ -954,6 +965,28 @@ mod tests {
             assert_eq!(advertised, ["propagate.track", "access.compute", "timeline.compute", "report.preview"]);
             assert!(replies[2]["result"]["capabilities"].get("tasks").is_none());
             assert!(replies[3]["result"]["tools"].as_array().unwrap().iter().all(|t| t.get("execution").is_none()));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn task_admission_and_inline_execution_report_the_same_engine_class() {
+        use serde_json::json;
+        let mut engine = Engine::new();
+        engine.execute("scenario.new", &json!({})).unwrap();
+        let mut tasks = tasks::Registry::default();
+        for method in ["timeline.compute", "access.compute", "propagate.track", "report.preview"] {
+            // Ordinary field validation can run in the worker. A payload over the
+            // shared depth bound must fail before any worker or ticket exists.
+            let invalid = (0..stkcraft_engine::compute::MAX_DEPTH).fold(Value::Null, |v, _| json!({"field":v}));
+            let direct = stkcraft_engine::compute::run_to_completion(&mut engine, method, invalid.clone());
+            let inline = tool_reply(json!(1), MCP_TASKS, direct);
+            let rejected = tasks.submit(&engine, json!(2), method, &invalid, &json!({}));
+            assert_eq!(inline["error"]["code"], -32602, "{method}");
+            assert_eq!(rejected["error"]["code"], -32602, "{method}");
+            assert_eq!(inline["error"]["data"]["class"], "invalid_params");
+            assert_eq!(rejected["error"]["data"], inline["error"]["data"], "{method}");
+            assert!(rejected.get("result").is_none());
         }
     }
 

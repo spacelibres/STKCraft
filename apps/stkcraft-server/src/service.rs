@@ -52,23 +52,7 @@ impl<'a> Service<'a> {
         let result = (|engine: &'a mut Engine| {
             let local = LocalClient::new(engine, Access::ReadOnly)?;
             let mut capabilities = local.capabilities();
-            capabilities.commands.retain(|c| {
-                matches!(
-                    c.id.as_str(),
-                    "scenario.info"
-                        | "object.list"
-                        | "object.state"
-                        | "eop.at"
-                        | "sensor.pointing"
-                        | "kernel.list"
-                        | "kernel.state"
-                        | "timeline.list"
-                        | "timeline.compute"
-                        | "propagate.track"
-                        | "access.compute"
-                        | "report.preview"
-                )
-            });
+            capabilities.commands.retain(|c| PROJECT_QUERIES.contains(&c.id.as_str()));
             capabilities.backend_id = "stkcraft-server".into();
             let mut remote = local.snapshot();
             // The native counter restarts at one on process restart. Never

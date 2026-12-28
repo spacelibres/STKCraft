@@ -2101,3 +2101,10 @@ The project format is unchanged. Recompute historical deep-space states and depe
 - Prepare the eight files listed in the [assembly standard](../../module-assembly.md). Run `cargo xtask assembly --verify <directory>` from a trusted checkout. Compare the first release heading and exact bytes of the five logs at P2dj commits, the locked time and geometry Cargo archives and the scoped bundle against host evidence. Never derive a new trust anchor from the candidate input alone.
 - Run `cargo test -p xtask -- module_assembly` for synthetic omissions, malformed headings and inconsistent records. A separate Rust caller removed, changed one byte and truncated copies of each real input in turn. All 24 cases failed with empty stdout and no test directory name in diagnostics. Restoring the inputs reproduced the original output byte for byte.
 - Review the new commit, parameter provenance, packaged VCS identity and independent scientific tests before updating pins. Roll back the P2dj version set and the eight corresponding inputs together. Offline results do not establish remote branch state, deployed service versions, numerical accuracy or whole-algorithm correctness.
+
+### P2dn · H5 project query contract
+
+2026-12-28 · 0.1.116 integration branch
+
+- Reproduce the missing MCP task admission class using input deeper than the compute bound. Check inline and task replies for all four methods before adding any new client coverage.
+- Keep one project query set in the compute API. Test the server handshake and read-only MCP schemas against the engine. Bind a client to this revision before replay. Do not mark H5 complete until the live prerequisites in the [assembly plan](../../module-assembly.md) are met.

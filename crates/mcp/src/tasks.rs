@@ -99,7 +99,9 @@ impl Registry {
                         EngineError::InvalidParams(_) => -32602,
                         _ => -32603,
                     };
-                    return mcp_error(id, code, err.to_string());
+                    let mut reply = mcp_error(id, code, err.to_string());
+                    reply["error"]["data"] = json!({"class":class});
+                    return reply;
                 }
             };
             let task = Task { key, updated: created.clone(), created, start, ttl, state: State::Working(Box::new(pending)) };

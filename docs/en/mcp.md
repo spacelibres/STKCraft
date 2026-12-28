@@ -89,6 +89,8 @@ Use `timeline.list` to check filters and endpoint IDs. Every track must share th
 
 ### Background analysis tasks
 
+On native task admission, an engine rejection includes `error.data.class` alongside the existing JSON-RPC code. A protocol error or a registry limit may omit that field. Only a successful submission supplies a task ID. Compare the class with the equivalent inline engine error, never a localized message.
+
 A synchronous analysis during an outstanding job returns the engine class `analysis_busy` under the negotiated error convention. This includes a completed worker awaiting publication. Keep using the original task handle. Lightweight calls such as `scenario.info` remain available. Use `tools/list` for allowed operations. The local CLI catalog can include privileged commands.
 
 While a task is awaiting publication, another task submission returns `-32001` even if the worker has finished. Only `tasks/get` or `tasks/result` for the original ID can publish that result. Until then `tasks/cancel` can still cancel the job. A rejected submission cannot commit an earlier result or remove a retained one before expiry. If a saved view changes, pending `timeline.compute` results can be stale even when the scene revision is unchanged. Keep the original query, view and source digests with the task. Never apply an earlier published result to a changed view.

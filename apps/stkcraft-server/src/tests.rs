@@ -50,6 +50,23 @@ fn call(s: &mut Service<'_>, bytes: &[u8]) -> (u16, Value) {
 }
 
 #[test]
+fn authorized_project_methods_are_exactly_the_read_only_session_selection() {
+    let mut engine = Engine::new();
+    let mut service = Service::new(&mut engine).unwrap();
+    let (status, body) = service.route("GET", "/api/v1/session", &[]);
+    let Response::Session(session) = remote::decode(status, &body).unwrap() else { panic!() };
+    let capabilities = session.capabilities;
+    assert!(capabilities.read_only);
+    assert_eq!(capabilities.commands.len(), PROJECT_QUERIES.len());
+    for id in PROJECT_QUERIES {
+        assert_eq!(PROJECT_QUERIES.iter().filter(|&&name| name == id).count(), 1);
+        let command = capabilities.commands.iter().find(|c| c.id == id).unwrap();
+        assert!(engine.commands().iter().any(|s| s.id == id && s.effect.is_read_only()));
+        assert_eq!(command.input_schema, engine.param_schema(id).unwrap());
+    }
+}
+
+#[test]
 fn allowlist_retries_and_foreign_revisions() {
     let mut engine = Engine::new();
     let mut s = Service::new(&mut engine).unwrap();

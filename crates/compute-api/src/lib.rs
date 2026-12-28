@@ -9,6 +9,24 @@ pub mod events;
 pub mod remote;
 pub mod timeline;
 
+/// Upper bound for queries on one authorized project revision. Hosts still
+/// intersect this list with read-only engine capabilities and enforce grants.
+/// Adding a command changes the contract for every host and requires review.
+pub const PROJECT_QUERIES: [&str; 12] = [
+    "scenario.info",
+    "object.list",
+    "object.state",
+    "eop.at",
+    "sensor.pointing",
+    "kernel.list",
+    "kernel.state",
+    "timeline.list",
+    "timeline.compute",
+    "propagate.track",
+    "access.compute",
+    "report.preview",
+];
+
 pub const PROTOCOL_VERSION: u16 = 1;
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_DEPTH: usize = 64;

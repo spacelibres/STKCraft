@@ -8,6 +8,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- P2dn · 2026-12-28 · Share the authorized project query set in `stkcraft_compute_api::PROJECT_QUERIES`. Keep the engine rejection class during MCP task submission.
 - P2dm · 2026-12-28 · Add offline assembly review with raw changelog digests for five public providers. Share one record across the engine, MCP, Skill and assembly export.
 
 - P2dl · 2026-12-28 · Add pinned GFZ historical drivers for authorized NRLMSISE-00 trials. Select observed flux and definitive magnetic indices by UTC. Share the contract across engine, MCP, Skill and assembly export.
@@ -159,6 +160,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Migration
 
+- P2dn · The service exposes the same commands and inputs. Read `error.data.class` when present. Older responses and protocol errors can omit it.
 - P2dm · Keep the existing export. For a review record, pass five raw logs, two Cargo archives and the scoped proof bundle to `cargo xtask assembly --verify <directory>`.
 
 - P2dl · Project files are unchanged. Ordinary drag exposes its unverified legacy profile. Recompute prior analyses because drag source hashes now bind both the profile and the frame model at every gravity degree.
@@ -278,6 +280,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Validation
 
+- P2dn · Reproduce the missing class with over-depth arguments and compare all four task admissions to inline errors. Check web and read-only MCP schemas against the engine.
 - P2dm · Check logs at pinned commits, release archives and the reviewed bundle. Cover missing inputs, changed text, candidate substitution, incorrect archives and invalid evidence.
 
 - P2dl · Checked both four-stage Vanguard trials and offline replay using GFZ observations, IERS data and SpaceEnv 0.1.65. Audited UTC bins, window bounds and conversion identities with Lean.
@@ -409,6 +412,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Limitations
 
+- P2dn · This checks interfaces. The list grants no access. No STK comparison, model change or expansion of formal claims.
 - P2dm · Checks local evidence against the current build. Deployment, access rights, branch freshness, physical accuracy and whole-algorithm proofs remain outside this review.
 
 - P2dl · Retrospective only with complete centered support. The host supplies solar hour angle. Replay uses a USNO approximation. Density and orbit accuracy remain unmeasured. No end-to-end proof.
