@@ -9,13 +9,13 @@ STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-m
 所有科学算法都必须有数学依据和明确的证明义务。**注册表收录 48 条限定范围的命题和 6 条开普勒单次输出证明，完成 Rust 可执行实现对应证明的算法为 0 个。** 全项目算法总数尚未确定。编译成功、文献引用或单次样例吻合都不足以扩大结论。
 
 1. 先登记公式 ID 和真实的 Rust 入口，说明公开模型、单位、参考系、时间尺度、系数归一化、假设、错误条件和调用位置。宣称具体命令使用某算法前，还要核实命令实际走过的调用路径。
-2. 在 [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/Stkcraft/Scientific.lean) 写出精确命题、公式 ID、适用范围和剩余义务。公共定义放在 `Basic.lean`。实数域证明只在命题假设下有效，每条登记定理只能对应一个公式。
+2. 在 [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e881b8924aec3cc1c742e98c86d4b066aaf4c665/formal/Stkcraft/Scientific.lean) 写出精确命题、公式 ID、适用范围和剩余义务。公共定义放在 `Basic.lean`。实数域证明只在命题假设下有效，每条登记定理只能对应一个公式。
 3. 证明数学模型与可执行路径的关系，包含浮点舍入、异常输入、收敛、条件数和容差。输入来源、观测不确定度、独立计算和可复现参考比较分别记录。不得从测试分类推断误差界。
 4. `FormulaSpec.lean` 指向局部定理，`proofStatus` 表示完整算法的状态。当前缺少可执行实现证明格式与校验器，注册表拒绝 `proved`。已有探索性计算仍可用。调用方明确要求只用已证明算法时，遇到未完成的路径必须拒绝。
 
 ## 复算与可信边界
 
-Lean 4.7.0（提交前缀 `6fce8f7d5cd1`）和 mathlib4 的 `a45ae63747140c1b2cbad9d46f518015c047047a` 版本受 [lean-toolchain](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/lean-toolchain) 与 [lake-manifest.json](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/lake-manifest.json) 约束。两者均为 Apache-2.0，仅限开发验证。产品不链接、打包证明工具。参见[构建说明](../formal/README.md)。
+Lean 4.7.0（提交前缀 `6fce8f7d5cd1`）和 mathlib4 的 `a45ae63747140c1b2cbad9d46f518015c047047a` 版本受 [lean-toolchain](https://github.com/spacelibres/STKCraft-MathLib4/blob/e881b8924aec3cc1c742e98c86d4b066aaf4c665/formal/lean-toolchain) 与 [lake-manifest.json](https://github.com/spacelibres/STKCraft-MathLib4/blob/e881b8924aec3cc1c742e98c86d4b066aaf4c665/formal/lake-manifest.json) 约束。两者均为 Apache-2.0，仅限开发验证。产品不链接、打包证明工具。参见[构建说明](../formal/README.md)。
 
 - `cargo xtask lean` 核查编译器和各依赖 Git 版本，把警告视为错误，重新编译本项目模块，导入工程根后逐条执行 `#print axioms`。允许的基础公理限于 `propext`、`Classical.choice` 和 `Quot.sound`。编译器与预备好的依赖缓存属于可信输入，此步骤未从零重建上游库。
 - `cargo xtask lean --write-evidence` 同样先执行验证，成功后更新 `crates/mathlib/proof-evidence.json`，须审查差异。SHA-256 绑定统一为 LF 的证明文件、工具链与 Lake 配置、公式构造器、证据定义与测试判据、所属域的 Rust 源文件、去掉自动 Lean 引用后的公式元数据及实际公理清单。摘要不覆盖所有间接调用者，也不能证明命题与 Rust 实现等价。
@@ -25,7 +25,9 @@ Lean 4.7.0（提交前缀 `6fce8f7d5cd1`）和 mathlib4 的 `a45ae63747140c1b2cb
 
 数学库的 `stats.covariance.psd` 按 [Boyd 与 Vandenberghe 附录 A.5.5](https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664) 检验一个实对称块的二次型。取主元 $p$、剩余列 $b$ 和剩余子矩阵 $C$。正主元将检验化为 $pC-bb^T$ 的半正定性。零主元要求 $b=0$ 再检验 $C$。负主元直接失败。
 
-`Stkcraft.covariance_binary64` 从对称矩阵的有限字段开始。按 [binary64 编码](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_math.html)（表 2-4），有效指数取指数字段与 1 中的较大值，仅正规数的带符号整数系数包含隐含首位。基准指数取所有非零元素的最小有效指数，没有非零元素时取 1。整数乘以 $2^{\mathrm{base}-1075}$ 可精确还原实数值，包括次正规数和正负零。`Stkcraft.covariance_elimination` 再证明完整主元递归与二次型非负等价。协方差和开普勒证据均绑定共用 Rust 解码器。位提取、非有限值拦截、数组下标、原位更新和整数执行仍未形式证明。通过检验不能说明模型经过统计标定。
+`Stkcraft.covariance_packed64` 的输入是按下三角逐行排列的 21 个 [binary64 原始位串](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_math.html)（表 2-4）。6 × 6 对称矩阵的每个下三角位置恰好对应一个存储项。任何位置的指数字段为 2047 都返回 `none`，即使之前出现负对角元也一样。有限值拆分后可精确重组，带符号系数的绝对值小于 $2^{53}$。
+
+有效指数取指数字段与 1 中的较大值，仅正规数的带符号整数系数包含隐含首位。基准指数取所有非零元素的最小有效指数，没有非零元素时取 1。整数乘以 $2^{\mathrm{base}-1075}$ 可精确还原实数值，包括次正规数和正负零。`Stkcraft.covariance_elimination` 再证明完整主元递归与二次型非负等价。协方差和开普勒证据均绑定共用 Rust 解码器。Lean 可执行模型将下三角逐项更新归约到这个递归。对有限输入，半正定时返回 `some true`，否则返回 `some false`。Rust 的位读取、下标、原位修改、整数库、编译器行为和统计标定仍需单独核验。
 
 ## 待完成的盘点
 
@@ -138,7 +140,7 @@ Rust 保留带符号主值，只接受严格落在区间内部的牛顿步，必
 
 ## 单次输出的证明
 
-[Kepler.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/Stkcraft/Kepler.lean) 核验 [Vallado 等人 AIAA 2006-6753 修订版 3 第 32 页](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev3.pdf#page=32) 中 00005 历元的二体方程。Rust 解析公开根数后，取偏心率、平近点角和求出的偏近点角，按以下顺序固定 IEEE 754 binary64 位模式。角度均为弧度。
+[Kepler.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e881b8924aec3cc1c742e98c86d4b066aaf4c665/formal/Stkcraft/Kepler.lean) 核验 [Vallado 等人 AIAA 2006-6753 修订版 3 第 32 页](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev3.pdf#page=32) 中 00005 历元的二体方程。Rust 解析公开根数后，取偏心率、平近点角和求出的偏近点角，按以下顺序固定 IEEE 754 binary64 位模式。角度均为弧度。
 
 | 量 | 十六进制位模式 | 精确有理数 |
 |---|---|---|
@@ -152,7 +154,7 @@ Lean 先用 `Real.sin_bound` 包围 sin(x / 3¹¹)，再用 11 次三倍角恒�
 
 ## 有符号角度的单次输出核验
 
-[KeplerInterval.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/Stkcraft/KeplerInterval.lean) 核查了 00005 历元前 40、15 分钟和历元后 15、40、59 分钟的五组 binary64 数值。它们来自二体模型推算，不能当作公开 SGP4 参考输出。每组偏近点角的绝对误差界均为 10⁻¹⁵ rad。引擎测试直接核对有符号求解器的实际输入输出。TLE 历元采用 DDD.dddddddd 原始数字，每个小数末位对应 864,000 ns。若程序修改了历元字段，以修改后的值为准。
+[KeplerInterval.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e881b8924aec3cc1c742e98c86d4b066aaf4c665/formal/Stkcraft/KeplerInterval.lean) 核查了 00005 历元前 40、15 分钟和历元后 15、40、59 分钟的五组 binary64 数值。它们来自二体模型推算，不能当作公开 SGP4 参考输出。每组偏近点角的绝对误差界均为 10⁻¹⁵ rad。引擎测试直接核对有符号求解器的实际输入输出。TLE 历元采用 DDD.dddddddd 原始数字，每个小数末位对应 864,000 ns。若程序修改了历元字段，以修改后的值为准。
 
 Rust 验证工具使用公分母 2ᵖ × 3ⁿ 精确表示输入及输出的绝对值，对正弦下界向下取整、上界向上取整。Lean 检查小角度初始区间、逐次三倍角推导、最终残差不等式和负角对称性。开普勒证书仍在离线生成。验证工具和运行时协方差检查共用 MIT OR Apache-2.0 许可的 num-bigint 及其依赖 num-integer。Rust 位模式解码、编译器、上游缓存、原始数据及模型仍需独立审计。
 

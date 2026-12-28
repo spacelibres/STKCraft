@@ -60,7 +60,7 @@
           "Quot.sound"
         ],
         "formulaId": "access.aer.localHorizontal",
-        "inputsSha256": "acb56bd348b863c6594e619d0232212d47634148b3448c7c0362da933099cd8f",
+        "inputsSha256": "fc8462502a4cc56152d26e8658301601ea70adbedc729da788f0b48a4ad0b778",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Inverse atan2 conventions and zenith handling, local-axis construction and numerical error.",
@@ -133,7 +133,7 @@
           "Quot.sound"
         ],
         "formulaId": "access.aer.localRates",
-        "inputsSha256": "bddacdfb86218bf8024e94866c31c575f87b8afb7dfdb67030a7cdd49f06b03e",
+        "inputsSha256": "65b3be6ccf0d127a020bd092ca0dc3b417a46ef6f7f16b5655b4d500b7bc9ea1",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Elevation derivative, singularity threshold, frame motion and numerical error.",
@@ -206,7 +206,7 @@
           "Quot.sound"
         ],
         "formulaId": "access.event.bracket",
-        "inputsSha256": "381150ca4864655766dee82da73dde09467fa8564b64ed02f6e9eef41afe6888",
+        "inputsSha256": "73788d9328c08b8f9c93cedc374d86c425fa24ae6c389dba47fb714fe7da05b3",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Existence and uniqueness of a crossing, sampling completeness, clock conversion and correspondence with Rust integer operations.",
@@ -248,7 +248,7 @@
         "definitions": "namespace Stkcraft\n\ndef intervalAbsDiff (stop start : ℤ) : ℤ :=\n  let m : ℤ := 2^128\n  if start < stop then (stop % m - start % m) % m\n  else (start % m - stop % m) % m\n\ndef intervalCheckedAdd (total width : ℤ) : Option ℤ :=\n  let low := (total + width) % (2^128)\n  if low < total then none else some low\n\ndef intervalMachine (total start stop : ℤ) : Option (ℤ × ℤ) :=\n  let width := intervalAbsDiff stop start\n  if start < stop then (intervalCheckedAdd total width).map (fun sum => (width, sum))\n  else none",
         "endpointType": "i128",
         "formulaId": "access.interval.accumulate",
-        "formulaInputsSha256": "e9898a2330ac72d87d4776c7acd034a4e7a31289dea036fdcf55bf1b5baea4ac",
+        "formulaInputsSha256": "e9423a84ccd94e1018e25cc84bf59acd7cfc9a8e6266191350f479b190030e20",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "modelStatus": "proved",
@@ -315,7 +315,7 @@
           "Classical.choice"
         ],
         "formulaId": "access.interval.accumulate",
-        "inputsSha256": "e9898a2330ac72d87d4776c7acd034a4e7a31289dea036fdcf55bf1b5baea4ac",
+        "inputsSha256": "e9423a84ccd94e1018e25cc84bf59acd7cfc9a8e6266191350f479b190030e20",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Minute conversion, sorting and member classification, fixed width overflow checks, and correspondence with Rust.",
@@ -649,7 +649,7 @@
             "laneDurations",
             "coveragePlusGaps"
           ],
-          "formulaInputsSha256": "e9898a2330ac72d87d4776c7acd034a4e7a31289dea036fdcf55bf1b5baea4ac",
+          "formulaInputsSha256": "e9423a84ccd94e1018e25cc84bf59acd7cfc9a8e6266191350f479b190030e20",
           "leanVersion": "4.7.0",
           "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
           "offline": "cargo xtask lean --partition <compact-json-file> <independently-retained-sha256>",
@@ -739,7 +739,7 @@
           "Quot.sound"
         ],
         "formulaId": "access.range.rate",
-        "inputsSha256": "c8a72caa07c8c1dd4bdc9c5f58e642559aa33741eec1ed963282d05a0a522191",
+        "inputsSha256": "05988501f872036dddfc5bd3ce4809ea5359c7f6da41182063cc6e8225c69416",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "State and frame derivatives, differentiability at the requested epoch and numerical conditioning.",
@@ -811,7 +811,7 @@
           "Quot.sound"
         ],
         "formulaId": "access.visibility.lineOfSight",
-        "inputsSha256": "b970c6144399a4826850638d3f51d61c8e1df2f5bff53e999d95c654b5cbdb2e",
+        "inputsSha256": "e21bb366cec0d3e4c056f06dee52f346f2aec8bdab5900d40b31184ca77458e1",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Ellipsoid scaling, floating point evaluation, surface allowance and search completeness.",
@@ -884,7 +884,7 @@
           "Quot.sound"
         ],
         "formulaId": "access.window.duration",
-        "inputsSha256": "e62a3aaa5913fc3ae217b5ba057c088b02a3d1c12fa1380f3ff9f8317cd443b3",
+        "inputsSha256": "709442288f61f6b129e2b7ebee7001d7fe84c8d3348a25388b6e78f87e1b1e80",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Event identity, missed windows, clock quantization, Rust correspondence and propagation of model errors.",
@@ -935,7 +935,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.bias.j2000",
-        "inputsSha256": "1e01abdfa96f8fd2cd7eb7bf45b5a38472c24985e785e5cffb72241ecd509441",
+        "inputsSha256": "f8d1cf0e4ba512606e18b8840ef309ae182a7e646debc48b818a51704beadcd1",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Direction, sign and adopted bias values against IERS, binary64 evaluation and matrix assembly.",
@@ -1028,7 +1028,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.cio.iers2010",
-        "inputsSha256": "48fde7c6dab0f551e675879a58709857ab68f6a68e4fb857e4bbbf445f43865a",
+        "inputsSha256": "3ddcac5f0016fa6bdab93681b0f0510e32c2f424468540de6d9f4ca9bcead52a",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Series evaluation, time scales, polar motion, Earth rotation composition and derivative accuracy.",
@@ -1090,7 +1090,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.equinoxes.principal",
-        "inputsSha256": "4a13a707d6f7cfa9930ec9cc56a72ea6b33a30736aaca36d040adda095af44c8",
+        "inputsSha256": "424f21eb3bac42049905035eccf68e40f385f1a6c9e1ffd3b65a2b324335d0bf",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Complementary terms, choice of nutation series, angular conventions and floating-point rounding.",
@@ -1158,7 +1158,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.geodetic.inverse",
-        "inputsSha256": "f50dd7c438575c52f162ab4ba30452872e967221426819c21afb37fcdb089c10",
+        "inputsSha256": "917a7acf8be2895d50cdcefcedd182e1d46243df0620d1cc829bbfc2e8d73b7c",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Existence and convergence of the finite iteration, floating-point rounding and azimuth at a pole.",
@@ -1271,7 +1271,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.geodetic.motion",
-        "inputsSha256": "2db5d36f8d66b80273b70364ea9b9d5b2347b2a410fe8dd65c56ec828aa46c0f",
+        "inputsSha256": "80cb3f66fbce6d41a95ed4c66f5d037218cf359fb566a288c13a6b3a5a9b3b9a",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Differentiability of the WGS84 chart, polar limits, heading branches and floating-point error.",
@@ -1359,7 +1359,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.geodetic.spheroid",
-        "inputsSha256": "c9bdd6f2d36627197609befe00159e238f64fcbaa1a596d10caa15bdc8b21f7b",
+        "inputsSha256": "72521f2e52636c88bd7db2b1730a59a8ec0684c50c95aebaee149b14584585df",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Positive axis selection, geodetic trigonometry, rotation, provider implementation and binary64 arithmetic.",
@@ -1436,7 +1436,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.geodetic.wgs84",
-        "inputsSha256": "dae49c048e68fccaf91a5f8c49a016a64eeaf5b4550b95c9d7242b7aca74f42e",
+        "inputsSha256": "3c3ab7233c9ce031813315be28cdb85fd84c92d0bcc38dc58745302beb3be489",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Forward trigonometry and floating-point rounding. Inversion has a separate record.",
@@ -1498,7 +1498,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.nutation.truncated",
-        "inputsSha256": "b38aa4b6e57d8e0b27c0ed84647b3903721f2ce120f017765f793bd00c974533",
+        "inputsSha256": "d62855c4bc0d3a5c9e333faface5f050e4907b1bdbd0f5086dbda84e00265c2b",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Argument polynomials, obliquity, series truncation error and coefficients against observations.",
@@ -1555,7 +1555,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.obliquity.iau2006",
-        "inputsSha256": "0e77c6c15ba9c6e63258c05a5aac0a4be3d7c0ded72c3c9e61db8f45eb8d8628",
+        "inputsSha256": "d0ef6601f3a86fa87917695d59bbb3ab891f4c31d0c1b66cf29e805059d6a1aa",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Fit error and range, TT conversions, binary64 coefficients and rounding to radians.",
@@ -1622,7 +1622,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.precession.angles",
-        "inputsSha256": "ffbafc2aedc1c557befdf63767a3ddab392748e0dd850b7e6af034ca44536d9f",
+        "inputsSha256": "0661312ecf98139732bdf0ab52a4eeaafb82b2030042c3f15ae772337117d9ed",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Physical range of the fitted coefficients, conversion to radians, TT input and evaluation in binary64.",
@@ -1679,7 +1679,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.precession.iau2006",
-        "inputsSha256": "6f61e97ab6f7c011f1d8f7c1443cd955bb17cb5c8614f9b80a40a7b663e07ade",
+        "inputsSha256": "322867c3a81d628efaef9586d0ba1bf692a02a83bd046c63364431123fc3b38b",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Precession polynomial coefficients, rotation order, epoch conversion and matrix evaluation.",
@@ -1741,7 +1741,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.rotation.compose",
-        "inputsSha256": "32dcb0f2f366dacc350a5004ce294e2f1f15676751853b7d2e00a6ee3762c329",
+        "inputsSha256": "08d5c95e71045bbe3aa34ef61aef6f85df7b25fd2e30b8ee71d54afa535ecf55",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Component order at the Rust boundary, normalization and finite precision.",
@@ -1804,7 +1804,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.rotation.enu",
-        "inputsSha256": "d608c6833434375465a7e8d8634df1ae75594b0c3b3a41ce631e898a0f98be1f",
+        "inputsSha256": "df91613c151b3c7ace7e837d15e72f32fb6e4bf54bd16465cc8f5817b1a82b94",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Site selection, latitude type, meridian convention at poles, trigonometric evaluation and binary64 arithmetic.",
@@ -1871,7 +1871,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.rotation.perifocal",
-        "inputsSha256": "738cb6118c0f422d3a9ffc2ee47a7da489e968afb14fdb16e7ce2a67ceb1203a",
+        "inputsSha256": "569424d55de2746dd4bfeee967e3801e3aed44c4ee98fcc3c2dbb1f67bfd695e",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Angle conventions at the caller, matrix composition order, frame provenance and rounding.",
@@ -1929,7 +1929,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.rotation.quaternion",
-        "inputsSha256": "15cb0c3cc04d9ac8d7bd672c02e808f7643d09c1aae8abfe446bb76f6a0ce4cd",
+        "inputsSha256": "e1ea2235d95fc32f15e02a6653a837f478cb9575baf3a7754a5f0b61ad1d8c71",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Off-diagonal recovery, input validation, sign at half turns, provider implementation, normalization and binary64 arithmetic.",
@@ -2001,7 +2001,7 @@
           "Quot.sound"
         ],
         "formulaId": "frames.teme.icrf",
-        "inputsSha256": "c0b9e2bc6dbad6980b37f0604ebdb1c2293d69dd845709f3567633f3e37da628",
+        "inputsSha256": "d7effbbbd67054ef949018a69b27e5186db17e555f01738386fdef6629c64137",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Equation of the equinoxes, remaining bias and nutation chain and velocity derivatives.",
@@ -2063,7 +2063,7 @@
           "Quot.sound"
         ],
         "formulaId": "num.integrate.rk4",
-        "inputsSha256": "d3fcd3a9b0fbca5fbd2f0be7c44034d0faab11b6b860599237540fb973e12af9",
+        "inputsSha256": "ef9f8b92af038d05cf602cd5626823360604b89e2c0787ec9a84d55b5e048197",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Nonlinear order conditions, step control, finite arithmetic and stability of the mission system.",
@@ -2145,7 +2145,7 @@
           "Quot.sound"
         ],
         "formulaId": "num.interp.cubic",
-        "inputsSha256": "7025b3b0ccfabcb7253433cc8a8e21f832226a2a6ff96ba9d138557aecd81e36",
+        "inputsSha256": "5405876fed70f22d08854db5c18525e01eddeeb98b10d648559bd1a42e134abe",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Floating-point node scaling, divided differences and correspondence to the derivative evaluator.",
@@ -2222,7 +2222,7 @@
           "Quot.sound"
         ],
         "formulaId": "num.interp.hermite",
-        "inputsSha256": "4ef9c5ed951b03ad330f3e1f0ea324a1cbacc6f5cae11e6f198d5021dcddb7ae",
+        "inputsSha256": "2067a71f3021b227919e01c6c86889c03d9bc0b8f6bd6f014cd457f5c1d4033b",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Divided differences at arbitrary order, node selection and error amplification.",
@@ -2289,7 +2289,7 @@
           "Quot.sound"
         ],
         "formulaId": "num.interp.lagrange",
-        "inputsSha256": "509cb29eff3d00d724d993cfd59503e6db27628a2f532a2ed0c0ac35c4c9535c",
+        "inputsSha256": "c36546ed2dff1af69ff96ccb8c7445e4a6ba61c25818fd5e1052c4b16ec7ed60",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Arbitrary order and node choice, repeated-node rejection and stability.",
@@ -2356,7 +2356,7 @@
           "Quot.sound"
         ],
         "formulaId": "num.interp.window",
-        "inputsSha256": "2a245ec5161cd12cc181a026397456c50256e59fdef6e8cbd33f96d846f70352",
+        "inputsSha256": "afd2a4899d468a61a0f10713d95ff0272bcf572efc6dfce815f39d6387c5dc2c",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Binary64 residual extraction, epoch search, tie policy and the separate OEM integer-time implementation.",
@@ -2428,7 +2428,7 @@
           "Quot.sound"
         ],
         "formulaId": "num.root.brent",
-        "inputsSha256": "b54a6e9ee1de4cffc8c3739d939c99a45cabb30dfb7e89f3bd9331e92533da5f",
+        "inputsSha256": "4a9421f900ebd9938df9b0d1443411cd9255488dd4eceb362877d11e8bfcf660",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Sign preservation, interpolation acceptance, termination and rounding at machine resolution.",
@@ -2515,7 +2515,7 @@
           "Quot.sound"
         ],
         "formulaId": "orbit.forces.j2j4",
-        "inputsSha256": "847f4476ceca95859615be773e54644322e309143750ace4e32cf8cb23d0f8c6",
+        "inputsSha256": "d89f2d93a05c4b631d386b9ed285cdd90ac07977ceced1d8203d372ad0378c8a",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Full gradient of each zonal potential, normalization and numerical agreement with a gravity reference.",
@@ -2607,7 +2607,7 @@
           "Quot.sound"
         ],
         "formulaId": "orbit.j2.secular",
-        "inputsSha256": "6c109f885afb9d9251323aab55595fc04cc83f3a3b7004bd41495c2875ab5571",
+        "inputsSha256": "862817f25c715a44a49c3e9f3ec75084e195a8ac3edee313791633b6ca1f4740",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Derivation from the disturbing potential, fitted constants and domain of secular validity.",
@@ -2699,7 +2699,7 @@
           "Quot.sound"
         ],
         "formulaId": "orbit.sgp4.initl",
-        "inputsSha256": "13d952fa6d773fd97fe2540e0533003076b43a030c4ace6f78c6744e5fa1d80b",
+        "inputsSha256": "43b95d24de22a82298e208512b9886f1f198753d9a2a125374f35ca30bfbc65b",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "SGP4 model, mean motion recovery, other denominators, validity of TLE inputs and propagation error.",
@@ -2792,7 +2792,7 @@
           "Quot.sound"
         ],
         "formulaId": "orbit.twobody.elements",
-        "inputsSha256": "f40bb49013168c96798a21e424b37726ce8979a191ce2521ae9d66d1906510ad",
+        "inputsSha256": "0470f768a77271cbe0f4b2238bb5cdddd9e9383fd2980dcb3dbfee0b13153c38",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Executable arithmetic, model selection, gravity data, elliptic solve and composition with the reference frame.",
@@ -2942,7 +2942,7 @@
           "theorem": "Stkcraft.kepler_00005"
         },
         "formulaId": "orbit.twobody.kepler",
-        "inputsSha256": "033ca128bb9ae3135903c01ca7b76cff3f8e3b91476dc75e97053c9595f0f177",
+        "inputsSha256": "946d49f3d03f16e29c127301cee642950fc1fd92b625cecf16d5b372ed3cac7c",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Rounding in argument reduction, trigonometry and evaluation, iteration termination and correspondence of the executable branches.",
@@ -3004,7 +3004,7 @@
           "Quot.sound"
         ],
         "formulaId": "orbit.twobody.mean",
-        "inputsSha256": "8fad4d0091d30a290f08fd0c045048a2e68a720e1d19f2d2bc6cc375b81e4a9c",
+        "inputsSha256": "785d9b44dfa67fba5ee0e0d09822b1e9f53ddc0288963e0db7e3ed9cfd05b1a0",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Floating-point half-angle reduction, atan2 branch cuts, series truncation and time advancement.",
@@ -3071,13 +3071,13 @@
           "Quot.sound"
         ],
         "formulaId": "sensor.fov.conic",
-        "inputsSha256": "075ef66f14ea532eeff4125500a4441f33caf1f186b4b68198b5c7c1515277a3",
+        "inputsSha256": "2fbfe1a3322c675965cb9c45120517eae5544e73771c1151b16324ef13695a6d",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-        "remaining": "Normalization, atan2 branch, angular rounding, aperture comparison and pointing.",
-        "scope": "The squared transverse and axial components sum to the product of squared direction lengths.",
-        "statement": "theorem cone_components (x y z u v w : ℝ) :\n    (y*w-z*v)^2+(z*u-x*w)^2+(x*v-y*u)^2+(x*u+y*v+z*w)^2 =\n      (x^2+y^2+z^2)*(u^2+v^2+w^2)",
-        "theorem": "Stkcraft.cone_components"
+        "remaining": "Normalization, binary64 branch decisions, angular rounding, aperture comparison and pointing.",
+        "scope": "For two unit directions the signed dot selects a chord that recovers the principal angle, including the orthogonal and antipodal cases.",
+        "statement": "theorem cone_half_chord (x y z u v w : ℝ)\n    (ha : x^2 + y^2 + z^2 = 1) (hb : u^2 + v^2 + w^2 = 1) :\n    let d := x*u + y*v + z*w\n    (if 0 < d then 2 * Real.arcsin (Real.sqrt ((x-u)^2 + (y-v)^2 + (z-w)^2) / 2)\n     else if d < 0 then Real.pi - 2 * Real.arcsin (Real.sqrt ((x+u)^2 + (y+v)^2 + (z+w)^2) / 2)\n     else Real.pi / 2) = Real.arccos d",
+        "theorem": "Stkcraft.cone_half_chord"
       },
       "testReferences": [
         {
@@ -3149,7 +3149,7 @@
           "Quot.sound"
         ],
         "formulaId": "sensor.fov.rectangular",
-        "inputsSha256": "55715bd01181aa7e50f2163745323f180e585feda1b407809b53bb5a9eefac66",
+        "inputsSha256": "9bc036c9ea73ea612c4e4315d66a07e3491fa709490db7221ab1471e0c0e9ff5",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Conversion from atan2 to a slope, rear hemisphere and wide-angle conventions.",
@@ -3222,7 +3222,7 @@
           "Quot.sound"
         ],
         "formulaId": "sensor.pointing.nadir",
-        "inputsSha256": "34d4fc23d04db33034b4b6d2642dc602ef47173fbc8c9a215cf25f52ef7bd3a7",
+        "inputsSha256": "25f5e263bbe96784e7f5e80734945bd8d9fe5b7fb502eebef1b370c56f50b977",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Degenerate cases, normalization, handedness and frame and pointing composition.",
@@ -3276,17 +3276,17 @@
       "scopedProof": {
         "axioms": [
           "propext",
-          "Classical.choice",
-          "Quot.sound"
+          "Quot.sound",
+          "Classical.choice"
         ],
         "formulaId": "stats.covariance.psd",
-        "inputsSha256": "d34e70c316d1cea1f85318e0b1bd7a291f8102ff2dfc07059f634140f43ca196",
+        "inputsSha256": "8ee4c2c90d523e48f0b236719b25ac2df438856b37038e9240e74db80e74b4eb",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-        "remaining": "Rust field extraction and rejection of nonfinite inputs, lower-triangle array indexing, in-place updates, integer library execution and statistical calibration.",
-        "scope": "For symmetric finite binary64 fields, including subnormals and signed zeros, the minimum nonzero effective exponent (default 1) yields exact common integer scaling. The complete pivot recursion is equivalent to nonnegativity of the original real quadratic form.",
-        "statement": "theorem covariance_binary64 (n : ℕ) (w : Fin n → Fin n → CovarianceWord)\n    (ha : ∀ i j, w i j = w j i) :\n    (∀ x : Fin n → ℝ, 0 ≤ ∑ i, ∑ j, x i * (w i j).value * x j) ↔\n      covarianceChecks n (fun i j => (w i j).encoded (covarianceBase w))",
-        "theorem": "Stkcraft.covariance_binary64"
+        "remaining": "Rust to_bits, refinement of actual array traversal and in-place mutation to the model, integer library execution, compiler behavior and statistical calibration.",
+        "scope": "For 21 raw 64-bit words in lower-row order the executable model rejects exactly inputs containing a nonfinite value. Masks, sign, implicit unit, unique slots, common scaling and sequential lower-triangle updates preserve the real quadratic-form criterion, including singular matrices.",
+        "statement": "theorem covariance_packed64 (raw : Fin 21 → Fin (2^64)) :\n    (packedVerdict raw = none ↔ ∃ k, (raw k).val / 2^52 % 2048 = 2047) ∧\n    (∀ k : Fin 21, ∃ i j : Fin 6, j ≤ i ∧ packedIndex i j = k ∧\n      ∀ a b : Fin 6, b ≤ a → packedIndex a b = k → a = i ∧ b = j) ∧\n    ∀ h : ∀ k, packedExponent (raw k) ≠ 2047,\n      let w := packedData raw h\n      let psd := ∀ x : Fin 6 → ℝ, 0 ≤ ∑ i, ∑ j, x i * (w (packedIndex i j)).value * x j\n      (∀ k, (w k).reassemble = (raw k).val ∧ |(w k).coefficient| < (2:ℤ)^53) ∧\n      (packedVerdict raw = some true ↔ psd) ∧ (packedVerdict raw = some false ↔ ¬ psd)",
+        "theorem": "Stkcraft.covariance_packed64"
       },
       "testReferences": [
         {
@@ -3337,7 +3337,7 @@
           "Quot.sound"
         ],
         "formulaId": "stats.mean.sample",
-        "inputsSha256": "1e221ef93789e4a2893d02e89378ed07af09648b49d9c202e0b3193387941ea6",
+        "inputsSha256": "94eed424b51180728ea1914fe65467f4f9091241aac9aaa6867b8197cecac352",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Floating-point summation, overflow and the behavior on invalid samples.",
@@ -3404,7 +3404,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.julian.calendar",
-        "inputsSha256": "0a700e2d72c58cfb447912deaef977de80deea987534aac2247e8924e3b12138",
+        "inputsSha256": "15294354d733f47f5c21f6a08d13854bbbbb4d4313061f35d92806135a7e9109",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Gregorian ordinal mapping in Chrono, represented range and floating-point division of the calendar day.",
@@ -3471,7 +3471,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.julian.date",
-        "inputsSha256": "fa4e8cb84c5076b9b509d36bd667a9fe22889078a909aff67d40bbcb5e2f6b60",
+        "inputsSha256": "06a699a5306e150e7cede8014e451bbefb208f4788dd706139d9128d283865f1",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Chrono date validation, ordinal conversion, time scale selection and floating-point rounding near midnight.",
@@ -3528,7 +3528,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.julian.mjd",
-        "inputsSha256": "2df757b3e48ef3a2b08990df10b2bb6fec1a32d22e13c54a9be6cfe84e517bd9",
+        "inputsSha256": "028b59e5ab0120c4a0390e39efbde6ca857caf63501fece43fd3528510d05d86",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Gregorian calendar conversion, leap years, time scale choice and floating-point precision.",
@@ -3590,7 +3590,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.leap.taiMinusUtc",
-        "inputsSha256": "37ae4b1fea8205bb01ee406bc7313b73a7ba4ce3d99a7e9dec3c0640baae6512",
+        "inputsSha256": "75ff5b2fae11f9399fe49a7e8bba03a8b62627b924c75ca2f49e52d09b086d75",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Table provenance, boundary parser, actual lookup implementation and post-table policy.",
@@ -3652,7 +3652,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.scale.tai",
-        "inputsSha256": "9cc983390688f2ed93a29670eddda16758d9272ab0ff04d5b1a64eb9225d0ee8",
+        "inputsSha256": "d5b7ef0436caabd1d6064b1000dcc168bc6c090401ba0b64d938c91f284e2842",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Leap labels, the selected table, time span limits and exact integer representation.",
@@ -3709,7 +3709,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.scale.taiFromTt",
-        "inputsSha256": "a95e86eb63d2a4a2440adde3139291f34089749bde2115760e87a30dc8e67731",
+        "inputsSha256": "85d9cf7c054918a51abae576718407f6c598cb00ecbab5fbdade1376419be5a1",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Floating-point subtraction and timestamp range.",
@@ -3766,7 +3766,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.scale.tt",
-        "inputsSha256": "5b4057f6d07904289adc26220c8d24db4fe4dcf61f0c9f50d5f7c7e7466c6b3d",
+        "inputsSha256": "21985223b9fbf261622e368574019265367b792a22961eee25bd88a7f2f16a29",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Rounding at the Rust boundary, astronomical conventions and timestamp range.",
@@ -3828,7 +3828,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.scale.utc",
-        "inputsSha256": "03fb740d4a9d77df4a104f34722fa90462c3ed3b0a8524d027cf9b31a9bf908a",
+        "inputsSha256": "0300528e79c19991627ca7f0de9a629f7ecd1e2c99a711b13e95b34819910af1",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Choice of segment, leap labels, inverse ambiguity and binary64 range and rounding.",

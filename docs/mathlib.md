@@ -73,7 +73,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 `access.visibility.lineOfSight` 将地固向量的 z 分量除以 1−f，在闭线段上求最小半径。若半径小于给定赤道半径，视线受阻。相切和地表向外的射线可见，穿过内部的地表弦受阻。重合端点无法确定方向。访问引擎沿用缩放半径上的 10⁻⁶ km 余量，用 WGS84 赤道半径减去该值作为阈值。这是计算约定，不能代替地形或折射模型。`segment_clamped_minimum` 证明正二次项下的投影截断规则。
 
-`sensor.fov.conic` 用归一化方向的叉积模与点积经 atan2 求角，含边界，不人为扩展零角孔径。`cone_components` 证明横向与轴向分量的平方和恒等式。两条实数定理均未证明浮点误差、姿态模型和事件搜索完整性。Rust 的 `AccessSolution.geometry` 记录实际求解工作量。按字段构造此结构的调用方需提供 `GeometryUsage`。
+`sensor.fov.conic` 用归一化方向的叉积模与点积经 atan2 求角，含边界，不人为扩展零角孔径。`Stkcraft.cone_half_chord` 按点积符号选取单位方向之差或之和，从半弦恢复以弧度表示的实数夹角。该定理提供几何参照。浮点误差、姿态模型和事件搜索完整性仍需独立验证。Rust 的 `AccessSolution.geometry` 记录实际求解工作量。按字段构造此结构的调用方需提供 `GeometryUsage`。
 
 ## FormulaSpec 字段表
 
@@ -212,7 +212,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| sensor.fov.conic | Simple conic field-of-view test | Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame | crate:stkcraft-access, command:access.compute, command:timeline.compute, command:report.preview | public | scoped: Stkcraft.cone_components / algorithm: unproved |
+| sensor.fov.conic | Simple conic field-of-view test | Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame | crate:stkcraft-access, command:access.compute, command:timeline.compute, command:report.preview | public | scoped: Stkcraft.cone_half_chord / algorithm: unproved |
 | sensor.fov.rectangular | Rectangular field of view in the local pointing basis | STK Help, Sensor Definition, Rectangular. Independent projection onto the two aperture planes. https://help.agi.com/stk/Content/stk/sn-01.htm | crate:stkcraft-access, command:access.compute | public | scoped: Stkcraft.side_planes / algorithm: unproved |
 | sensor.pointing.nadir | Geocentric nadir with transverse velocity constraint | STK Help, Vehicle Attitude Profiles, Nadir alignment with ECI or ECF velocity. Independent orthonormal basis construction. https://help.agi.com/stk/Content/stk/referenceframesvehicle.htm | crate:stkcraft-frames, command:sensor.pointing, command:access.compute | public | scoped: Stkcraft.nadir_normal / algorithm: unproved |
 
@@ -220,7 +220,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| stats.covariance.psd | Exact positive semidefiniteness of a state covariance | Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement. Binary64 fields per Oracle Numerical Computation Guide, Table 2-4. https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664 | crate:stkcraft-engine | public | scoped: Stkcraft.covariance_binary64 / algorithm: unproved |
+| stats.covariance.psd | Exact positive semidefiniteness of a state covariance | Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement. Binary64 fields per Oracle Numerical Computation Guide, Table 2-4. https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664 | crate:stkcraft-engine | public | scoped: Stkcraft.covariance_packed64 / algorithm: unproved |
 | stats.mean.sample | Sample arithmetic mean | Standard definition of the arithmetic mean; validation by hand-computed unit vectors | crate:stkcraft-report | public | scoped: Stkcraft.mean_unique / algorithm: unproved |
 
 <!-- generated:mathlib-catalog:end -->

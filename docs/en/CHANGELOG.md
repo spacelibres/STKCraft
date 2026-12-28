@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.119] - 2026-12-29
+
+### Changes
+
+- P2dw · 2026-12-29 · Pin STKCraft-MathLib4 0.1.4. The engine, MCP, Skill and knowledge pack share the scopes of the 21-word covariance decision and the unit-vector half-chord angle.
+
+### Migration
+
+- P2dw · Formula IDs and project files are unchanged. Rebind 48 records and refresh bundle and changelog digests. Upgrade official clients and service together.
+
+### Validation
+
+- P2dw · Lean 4.7.0 checked 48 propositions and their axioms. An independent Rust caller and the Lean model agreed on 4,762 constructed inputs. Host 0.1.118 rejected the unreviewed bundle.
+
+### Limitations
+
+- P2dw · Rust correspondence, statistical calibration, pointing and floating-point aperture boundaries require independent evidence. STK parity is unmeasured.
+
 ## [0.1.118] - 2026-12-29
 
 ### Changes

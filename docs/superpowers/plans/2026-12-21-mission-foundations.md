@@ -2166,3 +2166,9 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 1. 在原版固定和自适应搜索结果上，保留引用并改写正计数、搜索预算与视线模型。重算摘要，记录旧版是否接受。用相同的输入核对修复后结果。
 2. 由公共模块维护搜索标识、限额、计数和视线约定。引擎与独立 Rust 回放读取同一合同。区分重合、重复约束、跟踪目标和无速度方向，核查 Lean 的计数命题并同步 MCP 与 Skill。
 3. 验证 Windows 全新检出的知识包，核对固定星历的有效记录，执行双语版本检查、完整 CI、Lean 与配套私有服务的本地联调。空间安全服务及正式发布仍单独验收。
+
+### P2dw · F2 / S1 协方差原始位串和圆锥方向角
+
+1. 将 `stats.covariance.psd` 绑定到 [MathLib4 0.1.4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e881b8924aec3cc1c742e98c86d4b066aaf4c665) 的 21 个输入位串。核对全部指数字段、非有限值拦截、正负零、奇异块与精确子式边界两侧。保持 Rust 公开接口和数据格式。
+2. 对 `sensor.fov.conic` 分别核查实数半弦角与二进制浮点叉积、atan2 的实现范围。保留已发布的 GeoCalc 依赖。重建 48 份绑定，逐字节比较独立导出，核对 MCP 和 Skill 的说明。
+3. 用 4,762 组构造输入比较 Rust 与 Lean 的判定。按 `packed_words_distinguish_invalid_negative_and_semidefinite` 的顺序，每组先写一个判定字节（0 无效、1 非半正定、2 半正定），再依次写 21 个小端 u64。SHA-256 为 `c875a1268b174dfb2790bf2a9380de5dd2d638a346dc7f3964f9373159e0305e`。这些样例检验执行行为，不能用于判定数据的统计质量。

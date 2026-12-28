@@ -2166,3 +2166,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Mutate positive counters, budgets and line-of-sight metadata in fixed and adaptive results. Keep formula references and recompute each digest. Compare acceptance before and after the change.
 2. Share search identities, limits, probe counts and visibility conventions across the engine and Rust consumers. Cover coincident probes, duplicate constraints, tracking and absent velocity directions. Check the Lean accounting result and update MCP and the Skill.
 3. Verify clean Windows knowledge checkouts and pinned ephemeris records. Run bilingual version checks, CI, Lean and the private host locally. Independent safety service validation and publication remain separate.
+
+### P2dw · F2 / S1 packed covariance and conic directions
+
+1. Bind `stats.covariance.psd` to the 21 input words in [MathLib4 0.1.4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e881b8924aec3cc1c742e98c86d4b066aaf4c665). Check all exponent fields, nonfinite rejection, signed zeros, singular blocks and both sides of the exact minor boundary. Keep the public Rust API and data format.
+2. For `sensor.fov.conic`, review the real half-chord angle separately from the binary64 cross-product and atan2 implementation. Keep the published GeoCalc dependency. Rebuild all 48 bindings, compare the provider export byte for byte and check the MCP and Skill disclosures.
+3. Compare the Rust and Lean decisions on 4,762 synthetic inputs. Encode each verdict (0 invalid, 1 non-PSD, 2 PSD) as one byte followed by the 21 little-endian u64 words in the order of `packed_words_distinguish_invalid_negative_and_semidefinite`. SHA-256 is `c875a1268b174dfb2790bf2a9380de5dd2d638a346dc7f3964f9373159e0305e`. These cases exercise execution without certifying statistical quality.
