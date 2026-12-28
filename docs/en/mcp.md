@@ -44,6 +44,8 @@ For a `stateContext.sources[]` entry with `model=sgp4`, check `gravity=WGS72` an
 
 ### Commit and version review
 
+Match the four fields of `knowledge.status.assembly` to their namesakes in `cargo xtask assembly`. A product version can span several plan revisions. Check `planChangelog` using the [assembly standard](module-assembly.md). On mismatch, stop using that manifest as evidence.
+
 Compare `knowledge.status.modules` with `providerPins` from `cargo xtask assembly`. Verify revision, version, package digest and the commit identified by the `changelog` link. For safety, `referenceVersion` identifies a source reference only. It cannot confirm a deployment. Only the private identity binding is public.
 
 ### HPOP lunisolar gravity and solar pressure

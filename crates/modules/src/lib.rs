@@ -64,6 +64,19 @@ pub mod releases {
     pub const SAFETY_REFERENCE_VERSION: &str = "0.1.237";
 }
 
+/// The product version alone cannot distinguish integration iterations in
+/// the same PR. Keep this small enough for WASM and offline Rust clients.
+pub fn assembly_identity() -> Value {
+    let identity = json!({
+        "schema":"stkcraft.assembly.v1",
+        "workspaceVersion":env!("CARGO_PKG_VERSION"),
+        "planRevision":"P2dk",
+        "updated":"2026-12-28"
+    });
+    function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
+    identity
+}
+
 /// Recipient identity for private host review. This is never a network address or a grant.
 pub const SAFETY_RECIPIENT: &str = "spacesafety";
 

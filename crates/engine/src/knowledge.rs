@@ -551,6 +551,7 @@ fn knowledge_status(engine: &mut Engine) -> Result<Value, EngineError> {
             "objects": summary.objects,
             "skills": summary.skills,
             "formulas": summary.formulas,
+            "assembly":crate::modules::assembly_identity(),
             "modules":crate::modules::catalog(),
             "verification":{
                 "scopedTheorems":pack.formulas.iter().filter(|s|s.evidence.as_ref().is_some_and(|e|e["scopedProof"].is_object())).count(),
@@ -568,7 +569,7 @@ fn knowledge_status(engine: &mut Engine) -> Result<Value, EngineError> {
     })();
     stkcraft_trace::function_result(
         "engine::knowledge_status",
-        || json!({"input":{},"output":result.as_ref().ok().map(|v:&Value|json!({"verification":v.get("verification"),"module_count":v.get("modules").and_then(Value::as_object).map(serde_json::Map::len)})),"error":result.as_ref().err().map(crate::error_class)}),
+        || json!({"input":{},"output":result.as_ref().ok().map(|v:&Value|json!({"assembly":v.get("assembly"),"verification":v.get("verification"),"module_count":v.get("modules").and_then(Value::as_object).map(serde_json::Map::len)})),"error":result.as_ref().err().map(crate::error_class)}),
     );
     result
 }

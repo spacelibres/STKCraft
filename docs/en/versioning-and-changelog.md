@@ -1,6 +1,6 @@
 # Versioning and changelog
 
-> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor · **Status:** active owner policy
+> **Last reviewed:** 2026-12-28 · **Last updated:** 2026-12-28 · **Change:** minor · **Status:** active owner policy
 
 On 2026-11-09 the owner required the smallest component for every internal iteration, the middle for intermediate milestones and the first for major versions, with a changelog every time. This supersedes prohibitions on committed changelogs, bugfix-only PATCH and separate version-only PRs. See the [project plan](project-plan.md).
 
@@ -141,13 +141,15 @@ Artifact naming is `<app>-<version>-<platform>-<arch>.<ext>`, written to `dist/r
 
 - `main` in GitHub `spacelibres/STKCraft` is the only product version line. Local `main` only tracks `origin/main` and is fast-forwarded after each merge; it never advances on its own.
 - Each iteration branches from a freshly fetched `origin/main`; its version is GitHub `main`'s next PATCH (or a decided MINOR/MAJOR); one version per pull request; numbers already used on GitHub or in an open pull request are never reused.
-- `cargo xtask version remote-check [<ref>]` (default `origin/main`) reads git objects only: the local version must equal the reference's version or be exactly its next version, and the local changelog must keep every record (version and date) of the reference; otherwise it fails. The owner runs it before committing and before merging; it is not part of `xtask ci`, so the shared CI is unchanged.
+- Run `cargo xtask version remote-check [<ref>]` before committing and merging. It reads the manifest and both changelogs from one fetched Git tree, defaulting to `origin/main`. Keep the same version or advance one step. Only an advance adds one version record. Preserve the full historical text and dates in both languages, allowing LF and CRLF. Preambles can evolve. Record corrections in a new version. Shared CI stays unchanged.
+- `cargo xtask changelog --check` and `cargo xtask assembly` share the plan review check. Mark each section with one `- P… · text` entry for the current revision. Use `- P… · YYYY-MM-DD · text` in Changes. All four entries must belong to the same product version in both languages. See the [assembly standard](module-assembly.md) for review and replay requirements.
 - On 2026-12-18 the local repository was aligned with this rule: local `main` points at GitHub `main` (0.1.112), local branches equal to GitHub or already merged were deleted, and the local solar-system line points at GitHub `archive/solar-system-overview`; every old reference is kept as a local backup reference, and no public history was rewritten.
 
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-28 | minor | Preserve both historical logs and bind the plan revision to four review sections |
 | 2026-12-18 | minor | GitHub `main` as the single version line, `version remote-check` and local alignment, the required check on main; parallel lines and duplicate versions (the 0.1.56–0.1.90 parallel line archived and explained in 0.1.111); public repository, protected main, noreply authorship and rewritten commit ids |
 | 2026-11-09 | major | Owner-defined iteration/intermediate/major semantics; per-iteration bilingual changelogs, real version tooling with rollback and separate publication |
 | 2026-11-08 | major | Rewrite: single version source and current state, 0.x semantics, main→release→draft and RC flow, artifact naming/SHA256SUMS/signing, app id and WiX UpgradeCode/file types, no CHANGELOG.md and PR+parity-delta generation, 8-section template and human review/prohibitions, RFC-0017 and optional fragments, 0.x compatibility and migration, suite/fonts/format references, acceptance and FAQ |

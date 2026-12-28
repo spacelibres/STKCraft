@@ -636,6 +636,17 @@ fn knowledge_status_traces_version_and_counts() {
     assert_eq!(record["output"]["described"], status["describedCommands"]);
     assert_eq!(record["output"]["commands"], status["commands"]);
     assert_eq!(record["output"]["knowledge_version"], status["knowledgeVersion"]);
+    for function in ["modules::assembly_identity", "engine::knowledge_status"] {
+        let entry = records.iter().find(|item| item["function"] == function).unwrap();
+        let stamp = if function.starts_with("modules::") { &entry["output"] } else { &entry["output"]["assembly"] };
+        assert_eq!(stamp, &status["assembly"]);
+        assert_eq!(stamp["workspaceVersion"], env!("CARGO_PKG_VERSION"));
+        if function.starts_with("modules::") {
+            assert_eq!(entry["error"], false);
+        } else {
+            assert!(entry["error"].is_null());
+        }
+    }
 }
 
 #[test]

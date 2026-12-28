@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-28 · P2dj
+更新于 2026-12-28 · P2dk
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -61,7 +61,10 @@
 - `stkcraft-astro` 独立求解 4×4 和 8×8 的静态引力。积分每一步通过 `stkcraft-frames` 转入地固系求力并旋回 TEME。工程使用所选地球定向策略。独立 `propagate` 使用零 EOP 近似，有定向数据的调用方使用 `propagate_hpop_with_orientation`。
 - 只支持半径不小于参考半径的外部场。未知定向和越界请求必须返回错误。已验证范围见[主计划 P2dh](superpowers/plans/2026-12-21-mission-foundations.md)。
 
-## P2dg / P2dj · 组件版本控制与科学审核
+## P2dg / P2dj / P2dk · 组件版本控制与科学审核
+
+- 先用 `knowledge.status.assembly` 核对清单的 `schema`、`workspaceVersion`、`planRevision`、`updated`。同一 PR 可以有多次总装修订。每次修订都在两份日志的同一产品版本下记录变更、迁移、验证和限制。首条变更带修订日期。无关的产品更新可沿用已有修订。
+- `planChangelog.version` 指向该修订所在版本。按 `zh`、`en` 的仓库相对路径复核两份日志，摘要覆盖整个 UTF-8 文件，计算 SHA-256 前将 CRLF 转换为 LF。摘要不证明内容正确，也不能区分同一修订的全部构建。复现实验另存实际 Git 提交与输入摘要。
 
 - 公开组件的版本、提交和包摘要以 `stkcraft-modules` 为准。两份计划同时改错也会拒绝导出。`providerPins.*.changelog` 指向登记提交的日志。升级和回退记录见[主计划 P2dj](superpowers/plans/2026-12-21-mission-foundations.md)。
 
@@ -233,7 +236,7 @@ H4 依赖 H3 的独立 Cargo 调用验证。每条前置关系只能引用更早
 
 | 编号 | 责任方 | 前置 | 唯一交付物及退出条件 | 状态 |
 |---|---|---|---|---|
-| H1 | host | 无 | 模块入口及 Cargo 分层检查，拒绝别名、平台与开发依赖绕过入口 | 已接入 |
+| H1 | host | 无 | 模块入口及 Cargo 分层检查，拒绝别名、平台与开发依赖绕过入口 | 已接入。P2dk 核对总装修订与双语历史 |
 | H2 | host | H1 | 引擎、只读 MCP 与 Skill 读同一静态目录，私有项不返回用户资料 | 已接入 |
 | T1 | time | H1 | 移除手写闰秒表和 UTC 双向算法，遍历历史转换，检查纪元、闰秒与越界 | 已接入 |
 | G1 | geometry | H1 | 删除相机和非地球传感器重复球面转换，验证极点、零向量和非法输入 | 已接入 |

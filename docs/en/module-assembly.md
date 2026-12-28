@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-28 · P2dj
+Updated 2026-12-28 · P2dk
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -61,7 +61,10 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - `stkcraft-astro` evaluates the static 4×4 and 8×8 fields. Every integration stage uses `stkcraft-frames` to rotate into fixed axes and rotate the force back to TEME. Projects use the selected Earth orientation. Standalone `propagate` assumes zero EOP. Use `propagate_hpop_with_orientation` for supplied data.
 - Only the exterior field at or above the reference radius is supported. Missing bound orientation or domain failures return errors. See [P2dh checks](superpowers/plans/2026-12-21-mission-foundations.md).
 
-## P2dg / P2dj · Version control and scientific review
+## P2dg / P2dj / P2dk · Version control and scientific review
+
+- Match `schema`, `workspaceVersion`, `planRevision` and `updated` against `knowledge.status.assembly`. A PR can contain several plan revisions. For each revision, record changes, migration, validation and limitations under the same product version in both logs. Date the change bullet. Unrelated product updates can keep an existing revision.
+- `planChangelog.version` identifies the version containing that review. Use the repository-relative paths in `zh` and `en`. Each SHA-256 covers the full UTF-8 file with CRLF converted to LF. Digests alone cannot establish correctness or identify every build of the same plan. Save the actual Git commit and input digests for reproducibility.
 
 - Match public versions, revisions and package digests to `stkcraft-modules`. Export rejects simultaneous drift in both plans. The `providerPins.*.changelog` link identifies the reviewed commit. See [P2dj](superpowers/plans/2026-12-21-mission-foundations.md) for upgrade and rollback checks.
 
@@ -233,7 +236,7 @@ H4 requires H3's independent Cargo replay. Each prerequisite must precede its co
 
 | ID | Owner | Requires | Deliverable and exit test | State |
 |---|---|---|---|---|
-| H1 | host | None | Module gateway and Cargo layer checks including aliases, targets and development dependencies | Linked |
+| H1 | host | None | Module gateway and Cargo layer checks including aliases, targets and development dependencies | Linked. P2dk checks plan revisions against both histories |
 | H2 | host | H1 | One static directory for engine, read-only MCP and Skill with no user data | Linked |
 | T1 | time | H1 | Remove hand-maintained leap data and UTC algorithms. Replay all historical transitions, origin and error boundaries | Linked |
 | G1 | geometry | H1 | Replace spherical conversions in camera and non-Earth sensor paths. Check poles, zero and invalid inputs | Linked |

@@ -786,6 +786,10 @@ mod tests {
         let response = mcp_tools_call(Value::from(1), Some(&request), &mut engine, &mut session);
         assert_eq!(response["result"]["structuredContent"]["modules"], stkcraft_engine::modules::catalog());
         assert!(WORKFLOW_SKILL.contains("knowledge.status.modules"));
+        let identity = &response["result"]["structuredContent"]["assembly"];
+        assert_eq!(identity, &stkcraft_engine::modules::assembly_identity());
+        assert_eq!(identity["workspaceVersion"], env!("CARGO_PKG_VERSION"));
+        assert!(WORKFLOW_SKILL.contains("knowledge.status.assembly"));
         let routes = &response["result"]["structuredContent"]["modules"];
         for domain in ["time", "geometry", "environment", "safety", "formal"] {
             assert_eq!(routes[domain]["revision"].as_str().unwrap().len(), 40);

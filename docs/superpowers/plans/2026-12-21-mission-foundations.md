@@ -2067,3 +2067,11 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 - 核对包内 `.cargo_vcs_info.json` 和本地归档 SHA-256。[时间库 0.2.10](https://github.com/spacelibres/STKCraft-time/blob/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06/CHANGELOG.md) 和 [GeoCalc 0.2.16](https://github.com/spacelibres/STKCraft-Geocalc/blob/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb/CHANGELOG.md) 与锁文件和对应提交一致。[SpaceEnv 0.1.65](https://github.com/spacelibres/STKCraft-SpaceEnv/blob/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902/CHANGELOG.md) 只登记已审查的接口。[MathLib4 0.1.0](https://github.com/spacelibres/STKCraft-MathLib4/blob/cf841edb12702c8d241a9db3d9aba8d2e0538102/CHANGELOG.md) 保留 Git 和证据包双重核验。
 - [空间安全 0.1.237](https://github.com/spacelibres/spacesafety/blob/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5/CHANGELOG.md) 仅更新仓库参考。核对发布标签、两个清单和 0.1.218 至 0.1.237 的记录。未引入源码、执行服务或发送状态和协方差。实际服务版本仍为空。私有身份服务的版本和日志仅在私有工程核查。
 - 复核时运行 `cargo test -p xtask module_assembly` 和 `cargo xtask assembly`，用只读 `knowledge.status` 比对五条公开记录。导出过程离线，变更日志链接仅用于人工审核。升级时先查阅指定提交的日志和参数来源，重新检查原始包，并重跑受影响模型的对照。保留上一组已验记录以便回退。
+
+### P2dk · H1 与 H2 双语版本历史及总装修订
+
+2026-12-28 · 0.1.116 总装分支
+
+- 在独立 Git 树中改写英文验证正文，并在两份计划中同时换成未登记编号。旧检查分别接受了这两种错误。修复后运行 `cargo test -p xtask -- module_assembly versioning::`，核对缺失、重号、跳号、重写、候选版本顺序、换行差异、日期和四栏审查记录。
+- 提交前按[版本规则](../../versioning-and-changelog.md)对照已拉取的主线。导出[总装清单](../../module-assembly.md)，比对两个日志的 SHA-256 及只读 MCP 返回的 `knowledge.status.assembly`。按工作区版本、总装修订、Git 提交分别记录，保留原始工程和初始条件。回退时按提交恢复配套的计划、日志、组件清单和锁文件。
+- 本次限定在来源追溯。没有更改模型、物理参数、证明范围或服务授权。日志记录不能代替论文、标准、观测数据与独立实验。

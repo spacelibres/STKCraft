@@ -160,10 +160,14 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
 pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Result<()> {
     let result = (|| -> Result<()> {
         // Several plan iterations can share a workspace version on an integration branch.
-        let header = zh.lines().find_map(|line| line.strip_prefix("更新于 ")).context("missing plan revision")?;
-        ensure!(Some(header) == en.lines().find_map(|line| line.strip_prefix("Updated ")), "plan revision differs across languages");
-        let (date, revision) = header.split_once(" · ").context("incomplete plan revision")?;
-        ensure!(!date.is_empty() && !revision.is_empty(), "empty plan date or revision");
+        let mut plan = stkcraft_modules::assembly_identity();
+        let date = plan["updated"].as_str().context("missing plan date")?;
+        let revision = plan["planRevision"].as_str().context("missing plan revision")?;
+        let header = format!("{date} · {revision}");
+        for (input, prefix) in [(zh, "更新于 "), (en, "Updated ")] {
+            let mut headers = input.lines().filter_map(|line| line.strip_prefix(prefix));
+            ensure!(headers.next() == Some(header.as_str()) && headers.next().is_none(), "missing, ambiguous or stale plan revision");
+        }
         let primary = items(zh)?;
         let mirror = items(en)?;
         ensure!(primary.len() == mirror.len(), "work item count differs across languages");
@@ -204,12 +208,13 @@ pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Re
             });
             ensure!(entries.next() == Some(hash) && entries.next().is_none(), "ambiguous or stale managed kernel {name}");
         }
-        let plan = json!({
-            "schema":"stkcraft.assembly.v1", "workspaceVersion":env!("CARGO_PKG_VERSION"), "planRevision":revision, "updated":date,
-            "itemCount":rows.len(), "countsByOwner":counts, "items":rows,
-            "modelPins":{"egm96":field,"lunisolar":forces},
-            "providerPins":provider_pins(zh, en, include_str!("../../Cargo.lock"))?
-        });
+        plan["itemCount"] = rows.len().into();
+        plan["countsByOwner"] = json!(counts);
+        plan["items"] = rows.into();
+        plan["modelPins"] = json!({"egm96":field,"lunisolar":forces});
+        plan["providerPins"] = provider_pins(zh, en, include_str!("../../Cargo.lock"))?;
+        plan["planChangelog"] = super::versioning::plan_changelog([include_str!("../../CHANGELOG.md"), include_str!("../../docs/en/CHANGELOG.md")])
+            .map_err(anyhow::Error::msg)?;
         serde_json::to_writer(&mut out, &plan)?;
         out.write_all(b"\n")?;
         out.flush()?;
@@ -220,6 +225,17 @@ pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Re
         || json!({"input":{"zh_bytes":zh.len(),"en_bytes":en.len()},"output":{"written":result.is_ok()},"error":result.is_err()}),
     );
     result
+}
+
+#[test]
+fn assembly_rejects_unrecorded_revision_in_both_plans() -> Result<()> {
+    let header = PLAN.lines().find_map(|line| line.strip_prefix("更新于 ")).context("missing header")?;
+    for invalid in ["2026-12-28 · P99zz", "2026-02-30 · P99zz"] {
+        let mut bytes = Vec::new();
+        assert!(write_plan(&PLAN.replace(header, invalid), &MIRROR.replace(header, invalid), &mut bytes).is_err());
+        assert!(bytes.is_empty());
+    }
+    Ok(())
 }
 
 #[test]

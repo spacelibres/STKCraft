@@ -8,6 +8,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- P2dk · 2026-12-28 · Identify integration revisions within one product version via `knowledge.status.assembly`. Export the associated version and both changelog SHA-256 digests in `cargo xtask assembly`. Regenerate the version policy index and advance the knowledge pack from 119 to 120.
+
 - P2dj · 2026-12-28 · Align five public component revisions and source records. Export immutable changelog links and verify time and geometry package digests.
 
 - P2di · 2026-12-28 · Compute Sun and Moon attraction and solar pressure in stage TEME. Scale pressure by actual range and include a continuous penumbra. Use project orientation for drag at low gravity degrees. Align model identities and sources across the assembly manifest, states, MCP and Skill.
@@ -153,6 +155,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Migration
 
+- P2dk · `version remote-check` reads the manifest and both histories from one Git tree. Preserve the full mainline records and document corrections in a new version. Project format, algorithms and provider versions are unchanged.
+
 - P2dj · Assembly v1 adds read-only `referenceVersion` for space safety. Its service `version` stays null. No new dependencies or data transfers.
 
 - P2di · Project formats are unchanged. With `srp` or `thirdBody`, the host must load pinned DE440s and activate naif0012.tls before mission queries. No automatic downloads. Sun and Moon catalog GM values now use TT-scaled DE440 values from gm_de440.tpc. Recompute affected trajectories, reports and replays. Drag needs orientation support over the integration interval plus half a second at either end.
@@ -265,6 +269,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 - Recompute states and trajectories derived from these SPKs. Unlisted files retain the mean J2000 assumption. Check the [input axes](coordinate-systems.md#j2000-and-icrf-frame-bias) before interpreting results.
 
 ### Validation
+
+- P2dk · Reproduced acceptance of rewritten English history and an unrecorded revision in both plans. Added checks for changed text, missing files, extra versions, revision, date, four review sections and line endings.
 
 - P2dj · Reviewed changelogs at five pinned revisions and the origin and digests of two registry packages. Added tests for joint translation drift, prerelease suffixes and digest mismatches.
 
@@ -390,6 +396,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 - `cargo xtask ci` passed with 1,237 regular tests. All 32 optional cases passed separately, including five GPU checks. Diagnostic tests now reserve fresh directories to prevent reused process IDs from mixing old logs into new cases. Compared with JPL `testpo.440`, maximum absolute Earth-to-SSB component residuals were 5.96e-8 km (11 positions) and 7.11e-15 km per TDB second (15 velocities). Both the Rust reader and CLI were checked.
 
 ### Limitations
+
+- P2dk · File digests check consistency. Translation, scientific rationale and validation results still need human review. Keep the Git commit to distinguish builds of one plan revision.
 
 - P2dj · Offline checks validate consistency with reviewed inputs only. External service availability, authorization and scientific accuracy need separate verification.
 

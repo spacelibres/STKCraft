@@ -44,6 +44,8 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 ### 提交与版本核对
 
+先把 `knowledge.status.assembly` 的四个字段与 `cargo xtask assembly` 的同名字段比对。相同的产品版本可能包含多次总装修订。按[总装标准](module-assembly.md)核对 `planChangelog`。不一致时停止引用该清单的验证记录。
+
 从 `knowledge.status.modules` 比对 `cargo xtask assembly` 的 `providerPins`，核对提交、版本、包摘要以及 `changelog` 链接所指的修订。空间安全的 `referenceVersion` 仅表示参考仓库，不能认定服务已部署。私有身份服务只公开绑定方式。
 
 ### HPOP 日月引力与太阳光压
