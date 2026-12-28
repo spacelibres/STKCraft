@@ -2143,3 +2143,10 @@ The project format is unchanged. Recompute historical deep-space states and depe
 
 - Check original source pins, independent object IDs, frames, exact epoch and state before one local review. Reuse the shared time and PSD checks. Keep the service independent.
 - `cargo test --locked -p stkcraft-engine --lib safety::tests` · `cargo test --locked -p stkcraft-formats --test opm_covariance` · `cargo xtask ci`
+
+### P2dt · G2 / H4 local directions and replay
+
+2026-12-29 · 0.1.116 integration branch
+
+- Reproduce scale dependence with equal ENU components. Route both vector types through the reviewed GeoCalc call. Check rate projections, undefined directions, stale pins, report metadata and read-only MCP. Audit the adapter and package identity with the three affected scoped claims.
+- `cargo test --locked -p stkcraft-mathlib --lib common_enu` · `cargo test --locked -p stkcraft-engine --lib access_geometry_evidence` · `cargo xtask lean` · `cargo xtask ci`

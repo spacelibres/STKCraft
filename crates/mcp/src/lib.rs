@@ -810,6 +810,12 @@ mod tests {
         for domain in ["time", "geometry"] {
             assert_eq!(routes[domain]["packageSha256"].as_str().unwrap().len(), 64);
         }
+        let model = &routes["geometry"]["localHorizontal"];
+        assert_eq!(model["revision"], routes["geometry"]["revision"]);
+        assert_eq!(model["packageSha256"], routes["geometry"]["packageSha256"]);
+        assert_eq!(model["axes"], serde_json::json!(["north", "east", "up"]));
+        assert_eq!(model["certified"], false);
+        assert!(WORKFLOW_SKILL.contains("modules.geometry.localHorizontal"));
         assert_eq!(routes["safety"]["referenceOnly"], true);
         assert!(routes["safety"]["version"].is_null());
         assert!(routes["safety"]["referenceVersion"].is_string());

@@ -290,6 +290,13 @@ fn expected(root: &Path, library: &bundle::Sources) -> Result<Vec<ScopedProof>> 
             if matches!(id, "frames.geodetic.wgs84" | "frames.geodetic.inverse" | "frames.geodetic.spheroid" | "frames.rotation.quaternion") {
                 hash.update(geometry.as_bytes());
             }
+            // The direction comes from GeoCalc, while the component order
+            // and singularity policies live in the shared host adapter.
+            // Re-audit both inputs even if the formula text did not change.
+            if matches!(id, "access.aer.localHorizontal" | "access.aer.localRates" | "frames.geodetic.motion") {
+                hash.update(geometry.as_bytes());
+                hash.update(source(root, "crates/modules/src/horizontal.rs")?);
+            }
             // Both orientation and the element transform use the shared Mat3 / Quat primitives.
             if id.starts_with("frames.") || id == "orbit.twobody.elements" {
                 hash.update(source(root, "crates/math/src/lib.rs")?);

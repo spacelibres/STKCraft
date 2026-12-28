@@ -91,6 +91,19 @@ fn access_evidence_rejects_unserializable_tai_before_json_conversion() {
     ctx["access"]["events"][0]["duration"]["minNs"] = json!("0");
     ctx["access"]["contextSha256"] = json!(access_digest(ctx).unwrap());
     assert!(intervals::evidence(&bad, &revision).is_none());
+    // A self-consistent hash from an earlier projection or swapped axes
+    // must not rebind an access track to today's model.
+    for replacement in [None, Some(json!({"axes":["east","north","up"]}))] {
+        let mut wrong = row.clone();
+        let ctx = &mut wrong["stateContext"];
+        let g = ctx["access"]["geometry"].as_object_mut().unwrap();
+        g.remove("localHorizontal");
+        if let Some(m) = replacement {
+            g.insert("localHorizontal".into(), m);
+        }
+        ctx["access"]["contextSha256"] = json!(access_digest(ctx).unwrap());
+        assert!(intervals::evidence(&wrong, &revision).is_none());
+    }
     // A valid portable epoch need not admit every positive minute offset.
     revision.timeline[0] = Epoch::from_tai_nanoseconds(9_007_199_254_740_991_i128 * 1_000_000_000);
     assert!(intervals::evidence(&row, &revision).is_none());
@@ -118,6 +131,8 @@ fn access_geometry_evidence_distinguishes_probe_filters_rates_and_empty_reports(
             .collect::<Vec<_>>()
     };
     let g = &a["geometry"];
+    let model = stkcraft_modules::horizontal::contract();
+    assert_eq!(g["localHorizontal"], model);
     assert_eq!(g["algorithmStatus"], "unproved");
     assert_eq!(a["search"]["completeness"], "unverified");
     let n = a["search"]["evaluations"].as_u64().unwrap();
@@ -156,9 +171,15 @@ fn access_geometry_evidence_distinguishes_probe_filters_rates_and_empty_reports(
         let r = e.execute("report.preview", &report).unwrap();
         assert_eq!(r["stateContext"]["access"], *b);
         let a = &r["stateContext"]["aer"]["geometry"];
+        assert_eq!(a["localHorizontal"], model);
         assert_eq!(ids(a), ["access.aer.localHorizontal", "access.aer.localRates", "access.range.rate"]);
         let content = r["content"].as_str().unwrap();
         assert!(content.contains("# formula=access.range.rate "));
+        assert!(content.contains(&format!(
+            "# localHorizontal={} packageSha256={} phase=aer",
+            stkcraft_modules::horizontal::MODEL,
+            stkcraft_modules::releases::GEOMETRY_SHA256
+        )));
         assert!(content.contains("startRadiusNs=clip"));
         assert!(content.contains("access.window.duration"));
         assert!(!content.contains("access.event.bracket"));
@@ -172,6 +193,7 @@ fn access_geometry_evidence_distinguishes_probe_filters_rates_and_empty_reports(
     assert_eq!(timing["algorithmStatus"], "notEvaluated");
     assert_eq!(timing["formulas"], json!([]));
     assert!(ids(&empty["stateContext"]["aer"]["geometry"]).is_empty());
+    assert!(empty["stateContext"]["aer"]["geometry"].get("localHorizontal").is_none());
     assert!(empty["stateContext"]["access"]["geometry"]["stationRateTests"].as_u64().unwrap() > 0);
 }
 

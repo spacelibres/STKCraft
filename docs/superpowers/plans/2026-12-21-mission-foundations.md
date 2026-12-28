@@ -2143,3 +2143,10 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 
 - 逐次审核前核对原文摘要、独立对象编号、参考系、准确历元及状态。复用共同时标和半正定检查。保持服务独立。
 - `cargo test --locked -p stkcraft-engine --lib safety::tests` · `cargo test --locked -p stkcraft-formats --test opm_covariance` · `cargo xtask ci`
+
+### P2dt · G2 / H4 地平角与结果回放
+
+2026-12-29 · 0.1.116 总装分支
+
+- 用等分量向量复现尺度依赖，接入统一的 GeoCalc 角度入口。复核速度投影、方向未定义、过期摘要、报表来源和只读 MCP。将适配器与组件身份纳入三条相关命题的校验。
+- `cargo test --locked -p stkcraft-mathlib --lib common_enu` · `cargo test --locked -p stkcraft-engine --lib access_geometry_evidence` · `cargo xtask lean` · `cargo xtask ci`

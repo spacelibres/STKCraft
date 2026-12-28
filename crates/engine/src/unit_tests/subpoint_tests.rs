@@ -114,6 +114,14 @@ fn lla_fixed_station_units_pins_and_undefined_heading() {
     let p = e.execute("object.subpoint", &json!({"name":"YARL","kinematics":true,"minutes":-1.})).unwrap();
     assert_geodetic(&p, (-29.0464, 115.3467, 0.244), "fixed station");
     let report = e.execute("report.preview", &q).unwrap();
+    let model = stkcraft_modules::horizontal::contract();
+    assert_eq!(p["stateContext"]["lla"]["localHorizontal"], model);
+    assert_eq!(report["stateContext"]["lla"]["localHorizontal"], model);
+    assert!(report["content"].as_str().unwrap().contains(&format!(
+        "# localHorizontal={} packageSha256={}",
+        stkcraft_modules::horizontal::MODEL,
+        stkcraft_modules::releases::GEOMETRY_SHA256
+    )));
     assert_eq!(report["count"], 4);
     let rows = report["samples"].as_array().unwrap();
     assert_eq!(rows.last().unwrap()["minutes"], 1.);

@@ -3,6 +3,8 @@
 use crate::registry::{Domain, FormulaSpec, Source, SourceKind};
 
 use super::public_spec;
+/// Model identity required by access evidence readers on all platforms.
+pub use stkcraft_modules::horizontal::contract as horizontal_contract;
 
 /// A segment is clear when it never enters the open ellipsoid. Exact
 /// tangency and outward rays from the surface are clear. Supply the
@@ -49,16 +51,8 @@ pub fn line_of_sight(observer: [f64; 3], target: [f64; 3], a_km: f64, flattening
 /// A vertical sightline has no azimuth. Suppress machine roundoff from
 /// the local rotation, never substitute a compass direction at zenith.
 pub fn local_aer(enu_km: [f64; 3]) -> Option<(Option<f64>, f64, f64)> {
-    let [east, north, up] = enu_km;
-    let horizontal = east.hypot(north);
-    let distance = horizontal.hypot(up);
-    let result = (distance.is_finite() && distance > 0.0).then(|| {
-        let az = (horizontal > 16.0 * f64::EPSILON * distance).then(|| {
-            let angle = east.atan2(north).rem_euclid(std::f64::consts::TAU);
-            if angle >= std::f64::consts::TAU || angle == 0.0 { 0.0 } else { angle }
-        });
-        (az, up.atan2(horizontal), distance)
-    });
+    use stkcraft_modules::horizontal::{Vector, resolve};
+    let result = resolve(Vector::DisplacementKm(enu_km)).and_then(|v| Some((v.azimuth_rad, v.elevation_rad?, v.magnitude)));
     stkcraft_trace::function_result("mathlib::access::local_aer", || {
         stkcraft_trace::json!({
             "input":{"frame":"geodetic_enu","vector_km":enu_km},
@@ -73,11 +67,17 @@ pub fn local_aer(enu_km: [f64; 3]) -> Option<(Option<f64>, f64, f64)> {
 /// Relative position and coordinate velocity must share a Cartesian basis.
 /// A rotating frame adds a transverse velocity, leaving this scalar unchanged.
 pub fn range_rate(relative_km: [f64; 3], velocity_km_s: [f64; 3]) -> Option<f64> {
-    let [x, y, z] = relative_km;
-    let [vx, vy, vz] = velocity_km_s;
+    // Lift subnormals by an exact power of two before projecting.
+    // Scaling the position cancels in the unit vector. Undo velocity
+    // scaling after summation so individual terms need not underflow.
+    let lift = |v: [f64; 3]| if v.iter().all(|x| x.abs() < f64::MIN_POSITIVE) { 1. / f64::EPSILON } else { 1. };
+    let p = lift(relative_km);
+    let v = lift(velocity_km_s);
+    let [x, y, z] = relative_km.map(|a| a * p);
+    let [vx, vy, vz] = velocity_km_s.map(|a| a * v);
     let r = x.hypot(y).hypot(z);
     let result = if r.is_finite() && r > 0.0 {
-        let rate = (x / r) * vx + (y / r) * vy + (z / r) * vz;
+        let rate = ((x / r) * vx + (y / r) * vy + (z / r) * vz) / v;
         rate.is_finite().then_some(rate)
     } else {
         None
@@ -99,18 +99,28 @@ pub fn local_aer_rates(enu_km: [f64; 3], velocity_km_s: [f64; 3]) -> Option<(Opt
         if !velocity_km_s.iter().all(|v| v.is_finite()) {
             return None;
         }
-        let (az, _, r) = local_aer(enu_km)?;
-        let [e, n, u] = enu_km;
-        let [ve, vn, vu] = velocity_km_s;
+        let (az, _, _) = local_aer(enu_km)?;
         // Unit vectors avoid squaring either the range or the horizontal distance.
         let dr = range_rate(enu_km, velocity_km_s)?;
         if az.is_none() {
             return Some((None, None, dr));
         }
+        // Both angular derivatives are invariant under common scaling.
+        // At a resolved azimuth, lifting a subnormal horizontal vector
+        // cannot overflow the vertical coordinate.
+        let [east, north, _] = enu_km;
+        let scale = if east.abs().max(north.abs()) < f64::MIN_POSITIVE { 1. / f64::EPSILON } else { 1. };
+        let [e, n, u] = enu_km.map(|a| a * scale);
+        // A fast purely radial velocity can still have zero angular
+        // rates. Do not overflow it while normalizing a short baseline.
+        let v_scale = if velocity_km_s.iter().all(|v| v.abs() <= f64::MAX / scale) { scale } else { 1. };
+        let [ve, vn, vu] = velocity_km_s.map(|a| a * v_scale);
+        let restore = scale / v_scale;
         let h = e.hypot(n);
+        let r = h.hypot(u);
         let dh = (e / h) * ve + (n / h) * vn;
-        let da = ((n / h) * ve - (e / h) * vn) / h;
-        let de = ((h / r) * vu - (u / r) * dh) / r;
+        let da = ((n / h) * ve - (e / h) * vn) / h * restore;
+        let de = ((h / r) * vu - (u / r) * dh) / r * restore;
         (da.is_finite() && de.is_finite()).then_some((Some(da), Some(de), dr))
     })();
     stkcraft_trace::function_result("mathlib::access::local_aer_rates", || {
@@ -409,6 +419,42 @@ mod tests {
         assert!(local_aer_rates([f64::NAN; 3], [0.; 3]).is_none());
         assert!(local_aer_rates([1.; 3], [f64::INFINITY; 3]).is_none());
         assert!(local_aer_rates([0., f64::MIN_POSITIVE, 0.], [f64::MAX, 0., 0.]).is_none());
+    }
+
+    #[test]
+    fn common_enu_direction_is_scale_invariant_through_subnormal_components() {
+        use crate::formulas::frames::geodetic_motion;
+        let tiny = f64::from_bits(1);
+        // The equal-component direction is a cube diagonal. Computing a
+        // rounded horizontal length first would give 45 degrees at tiny.
+        let expected = (1.0 / 3_f64.sqrt()).asin();
+        for k in [tiny, f64::MIN_POSITIVE, 1., f64::MAX / 2.] {
+            let (az, el, r) = local_aer([k; 3]).unwrap();
+            assert!((el - expected).abs() < 4. * f64::EPSILON, "{k:e} {el}");
+            assert_eq!(az, Some(std::f64::consts::FRAC_PI_4));
+            assert_eq!(r, 3_f64.sqrt() * k);
+            let v = geodetic_motion(0., 0., [k; 3]).unwrap();
+            assert_eq!((v.azimuth, v.elevation, v.speed), (az, Some(el), r));
+        }
+        let v = geodetic_motion(0., 0., [-0., 1., 0.]).unwrap();
+        assert_eq!(v.azimuth.unwrap().to_bits(), 0);
+        // Horizontal / total is about 32 eps. The two established
+        // singularity policies are intentionally different.
+        let p = [32. * f64::EPSILON, 0., 1.];
+        assert!(local_aer(p).unwrap().0.is_some());
+        assert!(geodetic_motion(0., 0., p).unwrap().azimuth.is_none());
+    }
+
+    #[test]
+    fn common_enu_rates_keep_the_projection_and_tangent_at_small_scales() {
+        let tiny = f64::from_bits(1);
+        let d = 1.0 / 3_f64.sqrt();
+        assert!((range_rate([tiny; 3], [0., 0., 1.]).unwrap() - d).abs() < 4. * f64::EPSILON);
+        // Rotating eastward on a horizontal circle gives one radian/s.
+        let (az, el, dr) = local_aer_rates([tiny, tiny, 0.], [tiny, -tiny, 0.]).unwrap();
+        assert!((az.unwrap() - 1.).abs() < 4. * f64::EPSILON);
+        assert_eq!((el, dr), (Some(0.), 0.));
+        assert_eq!(local_aer_rates([tiny, 0., 0.], [f64::MAX, 0., 0.]), Some((Some(0.), Some(0.), f64::MAX)));
     }
 
     #[test]

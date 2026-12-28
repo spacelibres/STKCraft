@@ -175,6 +175,14 @@ pub fn checked_access_events(context: &Value, epoch: Epoch, range: (f64, f64), e
         {
             return None;
         }
+        // A self-consistent digest can still refer to an obsolete
+        // projection. Only sampled local elevations carry this binding.
+        let geometry = access.get("geometry")?;
+        let sampled = geometry.get("localElevationTests")?.as_u64()? > 0;
+        let model = sampled.then(stkcraft_mathlib::formulas::access::horizontal_contract);
+        if geometry.get("localHorizontal") != model.as_ref() {
+            return None;
+        }
         let domain = Domain { epoch, range, tolerance_s, constraints };
         let mut out = Vec::with_capacity(events.len());
         let mut crossings = 0;
@@ -204,7 +212,7 @@ pub fn checked_access_events(context: &Value, epoch: Epoch, range: (f64, f64), e
     function_result("compute_api::evidence::checked_access_events", || {
         json!({"input":{"epoch_tai":epoch.parts().ok(),"range_min":range,
         "expected_sha256":(expected_context_sha256.len()==64&&expected_context_sha256.bytes().all(|v|v.is_ascii_hexdigit())).then_some(expected_context_sha256)},
-        "output":{"windows":result.as_ref().map(Vec::len)},"error":result.is_none()})
+        "output":{"windows":result.as_ref().map(Vec::len),"local_angles":result.is_some() && context.pointer("/access/geometry/localHorizontal").is_some()},"error":result.is_none()})
     });
     result
 }

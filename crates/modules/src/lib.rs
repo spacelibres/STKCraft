@@ -4,6 +4,7 @@
 
 pub mod atmosphere;
 pub mod environment;
+pub mod horizontal;
 pub mod propagation;
 
 use serde_json::{Value, json};
@@ -79,8 +80,8 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2ds",
-        "updated":"2026-12-28"
+        "planRevision":"P2dt",
+        "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
     identity
@@ -160,9 +161,10 @@ pub fn catalog() -> Value {
                          "quaternion":ATTITUDE_FORMULA,"certified":false},
             "attitude":{"formula":ATTITUDE_FORMULA,"mapping":"output = matrix * input","order":["w","x","y","z"],
                         "scalar":"nonnegative","units":"dimensionless","certified":false},
+            "localHorizontal":horizontal::contract(),
             "localAxes":{"formula":LOCAL_AXES_FORMULA,"provider":"stkcraft-frames","angles":"rad","rows":["east","north","up"],
                          "translation":false,"certified":false},
-            "calls":["fov.separation","matrix_to_quaternion","to_coordinates.latitudinal","planetodetic_to_rectangular","to_coordinates.geodetic",
+            "calls":["fov.separation","matrix_to_quaternion","to_coordinates.latitudinal",horizontal::CALL,"planetodetic_to_rectangular","to_coordinates.geodetic",
                      "spk.records.ChebyshevSelection.new","spk.records.ChebyshevSelection.index","spk.records.ChebyshevSelection.evaluate",
                      "spk.records.chebyshev_record","spk.records.window_start","spk.records.sampled_window_in_segment"],
             "geodetic":{"ellipsoid":"WGS84","hostOrder":["latitude_rad","longitude_rad","height_km"],"ambiguousNormal":"reject"},

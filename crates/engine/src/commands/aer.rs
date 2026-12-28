@@ -108,9 +108,11 @@ pub(super) fn generate(engine: &mut Engine, params: &Value, chart: bool) -> Resu
             let used = evaluations > 0;
             let formulas =
                 geometry_references(&[("access.aer.localHorizontal", used), ("access.aer.localRates", used), ("access.range.rate", used)])?;
-            Ok(
-                json!({"scope":"reportGeometry","evaluations":evaluations,"algorithmStatus":if used {"unproved"} else {"notEvaluated"},"formulas":formulas}),
-            )
+            let mut geometry = json!({"scope":"reportGeometry","evaluations":evaluations,"algorithmStatus":if used {"unproved"} else {"notEvaluated"},"formulas":formulas});
+            if used {
+                geometry["localHorizontal"] = stkcraft_modules::horizontal::contract();
+            }
+            Ok(geometry)
         };
         let encode = |reply: &mut Value, report: stkcraft_report::Report, algorithm: &str, convention: &str| {
             content.push_str(&geometry_comments(&reply["stateContext"]));
@@ -276,7 +278,7 @@ pub(super) fn generate(engine: &mut Engine, params: &Value, chart: bool) -> Resu
             "input":{"chart":chart,"summary":params.get("series").is_some_and(|v|v=="summary"),"rates":params.get("series").is_some_and(|v|v=="rates"),"export":params.get("path").is_some(),"expected_context":params.get("expectedContextSha256").is_some(),
                 "sample_s":params.get("sampleSeconds").and_then(Value::as_f64),"frame":"ecef","time_scale":"TAI"},
             "output":result.as_ref().ok().map(|v|json!({"rows":v.get("count"),"sample_s":v.get("sampleSeconds"),"windows":v.get("windowCount"),"grid":v.pointer("/stateContext/aer/grid"),
-                "sample_evaluations":v.pointer("/stateContext/aer/geometry/evaluations"),"context_sha256":v.pointer("/stateContext/access/contextSha256"),"axes":"geodetic_enu","units":if v.get("series").is_some_and(|s|s=="rates"){["min","deg/s","deg/s","km/s"].as_slice()}else if v.get("series").is_some_and(|s|s=="summary"){["min","deg","km"].as_slice()}else{["min","deg","deg","km"].as_slice()}})),
+                "direction_model":v.pointer("/stateContext/aer/geometry/localHorizontal/id"),"sample_evaluations":v.pointer("/stateContext/aer/geometry/evaluations"),"context_sha256":v.pointer("/stateContext/access/contextSha256"),"axes":"geodetic_enu","units":if v.get("series").is_some_and(|s|s=="rates"){["min","deg/s","deg/s","km/s"].as_slice()}else if v.get("series").is_some_and(|s|s=="summary"){["min","deg","km"].as_slice()}else{["min","deg","deg","km"].as_slice()}})),
             "error":result.as_ref().err().map(error_class)
         })
     });

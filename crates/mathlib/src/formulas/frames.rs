@@ -362,8 +362,8 @@ pub fn geodetic_motion(lat_rad: f64, height_km: f64, enu_km_s: [f64; 3]) -> Opti
         let q = 1. - e2 * s * s;
         let n = WGS84_A_KM / q.sqrt();
         let m = n * (1. - e2) / q;
-        let horizontal = east.hypot(north);
-        let speed = horizontal.hypot(up);
+        use stkcraft_modules::horizontal::{Vector, resolve};
+        let direction = resolve(Vector::FixedVelocityKmPerSecond(enu_km_s))?;
         let lat_rate = north / (m + height_km);
         let east_rate = east / (n + height_km);
         // M*dphi and N*cos(phi)*dlambda are the horizontal components
@@ -371,21 +371,17 @@ pub fn geodetic_motion(lat_rad: f64, height_km: f64, enu_km_s: [f64; 3]) -> Opti
         let subpoint_speed = (m * lat_rate).hypot(n * east_rate);
         let oriented = c.abs() > 64. * f64::EPSILON;
         let lon_rate = if oriented { Some(east_rate / c) } else { None };
-        if !speed.is_finite() || !subpoint_speed.is_finite() || lon_rate.is_some_and(|v| !v.is_finite()) {
+        if !subpoint_speed.is_finite() || lon_rate.is_some_and(|v| !v.is_finite()) {
             return None;
         }
-        let azimuth = (oriented && horizontal > 64. * f64::EPSILON * speed).then(|| {
-            let a = east.atan2(north).rem_euclid(std::f64::consts::TAU);
-            if a == std::f64::consts::TAU { 0. } else { a }
-        });
         Some(GeodeticMotion {
             latitude_rate: oriented.then_some(lat_rate),
             longitude_rate: lon_rate,
             height_rate: up,
-            azimuth,
-            elevation: (speed > 0.).then(|| up.atan2(horizontal)),
-            horizontal_speed: horizontal,
-            speed,
+            azimuth: direction.azimuth_rad.filter(|_| oriented),
+            elevation: direction.elevation_rad,
+            horizontal_speed: direction.horizontal,
+            speed: direction.magnitude,
             subpoint_speed,
             centric_latitude: ((1. - e2) * s).atan2(c),
             subpoint_radius: n * c.hypot((1. - e2) * s),

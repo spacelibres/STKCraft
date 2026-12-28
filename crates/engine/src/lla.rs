@@ -220,7 +220,7 @@ fn evidence(context: &mut Value, epoch: Epoch, points: &[LlaPoint], step: Option
     let result = (|| {
         let start = points.first().ok_or(EngineError::AnalysisWorker)?.sample.minutes;
         let stop = points.last().ok_or(EngineError::AnalysisWorker)?.sample.minutes;
-        context["lla"] = json!({"algorithm":MODEL,"formula":"frames.geodetic.motion","datum":"WGS84","height":"ellipsoidal",
+        context["lla"] = json!({"algorithm":MODEL,"formula":"frames.geodetic.motion","localHorizontal":stkcraft_modules::horizontal::contract(),"datum":"WGS84","height":"ellipsoidal",
             "epochTai":epoch.parts()?,"fromMinutes":start,"toMinutes":stop,"sampleSeconds":step,
             "grid":if step.is_some(){"start-plus-exact-end"}else{"instant"},"angleUnit":"deg","angularRateUnit":"deg/s",
             "lengthUnit":"km","speedUnit":"km/s","heading":"fixed-velocity-clockwise-from-geodetic-north",
@@ -238,7 +238,7 @@ fn evidence(context: &mut Value, epoch: Epoch, points: &[LlaPoint], step: Option
     })();
     function_result("engine::lla::evidence", || {
         json!({"input":{"epoch_tai":epoch.parts().ok(),"rows":points.len(),"sample_s":step,"projection":"kinematic",
-        "frame":"ITRF","source":context.pointer("/sources/0/inputSha256")},"output":{"context":context.pointer("/lla/contextSha256")},"error":result.as_ref().err().map(error_class)})
+        "frame":"ITRF","source":context.pointer("/sources/0/inputSha256")},"output":{"context":context.pointer("/lla/contextSha256"),"direction_model":context.pointer("/lla/localHorizontal/id")},"error":result.as_ref().err().map(error_class)})
     });
     result
 }
@@ -377,6 +377,11 @@ pub(crate) fn generate(engine: &mut Engine, params: &Value) -> Result<Value, Eng
         content.push_str(&daily_eop_comment(&context));
         // A standalone export must still identify the corresponding scoped claims.
         let proofs = context.pointer("/geodetic/formulas").and_then(Value::as_array).ok_or(EngineError::AnalysisWorker)?;
+        content.push_str(&format!(
+            "# localHorizontal={} packageSha256={}\n",
+            stkcraft_modules::horizontal::MODEL,
+            stkcraft_modules::releases::GEOMETRY_SHA256
+        ));
         for row in proofs {
             let formula = row["id"].as_str().ok_or(EngineError::AnalysisWorker)?;
             let sha = row["inputsSha256"].as_str().ok_or(EngineError::AnalysisWorker)?;

@@ -536,6 +536,13 @@ pub(crate) fn geometry_comments(context: &Value) -> String {
     let mut text = String::new();
     for phase in ["access", "aer"] {
         let Some(rows) = context.get(phase).and_then(|v| v.pointer("/geometry/formulas")).and_then(Value::as_array) else { continue };
+        if context.get(phase).and_then(|x| x.pointer("/geometry/localHorizontal")).is_some_and(|v| *v == stkcraft_modules::horizontal::contract()) {
+            text.push_str(&format!(
+                "# localHorizontal={} packageSha256={} phase={phase}\n",
+                stkcraft_modules::horizontal::MODEL,
+                stkcraft_modules::releases::GEOMETRY_SHA256
+            ));
+        }
         for row in rows {
             if let (Some(id), Some(sha)) = (row["id"].as_str(), row["inputsSha256"].as_str()) {
                 text.push_str(&format!("# formula={id} inputsSha256={sha} phase={phase} algorithmStatus=unproved\n"));
@@ -642,6 +649,9 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
             "satelliteInverses":g.satellite_inverses,"localElevationTests":g.local_elevations,"stationRateTests":g.station_rates,
             "rangeRateFilterTests":g.range_rate_filters,"lineOfSightTests":g.line_of_sight,
             "conicTests":g.conic,"rectangularTests":g.rectangular,"nadirEvaluations":g.nadir,"coincidentProbes":g.degenerate});
+        if g.local_elevations > 0 {
+            geometry["localHorizontal"] = stkcraft_modules::horizontal::contract();
+        }
         if g.line_of_sight > 0 {
             geometry["lineOfSight"] =
                 json!({"datum":"WGS84","allowanceKm":stkcraft_access::LOS_ALLOWANCE_KM,"metric":"scaledEquatorialRadius","tangent":"clear"});
@@ -693,7 +703,7 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
             "input":{"start_minutes":request.start_minutes,"stop_minutes":request.stop_minutes,"time_scale":"TAI","frame":"ecef",
                 "constraints":request.constraints.len(),"from_axes_model":result.as_ref().ok().and_then(|v|v.pointer("/access/from/axesModel")),"events":solution.events.len(),"windows":solution.windows.len()},
             "output":result.as_ref().ok().map(|v|json!({"from_id":v.pointer("/sources/0/objectId"),"to_id":v.pointer("/sources/1/objectId"),
-                "mode":v.pointer("/access/search/mode"),"algorithm":v.pointer("/access/search/algorithm"),"crossings":v.pointer("/access/timing/crossings"),"max_radius_ns":v.pointer("/access/timing/maxRadiusNs"),"formulas":v.pointer("/access/geometry/formulas").and_then(Value::as_array).map(Vec::len),"elevation_subdivisions":solution.elevation_subdivisions,"max_probe_gap_s":solution.max_probe_gap_s,"evaluations":solution.evaluations})),
+                "direction_model":v.pointer("/access/geometry/localHorizontal/id"),"mode":v.pointer("/access/search/mode"),"algorithm":v.pointer("/access/search/algorithm"),"crossings":v.pointer("/access/timing/crossings"),"max_radius_ns":v.pointer("/access/timing/maxRadiusNs"),"formulas":v.pointer("/access/geometry/formulas").and_then(Value::as_array).map(Vec::len),"elevation_subdivisions":solution.elevation_subdivisions,"max_probe_gap_s":solution.max_probe_gap_s,"evaluations":solution.evaluations})),
             "error":result.as_ref().err().map(error_class)
         })
     });
