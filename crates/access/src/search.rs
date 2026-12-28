@@ -2,14 +2,7 @@
 //! change, never the number of events between undiscovered probe pairs.
 use super::*;
 
-const MAX_WINDOWS: usize = 10_000;
-const DISCOVERY_LIMIT_S: f64 = 60.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SearchMode {
-    Fixed,
-    Adaptive,
-}
+use stkcraft_modules::access::{DISCOVERY_LIMIT_S, MAX_WINDOWS};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Rejections {
@@ -47,22 +40,6 @@ pub struct EventBoundary {
 pub struct WindowEvents {
     pub start: EventBoundary,
     pub stop: EventBoundary,
-}
-
-/// Successful evaluations of access geometry, including both preflight
-/// bounds and all interior and refinement probes. Counts describe work
-/// done, not events found. State propagation and report sampling are separate.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GeometryUsage {
-    pub satellite_inverses: u64,
-    pub local_elevations: u64,
-    pub station_rates: u64,
-    pub range_rate_filters: u64,
-    pub line_of_sight: u64,
-    pub conic: u64,
-    pub rectangular: u64,
-    pub nadir: u64,
-    pub degenerate: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -286,7 +263,8 @@ pub fn solve_access_with_resolver(
         if !seconds.is_finite() || seconds <= 0.0 {
             return Err(AccessError::InvalidRequest("time window must be positive and finite"));
         }
-        let grid = (seconds / request.step_s).ceil().max(1.0);
+        let steps = stkcraft_modules::access::grid_intervals((request.start_minutes, request.stop_minutes), request.step_s)
+            .ok_or(AccessError::TooManySamples)?;
         let largest_gap_s = if mode == SearchMode::Adaptive { request.step_s.min(DISCOVERY_LIMIT_S) } else { request.step_s };
         let lower_bound = (seconds / largest_gap_s).ceil();
         if lower_bound >= MAX_SAMPLES as f64 {
@@ -321,7 +299,6 @@ pub fn solve_access_with_resolver(
             },
             open: (previous.rejected == Rejections::default()).then_some((clip(previous.minutes), previous.minutes)),
         };
-        let steps = grid as u64;
         let step_minutes = request.step_s / 60.0;
         for index in 1..=steps {
             let time = request.start_minutes + index as f64 * step_minutes;

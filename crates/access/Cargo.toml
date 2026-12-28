@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+stkcraft-modules.workspace = true
 stkcraft-math.workspace = true
 stkcraft-mathlib.workspace = true
 stkcraft-time.workspace = true

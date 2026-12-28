@@ -110,6 +110,176 @@ fn access_evidence_rejects_unserializable_tai_before_json_conversion() {
 }
 
 #[test]
+fn access_probe_accounting_rejects_rehashed_positive_counts_and_models() {
+    use stkcraft_compute_api::timeline::evidence::checked_access_events;
+    let mut e = sample();
+    facility_under_iss(&mut e);
+    let epoch = e.scene_revision().unwrap().timeline[0];
+    let mut accepted = Vec::new();
+    for mode in ["fixed", "adaptive"] {
+        let q = json!({"from":"GS","to":"ISS (ZARYA)","startMinutes":0.,"stopMinutes":0.02,"searchMode":mode,
+            "stepSeconds":1.2,"toleranceSeconds":0.01,
+            "constraints":["los","los",{"type":"rangeRate","minKmS":0.},{"type":"rangeRate","maxKmS":0.}]});
+        let row = e.execute("access.compute", &q).unwrap();
+        let original = &row["stateContext"];
+        let verify = |c: &Value| {
+            let digest = c["access"]["contextSha256"].as_str().unwrap();
+            checked_access_events(c, epoch, (0., 0.02), digest).is_some()
+        };
+        assert!(verify(original));
+        let n = original["access"]["search"]["evaluations"].as_u64().unwrap();
+        assert_eq!(original["access"]["geometry"]["lineOfSightTests"], 2 * n);
+        assert_eq!(original["access"]["geometry"]["rangeRateFilterTests"], n);
+        for (field, value) in [
+            ("/search/evaluations", json!(1)),
+            ("/search/algorithm", json!("other")),
+            ("/search/evaluationLimit", json!(u64::MAX)),
+            ("/search/subdivisions", json!(u64::MAX)),
+            ("/search/refinements", json!(u64::MAX)),
+            ("/search/maxProbeGapSeconds", json!(-1.)),
+            ("/geometry/satelliteInverses", json!(n + 1)),
+            ("/geometry/localElevationTests", json!(u64::MAX)),
+            ("/geometry/coincidentProbes", json!(n + 1)),
+            ("/geometry/rangeRateFilterTests", json!(2 * n)),
+            ("/rangeRatePositive", json!("approaching")),
+            ("/geometry/lineOfSightTests", json!(n)),
+            ("/geometry/lineOfSight/tangent", json!("blocked")),
+            ("/geometry/lineOfSight/allowanceKm", json!(1.)),
+            ("/stepSeconds", json!(1e-12)),
+            ("/from/elevationMaskDeg", Value::Null),
+        ] {
+            let mut changed = original.clone();
+            *changed["access"].pointer_mut(field).unwrap() = value;
+            changed["access"]["contextSha256"] = json!(access_digest(&changed).unwrap());
+            if verify(&changed) {
+                accepted.push((mode, field));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[test]
+fn access_probe_accounting_handles_tracking_nadir_and_coincident_stations() {
+    use stkcraft_compute_api::timeline::evidence::checked_probe_usage;
+    let mut e = sample();
+    facility_under_iss(&mut e);
+    e.execute(
+        "object.create.sensor",
+        &json!({"name":"Track","parent":"GS","boresight":"tracking",
+        "target":"ISS (ZARYA)","fovType":"cone","halfAngleDeg":30.}),
+    )
+    .unwrap();
+    e.execute(
+        "object.create.sensor",
+        &json!({"name":"Down","parent":"ISS (ZARYA)","boresight":"nadirEci",
+        "fovType":"rect","halfWidthDeg":20.,"halfHeightDeg":10.}),
+    )
+    .unwrap();
+    for (to, same) in [("GS", true), ("Down", false)] {
+        let solve = e
+            .execute(
+                "access.compute",
+                &json!({"from":"Track","to":to,"startMinutes":0.,"stopMinutes":0.02,
+            "stepSeconds":1.2,"toleranceSeconds":0.001,"constraints":["los","los"]}),
+            )
+            .unwrap();
+        let ctx = &solve["stateContext"];
+        let n = ctx["access"]["search"]["evaluations"].as_u64().unwrap();
+        let g = checked_probe_usage(ctx, (0., 0.02)).unwrap();
+        assert_eq!(g.degenerate, if same { n } else { 0 });
+        assert_eq!(g.satellite_inverses, if same { n } else { 2 * n });
+        assert_eq!(g.line_of_sight, 2 * (n - g.degenerate));
+        assert_eq!((g.conic, g.rectangular, g.nadir), if same { (0, 0, 0) } else { (n, n, n) });
+        for name in ["nadirEvaluations", "conicTests", "rectangularTests"] {
+            let mut wrong = ctx.clone();
+            wrong["access"]["geometry"][name] = json!(n + 1);
+            assert!(checked_probe_usage(&wrong, (0., 0.02)).is_none());
+        }
+    }
+}
+
+#[test]
+fn access_probe_accounting_shares_velocity_axis_between_repeated_explicit_apertures() {
+    use stkcraft_compute_api::timeline::evidence::checked_probe_usage;
+    let mut e = sample();
+    facility_under_iss(&mut e);
+    let cone = json!({"type":"cone","halfAngleDeg":30.});
+    let rect = json!({"type":"rect","halfWidthDeg":20.,"halfHeightDeg":15.});
+    let solve = e
+        .execute(
+            "access.compute",
+            &json!({"from":"ISS (ZARYA)","to":"GS","startMinutes":0.,"stopMinutes":0.02,
+        "constraints":[cone,rect,cone]}),
+        )
+        .unwrap();
+    let ctx = &solve["stateContext"];
+    let n = ctx["access"]["search"]["evaluations"].as_u64().unwrap();
+    let g = checked_probe_usage(ctx, (0., 0.02)).unwrap();
+    assert_eq!((g.conic, g.rectangular), (2 * n, n));
+    for count in [2 * n - 1, 2 * n - 2, u64::MAX] {
+        let mut wrong = ctx.clone();
+        wrong["access"]["geometry"]["conicTests"] = json!(count);
+        assert!(checked_probe_usage(&wrong, (0., 0.02)).is_none());
+    }
+}
+
+#[test]
+fn access_probe_accounting_records_model_and_failure_without_names() {
+    use std::sync::{Arc, Mutex};
+    use stkcraft_compute_api::timeline::evidence::checked_probe_usage;
+    let mut e = sample();
+    facility_under_iss(&mut e);
+    // A tiny excess over one grid step rounds to the same portable stop.
+    let stop = (1.0 + 1e-10) / 60.;
+    let row = e
+        .execute(
+            "access.compute",
+            &json!({"from":"GS","to":"ISS (ZARYA)","startMinutes":0.,
+        "stopMinutes":stop,"stepSeconds":1.,"toleranceSeconds":0.01,"constraints":["los"],"searchMode":"fixed"}),
+        )
+        .unwrap();
+    let mut ctx = row["stateContext"].clone();
+    assert_eq!(ctx["access"]["search"]["evaluations"], 2);
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _: &'static str, fields: Value) {
+            if fields["function"].as_str().is_some_and(|s| s.starts_with("compute_api::probes::") || s.starts_with("modules::access::")) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+    }
+    let sink = Arc::new(Capture::default());
+    let _trace = stkcraft_trace::install(sink.clone());
+    assert!(checked_probe_usage(&ctx, (0., stop)).is_some());
+    assert!(checked_probe_usage(&ctx, (0., f64::NAN)).is_none());
+    ctx["access"]["search"]["maxProbeGapSeconds"] = json!(100.);
+    assert!(checked_probe_usage(&ctx, (0., stop)).is_none());
+    ctx["access"]["search"]["maxProbeGapSeconds"] = json!(1.);
+    ctx["sources"][0]["kind"] = json!("PRIVATE-SOURCE-TEXT");
+    assert!(checked_probe_usage(&ctx, (0., stop)).is_none());
+    let rows = sink.0.lock().unwrap();
+    for function in [
+        "compute_api::probes::budget",
+        "compute_api::probes::endpoint",
+        "compute_api::probes::checked_probe_usage",
+        "modules::access::grid_intervals",
+    ] {
+        for failure in [false, true] {
+            assert!(rows.iter().any(|v| v["function"] == function && v["error"] == failure), "{function} {failure}");
+        }
+    }
+    assert!(rows.iter().any(|v| v["function"] == "modules::access::line_of_sight_contract" && v["output"]["datum"] == "WGS84"));
+    assert!(rows.iter().any(|v| v["function"] == "modules::access::SearchMode::identity" && v["output"]["mode"] == "fixed"));
+    let trace = serde_json::to_string(&*rows).unwrap();
+    assert!(!trace.contains("PRIVATE-SOURCE-TEXT") && !trace.contains("ZARYA"));
+}
+
+#[test]
 fn access_replay_requires_the_exact_probed_formulas_after_rehash() {
     let mut e = sample();
     facility_under_iss(&mut e);

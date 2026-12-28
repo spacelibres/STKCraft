@@ -1,5 +1,5 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 11] = [
+pub(super) const AUDITS: [(&str, &str); 12] = [
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
     ("Stkcraft.module_dut1", DUT1),
@@ -11,7 +11,33 @@ pub(super) const AUDITS: [(&str, &str); 11] = [
     ("Stkcraft.module_harmonic", HARMONIC),
     ("Stkcraft.module_lunisolar", LUNISOLAR),
     ("Stkcraft.module_gfz", GFZ),
+    ("Stkcraft.module_probes", PROBES),
 ];
+
+// True means coincident. Count a repeated filter for every directed ray.
+// This does not prove which physical rays the search actually observed.
+const PROBES: &str = r"
+namespace Stkcraft
+def probeWork (copies : ℕ) : List Bool → ℕ
+| [] => 0
+| same :: rest => (if same then 0 else copies) + probeWork copies rest
+
+theorem module_probes (samples : List Bool) (copies : ℕ) :
+    probeWork copies samples = (samples.length - (samples.filter id).length) * copies ∧
+    (samples.filter id).length ≤ samples.length := by
+  induction samples with
+  | nil => simp [probeWork]
+  | cons same rest ih =>
+    obtain ⟨work, bounded⟩ := ih
+    cases same
+    · have step : rest.length + 1 - (rest.filter id).length =
+          (rest.length - (rest.filter id).length) + 1 := by omega
+      simp [probeWork, work, step, Nat.add_mul, Nat.add_comm copies]
+      omega
+    · simp [probeWork, work]
+      exact Nat.succ_le_succ bounded
+end Stkcraft
+";
 
 // UTC bins, disjoint Ap lags, centred calendar window and unit conversions.
 // No claim about the supplied measurements, solar ephemeris or binary64.

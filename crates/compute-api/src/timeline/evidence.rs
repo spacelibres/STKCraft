@@ -2,10 +2,14 @@
 //! No access search runs here. The caller supplies the expected solve identity,
 //! epoch and analysis range, not a name or a position in a sorted source list.
 use super::{BRACKET_MODEL, access_digest};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use stkcraft_mathlib::formulas::access::{bracket_bounds_ns, window_duration_ns};
+use stkcraft_modules::access::{GeometryUsage, MAX_WINDOWS};
 use stkcraft_time::{Epoch, TimeSpan};
 use stkcraft_trace::function_result;
+mod probes;
+pub use probes::checked_probe_usage;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoundaryEvidence {
@@ -139,21 +143,16 @@ pub fn probe_formulas(geometry: &Value) -> Option<Value> {
         if geometry.get("scope")? != "probeGeometry" || geometry.get("algorithmStatus")? != "unproved" {
             return None;
         }
-        let used = |field: &str| Some(geometry.get(field)?.as_u64()? > 0);
-        let rates = used("stationRateTests")?;
-        let filters = used("rangeRateFilterTests")?;
-        // Coincident probes have no direction. Validate their counter
-        // even though they do not contribute a formula of their own.
-        geometry.get("coincidentProbes")?.as_u64()?;
+        let g = GeometryUsage::deserialize(geometry).ok()?;
         let active = [
-            ("frames.geodetic.inverse", used("satelliteInverses")?),
-            ("access.aer.localHorizontal", used("localElevationTests")?),
-            ("access.aer.localRates", rates),
-            ("access.range.rate", rates || filters),
-            ("access.visibility.lineOfSight", used("lineOfSightTests")?),
-            ("sensor.fov.conic", used("conicTests")?),
-            ("sensor.fov.rectangular", used("rectangularTests")?),
-            ("sensor.pointing.nadir", used("nadirEvaluations")?),
+            ("frames.geodetic.inverse", g.satellite_inverses > 0),
+            ("access.aer.localHorizontal", g.local_elevations > 0),
+            ("access.aer.localRates", g.station_rates > 0),
+            ("access.range.rate", g.station_rates > 0 || g.range_rate_filters > 0),
+            ("access.visibility.lineOfSight", g.line_of_sight > 0),
+            ("sensor.fov.conic", g.conic > 0),
+            ("sensor.fov.rectangular", g.rectangular > 0),
+            ("sensor.pointing.nadir", g.nadir > 0),
         ];
         let mut rows = Vec::new();
         for (id, present) in active {
@@ -213,29 +212,17 @@ pub fn checked_access_events(context: &Value, epoch: Epoch, range: (f64, f64), e
         let tolerance_s = access.get("toleranceSeconds")?.as_f64()?;
         if expected_context_sha256.len() != 64
             || access.get("contextSha256")?.as_str()? != expected_context_sha256
-            || constraints > 64
-            || events.len() > 10_000
+            || constraints > u64::BITS as usize
+            || events.len() > MAX_WINDOWS
             || range.0 >= range.1
-            || tolerance_s <= 0.
             || access_digest(context)? != expected_context_sha256
-            || context.get("frame")? != "ecef"
-            || context.get("timeScale")? != "TAI"
             || context.get("accuracy")? != "unverified"
-            || access.pointer("/search/completeness")? != "unverified"
-            || access.pointer("/search/toleranceScope")? != "detectedBrackets"
             || context.get("startTai")? != &json!(instant(epoch, range.0)?.parts().ok()?)
             || context.get("stopTai")? != &json!(instant(epoch, range.1)?.parts().ok()?)
         {
             return None;
         }
-        // A self-consistent digest can still refer to an obsolete
-        // projection. Only sampled local elevations carry this binding.
-        let geometry = access.get("geometry")?;
-        let sampled = geometry.get("localElevationTests")?.as_u64()? > 0;
-        let model = sampled.then(stkcraft_mathlib::formulas::access::horizontal_contract);
-        if geometry.get("localHorizontal") != model.as_ref() || geometry.get("formulas")? != &probe_formulas(geometry)? {
-            return None;
-        }
+        checked_probe_usage(context, range)?;
         let domain = Domain { epoch, range, tolerance_s, constraints };
         let mut out = Vec::with_capacity(events.len());
         let mut crossings = 0;

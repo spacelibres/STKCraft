@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.118] - 2026-12-29
+
+### Changes
+
+- P2dv · 2026-12-29 · Share the search budget, line-of-sight model and probe accounting across the Rust engine, desktop and Web replay. Check out generated knowledge with LF on all platforms.
+
+### Migration
+
+- P2dv · Keep the original fields. Retain inconsistent archives and recompute from an authorized project.
+
+### Validation
+
+- P2dv · Version 0.1.117 accepted 16 inconsistent records with recomputed digests in each of the fixed and adaptive searches. This version rejects all 32. An independent Rust client reproduced eight ISS contexts exactly and rejected each after increasing the line-of-sight count by one. All 14 pinned data tests passed. The Lean axiom audit included `Stkcraft.module_probes`.
+
+### Limitations
+
+- P2dv · Counts cannot establish actual execution, event completeness or numerical accuracy. GeoCalc remains at 0.2.16 without the correction for extremely small directions.
+
 ## [0.1.117] - 2026-12-29
 
 ### Changes

@@ -105,8 +105,8 @@ pub fn evidence(row: &Value, revision: &SceneRevision) -> Option<Evidence> {
         let [epoch, _, _] = revision.timeline;
         if count > MAX_PINNED_INTERVALS
             || ctx.get("eopSource")? != if revision.eop.is_some() { "provided" } else { "zero_default" }
-            || ctx.pointer("/access/search/algorithm")? != stkcraft_access::ADAPTIVE_ALGORITHM
-            || ctx.pointer("/access/search/elevationSubdivisions")?.as_u64()? > ctx.pointer("/access/search/subdivisions")?.as_u64()?
+            // Only the adaptive solve is eligible for an interactive timeline.
+            // The shared replay check validates its algorithm and budget.
             || ctx.pointer("/access/search/mode")? != "adaptive"
             || ctx.pointer("/access/events")?.as_array()?.len() != count
             || row.get("windows")?.as_array()?.len() != count
