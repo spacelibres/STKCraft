@@ -5,10 +5,11 @@ use crate::*;
 impl StkApp {
     pub(crate) fn filtered_commands(&self) -> Vec<(String, String, String)> {
         let Ok(engine) = self.engine.lock() else {
+            stkcraft_trace::function_result("ui::filtered_commands", || json!({"input":{"engine":false},"error":"lock"}));
             return Vec::new();
         };
         let query = self.palette_query.trim().to_ascii_lowercase();
-        engine
+        let commands: Vec<_> = engine
             .commands()
             .iter()
             .filter(|command| {
@@ -19,44 +20,205 @@ impl StkApp {
             })
             .map(|command| (command.id.to_string(), command.label.to_string(), command.menu.to_string()))
             .chain(
-                menus::navigation_commands()
+                menus::navigation_commands(self.language)
                     .into_iter()
                     .filter(|(id, label, _)| {
                         query.is_empty() || id.to_ascii_lowercase().contains(&query) || label.to_ascii_lowercase().contains(&query)
                     })
                     .map(|(id, label, menu)| (id.to_string(), label.to_string(), menu.to_string())),
             )
-            .collect()
+            .collect();
+        stkcraft_trace::function_result("ui::filtered_commands", || json!({"input":{"query_bytes":query.len()},"output":{"count":commands.len()}}));
+        commands
     }
 
     pub(crate) fn run_command(&mut self, id: &str) {
+        let trace = |outcome: &'static str| {
+            stkcraft_trace::function_result("ui::run_command", || {
+                json!({"input":{"coincidence":matches!(id,"ui.timeline.coincidence"|"ui.timeline.fewer"|"ui.timeline.more"),"lla_view":crate::menus::LLA_VIEWS.iter().position(|&(key,..)|key==id),"cancel_analysis":id=="ui.analysis.cancel","aer_summary":matches!(id,"ui.timeline.aer_summary"|"ui.report.aer_summary"),"aer_rates":matches!(id,"ui.timeline.aer_rates"|"ui.report.aer_rates"),"local":id.starts_with("ui.")||id.starts_with("view.")},
+                    "output":{"outcome":outcome},"error":matches!(outcome,"lock"|"command_error"|"unavailable")})
+            });
+        };
+        if let Some((_, _, action)) = stkcraft_render::workspace::CAMERA_TOOLS.into_iter().find(|(key, ..)| *key == id) {
+            if matches!(self.view, View::Map | View::Orbit2d) {
+                match action {
+                    universe::CameraInput::Home => self.camera.reset(),
+                    universe::CameraInput::Closer => self.camera.zoom_in(),
+                    universe::CameraInput::Further => self.camera.zoom_out(),
+                    _ => return trace("unavailable"),
+                }
+                return trace("dispatched");
+            }
+            if matches!(action, universe::CameraInput::Home) {
+                self.reset_universe_camera();
+                return trace("dispatched");
+            }
+            return trace(if self.universe.camera.navigate(action).is_ok() { "dispatched" } else { "command_error" });
+        }
+        // The palette has no parameter form. Let the user choose the view
+        // and action before any edit, deletion or analysis is submitted.
+        if matches!(id, "timeline.set" | "timeline.remove" | "timeline.compute" | "timeline.list") {
+            self.windows.timeline = true;
+            self.timeline.views_open = true;
+            return trace("dispatched");
+        }
+        if id == "scenario.set" {
+            self.open_scenario_edit();
+            return trace(if self.scenario_edit.is_some() { "dispatched" } else { "unavailable" });
+        }
+        if id == "ui.timeline.stations" {
+            return trace(if self.station_tracks() { "dispatched" } else { "unavailable" });
+        }
+        if matches!(id, "ui.timeline.source" | "ui.timeline.destination") {
+            let shared = self.engine.clone();
+            let selected = self.windows.timeline && shared.lock().is_ok_and(|e| self.track_endpoint(&e, id == "ui.timeline.destination"));
+            return trace(if selected { "dispatched" } else { "unavailable" });
+        }
+        if id == "ui.timeline.orbit" {
+            if self.panel_analysis.is_some() || self.startup_analysis.is_some() {
+                return trace("unavailable");
+            }
+            let Some(target) = self.engine.lock().ok().and_then(|engine| self.orbit_target(&engine).map(str::to_string)) else {
+                return trace("unavailable");
+            };
+            self.windows.timeline = true;
+            self.windows.inspector = true;
+            self.active_tab = RightTab::Report;
+            self.report_kind = "orbit".into();
+            self.report_target = target;
+            self.generate_report();
+            return trace(if self.panel_analysis.is_some() { "dispatched" } else { "unavailable" });
+        }
+        if let Some(index) = crate::menus::LLA_VIEWS.iter().position(|&(key, ..)| key == id) {
+            if self.report_kind != "lla" {
+                return trace("unavailable");
+            }
+            self.lla_view = index;
+            return trace("dispatched");
+        }
+        if matches!(id, "ui.report.aer_rates" | "ui.report.aer_summary") {
+            if self.report_kind != "aer" || self.panel_analysis.is_some() || self.startup_analysis.is_some() {
+                return trace("unavailable");
+            }
+            let requested = if id == "ui.report.aer_summary" { AerMode::Summary } else { AerMode::Rates };
+            self.aer_mode = if self.aer_mode == requested { AerMode::Geometry } else { requested };
+            self.clear_stale_preview();
+            return trace("dispatched");
+        }
+        if matches!(id, "ui.timeline.report" | "ui.timeline.aer" | "ui.timeline.aer_rates" | "ui.timeline.aer_summary") {
+            if self.panel_analysis.is_some() || self.startup_analysis.is_some() {
+                return trace("unavailable");
+            }
+            self.windows.timeline = true;
+            if !self.engine.lock().is_ok_and(|engine| self.displayed_access(&engine, false).is_some()) {
+                self.clear_stale_preview();
+                return trace("unavailable");
+            }
+            self.windows.inspector = true;
+            self.aer_mode = match id {
+                "ui.timeline.aer_rates" => AerMode::Rates,
+                "ui.timeline.aer_summary" => AerMode::Summary,
+                _ => AerMode::Geometry,
+            };
+            self.report_kind = if id == "ui.timeline.report" { "access" } else { "aer" }.into();
+            self.report_use_access = true;
+            self.active_tab = RightTab::Report;
+            self.generate_report();
+            return trace(if self.panel_analysis.is_some() { "dispatched" } else { "unavailable" });
+        }
+        if menus::TRANSPORT.iter().any(|entry| entry.0 == id)
+            || menus::STEPS_MS.iter().any(|entry| entry.0 == id)
+            || menus::RATES.iter().any(|entry| entry.0 == id)
+        {
+            return trace(if self.transport_command(id) { "dispatched" } else { "unavailable" });
+        }
+        if let Some(action) = id.strip_prefix("ui.timeline.") {
+            if action == "schedule" || action.starts_with("schedule_") {
+                return trace(if self.schedule_command(action) { "dispatched" } else { "unavailable" });
+            }
+            if matches!(
+                action,
+                "mark_in" | "mark_out" | "mark_clip" | "goto_in" | "goto_out" | "fit_range" | "loop_range" | "edit_period" | "clear_range"
+            ) {
+                return trace(if self.range_command(action) { "dispatched" } else { "unavailable" });
+            }
+            if matches!(
+                action,
+                "intervals"
+                    | "copy_intervals"
+                    | "any"
+                    | "all"
+                    | "gaps"
+                    | "coincidence"
+                    | "fewer"
+                    | "more"
+                    | "difference"
+                    | "next_a"
+                    | "next_b"
+                    | "swap_sources"
+                    | "minus"
+                    | "reverse_minus"
+                    | "xor"
+            ) {
+                return trace(if self.interval_command(action) { "dispatched" } else { "unavailable" });
+            }
+            if matches!(action, "views" | "save" | "delete" | "replay") {
+                return trace(if self.view_command(action) { "dispatched" } else { "unavailable" });
+            }
+            return trace(if self.timeline_command(action) { "dispatched" } else { "unavailable" });
+        }
         match id {
+            "ui.selection.properties" => {
+                self.forget_missing_selection();
+                if self.selected.is_none() {
+                    return trace("unavailable");
+                }
+                self.active_tab = RightTab::Properties;
+                self.windows.inspector = true;
+                return trace("dispatched");
+            }
+            "ui.analysis.cancel" => {
+                let requested = self.cancel_analysis();
+                return trace(match (requested, self.panel_analysis.is_some()) {
+                    (true, true) => "cancellation_requested",
+                    (true, false) => "cancelled",
+                    (false, true) => "already_requested",
+                    (false, false) => "idle",
+                });
+            }
             "kernel.bind_gm" | "kernel.load" => {
                 self.active_tab = RightTab::Tools;
                 self.tools_tab = ToolsTab::Kernels;
-                self.tools_window_open = true;
-                return;
+                self.windows.inspector = true;
+                return trace("dispatched");
             }
             "object.import.oem" => {
                 self.import_oem_dialog();
-                return;
+                return trace("dispatched");
             }
-            "ui.window.tree" => {
-                self.tree_window_open = !self.tree_window_open;
-                return;
+            "ui.window.tree" | "ui.window.focus" | "ui.window.height" => {
+                self.windows.command(id);
+                return trace("dispatched");
             }
             "ui.window.tools" => {
-                if self.tools_window_open && self.active_tab == RightTab::Properties {
-                    self.tools_window_open = false;
-                } else {
+                if self.active_tab != RightTab::Properties {
+                    self.windows.inspector = false;
                     self.active_tab = RightTab::Properties;
-                    self.tools_window_open = true;
                 }
-                return;
+                self.windows.command(id);
+                return trace("dispatched");
+            }
+            "ui.window.access" => {
+                self.active_tab = RightTab::Access;
+                self.windows.inspector = true;
+                return trace("dispatched");
             }
             "ui.window.time" => {
-                self.time_window_open = !self.time_window_open;
-                return;
+                self.windows.command(id);
+                if !self.windows.timeline {
+                    self.timeline.stop_range_loop(&mut self.playing);
+                }
+                return trace("dispatched");
             }
             _ => {}
         }
@@ -69,7 +231,7 @@ impl StkApp {
             }
             let focused = self.focus_universe(id);
             self.pending_body_focus = (!focused).then(|| id.to_string());
-            return;
+            return trace("dispatched");
         }
         if matches!(id, "view.solar_system" | "view.solar_inner" | "view.galaxy") {
             self.pending_body_focus = None;
@@ -83,10 +245,10 @@ impl StkApp {
                 self.camera.zoom = 20.0;
                 self.universe.camera.distance_km /= 20.0;
             }
-            return;
+            return trace("dispatched");
         }
         let Ok(mut engine) = self.engine.lock() else {
-            return;
+            return trace("lock");
         };
         let label = engine.commands().iter().find(|command| command.id == id).map(|command| command.label.to_string());
         match engine.execute(id, &serde_json::json!({})) {
@@ -94,9 +256,13 @@ impl StkApp {
                 self.status = match label {
                     Some(label) => format!("Command: {label} ({id})"),
                     None => format!("Command: {id}"),
-                }
+                };
+                trace("dispatched");
             }
-            Err(err) => self.status = format!("Command {id} failed: {err}"),
+            Err(err) => {
+                self.status = format!("Command {id} failed: {err}");
+                trace("command_error");
+            }
         }
     }
 
@@ -174,7 +340,7 @@ impl StkApp {
                     ui.separator();
                 }
                 None => {
-                    icons::show(ui, icons::Icon::Brand, 48.0, Color32::from_rgb(120, 190, 240));
+                    icons::show(ui, icons::Icon::Brand, 48.0, Tokens::get().icon);
                     ui.separator();
                 }
             }
@@ -182,10 +348,14 @@ impl StkApp {
                 ui.label(line);
             }
             ui.separator();
-            if ui.button(close).clicked() {
+            if icons::button(ui, Icon::Close, 18., &close).clicked() {
                 close_requested = true;
             }
         });
+        stkcraft_trace::function_result(
+            "ui::draw_about",
+            || serde_json::json!({"input":{"open":self.about_open},"output":{"open":open&&!close_requested,"image":texture.is_some()}}),
+        );
         self.about_open = open && !close_requested;
     }
 }

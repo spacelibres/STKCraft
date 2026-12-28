@@ -1,7 +1,7 @@
 {
   "objectType": "Star",
   "displayName": "Star",
-  "status": "available",
+  "status": "placeholder",
   "parentTypes": [
     "Scenario"
   ],

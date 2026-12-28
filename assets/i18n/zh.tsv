@@ -76,6 +76,13 @@
 	Radius	半径
 	Propagator	传播器
 	HPOP: not configured	HPOP：未配置
+	Gravity degree	重力场阶数
+	Atmospheric drag	大气阻力
+	Solar radiation pressure	太阳辐射压
+	Third-body gravity	第三体引力
+	Enabled	已启用
+	Disabled	已关闭
+	Integrator	积分器
 	Selected	已选
 	Visible	可见
 	Hidden	已隐藏
@@ -90,7 +97,7 @@
 	Display frame	显示帧
 	Time format	时间格式
 	Policy	策略
-	Drag to orbit · right-drag to pan · scroll to zoom	拖拽旋转 · 右键平移 · 滚轮缩放
+	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset	左键旋转 · 中键平移 · 右键上下拖动或滚轮缩放 · Home 重置
 	Galaxy	银河
 	Solar System	太阳系
 	Star	恒星
@@ -323,3 +330,248 @@
 	Analytic ephemeris, accuracy unverified	解析星历（精度未验证）
 	Additional analytic bodies	其他解析天体数量
 	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP：零默认值（UT1-UTC = 0，无极移；精度未验证），可用 eop.set 设置
+	Step	步长
+	Tolerance	容差
+	Pointing	指向约束
+	Access changed. Recompute.	请按当前设置重新计算可见性。
+	Go to midpoint	跳到窗口中点
+	Use computed windows	使用已计算的可见窗口
+	Apply sampling	应用采样设置
+	A coarse step can miss short windows. Tolerance only refines detected boundaries.	步长过大可能漏掉短窗口。容差只影响已发现的窗口边界。
+	OEM imported	已导入 OEM
+	OEM import failed	OEM 导入失败
+	Segments without interpolation support exact samples only.	未声明插值的分段仅支持原始采样时刻。
+	State evaluations	状态求值次数
+	Cancel analysis	取消分析
+	Cancellation requested	已请求取消
+	Analysis cancelled	分析已取消
+	Inputs changed. Run again.	输入已更改，请重新计算。
+	Waiting for kernels	正在等待内核加载
+	Timeline	时间轴
+	End	结束
+	Go to start	跳转到开始时刻
+	Go to end	跳转到结束时刻
+	No access intervals	当前条件下没有可见窗口
+	Boundary cause unavailable	无边界原因记录
+	Window bounds	窗口边界
+	Filter intervals	筛选区间
+	Apply interval filter	应用区间筛选
+	Clear interval filter	清除区间筛选
+	First N intervals	取最前 N 段
+	Last N intervals	取最后 N 段
+	Keep gaps ≥ threshold	保留 ≥ 阈值的间隔
+	Keep gaps ≤ threshold	保留 ≤ 阈值的间隔
+	Group across other gaps. Leave blank to disable grouping.	跨其余间隔分组。留空关闭分组。
+	Invalid gap in seconds	请输入有效的间隔秒数
+	Interval groups	区间分组
+	Selected duration	所选区间时长
+	Gaps within groups	组内间隔
+	Go to first member	跳转至组内首段
+	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.	按时长筛选后，每轨保留 1 至 20001 段。N 留空则保留全部。
+	Enter a count from 1 to 20001	请输入 1 至 20001 的整数
+	Minimum duration	最短时长
+	Maximum duration	最长时长
+	Inclusive limits in TAI seconds	TAI 秒，包含上下限
+	Invalid duration range	时长范围无效
+	No duration match	无符合时长的区间
+	CSV includes all intervals	CSV 包含筛选前的全部区间
+	Window sources	窗口来源
+	Within window	段内变化
+	Track count	轨道数
+	Detected windows only. Combined timing accuracy is unverified.	仅追溯已检出的窗口，集合边界精度未验证。
+	Search radius	搜索半径
+	Estimate	估计值
+	Bracket width	搜索区间宽度
+	Crossing	交越
+	Clipped	裁剪
+	Fixed limit	固定边界
+	TAI offsets from scenario epoch · ns	距场景历元 · TAI 纳秒
+	Both limits are fixed. Actual crossing times are unknown.	两端均为分析时段边界，实际交越时刻未知。
+	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.	范围以交越落在搜索区间内为前提。漏检和物理精度未验证。
+	Start of analysis	分析起点
+	End of analysis	分析终点
+	Rejected at boundary	边界外未通过的条件
+	Source elevation mask	起点仰角遮罩
+	Destination elevation mask	终点仰角遮罩
+	Source field of view	起点视场
+	Destination field of view	终点视场
+	Degenerate geometry	退化几何
+	Time outside scenario	时刻超出场景范围
+	Drag to change time	拖动以调整时刻
+	No time span	场景没有有效时长
+	Computing access	正在计算可见性
+	Pin track	固定分轨
+	Unpin track	取消固定
+	Move track up	分轨上移
+	Move track down	分轨下移
+	Toggle track	显示或隐藏分轨
+	Solo track	独显当前轨
+	End solo	退出独显
+	Show all tracks	显示全部轨道
+	Hidden by solo	独显期间隐藏
+	Track height	调整轨高
+	Fit timeline	显示全程
+	Pinned track	已固定的分轨
+	Current result	当前结果
+	Pan timeline	平移时间轴
+	All stations	全部地面站
+	Track limit reached	已达分轨容量上限
+	Select a satellite and add stations	请选择卫星并添加地面站
+	Compute and pin each station for the selected satellite	按当前约束计算各站对所选卫星的可见窗口并固定分轨
+	Views	视图
+	Saved views	已存视图
+	View name	视图名称
+	Save view	保存视图
+	Update view	更新视图
+	Delete view	删除视图
+	Recompute view	重算视图
+	View recomputed	视图已重算
+	Pin a track to save a view	固定轨道后即可保存视图
+	Save the project to keep changes	请保存工程以保留更改
+	Select source	选择起点
+	Select destination	选择终点
+	Next track	下一分轨
+	Previous page	上一页
+	Next page	下一页
+	Previous track	上一分轨
+	No matching track	所选对象没有对应分轨
+	Choose a track	请从关联分轨中选择一条
+	Selected object	所选对象
+	Focus interval	放大当前区间
+	Play backward	倒放
+	Pause playback	暂停回放
+	Play forward	正放
+	Step backward	后退一步
+	Step forward	前进一步
+	Previous boundary	上一边界
+	Next boundary	下一边界
+	Previous visible source boundary	可见来源轨的上一边界
+	Next visible source boundary	可见来源轨的下一边界
+	Playback step	回放步幅
+	Playback speed	回放倍率
+	Track boundaries	当前轨边界
+	Visible sources	可见来源轨
+	No reachable time in this direction	该方向没有可到达的时刻
+	Mark in	入点
+	Mark out	出点
+	Mark interval	标记区间
+	Go to in	跳至入点
+	Go to out	跳至出点
+	Zoom to range	放大选区
+	Loop range	循环选区
+	Clear marks	清除标记
+	Shift-drag the ruler to mark a range	按住 Shift 拖动标尺选择回放范围
+	Playback range	回放范围
+	Choose an interval or check the mark order	请选中一个区间，或检查入点是否早于出点
+	Recompute selected track	重算选中分轨
+	Auto	自动
+	Position	位置
+	Velocity	速度
+	LLA position	经纬度与椭球高
+	LLA rates	经纬度与椭球高变化率
+	Velocity heading	地固速度航向与仰角
+	Speed magnitudes	总速率、水平速率与星下点速率
+	Geocentric subpoint	星下点的地心经纬度与半径
+	Geocentric · unverified	地心坐标 · 精度未验证
+	Sample interval	采样间隔
+	Geometric AER · unverified	几何方位角、仰角和距离 · 精度未验证
+	AER rates	AER 变化率
+	AER summary	AER 汇总
+	Per pass: extrema and time averages	逐窗极值和时间加权平均值
+	Time mean	时间均值
+	Max integration step	积分步长上限
+	Range rate is positive when receding. Angular rates are unavailable at the vertical.	距离增大为正。天顶或天底的角速度不可用。
+	Combine tracks	组合分轨
+	Compare two tracks	双轨对比
+	Fixed time offset	固定时间偏移
+	Next schedule source	切换排程来源
+	Apply time offset	应用时间偏移
+	Previous schedule row	上一条排程
+	Next schedule row	下一条排程
+	Original start	原窗口起点
+	Original end	原窗口终点
+	Scheduled start	排程起点
+	Source	来源
+	Schedule	排程
+	Inside period	域内
+	Start clipped	起点已裁剪
+	End clipped	终点已裁剪
+	Before period	分析域之前
+	After period	分析域之后
+	Schedule only, no access test	仅排程，未检验可见性
+	Signed time offset in nanoseconds	带符号时间偏移，单位为纳秒
+	Invalid offset, previous schedule retained	偏移无效，保留原排程
+	No source windows	来源无窗口
+	Next source A	切换来源 A
+	Next source B	切换来源 B
+	Swap sources	交换来源
+	Only A	A 独占
+	Only B	B 独占
+	Exclusive to either track	仅一轨满足
+	Select two distinct tracks	请选择两条可区分的分轨
+	All intervals	全部区间
+	CSV contains the combined tracks, without A/B differences	CSV 包含完整组合分轨，不含 A/B 差集
+	Any track	任一轨满足
+	All tracks	全部轨满足
+	Access gaps	可见性缺口
+	Concurrent	同时可见
+	Decrease minimum objects	减少所需对象数
+	Increase minimum objects	增加所需对象数
+	Distinct objects	去重后的对象
+	Copy concurrent CSV	复制同时可见窗口 CSV
+	Pin tracks with one common endpoint	请固定至少两条同向轨，共用一端且另一端对象不同
+	Copy CSV	复制 CSV
+	Copy combined CSV	复制三组区间 CSV
+	Longest	最长
+	Shortest	最短
+	Focus scene	聚焦三维视图
+	Restore workspace	还原工作区
+	Timeline height	时间轴高度
+	Longest gap	最长间隙
+	Shortest gap	最短间隙
+	Interval span	区间跨度
+	Interior gaps	内部间隙合计
+	Complete list	完整列表
+	Includes hidden pins	固定轨（含隐藏）
+	Pin computed tracks first	请先固定来源完整的已计算分轨
+	No matching intervals	无符合条件的区间
+
+	EOP · Not used	EOP · 未使用
+	I · Bulletin A	I · A 公报
+	P · Predicted	P · 预测
+	P · Blocked	P · 预测未授权
+	EOP · No coverage	EOP · 超出覆盖范围
+	EOP · Rebind file	EOP · 请重新绑定文件
+	EOP · Zoom in	EOP · 请放大
+
+	Allow predicted EOP	允许使用 EOP 预测值
+	Earth rotation	地球旋转模型
+	CIO requires --iers-cio-dir at startup	使用 CIO 时，请在启动时指定 --iers-cio-dir
+	Replace EOP file or policy	替换 EOP 文件或计算策略
+
+	Cone	圆锥
+	Rectangular	矩形
+	Half width	半宽角
+	Half height	半高角
+	Fixed boresight	固定指向
+	Tracking	跟踪目标
+	Nadir · ECI	下视 · 惯性
+	Nadir · ECF	下视 · 地固
+	Geocentric nadir	指向地心
+	Height along transverse ICRF velocity	高轴沿 ICRF 速度的横向分量
+	Height along transverse ECEF velocity	高轴沿 ECEF 速度的横向分量
+
+	Range rate	距离变化率
+	Lower bound	下限
+	Upper bound	上限
+	Lower bound exceeds upper bound	下限不能高于上限
+	Negative when approaching, positive when receding	接近为负，远离为正
+
+	Analysis period	分析时段
+	Use duration instead of end time	用时长指定结束时间
+	Changing the period requires recomputing tracks.	更改时段后需要重新计算分轨。
+	Use marks for analysis	用选区设置分析时段
+	Scenario changed. Reopen the editor.	场景已更改，请重新打开编辑器。
+	Analysis period unavailable in UTC	无法以 UTC 显示分析时段
+
+	Check UTC dates and end after start.	请检查 UTC 格式，结束时间须晚于开始时间。

@@ -2,7 +2,9 @@
 //! types, `impl Engine` blocks and the registry stay in `lib.rs`.
 
 mod access;
+mod aer;
 mod ai;
+mod eop;
 mod kernel;
 mod object;
 mod oem;
@@ -10,9 +12,12 @@ mod report;
 mod scenario;
 mod settings;
 mod standards;
+mod state_context;
+mod timeline;
 
 pub(crate) use access::*;
 pub(crate) use ai::*;
+pub(crate) use eop::*;
 pub(crate) use kernel::*;
 pub(crate) use object::*;
 pub(crate) use oem::*;
@@ -20,3 +25,5 @@ pub(crate) use report::*;
 pub(crate) use scenario::*;
 pub(crate) use settings::*;
 pub(crate) use standards::*;
+pub(crate) use state_context::*;
+pub(crate) use timeline::*;

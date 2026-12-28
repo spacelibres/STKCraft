@@ -34,42 +34,9 @@ fn kernel_set(engine: &Engine) -> String {
     engine.scene_revision().unwrap().kernel_set_sha256()
 }
 
-/// Synthetic binary PCK (DAF, one type 2 segment for frame 31008 relative to frame 1).
-fn binary_pck(angle: f64) -> Vec<u8> {
-    const RECORD: usize = 1024;
-    fn i32_at(bytes: &mut [u8], offset: usize, value: i32) {
-        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    fn f64_at(bytes: &mut [u8], offset: usize, value: f64) {
-        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    let data = [0.0, 1000.0, angle, 20.0, 30.0, 0.0, 2000.0, 5.0, 1.0];
-    let data_offset = 3 * RECORD;
-    let begin = (data_offset / 8 + 1) as i32;
-    let end = begin + data.len() as i32 - 1;
-    let length = (data_offset + data.len() * 8).div_ceil(RECORD) * RECORD;
-    let mut bytes = vec![0u8; length];
-    bytes[..8].copy_from_slice(b"DAF/PCK ");
-    i32_at(&mut bytes, 8, 2);
-    i32_at(&mut bytes, 12, 5);
-    i32_at(&mut bytes, 76, 2);
-    i32_at(&mut bytes, 80, 2);
-    let summary = RECORD;
-    f64_at(&mut bytes, summary, 0.0);
-    f64_at(&mut bytes, summary + 8, 0.0);
-    f64_at(&mut bytes, summary + 16, 1.0);
-    f64_at(&mut bytes, summary + 24, -2000.0);
-    f64_at(&mut bytes, summary + 32, 2000.0);
-    for (index, value) in [31008, 1, 2].into_iter().enumerate() {
-        i32_at(&mut bytes, summary + 40 + index * 4, value);
-    }
-    i32_at(&mut bytes, summary + 52, begin);
-    i32_at(&mut bytes, summary + 56, end);
-    for (index, value) in data.into_iter().enumerate() {
-        f64_at(&mut bytes, data_offset + index * 8, value);
-    }
-    bytes
-}
+#[path = "../../../../tests/support/binary_pck.rs"]
+mod pck_fixture;
+use pck_fixture::binary_pck;
 
 #[test]
 fn same_kernel_count_with_different_content_has_a_different_kernel_set_identity() {
@@ -77,30 +44,107 @@ fn same_kernel_count_with_different_content_has_a_different_kernel_set_identity(
     let mut second = sample();
     let empty = kernel_set(&first);
     assert_eq!(empty.len(), 64);
-    first.kernels.push(kernel(KernelLoadOrigin::Manual, "aa"));
-    second.kernels.push(kernel(KernelLoadOrigin::Manual, "bb"));
+    first.kernels.push(kernel(KernelLoadOrigin::Manual, "aa").into());
+    second.kernels.push(kernel(KernelLoadOrigin::Manual, "bb").into());
     assert_eq!(first.kernel_generation(), second.kernel_generation(), "the count alone cannot tell them apart");
     assert_ne!(kernel_set(&first), kernel_set(&second));
     assert_ne!(kernel_set(&first), empty);
 
     let mut same = sample();
-    same.kernels.push(kernel(KernelLoadOrigin::Manual, "aa"));
+    same.kernels.push(kernel(KernelLoadOrigin::Manual, "aa").into());
     assert_eq!(kernel_set(&same), kernel_set(&first), "equal content in another engine has an equal identity");
 
     let mut managed = sample();
-    managed.kernels.push(kernel(KernelLoadOrigin::Managed, "aa"));
+    managed.kernels.push(kernel(KernelLoadOrigin::Managed, "aa").into());
     assert_ne!(kernel_set(&managed), kernel_set(&first), "provenance is part of the identity");
 }
 
 #[test]
 fn kernel_priority_order_is_part_of_the_identity() {
     let mut forward = sample();
-    forward.kernels.push(kernel(KernelLoadOrigin::Manual, "aa"));
-    forward.kernels.push(kernel(KernelLoadOrigin::Manual, "bb"));
+    forward.kernels.push(kernel(KernelLoadOrigin::Manual, "aa").into());
+    forward.kernels.push(kernel(KernelLoadOrigin::Manual, "bb").into());
     let mut reverse = sample();
-    reverse.kernels.push(kernel(KernelLoadOrigin::Manual, "bb"));
-    reverse.kernels.push(kernel(KernelLoadOrigin::Manual, "aa"));
+    reverse.kernels.push(kernel(KernelLoadOrigin::Manual, "bb").into());
+    reverse.kernels.push(kernel(KernelLoadOrigin::Manual, "aa").into());
     assert_ne!(kernel_set(&forward), kernel_set(&reverse));
+}
+
+#[test]
+fn explicit_binary_pck_load_keeps_legacy_digest_policy_and_rechecks_blocks() {
+    let dir = temp_dir();
+    let path = dir.join("selected.bpc");
+    let bytes = binary_pck(0.5);
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    std::fs::write(&path, &bytes).unwrap();
+    let mut engine = sample();
+    let before = kernel_set(&engine);
+    for args in [
+        json!({"path":path,"expectedKind":"binary-pck"}),
+        json!({"path":path,"expectedKind":"binary-pck","sha256":"0".repeat(64)}),
+        json!({"path":path,"expectedKind":"non-spk","sha256":pin}),
+    ] {
+        assert!(engine.execute("kernel.load", &args).is_err());
+        assert_eq!(kernel_set(&engine), before);
+    }
+    engine.execute("kernel.load", &json!({"path":path,"expectedKind":"binary-pck","sha256":pin})).unwrap();
+    for summary in [false, true] {
+        let list = engine.execute("kernel.list", &json!({"summary":summary})).unwrap();
+        assert_eq!(list["kernels"][0]["sha256"], pin);
+    }
+    let request = json!({"body":31008,"frame":1,"et":0.,"expectedKernelSetSha256":kernel_set(&engine)});
+    assert_eq!(engine.execute("kernel.orientation", &request).unwrap()["kernelSha256"], pin);
+    std::fs::write(&path, binary_pck(0.75)).unwrap();
+    assert!(matches!(engine.execute("kernel.orientation", &request), Err(EngineError::Spice(SpiceError::Integrity(_)))));
+    drop(engine);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn ordered_orientation_pins_reject_replacements_and_hide_paths() {
+    let dir = temp_dir();
+    let mut engine = sample();
+    let first = dir.join("first.bpc");
+    let second = dir.join("second.bpc");
+    let replacement = binary_pck(0.75);
+    let expected = format!("{:x}", Sha256::digest(&replacement));
+    std::fs::write(&first, binary_pck(0.25)).unwrap();
+    std::fs::write(&second, &replacement).unwrap();
+    engine.execute("kernel.load", &json!({"path":first})).unwrap();
+    let old = kernel_set(&engine);
+    let mut request = json!({"body":31008,"frame":1,"et":0.,"expectedKernelSetSha256":old});
+    let state = engine.execute("kernel.orientation", &request).unwrap();
+    assert_eq!(state["eulerAnglesRad"][0], 0.25);
+    assert!(state.get("kernel").is_none());
+    engine.execute("kernel.load", &json!({"path":second})).unwrap();
+    assert!(matches!(engine.execute("kernel.orientation", &request), Err(EngineError::StaleAnalysis)));
+    request["expectedKernelSetSha256"] = json!("z".repeat(64));
+    assert!(engine.execute("kernel.orientation", &request).is_err());
+    let current = kernel_set(&engine);
+    request["expectedKernelSetSha256"] = json!(current);
+    let pinned = engine.execute("kernel.orientation", &request).unwrap();
+    assert_eq!(pinned["loadedKernelSetSha256"], current);
+    assert_eq!(pinned["kernelSha256"], expected);
+    assert_eq!(pinned["mapping"], "classToBase");
+    assert_eq!(pinned["classId"], 31008);
+    assert_eq!(pinned["eulerAnglesRad"][0], 0.75);
+    assert_eq!(pinned["rateTimeScale"], "TDB");
+    assert!(pinned.get("kernel").is_none());
+    request.as_object_mut().unwrap().remove("expectedKernelSetSha256");
+    let mut public = engine.execute("kernel.orientation", &request).unwrap();
+    assert!(public.get("kernel").is_some());
+    crate::compute::project_sources(&mut public);
+    assert!(public.get("kernel").is_none());
+    assert_eq!(public["kernelSha256"], expected);
+
+    let bad = dir.join("bad.bpc");
+    let mut broken = binary_pck(0.5);
+    let raw = broken.get_mut(3 * 1024 + 8..3 * 1024 + 16).unwrap();
+    raw.copy_from_slice(&0.0_f64.to_le_bytes());
+    std::fs::write(&bad, broken).unwrap();
+    engine.execute("kernel.load", &json!({"path":bad})).unwrap();
+    assert!(engine.execute("kernel.orientation", &request).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

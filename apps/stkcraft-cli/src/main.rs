@@ -1,4 +1,3 @@
-use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -53,12 +52,100 @@ impl std::str::FromStr for KernelLoad {
     }
 }
 
+#[derive(clap::Args, Debug)]
+struct ReportAccess {
+    /// Access constraints as a JSON array, as in access.compute.
+    #[arg(long)]
+    constraints_json: Option<String>,
+    /// Access solver search step, in seconds (independent of report samples).
+    #[arg(long)]
+    step_seconds: Option<f64>,
+    /// Access boundary tolerance, in seconds.
+    #[arg(long)]
+    tolerance_seconds: Option<f64>,
+    /// Access search strategy, default adaptive.
+    #[arg(long,value_parser=["fixed","adaptive"])]
+    search_mode: Option<String>,
+    /// Require the access or Earth-fixed LLA context digest before exporting.
+    #[arg(long)]
+    expected_context_sha256: Option<String>,
+}
+
+/// Local files are selected by the process owner, never by an MCP client.
+#[derive(clap::Args, Debug)]
+struct KernelSelection {
+    /// Host-supplied IERS 2010 tables for model selection or comparison.
+    #[arg(long)]
+    iers_cio_dir: Option<std::path::PathBuf>,
+    /// Trusted local directory of externally pinned NAIF files.
+    #[arg(long, requires = "kernel_focus")]
+    kernels: Option<std::path::PathBuf>,
+    /// Catalog body id, for example earth, mars, jupiter or titan.
+    #[arg(long, requires = "kernels")]
+    kernel_focus: Option<String>,
+    /// Host-selected binary PCK. File selection is never exposed as an MCP tool.
+    #[arg(long, requires = "binary_pck_sha256")]
+    binary_pck: Option<std::path::PathBuf>,
+    /// SHA-256 of the selected original binary PCK from a trusted manifest.
+    #[arg(long, requires = "binary_pck")]
+    binary_pck_sha256: Option<String>,
+}
+
+impl KernelSelection {
+    fn engine(&self) -> Result<Engine> {
+        let mut engine = configured_engine();
+        let _scope = engine.debug_trace_scope();
+        let result = match (&self.kernels, &self.kernel_focus) {
+            (Some(root), Some(focus)) => {
+                stkcraft_engine::managed::load_focused_kernels(&mut engine, root, focus).context("cannot prepare managed kernel set")
+            }
+            (None, None) => Ok(()),
+            _ => Err(anyhow::anyhow!("pass --kernels and --kernel-focus together")),
+        }
+        .and_then(|()| {
+            match (&self.binary_pck, &self.binary_pck_sha256) {
+                (Some(path), Some(digest)) => {
+                    let path = path.to_str().context("binary PCK path must be UTF-8")?;
+                    engine
+                        .execute("kernel.load", &serde_json::json!({"path":path,"expectedKind":"binary-pck","sha256":digest}))
+                        .context("cannot prepare verified binary PCK")?;
+                }
+                (None, None) => {}
+                _ => bail!("pass --binary-pck and --binary-pck-sha256 together"),
+            }
+            if let Some(dir) = &self.iers_cio_dir {
+                engine.bind_cio_directory(dir)?;
+            }
+            Ok(())
+        });
+        stkcraft_trace::function_result("cli::KernelSelection::engine", || {
+            serde_json::json!({
+                "input":{"has_cio_dir":self.iers_cio_dir.is_some(),"configured":self.kernels.is_some(),"focus_bytes":self.kernel_focus.as_ref().map(String::len),"binary_pck":self.binary_pck.is_some()},
+                "output":{"loaded":engine.kernel_generation()},"error":result.is_err()
+            })
+        });
+        result.map(|_| engine)
+    }
+}
+
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Print version, crates and registered commands.
-    Info,
-    /// Render the sample scenario to a PNG.
+    Info {
+        /// Emit the local compute protocol, limits and command schemas as JSON.
+        #[arg(long)]
+        compute: bool,
+    },
+    /// Render a project or the built-in sample to a PNG.
     Render {
+        #[command(flatten)]
+        selection: KernelSelection,
+        /// Load a saved project. This mode requires a new output file.
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+        /// Explicitly bind the project's pinned daily file with its saved prediction policy.
+        #[arg(long, requires = "project")]
+        eop_file: Option<std::path::PathBuf>,
         #[arg(long)]
         out: std::path::PathBuf,
         #[arg(long, default_value_t = 1280)]
@@ -71,15 +158,19 @@ enum Command {
     },
     /// Run JSON command lines (one request per line) headlessly.
     Run {
+        #[command(flatten)]
+        selection: KernelSelection,
         #[arg(long)]
         script: String,
     },
-    /// Generate an orbit/access/object report, or export a chart.
+    /// Generate an orbit/LLA/access/AER/object report, or export a chart.
     Report {
-        /// Report kind: orbit, access or object.
+        #[command(flatten)]
+        selection: Box<KernelSelection>,
+        /// Report kind: orbit, lla, access, aer or object.
         #[arg(long)]
         kind: String,
-        /// Target object name (required for orbit reports).
+        /// Target object name (required for orbit and lla reports).
         #[arg(long)]
         target: Option<String>,
         /// Access "from" object (access reports without explicit windows).
@@ -88,12 +179,20 @@ enum Command {
         /// Access "to" object (access reports without explicit windows).
         #[arg(long = "to")]
         to_object: Option<String>,
-        /// Start of the report time range, in minutes from the scenario epoch.
-        #[arg(long = "start-minutes", default_value_t = 0.0, allow_hyphen_values = true)]
-        start_minutes: f64,
+        /// Minutes from epoch. If omitted, use the scenario analysis start.
+        #[arg(long = "start-minutes", allow_hyphen_values = true)]
+        start_minutes: Option<f64>,
         /// End of the report time range, in minutes from the scenario epoch.
         #[arg(long = "stop-minutes", allow_hyphen_values = true)]
         stop_minutes: Option<f64>,
+        /// Sample interval in seconds for orbit, lla or aer. Always include the exact end.
+        #[arg(long)]
+        sample_seconds: Option<f64>,
+        #[command(flatten)]
+        access: Box<ReportAccess>,
+        /// Orbit chart components in geocentric ICRF.
+        #[arg(long,requires="chart",value_parser=["position","velocity"])]
+        series: Option<String>,
         /// Text format: txt or csv (ignored when --chart is set).
         #[arg(long, default_value = "txt")]
         format: String,
@@ -112,9 +211,14 @@ enum Command {
         /// Scenario file to load (defaults to the sample scenario).
         #[arg(long)]
         scenario: Option<std::path::PathBuf>,
+        /// Restore the project's daily EOP with its original rotation and prediction policy.
+        #[arg(long, requires = "scenario")]
+        eop_file: Option<std::path::PathBuf>,
     },
     /// Load and query SPICE kernels (SPK/PCK/CK/LSK/FK/meta).
     Kernel {
+        #[command(flatten)]
+        selection: KernelSelection,
         /// Load in order: spk:<SHA256>:<PATH>, text:<SHA256>:<PATH>, or file:<PATH>.
         /// The supplied SHA-256 checks content identity, not source authority.
         #[arg(long = "load", value_name = "SPEC")]
@@ -180,7 +284,7 @@ enum Command {
         #[arg(long)]
         page: Option<u32>,
     },
-    /// AI assistant status and explicit-consent questions (local mock, no network).
+    /// AI status and explicit-consent questions, local by default.
     Ai {
         /// Optional standards directory to mount before asking.
         #[arg(long = "standards", value_name = "PATH")]
@@ -203,6 +307,9 @@ enum Command {
         /// Enable the HTTP provider for this invocation (requires an API key and --consent).
         #[arg(long = "enable-http")]
         enable_http: bool,
+        /// Declare this document redistributable and authorize one matching excerpt for this HTTP question. Repeat up to five times.
+        #[arg(long = "send-redistributable", value_name = "SHA256")]
+        send_redistributable: Vec<String>,
         /// Override the HTTP endpoint (OpenAI-compatible /chat/completions URL).
         #[arg(long)]
         endpoint: Option<String>,
@@ -237,75 +344,185 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// MCP server (not part of M0).
-    Mcp,
+    /// Serve engine tools over stdio JSON-RPC.
+    Mcp {
+        #[command(flatten)]
+        selection: KernelSelection,
+        /// Load this project before accepting any request.
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+        /// Rebind the project's pinned finals2000A table, preserving its prediction policy.
+        #[arg(long, requires = "project")]
+        eop_file: Option<std::path::PathBuf>,
+        /// Only expose tools with read-only engine effects.
+        #[arg(long)]
+        read_only: bool,
+    },
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
     DEBUG_LOG.store(args.debug_log, Ordering::Relaxed);
-    match args.command {
-        Command::Info => info(),
-        Command::Render { out, width, height, minutes } => render(&mut configured_engine(), &out, width, height, minutes),
-        Command::Run { script } => run_script(&script),
-        Command::Report { kind, target, from_object, to_object, start_minutes, stop_minutes, format, out, chart, width, height, scenario } => {
-            run_report(
-                &kind,
-                target.as_deref(),
-                from_object.as_deref(),
-                to_object.as_deref(),
-                start_minutes,
-                stop_minutes,
-                &format,
-                out.as_deref(),
-                chart.as_deref(),
-                width,
-                height,
-                scenario.as_deref(),
-            )
+    let _scope = args.debug_log.then(|| configured_engine().debug_trace_scope()).flatten();
+    let is_mcp = matches!(&args.command, Command::Mcp { .. });
+    let result = (|| match args.command {
+        Command::Info { compute } => info(compute),
+        Command::Render { selection, out, width, height, minutes, project, eop_file } => {
+            render(&mut selection.engine()?, &out, width, height, minutes, project.as_deref(), eop_file.as_deref())
         }
-        Command::Kernel { load, list, bodies, trajectory, start_et, stop_et, step_seconds, target, center, et, body, instrument, frame } => {
-            run_kernel(&load, list, bodies, trajectory, start_et, stop_et, step_seconds, target, center, et, body, instrument, frame)
-        }
+        Command::Run { selection, script } => run_script(selection.engine()?, &script),
+        Command::Report {
+            selection,
+            kind,
+            target,
+            from_object,
+            to_object,
+            start_minutes,
+            stop_minutes,
+            sample_seconds,
+            access,
+            series,
+            format,
+            out,
+            chart,
+            width,
+            height,
+            scenario,
+            eop_file,
+        } => run_report(
+            selection.engine()?,
+            &kind,
+            target.as_deref(),
+            from_object.as_deref(),
+            to_object.as_deref(),
+            start_minutes,
+            stop_minutes,
+            sample_seconds,
+            &access,
+            series.as_deref(),
+            &format,
+            out.as_deref(),
+            chart.as_deref(),
+            width,
+            height,
+            scenario.as_deref(),
+            eop_file.as_deref(),
+        ),
+        Command::Kernel {
+            selection,
+            load,
+            list,
+            bodies,
+            trajectory,
+            start_et,
+            stop_et,
+            step_seconds,
+            target,
+            center,
+            et,
+            body,
+            instrument,
+            frame,
+        } => run_kernel(
+            selection.engine()?,
+            &load,
+            list,
+            bodies,
+            trajectory,
+            start_et,
+            stop_et,
+            step_seconds,
+            target,
+            center,
+            et,
+            body,
+            instrument,
+            frame,
+        ),
         Command::Standards { mount, status, search, get_path, sha256, limit, page } => {
             run_standards(&mount, status, search.as_deref(), get_path.as_deref(), sha256.as_deref(), limit, page)
         }
-        Command::Ai { standards, status, ask, consent, enable_mock, provider, enable_http, endpoint } => {
-            run_ai(standards.as_deref(), status, ask.as_deref(), consent, enable_mock, provider.as_deref(), enable_http, endpoint.as_deref())
-        }
+        Command::Ai { standards, status, ask, consent, enable_mock, provider, enable_http, endpoint, send_redistributable } => run_ai(
+            standards.as_deref(),
+            status,
+            ask.as_deref(),
+            consent,
+            enable_mock,
+            provider.as_deref(),
+            enable_http,
+            endpoint.as_deref(),
+            &send_redistributable,
+        ),
         Command::Knowledge { root, status, list, search, skill, system, write, check, limit } => {
             run_knowledge(root.as_deref(), status, list, search.as_deref(), skill.as_deref(), system, write, check, limit)
         }
-        Command::Mcp => mcp(),
-    }
+        Command::Mcp { selection, project, eop_file, read_only } => mcp(selection.engine()?, project.as_deref(), eop_file.as_deref(), read_only),
+    })();
+    stkcraft_trace::function_result("cli::main", || {
+        serde_json::json!({
+            "input":{"mcp":is_mcp},"output":{"success":result.is_ok()},"error":result.is_err().then_some("command_failed")
+        })
+    });
+    result
 }
 
-fn info() -> Result<()> {
-    println!("STKCraft {}", env!("CARGO_PKG_VERSION"));
-    println!("crates: math/time/frames/astro/scenario/engine/render/ui-egui/automation");
-    let engine = configured_engine();
-    let ids: Vec<&str> = engine.commands().iter().map(|command| command.id).collect();
-    println!("commands: {}", ids.join(", "));
-    println!("control channel: start the desktop app with --control PORT (token file lives in the settings directory)");
-    println!("mcp: stdio JSON-RPC 2.0 server (run `stkcraft-cli mcp`)");
-    Ok(())
+fn info(compute: bool) -> Result<()> {
+    use std::io::Write;
+    use stkcraft_engine::compute::{Access, ComputeClient, LocalClient};
+    let mut engine = configured_engine();
+    let _scope = engine.debug_trace_scope();
+    let result = (|| {
+        let mut out = std::io::stdout().lock();
+        if compute {
+            let client = LocalClient::new(&mut engine, Access::Trusted)?;
+            writeln!(out, "{}", serde_json::to_string(&client.capabilities())?)?;
+        } else {
+            writeln!(out, "STKCraft {}", env!("CARGO_PKG_VERSION"))?;
+            writeln!(out, "crates: math/time/frames/astro/scenario/compute-api/engine/render/ui-egui/automation")?;
+            let ids: Vec<&str> = engine.commands().iter().map(|command| command.id).collect();
+            writeln!(out, "commands: {}", ids.join(", "))?;
+            writeln!(out, "control channel: start the desktop app with --control PORT (token file lives in the settings directory)")?;
+            writeln!(out, "mcp: stdio JSON-RPC 2.0 server (run `stkcraft-cli mcp`)")?;
+        }
+        out.flush()?;
+        Ok(())
+    })();
+    stkcraft_trace::function_result(
+        "cli::info",
+        || serde_json::json!({"input":{"compute":compute},"output":{"commands":engine.commands().len()},"error":result.is_err()}),
+    );
+    result
 }
 
-/// Render the sample scenario at `minutes` from its epoch, as the app's `--screenshot` and the
+/// Share the engine's atomic load and its path-free failure classes across CLI surfaces.
+fn open_project(engine: &mut Engine, path: &Path, daily: Option<&Path>) -> std::result::Result<(), (&'static str, anyhow::Error)> {
+    let result = engine.open_native_project(path, daily).map(|_| ()).map_err(|e| {
+        let class = match e {
+            stkcraft_engine::NativeProjectError::Project(_) => "project",
+            _ => "daily_eop",
+        };
+        (class, e.into())
+    });
+    stkcraft_trace::function_result("cli::open_project", || {
+        serde_json::json!({"input":{"path_bytes":path.as_os_str().len(),"daily_requested":daily.is_some()},
+          "output":{"loaded":result.is_ok()},"error":result.as_ref().err().map(|(class,_)|class)})
+    });
+    result
+}
+
+/// Render the selected scenario at `minutes` from its epoch, as the app's `--screenshot` and the
 /// control-channel `ui.screenshot` draw: the time goes through `time.set`
 /// (`automation::set_headless_minutes`) and the image through the checks every headless image
 /// shares (`automation::check_headless_world`). DEBUG contract `cli::render`: pixel size, the
 /// requested minutes (null when not finite) and the TAI epoch drawn in; the outcome class
-/// (`written`, `invalid_size`, `invalid_time`, `refused_spk`, `refused_notice`, `refused_elements`,
-/// `scene_error`, `io_error` or `render_error`) and the EOP source out. The output path is never
-/// recorded.
-fn render(engine: &mut Engine, out: &Path, width: u32, height: u32, minutes: f64) -> Result<()> {
+/// and EOP source out. Project and output paths are never recorded.
+fn render(engine: &mut Engine, out: &Path, width: u32, height: u32, minutes: f64, project: Option<&Path>, eop_file: Option<&Path>) -> Result<()> {
     let trace_scope = engine.debug_trace_scope();
-    let result = render_untraced(engine, out, width, height, minutes);
+    let result = render_scene(engine, out, width, height, minutes, project, eop_file);
     let epoch_tai = engine.current_epoch().ok().and_then(|epoch| epoch.parts().ok());
     stkcraft_trace::function_result("cli::render", || {
         let requested = if minutes.is_finite() { serde_json::json!(minutes) } else { Value::Null };
-        let input = serde_json::json!({"width_px": width, "height_px": height, "minutes": requested, "epoch_tai": epoch_tai, "time_scale": "TAI"});
+        let input = serde_json::json!({"width_px": width, "height_px": height, "minutes": requested, "project":project.is_some(),"daily_file":eop_file.is_some(),"epoch_tai": epoch_tai, "time_scale": "TAI"});
         match &result {
             Ok((_, eop_source)) => serde_json::json!({"input": input, "output": {"outcome": "written", "eop_source": eop_source}}),
             Err((class, _)) => serde_json::json!({"input": input, "output": {"outcome": class}}),
@@ -320,133 +537,244 @@ fn render(engine: &mut Engine, out: &Path, width: u32, height: u32, minutes: f64
 /// The written line and EOP source, or the outcome class and the error.
 type RenderOutcome = std::result::Result<(String, &'static str), (&'static str, anyhow::Error)>;
 
-fn render_untraced(engine: &mut Engine, out: &Path, width: u32, height: u32, minutes: f64) -> RenderOutcome {
-    if width == 0 || height == 0 {
-        return Err(("invalid_size", anyhow::anyhow!("render width and height must be non-zero")));
-    }
-    let scene = |error: anyhow::Error| ("scene_error", error);
-    engine.execute("scenario.sample", &Value::Null).map_err(|error| scene(error.into()))?;
-    stkcraft_automation::set_headless_minutes(engine, minutes).map_err(|message| ("invalid_time", anyhow::anyhow!(message)))?;
-    let engine: &Engine = engine;
-    let scenario = engine.scenario.as_ref().context("no sample scenario").map_err(scene)?;
-    stkcraft_automation::ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", anyhow::anyhow!(message)))?;
-    let mission = engine.mission_snapshot();
-    // One source of scene inputs, including the kernel-unavailable list the GUI and screenshots use.
-    // The default camera is an Earth globe: the same trajectory hosts as every globe about Earth.
-    let host_ids = stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, "earth");
-    let hosts: Vec<&str> = host_ids.iter().map(String::as_str).collect();
-    let options = SceneOptions::from_inputs(engine.scene_inputs(Some(&mission), &hosts).map_err(|error| scene(error.into()))?);
-    let world = WorldSnapshot::build_with_resolvers(
-        scenario,
-        engine.minutes,
-        &options,
-        &|name, frame, minutes| mission.mission_state(name, frame, minutes),
-        &|body, minutes| engine.mission_host_position(body, minutes),
-    )
-    .map_err(|error| scene(error.into()))?;
-    let analytic =
-        stkcraft_automation::check_headless_world(engine, scenario, &world).map_err(|(class, message)| (class, anyhow::anyhow!(message)))?;
-    if let Some(parent) = out.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display())).map_err(|error| ("io_error", error))?;
+fn render_scene(
+    engine: &mut Engine,
+    out: &Path,
+    width: u32,
+    height: u32,
+    minutes: f64,
+    project: Option<&Path>,
+    eop_file: Option<&Path>,
+) -> RenderOutcome {
+    let result: RenderOutcome = (|| {
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
+            return Err(("invalid_size", anyhow::anyhow!("render width and height must be non-zero and at most 8192")));
         }
-    }
-    universe::render_png(&world, &Camera3d::default(), width, height, None, out)
-        .with_context(|| format!("cannot write {}", out.display()))
-        .map_err(|error| ("render_error", error))?;
-    let analytic_suffix = if analytic.is_empty() { String::new() } else { format!(", analyticBodies: {}", analytic.join(",")) };
-    let line = format!("wrote {} (minutes: {}, eopSource: {}{analytic_suffix})", out.display(), engine.minutes, world.eop_source);
-    Ok((line, world.eop_source))
+        let scene = |error: anyhow::Error| ("scene_error", error);
+        if let Some(path) = project {
+            open_project(engine, path, eop_file)?;
+            engine.check_source_output(out).map_err(|e| ("refused_source", e.into()))?;
+            if out.try_exists().map_err(|e| ("io_error", e.into()))? {
+                return Err(("refused_existing", anyhow::anyhow!("project rendering requires a new output file")));
+            }
+        } else {
+            engine.execute("scenario.sample", &Value::Null).map_err(|error| scene(error.into()))?;
+        }
+        stkcraft_automation::set_headless_minutes(engine, minutes).map_err(|message| ("invalid_time", anyhow::anyhow!(message)))?;
+        let engine: &Engine = engine;
+        let scenario = engine.scenario.as_ref().context("no scenario").map_err(scene)?;
+        stkcraft_automation::ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", anyhow::anyhow!(message)))?;
+        let mission = engine.mission_snapshot();
+        // One source of scene inputs, including the kernel-unavailable list the GUI and screenshots use.
+        // The default camera is an Earth globe: the same trajectory hosts as every globe about Earth.
+        let host_ids = stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, "earth");
+        let hosts: Vec<&str> = host_ids.iter().map(String::as_str).collect();
+        let options = SceneOptions::from_inputs(engine.scene_inputs(Some(&mission), &hosts).map_err(|error| scene(error.into()))?);
+        let world = WorldSnapshot::build_with_resolvers(
+            scenario,
+            engine.minutes,
+            &options,
+            &|name, frame, minutes| mission.mission_state(name, frame, minutes),
+            &|body, minutes| engine.mission_host_position(body, minutes),
+        )
+        .map_err(|error| scene(error.into()))?;
+        let analytic =
+            stkcraft_automation::check_headless_world(engine, scenario, &world).map_err(|(class, message)| (class, anyhow::anyhow!(message)))?;
+        if let Some(parent) = out.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("cannot create {}", parent.display()))
+                    .map_err(|error| ("io_error", error))?;
+            }
+        }
+        universe::render_png_with_policy(&world, &Camera3d::default(), width, height, None, out, project.is_some())
+            .with_context(|| format!("cannot write {}", out.display()))
+            .map_err(|error| ("render_error", error))?;
+        let analytic_suffix = if analytic.is_empty() { String::new() } else { format!(", analyticBodies: {}", analytic.join(",")) };
+        let mut line = format!("wrote {} (minutes: {}, eopSource: {}{analytic_suffix})", out.display(), engine.minutes, world.eop_source);
+        if project.is_some() {
+            line.push('\n');
+            line.push_str(&world.orientation.record().to_string());
+        }
+        Ok((line, world.eop_source))
+    })();
+    stkcraft_trace::function_result("cli::render_scene", || {
+        serde_json::json!({
+            "input":{"width_px":width,"height_px":height,"minutes_tai":minutes,"project":project.is_some(),"daily_file":eop_file.is_some()},
+            "output":{"written":result.is_ok(),"source":result.as_ref().ok().map(|(_,source)|source)},"error":result.as_ref().err().map(|(class,_)|class)
+        })
+    });
+    result
 }
 
-fn run_script(script: &str) -> Result<()> {
-    let mut engine = configured_engine();
+fn run_script(mut engine: Engine, script: &str) -> Result<()> {
+    let _scope = engine.debug_trace_scope();
     let mut executed = 0usize;
-    for (index, raw) in script.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+    let mut class = None;
+    let result: Result<()> = (|| {
+        use std::io::Write;
+        let mut client = stkcraft_engine::LocalClient::new(&mut engine, stkcraft_engine::compute::Access::Trusted)?;
+        for (index, raw) in script.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let request: Value = serde_json::from_str(line).with_context(|| format!("line {} is not valid JSON", index + 1))?;
+            let method = request.get("method").and_then(Value::as_str).with_context(|| format!("line {} has no string \"method\"", index + 1))?;
+            let params = request.get("params").cloned().unwrap_or(Value::Null);
+            let result = client.execute(method, params).map_err(|error| {
+                let reason = stkcraft_engine::error_class(&error);
+                class = Some(reason);
+                anyhow::anyhow!("line {} command {method} failed [{reason}]: {error}", index + 1)
+            })?;
+            writeln!(std::io::stdout().lock(), "{result}")?;
+            executed += 1;
         }
-        let request: Value = serde_json::from_str(line).with_context(|| format!("line {} is not valid JSON: {line}", index + 1))?;
-        let method = request.get("method").and_then(Value::as_str).with_context(|| format!("line {} has no string \"method\"", index + 1))?;
-        let params = request.get("params").cloned().unwrap_or(Value::Null);
-        let result = engine.execute(method, &params).with_context(|| format!("line {} command {method} failed", index + 1))?;
-        println!("{result}");
-        executed += 1;
-    }
-    if executed == 0 {
-        bail!("script has no commands");
-    }
-    Ok(())
+        if executed == 0 {
+            bail!("script has no commands");
+        }
+        Ok(())
+    })();
+    stkcraft_trace::function_result(
+        "cli::run_script",
+        || serde_json::json!({"input":{"bytes":script.len(),"kernels":engine.kernel_generation()},"output":{"executed":executed},"error":result.is_err().then_some(class.unwrap_or("script"))}),
+    );
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
 fn run_report(
+    mut engine: Engine,
     kind: &str,
     target: Option<&str>,
     from_object: Option<&str>,
     to_object: Option<&str>,
-    start_minutes: f64,
+    start_minutes: Option<f64>,
     stop_minutes: Option<f64>,
+    sample_seconds: Option<f64>,
+    access: &ReportAccess,
+    series: Option<&str>,
     format: &str,
     out: Option<&Path>,
     chart: Option<&str>,
     width: u32,
     height: u32,
     scenario: Option<&Path>,
+    eop_file: Option<&Path>,
 ) -> Result<()> {
-    let mut engine = configured_engine();
-    match scenario {
-        Some(path) => {
-            let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
-            engine.execute("scenario.load", &params).with_context(|| format!("cannot load {}", path.display()))?;
+    let _trace = engine.debug_trace_scope();
+    let result: Result<()> = (|| {
+        match scenario {
+            Some(path) => {
+                open_project(&mut engine, path, eop_file).map_err(|(_, e)| e)?;
+            }
+            None => {
+                engine.execute("scenario.sample", &Value::Null).context("cannot load the sample scenario")?;
+            }
         }
-        None => {
-            engine.execute("scenario.sample", &Value::Null).context("cannot load the sample scenario")?;
+        let mut params = serde_json::Map::new();
+        params.insert("kind".to_string(), serde_json::json!(kind));
+        if let Some(target) = target {
+            params.insert("target".to_string(), serde_json::json!(target));
         }
-    }
-    let mut params = serde_json::Map::new();
-    params.insert("kind".to_string(), serde_json::json!(kind));
-    if let Some(target) = target {
-        params.insert("target".to_string(), serde_json::json!(target));
-    }
-    if let Some(from_object) = from_object {
-        params.insert("from".to_string(), serde_json::json!(from_object));
-    }
-    if let Some(to_object) = to_object {
-        params.insert("to".to_string(), serde_json::json!(to_object));
-    }
-    params.insert("fromMinutes".to_string(), serde_json::json!(start_minutes));
-    if let Some(stop_minutes) = stop_minutes {
-        params.insert("toMinutes".to_string(), serde_json::json!(stop_minutes));
-    }
-    if let Some(chart_format) = chart {
-        let path = out.context("--chart requires --out to name the output file")?;
-        params.insert("format".to_string(), serde_json::json!(chart_format));
-        params.insert("path".to_string(), serde_json::json!(path.to_string_lossy().to_string()));
-        params.insert("width".to_string(), serde_json::json!(width));
-        params.insert("height".to_string(), serde_json::json!(height));
-        let result = engine.execute("report.chart", &Value::Object(params)).with_context(|| format!("cannot export chart to {}", path.display()))?;
-        println!(
-            "wrote {} ({} bytes)",
-            result.get("path").and_then(Value::as_str).unwrap_or_default(),
-            result.get("bytes").and_then(Value::as_u64).unwrap_or_default()
-        );
-        return Ok(());
-    }
-    params.insert("format".to_string(), serde_json::json!(format));
-    if let Some(path) = out {
-        params.insert("path".to_string(), serde_json::json!(path.to_string_lossy().to_string()));
-    }
-    let result = engine.execute("report.generate", &Value::Object(params)).context("cannot generate the report")?;
-    match out {
-        Some(path) => println!("wrote {} ({} bytes)", path.display(), result.get("bytes").and_then(Value::as_u64).unwrap_or_default()),
-        None => print!("{}", result.get("content").and_then(Value::as_str).unwrap_or_default()),
-    }
-    Ok(())
+        if let Some(from_object) = from_object {
+            params.insert("from".to_string(), serde_json::json!(from_object));
+        }
+        if let Some(to_object) = to_object {
+            params.insert("to".to_string(), serde_json::json!(to_object));
+        }
+        if let Some(start_minutes) = start_minutes {
+            params.insert("fromMinutes".to_string(), serde_json::json!(start_minutes));
+        }
+        if let Some(stop_minutes) = stop_minutes {
+            params.insert("toMinutes".to_string(), serde_json::json!(stop_minutes));
+        }
+        let constrained = access.constraints_json.is_some()
+            || (access.expected_context_sha256.is_some() && !kind.eq_ignore_ascii_case("lla"))
+            || access.search_mode.is_some()
+            || access.step_seconds.is_some()
+            || access.tolerance_seconds.is_some();
+        if constrained && !(kind.eq_ignore_ascii_case("access") || kind.eq_ignore_ascii_case("aer")) {
+            bail!("access options require --kind access or aer");
+        }
+        if let Some(s) = &access.constraints_json {
+            // Cap the JSON allocation before delegating constraint semantics
+            // and the per-request item limit to the engine.
+            if s.len() > 65536 {
+                bail!("--constraints-json exceeds 64 KiB");
+            }
+            let constraints: Value = serde_json::from_str(s).context("invalid --constraints-json")?;
+            if !constraints.is_array() {
+                bail!("--constraints-json requires an array");
+            }
+            params.insert("constraints".into(), constraints);
+        }
+        for (key, n) in [("stepSeconds", access.step_seconds), ("toleranceSeconds", access.tolerance_seconds)] {
+            if let Some(s) = n {
+                if !s.is_finite() || s <= 0. {
+                    bail!("{key} must be finite and positive");
+                }
+                params.insert(key.into(), serde_json::json!(s));
+            }
+        }
+        if let Some(mode) = &access.search_mode {
+            params.insert("searchMode".into(), serde_json::json!(mode));
+        }
+        if let Some(pin) = &access.expected_context_sha256 {
+            params.insert("expectedContextSha256".into(), serde_json::json!(pin));
+        }
+        if let Some(step) = sample_seconds {
+            if !step.is_finite() || step < 1e-9 {
+                bail!("--sample-seconds must be finite and at least 1 ns");
+            }
+            params.insert("sampleSeconds".into(), serde_json::json!(step));
+        }
+        if let Some(series) = series {
+            params.insert("series".into(), serde_json::json!(series));
+        }
+        use std::io::Write;
+        if let Some(chart_format) = chart {
+            let path = out.context("--chart requires --out to name the output file")?;
+            params.insert("format".to_string(), serde_json::json!(chart_format));
+            params.insert("path".to_string(), serde_json::json!(path.to_string_lossy().to_string()));
+            params.insert("width".to_string(), serde_json::json!(width));
+            params.insert("height".to_string(), serde_json::json!(height));
+            let result = stkcraft_engine::compute::run_to_completion(&mut engine, "report.chart", Value::Object(params))
+                .with_context(|| format!("cannot export chart to {}", path.display()))?;
+            writeln!(
+                std::io::stdout().lock(),
+                "wrote {} ({} bytes)",
+                result.get("path").and_then(Value::as_str).unwrap_or_default(),
+                result.get("bytes").and_then(Value::as_u64).unwrap_or_default()
+            )?;
+            return Ok(());
+        }
+        params.insert("format".to_string(), serde_json::json!(format));
+        if let Some(path) = out {
+            params.insert("path".to_string(), serde_json::json!(path.to_string_lossy().to_string()));
+        }
+        let command = if out.is_some() { "report.generate" } else { "report.preview" };
+        let result = stkcraft_engine::compute::run_to_completion(&mut engine, command, Value::Object(params))
+            .map_err(|error| anyhow::anyhow!("cannot generate the report [{}]: {error}", stkcraft_engine::error_class(&error)))?;
+        let mut writer = std::io::stdout().lock();
+        match out {
+            Some(path) => writeln!(writer, "wrote {} ({} bytes)", path.display(), result.get("bytes").and_then(Value::as_u64).unwrap_or_default())?,
+            None => write!(writer, "{}", result.get("content").and_then(Value::as_str).unwrap_or_default())?,
+        }
+        writer.flush()?;
+        Ok(())
+    })();
+    stkcraft_trace::function_result("cli::run_report", || {
+        serde_json::json!({
+            "input": {"kernels":engine.kernel_generation(),"from_minutes": start_minutes, "to_minutes": stop_minutes,"sample_s":sample_seconds,"step_s":access.step_seconds,"tolerance_s":access.tolerance_seconds,"mode":access.search_mode,"expected":access.expected_context_sha256.is_some(),"constraints":access.constraints_json.is_some(),"velocity":series==Some("velocity"), "time_scale":"TAI", "chart":chart.is_some(), "saved":out.is_some()},
+            "output":{"ok":result.is_ok()}, "error":result.is_err()
+        })
+    });
+    result
 }
 #[allow(clippy::too_many_arguments)]
 fn run_kernel(
+    mut engine: Engine,
     load: &[KernelLoad],
     list: bool,
     bodies: bool,
@@ -461,277 +789,84 @@ fn run_kernel(
     instrument: Option<i32>,
     frame: Option<i32>,
 ) -> Result<()> {
-    let mut engine = configured_engine();
-    for request in load {
-        let (path, params) = match request {
-            KernelLoad::VerifiedSpk { path, sha256 } => (path, serde_json::json!({"path": path, "sha256": sha256, "expectedKind": "spk"})),
-            KernelLoad::VerifiedText { path, sha256 } => (path, serde_json::json!({"path": path, "sha256": sha256, "expectedKind": "non-spk"})),
-            KernelLoad::File { path } => (path, serde_json::json!({"path": path, "expectedKind": "non-spk"})),
-        };
-        let result = engine.execute("kernel.load", &params).with_context(|| format!("cannot load kernel {path}"))?;
-        println!("{result}");
-    }
-    let mut queried = false;
-    if !trajectory {
-        if let Some(target) = target {
-            let et = et.context("--target requires --et")?;
-            let params = serde_json::json!({"target": target, "center": center, "et": et});
-            let result = engine.execute("kernel.state", &params).context("cannot query the SPK state")?;
+    let _scope = engine.debug_trace_scope();
+    let result: Result<()> = (|| {
+        for request in load {
+            let (path, params) = match request {
+                KernelLoad::VerifiedSpk { path, sha256 } => (path, serde_json::json!({"path": path, "sha256": sha256, "expectedKind": "spk"})),
+                KernelLoad::VerifiedText { path, sha256 } => (path, serde_json::json!({"path": path, "sha256": sha256, "expectedKind": "non-spk"})),
+                KernelLoad::File { path } => (path, serde_json::json!({"path": path, "expectedKind": "non-spk"})),
+            };
+            let result = engine.execute("kernel.load", &params).with_context(|| format!("cannot load kernel {path}"))?;
+            println!("{result}");
+        }
+        let mut queried = false;
+        if !trajectory {
+            if let Some(target) = target {
+                let et = et.context("--target requires --et")?;
+                let params = serde_json::json!({"target": target, "center": center, "et": et});
+                let result = engine.execute("kernel.state", &params).context("cannot query the SPK state")?;
+                println!("{result}");
+                queried = true;
+            }
+        }
+        if body.is_some() || instrument.is_some() {
+            let frame = frame.context("orientation queries require --frame")?;
+            let et = et.context("orientation queries require --et")?;
+            let mut params = serde_json::Map::new();
+            params.insert("frame".to_string(), serde_json::json!(frame));
+            params.insert("et".to_string(), serde_json::json!(et));
+            if let Some(instrument) = instrument {
+                params.insert("instrument".to_string(), serde_json::json!(instrument));
+            } else if let Some(body) = body {
+                params.insert("body".to_string(), serde_json::json!(body));
+            }
+            let result = engine.execute("kernel.orientation", &Value::Object(params)).context("cannot query the kernel orientation")?;
             println!("{result}");
             queried = true;
         }
-    }
-    if body.is_some() || instrument.is_some() {
-        let frame = frame.context("orientation queries require --frame")?;
-        let et = et.context("orientation queries require --et")?;
-        let mut params = serde_json::Map::new();
-        params.insert("frame".to_string(), serde_json::json!(frame));
-        params.insert("et".to_string(), serde_json::json!(et));
-        if let Some(instrument) = instrument {
-            params.insert("instrument".to_string(), serde_json::json!(instrument));
-        } else if let Some(body) = body {
-            params.insert("body".to_string(), serde_json::json!(body));
-        }
-        let result = engine.execute("kernel.orientation", &Value::Object(params)).context("cannot query the kernel orientation")?;
-        println!("{result}");
-        queried = true;
-    }
-    if trajectory {
-        let target = target.context("--trajectory requires --target")?;
-        let mut params = serde_json::Map::new();
-        params.insert("target".to_string(), serde_json::json!(target));
-        params.insert("center".to_string(), serde_json::json!(center));
-        let start = start_et.or(et);
-        if let Some(start) = start {
-            params.insert("startEt".to_string(), serde_json::json!(start));
-        }
-        if let Some(stop) = stop_et {
-            params.insert("stopEt".to_string(), serde_json::json!(stop));
-        }
-        if let Some(step) = step_seconds {
-            params.insert("stepSeconds".to_string(), serde_json::json!(step));
-        }
-        let result = engine.execute("kernel.trajectory", &Value::Object(params)).context("cannot sample the SPK trajectory")?;
-        println!("{result}");
-        queried = true;
-    }
-    if bodies {
-        let mut params = serde_json::Map::new();
-        if let Some(et) = et {
-            params.insert("et".to_string(), serde_json::json!(et));
-        }
-        let result = engine.execute("kernel.bodies", &Value::Object(params)).context("cannot list the SPK bodies")?;
-        println!("{result}");
-        queried = true;
-    }
-    if list || !queried {
-        let result = engine.execute("kernel.list", &Value::Null).context("cannot list the loaded kernels")?;
-        println!("{result}");
-    }
-    Ok(())
-}
-const MAX_MCP_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
-
-/// Commands exposed as MCP tools, with the tool description. Each tool's `inputSchema` is the
-/// command's own declared parameter schema, generated by the engine (never written here).
-const MCP_TOOLS: [(&str, &str); 14] = [
-    ("scenario.sample", "Load the built-in sample scenario."),
-    ("scenario.new", "Create a new empty scenario."),
-    ("object.list", "List the objects in the current scenario."),
-    (
-        "object.create.satellite",
-        "Create a satellite from a two-line element set, orbit elements or an SPK target. The dynamical owner body is required and must be earth for a TLE.",
-    ),
-    ("object.create.facility", "Create a ground facility on an explicit owner body."),
-    ("access.compute", "Compute access windows between two objects."),
-    ("report.generate", "Generate an orbit/access/object report as text, CSV or a file."),
-    ("kernel.list", "List the loaded SPICE kernels and their segments."),
-    ("kernel.state", "Query an SPK state (position/velocity) at an ET time."),
-    ("knowledge.status", "Read the versioned knowledge pack status and counts."),
-    ("knowledge.list", "List the 12 object skills in the knowledge pack."),
-    ("knowledge.search", "Search commands, objects, skills, formulas and docs."),
-    ("knowledge.skill", "Read one object skill by object type or skill id."),
-    ("knowledge.system", "Read the system knowledge markdown page."),
-];
-
-/// The MCP tool list: name, description and the engine's declared parameter schema. A command
-/// without a declaration (none of the listed ones today) is offered as an open object. DEBUG
-/// contract `cli::mcp_tools`: no inputs; the tool count and the count with a declared schema out.
-fn mcp_tools(engine: &Engine) -> Value {
-    let mut described = 0usize;
-    let tools: Vec<Value> = MCP_TOOLS
-        .iter()
-        .map(|(name, description)| {
-            let schema = match engine.param_schema(name) {
-                Some(schema) => {
-                    described += 1;
-                    schema
-                }
-                None => serde_json::json!({"type": "object"}),
-            };
-            serde_json::json!({"name": name, "description": description, "inputSchema": schema})
-        })
-        .collect();
-    stkcraft_trace::function_result("cli::mcp_tools", || serde_json::json!({"output": {"tools": tools.len(), "described": described}}));
-    Value::Array(tools)
-}
-
-fn mcp_success(id: Value, result: Value) -> Value {
-    serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result})
-}
-
-fn mcp_error(id: Value, code: i64, message: String) -> Value {
-    serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-}
-
-/// Run one MCP tool call through the engine. DEBUG contract `cli::mcp_tools_call`: whether
-/// arguments were sent in; the outcome (`ok`, `invalid_request`, `unknown_tool` or
-/// `engine_error`) out. Tool names and arguments are not recorded.
-fn mcp_tools_call(id: Value, params: Option<&Value>, engine: &mut Engine) -> Value {
-    let (outcome, response) = mcp_tools_call_outcome(id, params, engine);
-    stkcraft_trace::function_result(
-        "cli::mcp_tools_call",
-        || serde_json::json!({"input": {"has_arguments": params.and_then(|params| params.get("arguments")).is_some()}, "output": {"outcome": outcome}}),
-    );
-    response
-}
-
-/// The response to one tool call and its outcome class; traced by [`mcp_tools_call`].
-fn mcp_tools_call_outcome(id: Value, params: Option<&Value>, engine: &mut Engine) -> (&'static str, Value) {
-    let Some(params) = params.and_then(Value::as_object) else {
-        return ("invalid_request", mcp_error(id, -32602, "invalid params: expected an object with name and arguments".to_string()));
-    };
-    let Some(name) = params.get("name").and_then(Value::as_str) else {
-        return ("invalid_request", mcp_error(id, -32602, "invalid params: tool name is missing".to_string()));
-    };
-    if !MCP_TOOLS.iter().any(|(tool, _)| *tool == name) {
-        return ("unknown_tool", mcp_error(id, -32602, format!("unknown tool {name}")));
-    }
-    let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
-    match engine.execute(name, &arguments) {
-        Ok(result) => (
-            "ok",
-            mcp_success(
-                id,
-                serde_json::json!({
-                    "content": [{"type": "text", "text": result.to_string()}],
-                    "isError": false
-                }),
-            ),
-        ),
-        Err(error) => ("engine_error", mcp_error(id, -32603, error.to_string())),
-    }
-}
-
-fn mcp_resources_list() -> Value {
-    serde_json::json!({
-        "resources": [{
-            "uri": "stkcraft://knowledge/system",
-            "name": "STKCraft system knowledge",
-            "description": "Versioned knowledge pack summary, read-only.",
-            "mimeType": "text/markdown"
-        }]
-    })
-}
-
-fn mcp_resource_read(id: Value, params: Option<&Value>, engine: &mut Engine) -> Value {
-    let uri = params.and_then(|params| params.get("uri")).and_then(Value::as_str).unwrap_or_default();
-    if uri != "stkcraft://knowledge/system" {
-        return mcp_error(id, -32602, format!("unknown resource uri {uri}"));
-    }
-    match engine.execute("knowledge.system", &Value::Null) {
-        Ok(result) => {
-            let text = result.get("markdown").and_then(Value::as_str).unwrap_or_default().to_string();
-            mcp_success(
-                id,
-                serde_json::json!({
-                    "contents": [{
-                        "uri": "stkcraft://knowledge/system",
-                        "mimeType": "text/markdown",
-                        "text": text
-                    }]
-                }),
-            )
-        }
-        Err(error) => mcp_error(id, -32603, error.to_string()),
-    }
-}
-
-fn mcp_handle(line: &str, engine: &mut Engine) -> Option<Value> {
-    let request: Value = match serde_json::from_str(line) {
-        Ok(value) => value,
-        Err(error) => return Some(mcp_error(Value::Null, -32700, format!("parse error: {error}"))),
-    };
-    let Some(object) = request.as_object() else {
-        return Some(mcp_error(Value::Null, -32600, "invalid request: expected a JSON object".to_string()));
-    };
-    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Some(mcp_error(Value::Null, -32600, "invalid request: jsonrpc must be 2.0".to_string()));
-    }
-    let notification = !object.contains_key("id");
-    if notification {
-        return None;
-    }
-    let id = object.get("id").cloned().unwrap_or(Value::Null);
-    let method = object.get("method").and_then(Value::as_str).unwrap_or_default();
-    let response = match method {
-        "initialize" => mcp_success(
-            id,
-            serde_json::json!({
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": "stkcraft-cli", "version": env!("CARGO_PKG_VERSION")}
-            }),
-        ),
-        "ping" => mcp_success(id, serde_json::json!({})),
-        "tools/list" => mcp_success(id, serde_json::json!({"tools": mcp_tools(engine)})),
-        "tools/call" => mcp_tools_call(id, object.get("params"), engine),
-        "resources/list" => mcp_success(id, mcp_resources_list()),
-        "resources/read" => mcp_resource_read(id, object.get("params"), engine),
-        other => mcp_error(id, -32601, format!("method not found: {other}")),
-    };
-    Some(response)
-}
-
-fn drain_to_newline(reader: &mut impl BufRead) -> Result<()> {
-    loop {
-        let chunk = reader.fill_buf().context("cannot read stdin")?;
-        if chunk.is_empty() {
-            return Ok(());
-        }
-        let position = chunk.iter().position(|byte| *byte == b'\n');
-        if let Some(position) = position {
-            reader.consume(position + 1);
-            return Ok(());
-        }
-        let length = chunk.len();
-        reader.consume(length);
-    }
-}
-
-fn read_mcp_message(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
-    let mut bytes = Vec::new();
-    loop {
-        let available = reader.fill_buf().context("cannot read stdin")?;
-        if available.is_empty() {
-            if bytes.is_empty() {
-                return Ok(None);
+        if trajectory {
+            let target = target.context("--trajectory requires --target")?;
+            let mut params = serde_json::Map::new();
+            params.insert("target".to_string(), serde_json::json!(target));
+            params.insert("center".to_string(), serde_json::json!(center));
+            let start = start_et.or(et);
+            if let Some(start) = start {
+                params.insert("startEt".to_string(), serde_json::json!(start));
             }
-            return Ok(Some(bytes));
+            if let Some(stop) = stop_et {
+                params.insert("stopEt".to_string(), serde_json::json!(stop));
+            }
+            if let Some(step) = step_seconds {
+                params.insert("stepSeconds".to_string(), serde_json::json!(step));
+            }
+            let result = engine.execute("kernel.trajectory", &Value::Object(params)).context("cannot sample the SPK trajectory")?;
+            println!("{result}");
+            queried = true;
         }
-        let newline = available.iter().position(|byte| *byte == b'\n');
-        let take = newline.unwrap_or(available.len());
-        if bytes.len().saturating_add(take) > MAX_MCP_MESSAGE_BYTES {
-            drain_to_newline(reader)?;
-            return Ok(Some(b"__MCP_OVERSIZED__".to_vec()));
+        if bodies {
+            let mut params = serde_json::Map::new();
+            if let Some(et) = et {
+                params.insert("et".to_string(), serde_json::json!(et));
+            }
+            let result = engine.execute("kernel.bodies", &Value::Object(params)).context("cannot list the SPK bodies")?;
+            println!("{result}");
+            queried = true;
         }
-        bytes.extend_from_slice(&available[..take]);
-        let consumed = newline.map_or(take, |position| position + 1);
-        reader.consume(consumed);
-        if newline.is_some() {
-            return Ok(Some(bytes));
+        if list || !queried {
+            let result = engine.execute("kernel.list", &Value::Null).context("cannot list the loaded kernels")?;
+            println!("{result}");
         }
-    }
+        Ok(())
+    })();
+    stkcraft_trace::function_result("cli::run_kernel", || {
+        serde_json::json!({
+            "input":{"loads":load.len(),"list":list,"target":target,"center":center,"et_tdb_s":et,"trajectory":trajectory,"step_s":step_seconds,
+                "start_et_tdb_s":start_et,"stop_et_tdb_s":stop_et,"bodies":bodies,"body":body,"instrument":instrument,"frame":frame},
+            "output":{"loaded":engine.kernel_generation(),"success":result.is_ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -788,44 +923,70 @@ fn run_ai(
     provider: Option<&str>,
     enable_http: bool,
     endpoint: Option<&str>,
+    send: &[String],
 ) -> Result<()> {
     let mut engine = configured_engine();
-    if let Some(path) = standards {
-        let params = serde_json::json!({"path": path.to_string_lossy().to_string()});
-        engine.execute("standards.mount", &params).with_context(|| format!("cannot mount standards library {}", path.display()))?;
-    }
-    if let Some(provider) = provider {
-        match provider.to_ascii_lowercase().as_str() {
-            "mock" => engine.set_ai_provider(stkcraft_engine::AiProvider::Mock),
-            "http" => engine.set_ai_provider(stkcraft_engine::AiProvider::Http),
-            other => bail!("--provider expects mock or http, got {other}"),
+    let _trace = engine.debug_trace_scope();
+    let result = (|| {
+        if ask.is_some() && !consent {
+            bail!("--ask requires --consent");
         }
-    }
-    if enable_mock {
-        engine.set_ai_provider(stkcraft_engine::AiProvider::Mock);
-        engine.set_ai_enabled(true);
-    }
-    if enable_http {
-        engine.set_ai_provider(stkcraft_engine::AiProvider::Http);
-        engine.set_ai_enabled(true);
-    }
-    if let Some(endpoint) = endpoint {
-        engine.ai_config_mut().endpoint = endpoint.to_string();
-    }
-    if let Some(question) = ask {
-        if !consent {
-            bail!("--ask requires --consent; nothing is sent without explicit consent");
+        if !send.is_empty() && (!enable_http || ask.is_none() || standards.is_none() || send.len() > 5) {
+            bail!("--send-redistributable requires --standards, --enable-http, --ask and 1 to 5 SHA-256 digests");
         }
-        let params = serde_json::json!({"question": question, "consent": true});
-        let result = engine.execute("ai.ask", &params).context("cannot ask the AI")?;
-        println!("{result}");
-        return Ok(());
-    }
-    if status || ask.is_none() {
-        let result = engine.execute("ai.status", &Value::Null).context("cannot read the AI status")?;
-        println!("{result}");
-    }
-    Ok(())
+        if let Some(provider) = provider {
+            match provider.to_ascii_lowercase().as_str() {
+                "mock" => engine.set_ai_provider(stkcraft_engine::AiProvider::Mock),
+                "http" => engine.set_ai_provider(stkcraft_engine::AiProvider::Http),
+                _ => bail!("--provider expects mock or http"),
+            }
+        }
+        if enable_mock && (enable_http || provider.is_some_and(|p| p.eq_ignore_ascii_case("http")))
+            || enable_http && provider.is_some_and(|p| p.eq_ignore_ascii_case("mock"))
+        {
+            bail!("select only one AI provider");
+        }
+        if enable_http || enable_mock {
+            engine.set_ai_provider(if enable_http { stkcraft_engine::AiProvider::Http } else { stkcraft_engine::AiProvider::Mock });
+            engine.set_ai_enabled(true);
+        }
+        if let Some(endpoint) = endpoint {
+            engine.ai_config_mut().endpoint = endpoint.to_string();
+        }
+        if ask.is_some() && !enable_http && !enable_mock {
+            bail!("AI is disabled");
+        }
+        if enable_http && ask.is_some() && engine.execute("ai.status", &Value::Null)?.get("keyAvailable") != Some(&Value::Bool(true)) {
+            bail!("API key is missing (set DEEPSEEK_API_KEY)");
+        }
+        if let Some(path) = standards {
+            let mut params = serde_json::json!({"path":path.to_str().context("expected a UTF-8 standards path")?});
+            if !send.is_empty() {
+                params["redistributableSha256"] = serde_json::json!(send);
+            }
+            engine.execute("standards.mount", &params).context("cannot mount standards library")?;
+        }
+        if let Some(question) = ask {
+            let mut params = serde_json::json!({"question":question,"consent":consent});
+            if !send.is_empty() {
+                engine.ai_config_mut().send_standards_text = true;
+                params["standardsSha256"] = serde_json::json!(send);
+            }
+            let answer = engine.execute("ai.ask", &params).context("cannot ask the AI")?;
+            println!("{answer}");
+        } else {
+            let result = engine.execute("ai.status", &Value::Null).context("cannot read the AI status")?;
+            println!("{result}");
+        }
+        Ok(())
+    })();
+    stkcraft_trace::function_result("cli::run_ai", || {
+        serde_json::json!({
+            "input":{"question":ask.is_some(),"status":status,"library":standards.is_some(),"consent":consent,"http":enable_http,"sources":send.len()},
+            "output":{"success":result.is_ok()},"error":result.is_err().then_some("ai_request")
+        })
+    });
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -898,41 +1059,38 @@ fn run_knowledge(
     }
     Ok(())
 }
-fn mcp() -> Result<()> {
-    eprintln!("stkcraft-cli mcp: stdio JSON-RPC 2.0, {} tools", MCP_TOOLS.len());
-    let stdin = std::io::stdin();
-    let mut reader = BufReader::new(stdin.lock());
-    let stdout = std::io::stdout();
-    let mut writer = stdout.lock();
-    let mut engine = configured_engine();
-    while let Some(bytes) = read_mcp_message(&mut reader)? {
-        if bytes == b"__MCP_OVERSIZED__" {
-            let response = mcp_error(Value::Null, -32600, format!("request exceeds {MAX_MCP_MESSAGE_BYTES} bytes"));
-            writeln!(writer, "{}", serde_json::to_string(&response).context("cannot encode a JSON-RPC response")?)
-                .context("cannot write to stdout")?;
-            writer.flush().context("cannot flush stdout")?;
-            continue;
+
+fn mcp(mut engine: Engine, project: Option<&Path>, eop_file: Option<&Path>, read_only: bool) -> Result<()> {
+    use stkcraft_mcp::{Access, serve};
+
+    let _scope = engine.debug_trace_scope();
+    let mut served = 0usize;
+    let mut failure = "transport";
+    let mut loaded = false;
+    let result: Result<()> = (|| {
+        if let Some(path) = project {
+            open_project(&mut engine, path, eop_file).map_err(|(class, e)| {
+                failure = class;
+                e
+            })?;
+            loaded = true;
+        } else if eop_file.is_some() {
+            failure = "daily_eop";
+            bail!("daily EOP requires a project");
         }
-        if bytes.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-        let line = match String::from_utf8(bytes) {
-            Ok(line) => line,
-            Err(_) => {
-                let response = mcp_error(Value::Null, -32700, "parse error: request is not UTF-8".to_string());
-                writeln!(writer, "{}", serde_json::to_string(&response).context("cannot encode a JSON-RPC response")?)
-                    .context("cannot write to stdout")?;
-                writer.flush().context("cannot flush stdout")?;
-                continue;
-            }
-        };
-        if let Some(response) = mcp_handle(&line, &mut engine) {
-            writeln!(writer, "{}", serde_json::to_string(&response).context("cannot encode a JSON-RPC response")?)
-                .context("cannot write to stdout")?;
-            writer.flush().context("cannot flush stdout")?;
-        }
-    }
-    Ok(())
+        let access = if read_only { Access::ReadOnly } else { Access::ReadWrite };
+        eprintln!("stkcraft-cli mcp: stdio JSON-RPC 2.0");
+        served = serve(&mut engine, access, std::io::stdin().lock(), std::io::stdout().lock()).context("MCP transport failed")?;
+        Ok(())
+    })();
+    stkcraft_trace::function_result("cli::mcp", || {
+        serde_json::json!({
+            "input":{"has_project":project.is_some(),"has_daily_file":eop_file.is_some(),"read_only":read_only,"kernels":engine.kernel_generation()},
+            "output":{"project_loaded":loaded,"daily_bound":loaded && eop_file.is_some(),"responses":served},
+            "error":result.is_err().then_some(failure)
+        })
+    });
+    result
 }
 
 fn configured_engine() -> Engine {
@@ -969,38 +1127,6 @@ mod tests {
         sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
     }
 
-    /// The tool list and tool calls trace counts and outcome classes, never tool names or arguments.
-    #[test]
-    fn mcp_tool_list_and_calls_trace_counts_and_outcomes() {
-        let mut engine = Engine::new();
-        let sink = Arc::new(Capture::default());
-        let guard = stkcraft_trace::install(sink.clone());
-        let tools = mcp_tools(&engine);
-        let calls = [
-            serde_json::json!({"name": "scenario.sample", "arguments": {}}),
-            serde_json::json!({"name": "object.list", "arguments": {"bogus": "SECRET-VALUE"}}),
-            serde_json::json!({"name": "no.such.tool"}),
-            serde_json::json!("not an object"),
-        ];
-        let responses: Vec<Value> = calls.iter().map(|call| mcp_tools_call(Value::from(1), Some(call), &mut engine)).collect();
-        drop(guard);
-        assert_eq!(tools.as_array().map(Vec::len), Some(14));
-        assert!(responses[0].get("result").is_some() && responses[1].get("error").is_some());
-        let listed = records(&sink, "cli::mcp_tools");
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0]["output"], serde_json::json!({"tools": 14, "described": 14}));
-        let outcomes: Vec<String> =
-            records(&sink, "cli::mcp_tools_call").iter().map(|record| record["output"]["outcome"].as_str().unwrap().to_string()).collect();
-        assert_eq!(outcomes, ["ok", "engine_error", "unknown_tool", "invalid_request"]);
-        let traced = records(&sink, "cli::mcp_tools_call");
-        assert_eq!(traced[0]["input"]["has_arguments"], true);
-        assert_eq!(traced[2]["input"]["has_arguments"], false);
-        for record in sink.0.lock().unwrap().iter() {
-            let text = record.to_string();
-            assert!(!text.contains("SECRET-VALUE") && !text.contains("bogus") && !text.contains("no.such.tool"), "{text}");
-        }
-    }
-
     #[test]
     fn render_draws_the_requested_time_and_traces_its_outcome() {
         let dir = std::env::temp_dir().join(format!("stkcraft-cli-render-unit-{}", std::process::id()));
@@ -1012,11 +1138,11 @@ mod tests {
         let sink = Arc::new(Capture::default());
         let guard = stkcraft_trace::install(sink.clone());
         let mut first = Engine::new();
-        render(&mut first, &at_zero, 64, 64, 0.0).unwrap();
+        render(&mut first, &at_zero, 64, 64, 0.0, None, None).unwrap();
         let mut later = Engine::new();
-        render(&mut later, &at_thirty, 64, 64, 30.0).unwrap();
-        let time = render(&mut Engine::new(), &refused, 64, 64, f64::NAN).unwrap_err().to_string();
-        let size = render(&mut Engine::new(), &refused, 0, 64, 0.0).unwrap_err().to_string();
+        render(&mut later, &at_thirty, 64, 64, 30.0, None, None).unwrap();
+        let time = render(&mut Engine::new(), &refused, 64, 64, f64::NAN, None, None).unwrap_err().to_string();
+        let size = render(&mut Engine::new(), &refused, 0, 64, 0.0, None, None).unwrap_err().to_string();
         drop(guard);
         assert!((later.minutes - 30.0).abs() < f64::EPSILON, "the engine draws the requested time: {}", later.minutes);
         assert!(time.contains("minutes"), "{time}");

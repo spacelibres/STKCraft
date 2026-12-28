@@ -5,47 +5,83 @@
   "parentTypes": [],
   "properties": [
     {
-      "key": "fromObject",
+      "key": "from",
       "valueType": "string",
       "required": true,
-      "description": "Access source object path"
+      "description": "Source object name"
     },
     {
-      "key": "toObject",
+      "key": "to",
       "valueType": "string",
       "required": true,
-      "description": "Access target object path"
+      "description": "Destination object name"
     },
     {
-      "key": "startS",
-      "valueType": "time",
-      "unit": "s",
+      "key": "startMinutes",
+      "valueType": "duration",
+      "unit": "min",
       "required": false,
-      "description": "Access start time"
+      "description": "Start relative to the scenario epoch on TAI"
     },
     {
-      "key": "stopS",
-      "valueType": "time",
-      "unit": "s",
+      "key": "stopMinutes",
+      "valueType": "duration",
+      "unit": "min",
       "required": false,
-      "description": "Access stop time"
+      "description": "Stop relative to the scenario epoch on TAI"
     },
     {
-      "key": "stepS",
+      "key": "stepSeconds",
       "valueType": "duration",
       "unit": "s",
       "required": false,
-      "description": "Sampling step"
+      "description": "Event sampling step"
+    },
+    {
+      "key": "toleranceSeconds",
+      "valueType": "duration",
+      "unit": "s",
+      "required": false,
+      "description": "Refinement tolerance for detected transitions"
+    },
+    {
+      "key": "searchMode",
+      "valueType": "enum",
+      "required": false,
+      "description": "Adaptive or fixed search"
+    },
+    {
+      "key": "constraints",
+      "valueType": "array",
+      "required": false,
+      "description": "Additional geometric limits. Range is in km and positive range rate in km/s means receding"
     }
   ],
   "constraints": [
     {
       "kind": "ordered",
       "fields": [
-        "startS",
-        "stopS"
+        "startMinutes",
+        "stopMinutes"
       ],
-      "description": "Start must not be after stop"
+      "description": "Use an ordered TAI interval within valid input coverage."
+    },
+    {
+      "kind": "dependency",
+      "fields": [
+        "from",
+        "to",
+        "constraints"
+      ],
+      "description": "Both site masks and sensor fields apply. Additional elevation and pointing limits apply at the source."
+    },
+    {
+      "kind": "search",
+      "fields": [
+        "stepSeconds",
+        "toleranceSeconds"
+      ],
+      "description": "Refinement does not guarantee detection of short events between samples."
     }
   ]
 }

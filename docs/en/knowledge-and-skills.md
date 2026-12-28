@@ -311,29 +311,24 @@ are schema-validated but never executed.
 
 ## The 12 object skills
 
-V0.1.0 fixes 12 object skills. `status` reflects the true state of the skill and capability — **the existence of a
-skill does not mean the object can be created**: the object-type table in [architecture.md](architecture.md) and
-the version scope in [roadmap.md](docs-roadmap.md) are authoritative.
+The catalog covers 12 concepts. `available` means some operations are implemented. Scenario is a container and Access is a calculation. Only four types have editable instances. Never propose creating `planned` or `placeholder` objects. Their fields are design targets.
 
-| Object | skill id | Status | Key properties | Representative commands | Related formulas |
+| Type and STK reference | Skill ID | Status | Scope | Representative methods | Related formula |
 |---|---|---|---|---|---|
-| Scenario | `skill.scenario` | available | Name, central body, epoch, time range, step, unit system, sampling properties | `scenario.new`, `scenario.save`, `scenario.info` | `time.scale.tai`, `frames.precession.iau2006` |
-| Satellite | `skill.satellite` | available | Orbit representation, propagator and force model, attitude, lifetime | `object.create`, `object.set`, `propagate.compute` | `astro.sgp4.*`, `astro.twobody.kepler`, `astro.forces.*` |
-| Facility | `skill.facility` | available | WGS84 geodetic coordinates, topocentric frame, sensor mount point | `object.create`, `access.compute` | `frames.geodetic.wgs84`, `access.elevation` |
-| Target | `skill.target` | available | Geodetic coordinates or fixed point, no geometric extent | `object.create`, `access.compute` | `frames.geodetic.wgs84` |
-| AreaTarget | `skill.area-target` | available | Polygon boundary (vertex cap), height mode | `object.create`, `access.compute` | `frames.geodetic.wgs84` |
-| Sensor | `skill.sensor` | available | Field-of-view type (conic/rectangular), half angle, boresight mode, mounting attitude | `object.create`, `access.compute` | `sensor.fov.cone`, `sensor.fov.rect`, `sensor.boresight.tracking` |
-| Constellation | `skill.constellation` | planned | Satellite member set, networking rules | Target commands pending the object model | Orbit and coverage related (later) |
-| Chain | `skill.chain` | planned | Chain node order, chain type | Target commands pending the object model | `access.elevation`, `access.lineOfSight.occlusion` |
-| Access | `skill.access` | available | From/to objects, constraint set, time range, interval results, sampling properties | `access.compute`, `report.compute` | `access.elevation`, `access.interval.refine`, `access.interval.merge` |
-| Coverage | `skill.coverage` | placeholder | Area, grid, FOM definitions (a V0.2 object) | None (no commands in V0.1.0) | `coverage.multiplicity`, `coverage.percent`, `coverage.gap` |
-| Planet | `skill.planet` | available | Ephemeris body reference, display scale | `object.create` | `time.kernel.et` |
-| Star | `skill.star` | available | Right ascension/declination, magnitude, display label | `object.create` | — |
+| [Scenario](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgScenario.html) | `skill.scenario` | available | Time, body, units and rotation policy | `scenario.set` · `eop.load` · `eop.at` | `frames.cio.iers2010` |
+| [Satellite](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgSatellite.html) | `skill.satellite` | available | TLE, elements, SPK or OEM with source-specific models and coverage | `object.create.satellite` · `object.import.oem` · `satellite.set` · `object.state` | `orbit.sgp4.initl` |
+| [Facility](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgFacility.html) | `skill.facility` | available | Geodetic coordinates on owner ellipsoid, height and mask | `object.create.facility` · `facility.set` · `object.subpoint` | `frames.geodetic.wgs84` |
+| [Target](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgTarget.html) | `skill.target` | available | Fixed site, owner and mask | `object.create.target` · `target.set` · `object.state` | `frames.geodetic.wgs84` |
+| [AreaTarget](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgAreaTarget.html) | `skill.area-target` | planned | Polygon object and region geometry pending | — | — |
+| [Sensor](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgSensor.html) | `skill.sensor` | available | Parent, cone or rectangular field, fixed, tracking or nadir pointing | `object.create.sensor` · `sensor.set` · `sensor.pointing` | `sensor.pointing.nadir` |
+| [Constellation](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgConstellation.html) | `skill.constellation` | planned | Persistent membership pending | — | — |
+| [Chain](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgChain.html) | `skill.chain` | planned | Multi-hop connectivity pending | — | — |
+| [Access](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgStkAccess.html) | `skill.access` | available | Ordered endpoints, constraints, TAI minutes, step and tolerance in seconds | `access.settings` · `access.compute` · `report.preview` | `access.range.rate` |
+| [Coverage](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgCoverageDefinition.html) | `skill.coverage` | placeholder | Coverage grid and metric computation pending | — | — |
+| [Planet](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgPlanet.html) | `skill.planet` | placeholder | Central body catalog only, no editable planet instances | — | — |
+| [Star](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgStar.html) | `skill.star` | placeholder | Sky rendering only, no editable star instances | — | — |
 
-**Status semantics.** `available`: the object can be created, commands work, examples validate; `partial`: the
-object works but some properties/commands are not delivered (if it occurs in V0.1.0, labelled per reality);
-`planned`: the object model is not delivered, the skill only describes the target shape, and AI must not suggest
-creating it; `placeholder`: explicitly a placeholder (Coverage is V0.2 and V0.1.0 gives no executable example).
+Call `knowledge.skill` with `{"id":"Satellite","includeSchemas":true}`. Each `commands[].inputSchema` comes from the command registry. Check method-specific required inputs, field conditions, units and ownership. A read-only MCP session exposes a subset via `tools/list`. The table links to public Ansys interfaces for semantic comparisons. It gives no numerical accuracy or compatibility guarantee.
 
 **Parent-child constraints.** A Sensor's parents can only be Satellite or Facility; Access is a scenario-level
 computation object that does not enter the object tree; Scenario is the root with no parent. Parent constraints are

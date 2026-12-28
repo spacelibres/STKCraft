@@ -1,13 +1,16 @@
+> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-21 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+
 # User standards library (Standards Library)
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+The current library supports read-only local mounts, digest lookup and physical PDF page citations. Its in-memory index reflects the bytes at mount time. Remount after editing files. See [acceptance notes](superpowers/plans/2026-12-21-mission-foundations.md).
 
-This document defines STKCraft's **C13 user standards library**: the user puts their own standards, specifications
-and reference material into a local directory, and STKCraft read-only scans it, computes SHA-256, extracts metadata
-and text, builds a full-text index, and uses the result for version checks, report citation provenance and AI
-retrieval. It is a V0.1.0 capability (M10, 100–155 agent-hours, estimated, see [roadmap.md](docs-roadmap.md)),
-currently in design planning with no implementation code; behaviour, limits and performance here are
-**target / estimated**, not measured.
+## Implemented boundaries · 0.1.116
+
+- `standards.mount` reads text, Markdown, JSON, XML and PDFs with a text layer. See [Limits](../../crates/standards/src/model.rs). Deduplicated text is capped at 128 MiB and document-term pairs at one million. Exceeding either aggregate limit fails the mount and retains the previous index. PDF page and text checks follow extraction. Per-stream decompression memory limits and OCR remain open.
+- `standards.search` accepts a result limit of 1 to 100 and a nonempty query up to 4096 UTF-8 bytes. Results rank by summed frequency of distinct query terms, then relative path. Each document returns the earliest matching snippet within one page. Multiple terms allow partial matches.
+- `standards.get` looks up a relative path or full SHA-256 digest. Supplying both requires matching content. Only PDFs accept one-based physical pages, counting covers and blank pages. With a page specified, character count and the first 500 characters refer to that page alone. Unknown versions remain `null`. Rust clients must handle `None` from `Document::citation`.
+- The application rejects project, report, chart and screenshot writes into the current library. Existing targets matching the size and hash of indexed content are also refused, even independent copies. Workers recheck at staging and publication. Concurrent path replacement by other processes and external hard links to unindexed files still require filesystem protections.
+- Redistribution declarations apply only to this mount and default to unknown. See [single-request AI consent](ai.md). Subsequent sections retain the initial C13 design targets. Persistent indexes, complete profiles and report citations remain future work.
 
 Related documents: the built-in CCSDS library index in [ccsds-standards.md](ccsds-standards.md), CCSDS
 conformance levels and test plans in [ccsds-parity.md](ccsds-parity.md), AI/DeepSeek provider, RAG and privacy
@@ -249,4 +252,5 @@ All targets; pass conditions must be reproducible and checkable in CI or manual 
 ## Revision history
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-21 | minor | Identify the implemented read-only, page and index limits |
 | 2026-11-08 | major | Initial version: C13 user standards library design — local-first/read-only positioning, user-level and project-level scopes, six supported formats, discovery→hash→metadata→extraction→index→licence→rebuild pipeline, metadata schema, redb + in-house inverted index (Chinese/English tokenisation), verification profile, provenance, read-only AI retrieval interfaces, security limits, licence and export, relationship to the built-in CCSDS library/conformance/ai.md, V0.1.0 acceptance criteria |

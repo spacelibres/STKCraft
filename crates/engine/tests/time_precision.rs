@@ -6,6 +6,51 @@ use stkcraft_scenario::{SCENARIO_SCHEMA_VERSION, Scenario};
 use stkcraft_time::Epoch;
 
 #[test]
+fn split_lsk_preserves_time_but_never_reuses_the_other_file_identity() {
+    use sha2::{Digest, Sha256};
+    use std::{fs, io::Write};
+    let original = include_str!("support/time-fixture.tls");
+    let split = original.replace(" 37 @2017-JAN-01", ")\n\\begintext\n\\begindata\nDELTET/DELTA_AT += ( 37 @2017-JAN-01");
+    let drift = split.replace("@2017-JAN-01", "@2017-JAN-02");
+    let epoch = Epoch::from_iso_utc("2016-12-31T23:59:60.123456789Z").unwrap();
+    let digest = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
+    let mut et = None;
+    for (i, source) in [original, &split, &drift].into_iter().enumerate() {
+        let path = std::env::temp_dir().join(format!("stkcraft-lsk-replay-{}-{i}.tls", std::process::id()));
+        let mut file = fs::File::create_new(&path).unwrap();
+        file.write_all(source.as_bytes()).unwrap();
+        drop(file);
+        let mut engine = Engine::new();
+        let mut managed = Engine::new();
+        let load = |hash: String| json!({"path":path,"expectedKind":"non-spk","sha256":hash});
+        if i != 0 {
+            assert_ne!(digest(original), digest(source));
+            assert!(engine.execute("kernel.load", &load(digest(original))).is_err());
+            assert!(engine.kernel_time_model().is_err());
+        }
+        let loaded = engine.execute("kernel.load", &load(digest(source)));
+        let installed = managed.install_verified_lsk(&path, &digest(source));
+        fs::remove_file(&path).unwrap();
+        if i == 2 {
+            assert!(installed.is_err());
+            assert!(managed.kernel_time_model().is_err());
+            assert_eq!(managed.kernel_generation(), 0);
+            loaded.unwrap();
+            assert!(engine.kernel_time_model().is_err());
+            assert!(engine.spice_et(epoch).is_err());
+        } else {
+            loaded.unwrap();
+            installed.unwrap();
+            assert_eq!(managed.kernel_time_model().unwrap().sha256, digest(source));
+            assert_eq!(engine.kernel_time_model().unwrap().sha256, digest(source));
+            let actual = engine.spice_et(epoch).unwrap().to_bits();
+            assert_eq!(managed.spice_et(epoch).unwrap().to_bits(), actual);
+            assert_eq!(*et.get_or_insert(actual), actual);
+        }
+    }
+}
+
+#[test]
 fn scenario_command_and_file_preserve_nanoseconds() {
     let instant = DateTime::parse_from_rfc3339("2026-11-10T12:34:56.000000037Z").unwrap().with_timezone(&Utc);
     let mut engine = Engine::new();

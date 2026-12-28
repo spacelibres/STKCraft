@@ -10,10 +10,22 @@
   ],
   "properties": [
     {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Sensor name"
+    },
+    {
+      "key": "parent",
+      "valueType": "string",
+      "required": true,
+      "description": "Mount on a satellite or facility and inherit its state"
+    },
+    {
       "key": "fovType",
       "valueType": "enum",
-      "required": true,
-      "description": "Field of view: conic/rectangular"
+      "required": false,
+      "description": "Cone or rectangular field"
     },
     {
       "key": "halfAngleDeg",
@@ -23,10 +35,44 @@
       "description": "Cone half angle"
     },
     {
-      "key": "boresightMode",
+      "key": "halfWidthDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Rectangular half width"
+    },
+    {
+      "key": "halfHeightDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Rectangular half height"
+    },
+    {
+      "key": "boresight",
       "valueType": "enum",
       "required": false,
-      "description": "Boresight: fixed/tracking"
+      "description": "fixed, tracking, nadirEci or nadirEcf"
+    },
+    {
+      "key": "azDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Fixed pointing azimuth"
+    },
+    {
+      "key": "elDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Fixed pointing elevation"
+    },
+    {
+      "key": "target",
+      "valueType": "string",
+      "required": false,
+      "description": "Tracked object distinct from the mount"
     }
   ],
   "commands": [
@@ -69,6 +115,88 @@
       ]
     },
     {
+      "id": "propagate.track",
+      "label": "Propagate Track",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.state",
+      "label": "Object State",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.info",
+      "label": "Object Info",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.visible",
+      "label": "Set Object Visibility",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "sensor.pointing",
+      "label": "Sensor Pointing Axes",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "sensor.set",
+      "label": "Set Sensor FOV",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.subpoint",
+      "label": "Object Subpoint",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "access.compute",
+      "label": "Compute Access",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "from",
+        "to"
+      ]
+    },
+    {
+      "id": "report.preview",
+      "label": "Preview Report",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "kind"
+      ]
+    },
+    {
       "id": "report.generate",
       "label": "Generate Report",
       "readOnly": false,
@@ -91,18 +219,69 @@
   ],
   "constraints": [
     {
-      "kind": "oneOf",
+      "kind": "dependency",
       "fields": [
+        "fovType",
         "halfAngleDeg",
-        "rectangularFov"
+        "halfWidthDeg",
+        "halfHeightDeg"
       ],
-      "description": "FOV parameters depend on fovType"
+      "description": "Supply the cone angle or both rectangular half angles for the chosen field."
+    },
+    {
+      "kind": "dependency",
+      "fields": [
+        "boresight",
+        "parent",
+        "target"
+      ],
+      "description": "Fixed uses azimuth and elevation. Tracking needs a target. Geocentric nadir needs an Earth satellite and transverse ICRF or ECEF velocity."
     }
   ],
   "formulas": [
     {
+      "id": "frames.geodetic.wgs84",
+      "role": "Earth facility mount to ITRF"
+    },
+    {
+      "id": "frames.geodetic.spheroid",
+      "role": "Site or mount in owner-fixed axes using the supplied radii"
+    },
+    {
+      "id": "frames.geodetic.inverse",
+      "role": "Earth mount kinematics and LLA"
+    },
+    {
+      "id": "frames.geodetic.motion",
+      "role": "Earth mount kinematics and LLA"
+    },
+    {
       "id": "sensor.fov.conic",
       "role": "sensor"
+    },
+    {
+      "id": "sensor.fov.rectangular",
+      "role": "sensor"
+    },
+    {
+      "id": "sensor.pointing.nadir",
+      "role": "sensor"
+    },
+    {
+      "id": "access.visibility.lineOfSight",
+      "role": "access"
+    },
+    {
+      "id": "access.range.rate",
+      "role": "access"
+    },
+    {
+      "id": "access.aer.localHorizontal",
+      "role": "access"
+    },
+    {
+      "id": "access.aer.localRates",
+      "role": "access"
     }
   ],
   "docs": [
@@ -115,5 +294,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "06c80efcf8f4"
+  "contentHash": "9f9ba10e2852"
 }

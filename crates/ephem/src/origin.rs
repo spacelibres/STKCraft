@@ -5,9 +5,9 @@ use std::fmt;
 use stkcraft_math::Vec3;
 use stkcraft_time::{Epoch, TimeSpan};
 
-use crate::bodies::{BodyError, BodyFrame, BodyId, BodyState, body_rotation_rate_rad_s, quat_from_rotation};
+use crate::bodies::{BodyError, BodyId, BodyState};
 
-pub const AU_KM: f64 = 149_597_870.7;
+pub use crate::AU_KM;
 
 /// Global coordinate origin. SSB is deliberately not implemented; it is never replaced by
 /// a fabricated Earth/Sun offset.
@@ -61,39 +61,28 @@ pub(crate) fn origin_position(body: BodyId, origin: Origin, time: Epoch) -> Resu
 /// TAI timeline; attitude is the public IAU body-fixed orientation. Unsupported origins/bodies
 /// return an explicit error.
 pub fn body_state(body: BodyId, origin: Origin, time: Epoch) -> Result<BodyState, BodyError> {
-    let result = body_state_untraced(body, origin, time);
+    let result = (|| {
+        let half = TimeSpan::from_nanoseconds(500_000_000);
+        let before = origin_position(body, origin, time.checked_sub(half).map_err(|_| BodyError::OutOfRange)?)?;
+        let after = origin_position(body, origin, time.checked_add(half).map_err(|_| BodyError::OutOfRange)?)?;
+        let position = origin_position(body, origin, time)?;
+        // The two samples are exactly 1 s apart on TAI.
+        let velocity = after - before;
+        BodyState::from_translation(body, origin, time, position, velocity)
+    })();
     stkcraft_trace::function_result("ephem::body_state", || {
         stkcraft_trace::json!({
             "input": {"body": body.naif_id(), "origin": origin.name(), "epoch_tai": time.parts().ok(), "time_scale": "TAI"},
             "output": {
                 "position_icrf_km": result.as_ref().ok().map(|s| [s.position_icrf_km.x, s.position_icrf_km.y, s.position_icrf_km.z]),
                 "velocity_icrf_km_s": result.as_ref().ok().map(|s| [s.velocity_icrf_km_s.x, s.velocity_icrf_km_s.y, s.velocity_icrf_km_s.z]),
+            "icrf_to_body_wxyz": result.as_ref().ok().map(|s| {let q=s.attitude_icrf_to_body;[q.w,q.x,q.y,q.z]}),
                 "source": "analytic",
             },
             "error": result.as_ref().err().map(ToString::to_string),
         })
     });
     result
-}
-
-fn body_state_untraced(body: BodyId, origin: Origin, time: Epoch) -> Result<BodyState, BodyError> {
-    let half = TimeSpan::from_nanoseconds(500_000_000);
-    let before = origin_position(body, origin, time.checked_sub(half).map_err(|_| BodyError::OutOfRange)?)?;
-    let after = origin_position(body, origin, time.checked_add(half).map_err(|_| BodyError::OutOfRange)?)?;
-    let position = origin_position(body, origin, time)?;
-    // The two samples are exactly 1 s apart on TAI.
-    let velocity = after - before;
-    let attitude = BodyFrame::body_fixed(body).rotation_from_icrf(time)?;
-    let rate = body_rotation_rate_rad_s(body)?;
-    Ok(BodyState {
-        body,
-        origin,
-        position_icrf_km: position,
-        velocity_icrf_km_s: velocity,
-        attitude_icrf_to_body: quat_from_rotation(attitude),
-        angular_velocity_body_rad_s: Vec3::new(0.0, 0.0, rate),
-        parent_chain: body.chain(),
-    })
 }
 
 #[cfg(test)]
@@ -142,6 +131,32 @@ mod tests {
         }
         fn record_debug(&self, _event: &'static str, fields: Value) {
             self.0.lock().unwrap().push(fields);
+        }
+    }
+
+    #[test]
+    fn translation_traces_attitude_and_rejects_missing_pole() {
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let make = |body| BodyState::from_translation(body, Origin::Geocentric, t(), Vec3::ZERO, Vec3::ZERO);
+        let state = make(BodyId::Earth).unwrap();
+        assert!(matches!(make(BodyId::Phobos), Err(BodyError::Unsupported(_))));
+        drop(guard);
+        let rows = sink.0.lock().unwrap();
+        for (function, key) in [
+            ("ephem::BodyState::from_translation", "icrf_to_body_wxyz"),
+            ("ephem::BodyFrame::quaternion_from_icrf", "wxyz"),
+            ("ephem::BodyFrame::rotation_from_icrf", "matrix"),
+            ("ephem::body_fixed_rotation", "rotation_icrf_to_body_fixed"),
+        ] {
+            let traces: Vec<_> = rows.iter().filter(|row| row["function"] == function).collect();
+            assert_eq!(traces.len(), 2, "{function}");
+            assert_eq!(traces[0]["input"]["time_scale"], "TAI");
+            if key.ends_with("wxyz") {
+                assert_eq!(traces[0]["output"][key][0].as_f64(), Some(state.attitude_icrf_to_body.w));
+            }
+            assert!(traces[1]["output"][key].is_null());
+            assert!(traces[1]["error"].is_string());
         }
     }
 

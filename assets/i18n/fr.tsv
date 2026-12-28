@@ -76,6 +76,13 @@
 	Radius	Rayon
 	Propagator	Propagateur
 	HPOP: not configured	HPOP : non configuré
+	Gravity degree	Degré du champ de gravité
+	Atmospheric drag	Traînée atmosphérique
+	Solar radiation pressure	Pression de radiation solaire
+	Third-body gravity	Gravité des corps tiers
+	Enabled	Activé
+	Disabled	Désactivé
+	Integrator	Intégrateur
 	Selected	Sélectionné
 	Visible	Visible
 	Hidden	Masqué
@@ -90,7 +97,7 @@
 	Display frame	Référentiel d'affichage
 	Time format	Format de l'heure
 	Policy	Politique
-	Drag to orbit · right-drag to pan · scroll to zoom	Glisser pour tourner · glisser à droite pour déplacer · molette pour zoomer
+	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset	Glisser à gauche pour tourner · bouton central pour déplacer · bouton droit ou molette pour zoomer · Début pour réinitialiser
 	Galaxy	Galaxie
 	Solar System	Système solaire
 	Star	Étoile
@@ -323,3 +330,248 @@
 	Analytic ephemeris, accuracy unverified	Éphémérides analytiques, précision non vérifiée
 	Additional analytic bodies	Autres corps analytiques
 	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP : zéro par défaut (UT1-UTC = 0, sans mouvement du pôle ; précision non vérifiée) ; à définir avec eop.set
+	Step	Pas
+	Tolerance	Tolérance
+	Pointing	Pointage
+	Access changed. Recompute.	Recalculez l’accès.
+	Go to midpoint	Aller au milieu de l’intervalle
+	Use computed windows	Utiliser les intervalles calculés
+	Apply sampling	Appliquer l’échantillonnage
+	A coarse step can miss short windows. Tolerance only refines detected boundaries.	Un pas trop grand peut manquer des fenêtres courtes. La tolérance affine uniquement les limites détectées.
+	OEM imported	OEM importé
+	OEM import failed	Échec de l’importation OEM
+	Segments without interpolation support exact samples only.	Sans interpolation, seuls les instants échantillonnés sont disponibles dans le segment.
+	State evaluations	Évaluations de l’état
+	Cancel analysis	Annuler l’analyse
+	Cancellation requested	Annulation demandée
+	Analysis cancelled	Analyse annulée
+	Inputs changed. Run again.	Entrées modifiées. Relancez l’analyse.
+	Waiting for kernels	En attente des noyaux
+	Timeline	Chronologie
+	End	Fin
+	Go to start	Aller au début
+	Go to end	Aller à la fin
+	No access intervals	Aucun intervalle d’accès
+	Boundary cause unavailable	Cause de la limite indisponible
+	Window bounds	Bornes de la fenêtre
+	Filter intervals	Filtrer les intervalles
+	Apply interval filter	Appliquer le filtre d’intervalles
+	Clear interval filter	Effacer le filtre d’intervalles
+	First N intervals	N premiers intervalles
+	Last N intervals	N derniers intervalles
+	Keep gaps ≥ threshold	Conserver les écarts ≥ seuil
+	Keep gaps ≤ threshold	Conserver les écarts ≤ seuil
+	Group across other gaps. Leave blank to disable grouping.	Regrouper au-delà des autres écarts. Laisser vide pour désactiver.
+	Invalid gap in seconds	Écart en secondes non valide
+	Interval groups	Groupes d’intervalles
+	Selected duration	Durée sélectionnée
+	Gaps within groups	Écarts dans les groupes
+	Go to first member	Aller au premier intervalle du groupe
+	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.	Après le filtre de durée, garder 1 à 20001 intervalles par piste. Laisser N vide pour tout garder.
+	Enter a count from 1 to 20001	Saisir un entier de 1 à 20001
+	Minimum duration	Durée minimale
+	Maximum duration	Durée maximale
+	Inclusive limits in TAI seconds	Bornes incluses en secondes TAI
+	Invalid duration range	Plage de durée incorrecte
+	No duration match	Aucune durée correspondante
+	CSV includes all intervals	Le CSV contient tous les intervalles
+	Window sources	Sources de la fenêtre
+	Within window	Changement interne
+	Track count	Pistes
+	Detected windows only. Combined timing accuracy is unverified.	Fenêtres détectées uniquement. Précision temporelle combinée non vérifiée.
+	Search radius	Rayon de recherche
+	Estimate	Estimation
+	Bracket width	Largeur de l’intervalle
+	Crossing	Franchissement
+	Clipped	Tronqué
+	Fixed limit	Limite fixe
+	TAI offsets from scenario epoch · ns	TAI depuis l’époque du scénario · ns
+	Both limits are fixed. Actual crossing times are unknown.	Les deux limites sont fixes. Les instants réels de franchissement sont inconnus.
+	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.	Les bornes supposent des franchissements dans les intervalles de recherche. Événements manqués et précision physique non vérifiés.
+	Start of analysis	Début de l’analyse
+	End of analysis	Fin de l’analyse
+	Rejected at boundary	Non satisfait à la limite
+	Source elevation mask	Masque d’élévation au départ
+	Destination elevation mask	Masque d’élévation à l’arrivée
+	Source field of view	Champ de vision au départ
+	Destination field of view	Champ de vision à l’arrivée
+	Degenerate geometry	Géométrie dégénérée
+	Time outside scenario	Heure hors scénario
+	Drag to change time	Glisser pour régler l’heure
+	No time span	Aucune durée
+	Computing access	Calcul de l’accès
+	Pin track	Épingler la piste
+	Unpin track	Détacher la piste
+	Move track up	Monter la piste
+	Move track down	Descendre la piste
+	Toggle track	Afficher ou masquer la piste
+	Solo track	Piste en solo
+	End solo	Quitter le solo
+	Show all tracks	Afficher toutes les pistes
+	Hidden by solo	Masquée en mode solo
+	Track height	Hauteur de piste
+	Fit timeline	Tout afficher
+	Pinned track	Piste épinglée
+	Current result	Résultat actuel
+	Pan timeline	Déplacer la chronologie
+	All stations	Toutes les stations
+	Track limit reached	Limite de pistes atteinte
+	Select a satellite and add stations	Sélectionnez un satellite et ajoutez des stations
+	Compute and pin each station for the selected satellite	Calculer et épingler chaque station pour le satellite sélectionné
+	Views	Vues
+	Saved views	Vues enregistrées
+	View name	Nom de la vue
+	Save view	Enregistrer la vue
+	Update view	Mettre à jour la vue
+	Delete view	Supprimer la vue
+	Recompute view	Recalculer la vue
+	View recomputed	Vue recalculée
+	Pin a track to save a view	Épinglez une piste pour enregistrer la vue
+	Save the project to keep changes	Enregistrez le projet pour conserver les modifications
+	Select source	Sélectionner le départ
+	Select destination	Sélectionner l’arrivée
+	Next track	Piste suivante
+	Previous page	Page précédente
+	Next page	Page suivante
+	Previous track	Piste précédente
+	No matching track	Aucune piste correspondante
+	Choose a track	Choisir une piste
+	Selected object	Objet sélectionné
+	Focus interval	Agrandir l’intervalle
+	Play backward	Lecture arrière
+	Pause playback	Suspendre la lecture
+	Play forward	Lecture avant
+	Step backward	Reculer d’un pas
+	Step forward	Avancer d’un pas
+	Previous boundary	Limite précédente
+	Next boundary	Limite suivante
+	Previous visible source boundary	Limite précédente des sources visibles
+	Next visible source boundary	Limite suivante des sources visibles
+	Playback step	Pas de lecture
+	Playback speed	Vitesse de lecture
+	Track boundaries	Limites de piste
+	Visible sources	Sources visibles
+	No reachable time in this direction	Aucun instant accessible dans ce sens
+	Mark in	Entrée
+	Mark out	Sortie
+	Mark interval	Marquer l’intervalle
+	Go to in	Aller à l’entrée
+	Go to out	Aller à la sortie
+	Zoom to range	Agrandir la plage
+	Loop range	Lire en boucle
+	Clear marks	Effacer les marques
+	Shift-drag the ruler to mark a range	Faire glisser sur la règle avec Maj pour marquer une plage
+	Playback range	Plage de lecture
+	Choose an interval or check the mark order	Choisir un intervalle ou vérifier l’ordre des marques
+	Recompute selected track	Recalculer la piste sélectionnée
+	Auto	Auto
+	Position	Position
+	Velocity	Vitesse
+	LLA position	Latitude, longitude et hauteur ellipsoïdale
+	LLA rates	Taux de variation LLA
+	Velocity heading	Azimut et élévation de la vitesse
+	Speed magnitudes	Vitesses totale, horizontale et du point sous-satellite
+	Geocentric subpoint	Coordonnées géocentriques du point sous-satellite
+	Geocentric · unverified	Géocentrique · non vérifié
+	Sample interval	Pas d’échantillonnage
+	Geometric AER · unverified	AER géométrique · précision non vérifiée
+	AER rates	Variations AER
+	AER summary	Bilan AER
+	Per pass: extrema and time averages	Extrema et moyennes temporelles par passage
+	Time mean	Moyenne temporelle
+	Max integration step	Pas d’intégration maximal
+	Range rate is positive when receding. Angular rates are unavailable at the vertical.	Vitesse radiale positive en éloignement. Vitesses angulaires indisponibles à la verticale.
+	Combine tracks	Combiner les pistes
+	Compare two tracks	Comparer deux pistes
+	Fixed time offset	Décalage temporel fixe
+	Next schedule source	Source suivante du planning
+	Apply time offset	Appliquer le décalage
+	Previous schedule row	Créneau précédent
+	Next schedule row	Créneau suivant
+	Original start	Début initial
+	Original end	Fin initiale
+	Scheduled start	Début prévu
+	Source	Source
+	Schedule	Planning
+	Inside period	Dans la période
+	Start clipped	Début tronqué
+	End clipped	Fin tronquée
+	Before period	Avant la période
+	After period	Après la période
+	Schedule only, no access test	Planning seul, visibilité non vérifiée
+	Signed time offset in nanoseconds	Décalage signé en nanosecondes
+	Invalid offset, previous schedule retained	Décalage invalide, planning précédent conservé
+	No source windows	Aucun intervalle source
+	Next source A	Source A suivante
+	Next source B	Source B suivante
+	Swap sources	Permuter les sources
+	Only A	A uniquement
+	Only B	B uniquement
+	Exclusive to either track	Une seule des deux pistes
+	Select two distinct tracks	Sélectionnez deux pistes distinctes
+	All intervals	Tous les intervalles
+	CSV contains the combined tracks, without A/B differences	Le CSV contient les pistes combinées sans les différences A/B
+	Any track	Au moins une piste
+	All tracks	Toutes les pistes
+	Access gaps	Sans accès
+	Concurrent	Simultanés
+	Decrease minimum objects	Réduire le nombre minimal d’objets
+	Increase minimum objects	Augmenter le nombre minimal d’objets
+	Distinct objects	Objets distincts
+	Copy concurrent CSV	Copier les intervalles simultanés en CSV
+	Pin tracks with one common endpoint	Épingler des pistes ayant une extrémité commune
+	Copy CSV	Copier CSV
+	Copy combined CSV	Copier les trois séries en CSV
+	Longest	Le plus long
+	Shortest	Le plus court
+	Focus scene	Isoler la scène
+	Restore workspace	Rétablir l’espace de travail
+	Timeline height	Hauteur de la chronologie
+	Longest gap	Interruption la plus longue
+	Shortest gap	Interruption la plus courte
+	Interval span	Étendue
+	Interior gaps	Somme des écarts
+	Complete list	Liste complète
+	Includes hidden pins	Pistes épinglées, masquées incluses
+	Pin computed tracks first	Épinglez les pistes calculées
+	No matching intervals	Aucun intervalle correspondant
+
+	EOP · Not used	EOP · Non utilisés
+	I · Bulletin A	I · Bulletin A
+	P · Predicted	P · Prévision
+	P · Blocked	P · Bloquée
+	EOP · No coverage	EOP · Hors couverture
+	EOP · Rebind file	EOP · Relier le fichier
+	EOP · Zoom in	EOP · Agrandir
+
+	Allow predicted EOP	Autoriser les prévisions EOP
+	Earth rotation	Rotation terrestre
+	CIO requires --iers-cio-dir at startup	CIO nécessite --iers-cio-dir au démarrage
+	Replace EOP file or policy	Remplacer le fichier ou la règle EOP
+
+	Cone	Cône
+	Rectangular	Rectangle
+	Half width	Demi-largeur
+	Half height	Demi-hauteur
+	Fixed boresight	Visée fixe
+	Tracking	Suivi
+	Nadir · ECI	Nadir · ECI
+	Nadir · ECF	Nadir · ECF
+	Geocentric nadir	Nadir géocentrique
+	Height along transverse ICRF velocity	Hauteur selon la vitesse transversale ICRF
+	Height along transverse ECEF velocity	Hauteur selon la vitesse transversale ECEF
+
+	Range rate	Vitesse radiale
+	Lower bound	Borne inférieure
+	Upper bound	Borne supérieure
+	Lower bound exceeds upper bound	La borne inférieure dépasse la borne supérieure
+	Negative when approaching, positive when receding	Négative en approche, positive en éloignement
+
+	Analysis period	Période d’analyse
+	Use duration instead of end time	Utiliser la durée pour fixer la fin
+	Changing the period requires recomputing tracks.	Recalculez les pistes après modification de la période.
+	Use marks for analysis	Analyser la sélection
+	Scenario changed. Reopen the editor.	Le scénario a changé. Rouvrez l’éditeur.
+	Analysis period unavailable in UTC	Période d’analyse indisponible en UTC
+
+	Check UTC dates and end after start.	Vérifiez les dates UTC. La fin doit suivre le début.

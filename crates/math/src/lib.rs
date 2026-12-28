@@ -4,7 +4,9 @@
 
 pub const DEG: f64 = std::f64::consts::PI / 180.0;
 pub const RAD: f64 = 180.0 / std::f64::consts::PI;
+/// WGS84 semi-major axis in km (NIMA TR8350.2, third edition, section 4).
 pub const WGS84_A_KM: f64 = 6378.137;
+/// WGS84 flattening, dimensionless.
 pub const WGS84_F: f64 = 1.0 / 298.257_223_563;
 pub const WGS84_MU_KM3_S2: f64 = 398_600.441_8;
 

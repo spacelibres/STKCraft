@@ -42,7 +42,7 @@
   {
     "title": "STKCraft AI 助手（AI Assistant）",
     "path": "docs/ai.md",
-    "summary": "AI 助手（C14）是 STKCraft 的可选能力：基于用户资料库、系统知识包与当前场景上下文回答工程问题、解释计算结果、给出可核验的引用，并把建议落成\"命令建议\"交给用户确认。它默认关闭、默认不外发任何内容，也绝不自动执行命令。数据来源与校验依据见 [standards-library.md](standards-library.md)，系统知识包与对象 skills 见 [knowledge"
+    "summary": "当前版本默认关闭 AI。资料库在本地独立运行。只有用户本次同意后，HTTP 服务才会收到问题。命令形态的回答仅作文本显示。见[资料库](standards-library.md)和[验收记录](superpowers/plans/2026-12-21-mission-foundations.md)。"
   },
   {
     "title": "STKCraft 架构（Architecture）",
@@ -82,7 +82,7 @@
   {
     "title": "STKCraft 命令行（CLI）",
     "path": "docs/cli.md",
-    "summary": "`stkcraft-cli` 是 STKCraft 的无头命令行：不打开窗口，直接在进程内执行与桌面应用相同的命令注册表，适合脚本、CI、批量计算与 Agent 调用。本文是 V0.1.0 设计基线，不是已实现代码；所有行为、上限与退出码都是 `target`。控制通道见 [control-protocol.md](control-protocol.md)，MCP 见 [mcp.md](mcp.m"
+    "summary": "`stkcraft-cli info --compute` 输出一个 JSON 对象，包含 `protocolVersion`、`softwareVersion`、限制和每个命令的 `effect`、`task`、`inputSchema`。这份清单面向受信任的本机 Rust 客户端，MCP 权限以会话的 `tools/list` 为准。原有 `info` 保留文本输出。`run` 依次等待各命令"
   },
   {
     "title": "贡献者记录（contributors）",
@@ -92,7 +92,7 @@
   {
     "title": "STKCraft 控制通道协议（Control Protocol）",
     "path": "docs/control-protocol.md",
-    "summary": "本文定义 STKCraft 桌面应用与无头会话的**本地控制通道**：通过 TCP 上的 JSON 行（JSON-lines）调用同一张命令注册表，用于 Agent、脚本与外部工具驱动应用。本文是 V0.1.0 的设计基线，不是已实现代码；所有行为、上限与错误码都是 `target`。整体架构见 [architecture.md](architecture.md)，命令行见 [cli.md](cl"
+    "summary": "本文定义 STKCraft 桌面应用与无头会话的**本地控制通道**：通过 TCP 上的 JSON 行（JSON-lines）调用同一张命令注册表，用于 Agent、脚本与外部工具驱动应用。本文以 V0.1.0 的设计为基线。除明确标注为现有行为的段落外，上限和错误码均为目标。整体架构见 [architecture.md](architecture.md)，命令行见 [cli.md](cli.md"
   },
   {
     "title": "Coordinate systems",
@@ -132,7 +132,7 @@
   {
     "title": "README.md",
     "path": "docs/en/README.md",
-    "summary": "- **We target the workflow, not a screenshot.** The baseline is **Ansys STK 13.1.0 (2026 R1 baseline)**. STK's value"
+    "summary": "**3D scene and layered timeline** · The scene interval, Earth orientation data and station passes share one time axis. The red playhead marks the current instant. Close the floating timeline to see th"
   },
   {
     "title": "STKCraft roadmap",
@@ -187,7 +187,7 @@
   {
     "title": "STKCraft AI assistant (AI Assistant)",
     "path": "docs/en/ai.md",
-    "summary": "The AI assistant (C14) is an optional STKCraft capability: it answers engineering questions from the user standards"
+    "summary": "AI starts disabled. The local library works independently. An HTTP question requires consent for that submission. Command-shaped replies remain plain text. See [library](standards-library.md) and [acc"
   },
   {
     "title": "STKCraft architecture (Architecture)",
@@ -227,7 +227,7 @@
   {
     "title": "STKCraft command line (CLI)",
     "path": "docs/en/cli.md",
-    "summary": "`stkcraft-cli` is STKCraft's headless command line: it opens no window and executes the same command registry as the"
+    "summary": "`stkcraft-cli info --compute` emits one JSON object. Inspect `protocolVersion`, `softwareVersion`, limits and each command's `effect`, `task` and `inputSchema`. This describes a trusted local Rust cli"
   },
   {
     "title": "Contributor records (contributors)",
@@ -317,7 +317,17 @@
   {
     "title": "STKCraft MCP server",
     "path": "docs/en/mcp.md",
-    "summary": "`stkcraft-cli mcp` exposes STKCraft's command registry as an MCP (Model Context Protocol) server so an agent can"
+    "summary": "Use `stkcraft-cli mcp` to reopen a local project, recompute a multitrack timeline and preview reports. This example selects a project at startup for a read-only session."
+  },
+  {
+    "title": "STKCraft mission analysis design and acceptance criteria",
+    "path": "docs/en/mission-analysis-design.md",
+    "summary": "**Three questions drive the design.** When can a station or sensor observe the spacecraft? Which windows become invalid after an edit? Can another engineer reproduce a deliverable from the project, so"
+  },
+  {
+    "title": "STKCraft integration standard and work plan for six modules",
+    "path": "docs/en/module-assembly.md",
+    "summary": "One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md)."
   },
   {
     "title": "Multi-body visualization and standards: implementation plan",
@@ -352,7 +362,7 @@
   {
     "title": "Application runtime: compute backends, NAIF services and both frontends",
     "path": "docs/en/runtime-and-data-services.md",
-    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** Owner-approved architectural direction; the contracts and deployments below remain proposed, not implem"
+    "summary": "> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-23 · **Change:** minor · **Status:** Local and single-project HTTPS available. Rust client recovery tested on loopback. Browser recovery tes"
   },
   {
     "title": "Scientific exchange: CCSDS Blue Books and original NAIF data",
@@ -362,12 +372,17 @@
   {
     "title": "User standards library (Standards Library)",
     "path": "docs/en/standards-library.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 baseline）"
+    "summary": "The current library supports read-only local mounts, digest lookup and physical PDF page citations. Its in-memory index reflects the bytes at mount time. Remount after editing files. See [acceptance n"
   },
   {
     "title": "ArtCraft suite integration (suite-integration)",
     "path": "docs/en/suite-integration.md",
     "summary": "STKCraft is a member of the **ArtCraft / Craft App Suite**: it registers itself with the ArtCraft Launcher (catalog,"
+  },
+  {
+    "title": "Mission analysis foundations implementation plan",
+    "path": "docs/en/superpowers/plans/2026-12-21-mission-foundations.md",
+    "summary": "**Goal**　Prevent undefined pointing, mismatched dynamical owners and broken references from producing apparently valid access intervals or orbital rows."
   },
   {
     "title": "Target-app parity: STKCraft vs Ansys STK 13.1.0",
@@ -382,7 +397,7 @@
   {
     "title": "Fonts and unified format (typography-and-style)",
     "path": "docs/en/typography-and-style.md",
-    "summary": "STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from the system or `storytold/craft-fonts` as optional runtime input, font files are not committed; icons are drawn"
+    "summary": "STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from the system or `storytold/craft-fonts` as optional runtime input, font files are not committed; Rust renders sh"
   },
   {
     "title": "UI parity: STKCraft vs Ansys STK 13.1.0",
@@ -392,7 +407,7 @@
   {
     "title": "Versioning and changelog",
     "path": "docs/en/versioning-and-changelog.md",
-    "summary": "> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor · **Status:** active owner policy"
+    "summary": "> **Last reviewed:** 2026-12-28 · **Last updated:** 2026-12-28 · **Change:** minor · **Status:** active owner policy"
   },
   {
     "title": "文件格式与互操作保真度",
@@ -442,7 +457,17 @@
   {
     "title": "STKCraft MCP server",
     "path": "docs/mcp.md",
-    "summary": "`stkcraft-cli mcp` 把 STKCraft 的命令注册表暴露为 MCP（Model Context Protocol）server，让 Agent 在一次会话里建场景、传播轨道、算访问、出报告、截图核对。本文是 V0.1.0 设计基线，不是已实现代码；行为、schema 与上限都是 `target`。控制通道见 [control-protocol.md](control-proto"
+    "summary": "使用 `stkcraft-cli mcp` 在本地重开工程、重算多轨时间轴和预览报告。只读会话示例采用启动时指定的工程。"
+  },
+  {
+    "title": "STKCraft 任务分析系统设计与对标验收",
+    "path": "docs/mission-analysis-design.md",
+    "summary": "**用户应能回答三个问题。** 卫星何时满足地面站或传感器的观测条件？改变一个条件后，哪些窗口失效？另一位工程师能否从项目、数据源和计算设置重现交付物？先让这三个答案在界面、报告和自动化入口一致，再把同一套计算用于星座和规划。按[全局规划](project-plan.md)的 P1 到 P4 顺序交付。"
+  },
+  {
+    "title": "STKCraft 六模块总装标准与工程量计划",
+    "path": "docs/module-assembly.md",
+    "summary": "时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)"
   },
   {
     "title": "多天体视图与标准：实施计划",
@@ -617,7 +642,7 @@
   {
     "title": "主程序：计算后台、NAIF 数据服务与双端前端",
     "path": "docs/runtime-and-data-services.md",
-    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** 用户确认架构方向；以下接口与部署合同为 proposed，尚未实现或验收。英文镜像为待人工审校草稿。"
+    "summary": "> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-23 · **Change:** minor · **Status:** 本机计算与单工程 HTTPS 可用。Rust 客户端已验证回环恢复，浏览器已验证离线重放。英文镜像待审。"
   },
   {
     "title": "科学数据交换：CCSDS 蓝皮书与 NAIF 原件",
@@ -627,7 +652,7 @@
   {
     "title": "用户资料库（Standards Library）",
     "path": "docs/standards-library.md",
-    "summary": "> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
+    "summary": "当前资料库支持本地只读挂载、摘要检索和 PDF 物理页引用。索引在内存中，来源以挂载时的内容为准。文件改变后应重新挂载。见[验收记录](superpowers/plans/2026-12-21-mission-foundations.md)。"
   },
   {
     "title": "ArtCraft 套件集成（suite-integration）",
@@ -685,6 +710,11 @@
     "summary": "> **For agentic workers:** Use executing-plans to implement these tasks in order. The owner approved foundation unification before feature expansion on 2026-11-09."
   },
   {
+    "title": "任务分析基础实施计划",
+    "path": "docs/superpowers/plans/2026-12-21-mission-foundations.md",
+    "summary": "**目标**　从可验证的对象引用和动力学属主开始，阻止无定义的指向、错误属主或断开的引用生成看似有效的可见窗口和轨道表。"
+  },
+  {
     "title": "Target-app parity: STKCraft vs Ansys STK 13.1.0",
     "path": "docs/target-app-parity.md",
     "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）"
@@ -697,7 +727,7 @@
   {
     "title": "字体与统一格式（typography-and-style）",
     "path": "docs/typography-and-style.md",
-    "summary": "STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自系统或 `storytold/craft-fonts` 的可选运行时输入，字体文件不入库；图标由代码绘制；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字体接入与格式统一计入 M"
+    "summary": "STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自系统或 `storytold/craft-fonts` 的可选运行时输入，字体文件不入库；Rust 绘制共享的 SVG 操作图标；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字"
   },
   {
     "title": "UI parity: STKCraft vs Ansys STK 13.1.0",
@@ -707,6 +737,6 @@
   {
     "title": "版本控制与变更记录",
     "path": "docs/versioning-and-changelog.md",
-    "summary": "> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor · **Status:** active owner policy"
+    "summary": "> **Last reviewed:** 2026-12-28 · **Last updated:** 2026-12-28 · **Change:** minor · **Status:** active owner policy"
   }
 ]

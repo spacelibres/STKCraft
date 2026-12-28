@@ -11,9 +11,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   and `BodyCatalog::by_naif_id` link the 164-row catalogue and the 32 typed bodies by NAIF id, never by
   display name. `BodyId::parent` is the one parent table used for owner chains; a test asserts it agrees
   with the catalogue `parent` for every typed body.
-- A mission state (`ObjectState`) carries only the dynamical owner (`parent_body`). The scenario's display
-  central body is a view setting: `object.state` reports it as `centralBody`, while `body` and `parentBody`
-  are always the object's owner on every path (ICRF, other frames and body-fixed).
+- `ObjectState.identity` 绑定场景实例、外部来源修订、对象、位置来源、属主、原点、精确 TAI 时刻、模型输入和 EOP。`resolve_for_body` 另检查坐标系和分量有限性。安装内核或改变 OEM 可用性后，旧样本失效。此校验能识别错配和失效。自定义求值器仍须对提供的数值负责。
+- `body` 和 `parentBody` 指动力学属主，`centralBody` 仅为显示中心。即使视图以地球为中心，火星固连状态仍相对于火星。
+- 地心 TLE 状态直接使用 SGP4、二体和 HPOP 给出的 TEME 速度。`frames::transform_state` 计算 Rv + (dR/dt)r。固定 r，仅对 TAI 时刻前后各 0.5 s 的旋转做差。由 ICRF 旋转 OEM 状态时也使用该规则，覆盖端点无须外推。J2、J4 保留 1 s 位置中心差分，以计入轨道面和角速率变化。见[数值核对范围](superpowers/plans/2026-12-21-mission-foundations.md)。
 - 显示中心天体可以是 32 个类型化天体中的任意一个（`scenario::CentralBody` 与 `BodyId` 一一对应，项目文件中用目录 id，
   如 `titan`）；`body.set` 与 `scenario.set centralBody` 拒绝其他名称且不改场景。它只决定视图，不改变任何任务状态的属主。
 - `object.state` 与其他入口一样拒绝 SPK 卫星及其上的传感器（所有坐标系，原因为任务状态服务的同一文本），对所有对象只接受
@@ -92,8 +92,7 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   与内核宿主上的地面对象仍被明确拒绝。
 - `object.state` 的 body-fixed 结果经任务状态服务（`MissionSnapshot`）求得。设施、目标及其上的传感器直接由存储的经纬高
   一次换算（地球用 WGS84，其他天体用参考椭球），速度为零，与宿主惯性状态的来源无关；没有自转模型的天体（如 Titan、
-  Phobos）明确拒绝。卫星及其上的传感器取 ICRF 任务状态（同一已校验 GM 与同样的拒绝规则），减去构成它的宿主状态后
-  旋转一次：地球用场景 EOP 转到 ITRF，其他天体用 IAU 自转模型；速度为 1 s TAI 中心差分。SPK 卫星及其上的传感器
+  Phobos）明确拒绝。地球卫星及其传感器使用带场景 EOP 的 ITRF 状态，沿用同一模型与 GM 校验。其他天体上的运动对象扣除宿主后按 IAU 模型旋转，以 1 s TAI 中心差分求速度。SPK 卫星及其上的传感器
   以与 ICRF 相同的原因被拒绝。
 - `object.subpoint` 的卫星结果由 body-fixed 任务状态换算为 WGS84 大地坐标（同一 GM 快照与拒绝规则），只对地球属主的卫星
   提供；设施与目标返回存储的经纬高。结果标明属主天体（`body`）与基准（`datum`：地球为 WGS84，其他天体为参考椭球）。
@@ -232,7 +231,7 @@ FramePath::new(Origin::Heliocentric).with_frame(BodyFrame::body_fixed(BodyId::Mo
   this core does not pretend that approximate IAU rotation is a CK attitude.
 - **No frame translation.** `BodyFrame` rotates orientation only. Use `BodyState` positions for
   origin translation; there is no automatic body-centre translation in `FramePath`.
-- **Velocities are finite differences** (1 s central difference), not analytic derivatives.
+- 解析天体星历的速度采用 1 s 位置中心差分。场景对象的速度依上文模型分别处理。
 
 ## J2000 and ICRF frame bias
 
@@ -253,6 +252,10 @@ R_i(a) = rot_i(-a)。frames 中所有公开公式都经 `frame_rot_x/y/z` 书写
 与极移矩阵直接用了主动函数，因此全部按反方向施加：ICRF 与 MOD/TOD/ITRF 之间相差约两倍岁差角（2026 年约 0.67°）。
 现在帧偏差与 IERS 公布的 rb 矩阵相差小于 1e-14；帧偏差加岁差与 ERFA pmat06 测试矩阵相差小于 5e-8；章动与其闭式
 结果一致；极移使天球中间极（CIP）在 ITRS 中位于 (xp, −yp, 1)。
+
+**SPK 输入轴。** 依据 [NAIF 参考系约定](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/frames.html#ICRF%20vs%20J2000)，DE440s、SAT441、JUP365 和 MAR099 的框架 1 数据已沿 ICRF 定向。读取器仅在文件通过 SHA-256 校验并与[清单](../assets/naif/kernels.tsv)中的对应摘要一致时采用此规则。文件改名不影响轴选择。参见 [DE440 实测](superpowers/plans/2026-12-21-mission-foundations.md)。
+
+清单外的 SPK、`Spk::parse` 和 `Spk::from_path` 保留平 J2000 假设，使用前须与供应方核实。若已知原始文件沿 ICRF 定向，Rust 调用方可对未校验文件使用 `Spk::from_path_with_frame1_axes(path, Frame::Icrf)`。该接口不校验文件身份。引擎命令仍须校验 SPK。显式 J2000 和 EME2000 转换保持不变。
 
 ## SPK type 9 与 13
 
@@ -301,42 +304,28 @@ R_i(a) = rot_i(-a)。frames 中所有公开公式都经 `frame_rot_x/y/z` 书写
 - EME2000 与 J2000 用 `stkcraft-frames` 的常值帧偏差旋转位置与速度。
 - TEME、TOD、MOD、ITRF 等需要速度传递的坐标系暂时拒绝（`unsupported_frame`）。
 
-**插值**
+**插值与有效时间**
 
-必须同时给出 INTERPOLATION 与 INTERPOLATION_DEGREE，程序不使用默认方法。
+依据 [CCSDS 502.0-B-3 §5](https://ccsds.org/Pubs/502x0b3e1.pdf)，每段独立处理。历元严格递增并落在 START_TIME 和 STOP_TIME 内。USEABLE 起止时间缺省为首末样本。可用区间须落在样本范围内，相邻段最多共享端点，共享时刻取后一段。插值窗口可用本段可用区间外的支持点。禁止跨段和外推。
 
-| 方法 | 阶数要求 | 使用的数据行 | 做法 |
-|---|---|---|---|
-| LAGRANGE | d ≥ 1 | d+1 条，最多 64 点 | 六个分量各自插值 |
-| HERMITE | d ≥ 2 | ⌊(d+2)/2⌋ 条，最多 32 个节点 | 用位置和速度拟合，速度取多项式的导数 |
-| LINEAR | d = 1 | 2 条 | — |
+| 段内声明或显式选择 | 阶数 d | 计算方式 |
+|---|---|---|
+| 均缺省 | 无 | 仅返回精确 TAI 节点，可用区间至少含一个节点 |
+| LINEAR | 1 | 两行，六个分量分别线性插值 |
+| LAGRANGE | 1 至 63 | d + 1 行，六个分量分别求值 |
+| HERMITE | 3 至 63 的奇数 | (d + 1) / 2 行，用位置及速度拟合，速度取多项式导数 |
 
-- 每段的数据行数不得少于所需点数。
-- 窗口选择与 SPK type 9/13 相同，使用 `mathlib::num::centred_window`。
+- 先按整数 TAI 时间匹配节点，直接返回转换后的状态。非节点按与 SPK 9/13 相同的居中规则选窗，只有选中节点才转为相对请求时刻的浮点秒。节点等距时偏左。
+- `missing_interpolation` 表示缺少方法，`bad_useable` 表示可用区间无效，`outside_coverage` 和 `coverage_gap` 分别表示区间外与段间空档。只有方法或只有阶数时拒绝求值。
+- 对非节点，用 Lagrange 基函数绝对值之和估计放大，Hermite 使用基函数平方和做初筛。令 ε 为 binary64 机器精度。估计值乘以节点数和 ε 超过 √ε，或权重和偏离 1 超过 √ε 时返回 `ill_conditioned`。Hermite 另将时间取反，倒序取点并反号速度，复算后还原速度符号。任一分量相差超过 1e−7 km 或 1e−9 km/s 同样拒绝。这些是防止浮点失稳的工程检查，不能保证轨道插值误差。
+- 非地球属主的固连系速度使用相对属主的原始速度。计算 Rv + (dR/dt)r 时固定 r，在 TAI 前后各 0.5 s 仅对旋转作中心差分，避免读取覆盖区间之外的星历。
 
-**覆盖**
+**文件交换与绘图**
 
-- 段内历元必须严格递增，并落在 [START_TIME, STOP_TIME] 内。
-- 可用区间：给出 USEABLE_START/STOP_TIME 时用它；未给出时为首末两条数据行之间的范围。无论哪种，它都必须落在数据行范围内。
-- 相邻段的可用区间只能共享端点。
-- 求值只用包含请求时刻的那一段，共享端点处用后一段。
-- 段边界是不连续点，不同段的数据行从不混用。
-- 请求时刻在所有可用区间之外时返回 `outside_coverage`，不外推。
-- 请求时刻落在两段可用区间之间的空档时返回 `coverage_gap`，带后一段的段号与空档两端；段间不插值。
-- 落在可用区间之外、但在数据行范围内的行仍可进入插值窗口。
+`formats::ccsds` 提供 `parse_oem`、`write_oem`、`parse_oem_xml`、`write_oem_xml`。支持 KVN 和无命名空间的单个 OEM 或只含一个 OEM 的 NDM/XML 子集，适用版本 2.0 和 3.0。XML 按 [505.0-B-3](https://ccsds.org/Pubs/505x0b3e2.pdf) 核对结构和单位，运行时不下载或执行 XSD。保留已建模字段及可选三轴加速度（km/s²），加速度不参与拟合。重写不保留注释、封装形式、排版和数字拼写。协方差、带参考历元的坐标系和未建模扩展不参与求值。原件单独保存。
 
-**解析器**
+二维星下点与三维轨道按场景和星历的交集采样，最多 2001 点，通常间隔至少 10 s。三维路径逐点减去当时的属主位置，再加当前属主位置。分段改变、无状态或缺插值模型时断线，即使显示网格没有落入空档。单节点可定位对象。OEM 星载传感器采用中心挂载，保留独立的 `objectId`。挂载卫星提供 `positionSourceId`、位置、速度、属主和插值依据。`object.state` 和轨道报告只查位置状态，不需要计算指向。连续分析核对挂载卫星的可用区段，访问计算还核对跟踪目标。即使网格全部命中有效节点，也不能跨过不支持的区间。
 
-`formats::ccsds::parse_oem` 现在：
+地球卫星的固定方位、仰角在访问与三维视图中都采用 WGS84 椭球局部 ENU 基底。−90° 正下视沿椭球法线向内，可能偏离地心方向。跟踪采用同时刻视线。尚不支持安装偏移和飞行器本体姿态。
 
-- 保留 USEABLE 时间；
-- 接受带加速度的 10 字段数据行，加速度会保存并写回，但不用于插值；
-- 把协方差块明确拒绝为 `unsupported`。
-
-**绘制**
-
-- OEM 卫星没有轨道周期。二维星下点轨迹与三维轨道路径画出它在场景时间范围内的整个可用区间（`render::oem_track_minutes`）：均匀采样，间隔至少 10 s，最多 2001 个点，首末两端都包含，不随当前时间移动。
-- 某个采样时刻没有状态（段间空隙、文件不可用）时，线在此断开；可用区间与场景时间范围不重叠时不画，并显示说明文字。
-- 三维路径与其他卫星一样，按“该时刻的状态减去该时刻的宿主位置，再加上当前宿主位置”绘制。
-
-插值只与多项式闭式结果和二体圆轨道的闭式解核对过，尚未与外部 oracle 对照，精度标为 `unverified`。
+[实测方法和结果](superpowers/plans/2026-12-21-mission-foundations.md)包括 NASA ISS 公开产品和独立 ERFA、SciPy 复算。轨道物理精度与 STK 一致性仍为 `unverified`。

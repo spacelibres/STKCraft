@@ -273,24 +273,24 @@ skills/<object>/
 
 ## 12 个对象 skills
 
-V0.1.0 固定 12 个对象技能。`status` 表示技能与能力的真实状态，**技能存在不代表对象已可创建**：以 [architecture.md](architecture.md) 的对象类型表与 [roadmap.md](roadmap.md) 的版本范围为准。
+目录覆盖 12 类概念。`available` 表示已有部分操作。场景是容器，可见性是计算，只有四类对象支持实例编辑。`planned` 与 `placeholder` 的属性为设计目标，禁止建议创建。
 
-| 对象 | skill id | 状态 | 属性要点 | 代表命令 | 相关公式 |
+| 类型与 STK 参考 | 技能 ID | 状态 | 能力边界 | 代表方法 | 公式举例 |
 |---|---|---|---|---|---|
-| Scenario | `skill.scenario` | available | 名称、中央天体、历元、时间范围、步长、单位制、采样属性 | `scenario.new`、`scenario.save`、`scenario.info` | `time.scale.tai`、`frames.precession.iau2006` |
-| Satellite | `skill.satellite` | available | 轨道表示、传播器与力模型、姿态、寿命 | `object.create`、`object.set`、`propagate.compute` | `astro.sgp4.*`、`astro.twobody.kepler`、`astro.forces.*` |
-| Facility | `skill.facility` | available | WGS84 大地坐标、站心系、传感器挂载点 | `object.create`、`access.compute` | `frames.geodetic.wgs84`、`access.elevation` |
-| Target | `skill.target` | available | 大地坐标或固定点、无几何尺寸 | `object.create`、`access.compute` | `frames.geodetic.wgs84` |
-| AreaTarget | `skill.area-target` | available | 多边形边界（顶点上限）、高度模式 | `object.create`、`access.compute` | `frames.geodetic.wgs84` |
-| Sensor | `skill.sensor` | available | 视场类型（圆锥/矩形）、半角、视轴模式、安装姿态 | `object.create`、`access.compute` | `sensor.fov.cone`、`sensor.fov.rect`、`sensor.boresight.tracking` |
-| Constellation | `skill.constellation` | planned | 卫星成员集合、组网规则 | 目标命令待对象模型落地 | 轨道与覆盖相关（后续） |
-| Chain | `skill.chain` | planned | 链路节点顺序、链路类型 | 目标命令待对象模型落地 | `access.elevation`、`access.lineOfSight.occlusion` |
-| Access | `skill.access` | available | 从/到对象、约束集、时间范围、区间结果、采样属性 | `access.compute`、`report.compute` | `access.elevation`、`access.interval.refine`、`access.interval.merge` |
-| Coverage | `skill.coverage` | placeholder | 区域、网格、FOM 定义（V0.2 对象） | 无（V0.1.0 不提供命令） | `coverage.multiplicity`、`coverage.percent`、`coverage.gap` |
-| Planet | `skill.planet` | available | 星历天体引用、显示缩放 | `object.create` | `time.kernel.et` |
-| Star | `skill.star` | available | 赤经/赤纬、星等、显示标签 | `object.create` | — |
+| [Scenario](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgScenario.html) | `skill.scenario` | available | 时间、天体、单位与旋转策略 | `scenario.set` · `eop.load` · `eop.at` | `frames.cio.iers2010` |
+| [Satellite](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgSatellite.html) | `skill.satellite` | available | TLE、根数、SPK 或 OEM，按来源选择传播器和覆盖期 | `object.create.satellite` · `object.import.oem` · `satellite.set` · `object.state` | `orbit.sgp4.initl` |
+| [Facility](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgFacility.html) | `skill.facility` | available | 属主椭球经纬度、高度与仰角限制 | `object.create.facility` · `facility.set` · `object.subpoint` | `frames.geodetic.wgs84` |
+| [Target](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgTarget.html) | `skill.target` | available | 地固点、属主与仰角限制 | `object.create.target` · `target.set` · `object.state` | `frames.geodetic.wgs84` |
+| [AreaTarget](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgAreaTarget.html) | `skill.area-target` | planned | 尚无多边形对象与区域几何计算 | — | — |
+| [Sensor](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgSensor.html) | `skill.sensor` | available | 挂载对象、圆锥或矩形视场、固定或跟踪或对地指向 | `object.create.sensor` · `sensor.set` · `sensor.pointing` | `sensor.pointing.nadir` |
+| [Constellation](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgConstellation.html) | `skill.constellation` | planned | 尚无持久化的成员集合 | — | — |
+| [Chain](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgChain.html) | `skill.chain` | planned | 尚无多跳连接求解 | — | — |
+| [Access](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgStkAccess.html) | `skill.access` | available | 有向对象对、约束、TAI 分钟区间、秒制步长与容差 | `access.settings` · `access.compute` · `report.preview` | `access.range.rate` |
+| [Coverage](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgCoverageDefinition.html) | `skill.coverage` | placeholder | 尚无覆盖网格与指标求解 | — | — |
+| [Planet](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgPlanet.html) | `skill.planet` | placeholder | 中心天体目录不提供独立行星实例编辑 | — | — |
+| [Star](https://help.agi.com/stkdevkit/Content/DocX/STKObjects~IAgStar.html) | `skill.star` | placeholder | 星空显示不提供独立恒星实例编辑 | — | — |
 
-**状态语义。** `available`：对象可创建、命令可用、示例可校验；`partial`：对象可用但部分属性/命令未交付（V0.1.0 若出现按实际标注）；`planned`：对象模型未交付，技能只描述目标形状，AI 不得建议创建；`placeholder`：明确占位（Coverage 属 V0.2，V0.1.0 不给出可执行示例）。
+调用 `knowledge.skill` 时可传 `{"id":"Satellite","includeSchemas":true}`。每个 `commands[].inputSchema` 都来自命令注册表。按方法查必填参数、条件依赖、单位和属主，再与只读 MCP 的 `tools/list` 取交集。表中链接只供对照 Ansys 公开接口语义，数值一致性尚未验证。
 
 **父子约束。** Sensor 的父对象只能是 Satellite 或 Facility；Access 是场景级计算对象，不进入对象树；Scenario 是根，没有父对象。父对象约束由 schema 定义，技能只投影，不另写规则。
 

@@ -5,12 +5,19 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use stkcraft_modules::time as provider;
+use stkcraft_trace::{function_result, json};
 use thiserror::Error;
 
 mod epoch;
+mod lsk;
 mod spice_model;
-pub use epoch::{ClockReading, ClockScale, Epoch, EpochParts, TimeSpan};
+mod ut1;
+pub use epoch::{ClockReading, ClockScale, Epoch, EpochParts, ModelUtc, TimeSpan};
+pub use lsk::LskLeap;
+pub use provider::EtEvaluation;
 pub use spice_model::SpiceTimeModel;
+pub use ut1::{DailyUt1, DailyUt1Sample, MAX_UT1_DAYS};
 
 pub const TAI_EPOCH_UNIX: i64 = 946_684_800; // 2000-01-01T00:00:00Z
 pub const TAI_EPOCH_OFFSET: i32 = 32;
@@ -29,41 +36,37 @@ pub const GPS_EPOCH_UNIX: i64 = 315_964_800;
 /// Amplitude of the leading TDB-TT periodic term (seconds).
 pub const TDB_MINUS_TT_AMPLITUDE_SECONDS: f64 = 0.001_657;
 
-/// (UTC unix timestamp at 00:00, TAI-UTC seconds) for historical leap seconds.
-const LEAPS: &[(i64, i32)] = &[
-    (63072000, 10),
-    (78796800, 11),
-    (94694400, 12),
-    (126230400, 13),
-    (157766400, 14),
-    (189302400, 15),
-    (220924800, 16),
-    (252460800, 17),
-    (283996800, 18),
-    (315532800, 19),
-    (362793600, 20),
-    (394329600, 21),
-    (425865600, 22),
-    (489024000, 23),
-    (567993600, 24),
-    (631152000, 25),
-    (662688000, 26),
-    (709948800, 27),
-    (741484800, 28),
-    (773020800, 29),
-    (820454400, 30),
-    (867715200, 31),
-    (915148800, 32),
-    (1136073600, 33),
-    (1230768000, 34),
-    (1341100800, 35),
-    (1435708800, 36),
-    (1483228800, 37),
-];
+include!(concat!(env!("OUT_DIR"), "/transitions.rs"));
 
-/// Published post-1972 transitions used by the current UTC policy.
+// The independent library owns the IERS table. The mission policy fixes its
+// applicability and origin. Never reinterpret a saved scenario on a data update.
+fn mission_lsk() -> Result<&'static provider::LeapSecondTable, TimeError> {
+    static TABLE: std::sync::OnceLock<Option<provider::LeapSecondTable>> = std::sync::OnceLock::new();
+    let result = TABLE
+        .get_or_init(|| {
+            let freeze = provider::gregorian_to_jdn(2027, 5, 20);
+            let table =
+                provider::LeapSecondTable::new(LEAP_ENTRIES.to_vec()).ok()?.with_policy(provider::LeapSecondPolicy::FrozenAfter { jdn: freeze });
+            (table.delta_at_for_jdn(freeze) == Some(FROZEN_OFFSET)
+                && table.delta_at_for_jdn(provider::gregorian_to_jdn(2000, 1, 1)) == Some(TAI_EPOCH_OFFSET)
+                && table.entries().last().is_some_and(|entry| entry.jdn <= freeze))
+            .then_some(table)
+        })
+        .as_ref()
+        .ok_or(TimeError::OutOfRange);
+    function_result("time::mission_lsk", || {
+        json!({
+            "input":{"policy":POLICY_ID,"source":"stkcraft-time/builtin","freeze_utc_unix_s":FROZEN_AFTER_UNIX},
+            "output":{"entries":result.as_ref().ok().map(|t|t.entries().len())},"error":result.is_err()
+        })
+    });
+    result
+}
+
+/// Immutable compatibility view of the provider's post-1972 transitions.
 pub fn leap_transitions() -> &'static [(i64, i32)] {
-    LEAPS
+    function_result("time::leap_transitions", || json!({"input":{"policy":POLICY_ID},"output":{"entries":UTC_TRANSITIONS.len()}}));
+    UTC_TRANSITIONS
 }
 
 #[derive(Debug, Error)]
@@ -111,19 +114,20 @@ pub fn leap_second_policy() -> (String, i64, i32) {
 
 /// TAI-UTC offset for a UTC unix timestamp, using the frozen policy after 2027-05-20.
 pub fn tai_minus_utc(unix: i64) -> Result<i32, TimeError> {
-    if unix < 63_072_000 {
-        return Err(TimeError::BeforeUtcTable);
-    }
-    if unix >= FROZEN_AFTER_UNIX {
-        return Ok(FROZEN_OFFSET);
-    }
-    let mut offset = 10;
-    for (at, value) in LEAPS {
-        if unix >= *at {
-            offset = *value;
+    let result = mission_lsk().and_then(|table| {
+        if unix < 63_072_000 {
+            return Err(TimeError::BeforeUtcTable);
         }
-    }
-    Ok(offset)
+        let utc = DateTime::from_timestamp(unix.min(FROZEN_AFTER_UNIX), 0).ok_or(TimeError::OutOfRange)?;
+        use chrono::Datelike;
+        let day = provider::gregorian_to_jdn(utc.year(), utc.month() as u8, utc.day() as u8);
+        table.delta_at_for_jdn(day).ok_or(TimeError::BeforeUtcTable)
+    });
+    function_result(
+        "time::tai_minus_utc",
+        || json!({"input":{"utc_unix_s":unix,"policy":POLICY_ID},"output":{"tai_minus_utc_s":result.as_ref().ok()},"error":result.is_err()}),
+    );
+    result
 }
 
 pub fn utc_date(year: i32, month: u32, day: u32) -> Result<DateTime<Utc>, TimeError> {
@@ -265,6 +269,24 @@ fn utc_julian_date(dt: &DateTime<Utc>) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utc_model_inputs_never_roll_over_to_a_different_coefficient_year() {
+        let at = |s| Epoch::from_iso_utc(s).unwrap().model_utc();
+        for (text, day, seconds, year) in [
+            ("2024-01-01T00:00:00Z", 1, 0., 2024.),
+            ("2024-07-02T00:00:00Z", 184, 0., 2024.5),
+            ("2025-07-02T12:00:00Z", 183, 43200., 2025.5),
+            ("2027-05-20T12:00:00Z", 140, 43200., 2027. + 139.5 / 365.),
+        ] {
+            assert_eq!(at(text).unwrap(), ModelUtc { day_of_year: day, seconds_of_day: seconds, decimal_year: Some(year) });
+        }
+        assert!(at("2016-12-31T23:59:60Z").is_err());
+        let last = at("2024-12-31T23:59:59.999999999Z").unwrap();
+        assert_eq!(last.day_of_year, 366);
+        assert!(last.seconds_of_day < 86400.);
+        assert!(last.decimal_year.is_none());
+    }
 
     fn parse(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc)

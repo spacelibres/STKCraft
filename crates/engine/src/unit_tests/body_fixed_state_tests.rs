@@ -84,11 +84,39 @@ fn surface_objects_come_from_stored_coordinates_with_zero_velocity() {
     let expected = ellipsoid_point(BodyId::Mars, 10.0, 20.0, 0.5);
     assert!((position(&mars) - expected).norm() < 1e-9, "{:?} vs {expected:?}", position(&mars));
     assert_eq!(velocity(&mars), Vec3::ZERO);
-    // The scenario route (inertial round trip) agrees to its rounding.
+    let earth_ref = &earth["stateContext"]["sources"][0]["surfaceReference"];
+    assert_eq!(earth_ref["model"], "WGS84");
+    assert_eq!(earth_ref["forwardFormula"]["id"], "frames.geodetic.wgs84");
+    assert_eq!(sensor["stateContext"]["sources"][0]["surfaceReference"], *earth_ref);
+    let mars_ref = &mars["stateContext"]["sources"][0]["surfaceReference"];
+    assert_eq!(mars_ref["model"], "referenceEllipsoid");
+    assert_eq!(mars_ref["equatorialRadiusKm"], 3396.19);
+    assert_eq!(mars_ref["polarRadiusKm"], 3376.20);
+    assert_eq!(mars_ref["longitudePositive"], "xToY");
+    let proof = stkcraft_mathlib::evidence::records().unwrap().into_iter().find(|r| r.formula_id == "frames.geodetic.spheroid").unwrap();
+    assert_eq!(mars_ref["forwardFormula"], json!({"id":proof.formula_id,"inputsSha256":proof.inputs_sha256}));
+    assert_eq!(mars_ref["algorithmStatus"], "unproved");
+    // Both public surfaces return the same position without an inertial round trip.
     for (name, value) in [("EARTH-BASE", &earth), ("MARS-BASE", &mars)] {
         let legacy = engine.require_scenario().unwrap().object_state_body_fixed(name, 7.0).unwrap();
-        assert!((position(value) - legacy.position).norm() < 1e-6, "{name}");
+        assert_eq!(position(value), legacy.position, "{name}");
+        assert_eq!(legacy.velocity, Vec3::ZERO);
     }
+}
+
+#[test]
+fn surface_model_keeps_sphere_distinct_from_ellipsoid_and_stored_subpoint() {
+    let mut engine = sample();
+    engine.execute("object.create.target", &json!({"name":"Lunar","body":"moon","lat":0.,"lon":90.,"height":0.5})).unwrap();
+    let moon = state(&mut engine, "Lunar", "bodyfixed", 0.);
+    let model = &moon["stateContext"]["sources"][0]["surfaceReference"];
+    assert_eq!(model["model"], "catalogSphere");
+    assert_eq!(model["equatorialRadiusKm"], 1737.4);
+    assert_eq!(model["polarRadiusKm"], 1737.4);
+    assert!((position(&moon) - Vec3::new(0., 1737.9, 0.)).norm() < 1e-9);
+    let stored = engine.execute("object.subpoint", &json!({"name":"Lunar"})).unwrap();
+    assert_eq!(stored["datum"], "catalog sphere");
+    assert_eq!(stored["stateContext"]["geodetic"]["formulas"], json!([]));
 }
 
 #[test]

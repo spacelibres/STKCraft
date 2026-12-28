@@ -30,14 +30,24 @@ impl StkApp {
         let gm_source = verified.class();
         let mission = verified.snapshot();
         let mut drawn = ExportDrawn::default();
-        let (outcome, status) = match self.scene_inputs_gate(engine) {
-            Ok(()) => {
-                let mut options = SceneOptions::from_inputs(self.view_scene_inputs(engine, mission.as_ref()));
-                options.selected = self.selected.clone();
-                self.export_png_outcome(engine, mission.as_ref(), options, path, (width, height), &mut drawn)
+        let (outcome, status) = if let Err(err) = engine.check_source_output(Path::new(path)) {
+            ("refused_source", format!("Export PNG: {err}"))
+        } else {
+            match self.scene_inputs_gate(engine) {
+                Ok(()) => {
+                    let options = self.view_scene_options(engine, mission.as_ref());
+                    let result = self.export_png_outcome(engine, mission.as_ref(), &options, path, (width, height), &mut drawn);
+                    // Trace the full export boundary here, including early refusals. Only the fixed
+                    // outcome class is safe to record, as the status line can include a project path.
+                    stkcraft_trace::function_result("ui::export_png_outcome", || {
+                        json!({"input":{"minutes":engine.minutes,"time_scale":"TAI","view":self.view.trace_name(),"gm_source":gm_source,
+                        "width_px":width,"height_px":height,"hidden":options.hidden_objects.len()},"output":{"outcome":result.0}})
+                    });
+                    result
+                }
+                Err("kernel_error") => ("scene_error", format!("Export PNG: {}", self.spice_error.as_deref().unwrap_or("scene inputs unavailable"))),
+                Err(_) => ("refused_stale_scene_inputs", "Export PNG: scene inputs changed; retry export".to_string()),
             }
-            Err("kernel_error") => ("scene_error", format!("Export PNG: {}", self.spice_error.as_deref().unwrap_or("scene inputs unavailable"))),
-            Err(_) => ("refused_stale_scene_inputs", "Export PNG: scene inputs changed; retry export".to_string()),
         };
         if matches!(outcome, "exported" | "render_error" | "unavailable_on_web") {
             self.frame_selected = false;
@@ -57,13 +67,6 @@ impl StkApp {
         });
         drop(trace_scope);
         self.status = status;
-    }
-
-    /// Export presentation on top of the view's scene inputs: only the map body. Every scene input,
-    /// trajectories included, already comes from `view_scene_inputs`.
-    pub(crate) fn export_options(&self, mut options: SceneOptions) -> SceneOptions {
-        options.map_body = Some(self.central_body.body_id().to_string());
-        options
     }
 
     /// The world the Orbit2d and universe exports render from the visible scenario, resolved like the
@@ -109,7 +112,7 @@ impl StkApp {
         &self,
         engine: &Engine,
         mission: Option<&MissionSnapshot<'_>>,
-        options: SceneOptions,
+        options: &SceneOptions,
         path: &str,
         (width, height): (u32, u32),
         drawn: &mut ExportDrawn,
@@ -118,23 +121,23 @@ impl StkApp {
         let Some(scenario) = &engine.scenario else {
             return ("no_scenario", "Export PNG: no scenario".to_string());
         };
-        // Export exactly what the view shows: objects the user hid are neither drawn nor gating.
-        let visible = self.visible_scenario(scenario);
-        let scenario: &Scenario = &visible;
-        if !export_elements_resolve(engine, scenario, mission) {
+        // Hidden objects do not gate the export. The mission resolver and renderer must share
+        // the very same scenario instance, including objects referenced by visible sensors.
+        if !export_elements_resolve(engine, scenario, mission, options) {
             return (
                 "refused_unverified_elements",
                 format!("{label}: {}", self.language.t("Interactive element export unavailable pending background PCK verification")),
             );
         }
-        if scenario.satellites.iter().any(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Spk(_))) {
+        if scenario.satellites.iter().any(|satellite| {
+            !options.hidden_objects.contains(&satellite.name) && matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Spk(_))
+        }) {
             return (
                 "refused_spk",
                 format!("{label}: {}", self.language.t("SPK mission object export unavailable until coordinate-scale-aware states are implemented")),
             );
         }
-        let options = self.export_options(options);
-        let world = match self.export_world(engine, mission, scenario, &options) {
+        let world = match self.export_world(engine, mission, scenario, options) {
             Ok(world) => world,
             Err(error) => return ("scene_error", format!("{label}: {error}")),
         };
@@ -143,11 +146,11 @@ impl StkApp {
         }
         // Bodies drawn from the analytic ephemeris beside kernel bodies are labelled, not refused.
         drawn.analytic = world.analytic_body_ids();
-        let export_labels = export_scene_labels(self.language, &drawn.analytic, world.eop_source);
-        // Whether the zero-EOP line is among the labels this export draws (traced, never the text).
-        drawn.eop_line = export_labels.iter().any(|line| line.as_str() == self.language.t(ZERO_EOP_LABEL));
+        let export_labels = export_scene_labels(self.language, &drawn.analytic, world.eop_source, Some(&world.orientation));
+        // Trace only whether the export carries an EOP line.
+        drawn.eop_line = world.orientation.quality.is_some() || export_labels.iter().any(|line| line.as_str() == self.language.t(ZERO_EOP_LABEL));
         #[cfg(not(target_arch = "wasm32"))]
-        let overlay = self.access_overlay().filter(|access| access.active_at(engine.minutes));
+        let overlay = self.access_overlay(engine).filter(|access| access.active_at(engine.minutes));
         if self.view == View::Orbit2d {
             return match stkcraft_render::orbit2d::build(&world, self.central_body.body_id(), width, height, f64::from(self.camera.zoom)) {
                 Ok(mut scene) => {
@@ -165,14 +168,14 @@ impl StkApp {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let mut world = world;
-                let overlay_class = match export_access_overlay(&mut world, overlay.as_ref(), &self.hidden) {
+                let overlay_class = match export_access_overlay(&mut world, overlay, &options.hidden_objects) {
                     Ok(class) => class,
                     Err(err) => return ("render_error", format!("Export PNG failed: {err}")),
                 };
                 return match (|| {
                     let mut camera = self.universe.camera.clone();
                     camera.set_reference(self.display_frame, &world)?;
-                    universe::render_png(&world, &camera, width, height, self.selected.as_deref(), Path::new(path))
+                    universe::render_png(&world, &camera, width, height, options.selected.as_deref(), Path::new(path))
                 })() {
                     // The 3D raster carries no text, so the label goes with the status line.
                     Ok(()) => ("exported", {
@@ -194,13 +197,17 @@ impl StkApp {
                 return ("unavailable_on_web", "3D PNG export is not available on web yet".to_string());
             }
         }
-        let mut scene = self.export_map_scene(engine, mission, scenario, &options, (width, height));
+        let mut scene = self.export_map_scene(engine, mission, scenario, options, (width, height));
         // The map draws only its terminator Sun from the scene bodies; label it like the 3D views and
         // report the map's own list, not the 3D world's.
         drawn.analytic = scene.analytic_bodies.clone();
-        let notes: Vec<String> =
-            export_scene_labels(self.language, &drawn.analytic, scene.eop_source).into_iter().chain(scene.notes.iter().cloned()).take(4).collect();
-        drawn.eop_line = notes.iter().any(|line| line.as_str() == self.language.t(ZERO_EOP_LABEL));
+        let notes: Vec<String> = export_scene_labels(self.language, &drawn.analytic, scene.eop_source, scene.orientation.as_ref())
+            .into_iter()
+            .chain(scene.notes.iter().cloned())
+            .take(4)
+            .collect();
+        drawn.eop_line = scene.orientation.as_ref().is_some_and(|o| o.quality.is_some())
+            || notes.iter().any(|line| line.as_str() == self.language.t(ZERO_EOP_LABEL));
         scene.labels.extend(stkcraft_render::note_labels(&notes, width, height, 4, [235, 185, 95]));
         match render_png(&scene, width, height, Path::new(path)) {
             Ok(()) => ("exported", format!("Exported {path} ({width}x{height})")),
@@ -208,126 +215,514 @@ impl StkApp {
         }
     }
 
-    pub(crate) fn report_params(&self) -> serde_json::Value {
-        let mut params = serde_json::json!({
-            "kind": self.report_kind,
-            "target": self.report_target,
-            "format": self.report_format,
-        });
-        if self.report_kind == "access" {
-            params["from"] = serde_json::json!(self.report_target);
-            params["to"] = serde_json::json!(self.report_access_to);
+    /// UI density is a display choice, never a propagation or accuracy setting.
+    /// Keep up to 1440 intervals in auto mode. A manual value is never coarsened.
+    pub(crate) fn orbit_cadence(&self, engine: &Engine) -> Option<f64> {
+        let span = engine.scenario.as_ref().and_then(|s| s.analysis_minutes().ok()).map(|(a, b)| (b - a) * 60.);
+        let step = self.orbit_sample_s.or_else(|| span.map(|s| (s / 1440.).ceil().max(60.).min(s / 10.).max(1e-9)));
+        stkcraft_trace::function_result(
+            "ui::orbit_cadence",
+            || json!({"input":{"span_s":span,"manual_s":self.orbit_sample_s,"time_scale":"TAI"},"output":{"sample_s":step},"error":step.is_none()}),
+        );
+        step
+    }
+
+    /// Validate and freeze the exact linked windows under the same guard
+    /// as the submission. Manual reports remain an explicit choice.
+    fn run_report(&mut self, output: ReportOutput) -> bool {
+        let aer = self.report_kind == "aer";
+        let orbit = self.report_kind == "orbit";
+        let lla = self.report_kind == "lla";
+        let linked = (self.report_kind == "access" || aer) && self.report_use_access;
+        let preview = matches!(output, ReportOutput::Preview);
+        let chart = matches!(output, ReportOutput::Chart { .. });
+        let mut source = None;
+        let mut seconds = self.report_sample_s;
+        let result = (|| {
+            let engine = self.engine.lock().map_err(|_| self.language.t("No scenario").to_string())?;
+            let mut params = json!({"kind":self.report_kind,"format":self.report_format});
+            if aer {
+                match self.aer_mode {
+                    AerMode::Rates => params["series"] = json!("rates"),
+                    AerMode::Summary => params["series"] = json!("summary"),
+                    AerMode::Geometry => {}
+                }
+            }
+            if aer || orbit || lla {
+                if orbit || lla {
+                    seconds = self.orbit_cadence(&engine).ok_or_else(|| self.language.t("No time span").to_string())?;
+                }
+                params["sampleSeconds"] = json!(seconds);
+            }
+            if linked {
+                let run = self.displayed_access(&engine, false).ok_or_else(|| self.language.t("Access changed. Recompute.").to_string())?;
+                source = Some(Arc::downgrade(&run.events));
+                if run.overlay.windows.len() > stkcraft_engine::MAX_REPORT_ROWS {
+                    return Err(format!("{} > {}", run.overlay.windows.len(), stkcraft_engine::MAX_REPORT_ROWS));
+                }
+                if let Some(proof) = run.evidence.as_ref() {
+                    params["from"] = json!(run.overlay.from);
+                    params["to"] = json!(run.overlay.to);
+                    params["constraints"] = json!(run.constraints);
+                    params["expectedContextSha256"] = json!(proof.context_sha256());
+                } else if aer {
+                    return Err(self.language.t("Access changed. Recompute.").into());
+                }
+                if !aer {
+                    params["windows"] = serde_json::Value::Array(
+                        run.overlay.windows.iter().map(|(start, stop)| json!({"startMinutes":start,"endMinutes":stop})).collect(),
+                    );
+                }
+            } else if self.report_kind == "access" || aer {
+                params["from"] = json!(self.report_target);
+                params["to"] = json!(self.report_access_to);
+            } else {
+                params["target"] = json!(self.report_target);
+            }
+            if lla
+                && matches!(output, ReportOutput::Save(_))
+                && let Some((revision, draft)) = &self.report_preview
+                && let Some(data) = &draft.lla
+            {
+                if engine.scene_revision().as_ref() != Some(revision) || !draft.matches(self, &engine) {
+                    return Err(self.language.t("Inputs changed. Run again.").into());
+                }
+                params["expectedContextSha256"] = json!(data.digest);
+            }
+            let command = match &output {
+                ReportOutput::Chart { path, width, height, format } => {
+                    if orbit {
+                        params["series"] = json!(if self.orbit_velocity { "velocity" } else { "position" });
+                    }
+                    params["format"] = json!(format);
+                    params["path"] = json!(path);
+                    params["width"] = json!(width);
+                    params["height"] = json!(height);
+                    "report.chart"
+                }
+                ReportOutput::Save(path) => {
+                    params["path"] = json!(path);
+                    "report.generate"
+                }
+                ReportOutput::Preview => "report.preview",
+            };
+            engine.start_analysis(command, params).map_err(|error| error.to_string())
+        })();
+        let submitted = result.is_ok();
+        if preview {
+            self.report_content.clear();
+            self.report_preview = None;
         }
-        params
+        match result {
+            Ok(job) => {
+                let draft = ReportDraft {
+                    sample_s: seconds,
+                    access: None,
+                    orbit: None,
+                    lla: None,
+                    chart_velocity: (orbit && chart).then_some(self.orbit_velocity),
+                    aer: None,
+                    rates: None,
+                    aer_mode: self.aer_mode,
+                    summary: None,
+                    aer_orientation: None,
+                    source,
+                    kind: self.report_kind.clone(),
+                    format: self.report_format.clone(),
+                    target: self.report_target.clone(),
+                    to: self.report_access_to.clone(),
+                    linked,
+                    sampling: self.access_draft.as_ref().map(|(_, value)| *value),
+                };
+                self.panel_analysis = Some(PanelAnalysis { job, intent: AnalysisIntent::Report { draft, output }, stopping: None });
+                self.report_status.clear();
+            }
+            Err(err) => {
+                let key = if chart { "Chart export failed" } else { "Report failed" };
+                self.report_status = format!("{}: {err}", self.language.t(key));
+            }
+        }
+        stkcraft_trace::function_result("ui::run_report", || {
+            json!({"input":{"linked":linked,"preview":preview,"chart":chart,"time_scale":"TAI","aer_sample_s":aer.then_some(self.report_sample_s),"aer_mode":format!("{:?}",self.aer_mode),"lla_sample_s":lla.then_some(seconds),"orbit_sample_s":orbit.then_some(seconds),"velocity":orbit&&self.orbit_velocity},
+                "output":{"submitted":submitted},"error":!submitted})
+        });
+        submitted
     }
 
     pub(crate) fn generate_report(&mut self) {
-        let params = self.report_params();
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
-        };
-        match engine.execute("report.generate", &params) {
-            Ok(result) => {
-                self.report_content = result.get("content").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-                let rows = result.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                self.report_status = format!("{}: {} · {}", self.language.t("Report"), rows, self.report_format);
-            }
-            Err(err) => {
-                self.report_content.clear();
-                self.report_status = format!("{}: {err}", self.language.t("Report failed"));
-            }
-        }
+        let submitted = self.run_report(ReportOutput::Preview);
+        stkcraft_trace::function_result(
+            "ui::generate_report",
+            || json!({"input":{"csv":self.report_format=="csv"},"output":{"submitted":submitted},"error":!submitted}),
+        );
     }
 
     pub(crate) fn save_report(&mut self) {
-        let mut params = self.report_params();
-        params["path"] = serde_json::json!(self.report_save_path);
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
-        };
-        match engine.execute("report.generate", &params) {
-            Ok(result) => {
-                let bytes = result.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                self.report_status = format!("{}: {} ({bytes})", self.language.t("Report saved"), self.report_save_path);
-            }
-            Err(err) => self.report_status = format!("{}: {err}", self.language.t("Report failed")),
-        }
+        let submitted = self.run_report(ReportOutput::Save(self.report_save_path.clone()));
+        stkcraft_trace::function_result(
+            "ui::save_report",
+            || json!({"input":{"csv":self.report_format=="csv"},"output":{"submitted":submitted},"error":!submitted}),
+        );
     }
 
     pub(crate) fn export_chart_to(&mut self, path: &str, width: u32, height: u32) {
-        let mut params = self.report_params();
-        params["format"] = serde_json::json!(self.report_chart_format);
-        params["path"] = serde_json::json!(path);
-        params["width"] = serde_json::json!(width);
-        params["height"] = serde_json::json!(height);
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
-        };
-        match engine.execute("report.chart", &params) {
-            Ok(result) => {
-                let bytes = result.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                self.report_status = format!("{}: {path} ({bytes} · {width}x{height})", self.language.t("Chart exported"));
-            }
-            Err(err) => self.report_status = format!("{}: {err}", self.language.t("Chart export failed")),
-        }
+        self.report_width = width;
+        self.report_height = height;
+        let submitted = self.run_report(ReportOutput::Chart { path: path.into(), format: self.report_chart_format.clone(), width, height });
+        stkcraft_trace::function_result("ui::export_chart_to", || {
+            json!({"input":{"width_px":width,"height_px":height,"svg":self.report_chart_format=="svg"},
+                "output":{"submitted":submitted},"error":!submitted})
+        });
     }
 
     pub(crate) fn export_chart(&mut self) {
         let path = format!("dist/report-chart.{}", self.report_chart_format);
         self.export_chart_to(&path, self.report_width, self.report_height);
+        stkcraft_trace::function_result("ui::export_chart", || {
+            json!({"input":{"width_px":self.report_width,"height_px":self.report_height,"svg":self.report_chart_format=="svg"},
+                "output":{"pending":self.panel_analysis.is_some()}})
+        });
+    }
+
+    pub(crate) fn finish_report(
+        &mut self,
+        mut draft: ReportDraft,
+        output: ReportOutput,
+        result: Result<(serde_json::Value, stkcraft_engine::SceneRevision), stkcraft_engine::EngineError>,
+    ) {
+        let chart = matches!(output, ReportOutput::Chart { .. });
+        let access_preview = draft.kind == "access" && matches!(output, ReportOutput::Preview);
+        let lla_preview = draft.kind == "lla" && matches!(output, ReportOutput::Preview);
+        let orbit_preview = draft.kind == "orbit" && matches!(output, ReportOutput::Preview);
+        let aer_preview = draft.kind == "aer" && matches!(output, ReportOutput::Preview);
+        // A partial worker response must not make a clickable profile available
+        // or get traced as a successful preview. A valid empty table has headers.
+        let result = result.and_then(|(mut value, revision)| {
+            if access_preview {
+                let data = crate::analysis::AccessPreview::read(&mut value).ok_or(stkcraft_engine::EngineError::AnalysisWorker)?;
+                draft.access = Some(Arc::new(data));
+            }
+            if lla_preview {
+                draft.lla =
+                    Some(Arc::new(crate::analysis::LlaPreview::read(&mut value, &draft).ok_or(stkcraft_engine::EngineError::AnalysisWorker)?));
+            }
+            if orbit_preview {
+                let samples = value
+                    .get_mut("samples")
+                    .filter(|v| v.as_array().is_some_and(|rows| rows.len() <= stkcraft_engine::MAX_REPORT_ROWS))
+                    .and_then(|v| serde_json::from_value::<Vec<stkcraft_engine::OrbitSample>>(v.take()).ok())
+                    .ok_or(stkcraft_engine::EngineError::AnalysisWorker)?;
+                if value.get("content").and_then(|v| v.as_str()).is_none_or(str::is_empty)
+                    || value.get("count").and_then(|v| v.as_u64()) != Some(samples.len() as u64)
+                    || value.pointer("/stateContext/orbit/sampleSeconds").and_then(|v| v.as_f64()) != Some(draft.sample_s)
+                    || stkcraft_engine::OrbitSample::extent(&samples, false).is_none()
+                {
+                    return Err(stkcraft_engine::EngineError::AnalysisWorker);
+                }
+                draft.orbit = Some(Arc::new(samples));
+            }
+            if aer_preview {
+                let invalid = || stkcraft_engine::EngineError::AnalysisWorker;
+                let count = value.get("count").and_then(|v| v.as_u64()).ok_or_else(invalid)?;
+                let verified = value
+                    .pointer("/stateContext/access/contextSha256")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+                if !verified {
+                    return Err(invalid());
+                }
+                draft.aer_orientation = Some(crate::analysis::AccessOrientation::read(&value, verified).ok_or_else(invalid)?);
+                if value.get("content").and_then(|v| v.as_str()).is_none_or(str::is_empty)
+                    || value.get("series").and_then(|v| v.as_str())
+                        != match draft.aer_mode {
+                            AerMode::Rates => Some("rates"),
+                            AerMode::Summary => Some("summary"),
+                            AerMode::Geometry => None,
+                        }
+                    || value.pointer("/stateContext/aer/sampleSeconds").and_then(|v| v.as_f64()) != Some(draft.sample_s)
+                {
+                    return Err(invalid());
+                }
+                let rows = value
+                    .get_mut(if draft.aer_mode == AerMode::Summary { "summaries" } else { "samples" })
+                    .filter(|a| a.as_array().is_some_and(|r| r.len() <= stkcraft_engine::MAX_REPORT_ROWS && r.len() as u64 == count))
+                    .ok_or_else(invalid)?
+                    .take();
+                if draft.aer_mode == AerMode::Summary {
+                    let samples = serde_json::from_value::<Vec<stkcraft_engine::AerPassSummary>>(rows).map_err(|_| invalid())?;
+                    if value.pointer("/stateContext/aer/algorithm").is_none_or(|v| v != "aer-summary-enu-v1")
+                        || value.get("windowCount").and_then(|v| v.as_u64()) != Some(count)
+                        || !stkcraft_engine::AerPassSummary::valid_rows(&samples)
+                    {
+                        return Err(invalid());
+                    }
+                    // A well-formed summary can still belong to a different
+                    // access. Never attach seek targets to the wrong track.
+                    if draft.linked {
+                        let engine = self.engine.lock().map_err(|_| invalid())?;
+                        let run = self.displayed_access(&engine, false).ok_or_else(invalid)?;
+                        let expected = run.evidence.as_ref().ok_or_else(invalid)?.context_sha256();
+                        if value.pointer("/stateContext/access/contextSha256").and_then(|v| v.as_str()) != Some(expected)
+                            || run.revision != revision
+                            || run.overlay.windows.len() != samples.len()
+                            || samples.iter().zip(&run.overlay.windows).any(|(s, &w)| (s.start_minutes, s.stop_minutes) != w)
+                        {
+                            return Err(invalid());
+                        }
+                    }
+                    draft.summary = Some(Arc::new(samples));
+                } else if draft.aer_mode == AerMode::Rates {
+                    let samples = serde_json::from_value::<Vec<stkcraft_engine::AerRateSample>>(rows).map_err(|_| invalid())?;
+                    if value.pointer("/stateContext/aer/formula").is_none_or(|v| v != "access.aer.localRates")
+                        || (!samples.is_empty() && stkcraft_engine::AerRateSample::peaks(&samples).is_none())
+                    {
+                        return Err(invalid());
+                    }
+                    draft.rates = Some(Arc::new(samples));
+                } else {
+                    let samples = serde_json::from_value::<Vec<stkcraft_engine::AerSample>>(rows).map_err(|_| invalid())?;
+                    if !samples.is_empty() && stkcraft_engine::AerSample::profile_bounds(&samples).is_none() {
+                        return Err(invalid());
+                    }
+                    draft.aer = Some(Arc::new(samples));
+                }
+            }
+            Ok((value, revision))
+        });
+        stkcraft_trace::function_result("ui::finish_report", || {
+            json!({"input":{"linked":draft.linked,"chart":chart,"csv":draft.format=="csv","time_scale":"TAI",
+                "access_preview":access_preview,"aer_preview":aer_preview,"aer_mode":format!("{:?}",draft.aer_mode),"lla_preview":lla_preview,"orbit_preview":orbit_preview,"sample_s":(orbit_preview||aer_preview||lla_preview).then_some(draft.sample_s)},
+                "output":result.as_ref().ok().map(|(v,r)|json!({"rows":v.get("count"),"bytes":v.get("bytes"),
+                    "context_sha256":v.pointer("/stateContext/access/contextSha256").or_else(||v.pointer("/stateContext/orbit/contextSha256")).or_else(||v.pointer("/stateContext/lla/contextSha256")),"kernel_set":r.kernel_set_sha256(),"eop":r.eop_sha256()})),
+                "error":result.is_err()})
+        });
+        match result {
+            Ok((mut value, revision)) => {
+                let bytes = value.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                self.report_status = match output {
+                    ReportOutput::Preview => {
+                        if let Some(serde_json::Value::String(content)) = value.get_mut("content") {
+                            self.report_content = std::mem::take(content);
+                        }
+                        self.report_preview = Some((revision, draft));
+                        let rows = value.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                        format!("{}: {} · {}", self.language.t("Report"), rows, self.report_format)
+                    }
+                    ReportOutput::Save(path) => format!("{}: {path} ({bytes})", self.language.t("Report saved")),
+                    ReportOutput::Chart { path, width, height, .. } => {
+                        format!("{}: {path} ({bytes} · {width}x{height})", self.language.t("Chart exported"))
+                    }
+                };
+            }
+            Err(err) => {
+                let key = if chart { "Chart export failed" } else { "Report failed" };
+                self.report_status = format!("{}: {err}", self.language.t(key));
+            }
+        }
     }
 
     pub(crate) fn draw_report(&mut self, ui: &mut egui::Ui) {
-        ui.heading(self.language.t("Report"));
-        ui.horizontal(|ui| {
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
             ui.label(self.language.t("Kind"));
-            egui::ComboBox::from_id_salt("report-kind").selected_text(&self.report_kind).show_ui(ui, |ui| {
-                for kind in ["orbit", "access", "object"] {
-                    ui.selectable_value(&mut self.report_kind, kind.to_string(), kind);
+            let caption = |kind: &str| match kind {
+                "lla" => "LLA".to_string(),
+                "aer" => "AER".to_string(),
+                other => other.to_string(),
+            };
+            egui::ComboBox::from_id_salt("report-kind").selected_text(caption(&self.report_kind)).show_ui(ui, |ui| {
+                for kind in ["orbit", "lla", "access", "aer", "object"] {
+                    changed |= ui.selectable_value(&mut self.report_kind, kind.to_string(), caption(kind)).changed();
                 }
             });
             egui::ComboBox::from_id_salt("report-format").selected_text(&self.report_format).show_ui(ui, |ui| {
                 for format in ["txt", "csv"] {
-                    ui.selectable_value(&mut self.report_format, format.to_string(), format);
+                    changed |= ui.selectable_value(&mut self.report_format, format.to_string(), format).changed();
                 }
             });
         });
-        ui.horizontal(|ui| {
-            ui.label(if self.report_kind == "access" { self.language.t("From") } else { self.language.t("Target") });
-            ui.add(egui::TextEdit::singleline(&mut self.report_target).desired_width(140.0));
-        });
-        if self.report_kind == "access" {
-            ui.horizontal(|ui| {
-                ui.label(self.language.t("To"));
-                ui.add(egui::TextEdit::singleline(&mut self.report_access_to).desired_width(140.0));
-            });
+        let aer = self.report_kind == "aer";
+        let orbit = self.report_kind == "orbit";
+        let lla = self.report_kind == "lla";
+        let pair = self.report_kind == "access" || aer;
+        if pair {
+            changed |= ui.checkbox(&mut self.report_use_access, self.language.t("Recompute selected track")).changed();
         }
-        ui.horizontal(|ui| {
-            if ui.button(self.language.t("Generate")).clicked() {
-                self.generate_report();
-            }
-            if ui.button(self.language.t("Save")).clicked() {
-                self.save_report();
-            }
-            ui.add(egui::TextEdit::singleline(&mut self.report_save_path).desired_width(160.0));
-        });
-        egui::ScrollArea::vertical().max_height(180.0).id_salt("report-preview").show(ui, |ui| {
-            ui.add(egui::TextEdit::multiline(&mut self.report_content).desired_rows(10).desired_width(f32::INFINITY).interactive(false));
-        });
-        ui.horizontal(|ui| {
-            ui.label(self.language.t("Chart"));
-            egui::ComboBox::from_id_salt("chart-format").selected_text(&self.report_chart_format).show_ui(ui, |ui| {
-                for format in ["svg", "png"] {
-                    ui.selectable_value(&mut self.report_chart_format, format.to_string(), format);
+        if aer || orbit || lla {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(self.language.t(if aer && self.aer_mode == AerMode::Summary { "Max integration step" } else { "Sample interval" }));
+                if orbit || lla {
+                    let effective = self.engine.lock().ok().and_then(|e| self.orbit_cadence(&e));
+                    let mut auto = self.orbit_sample_s.is_none();
+                    if ui.checkbox(&mut auto, self.language.t("Auto")).changed() {
+                        self.orbit_sample_s = if auto { None } else { effective };
+                        changed = true;
+                    }
+                    if let Some(seconds) = &mut self.orbit_sample_s {
+                        changed |= ui.add(egui::DragValue::new(seconds).range(1e-9..=f64::MAX).suffix(" s")).changed();
+                    } else if let Some(s) = effective {
+                        ui.monospace(format!("{s} s"));
+                    }
+                } else {
+                    changed |= ui.add(egui::DragValue::new(&mut self.report_sample_s).range(1e-9..=f64::MAX).suffix(" s")).changed();
                 }
             });
-            ui.add(egui::DragValue::new(&mut self.report_width).range(1..=4096).prefix("w "));
-            ui.add(egui::DragValue::new(&mut self.report_height).range(1..=4096).prefix("h "));
-            if ui.button(self.language.t("Export chart")).clicked() {
-                self.export_chart();
+            if aer {
+                ui.horizontal_wrapped(|ui| {
+                    for (mode, key, help, id) in [
+                        (
+                            AerMode::Rates,
+                            "AER rates",
+                            "Range rate is positive when receding. Angular rates are unavailable at the vertical.",
+                            "ui.report.aer_rates",
+                        ),
+                        (AerMode::Summary, "AER summary", "Per pass: extrema and time averages", "ui.report.aer_summary"),
+                    ] {
+                        if tool(
+                            ui,
+                            if mode == AerMode::Rates { Icon::Rates } else { Icon::Summary },
+                            &format!("{}\n{}", self.language.t(key), self.language.t(help)),
+                            self.panel_analysis.is_none() && self.startup_analysis.is_none(),
+                            self.aer_mode == mode,
+                        )
+                        .clicked()
+                        {
+                            self.run_command(id);
+                        }
+                    }
+                    if let Some(orientation) = self.report_preview.as_ref().and_then(|(_, draft)| draft.aer_orientation).filter(|_| !changed) {
+                        ui.colored_label(Tokens::get().warn, format!("{} · {}", orientation.label(self.language), self.language.t("Unverified")));
+                    } else {
+                        ui.label(self.language.t("Geometric AER · unverified"));
+                    }
+                });
+            } else if lla {
+                ui.horizontal_wrapped(|ui| {
+                    for (index, (id, key, icon)) in crate::menus::LLA_VIEWS.into_iter().enumerate() {
+                        if tool(ui, icon, self.language.t(key), true, self.lla_view == index).clicked() {
+                            self.run_command(id);
+                        }
+                    }
+                    ui.label("ITRF · WGS84");
+                });
+                let orientation = self.report_preview.as_ref().and_then(|(_, draft)| draft.lla.as_ref()).filter(|_| !changed);
+                let note = self.language.t("Unverified");
+                ui.colored_label(
+                    Tokens::get().warn,
+                    orientation.map_or_else(|| note.to_string(), |p| format!("{} · {note}", p.orientation.label(self.language))),
+                );
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    for (velocity, key, action) in [(false, "Position", "ui.timeline.position"), (true, "Velocity", "ui.timeline.velocity")] {
+                        if tool(
+                            ui,
+                            if velocity { Icon::Velocity } else { Icon::Position },
+                            self.language.t(key),
+                            true,
+                            self.orbit_velocity == velocity,
+                        )
+                        .clicked()
+                        {
+                            self.run_command(action);
+                        }
+                    }
+                    ui.label(if self.orbit_velocity { "ICRF · km/s" } else { "ICRF · km" });
+                });
+                ui.label(self.language.t("Geocentric · unverified"));
+            }
+        }
+        let linked = pair && self.report_use_access;
+        let mut available = true;
+        let mut duration_minutes = None;
+        if linked {
+            let engine = self.engine.lock().ok();
+            if let Some(run) = engine.as_ref().and_then(|e| self.displayed_access(e, false)) {
+                ui.strong(format!("{} → {}", run.overlay.from, run.overlay.to));
+                duration_minutes = Some(run.duration_minutes);
+                ui.label(format!(
+                    "{} {}  ·  {}",
+                    run.overlay.windows.len(),
+                    self.language.t("window(s)"),
+                    crate::timeline::duration_label(run.duration_minutes)
+                ));
+            } else {
+                available = false;
+                ui.colored_label(Tokens::get().warn, self.language.t("Access changed. Recompute."));
+            }
+        } else if self.report_kind != "object" {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(if pair { self.language.t("From") } else { self.language.t("Target") });
+                changed |= ui.add(egui::TextEdit::singleline(&mut self.report_target).desired_width(140.0)).changed();
+            });
+            if pair {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(self.language.t("To"));
+                    changed |= ui.add(egui::TextEdit::singleline(&mut self.report_access_to).desired_width(140.0)).changed();
+                });
+            }
+        }
+        self.clear_stale_preview();
+        if changed {
+            self.report_preview = None;
+            self.report_content.clear();
+            self.report_status = self.language.t("Report: idle").into();
+        }
+        let idle = self.panel_analysis.is_none() && self.startup_analysis.is_none();
+        ui.add_enabled_ui(available, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if tool(ui, Icon::Report, self.language.t("Generate"), idle, false).clicked() {
+                    self.generate_report();
+                }
+                if tool(ui, Icon::Save, self.language.t("Save"), idle, false).clicked() {
+                    self.save_report();
+                }
+                ui.add(egui::TextEdit::singleline(&mut self.report_save_path).desired_width(160.0));
+            });
+            // Keep the outcome visible above the independently scrolling
+            // table, even when the timeline takes space from the inspector.
+            if lla && !self.report_status.is_empty() {
+                let status = egui::Label::new(&self.report_status).truncate();
+                ui.add(status).on_hover_text(&self.report_status);
+            }
+            if orbit || lla {
+                self.draw_state_rows(ui);
+            } else if aer {
+                if self.aer_mode == AerMode::Summary {
+                    self.draw_summary_rows(ui);
+                } else {
+                    self.draw_aer_rows(ui);
+                }
+            } else if pair {
+                self.draw_access_report_rows(ui);
+            } else {
+                egui::ScrollArea::vertical().max_height(180.0).id_salt("report-preview").show(ui, |ui| {
+                    ui.add(egui::TextEdit::multiline(&mut self.report_content).desired_rows(10).desired_width(f32::INFINITY).interactive(false));
+                });
+            }
+            if (orbit || pair) && !(aer && self.aer_mode == AerMode::Summary) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(self.language.t("Chart"));
+                    egui::ComboBox::from_id_salt("chart-format").selected_text(&self.report_chart_format).show_ui(ui, |ui| {
+                        for format in ["svg", "png"] {
+                            ui.selectable_value(&mut self.report_chart_format, format.to_string(), format);
+                        }
+                    });
+                    ui.add(egui::DragValue::new(&mut self.report_width).range(1..=4096).prefix("w "));
+                    ui.add(egui::DragValue::new(&mut self.report_height).range(1..=4096).prefix("h "));
+                    if tool(ui, Icon::Chart, self.language.t("Export chart"), idle, false).clicked() {
+                        self.export_chart();
+                    }
+                });
+            }
+            if !lla {
+                ui.label(&self.report_status);
             }
         });
-        ui.label(&self.report_status);
+        stkcraft_trace::function_result("ui::draw_report", || {
+            json!({
+                "input":{"linked":linked,"lla_view":lla.then_some(self.lla_view),"idle":idle,"duration_min":duration_minutes,"time_scale":"TAI","aer_mode":format!("{:?}",self.aer_mode)},"output":{"chart_controls":(orbit||pair)&&!(aer&&self.aer_mode==AerMode::Summary),"available":available,"preview":!self.report_content.is_empty()}
+            })
+        });
     }
 }
 
@@ -370,19 +765,29 @@ fn export_state(
 
 /// Element satellites, and sensors on them, are exported only when every one resolves from the
 /// verified snapshot: an unverified GM refuses the export instead of dropping the object.
-fn export_elements_resolve(engine: &Engine, scenario: &Scenario, mission: Option<&MissionSnapshot<'_>>) -> bool {
-    let elements: Vec<&str> = scenario
+fn export_elements_resolve(engine: &Engine, scenario: &Scenario, mission: Option<&MissionSnapshot<'_>>, options: &SceneOptions) -> bool {
+    let visible = |name: &str| !options.hidden_objects.contains(name);
+    let elements: std::collections::HashMap<_, _> = scenario
         .satellites
         .iter()
-        .filter(|satellite| matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_)))
-        .map(|satellite| satellite.name.as_str())
+        .filter(|satellite| visible(&satellite.name) && matches!(satellite.orbit_source, stkcraft_scenario::OrbitSource::Elements(_)))
+        .map(|satellite| (satellite.name.as_str(), satellite.body))
         .collect();
-    if elements.is_empty() {
-        return true;
-    }
-    let Some(mission) = mission else {
-        return false;
-    };
-    let sensors = scenario.sensors.iter().filter(|sensor| elements.contains(&sensor.parent.as_str())).map(|sensor| sensor.name.as_str());
-    elements.iter().copied().chain(sensors).all(|name| mission.mission_state(name, stkcraft_scenario::Frame::Icrf, engine.minutes).is_ok())
+    let ready = elements.is_empty()
+        || mission.is_some_and(|mission| {
+            let resolve = |name: &str, frame, minutes| mission.mission_state(name, frame, minutes);
+            let sensors = scenario
+                .sensors
+                .iter()
+                .filter(|sensor| visible(&sensor.name))
+                .filter_map(|sensor| elements.get(sensor.parent.as_str()).map(|host| (sensor.name.as_str(), *host)));
+            elements.iter().map(|(&name, &host)| (name, host)).chain(sensors).all(|(name, host)| {
+                stkcraft_scenario::resolve_for_body(scenario, &resolve, name, stkcraft_scenario::Frame::Icrf, engine.minutes, host).is_ok()
+            })
+        });
+    stkcraft_trace::function_result("ui::export_elements_resolve", || {
+        json!({"input":{"minutes":engine.minutes,"time_scale":"TAI","frame":"icrf","units":["km","km/s"],
+            "elements":elements.len(),"verified_gm":mission.is_some()},"output":{"ready":ready},"error":!ready})
+    });
+    ready
 }

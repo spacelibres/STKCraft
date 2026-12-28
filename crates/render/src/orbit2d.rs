@@ -4,102 +4,120 @@ use crate::universe::{UniverseError, WorldSnapshot};
 use crate::{Label, Line, Point, Scene};
 
 pub fn build(world: &WorldSnapshot, host_id: &str, width: u32, height: u32, zoom: f64) -> Result<Scene, UniverseError> {
-    if width == 0 || height == 0 || !zoom.is_finite() || !(0.05..=1000.0).contains(&zoom) {
-        return Err(UniverseError::Invalid("invalid 2D orbital viewport".into()));
-    }
-    let host = world.body(host_id).ok_or_else(|| UniverseError::Invalid(format!("{host_id}: host state unavailable")))?;
-    let origin = host.position;
-    if ![origin.x, origin.y, origin.z].iter().all(|value| value.is_finite()) {
-        return Err(UniverseError::Invalid("non-finite 2D origin".into()));
-    }
-    let mut extent = host.radii.x.max(1.0) * 2.0;
-    for body in world.bodies.iter().filter(|body| body.parent == Some(host.id)) {
-        let relative = body.position - origin;
-        let radius = relative.x.hypot(relative.y);
-        if radius.is_finite() {
-            extent = extent.max(radius);
+    let result: Result<Scene, UniverseError> = (|| {
+        if width == 0 || height == 0 || !zoom.is_finite() || !(0.05..=1000.0).contains(&zoom) {
+            return Err(UniverseError::Invalid("invalid 2D orbital viewport".into()));
         }
-    }
-    for object in world.objects.iter().filter(|object| object.parent == host_id) {
-        let relative = object.position - origin;
-        let radius = relative.x.hypot(relative.y);
-        if radius.is_finite() {
-            extent = extent.max(radius);
+        let host = world.body(host_id).ok_or_else(|| UniverseError::Invalid(format!("{host_id}: host state unavailable")))?;
+        let origin = host.position;
+        if ![origin.x, origin.y, origin.z].iter().all(|value| value.is_finite()) {
+            return Err(UniverseError::Invalid("non-finite 2D origin".into()));
         }
-    }
-    let paths = world.paths.iter().filter(|path| path.host_id.as_deref() == Some(host_id));
-    let mut points_seen = 0usize;
-    for path in paths.clone() {
-        points_seen = points_seen.saturating_add(path.points.len());
-        if points_seen > 262_144 {
-            return Err(UniverseError::Invalid("2D trajectory point limit exceeded".into()));
-        }
-        for point in &path.points {
-            let relative = *point - origin;
+        let mut extent = host.radii.x.max(1.0) * 2.0;
+        for body in world.bodies.iter().filter(|body| body.parent == Some(host.id)) {
+            let relative = body.position - origin;
             let radius = relative.x.hypot(relative.y);
             if radius.is_finite() {
                 extent = extent.max(radius);
             }
         }
-    }
-    if !extent.is_finite() || extent <= 0.0 {
-        return Err(UniverseError::Invalid("invalid 2D orbital extent".into()));
-    }
-    let scale = 0.42 * f64::from(width.min(height)) * zoom / extent;
-    if !scale.is_finite() || scale <= 0.0 {
-        return Err(UniverseError::Invalid("invalid 2D orbital scale".into()));
-    }
-    let project = |point: stkcraft_math::Vec3| {
-        let relative = point - origin;
-        (f64::from(width) * 0.5 + relative.x * scale, f64::from(height) * 0.5 - relative.y * scale)
-    };
-    let inside =
-        |p: (f64, f64)| p.0.is_finite() && p.1.is_finite() && p.0 >= 0.0 && p.0 <= f64::from(width) && p.1 >= 0.0 && p.1 <= f64::from(height);
-    let mut scene = Scene { eop_source: world.eop_source, ..Scene::default() };
-    scene.notices.clone_from(&world.notices);
-    for path in paths {
-        for pair in path.points.windows(2) {
-            if let [a, b] = pair {
-                if let Some((a, b)) = clip(project(*a), project(*b), width, height) {
-                    scene.lines.push(Line { points: vec![(a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32)], color: path.color, width: path.width });
+        for object in world.objects.iter().filter(|object| object.parent == host_id) {
+            let relative = object.position - origin;
+            let radius = relative.x.hypot(relative.y);
+            if radius.is_finite() {
+                extent = extent.max(radius);
+            }
+        }
+        let paths = world.paths.iter().filter(|path| path.host_id.as_deref() == Some(host_id));
+        let mut points_seen = 0usize;
+        for path in paths.clone() {
+            points_seen = points_seen.saturating_add(path.points.len());
+            if points_seen > 262_144 {
+                return Err(UniverseError::Invalid("2D trajectory point limit exceeded".into()));
+            }
+            for point in &path.points {
+                let relative = *point - origin;
+                let radius = relative.x.hypot(relative.y);
+                if radius.is_finite() {
+                    extent = extent.max(radius);
                 }
             }
         }
-    }
-    let mut mark = |position, name: &str, color| {
-        let p = project(position);
-        if inside(p) {
-            scene.points.push(Point { x: p.0 as f32, y: p.1 as f32, radius: 4.0, color });
-            scene.labels.push(Label { x: p.0 as f32 + 6.0, y: p.1 as f32 - 4.0, text: name.to_string(), color });
+        if !extent.is_finite() || extent <= 0.0 {
+            return Err(UniverseError::Invalid("invalid 2D orbital extent".into()));
         }
-    };
-    mark(origin, host.name, host.color);
-    for body in world.bodies.iter().filter(|body| body.parent == Some(host.id)) {
-        mark(body.position, body.name, body.color);
-    }
-    for object in world.objects.iter().filter(|object| object.parent == host_id) {
-        mark(object.position, &object.id, object.color);
-    }
-    scene.notes.push(format!("{} · ICRF XY · {:.3} km/pixel · markers not to scale", host.name, 1.0 / scale));
-    if !world.paths.iter().any(|path| path.host_id.as_deref() == Some(host_id)) {
-        scene.notes.push(format!("{host_id}: no orbit trajectories available"));
-    }
-    scene.notes.extend(
-        world
-            .notes
-            .iter()
-            .filter(|note| {
-                note.contains("SPK samples")
-                    || note.contains("trajectory unavailable")
-                    || note.contains("trajectories unavailable")
-                    || note.contains("host GM")
-                    || note.contains("PCK GM")
-                    || note.contains("PCK verification")
-                    || note.contains("two-body orbit")
-            })
-            .cloned(),
-    );
-    Ok(scene)
+        let scale = 0.42 * f64::from(width.min(height)) * zoom / extent;
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(UniverseError::Invalid("invalid 2D orbital scale".into()));
+        }
+        let project = |point: stkcraft_math::Vec3| {
+            let relative = point - origin;
+            (f64::from(width) * 0.5 + relative.x * scale, f64::from(height) * 0.5 - relative.y * scale)
+        };
+        let inside =
+            |p: (f64, f64)| p.0.is_finite() && p.1.is_finite() && p.0 >= 0.0 && p.0 <= f64::from(width) && p.1 >= 0.0 && p.1 <= f64::from(height);
+        let mut scene = Scene {
+            eop_source: world.eop_source,
+            orientation: Some(world.orientation.clone()),
+            unresolved_objects: world.unresolved_objects,
+            ..Scene::default()
+        };
+        scene.notices.clone_from(&world.notices);
+        for path in paths {
+            for pair in path.points.windows(2) {
+                if let [a, b] = pair {
+                    if let Some((a, b)) = clip(project(*a), project(*b), width, height) {
+                        scene.lines.push(Line {
+                            points: vec![(a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32)],
+                            color: path.color,
+                            width: path.width,
+                        });
+                    }
+                }
+            }
+        }
+        let mut mark = |position, name: &str, color| {
+            let p = project(position);
+            if inside(p) {
+                scene.points.push(Point { x: p.0 as f32, y: p.1 as f32, radius: 4.0, color });
+                scene.labels.push(Label { x: p.0 as f32 + 6.0, y: p.1 as f32 - 4.0, text: name.to_string(), color });
+            }
+        };
+        mark(origin, host.name, host.color);
+        for body in world.bodies.iter().filter(|body| body.parent == Some(host.id)) {
+            mark(body.position, body.name, body.color);
+        }
+        for object in world.objects.iter().filter(|object| object.parent == host_id) {
+            mark(object.position, &object.id, object.color);
+        }
+        scene.notes.push(format!("{} · ICRF XY · {:.3} km/pixel · markers not to scale", host.name, 1.0 / scale));
+        if !world.paths.iter().any(|path| path.host_id.as_deref() == Some(host_id)) {
+            scene.notes.push(format!("{host_id}: no orbit trajectories available"));
+        }
+        scene.notes.extend(
+            world
+                .notes
+                .iter()
+                .filter(|note| {
+                    note.contains("SPK samples")
+                        || note.contains("trajectory unavailable")
+                        || note.contains("trajectories unavailable")
+                        || note.contains("host GM")
+                        || note.contains("PCK GM")
+                        || note.contains("PCK verification")
+                        || note.contains("two-body orbit")
+                })
+                .cloned(),
+        );
+        Ok(scene)
+    })();
+    stkcraft_trace::function_result("render::orbit2d::build", || {
+        stkcraft_trace::json!({
+            "input":{"epoch_tai":world.orientation.epoch_tai,"frame":"icrf","host_known":world.body(host_id).is_some(),"width_px":width,"height_px":height,"zoom":zoom},
+            "output":result.as_ref().ok().map(|s|s.points.len()),"error":result.is_err()
+        })
+    });
+    result
 }
 
 /// Liang–Barsky clipping bounds projected coordinates before conversion to f32.

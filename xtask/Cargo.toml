@@ -13,9 +13,25 @@ name = "xtask"
 path = "src/main.rs"
 
 [dependencies]
+# Reviewed, immutable evidence for this verification tool only.
+stkcraft-mathlib4 = { version = "=0.1.2", git = "https://github.com/spacelibres/STKCraft-MathLib4", rev = "5fb0b1ec9463e378f720fd3db3ac329f340e6336" }
 anyhow.workspace = true
+# One locked integer implementation for proof witnesses and exact covariance checks.
+num-bigint.workspace = true
 stkcraft-ai.workspace = true
 chrono.workspace = true
 semver.workspace = true
 toml_edit.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+syn = { version = "2", features = ["full", "parsing", "extra-traits"] }
+stkcraft-mathlib.workspace = true
+stkcraft-compute-api = { workspace = true, features = ["access-evidence"] }
+stkcraft-trace.workspace = true
+stkcraft-modules.workspace = true
+
+[dev-dependencies]
+# Recompute historical time windows with current evidence. Never relabel an old solve.
+stkcraft-engine.workspace = true
+stkcraft-mcp.workspace = true
+stkcraft-scenario.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "stkcraft-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+stkcraft-compute-api.workspace = true
+stkcraft-trace.workspace = true
+serde_json.workspace = true
+rustls.workspace = true
+httparse.workspace = true
+tungstenite.workspace = true
+stkcraft-engine.workspace = true
+stkcraft-compute-https.workspace = true
+sha2.workspace = true
+clap.workspace = true
+anyhow.workspace = true

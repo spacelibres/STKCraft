@@ -1,0 +1,314 @@
+//! Shared entry points for independently maintained scientific libraries.
+//! No host, session, transport, file discovery or credentials belong here.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+
+pub mod atmosphere;
+pub mod environment;
+pub mod horizontal;
+pub mod propagation;
+
+use serde_json::{Value, json};
+use stkcraft_trace::function_result;
+
+/// Keep the upstream epoch distinct from the persisted mission epoch.
+pub mod time {
+    /// Host limit on the final DELTET/DELTA_AT table, including appended rows.
+    pub const MAX_LSK_TRANSITIONS: usize = 128;
+    pub use upstream_time::calendar::{checked_jdn_to_calendar, gregorian_to_jdn};
+    pub use upstream_time::convert::{tai_to_utc, ut1_minus_utc, utc_to_tai};
+    pub use upstream_time::{Calendar, Epoch, LeapEntry, LeapSecondPolicy, LeapSecondTable, TimeError, UtcDateTime, parse_kernel_date};
+    pub use upstream_time::{EopSample, EopTable, EtEvaluation, ImplicitEtError, ImplicitEtModel, SclkKernel, SclkTimeSystem};
+}
+
+/// Geometry arithmetic only. File access and frame declarations belong to the host.
+#[cfg(feature = "geometry")]
+pub mod geometry {
+    pub use stkcraft_geocalc::fov::separation;
+    pub use stkcraft_geocalc::spk::records::{
+        ChebyshevSelection, MAX_RECORD_WORDS, Triplet, chebyshev_record, sampled_window_in_segment, window_start,
+    };
+    pub use stkcraft_geocalc::{CoordinateSystem, matrix_to_quaternion, planetodetic_to_rectangular, to_coordinates};
+}
+
+/// The verifier checks these host pins before using upstream evidence.
+pub mod formal {
+    pub const VERSION: &str = "0.1.2";
+    pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
+    pub const REVISION: &str = "5fb0b1ec9463e378f720fd3db3ac329f340e6336";
+    pub const BUNDLE_SHA256: &str = "d2420011e8edc9500a4f885319c983ac9cf581a224d5736c492f34584323607b";
+}
+
+pub const ATTITUDE_FORMULA: &str = "frames.rotation.quaternion";
+pub const LOCAL_AXES_FORMULA: &str = "frames.rotation.enu";
+pub const KEPLER_FORMULA: &str = "orbit.twobody.kepler";
+pub const ZXZ_FORMULA: &str = "frames.rotation.perifocal";
+pub const SGP4_INITL_FORMULA: &str = "orbit.sgp4.initl";
+pub const SGP4_DEEP_SPACE_PERIOD_MIN: f64 = 225.;
+pub const SGP4_RESONANCE_STEP_MIN: f64 = 720.;
+pub const SGP4_MAX_RESONANCE_STEPS: usize = 10_000;
+pub const J2_SECULAR_FORMULA: &str = "orbit.j2.secular";
+pub const ZONAL_FORCE_FORMULA: &str = "orbit.forces.j2j4";
+/// State evidence uses these identifiers in order. TLE already supplies
+/// mean anomaly, so it does not depend on true-to-mean anomaly conversion.
+pub const ELLIPTIC_STATE_FORMULAS: [&str; 3] = [KEPLER_FORMULA, ZXZ_FORMULA, "orbit.twobody.elements"];
+
+/// Pins reviewed against public release metadata. Registry archives supply
+/// the source commit in .cargo_vcs_info.json. The service reference is
+/// metadata only and grants neither compatibility nor permission to send.
+pub mod releases {
+    /// Domain, public repository and SHA-256 of CHANGELOG.md at the reviewed commit.
+    /// Raw upstream bytes are pinned before any platform newline conversion.
+    pub const PUBLIC: [(&str, &str, &str); 5] = [
+        ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
+        ("geometry", "STKCraft-Geocalc", "c6502d16e0d5eaa884e9759b523ff84459815b276a7ba399b5cd762f44fd421b"),
+        ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
+        ("formal", "STKCraft-MathLib4", "544abeafd0569ccc78a18807549a575b77108d2aab1495de97786e76922cf29a"),
+        ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
+    ];
+    pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
+    pub const TIME_SHA256: &str = "ee6696b75ef7161def77ad4021637a9578534b91e76030e19dad0184b5e7f402";
+    pub const GEOMETRY_REVISION: &str = "f256d21f62fcc419d6c34bc2ea94d46f6d2562bb";
+    pub const GEOMETRY_SHA256: &str = "cb4878bc32991d3e077ceb0f23f2d8c59e77d018236f5560e580d34b8512e7ea";
+    pub const ENVIRONMENT_REVISION: &str = "3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902";
+    pub const SAFETY_REVISION: &str = "b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5";
+    pub const SAFETY_REFERENCE_VERSION: &str = "0.1.237";
+}
+
+/// The product version alone cannot distinguish integration iterations in
+/// the same PR. Keep this small enough for WASM and offline Rust clients.
+pub fn assembly_identity() -> Value {
+    let identity = json!({
+        "schema":"stkcraft.assembly.v1",
+        "workspaceVersion":env!("CARGO_PKG_VERSION"),
+        "planRevision":"P2dt",
+        "updated":"2026-12-29"
+    });
+    function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
+    identity
+}
+
+/// Recipient identity for private host review. This is never a network address or a grant.
+pub const SAFETY_RECIPIENT: &str = "spacesafety";
+
+/// Local validation before a private host is asked for consent.
+pub const SAFETY_COVARIANCE_FORMULA: &str = "stats.covariance.psd";
+
+/// Static integration routes. Never use these as grants, live service checks or proof evidence.
+pub fn catalog() -> Value {
+    let geometry = if cfg!(feature = "geometry") { "rust" } else { "unlinked" };
+    use propagation::{HpopConfig, Integrator, PropagatorKind, egm96, lunisolar};
+    let mut routes = json!({
+        "time":{
+            "binding":"rust","package":"stkcraft-time","version":"0.2.10","revision":releases::TIME_REVISION,"packageSha256":releases::TIME_SHA256,
+            "calls":["utc_to_tai","tai_to_utc","delta_at_for_jdn","parse_kernel_date","convert.ut1_minus_utc",
+                     "ImplicitEtModel.new","ImplicitEtModel.evaluate","ImplicitEtModel.epoch_from_et",
+                     "SclkKernel.parse_native","SclkKernel.parallel_seconds","SclkKernel.ticks_from_parallel",
+                     "SclkKernel.ticks_to_et","SclkKernel.et_to_ticks"],
+            "spacecraftClock":{"entry":"stkcraft_ephem::spice::Type1Clock","type":1,"ticks":"continuous encoded",
+                "parallel":["TDB","TDT"],"tdtModel":"UNITIM","et":"TDB seconds past J2000",
+                "identity":["spacecraftId","sclkSha256"],"tdtRequires":"lskSha256","certified":false,
+                "evidence":{"server":"stkcraft-time","tool":"scientific_evidence","arguments":{"algorithm":"sclk"}},
+                "ck":{"entry":"Type1Clock::ck_descriptor_times","binary":"LTL-IEEE","dimensions":[2,6],
+                      "binding":["spacecraftId","instrument","frame","ckSha256"],
+                      "scope":"descriptor endpoints only","pointing":false}},
+            "lsk":{"literal":"@YYYY-MON-D[D]","effective":"UTC midnight","offset":"TAI-UTC s",
+                   "maxTransitions":time::MAX_LSK_TRANSITIONS,"policyMatch":"ordered exact","fileIdentity":"SHA-256",
+                   "proof":"Stkcraft.module_lsk","scope":"TAI order for one-second offset steps","certified":false},
+            "implicitEt":{
+                "epoch":"TDB seconds past J2000","rate":"dET/dTAI","parameters":"selected LSK",
+                "evidence":{"server":"stkcraft-time","tool":"scientific_evidence","arguments":{"algorithm":"implicit_et"}}
+            }
+        },
+        "geometry":{
+            "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.16","revision":releases::GEOMETRY_REVISION,"packageSha256":releases::GEOMETRY_SHA256,
+            "tlePropagation":{"provider":"stkcraft-astro","models":PropagatorKind::ALL,"defaultModel":PropagatorKind::default(),
+                "hpop":{"defaults":HpopConfig::DEFAULT,"gravityDegrees":HpopConfig::GRAVITY_DEGREES,"integrators":Integrator::ALL,
+                    "lunisolar":{"id":lunisolar::ID,"ephemeris":"de440s.bsp","spkSha256":lunisolar::SPK_SHA256,"time":"naif0012.tls",
+                        "lskSha256":lunisolar::LSK_SHA256,"gmSource":"gm_de440.tpc","gmSha256":lunisolar::GM_SHA256,
+                        "sunGmTdbKm3S2":lunisolar::SUN_GM_TDB,"moonGmTdbKm3S2":lunisolar::MOON_GM_TDB,
+                        "tdbToTtScale":lunisolar::TDB_TO_TT_SCALE,"axes":"ICRF to TEME","origin":"geocentric",
+                        "srp":{"shadow":"Earth spherical dual cone","irradianceWm2":lunisolar::SOLAR_IRRADIANCE_W_M2,
+                            "auKm":lunisolar::AU_KM,"sunRadiusKm":lunisolar::SUN_RADIUS_KM,"speedOfLightMS":lunisolar::LIGHT_SPEED_M_S,
+                            "pressureAtAuNm2":lunisolar::PRESSURE_AT_AU_N_M2},
+                        "thirdBody":["Sun","Moon"],"analyticFallback":false,"certified":false,"theorem":"Stkcraft.module_lunisolar",
+                        "proofScope":"inverse square pressure and differential attraction algebra"},
+                    "egm96":{"id":egm96::MODEL_ID,"degrees":HpopConfig::EGM96_DEGREES,"order":"through degree",
+                        "source":egm96::SOURCE,"sourceSha256":egm96::SOURCE_SHA256,"subsetSha256":egm96::SUBSET_SHA256,
+                        "gmKm3S2":egm96::GM_KM3_S2,"radiusKm":egm96::RADIUS_KM,"normalization":"fully_normalized","tideSystem":"tide_free",
+                        "axes":"ITRF","unit":"km/s^2","centralIncluded":true,"orientation":"scenario at each TAI stage",
+                        "standalone":"propagate assumes zero EOP","orientedEntry":"propagate_hpop_with_orientation",
+                        "theorem":"Stkcraft.module_harmonic","proofScope":"single term gradient projection","certified":false},
+                    "projectStepSeconds":[HpopConfig::MIN_PROJECT_STEP_S,HpopConfig::MAX_PROJECT_STEP_S]}},
+            "sgp4":{"provider":"stkcraft-astro","entry":"Sgp4::from_tle","state":"Sgp4::state_km","configuration":"Sgp4::info",
+                "gravity":"WGS72","time":"minutes after TLE epoch","frame":"TEME","units":["km","km/s"],
+                "initialization":SGP4_INITL_FORMULA,"certified":false,"sgp4Xp":false,
+                "deepSpaceFromRecoveredPeriodMin":SGP4_DEEP_SPACE_PERIOD_MIN,"resonanceStepMin":SGP4_RESONANCE_STEP_MIN,
+                "maxResonanceSteps":SGP4_MAX_RESONANCE_STEPS},
+            "zonalGravity":{"provider":"stkcraft-mathlib","certified":false,
+                "secular":{"formula":J2_SECULAR_FORMULA,"unit":"rad/s","mean":"drift only","j4":"J2 part only"},
+                "hpop":{"formula":ZONAL_FORCE_FORMULA,"gravityDegree":2,"terms":["central","J2"],"unit":"km/s^2"}},
+            "elliptic":{"provider":"stkcraft-mathlib","certified":false,
+                "tle":{"scale":"stkcraft_astro::Tle::mean_orbit","position":"stkcraft_astro::Tle::position_eci",
+                       "propagator":PropagatorKind::TwoBody,"frame":"TEME","positionUnit":"km","time":"minutes after TLE epoch",
+                       "summary":"object.list","formulas":ELLIPTIC_STATE_FORMULAS},
+                "planetFit":{"provider":"stkcraft-ephem","source":"JPL table 1","earthProxy":"Earth-Moon barycenter",
+                             "timeArgument":"TT centuries since J2000","frame":"J2000 ecliptic","positionUnit":"km",
+                             "formulas":[KEPLER_FORMULA,ZXZ_FORMULA]}},
+            "binaryPck":{"command":"kernel.orientation","type":2,"body":"PCK frame class ID","frame":"base",
+                         "order":"313","mapping":"classToBase","angles":"rad","rates":"rad/TDB s",
+                         "record":"spk.records.chebyshev_record","rotation":"stkcraft_frames::pck_axes_to_base",
+                         "factorization":ZXZ_FORMULA,
+                         "quaternion":ATTITUDE_FORMULA,"certified":false},
+            "attitude":{"formula":ATTITUDE_FORMULA,"mapping":"output = matrix * input","order":["w","x","y","z"],
+                        "scalar":"nonnegative","units":"dimensionless","certified":false},
+            "localHorizontal":horizontal::contract(),
+            "localAxes":{"formula":LOCAL_AXES_FORMULA,"provider":"stkcraft-frames","angles":"rad","rows":["east","north","up"],
+                         "translation":false,"certified":false},
+            "calls":["fov.separation","matrix_to_quaternion","to_coordinates.latitudinal",horizontal::CALL,"planetodetic_to_rectangular","to_coordinates.geodetic",
+                     "spk.records.ChebyshevSelection.new","spk.records.ChebyshevSelection.index","spk.records.ChebyshevSelection.evaluate",
+                     "spk.records.chebyshev_record","spk.records.window_start","spk.records.sampled_window_in_segment"],
+            "geodetic":{"ellipsoid":"WGS84","hostOrder":["latitude_rad","longitude_rad","height_km"],"ambiguousNormal":"reject"},
+            "surface":{"formula":"frames.geodetic.spheroid","axesKm":["equatorial","equatorial","polar"],
+                "frame":"bodyfixed","longitudePositive":"xToY","height":"normal","source":"owner catalog",
+                "earthFormula":"frames.geodetic.wgs84","terrain":false},
+            "spkRecords":{
+                "types":[2,3,9,13],"epoch":"TDB seconds past J2000","units":["km","km/ET s"],
+                "chebyshevSelection":"spk.records.ChebyshevSelection","coverage":"closed segment ET",
+                "selection":"spk.records.window_start","segmentPriority":"host","frame":"declared source axes",
+                "oddTie":"later","evenNode":"precedingBracket","evidence":"SCI-027","certified":false
+            }
+        },
+        "environment":{"binding":"externalMcp","discovery":[environment::WORKFLOW,environment::CAPABILITIES],
+            "version":environment::VERSION,"revision":releases::ENVIRONMENT_REVISION,"requiresAuthorization":true,
+            "samples":{"hostEntry":"Engine::sample_spaceenv","pins":["providerSha256","dataSha256"],
+                "field":{"tool":environment::FIELD_TOOL,"models":["IGRF","WMM2025"],"scope":"internal only",
+                    "input":"WGS84 deg, km, UTC decimal year","output":"geodetic NED T","wmmHeightKm":environment::WMM_HEIGHT_KM,
+                    "echo":"exact by default","actualInput":"evaluated"},
+                "spectrum":{"tool":environment::SPECTRUM_TOOL,"models":["AE8MIN","AE8MAX","AP8MIN","AP8MAX"],
+                    "input":"historical L, B/B0, MeV","geographicMapping":false,"maxEnergies":environment::MAX_ENERGIES,
+                    "missing":"unavailable_or_below_resolution","integral":"m^-2 s^-1","differential":"m^-2 s^-1 MeV^-1",
+                    "differentialHalfWidthMeV":environment::STENCIL_MEV},
+                "proof":"Stkcraft.module_environment","certified":false},
+            "drag":{"legacy":"legacyExponential","legacyProfile":atmosphere::legacy_profile(),
+                "gfz":{"id":atmosphere::gfz::ID,"source":"https://kp.gfz.de/en/data","inputs":["Fobs","Ap","ap"],
+                    "centeredDays":atmosphere::gfz::CENTERED_DAYS,"flux":"previous UTC day and centered observed F10.7 in sfu",
+                    "magnetic":"definitive daily Ap or daily plus 20 three-hour ap bins",
+                    "solar":"epoch-matched west-positive apparent Sun GHA in radians with source SHA-256",
+                    "hostEntry":"Stage::gfz_forcing","retrospective":true,"autoDownload":false,"proof":"Stkcraft.module_gfz","certified":false},
+                "frameModel":HpopConfig::DRAG_FRAME_MODEL,"hostEntry":"Engine::hpop_with_spaceenv","wind":"zero in ITRF",
+                "velocity":"ITRF km/TAI s","acceleration":"TEME km/TAI s^2","selection":"each integrator stage",
+                "models":[{"tool":atmosphere::NRL_TOOL,"density":atmosphere::NRL_DENSITY,"altitudeM":[0,atmosphere::NRL_MAX_M],
+                    "height":"WGS84 geodetic","inputs":"UTC day and seconds, apparent solar hours, observed F10.7 and Ap"},
+                    {"tool":atmosphere::US_TOOL,"density":atmosphere::US_DENSITY,"altitudeM":[0,atmosphere::US_MAX_M],"height":"geometric"}],
+                "proof":"Stkcraft.module_drag","certified":false}},
+        "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
+            "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
+            "wholeAlgorithmProof":false},
+        "safety":{"binding":"externalService","referenceOnly":true,"referenceVersion":releases::SAFETY_REFERENCE_VERSION,
+            "revision":releases::SAFETY_REVISION,"recipient":SAFETY_RECIPIENT,"exchange":["state","covariance"],"requiresAuthorization":true,
+            "covarianceCheck":{"formula":SAFETY_COVARIANCE_FORMULA,"encoding":"lower21","dimension":6,"regularization":false,
+             "opm":{"standard":"CCSDS 502.0-B-3","encodings":["KVN","XML"],"frame":"Opm::covariance_frame",
+                "entriesIfPresent":21,"implicitZeros":false,"frameConversion":false,"automaticHandoff":false,
+                "review":{"api":"Engine::handoff_spacesafety_pair","source":"PairInput::Opm","version":"3.0","pin":"SHA-256",
+                  "requires":["objectId","objectName","stateIdentity","exactEpoch","exactState","psd","pairAuthorization"],
+                  "timeSystems":["UTC","TAI","TT","GPS"],"center":"EARTH","frame":"ICRF","frameEpoch":false,"mcpDelivery":false}}}},
+        "identity":{"binding":"privateService"}
+    });
+    for (domain, repo, digest) in releases::PUBLIC {
+        if let Some(route) = routes.get_mut(domain)
+            && let Some(rev) = route.get("revision").and_then(Value::as_str)
+        {
+            route["changelog"] = format!("https://github.com/spacelibres/{repo}/blob/{rev}/CHANGELOG.md").into();
+            route["changelogSha256"] = digest.into();
+        }
+    }
+    function_result("modules::catalog", || json!({"input":{},"output":routes}));
+    routes
+}
+
+/// Geocentric or planetocentric direction in the input Cartesian axes.
+/// Longitude is measured from +X toward +Y. GeoCalc chooses zero at the poles.
+/// This is a spherical direction, never an ellipsoid normal.
+#[cfg(feature = "geometry")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Latitudinal {
+    pub radius_km: f64,
+    pub longitude_rad: f64,
+    pub latitude_rad: f64,
+}
+
+/// Convert a displacement, rejecting invalid directions before they can move the camera or a sensor.
+#[cfg(feature = "geometry")]
+pub fn latitudinal_km(xyz: [f64; 3]) -> Option<Latitudinal> {
+    let result = (|| {
+        if !xyz.into_iter().all(f64::is_finite) || xyz == [0.; 3] {
+            return None;
+        }
+        // Body ID and radii are unused in GeoCalc's latitudinal mode.
+        let [r, lon, lat] = stkcraft_geocalc::to_coordinates(xyz, stkcraft_geocalc::CoordinateSystem::Latitudinal, None, 0).ok()?;
+        (r > 0. && [r, lon, lat].into_iter().all(f64::is_finite)).then_some(Latitudinal { radius_km: r, longitude_rad: lon, latitude_rad: lat })
+    })();
+    function_result("modules::latitudinal_km", || {
+        json!({
+            "input":{"xyz_km":xyz,"axes":"as_supplied","source":"stkcraft-geocalc"},
+            "output":result.map(|p|json!({"r_km":p.radius_km,"lon_rad":p.longitude_rad,"lat_rad":p.latitude_rad})),
+            "error":result.is_none()
+        })
+    });
+    result
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    #[cfg(feature = "geometry")]
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+
+    #[test]
+    fn propagation_contract_survives_minimal_builds_and_old_project_options() {
+        use propagation::{HpopConfig, Integrator, PropagatorKind};
+        let tle = &catalog()["geometry"]["tlePropagation"];
+        assert_eq!(tle["models"], json!(PropagatorKind::ALL));
+        for kind in PropagatorKind::ALL {
+            assert_eq!(PropagatorKind::parse(kind.as_str()), Some(kind));
+            assert_eq!(json!(kind), kind.as_str());
+        }
+        for integrator in Integrator::ALL {
+            assert_eq!(Integrator::parse(integrator.as_str()), Some(integrator));
+            assert_eq!(json!(integrator), integrator.as_str());
+        }
+        let old = json!({"gravityDegree":4,"stepSeconds":10.0,"drag":false,"srp":false,"thirdBody":false});
+        let config: HpopConfig = serde_json::from_value(old).unwrap();
+        assert!(config.validate_project().is_ok());
+        assert_eq!(config, HpopConfig::default());
+        assert_eq!(json!(config), tle["hpop"]["defaults"]);
+    }
+
+    #[test]
+    fn registered_versions_match_exact_cargo_requirements() {
+        let manifest = include_str!("../Cargo.toml");
+        for key in ["time", "geometry"] {
+            let entry = &catalog()[key];
+            let package = entry["package"].as_str().unwrap();
+            let line = manifest.lines().find(|line| line.contains("version =") && line.contains(package)).unwrap();
+            assert!(line.contains(&format!("\"={}\"", entry["version"].as_str().unwrap())));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "geometry")]
+    fn scaled_directions_keep_signed_longitude_and_reject_degenerate_inputs() {
+        for scale in [1e-200, 1., 1e200] {
+            let p = latitudinal_km([0., -scale, scale]).unwrap();
+            assert!((p.radius_km / scale - 2_f64.sqrt()).abs() < 1e-14);
+            assert!((p.longitude_rad + FRAC_PI_2).abs() < 1e-14);
+            assert!((p.latitude_rad - FRAC_PI_4).abs() < 1e-14);
+        }
+        let pole = latitudinal_km([-0., -0., -1.]).unwrap();
+        assert_eq!((pole.longitude_rad, pole.latitude_rad), (0., -FRAC_PI_2));
+        for xyz in [[0.; 3], [f64::NAN, 1., 2.], [1., f64::INFINITY, 3.], [f64::MAX; 3]] {
+            assert!(latitudinal_km(xyz).is_none());
+        }
+    }
+}

@@ -16,7 +16,10 @@
 //! TDM observation-type tables, XML/NDM encodings and binary NDM. Those fields are retained as
 //! unknown extra fields where they appear as KVN keys, but are not typed.
 
+pub(crate) mod opm;
+
 use crate::FormatError;
+pub use crate::ndm_xml::{parse_oem_xml, write_oem_xml};
 use stkcraft_trace::json;
 
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -293,92 +296,79 @@ fn check_duplicate(seen: &mut HashSet<String>, key: &str, line: usize) -> Result
     Ok(())
 }
 
+/// One field order for KVN, XML and typed handoffs. Row order is X, Y, Z, VX, VY, VZ.
+const COVARIANCE_FIELDS: [(&str, usize, usize); 21] = [
+    ("CX_X", 0, 0),
+    ("CY_X", 1, 0),
+    ("CY_Y", 1, 1),
+    ("CZ_X", 2, 0),
+    ("CZ_Y", 2, 1),
+    ("CZ_Z", 2, 2),
+    ("CX_DOT_X", 3, 0),
+    ("CX_DOT_Y", 3, 1),
+    ("CX_DOT_Z", 3, 2),
+    ("CX_DOT_X_DOT", 3, 3),
+    ("CY_DOT_X", 4, 0),
+    ("CY_DOT_Y", 4, 1),
+    ("CY_DOT_Z", 4, 2),
+    ("CY_DOT_X_DOT", 4, 3),
+    ("CY_DOT_Y_DOT", 4, 4),
+    ("CZ_DOT_X", 5, 0),
+    ("CZ_DOT_Y", 5, 1),
+    ("CZ_DOT_Z", 5, 2),
+    ("CZ_DOT_X_DOT", 5, 3),
+    ("CZ_DOT_Y_DOT", 5, 4),
+    ("CZ_DOT_Z_DOT", 5, 5),
+];
+
 pub(crate) fn covariance_key(key: &str) -> Option<(usize, usize)> {
-    const KEYS: [(&str, usize, usize); 21] = [
-        ("CX_X", 0, 0),
-        ("CY_X", 1, 0),
-        ("CY_Y", 1, 1),
-        ("CZ_X", 2, 0),
-        ("CZ_Y", 2, 1),
-        ("CZ_Z", 2, 2),
-        ("CVX_X", 3, 0),
-        ("CVX_Y", 3, 1),
-        ("CVX_Z", 3, 2),
-        ("CVX_VX", 3, 3),
-        ("CVY_X", 4, 0),
-        ("CVY_Y", 4, 1),
-        ("CVY_Z", 4, 2),
-        ("CVY_VX", 4, 3),
-        ("CVY_VY", 4, 4),
-        ("CVZ_X", 5, 0),
-        ("CVZ_Y", 5, 1),
-        ("CVZ_Z", 5, 2),
-        ("CVZ_VX", 5, 3),
-        ("CVZ_VY", 5, 4),
-        ("CVZ_VZ", 5, 5),
-    ];
-    KEYS.iter().find(|(name, _, _)| *name == key).map(|(_, row, column)| (*row, *column))
+    let result = COVARIANCE_FIELDS.iter().find(|(name, _, _)| *name == key).map(|(_, row, column)| (*row, *column));
+    stkcraft_trace::function_result(
+        "formats::ccsds::covariance_key",
+        || json!({"input":{"key_bytes":key.len()},"output":{"indices":result},"error":result.is_none()}),
+    );
+    result
 }
 
 pub(crate) fn covariance_name(row: usize, column: usize) -> &'static str {
-    const KEYS: [(&str, usize, usize); 21] = [
-        ("CX_X", 0, 0),
-        ("CY_X", 1, 0),
-        ("CY_Y", 1, 1),
-        ("CZ_X", 2, 0),
-        ("CZ_Y", 2, 1),
-        ("CZ_Z", 2, 2),
-        ("CVX_X", 3, 0),
-        ("CVX_Y", 3, 1),
-        ("CVX_Z", 3, 2),
-        ("CVX_VX", 3, 3),
-        ("CVY_X", 4, 0),
-        ("CVY_Y", 4, 1),
-        ("CVY_Z", 4, 2),
-        ("CVY_VX", 4, 3),
-        ("CVY_VY", 4, 4),
-        ("CVZ_X", 5, 0),
-        ("CVZ_Y", 5, 1),
-        ("CVZ_Z", 5, 2),
-        ("CVZ_VX", 5, 3),
-        ("CVZ_VY", 5, 4),
-        ("CVZ_VZ", 5, 5),
-    ];
-    KEYS.iter().find(|(_, r, c)| *r == row && *c == column).map(|(name, _, _)| *name).unwrap_or("CX_X")
+    let name = COVARIANCE_FIELDS.iter().find(|(_, r, c)| *r == row && *c == column).map(|(name, _, _)| *name);
+    stkcraft_trace::function_result(
+        "formats::ccsds::covariance_name",
+        || json!({"input":{"row":row,"column":column},"output":{"name":name},"error":name.is_none()}),
+    );
+    name.unwrap_or_default()
 }
 
-/// (row, column) of the 21 lower-triangle covariance entries, row by row from CX_X to CVZ_VZ.
-const LOWER_TRIANGLE: [(usize, usize); 21] = [
-    (0, 0),
-    (1, 0),
-    (1, 1),
-    (2, 0),
-    (2, 1),
-    (2, 2),
-    (3, 0),
-    (3, 1),
-    (3, 2),
-    (3, 3),
-    (4, 0),
-    (4, 1),
-    (4, 2),
-    (4, 3),
-    (4, 4),
-    (5, 0),
-    (5, 1),
-    (5, 2),
-    (5, 3),
-    (5, 4),
-    (5, 5),
-];
+/// Extract the complete lower triangle without conflating missing fields with measured zeros.
+/// An upper entry, when supplied, must agree exactly. This checks structure, not definiteness.
+/// Only pass original presence information. Legacy zero-filled exports cannot recover missing fields.
+pub fn checked_covariance_entries(matrix: &[[Option<f64>; 6]; 6]) -> Option<[f64; 21]> {
+    let result = (|| {
+        let mut entries = [0.; 21];
+        for (slot, (_, row, column)) in entries.iter_mut().zip(COVARIANCE_FIELDS) {
+            let value = (*matrix.get(row)?.get(column)?)?;
+            let mirror = *matrix.get(column)?.get(row)?;
+            if !value.is_finite() || value.abs() > MAX_VALUE || (row == column && value < 0.) || mirror.is_some_and(|m| m != value) {
+                return None;
+            }
+            *slot = value;
+        }
+        Some(entries)
+    })();
+    stkcraft_trace::function_result("formats::ccsds::checked_covariance_entries", || {
+        json!({"input":{"supplied":matrix.iter().flatten().flatten().count(),"axes":"X,Y,Z,VX,VY,VZ"},
+               "output":{"entries":result.as_ref().map(|values|values.len())},"error":result.is_none()})
+    });
+    result
+}
 
 /// The 21 lower-triangle covariance entries as (row, column, value), in the order of
-/// `covariance_name` (CX_X to CVZ_VZ). DEBUG contract `formats::ccsds::covariance_lower_triangle`:
+/// `covariance_name` (CX_X to CZ_DOT_Z_DOT). DEBUG contract `formats::ccsds::covariance_lower_triangle`:
 /// the matrix size in; the entry count, the first and last (row, column) and the number of
 /// non-finite values out. Covariance values are never recorded.
 pub(crate) fn covariance_lower_triangle(matrix: &[[f64; 6]; 6]) -> [(usize, usize, f64); 21] {
     let entries =
-        LOWER_TRIANGLE.map(|(row, column)| (row, column, matrix.get(row).and_then(|values| values.get(column)).copied().unwrap_or(f64::NAN)));
+        COVARIANCE_FIELDS.map(|(_, row, column)| (row, column, matrix.get(row).and_then(|values| values.get(column)).copied().unwrap_or(f64::NAN)));
     stkcraft_trace::function_result("formats::ccsds::covariance_lower_triangle", || {
         json!({
             "input": {"rows": matrix.len()},
@@ -393,140 +383,157 @@ pub(crate) fn covariance_lower_triangle(matrix: &[[f64; 6]; 6]) -> [(usize, usiz
     entries
 }
 
+// OEM and OPM share one finite Cartesian component domain. A nonzero
+// significand that parses as zero cannot be treated as a measured zero.
+pub(crate) fn orbital_number(text: &str) -> Result<f64, &'static str> {
+    let result = (|| {
+        let value = text.parse::<f64>().map_err(|_| "expected a number")?;
+        if !value.is_finite() || value.abs() > MAX_VALUE {
+            return Err("non-finite or out of range");
+        }
+        let mantissa = text.split_once(['e', 'E']).map_or(text, |(m, _)| m);
+        if value == 0. && mantissa.bytes().any(|digit| matches!(digit, b'1'..=b'9')) {
+            return Err("component underflow");
+        }
+        Ok(value)
+    })();
+    stkcraft_trace::function_result("formats::ccsds::orbital_number", || {
+        json!({
+            "input":{"bytes":text.len(),"source":"CCSDS ODM"},"output":{"finite":result.is_ok()},"error":result.as_ref().err()
+        })
+    });
+    result
+}
+
 /// One OEM ephemeris data line: an epoch and six numbers, or nine with accelerations. At most
-/// eleven fields are collected, so an overlong line cannot force a large allocation. Runs only
-/// inside the traced `formats::ccsds::parse_oem` boundary, whose error class and line cover it.
+/// eleven fields are collected, so an overlong line cannot force a large allocation.
+/// DEBUG records only the line number, component count, units and error class.
 fn parse_oem_state_line(line_number: usize, line: &str) -> Result<(StateVector, Option<[f64; 3]>), FormatError> {
     let fields: Vec<&str> = line.split_whitespace().take(11).collect();
-    if fields.len() != 7 && fields.len() != 10 {
-        return Err(FormatError::Parse { line: line_number, message: "ephemeris line needs an epoch and six or nine numbers".to_string() });
-    }
-    let epoch = fields.first().copied().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing epoch".to_string() })?;
-    let epoch = epoch_value(line_number, epoch.to_string())?;
-    let mut numbers = [0.0_f64; 9];
-    for (slot, value) in numbers.iter_mut().zip(fields.iter().skip(1)) {
-        *slot = number_value(line_number, "STATE", value)?;
-    }
-    let [x, y, z, vx, vy, vz, ax, ay, az] = numbers;
-    let acceleration = if fields.len() == 10 { Some([ax, ay, az]) } else { None };
-    Ok((StateVector { epoch, position: [x, y, z], velocity: [vx, vy, vz] }, acceleration))
+    let result = (|| {
+        if fields.len() != 7 && fields.len() != 10 {
+            return Err(FormatError::Parse { line: line_number, message: "ephemeris line needs an epoch and six or nine numbers".to_string() });
+        }
+        let epoch = fields.first().copied().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing epoch".to_string() })?;
+        let epoch = epoch_value(line_number, epoch.to_string())?;
+        let mut numbers = [0.0_f64; 9];
+        for (slot, value) in numbers.iter_mut().zip(fields.iter().skip(1)) {
+            *slot =
+                orbital_number(value).map_err(|message| FormatError::BadValue { line: line_number, key: "STATE".into(), message: message.into() })?;
+        }
+        let [x, y, z, vx, vy, vz, ax, ay, az] = numbers;
+        let acceleration = if fields.len() == 10 { Some([ax, ay, az]) } else { None };
+        Ok((StateVector { epoch, position: [x, y, z], velocity: [vx, vy, vz] }, acceleration))
+    })();
+    stkcraft_trace::function_result("formats::ccsds::parse_oem_state_line", || {
+        json!({
+            "input":{"line":line_number,"fields":fields.len(),"units":["km","km/s","km/s**2"]},
+            "output":{"parsed":result.is_ok(),"acceleration":result.as_ref().ok().map(|s|s.1.is_some())},
+            "error_class":result.as_ref().err().map(FormatError::class)
+        })
+    });
+    result
 }
 
 pub fn parse_opm(text: &str) -> Result<Opm, FormatError> {
-    ensure_size(text)?;
-    let mut seen = HashSet::new();
-    let mut first_key = true;
-    let mut version = None;
-    let mut creation_date = None;
-    let mut originator = None;
-    let mut object_name = None;
-    let mut object_id = None;
-    let mut center_name = None;
-    let mut ref_frame = None;
-    let mut time_system = None;
-    let mut epoch = None;
-    let mut position = [None; 3];
-    let mut velocity = [None; 3];
-    let mut covariance = None;
-    let mut extra = Vec::new();
-    let mut last_line = 1;
-    for (index, raw) in text.lines().enumerate() {
-        let line_number = index + 1;
-        check_line_count(line_number)?;
-        last_line = line_number;
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with("COMMENT") {
-            continue;
-        }
-        let (key, value) = split_entry(line_number, line)?;
-        if key == "COMMENT" {
-            continue;
-        }
-        if first_key {
-            if key != "CCSDS_OPM_VERS" {
-                return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_OPM_VERS header".to_string() });
+    let result: Result<Opm, FormatError> = (|| {
+        ensure_size(text)?;
+        let mut seen = HashSet::new();
+        let mut first_key = true;
+        let mut version = None;
+        let mut creation_date = None;
+        let mut originator = None;
+        let mut object_name = None;
+        let mut object_id = None;
+        let mut center_name = None;
+        let mut ref_frame = None;
+        let mut time_system = None;
+        let mut epoch = None;
+        let mut numbers = opm::Numbers::default();
+        let mut covariance_frame = None;
+        let mut extra = Vec::new();
+        let mut last_line = 1;
+        for (index, raw) in text.lines().enumerate() {
+            let line_number = index + 1;
+            check_line_count(line_number)?;
+            last_line = line_number;
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with("COMMENT") {
+                continue;
             }
-            first_key = false;
-        }
-        check_duplicate(&mut seen, &key, line_number)?;
-        match key.as_str() {
-            "CCSDS_OPM_VERS" => version = Some(text_value(line_number, "CCSDS_OPM_VERS", value)?),
-            "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
-            "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
-            "OBJECT_NAME" => object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
-            "OBJECT_ID" => object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
-            "CENTER_NAME" => center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
-            "REF_FRAME" => ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
-            "TIME_SYSTEM" => time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
-            "EPOCH" => epoch = Some(epoch_value(line_number, value)?),
-            "X" => position[0] = Some(number_value(line_number, "X", &value)?),
-            "Y" => position[1] = Some(number_value(line_number, "Y", &value)?),
-            "Z" => position[2] = Some(number_value(line_number, "Z", &value)?),
-            "VX" => velocity[0] = Some(number_value(line_number, "VX", &value)?),
-            "VY" => velocity[1] = Some(number_value(line_number, "VY", &value)?),
-            "VZ" => velocity[2] = Some(number_value(line_number, "VZ", &value)?),
-            other => {
-                if let Some((row, column)) = covariance_key(other) {
-                    let matrix = covariance.get_or_insert_with(Covariance::zero);
-                    matrix.matrix[row][column] = number_value(line_number, other, &value)?;
-                } else {
-                    extra.push(ExtraField { key: other.to_string(), value });
+            let (key, value) = split_entry(line_number, line)?;
+            if key == "COMMENT" {
+                continue;
+            }
+            if first_key {
+                if key != "CCSDS_OPM_VERS" {
+                    return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_OPM_VERS header".to_string() });
+                }
+                first_key = false;
+            }
+            let key = opm::canonical(&key);
+            check_duplicate(&mut seen, key, line_number)?;
+            match key {
+                "CCSDS_OPM_VERS" => version = Some(text_value(line_number, "CCSDS_OPM_VERS", value)?),
+                "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
+                "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+                "OBJECT_NAME" => object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+                "OBJECT_ID" => object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+                "CENTER_NAME" => center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+                "REF_FRAME" => ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
+                "TIME_SYSTEM" => time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+                "EPOCH" => epoch = Some(epoch_value(line_number, value)?),
+                "COV_REF_FRAME" => covariance_frame = Some(text_value(line_number, key, value)?),
+                other => {
+                    let (text, units) = match value.split_once('[') {
+                        Some((v, u)) => (v.trim_end(), Some(u.strip_suffix(']').unwrap_or(""))),
+                        None => (value.as_str(), None),
+                    };
+                    let recognized = numbers.record(other, text, units).map_err(|message| FormatError::BadValue {
+                        line: line_number,
+                        key: other.into(),
+                        message: message.into(),
+                    })?;
+                    if !recognized {
+                        extra.push(ExtraField { key: other.into(), value });
+                    }
                 }
             }
         }
-    }
-    if first_key {
-        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_OPM_VERS" });
-    }
-    if let Some(matrix) = covariance.as_mut() {
-        for row in 0..6 {
-            for column in 0..row {
-                matrix.matrix[column][row] = matrix.matrix[row][column];
-            }
+        if first_key {
+            return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_OPM_VERS" });
         }
-    }
-    Ok(Opm {
-        version: required_text(version, last_line, "CCSDS_OPM_VERS")?,
-        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
-        originator: required_text(originator, last_line, "ORIGINATOR")?,
-        object_name: required_text(object_name, last_line, "OBJECT_NAME")?,
-        object_id,
-        center_name: required_text(center_name, last_line, "CENTER_NAME")?,
-        ref_frame: required_text(ref_frame, last_line, "REF_FRAME")?,
-        time_system: required_text(time_system, last_line, "TIME_SYSTEM")?,
-        state: StateVector {
-            epoch: required_text(epoch, last_line, "EPOCH")?,
-            position: [
-                required_number(position[0], last_line, "X")?,
-                required_number(position[1], last_line, "Y")?,
-                required_number(position[2], last_line, "Z")?,
-            ],
-            velocity: [
-                required_number(velocity[0], last_line, "VX")?,
-                required_number(velocity[1], last_line, "VY")?,
-                required_number(velocity[2], last_line, "VZ")?,
-            ],
-        },
-        covariance,
-        extra,
-    })
+        let covariance =
+            numbers.covariance(covariance_frame.is_some()).map_err(|message| FormatError::Parse { line: last_line, message: message.into() })?;
+        if let Some(value) = covariance_frame {
+            extra.insert(0, ExtraField { key: "COV_REF_FRAME".into(), value });
+        }
+        Ok(Opm {
+            version: required_text(version, last_line, "CCSDS_OPM_VERS")?,
+            creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+            originator: required_text(originator, last_line, "ORIGINATOR")?,
+            object_name: required_text(object_name, last_line, "OBJECT_NAME")?,
+            object_id,
+            center_name: required_text(center_name, last_line, "CENTER_NAME")?,
+            ref_frame: required_text(ref_frame, last_line, "REF_FRAME")?,
+            time_system: required_text(time_system, last_line, "TIME_SYSTEM")?,
+            state: numbers.state(required_text(epoch, last_line, "EPOCH")?).map_err(|key| FormatError::MissingKey { line: last_line, key })?,
+            covariance,
+            extra,
+        })
+    })();
+    stkcraft_trace::function_result("formats::ccsds::parse_opm", || {
+        stkcraft_trace::json!({
+            "input":{"bytes":text.len(),"source":"CCSDS ODM OPM","units":["km","km/s"]},
+            "output":{"covariance":result.as_ref().ok().map(|opm| opm.covariance.is_some())},"error_class":result.as_ref().err().map(FormatError::class)
+        })
+    });
+    result
 }
 
 /// Write a KVN OPM. Traced as `formats::ccsds::write_opm`: whether a covariance is written, the
 /// extra-field count and the output bytes; never text or names.
 pub fn write_opm(opm: &Opm) -> String {
-    let out = write_opm_untraced(opm);
-    stkcraft_trace::function_result("formats::ccsds::write_opm", || {
-        json!({
-            "input": {"covariance": opm.covariance.is_some(), "extra_fields": opm.extra.len()},
-            "output": {"bytes": out.len()},
-            "error_class": Option::<&str>::None,
-        })
-    });
-    out
-}
-
-fn write_opm_untraced(opm: &Opm) -> String {
     let mut out = String::new();
     push_field(&mut out, "CCSDS_OPM_VERS", &opm.version);
     push_field(&mut out, "CREATION_DATE", &opm.creation_date);
@@ -537,20 +544,32 @@ fn write_opm_untraced(opm: &Opm) -> String {
     }
     push_field(&mut out, "CENTER_NAME", &opm.center_name);
     push_field(&mut out, "REF_FRAME", &opm.ref_frame);
+    for field in opm.extra.iter().filter(|e| e.key == "REF_FRAME_EPOCH") {
+        push_field(&mut out, &field.key, &field.value);
+    }
     push_field(&mut out, "TIME_SYSTEM", &opm.time_system);
     push_field(&mut out, "EPOCH", &opm.state.epoch);
-    push_field(&mut out, "X", &format_number(opm.state.position[0]));
-    push_field(&mut out, "Y", &format_number(opm.state.position[1]));
-    push_field(&mut out, "Z", &format_number(opm.state.position[2]));
-    push_field(&mut out, "VX", &format_number(opm.state.velocity[0]));
-    push_field(&mut out, "VY", &format_number(opm.state.velocity[1]));
-    push_field(&mut out, "VZ", &format_number(opm.state.velocity[2]));
+    for (key, value) in opm::COMPONENTS.into_iter().zip(opm.state.position.into_iter().chain(opm.state.velocity)) {
+        push_field(&mut out, key, &format_number(value));
+    }
+    for frame in opm.extra.iter().filter(|field| field.key == "COV_REF_FRAME") {
+        push_field(&mut out, &frame.key, &frame.value);
+    }
     if let Some(covariance) = &opm.covariance {
         for (row, column, value) in covariance_lower_triangle(&covariance.matrix) {
             push_field(&mut out, covariance_name(row, column), &format_number(value));
         }
     }
-    push_extra(&mut out, &opm.extra);
+    for field in opm.extra.iter().filter(|field| !matches!(field.key.as_str(), "COV_REF_FRAME" | "REF_FRAME_EPOCH")) {
+        push_field(&mut out, &field.key, &field.value);
+    }
+    stkcraft_trace::function_result("formats::ccsds::write_opm", || {
+        json!({
+            "input": {"covariance": opm.covariance.is_some(), "extra_fields": opm.extra.len()},
+            "output": {"bytes": out.len()},
+            "error_class": Option::<&str>::None,
+        })
+    });
     out
 }
 
@@ -673,7 +692,166 @@ pub fn write_omm(omm: &Omm) -> String {
 /// `formats::ccsds::parse_oem`: byte length, segment/state/acceleration counts, or the error class
 /// and line. Object names and other text are never traced.
 pub fn parse_oem(text: &str) -> Result<Oem, FormatError> {
-    let result = parse_oem_untraced(text);
+    let result: Result<Oem, FormatError> = (|| {
+        ensure_size(text)?;
+        let mut seen = HashSet::new();
+        let mut first_key = true;
+        let mut version = None;
+        let mut creation_date = None;
+        let mut originator = None;
+        let mut header_extra = Vec::new();
+        let mut segments = Vec::new();
+        let mut current: Option<OemSegmentBuilder> = None;
+        let mut in_meta = false;
+        let mut total_states = 0_usize;
+        let mut last_line = 1;
+        for (index, raw) in text.lines().enumerate() {
+            let line_number = index + 1;
+            check_line_count(line_number)?;
+            last_line = line_number;
+            let line = raw.trim();
+            if line.is_empty() || line.split_whitespace().next().is_some_and(|key| key.eq_ignore_ascii_case("COMMENT")) {
+                continue;
+            }
+            if line == "META_START" {
+                if in_meta {
+                    return Err(FormatError::Parse { line: line_number, message: "nested META_START".to_string() });
+                }
+                in_meta = true;
+                current = Some(OemSegmentBuilder::default());
+                continue;
+            }
+            if line == "META_STOP" {
+                if !in_meta {
+                    return Err(FormatError::Parse { line: line_number, message: "META_STOP without META_START".to_string() });
+                }
+                let builder =
+                    current.take().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing META_START state".to_string() })?;
+                if builder.object_id.is_none() {
+                    return Err(FormatError::MissingKey { line: line_number, key: "OBJECT_ID" });
+                }
+                segments.push(builder.finish(line_number)?);
+                if segments.len() > MAX_OEM_SEGMENTS {
+                    return Err(FormatError::Limit("OEM segment limit exceeded"));
+                }
+                in_meta = false;
+                continue;
+            }
+            if in_meta {
+                let (key, value) = split_entry(line_number, line)?;
+                if key == "COMMENT" {
+                    continue;
+                }
+                let segment =
+                    current.as_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "metadata without META_START".to_string() })?;
+                if !segment.seen.insert(key.clone()) {
+                    return Err(FormatError::DuplicateKey { line: line_number, key });
+                }
+                if segment.seen.len() > MAX_FIELDS {
+                    return Err(FormatError::Limit("too many KVN fields"));
+                }
+                match key.as_str() {
+                    "OBJECT_NAME" => segment.object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
+                    "OBJECT_ID" => segment.object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
+                    "CENTER_NAME" => segment.center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
+                    "REF_FRAME" => segment.ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
+                    "TIME_SYSTEM" => segment.time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
+                    "START_TIME" => segment.start_time = Some(text_value(line_number, "START_TIME", value)?),
+                    "STOP_TIME" => segment.stop_time = Some(text_value(line_number, "STOP_TIME", value)?),
+                    "INTERPOLATION" => segment.interpolation = Some(text_value(line_number, "INTERPOLATION", value)?),
+                    "INTERPOLATION_DEGREE" => {
+                        // Do not round a fractional literal into an integer through f64.
+                        let degree = value.parse::<u32>().ok().filter(|d| *d <= 64).ok_or_else(|| FormatError::BadValue {
+                            line: line_number,
+                            key: "INTERPOLATION_DEGREE".to_string(),
+                            message: "expected an integer in 0..=64".to_string(),
+                        })?;
+                        segment.interpolation_degree = Some(degree);
+                    }
+                    "USEABLE_START_TIME" => segment.useable_start_time = Some(text_value(line_number, "USEABLE_START_TIME", value)?),
+                    "USEABLE_STOP_TIME" => segment.useable_stop_time = Some(text_value(line_number, "USEABLE_STOP_TIME", value)?),
+                    other => segment.extra.push(ExtraField { key: other.to_string(), value }),
+                }
+                continue;
+            }
+            if line.contains('=') {
+                let (key, value) = split_entry(line_number, line)?;
+                if key == "COMMENT" {
+                    continue;
+                }
+                if !segments.is_empty() {
+                    return Err(FormatError::Parse { line: line_number, message: "header field after OEM data".to_string() });
+                }
+                if first_key {
+                    if key != "CCSDS_OEM_VERS" {
+                        return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_OEM_VERS header".to_string() });
+                    }
+                    first_key = false;
+                }
+                check_duplicate(&mut seen, &key, line_number)?;
+                match key.as_str() {
+                    "CCSDS_OEM_VERS" => {
+                        if !matches!(value.as_str(), "2.0" | "3.0") {
+                            return Err(FormatError::Unsupported("OEM version"));
+                        }
+                        version = Some(value);
+                    }
+                    "CREATION_DATE" => {
+                        crate::timecode::parse_ascii_time(&value, crate::timecode::TimeSystem::Utc).map_err(|_| FormatError::BadValue {
+                            line: line_number,
+                            key: "CREATION_DATE".to_string(),
+                            message: "expected a valid UTC epoch".to_string(),
+                        })?;
+                        creation_date = Some(value);
+                    }
+                    "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
+                    other => header_extra.push(ExtraField { key: other.to_string(), value }),
+                }
+                continue;
+            }
+            if line.eq_ignore_ascii_case("COVARIANCE_START") {
+                return Err(FormatError::Unsupported("OEM covariance"));
+            }
+            if segments.is_empty() {
+                return Err(FormatError::Parse { line: line_number, message: "state vector before any OEM segment".to_string() });
+            }
+            let (state, acceleration) = parse_oem_state_line(line_number, line)?;
+            total_states += 1;
+            if total_states > MAX_STATE_VECTORS {
+                return Err(FormatError::Limit("OEM state vector limit exceeded"));
+            }
+            let segment = segments.last_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing OEM segment".to_string() })?;
+            segment.states.push(state);
+            segment.accelerations.push(acceleration);
+        }
+        if in_meta {
+            return Err(FormatError::Parse { line: last_line, message: "META_STOP is missing".to_string() });
+        }
+        if first_key {
+            return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_OEM_VERS" });
+        }
+        if segments.is_empty() {
+            return Err(FormatError::MissingKey { line: last_line, key: "OEM segment" });
+        }
+        if version.as_deref() == Some("2.0") && header_extra.iter().any(|f| matches!(f.key.as_str(), "MESSAGE_ID" | "CLASSIFICATION")) {
+            return Err(FormatError::Unsupported("OEM 3.0 header in version 2.0"));
+        }
+        for segment in &segments {
+            if segment.states.is_empty() {
+                return Err(FormatError::Parse { line: last_line, message: "OEM segment has no state vectors".to_string() });
+            }
+            if segment.start_time.is_empty() || segment.stop_time.is_empty() {
+                return Err(FormatError::Parse { line: last_line, message: "OEM segment is missing start/stop time".to_string() });
+            }
+        }
+        Ok(Oem {
+            version: required_text(version, last_line, "CCSDS_OEM_VERS")?,
+            creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
+            originator: required_text(originator, last_line, "ORIGINATOR")?,
+            segments,
+            extra: header_extra,
+        })
+    })();
     stkcraft_trace::function_result("formats::ccsds::parse_oem", || {
         let oem = result.as_ref().ok();
         json!({
@@ -694,157 +872,49 @@ pub fn parse_oem(text: &str) -> Result<Oem, FormatError> {
     result
 }
 
-fn parse_oem_untraced(text: &str) -> Result<Oem, FormatError> {
-    ensure_size(text)?;
-    let mut seen = HashSet::new();
-    let mut first_key = true;
-    let mut version = None;
-    let mut creation_date = None;
-    let mut originator = None;
-    let mut header_extra = Vec::new();
-    let mut segments = Vec::new();
-    let mut current: Option<OemSegmentBuilder> = None;
-    let mut in_meta = false;
-    let mut total_states = 0_usize;
-    let mut last_line = 1;
-    for (index, raw) in text.lines().enumerate() {
-        let line_number = index + 1;
-        check_line_count(line_number)?;
-        last_line = line_number;
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with("COMMENT") {
-            continue;
-        }
-        if line == "META_START" {
-            if in_meta {
-                return Err(FormatError::Parse { line: line_number, message: "nested META_START".to_string() });
-            }
-            if !segments.is_empty() && current.is_none() {
-                // Starting another segment after data is expected; segments already pushed.
-            }
-            in_meta = true;
-            current = Some(OemSegmentBuilder::default());
-            continue;
-        }
-        if line == "META_STOP" {
-            if !in_meta {
-                return Err(FormatError::Parse { line: line_number, message: "META_STOP without META_START".to_string() });
-            }
-            let builder = current.take().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing META_START state".to_string() })?;
-            segments.push(builder.finish(line_number)?);
-            if segments.len() > MAX_OEM_SEGMENTS {
-                return Err(FormatError::Limit("OEM segment limit exceeded"));
-            }
-            in_meta = false;
-            continue;
-        }
-        if in_meta {
-            let (key, value) = split_entry(line_number, line)?;
-            if key == "COMMENT" {
-                continue;
-            }
-            let segment =
-                current.as_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "metadata without META_START".to_string() })?;
-            if !segment.seen.insert(key.clone()) {
-                return Err(FormatError::DuplicateKey { line: line_number, key });
-            }
-            if segment.seen.len() > MAX_FIELDS {
-                return Err(FormatError::Limit("too many KVN fields"));
-            }
-            match key.as_str() {
-                "OBJECT_NAME" => segment.object_name = Some(text_value(line_number, "OBJECT_NAME", value)?),
-                "OBJECT_ID" => segment.object_id = Some(text_value(line_number, "OBJECT_ID", value)?),
-                "CENTER_NAME" => segment.center_name = Some(text_value(line_number, "CENTER_NAME", value)?),
-                "REF_FRAME" => segment.ref_frame = Some(text_value(line_number, "REF_FRAME", value)?),
-                "TIME_SYSTEM" => segment.time_system = Some(text_value(line_number, "TIME_SYSTEM", value)?),
-                "START_TIME" => segment.start_time = Some(text_value(line_number, "START_TIME", value)?),
-                "STOP_TIME" => segment.stop_time = Some(text_value(line_number, "STOP_TIME", value)?),
-                "INTERPOLATION" => segment.interpolation = Some(text_value(line_number, "INTERPOLATION", value)?),
-                "INTERPOLATION_DEGREE" => {
-                    let degree = number_value(line_number, "INTERPOLATION_DEGREE", &value)?;
-                    if degree < 0.0 || degree > 64.0 || degree.fract() != 0.0 {
-                        return Err(FormatError::BadValue {
-                            line: line_number,
-                            key: "INTERPOLATION_DEGREE".to_string(),
-                            message: "expected an integer in 0..=64".to_string(),
-                        });
-                    }
-                    segment.interpolation_degree = Some(degree as u32);
-                }
-                "USEABLE_START_TIME" => segment.useable_start_time = Some(text_value(line_number, "USEABLE_START_TIME", value)?),
-                "USEABLE_STOP_TIME" => segment.useable_stop_time = Some(text_value(line_number, "USEABLE_STOP_TIME", value)?),
-                other => segment.extra.push(ExtraField { key: other.to_string(), value }),
-            }
-            continue;
-        }
-        if line.contains('=') {
-            let (key, value) = split_entry(line_number, line)?;
-            if key == "COMMENT" {
-                continue;
-            }
-            if !segments.is_empty() {
-                return Err(FormatError::Parse { line: line_number, message: "header field after OEM data".to_string() });
-            }
-            if first_key {
-                if key != "CCSDS_OEM_VERS" {
-                    return Err(FormatError::Parse { line: line_number, message: "expected CCSDS_OEM_VERS header".to_string() });
-                }
-                first_key = false;
-            }
-            check_duplicate(&mut seen, &key, line_number)?;
-            match key.as_str() {
-                "CCSDS_OEM_VERS" => version = Some(text_value(line_number, "CCSDS_OEM_VERS", value)?),
-                "CREATION_DATE" => creation_date = Some(text_value(line_number, "CREATION_DATE", value)?),
-                "ORIGINATOR" => originator = Some(text_value(line_number, "ORIGINATOR", value)?),
-                other => header_extra.push(ExtraField { key: other.to_string(), value }),
-            }
-            continue;
-        }
-        if line.eq_ignore_ascii_case("COVARIANCE_START") {
-            return Err(FormatError::Unsupported("OEM covariance"));
-        }
-        if segments.is_empty() {
-            return Err(FormatError::Parse { line: line_number, message: "state vector before any OEM segment".to_string() });
-        }
-        let (state, acceleration) = parse_oem_state_line(line_number, line)?;
-        total_states += 1;
-        if total_states > MAX_STATE_VECTORS {
-            return Err(FormatError::Limit("OEM state vector limit exceeded"));
-        }
-        let segment = segments.last_mut().ok_or_else(|| FormatError::Parse { line: line_number, message: "missing OEM segment".to_string() })?;
-        segment.states.push(state);
-        segment.accelerations.push(acceleration);
-    }
-    if in_meta {
-        return Err(FormatError::Parse { line: last_line, message: "META_STOP is missing".to_string() });
-    }
-    if first_key {
-        return Err(FormatError::MissingKey { line: last_line, key: "CCSDS_OEM_VERS" });
-    }
-    if segments.is_empty() {
-        return Err(FormatError::MissingKey { line: last_line, key: "OEM segment" });
-    }
-    for segment in &segments {
-        if segment.states.is_empty() {
-            return Err(FormatError::Parse { line: last_line, message: "OEM segment has no state vectors".to_string() });
-        }
-        if segment.start_time.is_empty() || segment.stop_time.is_empty() {
-            return Err(FormatError::Parse { line: last_line, message: "OEM segment is missing start/stop time".to_string() });
-        }
-    }
-    Ok(Oem {
-        version: required_text(version, last_line, "CCSDS_OEM_VERS")?,
-        creation_date: required_text(creation_date, last_line, "CREATION_DATE")?,
-        originator: required_text(originator, last_line, "ORIGINATOR")?,
-        segments,
-        extra: header_extra,
-    })
-}
-
 /// Write a KVN OEM, including USEABLE times and accelerations. Traced as
 /// `formats::ccsds::write_oem`: segment/state/acceleration counts and output bytes, never text.
 pub fn write_oem(oem: &Oem) -> String {
-    let out = write_oem_untraced(oem);
+    let mut out = String::new();
+    push_field(&mut out, "CCSDS_OEM_VERS", &oem.version);
+    for f in oem.extra.iter().filter(|f| f.key == "CLASSIFICATION") {
+        push_field(&mut out, &f.key, &f.value);
+    }
+    push_field(&mut out, "CREATION_DATE", &oem.creation_date);
+    push_field(&mut out, "ORIGINATOR", &oem.originator);
+    for f in oem.extra.iter().filter(|f| f.key != "CLASSIFICATION") {
+        push_field(&mut out, &f.key, &f.value);
+    }
+    for segment in &oem.segments {
+        out.push_str("META_START\n");
+        push_field(&mut out, "OBJECT_NAME", &segment.object_name);
+        if let Some(object_id) = &segment.object_id {
+            push_field(&mut out, "OBJECT_ID", object_id);
+        }
+        push_field(&mut out, "CENTER_NAME", &segment.center_name);
+        push_field(&mut out, "REF_FRAME", &segment.ref_frame);
+        push_field(&mut out, "TIME_SYSTEM", &segment.time_system);
+        push_field(&mut out, "START_TIME", &segment.start_time);
+
+        if let Some(useable_start) = &segment.useable_start_time {
+            push_field(&mut out, "USEABLE_START_TIME", useable_start);
+        }
+        if let Some(useable_stop) = &segment.useable_stop_time {
+            push_field(&mut out, "USEABLE_STOP_TIME", useable_stop);
+        }
+        push_field(&mut out, "STOP_TIME", &segment.stop_time);
+        if let Some(interpolation) = &segment.interpolation {
+            push_field(&mut out, "INTERPOLATION", interpolation);
+        }
+        if let Some(degree) = segment.interpolation_degree {
+            push_field(&mut out, "INTERPOLATION_DEGREE", &degree.to_string());
+        }
+        push_extra(&mut out, &segment.extra);
+        out.push_str("META_STOP\n");
+        for (index, state) in segment.states.iter().enumerate() {
+            push_state_line(&mut out, state, segment.accelerations.get(index).copied().flatten());
+        }
+    }
     stkcraft_trace::function_result("formats::ccsds::write_oem", || {
         json!({
             "input": {
@@ -860,44 +930,6 @@ pub fn write_oem(oem: &Oem) -> String {
             "error_class": Option::<&str>::None,
         })
     });
-    out
-}
-
-fn write_oem_untraced(oem: &Oem) -> String {
-    let mut out = String::new();
-    push_field(&mut out, "CCSDS_OEM_VERS", &oem.version);
-    push_field(&mut out, "CREATION_DATE", &oem.creation_date);
-    push_field(&mut out, "ORIGINATOR", &oem.originator);
-    push_extra(&mut out, &oem.extra);
-    for segment in &oem.segments {
-        out.push_str("META_START\n");
-        push_field(&mut out, "OBJECT_NAME", &segment.object_name);
-        if let Some(object_id) = &segment.object_id {
-            push_field(&mut out, "OBJECT_ID", object_id);
-        }
-        push_field(&mut out, "CENTER_NAME", &segment.center_name);
-        push_field(&mut out, "REF_FRAME", &segment.ref_frame);
-        push_field(&mut out, "TIME_SYSTEM", &segment.time_system);
-        push_field(&mut out, "START_TIME", &segment.start_time);
-        push_field(&mut out, "STOP_TIME", &segment.stop_time);
-        if let Some(useable_start) = &segment.useable_start_time {
-            push_field(&mut out, "USEABLE_START_TIME", useable_start);
-        }
-        if let Some(useable_stop) = &segment.useable_stop_time {
-            push_field(&mut out, "USEABLE_STOP_TIME", useable_stop);
-        }
-        if let Some(interpolation) = &segment.interpolation {
-            push_field(&mut out, "INTERPOLATION", interpolation);
-        }
-        if let Some(degree) = segment.interpolation_degree {
-            push_field(&mut out, "INTERPOLATION_DEGREE", &degree.to_string());
-        }
-        push_extra(&mut out, &segment.extra);
-        out.push_str("META_STOP\n");
-        for (index, state) in segment.states.iter().enumerate() {
-            push_state_line(&mut out, state, segment.accelerations.get(index).copied().flatten());
-        }
-    }
     out
 }
 
@@ -931,15 +963,32 @@ fn push_state_line(out: &mut String, state: &StateVector, acceleration: Option<[
 mod ndm_tests {
     use super::*;
 
-    const OPM: &str = "CCSDS_OPM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT_NAME = SAT-A\nOBJECT_ID = 2026-001A\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nEPOCH = 2026-01-01T00:00:00Z\nX = 7000.0\nY = 10.0\nZ = 20.0\nVX = 0.1\nVY = 7.5\nVZ = 0.2\nCX_X = 1.0\nCY_X = 0.1\nCY_Y = 2.0\nSOLAR_RAD_AREA = 12.5\n";
+    const OPM: &str = "CCSDS_OPM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT_NAME = SAT-A\nOBJECT_ID = 2026-001A\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nEPOCH = 2026-01-01T00:00:00Z\nX = 7000.0\nY = 10.0\nZ = 20.0\nVX = 0.1\nVY = 7.5\nVZ = 0.2\nSOLAR_RAD_AREA = 12.5\n";
+
+    fn complete_opm() -> String {
+        let lines: String = COVARIANCE_NAMES
+            .iter()
+            .enumerate()
+            .map(|(i, key)| {
+                let n = match i {
+                    0 => 1.0,
+                    1 => 0.1,
+                    2 => 2.0,
+                    _ => 0.0,
+                };
+                format!("{key} = {n}\n")
+            })
+            .collect();
+        OPM.replace("SOLAR_RAD_AREA", &format!("{lines}SOLAR_RAD_AREA"))
+    }
 
     const OMM: &str = "CCSDS_OMM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nOBJECT_NAME = SAT-A\nOBJECT_ID = 2026-001A\nCENTER_NAME = EARTH\nREF_FRAME = TEME\nTIME_SYSTEM = UTC\nEPOCH = 2026-01-01T00:00:00Z\nSEMI_MAJOR_AXIS = 7000.0\nECCENTRICITY = 0.001\nINCLINATION = 51.6\nRA_OF_ASC_NODE = 100.0\nARG_OF_PERICENTER = 90.0\nMEAN_ANOMALY = 270.0\nGM = 398600.4418\nMEAN_MOTION = 15.5\n";
 
-    const OEM: &str = "CCSDS_OEM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nTEST_HEADER = kept\nMETA_START\nOBJECT_NAME = SAT-A\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nINTERPOLATION = LAGRANGE\nINTERPOLATION_DEGREE = 7\nTEST_SEGMENT = kept\nMETA_STOP\n2026-01-01T00:00:00Z 7000.0 0.0 0.0 0.0 7.5 0.0\n2026-01-01T00:01:00Z 7000.0 100.0 0.0 0.0 7.5 0.0\nMETA_START\nOBJECT_NAME = SAT-B\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:02:00Z\nMETA_STOP\n2026-01-01T00:00:00Z 8000.0 0.0 0.0 0.0 7.0 0.0\n";
+    const OEM: &str = "CCSDS_OEM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\nTEST_HEADER = kept\nMETA_START\nOBJECT_NAME = SAT-A\nOBJECT_ID = UNKNOWN\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nINTERPOLATION = LAGRANGE\nINTERPOLATION_DEGREE = 7\nTEST_SEGMENT = kept\nMETA_STOP\n2026-01-01T00:00:00Z 7000.0 0.0 0.0 0.0 7.5 0.0\n2026-01-01T00:01:00Z 7000.0 100.0 0.0 0.0 7.5 0.0\nMETA_START\nOBJECT_NAME = SAT-B\nOBJECT_ID = UNKNOWN\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:02:00Z\nMETA_STOP\n2026-01-01T00:00:00Z 8000.0 0.0 0.0 0.0 7.0 0.0\n";
 
     #[test]
     fn opm_round_trip_with_covariance_and_unknown_field() {
-        let opm = parse_opm(OPM).unwrap();
+        let opm = parse_opm(&complete_opm()).unwrap();
         assert_eq!(opm.state.position, [7000.0, 10.0, 20.0]);
         assert_eq!(opm.state.velocity, [0.1, 7.5, 0.2]);
         let covariance = opm.covariance.as_ref().unwrap();
@@ -958,16 +1007,63 @@ mod ndm_tests {
 
     /// The 21 lower-triangle covariance keys in the order an OPM is written.
     const COVARIANCE_NAMES: [&str; 21] = [
-        "CX_X", "CY_X", "CY_Y", "CZ_X", "CZ_Y", "CZ_Z", "CVX_X", "CVX_Y", "CVX_Z", "CVX_VX", "CVY_X", "CVY_Y", "CVY_Z", "CVY_VX", "CVY_VY", "CVZ_X",
-        "CVZ_Y", "CVZ_Z", "CVZ_VX", "CVZ_VY", "CVZ_VZ",
+        "CX_X",
+        "CY_X",
+        "CY_Y",
+        "CZ_X",
+        "CZ_Y",
+        "CZ_Z",
+        "CX_DOT_X",
+        "CX_DOT_Y",
+        "CX_DOT_Z",
+        "CX_DOT_X_DOT",
+        "CY_DOT_X",
+        "CY_DOT_Y",
+        "CY_DOT_Z",
+        "CY_DOT_X_DOT",
+        "CY_DOT_Y_DOT",
+        "CZ_DOT_X",
+        "CZ_DOT_Y",
+        "CZ_DOT_Z",
+        "CZ_DOT_X_DOT",
+        "CZ_DOT_Y_DOT",
+        "CZ_DOT_Z_DOT",
     ];
+
+    #[test]
+    fn safety_covariance_requires_every_lower_entry_and_consistent_axes() {
+        let mut matrix = [[None; 6]; 6];
+        for (i, name) in COVARIANCE_NAMES.iter().enumerate() {
+            let (row, column) = covariance_key(name).unwrap();
+            matrix[row][column] = Some(i as f64);
+        }
+        // Synthetic layout markers, including an explicitly supplied zero.
+        assert_eq!(checked_covariance_entries(&matrix), Some(std::array::from_fn(|i| i as f64)));
+        for name in COVARIANCE_NAMES {
+            let (row, column) = covariance_key(name).unwrap();
+            for invalid in [None, Some(f64::NAN), Some(f64::INFINITY), Some(MAX_VALUE * 2.)] {
+                let mut incomplete = matrix;
+                incomplete[row][column] = invalid;
+                assert!(checked_covariance_entries(&incomplete).is_none());
+            }
+        }
+        matrix[0][1] = Some(1.);
+        assert!(checked_covariance_entries(&matrix).is_some());
+        matrix[0][1] = Some(0.);
+        assert!(checked_covariance_entries(&matrix).is_none());
+        matrix[0][1] = None;
+        matrix[2][2] = Some(-1.);
+        assert!(checked_covariance_entries(&matrix).is_none());
+        assert_eq!(covariance_key("private-name"), None);
+        assert!(covariance_name(usize::MAX, 1).is_empty());
+    }
 
     /// A full covariance (21 distinct values, the n-th key holding n + 0.5) is read, iterated in
     /// key order and written back in that order, so the KVN writer keeps every entry.
     #[test]
     fn opm_writes_the_full_covariance_lower_triangle_in_order() {
         let lines: String = COVARIANCE_NAMES.iter().enumerate().map(|(index, name)| format!("{name} = {}.5\n", index + 1)).collect();
-        let text = OPM.replace("CX_X = 1.0\nCY_X = 0.1\nCY_Y = 2.0\n", &lines);
+        let text = OPM.replace("SOLAR_RAD_AREA", &format!("{lines}SOLAR_RAD_AREA"));
         let opm = parse_opm(&text).unwrap();
         let covariance = opm.covariance.as_ref().unwrap();
         let mut index = 0;
@@ -992,7 +1088,7 @@ mod ndm_tests {
         let bad_number = OPM.replace("X = 7000.0", "X = not-a-number");
         assert!(matches!(parse_opm(&bad_number), Err(FormatError::BadValue { line, .. }) if line == 10));
         let duplicate = format!("{OPM}X = 1.0\n");
-        assert!(matches!(parse_opm(&duplicate), Err(FormatError::DuplicateKey { line, .. }) if line == 20));
+        assert!(matches!(parse_opm(&duplicate), Err(FormatError::DuplicateKey { line, .. }) if line == OPM.lines().count()+1));
         let missing = OPM.replace("OBJECT_NAME = SAT-A\n", "");
         assert!(matches!(parse_opm(&missing), Err(FormatError::MissingKey { key: "OBJECT_NAME", .. })));
         assert!(matches!(parse_opm("CCSDS_OMM_VERS = 2.0\n"), Err(FormatError::Parse { line: 1, .. })));
@@ -1049,11 +1145,34 @@ mod ndm_tests {
     }
 
     #[test]
+    fn oem_rejects_ambiguous_header_and_numeric_tokens() {
+        for text in [
+            OEM.replace("CCSDS_OEM_VERS = 2.0", "CCSDS_OEM_VERS = 4.0"),
+            OEM.replace("CREATION_DATE = 2026-01-01", "CREATION_DATE = 2026-02-29"),
+            OEM.replace("OBJECT_ID = UNKNOWN\n", ""),
+            OEM.replace("DEGREE = 7", "DEGREE = 7.000000000000000001"),
+            OEM.replace("7000.0", "1e-9999"),
+            OEM.replace("TEST_HEADER = kept", "MESSAGE_ID = NEW"),
+            format!("{OEM}COMMENTED invalid\n"),
+        ] {
+            assert!(parse_oem(&text).is_err());
+        }
+        let text = OEM.replace("CCSDS_OEM_VERS = 2.0", "CCSDS_OEM_VERS = 3.0\nCLASSIFICATION = PUBLIC").replace(
+            "STOP_TIME = 2026-01-01T00:01:00Z",
+            "USEABLE_START_TIME = 2026-01-01T00:00:00Z\nUSEABLE_STOP_TIME = 2026-01-01T00:01:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z",
+        );
+        let encoded = write_oem(&parse_oem(&text).unwrap());
+        assert!(encoded.contains("CLASSIFICATION = PUBLIC\nCREATION_DATE"));
+        assert!(encoded.contains("USEABLE_STOP_TIME = 2026-01-01T00:01:00Z\nSTOP_TIME"));
+        assert_eq!(parse_oem(&encoded).unwrap(), parse_oem(&text).unwrap());
+    }
+
+    #[test]
     fn oem_segment_limit_is_enforced() {
         let mut text = "CCSDS_OEM_VERS = 2.0\nCREATION_DATE = 2026-01-01T00:00:00Z\nORIGINATOR = TEST\n".to_string();
         for index in 0..=MAX_OEM_SEGMENTS {
             text.push_str(&format!(
-                "META_START\nOBJECT_NAME = S{index}\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nMETA_STOP\n2026-01-01T00:00:00Z 7000.0 0.0 0.0 0.0 7.5 0.0\n"
+                "META_START\nOBJECT_NAME = S{index}\nOBJECT_ID = UNKNOWN\nCENTER_NAME = EARTH\nREF_FRAME = ICRF\nTIME_SYSTEM = UTC\nSTART_TIME = 2026-01-01T00:00:00Z\nSTOP_TIME = 2026-01-01T00:01:00Z\nMETA_STOP\n2026-01-01T00:00:00Z 7000.0 0.0 0.0 0.0 7.5 0.0\n"
             ));
         }
         assert!(matches!(parse_oem(&text), Err(FormatError::Limit(_))));
@@ -1086,8 +1205,8 @@ mod ndm_tests {
         for extra in [" 1.0", " 1.0 2.0 3.0 4.0"] {
             let text = OEM.replace("7000.0 0.0 0.0 0.0 7.5 0.0", &format!("7000.0 0.0 0.0 0.0 7.5 0.0{extra}"));
             let error = parse_oem(&text).unwrap_err();
-            assert!(matches!(error, FormatError::Parse { line: 16, .. }), "{error:?}");
-            assert_eq!((error.class(), error.line()), ("parse", Some(16)));
+            assert!(matches!(error, FormatError::Parse { line: 17, .. }), "{error:?}");
+            assert_eq!((error.class(), error.line()), ("parse", Some(17)));
         }
         let covariance = format!("{OEM}COVARIANCE_START\nEPOCH = 2026-01-01T00:00:00Z\nCOVARIANCE_STOP\n");
         let error = parse_oem(&covariance).unwrap_err();
@@ -1121,6 +1240,25 @@ mod ndm_tests {
         }
 
         #[test]
+        fn safety_traces_include_outcomes_but_no_input_text_or_values() {
+            for function in ["formats::ccsds::covariance_key", "formats::ccsds::covariance_name", "formats::ccsds::checked_covariance_entries"] {
+                let records = traces(function, || {
+                    let _ = covariance_key("CX_X");
+                    let _ = covariance_key("sensitive-field");
+                    let _ = covariance_name(0, 0);
+                    let _ = covariance_name(0, 7);
+                    let _ = checked_covariance_entries(&[[Some(9876.375); 6]; 6]);
+                    let _ = checked_covariance_entries(&[[None; 6]; 6]);
+                });
+                assert_eq!(records.len(), 2);
+                assert_eq!(records[0]["error"], false);
+                assert_eq!(records[1]["error"], true);
+                assert!(!format!("{records:?}").contains("9876.375"));
+                assert!(!format!("{records:?}").contains("sensitive-field"));
+            }
+        }
+
+        #[test]
         fn covariance_lower_triangle_traces_its_shape_but_never_values() {
             let mut matrix = [[0.25_f64; 6]; 6];
             matrix[3][1] = f64::NAN;
@@ -1139,7 +1277,7 @@ mod ndm_tests {
 
         #[test]
         fn opm_write_trace_records_counts_but_never_text() {
-            let opm = parse_opm(OPM).unwrap();
+            let opm = parse_opm(&complete_opm()).unwrap();
             let mut text = String::new();
             let records = traces("formats::ccsds::write_opm", || text = write_opm(&opm));
             assert_eq!(records.len(), 1);
@@ -1166,7 +1304,7 @@ mod ndm_tests {
                 assert!(parse_oem(&OEM.replace("7000.0 0.0 0.0 0.0 7.5 0.0", "7000.0 0.0 0.0 0.0 7.5")).is_err());
             });
             assert_eq!(failed[0]["error_class"], "parse");
-            assert_eq!(failed[0]["error_line"], 16);
+            assert_eq!(failed[0]["error_line"], 17);
             assert!(failed[0]["output"]["segments"].is_null());
             let parsed = parsed.unwrap();
             let written = traces("formats::ccsds::write_oem", || {

@@ -15,9 +15,37 @@ use serde_json::Value;
 static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
 
 fn temp_path(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("stkcraft-cli-{}-{}", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::Relaxed)));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join(name)
+    temp_path_in(&std::env::temp_dir(), &NEXT_PATH, name)
+}
+
+fn temp_path_in(root: &std::path::Path, next: &AtomicU64, name: &str) -> PathBuf {
+    // A recycled PID can point at another run's files. Claim a new directory atomically.
+    for _ in 0..1024 {
+        let dir = root.join(format!("stkcraft-cli-{}-{}", std::process::id(), next.fetch_add(1, Ordering::Relaxed)));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return dir.join(name),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("cannot create CLI test directory: {e}"),
+        }
+    }
+    panic!("no fresh CLI test directory after 1024 attempts")
+}
+
+#[test]
+fn cli_temp_paths_preserve_files_after_process_id_reuse() {
+    let root = temp_path("restart");
+    std::fs::create_dir(&root).unwrap();
+    let prior = temp_path_in(&root, &AtomicU64::new(0), "existing");
+    std::fs::write(&prior, b"prior run").unwrap();
+    let fresh = temp_path_in(&root, &AtomicU64::new(0), "existing");
+    assert_ne!(prior, fresh);
+    assert!(!fresh.exists());
+    assert_eq!(std::fs::read(&prior).unwrap(), b"prior run");
+    std::fs::remove_file(&prior).unwrap();
+    std::fs::remove_dir(prior.parent().unwrap()).unwrap();
+    std::fs::remove_dir(fresh.parent().unwrap()).unwrap();
+    std::fs::remove_dir(&root).unwrap();
+    std::fs::remove_dir(root.parent().unwrap()).unwrap();
 }
 
 fn cli(arguments: &[&str]) -> Output {
@@ -30,6 +58,50 @@ fn stdout(output: &Output) -> String {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).to_string()
+}
+
+#[test]
+fn info_compute_pipe_closed_by_host_never_panics() {
+    let project = temp_path("YARL.stkcraft");
+    let mut engine = stkcraft_engine::Engine::new();
+    engine.execute("scenario.new", &serde_json::json!({})).unwrap();
+    engine
+        .execute("object.create.facility", &serde_json::json!({"name":"YARL","body":"earth","lat":-29.0464,"lon":115.3467,"height":0.244}))
+        .unwrap();
+    engine.execute("scenario.save", &serde_json::json!({"path":project})).unwrap();
+    for args in [
+        vec!["info", "--compute"],
+        vec!["run", "--script", r#"{"method":"kernel.list","params":{"summary":true}}"#],
+        vec!["report", "--scenario", project.to_str().unwrap(), "--kind", "object"],
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli")).args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        drop(child.stdout.take());
+        let output = child.wait_with_output().unwrap();
+        // A buffered write may finish first. Otherwise closing the reader is
+        // an ordinary I/O error, never a Rust panic.
+        assert!(output.status.success() || output.status.code() == Some(1), "{}", stderr(&output));
+        assert!(!stderr(&output).contains("panicked"));
+    }
+    std::fs::remove_file(&project).unwrap();
+    std::fs::remove_dir(project.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn info_compute_follows_command_schemas_and_real_task_availability() {
+    let output = cli(&["info", "--compute"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let info: stkcraft_engine::compute::Capabilities = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(info.protocol_version, stkcraft_engine::compute::PROTOCOL_VERSION);
+    assert_eq!(info.software_version, env!("CARGO_PKG_VERSION"));
+    assert!(!info.persistent_tasks);
+    let engine = stkcraft_engine::Engine::new();
+    assert_eq!(info.commands.len(), engine.commands().len());
+    for (row, spec) in info.commands.iter().zip(engine.commands()) {
+        assert_eq!(row.id, spec.id);
+        assert_eq!(row.effect, spec.effect.as_str());
+        assert_eq!(row.task, stkcraft_engine::AnalysisJob::supports(spec.id));
+        assert_eq!(row.input_schema, engine.param_schema(spec.id).unwrap());
+    }
 }
 
 #[test]
@@ -56,6 +128,20 @@ fn info_prints_version_commands_and_mcp_status() {
     }
 }
 
+fn read_png(path: &std::path::Path) -> (Value, Vec<u8>) {
+    let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut pixels = vec![0u8; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut pixels).unwrap();
+    let records: Vec<_> = reader.info().uncompressed_latin1_text.iter().filter(|c| c.keyword == "STKCraft.EOP").collect();
+    assert_eq!(records.len(), 1);
+    (serde_json::from_str(&records[0].text).unwrap(), pixels)
+}
+
+fn read_png_orientation(path: &std::path::Path) -> Value {
+    read_png(path).0
+}
+
 #[test]
 fn render_writes_a_png() {
     let path = temp_path("render.png");
@@ -64,7 +150,37 @@ fn render_writes_a_png() {
     let bytes = std::fs::read(&path).expect("rendered file");
     assert!(bytes.len() > 100, "png has content");
     assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    assert_eq!(read_png_orientation(&path)["eopSource"], "zero_default");
     assert!(stdout(&output).contains("(minutes: 0, eopSource: zero_default)"), "render names its time and EOP class: {}", stdout(&output));
+}
+
+#[test]
+fn render_project_uses_its_own_time_and_preserves_existing_files() {
+    use serde_json::json;
+    let mut engine = stkcraft_engine::Engine::new();
+    let project = temp_path("项目.stkcraft");
+    engine.execute("scenario.new", &json!({"name":"Render"})).unwrap();
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let path = project.to_str().unwrap();
+    let out = project.with_extension("png");
+    let render = |target: &str| cli(&["render", "--project", path, "--out", target, "--minutes", "0.25", "--width", "64", "--height", "64"]);
+    let before = std::fs::read(&project).unwrap();
+    let output = render(out.to_str().unwrap());
+    assert!(output.status.success(), "{}", stderr(&output));
+    let line = stdout(&output);
+    let record: Value = serde_json::from_str(line.lines().last().unwrap()).unwrap();
+    assert_eq!(record["epochTai"], engine.execute("eop.at", &json!({"minutes":0.25})).unwrap()["epochTai"]);
+    assert_eq!(record["eopSource"], "zero_default");
+    assert_eq!(read_png_orientation(&out), record);
+    assert!(record["quality"].is_null() && record["dailyEop"].is_null());
+    assert!(!render(path).status.success());
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    let alias = project.with_file_name("copy.png");
+    std::fs::hard_link(&project, &alias).unwrap();
+    assert!(!render(alias.to_str().unwrap()).status.success());
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    assert!(!cli(&["render", "--out", path, "--eop-file", path]).status.success());
+    std::fs::remove_dir_all(project.parent().unwrap()).unwrap();
 }
 
 #[test]
@@ -77,7 +193,8 @@ fn render_draws_the_requested_minutes_and_refuses_a_non_finite_time() {
     let output = cli(&["render", "--out", later.to_string_lossy().as_ref(), "--width", "64", "--height", "64", "--minutes", "30"]);
     assert!(output.status.success(), "render failed: {}", stderr(&output));
     assert!(stdout(&output).contains("(minutes: 30, eopSource: zero_default)"), "{}", stdout(&output));
-    assert_ne!(std::fs::read(&earlier).unwrap(), std::fs::read(&later).unwrap(), "different times draw different scenes");
+    // Different metadata alone would also change the file bytes.
+    assert_ne!(read_png(&earlier).1, read_png(&later).1, "different times draw different scenes");
     for bad in ["NaN", "inf"] {
         let path = temp_path("refused.png");
         std::fs::write(&path, b"unchanged").unwrap();
@@ -156,7 +273,7 @@ fn m1_workflow_script_creates_units_undo_save_load_and_list() {
     assert_eq!(lines.len(), requests.len(), "one line per command: {lines:?}");
 
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(14));
     assert!(saved.get("policyId").and_then(Value::as_str).is_some());
 
     let list: Value = serde_json::from_str(lines[8]).expect("list json");
@@ -219,7 +336,7 @@ fn m2_workflow_body_frame_eop_state_save_load_info() {
     assert_eq!(state.get("body").and_then(Value::as_str), Some("earth"), "body is the owner, not the display body");
     assert_eq!(state.get("centralBody").and_then(Value::as_str), Some("moon"));
     let saved: Value = serde_json::from_str(lines[5]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(14));
     let info: Value = serde_json::from_str(lines[7]).expect("info json");
     assert_eq!(info.get("centralBody").and_then(Value::as_str), Some("moon"));
     assert_eq!(info.get("displayFrame").and_then(Value::as_str), Some("ecef"));
@@ -256,7 +373,7 @@ fn m3_workflow_propagator_state_subpoint_save_load_info() {
     assert!((-90.0..=90.0).contains(&lat));
     assert!((-180.0..=180.0).contains(&lon));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(14));
     let info: Value = serde_json::from_str(lines[6]).expect("info json");
     assert!(
         info.get("propagators")
@@ -299,7 +416,7 @@ fn m4_workflow_sensor_facility_save_load_object_info() {
     let facility: Value = serde_json::from_str(lines[5]).expect("facility.set json");
     assert_eq!(facility.get("elevationMaskDeg").and_then(Value::as_f64), Some(15.0));
     let saved: Value = serde_json::from_str(lines[6]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(14));
     let loaded: Value = serde_json::from_str(lines[8]).expect("loaded object.info json");
     assert_eq!(loaded.get("fov").and_then(|f| f.get("halfWidthDeg")).and_then(Value::as_f64), Some(20.0));
     assert_eq!(loaded.get("boresight").and_then(|b| b.get("target")).and_then(Value::as_str), Some("ISS (ZARYA)"));
@@ -332,11 +449,29 @@ fn m5_workflow_access_settings_compute_save_load() {
     assert!(access.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "access windows: {access}");
     assert!(access.get("windows").and_then(Value::as_array).map(|windows| !windows.is_empty()).unwrap_or(false));
     let saved: Value = serde_json::from_str(lines[4]).expect("save json");
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
+    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(14));
     let after_load: Value = serde_json::from_str(lines[6]).expect("access after load json");
     assert_eq!(after_load.get("stepSeconds").and_then(Value::as_f64), Some(30.0), "settings survive save/load");
     assert_eq!(after_load.get("toleranceSeconds").and_then(Value::as_f64), Some(0.5));
     assert!(after_load.get("count").and_then(Value::as_u64).unwrap_or(0) > 0);
+}
+
+#[test]
+fn mission_pair_cli_distinguishes_omitted_start_from_explicit_zero() {
+    let path = temp_path("offset.stkcraft");
+    let mut scenario = stkcraft_scenario::Scenario::sample();
+    scenario.start = scenario.epoch.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(120.0).unwrap()).unwrap();
+    scenario.stop = scenario.epoch.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(240.0).unwrap()).unwrap();
+    scenario.save_to_path(&path).unwrap();
+    let path_text = path.to_string_lossy();
+    let mut args = vec!["report", "--scenario", &path_text, "--kind", "orbit", "--target", "ISS (ZARYA)", "--format", "csv"];
+    for expected in ["2.000,", "0.000,"] {
+        let output = cli(&args);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(stdout(&output).lines().find(|s| !s.starts_with('#') && !s.starts_with("minutes")).unwrap().starts_with(expected));
+        args.extend(["--start-minutes", "0"]);
+    }
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]
@@ -431,6 +566,110 @@ fn report_script_runs_commands() {
     let text = stdout(&output);
     assert!(text.contains("minutes,"), "report csv on stdout: {text}");
     assert!(std::fs::read_to_string(&path).expect("script svg").starts_with("<svg"));
+}
+
+#[test]
+fn access_cli_preserves_conditions_and_checks_reference_before_export() {
+    let project = temp_path("access.stkcraft");
+    let create = serde_json::json!({"method":"scenario.demo"});
+    let save = serde_json::json!({"method":"scenario.save","params":{"path":project}});
+    let status = cli(&["run", "--script", &format!("{create}\n{save}")]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    let args = [
+        "report",
+        "--scenario",
+        project.to_str().unwrap(),
+        "--kind",
+        "access",
+        "--from",
+        "Goldstone",
+        "--to",
+        "ISS (ZARYA)",
+        "--start-minutes",
+        "1950",
+        "--stop-minutes",
+        "1955",
+        "--step-seconds",
+        "300",
+        "--tolerance-seconds",
+        "0.05",
+        "--search-mode",
+        "adaptive",
+        "--format",
+        "csv",
+        "--constraints-json",
+        r#"[{"type":"minElevation","minElevationDeg":10}]"#,
+    ];
+    let output = cli(&args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("stepSeconds=300 toleranceSeconds=0.05"));
+    assert_eq!(text.lines().filter(|s| !s.starts_with('#')).count(), 2);
+    let hash = text.split("contextSha256=").nth(1).unwrap().split_whitespace().next().unwrap();
+    let path = temp_path("checked-access.svg");
+    let mut cmd = args.to_vec();
+    cmd.extend(["--chart", "svg", "--out", path.to_str().unwrap(), "--expected-context-sha256", hash]);
+    let chart = cli(&cmd);
+    assert!(chart.status.success(), "{}", stderr(&chart));
+    let svg = std::fs::read_to_string(&path).unwrap();
+    assert!(svg.contains("data-lane=\"gap\""));
+    cmd.pop();
+    let different = "a".repeat(64);
+    cmd.push(&different);
+    assert!(!cli(&cmd).status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), svg);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(project).unwrap();
+    for bad in ["null", "{", "{}"] {
+        assert!(!cli(&["report", "--kind", "access", "--from", "Goldstone", "--to", "ISS (ZARYA)", "--constraints-json", bad]).status.success());
+    }
+    assert!(!cli(&["report", "--kind", "object", "--step-seconds", "2"]).status.success());
+    assert!(!cli(&["report", "--kind", "access", "--from", "Goldstone", "--to", "ISS (ZARYA)", "--step-seconds", "NaN"]).status.success());
+}
+
+#[test]
+fn orbit_cli_exports_exact_grid_and_velocity_chart() {
+    let output = cli(&[
+        "report",
+        "--kind",
+        "orbit",
+        "--target",
+        "ISS (ZARYA)",
+        "--start-minutes",
+        "0",
+        "--stop-minutes",
+        "1.25",
+        "--sample-seconds",
+        "30",
+        "--format",
+        "csv",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("orbit-icrf-v1"));
+    let times = text
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .skip(1)
+        .map(|line| line.split(',').next().unwrap().parse::<f64>().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(times, [0.0, 0.5, 1.0, 1.25]);
+    let path = temp_path("orbit-velocity.svg");
+    let plot =
+        cli(&["report", "--kind", "orbit", "--target", "ISS (ZARYA)", "--series", "velocity", "--chart", "svg", "--out", path.to_str().unwrap()]);
+    assert!(plot.status.success(), "{}", stderr(&plot));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("VX KM/S"));
+    std::fs::remove_file(path).unwrap();
+    assert!(!cli(&["report", "--kind", "orbit", "--target", "ISS (ZARYA)", "--sample-seconds", "NaN"]).status.success());
+}
+
+#[test]
+fn report_rejects_missing_project_without_disclosing_its_path() {
+    let path = temp_path("private-missing-report.stkcraft");
+    let out = cli(&["report", "--kind", "object", "--scenario", path.to_str().unwrap()]);
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(stderr(&out).contains("cannot load project"));
+    assert!(!stderr(&out).contains("private-missing-report"));
 }
 
 #[test]
@@ -667,8 +906,13 @@ fn kernel_script_and_errors() {
 }
 
 fn cli_mcp(input: &str) -> Output {
+    cli_mcp_args(&[], input)
+}
+
+fn cli_mcp_args(args: &[&str], input: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
         .arg("mcp")
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -696,6 +940,873 @@ fn tool_text(response: &Value) -> Value {
         .and_then(Value::as_str)
         .expect("tool text");
     serde_json::from_str(text).expect("tool text is JSON")
+}
+
+#[path = "../../../tests/support/binary_pck.rs"]
+mod pck_fixture;
+
+#[test]
+fn verified_orientation_mcp_uses_host_selection_only() {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let file = temp_path("private-orientation.bpc");
+    let bytes = pck_fixture::binary_pck(std::f64::consts::FRAC_PI_2);
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    std::fs::write(&file, &bytes).unwrap();
+    let path = file.to_str().unwrap();
+    let args = ["--read-only", "--binary-pck", path, "--binary-pck-sha256", &digest];
+    let tool =
+        |id: u8, name: &str, arguments: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+    let init = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}});
+    let invoke = |args: &[&str], requests: &[Value]| {
+        let mut input = init.to_string();
+        input.push('\n');
+        for req in requests {
+            input.push_str(&req.to_string());
+            input.push('\n');
+        }
+        cli_mcp_args(args, &input)
+    };
+    let list = tool(1, "kernel.list", json!({"summary":true}));
+    let first = invoke(&args, &[list]);
+    assert!(first.status.success(), "{}", stderr(&first));
+    let replies = mcp_responses(&first);
+    let summary = &replies[1]["result"]["structuredContent"];
+    assert_eq!(summary["kernels"][0]["sha256"], digest);
+    let pin = summary["loadedKernelSetSha256"].as_str().unwrap();
+    let result = invoke(
+        &args,
+        &[
+            tool(1, "kernel.orientation", json!({"body":31008,"frame":1,"et":1000.,"expectedKernelSetSha256":pin})),
+            tool(2, "kernel.orientation", json!({"body":31008,"frame":1,"et":0.})),
+            tool(3, "kernel.orientation", json!({"body":31008,"frame":1,"et":0.,"expectedKernelSetSha256":"0".repeat(64)})),
+            tool(4, "kernel.load", json!({"path":path})),
+            tool(5, "kernel.orientation", json!({"body":31008,"frame":1,"et":0.,"path":path})),
+        ],
+    );
+    assert!(result.status.success(), "{}", stderr(&result));
+    assert!(!stdout(&result).contains("private-orientation.bpc"));
+    let rows = mcp_responses(&result);
+    assert_eq!(rows.len(), 6);
+    for row in &rows[1..3] {
+        let v = &row["result"]["structuredContent"];
+        assert_eq!(v["kernelSha256"], digest);
+        assert!(v.get("kernel").is_none());
+        assert_eq!(v["eulerRatesRadS"], json!([0., 0., 0.]));
+        for (i, expected) in [std::f64::consts::FRAC_1_SQRT_2, 0., 0., std::f64::consts::FRAC_1_SQRT_2].into_iter().enumerate() {
+            assert!((v["quaternion"][i].as_f64().unwrap() - expected).abs() < 1e-14);
+        }
+    }
+    assert_eq!(rows[1]["result"]["structuredContent"]["loadedKernelSetSha256"], pin);
+    assert_eq!(rows[3]["result"]["structuredContent"]["class"], "stale_analysis");
+    assert_eq!(rows[4]["error"]["code"], -32602);
+    assert_eq!(rows[5]["error"]["code"], -32602);
+    for invalid in [&args[..3], &["--binary-pck", path, "--binary-pck-sha256", &"0".repeat(64)]] {
+        let failed = invoke(invalid, &[]);
+        assert!(!failed.status.success() && stdout(&failed).is_empty());
+    }
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn mcp_project_read_only_filters_list_and_invocation_even_before_initialize() {
+    use serde_json::json;
+    let path = temp_path("tracks.stkcraft");
+    let sentinel = temp_path("existing.csv");
+    std::fs::write(&sentinel, b"preserve").unwrap();
+    let mut engine = stkcraft_engine::Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    let scene = engine.scenario.as_ref().unwrap();
+    let row = json!({"fromId":scene.object("ISS (ZARYA)").unwrap().id(),"toId":scene.object("GPS BIIR-5").unwrap().id(),
+        "filters":{"los":true},"visible":false,"swatch":0});
+    let view = json!({"name":"Saved","tracks":[row],"compact":false,"left":0.0,"zoomPower":0,"selected":0});
+    engine.execute("timeline.set", &json!({"view":view})).unwrap();
+    engine.execute("scenario.save", &json!({"path":path})).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let call =
+        |id: usize, name: &str, arguments: Value| json!({"id":id,"jsonrpc":"2.0","method":"tools/call","params":{"name":name,"arguments":arguments}});
+    let requests = [
+        call(0, "scenario.new", json!({"name":"overwrite"})),
+        json!({"id":1,"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+        json!({"id":2,"jsonrpc":"2.0","method":"tools/list"}),
+        call(3, "report.generate", json!({"kind":"object","path":sentinel})),
+        call(4, "report.preview", json!({"kind":"object","path":sentinel})),
+        call(5, "timeline.compute", json!({"name":"Saved"})),
+        call(6, "timeline.list", json!({})),
+        call(7, "report.preview", json!({"kind":"object"})),
+        call(8, "timeline.compute", json!({"name":"absent"})),
+        call(9, "scenario.load", json!({"path":path})),
+        call(10, "scenario.info", Value::Null),
+        call(11, "timeline.remove", json!({"name":"Saved"})),
+        call(12, "scenario.sample", json!({})),
+        call(13, "object.create.facility", json!({})),
+        call(14, "object.create.sensor", json!({})),
+        call(15, "sensor.set", json!({})),
+        call(16, "access.settings", json!({"stepSeconds":1.0})),
+        call(17, "timeline.set", json!({"view":view})),
+        call(18, "scenario.set", json!({"startMinutes":1.,"stopMinutes":2.})),
+    ];
+    let input = requests.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let out = cli_mcp_args(&["--project", path.to_str().unwrap(), "--read-only"], &input);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let r = mcp_responses(&out);
+    assert_eq!(r.len(), requests.len());
+    assert_eq!(r[1]["result"]["protocolVersion"], "2025-06-18");
+    let tools = r[2]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 19);
+    assert!(tools.iter().any(|tool| tool["name"] == "kernel.orientation"));
+    let subpoint = tools.iter().find(|t| t["name"] == "object.subpoint").unwrap();
+    assert_eq!(subpoint["inputSchema"]["properties"]["kinematics"]["type"], "boolean");
+    assert!(tools.iter().any(|t| t["name"] == "propagate.track"));
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let spec = engine.commands().iter().find(|s| s.id == name).unwrap();
+        assert!(spec.effect.is_read_only());
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+        assert_eq!(tool["inputSchema"], engine.param_schema(name).unwrap());
+    }
+    for i in [0, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18] {
+        assert_eq!(r[i]["error"]["code"], -32602, "{}", r[i]);
+        assert!(r[i].get("result").is_none());
+    }
+    for i in [4, 8, 10] {
+        assert_eq!(r[i]["error"]["data"]["class"], "invalid_params");
+    }
+    for i in [5, 6, 7] {
+        let result = tool_text(&r[i]);
+        assert_eq!(r[i]["result"]["structuredContent"], result);
+        assert_eq!(result, engine.execute(requests[i]["params"]["name"].as_str().unwrap(), &requests[i]["params"]["arguments"]).unwrap());
+    }
+    assert_eq!(tool_text(&r[5])["view"], view);
+    assert_eq!(std::fs::read(&sentinel).unwrap(), b"preserve");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+fn iss_saved_view() -> (stkcraft_engine::Engine, Value) {
+    use serde_json::json;
+    use stkcraft_engine::Engine;
+    let oem = PathBuf::from(std::env::var_os("STKCRAFT_ISS_OEM_XML").expect("set STKCRAFT_ISS_OEM_XML"));
+    let mut engine = Engine::new();
+    engine.execute("scenario.new", &json!({"name":"ISS"})).unwrap();
+    engine.execute("scenario.set", &json!({"epoch":"2026-12-18T12:00:00Z"})).unwrap();
+    let scene = engine.scenario.as_mut().unwrap();
+    scene.start = scene.epoch;
+    scene.stop = scene.time_at(1440.0).unwrap();
+    engine.execute("access.settings", &json!({"stepSeconds":5,"toleranceSeconds":0.1})).unwrap();
+    let hash = "d520a15e974a8cc4b5ede06ff0fb8f51dc50002115e60d8841f75a12c42e5aad";
+    engine.execute("object.import.oem", &json!({"path":oem,"sha256":hash,"name":"Nodes"})).unwrap();
+    engine
+        .execute(
+            "object.import.oem",
+            &json!({"path":oem,"sha256":hash,"name":"Cubic",
+        "missingInterpolation":{"method":"HERMITE","degree":3}}),
+        )
+        .unwrap();
+    for (name, lat, lon, height) in [("YARL", -29.0464, 115.3467, 0.244), ("GRZL", 47.0671, 15.4933, 0.5394), ("GODL", 39.0206, -76.8277, 0.019184)] {
+        engine.execute("object.create.facility", &json!({"name":name,"body":"earth","lat":lat,"lon":lon,"height":height})).unwrap();
+    }
+    let id = |name: &str| engine.scenario.as_ref().unwrap().object(name).unwrap().id();
+    let tracks: Vec<_> = [("YARL", 0), ("GODL", 2), ("GRZL", 1)]
+        .into_iter()
+        .map(|(station, swatch)| json!({"fromId":id(station),"toId":id("Cubic"),"filters":{"los":true},"visible":station!="GODL","swatch":swatch}))
+        .collect();
+    let view = json!({"name":"Daily","tracks":tracks,"compact":true,"selected":1,"zoomPower":1,"left":0.5});
+    engine.execute("timeline.set", &json!({"view":view})).unwrap();
+    (engine, view)
+}
+
+#[test]
+#[ignore = "requires the pinned STKCRAFT_IERS_A and STKCRAFT_ISS_OEM_XML"]
+fn mcp_mounted_sensor_retargets_in_memory_and_preserves_the_project() {
+    use serde_json::json;
+    let (mut engine, _) = iss_saved_view();
+    let file = std::env::var("STKCRAFT_IERS_A").unwrap();
+    engine
+        .execute("eop.load", &json!({"path":file,"sha256":"f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961","allowPredicted":true}))
+        .unwrap();
+    let project = temp_path("mounted-oem.stkcraft");
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    let mut calls = vec![json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}).to_string()];
+    let mut expected = Vec::new();
+    let mut call = |method: &str, arguments: Value| {
+        calls.push(json!({"jsonrpc":"2.0","id":calls.len(),"method":"tools/call","params":{"name":method,"arguments":arguments}}).to_string());
+        let result = engine.execute(method, &arguments).unwrap();
+        expected.push(result.clone());
+        result
+    };
+    let sensor = call(
+        "object.create.sensor",
+        json!({"name":"Look","parent":"Cubic","fovType":"cone","halfAngleDeg":1.,"boresight":"tracking","target":"YARL"}),
+    );
+    let pos = json!({"name":"Look","frame":"ecef","minutes":145.});
+    let first = call("object.state", pos.clone());
+    let look = json!({"name":"Look","minutes":145.});
+    let initial = call("sensor.pointing", look.clone());
+    assert_eq!(initial["stateContext"]["sources"][0], first["stateContext"]["sources"][0]);
+    assert_eq!(initial["stateContext"]["sources"][1]["objectId"], sensor["boresight"]["targetId"]);
+    assert_eq!(initial["stateContext"]["dailyEop"]["used"], true);
+    assert_eq!(initial["frame"], "ecef");
+    assert_eq!(initial["axesModel"], "local-az-el-v1");
+    assert!(initial["width"].is_array() && initial["height"].is_array());
+    let track = call("propagate.track", json!({"name":"Look","minutes":150.,"step":1.}));
+    assert_eq!(track["stateContext"]["sources"][0]["positionSourceId"], sensor["parentId"]);
+    let pair = json!({"from":"Look","to":"YARL","constraints":["los","tracking"],"startMinutes":140.,"stopMinutes":150.});
+    let access = call("access.compute", pair.clone());
+    assert_eq!(access["count"], 1);
+    let updated = call("sensor.set", json!({"name":"Look","boresight":"tracking","target":"GRZL"}));
+    assert_eq!(updated["objectId"], sensor["objectId"]);
+    assert_ne!(updated["boresight"]["targetId"], sensor["boresight"]["targetId"]);
+    assert_eq!(call("object.state", pos), first);
+    let changed = call("sensor.pointing", look);
+    assert_eq!(changed["stateContext"]["sources"][1]["objectId"], updated["boresight"]["targetId"]);
+    assert_ne!(initial["boresight"], changed["boresight"]);
+    let after = call("access.compute", pair);
+    let hash = &access["stateContext"]["access"]["contextSha256"];
+    assert_ne!(hash, &after["stateContext"]["access"]["contextSha256"]);
+    let mut heights = Vec::new();
+    for (mode, frame) in [("nadirEci", "icrf"), ("nadirEcf", "ecef")] {
+        let state = call("sensor.set", json!({"name":"Look","boresight":mode}));
+        assert_eq!(state["objectId"], sensor["objectId"]);
+        let axes = call("sensor.pointing", json!({"name":"Look","minutes":145.}));
+        assert_eq!(axes["stateContext"]["pointing"]["boresight"], json!({"mode":mode,"velocityFrame":frame,"velocityTimeScale":"TAI"}));
+        assert_eq!(axes["stateContext"]["sources"].as_array().unwrap().len(), 1);
+        heights.push(axes["height"].clone());
+    }
+    assert_ne!(heights[0], heights[1]);
+    call("sensor.set", json!({"name":"Look","boresight":"tracking","target":"GRZL"}));
+    calls.push(
+        json!({"jsonrpc":"2.0","id":calls.len(),"method":"tools/call","params":{"name":"report.preview","arguments":{
+          "from":"Look","to":"YARL","kind":"access","constraints":["los","tracking"],"fromMinutes":140.,"toMinutes":150.,"expectedContextSha256":hash
+        }}})
+        .to_string(),
+    );
+    let output = cli_mcp_args(&["--project", project.to_str().unwrap(), "--eop-file", &file], &calls.join("\n"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let replies = mcp_responses(&output);
+    assert_eq!(replies.len(), calls.len());
+    for (reply, reference) in replies.iter().skip(1).zip(expected) {
+        assert_eq!(reply["result"]["structuredContent"], reference);
+    }
+    let stale = &replies.last().unwrap()["result"];
+    assert_eq!(stale["isError"], true);
+    assert_eq!(serde_json::from_str::<Value>(stale["content"][0]["text"].as_str().unwrap()).unwrap()["class"], "stale_analysis");
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    std::fs::remove_file(project).unwrap();
+}
+
+#[test]
+#[ignore = "requires the pinned STKCRAFT_IERS_A and STKCRAFT_ISS_OEM_XML"]
+fn native_task_stdio_matches_iss_tracks_access_timeline_and_reports() {
+    use serde_json::json;
+    use std::io::{BufRead, BufReader};
+    use stkcraft_engine::compute::{Access, ComputeClient, LocalClient, PROTOCOL_VERSION, Phase, Request, Submission};
+    let (mut engine, _) = iss_saved_view();
+    let file = std::env::var("STKCRAFT_IERS_A").unwrap();
+    engine
+        .execute("eop.load", &json!({"path":file,"sha256":"f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961","allowPredicted":true}))
+        .unwrap();
+    engine.execute("scenario.set", &json!({"startMinutes":233.,"stopMinutes":251.})).unwrap();
+    let anchor = engine.require_scenario().unwrap().object("Cubic").unwrap().id();
+    let project = temp_path("task-replay.stkcraft");
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
+        .args(["mcp", "--read-only", "--project", project.to_str().unwrap(), "--eop-file", &file])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let (tx, rx) = mpsc::sync_channel(1);
+    let reader = thread::spawn(move || {
+        for line in output.lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    {
+        let mut input = child.stdin.take().unwrap();
+        let mut index = 0;
+        let mut rpc = |method: &str, params: Value| {
+            index += 1;
+            writeln!(input, "{}", json!({"jsonrpc":"2.0","id":index,"method":method,"params":params})).unwrap();
+            input.flush().unwrap();
+            let line = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["id"], index);
+            if method == "initialize" {
+                writeln!(input, "{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap();
+            }
+            reply
+        };
+        let init = rpc("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"integration","version":"1"}}));
+        assert!(init["result"]["capabilities"]["tasks"]["requests"]["tools"]["call"].is_object());
+        let tasks = [
+            ("propagate.track", json!({"name":"Cubic","frame":"ecef","sampleSeconds":37})),
+            ("access.compute", json!({"from":"YARL","to":"Cubic","constraints":["los"]})),
+            ("timeline.compute", json!({"name":"Daily"})),
+            ("timeline.compute", json!({"name":"Daily","anchorId":anchor,"minimumObjects":2})),
+            ("timeline.compute", json!({"name":"Daily","anchorId":anchor,"minimumObjects":2,"includeTransitions":true})),
+            ("timeline.compute", json!({"name":"Daily","includeTransitions":true})),
+            ("timeline.compute", json!({"name":"Daily","anchorId":anchor,"minimumObjects":2,"includeTransitions":true,"minimumDurationNs":"1"})),
+            ("timeline.compute", json!({"name":"Daily","maximumDurationNs":"0"})),
+            ("timeline.compute", json!({"name":"Daily","firstIntervals":1})),
+            (
+                "timeline.compute",
+                json!({"name":"Daily","anchorId":anchor,"minimumObjects":2,"includeTransitions":true,"lastIntervals":1,"minimumDurationNs":"1"}),
+            ),
+            ("timeline.compute", json!({"name":"Daily","lastIntervals":20001,"maximumDurationNs":"0"})),
+            (
+                "timeline.compute",
+                json!({"name":"Daily","anchorId":anchor,"minimumObjects":2,"includeTransitions":true,
+                "minimumDurationNs":"1","lastIntervals":2,"keepGapsAtLeastNs":"5143532409668"}),
+            ),
+            ("timeline.compute", json!({"name":"Daily","maximumDurationNs":"0","keepGapsAtMostNs":"0"})),
+            ("report.preview", json!({"kind":"aer","series":"rates","from":"YARL","to":"Cubic","constraints":["los"],"sampleSeconds":5})),
+        ];
+        for (name, arguments) in tasks {
+            let expected = engine.execute(name, &arguments).unwrap();
+            let mut local = LocalClient::new(&mut engine, Access::ReadOnly).unwrap();
+            let frozen = local.snapshot();
+            assert!(frozen.eop_sha256.is_some());
+            let ticket = Request {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: 1,
+                expected: frozen.clone(),
+                method: name.into(),
+                params: arguments.clone(),
+            };
+            let Submission::Accepted(mut job) = local.submit(ticket).unwrap() else { panic!("expected asynchronous local analysis") };
+            let created = rpc("tools/call", json!({"name":name,"arguments":arguments,"task":{"ttl":60000}}));
+            let task = &created["result"]["task"];
+            assert_eq!(task["status"], "working");
+            let key = json!({"taskId":task["taskId"]});
+            let now = rpc("tools/call", json!({"name":"scenario.info","arguments":{}}));
+            assert_eq!(now["result"]["structuredContent"]["startMinutes"], 233.);
+            let conflict = rpc("tools/call", json!({"name":name,"arguments":arguments}));
+            assert_eq!(conflict["result"]["structuredContent"]["class"], "analysis_busy");
+            let competing = rpc("tools/call", json!({"name":name,"arguments":arguments,"task":{}}));
+            assert_eq!(competing["error"]["code"], -32001);
+            let poll = rpc("tasks/get", key.clone());
+            assert!(matches!(poll["result"]["status"].as_str(), Some("working" | "completed")));
+            let result = rpc("tasks/result", key.clone());
+            assert_eq!(result["result"]["_meta"]["io.modelcontextprotocol/related-task"]["taskId"], task["taskId"]);
+            assert_eq!(result["result"]["structuredContent"], expected);
+            assert_eq!(tool_text(&result), expected);
+            if name == "timeline.compute" {
+                assert_eq!(expected["intervalReport"].get("transitions").is_some(), arguments["includeTransitions"] == true);
+                assert_eq!(expected["intervalReport"].get("coincidence").is_some(), arguments.get("anchorId").is_some());
+                let report = &expected["intervalReport"];
+                if arguments.get("minimumDurationNs").is_some() || arguments.get("maximumDurationNs").is_some() {
+                    let f = &report["durationSelection"];
+                    assert_eq!(f["sourceSetSha256"], report["sourceSetSha256"]);
+                    for lane in ["any", "all", "gaps", "coincidence"] {
+                        if report.get(lane).is_none() {
+                            assert!(f.get(lane).is_none());
+                            continue;
+                        }
+                        let n = if arguments.get("maximumDurationNs").is_some() { 0 } else { report[lane]["count"].as_u64().unwrap() };
+                        assert_eq!(f[lane]["numbers"], json!((1..=n).collect::<Vec<_>>()));
+                        assert_eq!(f[lane]["originalCount"], report[lane]["count"]);
+                    }
+                } else {
+                    assert!(report.get("durationSelection").is_none());
+                }
+                if let Some(key) = ["firstIntervals", "lastIntervals"].iter().copied().find(|k| arguments.get(k).is_some()) {
+                    let index = &report["ordinalSelection"];
+                    assert_eq!(index[key], arguments[key]);
+                    assert_eq!(index["sourceSetSha256"], report["sourceSetSha256"]);
+                    let max = arguments[key].as_u64().unwrap();
+                    for name in ["any", "all", "gaps", "coincidence"] {
+                        let Some(parent) = report.get(name) else {
+                            assert!(index.get(name).is_none());
+                            continue;
+                        };
+                        let n = if arguments.get("maximumDurationNs").is_some() { 0 } else { parent["count"].as_u64().unwrap() };
+                        let expected = if key == "firstIntervals" { 1..=n.min(max) } else { n.saturating_sub(max) + 1..=n };
+                        assert_eq!(index[name]["numbers"], json!(expected.collect::<Vec<_>>()));
+                        assert_eq!(index[name]["originalCount"], parent["count"]);
+                        assert_eq!(index[name]["eligibleCount"], n);
+                    }
+                } else {
+                    assert!(report.get("ordinalSelection").is_none());
+                }
+                if let Some(key) = ["keepGapsAtLeastNs", "keepGapsAtMostNs"].iter().copied().find(|k| arguments.get(k).is_some()) {
+                    let index = &report["gapGrouping"];
+                    assert_eq!(index[key], arguments[key]);
+                    assert_eq!(index["sourceSetSha256"], report["sourceSetSha256"]);
+                    assert_eq!(index["durationSelectionSha256"], report["durationSelection"]["contextSha256"]);
+                    assert_eq!(index["affectsCoverage"], false);
+                    for lane in ["any", "all", "gaps", "coincidence"] {
+                        if report.get(lane).is_none() {
+                            assert!(index.get(lane).is_none());
+                        } else if let Some(parent) = report.get("ordinalSelection") {
+                            assert_eq!(index[lane]["selectedNs"], parent[lane]["totalNs"]);
+                        } else {
+                            assert_eq!(index[lane]["groups"], json!([]));
+                        }
+                    }
+                } else {
+                    assert!(report.get("gapGrouping").is_none());
+                }
+                assert_eq!(result["result"]["content"][0]["text"], serde_json::to_string(&expected).unwrap());
+            }
+            let mut calls = 0;
+            let reply = (0..6000)
+                .find_map(|_| {
+                    let state = local.poll(&mut job).unwrap();
+                    assert_eq!(state.progress.snapshot, frozen);
+                    assert_eq!(state.progress.request_id, 1);
+                    assert!(state.progress.state_calls >= calls);
+                    calls = state.progress.state_calls;
+                    if state.progress.phase == Phase::Running {
+                        assert!(state.result.is_none());
+                        thread::sleep(std::time::Duration::from_millis(10));
+                        None
+                    } else {
+                        Some(state)
+                    }
+                })
+                .expect("local task timeout");
+            assert_eq!(reply.progress.phase, Phase::Completed);
+            assert_eq!(reply.result.as_ref(), Some(&expected));
+            assert_eq!(local.snapshot(), frozen);
+            assert!(local.poll(&mut job).is_err());
+            assert_eq!(rpc("tasks/get", key.clone())["result"]["status"], "completed");
+            assert_eq!(rpc("tasks/result", key)["result"], result["result"]);
+        }
+        // No poll before cancellation. Even a queued worker result cannot publish afterwards.
+        let created =
+            rpc("tools/call", json!({"name":"propagate.track","arguments":{"name":"Cubic","frame":"ecef","sampleSeconds":0.125},"task":{}}));
+        let key = json!({"taskId":created["result"]["task"]["taskId"]});
+        assert_eq!(rpc("ping", json!({}))["result"], json!({}));
+        assert_eq!(rpc("tasks/cancel", key.clone())["result"]["status"], "cancelled");
+        assert_eq!(rpc("tasks/result", key.clone())["result"]["structuredContent"]["class"], "analysis_cancelled");
+        assert_eq!(rpc("tasks/get", key)["result"]["status"], "cancelled");
+    }
+    let status = child.wait_with_output().unwrap();
+    reader.join().unwrap();
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    std::fs::remove_file(project).unwrap();
+}
+
+#[test]
+#[ignore = "requires the pinned STKCRAFT_IERS_A and STKCRAFT_ISS_OEM_XML"]
+fn mcp_cartesian_track_replays_the_saved_period_read_only() {
+    use serde_json::json;
+    let (mut engine, _) = iss_saved_view();
+    let file = std::env::var("STKCRAFT_IERS_A").unwrap();
+    engine
+        .execute("eop.load", &json!({"path":file,"sha256":"f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961","allowPredicted":true}))
+        .unwrap();
+    engine.execute("scenario.set", &json!({"startMinutes":233.,"stopMinutes":251.})).unwrap();
+    let project = temp_path("cartesian-track.stkcraft");
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    let mut calls = vec![json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}).to_string()];
+    let mut expected = Vec::new();
+    for args in [
+        json!({"name":"Cubic","frame":"ecef","sampleSeconds":37.}),
+        json!({"name":"Cubic","fromMinutes":234.,"toMinutes":240.,"sampleSeconds":60.}),
+        json!({"name":"Nodes","fromMinutes":236.,"toMinutes":240.,"sampleSeconds":240.}),
+        json!({"name":"Cubic","sampleSeconds":60.,"step":1.}),
+        json!({"name":"Cubic","fromMinutes":-1.,"toMinutes":0.,"sampleSeconds":60.}),
+        json!({"name":"Cubic","step":1.,"minutes":1.5}),
+    ] {
+        calls.push(json!({"jsonrpc":"2.0","id":calls.len(),"method":"tools/call","params":{"name":"propagate.track","arguments":args}}).to_string());
+        expected.push(engine.execute("propagate.track", &args));
+    }
+    assert_eq!(expected.iter().map(Result::is_ok).collect::<Vec<_>>(), [true, true, false, false, false, true]);
+    let output = cli_mcp_args(&["--project", project.to_str().unwrap(), "--eop-file", &file, "--read-only"], &calls.join("\n"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let replies = mcp_responses(&output);
+    assert_eq!(replies.len(), calls.len());
+    for (reply, value) in replies.iter().skip(1).zip(expected) {
+        match value {
+            Ok(v) => {
+                assert_eq!(reply["result"]["structuredContent"], v);
+                assert_eq!(tool_text(reply), v);
+            }
+            Err(_) => assert!(reply.get("error").is_some() || reply["result"]["isError"] == true),
+        }
+    }
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    std::fs::remove_file(project).unwrap();
+}
+
+#[test]
+fn mcp_skills_are_discoverable_read_only_and_match_the_engine() {
+    use serde_json::json;
+    let mut engine = stkcraft_engine::Engine::new();
+    let index = engine.execute("knowledge.list", &json!({})).unwrap();
+    let mut expected = vec![("stkcraft://skills/stkcraft".to_string(), Value::Null), ("stkcraft://skills/index".to_string(), index.clone())];
+    for entry in index["skills"].as_array().unwrap() {
+        let id = entry["id"].as_str().unwrap();
+        expected.push((format!("stkcraft://skills/{id}"), engine.execute("knowledge.skill", &json!({"id":id})).unwrap()));
+    }
+    let mut lines = vec![json!({"jsonrpc":"2.0","id":0,"method":"resources/list"}).to_string()];
+    for (uri, _) in &expected {
+        lines.push(json!({"jsonrpc":"2.0","id":lines.len(),"method":"resources/read","params":{"uri":uri}}).to_string());
+    }
+    for uri in ["stkcraft://skills/../Cargo.toml", "stkcraft://skills/skill.satellite?path=secret", "file:///secret"] {
+        lines.push(json!({"jsonrpc":"2.0","id":lines.len(),"method":"resources/read","params":{"uri":uri}}).to_string());
+    }
+    lines
+        .push(json!({"jsonrpc":"2.0","id":lines.len(),"method":"tools/call","params":{"name":"eop.load","arguments":{"path":"secret"}}}).to_string());
+    let output = cli_mcp_args(&["--read-only"], &lines.join("\n"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let replies = mcp_responses(&output);
+    assert_eq!(replies.len(), lines.len());
+    let listed = replies[0]["result"]["resources"].as_array().unwrap();
+    assert_eq!(listed.len(), expected.len() + 1);
+    for (reply, (uri, value)) in replies.iter().skip(1).zip(&expected) {
+        let resource = listed.iter().find(|r| r["uri"] == *uri).unwrap();
+        let item = &reply["result"]["contents"][0];
+        assert_eq!(item["uri"], *uri);
+        assert_eq!(item["mimeType"], resource["mimeType"]);
+        let text = item["text"].as_str().unwrap();
+        if value.is_null() {
+            assert_eq!(item["mimeType"], "text/markdown");
+            assert!(text.starts_with("---\nname: stkcraft\n") || text.starts_with("---\r\nname: stkcraft\r\n"));
+            assert!(text.contains("timeline.compute") && text.contains("rangeRateKmS"));
+        } else {
+            assert_eq!(item["mimeType"], "application/json");
+            assert_eq!(serde_json::from_str::<Value>(text).unwrap(), *value);
+            if matches!(value["objectType"].as_str(), Some("Access" | "Facility" | "Target" | "Sensor")) {
+                let formulas = value["formulas"].as_array().unwrap();
+                for id in ["access.aer.localHorizontal", "access.aer.localRates"] {
+                    assert!(formulas.iter().any(|f| f["id"] == id));
+                }
+            }
+        }
+    }
+    for r in replies.iter().skip(expected.len() + 1) {
+        assert_eq!(r["error"]["code"], -32602);
+        assert!(!r.to_string().contains("secret"));
+    }
+}
+
+#[test]
+fn mcp_daily_eop_requires_a_pinned_project() {
+    let path = temp_path("未绑定 daily.stkcraft");
+    let mut engine = stkcraft_engine::Engine::new();
+    engine.execute("scenario.new", &serde_json::json!({"name":"empty"})).unwrap();
+    engine.execute("scenario.save", &serde_json::json!({"path":path})).unwrap();
+    let arg = path.to_str().unwrap();
+    for args in [vec!["--eop-file", arg], vec!["--project", arg, "--eop-file", arg]] {
+        let out = cli_mcp_args(&args, "");
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(!stderr(&out).contains(arg));
+        if args.contains(&"--project") {
+            assert!(stderr(&out).contains("no daily EOP"), "{}", stderr(&out));
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+// Independently interpolate the pinned USNO finals2000A columns with integer
+// half-second weights. Both days here have 86400 s and constant TAI−UTC, so
+// linear UT1−UTC is equivalent to interpolating UT1−TAI on this interval.
+fn check_bulletin_boundary(path: &str, replies: &[Value]) {
+    let source = std::fs::read_to_string(path).unwrap();
+    let rows = ["61341.00", "61342.00", "61343.00"].map(|mjd| {
+        let line = source.lines().find(|line| line.get(7..15) == Some(mjd)).unwrap();
+        let read = |a, b| line.get(a..b).unwrap().trim().replace('.', "").parse::<i64>().unwrap();
+        let flag = if mjd == "61343.00" { "P" } else { "I" };
+        assert_eq!(line.get(16..17), Some(flag));
+        assert_eq!(line.get(57..58), Some(flag));
+        [read(18, 27), read(37, 46), read(58, 68)]
+    });
+    assert_eq!(replies.len(), 3);
+    for (i, (lo, hi, k)) in [(0, 1, 172799_i64), (1, 1, 0), (1, 2, 1)].into_iter().enumerate() {
+        let sample = tool_text(&replies[i]);
+        assert_eq!(sample["quality"]["ut1Predicted"], i == 2);
+        assert_eq!(sample["quality"]["polarPredicted"], i == 2);
+        let columns = [("xpArcsec", 1_000_000), ("ypArcsec", 1_000_000), ("ut1MinusUtcS", 10_000_000)];
+        for (j, (name, scale)) in columns.into_iter().enumerate() {
+            let expected = (rows[lo][j] * (172800 - k) + rows[hi][j] * k) as f64 / (172800_i64 * scale) as f64;
+            let value = sample[name].as_f64().unwrap();
+            // Check round-off only. The UT1 path subtracts and restores the 37 s offset.
+            let tolerance = 4.0 * f64::EPSILON * if j == 2 { 37.0 } else { 1.0 };
+            assert!((value - expected).abs() <= tolerance, "{i} {name}: {value} vs {expected}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned STKCRAFT_IERS_A and STKCRAFT_ISS_OEM_XML"]
+fn render_iss_orientation_matches_mcp_and_refuses_partial_missions() {
+    use serde_json::json;
+    use stkcraft_render::universe::WorldSnapshot;
+    let (mut engine, _) = iss_saved_view();
+    let project = temp_path("ISS.stkcraft");
+    let path = project.to_str().unwrap();
+    let target = project.with_extension("png");
+    let file = std::env::var("STKCRAFT_IERS_A").unwrap();
+    let hash = "f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961";
+    let render = |minutes: &str, eop: Option<&str>| {
+        let mut args =
+            vec!["render", "--project", path, "--out", target.to_str().unwrap(), "--width", "320", "--height", "200", "--minutes", minutes];
+        if let Some(f) = eop {
+            args.extend(["--eop-file", f]);
+        }
+        cli(&args)
+    };
+    for allow in [false, true] {
+        engine.execute("eop.load", &json!({"path":file,"sha256":hash,"allowPredicted":allow,"replace":true})).unwrap();
+        engine.execute("scenario.save", &json!({"path":project})).unwrap();
+        if !allow {
+            for binding in [None, Some(path), Some(file.as_str())] {
+                let denied = render("0", binding);
+                assert!(!denied.status.success() && !target.exists(), "{}", stdout(&denied));
+            }
+        }
+    }
+    // The original OEM nodes are four minutes apart. The node-only object
+    // cannot be drawn between them, even when the cubic object resolves.
+    let gap = render("2", Some(&file));
+    assert!(!gap.status.success() && !target.exists() && stderr(&gap).contains("mission object"), "{}", stderr(&gap));
+    let beyond = render("2000000", Some(&file));
+    assert!(!beyond.status.success() && !target.exists());
+    let output = render("4", Some(&file));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let record = read_png_orientation(&target);
+    assert_eq!(record, serde_json::from_str::<Value>(stdout(&output).lines().last().unwrap()).unwrap());
+    assert_eq!(record["dailyEop"]["sha256"], hash);
+    assert_eq!(record["quality"]["polarPredicted"], true);
+    assert_eq!(record["quality"]["ut1Predicted"], true);
+    // Independent fixed-column reading of the two P rows. At 12:04 UTC the
+    // elapsed fraction is 724/1440 on this day with no UTC offset transition.
+    let raw = std::fs::read_to_string(&file).unwrap();
+    let rows = ["61392.00", "61393.00"].map(|mjd| {
+        let row = raw.lines().find(|line| line.get(7..15) == Some(mjd)).unwrap();
+        assert_eq!(row.get(16..17), Some("P"));
+        assert_eq!(row.get(57..58), Some("P"));
+        row
+    });
+    for (field, start, end, scale) in [("xpArcsec", 18, 27, 1.), ("ypArcsec", 37, 46, 1.), ("ut1MinusUtcS", 58, 68, 37.)] {
+        let [a, b] = rows.map(|r| r.get(start..end).unwrap().trim().parse::<f64>().unwrap());
+        let expected = (716. * a + 724. * b) / 1440.;
+        assert!((record[field].as_f64().unwrap() - expected).abs() <= 4. * scale * f64::EPSILON, "{field}");
+    }
+    let query = json!({"id":1,"jsonrpc":"2.0","method":"tools/call","params":{"name":"eop.at","arguments":{"minutes":4}}});
+    let response = cli_mcp_args(&["--read-only", "--project", path, "--eop-file", &file], &query.to_string());
+    let point = tool_text(&mcp_responses(&response)[0]);
+    for (key, v) in record.as_object().unwrap() {
+        assert_eq!(&point[key], v, "{key}");
+    }
+    let scene = engine.require_scenario().unwrap();
+    let mission = engine.mission_snapshot();
+    let objects = |name: &str, frame, m| mission.mission_state(name, frame, m);
+    let hosts = |body, m| engine.mission_host_position(body, m);
+    let world = WorldSnapshot::build_with_resolvers(scene, 4., &stkcraft_render::SceneOptions::new(), &objects, &hosts).unwrap();
+    assert_eq!(world.orientation.record(), record);
+    let orbit = stkcraft_render::orbit2d::build(&world, "earth", 320, 200, 1.).unwrap();
+    let map = stkcraft_render::build_map(scene, 4., 320, 200, &objects, &hosts);
+    for s in [orbit, map] {
+        assert_eq!(s.orientation.as_ref().unwrap().record(), record);
+        stkcraft_render::render_png(&s, 320, 200, &target).unwrap();
+        assert_eq!(read_png_orientation(&target), record);
+    }
+    let before = std::fs::read(&target).unwrap();
+    let partial = WorldSnapshot::build_with_resolvers(scene, 2., &stkcraft_render::SceneOptions::new(), &objects, &hosts).unwrap();
+    assert_eq!(partial.unresolved_objects, 1);
+    assert!(stkcraft_render::universe::render_png(&partial, &Default::default(), 320, 200, None, &target).is_err());
+    for missing in
+        [stkcraft_render::orbit2d::build(&partial, "earth", 320, 200, 1.).unwrap(), stkcraft_render::build_map(scene, 2., 320, 200, &objects, &hosts)]
+    {
+        assert_eq!(missing.unresolved_objects, 1);
+        assert!(stkcraft_render::render_png(&missing, 320, 200, &target).is_err());
+    }
+    let unavailable = stkcraft_render::build_map(scene, 2_000_000., 320, 200, &objects, &hosts);
+    assert!(unavailable.orientation_unavailable && unavailable.orientation.is_none() && unavailable.map_anchors.is_empty());
+    assert!(stkcraft_render::render_png(&unavailable, 320, 200, &target).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), before);
+    std::fs::remove_dir_all(project.parent().unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "requires the pinned STKCRAFT_IERS_A and STKCRAFT_ISS_OEM_XML"]
+fn mcp_daily_eop_matches_native_iss_and_refuses_a_changed_file() {
+    use serde_json::json;
+    let (mut engine, view) = iss_saved_view();
+    let project = temp_path("ISS 日表.stkcraft");
+    let data = std::env::var("STKCRAFT_IERS_A").unwrap();
+    let hash = "f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961";
+    let save = json!({"path":project});
+    let path = project.to_str().unwrap();
+    let mut lines = vec![json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}).to_string()];
+    let calls = [
+        ("eop.at", json!({"minutes":0})),
+        ("object.state", json!({"name":"Cubic","frame":"itrf","minutes":0})),
+        ("timeline.compute", json!({"name":view["name"]})),
+        ("report.preview", json!({"kind":"access","from":"GODL","to":"Cubic","constraints":["los"],"format":"csv"})),
+        ("eop.at", json!({"epoch":"2026-10-28T23:59:59.500Z"})),
+        ("eop.at", json!({"epoch":"2026-10-29T00:00:00Z"})),
+        ("eop.at", json!({"epoch":"2026-10-29T00:00:00.500Z"})),
+    ];
+    for (name, args) in &calls {
+        lines.push(json!({"jsonrpc":"2.0","id":lines.len(),"method":"tools/call","params":{"name":name,"arguments":args}}).to_string());
+    }
+    let args = ["--read-only", "--project", path, "--eop-file", &data];
+    for allow in [false, true] {
+        engine.execute("eop.load", &json!({"path":data,"sha256":hash,"allowPredicted":allow,"replace":true})).unwrap();
+        engine.execute("scenario.save", &save).unwrap();
+        let before = std::fs::read(&project).unwrap();
+        let info = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scenario.info","arguments":{}}});
+        let opened = cli_mcp_args(&args, &format!("{}\n{info}", lines[0]));
+        assert!(opened.status.success(), "{}", stderr(&opened));
+        let snapshot = tool_text(&mcp_responses(&opened)[1]);
+        assert_eq!(snapshot["canUndo"], false, "restoring the saved EOP is not a user edit");
+        assert_eq!(snapshot["canRedo"], false);
+        if !allow {
+            let wrong = cli_mcp_args(&["--project", path, "--eop-file", path], "");
+            assert!(!wrong.status.success() && wrong.stdout.is_empty());
+            assert!(stderr(&wrong).contains("cannot bind daily EOP") && !stderr(&wrong).contains(path));
+            let inertial = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                "name":"object.state","arguments":{"name":"Cubic","frame":"j2000","minutes":0}
+            }});
+            for flags in [&args[..3], &args[..]] {
+                let out = cli_mcp_args(flags, &format!("{}\n{inertial}", lines[..2].join("\n")));
+                assert!(out.status.success(), "{}", stderr(&out));
+                let replies = mcp_responses(&out);
+                let reply = &replies[1];
+                assert!(reply.get("error").is_some() || reply["result"]["isError"] == true);
+                let inertial_state = tool_text(&replies[2]);
+                let daily = &inertial_state["stateContext"]["dailyEop"];
+                assert_eq!(daily["sha256"], hash);
+                assert_eq!(daily["loaded"], flags.len() == args.len());
+                assert_eq!(daily["used"], false);
+                assert!(daily.get("polarPredicted").is_none() && daily.get("supportStartTai").is_none());
+            }
+        } else {
+            let out = cli_mcp_args(&args, &lines.join("\n"));
+            assert!(out.status.success(), "{}", stderr(&out));
+            let replies = mcp_responses(&out);
+            assert_eq!(replies.len(), lines.len());
+            for (reply, (name, params)) in replies.iter().skip(1).zip(&calls) {
+                let value = engine.execute(name, params).unwrap();
+                assert_eq!(reply["result"]["structuredContent"], value);
+                assert_eq!(tool_text(reply), value);
+            }
+            check_bulletin_boundary(&data, &replies[5..]);
+            let sample = tool_text(&replies[1]);
+            assert_eq!(sample["eop"]["sha256"], hash);
+            assert_eq!(sample["quality"]["ut1Predicted"], true);
+            assert_eq!(sample["quality"]["polarPredicted"], true);
+            let scene = engine.require_scenario().unwrap();
+            let half = stkcraft_time::TimeSpan::from_nanoseconds(500_000_000);
+            let start = json!(scene.start.checked_sub(half).unwrap());
+            let state = tool_text(&replies[2]);
+            let daily = &state["stateContext"]["dailyEop"];
+            assert_eq!(daily["used"], true);
+            assert_eq!(daily["supportStartTai"], start);
+            assert_eq!(daily["supportStopTai"], json!(scene.start.checked_add(half).unwrap()));
+            let timeline = tool_text(&replies[3]);
+            assert_eq!(timeline["view"], view);
+            assert_eq!(timeline["count"], 3);
+            for track in timeline["tracks"].as_array().unwrap() {
+                assert_eq!(track["count"], 6);
+                let daily = &track["stateContext"]["dailyEop"];
+                assert_eq!(daily["used"], true);
+                assert_eq!(daily["supportStartTai"], start);
+                assert_eq!(daily["supportStopTai"], json!(scene.stop.checked_add(half).unwrap()));
+            }
+            assert_eq!(timeline["tracks"][1]["stateContext"], tool_text(&replies[4])["stateContext"]);
+        }
+        assert_eq!(std::fs::read(&project).unwrap(), before);
+    }
+    std::fs::remove_file(project).unwrap();
+}
+
+/// Same NASA OEM and approximate ILRS coordinates as the GUI timeline replay.
+/// Checks transport consistency only. No independently measured pass times are assumed.
+#[test]
+#[ignore = "requires the pinned external STKCRAFT_ISS_OEM_XML"]
+fn mcp_iss_saved_tracks_match_script_and_control() {
+    use serde_json::json;
+    use std::io::{BufRead, BufReader};
+    use std::sync::{Arc, Mutex};
+    use stkcraft_engine::Engine;
+
+    let (mut engine, view) = iss_saved_view();
+    let project = temp_path("daily.stkcraft");
+    let path = json!({"path":project});
+    engine.execute("scenario.save", &path).unwrap();
+    let before = std::fs::read(&project).unwrap();
+
+    let load = json!({"method":"scenario.load","params":path});
+    let calls = [
+        ("timeline.compute", json!({"name":"Daily"})),
+        ("access.compute", json!({"from":"GODL","to":"Cubic","constraints":["los"]})),
+        ("report.preview", json!({"kind":"access","from":"GODL","to":"Cubic","constraints":["los"],"format":"csv"})),
+    ];
+    let mut script = load.to_string();
+    let mut mcp = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}).to_string();
+    mcp.push('\n');
+    mcp.push_str(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    for (i, (method, params)) in calls.iter().enumerate() {
+        script.push_str(&format!("\n{}", json!({"method":method,"params":params})));
+        mcp.push_str(&format!("\n{}", json!({"id":i+1,"jsonrpc":"2.0","method":"tools/call","params":{"name":method,"arguments":params}})));
+    }
+    let direct = cli(&["run", "--script", &script]);
+    assert!(direct.status.success(), "{}", stderr(&direct));
+    let rows = mcp_responses(&direct);
+    assert_eq!(rows.len(), calls.len() + 1);
+    assert_eq!(rows[1]["view"], view);
+    assert_eq!(rows[1]["tracks"][1], rows[2]);
+    assert!(!rows[2]["windows"].as_array().unwrap().is_empty());
+    assert_eq!(rows[2]["stateContext"], rows[3]["stateContext"]);
+    assert_eq!(rows[2]["count"], rows[3]["samples"].as_array().unwrap().len());
+    let out = cli_mcp_args(&["--project", project.to_str().unwrap(), "--read-only"], &mcp);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let responses = mcp_responses(&out);
+    assert_eq!(responses.len(), rows.len());
+
+    let mut loaded = Engine::new();
+    loaded.execute("scenario.load", &path).unwrap();
+    let server = stkcraft_automation::start_in(Arc::new(Mutex::new(loaded)), 0, project.parent().map(PathBuf::from)).unwrap();
+    let token = std::fs::read_to_string(&server.token_path).unwrap();
+    std::fs::remove_file(&server.token_path).unwrap();
+    for (i, (method, params)) in calls.iter().enumerate() {
+        let expected = &rows[i + 1];
+        assert_eq!(&tool_text(&responses[i + 1]), expected);
+        assert_eq!(&responses[i + 1]["result"]["structuredContent"], expected);
+        let socket = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(120))).unwrap();
+        let mut reader = BufReader::new(socket);
+        writeln!(reader.get_mut(), "{}", json!({"token":token,"id":i+1,"method":method,"params":params})).unwrap();
+        let mut reply = String::new();
+        reader.read_line(&mut reply).unwrap();
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["ok"], true);
+        assert_eq!(&reply["result"], expected);
+    }
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    std::fs::remove_file(project).unwrap();
+}
+
+#[test]
+fn mcp_missing_project_fails_before_serving_and_modern_errors_are_classified() {
+    let path = temp_path("private-missing.stkcraft");
+    let input = r#"{"id":1,"jsonrpc":"2.0","method":"tools/list"}"#;
+    let out = cli_mcp_args(&["--project", path.to_str().unwrap()], input);
+    assert!(!out.status.success() && stdout(&out).is_empty());
+    assert!(stderr(&out).contains("cannot load project") && !stderr(&out).contains("private-missing"));
+    for (asked, accepted) in [("2025-03-26", "2025-03-26"), ("unsupported", "2025-06-18")] {
+        let init = serde_json::json!({"id":1,"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":asked}});
+        let out = cli_mcp(&format!("{init}\n{}", r#"{"id":2,"jsonrpc":"2.0","method":"tools/call","params":{"name":"timeline.list"}}"#));
+        let r = mcp_responses(&out);
+        assert_eq!(r[0]["result"]["protocolVersion"], accepted);
+        assert_eq!(r[1]["result"]["isError"], true);
+        assert_eq!(tool_text(&r[1])["class"], "no_scenario");
+    }
+    let out = cli(&["run", "--script", r#"{"method":"timeline.list"}"#]);
+    assert!(!out.status.success() && stderr(&out).contains("no_scenario"));
 }
 
 #[test]
@@ -894,6 +2005,60 @@ fn spawn_ai_http_server(status: &str, body: &str) -> (String, mpsc::Receiver<Str
 }
 
 #[test]
+fn references_cli_sends_one_selected_excerpt_without_source_paths() {
+    let dir = temp_path("scope");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("approved.md"), include_bytes!("../../../README.md")).unwrap();
+    std::fs::write(dir.join("private.md"), include_bytes!("../../../CHANGELOG.md")).unwrap();
+    let mut engine = stkcraft_engine::Engine::new();
+    engine.execute("standards.mount", &serde_json::json!({"path":dir})).unwrap();
+    let selected = engine.execute("standards.get", &serde_json::json!({"path":"approved.md"})).unwrap();
+    let other = engine.execute("standards.get", &serde_json::json!({"path":"private.md"})).unwrap();
+    let digest = selected["sha256"].as_str().unwrap();
+    let (url, receiver, handle) = spawn_ai_http_server("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"#);
+    let output = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
+        .args([
+            "ai",
+            "--enable-http",
+            "--endpoint",
+            &url,
+            "--ask",
+            "STKCraft",
+            "--consent",
+            "--standards",
+            dir.to_str().unwrap(),
+            "--send-redistributable",
+            digest,
+        ])
+        .env("DEEPSEEK_API_KEY", "loopback-only")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let response: Value = serde_json::from_str(stdout(&output).trim()).unwrap();
+    assert_eq!(response["standardsSent"], 1);
+    assert_eq!(response["citations"][0]["sha256"], digest);
+    let wire = receiver.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    handle.join().unwrap();
+    let (_, body) = wire.split_once("\r\n\r\n").unwrap();
+    assert!(!body.contains(other["sha256"].as_str().unwrap()) && !body.contains("private.md") && !body.contains("approved.md"));
+    let payload: Value = serde_json::from_str(body).unwrap();
+    let messages = payload["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["role"], "system");
+    assert!(!messages[0]["content"].as_str().unwrap().contains(digest));
+    assert_eq!(messages[1]["role"], "user");
+    let data: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+    let refs = data["references"].as_array().unwrap();
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0]["sha256"], digest);
+    assert!(refs[0].get("path").is_none());
+    let excerpt = refs[0]["excerpt"].as_str().unwrap();
+    assert!(excerpt.contains("STKCraft") && excerpt.chars().count() <= 162);
+    assert!(data["scenario"].is_null());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn ai_cli_http_provider_uses_env_key_and_does_not_leak_it() {
     let (url, receiver, handle) = spawn_ai_http_server("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":"http answer"}}]}"#);
     let output = Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
@@ -984,6 +2149,119 @@ fn knowledge_cli_write_and_check_detect_drift() {
     let text = stdout(&output);
     assert!(text.contains("\"upToDate\":false"), "drift report: {text}");
     assert!(text.contains("pack.json"));
+}
+
+#[test]
+fn mcp_attitude_routes_resolve_to_the_engine_proof_scope() {
+    use serde_json::json;
+    let mut engine = stkcraft_engine::Engine::new();
+    let status = engine.execute("knowledge.status", &Value::Null).unwrap();
+    let geometry = &status["modules"]["geometry"];
+    let mut lines = vec![
+        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}).to_string(),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string(),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge.status","arguments":{}}}).to_string(),
+    ];
+    let mut expected = Vec::new();
+    for key in ["attitude", "localAxes"] {
+        let args = json!({"query":geometry[key]["formula"],"limit":1});
+        let search = engine.execute("knowledge.search", &args).unwrap();
+        expected.push(search);
+        lines.push(
+            json!({"jsonrpc":"2.0","id":1+expected.len(),"method":"tools/call",
+            "params":{"name":"knowledge.search","arguments":args}})
+            .to_string(),
+        );
+    }
+    let output = cli_mcp_args(&["--read-only"], &lines.join("\n"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let replies = mcp_responses(&output);
+    assert_eq!(replies.len(), 4);
+    assert_eq!(&tool_text(&replies[1])["modules"]["geometry"], geometry);
+    for (reply, reference) in replies[2..].iter().zip(expected) {
+        assert_eq!(tool_text(reply), reference);
+        assert_eq!(reply["result"]["structuredContent"], reference);
+        assert_eq!(reference["formula"]["evidence"]["algorithmStatus"], "unproved");
+    }
+}
+
+#[test]
+fn mcp_discloses_the_scope_of_local_timeline_checks_without_claiming_a_certificate() {
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge.search","arguments":{"query":"access.interval.accumulate","limit":1}}}"#;
+    let init = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#;
+    let initialized = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+    let output = cli_mcp_args(&["--read-only"], &[init, initialized, request].join("\n"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let replies = mcp_responses(&output);
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-11-25");
+    let reply = &replies[1];
+    let data = tool_text(reply);
+    assert_eq!(data, reply["result"]["structuredContent"]);
+    let proof = &data["formula"]["evidence"];
+    let machine = &proof["fixedWidthModel"];
+    assert_eq!(machine["theorem"], "Stkcraft.interval_u128");
+    assert_eq!(machine["scope"], "singleIntervalArithmetic");
+    assert_eq!(machine["formulaInputsSha256"], proof["scopedProof"]["inputsSha256"]);
+    assert_eq!(machine["mathlibRev"], proof["scopedProof"]["mathlibRev"]);
+    assert_eq!(machine["modelStatus"], "proved");
+    assert_eq!(machine["algorithmStatus"], "unproved");
+    assert_eq!(machine["rustCorrespondence"], "unverified");
+    assert_eq!(machine["binding"], "checkedSourceSyntax");
+    assert!(machine["remaining"].as_array().unwrap().contains(&serde_json::json!("eventCompleteness")));
+    let audit = &proof["timelineAudit"];
+    let filter = &audit["durationSelection"];
+    assert_eq!(filter["theorem"], "Stkcraft.duration_selection");
+    assert_eq!(filter["scope"], "orderedWidthsOnly");
+    assert_eq!(filter["commandRequiresTransitions"], false);
+    assert_eq!(filter["archiveRequiresTransitions"], true);
+    assert_eq!(filter["parameters"], serde_json::json!(["minimumDurationNs", "maximumDurationNs"]));
+    let diff = &audit["difference"];
+    assert_eq!(diff["theorem"], "Stkcraft.pair_difference");
+    assert_eq!(diff["returnPath"], "intervalReport.difference");
+    assert_eq!(diff["registration"], "onDemandOnly");
+    assert_eq!(diff["outputs"], serde_json::json!(["minus", "reverseMinus", "xor"]));
+    assert_eq!(diff["rustCorrespondence"], "unverified");
+    assert_eq!(diff["algorithmStatus"], "unproved");
+    let groups = &audit["gapGrouping"];
+    assert_eq!(groups["theorem"], "Stkcraft.gap_groups");
+    assert_eq!(groups["scope"], "reportedIntervalsAndGapGroups");
+    assert_eq!(groups["registration"], "onDemandOnly");
+    assert_eq!(groups["mathlibRev"], machine["mathlibRev"]);
+    assert_eq!(groups["archiveRequiresTransitions"], true);
+    assert_eq!(groups["commandRequiresTransitions"], false);
+    assert_eq!(groups["exclusiveParameters"], serde_json::json!(["keepGapsAtLeastNs", "keepGapsAtMostNs"]));
+    assert_eq!(groups["returnPath"], "intervalReport.gapGrouping");
+    assert_eq!(groups["affectsCoverage"], false);
+    assert_eq!(groups["algorithmStatus"], "unproved");
+    assert_eq!(groups["rustCorrespondence"], "unverified");
+    assert!(groups["offline"].as_str().unwrap().contains("--groups"));
+    assert!(groups.get("outputs").is_none());
+    let ordinal = &audit["ordinalSelection"];
+    assert_eq!(ordinal["theorem"], "Stkcraft.ordinal_selection");
+    assert_eq!(ordinal["requiresTheorem"], filter["theorem"]);
+    assert_eq!(ordinal["exclusiveParameters"], serde_json::json!(["firstIntervals", "lastIntervals"]));
+    assert_eq!(ordinal["durationFirst"], true);
+    assert_eq!(ordinal["rustCorrespondence"], "unverified");
+    assert_eq!(ordinal["algorithmStatus"], "unproved");
+    let part = &audit["partition"];
+    assert_eq!(part["theorem"], "Stkcraft.timeline_partition");
+    assert_eq!(part["scope"], "reportedAnyAndGapsOnly");
+    assert_eq!(part["boundary"], "[start,stop)");
+    assert_eq!(part["registration"], "onDemandOnly");
+    assert_eq!(part["formulaInputsSha256"], proof["scopedProof"]["inputsSha256"]);
+    assert_eq!(part["mathlibRev"], machine["mathlibRev"]);
+    assert_eq!(part["algorithmStatus"], "unproved");
+    assert_eq!(part["rustCorrespondence"], "unverified");
+    assert_eq!(part["checks"], serde_json::json!(["oneHitInside", "zeroHitsOutside", "laneDurations", "coveragePlusGaps"]));
+    assert!(part["offline"].as_str().unwrap().contains("--partition"));
+    assert!(part.get("outputs").is_none());
+    assert_eq!(proof["scopedProof"]["theorem"], "Stkcraft.interval_accumulation");
+    assert_eq!(audit["finiteSetLemma"]["theorem"], "Stkcraft.timeline_group");
+    assert_eq!(audit["finiteSetLemma"]["mathlibRev"], proof["scopedProof"]["mathlibRev"]);
+    assert_eq!(audit["registration"], "onDemandOnly");
+    assert_eq!(audit["algorithmStatus"], "unproved");
+    assert!(proof["scopedProof"]["certifiedOutput"].is_null());
 }
 
 #[test]
@@ -1112,6 +2390,83 @@ fn scenario_demo_script_and_sample_unchanged() {
     assert_eq!(sample.get("objectCount").and_then(Value::as_u64), Some(2));
     let sample_list: Value = serde_json::from_str(lines[4]).expect("sample list JSON");
     assert_eq!(sample_list.get("count").and_then(Value::as_u64), Some(2));
+}
+
+#[test]
+fn persistent_object_identity_cli_reopens_reordered_demo() {
+    use serde_json::json;
+
+    fn run(commands: &[Value]) -> Vec<Value> {
+        let script = commands.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+        let output = cli(&["run", "--script", &script]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let results: Vec<Value> = stdout(&output).lines().map(|line| serde_json::from_str(line).expect("command result")).collect();
+        assert_eq!(results.len(), commands.len());
+        results
+    }
+
+    fn object<'a>(list: &'a Value, name: &str) -> &'a Value {
+        list["objects"].as_array().unwrap().iter().find(|entry| entry["name"] == name).unwrap_or_else(|| panic!("missing {name}"))
+    }
+
+    let path = temp_path("demo.stkcraft");
+    let before = run(&[json!({"method":"scenario.demo"}), json!({"method":"object.list"}), json!({"method":"scenario.save","params":{"path":path}})]);
+    assert_eq!(before[2]["schemaVersion"], 14);
+    let original = std::fs::read(&path).unwrap();
+    let mut project: Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(project["schemaVersion"], 14);
+    let sensor = object(&project, "Goldstone Sensor");
+    assert!(sensor.get("parent").is_none());
+    assert!(sensor["boresight"].get("target").is_none());
+    let parent = object(&project, "Goldstone")["objectId"].as_u64().unwrap();
+    let target = object(&project, "ISS (ZARYA)")["objectId"].as_u64().unwrap();
+    assert_eq!(sensor["parentId"], parent);
+    assert_eq!(sensor["boresight"]["targetId"], target);
+
+    // A fresh process must resolve forward references even when both satellite and facility order change.
+    project["objects"].as_array_mut().unwrap().reverse();
+    let copy = path.with_file_name("reordered.stkcraft");
+    let reordered = serde_json::to_vec(&project).unwrap();
+    std::fs::write(&copy, &reordered).unwrap();
+    let load = json!({"method":"scenario.load","params":{"path":copy}});
+    let after = run(&[
+        load.clone(),
+        json!({"method":"object.list"}),
+        json!({"method":"object.rename","params":{"name":"ISS (ZARYA)","newName":"ISS"}}),
+        json!({"method":"object.info","params":{"name":"Goldstone Sensor"}}),
+    ]);
+    assert_eq!(std::fs::read(&copy).unwrap(), reordered);
+    let mut ids = std::collections::BTreeSet::new();
+    for entry in project["objects"].as_array().unwrap() {
+        let name = entry["name"].as_str().unwrap();
+        let id = entry["objectId"].as_u64().unwrap();
+        assert!(id > 0 && ids.insert(id), "invalid or duplicate ID for {name}");
+        for list in [&before[1], &after[1]] {
+            assert_eq!(object(list, name)["objectId"], id, "{name}");
+        }
+    }
+    assert_eq!(ids.len(), 6);
+    assert_eq!(project["lastObjectId"], *ids.last().unwrap());
+    let sensor = object(&before[1], "Goldstone Sensor");
+    assert_eq!(object(&after[1], "Goldstone Sensor"), sensor);
+    assert_eq!(sensor["boresight"]["target"], "ISS (ZARYA)");
+    assert_eq!(after[2]["renamed"]["objectId"], target);
+    assert_eq!(after[3]["objectId"], sensor["objectId"]);
+    assert_eq!(after[3]["boresight"]["target"], "ISS");
+    for result in [sensor, &after[3]] {
+        assert_eq!(result["parent"], "Goldstone");
+        assert_eq!(result["parentId"], parent);
+        assert_eq!(result["boresight"]["targetId"], target);
+    }
+
+    project["objects"].as_array_mut().unwrap().retain(|entry| entry["objectId"] != target);
+    let dangling = serde_json::to_vec(&project).unwrap();
+    std::fs::write(&copy, &dangling).unwrap();
+    let rejected = cli(&["run", "--script", &load.to_string()]);
+    assert!(!rejected.status.success());
+    assert!(stderr(&rejected).contains("scenario.load failed"), "{}", stderr(&rejected));
+    assert_eq!(std::fs::read(copy).unwrap(), dangling);
+    assert_eq!(std::fs::read(path).unwrap(), original);
 }
 
 #[test]
@@ -1398,7 +2753,22 @@ fn mcp_tool_schemas_come_from_the_engine_and_unknown_keys_are_refused() {
     let responses = mcp_responses(&output);
     assert_eq!(responses.len(), 3, "{responses:?}");
     let tools = responses[0].get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).expect("tools");
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 30);
+    let engine = stkcraft_engine::Engine::new();
+    for (name, read) in [
+        ("propagate.track", true),
+        ("sensor.pointing", true),
+        ("object.create.sensor", false),
+        ("sensor.set", false),
+        ("scenario.set", false),
+        ("access.settings", false),
+        ("timeline.set", false),
+        ("timeline.remove", false),
+    ] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], read);
+        assert_eq!(tool["inputSchema"], engine.param_schema(name).unwrap());
+    }
     let access = tools.iter().find(|tool| tool.get("name").and_then(Value::as_str) == Some("access.compute")).expect("access.compute");
     let schema = &access["inputSchema"];
     assert_eq!(schema["type"], "object");
@@ -1409,4 +2779,244 @@ fn mcp_tool_schemas_come_from_the_engine_and_unknown_keys_are_refused() {
     let refused = responses[2].get("error").expect("unknown key refused");
     let message = refused.get("message").and_then(Value::as_str).unwrap_or_default();
     assert!(message.contains("bogus") && !message.contains("SECRET-VALUE"), "{message}");
+}
+
+/// Check analytic rates and pass summaries from positions only. This shares the
+/// pinned ephemeris and ECEF frame model with the application.
+#[test]
+#[ignore = "requires the pinned STKCRAFT_IERS_A and STKCRAFT_ISS_OEM_XML"]
+fn mcp_ground_rates_match_position_differences_on_real_iss_arcs() {
+    use serde_json::json;
+    use stkcraft_scenario::Frame;
+    let (mut engine, _) = iss_saved_view();
+    let file = std::env::var("STKCRAFT_IERS_A").unwrap();
+    let sha = "f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961";
+    engine.execute("eop.load", &json!({"path":file,"sha256":sha,"allowPredicted":true})).unwrap();
+    let project = temp_path("iss-aer-rates.stkcraft");
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    let view = engine.execute("timeline.compute", &json!({"name":"Daily"})).unwrap();
+    let mut calls = vec![json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}).to_string()];
+    let tracks = view["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 3);
+    for series in ["rates", "summary"] {
+        for track in tracks {
+            let request = json!({"kind":"aer","series":series,"from":track["from"],"to":"Cubic","sampleSeconds":60.0,
+            "constraints":["los"],"format":"csv","expectedContextSha256":track["stateContext"]["access"]["contextSha256"]});
+            calls.push(
+                json!({"jsonrpc":"2.0","id":calls.len(),"method":"tools/call","params":{"name":"report.preview","arguments":request}}).to_string(),
+            );
+        }
+    }
+    let out = cli_mcp_args(&["--read-only", "--project", project.to_str().unwrap(), "--eop-file", &file], &calls.join("\n"));
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(before, std::fs::read(&project).unwrap());
+    std::fs::remove_file(project).unwrap();
+    let responses = mcp_responses(&out);
+    assert_eq!(responses.len(), 7);
+    let mission = engine.mission_snapshot();
+    for ((reply, summary_reply), track) in responses[1..4].iter().zip(&responses[4..]).zip(tracks) {
+        let report = tool_text(reply);
+        assert_eq!(report, reply["result"]["structuredContent"]);
+        assert_eq!(report["stateContext"]["access"], track["stateContext"]["access"]);
+        assert_eq!(report["stateContext"]["dailyEop"], track["stateContext"]["dailyEop"]);
+        assert_eq!(report["stateContext"]["dailyEop"]["ut1Predicted"], true);
+        let site = track["from"].as_str().unwrap();
+        let (lat, lon) = match site {
+            "YARL" => (-29.0464_f64, 115.3467_f64),
+            "GODL" => (39.0206, -76.8277),
+            "GRZL" => (47.0671, 15.4933),
+            _ => panic!("unexpected station"),
+        };
+        let (sl, cl) = lat.to_radians().sin_cos();
+        let (sb, cb) = lon.to_radians().sin_cos();
+        let position = |t: f64| {
+            let at = |name| mission.mission_state(name, Frame::Ecef, t).unwrap().position;
+            let d = at("Cubic") - at(site);
+            let meridian = cb * d.x + sb * d.y;
+            let e = cb * d.y - sb * d.x;
+            let n = cl * d.z - sl * meridian;
+            let u = sl * d.z + cl * meridian;
+            let r = d.norm();
+            (e, n, (u / r).asin(), r)
+        };
+        let rows = report["samples"].as_array().unwrap();
+        let mut peak = [0.0_f64; 3];
+        let mut seen = 0;
+        let windows = track["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 6);
+        for (i, w) in windows.iter().enumerate() {
+            let part: Vec<_> = rows.iter().filter(|r| r["window"] == i + 1).collect();
+            assert_eq!(part.first().unwrap()["minutes"], w["startMinutes"]);
+            assert_eq!(part.last().unwrap()["minutes"], w["endMinutes"]);
+            assert!(part.first().unwrap()["rangeRateKmS"].as_f64().unwrap() < 0.);
+            assert!(part.last().unwrap()["rangeRateKmS"].as_f64().unwrap() > 0.);
+            for row in part {
+                let t = row["minutes"].as_f64().unwrap();
+                let difference = |h: f64| {
+                    let (e, n, a, r) = position(t - h / 60.);
+                    let (f, m, b, s) = position(t + h / 60.);
+                    // Signed angle between projected directions survives north crossings.
+                    [(f * n - m * e).atan2(f * e + m * n).to_degrees(), (b - a).to_degrees(), s - r].map(|v| v / (2. * h))
+                };
+                let fine = difference(0.125);
+                let coarse = difference(0.25);
+                for (k, key) in ["azimuthRateDegS", "elevationRateDegS", "rangeRateKmS"].iter().enumerate() {
+                    let independent = (4. * fine[k] - coarse[k]) / 3.;
+                    let delta = (independent - row[*key].as_f64().unwrap()).abs();
+                    assert!(delta.is_finite());
+                    peak[k] = peak[k].max(delta);
+                }
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, rows.len());
+        // Independent position-only reference on these ISS arcs. A uniform
+        // <=1 s grid brackets the best interior point. Ternary search uses
+        // only the scalar values, never velocities or production AER math.
+        let summary = tool_text(summary_reply);
+        assert_eq!(summary, summary_reply["result"]["structuredContent"]);
+        assert_eq!(summary["stateContext"]["access"], track["stateContext"]["access"]);
+        assert_eq!(summary["stateContext"]["dailyEop"], track["stateContext"]["dailyEop"]);
+        assert_eq!(summary["stateContext"]["aer"]["maxPanelSeconds"], 5.);
+        let table = summary["summaries"].as_array().unwrap();
+        assert_eq!(table.len(), windows.len());
+        let mut worst = [0.0_f64; 5];
+        let mut missed = [0.0_f64; 2];
+        for (i, (row, w)) in table.iter().zip(windows).enumerate() {
+            assert_eq!(row["window"], i + 1);
+            assert_eq!(row["startMinutes"], w["startMinutes"]);
+            assert_eq!(row["stopMinutes"], w["endMinutes"]);
+            let val = |key: &str| row[key].as_f64().unwrap();
+            let (a, b) = (val("startMinutes"), val("stopMinutes"));
+            let n = ((b - a) * 60.).ceil() as usize;
+            assert!((2..=1440).contains(&n));
+            let step = (b - a) / n as f64;
+            let coord = |t| {
+                let (_, _, el, r) = position(t);
+                [el.to_degrees(), r]
+            };
+            let time = |k: usize| if k == n { b } else { a + k as f64 * step };
+            let pts = (0..=n).map(|k| coord(time(k))).collect::<Vec<_>>();
+            // Two-node Gauss-Legendre on <=0.5 s intervals, independently
+            // of both the production mesh and the extremum brackets.
+            let k = 2 * n;
+            let d = (b - a) / k as f64;
+            let delta = 0.5 * d / 3_f64.sqrt();
+            let mut reference = [0., 0.];
+            for j in 0..k {
+                let mid = a + d * (j as f64 + 0.5);
+                for sample in [coord(mid - delta), coord(mid + delta)] {
+                    for (sum, v) in reference.iter_mut().zip(sample) {
+                        *sum += v / (2 * k) as f64;
+                    }
+                }
+            }
+            for (j, kind) in ["Elevation", "Range"].into_iter().enumerate() {
+                let unit = if j == 0 { "Deg" } else { "Km" };
+                for (tag, sign) in [("min", 1.), ("max", -1.)] {
+                    let best = (0..=n).min_by(|&l, &r| (sign * pts[l][j]).total_cmp(&(sign * pts[r][j]))).unwrap();
+                    let mut l = time(best.saturating_sub(1));
+                    let mut r = time((best + 1).min(n));
+                    for _ in 0..32 {
+                        let x = l + (r - l) / 3.;
+                        let y = r - (r - l) / 3.;
+                        if sign * coord(x)[j] < sign * coord(y)[j] {
+                            r = y;
+                        } else {
+                            l = x;
+                        }
+                    }
+                    let t = [a, b, (l + r) * 0.5].into_iter().min_by(|&l, &r| (sign * coord(l)[j]).total_cmp(&(sign * coord(r)[j]))).unwrap();
+                    let actual = val(&format!("{tag}{kind}Minutes"));
+                    let value = val(&format!("{tag}{kind}{unit}"));
+                    assert!((a..=b).contains(&actual));
+                    worst[0] = worst[0].max((t - actual).abs() * 60.);
+                    worst[j + 1] = worst[j + 1].max((coord(t)[j] - value).abs());
+                    if (j == 0 && tag == "max") || (j == 1 && tag == "min") {
+                        let mut coarse = sign * pts[0][j];
+                        for k in 1..n {
+                            let time = a + k as f64;
+                            if time >= b {
+                                break;
+                            }
+                            coarse = coarse.min(sign * coord(time)[j]);
+                        }
+                        coarse = coarse.min(sign * pts[n][j]);
+                        missed[j] = missed[j].max(coarse - sign * value);
+                    }
+                }
+                worst[j + 3] = worst[j + 3].max((reference[j] - val(&format!("mean{kind}{unit}"))).abs());
+            }
+        }
+        println!("ISS_SUMMARY {site} windows={} peak_s_deg_km_mean_deg_km={worst:?} coarse_loss_deg_km={missed:?}", table.len());
+        // Numerical consistency targets, not orbit or instrument accuracy.
+        assert!(worst[0] < 0.005 && worst[1] < 1e-5 && worst[2] < 1e-5 && worst[3] < 1e-5 && worst[4] < 1e-5);
+        println!("ISS_RATES {site} rows={seen} peak_deg_s_deg_s_km_s={peak:?}");
+        // Numerical consistency with the same ephemeris, not physical accuracy.
+        assert!(peak.into_iter().all(|v| v < 1e-5));
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned STKCRAFT_IERS_A and STKCRAFT_ISS_OEM_XML"]
+fn mcp_range_rate_layers_recompute_in_memory_and_preserve_the_project() {
+    use serde_json::json;
+    let (mut engine, _) = iss_saved_view();
+    let file = std::env::var("STKCRAFT_IERS_A").unwrap();
+    engine
+        .execute("eop.load", &json!({"path":file,"sha256":"f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961","allowPredicted":true}))
+        .unwrap();
+    let scene = engine.require_scenario().unwrap();
+    let tracks:Vec<_>=[json!({"los":true,"maxRangeRateKmS":0.}),json!({"los":true,"minRangeRateKmS":0.}),json!({"los":true,"minRangeRateKmS":2.,"maxRangeRateKmS":2.001})].into_iter().enumerate()
+        .map(|(i,filters)|json!({"fromId":scene.object("YARL").unwrap().id(),"toId":scene.object("Cubic").unwrap().id(),"filters":filters,"visible":true,"swatch":i})).collect();
+    let project = temp_path("signed-range-rates.stkcraft");
+    engine.execute("scenario.save", &json!({"path":project})).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    let mut calls = vec![json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}).to_string()];
+    let mut expected = Vec::new();
+    let mut call = |method: &str, arguments: Value| {
+        calls.push(json!({"jsonrpc":"2.0","id":calls.len(),"method":"tools/call","params":{"name":method,"arguments":arguments}}).to_string());
+        let result = engine.execute(method, &arguments).unwrap();
+        expected.push(result.clone());
+        result
+    };
+
+    let period = call("scenario.set", json!({"startUtc":"2026-12-18T15:53:00Z","stopUtc":"2026-12-18T16:11:00Z"}));
+    assert_eq!(period["minutes"], 233.);
+    assert_eq!(period["stopMinutes"], 251.);
+    let before_views = call("timeline.list", json!({}));
+    call("access.settings", json!({"stepSeconds":60.,"toleranceSeconds":0.001}));
+    call("timeline.set", json!({"view":{"name":"Signed","tracks":tracks,"selected":2,"compact":false,"zoomPower":0,"left":0.}}));
+    assert_ne!(call("timeline.list", json!({})), before_views);
+    let layers = call("timeline.compute", json!({"name":"Signed"}));
+    assert_eq!(layers["tracks"].as_array().unwrap().len(), 3);
+    for row in layers["tracks"].as_array().unwrap() {
+        assert_eq!(row["count"], 1);
+        let ctx = &row["stateContext"]["access"];
+        assert_eq!(ctx["rangeRatePositive"], "receding");
+        let report = call(
+            "report.preview",
+            json!({"from":"YARL","to":"Cubic","kind":"aer","series":"rates","sampleSeconds":15.,
+            "constraints":ctx["constraints"],"expectedContextSha256":ctx["contextSha256"]}),
+        );
+        assert!(report["samples"].as_array().unwrap().len() >= 3);
+    }
+    let changed = call("scenario.set", json!({"startMinutes":243.,"stopMinutes":251.}));
+    assert_eq!(changed["minutes"], 243.);
+    let after = call("timeline.compute", json!({"name":"Signed"}));
+    assert_eq!(after["tracks"][0]["count"], 0);
+    assert_eq!(after["tracks"][1]["windows"][0]["startMinutes"], 243.);
+    assert_ne!(after["tracks"][0]["stateContext"]["access"]["contextSha256"], layers["tracks"][0]["stateContext"]["access"]["contextSha256"]);
+    call("timeline.remove", json!({"name":"Signed"}));
+    assert_eq!(call("timeline.list", json!({})), before_views);
+    let output = cli_mcp_args(&["--project", project.to_str().unwrap(), "--eop-file", &file], &calls.join("\n"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let replies = mcp_responses(&output);
+    assert_eq!(replies.len(), calls.len());
+    for (reply, reference) in replies.iter().skip(1).zip(expected) {
+        assert_eq!(reply["result"]["structuredContent"], reference);
+    }
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    std::fs::remove_file(project).unwrap();
 }

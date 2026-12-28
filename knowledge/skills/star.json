@@ -3,7 +3,7 @@
   "id": "skill.star",
   "objectType": "Star",
   "displayName": "Star",
-  "status": "available",
+  "status": "placeholder",
   "parentTypes": [
     "Scenario"
   ],
@@ -29,36 +29,7 @@
       "description": "Visual magnitude"
     }
   ],
-  "commands": [
-    {
-      "id": "object.rename",
-      "label": "Rename Object",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name",
-        "newName"
-      ]
-    },
-    {
-      "id": "object.remove",
-      "label": "Remove Object",
-      "readOnly": false,
-      "effect": "destructive",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "object.delete",
-      "label": "Delete Object",
-      "readOnly": false,
-      "effect": "destructive",
-      "requiredParams": [
-        "name"
-      ]
-    }
-  ],
+  "commands": [],
   "constraints": [],
   "formulas": [],
   "docs": [
@@ -67,5 +38,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "2cfad945b97a"
+  "contentHash": "6bac704a5bd9"
 }

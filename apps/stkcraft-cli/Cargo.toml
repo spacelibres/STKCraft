@@ -19,8 +19,13 @@ stkcraft-scenario.workspace = true
 stkcraft-engine.workspace = true
 stkcraft-render.workspace = true
 stkcraft-automation.workspace = true
+stkcraft-mcp.workspace = true
 stkcraft-trace.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 
 anyhow.workspace = true
+
+[dev-dependencies]
+png.workspace = true
+sha2.workspace = true

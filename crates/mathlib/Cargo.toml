@@ -10,9 +10,11 @@ description = "Auditable formula registry for STKCraft: FormulaSpec metadata, va
 workspace = true
 
 [dependencies]
+num-bigint.workspace = true
+stkcraft-modules = { workspace = true, features = ["geometry"] }
+chrono.workspace = true
+stkcraft-math.workspace = true
 serde.workspace = true
 stkcraft-trace.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

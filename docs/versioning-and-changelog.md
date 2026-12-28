@@ -1,6 +1,6 @@
 # 版本控制与变更记录
 
-> **Last reviewed:** 2026-12-18 · **Last updated:** 2026-12-18 · **Change:** minor · **Status:** active owner policy
+> **Last reviewed:** 2026-12-28 · **Last updated:** 2026-12-28 · **Change:** minor · **Status:** active owner policy
 
 用户于 2026-11-09 明确要求：最小段用于每次内部迭代，中间段用于中期版本，第一段用于大版本；每次都维护 CHANGELOG。本规则取代旧的“不提交 CHANGELOG”“PATCH 只修缺陷”“版本必须另开独立 PR”等相冲突规定。总体顺序见 [全局规划](project-plan.md)。
 
@@ -141,13 +141,15 @@ cargo xtask version remote-check
 
 - GitHub `spacelibres/STKCraft` 的 `main` 是唯一产品版本线。本地 `main` 只跟踪 `origin/main`，合入后快进，不在本地另行推进。
 - 每轮从最新拉取的 `origin/main` 开分支；版本号取 GitHub `main` 的下一个 PATCH（或经决定的 MINOR/MAJOR）；一个 PR 一个版本；GitHub 或未合入 PR 已用过的号不再使用。
-- `cargo xtask version remote-check [<ref>]`（默认 `origin/main`）只读 git 对象：本地版本必须等于该引用的版本或恰好是它的下一个版本，本地 CHANGELOG 必须保留该引用的全部记录（版本与日期）；否则报错。提交前和合入前由负责人运行；它不加入 `xtask ci`，共享 CI 不变。
+- 提交前和合入前运行 `cargo xtask version remote-check [<ref>]`，默认基准是已拉取的 `origin/main`。工具只读同一棵 Git 树中的清单和中英文日志。本地版本须与基准一致或恰好前进一步，仅后者允许增加一条版本记录。保留两份日志的全部历史正文和日期，允许 CRLF 与 LF 互换。说明前言可更新，已合入记录的更正写在新版。共享 CI 保持不变。
+- `cargo xtask changelog --check` 与 `cargo xtask assembly` 共用总装修订检查。每一栏用一条 `- P… · 正文` 标记当前修订。Changes 用 `- P… · YYYY-MM-DD · 正文`。两份日志必须将这四条放入同一版本。审核与复现要求见[总装标准](module-assembly.md)。
 - 2026-12-18 按本规则整理了本地仓库：本地 `main` 指向 GitHub `main`（0.1.112），删除已与 GitHub 相同或已并入的本地分支，本地 solar-system 线改指 GitHub `archive/solar-system-overview`；原引用全部保留在本地备份引用中，未改写任何公开历史。
 
 ## Revision history
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-12-28 | minor | 核验双语历史正文，将总装修订与四栏审核记录关联 |
 | 2026-12-18 | minor | GitHub `main` 为唯一版本线、`version remote-check` 与本地同步、main 必需检查；并行开发线与重号的处理（0.1.56–0.1.90 并行线存档并以 0.1.111 说明）；公开仓库、main 分支保护、noreply 作者信息与改写后提交号 |
 | 2026-11-09 | major | 用户确立三段内部迭代/中期/大版本语义；每轮双语 CHANGELOG；真实升版工具与失败恢复；发布独立 |
 | 2026-11-08 | major | 重写：版本唯一来源与当前实现状态、0.x 语义、main→release→draft 与 RC 流程、产物命名/SHA256SUMS/签名、app id 与 WiX UpgradeCode/文件类型、无 CHANGELOG.md 与 PR+parity delta 生成、8 节模板与人工审校/禁止项、RFC-0017 与可选片段、0.x 兼容迁移、套件/字体/格式引用、验收与常见问题 |

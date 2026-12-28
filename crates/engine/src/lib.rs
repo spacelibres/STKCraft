@@ -8,9 +8,26 @@ use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod analysis;
+mod project;
+pub use project::{NativeProjectError, ProjectOems, ProjectSources};
+pub mod compute;
+pub use compute::LocalClient;
+pub use stkcraft_modules as modules;
+mod lla;
+mod track;
+pub use analysis::{AnalysisJob, CompletedAnalysis, PendingAnalysis};
+pub use lla::{LlaPoint, LlaSample, LlaTrack};
+pub use track::{CartesianSample, CartesianTrack};
+pub mod atmosphere;
 pub mod diagnostics;
+pub mod environment;
+pub mod intervals;
 mod knowledge;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod managed;
 mod params;
+pub mod safety;
 // Command handlers live in `commands/<domain>.rs`; the registry below refers to them by name.
 mod commands;
 use commands::*;
@@ -25,7 +42,7 @@ use std::time::Duration;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use stkcraft_access::{AccessConstraint, AccessRequest, AccessWindow, compute_access_with_resolver};
+use stkcraft_access::{AccessConstraint, AccessRequest, AccessSolution, AccessWindow, EventBoundary, SearchMode, solve_access_with_resolver};
 use stkcraft_ai_api::{
     AiConfig, AiError, HttpProviderFactory, MockProvider, Provider, RagContext, build_rag_context, prepare_messages, resolve_api_key,
 };
@@ -33,12 +50,16 @@ use stkcraft_ephem::SpkSet;
 use stkcraft_ephem::spice::{BinaryPck, Ck, Fk, Lsk, MetaKernel, SpiceError, Spk, SpkState, TextPck};
 use stkcraft_ephem::trajectory::{BodyTrajectories, BodyTrajectory, BodyTrajectorySample, TrajectoryUnavailable};
 use stkcraft_formats::stk_sc::{self, ImportReport, ImportedKind, ImportedObject};
-use stkcraft_report::{
-    MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, chart_png, chart_svg, generate_with_resolver as generate_report, orbit_sample_minutes,
-    to_csv, to_txt,
-};
+pub use stkcraft_report::MAX_REPORT_ROWS;
+pub use stkcraft_report::access::Sample as AccessSample;
+pub use stkcraft_report::aer::{PassSummary as AerPassSummary, RateSample as AerRateSample, Sample as AerSample};
+pub use stkcraft_report::orbit::Sample as OrbitSample;
+#[cfg(test)]
+use stkcraft_report::orbit_sample_minutes;
+use stkcraft_report::{MAX_CHART_PIXELS, ReportError, ReportKind, ReportRequest, generate_with_resolver as generate_report, to_csv, to_txt};
+pub use stkcraft_scenario::Frame;
 use stkcraft_scenario::{
-    AccessSettings, BodyId, Boresight, CentralBody, DynamicalConvention, Eop, Frame, GmBinding, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef,
+    AccessSettings, BodyId, Boresight, CentralBody, DynamicalConvention, Eop, GmBinding, HpopIntegrator, HpopOptions, LengthUnit, ObjectRef,
     ObjectState, OrbitElements, OrbitSource, Origin, Propagator, SCENARIO_SCHEMA_VERSION, Satellite, Scenario, ScenarioError, SensorFov, TimeFormat,
     body_slug,
 };
@@ -69,10 +90,17 @@ pub struct SceneStates {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneRevision {
     scenario: stkcraft_scenario::ScenarioIdentity,
+    // Embedders can shift the public TAI epoch and limits together while
+    // preserving both offsets. Never relabel a completed run with new dates.
+    timeline: [stkcraft_time::Epoch; 3],
+    sampling_bits: [u64; 2],
     revision: u64,
     kernel_generation: usize,
     kernel_set: [u8; 32],
     eop: Option<[u8; 32]>,
+    // Binding content is covered by the scenario revision. Background
+    // verification can also withdraw individual sources without an edit.
+    published_gm: Option<BTreeSet<i32>>,
 }
 
 impl SceneRevision {
@@ -97,8 +125,7 @@ fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
-/// Pure; traced at the `Engine::scene_revision` boundary (`scene.revision` DEBUG record).
-fn kernel_set_identity(kernels: &[LoadedKernel]) -> [u8; 32] {
+fn kernel_set_identity(kernels: &[Arc<LoadedKernel>]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hash_field(&mut hasher, b"stkcraft.kernel_set.v1");
     hasher.update((kernels.len() as u64).to_le_bytes());
@@ -107,7 +134,13 @@ fn kernel_set_identity(kernels: &[LoadedKernel]) -> [u8; 32] {
         hash_field(&mut hasher, kernel.origin_label().as_bytes());
         hash_field(&mut hasher, kernel.content_sha256.as_bytes());
     }
-    hasher.finalize().into()
+    let digest = hasher.finalize().into();
+    stkcraft_trace::function_result("engine::kernel_set_identity", || {
+        json!({
+            "input":{"kernels":kernels.len()},"output":{"sha256":hex_digest(&digest)}
+        })
+    });
+    digest
 }
 
 /// Adding +0.0 maps -0.0 to +0.0 (IEEE 754, round to nearest), and every NaN maps to one
@@ -168,6 +201,14 @@ pub enum EngineError {
     InvalidParams(String),
     #[error("kernel set changed while the SPK was being prepared; retry the load")]
     StaleKernelLoad,
+    #[error("another analysis is in progress")]
+    AnalysisBusy,
+    #[error("analysis cancelled")]
+    AnalysisCancelled,
+    #[error("analysis inputs changed, compute again")]
+    StaleAnalysis,
+    #[error("analysis worker unavailable")]
+    AnalysisWorker,
     #[error("no scenario loaded")]
     NoScenario,
     #[error("nothing to undo")]
@@ -194,8 +235,13 @@ pub enum EngineError {
     Knowledge(#[from] stkcraft_knowledge::KnowledgeError),
 }
 
-fn error_class(error: &EngineError) -> &'static str {
-    match error {
+/// Stable, non-sensitive failure class for all command transports and diagnostics.
+pub fn error_class(error: &EngineError) -> &'static str {
+    let class = match error {
+        EngineError::AnalysisBusy => "analysis_busy",
+        EngineError::AnalysisCancelled => "analysis_cancelled",
+        EngineError::StaleAnalysis => "stale_analysis",
+        EngineError::AnalysisWorker => "analysis_worker",
         EngineError::UnknownCommand(_) => "unknown_command",
         EngineError::InvalidParams(_) => "invalid_params",
         EngineError::StaleKernelLoad => "stale_kernel_load",
@@ -216,7 +262,9 @@ fn error_class(error: &EngineError) -> &'static str {
         EngineError::Standards(_) => "standards",
         EngineError::Ai(_) => "ai",
         EngineError::Knowledge(_) => "knowledge",
-    }
+    };
+    stkcraft_trace::function_result("engine::error_class", || json!({"input":{"error":true},"output":{"class":class}}));
+    class
 }
 
 fn safe_error_details(error: &EngineError) -> Value {
@@ -297,20 +345,27 @@ pub struct Engine {
     commands: Vec<CommandSpec>,
     undo_stack: Vec<Scenario>,
     redo_stack: Vec<Scenario>,
-    kernels: Vec<LoadedKernel>,
-    /// Verified OEM ephemerides of this session by SHA-256, or why a referenced file is unavailable.
-    oem_sources: HashMap<String, Result<Arc<stkcraft_formats::oem::OemEphemeris>, String>>,
+    kernels: Vec<Arc<LoadedKernel>>,
+    analysis: analysis::Slot,
+    /// Verified OEM ephemerides of this session by verified file identity and interpolation policy, or why a referenced file is unavailable.
+    oem_sources: HashMap<stkcraft_scenario::OemSource, Result<Arc<stkcraft_formats::oem::OemEphemeris>, String>>,
+    // Scope host paths to the complete identities in the original detached
+    // snapshot. Undo/redo preserves those identities and never serializes paths.
+    project_files: Arc<project::BoundFiles>,
     kernel_load_identity: Arc<()>,
+    cio: Option<Arc<stkcraft_frames::IersCio>>,
     prepared_manual_spk: Option<PreparedManualSpk>,
     gm_policy: GmSnapshotPolicy,
     scenario_revision: u64,
     standards: Option<Library>,
+    standards_revision: u64,
     ai_config: AiConfig,
     ai_provider: AiProvider,
     ai_api_key: Option<String>,
     ai_http_factory: Option<HttpProviderFactory>,
     knowledge: Option<stkcraft_knowledge::KnowledgePack>,
-    hidden_objects: BTreeSet<String>,
+    // Session-only, shared by history snapshots of one project. Names may be reused.
+    hidden_objects: BTreeSet<u32>,
     diagnostics: Option<diagnostics::Diagnostics>,
 }
 
@@ -329,6 +384,24 @@ const GM_PENDING: &str = "pending background PCK verification";
 /// Verified GM per NAIF id: the binding and its verification result.
 type GmByNaifId = HashMap<i32, (GmBinding, Result<f64, String>)>;
 
+/// A moved document can keep its scenario identity, revision and kernel
+/// generation. Its old verification must not authorize a different session.
+#[derive(Clone, Debug)]
+struct VerificationScope(Arc<()>);
+
+impl PartialEq for VerificationScope {
+    fn eq(&self, other: &Self) -> bool {
+        let same = Arc::ptr_eq(&self.0, &other.0);
+        stkcraft_trace::function_result("engine::VerificationScope::eq", || {
+            json!({
+                "input":{"source":"engine_session"},"output":{"same_session":same}
+            })
+        });
+        same
+    }
+}
+impl Eq for VerificationScope {}
+
 fn pending_gm(bindings: &[GmBinding]) -> GmByNaifId {
     bindings.iter().map(|binding| (binding.naif_id, (binding.clone(), Err(GM_PENDING.to_string())))).collect()
 }
@@ -342,6 +415,7 @@ pub struct MissionSnapshot<'a> {
 /// Identity of an interactive validation request; includes bindings and scenario instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GmValidationKey {
+    scope: VerificationScope,
     revision: u64,
     kernel_generation: usize,
     scenario_identity: stkcraft_scenario::ScenarioIdentity,
@@ -351,6 +425,7 @@ pub struct GmValidationKey {
 
 pub struct GmValidationTask {
     key: GmValidationKey,
+    files: Arc<project::BoundFiles>,
 }
 
 /// Immutable content-verified GM values. The timestamp records verification, not file freshness.
@@ -365,7 +440,12 @@ impl GmValidationTask {
         &self.key
     }
     pub fn validate(self) -> ValidatedGm {
-        let gm = verify_gm_bindings(&self.key.bindings);
+        let gm = verify_gm_bindings(&self.key.bindings, &self.files);
+        stkcraft_trace::function_result("engine::GmValidationTask::validate", || {
+            let verified = gm.values().filter(|(_, value)| value.is_ok()).count();
+            json!({"input":{"bindings":self.key.bindings.len(),"selected":self.files.gm.len(),"source":"PCK","units":"km^3/s^2"},
+                "output":{"verified":verified},"error":verified!=self.key.bindings.len()})
+        });
         ValidatedGm { key: self.key, gm, checked_utc: Utc::now().to_rfc3339() }
     }
 }
@@ -381,7 +461,14 @@ impl ValidatedGm {
 
 impl MissionSnapshot<'_> {
     pub fn mission_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
-        self.engine.mission_state_with_gm(name, frame, minutes, &self.gm)
+        let result = self.engine.analysis.checkpoint().and_then(|()| self.engine.mission_state_with_gm(name, frame, minutes, &self.gm));
+        stkcraft_trace::function_result("engine::MissionSnapshot::mission_state", || {
+            json!({
+                "input":{"minutes":minutes,"time_scale":"TAI","frame":format!("{frame:?}")},
+                "output":{"resolved":result.is_ok(),"units":"km,km/s"},"error":result.is_err()
+            })
+        });
+        result
     }
 
     /// Body-fixed state relative to the object's dynamical owner, from this snapshot's GM.
@@ -392,7 +479,14 @@ impl MissionSnapshot<'_> {
     /// Host-state source label of an element satellite at `minutes`: the same host query its
     /// mission state is composed from. Used for report provenance columns.
     pub fn orbit_host_source(&self, name: &str, minutes: f64) -> Result<String, ScenarioError> {
-        self.engine.orbit_host_source(name, minutes)
+        let result = self.engine.analysis.checkpoint().and_then(|()| self.engine.orbit_host_source(name, minutes));
+        stkcraft_trace::function_result("engine::MissionSnapshot::orbit_host_source", || {
+            json!({
+                "input":{"minutes":minutes,"time_scale":"TAI","frame":"icrf"},
+                "output":result.as_ref().ok().map(|v|host_source_class(v)),"error":result.as_ref().err().map(scenario_error_class)
+            })
+        });
+        result
     }
 
     pub fn mission_host_position(&self, body: BodyId, minutes: f64) -> Result<stkcraft_math::Vec3, ScenarioError> {
@@ -617,20 +711,52 @@ impl Engine {
     pub fn scene_revision(&self) -> Option<SceneRevision> {
         let result = self.scenario.as_ref().map(|scenario| SceneRevision {
             scenario: scenario.identity(),
+            timeline: [scenario.epoch, scenario.start, scenario.stop],
+            sampling_bits: [scenario.access.step_seconds.to_bits(), scenario.access.tolerance_seconds.to_bits()],
             revision: self.scenario_revision,
             kernel_generation: self.kernel_generation(),
             kernel_set: kernel_set_identity(&self.kernels),
-            eop: eop_identity(scenario.eop.as_ref()),
+            eop: scenario
+                .daily_eop()
+                .map(|(daily, table)| {
+                    let mut hash = Sha256::new();
+                    hash_field(&mut hash, b"stkcraft.finals2000a.bulletin-a.linear-tai.v1");
+                    hash_field(&mut hash, daily.sha256.as_bytes());
+                    hash.update([u8::from(daily.allow_predicted), u8::from(table.is_some())]);
+                    // Preserve the identity of legacy archives. A CIO result
+                    // cannot be reused across model or coefficient revisions.
+                    if let stkcraft_frames::EarthRotation::Iers2010(series) = scenario.earth_rotation() {
+                        hash_field(&mut hash, stkcraft_frames::CIO_MODEL.as_bytes());
+                        for (_, digest) in stkcraft_frames::CIO_TABLES {
+                            hash_field(&mut hash, digest.as_bytes());
+                        }
+                        hash.update([u8::from(series.is_some())]);
+                    }
+                    hash.finalize().into()
+                })
+                .or_else(|| eop_identity(scenario.eop.as_ref())),
+            published_gm: match &self.gm_policy {
+                // Equal NAIF ids alone do not authenticate a verification for this
+                // scenario. Use the same eligibility rule as current_gm.
+                GmSnapshotPolicy::Published(Some(snapshot)) if self.prepare_gm_validation().is_ok_and(|task| task.key == snapshot.key) => {
+                    Some(snapshot.gm.iter().filter_map(|(id, (_, value))| value.is_ok().then_some(*id)).collect())
+                }
+                _ => None,
+            },
         });
         if let Some(log) = &self.diagnostics {
             let kernel_set = result.as_ref().map(SceneRevision::kernel_set_sha256);
             let eop = result.as_ref().and_then(SceneRevision::eop_sha256);
-            let signature = format!("{}:{}:{kernel_set:?}:{eop:?}", result.is_some(), self.scenario_revision);
+            let published_gm = result.as_ref().and_then(|r| r.published_gm.as_ref());
+            let timing = result.as_ref().map(|r| (r.timeline, r.sampling_bits));
+            let signature = format!("{timing:?}:{}:{kernel_set:?}:{eop:?}:{published_gm:?}", self.scenario_revision);
             log.revision(
                 signature,
                 json!({"function":"Engine::scene_revision", "outcome": if result.is_some() { "revision" } else { "no_scenario" },
+                "time_scale":"TAI","timing":self.scenario.as_ref().map(|s|json!({"epoch":s.epoch.parts().ok(),
+                    "start":s.start.parts().ok(),"stop":s.stop.parts().ok(),"step_s":s.access.step_seconds,"tolerance_s":s.access.tolerance_seconds})),
                 "scenario_revision":self.scenario_revision, "kernel_count":self.kernels.len(), "kernel_set_sha256":kernel_set,
-                "eop_present":eop.is_some(), "eop_sha256":eop}),
+                "eop_present":eop.is_some(), "eop_sha256":eop, "published_gm_count":published_gm.map(BTreeSet::len)}),
             );
         }
         result
@@ -639,22 +765,27 @@ impl Engine {
     /// Select the highest-priority loaded LSK only when its leap table agrees with
     /// the application's UTC policy. A hash identifies bytes, not their publisher.
     pub fn kernel_time_model(&self) -> Result<KernelTimeModel, EngineError> {
-        for kernel in self.kernels.iter().rev() {
-            if let KernelData::Lsk(lsk) = &kernel.data {
-                if !lsk.matches_utc_policy() {
-                    return Err(invalid_params("LSK leap table differs from the active UTC policy"));
+        let result = (|| {
+            for kernel in self.kernels.iter().rev() {
+                if let KernelData::Lsk(lsk) = &kernel.data {
+                    return Ok(KernelTimeModel {
+                        model: checked_lsk_time_model(lsk)?,
+                        sha256: kernel.text_sha256.clone().ok_or_else(|| invalid_params("LSK identity unavailable"))?,
+                        load_origin: match kernel.origin {
+                            KernelLoadOrigin::Manual => "user-supplied",
+                            KernelLoadOrigin::Managed => "managed-catalog",
+                        },
+                    });
                 }
-                return Ok(KernelTimeModel {
-                    model: lsk.time_model()?,
-                    sha256: kernel.text_sha256.clone().ok_or_else(|| invalid_params("LSK identity unavailable"))?,
-                    load_origin: match kernel.origin {
-                        KernelLoadOrigin::Manual => "user-supplied",
-                        KernelLoadOrigin::Managed => "managed-catalog",
-                    },
-                });
             }
-        }
-        Err(invalid_params("LSK time model is unavailable"))
+            Err(invalid_params("LSK time model is unavailable"))
+        })();
+        stkcraft_trace::function_result("engine::Engine::kernel_time_model", || {
+            json!({"input":{"kernels":self.kernels.len(),"policy":stkcraft_time::POLICY_ID},
+                "output":result.as_ref().ok().map(|m|json!({"sha256":m.sha256,"origin":m.load_origin,"scale":"TDB"})),
+                "error":result.as_ref().err().map(error_class)})
+        });
+        result
     }
 
     /// ET is derived from the selected external LSK, never an implicit built-in approximation.
@@ -681,6 +812,161 @@ impl Engine {
     pub fn has_kernel_path(&self, path: &Path) -> bool {
         let Ok(path) = path.canonicalize() else { return false };
         self.kernels.iter().any(|kernel| kernel.path == path)
+    }
+
+    /// Protect active sources when writing scene-derived files. For a
+    /// possible hard link or renamed copy, inspect only the proposed output.
+    pub fn check_source_output(&self, path: &Path) -> Result<(), EngineError> {
+        let result = (|| {
+            self.check_session_output(path)?;
+            self.check_kernel_output(path)?;
+            if let Some(scene) = &self.scenario {
+                scene.check_oem_output(path)?;
+            }
+            Ok(())
+        })();
+        stkcraft_trace::function_result("engine::Engine::check_source_output", || {
+            json!({
+                "input":{"kernels":self.kernels.len(),"has_scenario":self.scenario.is_some()},
+                "output":{"allowed":result.is_ok()},"error":result.as_ref().err().map(error_class)
+            })
+        });
+        result
+    }
+
+    /// Paths selected by the host must remain read-only even when the bytes
+    /// change and no longer match the saved digest. Never resolve paths from
+    /// the portable document here. Ordinary native sessions have no bindings.
+    fn check_session_output(&self, path: &Path) -> Result<(), EngineError> {
+        let result = (|| {
+            self.check_standards_output(path)?;
+            let files = &self.project_files;
+            if files.oem.is_empty() && files.eop.is_none() && files.gm.is_empty() && files.cio.is_empty() {
+                return Ok(());
+            }
+            let io = |e: std::io::Error| invalid_params(format!("session output verification failed: {}", e.kind()));
+            let resolve = |p: &Path| match p.canonicalize() {
+                Ok(real) => Ok(real),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::path::absolute(p).map_err(io),
+                Err(e) => Err(io(e)),
+            };
+            let target = resolve(path)?;
+            // A hard link can still reach a protected input after its bytes
+            // change and its recorded digest no longer identifies it.
+            #[cfg(any(unix, windows))]
+            let identity = |p: &Path| match file_id::get_file_id(p) {
+                Ok(id) => Ok(Some(id)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(io(e)),
+            };
+            #[cfg(any(unix, windows))]
+            let destination_id = identity(path)?;
+            for source in files.oem.values().chain(files.eop.iter()).chain(files.gm.values().map(|(_, p)| p)).chain(files.cio.iter()) {
+                #[cfg(any(unix, windows))]
+                let alias = destination_id.is_some() && identity(source)? == destination_id;
+                #[cfg(not(any(unix, windows)))]
+                let alias = false;
+                if source == path || resolve(source)? == target || alias {
+                    return Err(invalid_params("output would overwrite a host-selected project source"));
+                }
+            }
+            Ok(())
+        })();
+        stkcraft_trace::function_result("engine::Engine::check_session_output", || {
+            json!({
+                "input":{"oem_identities":self.project_files.oem.len(),"daily_eop":self.project_files.eop.is_some(),
+                    "gm_bindings":self.project_files.gm.len(),"cio_files":self.project_files.cio.len(),"path_bytes":path.as_os_str().len()},
+                "output":{"allowed":result.is_ok()},"error":result.as_ref().err().map(error_class)
+            })
+        });
+        result
+    }
+
+    /// Changes even when the same directory is mounted again with different permissions.
+    pub fn standards_revision(&self) -> u64 {
+        stkcraft_trace::function_result("engine::Engine::standards_revision", || {
+            json!({
+                "input":{"mounted":self.standards.is_some()},"output":{"revision":self.standards_revision}
+            })
+        });
+        self.standards_revision
+    }
+
+    /// Compare same-sized candidates to indexed references to reject external hard links.
+    fn check_standards_output(&self, path: &Path) -> Result<(), EngineError> {
+        let mut inspected = false;
+        let result = (|| {
+            let _protected = self.analysis.check_library_path(path)?;
+            let Some(library) = &self.standards else { return Ok(()) };
+            let failed = || invalid_params("path: cannot verify a mounted reference");
+            let meta = match path.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                other => other.map_err(|_| failed())?,
+            };
+            if !meta.is_file() {
+                return Err(failed());
+            }
+            let bytes = meta.len();
+            if library.documents().iter().any(|doc| doc.metadata.size_bytes == bytes) {
+                inspected = true;
+                let mut hash = Sha256::new();
+                let mut reader = std::fs::File::open(path).map_err(|_| failed())?.take(bytes.saturating_add(1));
+                let copied = std::io::copy(&mut reader, &mut hash).map_err(|_| failed())?;
+                if copied != bytes || library.document_by_sha256(&format!("{:x}", hash.finalize())).is_some() {
+                    return Err(invalid_params("path: output matches a mounted reference"));
+                }
+            }
+            Ok(())
+        })();
+        stkcraft_trace::function_result(
+            "engine::Engine::check_standards_output",
+            || json!({"input":{"mounted":self.standards.is_some()},"output":{"digest_checked":inspected,"allowed":result.is_ok()},"error":result.as_ref().err().map(error_class)}),
+        );
+        result
+    }
+
+    fn check_kernel_output(&self, path: &Path) -> Result<(), EngineError> {
+        let mut inspected = false;
+        let result = (|| {
+            if self.kernels.is_empty() {
+                return Ok(());
+            }
+            let io = |e: std::io::Error| invalid_params(format!("output verification failed: {}", e.kind()));
+            let refused = || invalid_params("output would overwrite a loaded kernel");
+            let target = match path.canonicalize() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                other => other.map_err(io)?,
+            };
+            if self.kernels.iter().any(|k| k.path == target) {
+                return Err(refused());
+            }
+            let metadata = target.metadata().map_err(io)?;
+            if !metadata.is_file() {
+                return Err(invalid_params("output must be a regular file"));
+            }
+            let bytes = metadata.len();
+            if self.kernels.iter().any(|k| k.bytes == bytes) {
+                if bytes > MAX_KERNEL_BYTES {
+                    return Err(refused());
+                }
+                inspected = true;
+                let mut hash = Sha256::new();
+                let mut reader = std::fs::File::open(target).map_err(io)?.take(bytes + 1);
+                let copied = std::io::copy(&mut reader, &mut hash).map_err(io)?;
+                let digest = format!("{:x}", hash.finalize());
+                if copied != bytes || self.kernels.iter().any(|k| k.content_sha256.eq_ignore_ascii_case(&digest)) {
+                    return Err(refused());
+                }
+            }
+            Ok(())
+        })();
+        stkcraft_trace::function_result("engine::Engine::check_kernel_output", || {
+            json!({
+                "input":{"kernels":self.kernels.len()},"output":{"checked_digest":inspected,"allowed":result.is_ok()},
+                "error":result.as_ref().err().map(error_class)
+            })
+        });
+        result
     }
 
     /// Snapshot file-backed kernels and the exact scenario epoch for sampling without holding the engine lock.
@@ -923,6 +1209,22 @@ impl Engine {
                     params: Some(params::spec::<params::FrameSet>()),
                 },
                 CommandSpec {
+                    id: "eop.load",
+                    label: "Bind Bulletin A Daily Earth Orientation",
+                    menu: "Tools",
+                    effect: Effect::Mutating,
+                    run: cmd_eop_load,
+                    params: Some(params::spec::<params::EopLoad>()),
+                },
+                CommandSpec {
+                    id: "eop.at",
+                    label: "Sample Earth Orientation",
+                    menu: "Tools",
+                    effect: Effect::ReadOnly,
+                    run: cmd_eop_at,
+                    params: Some(params::spec::<params::EopAt>()),
+                },
+                CommandSpec {
                     id: "eop.set",
                     label: "Set Earth Orientation",
                     menu: "Tools",
@@ -955,6 +1257,14 @@ impl Engine {
                     params: Some(params::spec::<params::ObjectVisible>()),
                 },
                 CommandSpec {
+                    id: "sensor.pointing",
+                    label: "Sensor Pointing Axes",
+                    menu: "Object",
+                    effect: Effect::ReadOnly,
+                    run: cmd_sensor_pointing,
+                    params: Some(params::spec::<params::ObjectAtTime>()),
+                },
+                CommandSpec {
                     id: "sensor.set",
                     label: "Set Sensor FOV",
                     menu: "Object",
@@ -984,7 +1294,7 @@ impl Engine {
                     menu: "Object",
                     effect: Effect::ReadOnly,
                     run: cmd_object_subpoint,
-                    params: Some(params::spec::<params::ObjectAtTime>()),
+                    params: Some(params::spec::<params::Subpoint>()),
                 },
                 CommandSpec {
                     id: "propagator.set",
@@ -993,6 +1303,38 @@ impl Engine {
                     effect: Effect::Mutating,
                     run: cmd_propagator_set,
                     params: Some(params::spec::<params::PropagatorSet>()),
+                },
+                CommandSpec {
+                    id: "timeline.set",
+                    label: "Save Timeline View",
+                    menu: "Timeline",
+                    effect: Effect::Mutating,
+                    run: cmd_timeline_set,
+                    params: Some(params::spec::<params::TimelineSet>()),
+                },
+                CommandSpec {
+                    id: "timeline.list",
+                    label: "List Timeline Views",
+                    menu: "Timeline",
+                    effect: Effect::ReadOnly,
+                    run: cmd_timeline_list,
+                    params: Some(params::spec::<params::NoParams>()),
+                },
+                CommandSpec {
+                    id: "timeline.remove",
+                    label: "Remove Timeline View",
+                    menu: "Timeline",
+                    effect: Effect::Destructive,
+                    run: cmd_timeline_remove,
+                    params: Some(params::spec::<params::TimelineName>()),
+                },
+                CommandSpec {
+                    id: "timeline.compute",
+                    label: "Recompute Timeline View",
+                    menu: "Timeline",
+                    effect: Effect::ReadOnly,
+                    run: cmd_timeline_compute,
+                    params: Some(params::spec::<params::TimelineCompute>()),
                 },
                 CommandSpec {
                     id: "access.settings",
@@ -1009,6 +1351,14 @@ impl Engine {
                     effect: Effect::ReadOnly,
                     run: cmd_access_compute,
                     params: Some(params::spec::<params::AccessCompute>()),
+                },
+                CommandSpec {
+                    id: "report.preview",
+                    label: "Preview Report",
+                    menu: "Report",
+                    effect: Effect::ReadOnly,
+                    run: cmd_report_preview,
+                    params: Some(params::spec::<params::ReportPreview>()),
                 },
                 CommandSpec {
                     id: "report.generate",
@@ -1040,7 +1390,7 @@ impl Engine {
                     menu: "Kernel",
                     effect: Effect::ReadOnly,
                     run: cmd_kernel_list,
-                    params: Some(params::spec::<params::NoParams>()),
+                    params: Some(params::spec::<params::KernelList>()),
                 },
                 CommandSpec {
                     id: "kernel.constants",
@@ -1222,12 +1572,16 @@ impl Engine {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             kernels: Vec::new(),
+            analysis: analysis::Slot::default(),
             oem_sources: HashMap::new(),
+            project_files: Arc::default(),
             kernel_load_identity: Arc::new(()),
+            cio: None,
             prepared_manual_spk: None,
             gm_policy: GmSnapshotPolicy::Synchronous,
             scenario_revision: 0,
             standards: None,
+            standards_revision: 0,
             ai_config: AiConfig::default(),
             ai_provider: AiProvider::Mock,
             ai_api_key: None,
@@ -1251,7 +1605,7 @@ impl Engine {
     pub fn record_managed_kernel_failure(&self, kernel: &str, sha256: &str, reason: &'static str) {
         if let Some(log) = &self.diagnostics {
             let fields = json!({
-            "function":"ManagedKernels::update", "kernel": kernel, "expected_sha256": sha256, "reason": reason,
+            "function":"Engine::record_managed_kernel_failure", "kernel": kernel, "expected_sha256": sha256, "reason": reason, "error":reason,
                 "kernel_generation": self.kernel_generation(), "scenario_revision": self.scenario_revision,
             });
             log.record(diagnostics::Level::Debug, "kernel.managed_failure", fields.clone());
@@ -1263,7 +1617,7 @@ impl Engine {
     pub fn record_managed_kernel_loaded(&self, kernel: &str, sha256: &str) {
         if let Some(log) = &self.diagnostics {
             let fields = json!({
-            "function":"ManagedKernels::update", "kernel": kernel, "sha256": sha256, "kernel_generation": self.kernel_generation(),
+            "function":"Engine::record_managed_kernel_loaded", "kernel": kernel, "sha256": sha256, "output":"loaded", "kernel_generation": self.kernel_generation(),
                 "scenario_revision": self.scenario_revision,
             });
             log.record(diagnostics::Level::Debug, "kernel.managed_loaded", fields.clone());
@@ -1427,7 +1781,13 @@ impl Engine {
     }
 
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value, EngineError> {
+        let _scope = self.debug_trace_scope();
         let Some(spec) = self.commands.iter().find(|command| command.id == id).cloned() else {
+            stkcraft_trace::function_result("engine::Engine::execute", || {
+                json!({
+                    "input":{"command":"unknown"},"output":{"revision":self.scenario_revision},"error_class":"unknown_command"
+                })
+            });
             if let Some(log) = &self.diagnostics {
                 log.record(
                     diagnostics::Level::Error,
@@ -1441,12 +1801,14 @@ impl Engine {
         #[allow(clippy::disallowed_methods)]
         let started = std::time::Instant::now();
         let resets_history = matches!(id, "scenario.new" | "scenario.sample" | "scenario.demo" | "scenario.load");
-        // Lower-layer function traces reach this session log only while the command runs on this thread.
-        let trace_scope = self.diagnostics.clone().map(|log| stkcraft_trace::install(std::sync::Arc::new(log)));
         // Declared parameters are checked before anything runs or is snapshotted: an unknown key or a
         // non-object is refused, and the session stays exactly as it was.
         if let Err(error) = params::validate_params(id.split('.').next().unwrap_or("misc"), spec.params, params) {
-            drop(trace_scope);
+            stkcraft_trace::function_result("engine::Engine::execute", || {
+                json!({
+                    "input":{"command":spec.id},"output":{"revision":self.scenario_revision},"error_class":error_class(&error)
+                })
+            });
             if let Some(log) = &self.diagnostics {
                 log.record(
                     diagnostics::Level::Error,
@@ -1456,27 +1818,71 @@ impl Engine {
             }
             return Err(error);
         }
-        let snapshot = if is_history_mutation(id) { self.scenario.clone() } else { None };
-        let result = (spec.run)(self, params);
-        drop(trace_scope);
+        // A clone has a fresh identity. Edit the clone and keep the exact
+        // original for rollback, including its published source validation.
+        let previous_minutes = self.minutes;
+        // View edits validate before mutation. Snapshot only the history side
+        // so a metadata edit preserves the source identity of live access.
+        let metadata = matches!(id, "timeline.set" | "timeline.remove");
+        let snapshot = if metadata {
+            self.scenario.clone()
+        } else if is_history_mutation(id) {
+            self.scenario.as_mut().map(|current| {
+                let staged = current.clone();
+                std::mem::replace(current, staged)
+            })
+        } else {
+            None
+        };
+        // Direct library calls must not bypass a detached solver or its
+        // unpublished result. The worker has a separate, unoccupied slot.
+        let mut result = if self.analysis.busy.load(std::sync::atomic::Ordering::Acquire) && AnalysisJob::supports(spec.id) {
+            Err(EngineError::AnalysisBusy)
+        } else {
+            (spec.run)(self, params)
+        };
+        let resets_history = resets_history
+            || (id == "scenario.import.sc" && result.as_ref().ok().and_then(|v| v.get("imported")).and_then(Value::as_bool) == Some(true));
         if result.is_ok() {
             if resets_history || is_history_mutation(id) || matches!(id, "edit.undo" | "edit.redo" | "kernel.load") {
                 self.scenario_revision = self.scenario_revision.saturating_add(1);
             }
-            if resets_history {
-                self.reset_history();
-                self.hidden_objects.clear();
-            } else if let Some(previous) = snapshot {
+            if let Some(previous) = snapshot {
+                let discarded = !self.redo_stack.is_empty() || self.undo_stack.len() >= MAX_UNDO;
                 push_limited(&mut self.undo_stack, previous);
                 self.redo_stack.clear();
+                // scenario.set produces its summary before the snapshot is
+                // committed. Publish the history state visible to the next call.
+                if id == "scenario.set"
+                    && let Ok(Value::Object(summary)) = &mut result
+                {
+                    summary.insert("canUndo".into(), json!(self.can_undo()));
+                    summary.insert("canRedo".into(), json!(self.can_redo()));
+                }
+                // Only discarded history can make a hidden ID unreachable. Do no tree
+                // scans on read-only commands, playback, or ordinary undo/redo.
+                if discarded && !self.hidden_objects.is_empty() {
+                    let mut stale = self.hidden_objects.clone();
+                    for scene in self.scenario.iter().chain(self.undo_stack.iter().rev()) {
+                        for object in scene.objects() {
+                            stale.remove(&object.id());
+                        }
+                        if stale.is_empty() {
+                            break;
+                        }
+                    }
+                    self.hidden_objects.retain(|id| !stale.contains(id));
+                }
             }
-        } else if let Some(previous) = snapshot {
+        } else if !metadata && let Some(previous) = snapshot {
             self.scenario = Some(previous);
+            self.minutes = previous_minutes;
         }
-        if result.is_ok() {
-            let names: BTreeSet<String> = self.scenario.as_ref().map(|scenario| scenario.object_names().into_iter().collect()).unwrap_or_default();
-            self.hidden_objects.retain(|name| names.contains(name));
-        }
+        stkcraft_trace::function_result("engine::Engine::execute", || {
+            json!({
+                "input":{"command":spec.id},"output":{"revision":self.scenario_revision,"can_undo":self.can_undo(),"can_redo":self.can_redo()},"error_class":result.as_ref().err().map(error_class)
+            })
+        });
         if let Some(log) = &self.diagnostics {
             if id == "kernel.state" {
                 let output = result.as_ref().ok();
@@ -1532,8 +1938,22 @@ impl Engine {
     }
 
     fn reset_history(&mut self) {
+        let counts = (self.undo_stack.len(), self.redo_stack.len(), self.hidden_objects.len());
+        if !self.project_files.cio.is_empty() {
+            self.cio = None;
+        }
+        self.project_files = Arc::default();
+        // Includes imports that replace the active scene outside scenario.load.
+        self.hidden_objects.clear();
         self.undo_stack.clear();
         self.redo_stack.clear();
+        stkcraft_trace::function_result("engine::Engine::reset_history", || {
+            json!({
+                "input":{"undo_depth":counts.0,"redo_depth":counts.1,"hidden":counts.2},
+                "output":{"undo_depth":self.undo_stack.len(),"redo_depth":self.redo_stack.len(),"hidden":self.hidden_objects.len(),
+                    "snapshot_oem":!self.project_files.oem.is_empty(),"snapshot_eop":self.project_files.eop.is_some(),"snapshot_gm":self.project_files.gm.len(),"snapshot_cio":self.project_files.cio.len()}
+            })
+        });
     }
 }
 
@@ -1554,6 +1974,7 @@ fn is_history_mutation(id: &str) -> bool {
             | "body.set"
             | "frame.set"
             | "eop.set"
+            | "eop.load"
             | "propagator.set"
             | "sensor.set"
             | "facility.set"
@@ -1648,38 +2069,29 @@ fn optional_integrator(params: &Value, default: HpopIntegrator) -> Result<HpopIn
 }
 
 fn hpop_options(params: &Value) -> Result<HpopOptions, EngineError> {
-    let defaults = HpopOptions::default();
-    let options = HpopOptions {
-        gravity_degree: optional_u8(params, "gravityDegree", defaults.gravity_degree)?,
-        drag: optional_bool(params, "drag", false)?,
-        srp: optional_bool(params, "srp", false)?,
-        third_body: optional_bool(params, "thirdBody", false)?,
-        step_seconds: optional_number(params, &["stepSeconds"], defaults.step_seconds)?,
-        drag_cd: optional_number(params, &["dragCd", "cd"], defaults.drag_cd)?,
-        srp_cr: optional_number(params, &["srpCr", "cr"], defaults.srp_cr)?,
-        area_m2: optional_number(params, &["areaM2", "area"], defaults.area_m2)?,
-        mass_kg: optional_number(params, &["massKg", "mass"], defaults.mass_kg)?,
-        integrator: optional_integrator(params, defaults.integrator)?,
-        rel_tol: optional_number(params, &["relTol", "rel_tol"], defaults.rel_tol)?,
-    };
-    options.validate().map_err(|err| invalid_params(format!("hpop: {err}")))?;
-    Ok(options)
-}
-
-fn hpop_json(options: HpopOptions) -> Value {
-    json!({
-        "gravityDegree": options.gravity_degree,
-        "drag": options.drag,
-        "srp": options.srp,
-        "thirdBody": options.third_body,
-        "stepSeconds": options.step_seconds,
-        "dragCd": options.drag_cd,
-        "srpCr": options.srp_cr,
-        "areaM2": options.area_m2,
-        "massKg": options.mass_kg,
-        "integrator": options.integrator.as_str(),
-        "relTol": options.rel_tol,
-    })
+    let result: Result<HpopOptions, EngineError> = (|| {
+        let defaults = HpopOptions::default();
+        let options = HpopOptions {
+            gravity_degree: optional_u8(params, "gravityDegree", defaults.gravity_degree)?,
+            drag: optional_bool(params, "drag", defaults.drag)?,
+            srp: optional_bool(params, "srp", defaults.srp)?,
+            third_body: optional_bool(params, "thirdBody", defaults.third_body)?,
+            step_seconds: optional_number(params, &["stepSeconds"], defaults.step_seconds)?,
+            drag_cd: optional_number(params, &["dragCd", "cd"], defaults.drag_cd)?,
+            srp_cr: optional_number(params, &["srpCr", "cr"], defaults.srp_cr)?,
+            area_m2: optional_number(params, &["areaM2", "area"], defaults.area_m2)?,
+            mass_kg: optional_number(params, &["massKg", "mass"], defaults.mass_kg)?,
+            integrator: optional_integrator(params, defaults.integrator)?,
+            rel_tol: optional_number(params, &["relTol", "rel_tol"], defaults.rel_tol)?,
+        };
+        options.validate().map_err(|err| invalid_params(format!("hpop: {err}")))?;
+        Ok(options)
+    })();
+    stkcraft_trace::function_result("engine::hpop_options", || {
+        json!({"input":{"degree":params.get("gravityDegree").and_then(Value::as_u64),"step_s":params.get("stepSeconds").and_then(Value::as_f64),
+            "integrator_supplied":params.get("integrator").is_some()},"output":result.as_ref().ok(),"error":result.as_ref().err().map(error_class)})
+    });
+    result
 }
 
 /// Display central body parameter, parsed through the typed `CentralBody::parse`.
@@ -1723,17 +2135,10 @@ fn frame_name(frame: Frame) -> &'static str {
 /// `eopSource` so the default is never silent. DEBUG contract `engine::eop_source`: whether EOP is
 /// set in; the class out. EOP values, object names and paths are never recorded.
 pub(crate) fn eop_source(scenario: &stkcraft_scenario::Scenario) -> &'static str {
-    let has_eop = scenario.eop.is_some();
+    let has_eop = scenario.eop.is_some() || scenario.daily_eop().is_some();
     let source = scenario.eop_source();
     stkcraft_trace::function_result("engine::eop_source", || json!({"input": {"has_eop": has_eop}, "output": {"source": source}}));
     source
-}
-
-fn eop_json(eop: Option<Eop>) -> Value {
-    match eop {
-        Some(eop) => json!({"ut1MinusUtcS": eop.ut1_minus_utc_s, "xpArcsec": eop.xp_arcsec, "ypArcsec": eop.yp_arcsec}),
-        None => Value::Null,
-    }
 }
 
 fn fov_json(fov: &SensorFov) -> Value {
@@ -1746,10 +2151,18 @@ fn fov_json(fov: &SensorFov) -> Value {
 }
 
 fn boresight_json(boresight: &Boresight) -> Value {
-    match boresight {
+    let value = match boresight {
+        Boresight::NadirEci | Boresight::NadirEcf => {
+            json!({"mode":boresight.mode(),"velocityFrame":boresight.velocity_frame().map(Frame::as_str),"velocityTimeScale":"TAI"})
+        }
         Boresight::Fixed { az_deg, el_deg } => json!({"mode": "fixed", "azDeg": az_deg, "elDeg": el_deg}),
         Boresight::Tracking { target } => json!({"mode": "tracking", "target": target}),
-    }
+    };
+    stkcraft_trace::function_result(
+        "engine::boresight_json",
+        || json!({"input":{"mode":boresight.mode()},"output":{"velocity_frame":value.get("velocityFrame"),"has_target":value.get("target").is_some()}}),
+    );
+    value
 }
 
 fn fov_param(params: &Value) -> Result<SensorFov, EngineError> {
@@ -1764,13 +2177,38 @@ fn fov_param(params: &Value) -> Result<SensorFov, EngineError> {
     }
 }
 
+// Apply to both an explicit nadir law and a FOV-only edit retaining one.
+fn validate_nadir_fields(params: &Value) -> Result<(), EngineError> {
+    let angles = ["az", "el", "azDeg", "elDeg"].iter().any(|k| params.get(*k).is_some());
+    let target = params.get("target").is_some() || params.get("targetId").is_some();
+    let result = if angles || target { Err(invalid_params("nadir cannot carry fixed angles or a tracking target")) } else { Ok(()) };
+    stkcraft_trace::function_result(
+        "engine::validate_nadir_fields",
+        || json!({"input":{"angles_deg_present":angles,"target_present":target},"output":{"valid":result.is_ok()},"error":result.is_err()}),
+    );
+    result
+}
+
 fn boresight_param(params: &Value) -> Result<Boresight, EngineError> {
-    let mode = string_param(params, "boresight")?;
-    match mode.to_ascii_lowercase().as_str() {
-        "fixed" => Ok(Boresight::Fixed { az_deg: required_number(params, &["azDeg", "az"])?, el_deg: required_number(params, &["elDeg", "el"])? }),
-        "tracking" => Ok(Boresight::Tracking { target: string_param(params, "target")?.to_string() }),
-        _ => Err(invalid_params("boresight: expected fixed or tracking")),
-    }
+    let result = (|| {
+        let mode = string_param(params, "boresight")?;
+        match mode.to_ascii_lowercase().as_str() {
+            choice @ ("nadireci" | "nadirecf") => {
+                validate_nadir_fields(params)?;
+                Ok(if choice == "nadireci" { Boresight::NadirEci } else { Boresight::NadirEcf })
+            }
+            "fixed" => {
+                Ok(Boresight::Fixed { az_deg: required_number(params, &["azDeg", "az"])?, el_deg: required_number(params, &["elDeg", "el"])? })
+            }
+            "tracking" => Ok(Boresight::Tracking { target: string_param(params, "target")?.to_string() }),
+            _ => Err(invalid_params("boresight: expected fixed, tracking, nadirEci or nadirEcf")),
+        }
+    })();
+    stkcraft_trace::function_result(
+        "engine::boresight_param",
+        || json!({"input":{"has_mode":params.get("boresight").is_some(),"has_target":params.get("target").is_some()},"output":{"mode":result.as_ref().ok().map(Boresight::mode)},"error":result.is_err()}),
+    );
+    result
 }
 
 fn color_param(params: &Value) -> Result<Option<[u8; 3]>, EngineError> {
@@ -1935,7 +2373,9 @@ fn optional_spk_target(params: &Value) -> Result<Option<i32>, EngineError> {
 }
 fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
     let color = object.color();
+    let object_id = object.id();
     let mut value = json!({
+        "objectId": object_id,
         "name": object.name(),
         "kind": object.kind().as_str(),
         "type": object.kind().as_str(),
@@ -1962,15 +2402,13 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
                     "file": Path::new(&source.path).file_name().and_then(|name| name.to_str()),
                     "sha256": source.sha256,
                     "segments": source.segments,
+                    "missingInterpolation":source.missing_interpolation,
                     "coverage": {"startTai": source.coverage_start_tai, "stopTai": source.coverage_stop_tai},
                 });
             }
-            if let Some((propagator, hpop)) = satellite.orbit_source.tle_model() {
+            if let Some((propagator, hpop)) = satellite.orbit_source.resolved_tle_model() {
                 value["propagator"] = json!(propagator.as_str());
-                value["hpop"] = match hpop {
-                    Some(options) => hpop_json(options),
-                    None => Value::Null,
-                };
+                value["hpop"] = json!(hpop);
             }
         }
         ObjectRef::Facility(facility) => {
@@ -1992,14 +2430,36 @@ fn object_json(object: ObjectRef<'_>, unit: LengthUnit) -> Value {
             value["unit"] = json!(unit.symbol());
         }
         ObjectRef::Sensor(sensor) => {
-            value["parent"] = json!(sensor.parent);
+            value["parentId"] = json!(sensor.parent_id());
             value["fov"] = fov_json(&sensor.fov);
             value["boresight"] = boresight_json(&sensor.boresight);
+            if let Some(target_id) = sensor.target_id() {
+                value["boresight"]["targetId"] = json!(target_id);
+            }
             value["halfAngleDeg"] = json!(sensor.half_angle_deg);
-            value["azDeg"] = json!(sensor.az_deg);
-            value["elDeg"] = json!(sensor.el_deg);
+            // Do not expose the internal legacy placeholders as measured angles.
+            if sensor.boresight.velocity_frame().is_none() {
+                value["azDeg"] = json!(sensor.az_deg);
+                value["elDeg"] = json!(sensor.el_deg);
+            }
         }
     }
+    stkcraft_trace::function_result("engine::object_json", || {
+        let mut output = json!({
+            "identified":object_id != 0,
+            "parent_link":value.get("parentId").is_some(),
+            "tracking":value.get("boresight").and_then(|b| b.get("targetId")).is_some()
+        });
+        // Keep unrelated object traces limited to their existing identity fields.
+        if let Some(model) = value.get("propagator").filter(|model| model.is_string()) {
+            output["propagator"] = model.clone();
+            output["hpop"] = json!(value.get("hpop"));
+        }
+        json!({
+            "input":{"kind":object.kind().as_str(),"length_unit":unit.symbol()},
+            "output":output
+        })
+    });
     value
 }
 
@@ -2019,39 +2479,40 @@ impl Engine {
     }
 
     fn element_host_state(&self, body: BodyId, tai: Epoch) -> Result<(SpkState, String), ScenarioError> {
-        let (host, source) = self.resolved_host_state(body, tai, 0)?;
-        if body == BodyId::Earth {
-            return Ok((host, "identity (Earth geocentric origin)".into()));
-        }
-        if source == "analytic" {
-            return Ok((host, "analytic (approximate; accuracy unverified)".into()));
-        }
-        if source != "kernel" || self.contains_unverified_spk() {
-            return Err(ScenarioError::InvalidValue("element host source is unavailable or the SPK graph contains unverified files".into()));
-        }
-        let loaded: Vec<_> = self
-            .kernels
-            .iter()
-            .filter_map(|kernel| match &kernel.data {
-                KernelData::Spk(spk) => Some((kernel, spk)),
-                _ => None,
+        let response: Result<(SpkState, String), ScenarioError> = (|| {
+            let (host, source) = self.resolved_host_state(body, tai, 0)?;
+            if body == BodyId::Earth {
+                return Ok((host, "identity (Earth geocentric origin)".into()));
+            }
+            if source == "analytic" {
+                return Ok((host, "analytic (approximate; accuracy unverified)".into()));
+            }
+            if source != "kernel" || self.contains_unverified_spk() {
+                return Err(ScenarioError::InvalidValue("element host source is unavailable or the SPK graph contains unverified files".into()));
+            }
+            let loaded = self.spk_entries();
+            let spks: Vec<_> = loaded.iter().map(|(_, spk)| *spk).collect();
+            let et = self.spice_et(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
+            let (_, indices) = SpkSet::new(&spks)
+                .state_between_with_sources(body.naif_id(), 399, et)
+                .map_err(|error| ScenarioError::InvalidValue(format!("host source: {error}")))?;
+            let mut sources = Vec::new();
+            for index in indices {
+                let (_, spk) = loaded.get(index).ok_or_else(|| ScenarioError::InvalidValue("invalid host SPK source index".into()))?;
+                let hash = verified_spk_hash(spk).map_err(|error| ScenarioError::InvalidValue(format!("host SPK: {error}")))?;
+                sources.push(format!("sha256={hash}"));
+            }
+            if sources.is_empty() {
+                return Err(ScenarioError::InvalidValue("host SPK source is unavailable".into()));
+            }
+            Ok((host, format!("kernel:{}", sources.join(";"))))
+        })();
+        stkcraft_trace::function_result("engine::element_host_state", || {
+            json!({
+                 "input":{"owner_naif_id":body.naif_id(),"epoch_tai":tai.parts().ok(),"frame":"icrf","origin":"geocentric"},"output":response.as_ref().ok().map(|v|json!({"source_class":host_source_class(&v.1),"units":["km","km/s"]})),"error_class":response.as_ref().err().map(scenario_error_class)
             })
-            .collect();
-        let spks: Vec<_> = loaded.iter().map(|(_, spk)| *spk).collect();
-        let et = self.spice_et(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
-        let (_, indices) = SpkSet::new(&spks)
-            .state_between_with_sources(body.naif_id(), 399, et)
-            .map_err(|error| ScenarioError::InvalidValue(format!("host source: {error}")))?;
-        let mut sources = Vec::new();
-        for index in indices {
-            let (kernel, spk) = loaded.get(index).ok_or_else(|| ScenarioError::InvalidValue("invalid host SPK source index".into()))?;
-            let hash = verified_spk_hash(spk).map_err(|error| ScenarioError::InvalidValue(format!("host SPK: {error}")))?;
-            sources.push(format!("{}#sha256={hash}", kernel.path.display()));
-        }
-        if sources.is_empty() {
-            return Err(ScenarioError::InvalidValue("host SPK source is unavailable".into()));
-        }
-        Ok((host, format!("kernel:{}", sources.join(";"))))
+        });
+        response
     }
 
     pub fn mission_snapshot(&self) -> MissionSnapshot<'_> {
@@ -2061,24 +2522,55 @@ impl Engine {
     /// Switch this session to the GUI policy: GM comes only from a published background
     /// verification. Until one is published every element state is refused as pending.
     pub fn enable_published_gm(&mut self) {
-        if matches!(self.gm_policy, GmSnapshotPolicy::Synchronous) {
+        let changed = matches!(self.gm_policy, GmSnapshotPolicy::Synchronous);
+        if changed {
             self.gm_policy = GmSnapshotPolicy::Published(None);
+            if let Some(scene) = &mut self.scenario {
+                scene.invalidate_state_sources();
+            }
         }
+        stkcraft_trace::function_result("engine::enable_published_gm", || {
+            json!({
+                "input":{"synchronous":changed},"output":{"policy":"published","changed":changed}
+            })
+        });
     }
 
     /// Publish a background verification; it is used while its key matches the scenario. No effect
     /// in a synchronous (headless) session.
     pub fn publish_gm_validation(&mut self, validated: Arc<ValidatedGm>) {
-        if let GmSnapshotPolicy::Published(slot) = &mut self.gm_policy {
+        let count = validated.gm.len();
+        let mut changed = false;
+        if let GmSnapshotPolicy::Published(slot) = &mut self.gm_policy
+            && slot.as_ref().is_none_or(|prev| !Arc::ptr_eq(prev, &validated))
+        {
             *slot = Some(validated);
+            changed = true;
+            if let Some(scene) = &mut self.scenario {
+                scene.invalidate_state_sources();
+            }
         }
+        stkcraft_trace::function_result("engine::publish_gm_validation", || {
+            json!({
+                "input":{"bindings":count},"output":{"changed":changed}
+            })
+        });
     }
 
     /// Withdraw the published verification; element states are pending until the next one.
     pub fn clear_published_gm(&mut self) {
-        if let GmSnapshotPolicy::Published(slot) = &mut self.gm_policy {
-            *slot = None;
+        let changed = match &mut self.gm_policy {
+            GmSnapshotPolicy::Published(slot) => slot.take().is_some(),
+            GmSnapshotPolicy::Synchronous => false,
+        };
+        if changed && let Some(scene) = &mut self.scenario {
+            scene.invalidate_state_sources();
         }
+        stkcraft_trace::function_result("engine::clear_published_gm", || {
+            json!({
+                "input":{"had_snapshot":changed},"output":{"withdrawn":changed}
+            })
+        });
     }
 
     /// GM of this session's mission snapshots from its single source. DEBUG contract
@@ -2088,7 +2580,7 @@ impl Engine {
     pub(crate) fn current_gm(&self) -> (GmByNaifId, &'static str) {
         let bindings: &[GmBinding] = self.scenario.as_ref().map_or(&[][..], |scenario| scenario.gm_bindings.as_slice());
         let (gm, class) = match &self.gm_policy {
-            GmSnapshotPolicy::Synchronous => (self.scenario.as_ref().map(verify_gm_snapshot).unwrap_or_default(), "synchronous"),
+            GmSnapshotPolicy::Synchronous => (verify_gm_bindings(bindings, &self.project_files), "synchronous"),
             GmSnapshotPolicy::Published(Some(validated)) if self.prepare_gm_validation().is_ok_and(|task| task.key == validated.key) => {
                 (validated.gm.clone(), "published")
             }
@@ -2103,20 +2595,31 @@ impl Engine {
     }
 
     pub fn prepare_gm_validation(&self) -> Result<GmValidationTask, EngineError> {
-        let scenario = self.require_scenario()?;
-        stkcraft_scenario::validate_gm_bindings(&scenario.gm_bindings)?;
-        if self.scenario_revision == u64::MAX {
-            return Err(invalid_params("scenario revision exhausted; interactive GM validation unavailable"));
-        }
-        Ok(GmValidationTask {
-            key: GmValidationKey {
-                revision: self.scenario_revision,
-                kernel_generation: self.kernel_generation(),
-                scenario_identity: scenario.identity(),
-                epoch_nanoseconds: scenario.epoch.tai_nanoseconds(),
-                bindings: scenario.gm_bindings.clone(),
-            },
-        })
+        let result: Result<GmValidationTask, EngineError> = (|| {
+            let scenario = self.require_scenario()?;
+            stkcraft_scenario::validate_gm_bindings(&scenario.gm_bindings)?;
+            if self.scenario_revision == u64::MAX {
+                return Err(invalid_params("scenario revision exhausted; interactive GM validation unavailable"));
+            }
+            Ok(GmValidationTask {
+                files: self.project_files.clone(),
+                key: GmValidationKey {
+                    scope: VerificationScope(self.kernel_load_identity.clone()),
+                    revision: self.scenario_revision,
+                    kernel_generation: self.kernel_generation(),
+                    scenario_identity: scenario.identity(),
+                    epoch_nanoseconds: scenario.epoch.tai_nanoseconds(),
+                    bindings: scenario.gm_bindings.clone(),
+                },
+            })
+        })();
+        stkcraft_trace::function_result("engine::Engine::prepare_gm_validation", || {
+            json!({
+                "input":{"source":"PCK","revision":self.scenario_revision,"selected":self.project_files.gm.len()},
+                "output":{"bindings":result.as_ref().ok().map(|v|v.key.bindings.len())},"error":result.as_ref().err().map(error_class)
+            })
+        });
+        result
     }
 
     pub fn mission_snapshot_from_validation<'a>(&'a self, validated: &ValidatedGm) -> Result<MissionSnapshot<'a>, EngineError> {
@@ -2316,14 +2819,74 @@ impl Engine {
 
     /// Kernel host state relative to Earth: `Ok(None)` only when no loaded SPK describes the body.
     fn kernel_host_state(&self, body: BodyId, tai: Epoch) -> Result<Option<SpkState>, ScenarioError> {
-        let result = self.kernel_host_state_untraced(body, tai);
+        let mut lsk_sha256 = None;
+        let mut sample = None;
+        let result = (|| {
+            let spks: Vec<&Spk> = self
+                .kernels
+                .iter()
+                .filter_map(|kernel| match &kernel.data {
+                    KernelData::Spk(spk) => Some(spk),
+                    _ => None,
+                })
+                .collect();
+            if spks.is_empty() {
+                return Ok(None);
+            }
+            let source = self.kernel_time_model().map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
+            lsk_sha256 = Some(source.sha256);
+            let evaluation = source.model.evaluate(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
+            sample = Some(evaluation);
+            let et = evaluation.et_seconds;
+            let host = match SpkSet::new(&spks).state_between(body.naif_id(), 399, et) {
+                Ok(mut host) => {
+                    // The SPK derivative is per ET second. Apply the matching
+                    // scale once, using the same LSK and fixed point as the position.
+                    host.velocity_km_s = host.velocity_km_s.scale(evaluation.d_et_d_tai);
+                    host
+                }
+                Err(SpiceError::NoSegment { .. }) => {
+                    // A body that no loaded SPK describes keeps the labelled analytic ephemeris. A body
+                    // that a loaded SPK does describe never falls back silently outside that kernel's
+                    // coverage: the caller must load covering data or remove the kernel.
+                    let naif = body.naif_id();
+                    return match kernel_described_coverage(&spks, naif) {
+                        None => Ok(None),
+                        // The body's own segments can cover this ET while another edge of its chain to
+                        // Earth does not; say which, so the span is not read as "data covers this time".
+                        Some((start, stop)) => Err(ScenarioError::InvalidValue(match chain_gap_class(&spks, naif, start, stop, et) {
+                            "own_segment_covers" => format!(
+                                "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} cover this ET (span ET {start:.3} to {stop:.3} s) but another edge of its chain to Earth does not; load SPK data covering the intermediate edges; analytic fallback is not used for a kernel-described body",
+                                body.name()
+                            ),
+                            "inside_own_gap" => format!(
+                                "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s but none covers this ET (a gap between its own segments); load SPK data covering this time; analytic fallback is not used for a kernel-described body",
+                                body.name()
+                            ),
+                            _ => format!(
+                                "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s; analytic fallback is not used for a kernel-described body",
+                                body.name()
+                            ),
+                        })),
+                    };
+                }
+                Err(error) => return Err(ScenarioError::InvalidValue(format!("host kernel state: {error}"))),
+            };
+            if [host.position_km, host.velocity_km_s].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+                return Err(ScenarioError::InvalidValue("non-finite host kernel state".into()));
+            }
+            Ok(Some(host))
+        })();
         stkcraft_trace::function_result("engine::kernel_host_state", || {
-            let input = json!({"naif_id": body.naif_id(), "epoch_tai": tai.parts().ok(), "time_scale": "TAI"});
+            let input = json!({
+                "naif_id": body.naif_id(), "epoch_tai": tai.parts().ok(), "time_scale": "TAI",
+                "lsk_sha256": lsk_sha256,"et_j2000_s":sample.map(|v|v.et_seconds),"d_et_d_tai":sample.map(|v|v.d_et_d_tai)
+            });
             match &result {
                 Ok(Some(state)) => json!({
                     "input": input,
                     "output": {
-                        "outcome": "kernel", "frame": "ICRF", "origin": "Earth",
+                        "outcome": "kernel", "frame": "ICRF", "origin": "Earth", "velocity_scale":"TAI",
                         "position_km": [state.position_km.x, state.position_km.y, state.position_km.z],
                         "velocity_km_s": [state.velocity_km_s.x, state.velocity_km_s.y, state.velocity_km_s.z],
                     },
@@ -2333,54 +2896,6 @@ impl Engine {
             }
         });
         result
-    }
-
-    fn kernel_host_state_untraced(&self, body: BodyId, tai: Epoch) -> Result<Option<SpkState>, ScenarioError> {
-        let spks: Vec<&Spk> = self
-            .kernels
-            .iter()
-            .filter_map(|kernel| match &kernel.data {
-                KernelData::Spk(spk) => Some(spk),
-                _ => None,
-            })
-            .collect();
-        if spks.is_empty() {
-            return Ok(None);
-        }
-        let et = self.spice_et(tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?;
-        let host = match SpkSet::new(&spks).state_between(body.naif_id(), 399, et) {
-            Ok(host) => spk_state_wrt_tai(self, host, tai).map_err(|error| ScenarioError::InvalidValue(error.to_string()))?,
-            Err(SpiceError::NoSegment { .. }) => {
-                // A body that no loaded SPK describes keeps the labelled analytic ephemeris. A body
-                // that a loaded SPK does describe never falls back silently outside that kernel's
-                // coverage: the caller must load covering data or remove the kernel.
-                let naif = body.naif_id();
-                return match kernel_described_coverage(&spks, naif) {
-                    None => Ok(None),
-                    // The body's own segments can cover this ET while another edge of its chain to
-                    // Earth does not; say which, so the span is not read as "data covers this time".
-                    Some((start, stop)) => Err(ScenarioError::InvalidValue(match chain_gap_class(&spks, naif, start, stop, et) {
-                        "own_segment_covers" => format!(
-                            "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} cover this ET (span ET {start:.3} to {stop:.3} s) but another edge of its chain to Earth does not; load SPK data covering the intermediate edges; analytic fallback is not used for a kernel-described body",
-                            body.name()
-                        ),
-                        "inside_own_gap" => format!(
-                            "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s but none covers this ET (a gap between its own segments); load SPK data covering this time; analytic fallback is not used for a kernel-described body",
-                            body.name()
-                        ),
-                        _ => format!(
-                            "{}: no loaded SPK chain to Earth at ET {et:.3} s; loaded segments for NAIF {naif} span ET {start:.3} to {stop:.3} s; analytic fallback is not used for a kernel-described body",
-                            body.name()
-                        ),
-                    })),
-                };
-            }
-            Err(error) => return Err(ScenarioError::InvalidValue(format!("host kernel state: {error}"))),
-        };
-        if [host.position_km, host.velocity_km_s].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
-            return Err(ScenarioError::InvalidValue("non-finite host kernel state".into()));
-        }
-        Ok(Some(host))
     }
 
     fn resolved_host_state(&self, body: BodyId, tai: Epoch, depth: usize) -> Result<(SpkState, &'static str), ScenarioError> {
@@ -2512,29 +3027,62 @@ impl Engine {
         minutes: f64,
         gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
     ) -> Result<ObjectState, ScenarioError> {
-        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        if !minutes.is_finite() {
-            return Err(ScenarioError::InvalidValue("time is not finite".into()));
-        }
-        // Surface objects are fixed in their body: one conversion from stored coordinates,
-        // independent of how the host's inertial state is sourced.
-        if let Some((body, position)) = scenario.surface_body_fixed(name)? {
-            if body != BodyId::Earth {
-                // Guard: coordinates are only labelled body-fixed when the body has a rotation
-                // model; without one (e.g. Titan, Phobos) there is no such frame to report in.
-                let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-                stkcraft_scenario::BodyFrame::body_fixed(body)
-                    .transform_from_icrf(position, tai)
-                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?;
+        let result: Result<ObjectState, ScenarioError> = (|| {
+            let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+            if !minutes.is_finite() {
+                return Err(ScenarioError::InvalidValue("time is not finite".into()));
             }
-            return Ok(ObjectState { position, velocity: stkcraft_math::Vec3::ZERO, frame: Frame::Fixed, parent_body: body });
-        }
-        let dt_minutes = 0.5 / 60.0;
-        let (position, owner) = self.body_fixed_position_with_gm(name, minutes, gm)?;
-        let (before, _) = self.body_fixed_position_with_gm(name, minutes - dt_minutes, gm)?;
-        let (after, _) = self.body_fixed_position_with_gm(name, minutes + dt_minutes, gm)?;
-        // Central difference over 1 s, as for every other mission velocity.
-        Ok(ObjectState { position, velocity: after - before, frame: Frame::Fixed, parent_body: owner })
+            if let Some(site) = scenario.surface_state_body_fixed(name, minutes)? {
+                return Ok(site);
+            }
+            // Respect the propagated velocity and OEM coverage endpoints. An Earth
+            // satellite's owner-fixed frame already has an ITRF resolver.
+            let mut identity = scenario.state_identity(name, minutes)?;
+            if identity.parent_body == BodyId::Earth {
+                let mut state = self.mission_state_with_gm(name, Frame::Itrf, minutes, gm)?;
+                state.frame = Frame::Fixed;
+                state.identity.origin = stkcraft_scenario::StateOrigin::BodyFixed(BodyId::Earth);
+                return Ok(state);
+            }
+            if matches!(identity.inputs, stkcraft_scenario::StateInputs::Oem { .. }) {
+                // Keep the actual OEM velocity and differentiate the rotation
+                // alone. No off-node query or extrapolation at segment boundaries.
+                let mut state = self.mission_state_with_gm(name, Frame::Icrf, minutes, gm)?;
+                let tai = state.identity.epoch_tai;
+                let body = state.parent_body;
+                let (host, _) = self.element_host_state(body, tai)?;
+                let r = state.position - host.position_km;
+                let v = state.velocity - host.velocity_km_s;
+                let frame = stkcraft_scenario::BodyFrame::body_fixed(body);
+                let rotation = |time| frame.rotation_from_icrf(time).map_err(|e| ScenarioError::InvalidValue(format!("body-fixed frame: {e}")));
+                let now = rotation(tai)?;
+                let before = rotation(tai.checked_add(TimeSpan::from_nanoseconds(-500_000_000))?)?.mul_vec(r);
+                let after = rotation(tai.checked_add(TimeSpan::from_nanoseconds(500_000_000))?)?.mul_vec(r);
+                state.position = now.mul_vec(r);
+                state.velocity = now.mul_vec(v) + (after - before);
+                if [state.position, state.velocity].into_iter().any(|u| !u.x.is_finite() || !u.y.is_finite() || !u.z.is_finite()) {
+                    return Err(ScenarioError::InvalidValue("invalid OEM body-fixed state".into()));
+                }
+                state.frame = Frame::Fixed;
+                state.identity.origin = stkcraft_scenario::StateOrigin::BodyFixed(body);
+                return Ok(state);
+            }
+            let dt_minutes = 0.5 / 60.0;
+            let (position, owner) = self.body_fixed_position_with_gm(name, minutes, gm)?;
+            let (before, _) = self.body_fixed_position_with_gm(name, minutes - dt_minutes, gm)?;
+            let (after, _) = self.body_fixed_position_with_gm(name, minutes + dt_minutes, gm)?;
+            identity.origin = stkcraft_scenario::StateOrigin::BodyFixed(owner);
+            Ok(ObjectState { identity, position, velocity: after - before, frame: Frame::Fixed, parent_body: owner })
+        })();
+        stkcraft_trace::function_result("engine::Engine::mission_state_body_fixed_untraced", || {
+            json!({
+                "input":{"minutes":minutes,"time_scale":"TAI","frame":"bodyfixed","gm_bindings":gm.len()},
+                "output":result.as_ref().ok().map(|s|json!({"object_id":s.identity.object_id,"position_source_id":s.identity.position_source_id,"owner_naif_id":s.parent_body.naif_id(),
+                 "epoch_tai":s.identity.epoch_tai.parts().ok(),"frame":s.frame.as_str(),"units":["km","km/s"]})),
+                "error_class":result.as_ref().err().map(scenario_error_class)
+            })
+        });
+        result
     }
 
     /// The ICRF mission state minus the host state it was built from, rotated once into the owner's frame.
@@ -2544,30 +3092,36 @@ impl Engine {
         minutes: f64,
         gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
     ) -> Result<(stkcraft_math::Vec3, BodyId), ScenarioError> {
-        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        let state = self.mission_state_with_gm(name, Frame::Icrf, minutes, gm)?;
-        let owner = state.parent_body;
-        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-        let satellite = match scenario.object(name) {
-            Some(ObjectRef::Satellite(satellite)) => Some(satellite),
-            Some(ObjectRef::Sensor(sensor)) => scenario.satellite(&sensor.parent).ok(),
-            _ => None,
-        };
-        let host = if satellite.is_some_and(|satellite| matches!(satellite.orbit_source, OrbitSource::Elements(_) | OrbitSource::Oem(_))) {
-            self.element_host_state(owner, tai)?.0
-        } else {
-            self.resolved_host_state(owner, tai, 0)?.0
-        };
-        let relative = state.position - host.position_km;
-        let position = if owner == BodyId::Earth {
-            let eop = scenario.eop.clone().unwrap_or_default();
-            stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, relative, tai, &eop)?
-        } else {
-            stkcraft_scenario::BodyFrame::body_fixed(owner)
-                .transform_from_icrf(relative, tai)
-                .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?
-        };
-        Ok((position, owner))
+        let result: Result<(stkcraft_math::Vec3, BodyId), ScenarioError> = (|| {
+            let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+            let state = self.mission_state_with_gm(name, Frame::Icrf, minutes, gm)?;
+            let owner = state.parent_body;
+            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+            let satellite = match scenario.object(name) {
+                Some(ObjectRef::Satellite(satellite)) => Some(satellite),
+                Some(ObjectRef::Sensor(sensor)) => scenario.satellite(&sensor.parent).ok(),
+                _ => None,
+            };
+            let host = if satellite.is_some_and(|satellite| matches!(satellite.orbit_source, OrbitSource::Elements(_) | OrbitSource::Oem(_))) {
+                self.element_host_state(owner, tai)?.0
+            } else {
+                self.resolved_host_state(owner, tai, 0)?.0
+            };
+            let relative = state.position - host.position_km;
+            let position = if owner == BodyId::Earth {
+                scenario.earth_rotation().transform_at(Frame::Icrf, Frame::Itrf, relative, tai, |t| scenario.eop_at(t))?
+            } else {
+                stkcraft_scenario::BodyFrame::body_fixed(owner)
+                    .transform_from_icrf(relative, tai)
+                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?
+            };
+            Ok((position, owner))
+        })();
+        stkcraft_trace::function_result(
+            "engine::Engine::body_fixed_position_with_gm",
+            || stkcraft_trace::json!({"input":{"name_bytes":name.len(),"minutes_tai":minutes,"gm_bindings":gm.len()},"output":result.as_ref().ok().map(|(p,body)|json!({"body":body.naif_id(),"frame":"bodyfixed","km":[p.x,p.y,p.z]})),"error":result.is_err()}),
+        );
+        result
     }
 
     /// DEBUG contract `engine::orbit_host_source`: minutes, time scale and owner NAIF id in; the
@@ -2617,6 +3171,36 @@ impl Engine {
         self.mission_state_with_gm(name, frame, minutes, &HashMap::new())
     }
 
+    // The SPK content and axes, active LSK, and TT-scaled constants must
+    // belong to the same model even if another kernel was loaded later.
+    fn lunisolar_source(&self, options: &HpopOptions) -> Result<stkcraft_astro::LunisolarSource<'_>, ScenarioError> {
+        use crate::modules::propagation::lunisolar as model;
+        let result = (|| {
+            let spk = self
+                .kernels
+                .iter()
+                .find_map(|kernel| match &kernel.data {
+                    KernelData::Spk(spk) if spk.verified_sha256() == Some(model::SPK_SHA256) && spk.frame1_axes() == Frame::Icrf => Some(spk),
+                    _ => None,
+                })
+                .ok_or_else(|| ScenarioError::InvalidValue("HPOP requires verified DE440s (de440s.bsp) on ICRF axes".into()))?;
+            let lsk =
+                self.kernel_time_model().map_err(|_| ScenarioError::InvalidValue("HPOP requires verified naif0012.tls as the active LSK".into()))?;
+            if lsk.sha256 != model::LSK_SHA256 {
+                return Err(ScenarioError::InvalidValue("HPOP requires naif0012.tls as the active LSK".into()));
+            }
+            Ok(stkcraft_astro::LunisolarSource::De440s { spk, time: lsk.model })
+        })();
+        stkcraft_trace::function_result("engine::Engine::lunisolar_source", || {
+            json!({
+                "input":{"model":model::ID,"srp":options.srp,"third_body":options.third_body,"kernels":self.kernels.len()},
+                "output":result.as_ref().ok().map(|source|json!({"source":source.name(),"spk_sha256":model::SPK_SHA256,
+                    "lsk_sha256":model::LSK_SHA256,"gm_sha256":model::GM_SHA256})),"error":result.is_err()
+            })
+        });
+        result
+    }
+
     fn mission_state_with_gm(
         &self,
         name: &str,
@@ -2624,44 +3208,65 @@ impl Engine {
         minutes: f64,
         gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
     ) -> Result<ObjectState, ScenarioError> {
-        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        let object = scenario.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.into()))?;
-        if let ObjectRef::Sensor(sensor) = object {
-            let parent = scenario.object(&sensor.parent).ok_or_else(|| ScenarioError::InvalidParent(sensor.parent.clone()))?;
-            if !matches!(parent, ObjectRef::Satellite(_) | ObjectRef::Facility(_)) {
-                return Err(ScenarioError::InvalidParent(sensor.parent.clone()));
+        let result = (|| {
+            let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+            let object = scenario.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.into()))?;
+            let requested_id = object.id();
+            let object = if let ObjectRef::Sensor(sensor) = object {
+                let parent = scenario.bound_sensor_links(sensor)?.parent;
+                if matches!(parent, ObjectRef::Satellite(satellite) if matches!(satellite.orbit_source, OrbitSource::Spk(_))) {
+                    return Err(ScenarioError::InvalidValue(
+                        "SPK sensor state unavailable until coordinate-scale-aware source provenance is implemented".into(),
+                    ));
+                }
+                parent
+            } else {
+                object
+            };
+            let ObjectRef::Satellite(satellite) = object else {
+                return self.analytic_object_state(name, frame, minutes);
+            };
+            if let Some(source) = satellite.orbit_source.oem() {
+                // Center-mounted sensors share the full state and interpolation
+                // evidence. Only the requested object's ID differs from the mount.
+                let mut state = self.oem_state(satellite, source, frame, minutes)?;
+                state.identity.object_id = requested_id;
+                return Ok(state);
             }
-            if matches!(parent, ObjectRef::Satellite(satellite) if matches!(satellite.orbit_source, OrbitSource::Spk(_))) {
+            if let OrbitSource::Elements(elements) = &satellite.orbit_source {
+                if !minutes.is_finite() {
+                    return Err(ScenarioError::InvalidValue("element states require a finite time".into()));
+                }
+                let mut state = if frame == Frame::Icrf {
+                    self.element_icrf_state_with_gm(satellite, elements, minutes, gm)?
+                } else {
+                    self.element_frame_state_with_gm(satellite, elements, frame, minutes, gm)?
+                };
+                // A sensor has its own ID but inherits the mount's position source.
+                state.identity.object_id = requested_id;
+                return Ok(state);
+            }
+            if satellite.orbit_source.spk_target().is_some() {
                 return Err(ScenarioError::InvalidValue(
-                    "SPK sensor state unavailable until coordinate-scale-aware source provenance is implemented".into(),
+                    "SPK mission state unavailable until coordinate-scale-aware source provenance is implemented".into(),
                 ));
             }
-            if matches!(parent, ObjectRef::Satellite(satellite) if satellite.orbit_source.oem().is_some()) {
-                return Err(ScenarioError::InvalidValue("sensors on OEM satellites are not supported yet".into()));
+            if let Some((Propagator::Hpop, Some(options))) = satellite.orbit_source.resolved_tle_model()
+                && (options.srp || options.third_body)
+            {
+                return scenario.object_state_with_ephemeris(name, frame, minutes, Origin::Geocentric, self.lunisolar_source(&options)?);
             }
-            return self.mission_state_with_gm(&sensor.parent, frame, minutes, gm);
-        }
-        let ObjectRef::Satellite(satellite) = object else {
-            return self.analytic_object_state(name, frame, minutes);
-        };
-        if let Some(source) = satellite.orbit_source.oem() {
-            return self.oem_state(satellite, source, frame, minutes);
-        }
-        if let OrbitSource::Elements(elements) = &satellite.orbit_source {
-            if !minutes.is_finite() {
-                return Err(ScenarioError::InvalidValue("element states require a finite time".into()));
-            }
-            if frame == Frame::Icrf {
-                return self.element_icrf_state_with_gm(satellite, elements, minutes, gm);
-            }
-            return self.element_frame_state_with_gm(satellite, elements, frame, minutes, gm);
-        }
-        if satellite.orbit_source.spk_target().is_some() {
-            return Err(ScenarioError::InvalidValue(
-                "SPK mission state unavailable until coordinate-scale-aware source provenance is implemented".into(),
-            ));
-        }
-        self.analytic_object_state(name, frame, minutes)
+            self.analytic_object_state(name, frame, minutes)
+        })();
+        stkcraft_trace::function_result("engine::Engine::mission_state_with_gm", || {
+            stkcraft_trace::json!({
+            "input":{"object_id":self.scenario.as_ref().and_then(|s|s.object(name)).map(ObjectRef::id),
+                     "minutes":minutes,"time_scale":"TAI","frame":frame.as_str(),"gm_bindings":gm.len()},
+            "output":result.as_ref().ok().map(|s|json!({"parent_naif_id":s.parent_body.naif_id(),"position_source_id":s.identity.position_source_id,
+                "oem_segment":s.identity.oem_sample.map(|m|m.segment_index),"units":["km","km/s"]})),"error_class":result.as_ref().err().map(scenario_error_class)
+            })
+        });
+        result
     }
 
     /// ICRF state of an element satellite: verified GM, Kepler state relative to the owner, plus
@@ -2673,26 +3278,45 @@ impl Engine {
         minutes: f64,
         gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
     ) -> Result<ObjectState, ScenarioError> {
-        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        if !minutes.is_finite() {
-            return Err(ScenarioError::InvalidValue("element states require a finite time".into()));
-        }
-        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-        let gm = self.verified_element_gm_with(satellite, elements, gm)?;
-        if elements.dynamical_convention == DynamicalConvention::BarycentricTdbScaled {
-            // ObjectState carries no BCRS/GCRS spatial-scale identity; publishing
-            // this state would let render and other consumers mix conventions.
-            return Err(ScenarioError::InvalidValue("TDB-scaled elements unavailable until coordinate-scale-aware states are implemented".into()));
-        }
-        let elapsed = tai.duration_since(elements.epoch_tai)?.seconds_f64();
-        let (relative_position, relative_velocity) = stkcraft_scenario::orbital_elements_state(elements, gm, elapsed)?;
-        let (host, _) = self.element_host_state(satellite.body, tai)?;
-        let position = host.position_km + relative_position;
-        let velocity = host.velocity_km_s + relative_velocity;
-        if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
-            return Err(ScenarioError::InvalidValue("non-finite composed element state".into()));
-        }
-        Ok(ObjectState { position, velocity, frame: Frame::Icrf, parent_body: satellite.body })
+        let result: Result<ObjectState, ScenarioError> = (|| {
+            let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+            if !minutes.is_finite() {
+                return Err(ScenarioError::InvalidValue("element states require a finite time".into()));
+            }
+            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+            let gm = self.verified_element_gm_with(satellite, elements, gm)?;
+            if elements.dynamical_convention == DynamicalConvention::BarycentricTdbScaled {
+                // ObjectState carries no BCRS/GCRS spatial-scale identity; publishing
+                // this state would let render and other consumers mix conventions.
+                return Err(ScenarioError::InvalidValue(
+                    "TDB-scaled elements unavailable until coordinate-scale-aware states are implemented".into(),
+                ));
+            }
+            let elapsed = tai.duration_since(elements.epoch_tai)?.seconds_f64();
+            let (relative_position, relative_velocity) = stkcraft_scenario::orbital_elements_state(elements, gm, elapsed)?;
+            let (host, _) = self.element_host_state(satellite.body, tai)?;
+            let position = host.position_km + relative_position;
+            let velocity = host.velocity_km_s + relative_velocity;
+            if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+                return Err(ScenarioError::InvalidValue("non-finite composed element state".into()));
+            }
+            Ok(ObjectState {
+                identity: scenario.state_identity(&satellite.name, minutes)?,
+                position,
+                velocity,
+                frame: Frame::Icrf,
+                parent_body: satellite.body,
+            })
+        })();
+        stkcraft_trace::function_result("engine::Engine::element_icrf_state_with_gm", || {
+            json!({
+                "input":{"minutes":minutes,"time_scale":"TAI","owner_naif_id":satellite.body.naif_id(),"gm_bindings":gm.len(),"frame":"icrf"},
+                "output":result.as_ref().ok().map(|s|json!({"object_id":s.identity.object_id,"position_source_id":s.identity.position_source_id,"owner_naif_id":s.parent_body.naif_id(),
+                 "epoch_tai":s.identity.epoch_tai.parts().ok(),"frame":s.frame.as_str(),"units":["km","km/s"]})),
+                "error_class":result.as_ref().err().map(scenario_error_class)
+            })
+        });
+        result
     }
 
     /// DEBUG contract `engine::element_frame_state`: frame, minutes, time scale (TAI) and owner
@@ -2720,7 +3344,7 @@ impl Engine {
         result
     }
 
-    /// Same convention as `Scenario::object_state_in_origin`: the position is rotated from the
+    /// For elements the position is rotated from the
     /// composed ICRF state, and the velocity is a 1 s TAI central difference in the target frame.
     /// Only Earth-owned satellites are geocentric, so other owners stay ICRF-only.
     fn element_frame_state_untraced(
@@ -2731,21 +3355,38 @@ impl Engine {
         minutes: f64,
         gm: &HashMap<i32, (GmBinding, Result<f64, String>)>,
     ) -> Result<ObjectState, ScenarioError> {
-        if satellite.body != BodyId::Earth {
-            return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".into()));
-        }
-        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        let eop = scenario.eop.clone().unwrap_or_default();
-        let position_at = |at: f64| -> Result<stkcraft_math::Vec3, ScenarioError> {
-            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(at * 60.0)?)?;
-            let icrf = self.element_icrf_state_with_gm(satellite, elements, at, gm)?;
-            Ok(stkcraft_frames::transform(Frame::Icrf, frame, icrf.position, tai, &eop)?)
-        };
-        let dt_minutes = 0.5 / 60.0;
-        let position = position_at(minutes)?;
-        let before = position_at(minutes - dt_minutes)?;
-        let after = position_at(minutes + dt_minutes)?;
-        Ok(ObjectState { position, velocity: after - before, frame, parent_body: satellite.body })
+        let result: Result<ObjectState, ScenarioError> = (|| {
+            if satellite.body != BodyId::Earth {
+                return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".into()));
+            }
+            let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+            let position_at = |at: f64, tai: Epoch| -> Result<stkcraft_math::Vec3, ScenarioError> {
+                let icrf = self.element_icrf_state_with_gm(satellite, elements, at, gm)?;
+                scenario.earth_rotation().transform_at(Frame::Icrf, frame, icrf.position, tai, |t| scenario.eop_at(t))
+            };
+            let tai = scenario.time_at(minutes)?;
+            let half = stkcraft_frames::ROTATION_HALF_STEP;
+            let dt_minutes = half.seconds_f64() / 60.0;
+            let position = position_at(minutes, tai)?;
+            let before = position_at(minutes - dt_minutes, tai.checked_sub(half)?)?;
+            let after = position_at(minutes + dt_minutes, tai.checked_add(half)?)?;
+            Ok(ObjectState {
+                identity: scenario.state_identity(&satellite.name, minutes)?,
+                position,
+                velocity: after - before,
+                frame,
+                parent_body: satellite.body,
+            })
+        })();
+        stkcraft_trace::function_result("engine::Engine::element_frame_state_untraced", || {
+            json!({
+                "input":{"minutes":minutes,"time_scale":"TAI","frame":frame.as_str(),"owner_naif_id":satellite.body.naif_id()},
+                "output":result.as_ref().ok().map(|s|json!({"object_id":s.identity.object_id,"position_source_id":s.identity.position_source_id,"owner_naif_id":s.parent_body.naif_id(),
+                 "epoch_tai":s.identity.epoch_tai.parts().ok(),"frame":s.frame.as_str(),"units":["km","km/s"]})),
+                "error_class":result.as_ref().err().map(scenario_error_class)
+            })
+        });
+        result
     }
 
     /// State of an OEM satellite from its verified ephemeris, only inside the OEM coverage.
@@ -2779,44 +3420,75 @@ impl Engine {
 
     /// ICRF state: the owner's host state plus the interpolated OEM state relative to the OEM center.
     fn oem_icrf_state(&self, satellite: &Satellite, source: &stkcraft_scenario::OemSource, minutes: f64) -> Result<ObjectState, ScenarioError> {
-        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        if !minutes.is_finite() {
-            return Err(ScenarioError::InvalidValue("OEM states require a finite time".into()));
-        }
-        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-        let ephemeris = match self.oem_sources.get(&source.sha256) {
-            Some(Ok(ephemeris)) => ephemeris,
-            Some(Err(reason)) => return Err(ScenarioError::InvalidValue(format!("{}: OEM file unavailable: {reason}", satellite.name))),
-            None => {
-                return Err(ScenarioError::InvalidValue(format!("{}: OEM file is not verified in this session; run oem.reverify", satellite.name)));
+        let result: Result<ObjectState, ScenarioError> = (|| {
+            let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+            if !minutes.is_finite() {
+                return Err(ScenarioError::InvalidValue("OEM states require a finite time".into()));
             }
-        };
-        let state = ephemeris.state_at(tai).map_err(|error| match error.kind {
-            stkcraft_formats::oem::OemErrorKind::OutsideCoverage => {
-                ScenarioError::InvalidValue(format!("{}: outside OEM coverage {}", satellite.name, oem_coverage_text(source)))
+            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
+            let ephemeris = match self.oem_sources.get(source) {
+                Some(Ok(ephemeris)) => ephemeris,
+                Some(Err(reason)) => return Err(ScenarioError::InvalidValue(format!("{}: OEM file unavailable: {reason}", satellite.name))),
+                None => {
+                    return Err(ScenarioError::InvalidValue(format!(
+                        "{}: OEM file is not verified in this session; run oem.reverify",
+                        satellite.name
+                    )));
+                }
+            };
+            let state = ephemeris.state_at(tai).map_err(|error| match error.kind {
+                stkcraft_formats::oem::OemErrorKind::OutsideCoverage => {
+                    ScenarioError::InvalidValue(format!("{}: outside OEM coverage {}", satellite.name, oem_coverage_text(source)))
+                }
+                // Inside the overall coverage but between two segments: name the gap, not the whole window.
+                stkcraft_formats::oem::OemErrorKind::CoverageGap { previous_stop, next_start } => ScenarioError::InvalidValue(format!(
+                    "{}: no OEM data between segments from {} to {} (OEM coverage {})",
+                    satellite.name,
+                    oem_utc_text(previous_stop),
+                    oem_utc_text(next_start),
+                    oem_coverage_text(source)
+                )),
+                _ => ScenarioError::InvalidValue(format!("{}: {error}", satellite.name)),
+            })?;
+            if state.center != satellite.body {
+                return Err(ScenarioError::InvalidValue(format!("{}: OEM center differs from the satellite's body", satellite.name)));
             }
-            // Inside the overall coverage but between two segments: name the gap, not the whole window.
-            stkcraft_formats::oem::OemErrorKind::CoverageGap { previous_stop, next_start } => ScenarioError::InvalidValue(format!(
-                "{}: no OEM data between segments from {} to {} (OEM coverage {})",
-                satellite.name,
-                oem_utc_text(previous_stop),
-                oem_utc_text(next_start),
-                oem_coverage_text(source)
-            )),
-            _ => ScenarioError::InvalidValue(format!("{}: {error}", satellite.name)),
-        })?;
-        if state.center != satellite.body {
-            return Err(ScenarioError::InvalidValue(format!("{}: OEM center differs from the satellite's body", satellite.name)));
-        }
-        let (host, _) = self.element_host_state(satellite.body, tai)?;
-        let [x, y, z] = state.position_km;
-        let [vx, vy, vz] = state.velocity_kms;
-        let position = host.position_km + stkcraft_math::Vec3::new(x, y, z);
-        let velocity = host.velocity_km_s + stkcraft_math::Vec3::new(vx, vy, vz);
-        if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
-            return Err(ScenarioError::InvalidValue("non-finite composed OEM state".into()));
-        }
-        Ok(ObjectState { position, velocity, frame: Frame::Icrf, parent_body: satellite.body })
+            let (host, _) = self.element_host_state(satellite.body, tai)?;
+            let [x, y, z] = state.position_km;
+            let [vx, vy, vz] = state.velocity_kms;
+            let position = host.position_km + stkcraft_math::Vec3::new(x, y, z);
+            let velocity = host.velocity_km_s + stkcraft_math::Vec3::new(vx, vy, vz);
+            if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+                return Err(ScenarioError::InvalidValue("non-finite composed OEM state".into()));
+            }
+            let segment = ephemeris.segments.get(state.segment).ok_or_else(|| ScenarioError::InvalidValue("unknown OEM segment".into()))?;
+            use stkcraft_formats::oem::OemInterpolation;
+            use stkcraft_scenario::{OemMethod, OemPolicy, OemSample};
+            let method = match segment.method {
+                OemInterpolation::SamplesOnly => None,
+                OemInterpolation::Linear => Some(OemMethod::Linear),
+                OemInterpolation::Hermite => Some(OemMethod::Hermite),
+                OemInterpolation::Lagrange => Some(OemMethod::Lagrange),
+            };
+            let mut identity = scenario.state_identity(&satellite.name, minutes)?;
+            identity.oem_sample = Some(OemSample {
+                segment_index: state.segment,
+                window_start: state.window_start,
+                window_size: state.window_size,
+                model: method.map(|method| OemPolicy { method, degree: segment.degree }),
+                user_selected: segment.user_selected,
+            });
+            Ok(ObjectState { identity, position, velocity, frame: Frame::Icrf, parent_body: satellite.body })
+        })();
+        stkcraft_trace::function_result("engine::Engine::oem_icrf_state", || {
+            json!({
+                "input":{"minutes":minutes,"time_scale":"TAI","owner_naif_id":satellite.body.naif_id(),"frame":"icrf","source":"oem","missing_interpolation":source.missing_interpolation,"sha256_prefix":source.sha256.get(..12).filter(|s|s.bytes().all(|b|b.is_ascii_hexdigit()))},
+                "output":result.as_ref().ok().map(|s|json!({"object_id":s.identity.object_id,"position_source_id":s.identity.position_source_id,"owner_naif_id":s.parent_body.naif_id(),
+                 "epoch_tai":s.identity.epoch_tai.parts().ok(),"frame":s.frame.as_str(),"units":["km","km/s"]})),
+                "error_class":result.as_ref().err().map(scenario_error_class)
+            })
+        });
+        result
     }
 
     /// Other (geocentric, Earth-owned) frames: the position rotated from the ICRF state, and the
@@ -2830,20 +3502,27 @@ impl Engine {
         frame: Frame,
         minutes: f64,
     ) -> Result<ObjectState, ScenarioError> {
-        if satellite.body != BodyId::Earth {
-            return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".into()));
-        }
-        let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
-        let eop = scenario.eop.clone().unwrap_or_default();
-        let icrf = self.oem_icrf_state(satellite, source, minutes)?;
-        let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-        let half = TimeSpan::from_nanoseconds(500_000_000);
-        let rotate = |vector: stkcraft_math::Vec3, at: Epoch| stkcraft_frames::transform(Frame::Icrf, frame, vector, at, &eop);
-        let position = rotate(icrf.position, tai)?;
-        let rotated_velocity = rotate(icrf.velocity, tai)?;
-        let before = rotate(icrf.position, tai.checked_sub(half)?)?;
-        let after = rotate(icrf.position, tai.checked_add(half)?)?;
-        Ok(ObjectState { position, velocity: rotated_velocity + (after - before), frame, parent_body: satellite.body })
+        let result: Result<ObjectState, ScenarioError> = (|| {
+            if satellite.body != BodyId::Earth {
+                return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".into()));
+            }
+            let scenario = self.scenario.as_ref().ok_or_else(|| ScenarioError::InvalidValue("no scenario loaded".into()))?;
+            let icrf = self.oem_icrf_state(satellite, source, minutes)?;
+            let (position, velocity) =
+                scenario
+                    .earth_rotation()
+                    .transform_state_at(Frame::Icrf, frame, icrf.position, icrf.velocity, icrf.identity.epoch_tai, |t| scenario.eop_at(t))?;
+            Ok(ObjectState { position, velocity, frame, ..icrf })
+        })();
+        stkcraft_trace::function_result("engine::Engine::oem_frame_state", || {
+            json!({
+                "input":{"minutes":minutes,"time_scale":"TAI","owner_naif_id":satellite.body.naif_id(),"frame":frame.as_str(),"source":"oem"},
+                "output":result.as_ref().ok().map(|s|json!({"object_id":s.identity.object_id,"position_source_id":s.identity.position_source_id,"owner_naif_id":s.parent_body.naif_id(),
+                 "epoch_tai":s.identity.epoch_tai.parts().ok(),"frame":s.frame.as_str(),"units":["km","km/s"]})),
+                "error_class":result.as_ref().err().map(scenario_error_class)
+            })
+        });
+        result
     }
 }
 
@@ -2968,40 +3647,88 @@ fn scenario_error_class(error: &ScenarioError) -> &'static str {
 
 const MAX_KERNEL_BYTES: u64 = 4_294_967_296;
 const MAX_TEXT_KERNEL_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_BINARY_KERNEL_MEMORY_BYTES: u64 = 32 * 1024 * 1024;
+use stkcraft_ephem::spice::MAX_BINARY_KERNEL_MEMORY_BYTES;
 const MAX_LOADED_KERNELS: usize = 64;
 // This is a conservative accounting budget, not a measurement of allocator use.
 // Parsing overhead, platform allocations and other crates may consume more memory.
 const MAX_KERNEL_RESIDENT_WEIGHT: u64 = 256 * 1024 * 1024;
 
 fn kernel_resident_weight(kernel: &LoadedKernel) -> Result<u64, EngineError> {
-    let payload = match &kernel.data {
-        KernelData::Spk(spk) => {
-            let summaries = u64::try_from(spk.segments().len()).map_err(|_| invalid_params("kernel accounting overflow"))?;
-            // Charge the maximum 4 GiB SPK block index irrespective of mutable file metadata.
-            summaries
-                .checked_mul(2 * std::mem::size_of::<stkcraft_ephem::spice::SpkSegment>() as u64)
-                .and_then(|summary| (2u64 * 1024 * 1024).checked_add(summary))
-        }
+    // Verified SPK and PCK retain their block index and descriptors, not all file bytes.
+    // Charge the maximum 4 GiB index independently of mutable path metadata.
+    let indexed =
+        |size: usize| u64::try_from(size).ok().and_then(|size| size.checked_mul(2)).and_then(|summary| (2u64 * 1024 * 1024).checked_add(summary));
+    let result = match &kernel.data {
+        KernelData::Spk(spk) => indexed(std::mem::size_of_val(spk.segments())),
+        KernelData::BinaryPck(pck) if pck.verified_source().is_some() => indexed(std::mem::size_of_val(pck.segments())),
         KernelData::BinaryPck(_) | KernelData::Ck(_) => kernel.bytes.checked_mul(2),
         KernelData::TextPck { .. } | KernelData::Lsk(_) | KernelData::Fk(_) | KernelData::Meta(_) => kernel.bytes.checked_mul(8),
     }
-    .ok_or_else(|| invalid_params("kernel accounting overflow"))?;
-    payload.checked_add(4096).ok_or_else(|| invalid_params("kernel accounting overflow"))
+    .and_then(|size| size.checked_add(4096))
+    .ok_or_else(|| invalid_params("kernel accounting overflow"));
+    stkcraft_trace::function_result("engine::kernel_resident_weight", || {
+        json!({
+            "input":{"kind":kernel.kind(),"bytes":kernel.bytes},"output":{"weight_bytes":result.as_ref().ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
-fn check_kernel_capacity(existing: &[LoadedKernel], candidate: &LoadedKernel) -> Result<(), EngineError> {
-    if existing.len() >= MAX_LOADED_KERNELS {
-        return Err(invalid_params("loaded kernel count limit exceeded"));
-    }
-    let mut total = kernel_resident_weight(candidate)?;
-    for kernel in existing {
-        total = total.checked_add(kernel_resident_weight(kernel)?).ok_or_else(|| invalid_params("kernel accounting overflow"))?;
-    }
-    if total > MAX_KERNEL_RESIDENT_WEIGHT {
-        return Err(invalid_params("loaded kernel memory budget exceeded"));
-    }
-    Ok(())
+fn check_kernel_capacity(existing: &[Arc<LoadedKernel>], candidate: &LoadedKernel) -> Result<(), EngineError> {
+    let result = (|| {
+        if existing.len() >= MAX_LOADED_KERNELS {
+            return Err(invalid_params("loaded kernel count limit exceeded"));
+        }
+        let mut total = kernel_resident_weight(candidate)?;
+        for kernel in existing {
+            total = total.checked_add(kernel_resident_weight(kernel)?).ok_or_else(|| invalid_params("kernel accounting overflow"))?;
+        }
+        if total > MAX_KERNEL_RESIDENT_WEIGHT {
+            return Err(invalid_params("loaded kernel memory budget exceeded"));
+        }
+        Ok(())
+    })();
+    stkcraft_trace::function_result("engine::check_kernel_capacity", || {
+        json!({
+            "input":{"loaded":existing.len(),"candidate_bytes":candidate.bytes},"output":{"accepted":result.is_ok()},"error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
+}
+
+// Both load origins must apply the same mission policy. A syntactically valid
+// external LSK may be inspected without being fit to drive mission time.
+fn checked_lsk_time_model(lsk: &Lsk) -> Result<stkcraft_time::SpiceTimeModel, EngineError> {
+    let result = if lsk.matches_utc_policy() {
+        lsk.time_model().map_err(EngineError::from)
+    } else {
+        Err(invalid_params("LSK leap table differs from the active UTC policy"))
+    };
+    stkcraft_trace::function_result("engine::checked_lsk_time_model", || {
+        json!({"input":{"entries":lsk.leap_seconds().len(),"policy":stkcraft_time::POLICY_ID,"source":"LSK","scale":"UTC/TAI/TDB"},
+               "output":{"valid":result.is_ok()},"error":result.as_ref().err().map(error_class)})
+    });
+    result
+}
+
+fn validate_managed_lsk(kernel: &LoadedKernel) -> Result<(), EngineError> {
+    let result = (|| {
+        if kernel.bytes > 1024 * 1024 {
+            return Err(invalid_params("LSK exceeds managed size limit"));
+        }
+        let KernelData::Lsk(lsk) = &kernel.data else {
+            return Err(invalid_params("expected LSK kernel"));
+        };
+        checked_lsk_time_model(lsk)?;
+        Ok(())
+    })();
+    stkcraft_trace::function_result("engine::validate_managed_lsk", || {
+        json!({
+            "input":{"bytes":kernel.bytes,"sha256":kernel.content_sha256,"time_scale":"UTC/TAI/TDB"},
+            "output":{"valid":result.is_ok()},"error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 enum KernelData {
@@ -3024,6 +3751,8 @@ struct LoadedKernel {
     origin: KernelLoadOrigin,
     path: PathBuf,
     bytes: u64,
+    /// Digest shown by the full list and diagnostics for text and verified
+    /// file-backed kernels. Unpinned binary snapshots keep the legacy omission.
     text_sha256: Option<String>,
     /// SHA-256 of the loaded bytes for every kind, binary PCK/CK included; feeds `SceneRevision`.
     content_sha256: String,
@@ -3158,6 +3887,7 @@ pub(crate) fn verified_spk_hash(spk: &Spk) -> Result<&str, SpiceError> {
 enum KernelExpectation {
     Any,
     Spk,
+    BinaryPck,
     NonSpk,
 }
 
@@ -3171,6 +3901,7 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
         let expected_class = match expected {
             KernelExpectation::Any => "any",
             KernelExpectation::Spk => "spk",
+            KernelExpectation::BinaryPck => "binary_pck",
             KernelExpectation::NonSpk => "non_spk",
         };
         let input = json!({"expected": expected_class, "hash_given": sha256.is_some()});
@@ -3213,6 +3944,22 @@ fn read_kernel_file_untraced(path: &Path, expected: KernelExpectation, sha256: O
         read_total += read;
     }
     let is_spk = read_total == header.len() && &header == b"DAF/SPK ";
+    if expected == KernelExpectation::BinaryPck {
+        if &header != b"DAF/PCK " {
+            return Err(invalid_params("expected a binary PCK file"));
+        }
+        let expected_sha = sha256.ok_or_else(|| invalid_params("binary-pck requires an independently reviewed SHA-256"))?;
+        let pck = BinaryPck::from_verified_file(file, expected_sha)?;
+        let (hash, bytes) = pck.verified_source().ok_or(SpiceError::Integrity("missing PCK identity"))?;
+        return Ok(LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: path.to_path_buf(),
+            bytes,
+            content_sha256: hash.to_owned(),
+            text_sha256: Some(hash.to_owned()),
+            data: KernelData::BinaryPck(pck),
+        });
+    }
     if is_spk {
         if expected == KernelExpectation::NonSpk {
             return Err(invalid_params(SPK_HASH_REQUIRED));
@@ -3269,22 +4016,35 @@ struct GmPckFile {
 }
 
 fn read_gm_pck(path: &Path) -> Result<GmPckFile, EngineError> {
-    stkcraft_scenario::validate_scenario_path(path)?;
-    let file = std::fs::File::open(path).map_err(|error| invalid_params(format!("PCK unavailable {}: {error}", path.display())))?;
-    let metadata = file.metadata().map_err(|error| invalid_params(format!("PCK metadata: {error}")))?;
-    if !metadata.is_file() || metadata.len() > MAX_TEXT_KERNEL_BYTES {
-        return Err(invalid_params("PCK must be a regular text file no larger than 16 MiB"));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_TEXT_KERNEL_BYTES + 1).read_to_end(&mut bytes).map_err(|error| invalid_params(format!("PCK read: {error}")))?;
-    if bytes.len() as u64 > MAX_TEXT_KERNEL_BYTES {
-        return Err(invalid_params("PCK exceeds 16 MiB"));
-    }
-    let sha256 = format!("{:x}", Sha256::digest(&bytes));
-    let KernelData::TextPck { parsed, names } = parse_kernel_bytes(bytes)? else {
-        return Err(invalid_params("expected a text PCK"));
-    };
-    Ok(GmPckFile { sha256, parsed, names })
+    let result: Result<GmPckFile, EngineError> = (|| {
+        stkcraft_scenario::validate_scenario_path(path)?;
+        if !local_source_path(path) || !path.is_file() {
+            return Err(invalid_params("PCK unavailable or not a regular local file"));
+        }
+        let file = std::fs::File::open(path).map_err(|_| invalid_params("PCK unavailable"))?;
+        let metadata = file.metadata().map_err(|error| invalid_params(format!("PCK metadata: {error}")))?;
+        if !metadata.is_file() || metadata.len() > MAX_TEXT_KERNEL_BYTES {
+            return Err(invalid_params("PCK must be a regular text file no larger than 16 MiB"));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_TEXT_KERNEL_BYTES + 1).read_to_end(&mut bytes).map_err(|error| invalid_params(format!("PCK read: {error}")))?;
+        if bytes.len() as u64 > MAX_TEXT_KERNEL_BYTES {
+            return Err(invalid_params("PCK exceeds 16 MiB"));
+        }
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        let KernelData::TextPck { parsed, names } = parse_kernel_bytes(bytes)? else {
+            return Err(invalid_params("expected a text PCK"));
+        };
+        Ok(GmPckFile { sha256, parsed, names })
+    })();
+    stkcraft_trace::function_result("engine::read_gm_pck", || {
+        json!({
+            "input":{"source":"text_PCK","path_bytes":path.as_os_str().len(),"limit_bytes":MAX_TEXT_KERNEL_BYTES},
+            "output":{"sha256_prefix":result.as_ref().ok().and_then(|f| f.sha256.get(..12))},
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 fn gm_from_pck(file: &GmPckFile, id: i32) -> Result<f64, EngineError> {
@@ -3305,41 +4065,58 @@ fn read_pck_gm(path: &Path, id: i32) -> Result<(String, f64), EngineError> {
     Ok((file.sha256.clone(), gm_from_pck(&file, id)?))
 }
 
-fn verify_gm_snapshot(scenario: &Scenario) -> HashMap<i32, (GmBinding, Result<f64, String>)> {
-    verify_gm_bindings(&scenario.gm_bindings)
-}
-
-fn verify_gm_bindings(bindings: &[GmBinding]) -> HashMap<i32, (GmBinding, Result<f64, String>)> {
-    let mut files: HashMap<&str, Result<GmPckFile, String>> = HashMap::new();
-    let mut results = HashMap::new();
-    if bindings.len() > 32 {
-        return results;
-    }
-    for binding in bindings.iter().take(32) {
-        if results.contains_key(&binding.naif_id) {
-            return HashMap::new();
+fn verify_gm_bindings(bindings: &[GmBinding], selected: &project::BoundFiles) -> GmByNaifId {
+    let result = (|| {
+        let mut files: HashMap<&Path, Result<GmPckFile, String>> = HashMap::new();
+        let mut results = HashMap::new();
+        if bindings.len() > stkcraft_scenario::MAX_GM_BINDINGS {
+            return results;
         }
-        if !files.contains_key(binding.path.as_str()) && files.len() >= 4 {
-            results.insert(binding.naif_id, (binding.clone(), Err("too many PCK files".into())));
-            continue;
+        for binding in bindings {
+            if results.contains_key(&binding.naif_id) {
+                return HashMap::new();
+            }
+            // A detached identity must never resolve relative to the working directory.
+            // A changed convention, GM bit pattern or body invalidates the host association.
+            let detached = binding.path.strip_prefix(GmBinding::DETACHED_PREFIX) == Some(binding.sha256.as_str());
+            let path = if detached {
+                let Some((_, path)) = selected.gm.get(&binding.naif_id).filter(|(expected, _)| expected == binding) else {
+                    results.insert(binding.naif_id, (binding.clone(), Err("detached PCK GM source".into())));
+                    continue;
+                };
+                path.as_path()
+            } else {
+                Path::new(&binding.path)
+            };
+            if !files.contains_key(path) && files.len() >= stkcraft_scenario::MAX_GM_FILES {
+                results.insert(binding.naif_id, (binding.clone(), Err("too many PCK files".into())));
+                continue;
+            }
+            let file = files.entry(path).or_insert_with(|| {
+                read_gm_pck(path).map_err(|error| if detached { "provisioned PCK unavailable".into() } else { error.to_string() })
+            });
+            let value = match file {
+                Ok(file) => binding.validate().map_err(|error| error.to_string()).and_then(|expected| {
+                    if !file.sha256.eq_ignore_ascii_case(&binding.sha256) {
+                        return Err(format!("PCK SHA-256 mismatch for {}", binding.variable));
+                    }
+                    let gm = gm_from_pck(file, binding.naif_id).map_err(|error| error.to_string())?;
+                    if gm.to_bits() != expected.to_bits() {
+                        return Err(format!("PCK GM mismatch for {}", binding.variable));
+                    }
+                    Ok(gm)
+                }),
+                Err(error) => Err(error.clone()),
+            };
+            results.insert(binding.naif_id, (binding.clone(), value));
         }
-        let file = files.entry(binding.path.as_str()).or_insert_with(|| read_gm_pck(Path::new(&binding.path)).map_err(|error| error.to_string()));
-        let value = match file {
-            Ok(file) => binding.validate().map_err(|error| error.to_string()).and_then(|expected| {
-                if !file.sha256.eq_ignore_ascii_case(&binding.sha256) {
-                    return Err(format!("PCK SHA-256 mismatch for {}", binding.variable));
-                }
-                let gm = gm_from_pck(file, binding.naif_id).map_err(|error| error.to_string())?;
-                if gm.to_bits() != expected.to_bits() {
-                    return Err(format!("PCK GM mismatch for {}", binding.variable));
-                }
-                Ok(gm)
-            }),
-            Err(error) => Err(error.clone()),
-        };
-        results.insert(binding.naif_id, (binding.clone(), value));
-    }
-    results
+        results
+    })();
+    stkcraft_trace::function_result("engine::verify_gm_bindings", || {
+        let verified = result.values().filter(|(_, value)| value.is_ok()).count();
+        json!({"input":{"bindings":bindings.len(),"selected":selected.gm.len(),"source":"PCK","units":"km^3/s^2"},"output":{"verified":verified},"error":verified!=bindings.len()})
+    });
+    result
 }
 
 impl Engine {
@@ -3393,61 +4170,70 @@ impl Engine {
 
     /// Install a prepared kernel once; a duplicate is not silently re-prioritized.
     pub fn install_verified_spk(&mut self, prepared: VerifiedSpk) -> Result<(), EngineError> {
-        for kernel in &self.kernels {
-            if kernel.path == prepared.path {
-                return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
+        let previous = self.kernels.len();
+        let response: Result<(), EngineError> = (|| {
+            for kernel in &self.kernels {
+                if kernel.path == prepared.path {
+                    return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
+                }
             }
-        }
-        let candidate = LoadedKernel {
-            origin: KernelLoadOrigin::Managed,
-            path: prepared.path,
-            bytes: prepared.bytes,
-            content_sha256: prepared.sha256.clone(),
-            text_sha256: Some(prepared.sha256),
-            data: KernelData::Spk(prepared.spk),
-        };
-        check_kernel_capacity(&self.kernels, &candidate)?;
-        let insert_at = self
-            .kernels
-            .iter()
-            .position(|kernel| kernel.origin == KernelLoadOrigin::Manual || kernel.path > candidate.path)
-            .unwrap_or(self.kernels.len());
-        self.kernels.insert(insert_at, candidate);
-        Ok(())
+            let candidate = LoadedKernel {
+                origin: KernelLoadOrigin::Managed,
+                path: prepared.path,
+                bytes: prepared.bytes,
+                content_sha256: prepared.sha256.clone(),
+                text_sha256: Some(prepared.sha256),
+                data: KernelData::Spk(prepared.spk),
+            };
+            check_kernel_capacity(&self.kernels, &candidate)?;
+            let insert_at = self
+                .kernels
+                .iter()
+                .position(|kernel| kernel.origin == KernelLoadOrigin::Manual || kernel.path > candidate.path)
+                .unwrap_or(self.kernels.len());
+            self.insert_state_kernel(insert_at, candidate);
+            Ok(())
+        })();
+        stkcraft_trace::function_result("engine::install_verified_spk", || {
+            json!({
+                 "input":{"kind":"spk","previous_count":previous},"output":response.as_ref().ok().map(|_|json!({"loaded_count":self.kernels.len()})),"error_class":response.as_ref().err().map(error_class)
+            })
+        });
+        response
     }
 
     /// Load a small, externally stored LSK only after checking its pinned bytes and UTC policy.
     pub fn install_verified_lsk(&mut self, path: &Path, expected_sha256: &str) -> Result<(), EngineError> {
-        if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(invalid_params("invalid LSK SHA-256"));
-        }
-        let path = path.canonicalize().map_err(|error| SpiceError::Io(error.to_string()))?;
-        if self.kernels.iter().any(|kernel| kernel.path == path) {
-            return Err(invalid_params("kernel already loaded"));
-        }
-        let mut candidate = read_kernel_file(&path, KernelExpectation::NonSpk, Some(expected_sha256))?;
-        if candidate.bytes > 1024 * 1024 {
-            return Err(invalid_params("LSK exceeds managed size limit"));
-        }
-        if !candidate.text_sha256.as_ref().is_some_and(|actual| actual.eq_ignore_ascii_case(expected_sha256)) {
-            return Err(SpiceError::Integrity("LSK SHA-256 mismatch").into());
-        }
-        let KernelData::Lsk(lsk) = &candidate.data else {
-            return Err(invalid_params("expected LSK kernel"));
-        };
-        if !lsk.matches_utc_policy() {
-            return Err(invalid_params("LSK leap table differs from the active UTC policy"));
-        }
-        lsk.time_model()?;
-        candidate.origin = KernelLoadOrigin::Managed;
-        check_kernel_capacity(&self.kernels, &candidate)?;
-        let insert_at = self
-            .kernels
-            .iter()
-            .position(|kernel| kernel.origin == KernelLoadOrigin::Manual || kernel.path > candidate.path)
-            .unwrap_or(self.kernels.len());
-        self.kernels.insert(insert_at, candidate);
-        Ok(())
+        let previous = self.kernels.len();
+        let response: Result<(), EngineError> = (|| {
+            if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(invalid_params("invalid LSK SHA-256"));
+            }
+            let path = path.canonicalize().map_err(|error| SpiceError::Io(error.to_string()))?;
+            if self.kernels.iter().any(|kernel| kernel.path == path) {
+                return Err(invalid_params("kernel already loaded"));
+            }
+            let mut candidate = read_kernel_file(&path, KernelExpectation::NonSpk, Some(expected_sha256))?;
+            if !candidate.text_sha256.as_ref().is_some_and(|actual| actual.eq_ignore_ascii_case(expected_sha256)) {
+                return Err(SpiceError::Integrity("LSK SHA-256 mismatch").into());
+            }
+            validate_managed_lsk(&candidate)?;
+            candidate.origin = KernelLoadOrigin::Managed;
+            check_kernel_capacity(&self.kernels, &candidate)?;
+            let insert_at = self
+                .kernels
+                .iter()
+                .position(|kernel| kernel.origin == KernelLoadOrigin::Manual || kernel.path > candidate.path)
+                .unwrap_or(self.kernels.len());
+            self.insert_state_kernel(insert_at, candidate);
+            Ok(())
+        })();
+        stkcraft_trace::function_result("engine::install_verified_lsk", || {
+            json!({
+                 "input":{"kind":"lsk","previous_count":previous},"output":response.as_ref().ok().map(|_|json!({"loaded_count":self.kernels.len()})),"error_class":response.as_ref().err().map(error_class)
+            })
+        });
+        response
     }
 
     /// Resolve PCK constants independently by variable, preserving their source.
@@ -3500,14 +4286,39 @@ impl Engine {
         self.commit_manual_kernel(loaded)
     }
 
-    fn commit_manual_kernel(&mut self, loaded: LoadedKernel) -> Result<&'static str, EngineError> {
-        if self.kernels.iter().any(|kernel| kernel.path == loaded.path) {
-            return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
-        }
-        check_kernel_capacity(&self.kernels, &loaded)?;
+    /// Rotate the source generation only after a successful insertion.
+    /// A rejected load must leave cached states and in-flight work valid.
+    fn insert_state_kernel(&mut self, index: usize, loaded: LoadedKernel) {
         let kind = loaded.kind();
-        self.kernels.push(loaded);
-        Ok(kind)
+        let previous = self.kernels.len();
+        self.kernels.insert(index.min(previous), Arc::new(loaded));
+        if let Some(scene) = &mut self.scenario {
+            scene.invalidate_state_sources();
+        }
+        stkcraft_trace::function_result("engine::insert_state_kernel", || {
+            json!({
+                "input":{"kind":kind,"previous_count":previous},"output":{"loaded_count":self.kernels.len(),"invalidated":self.scenario.is_some()}
+            })
+        });
+    }
+
+    fn commit_manual_kernel(&mut self, loaded: LoadedKernel) -> Result<&'static str, EngineError> {
+        let previous = self.kernels.len();
+        let kind = loaded.kind();
+        let response = (|| {
+            if self.kernels.iter().any(|kernel| kernel.path == loaded.path) {
+                return Err(invalid_params("kernel already loaded; existing priority and provenance retained"));
+            }
+            check_kernel_capacity(&self.kernels, &loaded)?;
+            self.insert_state_kernel(previous, loaded);
+            Ok(kind)
+        })();
+        stkcraft_trace::function_result("engine::commit_manual_kernel", || {
+            json!({
+                "input":{"kind":kind,"previous_count":previous},"output":{"loaded_count":self.kernels.len()},"error_class":response.as_ref().err().map(error_class)
+            })
+        });
+        response
     }
 }
 
@@ -3537,6 +4348,27 @@ impl Engine {
     pub fn set_ai_api_key(&mut self, key: Option<String>) {
         self.ai_api_key = key.filter(|value| !value.trim().is_empty());
     }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/support/naif.rs"]
+mod naif_test_data;
+
+#[cfg(test)]
+fn load_naif_kernel(engine: &mut Engine, name: &str) -> Value {
+    let (path, expected) = naif_test_data::required(name);
+    let kind = if name.ends_with(".bsp") {
+        "spk"
+    } else if name.ends_with(".bpc") {
+        "binary-pck"
+    } else {
+        "non-spk"
+    };
+    let params = json!({"path":path,"expectedKind":kind,"sha256":expected});
+    let reply = engine.execute("kernel.load", &params).unwrap();
+    let loaded = engine.kernels.iter().find(|k| k.path == path).unwrap();
+    assert_eq!(loaded.content_sha256, expected, "kernel identity mismatch for {name}");
+    reply
 }
 
 #[cfg(test)]
@@ -3570,6 +4402,10 @@ mod tests;
 #[cfg(test)]
 #[path = "unit_tests/m2_tests.rs"]
 mod m2_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/support/trace.rs"]
+mod propagation_trace;
 
 #[cfg(test)]
 #[path = "unit_tests/m3_tests.rs"]

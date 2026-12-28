@@ -73,7 +73,7 @@ pub enum Status {
     Deprecated,
 }
 
-/// Formal-proof state of a core identity. Only `proved` may be reported as verified.
+/// Whole-algorithm proof state. A scoped Lean reference alone cannot establish this.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProofStatus {

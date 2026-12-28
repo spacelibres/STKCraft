@@ -1,12 +1,14 @@
 //! Manifest, source-hash, knowledgeVersion, drift and file-layout tests.
 
+mod support;
 use stkcraft_knowledge::{
-    CommandInfo, DocEntry, Drift, FormulaInfo, GenerateOptions, KnowledgeError, KnowledgePack, PackManifest, SourceSegment, hash_commands, sha256_hex,
+    CommandInfo, DocEntry, Drift, GenerateOptions, KnowledgeError, KnowledgePack, PackManifest, SourceSegment, hash_commands, sha256_hex,
 };
+use support::formulas;
 
 fn commands() -> Vec<CommandInfo> {
-    let editable = ["Satellite", "Facility", "Target", "AreaTarget", "Sensor", "Planet", "Star"];
-    let access_objects = ["Facility", "Target", "AreaTarget", "Sensor", "Access"];
+    let editable = ["Satellite", "Facility", "Target", "Sensor"];
+    let access_objects = ["Satellite", "Facility", "Target", "Sensor", "Access"];
     vec![
         CommandInfo::new("scenario.new", "New scenario", "scenario").mutating().with_applies_to(["Scenario"]).with_required_params(["name"]),
         CommandInfo::new("scenario.save", "Save scenario", "scenario").mutating().with_applies_to(["Scenario"]),
@@ -16,21 +18,6 @@ fn commands() -> Vec<CommandInfo> {
         CommandInfo::new("propagate.compute", "Propagate", "propagate").with_applies_to(["Satellite"]),
         CommandInfo::new("access.compute", "Compute access", "access").with_applies_to(access_objects),
         CommandInfo::new("report.compute", "Compute report", "report").with_applies_to(["Access"]),
-    ]
-}
-
-fn formulas() -> Vec<FormulaInfo> {
-    vec![
-        FormulaInfo::public("time.scale.tai", "TAI scale", "time", "IERS Conventions 2010, ch. 2"),
-        FormulaInfo::public("time.leap.taiMinusUtc", "TAI-UTC offset", "time", "IERS Bulletin C"),
-        FormulaInfo::public("frames.precession.iau2006", "IAU 2006 precession", "frames", "Capitaine 2003"),
-        FormulaInfo::public("frames.geodetic.wgs84", "WGS84 geodetic", "frames", "NIMA TR8350.2"),
-        FormulaInfo::public("orbit.twobody.kepler", "Kepler equation", "orbit", "Vallado 2013"),
-        FormulaInfo::public("orbit.j2.secular", "J2 secular drift", "orbit", "Vallado 2013"),
-        FormulaInfo::public("orbit.sgp4.initl", "SGP4 INITL", "orbit", "Hoots & Roehrich 1980"),
-        FormulaInfo::public("orbit.forces.j2j4", "J2-J4 acceleration", "orbit", "Montenbruck & Gill 2000"),
-        FormulaInfo::public("access.visibility.lineOfSight", "Line of sight", "access", "Derived"),
-        FormulaInfo::public("sensor.fov.conic", "Conic FOV", "sensor", "Derived"),
     ]
 }
 

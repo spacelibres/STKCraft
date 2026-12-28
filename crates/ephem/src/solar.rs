@@ -6,8 +6,67 @@
 //! This geometry does not apply light-time, aberration, atmospheric refraction,
 //! eclipse or model-accuracy corrections. Its inputs must share a frame and epoch.
 
+use crate::{Body, BodyId, spice::Spk};
 use stkcraft_math::Vec3;
+use stkcraft_modules::propagation::lunisolar;
+use stkcraft_time::{Epoch, SpiceTimeModel};
 use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("lunisolar ephemeris unavailable")]
+pub struct LunisolarUnavailable;
+
+/// The engine requires the pinned DE440s kernel and checks its selected LSK.
+/// A standalone Rust caller is responsible for its own ET model.
+/// AnalyticPreview is an explicit, low-precision compatibility mode.
+#[derive(Clone, Copy)]
+pub enum LunisolarSource<'a> {
+    AnalyticPreview,
+    De440s { spk: &'a Spk, time: SpiceTimeModel },
+}
+
+impl LunisolarSource<'_> {
+    /// The force and position traces identify this constant selection.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AnalyticPreview => "analyticPreview",
+            Self::De440s { .. } => "de440s",
+        }
+    }
+
+    /// Simultaneous geometric Sun and optional Moon in geocentric ICRF km
+    /// for a Newtonian TT-rate model. No light time or velocity derivative.
+    pub fn positions(self, tai: Epoch, moon: bool) -> Result<(Vec3, Option<Vec3>), LunisolarUnavailable> {
+        let mut et = None;
+        let result = (|| match self {
+            Self::AnalyticPreview => {
+                let at = |body| crate::analytic_body_position_icrf(body, tai).map_err(|_| LunisolarUnavailable);
+                Ok((at(Body::Sun)?, moon.then(|| at(Body::Moon)).transpose()?))
+            }
+            Self::De440s { spk, time } => {
+                if spk.verified_sha256() != Some(lunisolar::SPK_SHA256) || spk.frame1_axes() != stkcraft_frames::Frame::Icrf {
+                    return Err(LunisolarUnavailable);
+                }
+                let seconds = time.et_from_epoch(tai).map_err(|_| LunisolarUnavailable)?;
+                et = Some(seconds);
+                let at = |body: BodyId| {
+                    spk.state_between(body.naif_id(), BodyId::Earth.naif_id(), seconds)
+                        .map(|state| state.position_km.scale(lunisolar::TDB_TO_TT_SCALE))
+                        .map_err(|_| LunisolarUnavailable)
+                };
+                Ok((at(BodyId::Sun)?, moon.then(|| at(BodyId::Moon)).transpose()?))
+            }
+        })();
+        stkcraft_trace::function_result("ephem::solar::LunisolarSource::positions", || {
+            stkcraft_trace::json!({
+                "input":{"epoch_tai":tai.parts().ok(),"et_s":et,"moon":moon,"source":self.name(),"model":lunisolar::ID},
+                "output":result.as_ref().ok().map(|(s,m)|stkcraft_trace::json!({"sun_icrf_km":[s.x,s.y,s.z],"moon_icrf_km":m.map(|v|[v.x,v.y,v.z])})),
+                "error":result.is_err()
+            })
+        });
+        result
+    }
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SolarGeometryError {

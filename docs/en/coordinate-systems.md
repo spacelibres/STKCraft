@@ -11,9 +11,9 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
   and `BodyCatalog::by_naif_id` link the 164-row catalogue and the 32 typed bodies by NAIF id, never by
   display name. `BodyId::parent` is the one parent table used for owner chains; a test asserts it agrees
   with the catalogue `parent` for every typed body.
-- A mission state (`ObjectState`) carries only the dynamical owner (`parent_body`). The scenario's display
-  central body is a view setting: `object.state` reports it as `centralBody`, while `body` and `parentBody`
-  are always the object's owner on every path (ICRF, other frames and body-fixed).
+- `ObjectState.identity` binds each sample to the scenario instance, external source generation, object, position source, owner, origin, exact TAI epoch, physical inputs and EOP. `resolve_for_body` also checks the requested frame and finiteness. Installing a kernel or changing OEM availability invalidates prior samples. These checks detect substitutions and stale data. A custom resolver is still responsible for the numbers it supplies.
+- `body` and `parentBody` identify the dynamical owner. `centralBody` is only the display centre. A fixed state on Mars is relative to Mars even in an Earth-centred view.
+- For geocentric TLE states, SGP4, two-body and HPOP supply TEME velocity. `frames::transform_state` computes Rv + (dR/dt)r. Only R is differenced at the two TAI instants 0.5 s on either side, holding r fixed. The same rule applies to an OEM state rotated from ICRF, including at its coverage endpoints. J2 and J4 retain a one-second position difference to include the moving orbit plane and changing angular rates. See [scope of the numerical checks](superpowers/plans/2026-12-21-mission-foundations.md).
 - The display central body can be any of the 32 typed bodies (`scenario::CentralBody` maps one to one onto `BodyId`;
   project files store the catalogue id, such as `titan`); `body.set` and `scenario.set centralBody` refuse other names
   and leave the scenario unchanged. It only decides the view and never changes the owner of a mission state.
@@ -122,9 +122,7 @@ the body hierarchy, global origins and body-fixed frames implemented in `crates/
 - Body-fixed `object.state` results come from the mission state service (`MissionSnapshot`). Facilities, targets and
   sensors on them are converted once from their stored latitude, longitude and height (WGS84 for Earth, the reference
   ellipsoid elsewhere), with zero velocity, independently of how the host's inertial state is sourced; bodies with no
-  rotation model (such as Titan and Phobos) are refused. Satellites and sensors on them take the ICRF mission state
-  (the same verified GM and refusals), subtract the host state it was built from and rotate once: to ITRF with the
-  scenario EOP for Earth, with the IAU rotation model elsewhere; velocity is a 1 s TAI central difference. SPK
+  rotation model (such as Titan and Phobos) are refused. Earth satellites and their sensors use the ITRF state with scenario EOP, subject to the same model and GM checks. For moving objects elsewhere, subtract the host, rotate with the IAU model and difference positions over one TAI second. SPK
   satellites and sensors on them are refused with the same reason as in ICRF.
 - `object.subpoint` converts a satellite's body-fixed mission state to WGS84 geodetic coordinates (the same GM
   snapshot and refusals) and is offered only for Earth-owned satellites; facilities and targets return their stored
@@ -280,7 +278,7 @@ FramePath::new(Origin::Heliocentric).with_frame(BodyFrame::body_fixed(BodyId::Mo
   this core does not pretend that approximate IAU rotation is a CK attitude.
 - **No frame translation.** `BodyFrame` rotates orientation only. Use `BodyState` positions for
   origin translation; there is no automatic body-centre translation in `FramePath`.
-- **Velocities are finite differences** (1 s central difference), not analytic derivatives.
+- The analytic body ephemeris uses a 1 s central position difference. Object velocity conventions depend on the model above.
 
 ## J2000 and ICRF frame bias
 
@@ -304,6 +302,10 @@ polar-motion matrices used the active helpers directly, so each was applied in t
 MOD/TOD/ITRF differed by about twice the precession angle (about 0.67 degrees in 2026). The bias now matches the
 published IERS rb matrix within 1e-14, bias with precession matches the ERFA pmat06 test matrix within 5e-8,
 nutation matches its closed form, and polar motion places the CIP at (xp, -yp, 1) in the ITRS.
+
+**SPK input axes.** Following the [NAIF frame convention](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/frames.html#ICRF%20vs%20J2000), frame 1 data in DE440s, SAT441, JUP365 and MAR099 are already aligned with ICRF. The reader applies this rule only when the verified SHA-256 matches the [catalog](../../assets/naif/kernels.tsv). Renaming a file cannot select the axes. See the [DE440 check](superpowers/plans/2026-12-21-mission-foundations.md).
+
+Other SPKs and raw `Spk::parse` or `Spk::from_path` inputs retain the mean J2000 assumption. Confirm this with the supplier before using those results. Rust callers with known ICRF input can use `Spk::from_path_with_frame1_axes(path, Frame::Icrf)` for an unverified file. This does not authenticate the file. Engine commands still require a verified SPK. Explicit J2000 and EME2000 conversions are unchanged.
 
 ## SPK types 9 and 13
 
@@ -352,42 +354,28 @@ Before 0.1.104 the reader used an invented layout (the first three words read as
 - EME2000 and J2000 positions and velocities are rotated by the constant `stkcraft-frames` frame bias.
 - Frames that need velocity transport, such as TEME, TOD, MOD and ITRF, are refused for now (`unsupported_frame`).
 
-**Interpolation**
+**Interpolation and time domain**
 
-INTERPOLATION and INTERPOLATION_DEGREE are both required; no default method is assumed.
+Process each segment independently following [CCSDS 502.0-B-3 §5](https://ccsds.org/Pubs/502x0b3e1.pdf). Epochs strictly increase within START_TIME and STOP_TIME. The usable bounds default to the first and last samples and must lie within the sample span. Adjacent usable spans may share one endpoint, where the later segment wins. Support points outside the usable span may contribute within the same segment. Never extrapolate or combine segments.
 
-| Method | Degree | Data lines used | How |
-|---|---|---|---|
-| LAGRANGE | d ≥ 1 | d+1, at most 64 points | interpolates all six components |
-| HERMITE | d ≥ 2 | floor((d+2)/2), at most 32 nodes | fits positions and velocities; the velocity is the derivative of the polynomial |
-| LINEAR | d = 1 | 2 | — |
+| Declaration or explicit choice | Degree d | Evaluation |
+|---|---|---|
+| Neither supplied | None | Exact TAI samples only. The usable span must contain a node |
+| LINEAR | 1 | Two rows, linear interpolation of all six components |
+| LAGRANGE | 1 to 63 | d + 1 rows, six independent polynomials |
+| HERMITE | Odd, 3 to 63 | (d + 1) / 2 rows, position and slope constraints. Differentiate for velocity |
 
-- Each segment must hold at least that many data lines.
-- The window is chosen as for SPK types 9 and 13, by `mathlib::num::centred_window`.
+- Match integer TAI epochs first and return the transformed node directly. For interior epochs use the SPK 9/13 centering rule, favoring the left node in a tie. Convert only the selected nodes to floating-point seconds relative to the query.
+- Missing methods yield `missing_interpolation`, invalid usable spans yield `bad_useable`, requests outside the bounds yield `outside_coverage` and holes yield `coverage_gap`. A partial method and degree pair is invalid.
+- Screen for numerical instability using the absolute sum of Lagrange basis weights, or the sum of their squares for Hermite. Return `ill_conditioned` if this estimate times node count times binary64 epsilon exceeds the square root of epsilon, or the sum of the weights departs from unity by more than that threshold. Recompute Hermite with negated time, reversed samples and negated slopes. Restore the derivative sign and refuse component discrepancies above 1e−7 km or 1e−9 km/s. These checks cannot bound physical orbit errors.
+- Body-fixed velocity for non-Earth OEM owners uses the supplied velocity relative to the host. Compute Rv + (dR/dt)r by differencing only rotations at ±0.5 TAI seconds with r fixed. This avoids requesting states outside the coverage.
 
-**Coverage**
+**Exchange and drawing**
 
-- Epochs strictly increase within a segment and lie in [START_TIME, STOP_TIME].
-- The useable span is USEABLE_START/STOP_TIME when given, otherwise the first and last data lines. Either way it must lie within the data lines.
-- Consecutive useable spans may share only an endpoint.
-- Evaluation uses only the segment whose useable span holds the request, and the later segment at a shared endpoint.
-- A segment boundary is a discontinuity, so data lines of different segments are never mixed.
-- Outside every useable span the result is `outside_coverage`; nothing is extrapolated.
-- Between two useable spans the result is `coverage_gap`, carrying the later segment and both ends of the gap; nothing is interpolated across it.
-- Data lines outside the useable span but inside the data range may still feed the interpolation window.
+`formats::ccsds` exposes `parse_oem`, `write_oem`, `parse_oem_xml` and `write_oem_xml`. Supported inputs are KVN and an unqualified XML subset with one OEM, alone or within an NDM, versions 2.0 and 3.0. XML structure and units follow [505.0-B-3](https://ccsds.org/Pubs/505x0b3e2.pdf). Runtime parsing uses no network or XSD validator. The model keeps supported fields and optional three-axis accelerations (km/s²), unused in interpolation. Rewriting drops comments, original envelope choice, layout and numeric spelling. Evaluation refuses covariance, reference frame epochs and unmodeled extensions. Retain original bytes separately.
 
-**Parser**
+Ground tracks and 3D paths sample the intersection of scenario and coverage, at most 2,001 points, normally at least 10 s apart. In 3D subtract the host at the sample time and add its current position. A new segment, failed query or missing model breaks the line even if the display grid misses the gap. A singleton can locate an object. A center-mounted sensor on an OEM spacecraft has its own `objectId`. The mount supplies `positionSourceId`, position, velocity, owner and interpolation evidence. `object.state` and orbit reports query location independently of pointing. Continuous operations check the mount's usable segments. Access also checks the tracked object. A grid of valid nodes cannot bridge an unsupported interval.
 
-`formats::ccsds::parse_oem` now:
+Fixed azimuth and elevation on an Earth satellite use the local ENU axes of the WGS84 ellipsoid in both access and 3D. Nadir at −90° follows the ellipsoid normal. The spherical radial direction can differ. Tracking uses the simultaneous line of sight. Offset mounts and spacecraft body attitude are unsupported.
 
-- keeps the USEABLE times;
-- accepts 10-field data lines with accelerations, which are stored and written back but not used for interpolation;
-- refuses covariance blocks explicitly as `unsupported`.
-
-**Drawing**
-
-- An OEM satellite has no orbit period. Its 2D ground track and 3D orbit path show its whole useable coverage within the scenario span (`render::oem_track_minutes`): evenly sampled, at least 10 s apart, at most 2,001 points, both ends included, fixed while time animates.
-- Where a sample has no state (a gap between segments, an unavailable file) the line breaks; when the coverage does not overlap the scenario span nothing is drawn and a note is shown.
-- As for other satellites, the 3D path is drawn as the state at each time minus the host position at that time plus the current host position.
-
-The interpolation is checked only against closed-form polynomials and the closed-form circular two-body orbit, not against an external oracle, so its accuracy is `unverified`.
+[Validation methods and results](superpowers/plans/2026-12-21-mission-foundations.md) include public NASA ISS products and separate ERFA and SciPy calculations. Physical orbit accuracy and agreement with STK remain `unverified`.

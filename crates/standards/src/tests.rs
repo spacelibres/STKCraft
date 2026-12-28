@@ -27,6 +27,69 @@ fn write_text(root: &Path, relative: &str, text: &str) {
 }
 
 #[test]
+fn references_utf8_offsets_keep_blank_pages_and_do_not_join_adjacent_pages() {
+    // Exercise byte ranges independently of the PDF decoder, including lowercase expansion.
+    let root = temp_dir("offsets");
+    let first = "İstanbul";
+    let last = "轨道 Hermite";
+    let content = format!("{first}\n\n{last}");
+    write_text(&root, "text.txt", &content);
+    let mut library = Library::mount(&root).unwrap();
+    let mut metadata = library.document("text.txt").unwrap().metadata.clone();
+    let digest = metadata.sha256_hex();
+    metadata.format = Format::Pdf;
+    metadata.pages = Some(3);
+    let ranges = vec![0..first.len(), first.len()..first.len(), first.len() + 2..content.len()];
+    let doc = Document::new(metadata, content, ranges);
+    assert_eq!(doc.text_at(Some(2)), Some(""));
+    assert!(doc.text_at(Some(0)).is_none() && doc.citation(Some(4)).is_none());
+    let index = crate::index::InvertedIndex::build(std::slice::from_ref(&doc)).unwrap();
+    let result = index.search(&[doc], "Hermite", 1, None).pop().unwrap();
+    assert_eq!(result.page, Some(3));
+    assert_eq!(result.snippet, last);
+    assert!(library.search_document(&digest, "轨道").is_some());
+    assert!(library.search(&"轨".repeat(MAX_QUERY_BYTES), 1).is_empty());
+    assert!(!library.declare_redistributable("nondigest"));
+    library.documents.first_mut().unwrap().metadata.license = License::NotRedistributable;
+    assert!(!library.declare_redistributable(&digest));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn references_aggregate_budget_counts_only_unique_documents() {
+    let root = temp_dir("aggregate");
+    write_text(&root, "a.txt", "CCSDS");
+    write_text(&root, "b.txt", "CCSDS");
+    write_text(&root, "c.txt", "ODM");
+    assert_eq!(scan::scan(&root, Limits::default(), 8).unwrap().documents.len(), 2);
+    assert!(matches!(scan::scan(&root, Limits::default(), 7), Err(LibraryError::LimitExceeded { what: "library text bytes", limit: 7 })));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires the pinned CCSDS 502.0-B-3 PDF via STKCRAFT_CCSDS_ODM_PDF"]
+fn references_odm_physical_pages_agree_with_independent_extraction() {
+    let root = temp_dir("odm");
+    let path = std::env::var_os("STKCRAFT_CCSDS_ODM_PDF").expect("set STKCRAFT_CCSDS_ODM_PDF");
+    fs::copy(path, root.join("odm.pdf")).unwrap();
+    let library = Library::mount(&root).unwrap();
+    let doc = library.document("odm.pdf").unwrap();
+    assert_eq!(doc.metadata.sha256_hex(), "97d1687b4a461ffdf965b9b65923820cc6aa9d1d1c4d4df77a598a53d4a49d81");
+    assert_eq!(doc.metadata.pages, Some(221));
+    // First whole-word occurrences from an independent pypdf scan, counting the cover as 1.
+    for (term, page) in [("hermite", 44), ("interpolation", 19), ("ephemeris", 8), ("lagrange", 44), ("quaternion", 69), ("covariance", 10)] {
+        let hit = library.search(term, 1).pop().unwrap();
+        assert_eq!(hit.page, Some(page), "{term}");
+        assert_eq!(hit.sha256_hex, doc.metadata.sha256_hex());
+        assert!(hit.snippet.to_lowercase().contains(term));
+        assert!(doc.text_at(hit.page).unwrap().to_lowercase().contains(term));
+        assert_eq!(doc.citation(hit.page).unwrap().page, Some(page));
+    }
+    assert!(doc.citation(Some(222)).is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn scans_supported_formats_and_extracts_metadata() {
     let root = temp_dir("scan");
     write_text(&root, "notes.txt", "hello");
@@ -120,9 +183,10 @@ fn rejects_path_escape_and_unknown_paths() {
     assert!(library.citation("docs/a.txt", None).is_some());
     assert!(library.citation("../b.txt", None).is_none());
 
-    let citation = library.citation("docs/a.txt", Some(7)).unwrap();
+    assert!(library.citation("docs/a.txt", Some(7)).is_none());
+    let citation = library.citation("docs/a.txt", None).unwrap();
     assert_eq!(citation.relative_path, "docs/a.txt");
-    assert_eq!(citation.page, Some(7));
+    assert_eq!(citation.page, None);
     assert_eq!(citation.sha256_hex.len(), 64);
     assert!(!citation.license.is_redistributable());
 
@@ -305,8 +369,10 @@ fn extracts_pdf_text_metadata_and_search() {
     let hits = library.search("Orbit", 10);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].relative_path, "standard.pdf");
-    let citation = library.citation("standard.pdf", Some(2)).unwrap();
-    assert_eq!(citation.page, Some(2));
+    assert!(library.citation("standard.pdf", Some(0)).is_none());
+    assert!(library.citation("standard.pdf", Some(2)).is_none());
+    let citation = library.citation("standard.pdf", Some(1)).unwrap();
+    assert_eq!(citation.page, Some(1));
     assert_eq!(citation.sha256_hex.len(), 64);
 
     let _ = fs::remove_dir_all(&root);

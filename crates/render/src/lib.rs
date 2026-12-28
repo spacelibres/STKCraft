@@ -2,13 +2,16 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod png_output;
 mod textures;
 #[cfg(not(target_arch = "wasm32"))]
 pub use textures::load_kernel_catalog;
-pub use textures::{TextureError as ResourceError, load_interface_image, load_language_catalog};
+pub use textures::{TextureError as ResourceError, load_interface_image, load_interface_svg, load_language_catalog};
 pub mod orbit2d;
+pub mod timeline;
 mod trajectory_host_rule;
 pub mod universe;
+pub mod workspace;
 pub use trajectory_host_rule::{TrajectoryView, trajectory_hosts};
 
 use std::collections::HashMap;
@@ -318,7 +321,36 @@ pub const MIN_OEM_TRACK_STEP_SECONDS: f64 = 10.0;
 /// DEBUG contract `render::oem_track_minutes`: coverage and scenario span (TAI seconds) in; sample
 /// count and first and last minute out, or the error class. Names and paths are never recorded.
 pub fn oem_track_minutes(scenario: &Scenario, source: &stkcraft_scenario::OemSource) -> Result<Vec<f64>, &'static str> {
-    let result = oem_track_minutes_untraced(scenario, source);
+    let result = (|| {
+        let (start, stop) = source.coverage().map_err(|_| "invalid_coverage")?;
+        if start > stop || (start == stop && (source.segments != 1 || source.missing_interpolation.is_some())) {
+            return Err("invalid_coverage");
+        }
+        let from = start.max(scenario.start);
+        let to = stop.min(scenario.stop);
+        if from > to {
+            return Err("no_overlap");
+        }
+        let first = from.duration_since(scenario.epoch).map_err(|_| "time_range")?.seconds_f64() / 60.0;
+        let last = to.duration_since(scenario.epoch).map_err(|_| "time_range")?.seconds_f64() / 60.0;
+        let span_seconds = to.duration_since(from).map_err(|_| "time_range")?.seconds_f64();
+        if !(first.is_finite() && last.is_finite() && span_seconds.is_finite()) {
+            return Err("time_range");
+        }
+        if span_seconds <= 0.0 {
+            return Ok(vec![first]);
+        }
+        let most = (MAX_OEM_TRACK_SAMPLES - 1) as f64;
+        let step = (span_seconds / most).max(MIN_OEM_TRACK_STEP_SECONDS);
+        // Finite and clamped to [1, 2000], so the conversion cannot truncate or overflow.
+        let intervals = (span_seconds / step).floor().clamp(1.0, most) as usize;
+        let mut times = Vec::with_capacity(intervals + 1);
+        for index in 0..intervals {
+            times.push(first + (last - first) * index as f64 / intervals as f64);
+        }
+        times.push(last);
+        Ok(times)
+    })();
     stkcraft_trace::function_result("render::oem_track_minutes", || {
         let times = result.as_ref().ok();
         stkcraft_trace::json!({
@@ -331,37 +363,6 @@ pub fn oem_track_minutes(scenario: &Scenario, source: &stkcraft_scenario::OemSou
         })
     });
     result
-}
-
-fn oem_track_minutes_untraced(scenario: &Scenario, source: &stkcraft_scenario::OemSource) -> Result<Vec<f64>, &'static str> {
-    let (start, stop) = source.coverage().map_err(|_| "invalid_coverage")?;
-    if start >= stop {
-        return Err("invalid_coverage");
-    }
-    let from = start.max(scenario.start);
-    let to = stop.min(scenario.stop);
-    if from > to {
-        return Err("no_overlap");
-    }
-    let first = from.duration_since(scenario.epoch).map_err(|_| "time_range")?.seconds_f64() / 60.0;
-    let last = to.duration_since(scenario.epoch).map_err(|_| "time_range")?.seconds_f64() / 60.0;
-    let span_seconds = to.duration_since(from).map_err(|_| "time_range")?.seconds_f64();
-    if !(first.is_finite() && last.is_finite() && span_seconds.is_finite()) {
-        return Err("time_range");
-    }
-    if span_seconds <= 0.0 {
-        return Ok(vec![first]);
-    }
-    let most = (MAX_OEM_TRACK_SAMPLES - 1) as f64;
-    let step = (span_seconds / most).max(MIN_OEM_TRACK_STEP_SECONDS);
-    // Finite and clamped to [1, 2000], so the conversion cannot truncate or overflow.
-    let intervals = (span_seconds / step).floor().clamp(1.0, most) as usize;
-    let mut times = Vec::with_capacity(intervals + 1);
-    for index in 0..intervals {
-        times.push(first + (last - first) * index as f64 / intervals as f64);
-    }
-    times.push(last);
-    Ok(times)
 }
 
 /// Push one run of map points as lines, split where the track wraps across the map edge.
@@ -379,6 +380,37 @@ fn push_track_lines(scene: &mut Scene, run: &[(f32, f32)], color: [u8; 3], width
     }
     if part.len() > 1 {
         scene.lines.push(Line { points: part, color, width });
+    }
+}
+
+/// Current screen position of a verified, visible map object.
+#[derive(Clone, Copy, Debug)]
+pub struct MapAnchor {
+    pub object_id: u32,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Scene {
+    /// Nearest visible object in logical pixels. Co-located mounts and
+    /// sensors cannot be distinguished here. Use the tree for those.
+    pub fn pick_map_object(&self, x: f32, y: f32) -> Option<u32> {
+        let mut best = 9.0;
+        let mut id = None;
+        for a in &self.map_anchors {
+            let distance = (a.x - x).hypot(a.y - y);
+            if distance < best {
+                best = distance;
+                id = Some(a.object_id);
+            } else if distance == best {
+                id = None;
+            }
+        }
+        stkcraft_trace::function_result(
+            "render::Scene::pick_map_object",
+            || stkcraft_trace::json!({"input":{"x_pt":x,"y_pt":y,"anchors":self.map_anchors.len()},"output":{"object_id":id}}),
+        );
+        id
     }
 }
 
@@ -448,6 +480,9 @@ impl SceneNotice {
 
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
+    /// Mission markers only. A label may have moved, and a decorative point
+    /// or trajectory sample is never a current object position.
+    pub map_anchors: Vec<MapAnchor>,
     pub lines: Vec<Line>,
     pub points: Vec<Point>,
     pub labels: Vec<Label>,
@@ -465,6 +500,12 @@ pub struct Scene {
     /// EOP policy class of the scenario a map was built from (`Scenario::eop_source`), copied from the
     /// world by the 2D orbit view; empty for a scene built without a scenario, which is never labelled.
     pub eop_source: &'static str,
+    /// Earth rotation at the displayed instant. Independent charts have none.
+    pub orientation: Option<stkcraft_scenario::OrientationAt>,
+    /// Never export a partial Earth map after a failed rotation lookup.
+    pub orientation_unavailable: bool,
+    /// Missing current states. Gaps in a sampled trajectory are tracked separately.
+    pub unresolved_objects: usize,
 }
 
 /// Source class of the Sun a 2D map draws its terminator from, decided from the same engine scene
@@ -487,6 +528,8 @@ fn map_sun_source(options: &SceneOptions) -> &'static str {
 #[derive(Clone, Debug)]
 pub struct SceneOptions {
     pub selected: Option<String>,
+    /// Visibility only. Resolve each visible object against the original mission instance.
+    pub hidden_objects: std::collections::HashSet<String>,
     pub label_avoidance: bool,
     /// Requested host for a 2D map; absent means the Earth map.
     pub map_body: Option<String>,
@@ -514,8 +557,13 @@ impl Default for SceneOptions {
 
 impl SceneOptions {
     pub fn new() -> Self {
+        stkcraft_trace::function_result(
+            "render::SceneOptions::new",
+            || stkcraft_trace::json!({"input":{},"output":{"label_avoidance":true,"hidden":0}}),
+        );
         Self {
             selected: None,
+            hidden_objects: std::collections::HashSet::new(),
             label_avoidance: true,
             map_body: None,
             body_positions: HashMap::new(),
@@ -626,171 +674,22 @@ impl DisplayFrame {
     }
 }
 
-/// Central body requested by the UI.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CentralBody {
-    #[default]
-    Earth,
-    Sun,
-    Moon,
-    Mercury,
-    Venus,
-    Mars,
-    Jupiter,
-    Saturn,
-    Uranus,
-    Neptune,
-    Pluto,
-    Phobos,
-    Deimos,
-    Io,
-    Europa,
-    Ganymede,
-    Callisto,
-    Mimas,
-    Enceladus,
-    Tethys,
-    Dione,
-    Rhea,
-    Titan,
-    Hyperion,
-    Iapetus,
-    Miranda,
-    Ariel,
-    Umbriel,
-    Titania,
-    Oberon,
-    Triton,
-    Charon,
+stkcraft_ephem::declare_central_body! {
+    /// Central body requested by the UI.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 }
 
 impl CentralBody {
-    pub const ALL: [Self; 32] = [
-        Self::Earth,
-        Self::Sun,
-        Self::Moon,
-        Self::Mercury,
-        Self::Venus,
-        Self::Mars,
-        Self::Jupiter,
-        Self::Saturn,
-        Self::Uranus,
-        Self::Neptune,
-        Self::Pluto,
-        Self::Phobos,
-        Self::Deimos,
-        Self::Io,
-        Self::Europa,
-        Self::Ganymede,
-        Self::Callisto,
-        Self::Mimas,
-        Self::Enceladus,
-        Self::Tethys,
-        Self::Dione,
-        Self::Rhea,
-        Self::Titan,
-        Self::Hyperion,
-        Self::Iapetus,
-        Self::Miranda,
-        Self::Ariel,
-        Self::Umbriel,
-        Self::Titania,
-        Self::Oberon,
-        Self::Triton,
-        Self::Charon,
-    ];
-
-    /// Display name of the typed body (`BodyId::name`). A const mapping: its callers trace it.
     pub const fn as_str(self) -> &'static str {
         self.typed_body().name()
     }
 
-    /// Lowercase catalogue id of the typed body, resolved by NAIF id in the ephemeris catalogue.
-    /// Every variant has a catalogue row (tested); a missing row gives "", which no catalogue
-    /// lookup accepts. A pure identity mapping used every frame: its callers trace it.
-    pub fn engine_code(self) -> &'static str {
-        catalog_id_for_naif(self.typed_body().naif_id()).unwrap_or("")
+    pub const fn engine_code(self) -> &'static str {
+        self.typed_body().catalog_id()
     }
 
-    pub fn body_id(self) -> &'static str {
+    pub const fn body_id(self) -> &'static str {
         self.engine_code()
-    }
-
-    /// Typed body for this variant; the 32 variants mirror `BodyId::ALL` one to one.
-    /// A const mapping: its callers trace it.
-    pub const fn typed_body(self) -> BodyId {
-        match self {
-            Self::Earth => BodyId::Earth,
-            Self::Sun => BodyId::Sun,
-            Self::Moon => BodyId::Moon,
-            Self::Mercury => BodyId::Mercury,
-            Self::Venus => BodyId::Venus,
-            Self::Mars => BodyId::Mars,
-            Self::Jupiter => BodyId::Jupiter,
-            Self::Saturn => BodyId::Saturn,
-            Self::Uranus => BodyId::Uranus,
-            Self::Neptune => BodyId::Neptune,
-            Self::Pluto => BodyId::Pluto,
-            Self::Phobos => BodyId::Phobos,
-            Self::Deimos => BodyId::Deimos,
-            Self::Io => BodyId::Io,
-            Self::Europa => BodyId::Europa,
-            Self::Ganymede => BodyId::Ganymede,
-            Self::Callisto => BodyId::Callisto,
-            Self::Mimas => BodyId::Mimas,
-            Self::Enceladus => BodyId::Enceladus,
-            Self::Tethys => BodyId::Tethys,
-            Self::Dione => BodyId::Dione,
-            Self::Rhea => BodyId::Rhea,
-            Self::Titan => BodyId::Titan,
-            Self::Hyperion => BodyId::Hyperion,
-            Self::Iapetus => BodyId::Iapetus,
-            Self::Miranda => BodyId::Miranda,
-            Self::Ariel => BodyId::Ariel,
-            Self::Umbriel => BodyId::Umbriel,
-            Self::Titania => BodyId::Titania,
-            Self::Oberon => BodyId::Oberon,
-            Self::Triton => BodyId::Triton,
-            Self::Charon => BodyId::Charon,
-        }
-    }
-
-    /// Variant for a typed body. Total: every `BodyId` has a variant. A const mapping: its callers trace it.
-    pub const fn from_body_id(body: BodyId) -> Self {
-        match body {
-            BodyId::Earth => Self::Earth,
-            BodyId::Sun => Self::Sun,
-            BodyId::Moon => Self::Moon,
-            BodyId::Mercury => Self::Mercury,
-            BodyId::Venus => Self::Venus,
-            BodyId::Mars => Self::Mars,
-            BodyId::Jupiter => Self::Jupiter,
-            BodyId::Saturn => Self::Saturn,
-            BodyId::Uranus => Self::Uranus,
-            BodyId::Neptune => Self::Neptune,
-            BodyId::Pluto => Self::Pluto,
-            BodyId::Phobos => Self::Phobos,
-            BodyId::Deimos => Self::Deimos,
-            BodyId::Io => Self::Io,
-            BodyId::Europa => Self::Europa,
-            BodyId::Ganymede => Self::Ganymede,
-            BodyId::Callisto => Self::Callisto,
-            BodyId::Mimas => Self::Mimas,
-            BodyId::Enceladus => Self::Enceladus,
-            BodyId::Tethys => Self::Tethys,
-            BodyId::Dione => Self::Dione,
-            BodyId::Rhea => Self::Rhea,
-            BodyId::Titan => Self::Titan,
-            BodyId::Hyperion => Self::Hyperion,
-            BodyId::Iapetus => Self::Iapetus,
-            BodyId::Miranda => Self::Miranda,
-            BodyId::Ariel => Self::Ariel,
-            BodyId::Umbriel => Self::Umbriel,
-            BodyId::Titania => Self::Titania,
-            BodyId::Oberon => Self::Oberon,
-            BodyId::Triton => Self::Triton,
-            BodyId::Charon => Self::Charon,
-        }
     }
 
     /// Variant for the engine's display central body, through its typed body.
@@ -803,23 +702,13 @@ impl CentralBody {
     /// DEBUG contract `render::CentralBody::from_id`: the resolved NAIF id or null; the input text
     /// is never recorded.
     pub fn from_id(id: &str) -> Option<Self> {
-        let result = Self::from_id_untraced(id);
+        let result = Self::ALL.into_iter().find(|body| body.engine_code() == id);
         stkcraft_trace::function_result(
             "render::CentralBody::from_id",
-            || stkcraft_trace::json!({"output": {"naif_id": result.map(|body| body.typed_body().naif_id())}}),
+            || stkcraft_trace::json!({"input":{"id_bytes":id.len()},"output":{"naif_id":result.map(|body|body.typed_body().naif_id())},"error":result.is_none()}),
         );
         result
     }
-
-    fn from_id_untraced(id: &str) -> Option<Self> {
-        let spec = BodyCatalog::get(id)?;
-        BodyId::ALL.into_iter().find(|body| body.naif_id() == spec.naif_id).map(Self::from_body_id)
-    }
-}
-
-/// Catalogue id for a NAIF id: an untraced scan of the ephemeris catalogue for per-frame getters.
-fn catalog_id_for_naif(naif_id: i32) -> Option<&'static str> {
-    BODIES.iter().find(|spec| spec.naif_id == naif_id).map(|spec| spec.id)
 }
 
 fn engine_frame(frame: DisplayFrame) -> stkcraft_frames::Frame {
@@ -833,10 +722,6 @@ fn engine_frame(frame: DisplayFrame) -> stkcraft_frames::Frame {
         DisplayFrame::Mod => stkcraft_frames::Frame::Mod,
         DisplayFrame::Teme => stkcraft_frames::Frame::Teme,
     }
-}
-
-fn scenario_eop(scenario: &Scenario) -> stkcraft_frames::Eop {
-    scenario.eop.clone().unwrap_or_default()
 }
 
 /// Access windows to draw as a link between two objects (UI overlay).
@@ -867,23 +752,6 @@ fn time_at(scenario: &Scenario, minutes: f64) -> Result<stkcraft_time::Epoch, st
     result
 }
 
-fn enu_basis(lat_deg: f64, lon_deg: f64) -> (Vec3, Vec3, Vec3) {
-    let lat = lat_deg.to_radians();
-    let lon = lon_deg.to_radians();
-    let east = Vec3::new(-lon.sin(), lon.cos(), 0.0);
-    let north = Vec3::new(-lat.sin() * lon.cos(), -lat.sin() * lon.sin(), lat.cos());
-    let up = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
-    (east, north, up)
-}
-
-fn sensor_direction(lat_deg: f64, lon_deg: f64, az_deg: f64, el_deg: f64) -> Vec3 {
-    let az = az_deg.to_radians();
-    let el = el_deg.to_radians();
-    let (east, north, up) = enu_basis(lat_deg, lon_deg);
-    let direction = east * (az.sin() * el.cos()) + north * (az.cos() * el.cos()) + up * el.sin();
-    direction.normalized().unwrap_or(up)
-}
-
 fn perpendicular_basis(direction: Vec3) -> (Vec3, Vec3) {
     let reference = if direction.z.abs() < 0.9 { Vec3::new(0.0, 0.0, 1.0) } else { Vec3::new(1.0, 0.0, 0.0) };
     let Some(u) = direction.cross(reference).normalized() else {
@@ -893,88 +761,155 @@ fn perpendicular_basis(direction: Vec3) -> (Vec3, Vec3) {
     (u, v)
 }
 
-fn sensor_fov_2d(
+fn ground_objects_2d(
     scene: &mut Scene,
-    sensor: &stkcraft_scenario::Sensor,
+    scenario: &Scenario,
     minutes: f64,
     width: u32,
     height: u32,
     resolver: &stkcraft_scenario::StateResolver<'_>,
+    options: &SceneOptions,
 ) {
-    let origin = match map_object_position(&sensor.name, minutes, width, height, resolver) {
-        Ok(value) => value,
-        Err(error) => {
-            scene.notes.push(format!("{}: {error}", sensor.name));
-            return;
-        }
-    };
-    scene.points.push(Point { x: origin.0, y: origin.1, radius: 2.5, color: sensor.color });
-    scene.labels.push(Label { x: origin.0, y: origin.1, text: sensor.name.clone(), color: sensor.color });
-    scene.notes.push(format!("{}: ground footprint unavailable", sensor.name));
-}
-
-fn ground_objects_2d(scene: &mut Scene, scenario: &Scenario, minutes: f64, width: u32, height: u32, resolver: &stkcraft_scenario::StateResolver<'_>) {
-    for facility in &scenario.facilities {
-        match map_object_position(&facility.name, minutes, width, height, resolver) {
+    use stkcraft_scenario::ObjectRef;
+    let mut drawn = 0_usize;
+    let mut unavailable = 0_usize;
+    for object in scenario
+        .facilities
+        .iter()
+        .map(ObjectRef::Facility)
+        .chain(scenario.targets.iter().map(ObjectRef::Target))
+        .chain(scenario.sensors.iter().map(ObjectRef::Sensor))
+        .filter(|o| !options.hidden_objects.contains(o.name()))
+    {
+        let name = object.name();
+        let radius = match object {
+            ObjectRef::Facility(_) => 4.0,
+            ObjectRef::Target(_) => 3.5,
+            ObjectRef::Sensor(_) => 2.5,
+            ObjectRef::Satellite(_) => continue,
+        };
+        match map_object_position(scenario, name, minutes, width, height, resolver) {
             Ok((x, y)) => {
-                scene.points.push(Point { x, y, radius: 4.0, color: facility.color });
-                scene.labels.push(Label { x, y, text: facility.name.clone(), color: facility.color });
+                scene.map_anchors.push(MapAnchor { object_id: object.id(), x, y });
+                scene.points.push(Point { x, y, radius, color: object.color() });
+                scene.labels.push(Label { x, y, text: name.to_owned(), color: object.color() });
+                if matches!(object, ObjectRef::Sensor(_)) {
+                    scene.notes.push(format!("{name}: ground footprint unavailable"));
+                }
+                drawn += 1;
             }
-            Err(error) => scene.notes.push(format!("{}: {error}", facility.name)),
+            Err(error) => {
+                scene.notes.push(format!("{name}: Earth map: {error}"));
+                unavailable += 1;
+            }
         }
     }
-    for target in &scenario.targets {
-        match map_object_position(&target.name, minutes, width, height, resolver) {
-            Ok((x, y)) => {
-                scene.points.push(Point { x, y, radius: 3.5, color: target.color });
-                scene.labels.push(Label { x, y, text: target.name.clone(), color: target.color });
-            }
-            Err(error) => scene.notes.push(format!("{}: {error}", target.name)),
-        }
-    }
-    for sensor in &scenario.sensors {
-        sensor_fov_2d(scene, sensor, minutes, width, height, resolver);
-    }
+    scene.unresolved_objects = scene.unresolved_objects.saturating_add(unavailable);
+    stkcraft_trace::function_result("render::ground_objects_2d", || {
+        stkcraft_trace::json!({"input":{"minutes":minutes,"time_scale":"TAI","frame":"ecef","width_px":width,"height_px":height,
+            "facilities":scenario.facilities.len(),"targets":scenario.targets.len(),"sensors":scenario.sensors.len()},
+            "output":{"drawn":drawn,"unavailable":unavailable,"pickable":scene.map_anchors.len()}})
+    });
 }
 
-/// Screen position of any object in the 2D map view.
-fn map_geodetic(name: &str, minutes: f64, resolver: &stkcraft_scenario::StateResolver<'_>) -> Result<(f64, f64), stkcraft_scenario::ScenarioError> {
-    let state = stkcraft_scenario::resolve_checked(resolver, name, stkcraft_frames::Frame::Ecef, minutes)?;
-    if state.parent_body != BodyId::Earth {
-        return Err(stkcraft_scenario::ScenarioError::InvalidValue(format!("{name}: Earth map requires an Earth host")));
-    }
-    let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
-    if !lat.is_finite() || !lon.is_finite() {
-        return Err(stkcraft_scenario::ScenarioError::InvalidValue(format!("{name}: invalid map coordinates")));
-    }
-    Ok((lat, lon))
-}
-
+/// The Earth map accepts geocentric ECEF states of this scenario at the exact requested TAI epoch.
 pub fn map_object_position(
+    scenario: &Scenario,
     name: &str,
     minutes: f64,
     width: u32,
     height: u32,
     resolver: &stkcraft_scenario::StateResolver<'_>,
 ) -> Result<(f32, f32), stkcraft_scenario::ScenarioError> {
-    let (lat, lon) = map_geodetic(name, minutes, resolver)?;
-    Ok(map_position(lat, lon, width, height))
+    let result = map_sample(scenario, name, minutes, width, height, resolver).map(|(position, _)| position);
+    stkcraft_trace::function_result("render::map_object_position", || {
+        stkcraft_trace::json!({"input":{"object_id":scenario.object(name).map(|o|o.id()),"minutes":minutes,"time_scale":"TAI",
+            "frame":"ecef","width_px":width,"height_px":height},"output":{"projected":result.is_ok()},"error":result.is_err()})
+    });
+    result
 }
 
-fn add_access_2d(scene: &mut Scene, minutes: f64, access: &AccessOverlay, width: u32, height: u32, resolver: &stkcraft_scenario::StateResolver<'_>) {
-    if !access.active_at(minutes) {
-        return;
+/// Preserve the segment actually used by the resolver. Two consecutive
+/// successful queries alone cannot prove there is data between them.
+type MapSample = ((f32, f32), Option<stkcraft_scenario::OemSample>);
+
+fn map_sample(
+    scenario: &Scenario,
+    name: &str,
+    minutes: f64,
+    width: u32,
+    height: u32,
+    resolver: &stkcraft_scenario::StateResolver<'_>,
+) -> Result<MapSample, stkcraft_scenario::ScenarioError> {
+    let frame = stkcraft_frames::Frame::Ecef;
+    let result = stkcraft_scenario::resolve_for_body(scenario, resolver, name, frame, minutes, BodyId::Earth).and_then(|state| {
+        let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(state.position);
+        if !lat.is_finite() || !lon.is_finite() {
+            return Err(stkcraft_scenario::ScenarioError::InvalidValue(format!("{name}: invalid map coordinates")));
+        }
+        Ok((map_position(lat, lon, width, height), state.identity.oem_sample))
+    });
+    stkcraft_trace::function_result("render::map_sample", || {
+        stkcraft_trace::json!({"input":{"object_id":scenario.object(name).map(|o|o.id()),"minutes":minutes,"time_scale":"TAI",
+            "frame":frame.as_str(),"host_naif_id":BodyId::Earth.naif_id(),"width_px":width,"height_px":height},
+            "output":{"projected":result.is_ok(),"oem_sample":result.as_ref().ok().and_then(|(_,s)|*s)},"error":result.is_err()})
+    });
+    result
+}
+
+/// Current OEM segments may contain only discrete samples. Never draw
+/// through a segment boundary, including gaps shorter than one render step.
+fn push_oem_sample<T>(
+    runs: &mut Vec<Vec<T>>,
+    run: &mut Vec<T>,
+    previous: &mut Option<usize>,
+    point: T,
+    sample: Option<stkcraft_scenario::OemSample>,
+) {
+    let next = sample.filter(|s| s.model.is_some()).map(|s| s.segment_index);
+    let split = next != *previous && !run.is_empty();
+    if split {
+        runs.push(std::mem::take(run));
     }
-    let from = map_object_position(&access.from, minutes, width, height, resolver);
-    let to = map_object_position(&access.to, minutes, width, height, resolver);
-    let (Ok((fx, fy)), Ok((tx, ty))) = (from, to) else {
-        scene.notes.push("access endpoints unavailable on Earth map".into());
-        return;
-    };
-    scene.lines.push(Line { points: vec![(fx, fy), (tx, ty)], color: access.color, width: 2.0 });
-    scene.points.push(Point { x: fx, y: fy, radius: 3.5, color: access.color });
-    scene.points.push(Point { x: tx, y: ty, radius: 3.5, color: access.color });
-    scene.labels.push(Label { x: 0.5 * (fx + tx) + 6.0, y: 0.5 * (fy + ty) - 6.0, text: "ACCESS".to_string(), color: access.color });
+    if next.is_some() {
+        run.push(point);
+    }
+    *previous = next;
+    stkcraft_trace::function_result("render::push_oem_sample", || {
+        stkcraft_trace::json!({
+            "input":{"sample":sample},"output":{"split":split,"connected":next.is_some(),"run_length":run.len()}
+        })
+    });
+}
+
+fn add_access_2d(
+    scene: &mut Scene,
+    scenario: &Scenario,
+    minutes: f64,
+    access: &AccessOverlay,
+    width: u32,
+    height: u32,
+    resolver: &stkcraft_scenario::StateResolver<'_>,
+) {
+    let active = access.active_at(minutes);
+    let mut drawn = false;
+    if active {
+        let from = map_object_position(scenario, &access.from, minutes, width, height, resolver);
+        let to = map_object_position(scenario, &access.to, minutes, width, height, resolver);
+        if let (Ok((fx, fy)), Ok((tx, ty))) = (from, to) {
+            scene.lines.push(Line { points: vec![(fx, fy), (tx, ty)], color: access.color, width: 2.0 });
+            scene.points.push(Point { x: fx, y: fy, radius: 3.5, color: access.color });
+            scene.points.push(Point { x: tx, y: ty, radius: 3.5, color: access.color });
+            scene.labels.push(Label { x: 0.5 * (fx + tx) + 6.0, y: 0.5 * (fy + ty) - 6.0, text: "ACCESS".to_string(), color: access.color });
+            drawn = true;
+        } else {
+            scene.notes.push("access endpoints unavailable on Earth map".into());
+        }
+    }
+    stkcraft_trace::function_result("render::add_access_2d", || {
+        stkcraft_trace::json!({"input":{"minutes":minutes,"time_scale":"TAI","frame":"ecef","active":active,"width_px":width,"height_px":height},
+            "output":{"drawn":drawn},"error":active && !drawn})
+    });
 }
 
 /// Build the 2D map plus an access link when the current time is inside an access window.
@@ -989,10 +924,14 @@ pub fn build_map_with_access(
 ) -> Scene {
     let mut scene = build_map(scenario, minutes, width, height, resolver, hosts);
     if let Some(access) = access {
-        add_access_2d(&mut scene, minutes, access, width, height, resolver);
-        add_access_timeline(&mut scene, access, minutes, width, height);
+        add_access_2d(&mut scene, scenario, minutes, access, width, height, resolver);
+        add_access_timeline(&mut scene, scenario, access, minutes, width, height);
         layout_labels(&mut scene, width, height, None);
     }
+    stkcraft_trace::function_result("render::build_map_with_access", || {
+        stkcraft_trace::json!({"input":{"minutes":minutes,"time_scale":"TAI","frame":"ecef","width_px":width,"height_px":height,
+            "overlay":access.is_some()},"output":{"lines":scene.lines.len(),"notes":scene.notes.len()}})
+    });
     scene
 }
 
@@ -1006,7 +945,7 @@ fn rects_overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
 }
 
-/// Greedy label layout: selected object first, then adjacent slots. Labels are never dropped.
+/// Greedy label layout, selected object first. Unplaceable labels are moved off canvas.
 pub fn layout_labels(scene: &mut Scene, width: u32, height: u32, selected: Option<&str>) {
     layout_labels_with_context(scene, width, height, selected, None);
 }
@@ -1026,6 +965,19 @@ fn label_priority(label: &Label, selected: Option<&str>) -> u8 {
 /// Group labels that share the same anchor, lay each group out vertically with leader lines,
 /// then place groups greedily with collision checks. Avoids the Earth centre when supplied.
 pub fn layout_labels_with_context(scene: &mut Scene, width: u32, height: u32, selected: Option<&str>, avoid: Option<(f32, f32, f32)>) {
+    let placed = layout_label_groups(scene, width, height, selected, avoid);
+    scene.labels.sort_by_key(|label| label_priority(label, selected));
+    stkcraft_trace::function_result("render::layout_labels_with_context", || {
+        stkcraft_trace::json!({
+            "input":{"width_px":width,"height_px":height,"selected":selected.is_some(),"labels":scene.labels.len(),"avoid":avoid.is_some()},
+            "output":{"placed":placed},"error":placed<scene.labels.len()
+        })
+    });
+}
+
+/// Keep the input order for the 3D frame, where different anchors may have
+/// the same display name. Only the public map layout sorts the output.
+fn layout_label_groups(scene: &mut Scene, width: u32, height: u32, selected: Option<&str>, avoid: Option<(f32, f32, f32)>) -> usize {
     let mut groups: Vec<(f32, f32, Vec<usize>)> = Vec::new();
     for (index, label) in scene.labels.iter().enumerate() {
         if label.x <= -9_000.0 || label.y <= -9_000.0 {
@@ -1037,14 +989,31 @@ pub fn layout_labels_with_context(scene: &mut Scene, width: u32, height: u32, se
             groups.push((label.x, label.y, vec![index]));
         }
     }
-    groups.sort_by_key(|(_, _, indices)| indices.iter().map(|index| label_priority(&scene.labels[*index], selected)).min().unwrap_or(1));
+    groups.sort_by_key(|(_, _, indices)| {
+        indices.iter().filter_map(|index| scene.labels.get(*index)).map(|l| label_priority(l, selected)).min().unwrap_or(1)
+    });
     let mut placed: Vec<(f32, f32, f32, f32)> = Vec::new();
-    for (anchor_x, anchor_y, indices) in groups {
+    // Reserve the same top and bottom margins as the original single-label
+    // layout. Move a stack as one unit: clamping individual baselines put
+    // every member on the same row at the viewport edge.
+    let capacity = height.checked_sub(26).map_or(0, |h| (h / 20 + 1) as usize);
+    for (anchor_x, anchor_y, mut indices) in groups {
+        if indices.len() > capacity {
+            indices.sort_by_key(|i| scene.labels.get(*i).map(|l| label_priority(l, selected)));
+            for i in indices.drain(capacity..) {
+                if let Some(label) = scene.labels.get_mut(i) {
+                    label.x = -10_000.;
+                    label.y = -10_000.;
+                }
+            }
+            if indices.is_empty() {
+                continue;
+            }
+        }
         let width_px = indices
             .iter()
-            .map(|index| {
-                scene.labels[*index].text.chars().take(64).map(|character| if character.is_ascii() { 12.0 } else { 18.0 }).sum::<f32>() + 10.0
-            })
+            .filter_map(|index| scene.labels.get(*index))
+            .map(|label| label.text.chars().take(64).map(|character| if character.is_ascii() { 12.0 } else { 18.0 }).sum::<f32>() + 10.0)
             .fold(0.0_f32, f32::max);
         let count = indices.len() as f32;
         let start_y = anchor_y - (count - 1.0) * 10.0;
@@ -1060,13 +1029,17 @@ pub fn layout_labels_with_context(scene: &mut Scene, width: u32, height: u32, se
         }
         let mut chosen: Option<Vec<LaidOutLabel>> = None;
         for (base_x, base_y, group_width, _) in candidates {
+            let top = base_y.clamp(22., (height as f32 - 4. - (count - 1.) * 20.).max(22.));
             let mut boxes = Vec::with_capacity(indices.len());
             let mut fits = true;
             for (offset, index) in indices.iter().enumerate() {
-                let label = &scene.labels[*index];
+                let Some(label) = scene.labels.get(*index) else {
+                    fits = false;
+                    break;
+                };
                 let label_width = label.text.chars().take(64).map(|character| if character.is_ascii() { 12.0 } else { 18.0 }).sum::<f32>() + 10.0;
                 let x = base_x.clamp(4.0, (width as f32 - group_width - 4.0).max(4.0));
-                let y = (base_y + offset as f32 * 20.0).clamp(22.0, (height as f32 - 4.0).max(22.0));
+                let y = top + offset as f32 * 20.;
                 let rect = (x, y - 15.0, label_width, 18.0);
                 if let Some((cx, cy, radius)) = avoid {
                     let center_x = rect.0 + rect.2 * 0.5;
@@ -1089,7 +1062,9 @@ pub fn layout_labels_with_context(scene: &mut Scene, width: u32, height: u32, se
         }
         if let Some(boxes) = chosen {
             for (index, (x, y, rect)) in indices.iter().zip(boxes) {
-                let label = &mut scene.labels[*index];
+                let Some(label) = scene.labels.get_mut(*index) else {
+                    continue;
+                };
                 let anchor = (label.x, label.y);
                 label.x = x;
                 label.y = y;
@@ -1102,12 +1077,20 @@ pub fn layout_labels_with_context(scene: &mut Scene, width: u32, height: u32, se
         } else {
             // Low-priority labels that cannot fit are moved off-canvas rather than overlapping.
             for index in indices {
-                scene.labels[index].x = -10_000.0;
-                scene.labels[index].y = -10_000.0;
+                if let Some(label) = scene.labels.get_mut(index) {
+                    label.x = -10_000.;
+                    label.y = -10_000.;
+                }
             }
         }
     }
-    scene.labels.sort_by_key(|label| label_priority(label, selected));
+    stkcraft_trace::function_result("render::layout_label_groups", || {
+        stkcraft_trace::json!({
+            "input":{"width_px":width,"height_px":height,"labels":scene.labels.len(),"selected":selected.is_some(),"avoid":avoid.is_some()},
+            "output":{"stack_capacity":capacity,"placed":placed.len()},"error":placed.len()<scene.labels.len()
+        })
+    });
+    placed.len()
 }
 
 const CITIES: &[(&str, f64, f64)] = &[
@@ -1131,26 +1114,28 @@ fn add_cities_2d(scene: &mut Scene, width: u32, height: u32) {
     }
 }
 
-fn add_access_timeline(scene: &mut Scene, access: &AccessOverlay, minutes: f64, width: u32, height: u32) {
-    if access.windows.is_empty() {
-        return;
-    }
-    let start = access.windows.iter().map(|(start, _)| *start).fold(f64::INFINITY, f64::min);
-    let stop = access.windows.iter().map(|(_, stop)| *stop).fold(f64::NEG_INFINITY, f64::max);
-    if !start.is_finite() || !stop.is_finite() || stop <= start {
-        return;
-    }
+fn add_access_timeline(scene: &mut Scene, scenario: &Scenario, access: &AccessOverlay, minutes: f64, width: u32, height: u32) {
+    let projection = timeline::Timeline::project(scenario, minutes, &access.windows);
+    let visible = projection.as_ref().filter(|axis| width > 28 && height >= 18 && !axis.bars.is_empty());
+    stkcraft_trace::function_result("render::add_access_timeline", || {
+        stkcraft_trace::json!({"input":{"minutes":minutes,"time_scale":"TAI","width_px":width,"height_px":height,"windows":access.windows.len()},
+            "output":{"drawn":visible.is_some(),"cursor":visible.and_then(|axis|axis.cursor)},"error":projection.is_none()})
+    });
+    let Some(axis) = visible else { return };
     let margin = 14.0_f32;
     let bar_y = height as f32 - 8.0;
-    let span = (width as f32 - 2.0 * margin).max(1.0);
-    scene.lines.push(Line { points: vec![(margin, bar_y), (margin + span, bar_y)], color: [40, 58, 76], width: 2.0 });
-    for (window_start, window_stop) in &access.windows {
-        let x0 = margin + ((*window_start - start) / (stop - start)).clamp(0.0, 1.0) as f32 * span;
-        let x1 = margin + ((*window_stop - start) / (stop - start)).clamp(0.0, 1.0) as f32 * span;
-        scene.lines.push(Line { points: vec![(x0, bar_y), (x1.max(x0 + 1.0), bar_y)], color: access.color, width: 5.0 });
+    let end = width as f32 - margin;
+    let x = |fraction: f64| margin + fraction as f32 * (end - margin);
+    scene.lines.push(Line { points: vec![(margin, bar_y), (end, bar_y)], color: [40, 58, 76], width: 2.0 });
+    for bar in &axis.bars {
+        let x0 = x(bar.left).min(end - 1.0);
+        let x1 = x(bar.right).max(x0 + 1.0);
+        scene.lines.push(Line { points: vec![(x0, bar_y), (x1, bar_y)], color: access.color, width: 5.0 });
     }
-    let marker_x = margin + ((minutes - start) / (stop - start)).clamp(0.0, 1.0) as f32 * span;
-    scene.lines.push(Line { points: vec![(marker_x, bar_y - 5.0), (marker_x, bar_y + 5.0)], color: [240, 245, 250], width: 1.0 });
+    if let Some(cursor) = axis.cursor {
+        let marker_x = x(cursor);
+        scene.lines.push(Line { points: vec![(marker_x, bar_y - 5.0), (marker_x, bar_y + 5.0)], color: [240, 245, 250], width: 1.0 });
+    }
     scene.labels.push(Label { x: margin, y: bar_y - 10.0, text: "ACCESS WINDOWS".to_string(), color: access.color });
 }
 
@@ -1205,10 +1190,27 @@ pub fn build_map_with_options(
     hosts: &universe::HostPositionResolver<'_>,
 ) -> Scene {
     let mut scene = Scene::default();
+    let finish = |scene: Scene, unavailable: bool| {
+        stkcraft_trace::function_result("render::build_map_with_options", || {
+            stkcraft_trace::json!({"input":{"minutes":minutes,"time_scale":"TAI","frame":"ecef","width_px":width,"height_px":height,
+                "objects":scenario.total_objects(),"hidden":options.hidden_objects.len(),"eop":scenario.eop_source()},
+                "output":{"points":scene.points.len(),"lines":scene.lines.len(),"notes":scene.notes.len(),"pickable":scene.map_anchors.len()},"error":unavailable})
+        });
+        scene
+    };
     if let Some(body) = options.map_body.as_deref().filter(|body| !body.eq_ignore_ascii_case("earth")) {
         scene.notes.push(format!("{body}: 2D map unavailable"));
-        return scene;
+        return finish(scene, true);
     }
+    let (tai, orientation) =
+        match time_at(scenario, minutes).map_err(stkcraft_scenario::ScenarioError::from).and_then(|t| scenario.orientation_at(t).map(|o| (t, o))) {
+            Ok(pair) => pair,
+            Err(error) => {
+                scene.orientation_unavailable = true;
+                scene.notes.push(format!("Earth orientation unavailable: {error}"));
+                return finish(scene, true);
+            }
+        };
     match map_background(width, height) {
         Ok(background) => scene.images.push(background),
         #[cfg(target_arch = "wasm32")]
@@ -1218,8 +1220,7 @@ pub fn build_map_with_options(
         }
         Err(error) => scene.notes.push(error.to_string()),
     }
-    scene.eop_source = scenario.eop_source();
-    let tai = time_at(scenario, minutes).ok();
+    scene.eop_source = orientation.eop_source;
     // DEBUG contract `render::map_sun`: scenario TAI epoch in; the Sun's source class, whether its
     // state resolved, whether the terminator was drawn and the EOP class (provided or the zero
     // default) out. No object names or paths are recorded.
@@ -1228,20 +1229,16 @@ pub fn build_map_with_options(
     let sun_state = hosts(BodyId::Sun, minutes);
     let sun_state_available = sun_state.is_ok();
     let sun_ecef = match sun_state {
-        Ok(position) => match tai {
-            Some(tai) => {
-                match stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &scenario_eop(scenario)) {
-                    Ok(direction) => direction.normalized(),
-                    Err(error) => {
-                        // Keep the reason instead of the generic note below.
-                        scene.notes.push(format!("Sun direction unavailable on Earth map: {error}"));
-                        sun_failure_noted = true;
-                        None
-                    }
+        Ok(position) => {
+            match stkcraft_frames::transform(stkcraft_frames::Frame::Icrf, stkcraft_frames::Frame::Ecef, position, tai, &orientation.value) {
+                Ok(direction) => direction.normalized(),
+                Err(error) => {
+                    scene.notes.push(format!("Sun direction unavailable on Earth map: {error}"));
+                    sun_failure_noted = true;
+                    None
                 }
             }
-            None => None,
-        },
+        }
         Err(error) => {
             scene.notes.push(format!("Sun state unavailable: {error}"));
             None
@@ -1253,11 +1250,12 @@ pub fn build_map_with_options(
     }
     stkcraft_trace::function_result("render::map_sun", || {
         stkcraft_trace::json!({
-            "input": {"epoch_tai": tai.and_then(|tai| tai.parts().ok()), "time_scale": "TAI"},
+            "input": {"epoch_tai": orientation.epoch_tai, "time_scale": "TAI"},
             "output": {"source": sun_source, "sun_state_available": sun_state_available, "terminator_drawn": terminator_drawn,
                 "eop": scene.eop_source},
         })
     });
+    scene.orientation = Some(orientation);
     if let Some(sun) = sun_ecef {
         let mut points: Vec<(f32, f32)> = Vec::new();
         for lon_deg in (0..=360).step_by(2) {
@@ -1299,7 +1297,7 @@ pub fn build_map_with_options(
             scene.labels.push(Label { x: 3.0, y, text: format!("{lat_deg}N"), color: [90, 120, 145] });
         }
     }
-    for sat in &scenario.satellites {
+    for sat in scenario.satellites.iter().filter(|sat| !options.hidden_objects.contains(&sat.name)) {
         let selected = options.selected.as_deref() == Some(sat.name.as_str());
         let mut points = Vec::new();
         let mut oem_runs: Vec<Vec<(f32, f32)>> = Vec::new();
@@ -1319,10 +1317,13 @@ pub fn build_map_with_options(
                 Ok(times) => {
                     let mut run = Vec::new();
                     let (mut failed, mut first_error) = (0_usize, None);
+                    let mut previous = None;
+                    let mut discrete = false;
                     for t in times {
-                        match map_object_position(&sat.name, t, width, height, resolver) {
-                            Ok(point) => {
-                                run.push(point);
+                        match map_sample(scenario, &sat.name, t, width, height, resolver) {
+                            Ok((point, sample)) => {
+                                discrete |= sample.is_none_or(|s| s.model.is_none());
+                                push_oem_sample(&mut oem_runs, &mut run, &mut previous, point, sample);
                                 points.push(point);
                             }
                             Err(error) => {
@@ -1339,6 +1340,9 @@ pub fn build_map_with_options(
                     if !run.is_empty() {
                         oem_runs.push(run);
                     }
+                    if discrete {
+                        scene.notes.push(format!("{}: OEM ground track excludes samples without interpolation", sat.name));
+                    }
                     if points.is_empty() {
                         scene.notes.push(format!("{}: OEM ground track unavailable: {}", sat.name, first_error.unwrap_or_default()));
                     } else if failed > 0 {
@@ -1351,7 +1355,7 @@ pub fn build_map_with_options(
         } else if period.is_finite() && period > 0.0 {
             for i in 0..=samples {
                 let t = minutes + period * f64::from(i) / f64::from(samples);
-                match map_object_position(&sat.name, t, width, height, resolver) {
+                match map_object_position(scenario, &sat.name, t, width, height, resolver) {
                     Ok(point) => points.push(point),
                     Err(error) => {
                         points.clear();
@@ -1384,8 +1388,9 @@ pub fn build_map_with_options(
         if let Some(last) = points.last().copied() {
             scene.points.push(Point { x: last.0, y: last.1, radius: 2.5, color: [220, 130, 130] });
         }
-        match map_object_position(&sat.name, minutes, width, height, resolver) {
+        match map_object_position(scenario, &sat.name, minutes, width, height, resolver) {
             Ok((x, y)) => {
+                scene.map_anchors.push(MapAnchor { object_id: stkcraft_scenario::ObjectRef::Satellite(sat).id(), x, y });
                 scene.points.push(Point {
                     x,
                     y,
@@ -1397,15 +1402,18 @@ pub fn build_map_with_options(
                 }
                 scene.labels.push(Label { x, y, text: sat.name.clone(), color: if selected { [250, 248, 236] } else { sat.color } });
             }
-            Err(error) => scene.notes.push(format!("{}: {error}", sat.name)),
+            Err(error) => {
+                scene.unresolved_objects = scene.unresolved_objects.saturating_add(1);
+                scene.notes.push(format!("{}: Earth map: {error}", sat.name));
+            }
         }
     }
-    ground_objects_2d(&mut scene, scenario, minutes, width, height, resolver);
+    ground_objects_2d(&mut scene, scenario, minutes, width, height, resolver, options);
     add_cities_2d(&mut scene, width, height);
     if options.label_avoidance {
         layout_labels(&mut scene, width, height, options.selected.as_deref());
     }
-    scene
+    finish(scene, false)
 }
 
 fn blend_pixel(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3], alpha: f32) {
@@ -1421,36 +1429,51 @@ fn blend_pixel(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3], alpha: f32) 
 /// Rasterise the scene into a PNG. Lines are drawn with a simple DDA and clipped to the canvas.
 /// Labels use a simple built-in bitmap glyph set; the UI draws text separately.
 pub fn render_png(scene: &Scene, width: u32, height: u32, path: &Path) -> Result<(), RenderError> {
-    if width == 0 || height == 0 {
-        return Err(RenderError::Size);
-    }
-    let mut img = RgbaImage::from_pixel(width, height, Rgba([6, 10, 16, 255]));
-    for image in scene.images.iter().filter(|image| image.background) {
-        draw_scene_image(&mut img, image);
-    }
-    for image in scene.images.iter().filter(|image| !image.background) {
-        draw_scene_image(&mut img, image);
-    }
-    for line in &scene.lines {
-        for pair in line.points.windows(2) {
-            if let [a, b] = pair {
-                draw_line(&mut img, *a, *b, line.color, line.width);
+    let result: Result<(), RenderError> = (|| {
+        if scene.unresolved_objects != 0 {
+            return Err(std::io::Error::other("mission object unavailable at scene epoch").into());
+        }
+        if scene.orientation_unavailable {
+            return Err(std::io::Error::other("Earth orientation unavailable at map epoch").into());
+        }
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
+            return Err(RenderError::Size);
+        }
+        let mut img = RgbaImage::from_pixel(width, height, Rgba([6, 10, 16, 255]));
+        for image in scene.images.iter().filter(|image| image.background) {
+            draw_scene_image(&mut img, image);
+        }
+        for image in scene.images.iter().filter(|image| !image.background) {
+            draw_scene_image(&mut img, image);
+        }
+        for line in &scene.lines {
+            for pair in line.points.windows(2) {
+                if let [a, b] = pair {
+                    draw_line(&mut img, *a, *b, line.color, line.width);
+                }
             }
         }
-    }
-    for p in &scene.points {
-        draw_dot(&mut img, p);
-    }
-    for label in &scene.labels {
-        draw_label(&mut img, label);
-    }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
+        for p in &scene.points {
+            draw_dot(&mut img, p);
         }
-    }
-    img.save(path)?;
-    Ok(())
+        for label in &scene.labels {
+            draw_label(&mut img, label);
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        png_output::save(&img, path, scene.orientation.as_ref(), false)?;
+        Ok(())
+    })();
+    stkcraft_trace::function_result("render::render_png", || {
+        stkcraft_trace::json!({
+            "input":{"width_px":width,"height_px":height,"epoch_tai":scene.orientation.as_ref().map(|o|o.epoch_tai),"unavailable":scene.orientation_unavailable,"unresolved_objects":scene.unresolved_objects},
+            "output":{"written":result.is_ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
 fn draw_scene_image(img: &mut RgbaImage, image: &SceneImage) {
@@ -1748,6 +1771,124 @@ mod tests {
     }
 
     #[test]
+    fn mission_identity_map_rejects_swapped_satellite_and_stale_track_samples() {
+        let scenario = Scenario::sample();
+        let (iss, gps) = (&scenario.satellites[0], &scenario.satellites[1]);
+        // Both states are finite and Earth-owned. Only the GPS marker is at its requested epoch.
+        let resolve = |name: &str, frame, t: f64| {
+            let at = if name == gps.name && t > 0.0 { 0.0 } else { t };
+            scenario.object_state(&gps.name, frame, at)
+        };
+        let scene = build_map(&scenario, 0.0, 800, 400, &resolve, &|body, t| scenario.body_origin_icrf(body, t));
+        assert!(!scene.labels.iter().any(|label| label.text == iss.name));
+        assert!(scene.labels.iter().any(|label| label.text == gps.name));
+        // A leader for the valid GPS label may still share the satellite's colour.
+        assert!(!scene.lines.iter().any(|line| line.width > 1.0 && (line.color == iss.color || line.color == gps.color)));
+        assert!(scene.notes.iter().any(|note| note.contains(&iss.name) && note.contains("wrong object")));
+        assert!(scene.notes.iter().any(|note| note.contains(&gps.name) && note.contains("wrong epoch")));
+    }
+
+    #[test]
+    fn mission_identity_world_rejects_swapped_satellite_and_stale_track_samples() {
+        let scenario = Scenario::sample();
+        let (iss, gps) = (&scenario.satellites[0], &scenario.satellites[1]);
+        let resolve = |name: &str, frame, t: f64| {
+            let at = if name == gps.name && t > 0.0 { 0.0 } else { t };
+            scenario.object_state(&gps.name, frame, at)
+        };
+        let world = universe::WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &resolve, &|body, t| {
+            scenario.body_origin_icrf(body, t)
+        })
+        .unwrap();
+        assert!(!world.objects.iter().any(|object| object.id == iss.name));
+        assert!(world.objects.iter().any(|object| object.id == gps.name));
+        assert!(!world.paths.iter().any(|path| path.object_id.is_some()));
+        assert!(world.notes.iter().any(|note| note.contains(&iss.name) && note.contains("wrong object")));
+        assert!(world.notes.iter().any(|note| note.contains(&gps.name) && note.contains("track state unavailable")));
+    }
+
+    #[test]
+    fn mission_identity_world_refuses_heliocentric_states_in_a_geocentric_view() {
+        let scenario = Scenario::sample();
+        let resolve = |name: &str, frame, t| scenario.object_state_in_origin(name, frame, t, stkcraft_scenario::Origin::Heliocentric);
+        let hosts = |body, t| scenario.body_origin_icrf(body, t);
+        let world = universe::WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &resolve, &hosts).unwrap();
+        assert!(world.objects.is_empty() && world.paths.is_empty());
+        assert_eq!(world.notes.iter().filter(|note| note.contains("wrong origin")).count(), scenario.satellites.len());
+    }
+
+    #[test]
+    fn mission_identity_map_refuses_a_non_earth_site_relabelled_as_earth() {
+        let mut scenario = Scenario::sample();
+        scenario.add_facility_on_body("Mars site", BodyId::Mars, 0.0, 0.0, 0.0, None).unwrap();
+        let resolve = |name: &str, frame, t| {
+            let mut state = scenario.object_state(name, stkcraft_frames::Frame::Icrf, t)?;
+            state.frame = frame;
+            state.parent_body = BodyId::Earth;
+            state.identity.parent_body = BodyId::Earth;
+            Ok(state)
+        };
+        let error = map_object_position(&scenario, "Mars site", 0.0, 800, 400, &resolve).unwrap_err();
+        assert!(error.to_string().contains("wrong host"), "{error}");
+    }
+
+    #[test]
+    fn mission_identity_sensor_cannot_borrow_its_mounts_state_or_another_scenario() {
+        let mut scenario = Scenario::sample();
+        scenario.satellites.clear();
+        scenario.add_facility("PRIVATE-SITE", 28.5, -80.6, 0.02, None).unwrap();
+        scenario.add_sensor("PRIVATE-SENSOR", "PRIVATE-SITE", 20.0, 0.0, 45.0, None).unwrap();
+        let other = scenario.clone();
+        let hosts = |body, t| scenario.body_origin_icrf(body, t);
+        let overlay = AccessOverlay { from: "PRIVATE-SENSOR".into(), to: "PRIVATE-SITE".into(), windows: vec![(0.0, 1.0)], color: [7, 9, 11] };
+        let sink = std::sync::Arc::new(OemTraceCapture::default());
+        let trace = stkcraft_trace::install(sink.clone());
+        for source in ["correct", "mount", "other"] {
+            let resolve = |name: &str, frame, t| {
+                if name == "PRIVATE-SENSOR" {
+                    match source {
+                        "mount" => return scenario.object_state("PRIVATE-SITE", frame, t),
+                        "other" => return other.object_state(name, frame, t),
+                        _ => {}
+                    }
+                }
+                scenario.object_state(name, frame, t)
+            };
+            let map = build_map_with_access(&scenario, 0.0, 800, 400, Some(&overlay), &resolve, &hosts);
+            let world = universe::WorldSnapshot::build_with_resolvers(&scenario, 0.0, &SceneOptions::new(), &resolve, &hosts).unwrap();
+            let valid = source == "correct";
+            assert_eq!(map.labels.iter().any(|label| label.text == "PRIVATE-SENSOR"), valid);
+            assert_eq!(map.labels.iter().any(|label| label.text == "ACCESS"), valid);
+            assert_eq!(world.objects.iter().any(|object| object.id == "PRIVATE-SENSOR"), valid);
+            assert_eq!(!world.paths.is_empty(), valid);
+            assert!(world.objects.iter().any(|object| object.id == "PRIVATE-SITE"));
+            if !valid {
+                let reason = if source == "mount" { "wrong object" } else { "wrong scenario" };
+                assert!(world.notes.iter().any(|note| note.contains(reason)));
+                assert!(map.notes.iter().any(|note| note.contains(reason)));
+            }
+        }
+        assert!(
+            universe::WorldSnapshot::build_with_resolvers(
+                &scenario,
+                f64::NAN,
+                &SceneOptions::new(),
+                &|name, frame, t| { scenario.object_state(name, frame, t) },
+                &hosts
+            )
+            .is_err()
+        );
+        drop(trace);
+        let records = sink.0.lock().unwrap();
+        for function in ["render::map_object_position", "render::add_access_2d", "render::WorldSnapshot::build_with_resolvers"] {
+            let relevant: Vec<_> = records.iter().filter(|record| record["function"] == function).collect();
+            assert!(relevant.iter().any(|record| record["error"] == false), "{function}");
+            assert!(relevant.iter().any(|record| record["error"] == true), "{function}");
+            assert!(relevant.iter().all(|record| record["input"]["time_scale"] == "TAI" && !record.to_string().contains("PRIVATE")));
+        }
+    }
+
+    #[test]
     fn non_earth_map_never_displays_earth_data() {
         let scenario = Scenario::sample();
         let options = SceneOptions::new().with_map_body("mars");
@@ -1775,8 +1916,9 @@ mod tests {
         scenario.sensors.clear();
         scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Spk(-42);
         let name = scenario.satellites[0].name.clone();
-        let resolve = |_: &str, frame, _: f64| {
+        let resolve = |name: &str, frame, t: f64| {
             Ok(stkcraft_scenario::ObjectState {
+                identity: scenario.state_identity(name, t)?,
                 position: stkcraft_frames::geodetic_to_ecef(0.0, 0.0, 400.0),
                 velocity: Vec3::ZERO,
                 frame,
@@ -1788,7 +1930,7 @@ mod tests {
         let expected = map_position(0.0, 0.0, 800, 400);
         assert!(scene.labels.iter().any(|label| label.text == name));
         assert!(scene.points.iter().any(|point| (point.x - expected.0).abs() < 1e-3 && (point.y - expected.1).abs() < 1e-3));
-        assert_eq!(map_object_position(&name, 0.0, 800, 400, &resolve).unwrap(), expected);
+        assert_eq!(map_object_position(&scenario, &name, 0.0, 800, 400, &resolve).unwrap(), expected);
         let wrong_host = |name: &str, frame, t| {
             let mut state = resolve(name, frame, t)?;
             state.parent_body = BodyId::Mars;
@@ -1810,13 +1952,15 @@ mod tests {
             path: "C:/data/sat.oem".into(),
             sha256: "ab".repeat(32),
             source_kind: stkcraft_scenario::OemSource::SOURCE_KIND.into(),
+            missing_interpolation: None,
             coverage_start_tai: stkcraft_time::EpochParts { seconds: 0, nanoseconds: 0 },
             coverage_stop_tai: stkcraft_time::EpochParts { seconds: 3600, nanoseconds: 0 },
             segments: 1,
         });
         let name = scenario.satellites[0].name.clone();
-        let resolve = |_: &str, frame, _: f64| {
+        let resolve = |name: &str, frame, t: f64| {
             Ok(stkcraft_scenario::ObjectState {
+                identity: scenario.state_identity(name, t)?,
                 position: stkcraft_frames::geodetic_to_ecef(0.0, 0.0, 400.0),
                 velocity: Vec3::ZERO,
                 frame,
@@ -1845,6 +1989,7 @@ mod tests {
             path: "C:/data/sat.oem".into(),
             sha256: "ab".repeat(32),
             source_kind: stkcraft_scenario::OemSource::SOURCE_KIND.into(),
+            missing_interpolation: None,
             coverage_start_tai: at(start_minutes),
             coverage_stop_tai: at(stop_minutes),
             segments: 2,
@@ -1867,6 +2012,9 @@ mod tests {
         assert_eq!(times.len(), MAX_OEM_TRACK_SAMPLES);
         assert!((times.last().unwrap() - 14_400.0).abs() < 1e-9);
         assert_eq!(oem_track_minutes(&scenario, &oem_window(&scenario, 130.0, 150.0)), Err("no_overlap"));
+        let mut single = oem_window(&scenario, 10.0, 10.0);
+        single.segments = 1;
+        assert_eq!(oem_track_minutes(&scenario, &single).unwrap(), vec![10.0]);
         let mut reversed = oem_window(&scenario, 10.0, 20.0);
         std::mem::swap(&mut reversed.coverage_start_tai, &mut reversed.coverage_stop_tai);
         assert_eq!(oem_track_minutes(&scenario, &reversed), Err("invalid_coverage"));
@@ -1910,11 +2058,20 @@ mod tests {
         scenario.satellites[0].orbit_source = stkcraft_scenario::OrbitSource::Oem(oem_window(&scenario, 0.0, 60.0));
         let name = scenario.satellites[0].name.clone();
         let color = scenario.satellites[0].color;
-        let resolve = |_: &str, frame, t: f64| {
+        let resolve = |name: &str, frame, t: f64| {
             if t > 20.0 && t < 30.0 {
                 return Err(stkcraft_scenario::ScenarioError::InvalidValue("outside OEM coverage".into()));
             }
+            let mut identity = scenario.state_identity(name, t)?;
+            identity.oem_sample = Some(stkcraft_scenario::OemSample {
+                segment_index: usize::from(t >= 30.0),
+                window_start: 0,
+                window_size: 2,
+                user_selected: false,
+                model: Some(stkcraft_scenario::OemPolicy { method: stkcraft_scenario::OemMethod::Linear, degree: 1 }),
+            });
             Ok(stkcraft_scenario::ObjectState {
+                identity,
                 position: stkcraft_frames::geodetic_to_ecef(0.0, t * 0.001, 400.0),
                 velocity: Vec3::ZERO,
                 frame,
@@ -1931,6 +2088,25 @@ mod tests {
         let scene = build_map_with_options(&scenario, 0.0, 800, 400, &SceneOptions::new(), &none, &hosts);
         assert!(!scene.lines.iter().any(|line| line.color == color));
         assert!(scene.notes.iter().any(|note| note.contains(&name) && note.contains("OEM ground track unavailable")), "{:?}", scene.notes);
+    }
+
+    #[test]
+    fn oem_runs_do_not_bridge_substep_gaps_or_discrete_samples() {
+        let mut runs = Vec::new();
+        let mut run = Vec::new();
+        let mut prev = None;
+        for (i, segment_index) in [0, 0, 1, 1, 2, 2].into_iter().enumerate() {
+            let sample = stkcraft_scenario::OemSample {
+                segment_index,
+                window_start: 0,
+                window_size: 1,
+                user_selected: false,
+                model: (segment_index < 2).then_some(stkcraft_scenario::OemPolicy { method: stkcraft_scenario::OemMethod::Linear, degree: 1 }),
+            };
+            push_oem_sample(&mut runs, &mut run, &mut prev, i, Some(sample));
+        }
+        assert_eq!(runs, vec![vec![0, 1], vec![2, 3]]);
+        assert!(run.is_empty());
     }
 
     #[test]
@@ -1964,8 +2140,9 @@ mod tests {
         scenario.facilities.clear();
         scenario.targets.clear();
         scenario.sensors.clear();
-        let resolver = |_: &str, frame, t: f64| {
+        let resolver = |name: &str, frame, t: f64| {
             Ok(stkcraft_scenario::ObjectState {
+                identity: scenario.state_identity(name, t)?,
                 position: stkcraft_frames::geodetic_to_ecef(0.0, if t < 1.0 { 179.0_f64.to_radians() } else { -179.0_f64.to_radians() }, 400.0),
                 velocity: Vec3::ZERO,
                 frame,
@@ -2011,8 +2188,18 @@ mod tests {
         let map = test_map(&scenario, 0.0, 800, 400);
         assert!(map.points.len() >= scenario.total_objects());
         assert!(map.labels.len() >= scenario.total_objects());
+        assert_eq!(map.map_anchors.len(), scenario.total_objects());
+        for marker in &map.map_anchors {
+            let name = scenario.object_by_id(marker.object_id).unwrap().name();
+            let expected = (!matches!(name, "STATION" | "STATION-SENSOR")).then_some(marker.object_id);
+            assert_eq!(map.pick_map_object(marker.x, marker.y), expected, "{name}");
+        }
+        assert_eq!(map.pick_map_object(f32::NAN, 0.0), None);
+        let mut decorations = map.clone();
+        decorations.map_anchors.clear();
+        assert!(decorations.points.iter().all(|p| decorations.pick_map_object(p.x, p.y).is_none()));
         for name in ["STATION", "TARGET-1", "STATION-SENSOR", "ISS (ZARYA)"] {
-            assert!(map_object_position(name, 0.0, 800, 400, &|name, frame, t| scenario.object_state(name, frame, t)).is_ok());
+            assert!(map_object_position(&scenario, name, 0.0, 800, 400, &|name, frame, t| scenario.object_state(name, frame, t)).is_ok());
         }
     }
 
@@ -2059,6 +2246,37 @@ mod tests {
     }
 
     #[test]
+    fn timeline_label_groups_preserve_spacing_at_viewport_edges() {
+        let capture = std::sync::Arc::new(OemTraceCapture::default());
+        let _guard = stkcraft_trace::install(capture.clone());
+        for (y, height, capacity) in [(2., 160, 3), (159., 160, 3), (32., 46, 2), (12., 25, 0)] {
+            let mut scene = Scene::default();
+            for name in ["track A", "track B", "selected station"] {
+                scene.labels.push(Label { x: 90., y, text: name.into(), color: [1, 2, 3] });
+            }
+            layout_labels_with_context(&mut scene, 400, height, Some("selected station"), None);
+            let visible: Vec<_> = scene.labels.iter().filter(|label| label.x >= 0.).collect();
+            assert_eq!(visible.len(), capacity);
+            if capacity > 0 {
+                assert_eq!(visible[0].text, "selected station");
+            }
+            for (i, label) in visible.iter().enumerate() {
+                assert!(label.y >= 22. && label.y <= height as f32 - 4.);
+                for other in visible.iter().skip(i + 1) {
+                    assert!(!rects_overlap(label_box(label), label_box(other)), "{visible:?}");
+                }
+            }
+        }
+        let records = capture.0.lock().unwrap();
+        for name in ["render::layout_labels_with_context", "render::layout_label_groups"] {
+            for failed in [false, true] {
+                assert!(records.iter().any(|r| r["function"] == name && r["input"]["width_px"] == 400 && r["error"] == failed));
+            }
+        }
+        assert!(!format!("{records:?}").contains("selected station"));
+    }
+
+    #[test]
     fn map_labels_do_not_overlap() {
         let scenario = Scenario::sample();
         let scene = test_map(&scenario, 0.0, 900, 450);
@@ -2083,6 +2301,21 @@ mod tests {
         assert!(camera.zoom >= 1e-4);
         camera.reset();
         assert_eq!(camera.zoom, 1.0);
+    }
+
+    #[test]
+    fn access_timeline_uses_scenario_extent_even_when_the_clock_is_in_a_gap() {
+        let mut scene = Scenario::sample();
+        scene.start = scene.time_at(-10.0).unwrap();
+        scene.stop = scene.time_at(30.0).unwrap();
+        let overlay = AccessOverlay { windows: vec![(0.0, 10.0)], color: [13, 25, 75], ..Default::default() };
+        let map = test_map_with_access(&scene, -5.0, 428, 240, Some(&overlay));
+        // 400 px cover 40 min, starting at x=14. Access only fills the second quarter.
+        let bar = map.lines.iter().find(|l| l.color == overlay.color && l.width == 5.0).unwrap();
+        assert_eq!(bar.points, vec![(114.0, 232.0), (214.0, 232.0)]);
+        assert!(map.lines.iter().any(|l| l.points == [(64.0, 227.0), (64.0, 237.0)]));
+        let outside = test_map_with_access(&scene, 35.0, 428, 240, Some(&overlay));
+        assert!(!outside.lines.iter().any(|l| l.color == [240, 245, 250] && l.points.len() == 2));
     }
 
     #[test]
@@ -2168,6 +2401,7 @@ mod tests {
         assert_eq!(golden.len(), CentralBody::ALL.len());
         for (index, (central, title, lower)) in golden.into_iter().enumerate() {
             assert_eq!(CentralBody::ALL.get(index).copied(), Some(central), "UI order");
+            assert_eq!(stkcraft_scenario::CentralBody::ALL[index].body_id(), central.typed_body());
             assert_eq!(central.as_str(), title);
             assert_eq!(central.engine_code(), lower);
             assert_eq!(central.body_id(), lower);
@@ -2191,7 +2425,7 @@ mod tests {
         for rejected in ["phoebe", "amalthea", "Earth", "EARTH", " earth", "earth ", ""] {
             assert_eq!(CentralBody::from_id(rejected), None, "{rejected:?}");
         }
-        assert_eq!(catalog_id_for_naif(i32::MIN), None);
+        assert_eq!(CentralBody::from_id("unknown"), None);
     }
 
     #[derive(Default)]
@@ -2217,6 +2451,8 @@ mod tests {
         let traced: Vec<_> = records.iter().filter(|record| record["function"] == "render::CentralBody::from_id").collect();
         assert_eq!(traced.len(), 2);
         assert_eq!(traced[0]["output"]["naif_id"], 606);
+        assert_eq!(traced[0]["error"], false);
+        assert_eq!(traced[1]["error"], true);
         assert!(traced[1]["output"]["naif_id"].is_null());
         for record in &traced {
             let text = record.to_string();

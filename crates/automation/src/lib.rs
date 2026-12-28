@@ -126,56 +126,67 @@ enum ReadOutcome {
 }
 
 fn handle(stream: TcpStream, token: &str, engine: &Arc<Mutex<Engine>>, spk_busy: &AtomicBool) -> std::io::Result<()> {
-    let mut writer = stream.try_clone()?;
-    let mut reader = BufReader::new(stream);
-    let mut buf = Vec::new();
-    loop {
-        match read_line_limited(&mut reader, &mut buf)? {
-            ReadOutcome::Eof => return Ok(()),
-            ReadOutcome::TooLong => {
-                let response = json!({
-                    "id": Value::Null,
-                    "ok": false,
-                    "error": {"code": "line_too_long", "message": format!("request line exceeds {MAX_LINE_BYTES} bytes")}
-                });
-                let _ = writeln!(writer, "{response}");
-                let _ = writer.flush();
-                if !drain_to_newline(&mut reader)? {
-                    return Ok(());
+    let mut lines = 0usize;
+    let result: std::io::Result<()> = (|| {
+        let mut writer = stream.try_clone()?;
+        let mut reader = BufReader::new(stream);
+        let mut buf = Vec::new();
+        loop {
+            match read_line_limited(&mut reader, &mut buf)? {
+                ReadOutcome::Eof => return Ok(()),
+                ReadOutcome::TooLong => {
+                    let response = json!({
+                        "id": Value::Null,
+                        "ok": false,
+                        "error": {"code": "line_too_long", "message": format!("request line exceeds {MAX_LINE_BYTES} bytes")}
+                    });
+                    let _ = writeln!(writer, "{response}");
+                    let _ = writer.flush();
+                    if !drain_to_newline(&mut reader)? {
+                        return Ok(());
+                    }
+                    continue;
                 }
-                continue;
+                ReadOutcome::Line => {}
             }
-            ReadOutcome::Line => {}
-        }
-        match std::str::from_utf8(&buf) {
-            Ok(text) if text.trim().is_empty() => continue,
-            Ok(text) => match serde_json::from_str::<Value>(text) {
-                Ok(request) => {
-                    let response = dispatch(&request, token, engine, spk_busy);
-                    writeln!(writer, "{response}")?;
-                    writer.flush()?;
-                }
+            match std::str::from_utf8(&buf) {
+                Ok(text) if text.trim().is_empty() => continue,
+                Ok(text) => match serde_json::from_str::<Value>(text) {
+                    Ok(request) => {
+                        lines = lines.saturating_add(1);
+                        let response = dispatch_with_spk_prepare(&request, token, engine, spk_busy, Some(reader.get_ref()), ManualSpkLoad::prepare);
+                        writeln!(writer, "{response}")?;
+                        writer.flush()?;
+                    }
+                    Err(err) => {
+                        let response = json!({
+                            "id": Value::Null,
+                            "ok": false,
+                            "error": {"code": "bad_json", "message": err.to_string()}
+                        });
+                        let _ = writeln!(writer, "{response}");
+                        let _ = writer.flush();
+                    }
+                },
                 Err(err) => {
                     let response = json!({
                         "id": Value::Null,
                         "ok": false,
-                        "error": {"code": "bad_json", "message": err.to_string()}
+                        "error": {"code": "bad_json", "message": format!("request is not UTF-8: {err}")}
                     });
                     let _ = writeln!(writer, "{response}");
                     let _ = writer.flush();
                 }
-            },
-            Err(err) => {
-                let response = json!({
-                    "id": Value::Null,
-                    "ok": false,
-                    "error": {"code": "bad_json", "message": format!("request is not UTF-8: {err}")}
-                });
-                let _ = writeln!(writer, "{response}");
-                let _ = writer.flush();
             }
         }
-    }
+    })();
+    let _scope = engine.try_lock().ok().and_then(|e| e.debug_trace_scope());
+    stkcraft_trace::function_result("automation::handle", || {
+        json!({
+            "input":{"request_limit_bytes":MAX_LINE_BYTES},"output":{"parsed":lines},"error":result.is_err().then_some("io")
+        })
+    });
+    result
 }
 
 fn read_line_limited<R: BufRead>(reader: &mut R, out: &mut Vec<u8>) -> std::io::Result<ReadOutcome> {
@@ -248,8 +259,113 @@ impl Drop for SpkPreparationPermit<'_> {
     }
 }
 
+/// TCP has no separate cancel message on this ordered request stream.
+/// Peek without consuming a pipelined request. EOF (including a peer write
+/// shutdown) means the client has closed its side of the request stream.
+struct AnalysisWatch {
+    peer: TcpStream,
+    #[cfg(not(target_arch = "wasm32"))]
+    started: std::time::Instant,
+}
+
+impl AnalysisWatch {
+    fn stop_reason(&self, check_peer: bool) -> Option<&'static str> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let expired = self.started.elapsed() >= std::time::Duration::from_secs(60);
+        #[cfg(target_arch = "wasm32")]
+        let expired = false;
+        let reason = if expired {
+            Some("timeout")
+        } else if !check_peer {
+            None
+        } else if self.peer.set_nonblocking(true).is_err() {
+            Some("analysis_cancelled")
+        } else {
+            let read = self.peer.peek(&mut [0u8; 1]);
+            let open = match read {
+                Ok(n) => n > 0,
+                Err(e) => matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted),
+            };
+            (self.peer.set_nonblocking(false).is_err() || !open).then_some("analysis_cancelled")
+        };
+        stkcraft_trace::function_result("automation::AnalysisWatch::stop_reason", || {
+            json!({
+               "input":{"timeout_s":60,"check_peer":check_peer},"output":{"continue":reason.is_none()},"error":reason
+            })
+        });
+        reason
+    }
+}
+
+#[cfg(test)]
 fn dispatch(request: &Value, token: &str, engine: &Arc<Mutex<Engine>>, spk_busy: &AtomicBool) -> Value {
-    dispatch_with_spk_prepare(request, token, engine, spk_busy, ManualSpkLoad::prepare)
+    dispatch_with_spk_prepare(request, token, engine, spk_busy, None, ManualSpkLoad::prepare)
+}
+
+/// The connection already has a bounded server thread. Do not start another
+/// one here. Release the guard before invoking either the solver or the writer.
+fn dispatch_analysis(
+    id: Value,
+    method: &str,
+    params: Value,
+    engine: &Mutex<Engine>,
+    connection: Option<&TcpStream>,
+    run: impl FnOnce(stkcraft_engine::AnalysisJob) -> stkcraft_engine::CompletedAnalysis,
+) -> Value {
+    let mut trace = None;
+    let mut class = None;
+    let result = (|| {
+        let watch = connection
+            .map(|peer| {
+                let peer = peer.try_clone().map_err(|_| ("analysis_worker", "cannot watch request stream".to_string()))?;
+                #[cfg(not(target_arch = "wasm32"))]
+                #[allow(clippy::disallowed_methods)]
+                let started = std::time::Instant::now();
+                Ok::<_, (&'static str, String)>(Arc::new(AnalysisWatch {
+                    peer,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    started,
+                }))
+            })
+            .transpose()?;
+        let mut job = {
+            let session = engine.lock().map_err(|_| ("poisoned", "engine lock poisoned".to_string()))?;
+            trace = session.debug_trace_scope();
+            session.prepare_analysis(method, params).map_err(|err| {
+                class = Some(stkcraft_engine::error_class(&err));
+                let code = if matches!(err, EngineError::AnalysisBusy) { "analysis_busy" } else { "command_failed" };
+                (code, err.to_string())
+            })?
+        };
+        if let Some(monitor) = watch.clone() {
+            job.set_cancel_probe(move |calls| monitor.stop_reason(calls % 256 == 0).is_some());
+        }
+        let done = run(job);
+        let session = engine.lock().map_err(|_| ("poisoned", "engine lock poisoned".to_string()))?;
+        if let Some(reason) = watch.as_ref().and_then(|w| w.stop_reason(true)) {
+            return Err((reason, "analysis stopped before publication".into()));
+        }
+        done.publish(&session).map_err(|err| {
+            class = Some(stkcraft_engine::error_class(&err));
+            let code = match err {
+                EngineError::StaleAnalysis => "stale_analysis",
+                EngineError::AnalysisCancelled => "analysis_cancelled",
+                EngineError::AnalysisWorker => "analysis_worker",
+                _ => "command_failed",
+            };
+            (code, err.to_string())
+        })
+    })();
+    stkcraft_trace::function_result("automation::dispatch_analysis", || {
+        json!({
+            "input":{"track":method=="propagate.track","access":method=="access.compute","chart":method=="report.chart","timeline":method=="timeline.compute","preview":method=="report.preview"},
+            "output":{"published":result.is_ok()},"error":result.as_ref().err().map(|(code,_)|class.unwrap_or(code))
+        })
+    });
+    match result {
+        Ok(value) => json!({"id":id,"ok":true,"result":value}),
+        Err((code, message)) => json!({"id":id,"ok":false,"error":{"code":code,"class":class.unwrap_or(code),"message":message}}),
+    }
 }
 
 fn dispatch_with_spk_prepare(
@@ -257,36 +373,41 @@ fn dispatch_with_spk_prepare(
     token: &str,
     engine: &Arc<Mutex<Engine>>,
     spk_busy: &AtomicBool,
+    connection: Option<&TcpStream>,
     prepare: impl FnOnce(ManualSpkLoad) -> Result<PreparedManualSpk, EngineError>,
 ) -> Value {
-    let id = request.get("id").cloned().unwrap_or(Value::Null);
-    let given = request.get("token").and_then(Value::as_str).unwrap_or("");
-    if given != token {
-        return json!({"id": id, "ok": false, "error": {"code": "unauthorized", "message": "bad token"}});
-    }
-    let method = request.get("method").and_then(Value::as_str).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or(Value::Null);
-    match method {
-        "ping" => return json!({"id": id, "ok": true, "result": {"pong": true}}),
-        "version" => return json!({"id": id, "ok": true, "result": {"version": env!("CARGO_PKG_VERSION")}}),
-        "ui.screenshot" => {
-            let path = params.get("path").and_then(Value::as_str).unwrap_or("stkcraft-screenshot.png");
-            let width = params.get("width").and_then(Value::as_u64).unwrap_or(1280).clamp(1, 8192) as u32;
-            let height = params.get("height").and_then(Value::as_u64).unwrap_or(800).clamp(1, 8192) as u32;
-            let result = screenshot(engine, path, width, height);
-            return match result {
-                Ok((analytic, eop_source)) => {
-                    json!({"id": id, "ok": true, "result": {"path": path, "width": width, "height": height, "analyticBodies": analytic, "eopSource": eop_source}})
-                }
-                Err(message) => json!({"id": id, "ok": false, "error": {"code": "screenshot_failed", "message": message}}),
-            };
+    let authenticated = request.get("token").and_then(Value::as_str) == Some(token);
+    let _trace = if authenticated { engine.try_lock().ok().and_then(|guard| guard.debug_trace_scope()) } else { None };
+    let reply = (|| {
+        let id = request.get("id").cloned().unwrap_or(Value::Null);
+        if !authenticated {
+            return json!({"id": id, "ok": false, "error": {"code": "unauthorized", "message": "bad token"}});
         }
-        _ => {}
-    }
-    // Only the valid SHA-bearing forms can hash a full SPK. Preserve all other
-    // parameter validation in kernel.load, including the private-slot guard.
-    let maybe_spk =
-        if method == "kernel.load"
+        let method = request.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = request.get("params").cloned().unwrap_or(Value::Null);
+        if stkcraft_engine::AnalysisJob::supports(method) {
+            return dispatch_analysis(id, method, params, engine, connection, stkcraft_engine::AnalysisJob::run);
+        }
+        match method {
+            "ping" => return json!({"id": id, "ok": true, "result": {"pong": true}}),
+            "version" => return json!({"id": id, "ok": true, "result": {"version": env!("CARGO_PKG_VERSION")}}),
+            "ui.screenshot" => {
+                let path = params.get("path").and_then(Value::as_str).unwrap_or("stkcraft-screenshot.png");
+                let width = params.get("width").and_then(Value::as_u64).unwrap_or(1280).clamp(1, 8192) as u32;
+                let height = params.get("height").and_then(Value::as_u64).unwrap_or(800).clamp(1, 8192) as u32;
+                let result = screenshot(engine, path, width, height);
+                return match result {
+                    Ok((analytic, orientation)) => {
+                        json!({"id": id, "ok": true, "result": {"path": path, "width": width, "height": height, "analyticBodies": analytic, "eopSource": orientation.eop_source,"orientation":orientation.record()}})
+                    }
+                    Err(message) => json!({"id": id, "ok": false, "error": {"code": "screenshot_failed", "message": message}}),
+                };
+            }
+            _ => {}
+        }
+        // Only the valid SHA-bearing forms can hash a full SPK. Preserve all other
+        // parameter validation in kernel.load, including the private-slot guard.
+        let maybe_spk = if method == "kernel.load"
             && params.get("__preparedManualSpk").is_none()
             && matches!(params.get("expectedKind"), None | Some(Value::String(_)))
             && params.get("expectedKind").is_none_or(|value| value.as_str() == Some("spk"))
@@ -297,37 +418,51 @@ fn dispatch_with_spk_prepare(
         } else {
             None
         };
-    if let Some((path, sha256)) = maybe_spk {
-        if spk_busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            return json!({"id": id, "ok": false, "error": {"code": "kernel_busy", "message": "another SPK load is being prepared; retry"}});
+        if let Some((path, sha256)) = maybe_spk {
+            if spk_busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+                return json!({"id": id, "ok": false, "error": {"code": "kernel_busy", "message": "another SPK load is being prepared; retry"}});
+            }
+            let _permit = SpkPreparationPermit(spk_busy);
+            let ticket = match engine.lock() {
+                Ok(guard) => guard.begin_manual_spk_load(Path::new(path), sha256),
+                Err(_) => return json!({"id": id, "ok": false, "error": {"code": "poisoned", "message": "engine lock poisoned"}}),
+            };
+            let result = ticket.and_then(prepare);
+            let prepared = match result {
+                Ok(prepared) => prepared,
+                Err(err) => {
+                    return json!({"id": id, "ok": false, "error": {"code": "command_failed", "class":stkcraft_engine::error_class(&err), "message": err.to_string()}});
+                }
+            };
+            let mut guard = match engine.lock() {
+                Ok(guard) => guard,
+                Err(_) => return json!({"id": id, "ok": false, "error": {"code": "poisoned", "message": "engine lock poisoned"}}),
+            };
+            return match guard.finish_manual_spk_load(prepared) {
+                Ok(value) => json!({"id": id, "ok": true, "result": value}),
+                Err(err) => {
+                    json!({"id": id, "ok": false, "error": {"code": "command_failed", "class":stkcraft_engine::error_class(&err), "message": err.to_string()}})
+                }
+            };
         }
-        let _permit = SpkPreparationPermit(spk_busy);
-        let ticket = match engine.lock() {
-            Ok(guard) => guard.begin_manual_spk_load(Path::new(path), sha256),
-            Err(_) => return json!({"id": id, "ok": false, "error": {"code": "poisoned", "message": "engine lock poisoned"}}),
-        };
-        let result = ticket.and_then(prepare);
-        let prepared = match result {
-            Ok(prepared) => prepared,
-            Err(err) => return json!({"id": id, "ok": false, "error": {"code": "command_failed", "message": err.to_string()}}),
-        };
         let mut guard = match engine.lock() {
             Ok(guard) => guard,
             Err(_) => return json!({"id": id, "ok": false, "error": {"code": "poisoned", "message": "engine lock poisoned"}}),
         };
-        return match guard.finish_manual_spk_load(prepared) {
+        match guard.execute(method, &params) {
             Ok(value) => json!({"id": id, "ok": true, "result": value}),
-            Err(err) => json!({"id": id, "ok": false, "error": {"code": "command_failed", "message": err.to_string()}}),
-        };
-    }
-    let mut guard = match engine.lock() {
-        Ok(guard) => guard,
-        Err(_) => return json!({"id": id, "ok": false, "error": {"code": "poisoned", "message": "engine lock poisoned"}}),
-    };
-    match guard.execute(method, &params) {
-        Ok(value) => json!({"id": id, "ok": true, "result": value}),
-        Err(err) => json!({"id": id, "ok": false, "error": {"code": "command_failed", "message": err.to_string()}}),
-    }
+            Err(err) => {
+                json!({"id": id, "ok": false, "error": {"code": "command_failed", "class":stkcraft_engine::error_class(&err), "message": err.to_string()}})
+            }
+        }
+    })();
+    stkcraft_trace::function_result("automation::dispatch_with_spk_prepare", || {
+        json!({
+            "input":{"authenticated":authenticated,"has_params":request.get("params").is_some()},
+            "output":{"success":reply.get("ok").and_then(Value::as_bool)},"error":reply.pointer("/error/code").and_then(Value::as_str),"class":reply.pointer("/error/class").and_then(Value::as_str)
+        })
+    });
+    reply
 }
 
 /// SPK mission states and their attached sensors cannot yet be drawn with
@@ -422,9 +557,21 @@ pub fn check_headless_world(
     world: &stkcraft_render::universe::WorldSnapshot,
 ) -> Result<Vec<&'static str>, (&'static str, String)> {
     let trace_scope = engine.debug_trace_scope();
-    let result = check_headless_world_untraced(engine, scenario, world);
+    let result = (|| {
+        if let Some(notice) = world.notices.first() {
+            let (body, kernel_body) = notice.bodies();
+            engine.record_screenshot_refusal(notice.reason(), body, kernel_body);
+        }
+        ensure_screenshot_scene_supported(world).map_err(|message| ("refused_notice", message))?;
+        ensure_screenshot_elements_drawn(scenario, world).map_err(|message| ("refused_elements", message))?;
+        // The PNG cannot explain individual state failures through interactive notes.
+        if world.unresolved_objects != 0 {
+            return Err(("refused_object", "screenshot unavailable: a mission object has no state at the requested time".to_string()));
+        }
+        Ok(world.analytic_body_ids())
+    })();
     stkcraft_trace::function_result("automation::check_headless_world", || {
-        let input = json!({"objects": world.objects.len(), "paths": world.paths.len(), "notices": world.notices.len()});
+        let input = json!({"objects": world.objects.len(), "paths": world.paths.len(), "notices": world.notices.len(),"epoch_tai":world.orientation.epoch_tai,"unresolved_objects":world.unresolved_objects});
         match &result {
             Ok(analytic) => json!({"input": input, "output": {"class": "ok", "analytic_bodies": analytic}}),
             Err((class, _)) => json!({"input": input, "output": {"class": class, "analytic_bodies": []}}),
@@ -432,20 +579,6 @@ pub fn check_headless_world(
     });
     drop(trace_scope);
     result
-}
-
-fn check_headless_world_untraced(
-    engine: &Engine,
-    scenario: &stkcraft_scenario::Scenario,
-    world: &stkcraft_render::universe::WorldSnapshot,
-) -> Result<Vec<&'static str>, (&'static str, String)> {
-    if let Some(notice) = world.notices.first() {
-        let (body, kernel_body) = notice.bodies();
-        engine.record_screenshot_refusal(notice.reason(), body, kernel_body);
-    }
-    ensure_screenshot_scene_supported(world).map_err(|message| ("refused_notice", message))?;
-    ensure_screenshot_elements_drawn(scenario, world).map_err(|message| ("refused_elements", message))?;
-    Ok(world.analytic_body_ids())
 }
 
 /// Engine inputs a screenshot depends on. Trajectories are sampled without the engine lock, so
@@ -484,80 +617,81 @@ fn ensure_screenshot_inputs_unchanged(before: &ScreenshotInputs, after: &Screens
 /// labels; the 3D raster itself carries no text. DEBUG contract `automation::screenshot`: pixel
 /// size, scenario epoch (TAI) and kernel generation in; an outcome class and the analytic catalog
 /// ids out. The output path, object names and error texts are never recorded.
-fn screenshot(engine: &Arc<Mutex<Engine>>, path: &str, width: u32, height: u32) -> Result<(Vec<&'static str>, &'static str), String> {
+fn screenshot(
+    engine: &Arc<Mutex<Engine>>,
+    path: &str,
+    width: u32,
+    height: u32,
+) -> Result<(Vec<&'static str>, stkcraft_scenario::OrientationAt), String> {
     let (trace_scope, epoch_tai, kernel_generation) = match engine.lock() {
         Ok(guard) => (guard.debug_trace_scope(), guard.current_epoch().ok().and_then(|epoch| epoch.parts().ok()), Some(guard.kernel_generation())),
         Err(_) => (None, None, None),
     };
-    let result = screenshot_untraced(engine, path, width, height);
+    let result: Result<_, (&'static str, String)> = (|| {
+        let scene = |message: String| ("scene_error", message);
+        let guard = engine.lock().map_err(|_| scene("engine lock poisoned".to_string()))?;
+        let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
+        ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", message))?;
+        let has_kernel_bodies = !guard.scene_states().map_err(|err| scene(err.to_string()))?.body_positions.is_empty();
+        let before = ScreenshotInputs::of(&guard).map_err(scene)?;
+        let queries = if !has_kernel_bodies {
+            Vec::new()
+        } else {
+            // The screenshot camera (`Camera3d::default()`) is an Earth globe, so it asks for the hosts
+            // every globe about Earth asks for.
+            stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, "earth")
+                .into_iter()
+                .map(|host| guard.prepare_body_trajectories(&host).map_err(|err| scene(err.to_string())))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        drop(guard);
+        let trajectories = queries.iter().map(|query| query.sample().map_err(|err| scene(err.to_string()))).collect::<Result<Vec<_>, _>>()?;
+        let guard = engine.lock().map_err(|_| scene("engine lock poisoned".to_string()))?;
+        let after = ScreenshotInputs::of(&guard).map_err(|message| ("inputs_changed", message))?;
+        ensure_screenshot_inputs_unchanged(&before, &after).map_err(|message| ("inputs_changed", message))?;
+        let mission = guard.mission_snapshot();
+        // The same scene inputs as every other entry; the trajectories were sampled above without the lock.
+        let mut inputs = guard.scene_inputs(Some(&mission), &[]).map_err(|err| scene(err.to_string()))?;
+        inputs.body_trajectories = trajectories;
+        let options = stkcraft_render::SceneOptions::from_inputs(inputs);
+        let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
+        // Scenario objects can change while the lock is released for sampling.
+        ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", message))?;
+        guard.check_source_output(Path::new(path)).map_err(|err| ("refused_source", err.to_string()))?;
+        let world = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
+            scenario,
+            guard.minutes,
+            &options,
+            &|name, frame, minutes| mission.mission_state(name, frame, minutes),
+            &|body, minutes| guard.mission_host_position(body, minutes),
+        )
+        .map_err(|err| scene(err.to_string()))?;
+        // The checks every headless image shares; on success the bodies drawn from the analytic
+        // ephemeris beside kernel bodies, as the GUI export labels them.
+        let analytic = check_headless_world(&guard, scenario, &world)?;
+        drop(mission);
+        drop(guard);
+        if let Some(parent) = Path::new(path).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|err| ("io_error", format!("cannot create screenshot directory: {err}")))?;
+            }
+        }
+        stkcraft_render::universe::render_png(&world, &stkcraft_render::universe::Camera3d::default(), width, height, None, Path::new(path))
+            .map_err(|err| ("render_error", err.to_string()))?;
+        Ok((analytic, world.orientation))
+    })();
     stkcraft_trace::function_result("automation::screenshot", || {
         let input =
             json!({"width_px": width, "height_px": height, "epoch_tai": epoch_tai, "time_scale": "TAI", "kernel_generation": kernel_generation});
         match &result {
-            Ok((analytic, eop)) => json!({"input": input, "output": {"outcome": "written", "analytic_bodies": analytic, "eop_source": eop}}),
+            Ok((analytic, eop)) => {
+                json!({"input": input, "output": {"outcome": "written", "analytic_bodies": analytic, "eop_source": eop.eop_source,"orientation":eop.record()}})
+            }
             Err((class, _)) => json!({"input": input, "output": {"outcome": class, "analytic_bodies": []}}),
         }
     });
     drop(trace_scope);
     result.map_err(|(_, message)| message)
-}
-
-fn screenshot_untraced(
-    engine: &Arc<Mutex<Engine>>,
-    path: &str,
-    width: u32,
-    height: u32,
-) -> Result<(Vec<&'static str>, &'static str), (&'static str, String)> {
-    let scene = |message: String| ("scene_error", message);
-    let guard = engine.lock().map_err(|_| scene("engine lock poisoned".to_string()))?;
-    let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
-    ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", message))?;
-    let has_kernel_bodies = !guard.scene_states().map_err(|err| scene(err.to_string()))?.body_positions.is_empty();
-    let before = ScreenshotInputs::of(&guard).map_err(scene)?;
-    let queries = if !has_kernel_bodies {
-        Vec::new()
-    } else {
-        // The screenshot camera (`Camera3d::default()`) is an Earth globe, so it asks for the hosts
-        // every globe about Earth asks for.
-        stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, "earth")
-            .into_iter()
-            .map(|host| guard.prepare_body_trajectories(&host).map_err(|err| scene(err.to_string())))
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    drop(guard);
-    let trajectories = queries.iter().map(|query| query.sample().map_err(|err| scene(err.to_string()))).collect::<Result<Vec<_>, _>>()?;
-    let guard = engine.lock().map_err(|_| scene("engine lock poisoned".to_string()))?;
-    let after = ScreenshotInputs::of(&guard).map_err(|message| ("inputs_changed", message))?;
-    ensure_screenshot_inputs_unchanged(&before, &after).map_err(|message| ("inputs_changed", message))?;
-    let mission = guard.mission_snapshot();
-    // The same scene inputs as every other entry; the trajectories were sampled above without the lock.
-    let mut inputs = guard.scene_inputs(Some(&mission), &[]).map_err(|err| scene(err.to_string()))?;
-    inputs.body_trajectories = trajectories;
-    let options = stkcraft_render::SceneOptions::from_inputs(inputs);
-    let scenario = guard.scenario.as_ref().ok_or_else(|| ("no_scenario", "no scenario loaded".to_string()))?;
-    // Scenario objects can change while the lock is released for sampling.
-    ensure_screenshot_mission_supported(scenario).map_err(|message| ("refused_spk", message))?;
-    let world = stkcraft_render::universe::WorldSnapshot::build_with_resolvers(
-        scenario,
-        guard.minutes,
-        &options,
-        &|name, frame, minutes| mission.mission_state(name, frame, minutes),
-        &|body, minutes| guard.mission_host_position(body, minutes),
-    )
-    .map_err(|err| scene(err.to_string()))?;
-    // The checks every headless image shares; on success the bodies drawn from the analytic
-    // ephemeris beside kernel bodies, as the GUI export labels them.
-    let analytic = check_headless_world(&guard, scenario, &world)?;
-    drop(mission);
-    drop(guard);
-    if let Some(parent) = Path::new(path).parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|err| ("io_error", format!("cannot create screenshot directory: {err}")))?;
-        }
-    }
-    stkcraft_render::universe::render_png(&world, &stkcraft_render::universe::Camera3d::default(), width, height, None, Path::new(path))
-        .map_err(|err| ("render_error", err.to_string()))?;
-    Ok((analytic, world.eop_source))
 }
 
 fn set_owner_only(path: &Path) -> std::io::Result<()> {
@@ -655,6 +789,162 @@ mod background_spk_tests {
     }
 
     #[test]
+    fn control_shares_engine_error_classes_on_direct_and_worker_paths() {
+        let session = Arc::new(Mutex::new(Engine::new()));
+        let busy = AtomicBool::new(false);
+        for (method, params, class) in [
+            ("timeline.list", json!({}), "no_scenario"),
+            ("timeline.compute", json!({"name":"absent"}), "no_scenario"),
+            ("report.preview", json!({"kind":"object","path":null}), "invalid_params"),
+        ] {
+            let request = json!({"id":9,"token":"t","method":method,"params":params});
+            let reply = dispatch(&request, "t", &session, &busy);
+            assert_eq!(reply["error"]["code"], "command_failed");
+            assert_eq!(reply["error"]["class"], class);
+            assert!(reply.get("result").is_none());
+        }
+    }
+
+    #[test]
+    fn track_control_requests_share_the_background_permit_and_fail_on_stale_inputs() {
+        let mut engine = Engine::new();
+        engine.execute("scenario.new", &json!({"name":"YARL"})).unwrap();
+        engine.execute("object.create.facility", &json!({"name":"YARL","body":"earth","lat":-29.0464,"lon":115.3467,"height":0.244})).unwrap();
+        let shared = Arc::new(Mutex::new(engine));
+        let busy = AtomicBool::new(false);
+        let args = json!({"name":"YARL","frame":"ecef","fromMinutes":-1.,"toMinutes":1.,"sampleSeconds":37.});
+        let run = json!({"id":2,"token":"t","method":"propagate.track","params":args});
+        let reply = dispatch_analysis(json!(1), "propagate.track", args, &shared, None, |job| {
+            assert!(shared.try_lock().is_ok());
+            assert_eq!(dispatch(&run, "t", &shared, &busy)["error"]["code"], "analysis_busy");
+            assert_eq!(dispatch(&json!({"id":3,"token":"t","method":"scenario.info"}), "t", &shared, &busy)["ok"], true);
+            let done = job.run();
+            let edit = json!({"id":4,"token":"t","method":"scenario.set","params":{"startMinutes":0.,"stopMinutes":1.}});
+            assert_eq!(dispatch(&edit, "t", &shared, &busy)["ok"], true);
+            done
+        });
+        assert_eq!(reply["error"]["code"], "stale_analysis");
+        let retry = dispatch(&run, "t", &shared, &busy);
+        assert_eq!(retry["result"]["points"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn analysis_unlocks_before_work_and_rejects_replaced_scene() {
+        let mut session = Engine::new();
+        session.execute("scenario.demo", &Value::Null).unwrap();
+        let shared = Arc::new(Mutex::new(session));
+        let busy = AtomicBool::new(false);
+        let params = json!({"from":"Goldstone","to":"ISS (ZARYA)","startMinutes":0,"stopMinutes":10});
+        let request = json!({"id":8,"token":"t","method":"access.compute","params":params});
+        let reply = dispatch_analysis(json!(7), "access.compute", params, &shared, None, |job| {
+            assert!(shared.try_lock().is_ok());
+            assert_eq!(dispatch(&request, "bad", &shared, &busy)["error"]["code"], "unauthorized");
+            assert_eq!(dispatch(&request, "t", &shared, &busy)["error"]["code"], "analysis_busy");
+            let other = json!({"id":9,"token":"t","method":"scenario.new","params":{"name":"next"}});
+            assert_eq!(dispatch(&other, "t", &shared, &busy)["ok"], true);
+            job.run()
+        });
+        assert_eq!(reply["id"], 7);
+        assert_eq!(reply["error"]["code"], "stale_analysis");
+        assert!(reply.get("result").is_none());
+        assert_eq!(dispatch(&request, "t", &shared, &busy)["error"]["code"], "command_failed");
+    }
+
+    #[test]
+    fn closing_request_stream_before_publication_does_not_replace_an_export() {
+        let dir = std::env::temp_dir().join(format!("stkcraft-disconnect-{}-{}", std::process::id(), TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let shared = Arc::new(Mutex::new(Engine::new()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("out.csv");
+        std::fs::write(&path, b"previous").unwrap();
+        shared.lock().unwrap().execute("scenario.demo", &Value::Null).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let request = json!({"id":1,"token":"t","method":"report.generate","params":{
+            "kind":"access","from":"Goldstone","to":"ISS (ZARYA)","fromMinutes":0,"toMinutes":60,
+            "stepSeconds":1.0,"toleranceSeconds":0.1,"format":"csv","path":path
+        }});
+        client.shutdown(Shutdown::Write).unwrap();
+        server.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        assert_eq!(server.peek(&mut [0; 1]).unwrap(), 0);
+        // Assert the dispatch result on the server. A disconnected client
+        // cannot be assumed to receive even the cancellation acknowledgement.
+        let response = dispatch_with_spk_prepare(&request, "t", &shared, &AtomicBool::new(false), Some(&server), ManualSpkLoad::prepare);
+        assert_eq!(response["error"]["code"], "analysis_cancelled");
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::disallowed_methods)]
+    fn analysis_budget_and_eof_after_staging_are_checked_before_publish() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let watch = AnalysisWatch {
+            peer: server.try_clone().unwrap(),
+            started: std::time::Instant::now().checked_sub(std::time::Duration::from_secs(61)).unwrap(),
+        };
+        assert_eq!(watch.stop_reason(false), Some("timeout"));
+        let mut engine = Engine::new();
+        engine.execute("scenario.demo", &Value::Null).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "stkcraft-late-disconnect-{}-{}.csv",
+            std::process::id(),
+            TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, b"preserved").unwrap();
+        let params = json!({"kind":"orbit","target":"ISS (ZARYA)","fromMinutes":0,"toMinutes":60,"path":path});
+        let mut job = engine.prepare_analysis("report.generate", params.clone()).unwrap();
+        job.set_cancel_probe(move |_| watch.stop_reason(false).is_some());
+        assert!(matches!(job.run().publish(&engine), Err(EngineError::AnalysisCancelled)));
+        let shared = Mutex::new(engine);
+        let reply = dispatch_analysis(json!(1), "report.generate", params, &shared, Some(&server), |job| {
+            let done = job.run();
+            client.shutdown(Shutdown::Write).unwrap();
+            server.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            assert_eq!(server.peek(&mut [0; 1]).unwrap(), 0);
+            done
+        });
+        assert_eq!(reply["error"]["code"], "analysis_cancelled");
+        assert_eq!(std::fs::read(&path).unwrap(), b"preserved");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn analysis_reconnect_returns_new_scenario_only() {
+        let dir =
+            std::env::temp_dir().join(format!("stkcraft-analysis-session-{}-{}", std::process::id(), TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let engine = Arc::new(Mutex::new(Engine::new()));
+        let server = start_in(engine.clone(), 0, Some(dir.clone())).unwrap();
+        let token = std::fs::read_to_string(&server.token_path).unwrap();
+        let request = |id: u32, method: &str, params: Value| {
+            let socket = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            let mut reader = BufReader::new(socket);
+            writeln!(reader.get_mut(), "{}", json!({"id":id,"token":token,"method":method,"params":params})).unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let response: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(response["id"], id);
+            response
+        };
+        assert_eq!(request(1, "scenario.demo", Value::Null)["ok"], true);
+        let params = json!({"kind":"orbit","target":"ISS (ZARYA)","fromMinutes":0,"toMinutes":10});
+        let direct = engine.lock().unwrap().execute("report.generate", &params).unwrap();
+        assert_eq!(request(2, "report.generate", params.clone())["result"], direct);
+        assert_eq!(request(3, "scenario.new", json!({"name":"next"}))["ok"], true);
+        let reply = request(2, "report.generate", params);
+        assert_eq!(reply["error"]["code"], "command_failed");
+        assert!(reply.get("result").is_none());
+        std::fs::remove_file(server.token_path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn spk_preparation_releases_engine_lock_and_rejects_stale() {
         let path = fixture();
         let engine = Arc::new(Mutex::new(Engine::new()));
@@ -665,7 +955,7 @@ mod background_spk_tests {
         let (started_tx, started_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            dispatch_with_spk_prepare(&request, "t", &engine_worker, &worker_busy, |ticket| {
+            dispatch_with_spk_prepare(&request, "t", &engine_worker, &worker_busy, None, |ticket| {
                 started_tx.send(()).unwrap();
                 resume_rx.recv().unwrap();
                 ticket.prepare()
@@ -713,6 +1003,52 @@ mod background_spk_tests {
     }
 
     #[test]
+    fn mission_identity_control_socket_preserves_vallado_state_and_report_source() {
+        // Vallado et al. AIAA 2006-6753 Rev. 3, case 00005 at +360 min.
+        let dir =
+            std::env::temp_dir().join(format!("stkcraft-state-channel-{}-{}", std::process::id(), TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = Arc::new(Mutex::new(Engine::new()));
+        let server = start_in(engine, 0, Some(dir.clone())).unwrap();
+        let token = std::fs::read_to_string(&server.token_path).unwrap();
+        let socket = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut request = |id: u32, method: &str, params: Value| {
+            let message = json!({"id":id,"token":token,"method":method,"params":params});
+            writeln!(reader.get_mut(), "{message}").unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["id"], id);
+            assert_eq!(reply["ok"], true, "{method}");
+            reply["result"].clone()
+        };
+        request(1, "scenario.new", json!({"name":"Vallado"}));
+        request(2, "scenario.set", json!({"epoch":"2000-06-27T18:50:19.733568Z","durationMinutes":720}));
+        request(
+            3,
+            "object.create.satellite",
+            json!({
+                "name":"Vanguard","body":"earth",
+                "line1":"1 00005U 58002B   00179.78495062  .00000023  00000-0  28098-4 0  4753",
+                "line2":"2 00005  34.2682 348.7242 1859667 331.7664  19.3264 10.82419157413667"
+            }),
+        );
+        let state = request(4, "object.state", json!({"name":"Vanguard","frame":"teme","minutes":360}));
+        assert_eq!(state["frame"], "teme");
+        assert_eq!(state["velocityUnit"], "km/s");
+        assert!((state["vx"].as_f64().unwrap() - 4.741887409).abs() <= 1e-7);
+        assert_eq!(state["stateContext"]["sources"][0]["contentSha256"], "fc7914d7338116083b25bef90b3c0a6b20345bbb2c76993b84891857fc653419");
+        let orbit = request(5, "report.generate", json!({"kind":"orbit","target":"Vanguard","fromMinutes":360,"toMinutes":361}));
+        assert_eq!(orbit["stateContext"]["sources"], state["stateContext"]["sources"]);
+        assert_eq!(orbit["stateContext"]["sampleTai"][0], state["epochTai"]);
+        drop(reader);
+        std::fs::remove_file(server.token_path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn control_socket_returns_ordered_load_and_list_responses() {
         let path = fixture();
         let engine = Arc::new(Mutex::new(Engine::new()));
@@ -749,7 +1085,7 @@ mod background_spk_tests {
         let (start_tx, start_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            dispatch_with_spk_prepare(&worker_request, "t", &worker_engine, &worker_busy, |ticket| {
+            dispatch_with_spk_prepare(&worker_request, "t", &worker_engine, &worker_busy, None, |ticket| {
                 start_tx.send(()).unwrap();
                 resume_rx.recv().unwrap();
                 ticket.prepare()
@@ -778,7 +1114,7 @@ mod background_spk_tests {
         let panic_busy = Arc::clone(&busy);
         let panic_request = request(&fixture(), HASH);
         let panic_thread = std::thread::spawn(move || {
-            dispatch_with_spk_prepare(&panic_request, "t", &panic_engine, &panic_busy, |_| panic!("test unwinding releases the permit"))
+            dispatch_with_spk_prepare(&panic_request, "t", &panic_engine, &panic_busy, None, |_| panic!("test unwinding releases the permit"))
         });
         assert!(panic_thread.join().is_err());
         assert!(!busy.load(Ordering::Acquire));
@@ -911,7 +1247,7 @@ mod screenshot_reply_tests {
         let sink = Arc::new(TraceCapture::default());
         let trace = stkcraft_trace::install(sink.clone());
         let (analytic, eop) = screenshot(&shared, output.to_str().unwrap(), 64, 64).unwrap();
-        assert_eq!(eop, "zero_default", "the sample scenario has no EOP");
+        assert_eq!(eop.eop_source, "zero_default", "the sample scenario has no EOP");
         drop(trace);
         assert!(analytic.contains(&"sun") && analytic.contains(&"mars"), "analytic bodies beside the kernel Earth and Moon: {analytic:?}");
         assert!(!analytic.contains(&"earth") && !analytic.contains(&"moon"), "kernel bodies are not analytic: {analytic:?}");
@@ -935,10 +1271,13 @@ mod screenshot_reply_tests {
         assert_eq!(reply["ok"], true, "{reply}");
         assert_eq!(reply["result"]["analyticBodies"], json!(analytic));
         assert_eq!(reply["result"]["eopSource"], "zero_default");
+        assert_eq!(reply["result"]["orientation"], eop.record());
         shared.lock().unwrap().execute("eop.set", &json!({"ut1MinusUtcS": -0.2, "xpArcsec": 0.1, "ypArcsec": 0.3})).unwrap();
         let provided = dispatch(&request, "t", &shared, &AtomicBool::new(false));
         assert_eq!(provided["ok"], true, "{provided}");
         assert_eq!(provided["result"]["eopSource"], "provided", "the reply follows eop.set");
+        assert_eq!(provided["result"]["orientation"]["ut1MinusUtcS"], -0.2);
+        assert!(provided["result"]["orientation"]["quality"].is_null());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1062,18 +1401,25 @@ mod element_track_tests {
         sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
     }
 
-    /// Sample scenario (optionally renaming its first satellite) plus an Earth element satellite
-    /// `SAT`; returns the scenario and the name of a TLE satellite that stands in for `SAT`'s state.
-    fn scenario_with_element(rename_first: Option<&str>) -> (Scenario, String) {
+    struct ElementScene {
+        engine: Engine,
+        pck: std::path::PathBuf,
+    }
+    impl Drop for ElementScene {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.pck);
+        }
+    }
+
+    // An element satellite needs its own state, even in a test of screenshot
+    // refusal. Use the same binding and verification path as a control request.
+    fn scenario_with_element(rename_first: Option<&str>) -> ElementScene {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let mut scenario = Scenario::sample();
-        let first = scenario.satellites.first().unwrap().name.clone();
-        let proxy = match rename_first {
-            Some(name) => {
-                scenario.rename_object(&first, name).unwrap();
-                name.to_string()
-            }
-            None => first,
-        };
+        if let Some(name) = rename_first {
+            let first = scenario.satellites.first().unwrap().name.clone();
+            scenario.rename_object(&first, name).unwrap();
+        }
         let elements = OrbitElements {
             dynamical_convention: DynamicalConvention::GeocentricTtScaled,
             epoch_tai: scenario.epoch,
@@ -1086,15 +1432,28 @@ mod element_track_tests {
             true_anomaly_deg: 30.0,
         };
         scenario.add_satellite_orbit("SAT", BodyId::Earth, Some(elements), None, None).unwrap();
-        (scenario, proxy)
+
+        let mut engine = Engine::new();
+        engine.scenario = Some(scenario);
+        let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pck = std::env::temp_dir().join(format!("stkcraft-automation-element-{}-{index}.tpc", std::process::id()));
+        let bytes = b"KPL/PCK\n\\begindata\nBODY399_GM = 398600.4418\n";
+        std::fs::write(&pck, bytes).unwrap();
+        engine
+            .execute(
+                "kernel.bind_gm",
+                &json!({"body":399,"path":pck,"sha256":format!("{:x}",sha2::Sha256::digest(bytes)),"dynamicalConvention":"geocentricTtScaled"}),
+            )
+            .unwrap();
+        ElementScene { engine, pck }
     }
 
-    /// World of `scenario` where the objects in `fail` cannot resolve, `SAT` resolves as `proxy`,
-    /// and `SAT` has an orbit period only when `period` is set.
-    fn world(scenario: &Scenario, proxy: &str, fail: &[&str], period: bool) -> WorldSnapshot {
+    fn world(engine: &Engine, fail: &[&str], period: bool) -> WorldSnapshot {
+        let scenario = engine.require_scenario().unwrap();
+        let mission = engine.mission_snapshot();
         let mut options = stkcraft_render::SceneOptions::new();
         if period {
-            options.orbit_periods_minutes.insert("SAT".into(), 92.0);
+            options.orbit_periods_minutes = mission.orbit_periods();
         }
         WorldSnapshot::build_with_resolvers(
             scenario,
@@ -1104,7 +1463,7 @@ mod element_track_tests {
                 if fail.contains(&name) {
                     return Err(ScenarioError::InvalidValue(if name == "SAT" { "own failure".into() } else { "other failure".into() }));
                 }
-                scenario.object_state(if name == "SAT" { proxy } else { name }, frame, minutes)
+                mission.mission_state(name, frame, minutes)
             },
             &|body, minutes| scenario.body_origin_icrf(body, minutes),
         )
@@ -1116,24 +1475,28 @@ mod element_track_tests {
         let sink = Arc::new(Capture::default());
         let guard = stkcraft_trace::install(sink.clone());
         // Drawn: the element satellite resolves and has a period.
-        let (scenario, proxy) = scenario_with_element(None);
-        assert_eq!(ensure_screenshot_elements_drawn(&scenario, &world(&scenario, &proxy, &[], true)), Ok(()));
+        let sample = scenario_with_element(None);
+        let scenario = sample.engine.require_scenario().unwrap();
+        assert_eq!(ensure_screenshot_elements_drawn(scenario, &world(&sample.engine, &[], true)), Ok(()));
         // Missing object: its own note is the reason, not the note of SAT-2, whose name contains SAT.
-        let (scenario, proxy) = scenario_with_element(Some("SAT-2"));
-        let error = ensure_screenshot_elements_drawn(&scenario, &world(&scenario, &proxy, &["SAT", "SAT-2"], true)).unwrap_err();
+        let sample = scenario_with_element(Some("SAT-2"));
+        let scenario = sample.engine.require_scenario().unwrap();
+        let error = ensure_screenshot_elements_drawn(scenario, &world(&sample.engine, &["SAT", "SAT-2"], true)).unwrap_err();
         assert!(error.starts_with("screenshot unavailable: SAT: ") && error.contains("own failure"), "{error}");
         assert!(!error.contains("other failure"), "another object's reason: {error}");
         // Missing track: resolved, but without a period there is no track.
-        let (scenario, proxy) = scenario_with_element(None);
-        let error = ensure_screenshot_elements_drawn(&scenario, &world(&scenario, &proxy, &[], false)).unwrap_err();
+        let sample = scenario_with_element(None);
+        let scenario = sample.engine.require_scenario().unwrap();
+        let error = ensure_screenshot_elements_drawn(scenario, &world(&sample.engine, &[], false)).unwrap_err();
         assert_eq!(error, "screenshot unavailable: SAT: track unavailable without verified host GM");
         // Missing with no note of its own: the generic reason.
-        let plain = Scenario::sample();
-        let first = plain.satellites.first().unwrap().name.clone();
-        let error = ensure_screenshot_elements_drawn(&scenario, &world(&plain, &first, &[], true)).unwrap_err();
+        let mut base = Engine::new();
+        base.execute("scenario.sample", &Value::Null).unwrap();
+        let plain = base.require_scenario().unwrap();
+        let error = ensure_screenshot_elements_drawn(scenario, &world(&base, &[], true)).unwrap_err();
         assert_eq!(error, "screenshot unavailable: element orbit track unavailable");
         // No element satellites at all.
-        assert_eq!(ensure_screenshot_elements_drawn(&plain, &world(&plain, &first, &[], true)), Ok(()));
+        assert_eq!(ensure_screenshot_elements_drawn(plain, &world(&base, &[], true)), Ok(()));
         drop(guard);
         let traced = records(&sink, "automation::ensure_screenshot_elements_drawn");
         let classes: Vec<&str> = traced.iter().map(|record| record["output"]["class"].as_str().unwrap()).collect();
@@ -1192,8 +1555,10 @@ mod element_track_tests {
     }
 
     /// World of `scenario` with a kernel Earth and a kernel-unavailable Mars (a scene notice), where
-    /// `SAT` resolves as `proxy` but has no orbit period, so it also has no track.
-    fn world_with_notice(scenario: &Scenario, proxy: &str) -> WorldSnapshot {
+    /// `SAT` resolves from its own verified inputs but has no orbit period, so it also has no track.
+    fn world_with_notice(engine: &Engine) -> WorldSnapshot {
+        let scenario = engine.require_scenario().unwrap();
+        let mission = engine.mission_snapshot();
         let options = stkcraft_render::SceneOptions::new()
             .with_body_position("earth", scenario.body_origin_icrf(BodyId::Earth, 0.0).unwrap())
             .with_kernel_unavailable_body("mars");
@@ -1201,7 +1566,7 @@ mod element_track_tests {
             scenario,
             0.0,
             &options,
-            &|name, frame, minutes| scenario.object_state(if name == "SAT" { proxy } else { name }, frame, minutes),
+            &|name, frame, minutes| mission.mission_state(name, frame, minutes),
             &|body, minutes| scenario.body_origin_icrf(body, minutes),
         )
         .unwrap()
@@ -1222,18 +1587,19 @@ mod element_track_tests {
 
     #[test]
     fn headless_world_checks_run_in_one_order_and_trace_their_class() {
-        let engine = Engine::new();
-        let (scenario, proxy) = scenario_with_element(None);
-        let drawn = world(&scenario, &proxy, &[], true);
-        let undrawn = world(&scenario, &proxy, &[], false);
-        let both = world_with_notice(&scenario, &proxy);
+        let sample = scenario_with_element(None);
+        let engine = &sample.engine;
+        let scenario = engine.require_scenario().unwrap();
+        let drawn = world(engine, &[], true);
+        let undrawn = world(engine, &[], false);
+        let both = world_with_notice(engine);
         assert!(!both.notices.is_empty(), "the fixture has a scene notice");
-        assert!(ensure_screenshot_elements_drawn(&scenario, &both).is_err(), "the fixture also has an undrawn element satellite");
+        assert!(ensure_screenshot_elements_drawn(scenario, &both).is_err(), "the fixture also has an undrawn element satellite");
         let sink = Arc::new(Capture::default());
         let guard = stkcraft_trace::install(sink.clone());
-        let ok = check_headless_world(&engine, &scenario, &drawn);
-        let elements = check_headless_world(&engine, &scenario, &undrawn);
-        let notice = check_headless_world(&engine, &scenario, &both);
+        let ok = check_headless_world(engine, scenario, &drawn);
+        let elements = check_headless_world(engine, scenario, &undrawn);
+        let notice = check_headless_world(engine, scenario, &both);
         drop(guard);
         let analytic = ok.unwrap();
         assert_eq!(analytic, drawn.analytic_body_ids());
@@ -1263,15 +1629,16 @@ mod element_track_tests {
         let dir = std::env::temp_dir().join(format!("stkcraft-automation-headless-refusal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let mut engine = Engine::new();
+        let mut sample = scenario_with_element(None);
+        let engine = &mut sample.engine;
         engine.set_diagnostics(stkcraft_engine::diagnostics::Diagnostics::open_with_debug(&dir, false).unwrap());
-        let (scenario, proxy) = scenario_with_element(None);
-        assert!(check_headless_world(&engine, &scenario, &world(&scenario, &proxy, &[], true)).is_ok());
+        let scenario = engine.require_scenario().unwrap();
+        assert!(check_headless_world(engine, scenario, &world(engine, &[], true)).is_ok());
         assert_eq!(count_in_files(&dir, "screenshot.refused"), 0, "a clean world records no refusal");
-        let refused = check_headless_world(&engine, &scenario, &world_with_notice(&scenario, &proxy));
+        let refused = check_headless_world(engine, scenario, &world_with_notice(engine));
         assert_eq!(refused.unwrap_err().0, "refused_notice");
         assert_eq!(count_in_files(&dir, "screenshot.refused"), 1, "the first notice is recorded once");
-        drop(engine);
+        drop(sample);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -1,10 +1,12 @@
 //! One physical scene, camera and depth pipeline for every celestial focus.
 
 mod camera;
+mod earth;
+pub use earth::EarthViewport;
 mod geometry;
 mod gpu;
 mod world;
-pub use camera::{Camera3d, CameraView};
+pub use camera::{Camera3d, CameraButton, CameraInput, CameraView, WheelUnit};
 pub use geometry::{Anchor, DrawBatch, PreparedFrame, Vertex, prepare};
 pub use gpu::GpuRenderer;
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,8 +47,40 @@ pub fn render_png(
     selected: Option<&str>,
     path: &Path,
 ) -> Result<(), UniverseError> {
-    let frame = prepare(world, camera, width, height, selected)?;
-    pollster::block_on(gpu::render_offscreen(&frame, width, height, path))
+    let result = render_png_with_policy(world, camera, width, height, selected, path, false);
+    stkcraft_trace::function_result("render::universe::render_png", || {
+        stkcraft_trace::json!({
+            "input":{"width_px":width,"height_px":height,"epoch_tai":world.orientation.epoch_tai,"selected":selected.is_some()},
+            "output":{"written":result.is_ok()},"error":result.is_err()
+        })
+    });
+    result
+}
+
+/// When create_new is true the last step uses exclusive creation, including for aliases.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_png_with_policy(
+    world: &WorldSnapshot,
+    camera: &Camera3d,
+    width: u32,
+    height: u32,
+    selected: Option<&str>,
+    path: &Path,
+    create_new: bool,
+) -> Result<(), UniverseError> {
+    let result = if world.unresolved_objects != 0 {
+        Err(UniverseError::Invalid("mission object unavailable at scene epoch".into()))
+    } else {
+        prepare(world, camera, width, height, selected)
+    }
+    .and_then(|frame| pollster::block_on(gpu::render_offscreen(&frame, width, height, path, Some(&world.orientation), create_new)));
+    stkcraft_trace::function_result("render::universe::render_png_with_policy", || {
+        stkcraft_trace::json!({
+            "input":{"width_px":width,"height_px":height,"epoch_tai":world.orientation.epoch_tai,"create_new":create_new,"selected":selected.is_some()},
+            "output":{"written":result.is_ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
 #[cfg(test)]
@@ -106,6 +140,23 @@ mod tests {
             if let Ok(mut records) = self.0.lock() {
                 records.push(fields);
             }
+        }
+    }
+
+    #[test]
+    fn aim_uses_geocalc_pole_convention_and_rejects_an_undefined_direction() {
+        use stkcraft_math::Vec3;
+        let sink = std::sync::Arc::new(TraceCapture::default());
+        let _guard = stkcraft_trace::install(sink.clone());
+        let mut camera = Camera3d::default();
+        assert!(camera.navigate(CameraInput::Aim { relative_km: Vec3::new(-0., -0., -9000.) }).unwrap());
+        assert_eq!((camera.yaw, camera.pitch), (0., -std::f64::consts::FRAC_PI_2));
+        let pose = (camera.yaw, camera.pitch, camera.distance_km);
+        assert!(camera.navigate(CameraInput::Aim { relative_km: Vec3::ZERO }).is_err());
+        assert_eq!(pose, (camera.yaw, camera.pitch, camera.distance_km));
+        let records = sink.0.lock().unwrap();
+        for error in [true, false] {
+            assert!(records.iter().any(|r| r["function"] == "modules::latitudinal_km" && r["error"] == error));
         }
     }
 
@@ -236,8 +287,9 @@ mod tests {
             if body == BodyId::Titan { Ok(titan_position) } else { scenario.body_origin_icrf(body, minutes) }
         };
         let objects = |name: &str, frame, minutes| {
-            if name == "TitanSat" {
+            if matches!(name, "TitanSat" | "Fixed" | "Tracking") {
                 Ok(ObjectState {
+                    identity: scenario.state_identity(name, minutes)?,
                     position: hosts(BodyId::Titan, minutes)? + Vec3::new(3000.0, 0.0, 0.0),
                     velocity: Vec3::ZERO,
                     frame,
@@ -253,6 +305,30 @@ mod tests {
         assert!(world.notes.iter().any(|note| note.contains("Fixed") && note.contains("attitude unavailable")));
         assert!(world.paths.iter().any(|path| path.color == tracking));
     }
+    #[test]
+    #[ignore = "requires STKCRAFT_CIO_DIR and pinned STKCRAFT_IERS_A"]
+    fn camera_and_globe_use_selected_rotation_at_iss_epoch() {
+        use stkcraft_frames::{CIO_TABLES, Finals2000A, IersCio};
+        let dir = std::path::PathBuf::from(std::env::var_os("STKCRAFT_CIO_DIR").unwrap());
+        let files = CIO_TABLES.map(|(f, _)| std::fs::read(dir.join(f)).unwrap());
+        let series = std::sync::Arc::new(IersCio::parse(files.each_ref().map(Vec::as_slice)).unwrap());
+        let table = Finals2000A::parse(&std::fs::read(std::env::var_os("STKCRAFT_IERS_A").unwrap()).unwrap()).unwrap();
+        assert_eq!(table.sha256(), "f7c0e9e5033b92ecd2488cf20cdf015c8aa2229f3153eceafd17d862b19fc961");
+        let mut scene = stkcraft_scenario::Scenario::empty("Earth");
+        scene.epoch = stkcraft_time::Epoch::from_iso_utc("2026-12-18T12:00:00Z").unwrap();
+        scene.set_daily_cio(table, true, series.clone());
+        let mut world = scenario_snapshot(&scene, 0., &SceneOptions::new()).unwrap();
+        let expected = series.orientation(scene.epoch, &world.eop, None).unwrap().attitude.icrf_to_fixed.transpose();
+        let mut camera = Camera3d::default();
+        camera.set_reference(crate::DisplayFrame::Itrf, &world).unwrap();
+        assert_eq!(camera.reference.m, expected.m);
+        assert_eq!(world.body("earth").unwrap().body_to_icrf.unwrap().m, expected.m);
+        assert_eq!(world.orientation.record()["dailyEop"]["rotationModel"], stkcraft_frames::CIO_MODEL);
+        world.orientation.rotation = stkcraft_frames::EarthRotation::Iers2010(None);
+        assert!(camera.set_reference(crate::DisplayFrame::Itrf, &world).is_err());
+        assert_eq!(camera.reference.m, expected.m);
+    }
+
     #[test]
     fn earth_fixed_camera_uses_the_scenario_eop() {
         let mut scenario = stkcraft_scenario::Scenario::sample();
@@ -346,9 +422,10 @@ mod tests {
         });
         let name = sat.name.clone();
         let host = |body, minutes| scenario.body_origin_icrf(body, minutes);
-        let objects = |_: &str, frame, minutes: f64| {
+        let objects = |name: &str, frame, minutes: f64| {
             let angle = 0.002 * minutes * 60.0;
             Ok(ObjectState {
+                identity: scenario.state_identity(name, minutes)?,
                 position: host(BodyId::Mars, minutes)? + Vec3::new(1000.0 * angle.cos(), 1000.0 * angle.sin(), 0.0),
                 velocity: Vec3::ZERO,
                 frame,

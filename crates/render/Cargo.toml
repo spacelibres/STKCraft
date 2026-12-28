@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+stkcraft-modules = { workspace = true, features = ["geometry"] }
 stkcraft-math.workspace = true
 stkcraft-time.workspace = true
 stkcraft-trace.workspace = true
@@ -17,6 +18,7 @@ stkcraft-ephem.workspace = true
 stkcraft-astro.workspace = true
 stkcraft-scenario.workspace = true
 image.workspace = true
+png.workspace = true
 thiserror.workspace = true
 
 wgpu.workspace = true

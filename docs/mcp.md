@@ -1,6 +1,293 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-28 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft MCP server
+
+## 已验证范围 · 0.1.116
+
+使用 `stkcraft-cli mcp` 在本地重开工程、重算多轨时间轴和预览报告。只读会话示例采用启动时指定的工程。
+
+MCP 和[只读 HTTPS 服务](runtime-and-data-services.md#已实现的只读-https-接口)各自持有会话。不能跨进程复用任务编号。两者均省略 GM 绑定路径与本地诊断、OEM 文件名和内核路径。用内容摘要核对来源。日表原件摘要取自 `eop.sha256` 或 `dailyEop.sha256`，`eopSha256` 另含模型、许可和载入状态。
+
+已由所有者启用 `--web-dir` 时，Rust/WASM 浏览器客户端和原生 HTTPS 客户端共用同一后台快照、请求编号和任务名额。`stkcraft://skills/stkcraft` 提供对应工作流。浏览器不启动 stdio MCP。对照 `timeline.compute` 时核对视图、时间尺度、来源摘要与完整结果，界面排序及隐藏状态只影响显示。
+
+[WSS 任务通知](runtime-and-data-services.md#只读-wss-任务通知)仅属于 HTTPS 计算会话。MCP 的 `tasks/get`、`tasks/result` 与 `tasks/cancel` 继续使用该 stdio 连接分配的任务 ID。不要将 WSS 事件序号、状态求值次数或 HTTPS 请求号当作 MCP 任务 ID。
+
+```sh
+stkcraft-cli mcp --project mission.stkcraft --read-only
+```
+
+本机 stdio 服务启动时加载用户指定的工程。省略 `--project` 启动空会话。无法加载工程时退出。工程能打开但引用的星历不可用时，仍可查询视图定义，依赖该星历的计算会失败。客户端不能更换工程路径。
+
+- `--read-only` 在列举和执行时使用同一份清单。只有显式开放、已声明参数且引擎效果为只读的 19 个命令可以执行。省略此选项时开放 30 个命令，另外 11 个为 `scenario.sample`、`scenario.new`、`scenario.set`、`object.create.satellite`、`object.create.facility`、`object.create.sensor`、`sensor.set`、`access.settings`、`timeline.set`、`timeline.remove` 和可写文件的 `report.generate`。只读限制作用于命令效果，应用仍可写诊断日志。
+- 当前工具名就是命令 ID。调用 `timeline.list` 获取名称，向 `timeline.compute` 传入已保存的 `name`。返回 `view`、按保存顺序重算的 `tracks` 和 `intervalReport`。隐藏仅改变显示，仍参加该视图的集合运算。需要单站结果时用 `access.compute`。将同一对象对、约束和 `stateContext.access.contextSha256` 作为 `expectedContextSha256` 传给 `report.preview`，可检查窗口是否仍与当前计算一致。预览拒绝 `path`，包括空值。
+- 本机支持 2025-11-25。所有目标支持 2025-06-18、2025-03-26 与旧版 2024-11-05。未知版本协商到 2025-06-18，未指定版本沿用旧版。所有成功结果均含 JSON 文本，2025-11-25 和 2025-06-18 的对象结果另有 `structuredContent`。新版参数错误用 `-32602`，引擎错误类别在 `error.data.class`。执行失败用 `isError=true`，内容 JSON 含 `class`。旧版引擎失败保持 `-32603`。请求上限 8 MiB，编码后的响应上限 64 MiB。超限分别返回 `-32600` 和 `-32603`。
+
+### 可复核的 SPK 查询
+
+由宿主执行 `stkcraft-cli mcp --read-only --kernels kernels/naif --kernel-focus earth` 选择本机 NAIF 目录。两个选项成对使用。服务在接收请求前核验所选文件，缺失或冲突时退出。MCP 工具不能指定目录或加载文件。
+
+1. 用 `{"summary":true}` 调用 `kernel.list`，按从低到高的优先级逐项核对来源、类型、字节数和 SHA-256。确认符合预期清单后记下 `loadedKernelSetSha256`。
+2. 调用 `kernel.state`，给出 NAIF 编号 `target` 和 `center`、自 J2000 起的 TDB 秒 `et`，并将确认过的集合摘要传入 `expectedKernelSetSha256`。地球相对太阳系质心的编号分别为 399 和 0。位置用 km，速度用 km/TDB 秒。
+3. 集合变化返回 `stale_analysis`，重新核对清单后再计算。即使省略可选字段，这两个 MCP 工具也会移除来源路径。集合匹配不能证明分段覆盖、坐标约定或精度。
+
+### TLE 传播器配置
+
+查 `knowledge.status` 中的 `modules.geometry.tlePropagation`。用 `models` 核对模型名称，`hpop.defaults` 只在选择 HPOP 后生效。`hpop.projectStepSeconds` 是工程步长闭区间，单位秒。
+
+只读会话用 `object.list` 的 `objects[]` 或 `scenario.info` 的 `propagators[]` 获取有效配置。HPOP 省略选项时返回默认值，其他模型的 `hpop` 字段为空。对照状态前先确认积分器、实际配置步长、重力阶数和各力开关。普通 `drag` 使用本地近似，独立大气取样需另行授权。
+
+检查 `stateContext.sources[].dragDensityModel`。旧剖面为 `unverified`。核对 `knowledge.status.modules.environment.drag.gfz` 和 `modelPins.gfz` 后，获授权的 Rust 宿主可用 `Stage::gfz_forcing` 组装历史驱动。只读 MCP 不能装载驱动、选择本地服务或授权传输。
+
+### SGP4 初始化证据
+
+先查 `knowledge.status` 返回的 `modules.geometry.sgp4`。在只读工程中用 `object.state` 查询卫星。命令的 `minutes` 从场景历元起算，Rust 传播器的分钟数从 TLE 历元起算。对照参考向量时指定 `frame: "teme"` 并先对齐历元。
+
+当 `stateContext.sources[]` 的 `model` 为 `sgp4` 时，核对 `sgp4Initialization` 的 `gravity=WGS72` 和 `scope=initl`。以 `{"query":"orbit.sgp4.initl"}` 调用 `knowledge.search`，比对返回的 `formula.evidence.scopedProof.inputsSha256` 与该来源的 `sgp4Initialization.formula.inputsSha256`。摘要标识证明输入，轨道数据另有来源摘要。完整算法仍为 `unproved`。不能用 `object.list` 的原始周期判定近地或深空分支。`sgp4Xp=false` 表示不支持 SGP4-XP。若 TLE 第一行第 63 列为 4，普通 SGP4 查询失败，不返回坐标。
+
+### 提交与版本核对
+
+先把 `knowledge.status.assembly` 的四个字段与 `cargo xtask assembly` 的同名字段比对。相同的产品版本可能包含多次总装修订。按[总装标准](module-assembly.md)核对 `planChangelog`。不一致时停止引用该清单的验证记录。
+
+从 `knowledge.status.modules` 比对 `cargo xtask assembly` 的 `providerPins`，核对提交、版本、包摘要以及 `changelog` 链接所指的修订。空间安全的 `referenceVersion` 仅表示参考仓库，不能认定服务已部署。私有身份服务只公开绑定方式。
+
+`knowledge.status.modules` 的五个公开组件返回 `changelog` 和 `changelogSha256`。摘要针对固定提交的原始字节。只有维护者本地执行 `cargo xtask assembly --verify <目录>` 成功后，导出才包含 `providerReview`。MCP 不接受此目录，也不返回审核成功状态。
+
+### HPOP 日月引力与太阳光压
+
+启用 `srp` 或 `thirdBody` 时，比对 `knowledge.status` 的 `modules.geometry.tlePropagation.hpop.lunisolar`、总装导出的 `modelPins.lunisolar` 和 `object.state` 的 `stateContext.sources[].lunisolar`。核对 `id`、`spkSha256`、`lskSha256`、`gmSha256` 以及状态中的两个开关。DE440s 与当前 naif0012.tls 由宿主装载。GM 摘要标识内置数值的来源。只读 MCP 不接受内核路径。缺失时报告不可用。模型目录只说明支持的能力，完整算法仍为 `unproved`。
+
+### 4 阶与 8 阶地球重力
+
+核对 `knowledge.status.modules.geometry.tlePropagation.hpop.egm96` 和 `cargo xtask assembly` 的 `modelPins.egm96`。在 `stateContext.sources[].harmonicGravity` 对照模型标识、阶次和系数摘要。中心引力已计入。即使输出 TEME，也要检查 `eopSource`、`eopSha256` 和从 TLE 历元开始的日表覆盖。零 EOP 仅为近似。旧结果需重新传播。投影恒等式的证明不能用于认证完整算法。
+
+### 带谐项证据
+
+对照 `knowledge.status.modules.geometry.zonalGravity` 与 `object.state` 的 `stateContext.sources[].zonalGravity`。用 `formula.id` 查询 `knowledge.search` 并核对 `formula.inputsSha256`。`secularJ2` 只标识 J2 长期项，`j2PartOfTruncatedJ4` 只标识截断 J4 中的 J2 部分，`centralAndJ2` 只标识 HPOP 2 阶配置中的中心引力和 J2。其他阶次不返回该字段。所有范围的 `algorithmStatus` 均为 `unproved`。
+
+### 椭圆轨道诊断与预览
+
+先查 `knowledge.status.modules.geometry.elliptic`。对 TLE 对象，`object.list` 的 `orbit.semiMajorAxisKm` 和 `orbit.periodMinutes` 来自平均运动。缺少摘要时先检查来源。任务传播器与实际证据以状态查询的 `stateContext` 为准。Rust 快捷接口 `position_eci` 返回二体近似的 TEME 位置。行星拟合采用 TT 近似，地球原点用地月质心代替。精密任务须另行核对 SPK 的中心、坐标系和覆盖范围。
+
+### 二进制 PCK 姿态查询
+
+用 `stkcraft-cli mcp --read-only --binary-pck <file> --binary-pck-sha256 <digest>` 启动宿主。两个参数须成对提供。使用独立核定的 SHA-256。若文件不符，在接收请求前退出。MCP 无权选择文件。
+
+先以 `summary=true` 查询 `kernel.list` 并核对有序摘要。调用 `kernel.orientation` 时把该摘要放入 `expectedKernelSetSha256`。用 `body` 指定 PCK 参考系类别编号，用 `frame` 指定基准系编号，用 `et` 指定自 J2000 起的 TDB 秒。省略 `instrument`，该参数会选择旧版 CK 样例。集合变化返回 `stale_analysis`。与结果一起保存 `kernelSha256`。参考系类别与天体中心的编号须区分。方向、单位和 2 型适用范围见 [P2cz](module-assembly.md)。
+
+### 同一端点与至少 N 个对象同时可见
+
+先用 `timeline.list` 检查每轨的 `fromId`、`toId` 和筛选条件。所有轨必须共用同一 `fromId` 或同一 `toId`。向只读 `timeline.compute` 同时传入视图名 `name`、公共端点编号 `anchorId` 和整数 `minimumObjects`。最低取 1，最高为另一端不同对象 ID 的数量。参数缺一、方向混合、自连接或越界均报错。原有只传 `name` 的查询不变。
+
+- `intervalReport.algorithm` 为 `interval-set-tai-v2`。以十进制整数字符串读取 `spanNs`、`sources[].totalNs`、各组的 `totalNs` 及每窗的 `startOffsetNs`、`endOffsetNs`、`durationNs`。有符号偏移相对 `epochTai`。按有向端点编号和求解摘要匹配来源，不依赖显示顺序。用 `knowledge.search` 查 `access.interval.accumulate`，核对 `timing.formula`。
+- 分别量化各分钟偏移。相同端点成组处理。相接区间在并集中合并，瞬间接触不计同时可见时长。不同偏移量化到同一纳秒时拒绝比较。时长相同时取最早的最长区间。校验 `any.totalNs + gaps.totalNs = spanNs`。逐轨总量相加会重复计算重叠，秒字段仅作显示。
+- 同时可见轨采用 `distinct-counterparts-tai-v2`。升级后重新计算两类摘要。CSV 保留原列位置，末尾追加起止偏移、时长、该组总时长、分析期跨度和公式输入摘要。三组区间 CSV 再追加算法名。导入电子表格时按文本保留整数列。
+- `intervalReport.coincidence` 给出 `anchorRole`、排序去重后的 `memberIds`、门槛、正时长窗口、总秒数和最长窗口编号。起止为相对场景历元的 TAI 分钟。隐藏轨参加计算。同一对象多条筛选轨取并集，传感器与其父对象分别计数。
+- 对照 [STK 的星座约束](https://help.agi.com/stk/Content/chains/constellation-02.htm)，本功能限定于单跳。它只组合成功求出的窗口，不能证明站网实测可用或发现全部短时事件。保留 `accuracy=unverified`。
+- `sourceSetSha256` 标识原始计算集合。`coincidence.contextSha256` 还绑定方向、成员、公共端点、门槛和算法版本。预览单轨报告时仍使用该轨 `stateContext.access.contextSha256`。
+- 在时间轴点“组合分轨”，当公共端点唯一且至少有两个不同成员时，会出现“同时可见”轨。选中后用 −1 和 +1 调整最少对象数，悬停端点查看成员。复制 CSV 只导出该轨，零窗口时保留一行查询信息并将事件列留空。其他组合轨仍导出原有三类结果。门槛仅在当前会话生效。
+- 其他 Rust 工程可直接调用 `stkcraft_engine::intervals::compare_members` 或 `stkcraft_report::intervals::combine_at_least`。报表库调用者负责保证所有输入同历元、同范围、同方向，且已完成求解。
+
+### 后台分析任务
+
+本机引擎在建立任务前拒绝请求时，保留原 JSON-RPC 错误码并补充 `error.data.class`。协议错误和任务登记上限可以没有该字段。只有提交成功才有任务编号。与直接调用对照时按类别判断，避免依赖错误文字。
+
+未完成发布的任务会占用分析名额，期间同步求解按协商版本的错误约定返回 `analysis_busy`。即使后台计算已结束，也应先用原任务句柄取得结果。`scenario.info` 等轻量命令仍可调用。允许的操作以 `tools/list` 为准，本机 CLI 的能力清单可能含特权命令。
+
+旧任务尚未发布时，新任务申请返回 `-32001`，即使工作线程已经结束。只有用原任务 ID 调用 `tasks/get` 或 `tasks/result` 才能发布该计算结果。在此之前仍可通过 `tasks/cancel` 取消。被拒绝的申请既不能代为发布，也不会提前清除保留期内的结果。已保存的视图发生变化时，即使场景修订号相同，待发布的 `timeline.compute` 结果也可能失效。请随任务保留查询、视图和来源摘要。视图改变后，不可用先前发布的结果覆盖当前数据。
+
+本机 stdio 和原生 Rust `serve` 支持 [MCP 2025-11-25 的实验性任务](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)。初始化时显式请求该版本。先检查 `capabilities.tasks.requests.tools.call`，再从 `tools/list` 确认 `execution.taskSupport` 为 `optional`。目前仅限 `propagate.track`、`access.compute`、`timeline.compute` 和 `report.preview`，在只读和可写会话中的清单相同。省略 `task` 保持同步调用。旧协议与 WASM 均不声明此能力。
+
+例如，在已经打开 ISS 工程的会话中发送以下一行。步长使用 TAI 秒，任务保留时间使用毫秒。
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"propagate.track","arguments":{"name":"ISS","frame":"ecef","sampleSeconds":37},"task":{"ttl":60000}}}
+```
+
+1. 保存回复中的 `result.task.taskId`，后续每次请求使用新的 JSON-RPC 请求编号，`params.taskId` 传回服务器生成的字符串。任务由 `working` 开始。按 `pollInterval` 用 `tasks/get` 查询。状态求值计数只表示已开始的调用，不表示完成比例。计算期间可发送 `ping` 或读取场景。
+2. `tasks/result` 等待终态。同一条 stdio 流串行处理请求，等待期间不能再通过该流中断求解。如需保持交互，请先轮询。结果含 `_meta` 的 `io.modelcontextprotocol/related-task`，协议错误在 `error.data._meta` 关联任务。检查 JSON-RPC 错误与 `isError`。保留期内可重复取回。
+3. 在发布前调用 `tasks/cancel` 使任务进入 `cancelled`。工作线程在检查点退出。已算完但未发布的回复也可取消。发布前若场景或来源失效，任务进入 `failed`，结果标明 `stale_analysis`。发布后的 `completed`、`failed`、`cancelled` 保持不变。编辑场景后应重算，旧结果仍对应当时的输入。
+4. 每个引擎一个后台任务名额，不排队。最多保留 32 个任务，已编码结果合计上限 128 MiB，接收下一项前为其留出 64 MiB。忙碌或容量不足返回 `-32001`。默认寿命 60000 毫秒，非负整数请求值限制在 1000 至 300000 毫秒。以回复中的 `ttl` 为准，从创建时单调计时。求解器在状态调用前检查到期，下一次请求清理过期记录。过期、无效编号和取消终态任务均返回 `-32602`。
+5. 任务只属于当前连接。断开或重新初始化会丢弃这些记录并请求取消仍在运行的任务。stdio 没有独立用户认证，不开放 `tasks/list`。请将随机任务编号视为私有信息，每个调用者使用自己的连接。不要将单个会话共享给不同用户。
+
+### 设置分析时段
+
+先读 `scenario.info`。经授权后，可写会话用 `scenario.set` 编辑内存中的场景。下例选择 P2x ISS 分析区间，仅适用于该历元和该时段已获确认的场景。
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scenario.set","arguments":{"epoch":"2026-12-18T12:00:00Z","startUtc":"2026-12-18T15:53:00Z","stopUtc":"2026-12-18T16:11:00Z"}}}
+```
+
+该时段从历元后第 233 分钟至第 251 分钟，游标定位到第 233 分钟。也可成对传 `startTai`、`stopTai` 或 `startMinutes`、`stopMinutes`。以 [控制协议](control-protocol.md) 的时间定义为准。重读精确 TAI 起止，重算受影响视图，再预览报告。只读会话可使用各查询允许的临时范围。
+
+### 按距离变化率分轨
+
+同一 TAI 时刻在地固系计算相对速度沿视线的投影。正数表示远离，负数表示接近，单位 km/s。访问和报告可传 `"constraints":[{"type":"rangeRate","maxKmS":0},"los"]` 筛选接近段，视线遮挡单独指定。下界 `minKmS` 与上界 `maxKmS` 至少给一个，必须有限、非逆序，包含等号。轨道 `filters` 对应用 `minRangeRateKmS`、`maxRangeRateKmS`。零值有效，省略未用的限值。
+
+可写会话中，经用户授权后再编辑。先用 `timeline.list` 读取已有定义，从 `object.list` 取得对象编号。`timeline.set` 以名称创建或完整替换一个视图，保留希望继续使用的行和显示设置。仅在明确要求删除时用 `timeline.remove`。这些操作只改变会话内存。`access.settings` 修改全场景的采样步长和边界细化容差，均为 TAI 秒。随后用 `timeline.compute` 重算，按每轨 `stateContext.access.constraints` 与 `contextSha256` 预览报告。只读会话可以重算已保存的视图。
+
+## 跨平台接入
+
+在仓库根目录执行 `cargo build --locked --release -p stkcraft-cli`。将客户端的 `command` 设为 `target/release` 下可执行文件的绝对路径。Windows 的文件名是 `stkcraft-cli.exe`，其他原生平台为 `stkcraft-cli`。参数逐项传给进程，含空格的路径保持为一个参数。以下是支持 `mcpServers` 的宿主的配置示例。换成实际路径，或在 PATH 中使用已构建的程序。
+
+```json
+{
+  "mcpServers": {
+    "stkcraft": {
+      "command": "stkcraft-cli",
+      "args": ["mcp", "--read-only", "--project", "mission.stkcraft"]
+    }
+  }
+}
+```
+
+如果工程保存了日表摘要，在 `args` 末尾追加 `"--eop-file", "finals2000A.all"`，使用实际快照路径。启动时重用引擎的摘要校验并沿用预测许可。未固定日表的工程拒绝此参数。文件不匹配时进程在接收请求前退出。不传文件仍可检查视图，所需日表未加载时相关计算会报错。客户端不能调用 `eop.load`，也不能换表或开启预测。用 `eop.at` 检查指定时刻的极移和 UT1 标志，用 `object.state` 指定对象、时刻和参考系。一个时刻的质量标志不能代表整个区间。
+
+### 核对对象能力
+
+调用 `knowledge.skill`，参数为 `{"id":"Facility","includeSchemas":true}`。先检查状态，只有可用类型才列出操作。每项命令的 `inputSchema` 直接来自引擎，必填条件按具体命令读取，条件依赖还要看约束。对象属性汇总了多个操作的输入。仅调用与当前 `tools/list` 交集中的获准方法，目录本身不授予执行权限。
+
+可编辑实例仅含卫星、设施、目标和传感器。场景是容器，可见性是计算。区域目标、星座和链路为规划项。覆盖、行星和恒星为占位项。天体目录和星空显示不提供对应实例的编辑能力。传感器状态继承挂载对象，星下点查询支持场址与地球卫星。场址高度为相对于属主参考椭球的 km。可见性时间偏移为 TAI 分钟，步长与细化容差为秒。实际实例属性由引擎 `object.info` 提供，需核对当前入口是否开放。
+
+### 核对地固系姿态
+
+`eop.at` 的可选参数 `rotation` 取 `mission` 或 `compare`。省略时保持原有返回。时间参数 `minutes` 为历元后 TAI 分钟，也可以只给 `epoch`。先查 `{"minutes":0,"rotation":"mission"}`，检查 `earthFixed.comparisonAvailable`。常量、零默认及预测标志沿用原有地球定向记录。确认数据质量后再解释差异。
+
+- `earthFixed.mission` 取工程指定的旋转。分别读两组结果的 `model`。旧工程默认使用 P03 岁差、四项近似章动和视恒星时。矩阵 `icrfToFixed` 按行存储，左乘地心 ICRF 列向量。`poleRaRad` 和 `poleDecRad` 是地固 Z 轴在地心惯性系的赤经、赤纬，含极移。`rotationFromNodeRad` 绕地固 Z 正向，从惯性 Z 叉乘地固 Z 所得的节点量到地固 X。共极时赤经和节点角为空。
+- `compare` 增加 `earthFixed.comparison` 和主旋转角 `earthFixed.separationRad`。CIO 一侧使用 IERS 2010 第 5 章的 IAU 2006/2000A_R06 截断级数，限定 J2000.0 前后各一 TT 儒略世纪并受 UTC 数据可用性约束。`cipX`、`cipY` 是无量纲方向余弦。CIO、TIO 定位角与地球旋转角均为弧度。两条路径采用同一 UT1 和极移，未加入观测 dX、dY、日内潮汐或地固框架实现间的改正。夹角只反映模型差异。在 CIO 工程里，对照项为 P03。查询本身不改变任务模型。
+- [STK 的 Earth Fixed Frame](https://help.agi.com/stk/12.9.0/Subsystems/dataProviders/Content/html/dataProviders/Earth_Fixed_Frame.htm) 另列 J2000 与 ICRF 的轴系差。本接口的 `separationRad` 比较同一输入轴系下的两种地固旋转。请将这两项分开报告。
+- 宿主可在 `stkcraft`、`stkcraft-cli mcp` 或 `stkcraft-server` 启动时传 `--iers-cio-dir <目录>`。Rust 可调用 `Engine::bind_cio_directory` 或向 `Engine::bind_cio_tables` 提供按表序排列的字节。后者也适用于 WASM。命令不能指定文件。程序不会下载数据。缺表时对照请求和 CIO 工程的 `--eop-file` 绑定失败，目录内文件异常时启动失败。重新绑定失败保留原有已验证表。
+- [IERS 数值文件快照](https://github.com/CS-SI/Orekit/tree/13.1/src/main/resources/assets/org/orekit/IERS-conventions/2010)按原始字节核验，每份上限 192 KiB。请保留行尾与空格，文件不随库分发。
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `tab5.2a.txt` | `19549252df9eb77c8237dbf5b749de82b7fd7713a8b60b35371538cd36b6aa1d` |
+| `tab5.2b.txt` | `1f17a3a6ad0b468705b3323bfe72d0320ce996798ec7cba0cdde4405d88f14d9` |
+| `tab5.2d.txt` | `fe94c83e1ef6f92b15b3f007779ae70c0984c06ee45d5511b4c821ee9a0ecded` |
+
+在 `object.state`、`access.compute`、`report.preview` 和 `timeline.compute` 的各轨结果中，查看 `stateContext.dailyEop`。配置了日表时，`loaded` 表示已绑定文件，`used` 表示本次计算依赖日表。地固站间几何和纯天球轴转换可以返回 `used=false`，此时预测字段缺省。跨地固和天球轴的状态需用日表，跟踪卫星的传感器也可能引入此依赖。若 `used=true`，检查 `supportStartTai` 至 `supportStopTai` 的极移和 UT1 预测标志。两个时刻按 `seconds` 和 `nanoseconds` 存储，以 2000-01-01T00:00:00 UTC 为原点。中心差分将分析区间向两端各扩展 0.5 秒。升级后重新计算带日表的结果，再向预览传入新的 `expectedContextSha256`。
+
+[stdio 传输](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)按行收发 UTF-8 JSON，日志与协议流分离。单行超过 8 MiB 时丢弃到行尾，超过 16 MiB 时终止会话以限制工作量。浏览器 WASM 不启动本机子进程，需要由宿主提供通信通道。
+
+### 复核场景图
+
+调用 `eop.at`，传入与[项目渲染](cli.md)相同的 `minutes`。检查 PNG 的 `STKCraft.EOP` 文本块或控制通道 `ui.screenshot` 返回的 `result.orientation`。在 MCP 结果中核对同名字段。保留原有 `eop` 和 `epochUtc`。只读 MCP 无写图权限。
+
+- `epochTai` 的秒和纳秒、`eopSource`、`xpArcsec`、`ypArcsec`、`ut1MinusUtcS` 与 `accuracy`。
+- 使用日表时，`dailyEop` 给出产品、公告、插值模型、SHA-256 和许可，`quality` 给出 UTC 修正儒略日节点、极移与 UT1 预测标记。常量或零默认时两项均为空。
+- 此记录只描述画面时刻的地球定向。图片可能经工具转码或修改，缺少记录时无法用图片复核。对象位置和轨迹仍须核对各自输入。
+
+### 中心挂载传感器
+
+`sensor.pointing` 是只读查询。传入传感器 `name` 和可选的历元后 TAI `minutes`，缺省使用播放头。返回 `epochTai`、`axesModel` 以及地固系无量纲单位向量 `boresight`、`width`、`height`。后两者满足 height × width = boresight。跟踪目标与视轴共线时无需横滚即可判断轴上可见性。跟踪垂直于当地水平面且无方位参考时，`rollDefined=false`，横纵向量均为 null，无法确定的偏轴矩形约束会报错。重合目标没有方向，查询失败。状态和视场仅支持地球属主的这条查询路径。
+
+固定与跟踪使用 `local-az-el-v1`。地球卫星的中心挂载可在 `object.create.sensor` 或 `sensor.set` 中把 `boresight` 设为下表中的模式，省略目标和角度。两者的 `axesModel` 均为 `geocentric-nadir-velocity-v1`。
+
+| 模式 | 位置求导所在系 | 高轴 +X |
+|---|---|---|
+| `nadirEci` | `icrf` | 惯性速度向垂直于地心半径的平面投影 |
+| `nadirEcf` | `ecef` | 地固坐标速度在同一平面的投影，包含地球自转影响 |
+
+视轴 +Z 指向地心，宽轴 +Y 为 +Z × +X。方向归一化。零半径、零速度及径向运动无法定义这套轴。输出向量始终在 ECEF 中表达。检查 `stateContext.pointing.boresight` 中的 `velocityFrame` 和 `velocityTimeScale`（TAI）。两种下视均为计算模型，不代表实测姿态。固定仰角 −90° 沿当地椭球法线向下。修改后须重算窗口。
+
+`stateContext.pointing` 标明视场与指向输入，`sources[0]` 标明传感器和挂载位置来源，跟踪时 `sources[1]` 标明目标，含实际 OEM 样本依据。方位从北向东，固定正下视也用给定方位定宽度轴。指向查询不判断遮挡和站址限制。使用 `access.compute` 计算窗口。含传感器或显式矩形的旧访问摘要须重算。
+
+OEM 星载传感器采用中心挂载，保留独立的 `objectId`。挂载卫星提供 `positionSourceId`、位置、速度、属主和插值依据。`object.state` 和轨道报告只查位置状态，不需要计算指向。连续分析核对挂载卫星的可用区段，访问计算还核对跟踪目标。即使网格全部命中有效节点，也不能跨过不支持的区间。
+
+在已授权的可写会话中，用 `object.create.sensor` 创建，用 `sensor.set` 改视场或指向。从 `object.list` 选择 `parent`。跟踪时将 `boresight` 设为 `tracking`，传入真实 `target`。保存分析时记录指向和视场定义。改指后重算访问。上述操作只改变内存，原项目文件保持不变。
+
+### WGS84 位置与速度航向
+
+只读会话中调用 `object.subpoint`，传入 `{"name":"ISS","minutes":720,"kinematics":true}` 查询单点。调用 `report.preview`，传入 `{"kind":"lla","target":"ISS","format":"csv","sampleSeconds":240}` 查询分析期序列。传感器查询宿主位置时须开启 `kinematics:true`。先检查 `stateContext.lla` 与预报标志，再解释地固速度方向和 WGS84 法线垂足。接口与界面共用[单位、数据源限制和导出检查](runtime-and-data-services.md)。
+
+先读 `epochTai`、`longitudeDefined` 和 `stateContext.geodetic`。按 `formulas` 中的 ID 调用 `knowledge.search`，逐项与 `formula.evidence.scopedProof` 的 `formulaId`、`inputsSha256` 比对。对象 Skill 列出可能用到的公式，实际投影以此次返回为准。摘要不符或证据缺失时按未验证处理。`unproved` 表示完整算法尚未获证。
+
+### 笛卡尔轨迹
+
+只读 `propagate.track` 通过 `sampleSeconds` 选择位置与速度序列。适用于地球上的站点和目标、地球中心 OEM、TLE 及其中心挂载传感器。省略边界时使用场景分析时段。要检查分轨的一段窗口，把 `windows[i].startMinutes` 和 `endMinutes` 分别传给 `fromMinutes` 和 `toMinutes`。两个边界都是相对场景历元的有符号 TAI 分钟。请求不会移动回放游标。
+
+```json
+{"name":"ISS","frame":"ecef","fromMinutes":233,"toMinutes":251,"sampleSeconds":37}
+```
+
+- 采用地心原点，默认 `icrf`，也可指定 `j2000`、`gcrf`、`ecef`、`itrf`、`fixed`、`tod`、`mod`、`teme`。每个点返回 `minutes`、精确 `epochTai`、`positionKm` 与 `velocityKmS`。速度是所选坐标系中位置对 TAI 秒的导数。显示单位不影响这两个向量。
+- 与 `report.preview` 的 `orbit` 共用网格。允许 1 纳秒至 86400 秒步长，正跨度最多 7 天，两端计入 10000 点上限。STKCraft 保留不足一步的尾段，示例得到 31 点，最后一步为 7 秒。拼接时按 `epochTai` 去掉重复端点。无法精确表示默认边界、时刻不递增或数据缺失时整次失败。
+- 检查 `stateContext.track`、`sources` 和 `dailyEop`。每个 OEM 点的 `oemSample` 记录从零开始的段号、窗口起点、长度以及插值来源。单节点表示直接取样。未声明插值且未明确选择模型时，连续轨迹会失败，即使步长恰好落在节点上。
+- 兼容模式只传 `name` 和可选的 `minutes`、`step`，后二者均为 TAI 分钟。它从场景历元开始按显示单位给出 ICRF 位置，末步不补齐，见 `stateContext.track.lastSampleMinutes` 和 `positionUnit`。两种参数不能混用。
+
+### 访问计算的证据
+
+- `access.compute` 与 `timeline.compute` 的每条轨道分别返回 `stateContext.access.geometry`。其中 `formulas` 仅列实际调用的大地坐标反解、局部角度、变化率、视线或传感器几何。按 ID 查询 `knowledge.search` 并核对 `inputsSha256`。求解摘要包含这组证据。固定与自适应模式的旧摘要均须重算，重算后使用每条轨道自己的 `contextSha256`。
+- `stationRateTests` 是固定站端的自适应探测次数。此过程内部也计算距离变化率。`rangeRateFilterTests` 才是为显式距离变化率筛选求值的次数，同一采样点的多条限制复用一次求值。重合端点记录在 `coincidentProbes`，跳过方向与视线判断。传感器以实际指向模式为准。
+- `stateContext.aer.geometry` 单列报告采样。角度、速率和汇总使用相同的站心几何，空窗口没有报告公式。外部提供的窗口不生成求解证据。导出注释 `phase=access` 与 `phase=aer` 区分阶段。
+- `search.completeness` 仍是 `unverified`。容差只约束已发现的交叉区间。分析边界截断不代表发生穿越，孤立切触无法证明正持续时间。公式证据不涵盖有限采样的漏检率。
+
+### 短时过站
+
+检查 `stateContext.access.timing` 的 `access-bracket-tai-v1`。访问摘要包含事件与证明引用。固定、自适应两种旧结果都需重算后再传 `expectedContextSha256`。每个事件包含以下信息。
+
+- `start.tai` 和 `stop.tai` 分别列出两个采样端点与估计值的 TAI 时刻。以十进制整数解析 `widthNs` 和 `radiusNs`。`widthSeconds` 保留原浮点分钟差换算的秒数。`radiusNs` 取舍入后到较远端点的距离。分析期截断时为 null，导出注释写作 `clip`。
+- `duration` 内的 `estimateNs`、`minNs`、`maxNs` 均为十进制字符串。截断端固定。上下界以对应切换落在各自区间内为前提，无法约束漏检或物理误差。
+- 用 `knowledge.search` 核对 `timing.formulas`。探测到切换时引用 `access.event.bracket`，解出窗口时引用 `access.window.duration`，无窗口时两者均不引用。求解生成的访问和 AER 导出保留时间依据与逐窗注释。读取数值列时跳过 `#` 开头的行。
+
+自适应 `access-v2` 的 `elevationSubdivisions` 是 `subdivisions` 中仅由固定地面端仰角变化率变号触发的次数。旧版自适应结果需重算后再传 `expectedContextSha256`。固定模式保留 `access-v1`。
+
+几何和速率采样保留首尾。若无内部网格点，补取 TAI 中点。三个时刻无法区分则失败。检查 `stateContext.aer.minimumSamplesPerWindow`（3）。中点未必是峰值。
+
+### 站心 AER 变化率
+
+从 `timeline.compute` 的目标分轨取得 `from`、`to` 和 `stateContext.access.contextSha256`。沿用该轨的约束、采样搜索设置与分析区间，向 `report.preview` 传入 `kind: "aer"`、`series: "rates"` 及 `expectedContextSha256`。只读预览不接受文件路径。默认间隔为 60 个 TAI 秒。每个窗口单独从起点开始采样，包含精确终点。时间列 `minutes` 是相对场景历元的 TAI 分钟。
+
+| samples 字段 | 单位 | 含义 |
+|---|---|---|
+| `azimuthRateDegS` | °/s | 从北顺时针为正 |
+| `elevationRateDegS` | °/s | 仰角增加为正 |
+| `rangeRateKmS` | km/s | 远离为正，接近为负 |
+
+几何模型限定于地球固定站、地面目标或站载传感器作为起点。天顶和天底两个角速度返回 `null`，CSV 和 TXT 对应列留空。零距离拒绝计算。省略 `series` 或传入 `"geometry"` 可读取原几何量。两组数值使用相同的访问摘要。不可把几何距离变化率当成多普勒测量。
+
+### 按过站窗口汇总 AER
+
+沿用上一节的对象、访问约束、时段和摘要，将 `report.preview` 的 `series` 设为 `"summary"`。返回 `summaries`，一窗一行。零窗口返回空数组。缺源、过时摘要、无效输入和超出预算会使整次请求失败。写入会话可用 `report.generate` 生成 CSV 或 TXT。`report.chart` 不接受此模式。
+
+| 字段 | 含义 |
+|---|---|
+| `window`、`startMinutes`、`stopMinutes` | 从 1 开始的序号和两个访问边界。所有 Minutes 字段均为自场景历元起的 TAI 分钟 |
+| `minElevationDeg`、`maxElevationDeg`、`meanElevationDeg` | 仰角最小值、最大值及时间加权均值，单位为度 |
+| `minRangeKm`、`maxRangeKm`、`meanRangeKm` | 斜距最小值、最大值及时间加权均值，单位为千米 |
+| `minElevationMinutes`、`maxElevationMinutes`、`minRangeMinutes`、`maxRangeMinutes` | 四个极值分别发生的时刻，不能合并为同一事件 |
+
+`sampleSeconds` 在此模式下限制初始积分步长。检查 `stateContext.aer` 中的 `maxPanelSeconds`、`refinementSeconds` 和 `evaluations`。只有检测到的变号区间受细化宽度约束。有限采样仍可能遗漏极值。参见[实现边界](mission-analysis-design.md#按窗口汇总站心仰角和斜距)。
+
+### Rust 库
+
+在已加载场景和数据源的引擎上，可以通过同一个快照直接取得有类型的状态。传入 `None` 使用场景分析时段。
+
+```rust
+use stkcraft_engine::{CartesianTrack, Engine, EngineError, Frame};
+
+fn interval(engine: &Engine, name: &str, bounds: Option<(f64, f64)>) -> Result<CartesianTrack, EngineError> {
+    engine.mission_snapshot().cartesian_track(name, Frame::Ecef, bounds, 37.0)
+}
+```
+
+其他工程可用 Cargo 路径或 Git 依赖引用 `stkcraft-engine` 和 `stkcraft-mcp`。直接计算时调用 `Engine::execute`。需要协议时，向 [serve](../crates/mcp/src/lib.rs) 传入已经加载数据的同一个引擎、权限、输入流和输出流。函数阻塞到 EOF，返回已发送的响应数。调用方负责流的生命周期、超时和写权限。写入响应失败时已执行的命令不会自动回滚。
+
+```rust
+use stkcraft_mcp::{Access, serve};
+use stkcraft_engine::Engine;
+
+fn session(engine: &mut Engine) -> std::io::Result<usize> {
+    serve(engine, Access::ReadOnly, std::io::stdin().lock(), std::io::stdout().lock())
+}
+```
+
+### Skill 与资源
+
+[仓库工作流](../.agents/skills/stkcraft/SKILL.md)可由 [Codex](https://learn.chatgpt.com/docs/build-skills) 在仓库中发现。输入 `$stkcraft 检查已保存的时间轴，按站点复算窗口并标明预测值`。跨项目使用可将整个 `stkcraft` 技能目录复制到用户级 `.agents/skills/`。这不会自动配置 MCP 服务器。
+
+通过 [MCP 资源接口](https://modelcontextprotocol.io/specification/2025-06-18/server/resources)调用 `resources/list` 和 `resources/read`。返回的 15 个只读资源包括系统页 `stkcraft://knowledge/system`、工作流 `stkcraft://skills/stkcraft`、索引 `stkcraft://skills/index` 和 12 个由知识包生成的对象卡，例如 `stkcraft://skills/skill.satellite`。仅接受清单中的精确 URI。对象卡描述引擎能力，当前可调用的工具以 `tools/list` 为准。详见[重放记录](superpowers/plans/2026-12-21-mission-foundations.md)。下文保留尚未实现的设计目标，包括桥接模式、工具前缀和远程接口。
+
+## 设计基线
 
 `stkcraft-cli mcp` 把 STKCraft 的命令注册表暴露为 MCP（Model Context Protocol）server，让 Agent 在一次会话里建场景、传播轨道、算访问、出报告、截图核对。本文是 V0.1.0 设计基线，不是已实现代码；行为、schema 与上限都是 `target`。控制通道见 [control-protocol.md](control-protocol.md)，命令行见 [cli.md](cli.md)，命令模型见 [architecture.md](architecture.md#命令与自动化)。
 
@@ -25,10 +312,10 @@ MCP 是"给 Agent 用的窄接口"，不是第二个 API 面。由此有几条�
 |---|---|
 | 传输 | stdio：stdin 读请求、stdout 写响应；stderr 只写日志 |
 | 协议 | JSON-RPC 2.0；每条消息一个 JSON 对象，一行一条（换行分隔），UTF-8 |
-| MCP 版本 | 支持 `2025-06-18`，同时接受 `2025-03-26`；`initialize` 协商版本，不匹配时回最近的受支持版本 |
+| MCP 版本 | 本机 `2025-11-25`，各端共用 `2025-06-18`、`2025-03-26`、`2024-11-05`。未识别版本协商到 `2025-06-18`。 |
 | 消息上限 | 请求 8 MiB，响应 64 MiB；超出回 JSON-RPC `-32603` 并在 stderr 记录 |
 | 生命周期 | `initialize` → `notifications/initialized` → 正常请求；`shutdown` → `exit` |
-| 能力 | `tools`（`listChanged: false`）、`resources`（`subscribe: false`）；不提供 sampling、roots、prompts、elicitation |
+| 能力 | `tools`、`resources`，本机可按上文协商 `tasks` |
 | 并发 | 同一会话内请求串行处理（引擎是单写者）；不同进程互不影响 |
 | 超时 | headless 模式不设单请求超时；bridge 模式受控制通道 60 s 单请求超时约束 |
 
@@ -295,9 +582,9 @@ server 在 `initialize` 的 `serverInfo` 中报告 `name: "stkcraft"`、`version
 
 | 字段 | 类型 | 必需 | 说明 |
 |---|---|---|---|
-| `formulaId` | 字符串 | 是 | 点分公式 id，如 `astro.sgp4.initl` |
+| `formulaId` | 字符串 | 是 | 点分公式 id，如 `orbit.sgp4.initl` |
 
-返回：`formula`（symbol、latex、inputs/outputs、units、assumptions、source、tests、usedBy、limits、version）。只读注册表，不执行公式、不做数值计算。示例：`{"name":"stkcraft_mathlib_lookup","arguments":{"formulaId":"astro.sgp4.initl"}}`。
+返回：`formula`（symbol、latex、inputs/outputs、units、assumptions、source、tests、usedBy、limits、version）。只读注册表，不执行公式、不做数值计算。示例：`{"name":"stkcraft_mathlib_lookup","arguments":{"formulaId":"orbit.sgp4.initl"}}`。
 
 ### stkcraft_mathlib_cite
 
@@ -476,6 +763,30 @@ server 在 `initialize` 的 `serverInfo` 中报告 `name: "stkcraft"`、`version
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-12-23 | minor | 明确任务发布、并发申请和已保存视图变更的处理。 |
+| 2026-12-22 | minor | 区分求解与报告的几何证据，说明摘要迁移。 |
+| 2026-12-22 | minor | 增加只读星下点查询和 LLA 报告预览。 |
+| 2026-12-22 | minor | 加入地固系姿态查询、参考级数绑定及差异说明。 |
+| 2026-12-22 | minor | 区分计算服务事件与 MCP 任务控制。 |
+| 2026-12-22 | minor | 说明浏览器与原生 HTTPS 共用任务名额及 MCP 边界。 |
+| 2026-12-22 | minor | 区分 MCP 与 HTTPS 的会话、来源摘要和省略字段。 |
+| 2026-12-22 | minor | 记录本机计算接口、命令能力与共用的任务限制。 |
+| 2026-12-22 | minor | 说明原生托管星历选择、来源顺序和查询校验。 |
+| 2026-12-22 | minor | 说明共用端点的多对象可见性、重复筛选轨和查询标识。 |
+| 2026-12-22 | minor | 记录本机分析任务的取消、结果取回和轨迹计算名额。 |
+| 2026-12-22 | minor | 说明分轨时段笛卡尔状态及旧轨迹接口。 |
+| 2026-12-22 | minor | 可写 MCP 支持场景时段编辑，保留只读边界。 |
+| 2026-12-22 | minor | 开放内存视图编辑与采样设置，说明距离变化率分轨。 |
+| 2026-12-22 | minor | 区分地心下视的惯性与地固速度约束 |
+| 2026-12-22 | minor | 记录传感器轴定义及矩形视场约束 |
+| 2026-12-22 | minor | 记录 OEM 传感器挂载、轨迹来源和 MCP 权限 |
+| 2026-12-22 | minor | 说明自适应仰角转向与每个 AER 窗口至少三点 |
+| 2026-12-22 | minor | 核对项目渲染、PNG 和 MCP 的画面时刻地球定向 |
+| 2026-12-22 | minor | 逐窗站心极值、时间加权均值和事件时刻 |
+| 2026-12-22 | minor | 补充站心 AER 变化率、正方向、单位及奇异点处理 |
+| 2026-12-22 | minor | 注明日表实际参与情况、速度覆盖和摘要重算 |
+| 2026-12-22 | minor | 增加 Rust 流式嵌入、日表重绑、状态查询及工作流发现 |
+| 2026-12-21 | minor | 区分已验证接口与目标，记录工程启动、只读分轨与预览、按协议版本返回结果及验证边界 |
 | 2026-11-08 | minor | 新增 6 个只读知识工具（stkcraft_knowledge_search/get、mathlib_lookup/cite、skill_list/get）与 3 个资源；全部 openWorldHint=false、无副作用，AI 关闭可用 |
 | 2026-11-08 | minor | 新增 7 个资料库/AI 工具（stkcraft_standards_*、stkcraft_ai_ask/status）、资料库与 AI 资源、consent 前置与默认关闭规则、apiVersion 2 |
 | 2026-11-08 | major | 初版：MCP 传输与版本、7 个工具、资源、示例会话、安全与权限、与 CLI/控制通道的关系 |

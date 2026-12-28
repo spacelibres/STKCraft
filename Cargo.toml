@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/math",
     "crates/trace",
+    "crates/modules",
     "crates/mathlib",
     "crates/knowledge",
     "crates/ai",
@@ -16,17 +17,23 @@ members = [
     "crates/report",
     "crates/formats",
     "crates/standards",
+    "crates/compute-api",
     "crates/engine",
     "crates/render",
     "crates/ui-egui",
     "crates/automation",
+    "crates/mcp",
     "apps/stkcraft",
     "apps/stkcraft-cli",
+    "apps/stkcraft-server",
+    "apps/stkcraft-web",
+    "crates/compute-web",
+    "crates/compute-https",
     "xtask",
 ]
 
 [workspace.package]
-version = "0.1.115"
+version = "0.1.116"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -34,8 +41,10 @@ authors = ["STKCraft contributors"]
 repository = "https://github.com/stkcrafter/stkcraft"
 
 [workspace.dependencies]
+num-bigint = "=0.4.8"
 stkcraft-math = { path = "crates/math" }
 stkcraft-trace = { path = "crates/trace" }
+stkcraft-modules = { path = "crates/modules", default-features = false }
 stkcraft-mathlib = { path = "crates/mathlib" }
 stkcraft-knowledge = { path = "crates/knowledge" }
 stkcraft-ai = { path = "crates/ai" }
@@ -49,12 +58,26 @@ stkcraft-access = { path = "crates/access" }
 stkcraft-report = { path = "crates/report" }
 stkcraft-formats = { path = "crates/formats" }
 stkcraft-standards = { path = "crates/standards" }
+stkcraft-compute-api = { path = "crates/compute-api" }
 stkcraft-engine = { path = "crates/engine" }
 stkcraft-render = { path = "crates/render" }
 stkcraft-ui-egui = { path = "crates/ui-egui" }
 stkcraft-automation = { path = "crates/automation" }
+stkcraft-mcp = { path = "crates/mcp" }
+stkcraft-compute-https = { path = "crates/compute-https" }
+stkcraft-compute-web = { path = "crates/compute-web" }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+js-sys = "0.3.107"
+web-sys = "0.3.107"
+rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"] }
+httparse = "1.10.1"
+tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
+data-encoding = "2.11.1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Replaying a sampled TAI offset through control or a saved project must
+# recover the same binary64 value, including near a window boundary.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 schemars = { version = "1.2", default-features = false, features = ["derive", "std"] }
 thiserror = "2"
 pdf-extract = "0.12"
@@ -67,6 +90,7 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 egui = "0.37"
 wgpu = "30"
 pollster = "0.4"
+png = "0.18.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 anyhow = "1"
 semver = "1.0.28"

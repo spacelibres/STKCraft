@@ -1,42 +1,34 @@
 <h1 align="center">STKCraft</h1>
 
 <p align="center">
-  <b>航天任务分析与空间态势；一个开源、净室、纯 Rust 的 Ansys STK 对标软件。</b>
+  纯 Rust 航天任务分析库与工作台<br>
+  <a href="docs/en/README.md">English</a> · <a href="#任务工作台">界面实拍</a> · <a href="#架构">架构</a> · <a href="#agentmcp-与-cli">MCP 与 CLI</a> · <a href="CHANGELOG.md">变更记录</a>
 </p>
 
-当前方向与代码交接见[设计校准](docs/design-realignment.md)、[全局规划](docs/project-plan.md)、[科学交换](docs/scientific-data-exchange.md)和[统一后台](docs/runtime-and-data-services.md)。历史里程碑和百分比不代表当前完成证据。
+[![三维地球、国际空间站轨道和马德里地面站](docs/screenshots/zh-earth.png)](docs/screenshots/zh-earth.png)
 
-<p align="center">
-  场景、轨道、传感器、访问、覆盖与三维可视化，用开放的格式和可被 Agent 驱动的命令系统完成；用户可导入自有标准资料，内置 DeepSeek 助手。
-  目标覆盖原生桌面与 Web，两端共用科学后台合同；离线 Web 为单独验收的能力子集。<br>
-  <i>当前阶段：基础统一。已有可运行实现；科学符合性、双端工作流及平台/发布验收尚未全部完成。</i>
-</p>
+## 任务工作台
 
-<p align="center">
-  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-0b6f88?style=flat-square&logo=rust&logoColor=white">
-  <img alt="Runs on macOS, Windows, Linux, FreeBSD and the web" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20BSD%20%C2%B7%20Web-14a3c7?style=flat-square">
-  <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0b6f88?style=flat-square">
-  <img alt="Agent-drivable over MCP" src="https://img.shields.io/badge/agents-MCP-14a3c7?style=flat-square">
-  <img alt="Status: foundation unification" src="https://img.shields.io/badge/status-foundation%20unification-f07a3a?style=flat-square">
-</p>
+**三维场景与分层时间轴**　同一条时间线串联场景时段、地球定向数据与两座地面站的过站窗口。红色游标标记当前时刻。收起浮窗即可查看完整轨道。
 
-<p align="center">
-  <a href="#为什么-stkcraft">为什么 STKCraft</a> ·
-  <a href="#v010-核心系统">V0.1.0 核心系统</a> ·
-  <a href="#对标数字目标">对标数字</a> ·
-  <a href="#架构">架构</a> ·
-  <a href="#agentmcp-与-cli">Agent、MCP 与 CLI</a> ·
-  <a href="#设计规划书文档索引">文档索引</a> ·
-  <a href="#标准符合性">标准符合性</a> ·
-  <a href="#许可与致谢">许可与致谢</a>
-</p>
+[![三维场景上的浮动时间轴，分别显示地球定向数据、Goldstone 和 Madrid 到 ISS 的过站窗口](docs/screenshots/zh-timeline.png)](docs/screenshots/zh-timeline.png)
+
+| 地面轨迹 | 土星系统 |
+| :--- | :--- |
+| [![世界地图上显示卫星星下点轨迹与地面站位置](docs/screenshots/zh-ground-track.png)](docs/screenshots/zh-ground-track.png) | [![以土星为中心查看行星环和多颗卫星轨道](docs/screenshots/zh-saturn.png)](docs/screenshots/zh-saturn.png) |
+| **可见性分析** | **轨道报告** |
+| [![Goldstone 至 ISS 的约束条件、窗口起止时刻和持续时间](docs/screenshots/zh-access.png)](docs/screenshots/zh-access.png) | [![ISS 轨道报告预览，按 TAI 分钟列出 ICRF 坐标，单位为千米](docs/screenshots/zh-orbit-report.png)](docs/screenshots/zh-orbit-report.png) |
+
+点击任一截图查看原图。以上画面来自桌面端内置演示场景，使用历史轨道根数和 IERS Bulletin A 预报值。画面用于展示操作流程，任务精度及与 Ansys STK 的一致性仍待独立验证。[素材署名](ATTRIBUTION.md#readme-screenshots)
+
+### 工程与版本
+
+各模块通过 PR 合入各自的 `main`。开发和集成从 `main` 开始，按[总装清单](docs/module-assembly.md)锁定依赖版本与证据。工作分支只用于评审，合并后核对提交再清理。版本与回退规则见[版本管理](docs/versioning-and-changelog.md)。
+
+[全局规划](docs/project-plan.md) · [设计校准](docs/design-realignment.md) · [科学交换](docs/scientific-data-exchange.md) · [统一后台](docs/runtime-and-data-services.md) · [文档索引](#设计规划书文档索引)
 
 > [!IMPORTANT]
-> **已有可运行实现，目前先统一基础。** 按[全局规划](docs/project-plan.md)完成共同状态、属主、坐标与验收后，再扩展功能。下列能力表和百分比保留历史设计目标，不是当前实测完成率；已验证迭代见 [CHANGELOG](CHANGELOG.md)，实现提交不等于全产品发布验收。
->
-> **文档语言：** 正文为简体中文；文件名、状态行、命令/协议/crate 标识符保持 Craft 标准的英文形式。
-> 文档结构与章节顺序遵循 [storytold](https://github.com/storytold) Craft 系列，英文规范术语在括号中保留。
-> **English documentation:** the formal English mirror starts at [docs/en/README.md](docs/en/README.md).
+> 项目处于基础统一阶段。下面的能力表和百分比是设计目标。已验证的范围以[变更记录](CHANGELOG.md)为准。桌面端与 Web 共用计算接口，离线 Web 的能力范围单独验收。
 
 ## 为什么 STKCraft
 
@@ -117,7 +109,7 @@ L1  scenario / access                        对象模型、约束与访问区�
 L2  render / report                          3D/2D 渲染、报告与图表
 L2/L3 knowledge                              系统知识包、对象 skills、检索
 L3  formats（CCSDS NDM）/ standards / engine   标准消息、用户资料库、项目文件、命令注册表
-L4  automation / ai / suite                  控制通道、CLI、MCP、DeepSeek/RAG、launcher/跨应用
+L4  automation / mcp / ai / suite            控制通道、CLI、MCP、DeepSeek/RAG、launcher/跨应用
 L5  ui-egui                                  egui 壳（可替换）
     apps                                     stkcraft / stkcraft-cli / stkcraft-web
 ```
@@ -133,8 +125,7 @@ L5  ui-egui                                  egui 壳（可替换）
   协议见 [docs/control-protocol.md](docs/control-protocol.md)。
 - **CLI**：`stkcraft-cli run --script ...`、`info`、`export`、`report`、`convert`、`mcp`。
   见 [docs/cli.md](docs/cli.md)。
-- **MCP**：`stkcraft-cli mcp`（无头）或 `--connect HOST:PORT`（驱动运行中的应用）。
-  见 [docs/mcp.md](docs/mcp.md)。
+- 通过 `stkcraft-cli mcp --read-only --project mission.stkcraft` 启动本机 [MCP 服务](docs/mcp.md)。其他 Rust 工程可直接调用 `stkcraft_mcp::serve`。仓库的 [`$stkcraft` 技能](.agents/skills/stkcraft/SKILL.md)指导输入核查、分轨重算和报告复核。
 
 示例（设计目标，V0.1.0 实现）：
 

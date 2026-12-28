@@ -9,29 +9,73 @@
   ],
   "properties": [
     {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Satellite name for object.create.satellite"
+    },
+    {
+      "key": "body",
+      "valueType": "string",
+      "required": true,
+      "description": "Dynamical owner for creation. An imported OEM declares its own center"
+    },
+    {
       "key": "orbit",
       "valueType": "object",
-      "required": true,
-      "description": "Orbit representation"
+      "required": false,
+      "description": "Osculating ICRF elements with epochTai, dynamicalConvention, distances in km and angles in degrees"
+    },
+    {
+      "key": "tle",
+      "valueType": "array",
+      "required": false,
+      "description": "Earth TLE line pair. Alternatively use line1 and line2"
+    },
+    {
+      "key": "spkTarget",
+      "valueType": "integer",
+      "required": false,
+      "description": "NAIF target identifier with verified kernel coverage"
     },
     {
       "key": "propagator",
       "valueType": "enum",
       "required": false,
-      "description": "Propagator: TwoBody/J2/J4/SGP4/HPOP"
+      "description": "TLE only. SGP4, TwoBody, J2, J4 or HPOP"
     },
     {
-      "key": "attitude",
-      "valueType": "object",
-      "required": false,
-      "description": "Attitude representation"
-    },
-    {
-      "key": "mass",
+      "key": "massKg",
       "valueType": "mass",
       "unit": "kg",
       "required": false,
-      "description": "Spacecraft mass"
+      "description": "HPOP spacecraft mass"
+    },
+    {
+      "key": "areaM2",
+      "valueType": "area",
+      "unit": "m²",
+      "required": false,
+      "description": "HPOP cross section"
+    },
+    {
+      "key": "stepSeconds",
+      "valueType": "duration",
+      "unit": "s",
+      "required": false,
+      "description": "HPOP integration step"
+    },
+    {
+      "key": "sha256",
+      "valueType": "string",
+      "required": false,
+      "description": "OEM input identity for object.import.oem"
+    },
+    {
+      "key": "missingInterpolation",
+      "valueType": "object",
+      "required": false,
+      "description": "Explicit OEM fallback for segments with neither method nor degree"
     }
   ],
   "commands": [
@@ -99,8 +143,53 @@
       ]
     },
     {
+      "id": "satellite.set",
+      "label": "Set Satellite",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
       "id": "satellite.state",
       "label": "Satellite State",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.state",
+      "label": "Object State",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.info",
+      "label": "Object Info",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.visible",
+      "label": "Set Object Visibility",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.subpoint",
+      "label": "Object Subpoint",
       "readOnly": true,
       "effect": "read_only",
       "requiredParams": [
@@ -115,6 +204,25 @@
       "requiredParams": [
         "name",
         "propagator"
+      ]
+    },
+    {
+      "id": "access.compute",
+      "label": "Compute Access",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "from",
+        "to"
+      ]
+    },
+    {
+      "id": "report.preview",
+      "label": "Preview Report",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "kind"
       ]
     },
     {
@@ -142,30 +250,79 @@
     {
       "kind": "oneOf",
       "fields": [
-        "orbit.classical",
-        "orbit.cartesian",
-        "orbit.tle",
-        "orbit.oem"
+        "orbit",
+        "tle",
+        "spkTarget"
       ],
-      "description": "Exactly one orbit representation; orbit.oem is an imported CCSDS OEM file pinned by SHA-256, evaluated only inside its coverage"
+      "description": "Create with one orbit source. OEM import is a separate method and requires coverage."
+    },
+    {
+      "kind": "owner",
+      "fields": [
+        "tle",
+        "body"
+      ],
+      "description": "TLE and the satellite subpoint query require Earth."
+    },
+    {
+      "kind": "dependency",
+      "fields": [
+        "propagator",
+        "massKg",
+        "areaM2",
+        "stepSeconds"
+      ],
+      "description": "HPOP parameters apply only to that model."
     }
   ],
   "formulas": [
     {
+      "id": "frames.geodetic.inverse",
+      "role": "WGS84 subpoint or access terminal on the regular normal branch"
+    },
+    {
+      "id": "access.visibility.lineOfSight",
+      "role": "access"
+    },
+    {
+      "id": "access.range.rate",
+      "role": "access"
+    },
+    {
+      "id": "access.aer.localHorizontal",
+      "role": "instantaneous local elevation"
+    },
+    {
+      "id": "frames.geodetic.motion",
+      "role": "frames"
+    },
+    {
       "id": "orbit.sgp4.initl",
-      "role": "propagator"
+      "role": "WGS-72 INITL for both SGP4 branches, proof covers only denominator positivity"
+    },
+    {
+      "id": "orbit.twobody.mean",
+      "role": "true anomaly at classical element epoch"
     },
     {
       "id": "orbit.twobody.kepler",
-      "role": "propagator"
+      "role": "elliptic solve, excludes SGP4 and SDP4"
+    },
+    {
+      "id": "orbit.twobody.elements",
+      "role": "classical elements, TwoBody and secular positions, HPOP initial state"
+    },
+    {
+      "id": "frames.rotation.perifocal",
+      "role": "orbital plane to element reference axes"
     },
     {
       "id": "orbit.j2.secular",
-      "role": "propagator"
+      "role": "J2 drift in J2 and truncated J4 propagation"
     },
     {
       "id": "orbit.forces.j2j4",
-      "role": "propagator"
+      "role": "HPOP degree 2 only, central gravity and J2"
     }
   ],
   "docs": [
@@ -178,5 +335,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "b25a5dbbcf8b"
+  "contentHash": "48b384c03291"
 }

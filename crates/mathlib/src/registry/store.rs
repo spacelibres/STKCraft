@@ -9,6 +9,8 @@ use super::spec::{Domain, FormulaSpec, ProofStatus, SCHEMA_VERSION};
 /// Why a [`FormulaSpec`] was refused or a lookup failed.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SpecError {
+    #[error("missing, duplicate or invalid scoped evidence, or unsupported algorithm proof claim")]
+    InvalidEvidence,
     #[error("formula id is empty")]
     EmptyId,
     #[error("formula id {0:?} must be domain-prefixed dot-separated with at least three segments, e.g. num.integrate.rk4")]
@@ -42,36 +44,50 @@ pub enum SpecError {
 /// The check is deliberately stricter than the C1 help text: a formula without a source, tests or a
 /// `used_by` reference can never reach the public registry, and the id prefix must match the domain.
 pub fn validate_spec(spec: &FormulaSpec) -> Result<(), SpecError> {
-    let prefix_domain = validate_id(&spec.id)?;
-    if prefix_domain != spec.domain {
-        return Err(SpecError::DomainMismatch { id: spec.id.clone(), domain: spec.domain });
-    }
-    if spec.schema_version != SCHEMA_VERSION {
-        return Err(SpecError::UnsupportedSchemaVersion { id: spec.id.clone(), version: spec.schema_version });
-    }
-    if !spec.source.is_present() {
-        return Err(SpecError::MissingSource(spec.id.clone()));
-    }
-    if spec.tests.is_empty() || spec.tests.iter().any(|test| test.id.trim().is_empty()) {
-        return Err(SpecError::MissingTests(spec.id.clone()));
-    }
-    if spec.used_by.is_empty() || spec.used_by.iter().any(|user| user.trim().is_empty()) {
-        return Err(SpecError::MissingUsedBy(spec.id.clone()));
-    }
-    if spec.symbols.is_empty() || spec.symbols.iter().any(|symbol| symbol.trim().is_empty()) {
-        return Err(SpecError::MissingSymbols(spec.id.clone()));
-    }
-    if spec.latex.trim().is_empty() {
-        return Err(SpecError::MissingLatex(spec.id.clone()));
-    }
-    if spec.implementation.crate_name.trim().is_empty() || spec.implementation.module.trim().is_empty() || spec.implementation.item.trim().is_empty()
-    {
-        return Err(SpecError::MissingImplementation(spec.id.clone()));
-    }
-    if spec.lean.is_some() && spec.proof_status == ProofStatus::NotFormalizable {
-        return Err(SpecError::LeanWithNonFormalizable { id: spec.id.clone(), status: spec.proof_status });
-    }
-    Ok(())
+    let result = (|| {
+        let prefix_domain = validate_id(&spec.id)?;
+        if prefix_domain != spec.domain {
+            return Err(SpecError::DomainMismatch { id: spec.id.clone(), domain: spec.domain });
+        }
+        if spec.schema_version != SCHEMA_VERSION {
+            return Err(SpecError::UnsupportedSchemaVersion { id: spec.id.clone(), version: spec.schema_version });
+        }
+        if !spec.source.is_present() {
+            return Err(SpecError::MissingSource(spec.id.clone()));
+        }
+        if spec.tests.is_empty() || spec.tests.iter().any(|test| test.id.trim().is_empty()) {
+            return Err(SpecError::MissingTests(spec.id.clone()));
+        }
+        if spec.used_by.is_empty() || spec.used_by.iter().any(|user| user.trim().is_empty()) {
+            return Err(SpecError::MissingUsedBy(spec.id.clone()));
+        }
+        if spec.symbols.is_empty() || spec.symbols.iter().any(|symbol| symbol.trim().is_empty()) {
+            return Err(SpecError::MissingSymbols(spec.id.clone()));
+        }
+        if spec.latex.trim().is_empty() {
+            return Err(SpecError::MissingLatex(spec.id.clone()));
+        }
+        if spec.implementation.crate_name.trim().is_empty()
+            || spec.implementation.module.trim().is_empty()
+            || spec.implementation.item.trim().is_empty()
+        {
+            return Err(SpecError::MissingImplementation(spec.id.clone()));
+        }
+        // A LeanRef records a mathematical statement. No executable-refinement certificate exists yet.
+        if spec.proof_status == ProofStatus::Proved {
+            return Err(SpecError::InvalidEvidence);
+        }
+        if spec.lean.is_some() && spec.proof_status == ProofStatus::NotFormalizable {
+            return Err(SpecError::LeanWithNonFormalizable { id: spec.id.clone(), status: spec.proof_status });
+        }
+        Ok(())
+    })();
+    stkcraft_trace::function_result("mathlib::registry::validate_spec", || {
+        stkcraft_trace::json!({
+            "input":{"domain":spec.domain,"proof":spec.proof_status,"lean":spec.lean.is_some()},"output":{"valid":result.is_ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
 /// Validate an id and return the domain its first segment names.

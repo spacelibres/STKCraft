@@ -3,9 +3,9 @@ use super::{StateQuality, UniverseError};
 use crate::SceneOptions;
 use stkcraft_ephem::{BodyCatalog, BodyFrame};
 use stkcraft_math::{Mat3, Vec3};
-use stkcraft_scenario::{ObjectState, Propagator, Scenario, ScenarioError, StateResolver, resolve_checked};
+use stkcraft_scenario::{Propagator, Scenario, ScenarioError, StateResolver, resolve_for_body};
 
-pub const AU: f64 = 149_597_870.7;
+pub use stkcraft_ephem::AU_KM as AU;
 pub const LIGHT_YEAR_KM: f64 = 9.460_730_472_580_8e12;
 // Structural overview only, not a galactic dynamics model. Sources: ESA Guide to our
 // galaxy (~100000 ly disc diameter), GRAVITY 2019 DOI 10.1051/0004-6361/201935656 (R0=8178 pc).
@@ -56,11 +56,15 @@ pub struct WorldSnapshot {
     /// EOP policy class of the scenario this snapshot was built from (`Scenario::eop_source`); views,
     /// exports and screenshots label `zero_default`.
     pub eop_source: &'static str,
+    /// Source and quality of the Earth rotation at this instant only.
+    pub orientation: stkcraft_scenario::OrientationAt,
     /// Exact TAI instant of this snapshot; frames rotations use it directly.
     pub time: stkcraft_time::Epoch,
     pub epoch_et: Option<f64>,
     pub bodies: Vec<WorldBody>,
     pub objects: Vec<WorldObject>,
+    /// Requested, visible mission objects without a usable state at the displayed instant.
+    pub unresolved_objects: usize,
     pub paths: Vec<Path3d>,
     /// Validated, source-tagged host-relative samples shared with the 2D view.
     pub body_trajectories: Vec<stkcraft_ephem::trajectory::BodyTrajectory>,
@@ -73,30 +77,28 @@ pub struct WorldSnapshot {
 /// Geocentric ICRF host position at minutes after the scenario epoch.
 pub type HostPositionResolver<'a> = dyn Fn(stkcraft_ephem::BodyId, f64) -> Result<Vec3, ScenarioError> + 'a;
 
-fn resolved_object(objects: &StateResolver<'_>, name: &str, host: stkcraft_ephem::BodyId, minutes: f64) -> Result<ObjectState, ScenarioError> {
-    let state = resolve_checked(objects, name, stkcraft_frames::Frame::Icrf, minutes)?;
-    if state.parent_body != host {
-        return Err(ScenarioError::InvalidValue(format!("state resolver returned the wrong host for {name}")));
-    }
-    Ok(state)
-}
-
 fn check_host_position(
     world: &WorldSnapshot,
     hosts: &HostPositionResolver<'_>,
     body: stkcraft_ephem::BodyId,
     minutes: f64,
 ) -> Result<(), ScenarioError> {
-    let expected = hosts(body, minutes)?;
-    let displayed = world
-        .body(&body.name().to_ascii_lowercase())
-        .ok_or_else(|| ScenarioError::InvalidValue(format!("{} host position unavailable", body.name())))?
-        .position;
-    // Do not attach an otherwise valid state to a body resolved from another source.
-    if !super::camera::finite(expected) || (expected - displayed).norm() > 1e-6 {
-        return Err(ScenarioError::InvalidValue(format!("{} host position differs from mission state", body.name())));
-    }
-    Ok(())
+    let result = (|| {
+        let expected = hosts(body, minutes)?;
+        let displayed =
+            world.body(body.catalog_id()).ok_or_else(|| ScenarioError::InvalidValue(format!("{} host position unavailable", body.name())))?.position;
+        // Do not attach an otherwise valid state to a body resolved from another source.
+        if !super::camera::finite(expected) || !super::camera::finite(displayed) || (expected - displayed).norm() > 1e-6 {
+            return Err(ScenarioError::InvalidValue(format!("{} host position differs from mission state", body.name())));
+        }
+        Ok(())
+    })();
+    stkcraft_trace::function_result("render::check_host_position", || {
+        stkcraft_trace::json!({"input":{"naif_id":body.naif_id(),"catalog_id":body.catalog_id(),"minutes":minutes,
+           "time_scale":"TAI","frame":"ICRF","origin":"geocentric","tolerance_km":1e-6,"source":"mission_host"},
+           "output":{"matched":result.is_ok()},"error":result.is_err()})
+    });
+    result
 }
 
 impl WorldSnapshot {
@@ -108,28 +110,44 @@ impl WorldSnapshot {
         objects: &StateResolver<'_>,
         hosts: &HostPositionResolver<'_>,
     ) -> Result<Self, UniverseError> {
+        let frame = stkcraft_frames::Frame::Icrf;
+        let finish = |response: Result<Self, UniverseError>| {
+            stkcraft_trace::function_result("render::WorldSnapshot::build_with_resolvers", || {
+                stkcraft_trace::json!({"input":{"minutes":minutes,"time_scale":"TAI","frame":frame.as_str(),"origin":"geocentric","units":"km",
+                    "objects":scenario.total_objects(),"hidden":options.hidden_objects.len(),"eop":scenario.eop_source(),"rotation":scenario.earth_rotation().model(),"site_axes":"BodyId::surface_axes_km"},
+                    "output":response.as_ref().ok().map(|world|stkcraft_trace::json!({"objects":world.objects.len(),"paths":world.paths.len(),
+                    "notes":world.notes.len(),"unresolved_objects":world.unresolved_objects,"epoch_tai":world.orientation.epoch_tai,"quality":world.orientation.quality})), "error":response.is_err()})
+            });
+            response
+        };
         if !minutes.is_finite() {
-            return Err(UniverseError::Invalid("non-finite time".into()));
+            return finish(Err(UniverseError::Invalid("non-finite time".into())));
         }
-        let epoch = scenario
-            .epoch
-            .checked_add(stkcraft_time::TimeSpan::from_seconds_f64(minutes * 60.0).map_err(|error| UniverseError::Invalid(error.to_string()))?)
-            .map_err(|error| UniverseError::Invalid(error.to_string()))?;
+        let epoch = match crate::time_at(scenario, minutes) {
+            Ok(epoch) => epoch,
+            Err(error) => return finish(Err(UniverseError::Invalid(error.to_string()))),
+        };
         let time = epoch;
+        let orientation = match scenario.orientation_at(epoch) {
+            Ok(eop) => eop,
+            Err(error) => return finish(Err(UniverseError::Invalid(error.to_string()))),
+        };
+        let eop = orientation.value.clone();
         let mut result = Self {
-            eop: scenario.eop.clone().unwrap_or_default(),
-            eop_source: scenario.eop_source(),
+            eop: eop.clone(),
+            eop_source: orientation.eop_source,
+            orientation,
             time: epoch,
             epoch_et: options.epoch_et,
             bodies: Vec::new(),
             objects: Vec::new(),
+            unresolved_objects: 0,
             paths: Vec::new(),
             body_trajectories: Vec::new(),
             orbit_gm_sources: std::collections::HashMap::new(),
             notices: Vec::new(),
             notes: Vec::new(),
         };
-        let eop = scenario.eop.clone().unwrap_or_default();
         let mut omitted = 0usize;
         for body in BodyCatalog::all() {
             let state = match body_position(body.id, time, options, 0) {
@@ -153,16 +171,14 @@ impl WorldSnapshot {
                 continue;
             }
             let body_to_icrf = if body.id == "earth" {
-                let mut axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)];
-                for axis in &mut axes {
-                    *axis = stkcraft_frames::transform(stkcraft_frames::Frame::Ecef, stkcraft_frames::Frame::Icrf, *axis, epoch, &eop)
-                        .map_err(|e| UniverseError::Invalid(e.to_string()))?;
+                match result.orientation.rotation.matrix(epoch, &eop) {
+                    Ok(matrix) => Some(matrix.transpose()),
+                    Err(error) => return finish(Err(UniverseError::Invalid(error.to_string()))),
                 }
-                Some(Mat3 { m: [[axes[0].x, axes[1].x, axes[2].x], [axes[0].y, axes[1].y, axes[2].y], [axes[0].z, axes[1].z, axes[2].z]] })
             } else {
                 body.body_id().and_then(|id| BodyFrame::body_fixed(id).rotation_from_icrf(time).ok()).map(Mat3::transpose)
             };
-            let (equatorial, polar) = body.body_id().and_then(|id| id.reference_ellipsoid_km()).unwrap_or((body.radius_km, body.radius_km));
+            let (equatorial, polar) = body.body_id().map(|id| id.surface_axes_km()).unwrap_or((body.radius_km, body.radius_km));
             result.bodies.push(WorldBody {
                 id: body.id,
                 name: body.name,
@@ -178,23 +194,33 @@ impl WorldSnapshot {
         for trajectories in &options.body_trajectories {
             add_body_trajectories(&mut result, trajectories);
         }
-        let object_count = scenario.satellites.len() + scenario.facilities.len() + scenario.targets.len() + scenario.sensors.len();
+        let visible = |name: &str| !options.hidden_objects.contains(name);
+        let object_count = scenario
+            .satellites
+            .iter()
+            .map(|o| &o.name)
+            .chain(scenario.facilities.iter().map(|o| &o.name))
+            .chain(scenario.targets.iter().map(|o| &o.name))
+            .chain(scenario.sensors.iter().map(|o| &o.name))
+            .filter(|name| visible(name))
+            .take(4097)
+            .count();
         if object_count > 4096 {
-            return Err(UniverseError::Invalid("scene object limit is 4096".into()));
+            return finish(Err(UniverseError::Invalid("scene object limit is 4096".into())));
         }
-        for sat in &scenario.satellites {
-            let position =
-                match check_host_position(&result, hosts, sat.body, minutes).and_then(|()| resolved_object(objects, &sat.name, sat.body, minutes)) {
-                    Ok(state) => Some(state.position),
-                    Err(error) => {
-                        result.notes.push(format!("{}: {error}", sat.name));
-                        None
-                    }
-                };
+        let resolve = |name: &str, host, t| resolve_for_body(scenario, objects, name, frame, t, host);
+        for sat in scenario.satellites.iter().filter(|sat| visible(&sat.name)) {
+            let position = match check_host_position(&result, hosts, sat.body, minutes).and_then(|()| resolve(&sat.name, sat.body, minutes)) {
+                Ok(state) => Some(state.position),
+                Err(error) => {
+                    result.notes.push(format!("{}: {error}", sat.name));
+                    None
+                }
+            };
             if let Some(position) = position {
                 result.objects.push(WorldObject {
                     id: sat.name.clone(),
-                    parent: sat.body.name().to_ascii_lowercase(),
+                    parent: sat.body.catalog_id().to_owned(),
                     position,
                     color: sat.color,
                     kind: AnchorKind::Satellite,
@@ -211,16 +237,21 @@ impl WorldSnapshot {
                 // about the host's current position, one path per run between gaps without data.
                 match crate::oem_track_minutes(scenario, source) {
                     Ok(times) => {
-                        let host_now = result.body(&sat.body.name().to_ascii_lowercase()).map(|b| b.position);
+                        let host_now = result.body(sat.body.catalog_id()).map(|b| b.position);
                         let (mut runs, mut run, mut failed) = (Vec::new(), Vec::new(), 0_usize);
+                        let mut previous = None;
+                        let mut discrete = false;
                         for t in times {
-                            let point = resolved_object(objects, &sat.name, sat.body, t).ok().and_then(|state| {
+                            let point = resolve(&sat.name, sat.body, t).ok().and_then(|state| {
                                 let then = hosts(sat.body, t).ok()?;
                                 let point = state.position - then + host_now?;
-                                (super::camera::finite(then) && super::camera::finite(point)).then_some(point)
+                                (super::camera::finite(then) && super::camera::finite(point)).then_some((point, state.identity.oem_sample))
                             });
                             match point {
-                                Some(point) => run.push(point),
+                                Some((point, sample)) => {
+                                    discrete |= sample.is_none_or(|s| s.model.is_none());
+                                    crate::push_oem_sample(&mut runs, &mut run, &mut previous, point, sample);
+                                }
                                 None => {
                                     failed += 1;
                                     if !run.is_empty() {
@@ -232,7 +263,10 @@ impl WorldSnapshot {
                         if !run.is_empty() {
                             runs.push(run);
                         }
-                        if runs.is_empty() {
+                        if discrete {
+                            result.notes.push(format!("{}: OEM path excludes samples without interpolation", sat.name));
+                        }
+                        if runs.is_empty() && !discrete {
                             result.notes.push(format!("{}: OEM path unavailable: no state inside the coverage", sat.name));
                         } else if failed > 0 {
                             result.notes.push(format!("{}: OEM path has gaps without data", sat.name));
@@ -245,7 +279,7 @@ impl WorldSnapshot {
                                 points,
                                 color: sat.color,
                                 width: 1.7,
-                                host_id: Some(sat.body.name().to_ascii_lowercase()),
+                                host_id: Some(sat.body.catalog_id().to_owned()),
                                 object_id: Some(sat.name.clone()),
                             });
                         }
@@ -271,10 +305,10 @@ impl WorldSnapshot {
             }
             let samples = if sat.orbit_source.tle_model().is_some_and(|(propagator, _)| propagator == Propagator::Hpop) { 48 } else { 180 };
             let mut points = Vec::new();
-            let host_now = result.body(&sat.body.name().to_ascii_lowercase()).map(|b| b.position);
+            let host_now = result.body(sat.body.catalog_id()).map(|b| b.position);
             for i in 0..=samples {
                 let sample_minutes = minutes + period * f64::from(i) / f64::from(samples);
-                let state = resolved_object(objects, &sat.name, sat.body, sample_minutes);
+                let state = resolve(&sat.name, sat.body, sample_minutes);
                 if let Ok(state) = state {
                     // Plot an osculating track about the host at this frame's epoch; never
                     // translate the host twice or mix sample epochs in a surface transform.
@@ -302,7 +336,7 @@ impl WorldSnapshot {
                     points,
                     color: sat.color,
                     width: 1.7,
-                    host_id: Some(sat.body.name().to_ascii_lowercase()),
+                    host_id: Some(sat.body.catalog_id().to_owned()),
                     object_id: Some(sat.name.clone()),
                 });
             }
@@ -312,35 +346,40 @@ impl WorldSnapshot {
             .iter()
             .map(|o| (&o.name, o.body, o.color, AnchorKind::Facility))
             .chain(scenario.targets.iter().map(|o| (&o.name, o.body, o.color, AnchorKind::Target)))
+            .filter(|(name, ..)| visible(name))
         {
-            let state = check_host_position(&result, hosts, body, minutes).and_then(|()| resolved_object(objects, name, body, minutes));
+            let state = check_host_position(&result, hosts, body, minutes).and_then(|()| resolve(name, body, minutes));
             match state {
-                Ok(state) => result.objects.push(WorldObject {
-                    id: name.clone(),
-                    parent: body.name().to_ascii_lowercase(),
-                    position: state.position,
-                    color,
-                    kind,
-                }),
+                Ok(state) => {
+                    result.objects.push(WorldObject { id: name.clone(), parent: body.catalog_id().to_owned(), position: state.position, color, kind })
+                }
                 Err(error) => result.notes.push(format!("{name}: {error}")),
             }
         }
-        for sensor in &scenario.sensors {
-            if let Some(parent) = result.objects.iter().find(|o| o.id == sensor.parent).cloned() {
-                result.objects.push(WorldObject {
+        for sensor in scenario.sensors.iter().filter(|sensor| visible(&sensor.name)) {
+            let Some(parent) = result.objects.iter().find(|o| o.id == sensor.parent) else {
+                continue;
+            };
+            // A sensor has its own identity even when it shares its mount's position.
+            let state = scenario.state_identity(&sensor.name, minutes).and_then(|expected| resolve(&sensor.name, expected.parent_body, minutes));
+            match state {
+                Ok(state) if state.position == parent.position => result.objects.push(WorldObject {
                     id: sensor.name.clone(),
-                    parent: parent.parent,
-                    position: parent.position,
+                    parent: parent.parent.clone(),
+                    position: state.position,
                     color: sensor.color,
                     kind: AnchorKind::Sensor,
-                });
+                }),
+                Ok(_) => result.notes.push(format!("{}: sensor position differs from its mount", sensor.name)),
+                Err(error) => result.notes.push(format!("{}: {error}", sensor.name)),
             }
         }
-        add_sensor_paths(&mut result, scenario);
+        result.unresolved_objects = object_count.saturating_sub(result.objects.len());
+        add_sensor_paths(&mut result, scenario, minutes, objects);
         if options.body_positions.is_empty() {
             result.notes.push("Analytic ephemerides; bodies without sourced states are unavailable".into());
         }
-        Ok(result)
+        finish(Ok(result))
     }
     pub fn add_access(&mut self, from: &str, to: &str, color: [u8; 3]) -> Result<(), UniverseError> {
         let a =
@@ -528,56 +567,104 @@ fn add_body_trajectories_untraced(world: &mut WorldSnapshot, trajectories: &stkc
     missing
 }
 
-fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario) {
-    use stkcraft_scenario::{Boresight, SensorFov};
+fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario, minutes: f64, objects: &StateResolver<'_>) {
+    use stkcraft_frames::SensorAxes;
+    use stkcraft_scenario::{Boresight, ObjectRef, SensorFov};
+    let notes_before = world.notes.len();
+    let paths_before = world.paths.len();
+    let mut geodetic_axes = 0;
+    let mut nadir_axes = 0;
     for sensor in &scenario.sensors {
+        // A hidden or rejected sensor must not leave its cone in the scene.
+        if !world.objects.iter().any(|o| o.kind == AnchorKind::Sensor && o.id == sensor.name) {
+            continue;
+        }
         let Some(parent) = world.objects.iter().find(|o| o.id == sensor.parent).cloned() else {
             continue;
         };
         let Some(body) = world.body(&parent.parent).cloned() else {
             continue;
         };
-        let direction = match &sensor.boresight {
-            Boresight::Tracking { target } => {
-                world.objects.iter().find(|o| o.id == *target).and_then(|o| (o.position - parent.position).normalized())
-            }
-            Boresight::Fixed { az_deg, el_deg } => {
-                let Some(rotation) = body.body_to_icrf else {
-                    world.notes.insert(0, format!("{}: {} attitude unavailable for fixed sensor", sensor.name, body.name));
-                    continue;
-                };
-                let fixed = rotation.transpose().mul_vec(parent.position - body.position);
-                let lat_lon = scenario
-                    .facilities
-                    .iter()
-                    .find(|o| o.name == sensor.parent)
-                    .map(|o| (o.lat_deg, o.lon_deg))
-                    .or_else(|| scenario.targets.iter().find(|o| o.name == sensor.parent).map(|o| (o.lat_deg, o.lon_deg)))
-                    .unwrap_or_else(|| {
-                        let lat = fixed.z.atan2(fixed.x.hypot(fixed.y)).to_degrees();
-                        let lon = fixed.y.atan2(fixed.x).to_degrees();
-                        (lat, lon)
-                    });
-                Some(rotation.mul_vec(crate::sensor_direction(lat_lon.0, lat_lon.1, *az_deg, *el_deg)))
-            }
-        };
-        let Some(direction) = direction else {
+        let Ok(links) = scenario.bound_sensor_links(sensor) else {
+            world.notes.push(format!("{}: invalid sensor links", sensor.name));
             continue;
         };
-        let (u, v) = crate::perpendicular_basis(direction);
+        // A hidden target must not leave its pointing ray in an export.
+        let tracked = links
+            .tracking
+            .and_then(|target| world.objects.iter().find(|o| o.id == target.name()).and_then(|o| (o.position - parent.position).normalized()));
+        let (direction, transverse) = if let Some(rotation) = body.body_to_icrf {
+            let mut local_angles = || {
+                let fixed = rotation.transpose().mul_vec(parent.position - body.position);
+                Some(match links.parent {
+                    ObjectRef::Facility(s) => (s.lat_deg.to_radians(), s.lon_deg.to_radians()),
+                    ObjectRef::Target(s) => (s.lat_deg.to_radians(), s.lon_deg.to_radians()),
+                    _ if body.id == "earth" => {
+                        let (lat, lon, _) = stkcraft_frames::ecef_to_geodetic(fixed);
+                        geodetic_axes += 1;
+                        (lat, lon)
+                    }
+                    _ => {
+                        let angles = stkcraft_modules::latitudinal_km([fixed.x, fixed.y, fixed.z])?;
+                        (angles.latitude_rad, angles.longitude_rad)
+                    }
+                })
+            };
+            let axes = match sensor.boresight {
+                Boresight::Fixed { az_deg, el_deg } => {
+                    local_angles().and_then(|(lat, lon)| SensorAxes::fixed(lat, lon, az_deg.to_radians(), el_deg.to_radians()))
+                }
+                Boresight::NadirEci | Boresight::NadirEcf => {
+                    nadir_axes += 1;
+                    scenario.nadir_sensor_axes(&sensor.name, minutes, objects).ok()
+                }
+                Boresight::Tracking { .. } => {
+                    local_angles().zip(tracked).and_then(|((lat, lon), d)| SensorAxes::directed(lat, lon, rotation.transpose().mul_vec(d)))
+                }
+            };
+            let Some(axes) = axes else {
+                world.notes.push(format!("{}: sensor direction unavailable", sensor.name));
+                continue;
+            };
+            (rotation.mul_vec(axes.boresight), axes.transverse.map(|(w, h)| (rotation.mul_vec(w), rotation.mul_vec(h))))
+        } else if let Some(d) = tracked {
+            // A tracked line of sight is still meaningful without body rotation.
+            (d, None)
+        } else {
+            world.notes.insert(0, format!("{}: {} attitude unavailable for sensor", sensor.name, body.name));
+            continue;
+        };
         let length = (body.radii.x * 0.25).clamp(10.0, 5000.0);
+        world.paths.push(Path3d {
+            points: vec![parent.position, parent.position + direction * length],
+            color: sensor.color,
+            width: 1.,
+            host_id: None,
+            object_id: None,
+        });
         let mut rim = Vec::new();
         match sensor.fov {
             SensorFov::Cone { half_angle_deg } => {
-                let angle = half_angle_deg.to_radians().clamp(0.0, 1.55);
+                let (u, v) = crate::perpendicular_basis(direction);
+                let angle = half_angle_deg.to_radians();
                 for i in 0..=32 {
                     let phase = std::f64::consts::TAU * f64::from(i) / 32.0;
                     rim.push(parent.position + (direction * angle.cos() + (u * phase.cos() + v * phase.sin()) * angle.sin()) * length);
                 }
             }
             SensorFov::Rectangular { half_width_deg, half_height_deg } => {
-                let w = half_width_deg.to_radians().clamp(0.0, 1.4).tan();
-                let h = half_height_deg.to_radians().clamp(0.0, 1.4).tan();
+                let Some((u, v)) = transverse else {
+                    world.notes.push(format!("{}: rectangular roll unavailable, showing boresight only", sensor.name));
+                    continue;
+                };
+                // A finite forward projection has no corners at or beyond 90°.
+                // Clamping these limits would draw an unrelated aperture.
+                if half_width_deg >= 90. || half_height_deg >= 90. {
+                    world.notes.push(format!("{}: rectangular half-angle at least 90 deg, showing boresight only", sensor.name));
+                    continue;
+                }
+                let w = half_width_deg.to_radians().tan();
+                let h = half_height_deg.to_radians().tan();
                 for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)] {
                     if let Some(edge) = (direction + u * (x * w) + v * (y * h)).normalized() {
                         rim.push(parent.position + edge * length);
@@ -585,13 +672,6 @@ fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario) {
                 }
             }
         }
-        world.paths.push(Path3d {
-            points: vec![parent.position, parent.position + direction * length],
-            color: sensor.color,
-            width: 1.0,
-            host_id: None,
-            object_id: None,
-        });
         for i in (0..rim.len().saturating_sub(1)).step_by((rim.len() / 4).max(1)) {
             if let Some(point) = rim.get(i) {
                 world.paths.push(Path3d { points: vec![parent.position, *point], color: sensor.color, width: 1.0, host_id: None, object_id: None });
@@ -599,6 +679,10 @@ fn add_sensor_paths(world: &mut WorldSnapshot, scenario: &Scenario) {
         }
         world.paths.push(Path3d { points: rim, color: sensor.color, width: 1.0, host_id: None, object_id: None });
     }
+    stkcraft_trace::function_result("render::add_sensor_paths", || {
+        stkcraft_trace::json!({"input":{"sensors":scenario.sensors.len(),"minutes":minutes,"epoch_tai":world.time.parts().ok(),"time_scale":"TAI",
+            "frame":"icrf","units":"km","non_earth_angles":"stkcraft-geocalc","local_model":stkcraft_frames::SENSOR_AXES_MODEL,"nadir_model":stkcraft_frames::NADIR_AXES_MODEL},"output":{"paths":world.paths.len().saturating_sub(paths_before),"geodetic_spacecraft_axes":geodetic_axes,"nadir_axes":nadir_axes,"omission_notes":world.notes.len().saturating_sub(notes_before)}})
+    });
 }
 
 pub(crate) fn galactic_center() -> Vec3 {
@@ -744,6 +828,26 @@ mod tests {
     }
 
     #[test]
+    fn scene_and_surface_objects_use_identical_reference_axes() {
+        let scenario = Scenario::sample();
+        let world = scene(&scenario, &SceneOptions::new());
+        for id in ["earth", "mars", "moon"] {
+            let (a, b) = BodyCatalog::get(id).unwrap().body_id().unwrap().surface_axes_km();
+            assert_eq!(world.body(id).unwrap().radii, Vec3::new(a, a, b));
+        }
+        assert!(
+            WorldSnapshot::build_with_resolvers(
+                &scenario,
+                f64::NAN,
+                &SceneOptions::new(),
+                &|name, frame, minutes| scenario.object_state(name, frame, minutes),
+                &|body, minutes| scenario.body_origin_icrf(body, minutes)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn analytic_scene_preserves_original_geocentric_positions() {
         let scenario = Scenario::sample();
         let world = scene(&scenario, &SceneOptions::new());
@@ -830,6 +934,32 @@ mod tests {
         fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
             self.0.lock().unwrap().push(fields);
         }
+    }
+
+    #[test]
+    fn host_catalog_rejects_nonfinite_displayed_positions() {
+        let mut world = scene(&Scenario::sample(), &SceneOptions::new());
+        let earth = stkcraft_ephem::BodyId::Earth;
+        world.bodies.iter_mut().find(|b| b.id == earth.catalog_id()).unwrap().position.x = f64::NAN;
+        assert!(check_host_position(&world, &|_, _| Ok(Vec3::ZERO), earth, 0.).is_err());
+    }
+
+    #[test]
+    fn host_catalog_lookup_traces_matching_and_mismatched_sources() {
+        let scenario = Scenario::sample();
+        let world = scene(&scenario, &SceneOptions::new());
+        let capture = std::sync::Arc::new(TraceCapture::default());
+        let guard = stkcraft_trace::install(capture.clone());
+        let earth = stkcraft_ephem::BodyId::Earth;
+        assert!(check_host_position(&world, &|_, _| Ok(Vec3::ZERO), earth, 0.).is_ok());
+        assert!(check_host_position(&world, &|_, _| Ok(Vec3::new(0., 1., 0.)), earth, 0.).is_err());
+        drop(guard);
+        let records = capture.0.lock().unwrap();
+        let checks: Vec<_> = records.iter().filter(|record| record["function"] == "render::check_host_position").collect();
+        assert_eq!(checks.len(), 2);
+        assert_eq!(checks[0]["input"]["catalog_id"], "earth");
+        assert_eq!(checks[0]["output"]["matched"], true);
+        assert_eq!(checks[1]["error"], true);
     }
 
     #[test]

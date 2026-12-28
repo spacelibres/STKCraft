@@ -18,6 +18,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+/// Maximum UTF-8 query size shared by local search and AI reference retrieval.
+pub const MAX_QUERY_BYTES: usize = 4096;
+
 pub use model::{Citation, Document, Format, LibraryStats, License, Limits, Metadata, SearchHit, SkipReason, SkippedEntry};
 
 use index::InvertedIndex;
@@ -56,30 +59,57 @@ impl Library {
 
     /// Mount a directory read-only with explicit limits (used by tests and settings).
     pub fn mount_with_limits(directory: impl AsRef<Path>, limits: Limits) -> Result<Self, LibraryError> {
-        let requested = directory.as_ref().to_path_buf();
-        let root = std::fs::canonicalize(&requested).map_err(|source| LibraryError::Io { path: requested, source })?;
-        let root_metadata = std::fs::metadata(&root).map_err(|source| LibraryError::Io { path: root.clone(), source })?;
-        if !root_metadata.is_dir() {
-            return Err(LibraryError::NotDirectory { path: root });
-        }
+        let result = (|| {
+            let requested = directory.as_ref().to_path_buf();
+            let root = std::fs::canonicalize(&requested).map_err(|source| LibraryError::Io { path: requested, source })?;
+            let root_metadata = std::fs::metadata(&root).map_err(|source| LibraryError::Io { path: root.clone(), source })?;
+            if !root_metadata.is_dir() {
+                return Err(LibraryError::NotDirectory { path: root });
+            }
 
-        let scan = scan::scan(&root, limits)?;
-        let mut documents = scan.documents;
-        documents.sort_by(|left, right| left.metadata.relative_path.cmp(&right.metadata.relative_path));
-        let mut by_path = HashMap::with_capacity(documents.len());
-        let mut by_hash = HashMap::with_capacity(documents.len());
-        for (position, document) in documents.iter().enumerate() {
-            by_path.insert(document.metadata.relative_path.clone(), position);
-            by_hash.insert(document.metadata.sha256, position);
-        }
-        let index = InvertedIndex::build(&documents);
+            let scan = scan::scan(&root, limits, 128 * 1024 * 1024)?;
+            let mut documents = scan.documents;
+            documents.sort_by(|left, right| left.metadata.relative_path.cmp(&right.metadata.relative_path));
+            let mut by_path = HashMap::with_capacity(documents.len());
+            let mut by_hash = HashMap::with_capacity(documents.len());
+            for (position, document) in documents.iter().enumerate() {
+                by_path.insert(document.metadata.relative_path.clone(), position);
+                by_hash.insert(document.metadata.sha256, position);
+            }
+            let index = InvertedIndex::build(&documents)?;
 
-        Ok(Self { root, limits, documents, by_path, by_hash, index, skipped: scan.skipped })
+            Ok(Self { root, limits, documents, by_path, by_hash, index, skipped: scan.skipped })
+        })();
+        stkcraft_trace::function_result("standards::Library::mount_with_limits", || {
+            serde_json::json!({
+                "input":{"max_entries":limits.max_entries,"max_file_bytes":limits.max_file_bytes},"output":{"documents":result.as_ref().ok().map(|v|v.documents.len())},"error":result.is_err().then_some("mount")
+            })
+        });
+        result
     }
 
     /// Canonical root path (absolute), for diagnostics only.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Local user declaration scoped to a content digest and this mount only.
+    /// An explicit restriction cannot be relaxed by the declaration.
+    pub fn declare_redistributable(&mut self, digest: &str) -> bool {
+        let allowed =
+            model::parse_sha256_hex(digest).and_then(|key| self.by_hash.get(&key)).and_then(|i| self.documents.get_mut(*i)).is_some_and(|doc| {
+                if doc.metadata.license == License::NotRedistributable {
+                    return false;
+                }
+                doc.metadata.license = License::Redistributable;
+                true
+            });
+        stkcraft_trace::function_result("standards::Library::declare_redistributable", || {
+            serde_json::json!({
+                "input":{"digest_bytes":digest.len()},"output":{"allowed":allowed},"error":(!allowed).then_some("not_permitted")
+            })
+        });
+        allowed
     }
 
     pub fn limits(&self) -> Limits {
@@ -109,12 +139,38 @@ impl Library {
 
     /// Search indexed tokens. Results are ranked by summed term frequency and bounded by limit.
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
-        self.index.search(&self.documents, query, limit)
+        let hits = self.index.search(&self.documents, query, limit, None);
+        stkcraft_trace::function_result("standards::Library::search", || {
+            serde_json::json!({
+                "input":{"query_bytes":query.len(),"limit":limit},"output":{"hits":hits.len()}
+            })
+        });
+        hits
+    }
+
+    /// Resolve the requested content before constructing any snippet. Unselected
+    /// files must never supply fallback text, even when ranked higher.
+    pub fn search_document(&self, digest: &str, query: &str) -> Option<SearchHit> {
+        let result = model::parse_sha256_hex(digest)
+            .and_then(|key| self.by_hash.get(&key))
+            .and_then(|i| self.index.search(&self.documents, query, 1, Some(*i)).into_iter().next());
+        stkcraft_trace::function_result("standards::Library::search_document", || {
+            serde_json::json!({
+                "input":{"query_bytes":query.len()},"output":{"source":result.as_ref().map(|h|&h.sha256_hex)},"error":result.is_none().then_some("no_hit")
+            })
+        });
+        result
     }
 
     /// Build a provenance record for one document. Page is only meaningful for PDFs.
     pub fn citation(&self, relative_path: &str, page: Option<u32>) -> Option<Citation> {
-        self.document(relative_path).map(|document| document.citation(page))
+        let result = self.document(relative_path).and_then(|document| document.citation(page));
+        stkcraft_trace::function_result("standards::Library::citation", || {
+            serde_json::json!({
+                "input":{"page":page},"output":{"source":result.as_ref().map(|c|&c.sha256_hex)},"error":result.is_none().then_some("invalid_reference")
+            })
+        });
+        result
     }
 
     pub fn stats(&self) -> LibraryStats {

@@ -1,43 +1,34 @@
 <h1 align="center">STKCraft</h1>
 
 <p align="center">
-  <b>Space mission analysis and space situational awareness; an open-source, clean-room, pure-Rust Ansys STK alternative.</b>
+  Space mission analysis library and workbench in Rust<br>
+  <a href="../../README.md">简体中文</a> · <a href="#mission-workbench">Screenshots</a> · <a href="#architecture">Architecture</a> · <a href="#agents-mcp-and-cli">MCP and CLI</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-Current direction and implementation handoff: [design realignment](design-realignment.md), [project plan](project-plan.md), [scientific exchange](scientific-data-exchange.md) and [shared backends](runtime-and-data-services.md). Historical milestone labels and percentages are not current completion evidence.
+[![The 3D Earth view with the International Space Station orbit and the Madrid ground station](../screenshots/en-earth.png)](../screenshots/en-earth.png)
 
-<p align="center">
-  Scenarios, orbits, sensors, access, coverage and 3D visualization, built with open formats and an agent-drivable
-  command system; users can import their own standards material and use the built-in DeepSeek assistant.
-  Target platforms are native desktops and Web. Both use the shared scientific backend contract; offline Web is a separately accepted capability subset.<br>
-  <i>Current state: foundation unification. Executable implementations exist; scientific conformance, dual-client workflows and platform/release acceptance remain incomplete.</i>
-</p>
+## Mission workbench
 
-<p align="center">
-  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-0b6f88?style=flat-square&logo=rust&logoColor=white">
-  <img alt="Runs on macOS, Windows, Linux, FreeBSD and the web" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20BSD%20%C2%B7%20Web-14a3c7?style=flat-square">
-  <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0b6f88?style=flat-square">
-  <img alt="Agent-drivable over MCP" src="https://img.shields.io/badge/agents-MCP-14a3c7?style=flat-square">
-  <img alt="Status: foundation unification" src="https://img.shields.io/badge/status-foundation%20unification-f07a3a?style=flat-square">
-</p>
+**3D scene and layered timeline** · The scene interval, Earth orientation data and station passes share one time axis. The red playhead marks the current instant. Close the floating timeline to see the full orbit.
 
-<p align="center">
-  <a href="#why-stkcraft">Why STKCraft</a> ·
-  <a href="#v010-core-system">V0.1.0 core system</a> ·
-  <a href="#parity-numbers-target">Parity numbers</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#agents-mcp-and-cli">Agents, MCP and CLI</a> ·
-  <a href="#design-documentation-index">Documentation index</a> ·
-  <a href="#standards-conformance">Standards conformance</a> ·
-  <a href="#license-and-acknowledgements">License and acknowledgements</a>
-</p>
+[![Floating timeline over the globe with separate Earth orientation, Goldstone to ISS and Madrid to ISS tracks](../screenshots/en-timeline.png)](../screenshots/en-timeline.png)
+
+| Ground tracks | Saturn system |
+| :--- | :--- |
+| [![Satellite ground tracks and station locations on a world map](../screenshots/en-ground-track.png)](../screenshots/en-ground-track.png) | [![Saturn, its rings and the orbits of several moons](../screenshots/en-saturn.png)](../screenshots/en-saturn.png) |
+| **Access analysis** | **Orbit report** |
+| [![Goldstone to ISS constraints, window times and durations](../screenshots/en-access.png)](../screenshots/en-access.png) | [![ISS orbit preview showing ICRF coordinates in kilometres against elapsed TAI minutes](../screenshots/en-orbit-report.png)](../screenshots/en-orbit-report.png) |
+
+Select any image for the full resolution. These desktop captures use the built-in demo scenario with historical orbital elements and IERS Bulletin A predictions. They illustrate the workflow. Mission accuracy and agreement with Ansys STK still require independent measurements. [Image credits](../../ATTRIBUTION.md#readme-screenshots)
+
+### Integration and versions
+
+Each component integrates through pull requests into its own `main`. Start development and integration from `main` and pin dependency versions and evidence using the [assembly plan](module-assembly.md). Check that the commits landed before retiring review branches. See [versioning and rollback](versioning-and-changelog.md).
+
+[Project plan](project-plan.md) · [Design review](design-realignment.md) · [Scientific exchange](scientific-data-exchange.md) · [Shared backends](runtime-and-data-services.md) · [Documentation](#design-documentation-index)
 
 > [!IMPORTANT]
-> **Runnable implementation exists; foundations are being unified.** Follow the [project plan](project-plan.md) before expanding features. The capability tables and percentages below retain historical design targets, not measured product completion. See the [changelog](CHANGELOG.md) for verified iterations; one implementation commit does not establish full release acceptance.
->
-> **Documentation language:** the working documents are Simplified Chinese; filenames, status lines and
-> command/protocol/crate identifiers keep the English Craft-standard form. Document structure and section order
-> follow the [storytold](https://github.com/storytold) Craft series, with English terms retained in parentheses.
+> STKCraft is consolidating its foundations. The tables and percentages below describe design targets. Consult the [changelog](CHANGELOG.md) for verified work. Desktop and web share the compute interface. Offline web capabilities are assessed separately.
 
 ## Why STKCraft
 
@@ -141,7 +132,7 @@ L1  scenario / access                        object model, constraints and acces
 L2  render / report                          3D/2D rendering, reports and charts
 L2/L3 knowledge                              system knowledge pack, object skills, retrieval
 L3  formats (CCSDS NDM) / standards / engine standards messages, user standards library, project files, command registry
-L4  automation / ai / suite                  control channel, CLI, MCP, DeepSeek/RAG, launcher/cross-app
+L4  automation / mcp / ai / suite            control channel, CLI, MCP, DeepSeek/RAG, launcher/cross-app
 L5  ui-egui                                  egui shell (replaceable)
     apps                                     stkcraft / stkcraft-cli / stkcraft-web
 ```
@@ -157,8 +148,7 @@ One command registry, three channels:
   [docs/control-protocol.md](../control-protocol.md).
 - **CLI**: `stkcraft-cli run --script ...`, `info`, `export`, `report`, `convert`, `mcp`. See
   [docs/cli.md](../cli.md).
-- **MCP**: `stkcraft-cli mcp` (headless) or `--connect HOST:PORT` (drive a running app). See
-  [docs/mcp.md](../mcp.md).
+- Start the local [MCP server](mcp.md) with `stkcraft-cli mcp --read-only --project mission.stkcraft`. Other Rust projects can call `stkcraft_mcp::serve` directly. The [`$stkcraft` skill](../../.agents/skills/stkcraft/SKILL.md) covers input checks, track recomputation and report verification.
 
 Example (design target, implemented in V0.1.0):
 

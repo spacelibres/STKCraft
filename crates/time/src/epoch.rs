@@ -1,8 +1,9 @@
 //! Exact instants and durations; floating-point values are confined to numerical boundaries.
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use serde::{Deserialize, Serialize};
+use stkcraft_trace::{function_result, json};
 
-use crate::{LEAPS, TAI_EPOCH_OFFSET, TAI_EPOCH_UNIX, TimeError, tai_minus_utc};
+use crate::{TAI_EPOCH_OFFSET, TimeError, mission_lsk, provider};
 
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 // Preserve integer JSON values even in consumers whose number type is IEEE-754 double.
@@ -53,7 +54,7 @@ impl std::fmt::Display for Epoch {
 }
 
 /// Exact portable storage of TAI seconds relative to the epoch, with a nonnegative fractional part.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EpochParts {
     pub seconds: i64,
@@ -95,7 +96,7 @@ pub struct ClockReading {
 impl ClockScale {
     fn epoch_offset_nanoseconds(self) -> i128 {
         match self {
-            Self::Tai => 32_000_000_000,
+            Self::Tai => i128::from(TAI_EPOCH_OFFSET) * NANOS_PER_SECOND,
             Self::Tt => 64_184_000_000,
             Self::Gps => 13_000_000_000,
         }
@@ -115,6 +116,17 @@ impl ClockReading {
     pub fn to_epoch(self) -> Result<Epoch, TimeError> {
         self.nanoseconds.checked_sub(self.scale.epoch_offset_nanoseconds()).map(Epoch).ok_or(TimeError::OutOfRange)
     }
+}
+
+/// Derived model inputs. The one-based UTC day and seconds are distinct
+/// from the zero-based fraction of the year used by geomagnetic models.
+/// Very close to year end binary64 may round up. In that case leave the
+/// year fraction absent instead of selecting the following coefficient epoch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelUtc {
+    pub day_of_year: u32,
+    pub seconds_of_day: f64,
+    pub decimal_year: Option<f64>,
 }
 
 impl Epoch {
@@ -183,47 +195,143 @@ impl Epoch {
         whole as f64 + fraction as f64 / 1e9
     }
 
+    /// Parse an ISO UTC timestamp with a literal T, trailing Z and at most
+    /// nine fractional digits. Reject extra precision before chrono can truncate it.
+    pub fn from_iso_utc(text: &str) -> Result<Self, TimeError> {
+        let result = (|| {
+            if !text.ends_with('Z')
+                || text.as_bytes().get(10) != Some(&b'T')
+                || !(text.len() == 20 || ((22..=30).contains(&text.len()) && text.as_bytes().get(19) == Some(&b'.')))
+            {
+                return Err(TimeError::OutOfRange);
+            }
+            let utc = DateTime::parse_from_rfc3339(text).map_err(|_| TimeError::OutOfRange)?;
+            Self::from_utc(utc.with_timezone(&Utc))
+        })();
+        stkcraft_trace::function_result("time::Epoch::from_iso_utc", || {
+            stkcraft_trace::json!({
+                "input":{"bytes":text.len(),"time_scale":"UTC"},"output":{"epoch_tai":result.as_ref().ok().and_then(|t|t.parts().ok())},
+                "error":result.as_ref().err().map(|err|match err{TimeError::InvalidLeapSecond=>"leap",TimeError::BeforeUtcTable=>"before_table",_=>"invalid_or_out_of_range"})
+            })
+        });
+        result
+    }
+
+    /// Bridge the stored UTC-midnight origin to the module's TAI-midnight origin.
+    /// Only the portable EpochParts range crosses this interface.
+    pub fn to_module(self) -> Result<provider::Epoch, TimeError> {
+        let parts = self.parts();
+        let result = parts
+            .as_ref()
+            .ok()
+            .and_then(|p| {
+                let sec = p.seconds.checked_add(i64::from(TAI_EPOCH_OFFSET))?;
+                provider::Epoch::checked_from_parts(sec, i64::from(p.nanoseconds))
+            })
+            .ok_or(TimeError::OutOfRange);
+        function_result("time::Epoch::to_module", || {
+            json!({
+                "input":{"mission_tai":parts.ok()},"output":{"tai_midnight_2000_s_ns":result.as_ref().ok().map(|v|(v.sec(),v.nanos()))},"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// Translate an independent library epoch back to the persisted mission convention.
+    pub fn from_module(value: provider::Epoch) -> Result<Self, TimeError> {
+        let result = value
+            .sec()
+            .checked_sub(i64::from(TAI_EPOCH_OFFSET))
+            .ok_or(TimeError::OutOfRange)
+            .and_then(|seconds| Self::from_parts(EpochParts { seconds, nanoseconds: value.nanos() }));
+        function_result("time::Epoch::from_module", || {
+            json!({
+                "input":{"tai_midnight_2000_s_ns":[value.sec(),value.nanos()]},"output":{"mission_tai":result.as_ref().ok().and_then(|t|t.parts().ok())},"error":result.is_err()
+            })
+        });
+        result
+    }
+
     pub fn from_utc(utc: DateTime<Utc>) -> Result<Self, TimeError> {
-        let unix = utc.timestamp();
-        let offset = tai_minus_utc(unix)?;
-        let nanos = utc.timestamp_subsec_nanos();
-        if nanos >= 1_000_000_000 && !LEAPS.iter().any(|(at, next)| unix.checked_add(1) == Some(*at) && *next == offset + 1) {
-            return Err(TimeError::InvalidLeapSecond);
-        }
-        let seconds = i128::from(unix) - i128::from(TAI_EPOCH_UNIX) + i128::from(offset - TAI_EPOCH_OFFSET);
-        Ok(Self(seconds * NANOS_PER_SECOND + i128::from(nanos)))
+        let result = (|| {
+            // Chrono encodes a leap second as second 59 with an extra billion nanoseconds.
+            // Send only integral labels across the provider's f64 civil boundary.
+            let nanos = utc.nanosecond();
+            let civil = provider::UtcDateTime::new(
+                utc.year(),
+                utc.month() as u8,
+                utc.day() as u8,
+                utc.hour() as u8,
+                utc.minute() as u8,
+                f64::from(utc.second() + nanos / 1_000_000_000),
+            );
+            let whole = provider::utc_to_tai(&civil, provider::Calendar::Gregorian, mission_lsk()?).map_err(|e| match e {
+                provider::TimeError::InvalidLeapSecond => TimeError::InvalidLeapSecond,
+                provider::TimeError::UtcOutOfRange => TimeError::BeforeUtcTable,
+                _ => TimeError::OutOfRange,
+            })?;
+            Self::from_module(whole)?.checked_add(TimeSpan::from_nanoseconds(i128::from(nanos % 1_000_000_000)))
+        })();
+        function_result("time::Epoch::from_utc", || {
+            json!({
+                "input":{"utc_unix_s":utc.timestamp(),"chrono_ns":utc.nanosecond(),"policy":crate::POLICY_ID},
+                "output":{"mission_tai":result.as_ref().ok().and_then(|t|t.parts().ok())},"error":result.is_err()
+            })
+        });
+        result
     }
 
     pub fn to_utc(self) -> Result<DateTime<Utc>, TimeError> {
-        let mut previous = 10;
-        for (at, offset) in LEAPS.iter().skip(1) {
-            let seconds = i128::from(*at) - i128::from(TAI_EPOCH_UNIX) + i128::from(previous - TAI_EPOCH_OFFSET);
-            let start = seconds * NANOS_PER_SECOND;
-            if self.0 >= start && self.0 < start + NANOS_PER_SECOND {
-                let fraction = u32::try_from(self.0 - start).map_err(|_| TimeError::OutOfRange)?;
-                return Utc.timestamp_opt(at - 1, 1_000_000_000 + fraction).single().ok_or(TimeError::OutOfRange);
+        let result = (|| {
+            let epoch = self.to_module()?;
+            let whole = provider::Epoch::checked_from_parts(epoch.sec(), 0).ok_or(TimeError::OutOfRange)?;
+            let civil = provider::tai_to_utc(whole, provider::Calendar::Gregorian, mission_lsk()?).map_err(|e| match e {
+                provider::TimeError::UtcOutOfRange => TimeError::BeforeUtcTable,
+                _ => TimeError::OutOfRange,
+            })?;
+            if !(0.0..=60.0).contains(&civil.second) || civil.second.fract() != 0.0 {
+                return Err(TimeError::OutOfRange);
             }
-            previous = *offset;
-        }
-        let first = (i128::from(63_072_000_i64 - TAI_EPOCH_UNIX) + i128::from(10 - TAI_EPOCH_OFFSET)) * NANOS_PER_SECOND;
-        if self.0 < first {
-            return Err(TimeError::BeforeUtcTable);
-        }
-        let mut offset = 10;
-        for (at, value) in LEAPS {
-            let transition = (i128::from(*at) - i128::from(TAI_EPOCH_UNIX) + i128::from(*value - TAI_EPOCH_OFFSET)) * NANOS_PER_SECOND;
-            if self.0 >= transition {
-                offset = *value;
+            let second = civil.second as u32;
+            let nanos = epoch.nanos() + if second == 60 { 1_000_000_000 } else { 0 };
+            NaiveDate::from_ymd_opt(civil.year, civil.month.into(), civil.day.into())
+                .and_then(|d| d.and_hms_nano_opt(civil.hour.into(), civil.minute.into(), second.min(59), nanos))
+                .map(|dt| dt.and_utc())
+                .ok_or(TimeError::OutOfRange)
+        })();
+        function_result("time::Epoch::to_utc", || {
+            json!({
+                "input":{"mission_tai":self.parts().ok(),"policy":crate::POLICY_ID},
+                "output":{"utc_unix_s_chrono_ns":result.as_ref().ok().map(|v|(v.timestamp(),v.nanosecond()))},"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// UTC labels for the atmosphere and geomagnetic protocols. Use the
+    /// MIL-PRF-89500B §3.2 zero-based day convention and nominal UTC day
+    /// fraction. An inserted second has no label in either model.
+    pub fn model_utc(self) -> Result<ModelUtc, TimeError> {
+        let result = (|| {
+            let utc = self.to_utc()?;
+            if utc.nanosecond() >= 1_000_000_000 {
+                return Err(TimeError::OutOfRange);
             }
-        }
-        let whole = self.0.div_euclid(NANOS_PER_SECOND);
-        let fraction = u32::try_from(self.0.rem_euclid(NANOS_PER_SECOND)).map_err(|_| TimeError::OutOfRange)?;
-        let unix = whole
-            .checked_add(i128::from(TAI_EPOCH_UNIX))
-            .and_then(|value| value.checked_sub(i128::from(offset - TAI_EPOCH_OFFSET)))
-            .and_then(|value| i64::try_from(value).ok())
-            .ok_or(TimeError::OutOfRange)?;
-        Utc.timestamp_opt(unix, fraction).single().ok_or(TimeError::OutOfRange)
+            let seconds_of_day = f64::from(utc.num_seconds_from_midnight()) + f64::from(utc.nanosecond()) / 1e9;
+            let last = NaiveDate::from_ymd_opt(utc.year(), 12, 31).ok_or(TimeError::OutOfRange)?;
+            let year = f64::from(utc.year());
+            let decimal = year + (f64::from(utc.ordinal0()) + seconds_of_day / 86400.) / f64::from(last.ordinal());
+            Ok(ModelUtc { day_of_year: utc.ordinal(), seconds_of_day, decimal_year: (decimal < year + 1.).then_some(decimal) })
+        })();
+        function_result("time::Epoch::model_utc", || {
+            json!({
+                "input":{"mission_tai":self.parts().ok(),"policy":crate::POLICY_ID},
+                "output":result.as_ref().ok().map(|m|json!({"utc_day_of_year":m.day_of_year,
+                    "utc_seconds":m.seconds_of_day,"utc_decimal_year":m.decimal_year})),
+                "error":result.is_err()
+            })
+        });
+        result
     }
 
     pub fn reading(self, scale: ClockScale) -> Result<ClockReading, TimeError> {

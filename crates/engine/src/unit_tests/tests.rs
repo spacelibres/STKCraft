@@ -200,6 +200,326 @@ fn undo_redo_sequence_and_redo_clearing() {
 }
 
 #[test]
+fn persistent_object_identity_matches_command_results_and_tracking_edits() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    let list = engine.execute("object.list", &Value::Null).unwrap();
+    let mut ids = BTreeSet::new();
+    for entry in list["objects"].as_array().unwrap() {
+        let id = entry["objectId"].as_u64().unwrap();
+        assert!(id > 0 && ids.insert(id));
+        let info = engine.execute("object.info", &json!({"name":entry["name"]})).unwrap();
+        assert_eq!(&info, entry);
+    }
+    let sensor = object_value(&list, "Goldstone Sensor").unwrap();
+    let parent_id = &object_value(&list, "Goldstone").unwrap()["objectId"];
+    let target_id = &object_value(&list, "Target-A").unwrap()["objectId"];
+    assert_eq!(&sensor["parentId"], parent_id);
+    assert_eq!(sensor["boresight"]["targetId"], object_value(&list, "ISS (ZARYA)").unwrap()["objectId"]);
+
+    let rename = engine.execute("object.rename", &json!({"name":"Goldstone","newName":"Site"})).unwrap();
+    assert_eq!(&rename["renamed"]["objectId"], parent_id);
+    let edited = engine.execute("sensor.set", &json!({"name":"Goldstone Sensor","boresight":"tracking","target":"Target-A"})).unwrap();
+    assert_eq!(edited["objectId"], sensor["objectId"]);
+    assert_eq!(edited["parent"], "Site");
+    assert_eq!(&edited["parentId"], parent_id);
+    assert_eq!(edited["boresight"]["target"], "Target-A");
+    assert_eq!(&edited["boresight"]["targetId"], target_id);
+    let fixed = engine.execute("sensor.set", &json!({"name":"Goldstone Sensor","boresight":"fixed","azDeg":0,"elDeg":90})).unwrap();
+    assert_eq!(fixed["objectId"], sensor["objectId"]);
+    assert!(fixed["boresight"].get("targetId").is_none());
+    assert!(fixed["boresight"].get("target").is_none());
+}
+
+#[test]
+fn persistent_object_identity_never_recycles_undone_creations_on_branch_or_reload() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    let create = |engine: &mut Engine, name: &str| {
+        let params = json!({"name":name,"parent":"Goldstone","fovType":"cone","halfAngleDeg":45,"boresight":"tracking","target":"ISS (ZARYA)"});
+        engine.execute("object.create.sensor", &params).unwrap()["objectId"].as_u64().unwrap()
+    };
+    let first = create(&mut engine, "First");
+    let discarded = create(&mut engine, "Second");
+    assert!(discarded > first);
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    engine.execute("edit.redo", &Value::Null).unwrap();
+    assert_eq!(engine.execute("object.info", &json!({"name":"First"})).unwrap()["objectId"], first);
+    let branch = create(&mut engine, "Second");
+    assert!(branch > discarded);
+    assert!(!engine.can_redo());
+
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    let dir = temp_dir();
+    let file = json!({"path":dir.join("branch.stkcraft")});
+    engine.execute("scenario.save", &file).unwrap();
+    let mut reopened = Engine::new();
+    reopened.execute("scenario.load", &file).unwrap();
+    assert_eq!(reopened.execute("object.info", &json!({"name":"First"})).unwrap()["objectId"], first);
+    assert!(create(&mut reopened, "Second") > branch);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn zonal_gravity_evidence_tracks_the_configured_hpop_degree() {
+    let mut engine = vallado_00005();
+    for degree in [2, 0, 4, 8] {
+        engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","gravityDegree":degree})).unwrap();
+        let state = engine.execute("object.state", &json!({"name":"Vanguard","frame":"teme","minutes":1.})).unwrap();
+        let source = &state["stateContext"]["sources"][0];
+        let scene = engine.require_scenario().unwrap();
+        let inputs = scene.state_identity("Vanguard", 1.).unwrap().inputs;
+        let old = format!("{:x}", Sha256::digest(serde_json::to_vec(&inputs).unwrap()));
+        if matches!(degree, 4 | 8) {
+            let harmonic = &source["harmonicGravity"];
+            assert_eq!(harmonic["id"], crate::modules::propagation::egm96::MODEL_ID);
+            assert_eq!(harmonic["degree"], degree);
+            assert_eq!(harmonic["order"], degree);
+            assert_eq!(harmonic["subsetSha256"], crate::modules::propagation::egm96::SUBSET_SHA256);
+            assert_eq!(harmonic["algorithmStatus"], "unproved");
+            assert_ne!(source["inputSha256"], old);
+        } else {
+            assert!(source.get("harmonicGravity").is_none());
+            assert_eq!(source["inputSha256"], old);
+        }
+        if degree != 2 {
+            assert!(source.get("zonalGravity").is_none());
+            continue;
+        }
+        let evidence = &source["zonalGravity"];
+        assert_eq!(evidence["scope"], "centralAndJ2");
+        assert_eq!(evidence["algorithmStatus"], "unproved");
+        assert_eq!(evidence["formula"]["id"], "orbit.forces.j2j4");
+        let hit = engine.execute("knowledge.search", &json!({"query":"orbit.forces.j2j4"})).unwrap();
+        assert_eq!(evidence["formula"]["inputsSha256"].as_str().unwrap().len(), 64);
+        assert_eq!(evidence["formula"]["inputsSha256"], hit["formula"]["evidence"]["scopedProof"]["inputsSha256"]);
+    }
+}
+
+#[test]
+fn elliptic_kernel_is_used_only_by_the_intended_propagators() {
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<Value>>);
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+    let mut engine = vallado_00005();
+    // Reparse the published TLE through the actual engine and compare the
+    // signed solver inputs and outputs, not an independently wrapped phase.
+    engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"twobody"})).unwrap();
+    for (minute, mb, xb) in stkcraft_mathlib::evidence::VANGUARD_HOLDOUTS {
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        engine.mission_state("Vanguard", Frame::Teme, f64::from(minute)).unwrap();
+        drop(guard);
+        let rows = sink.0.lock().unwrap();
+        let call = rows.iter().find(|r| r["function"] == "mathlib::orbit::solve_signed").unwrap();
+        let e = call["input"]["e"].as_f64().unwrap();
+        let m = call["input"]["mean_rad"].as_f64().unwrap();
+        let x = call["output"]["eccentric_rad"].as_f64().unwrap();
+        assert_eq!((m.to_bits(), x.to_bits()), (mb, xb), "{minute} min");
+        assert!(stkcraft_mathlib::evidence::kepler_output(e, m, x, 1e-15).is_some());
+    }
+    for model in ["twobody", "j2", "j4", "hpop", "sgp4"] {
+        engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":model})).unwrap();
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        engine.mission_state("Vanguard", Frame::Teme, 1.).unwrap();
+        drop(guard);
+        let rows = sink.0.lock().unwrap();
+        for function in [
+            "astro::propagator::state_from_angles",
+            "mathlib::orbit::elements_to_state",
+            "mathlib::orbit::solve_signed",
+            "mathlib::frames::perifocal_to_inertial",
+        ] {
+            let calls = rows.iter().filter(|row| row["function"] == function).collect::<Vec<_>>();
+            assert_eq!(!calls.is_empty(), model != "sgp4", "{model} {function}");
+            assert!(calls.iter().all(|row| row["error"] == false && !row["output"].is_null()));
+        }
+        assert!(!rows.iter().any(|row| row.to_string().contains("Vanguard")));
+        let state = engine.execute("object.state", &json!({"name":"Vanguard","frame":"teme","minutes":1.})).unwrap();
+        let zonal = &state["stateContext"]["sources"][0]["zonalGravity"];
+        if matches!(model, "j2" | "j4") {
+            assert_eq!(zonal["scope"], if model == "j2" { "secularJ2" } else { "j2PartOfTruncatedJ4" });
+            assert_eq!(zonal["formula"]["id"], "orbit.j2.secular");
+            assert_eq!(zonal["algorithmStatus"], "unproved");
+            assert_eq!(zonal["formula"]["inputsSha256"].as_str().unwrap().len(), 64);
+        } else {
+            assert!(zonal.is_null());
+        }
+        let kernel = &state["stateContext"]["sources"][0]["ellipticKernel"];
+        let init = &state["stateContext"]["sources"][0]["sgp4Initialization"];
+        if model == "sgp4" {
+            assert!(kernel.is_null());
+            assert_eq!(init["scope"], "initl");
+            assert_eq!(init["gravity"], "WGS72");
+            assert_eq!(init["algorithmStatus"], "unproved");
+            assert_eq!(init["formula"]["id"], "orbit.sgp4.initl");
+            assert!(rows.iter().any(|r| r["function"] == "astro::Sgp4::from_tle" && r["input"]["formula"] == init["formula"]["id"]));
+            let hit = engine.execute("knowledge.search", &json!({"query":init["formula"]["id"]})).unwrap();
+            assert_eq!(init["formula"]["inputsSha256"].as_str().unwrap().len(), 64);
+            assert_eq!(init["formula"]["inputsSha256"], hit["formula"]["evidence"]["scopedProof"]["inputsSha256"]);
+            continue;
+        }
+        assert!(init.is_null());
+        assert_eq!(
+            kernel["scope"],
+            match model {
+                "twobody" => "twoBodyState",
+                "hpop" => "initialStateOnly",
+                _ => "secularPosition",
+            }
+        );
+        assert_eq!(kernel["algorithmStatus"], "unproved");
+        assert_eq!(kernel["formulas"].as_array().unwrap().len(), 3);
+        for reference in kernel["formulas"].as_array().unwrap() {
+            let hit = engine.execute("knowledge.search", &json!({"query":reference["id"]})).unwrap();
+            assert_eq!(reference["inputsSha256"].as_str().unwrap().len(), 64);
+            assert_eq!(reference["inputsSha256"], hit["formula"]["evidence"]["scopedProof"]["inputsSha256"]);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires pinned STKCRAFT_ISS_OEM_XML"]
+fn elliptic_state_reconstructs_iss_and_matches_independent_central_force_integration() {
+    use stkcraft_math::{Vec3, WGS84_MU_KM3_S2 as MU};
+    use stkcraft_scenario::{DynamicalConvention, ElementFrame, OrbitElements, orbital_elements_state};
+    let mut engine = Engine::new();
+    engine.execute("scenario.new", &json!({"name":"ISS check"})).unwrap();
+    engine.execute("scenario.set", &json!({"epoch":"2026-12-18T12:00:00Z","durationMinutes":1440})).unwrap();
+    let path = std::env::var("STKCRAFT_ISS_OEM_XML").unwrap();
+    let sha = "d520a15e974a8cc4b5ede06ff0fb8f51dc50002115e60d8841f75a12c42e5aad";
+    engine
+        .execute("object.import.oem", &json!({"name":"ISS","path":path,"sha256":sha,"missingInterpolation":{"method":"HERMITE","degree":3}}))
+        .unwrap();
+    let track = engine.mission_snapshot().cartesian_track("ISS", Frame::Icrf, Some((0., 1440.)), 240.).unwrap();
+    assert_eq!(track.points.len(), 361);
+    assert_eq!(track.state_context["sources"][0]["contentSha256"], sha);
+    assert!(track.state_context["sources"][0].get("ellipticKernel").is_none());
+    let mut worst = [0.0_f64; 4];
+    // Independent Cartesian integration for a point mass. The OEM supplies the initial
+    // conditions. It includes other forces and is not a two-body propagation oracle.
+    let gravity = |r: Vec3| r.scale(-MU / r.norm().powi(3));
+    for sample in &track.points {
+        let [x, y, z] = sample.position_km;
+        let [vx, vy, vz] = sample.velocity_km_s;
+        let r = Vec3::new(x, y, z);
+        let v = Vec3::new(vx, vy, vz);
+        let h = r.cross(v).normalized().unwrap();
+        let n = Vec3::new(-h.y, h.x, 0.).normalized().unwrap();
+        let eccentric = v.cross(r.cross(v)).scale(1. / MU) - r.normalized().unwrap();
+        let a = 1. / (2. / r.norm() - v.dot(v) / MU);
+        let angle = |u: Vec3, w: Vec3| h.dot(u.cross(w)).atan2(u.dot(w)).to_degrees();
+        let elements = OrbitElements {
+            epoch_tai: sample.epoch_tai,
+            frame: ElementFrame::Icrf,
+            dynamical_convention: DynamicalConvention::GeocentricTtScaled,
+            semi_major_axis_km: a,
+            eccentricity: eccentric.norm(),
+            inclination_deg: h.z.acos().to_degrees(),
+            raan_deg: n.y.atan2(n.x).to_degrees(),
+            arg_perigee_deg: angle(n, eccentric),
+            true_anomaly_deg: angle(eccentric, r),
+        };
+        let (p, u) = orbital_elements_state(&elements, MU, 0.).unwrap();
+        worst[0] = worst[0].max((r - p).norm());
+        worst[1] = worst[1].max((v - u).norm());
+        for dt in [-0.5, 0.5] {
+            let (mut pos, mut vel) = (r, v);
+            for _ in 0..120 {
+                let a1 = gravity(pos);
+                let v2 = vel + a1 * (dt / 2.);
+                let a2 = gravity(pos + vel * (dt / 2.));
+                let v3 = vel + a2 * (dt / 2.);
+                let a3 = gravity(pos + v2 * (dt / 2.));
+                let v4 = vel + a3 * dt;
+                let a4 = gravity(pos + v3 * dt);
+                pos = pos + (vel + (v2 + v3) * 2. + v4) * (dt / 6.);
+                vel = vel + (a1 + (a2 + a3) * 2. + a4) * (dt / 6.);
+            }
+            let (p, u) = orbital_elements_state(&elements, MU, 120. * dt).unwrap();
+            let (dp, dv) = (pos - p, vel - u);
+            assert!([dp.x, dp.y, dp.z, dv.x, dv.y, dv.z].into_iter().all(f64::is_finite));
+            worst[2] = worst[2].max(dp.norm());
+            worst[3] = worst[3].max(dv.norm());
+        }
+    }
+    println!("361 ISS ICRF states, max epoch position km / velocity km/s and +/-60 s Cartesian RK4 differences: {worst:?}");
+    assert!(worst[0] < 1e-8 && worst[1] < 1e-11 && worst[2] < 1e-8 && worst[3] < 1e-11);
+}
+
+#[test]
+fn persistent_object_identity_removal_reports_cascade_and_retires_hidden_ids() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    let sensor = engine.execute("object.visible", &json!({"name":"Goldstone Sensor","visible":false})).unwrap();
+    let host = engine.execute("object.info", &json!({"name":"Goldstone"})).unwrap();
+    let removed = engine.execute("object.remove", &json!({"name":"Goldstone"})).unwrap();
+    assert_eq!(removed["removed"], json!(["Goldstone", "Goldstone Sensor"]));
+    assert_eq!(removed["removedIds"], json!([host["objectId"], sensor["objectId"]]));
+    assert!(engine.execute("object.remove", &json!({"name":"Goldstone"})).is_err());
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    let deleted = engine.execute("object.delete", &json!({"name":"Goldstone Sensor"})).unwrap();
+    assert_eq!(deleted["deletedId"], sensor["objectId"]);
+    assert_eq!(engine.hidden_objects.len(), 1);
+    assert!(engine.execute("object.delete", &json!({"name":"Goldstone Sensor"})).is_err());
+    for _ in 0..MAX_UNDO {
+        engine.execute("object.rename", &json!({"name":"Goldstone","newName":"Goldstone"})).unwrap();
+    }
+    assert!(engine.hidden_objects.is_empty());
+}
+
+#[test]
+fn persistent_object_identity_traces_links_and_history_without_names() {
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<Value>>);
+    impl stkcraft_trace::Sink for Capture {
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn record_debug(&self, _: &'static str, fields: Value) {
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    let sink = Arc::new(Capture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    assert!(engine.execute("edit.undo", &Value::Null).is_err());
+    assert!(engine.execute("edit.redo", &Value::Null).is_err());
+    engine.execute("object.info", &json!({"name":"Goldstone Sensor"})).unwrap();
+    engine.execute("object.remove", &json!({"name":"Goldstone Sensor"})).unwrap();
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    engine.execute("edit.redo", &Value::Null).unwrap();
+    drop(guard);
+
+    let records = sink.0.lock().unwrap();
+    let object = records.iter().find(|r| r["function"] == "engine::object_json").unwrap();
+    assert_eq!(object["input"]["kind"], "sensor");
+    assert_eq!(object["output"], json!({"identified":true,"parent_link":true,"tracking":true}));
+    for (function, error, undo, redo) in [("engine::cmd_edit_undo", "nothing_to_undo", 1, 0), ("engine::cmd_edit_redo", "nothing_to_redo", 0, 1)] {
+        let events: Vec<_> = records.iter().filter(|r| r["function"] == function).collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["error_class"], error);
+        assert_eq!(events[1]["input"]["undo_depth"], undo);
+        assert_eq!(events[1]["input"]["redo_depth"], redo);
+        assert_eq!(events[1]["output"]["undo_depth"], redo);
+        assert_eq!(events[1]["output"]["redo_depth"], undo);
+    }
+    let text = serde_json::to_string(&*records).unwrap();
+    assert!(!text.contains("Goldstone") && !text.contains("ISS (ZARYA)"));
+}
+
+#[test]
 fn undo_stack_is_capped_at_fifty() {
     let mut engine = sample_engine();
     for index in 0..55 {
@@ -251,6 +571,60 @@ fn save_load_preserves_all_kinds_and_policy() {
 }
 
 #[test]
+fn persistent_object_identity_rejected_edit_preserves_scene_revision_and_playback() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    engine.execute("time.set", &json!({"minutes":3.5})).unwrap();
+    let before = engine.scene_revision();
+    let bytes = engine.require_scenario().unwrap().to_json_bytes().unwrap();
+    for (method, params) in [
+        ("sensor.set", json!({"name":"Goldstone Sensor","boresight":"tracking","target":"Goldstone"})),
+        ("scenario.set", json!({"epoch":{"seconds":-1_000_000_000,"nanoseconds":0}})),
+    ] {
+        assert!(engine.execute(method, &params).is_err());
+        assert_eq!(engine.scene_revision(), before);
+        assert_eq!(engine.minutes, 3.5);
+        assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn persistent_object_identity_load_is_atomic_even_when_display_time_fails() {
+    let dir = temp_dir();
+    let path = dir.join("epoch.stkcraft");
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    engine.execute("object.visible", &json!({"name":"Goldstone","visible":false})).unwrap();
+    engine.execute("object.rename", &json!({"name":"Goldstone","newName":"Site"})).unwrap();
+    engine.execute("object.rename", &json!({"name":"Site","newName":"Site2"})).unwrap();
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    engine.execute("time.set", &json!({"minutes":3.5})).unwrap();
+    let before = engine.scene_revision();
+    let current = engine.require_scenario().unwrap().to_json_bytes().unwrap();
+    let valid = Scenario::sample().to_json_bytes().unwrap();
+    let mut input: Value = serde_json::from_slice(&valid).unwrap();
+    // A representable TAI epoch outside the UTC table exercises a late display error.
+    input["epochTai"]["seconds"] = json!(-1_000_000_000);
+    let bytes = serde_json::to_vec(&input).unwrap();
+    assert!(Scenario::from_json_bytes(&bytes).is_ok());
+    std::fs::write(&path, &bytes).unwrap();
+    let params = json!({"path":path});
+    assert!(engine.execute("scenario.load", &params).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(engine.scene_revision(), before);
+    assert_eq!(engine.minutes, 3.5);
+    assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), current);
+    assert_eq!((engine.undo_len(), engine.redo_len()), (1, 1));
+    assert_eq!(engine.execute("object.visible", &json!({"name":"Site"})).unwrap()["visible"], false);
+    std::fs::write(&path, &valid).unwrap();
+    let reply = engine.execute("scenario.load", &params).unwrap();
+    assert_eq!(reply["canUndo"], false);
+    assert_eq!(reply["canRedo"], false);
+    assert_eq!((engine.undo_len(), engine.redo_len()), (0, 0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn save_load_reject_hostile_files_and_paths() {
     let dir = temp_dir();
     let mut engine = with_all_objects();
@@ -262,13 +636,32 @@ fn save_load_reject_hostile_files_and_paths() {
     std::fs::write(dir.join("kind.stkcraft"), unknown_kind).unwrap();
     assert!(engine.execute("scenario.load", &json!({"path": dir.join("kind.stkcraft").display().to_string()})).is_err());
 
-    let bad_parent = text.replace("\"parent\":\"STATION\"", "\"parent\":\"NOPE\"");
-    std::fs::write(dir.join("parent.stkcraft"), bad_parent).unwrap();
-    assert!(engine.execute("scenario.load", &json!({"path": dir.join("parent.stkcraft").display().to_string()})).is_err());
-
-    let unknown_version = text.replace("\"schemaVersion\":13", "\"schemaVersion\":99");
-    std::fs::write(dir.join("version.stkcraft"), unknown_version).unwrap();
-    assert!(engine.execute("scenario.load", &json!({"path": dir.join("version.stkcraft").display().to_string()})).is_err());
+    let path = dir.join("invalid.stkcraft");
+    let history = (engine.undo_len(), engine.redo_len());
+    let mut refuse = |document: &Value| {
+        let bytes = serde_json::to_vec(document).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let error = engine.execute("scenario.load", &json!({"path":path})).unwrap_err();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), text.as_bytes());
+        assert_eq!((engine.undo_len(), engine.redo_len()), history);
+        error
+    };
+    let mut document: Value = serde_json::from_str(&text).unwrap();
+    let sensor = document["objects"].as_array().unwrap().iter().position(|object| object["kind"] == "sensor").unwrap();
+    let mut invalid = document.clone();
+    invalid["objects"][sensor]["parentId"] = document["objects"][sensor]["objectId"].clone();
+    refuse(&invalid);
+    invalid["objects"][sensor]["parentId"] = json!(u32::MAX);
+    invalid["lastObjectId"] = json!(u32::MAX);
+    refuse(&invalid);
+    let mut duplicate = document.clone();
+    duplicate["objects"][sensor]["objectId"] = document["objects"][sensor]["parentId"].clone();
+    refuse(&duplicate);
+    for version in [11, 12, 13, 15, 99] {
+        document["schemaVersion"] = json!(version);
+        assert!(matches!(refuse(&document), EngineError::Scenario(ScenarioError::UnsupportedSchema(v)) if v == version));
+    }
 
     let escape = dir.join("..").join("escape.stkcraft");
     assert!(engine.execute("scenario.save", &json!({"path": escape.display().to_string()})).is_err());
@@ -336,6 +729,150 @@ fn report_generate_orbit_txt_csv_and_file() {
 }
 
 #[test]
+fn subpoint_contract_uses_vallado_earth_state_and_distinguishes_motion() {
+    let mut engine = vallado_00005();
+    let state = engine.execute("object.state", &json!({"name":"Vanguard","minutes":0.,"frame":"itrf"})).unwrap();
+    let basic = engine.execute("object.subpoint", &json!({"name":"Vanguard","minutes":0.})).unwrap();
+    let motion = engine.execute("object.subpoint", &json!({"name":"Vanguard","minutes":0.,"kinematics":true})).unwrap();
+    for field in ["latDeg", "lonDeg", "altKm", "epochTai"] {
+        assert_eq!(basic[field], motion[field]);
+    }
+    for (reply, method, count) in [(&basic, "inverse", 1), (&motion, "kinematic", 2)] {
+        assert_eq!(reply["longitudeDefined"], true);
+        let c = &reply["stateContext"];
+        assert_eq!(c["sources"], state["stateContext"]["sources"]);
+        assert_eq!(c["accuracy"], "unverified");
+        assert_eq!(c["geodetic"]["method"], method);
+        assert_eq!(c["geodetic"]["earthRotationRequired"], true);
+        assert_eq!(c["geodetic"]["formulas"].as_array().unwrap().len(), count);
+        assert_eq!(c["geodetic"]["formulas"][0]["id"], "frames.geodetic.inverse");
+    }
+}
+
+// Vallado et al., AIAA 2006-6753 Rev 3, appendices D/E, case 00005.
+pub(super) fn vallado_00005() -> Engine {
+    let mut engine = Engine::new();
+    engine.execute("scenario.new", &json!({"name":"Vallado"})).unwrap();
+    engine.execute("scenario.set", &json!({"epoch":"2000-06-27T18:50:19.733568Z","durationMinutes":720})).unwrap();
+    engine
+        .execute(
+            "object.create.satellite",
+            &json!({
+                "name":"Vanguard", "body":"earth",
+                "line1":"1 00005U 58002B   00179.78495062  .00000023  00000-0  28098-4 0  4753",
+                "line2":"2 00005  34.2682 348.7242 1859667 331.7664  19.3264 10.82419157413667"
+            }),
+        )
+        .unwrap();
+    engine
+}
+
+// Compare the published TEME state directly, including velocity.
+#[test]
+fn mission_identity_vallado_teme_vectors_at_epoch_and_six_hours() {
+    let mut engine = vallado_00005();
+    for (minutes, expected) in [
+        (0.0, [7022.46529266, -1400.08296755, 0.03995155, 1.893841015, 6.405893759, 4.534807250]),
+        (360.0, [-7154.03120202, -3783.17682504, -3536.19412294, 4.741887409, -4.151817765, -2.093935425]),
+    ] {
+        let reply = engine.execute("object.state", &json!({"name":"Vanguard","frame":"teme","minutes":minutes})).unwrap();
+        assert_eq!(reply["unit"], "km");
+        assert_eq!(reply["velocityUnit"], "km/s");
+        for ((key, limit), reference) in [("x", 1e-4), ("y", 1e-4), ("z", 1e-4), ("vx", 1e-7), ("vy", 1e-7), ("vz", 1e-7)].into_iter().zip(expected) {
+            let delta = (reply[key].as_f64().unwrap() - reference).abs();
+            assert!(delta <= limit, "{key} at {minutes} min differs by {delta}");
+        }
+    }
+}
+
+// Check the derivative of the implemented secular trajectory on the published
+// 00005 input. This does not validate the J2/J4 force model against observations.
+#[test]
+fn mission_identity_secular_velocity_follows_the_moving_orbital_plane() {
+    let mut engine = vallado_00005();
+    for model in ["j2", "j4"] {
+        engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":model})).unwrap();
+        let sample = |seconds: f64| engine.mission_state("Vanguard", Frame::Teme, 360.0 + seconds / 60.0).unwrap();
+        let h = 0.125;
+        let derivative =
+            ((sample(h).position - sample(-h).position).scale(8.0) - (sample(2.0 * h).position - sample(-2.0 * h).position)).scale(1.0 / (12.0 * h));
+        let difference = (sample(0.0).velocity - derivative).norm();
+        assert!(difference < 1e-6, "{model} derivative mismatch {difference} km/s");
+    }
+}
+
+#[test]
+fn mission_identity_shared_by_state_access_and_report() {
+    let mut engine = with_all_objects();
+    let name = first_satellite(&engine);
+    let object = engine.execute("object.state", &json!({"name":name,"frame":"icrf","minutes":0.0})).unwrap();
+    let sat = engine.execute("satellite.state", &json!({"name":name,"minutes":0.0})).unwrap();
+    let report = engine.execute("report.generate", &json!({"kind":"orbit","target":name,"fromMinutes":0,"toMinutes":1})).unwrap();
+    let access = engine.execute("access.compute", &json!({"from":"SENSOR-1","to":name,"startMinutes":0,"stopMinutes":1})).unwrap();
+    let scene = engine.require_scenario().unwrap();
+    assert_eq!(object["objectId"], scene.object(&name).unwrap().id());
+    assert_eq!(object["epochTai"], json!(scene.epoch));
+    assert_eq!(object, sat);
+    let src = &object["stateContext"]["sources"][0];
+    assert_eq!(src["kind"], "tle");
+    assert_eq!(src["model"], "sgp4");
+    assert_eq!(src["contentSha256"].as_str().unwrap().len(), 64);
+    assert_eq!(src["inputSha256"].as_str().unwrap().len(), 64);
+    assert_eq!(src, &report["stateContext"]["sources"][0]);
+    assert_eq!(src, &access["stateContext"]["sources"][1]);
+    let mount = &access["stateContext"]["sources"][0];
+    assert_eq!(mount["objectId"], scene.object("SENSOR-1").unwrap().id());
+    assert_eq!(mount["positionSourceId"], scene.object("STATION").unwrap().id());
+    assert_eq!(report["stateContext"]["startTai"], json!(scene.epoch));
+    assert_eq!(report["stateContext"]["stopTai"], access["stateContext"]["stopTai"]);
+    assert_eq!(report["stateContext"]["sampleTai"].as_array().unwrap().len(), report["rows"].as_array().unwrap().len());
+    assert_eq!(access["stateContext"]["frame"], "ecef");
+    assert_eq!(report["stateContext"]["frame"], "icrf");
+    assert_eq!(access["stateContext"]["accuracy"], "unverified");
+    assert_eq!(object["stateContext"]["eopSha256"], Value::Null);
+    let supplied = engine.execute("report.generate", &json!({"kind":"access","windows":[]})).unwrap();
+    assert_eq!(supplied["stateContext"], json!({"kind":"suppliedWindows","provenance":"unverified"}));
+    assert_eq!(supplied["eopSource"], "unverified");
+    assert!(!supplied["content"].as_str().unwrap().contains("zero_default"));
+}
+
+#[test]
+fn mission_identity_separates_source_model_geometry_and_eop() {
+    let mut engine = with_all_objects();
+    let name = first_satellite(&engine);
+    let sat = engine.require_scenario().unwrap().satellite(&name).unwrap();
+    let OrbitSource::Tle { tle, .. } = &sat.orbit_source else { panic!("expected sample TLE") };
+    let canonical = format!("{}\n{}\n", tle.line1, tle.line2);
+    let state = engine.execute("satellite.state", &json!({"name":name})).unwrap();
+    let first = &state["stateContext"]["sources"][0];
+    assert_eq!(first["contentSha256"], format!("{:x}", Sha256::digest(canonical)));
+    engine.execute("object.rename", &json!({"name":name,"newName":"TRACKED"})).unwrap();
+    engine.execute("sensor.set", &json!({"name":"SENSOR-1","boresight":"tracking","target":"TRACKED"})).unwrap();
+    let params = json!({"from":"SENSOR-1","to":"TARGET-1","startMinutes":-1,"stopMinutes":1,
+        "step":15,"tolerance":0.1,"constraints":[{"type":"elevation","value":5},"los"]});
+    let access = engine.execute("access.compute", &params).unwrap();
+    let ctx = &access["stateContext"];
+    assert_eq!(ctx["access"]["from"]["boresight"]["trackingSource"], *first);
+    assert_eq!(ctx["access"]["stepSeconds"], 15.0);
+    assert_eq!(ctx["access"]["toleranceSeconds"], 0.1);
+    assert_eq!(ctx["access"]["constraints"], json!([{"type":"minElevation","minElevationDeg":5.0},"los"]));
+    let report = json!({"kind":"access","from":"SENSOR-1","to":"TARGET-1","fromMinutes":-1,"toMinutes":1,
+        "stepSeconds":15,"toleranceSeconds":0.1,"constraints":params["constraints"]});
+    assert_eq!(engine.execute("report.generate", &report).unwrap()["stateContext"], *ctx);
+    engine.execute("eop.set", &json!({"ut1MinusUtcS":0.2})).unwrap();
+    let changed = engine.execute("satellite.state", &json!({"name":"TRACKED"})).unwrap();
+    assert_eq!(changed["stateContext"]["sources"][0], *first);
+    assert_eq!(changed["stateContext"]["eopSha256"].as_str().unwrap().len(), 64);
+    engine.execute("propagator.set", &json!({"name":"TRACKED","propagator":"twobody"})).unwrap();
+    let other = engine.execute("satellite.state", &json!({"name":"TRACKED"})).unwrap();
+    let second = &other["stateContext"]["sources"][0];
+    assert_eq!(second["model"], "twobody");
+    assert_eq!(second["objectId"], first["objectId"]);
+    assert_eq!(second["contentSha256"], first["contentSha256"]);
+    assert_ne!(second["inputSha256"], first["inputSha256"]);
+}
+
+#[test]
 fn command_entry_points_match_the_mission_state_service() {
     let mut engine = sample_engine();
     let name = first_satellite(&engine);
@@ -368,7 +905,8 @@ fn command_entry_points_match_the_mission_state_service() {
         tolerance_s: scenario.access.tolerance_seconds,
         constraints: Vec::new(),
     };
-    let direct = compute_access_with_resolver(scenario, &request, &|object, frame, at| mission.mission_state(object, frame, at)).unwrap();
+    let direct =
+        stkcraft_access::compute_access_with_resolver(scenario, &request, &|object, frame, at| mission.mission_state(object, frame, at)).unwrap();
     let windows = computed["windows"].as_array().unwrap();
     assert!(!direct.is_empty(), "the sample satellite must pass over the facility within a day");
     assert_eq!(windows.len(), direct.len());
@@ -413,7 +951,7 @@ fn report_generate_access_from_windows_and_compute() {
     assert!(computed.get("count").and_then(Value::as_u64).unwrap_or(0) > 0, "computed access windows: {computed}");
 
     let empty = engine.execute("report.generate", &json!({"kind": "access", "windows": []}));
-    assert!(empty.is_err());
+    assert_eq!(empty.unwrap()["count"], 0);
 }
 
 #[test]
@@ -481,11 +1019,6 @@ fn report_chart_svg_and_png() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-fn naif_kernel(name: &str) -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").join(name);
-    if path.is_file() { std::fs::canonicalize(&path).ok() } else { None }
-}
-
 fn push_i32(bytes: &mut [u8], offset: usize, value: i32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
@@ -530,25 +1063,24 @@ fn synthetic_spk() -> Vec<u8> {
     bytes
 }
 #[test]
+#[ignore = "requires external NAIF de440s.bsp and moon_pa_de440_200625.bpc"]
 fn kernel_load_list_state_and_orientation() {
-    let Some(spk_path) = naif_kernel("de440s.bsp") else {
-        return;
-    };
     let mut engine = Engine::new();
-    let loaded = engine.execute("kernel.load", &fixture_kernel_params((spk_path.display().to_string()).as_ref())).unwrap();
+    let loaded = load_naif_kernel(&mut engine, "de440s.bsp");
     assert_eq!(loaded.get("kind").and_then(Value::as_str), Some("spk"));
     let list = engine.execute("kernel.list", &Value::Null).unwrap();
     assert_eq!(list.get("count").and_then(Value::as_u64), Some(1));
     let kernel = list.get("kernels").and_then(Value::as_array).and_then(|kernels| kernels.first()).unwrap();
     assert_eq!(kernel.get("kind").and_then(Value::as_str), Some("spk"));
+    assert_eq!(kernel["frame1Axes"], "icrf");
+    let state = engine.execute("kernel.state", &json!({"target":399,"center":0,"et":0.0})).unwrap();
+    assert_eq!(state["kernels"][0]["frame1Axes"], "icrf");
+
     let segments = kernel.get("segments").and_then(Value::as_array).unwrap();
     assert!(!segments.is_empty());
     assert!(segments.iter().any(|segment| segment.get("target").and_then(Value::as_i64) == Some(3)));
 
-    let Some(pck_path) = naif_kernel("moon_pa_de440_200625.bpc") else {
-        return;
-    };
-    engine.execute("kernel.load", &fixture_kernel_params((pck_path.display().to_string()).as_ref())).unwrap();
+    load_naif_kernel(&mut engine, "moon_pa_de440_200625.bpc");
     let list = engine.execute("kernel.list", &Value::Null).unwrap();
     let kernels = list.get("kernels").and_then(Value::as_array).unwrap();
     let pck = kernels.iter().find(|kernel| kernel.get("kind").and_then(Value::as_str) == Some("pck")).expect("pck kernel");
@@ -568,7 +1100,8 @@ fn kernel_load_list_state_and_orientation() {
 #[test]
 fn kernel_state_with_synthetic_spk() {
     let dir = temp_dir();
-    let path = dir.join("synthetic.bsp");
+    // Same filename as a catalog entry, different bytes. Never infer axes from the name.
+    let path = dir.join("de440s.bsp");
     std::fs::write(&path, synthetic_spk()).unwrap();
     let mut engine = Engine::new();
     let loaded = engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
@@ -586,6 +1119,9 @@ fn kernel_state_with_synthetic_spk() {
     assert_eq!(segment.get("center").and_then(Value::as_i64), Some(0));
     assert_eq!(segment.get("dataType").and_then(Value::as_i64), Some(9));
     let state = engine.execute("kernel.state", &json!({"target": 42, "center": 0, "et": 0.0})).unwrap();
+    assert_eq!(list["kernels"][0]["frame1Axes"], "j2000");
+    assert_eq!(state["kernels"][0]["frame1Axes"], "j2000");
+    assert!(spk_source_metadata(&[], &[0]).is_err());
     let x = state.get("x").and_then(Value::as_f64).expect("x");
     assert!((x - 6950.0).abs() < 1.0, "interpolated x: {x}");
     assert_eq!(state.get("unit").and_then(Value::as_str), Some("km"));
@@ -603,14 +1139,17 @@ fn kernel_count_limit_rejects_manual_and_prepared_install_atomically() {
     let prepared = Engine::prepare_verified_spk(&spk_path, &hash).unwrap();
     let mut engine = Engine::new();
     for index in 0..64 {
-        engine.kernels.push(LoadedKernel {
-            origin: KernelLoadOrigin::Manual,
-            path: dir.join(format!("existing-{index}")),
-            bytes: 1,
-            text_sha256: None,
-            content_sha256: String::new(),
-            data: KernelData::Lsk(Lsk::default()),
-        });
+        engine.kernels.push(
+            LoadedKernel {
+                origin: KernelLoadOrigin::Manual,
+                path: dir.join(format!("existing-{index}")),
+                bytes: 1,
+                text_sha256: None,
+                content_sha256: String::new(),
+                data: KernelData::Lsk(Lsk::default()),
+            }
+            .into(),
+        );
     }
     assert!(engine.execute("kernel.load", &json!({"path":text_path})).is_err());
     assert_eq!(engine.kernels.len(), 64);
@@ -624,14 +1163,17 @@ fn kernel_memory_budget_rejects_overflow_and_leaves_collection_intact() {
     let path = dir.join("extra.tls");
     std::fs::write(&path, "KPL/LSK\n\\begindata\nDELTET/DELTA_T_A = 32.184\n").unwrap();
     let mut engine = Engine::new();
-    engine.kernels.push(LoadedKernel {
-        origin: KernelLoadOrigin::Manual,
-        path: dir.join("prior"),
-        bytes: MAX_KERNEL_RESIDENT_WEIGHT,
-        text_sha256: None,
-        content_sha256: String::new(),
-        data: KernelData::Lsk(Lsk::default()),
-    });
+    engine.kernels.push(
+        LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: dir.join("prior"),
+            bytes: MAX_KERNEL_RESIDENT_WEIGHT,
+            text_sha256: None,
+            content_sha256: String::new(),
+            data: KernelData::Lsk(Lsk::default()),
+        }
+        .into(),
+    );
     let before = engine.kernels.len();
     let error = engine.execute("kernel.load", &fixture_kernel_params(&path)).unwrap_err();
     assert!(error.to_string().contains("memory budget"));
@@ -724,6 +1266,98 @@ fn http_execution_requires_an_explicit_application_service() {
     engine.ai_config_mut().endpoint = "http://127.0.0.1:1".into();
     let error = engine.execute("ai.ask", &json!({"question":"fixture", "consent":true})).unwrap_err().to_string();
     assert!(error.contains("not installed"), "engine must not construct an HTTP implementation: {error}");
+}
+
+#[test]
+fn knowledge_status_reports_bindings_without_claiming_authorization_or_liveness() {
+    let mut engine = Engine::new();
+    let status = engine.execute("knowledge.status", &Value::Null).unwrap();
+    let modules = &status["modules"];
+    assert_eq!(modules.as_object().map(serde_json::Map::len), Some(6));
+    assert_eq!(modules["time"]["binding"], "rust");
+    assert_eq!(
+        modules["time"]["implicitEt"]["evidence"],
+        json!({
+            "server":"stkcraft-time","tool":"scientific_evidence","arguments":{"algorithm":"implicit_et"}
+        })
+    );
+    assert_eq!(modules["time"]["implicitEt"]["rate"], "dET/dTAI");
+    assert_eq!(modules["time"]["lsk"]["effective"], "UTC midnight");
+    assert_eq!(modules["time"]["lsk"]["maxTransitions"], 128);
+    assert_eq!(modules["time"]["lsk"]["fileIdentity"], "SHA-256");
+    assert_eq!(modules["time"]["lsk"]["proof"], "Stkcraft.module_lsk");
+    assert_eq!(modules["time"]["lsk"]["certified"], false);
+    assert_eq!(modules["geometry"]["binding"], "rust");
+    assert_eq!(modules["geometry"]["surface"]["formula"], "frames.geodetic.spheroid");
+    assert_eq!(modules["geometry"]["surface"]["terrain"], false);
+    let attitude = &modules["geometry"]["attitude"];
+    assert_eq!(attitude["order"], json!(["w", "x", "y", "z"]));
+    assert_eq!(attitude["scalar"], "nonnegative");
+    assert!(modules["geometry"]["calls"].as_array().unwrap().contains(&json!("matrix_to_quaternion")));
+    let axes = &modules["geometry"]["localAxes"];
+    assert_eq!(axes["rows"], json!(["east", "north", "up"]));
+    assert_eq!(axes["translation"], false);
+    for (route, theorem) in [(attitude, "Stkcraft.rotation_quaternion"), (axes, "Stkcraft.local_enu")] {
+        assert_eq!(route["certified"], false);
+        let record = engine.execute("knowledge.search", &json!({"query":route["formula"]})).unwrap();
+        let evidence = &record["formula"]["evidence"];
+        assert_eq!(evidence["scopedProof"]["theorem"], theorem);
+        assert_eq!(evidence["algorithmStatus"], "unproved");
+        assert_eq!(evidence["rustCorrespondence"], "unverified");
+    }
+    let records = &modules["geometry"]["spkRecords"];
+    assert_eq!(records["types"], json!([2, 3, 9, 13]));
+    assert_eq!(records["selection"], "spk.records.window_start");
+    assert_eq!(records["chebyshevSelection"], "spk.records.ChebyshevSelection");
+    assert_eq!(records["coverage"], "closed segment ET");
+    assert_eq!(records["segmentPriority"], "host");
+    assert_eq!(records["oddTie"], "later");
+    assert_eq!(records["evenNode"], "precedingBracket");
+    assert_eq!(records["certified"], false);
+    assert!(modules["geometry"]["calls"].as_array().unwrap().contains(&json!("spk.records.sampled_window_in_segment")));
+    assert_eq!(modules["environment"]["binding"], "externalMcp");
+    let samples = &modules["environment"]["samples"];
+    assert_eq!(samples["hostEntry"], "Engine::sample_spaceenv");
+    assert_eq!(samples["field"]["tool"], "spaceenv_magnetic_field");
+    assert_eq!(samples["field"]["output"], "geodetic NED T");
+    assert_eq!(samples["spectrum"]["tool"], "spaceenv_radiation_spectrum");
+    assert_eq!(samples["spectrum"]["geographicMapping"], false);
+    assert_eq!(samples["spectrum"]["missing"], "unavailable_or_below_resolution");
+    assert_eq!(samples["certified"], false);
+    for field in ["coefficient_inputs", "radiation_inputs", "path", "session", "credentials"] {
+        assert!(!samples.to_string().contains(field));
+    }
+    assert_eq!(modules["environment"]["drag"]["legacy"], "legacyExponential");
+    assert_eq!(modules["environment"]["drag"]["hostEntry"], "Engine::hpop_with_spaceenv");
+    assert_eq!(modules["environment"]["drag"]["certified"], false);
+    assert_eq!(modules["formal"]["binding"], "proofIndex");
+    let (_, _, safety_digest) = crate::modules::releases::PUBLIC.into_iter().find(|(domain, _, _)| *domain == "safety").unwrap();
+    assert_eq!(
+        modules["safety"],
+        json!({"binding":"externalService","recipient":"spacesafety","exchange":["state","covariance"],"requiresAuthorization":true,
+             "changelog":format!("https://github.com/spacelibres/spacesafety/blob/{}/CHANGELOG.md",crate::modules::releases::SAFETY_REVISION),
+             "changelogSha256":safety_digest,
+             "revision":crate::modules::releases::SAFETY_REVISION,"referenceOnly":true,"referenceVersion":crate::modules::releases::SAFETY_REFERENCE_VERSION,
+             "covarianceCheck":{"formula":"stats.covariance.psd","encoding":"lower21","dimension":6,"regularization":false,
+             "opm":{"standard":"CCSDS 502.0-B-3","encodings":["KVN","XML"],"frame":"Opm::covariance_frame",
+                "entriesIfPresent":21,"implicitZeros":false,"frameConversion":false,"automaticHandoff":false,
+                "review":{"api":"Engine::handoff_spacesafety_pair","source":"PairInput::Opm","version":"3.0","pin":"SHA-256",
+                  "requires":["objectId","objectName","stateIdentity","exactEpoch","exactState","psd","pairAuthorization"],
+                  "timeSystems":["UTC","TAI","TT","GPS"],"center":"EARTH","frame":"ICRF","frameEpoch":false,"mcpDelivery":false}}}})
+    );
+    assert_eq!(modules["identity"], json!({"binding":"privateService"}));
+    assert!(modules.as_object().unwrap().values().all(|m| m.get("available").is_none()));
+    let query = &modules["safety"]["covarianceCheck"]["formula"];
+    let record = engine.execute("knowledge.search", &json!({"query":query})).unwrap();
+    let evidence = &record["formula"]["evidence"];
+    assert_eq!(evidence["scopedProof"]["theorem"], "Stkcraft.covariance_binary64");
+    let statement = evidence["scopedProof"]["statement"].as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(statement.contains("Fin n → Fin n → CovarianceWord") && statement.contains("↔ covarianceChecks n"));
+    assert!(statement.contains("(w i j).value") && statement.contains("(w i j).encoded (covarianceBase w)"));
+    assert!(evidence["scopedProof"]["remaining"].as_str().unwrap().contains("statistical calibration"));
+    assert_eq!(evidence["algorithmStatus"], "unproved");
+    assert_eq!(evidence["rustCorrespondence"], "unverified");
+    assert_eq!(evidence["regression"], "covariance_matches_principal_minors");
 }
 
 #[test]
@@ -846,6 +1480,28 @@ fn scenario_set_rejects_invalid_parameters_without_mutating() {
     assert!(engine.execute("scenario.set", &json!({"display": {"lengthUnit": 5}})).is_err());
     let info = engine.execute("scenario.info", &Value::Null).unwrap();
     assert_eq!(info.get("name").and_then(Value::as_str), Some(name.as_str()), "failed sets must roll back");
+}
+
+#[test]
+fn persistent_object_identity_visibility_follows_history_without_leaking_across_projects() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    let visible = |engine: &mut Engine, name: &str| engine.execute("object.visible", &json!({"name":name})).unwrap()["visible"].as_bool().unwrap();
+    let sensor = "Goldstone Sensor";
+    engine.execute("object.visible", &json!({"name":sensor,"visible":false})).unwrap();
+    engine.execute("object.rename", &json!({"name":sensor,"newName":"Tracking"})).unwrap();
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    assert!(!visible(&mut engine, sensor));
+    engine.execute("edit.redo", &Value::Null).unwrap();
+    assert!(!visible(&mut engine, "Tracking"));
+    engine.execute("object.delete", &json!({"name":"Tracking"})).unwrap();
+    engine.execute("object.create.sensor", &json!({"name":"Tracking","parent":"Goldstone","halfAngleDeg":45,"azDeg":0,"elDeg":90})).unwrap();
+    assert!(visible(&mut engine, "Tracking"));
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    engine.execute("edit.undo", &Value::Null).unwrap();
+    assert!(!visible(&mut engine, "Tracking"));
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    assert!(visible(&mut engine, sensor));
 }
 
 #[test]
@@ -1037,14 +1693,17 @@ fn manual_spk_uses_command_transaction_and_rejects_forgery_and_budget() {
 
     let mut full = Engine::new();
     for index in 0..MAX_LOADED_KERNELS {
-        full.kernels.push(LoadedKernel {
-            origin: KernelLoadOrigin::Manual,
-            path: dir.join(format!("existing-{index}")),
-            bytes: 1,
-            text_sha256: None,
-            content_sha256: String::new(),
-            data: KernelData::Lsk(Lsk::default()),
-        });
+        full.kernels.push(
+            LoadedKernel {
+                origin: KernelLoadOrigin::Manual,
+                path: dir.join(format!("existing-{index}")),
+                bytes: 1,
+                text_sha256: None,
+                content_sha256: String::new(),
+                data: KernelData::Lsk(Lsk::default()),
+            }
+            .into(),
+        );
     }
     let prepared = full.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
     assert!(full.finish_manual_spk_load(prepared).is_err());
@@ -1053,14 +1712,17 @@ fn manual_spk_uses_command_transaction_and_rejects_forgery_and_budget() {
     assert!(full.prepared_manual_spk.is_none());
 
     let mut over_budget = Engine::new();
-    over_budget.kernels.push(LoadedKernel {
-        origin: KernelLoadOrigin::Manual,
-        path: dir.join("existing-budget"),
-        bytes: MAX_KERNEL_RESIDENT_WEIGHT,
-        text_sha256: None,
-        content_sha256: String::new(),
-        data: KernelData::Lsk(Lsk::default()),
-    });
+    over_budget.kernels.push(
+        LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: dir.join("existing-budget"),
+            bytes: MAX_KERNEL_RESIDENT_WEIGHT,
+            text_sha256: None,
+            content_sha256: String::new(),
+            data: KernelData::Lsk(Lsk::default()),
+        }
+        .into(),
+    );
     let prepared = over_budget.begin_manual_spk_load(&path, &hash).unwrap().prepare().unwrap();
     assert!(over_budget.finish_manual_spk_load(prepared).unwrap_err().to_string().contains("memory budget"));
     assert_eq!(over_budget.kernel_generation(), 1);
@@ -1269,10 +1931,9 @@ fn body_constants_reject_invalid_gm_and_oversized_text() {
 #[test]
 #[ignore = "requires external NAIF pck00011.tpc and gm_de440.tpc"]
 fn local_body_constants_have_naif_values_and_provenance() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").canonicalize().unwrap();
     let mut engine = Engine::new();
     for file in ["pck00011.tpc", "gm_de440.tpc"] {
-        engine.execute("kernel.load", &fixture_kernel_params((root.join(file).display().to_string()).as_ref())).unwrap();
+        load_naif_kernel(&mut engine, file);
     }
     let earth = engine.body_constants(399).unwrap();
     assert!((earth.gm.as_ref().unwrap().gm_km3_s2 - 398_600.435_507_022_66).abs() < 1e-9);
@@ -1283,15 +1944,14 @@ fn local_body_constants_have_naif_values_and_provenance() {
 #[test]
 #[ignore = "requires external NAIF gm_de440.tpc"]
 fn local_mars_gm_binding_matches_pinned_naif_bytes() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif/gm_de440.tpc");
+    let (path, expected) = naif_test_data::required("gm_de440.tpc");
     let mut engine = sample_engine();
-    let result = engine
-        .execute(
-            "kernel.bind_gm",
-            &json!({"path":path,"body":499,
-            "sha256":"924ddf4fb9ead9fe8a1aa55780bcabde40b09d00065d58226e24b68d8092f140"}),
-        )
-        .unwrap();
+    let mut params = json!({"path":path,"body":499,"sha256":expected});
+    assert!(engine.execute("kernel.bind_gm", &params).is_err());
+    params["dynamicalConvention"] = json!("barycentricTdbScaled");
+    let result = engine.execute("kernel.bind_gm", &params).unwrap();
+    assert_eq!(result["dynamicalConvention"], "barycentricTdbScaled");
+    assert_eq!(result["sha256"], expected);
     assert_eq!(result["variable"], "BODY499_GM");
     assert!((result["gm"].as_f64().unwrap() - 4.282837362069909E+04).abs() < 1e-9);
     assert_eq!(engine.verified_host_gm_with(BodyId::Mars, &engine.mission_snapshot().gm).unwrap().to_bits(), 4.282837362069909E+04_f64.to_bits());
@@ -1369,20 +2029,104 @@ fn kernel_trajectory_default_start_uses_the_scenario_epoch_in_spice_et() {
 #[test]
 #[ignore = "requires local kernels/naif/de440s.bsp"]
 fn kernel_trajectory_de440s_smoke() {
-    let Some(path) = naif_kernel("de440s.bsp") else {
-        return;
-    };
     let mut engine = Engine::new();
-    engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
+    load_naif_kernel(&mut engine, "de440s.bsp");
     let trajectory =
         engine.execute("kernel.trajectory", &json!({"target": 3, "center": 0, "startEt": 0.0, "stopEt": 3600.0, "stepSeconds": 600.0})).unwrap();
     assert_eq!(trajectory.get("count").and_then(Value::as_u64), Some(7));
+    for sample in trajectory["samples"].as_array().unwrap() {
+        assert_eq!(sample["sources"][0]["frame1Axes"], "icrf");
+    }
 }
 fn standards_fixture() -> PathBuf {
     let dir = temp_dir();
     std::fs::write(dir.join("alpha.txt"), "alpha beta gamma standard text about NDM\n").unwrap();
     std::fs::write(dir.join("handbook.md"), "# Handbook\n\nrevised alpha guidance\n").unwrap();
     dir
+}
+
+#[test]
+fn references_schemas_match_query_page_and_send_bounds() {
+    let get = (params::spec::<params::StandardsGet>().schema)();
+    let search = (params::spec::<params::StandardsSearch>().schema)();
+    let ask = (params::spec::<params::AiAsk>().schema)();
+    let mount = (params::spec::<params::StandardsMount>().schema)();
+    assert_eq!(get["properties"]["page"]["minimum"].as_f64(), Some(1.0));
+    assert_eq!(search["properties"]["limit"]["minimum"].as_f64(), Some(1.0));
+    assert_eq!(search["properties"]["limit"]["maximum"].as_f64(), Some(100.0));
+    for ids in [&ask["properties"]["standardsSha256"], &mount["properties"]["redistributableSha256"]] {
+        assert_eq!(ids["minItems"], 1);
+        assert_eq!(ids["maxItems"], 5);
+    }
+}
+
+#[test]
+fn references_reject_unverified_pages_and_mismatched_identity() {
+    let dir = standards_fixture();
+    let mut engine = Engine::new();
+    engine.execute("standards.mount", &json!({"path":dir})).unwrap();
+    let first = engine.execute("standards.get", &json!({"path":"alpha.txt"})).unwrap();
+    let second = engine.execute("standards.get", &json!({"path":"handbook.md"})).unwrap();
+    let pin = &first["sha256"];
+    for bad in [
+        json!({"path":"alpha.txt","page":0}),
+        json!({"path":"alpha.txt","page":1}),
+        json!({"path":"alpha.txt","sha256":second["sha256"]}),
+        json!({"path":null,"sha256":pin}),
+    ] {
+        assert!(matches!(engine.execute("standards.get", &bad), Err(EngineError::InvalidParams(_))));
+    }
+    assert_eq!(engine.execute("standards.get", &json!({"path":"alpha.txt","sha256":pin})).unwrap(), first);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn references_mount_protects_source_and_new_outputs() {
+    let dir = standards_fixture();
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    engine.execute("standards.mount", &json!({"path":dir})).unwrap();
+    let file = dir.join("alpha.txt");
+    let before = std::fs::read(&file).unwrap();
+    let sibling = temp_dir();
+    let alias = sibling.join("outside.txt");
+    std::fs::hard_link(&file, &alias).unwrap();
+    for dest in [file.clone(), dir.join("new.txt"), dir.join("new").join("nested.png"), alias] {
+        assert!(engine.check_source_output(&dest).is_err());
+        assert!(engine.execute("report.generate", &json!({"path":dest,"kind":"object"})).is_err());
+    }
+    let project = dir.join("new.stkcraft");
+    assert!(engine.execute("scenario.save", &json!({"path":project})).is_err());
+    assert!(!project.exists());
+    let params = json!({"path":file,"kind":"object"});
+    assert!(engine.prepare_analysis("report.generate", params).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    engine.execute("report.generate", &json!({"path":sibling.join("out.csv"),"kind":"object"})).unwrap();
+    std::fs::remove_dir_all(sibling).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn references_mount_prevents_pending_report_publication() {
+    let dir = standards_fixture();
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    let dest = dir.join("results.csv");
+    let job = engine.prepare_analysis("report.generate", json!({"path":dest,"kind":"object"})).unwrap();
+    let done = job.run();
+    engine.execute("standards.mount", &json!({"path":dir})).unwrap();
+    assert!(done.publish(&engine).is_err());
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    let job = engine.prepare_analysis("report.generate", json!({"path":dest,"kind":"object"})).unwrap();
+    engine.execute("standards.mount", &json!({"path":dir})).unwrap();
+    let rejected = job.run();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    assert!(rejected.publish(&engine).is_err());
+    assert!(!dest.exists());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1408,11 +2152,11 @@ fn standards_mount_status_search_and_get() {
     let sha256 = hit.get("sha256").and_then(Value::as_str).expect("sha").to_string();
     assert_eq!(sha256.len(), 64);
 
-    let document = engine.execute("standards.get", &json!({"path": relative, "page": 3})).unwrap();
+    let document = engine.execute("standards.get", &json!({"path": relative})).unwrap();
     assert_eq!(document.get("format").and_then(Value::as_str), Some("text"));
     assert_eq!(document.get("sha256").and_then(Value::as_str), Some(sha256.as_str()));
     assert!(document.get("textLength").and_then(Value::as_u64).unwrap_or(0) > 0);
-    assert_eq!(document.get("citation").and_then(|c| c.get("page")).and_then(Value::as_u64), Some(3));
+    assert!(document["citation"]["page"].is_null());
     let by_sha = engine.execute("standards.get", &json!({"sha256": sha256})).unwrap();
     assert_eq!(by_sha.get("path").and_then(Value::as_str), Some(relative.as_str()));
 
@@ -1457,4 +2201,17 @@ fn ai_status_consent_and_mock_ask() {
     assert_eq!(no_evidence.get("citations").and_then(Value::as_array).map(Vec::len), Some(0));
     assert!(no_evidence.get("text").and_then(Value::as_str).unwrap_or_default().contains("没有找到依据"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lunisolar_mission_requires_bound_sources_for_each_force() {
+    let mut engine = vallado_00005();
+    for (srp, third) in [(true, false), (false, true), (true, true)] {
+        engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","srp":srp,"thirdBody":third})).unwrap();
+        let request = json!({"name":"Vanguard","frame":"teme","minutes":1.});
+        let err = engine.execute("object.state", &request).unwrap_err().to_string();
+        assert!(err.contains("DE440s"), "{err}");
+        assert!(engine.mission_state("Vanguard", Frame::Icrf, 1.).is_err());
+        assert!(engine.mission_state_body_fixed("Vanguard", 1.).is_err());
+    }
 }

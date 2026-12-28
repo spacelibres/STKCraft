@@ -1,5 +1,5 @@
 //! Reports and charts: text/CSV tables, orbit and access charts as SVG and PNG. Pure Rust,
-//! bounded output, no panics on hostile input. PNG text is omitted (lines only); SVG uses text.
+//! bounded output, no panics on hostile input. Typed orbit and AER charts use shared native marks.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -8,8 +8,14 @@ use std::io::Cursor;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use stkcraft_access::AccessWindow;
 use stkcraft_frames::Frame;
-use stkcraft_scenario::{ObjectRef, Scenario, ScenarioError, StateResolver, resolve_checked};
+use stkcraft_scenario::{BodyId, ObjectRef, Scenario, ScenarioError, StateResolver, resolve_for_body};
 use thiserror::Error;
+
+pub mod access;
+pub mod aer;
+pub mod intervals;
+pub mod orbit;
+mod plot;
 
 pub const MAX_REPORT_ROWS: usize = 10_000;
 pub const MAX_CHART_PIXELS: u32 = 4_096;
@@ -134,19 +140,37 @@ fn generate_with_resolver_untraced(
 ) -> Result<Report, ReportError> {
     match request.kind {
         ReportKind::Orbit => orbit_report(scenario, request, resolver),
-        ReportKind::Access => access_report(windows),
+        ReportKind::Access => Ok(access::access_report(scenario, request, windows)?.report()),
         ReportKind::Object => object_report(scenario),
     }
 }
 
-/// Number of intervals in an orbit report; the report has one more row than this.
+/// Default number of intervals when an orbit report omits its cadence.
 pub const ORBIT_REPORT_SAMPLES: usize = 10;
 
-/// The single sample grid of an orbit report, in minutes after the scenario epoch (TAI).
-/// Callers that annotate report rows use this grid instead of rebuilding it.
+/// Default ten equal intervals in TAI minutes from epoch. Consumers of a generated
+/// table should use its exact sample times, including any explicit cadence.
 /// DEBUG contract `report::orbit_sample_minutes`: range and sample count in; times or error out.
 pub fn orbit_sample_minutes(request: &ReportRequest) -> Result<Vec<f64>, ReportError> {
-    let result = orbit_sample_minutes_untraced(request);
+    let result = (|| {
+        if !request.from_minutes.is_finite() || !request.to_minutes.is_finite() || request.to_minutes <= request.from_minutes {
+            return Err(ReportError::InvalidRequest("time range must be finite and increasing"));
+        }
+        let span = request.to_minutes - request.from_minutes;
+        let times: Vec<f64> = (0..=ORBIT_REPORT_SAMPLES)
+            .map(|index| {
+                if index == ORBIT_REPORT_SAMPLES {
+                    request.to_minutes
+                } else {
+                    request.from_minutes + span * index as f64 / ORBIT_REPORT_SAMPLES as f64
+                }
+            })
+            .collect();
+        if times.iter().any(|time| !time.is_finite()) {
+            return Err(ReportError::InvalidRequest("time range must be finite and increasing"));
+        }
+        Ok(times)
+    })();
     stkcraft_trace::function_result("report::orbit_sample_minutes", || {
         stkcraft_trace::json!({
             "input": {"from_minutes": request.from_minutes, "to_minutes": request.to_minutes, "samples": ORBIT_REPORT_SAMPLES, "time_scale": "TAI"},
@@ -157,105 +181,18 @@ pub fn orbit_sample_minutes(request: &ReportRequest) -> Result<Vec<f64>, ReportE
     result
 }
 
-fn orbit_sample_minutes_untraced(request: &ReportRequest) -> Result<Vec<f64>, ReportError> {
-    if !request.from_minutes.is_finite() || !request.to_minutes.is_finite() || request.to_minutes <= request.from_minutes {
-        return Err(ReportError::InvalidRequest("time range must be finite and increasing"));
-    }
-    let span = request.to_minutes - request.from_minutes;
-    let times: Vec<f64> = (0..=ORBIT_REPORT_SAMPLES).map(|index| request.from_minutes + span * index as f64 / ORBIT_REPORT_SAMPLES as f64).collect();
-    if times.iter().any(|time| !time.is_finite()) {
-        return Err(ReportError::InvalidRequest("time range must be finite and increasing"));
-    }
-    Ok(times)
-}
-
-/// Resolve the orbit-report target at the first and last report time, through the path the rows
-/// use, before any interior sample, so a missing state dependency (GM, host source, kernel
-/// coverage) fails at once and names the bound. DEBUG contract `report::preflight`: bound, minutes
-/// from the scenario epoch (TAI), frame and report kind in; `available` or the error class out.
-fn orbit_preflight(request: &ReportRequest, times: &[f64], resolver: &StateResolver<'_>) -> Result<(), ReportError> {
-    for (bound, minutes) in [("start", times.first()), ("stop", times.last())] {
-        let Some(&minutes) = minutes else { continue };
-        let result = resolve_checked(resolver, &request.target, Frame::Icrf, minutes)
-            .map(|_| ())
-            .map_err(|source| ReportError::State { target: request.target.clone(), source });
-        stkcraft_trace::function_result("report::preflight", || {
-            let input = stkcraft_trace::json!({"bound": bound, "minutes_from_scenario_epoch": minutes, "time_scale": "TAI", "frame": "ICRF",
-                "kind": "orbit"});
-            match &result {
-                Ok(()) => stkcraft_trace::json!({"input": input, "output": {"available": true}}),
-                Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error)}),
-            }
-        });
-        result.map_err(|source| ReportError::Dependency { bound, minutes, source: Box::new(source) })?;
-    }
-    Ok(())
-}
-
 fn orbit_report(scenario: &Scenario, request: &ReportRequest, resolver: &StateResolver<'_>) -> Result<Report, ReportError> {
-    let times = orbit_sample_minutes(request)?;
-    let target = scenario.object(&request.target).ok_or_else(|| ReportError::UnknownTarget(request.target.clone()))?;
-    if matches!(target, ObjectRef::Sensor(_)) {
-        return Err(ReportError::NoState(request.target.clone()));
-    }
-    orbit_preflight(request, &times, resolver)?;
-    let mut report = Report {
-        title: format!("Orbit state: {}", request.target),
-        columns: vec![
-            "minutes".to_string(),
-            "x_km".to_string(),
-            "y_km".to_string(),
-            "z_km".to_string(),
-            "vx_km_s".to_string(),
-            "vy_km_s".to_string(),
-            "vz_km_s".to_string(),
-        ],
-        rows: Vec::new(),
-    };
-    for t in times {
-        let state = resolve_checked(resolver, &request.target, Frame::Icrf, t).map_err(|source| ReportError::InteriorDependency {
-            minutes: t,
-            source: Box::new(ReportError::State { target: request.target.clone(), source }),
-        })?;
-        report.rows.push(vec![
-            format!("{t:.3}"),
-            format!("{:.3}", state.position.x),
-            format!("{:.3}", state.position.y),
-            format!("{:.3}", state.position.z),
-            format!("{:.6}", state.velocity.x),
-            format!("{:.6}", state.velocity.y),
-            format!("{:.6}", state.velocity.z),
-        ]);
-    }
-    if report.rows.is_empty() {
-        return Err(ReportError::Empty);
-    }
-    Ok(report)
-}
-
-fn access_report(windows: &[AccessWindow]) -> Result<Report, ReportError> {
-    if windows.len() > MAX_REPORT_ROWS {
-        return Err(ReportError::TooManyRows);
-    }
-    let mut report = Report {
-        title: "Access windows".to_string(),
-        columns: vec!["start_minutes".to_string(), "end_minutes".to_string(), "duration_minutes".to_string()],
-        rows: Vec::new(),
-    };
-    for window in windows {
-        if !window.start_minutes.is_finite() || !window.stop_minutes.is_finite() || window.stop_minutes < window.start_minutes {
-            return Err(ReportError::InvalidRequest("access window is invalid"));
+    let result = orbit::sample(scenario, request, None, resolver).map(|table| table.report(&request.target));
+    stkcraft_trace::function_result("report::orbit_report", || {
+        let input = stkcraft_trace::json!({"from_minutes": request.from_minutes, "to_minutes": request.to_minutes,
+            "time_scale": "TAI", "frame": "ICRF", "origin": "geocentric", "object_id": scenario.object(&request.target).map(ObjectRef::id),
+            "expected_body_naif_id":scenario.object(&request.target).and_then(|o|match o{ObjectRef::Satellite(s)=>Some(s.body.naif_id()),ObjectRef::Facility(f)=>Some(f.body.naif_id()),ObjectRef::Target(t)=>Some(t.body.naif_id()),ObjectRef::Sensor(_)=>None}),"units":["km","km/s"]});
+        match &result {
+            Ok(report) => stkcraft_trace::json!({"input": input, "output": {"rows": report.rows.len()}}),
+            Err(error) => stkcraft_trace::json!({"input": input, "error": error_class(error), "failed_at_minutes": failed_minutes(error)}),
         }
-        report.rows.push(vec![
-            format!("{:.3}", window.start_minutes),
-            format!("{:.3}", window.stop_minutes),
-            format!("{:.3}", window.stop_minutes - window.start_minutes),
-        ]);
-    }
-    if report.rows.is_empty() {
-        return Err(ReportError::Empty);
-    }
-    Ok(report)
+    });
+    result
 }
 
 fn object_report(scenario: &Scenario) -> Result<Report, ReportError> {
@@ -380,21 +317,39 @@ fn svg_text(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+// A plain Report has no analysis bounds. Use both endpoints, including the final stop.
+// Commands use access::Table instead so that leading and trailing gaps are also known.
+fn access_extent(windows: &[(f64, f64)]) -> (f64, f64) {
+    let (lo, hi) = windows.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &(start, stop)| (lo.min(start), hi.max(stop)));
+    let extent = value_range(&[lo, hi]);
+    stkcraft_trace::function_result("report::access_extent", || {
+        stkcraft_trace::json!({
+            "input":{"windows":windows.len(),"time_scale":"TAI","source":"report_rows"},"output":{"range_min":extent}
+        })
+    });
+    extent
+}
+
+/// Legacy text-table chart. Returns a labelled SVG without axes when there is no numeric series.
 pub fn chart_svg(report: &Report, width: u32, height: u32) -> String {
+    let requested = (width, height);
     let width = width.clamp(1, MAX_CHART_PIXELS);
     let height = height.clamp(1, MAX_CHART_PIXELS);
     let (left, top, right, bottom) = plot_rect(width, height);
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><rect width=\"100%\" height=\"100%\" fill=\"#060a10\"/>"
     );
-    svg.push_str(&format!("<text x=\"12\" y=\"18\" fill=\"#cfe6ff\" font-family=\"sans-serif\" font-size=\"12\">{}</text>", svg_text(&report.title)));
-    let access = access_windows(report);
-    let series = orbit_series(report);
+    let bounded = report.rows.len() <= MAX_REPORT_ROWS;
+    if bounded {
+        svg.push_str(&format!(
+            "<text x=\"12\" y=\"18\" fill=\"#cfe6ff\" font-family=\"sans-serif\" font-size=\"12\">{}</text>",
+            svg_text(&report.title)
+        ));
+    }
+    let access = if bounded { access_windows(report) } else { Vec::new() };
+    let series = if bounded && access.is_empty() { orbit_series(report) } else { Vec::new() };
     if !access.is_empty() {
-        let starts = access.iter().map(|(start, _)| *start).collect::<Vec<_>>();
-        let ends = access.iter().map(|(end, _)| *end).collect::<Vec<_>>();
-        let (x_min, x_max) =
-            value_range(&[starts.iter().copied().fold(f64::INFINITY, f64::min), ends.iter().copied().fold(f64::NEG_INFINITY, f64::max)]);
+        let (x_min, x_max) = access_extent(&access);
         let row_height = (bottom - top) / access.len().max(1) as f64;
         for (index, (start, end)) in access.iter().enumerate() {
             let x0 = scale(*start, x_min, x_max, left, right);
@@ -425,9 +380,17 @@ pub fn chart_svg(report: &Report, width: u32, height: u32) -> String {
         }
         draw_svg_axes(&mut svg, left, top, right, bottom, x_min, x_max);
     } else {
-        draw_svg_axes(&mut svg, left, top, right, bottom, 0.0, 1.0);
+        let reason = if bounded { "No numeric series" } else { "Too many rows" };
+        svg.push_str(&format!(r##"<text x="12" y="42" fill="#cfe6ff">{reason}</text>"##));
     }
     svg.push_str("</svg>");
+    stkcraft_trace::function_result("report::chart_svg", || {
+        stkcraft_trace::json!({
+            "input":{"size_px":requested,"rows":report.rows.len(),"source":"report_rows","time_scale":"TAI"},
+            "output":{"size_px":[width,height],"bytes":svg.len(),"windows":access.len(),"series":series.len()},
+            "error":if !bounded {Some("too_many_rows")} else if access.is_empty()&&series.is_empty(){Some("no_series")}else{None}
+        })
+    });
     svg
 }
 
@@ -488,76 +451,87 @@ fn draw_rect(image: &mut RgbaImage, x0: i32, y0: i32, x1: i32, y1: i32, color: R
     }
 }
 
-fn draw_png_axes(image: &mut RgbaImage, width: u32, height: u32, x_min: f64, x_max: f64) {
+// Put the six grid lines behind the data, in the same positions as the vector ticks.
+// Painting a line at every pixel after the data used to erase the entire plot.
+fn draw_png_axes(image: &mut RgbaImage, width: u32, height: u32) {
     let (left, top, right, bottom) = plot_rect(width, height);
-    let axis = Rgba([103, 129, 155, 255]);
-    let tick = Rgba([51, 71, 92, 255]);
-    for x in left as i32..=right as i32 {
-        draw_line(image, x, bottom as i32, x, top as i32, if x == left as i32 || x == right as i32 { axis } else { tick });
+    for tick in 0..=5 {
+        let color = if tick == 0 || tick == 5 { Rgba([103, 129, 155, 255]) } else { Rgba([51, 71, 92, 255]) };
+        let offset = f64::from(tick) / 5.0;
+        let x = (left + offset * (right - left)).round() as i32;
+        let y = (top + offset * (bottom - top)).round() as i32;
+        draw_line(image, x, bottom as i32, x, top as i32, color);
+        draw_line(image, left as i32, y, right as i32, y, color);
     }
-    for y in top as i32..=bottom as i32 {
-        draw_line(image, left as i32, y, right as i32, y, if y == bottom as i32 || y == top as i32 { axis } else { tick });
-    }
-    let _ = (x_min, x_max);
+    stkcraft_trace::function_result("report::draw_png_axes", || {
+        stkcraft_trace::json!({
+            "input":{"size_px":[width,height]},"output":{"bounds_px":[left,top,right,bottom],"ticks_per_axis":6}
+        })
+    });
 }
 
 pub fn chart_png(report: &Report, width: u32, height: u32) -> Result<Vec<u8>, ReportError> {
-    if width == 0 || height == 0 || width > MAX_CHART_PIXELS || height > MAX_CHART_PIXELS {
-        return Err(ReportError::InvalidChart("width and height must be in 1..=4096"));
-    }
-    if report.rows.len() > MAX_REPORT_ROWS {
-        return Err(ReportError::TooManyRows);
-    }
-    let mut image = RgbaImage::from_pixel(width, height, Rgba([6, 10, 16, 255]));
-    let (left, top, right, bottom) = plot_rect(width, height);
-    let access = access_windows(report);
-    if !access.is_empty() {
-        let starts = access.iter().map(|(start, _)| *start).collect::<Vec<_>>();
-        let ends = access.iter().map(|(end, _)| *end).collect::<Vec<_>>();
-        let (x_min, x_max) =
-            value_range(&[starts.iter().copied().fold(f64::INFINITY, f64::min), ends.iter().copied().fold(f64::NEG_INFINITY, f64::max)]);
-        let row_height = (bottom - top) / access.len().max(1) as f64;
-        for (index, (start, end)) in access.iter().enumerate() {
-            let x0 = scale(*start, x_min, x_max, left, right) as i32;
-            let x1 = scale(*end, x_min, x_max, left, right) as i32;
-            let y0 = (top + index as f64 * row_height) as i32;
-            let y1 = (top + (index as f64 + 0.8) * row_height) as i32;
-            draw_rect(&mut image, x0, y0, x1.max(x0 + 1), y1, Rgba([43, 122, 158, 255]));
+    let result = (|| {
+        if width == 0 || height == 0 || width > MAX_CHART_PIXELS || height > MAX_CHART_PIXELS {
+            return Err(ReportError::InvalidChart("width and height must be in 1..=4096"));
         }
-        draw_png_axes(&mut image, width, height, x_min, x_max);
-    } else {
-        let series = orbit_series(report);
-        if !series.is_empty() {
-            let all: Vec<f64> = series.iter().flat_map(|points| points.iter().map(|(_, value)| *value)).collect();
-            let times: Vec<f64> = series.iter().flat_map(|points| points.iter().map(|(t, _)| *t)).collect();
-            let (x_min, x_max) = value_range(&times);
-            let (y_min, y_max) = value_range(&all);
-            let colors = [Rgba([111, 195, 255, 255]), Rgba([255, 179, 92, 255]), Rgba([159, 225, 123, 255])];
-            for (index, points) in series.iter().enumerate() {
-                let color = colors[index.min(2)];
-                for pair in points.windows(2) {
-                    let (t0, v0) = pair[0];
-                    let (t1, v1) = pair[1];
-                    draw_line(
-                        &mut image,
-                        scale(t0, x_min, x_max, left, right) as i32,
-                        scale(v0, y_min, y_max, bottom, top) as i32,
-                        scale(t1, x_min, x_max, left, right) as i32,
-                        scale(v1, y_min, y_max, bottom, top) as i32,
-                        color,
-                    );
-                }
+        if report.rows.len() > MAX_REPORT_ROWS {
+            return Err(ReportError::TooManyRows);
+        }
+        let mut image = RgbaImage::from_pixel(width, height, Rgba([6, 10, 16, 255]));
+        let (left, top, right, bottom) = plot_rect(width, height);
+        draw_png_axes(&mut image, width, height);
+        let access = access_windows(report);
+        if !access.is_empty() {
+            let (x_min, x_max) = access_extent(&access);
+            let row_height = (bottom - top) / access.len().max(1) as f64;
+            for (index, (start, end)) in access.iter().enumerate() {
+                let x0 = scale(*start, x_min, x_max, left, right) as i32;
+                let x1 = scale(*end, x_min, x_max, left, right) as i32;
+                let y0 = (top + index as f64 * row_height) as i32;
+                let y1 = (top + (index as f64 + 0.8) * row_height) as i32;
+                draw_rect(&mut image, x0, y0, x1.max(x0 + 1), y1, Rgba([43, 122, 158, 255]));
             }
-            draw_png_axes(&mut image, width, height, x_min, x_max);
         } else {
-            draw_png_axes(&mut image, width, height, 0.0, 1.0);
+            let series = orbit_series(report);
+            if !series.is_empty() {
+                let all: Vec<f64> = series.iter().flat_map(|points| points.iter().map(|(_, value)| *value)).collect();
+                let times: Vec<f64> = series.iter().flat_map(|points| points.iter().map(|(t, _)| *t)).collect();
+                let (x_min, x_max) = value_range(&times);
+                let (y_min, y_max) = value_range(&all);
+                let colors = [Rgba([111, 195, 255, 255]), Rgba([255, 179, 92, 255]), Rgba([159, 225, 123, 255])];
+                for (index, points) in series.iter().enumerate() {
+                    let color = colors[index.min(2)];
+                    for pair in points.windows(2) {
+                        let (t0, v0) = pair[0];
+                        let (t1, v1) = pair[1];
+                        draw_line(
+                            &mut image,
+                            scale(t0, x_min, x_max, left, right) as i32,
+                            scale(v0, y_min, y_max, bottom, top) as i32,
+                            scale(t1, x_min, x_max, left, right) as i32,
+                            scale(v1, y_min, y_max, bottom, top) as i32,
+                            color,
+                        );
+                    }
+                }
+            } else {
+                return Err(ReportError::InvalidChart("no numeric series"));
+            }
         }
-    }
-    let mut bytes = Vec::new();
-    DynamicImage::ImageRgba8(image)
-        .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
-        .map_err(|error| ReportError::Render(error.to_string()))?;
-    Ok(bytes)
+        let mut bytes = Vec::new();
+        DynamicImage::ImageRgba8(image)
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+            .map_err(|error| ReportError::Render(error.to_string()))?;
+        Ok(bytes)
+    })();
+    stkcraft_trace::function_result("report::chart_png", || {
+        stkcraft_trace::json!({
+            "input":{"size_px":[width,height],"rows":report.rows.len(),"source":"report_rows","time_scale":"TAI"},
+            "output":{"bytes":result.as_ref().ok().map(Vec::len)},"error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub fn chart_png_file(report: &Report, width: u32, height: u32, path: &std::path::Path) -> Result<(), ReportError> {
@@ -581,6 +555,94 @@ mod tests {
         assert!(!report.rows.is_empty());
         assert_eq!(report.columns.len(), 7);
         assert!(to_csv(&report).contains("x_km"));
+    }
+
+    #[test]
+    fn mission_state_identity_orbit_rejects_same_host_substitutions_at_bounds_and_interior() {
+        let scenario = Scenario::sample();
+        let request = sample_request(ReportKind::Orbit, "ISS (ZARYA)");
+        generate(&scenario, &[], &request).unwrap();
+        for (fault, bound) in [(0.0, Some("start")), (60.0, Some("stop")), (24.0, None)] {
+            let resolver = |target: &str, frame, minutes| {
+                let returned = if minutes == fault { "GPS BIIR-5" } else { target };
+                scenario.object_state(returned, frame, minutes)
+            };
+            let error = generate_with_resolver(&scenario, &[], &request, &resolver).unwrap_err();
+            assert!(error.to_string().contains("wrong object"), "{error}");
+            assert_eq!(failed_minutes(&error), Some(fault));
+            match error {
+                ReportError::Dependency { bound: actual, .. } => assert_eq!(bound, Some(actual)),
+                ReportError::InteriorDependency { .. } => assert!(bound.is_none()),
+                other => panic!("unexpected error at {fault} min: {other}"),
+            }
+        }
+    }
+
+    #[test]
+    fn mission_state_identity_orbit_rejects_heliocentric_row_at_requested_epoch() {
+        let scenario = Scenario::sample();
+        let request = sample_request(ReportKind::Orbit, "ISS (ZARYA)");
+        let resolver = |target: &str, frame, minutes| {
+            if minutes == 24.0 {
+                scenario.object_state_in_origin(target, frame, minutes, stkcraft_scenario::Origin::Heliocentric)
+            } else {
+                scenario.object_state(target, frame, minutes)
+            }
+        };
+        let error = generate_with_resolver(&scenario, &[], &request, &resolver).unwrap_err();
+        assert!(error.to_string().contains("wrong origin"), "{error}");
+        assert!(matches!(error, ReportError::InteriorDependency { minutes: 24.0, .. }), "{error}");
+    }
+
+    #[test]
+    fn mission_foundation_orbit_checks_declared_host_at_bounds_and_interior() {
+        use stkcraft_scenario::{BodyId, CentralBody};
+
+        let mut scenario = Scenario::sample();
+        scenario.central_body = CentralBody::Earth;
+        let name = "Private-Lunar-Base";
+        scenario.add_facility_on_body(name, BodyId::Moon, 10.0, 20.0, 0.5, None).unwrap();
+        let request = sample_request(ReportKind::Orbit, name);
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let report = generate(&scenario, &[], &request).unwrap();
+        assert_eq!(report.rows.len(), ORBIT_REPORT_SAMPLES + 1);
+        for (failed, bound) in [(0.0, Some("start")), (60.0, Some("stop")), (24.0, None)] {
+            let result = generate_with_resolver(&scenario, &[], &request, &|target, frame, minutes| {
+                assert_eq!(frame, Frame::Icrf);
+                let mut state = scenario.object_state(target, frame, minutes)?;
+                assert_eq!(state.parent_body, BodyId::Moon);
+                if minutes == failed {
+                    state.parent_body = BodyId::Earth;
+                }
+                Ok(state)
+            });
+            let source = match result {
+                Err(ReportError::Dependency { bound: actual, minutes, source }) if Some(actual) == bound && minutes == failed => source,
+                Err(ReportError::InteriorDependency { minutes, source }) if bound.is_none() && minutes == failed => source,
+                _ => panic!("expected a dependency failure at {failed} min"),
+            };
+            assert!(matches!(*source, ReportError::State { source: ScenarioError::InvalidValue(_), .. }));
+        }
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        assert!(records.iter().all(|record| !record.to_string().contains(name)));
+        let id = scenario.object(name).unwrap().id();
+        for function in ["report::preflight", "report::orbit_report"] {
+            assert!(records.iter().any(|r| r["function"] == function && r["input"]["object_id"] == id && r["input"]["origin"] == "geocentric"));
+        }
+        let traced: Vec<_> = records.iter().filter(|record| record["function"] == "report::orbit_report").collect();
+        assert_eq!(traced.len(), 4);
+        assert_eq!(traced[0]["output"]["rows"], ORBIT_REPORT_SAMPLES + 1);
+        for record in &traced {
+            assert_eq!(record["input"]["expected_body_naif_id"], 301);
+            assert_eq!(record["input"]["frame"], "ICRF");
+            assert_eq!(record["input"]["time_scale"], "TAI");
+        }
+        for (record, minute) in traced[1..].iter().zip([0.0, 60.0, 24.0]) {
+            assert_eq!(record["error"], "dependency");
+            assert_eq!(record["failed_at_minutes"], minute);
+        }
     }
 
     #[test]
@@ -710,13 +772,16 @@ mod tests {
     }
 
     #[test]
-    fn access_report_and_empty_error() {
+    fn access_report_and_empty_result() {
         let scenario = Scenario::sample();
         let windows = vec![AccessWindow { start_minutes: 1.0, stop_minutes: 3.0 }, AccessWindow { start_minutes: 5.0, stop_minutes: 6.5 }];
         let request = sample_request(ReportKind::Access, "unused");
         let report = generate(&scenario, &windows, &request).unwrap();
         assert_eq!(report.rows.len(), 2);
-        assert!(matches!(generate(&scenario, &[], &request), Err(ReportError::Empty)));
+        let empty = generate(&scenario, &[], &request).unwrap();
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.columns, report.columns);
+        assert!(empty.title.contains("none"));
     }
 
     #[test]
@@ -763,6 +828,32 @@ mod tests {
         let report =
             Report { title: "big".to_string(), columns: vec!["minutes".to_string()], rows: vec![vec!["0".to_string()]; MAX_REPORT_ROWS + 1] };
         assert!(matches!(chart_png(&report, 64, 64), Err(ReportError::TooManyRows)));
+    }
+
+    #[test]
+    fn legacy_chart_uses_both_window_endpoints_and_rejects_missing_series() {
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let scenario = Scenario::sample();
+        let windows = vec![AccessWindow { start_minutes: 0.0, stop_minutes: 10.0 }, AccessWindow { start_minutes: 20.0, stop_minutes: 30.0 }];
+        let report = generate(&scenario, &windows, &sample_request(ReportKind::Access, "x")).unwrap();
+        let svg = chart_svg(&report, 320, 200);
+        assert!(svg.contains(">30.000</text>"));
+        let image = image::load_from_memory(&chart_png(&report, 320, 200).unwrap()).unwrap().into_rgba8();
+        // Inner plot spans x=48..304, so the last third contains the second window.
+        assert_eq!(image.get_pixel(250, 120).0, [43, 122, 158, 255]);
+        assert_eq!(image.get_pixel(310, 120).0, [6, 10, 16, 255]);
+        let inventory = generate(&scenario, &[], &sample_request(ReportKind::Object, "x")).unwrap();
+        assert!(!chart_svg(&inventory, 320, 200).contains("<line"));
+        assert!(matches!(chart_png(&inventory, 320, 200), Err(ReportError::InvalidChart(_))));
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        for name in ["report::chart_svg", "report::chart_png"] {
+            assert!(records.iter().any(|r| r["function"] == name && r["error"].is_null() && r["output"]["bytes"].is_number()));
+            assert!(records.iter().any(|r| r["function"] == name && r["error"].is_string()));
+        }
+        assert!(records.iter().any(|r| r["function"] == "report::draw_png_axes" && r["output"]["ticks_per_axis"] == 6));
+        assert!(records.iter().any(|r| r["function"] == "report::access_extent" && r["output"]["range_min"] == stkcraft_trace::json!([0.0, 30.0])));
     }
 
     #[test]

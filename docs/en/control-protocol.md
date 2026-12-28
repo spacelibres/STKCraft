@@ -1,11 +1,10 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-12-22 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft control protocol (Control Protocol)
 
 This document defines the **local control channel** of the STKCraft desktop application and headless sessions:
 JSON lines over TCP that invoke the same command registry, used by agents, scripts and external tools to drive the
-application. This is a V0.1.0 design baseline, not implemented code; all behaviour, limits and error codes are
-`target`. Overall architecture is in [architecture.md](architecture.md), the command line in [cli.md](cli.md), and
+application. The V0.1.0 design is the baseline. Limits and error codes remain targets except where identified as current behavior. Overall architecture is in [architecture.md](architecture.md), the command line in [cli.md](cli.md), and
 MCP in [mcp.md](mcp.md).
 
 The control channel is not a remote API: it serves only the same local user, and its only purpose is to let programs
@@ -146,23 +145,26 @@ All methods require `token`. The "Parameters" column uses JSON field names; the 
 | `version` | none | `apiVersion`, `appVersion`, `schemaVersion`, `platform`, `eopVersion`, `leapSecondVersion` | Capability and version negotiation entry |
 | `engine.execute` | `command` (command id), `params` (object) | `command`, `result` | Execute any command; never opens dialogs; replaces making every command a protocol method |
 | `engine.commands` | `filter`, `enabledOnly` | `commands` (id, label, menu, shortcut, aliases, params, enabled, readOnly) | Command catalogue; reflects current `enabled` state |
-| `scenario.new` | `name`, `centralBody`, `epoch`, `start`, `stop`, `step`, `units` | `scenario` | New scenario; programmatic calls replace the current scenario directly and clear the undo stack |
-| `scenario.open` | `path` | `scenario`, `warnings` | Open `.stkcraft`; a higher schema or corruption returns `io_error` or `unsupported` |
-| `scenario.save` | `path` (current path when omitted) | `path`, `savedAtTai`, `bytes` | Atomic save; no open scenario returns `not_found` |
-| `scenario.info` | `depth` (object-tree expansion depth, default 2) | `scenario`, `objects`, `dirty`, `time`, `units` | Scenario summary without per-point ephemeris |
+| `scenario.new` | Optional `name` | Scenario summary | Create an empty scenario, clear history and use `scenario.set` to set the clock |
+| `scenario.load` | `path` | Scenario summary | Load .stkcraft and seek to analysis start |
+| `scenario.save` | `path` | `path`, `bytes`, `schemaVersion` and metadata | Save native project |
+| `scenario.info` | None | `epochTai`, bounds, `durationMinutes`, `minutes` and metadata | Inspect the period and cursor |
+| `scenario.set` | Name, epoch, analysis period, central body or display preferences | Updated scenario summary | One undoable edit |
 | `object.create` | `type`, `name`, `parent`, `props` | `object` | Type limited to V0.1.0 object types; duplicate names return `conflict` |
 | `object.list` | `parent`, `type`, `recursive`, `limit` | `objects`, `count` | List; `limit` defaults to 1,000 and caps at 10,000 |
 | `object.get` | `path` | `object` | Includes properties, graphics properties and lifetime; missing path returns `not_found` |
 | `object.set` | `path`, `props` | `object` | Partial update; omitted fields kept; validation failure applies nothing |
 | `object.delete` | `path`, `cascade` (default false) | `deleted`, `removedObjects` | With children and `cascade=false` returns `conflict` |
 | `propagator.compute` | `object`, `propagator`, `start`, `stop`, `step`, `forces` | `ephemeris` (frame, time range, sample array), `metadata` | Headless computation; results are read-only and never written into the scenario automatically |
-| `access.compute` | `from`, `to`, `constraints`, `start`, `stop`, `sampling` | `access` (id, intervals, total duration), `metadata` | Interval boundary accuracy is in [architecture.md](architecture.md#access); a dependency failing inside the interval gives "access dependency unavailable inside the interval at M min" and no windows |
+| `timeline.set` | `view` | `count` | Create or replace the entire definition by name. Undoable. Returns the total number of views |
+| `timeline.list` | None | `views` | List definitions in insertion order without running a calculation |
+| `timeline.remove` | `name` | `count` | Remove a view. Undoable. Returns the remaining view count |
+| `timeline.compute` | `name`, optional `anchorId` with `minimumObjects` | `view`, `count`, `tracks`, `intervalReport` | Recompute all rows. The paired inputs add `coincidence` for a shared directed endpoint. Multiple filters on one counterpart count once. Hidden rows participate. See [MCP](mcp.md). |
+| `access.compute` | `from`, `to`, `constraints`, `startMinutes`, `stopMinutes`, `stepSeconds`, `toleranceSeconds`, `searchMode` | `count`, `windows`, `stateContext`, `eopSource` | Signed TAI minutes from the epoch. A sampled dependency failure reports the time and returns no windows |
 | `report.compute` | `type` (`object`/`orbit`/`access`), `target`, `accessId`, `format` | `report` (id, columns, rows, rowCount) | Build a table in memory; writes no file |
 | `report.export` | `reportId` or `type` parameters, `format` (`txt`/`csv`), `path` | `path`, `format`, `bytes` | Write a file; failure leaves no half-product |
-| `time.set` | `tai`, `utc` or `scenarioSeconds` (one of), `step` | `time` (TAI, UTC, scenario seconds) | Jump time; outside the scenario range returns `invalid_params` |
-| `time.step` | `seconds` (may be negative) | `time` | Step; uses the scenario step by default |
-| `time.play` | `rate` (default 1.0, range 0.01–1000) | `time`, `playing` | Start/resume playback |
-| `time.pause` | none | `time`, `playing` | Pause; time stays unchanged |
+| `time.set` | `minutes` | `minutes` | Set finite signed TAI minutes from epoch. Only the cursor changes |
+| `time.format` | `format` | `timeFormat`, `epoch` and metadata | Select iso, utcg, jd or mjd display |
 | `ui.screenshot` | `path`, `width`, `height` | `path`, `width`, `height`, `analyticBodies` | Render the current scene to PNG; `analyticBodies` lists the catalog ids of bodies drawn from the analytic ephemeris beside kernel bodies (empty when no kernel body is present), since the raster carries no text; drawn at the engine's current time (`time.set`), with the same checks as the app's `--screenshot` and the CLI `render --minutes` (`automation::check_headless_world`); refusals return `screenshot_failed` |
 | `ui.render` | `path`, `width`, `height`, `time`, `camera`, `background` | `path`, `pngBase64` (WASM), `width`, `height` | Headless render; independent of window visibility |
 | `project.inspect` | `includeView` | `scenario`, `objectTree`, `accesses`, `reports`, `viewState`, `warnings` | Full project picture in one call for agent planning |
@@ -195,19 +197,120 @@ angle units follow the field-name suffix (`...Deg` degrees, `...Rad` radians); d
 field name contains `Meters`. When one parameter has several forms, the most specific one is validated and conflicts
 return `invalid_params`.
 
-**EOP source.** Replies of `satellite.state`, `object.state`, `object.subpoint`, `access.compute`, `report.generate` and `report.chart` carry `eopSource`: `provided` means the scenario has EOP set with `eop.set`; `zero_default` means Earth-rotation results use UT1-UTC = 0 and no polar motion (accuracy unverified). The `propagate.track` reply is `{"points": [...], "eopSource": ...}` (it used to be an array), and the `ui.screenshot` reply carries `eopSource` too. Without EOP, `report.generate` content gains one line `EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)`: under the title in TXT, as a leading `# ` comment line in CSV; `report.chart` puts it in its title.
+**Named timeline views**
 
-**Report dependencies.** An orbit report from `report.generate` or `report.chart` resolves its target at the first and last report time before any interior sample: a bound failure returns "report dependency unavailable at the {start|stop} bound (M min): ...", and a failure inside the range after both bounds passed returns "report dependency unavailable inside the interval at M min: ..."; both keep the cause text and no partial report is returned. The object inventory report resolves no states.
+Schema 14 omits `timelineViews` when empty and allows up to 16 entries. Use `scenario.save` to persist edits. Each view has a unique `name`, one to eight ordered `tracks`, a `compact` row-height flag, zero-based `selected` index, `zoomPower` from 0 to 12 and viewport origin `left`. The visible fraction is 2⁻ᶻ where z is the zoom power. The origin ranges from zero to one minus this fraction.
+
+Each row has two distinct project-local object IDs `fromId` and `toId`, a `visible` flag, a unique `swatch` from 0 to 7 and `filters`. Optional filters are `minElevationDeg`, `rangeKm` (minimum and maximum), `minRangeRateKmS`, `maxRangeRateKmS`, `los`, `coneHalfAngleDeg`, `rectHalfAnglesDeg` (half width and half height) and `tracking`. Repeated ordered pairs with identical filters are rejected. Renames preserve references. Deletion removes affected rows and empty views.
+
+Range rate projects relative velocity onto the line of sight at a common TAI instant in Earth-fixed axes. Positive denotes recession and negative denotes approach in km/s. For approaching objects use `"constraints":[{"type":"rangeRate","maxKmS":0},"los"]` in access and reports. Line of sight is a separate condition. Supply at least one of `minKmS` and `maxKmS`. Bounds are finite, ordered and inclusive. Use `minRangeRateKmS` and `maxRangeRateKmS` in track `filters`. Keep explicit zero and omit unused bounds.
+
+With this constraint `stateContext.access.rangeRatePositive` is `receding`. Exchanging endpoints preserves the derivative. Direction is undefined at zero range. Adaptive sampling can identify a traversal between samples on opposite sides of the band. A fixed grid may miss it. Undetected reversals remain possible. Check smaller steps. Tolerance limits refinement of detected edges only. The model excludes light time and frequency shifts.
+
+Replay includes hidden rows. It uses adaptive search with the current scenario span, step, tolerance and sources. Limits are 10,000 intervals per row and 20,000 overall. Read each row's `stateContext` and `eopSource`. Unavailable inputs, cancellation or a definition mismatch at publication yield no partial output.
+
+**State identity and provenance**
+
+`object.state` returns the project-local `objectId` and `epochTai`. `satellite.state` is the same query in ICRF. Computed states, `access.compute`, orbit and access reports and charts include a JSON `stateContext`. Persist the response alongside any exported file to retain this metadata.
+
+- `frame`, `origin`, `originNaifId` and `timeScale` describe the coordinates and interval. `startTai`, `stopTai` and orbit `sampleTai` entries are integer `seconds` and `nanoseconds` on the TAI timeline from the instant 2000-01-01T00:00:00 UTC. The sample array follows row order. The request origin remains geocentric. For a non-Earth `bodyfixed` result the reported origin is `parent`, with the owner's NAIF ID.
+- `sources` lists the queried object or the access pair in from/to order. `positionSourceId` identifies the sensor mount or the object itself. `ownerNaifId` is independent of the display centre. `contentSha256` covers the two stored TLE lines, each followed by LF without a name, or the verified OEM bytes. Elements include `gmSha256`. State and report responses omit the GM input path, including the former `gm_path` column.
+- `inputSha256` covers serialized model inputs for this implementation, including parsed TLE values and active propagator settings. Compare it within a version alongside the owner, EOP digest and loaded kernel set digest. The latter identifies the ordered session inputs. It cannot establish that a particular file contributed to a sample. `accuracy` remains `unverified`.
+- `access` records normalized constraints, step and tolerance in seconds, endpoint masks and sensor pointing. Tracking adds `boresight.trackingSource`. Supplying `windows` without `expectedContextSha256` for an access report or chart bypasses computation. In that case the context contains only `kind=suppliedWindows` and `provenance=unverified`, the top-level `eopSource` is `unverified` and no scenario EOP line is added. Object inventories have null context.
+
+**Access search.** For `access.compute` and recomputed access reports or charts, `searchMode` accepts `adaptive` (default) or `fixed`. Reports use `fromMinutes` and `toMinutes`. A mode with external windows requires a fresh solve. The mode applies to one request. The project retains the step and tolerance in seconds.
+
+- `stateContext.access.search` records `algorithm`, `mode`, `evaluationLimit`, `evaluations`, `subdivisions`, `refinements` and `maxProbeGapSeconds`. Evaluations include both bounds. The maximum gap is measured before crossing refinement. Short events or data holes between probes can escape detection.
+- Adaptive `access-v2` keeps `elevationSubdivisions` as the subset of `subdivisions` triggered solely by a reversal of elevation rate at a fixed ground endpoint. Recompute adaptive v1 results before using `expectedContextSha256`. The fixed grid keeps `access-v1`.
+- `stateContext.access.events` pairs each window with its `start` and `stop`. A clip has cause `analysisStart` or `analysisStop` and zero width. For `constraints`, read `lowerMinutes`, `upperMinutes` and `widthSeconds` against `access.toleranceSeconds`. The result uses the bracket midpoint. `constraintIndices` are zero-based positions in `access.constraints`. `failedConditions` lists endpoint failures among `fromMask`, `toMask`, `fromFov`, `toFov` and `degenerate` (coincidence). These are all failures on the invisible side. The bracket does not establish their order.
+- One request allows 64 additional constraints, 1,000,000 evaluations including refinement, depth 64 per grid cell and 10,000 windows. Budget exhaustion, loss of time resolution and missing dependencies abort the operation. See [search design](mission-analysis-design.md).
+
+`sensor.pointing` is read-only. Pass a sensor `name` and optional TAI `minutes` since the scenario epoch. The default is the playhead. It returns `epochTai`, `axesModel` and dimensionless ECEF unit vectors `boresight`, `width` and `height`, with height × width = boresight. On-axis membership is independent of roll. For vertical tracking without azimuth, `rollDefined=false` and both transverse vectors are null. Indeterminate off-axis rectangular tests fail. Coincident targets have no direction and the query fails. This endpoint requires Earth hosts.
+
+Fixed and tracking modes use `local-az-el-v1`. For a center-mounted sensor on an Earth satellite, use either `boresight` below with `object.create.sensor` or `sensor.set`. Omit target and angles. Both use `axesModel` = `geocentric-nadir-velocity-v1`.
+
+| Mode | Frame for the position derivative | Height +X |
+|---|---|---|
+| `nadirEci` | `icrf` | Inertial velocity projected onto the plane normal to the geocentric radius |
+| `nadirEcf` | `ecef` | Earth-fixed velocity projected onto the same plane, accounting for Earth rotation |
+
++Z points to the center of Earth. Width +Y is +Z × +X. Normalize all axes. Zero radius, zero speed and radial motion leave this frame undefined. Output vectors always use ECEF components. Check `velocityFrame` and `velocityTimeScale` (TAI) under `stateContext.pointing.boresight`. Both modes describe model assumptions. Actual attitude is unverified. Fixed −90° follows the local ellipsoid normal downward. Recompute windows after a change.
+
+`stateContext.pointing` records aperture and pointing inputs. `sources[0]` identifies the sensor and its mount. For tracking, `sources[1]` identifies the target, including actual OEM sample evidence where applicable. Azimuth is north through east. Fixed nadir retains the given azimuth for the width axis. Use `access.compute` for obstruction and site constraints. Recompute earlier access digests for sensors or explicit rectangles.
+
+**Cartesian tracks.**
+
+Read-only `propagate.track` selects position and velocity samples when given `sampleSeconds`. It accepts Earth sites and targets, Earth-centered OEMs, TLEs and their center-mounted sensors. Omit the bounds for the analysis period. To inspect one timeline window, pass `windows[i].startMinutes` and `endMinutes` as `fromMinutes` and `toMinutes`. Both are signed TAI minutes from the scenario epoch. The cursor stays in place.
+
+```json
+{"name":"ISS","frame":"ecef","fromMinutes":233,"toMinutes":251,"sampleSeconds":37}
+```
+
+- The origin is geocentric. Axes default to `icrf`. Other choices are `j2000`, `gcrf`, `ecef`, `itrf`, `fixed`, `tod`, `mod` and `teme`. Each point carries `minutes`, exact `epochTai`, `positionKm` and `velocityKmS`. Velocity differentiates position in those axes with respect to TAI seconds. Display units have no effect on either vector.
+- The grid matches the `orbit` grid of `report.preview`. Use 1 ns to 86400 s steps, a positive span up to 7 days and at most 10000 points including both ends. STKCraft includes a short final step. The example yields 31 points with a 7 s last step. Deduplicate shared `epochTai` values when joining requests. Inexact default bounds, non-increasing instants or missing data fail the whole request.
+- Check `stateContext.track`, `sources` and `dailyEop`. Each OEM point carries `oemSample` with zero-based segment and window start, size and model provenance. One node indicates a direct sample. Without a declared or explicitly selected interpolation model, continuous sampling fails even if every grid point lands on a node.
+- Legacy calls take only `name` and optional `minutes` and `step`, both in TAI minutes. They give ICRF positions from the scenario epoch in display units and omit a partial last step. See `stateContext.track.lastSampleMinutes` and `positionUnit`. Mixing modes fails.
+
+**EOP source for computed results.** Replies of `satellite.state`, `object.state`, `object.subpoint`, `access.compute`, `report.generate` and `report.chart` carry `eopSource`: `provided` means the scenario has EOP set with `eop.set`; `zero_default` means Earth-rotation results use UT1-UTC = 0 and no polar motion (accuracy unverified). The `propagate.track` reply contains `points`, `stateContext` and `eopSource`, and the `ui.screenshot` reply carries `eopSource` too. Except for AER below, without EOP, `report.generate` content gains one line `EOP: zero_default (UT1-UTC = 0, no polar motion; accuracy unverified)`: under the title in TXT, as a leading `# ` comment line in CSV; `report.chart` puts it in its title.
+
+**Access intervals.** With `kind: "access"`, `report.generate` and `report.chart` take `fromMinutes` and `toMinutes` in signed TAI minutes from scenario epoch. Each omitted bound defaults to its scenario counterpart. Windows must be ordered, positive, non-overlapping and inside that span. Touching is allowed. Every positive window or gap must have distinct TAI nanosecond endpoints.
+
+- To solve, pass `from`, `to` and any search options. Optionally set `expectedContextSha256` to the earlier `access.compute` value at `stateContext.access.contextSha256`. When also supplying `windows`, every original endpoint and its order must match the fresh solve. A digest or endpoint mismatch prevents publication. The native linked track report uses this path.
+- With `windows` alone, no solve runs. Supply at most 10,000 entries each containing only `startMinutes` and `endMinutes` (aliases `start` and `end`). Omit the pair, constraints, step, mode and tolerance. Provenance and EOP remain unverified. The span defines the complement and cannot prove completeness.
+- The authoritative `intervalSummary.accessNs`, `gapNs` and `spanNs` are decimal strings. Individual durations come from separately quantized endpoints. The table digest includes the exact totals and `access.interval.accumulate` input digest even for supplied intervals. Supplied windows still lack solve evidence. Refresh prior digests.
+- Numeric report `samples` have one-based `window`, `startMinutes`, `endMinutes` and `durationMinutes`. CSV and TXT add a `# access-intervals-tai-v2` metadata line. Skip comment lines starting with `#` before parsing CSV. Both commands include `intervalSummary` with full range, epoch, `accessSeconds`, `gapCount`, `gapSeconds`, `source` and `tableSha256`. This fingerprint binds the version, epoch, span, source class, context digest (or null) and ordered numeric rows. It checks identity only.
+- SVG and PNG share two lanes across the entire span. The upper lane shows windows and the lower lane their complement. Width must be 320–4096 and height 200–4096 pixels. Crowded ticks switch to TAI seconds from the start. The chart identifies its origin in TAI seconds and residual nanoseconds since 2000-01-01 00:00 UTC. SVG preserves subpixel widths and PNG fills occupied pixels. An empty solve allows a zero-row report and returns a chart error.
+
+**Orbit state.** Pass `kind: "orbit"` with `target` to `report.generate` or `report.chart`. Optional `fromMinutes` and `toMinutes` are signed TAI minutes from epoch. The default is ten equal intervals. With `sampleSeconds`, index each step from the start and include the exact stop. If the last regular sample rounds to the stop nanosecond, keep only the stop. The minimum step is 1 ns. Limit the table to 10,000 rows. Reject unresolvable times, discontinuous coverage and access-only options.
+
+- Each numeric report sample in `samples` has `minutes`, `positionKm` and `velocityKmS`. Both vectors follow geocentric ICRF X, Y, Z order. String cells in `rows` have variable decimal lengths. TXT and CSV with explicit cadence add `# orbit-icrf-v1` metadata after any zero EOP notice. The default grid retains the original header order.
+- Both commands return `stateContext.sampleTai` and `stateContext.orbit`. The latter includes epoch, range, grid, step, units and context digest. The same sampling run keeps its digest when chart components change. The digest identifies inputs and grid. It cannot establish correctness.
+- Orbit charts alone accept `series` as `position` (default) or `velocity`. Supply `path` and `format` (svg or png), width 320–4096 and height 200–4096 pixels. If minute labels repeat, the chart gives the precise TAI start and labels elapsed seconds. Element models requiring custom GM provenance still refuse chart export. See [checks](superpowers/plans/2026-12-21-mission-foundations.md#p2g-orbit-report-verification).
+
+**Ground AER.** Use `kind: "aer"` with `report.generate` or `report.chart`. Supply an ordered `from` and `to`. Optional inputs include `fromMinutes`, `toMinutes`, access constraints, search mode, step and tolerance. The observer must be an Earth facility, surface target or their mounted sensor. Both commands recompute access and reject `target` and supplied `windows`. Use `expectedContextSha256` to check `stateContext.access.contextSha256`. That hash identifies access inputs only. Check epoch, algorithm and cadence separately in `stateContext.aer`.
+
+- `sampleSeconds` defaults to 60 and must be finite and at least 10⁻⁹ seconds. Each window starts a fresh grid and retains its exact end. Geometry and rate samples keep both edges. If there is no interior grid point, the solver inserts the TAI midpoint or fails when it cannot distinguish all three instants. Check `stateContext.aer.minimumSamplesPerWindow` (3). The midpoint need not be a peak. The full table allows 10,000 rows. Indistinguishable times and budget overflow fail the request.
+- Numeric reports return `samples` containing one-based `window`, TAI `minutes` from epoch, clockwise-from-north `azimuthDeg`, `elevationDeg` and `rangeKm`. Vertical azimuth is null or an empty cell. TXT and CSV use leading `#` lines for model and source metadata, with any zero EOP warning first. No windows yield an empty table. Use the raw samples for machine processing.
+- Charts require `path`, `format` (svg or png), nonempty data, width 640–4096 and height 384–4096 pixels. The title includes EOP and accuracy status. Projection is geometric at one instant without refraction, light time or aberration. See [AER checks](superpowers/plans/2026-12-21-mission-foundations.md#p2f-aer-verification).
+
+**Report dependencies.** An orbit report from `report.generate` or `report.chart` resolves its target at the first and last report time before any interior sample: a bound failure returns "report dependency unavailable at the {start|stop} bound (M min): ...", and a failure inside the range after both bounds passed returns "report dependency unavailable inside the interval at M min: ..."; both keep the cause text and no partial report is returned. The object inventory report resolves no states. With `kind=object` use `report.generate` for TXT or CSV. `report.chart` rejects this kind before writing.
 
 **SPK spacecraft states.** Like `satellite.state`, `object.subpoint`, access and reports, `object.state` refuses SPK satellites and their sensors in every frame ("SPK mission state unavailable until coordinate-scale-aware source provenance is implemented"; "SPK sensor state …" for sensors). `origin` accepts only `geocentric`; `ssb` and `heliocentric` return `invalid_params` for every object. Raw kernel states come from `kernel.state`: parameters `target`, `center` (default 0) and `et` (TDB seconds); the reply has `x,y,z,vx,vy,vz` (TDB-rate velocity, `velocityTimeScale: TDB`), `coordinateConvention: unverified` and the kernels used.
 
 **Kernel loading and verification.** `kernel.load` takes `path`, an optional `sha256` (64 hexadecimal digits) and an optional `expectedKind` (`spk` or `non-spk`). SPK and LSK require `sha256` and are verified against the same open file at load: without it the reply is "SPK requires an explicit SHA-256" / "LSK requires an explicit SHA-256", on a mismatch an integrity error, and the loaded kernels are unchanged. Text PCK, FK and meta-kernels take `sha256` optionally and must match when it is given; binary PCK and CK take none. `expectedKind: non-spk` refuses SPK content with the same "SPK requires an explicit SHA-256", which the GUI uses to point to the manual SPK fields; `expectedKind: spk` refuses non-SPK content. A meta-kernel is parsed, and the kernels it lists are not loaded. Every SPK the engine holds is verified; state queries, host provenance and segment listings refuse an SPK without a verified identity with "loaded SPK has no verified SHA-256" instead of reporting a source without one.
 
+**Kernel set identity.** `kernel.list` accepts an optional boolean `summary`. When true, only kind, load origin, content digest and bytes appear per source. `priorityOrder` is `low-to-high`. `loadedKernelSetSha256` identifies the ordered sequence of kind, origin and content hash used by the engine's scene revision. The digest excludes paths. The default detailed response retains segment and local path information in the engine. `kernel.state` optionally accepts `expectedKernelSetSha256` as 64 hexadecimal digits. A mismatch fails with `stale_analysis` before SPK evaluation. Pinned success includes the matching digest and omits source paths. MCP filters local path fields for both commands in all modes.
+
+**Input SPK axes.** Each SPK in detailed `kernel.list`, `kernel.state` → `kernels` and `kernel.trajectory` → `samples[].sources` reports `frame1Axes` (`icrf` or `j2000`). The field describes how input frame code 1 is interpreted, independently of the output ICRF axes, TDB time rate and `coordinateConvention`. See [coordinate systems](coordinate-systems.md#j2000-and-icrf-frame-bias).
+
 **SPK trajectory (`kernel.trajectory`).** Parameters are `target`, an optional `center` (default 0), `startEt`, `stopEt` and `stepSeconds` (TDB seconds, at most 10000 samples). Every entry in `samples` carries `covered`: when `true` it has `x`, `y`, `z`, `vx`, `vy`, `vz` and `sources`; when `false` it has only `et`, meaning no SPK route exists at that time. When coverage has a hole between two covered samples (probed once between consecutive segment boundaries, at most 10000 probes), one `covered: false` entry is inserted inside it, and consumers must not join states across it; a continuous hand-off between kernels is not a hole. `gaps` counts the uncovered entries and `count` all entries. When every sample is uncovered the reply is "every sample from startEt to stopEt is outside the SPK state coverage". The DEBUG trace `engine::kernel_trajectory` records the NAIF ids, the time range, entries, gaps, probes and the outcome class, never paths.
 
-**Central body and project-file version.** `body.set` (`body` or `centralBody`) and the `centralBody` of `scenario.set` accept any of the 32 typed bodies (catalogue ids, ignoring case and surrounding whitespace, such as `mars`, `titan`, `charon`); other names return `invalid_params` and leave the scenario unchanged. The display central body never changes `body`/`parentBody` in state replies. Project files are schema 13: schema 13 loads directly, and schemas 12 and 11 are migrated on load (a schema 11 central body must be earth, sun or moon, otherwise the file is corrupt; neither may contain an OEM orbit source), without modifying the file; saving always writes schema 13, which older versions of the program cannot open. Other versions are refused.
+**Analysis period.** `scenario.set` accepts the reference epoch and bounds in one operation. Choose a single pair below. A positive `duration` in TAI minutes can replace the corresponding stop. Explicit periods must be strictly increasing. Combining a stop and duration, mixing representations or duplicating duration or epoch aliases fails.
 
-**OEM ephemeris import (`object.import.oem`, `oem.reverify`).** `object.import.oem` takes `path` (required), `name` (optional; defaults to the OEM OBJECT_NAME, with `-2`, `-3`, ... appended when it is taken) and `sha256` (optional; when given, the file content must match it). The file is read-only, at most 8 MiB, UTF-8 text, and must be computable under the "CCSDS OEM evaluation" rules of the coordinate-systems document; otherwise the result is `invalid_params` and the scenario is unchanged. On success one satellite is added to the current scenario and the scenario time span is not changed; the project file records only the canonical path, SHA-256, useable coverage (TAI) and segment count, never the file content. The reply has `object`, `path`, `sha256`, `integrity` (`content-matched`), `sourceKind`, `center`, `timeSystem`, `frame` (`ICRF`), `segments` (method, degree, points, source frame, data lines), `coverage` (`startTai`/`stopTai` and `startUtc`/`stopUtc`) and `warnings`. Opening a project reads each OEM file once and checks its SHA-256; when a file is missing or changed, that satellite's states, reports and access return an `OEM file unavailable` error and no other orbit model is used. `oem.reverify` reads the files again and reports `sources[].status` per satellite (`verified`, or `unavailable` with a reason). An OEM satellite has states only inside its useable coverage: states outside it, and report or access requests whose interval leaves it, return an `outside OEM coverage` error that names the window in UTC; a time inside the coverage but between two segments returns a `no OEM data between segments` error that names both ends of the gap and the whole coverage in UTC. OEM satellites have no orbit period: the 2D ground track and the 3D orbit path show their whole useable coverage within the scenario span (evenly sampled, at least 10 s apart, at most 2,001 points, fixed while time animates), break wherever there is no data and draw nothing outside the coverage, with a note when a track has gaps or lies outside the scenario span; and sensors on OEM satellites are not supported yet. In `object.info`, `orbitType` is `oem` and the `oem` field gives only the file name, SHA-256, segment count and coverage.
+| Start | Stop | Input |
+|---|---|---|
+| `startUtc` | `stopUtc` | UTC text such as `2026-12-18T15:53:00Z`, up to nine fractional digits. Positive leaps require a matching table entry |
+| `startTai` | `stopTai` | Exact `{seconds, nanoseconds}` object with continuous TAI seconds since 2000-01-01T00:00:00Z and nonnegative nanosecond remainder |
+| `startMinutes` | `stopMinutes` | Signed TAI minutes from the resulting epoch, rounded to nanoseconds at the numeric interface |
+
+Both the edit reply and `scenario.info` expose all three representations. UTC values are null when unavailable. TAI bounds are authoritative. If an explicit endpoint changes when converted to floating-point minutes and back, choose an epoch closer to the period. Errors preserve the scenario, cursor and history. An explicit edit seeks to the start. Undo and redo seek to the restored start when bounds change. Epoch-only edits preserve the absolute bounds and reset the cursor to zero. A duration alone still uses the current start and permits zero.
+
+Playback marks belong to the session. “Use marks for analysis” prefills the editor. Only Save invokes `scenario.set`. Saved track definitions survive. Recompute and refresh digests after checking ephemeris and Earth orientation coverage. Period edits cannot extend source data.
+
+**Central body and project-file version.** `body.set` (`body` or `centralBody`) and the `centralBody` of `scenario.set` accept any of the 32 typed bodies (catalogue ids, ignoring case and surrounding whitespace, such as `mars`, `titan`, `charon`); other names return `invalid_params` and leave the scenario unchanged. The display central body never changes `body`/`parentBody` in state replies. This build reads and writes only schema 14. It rejects earlier and later schemas without modifying the original or replacing the active project. Keep older files and open copies with a matching build. There is no automatic upgrade.
+
+**Object identity in schema 14.** `object.list` and `object.info` return `objectId` for every object, `parentId` for sensors and `boresight.targetId` for tracking. Commands still accept names. `object.remove` returns `removedIds` in the same order as `removed`. `object.delete` returns `deletedId` for the requested object. Visibility is session-local and follows the ID through undo and redo.
+
+Each native object stores a positive 32-bit unsigned ID. Only IDs encode links on disk. `lastObjectId` records the highest allocated value, including deleted and undone objects. Zero means no allocation so far. Exhaustion blocks new objects. Opening a different project or an earlier copy changes the identity scope. Refresh the list after replacing the scene. Never treat IDs as globally unique.
+
+**OEM ephemeris import (`object.import.oem`, `oem.reverify`)**
+
+- Supply a local `path` and optionally a `name` and expected `sha256`. The default name comes from OBJECT_NAME with a numeric suffix on collision. The importer reads regular UTF-8 files up to 8 MiB, hashes the original bytes and detects KVN or the unqualified XML subset by content. OEM 2.0 and 3.0 are supported. There are no downloads. Failure leaves the scenario intact. Success adds a satellite without changing scenario bounds.
+- A segment with neither interpolation field supports only exact samples by default. An explicit `"missingInterpolation":{"method":"HERMITE","degree":3}` applies only to such segments. Partial declarations, unused selections and invalid degrees fail. See [OEM evaluation](coordinate-systems.md#ccsds-oem-evaluation) for other methods. The desktop file picker supplies no fallback.
+- Replies include `object`, `path`, `sha256`, `integrity`, `sourceKind`, `center`, `timeSystem`, `frame`, `encoding`, `oemVersion`, `missingInterpolation`, `coverage`, `segments` and `warnings`. Each segment lists the input frame, state count, full and usable TAI bounds, method, degree, point count and `methodSource` (`file`, `user` or `samplesOnly`). Samples-only degree is null. Overall coverage may contain gaps.
+- `object.info` returns `orbitType=oem` and source details without the directory. In `object.state`, `stateContext.sources[]` separates original `contentSha256` from policy-sensitive `inputSha256`. The `oemSample` evidence identifies the actual zero-based segment and first row, window size, model and user selection. Exact nodes have window size 1. Floating-point minute offsets may miss distant nanosecond epochs. Set `scenario.set` field `epoch` to exact TAI seconds and nanoseconds and query `minutes=0` in that case.
+- Schema 14 references the canonical path, digest, coverage, segment count and optional policy. Each scenario allows 16 distinct identities. Open, undo, redo and `oem.reverify` recheck them. The latter reports `sources[].status` per satellite (`verified` or `unavailable` with a reason). Reverify after external changes. Missing sources do not fall back to another model. Project saves and report, chart and scene PNG exports refuse to replace referenced OEM inputs or matching copies.
+- Continuous access, orbit reports, charts and tracks require a model and an unbroken domain over the requested interval. The check includes a sensor's tracking target. Errors distinguish `outside OEM coverage` from `no OEM data between segments`. A center-mounted sensor on an OEM spacecraft has its own `objectId`. The mount supplies `positionSourceId`, position, velocity, owner and interpolation evidence. `object.state` and orbit reports query location independently of pointing. Continuous operations check the mount's usable segments. Access also checks the tracked object. A grid of valid nodes cannot bridge an unsupported interval.
 
 **GM binding status.** `gmBindings[].status` in `scenario.info` is `content matched; user-supplied source; revalidated before use`, `unverified: <reason>`, or, inside the GUI app while background verification has not finished, `pending background PCK verification`. A control channel started by the GUI app shares the GUI's background verification: until it completes, state, access and report requests for element satellites return the same pending error; TLE satellites are unaffected. The headless CLI and MCP verify synchronously on every request.
 
@@ -285,6 +388,16 @@ last successful commit. After reconnecting, use `scenario.info` or `project.insp
 idempotent; write methods such as `object.create`, `scenario.save` and `report.export` are not, so retries must follow
 the timeout `state` to avoid duplicate creation or overwriting.
 
+### Current local analysis behavior (0.1.116)
+
+These rules apply to direct calls to `propagate.track`, `access.compute`, `timeline.compute`, `report.preview`, `report.generate` and `report.chart`. They take precedence over the concurrency targets above.
+
+- The native panels, control server and [MCP tasks](mcp.md#background-analysis-tasks) share one background slot when using the same engine. There is no queue. A second request receives `analysis_busy`. A connection processes requests in order. Another authenticated connection can query state or edit the scene.
+- The job captures the scenario, kernels, EOP and validated inputs at submission. It runs the original command and stages files outside the lock. Publication requires the same session and revision. Changes yield `stale_analysis`. Validation and computation errors retain `command_failed`. Worker faults yield `analysis_worker`.
+- Keep the request stream open until the reply. The worker checks a 60 s budget before every state or host provenance evaluation and probes the connection every 256 calls. It checks both before publication. Observed EOF (including a peer write shutdown) or a connection fault inhibits publication and produces `analysis_cancelled` on the server. Exceeding the budget produces `timeout`. A single evaluation, disk operation or encoding pass can run beyond the budget until the next check. Unread pipelined bytes can delay detection of EOF. A disconnected client may never receive the error reply.
+- CSV, TXT, SVG and PNG exports use a temporary file in the destination directory. Publication compares destination existence, file type, length and timestamps with submission. Changes prevent publication. New destinations require hard link support. Existing writable regular files are replaced by rename. External replacements with identical metadata or races after the final check may escape detection. Replacement changes file identity and may change permissions or hard link relationships. Unpublished files are cleaned up on drop where possible. Disconnecting cannot roll back a published file. Inspect the destination before retrying.
+- A connection's `id` correlates replies only. Reconnecting neither replays results nor retries a request. Ordinary CLI and MCP calls remain synchronous. Persistent jobs, cross-process recovery and remote services remain future work.
+
 ## Examples
 
 The examples use `<token>` for the value read from the token file; every actual request is one JSON line with no
@@ -314,17 +427,13 @@ Response:
 {"id": 2, "result": {"object": {"path": "Scenario/Sat1", "type": "satellite", "id": "6f1c2a90-3f5a-4a3f-9a0e-1b2c3d4e5f60", "props": {"propagator": "SGP4", "epoch": "2026-07-19T12:00:00.000Z", "tleChecksum": "valid"}}}}
 ```
 
-**3. Compute access.** Request:
+**3. Compute access in the built-in demo.** With `scenario.demo` loaded, search five minutes inside the historical scenario.
 
 ```json
-{"id": 3, "token": "<token>", "method": "access.compute", "params": {"from": "Scenario/Facility1", "to": "Scenario/Sat1", "constraints": {"minElevationDeg": 10, "maxRangeKm": 2500}, "start": "2026-11-08T00:00:00Z", "stop": "2026-11-09T00:00:00Z", "sampling": {"stepSec": 30, "eventToleranceMs": 1}}}
+{"id":3,"token":"<token>","method":"access.compute","params":{"from":"Goldstone","to":"ISS (ZARYA)","constraints":[{"type":"minElevation","minElevationDeg":10}],"startMinutes":1950,"stopMinutes":1955,"stepSeconds":300,"toleranceSeconds":0.05,"searchMode":"adaptive"}}
 ```
 
-Response:
-
-```json
-{"id": 3, "result": {"access": {"id": "acc-0001", "intervalCount": 5, "totalDurationSec": 1873.42, "intervals": [{"start": "2026-11-08T01:12:03.219Z", "stop": "2026-11-08T01:18:41.007Z"}, {"start": "2026-11-08T02:48:55.640Z", "stop": "2026-11-08T02:56:12.888Z"}]}, "metadata": {"frame": "ICRF", "constraintSet": "elevation+range", "eopVersion": "2026-10", "solver": "adaptive+brent"}}}
-```
+For this TLE with zero EOP, `access-v2` reports one window. Check `windows[0].startMinutes` and `windows[0].endMinutes`. Both event edges reference constraint 0. The fixed mode has no interior grid sample and returns zero windows.
 
 **4. Screenshot.** Request:
 
@@ -509,6 +618,17 @@ all three channels, and tests cover all three with the same cases.
 ## Revision history
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-22 | minor | Document native managed kernel selection, source order and query checks. |
+| 2026-12-22 | minor | Describe directed concurrent access, repeated filter tracks and query identity. |
+| 2026-12-22 | minor | Describe cancellable native analysis tasks and the shared track worker. |
+| 2026-12-22 | minor | Document interval Cartesian states and legacy track behavior. |
+| 2026-12-22 | minor | Align scenario commands, period bounds, cursor and playback marks. |
+| 2026-12-22 | minor | Document range-rate constraints, track filters, sign and search limitations. |
+| 2026-12-22 | minor | Distinguish inertial and Earth-fixed velocity constraints at nadir |
+| 2026-12-22 | minor | Identify sensor axes and rectangular aperture semantics |
+| 2026-12-22 | minor | Cover OEM sensor mounts, trajectory provenance and MCP permissions |
+| 2026-12-22 | minor | Describe adaptive elevation turns and the three-point minimum per AER pass |
+| 2026-12-21 | major | Document schema 14, object IDs, link fields, version rejection, SPK input axes, state identity, supplied windows and access events, OEM source identity and interpolation choices, local analysis concurrency, file publication, timeline views, ground AER and orbit sampling |
 | 2026-11-08 | minor | Added read-only knowledge.* (status/list/search/get), mathlib.* (lookup/cite) and skills.* (list/get/validate) methods and examples; capabilities gains three groups; apiVersion stays 2 (purely additive, v1/v2 compatible) |
 | 2026-11-08 | minor | Added standards.* (import/list/search/get/provenance) and ai.* (status/consent/ask/cancel) methods, 4 error codes and examples; apiVersion raised to 2 with v1 compatibility explained; security gains AI/library rules |
 | 2026-11-08 | major | Initial version: control-channel transport, token authentication, message format, error codes, V0.1.0 method table, examples, version negotiation, security and relationship to MCP/CLI |

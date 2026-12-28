@@ -423,13 +423,19 @@ fn place_labels(frame: &mut PreparedFrame, width: u32, height: u32, selected: Op
     for anchor in frame.anchors.iter().filter(|a| a.label_visible) {
         scene.labels.push(crate::Label { x: anchor.x + anchor.radius.min(15.0) + 6.0, y: anchor.y, text: anchor.label.clone(), color: anchor.color });
     }
-    crate::layout_labels(&mut scene, width, height, selected);
-    for anchor in &mut frame.anchors {
-        if let Some(label) = scene.labels.iter().find(|label| label.text == anchor.label) {
-            anchor.label_x = label.x;
-            anchor.label_y = label.y;
-        }
+    let placed = crate::layout_label_groups(&mut scene, width, height, selected, None);
+    // Visible anchors and labels have identical construction order. Text
+    // is not an identity, e.g. a user facility can share a body's name.
+    for (anchor, label) in frame.anchors.iter_mut().filter(|a| a.label_visible).zip(&scene.labels) {
+        anchor.label_x = label.x;
+        anchor.label_y = label.y;
     }
+    stkcraft_trace::function_result("render::universe::place_labels", || {
+        stkcraft_trace::json!({
+            "input":{"width_px":width,"height_px":height,"anchors":frame.anchors.len(),"visible":scene.labels.len(),"selected":selected.is_some()},
+            "output":{"placed":placed},"error":placed<scene.labels.len()
+        })
+    });
 }
 fn sky(view: &CameraView) -> DrawBatch {
     let mut vertices = Vec::new();
@@ -747,7 +753,7 @@ fn galaxy(frame: &mut PreparedFrame, view: &CameraView, world: &WorldSnapshot) {
     }
 }
 
-fn intersect(body: &WorldBody, eye: Vec3, ray: Vec3) -> Option<f64> {
+pub(super) fn intersect(body: &WorldBody, eye: Vec3, ray: Vec3) -> Option<f64> {
     let rotation = body.body_to_icrf.unwrap_or(stkcraft_math::Mat3::IDENTITY).transpose();
     let eye = rotation.mul_vec(eye - body.position);
     let direction = rotation.mul_vec(ray);
@@ -769,6 +775,67 @@ mod tests {
     use super::*;
     use crate::SceneOptions;
     use stkcraft_scenario::Scenario;
+    #[test]
+    fn timeline_label_assignment_preserves_identity_with_equal_display_names() {
+        let mut frame = PreparedFrame {
+            batches: vec![],
+            anchors: vec![],
+            reference_labels: vec![],
+            notes: vec![],
+            notices: vec![],
+            camera: None,
+            bodies: vec![],
+        };
+        let anchors =
+            [("earth", "Earth", 100., true), ("hidden", "Earth", 180., false), ("site", "Site", 210., true), ("station", "Earth", 380., true)];
+        for (id, label, x, label_visible) in anchors {
+            frame.anchors.push(Anchor {
+                id: id.into(),
+                label: label.into(),
+                x,
+                y: 50.,
+                color: [1, 2, 3],
+                radius: 2.,
+                kind: AnchorKind::Facility,
+                depth: 1.,
+                label_visible,
+                label_x: 0.,
+                label_y: 0.,
+            });
+        }
+        #[derive(Default)]
+        struct Trace(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+        impl stkcraft_trace::Sink for Trace {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _: &'static str, fields: stkcraft_trace::Value) {
+                self.0.lock().unwrap().push(fields);
+            }
+        }
+        let sink = std::sync::Arc::new(Trace::default());
+        let _guard = stkcraft_trace::install(sink.clone());
+        place_labels(&mut frame, 500, 20, Some("Site"));
+        assert!(frame.anchors.iter().filter(|a| a.label_visible).all(|a| a.label_x < 0.));
+        place_labels(&mut frame, 500, 200, Some("Site"));
+        let trace = sink.0.lock().unwrap();
+        for (placed, failed) in [(0, true), (3, false)] {
+            assert!(
+                trace.iter().any(|r| r["function"] == "render::universe::place_labels" && r["output"]["placed"] == placed && r["error"] == failed)
+            );
+        }
+        assert!(!format!("{trace:?}").contains("Site"));
+        assert_ne!(frame.anchors[0].label_x, frame.anchors[3].label_x);
+        for (anchor, (id, _, x, shown)) in frame.anchors.iter().zip(anchors) {
+            assert_eq!((anchor.id.as_str(), anchor.x, anchor.y, anchor.label_visible), (id, x, 50., shown));
+            if shown {
+                assert!((anchor.label_x - x).abs() < 40.);
+            } else {
+                assert_eq!(anchor.label_x, 0.);
+            }
+        }
+    }
+
     #[test]
     fn missing_sun_is_not_replaced_with_a_fabricated_light_source() {
         let mut world = crate::universe::scenario_snapshot(&Scenario::sample(), 0.0, &SceneOptions::new()).unwrap();
@@ -1163,6 +1230,7 @@ mod tests {
         let objects = |object: &str, frame, minutes| {
             if object == name {
                 Ok(stkcraft_scenario::ObjectState {
+                    identity: scenario.state_identity(object, minutes)?,
                     position: shift + offset,
                     velocity: Vec3::ZERO,
                     frame,
@@ -1198,6 +1266,7 @@ mod tests {
             path: "C:/data/sat.oem".into(),
             sha256: "ab".repeat(32),
             source_kind: stkcraft_scenario::OemSource::SOURCE_KIND.into(),
+            missing_interpolation: None,
             coverage_start_tai: at(0.0),
             coverage_stop_tai: at(60.0),
             segments: 2,
@@ -1212,7 +1281,16 @@ mod tests {
                     return Err(stkcraft_scenario::ScenarioError::InvalidValue("outside OEM coverage".into()));
                 }
                 // The host moves (see `hosts`); the satellite state includes the host's motion.
+                let mut identity = scenario.state_identity(object, minutes)?;
+                identity.oem_sample = Some(stkcraft_scenario::OemSample {
+                    segment_index: usize::from(minutes >= 30.0),
+                    window_start: 0,
+                    window_size: 2,
+                    user_selected: false,
+                    model: Some(stkcraft_scenario::OemPolicy { method: stkcraft_scenario::OemMethod::Linear, degree: 1 }),
+                });
                 Ok(stkcraft_scenario::ObjectState {
+                    identity,
                     position: shift + Vec3::new(7000.0, minutes, minutes),
                     velocity: Vec3::ZERO,
                     frame,
@@ -1241,6 +1319,7 @@ mod tests {
             path: "C:/data/sat.oem".into(),
             sha256: "ab".repeat(32),
             source_kind: stkcraft_scenario::OemSource::SOURCE_KIND.into(),
+            missing_interpolation: None,
             coverage_start_tai: stkcraft_time::EpochParts { seconds: 0, nanoseconds: 0 },
             coverage_stop_tai: stkcraft_time::EpochParts { seconds: 3600, nanoseconds: 0 },
             segments: 1,
@@ -1249,7 +1328,13 @@ mod tests {
         let offset = Vec3::new(7000.0, 50.0, -10.0);
         let objects = |object: &str, frame, minutes| {
             if object == name {
-                Ok(stkcraft_scenario::ObjectState { position: offset, velocity: Vec3::ZERO, frame, parent_body: stkcraft_ephem::BodyId::Earth })
+                Ok(stkcraft_scenario::ObjectState {
+                    identity: scenario.state_identity(object, minutes)?,
+                    position: offset,
+                    velocity: Vec3::ZERO,
+                    frame,
+                    parent_body: stkcraft_ephem::BodyId::Earth,
+                })
             } else {
                 scenario.object_state(object, frame, minutes)
             }

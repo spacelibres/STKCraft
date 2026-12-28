@@ -120,6 +120,97 @@ pub fn validate_params(namespace: &str, spec: Option<ParamSpec>, params: &Value)
 #[serde(deny_unknown_fields)]
 pub struct NoParams {}
 
+/// Create or replace one project timeline, with no cached results.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineSet {
+    /// Named view with one to eight ordered access tracks, display state and relative viewport.
+    #[schemars(with = "stkcraft_scenario::timeline::TimelineView", required)]
+    view: Option<IgnoredAny>,
+}
+
+/// Select an existing view by its exact name.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineName {
+    /// Exact name of the project timeline view.
+    #[schemars(with = "String", required)]
+    name: Option<IgnoredAny>,
+}
+
+/// Recompute the view and distinct simultaneous objects when requested. Use intervalReport.sources[].totalNs and intervalReport.timing for exact TAI totals and the formula reference.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TimelineCompute {
+    /// Exact name of the project timeline view.
+    #[schemars(with = "String", required)]
+    name: Option<IgnoredAny>,
+    /// Common fromId or common toId on all tracks. Requires minimumObjects.
+    #[serde(default)]
+    #[schemars(with = "u32", range(min = 1))]
+    anchor_id: Option<IgnoredAny>,
+    /// Require at least this many distinct opposite endpoints, including hidden pins. Requires anchorId.
+    #[serde(default)]
+    #[schemars(with = "u32", range(min = 1, max = 8))]
+    minimum_objects: Option<IgnoredAny>,
+    /// Return intervalReport.transitions with directed sources, simultaneous changes and exact TAI offsets. Defaults to false.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    include_transitions: Option<IgnoredAny>,
+    /// Return intervalReport.intervalExtrema with span, internal gaps and first shortest and longest rows for complete lists. Requires includeTransitions true. Defaults to false.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    include_interval_extrema: Option<IgnoredAny>,
+    /// Return intervalReport.gapExtrema for positive internal gaps between adjacent rows of each complete list. Requires includeTransitions true. Defaults to false.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    include_gap_extrema: Option<IgnoredAny>,
+    /// Inclusive minimum elapsed TAI ns as a canonical unsigned decimal string. Returns intervalReport.durationSelection with original one-based row numbers. Full lanes remain unchanged.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 1, max = 39), regex(pattern = r"^(0|[1-9][0-9]{0,38})$"))]
+    minimum_duration_ns: Option<IgnoredAny>,
+    /// Inclusive maximum elapsed TAI ns as a canonical unsigned decimal string. May be used alone or with minimumDurationNs.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 1, max = 39), regex(pattern = r"^(0|[1-9][0-9]{0,38})$"))]
+    maximum_duration_ns: Option<IgnoredAny>,
+    /// Keep the first N matches on each lane after duration filtering. Exclusive with lastIntervals. See intervalReport.ordinalSelection for original one-based numbers.
+    #[serde(default)]
+    #[schemars(with = "u32", range(min = 1, max = 20001))]
+    first_intervals: Option<IgnoredAny>,
+    /// Keep the last N matches in chronological order on each lane after duration filtering. Exclusive with firstIntervals. Full coverage remains unchanged.
+    #[serde(default)]
+    #[schemars(with = "u32", range(min = 1, max = 20001))]
+    last_intervals: Option<IgnoredAny>,
+    /// Preserve gaps at least this long and join shorter ones after duration and count selection. Canonical unsigned decimal TAI ns. Exclusive with keepGapsAtMostNs. See intervalReport.gapGrouping.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 1, max = 39), regex(pattern = r"^(0|[1-9][0-9]{0,38})$"))]
+    keep_gaps_at_least_ns: Option<IgnoredAny>,
+    /// Preserve gaps at most this long and join longer ones. Canonical unsigned decimal TAI ns. Exclusive with keepGapsAtLeastNs. Equality and missing original rows always separate groups. Bridged time never changes coverage.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 1, max = 39), regex(pattern = r"^(0|[1-9][0-9]{0,38})$"))]
+    keep_gaps_at_most_ns: Option<IgnoredAny>,
+    /// One-based left operand in intervalReport.sources. Requires rightSource, expectedSourceSetSha256 and includeTransitions true. Returns intervalReport.difference over complete source windows.
+    #[serde(default)]
+    #[schemars(with = "u32", range(min = 1, max = 8))]
+    left_source: Option<IgnoredAny>,
+    /// Different one-based right operand from the same canonical source list. The response includes left minus right, right minus left and XOR.
+    #[serde(default)]
+    #[schemars(with = "u32", range(min = 1, max = 8))]
+    right_source: Option<IgnoredAny>,
+    /// One-based complete source in intervalReport.sources. Requires timeOffsetNs, expectedSourceSetSha256 and includeTransitions true. Returns intervalReport.fixedTimeOffset for scheduling only.
+    #[serde(default)]
+    #[schemars(with = "u32", range(min = 1, max = 8))]
+    offset_source: Option<IgnoredAny>,
+    /// Fixed offset in canonical signed i128 decimal TAI nanoseconds. Positive is later. Clip to the original domain and retain every original row, including exclusions.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 1, max = 40), regex(pattern = r"^(0|-?[1-9][0-9]{0,38})$"))]
+    time_offset_ns: Option<IgnoredAny>,
+    /// Pin intervalReport.sourceSetSha256 from a prior complete solve. A stale source set invalidates comparison and scheduling.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 64, max = 64), regex(pattern = r"^[0-9a-f]{64}$"))]
+    expected_source_set_sha256: Option<IgnoredAny>,
+}
+
 /// Create a new, empty scenario.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -182,7 +273,8 @@ pub struct SatelliteCreate {
     #[serde(default)]
     #[schemars(with = "u8")]
     gravity_degree: Option<IgnoredAny>,
-    /// HPOP atmospheric drag; default false.
+    /// Legacy exponential drag with corotating air and zero EOP, off by default.
+    /// SpaceEnv requires a separate, authorized host call.
     #[serde(default)]
     #[schemars(with = "bool")]
     drag: Option<IgnoredAny>,
@@ -281,7 +373,14 @@ pub struct FacilityCreate {
     parent_body: Option<IgnoredAny>,
 }
 
-/// Compute access windows between two objects.
+#[derive(JsonSchema)]
+#[schemars(rename_all = "lowercase")]
+enum AccessSearchMode {
+    Adaptive,
+    Fixed,
+}
+
+/// Compute access windows between two objects. Inspect stateContext.access.geometry and timing for evaluated formulas. Event radii in TAI ns apply only to detected crossings within their brackets. Search completeness is unverified.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AccessCompute {
@@ -291,7 +390,7 @@ pub struct AccessCompute {
     /// Target object name.
     #[schemars(with = "String")]
     to: Option<IgnoredAny>,
-    /// Interval start, minutes after the scenario epoch; default 0.
+    /// Interval start in signed minutes from the scenario epoch. Defaults to scenario start.
     #[serde(default)]
     #[schemars(with = "f64")]
     start_minutes: Option<IgnoredAny>,
@@ -307,8 +406,14 @@ pub struct AccessCompute {
     #[serde(default)]
     #[schemars(with = "f64")]
     tolerance_seconds: Option<IgnoredAny>,
-    /// Constraints: "los" or "tracking", or objects with type minElevation, range, los, cone, rect
-    /// or tracking and their limits.
+    /// Event search: adaptive (default) or fixed grid. Both refine observed transitions to toleranceSeconds.
+    #[serde(default)]
+    #[schemars(with = "AccessSearchMode")]
+    search_mode: Option<IgnoredAny>,
+    /// Both endpoints enforce site masks and sensor fields of view. Additional constraints accept
+    /// "los", "tracking" or objects of type minElevation, range, rangeRate, los, cone, rect or tracking.
+    /// rangeRate accepts minKmS and/or maxKmS, inclusive. Positive km/s means receding.
+    /// Elevation and pointing limits apply at the source. At most 64 additional constraints.
     #[serde(default)]
     #[schemars(with = "Vec<Value>")]
     constraints: Option<IgnoredAny>,
@@ -330,63 +435,105 @@ pub struct AccessCompute {
     tolerance: Option<IgnoredAny>,
 }
 
-/// Generate an orbit, access or object report as text or CSV, optionally written to a file.
+// Keep preview and export inputs identical except for the export destination.
+// Flattening a common struct would weaken serde's unknown-field checks.
+macro_rules! report_parameters {
+    ($name:ident $(, $path:ident)?) => {
+        /// Orbit, Earth-fixed LLA, access, AER or object report in text or CSV.
+        #[derive(Deserialize, JsonSchema)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        pub struct $name {
+            /// Report kind: orbit, lla (WGS84 rates and velocity heading), access, aer or object.
+            #[schemars(with = "String")]
+            kind: Option<IgnoredAny>,
+            /// Object the report is about.
+            #[serde(default)]
+            #[schemars(with = "String")]
+            target: Option<IgnoredAny>,
+            /// Report start in signed minutes from the scenario epoch. Defaults to scenario start.
+            #[serde(default)]
+            #[schemars(with = "f64")]
+            from_minutes: Option<IgnoredAny>,
+            /// Report stop, minutes after the scenario epoch; default the scenario stop.
+            #[serde(default)]
+            #[schemars(with = "f64")]
+            to_minutes: Option<IgnoredAny>,
+            /// Output format: txt (default) or csv.
+            #[serde(default)]
+            #[schemars(with = "String")]
+            format: Option<IgnoredAny>,
+            /// AER only. geometry (default), rates (deg/s, deg/s, km/s, positive receding), or summary
+            /// (per-window extrema with TAI minutes and time means, deg and km). For summary, sampleSeconds caps the integration panel width.
+            #[serde(default)]
+            #[schemars(with = "String")]
+            series: Option<IgnoredAny>,
+            /// Ordered access windows ({startMinutes, endMinutes}) within the requested TAI minute range. Without expectedContextSha256 omit solve inputs.
+            /// Up to 10000 positive, ordered, non-overlapping windows. An empty array yields a zero-row report.
+            #[serde(default)]
+            #[schemars(with = "Vec<Value>")]
+            windows: Option<IgnoredAny>,
+            /// Access source object (recomputed access or aer).
+            #[serde(default)]
+            #[schemars(with = "String")]
+            from: Option<IgnoredAny>,
+            /// Access target object (recomputed access or aer).
+            #[serde(default)]
+            #[schemars(with = "String")]
+            to: Option<IgnoredAny>,
+            /// Orbit, LLA or AER sample interval in seconds (at least 1 ns). Orbit defaults to ten equal intervals. LLA and AER default to 60 s. Include the exact end.
+            #[serde(default)]
+            #[schemars(with = "f64")]
+            sample_seconds: Option<IgnoredAny>,
+            /// Require the LLA context SHA-256 or the recomputed access context SHA-256 for access or AER. For access, supplied windows must also match every recomputed endpoint.
+            #[serde(default)]
+            #[schemars(with = "String")]
+            expected_context_sha256: Option<IgnoredAny>,
+            /// Access search step, seconds. Independent of AER report cadence.
+            #[serde(default)]
+            #[schemars(with = "f64")]
+            step_seconds: Option<IgnoredAny>,
+            /// Access event time tolerance, seconds.
+            #[serde(default)]
+            #[schemars(with = "f64")]
+            tolerance_seconds: Option<IgnoredAny>,
+            /// Recomputed access only (access without windows, checked windows or aer): adaptive (default) or fixed grid.
+            #[serde(default)]
+            #[schemars(with = "AccessSearchMode")]
+            search_mode: Option<IgnoredAny>,
+            /// Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).
+            #[serde(default)]
+            #[schemars(with = "Vec<Value>")]
+            constraints: Option<IgnoredAny>,
+            $(
+                /// Export destination.
+                #[serde(default)]
+                #[schemars(with = "String")]
+                $path: Option<IgnoredAny>,
+            )?
+        }
+    };
+}
+report_parameters!(ReportPreview);
+report_parameters!(ReportGenerate, path);
+
+/// Inspect loaded sources. The full inventory includes local file paths.
 #[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ReportGenerate {
-    /// Report kind: orbit, access or object.
-    #[schemars(with = "String")]
-    kind: Option<IgnoredAny>,
-    /// Object the report is about.
+#[serde(deny_unknown_fields)]
+pub struct KernelList {
+    /// Set true for path-free source identities and the ordered set digest, without segment arrays.
     #[serde(default)]
-    #[schemars(with = "String")]
-    target: Option<IgnoredAny>,
-    /// Report start, minutes after the scenario epoch; default 0.
-    #[serde(default)]
-    #[schemars(with = "f64")]
-    from_minutes: Option<IgnoredAny>,
-    /// Report stop, minutes after the scenario epoch; default the scenario stop.
-    #[serde(default)]
-    #[schemars(with = "f64")]
-    to_minutes: Option<IgnoredAny>,
-    /// Output format: txt (default) or csv.
-    #[serde(default)]
-    #[schemars(with = "String")]
-    format: Option<IgnoredAny>,
-    /// Precomputed access windows ({startMinutes, endMinutes}); when given, access is not recomputed.
-    #[serde(default)]
-    #[schemars(with = "Vec<Value>")]
-    windows: Option<IgnoredAny>,
-    /// Access source object (kind access without windows).
-    #[serde(default)]
-    #[schemars(with = "String")]
-    from: Option<IgnoredAny>,
-    /// Access target object (kind access without windows).
-    #[serde(default)]
-    #[schemars(with = "String")]
-    to: Option<IgnoredAny>,
-    /// Access sampling step, seconds.
-    #[serde(default)]
-    #[schemars(with = "f64")]
-    step_seconds: Option<IgnoredAny>,
-    /// Access event time tolerance, seconds.
-    #[serde(default)]
-    #[schemars(with = "f64")]
-    tolerance_seconds: Option<IgnoredAny>,
-    /// Access constraints, as for access.compute.
-    #[serde(default)]
-    #[schemars(with = "Vec<Value>")]
-    constraints: Option<IgnoredAny>,
-    /// File to write; when given, the report is written there.
-    #[serde(default)]
-    #[schemars(with = "String")]
-    path: Option<IgnoredAny>,
+    #[schemars(with = "bool")]
+    summary: Option<IgnoredAny>,
 }
 
 /// Query an SPK state at an ephemeris time.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct KernelState {
+    /// Require this kernel.list summary digest before evaluating. Omit paths from the pinned result.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 64, max = 64))]
+    expected_kernel_set_sha256: Option<IgnoredAny>,
     /// NAIF id of the target body.
     #[schemars(with = "i32")]
     target: Option<IgnoredAny>,
@@ -419,6 +566,10 @@ pub struct KnowledgeSkill {
     /// Object type or skill id, for example Satellite.
     #[schemars(with = "String")]
     id: Option<IgnoredAny>,
+    /// Include each method's registered inputSchema. Availability in a particular transport is checked separately.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    include_schemas: Option<IgnoredAny>,
 }
 
 /// Mount a folder of standards read-only.
@@ -428,22 +579,26 @@ pub struct StandardsMount {
     /// Folder to mount.
     #[schemars(with = "String")]
     path: Option<IgnoredAny>,
+    /// Explicit user redistribution declarations for 1 to 5 indexed SHA-256 identities. Resets on remount.
+    #[serde(default)]
+    #[schemars(with = "Vec<String>", length(min = 1, max = 5))]
+    redistributable_sha256: Option<IgnoredAny>,
 }
 
 /// Search the mounted standards library.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct StandardsSearch {
-    /// Search text.
+    /// Nonempty search text, at most 4096 UTF-8 bytes.
     #[schemars(with = "String")]
     query: Option<IgnoredAny>,
-    /// Maximum hits, 1 to 100; default 8.
+    /// Maximum hits, 1 to 100. Defaults to 8.
     #[serde(default)]
-    #[schemars(with = "u32")]
+    #[schemars(with = "u32", range(min = 1, max = 100))]
     limit: Option<IgnoredAny>,
 }
 
-/// Read one document of the mounted standards library by path or SHA-256 (path wins).
+/// Read one document of the mounted standards library by path or SHA-256. Both must identify the same content if supplied.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct StandardsGet {
@@ -451,13 +606,13 @@ pub struct StandardsGet {
     #[serde(default)]
     #[schemars(with = "String")]
     path: Option<IgnoredAny>,
-    /// Document SHA-256, used when path is absent.
+    /// Document SHA-256, also accepted as a pin alongside the path.
     #[serde(default)]
     #[schemars(with = "String")]
     sha256: Option<IgnoredAny>,
-    /// Page number to return.
+    /// One-based physical PDF page. Other formats have no pages.
     #[serde(default)]
-    #[schemars(with = "u32")]
+    #[schemars(with = "u32", range(min = 1))]
     page: Option<IgnoredAny>,
 }
 
@@ -465,17 +620,30 @@ pub struct StandardsGet {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AiAsk {
-    /// The question.
+    /// Nonempty question, at most 4096 UTF-8 bytes.
     #[schemars(with = "String")]
     question: Option<IgnoredAny>,
     /// Must be true: explicit consent to send the question out.
     #[serde(default)]
     #[schemars(with = "bool")]
     consent: Option<IgnoredAny>,
+    /// Optional one-shot scope of 1 to 5 approved redistributable document digests for HTTP. Defaults to question only.
+    #[serde(default)]
+    #[schemars(with = "Vec<String>", length(min = 1, max = 5))]
+    standards_sha256: Option<IgnoredAny>,
 }
 
-/// Change scenario properties: name, epoch, duration, central body and display units; at least
-/// one must be given.
+/// Exact TAI time from 2000-01-01T00:00:00Z. Fraction is always nonnegative.
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScenarioInstant {
+    seconds: i64,
+    #[schemars(range(max = 999999999))]
+    nanoseconds: u32,
+}
+
+/// Change scenario properties. Pair start and stop in one representation or use
+/// start with duration. Explicit periods must be strictly increasing.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ScenarioSet {
@@ -491,7 +659,31 @@ pub struct ScenarioSet {
     #[serde(default)]
     #[schemars(with = "Value", extend("deprecated" = true))]
     epoch_tai: Option<IgnoredAny>,
-    /// Scenario duration, minutes (finite, at least 0).
+    /// UTC start as YYYY-MM-DDTHH:MM:SS[.fffffffff]Z. Use stopUtc or duration.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    start_utc: Option<IgnoredAny>,
+    /// UTC end with Z, paired with startUtc. Up to nine fractional digits.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    stop_utc: Option<IgnoredAny>,
+    /// Exact TAI start. Use stopTai or duration.
+    #[serde(default)]
+    #[schemars(with = "ScenarioInstant")]
+    start_tai: Option<IgnoredAny>,
+    /// Exact TAI end paired with startTai.
+    #[serde(default)]
+    #[schemars(with = "ScenarioInstant")]
+    stop_tai: Option<IgnoredAny>,
+    /// Signed TAI minutes from the resulting epoch. Use stopMinutes or duration.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    start_minutes: Option<IgnoredAny>,
+    /// Signed TAI minutes from the same epoch, paired with startMinutes.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    stop_minutes: Option<IgnoredAny>,
+    /// Scenario duration, TAI minutes. Positive with a start, otherwise nonnegative from the current start.
     #[serde(default)]
     #[schemars(with = "f64")]
     duration: Option<IgnoredAny>,
@@ -551,10 +743,31 @@ pub struct ScenarioImportSc {
     import_scenario: Option<IgnoredAny>,
 }
 
+#[derive(JsonSchema)]
+#[schemars(rename_all = "UPPERCASE")]
+enum OemFallbackMethod {
+    Linear,
+    Lagrange,
+    Hermite,
+}
+
+#[derive(JsonSchema)]
+#[schemars(deny_unknown_fields)]
+struct OemFallback {
+    method: OemFallbackMethod,
+    /// LINEAR 1, LAGRANGE 1..63 or HERMITE odd 3..63.
+    #[schemars(range(min = 1, max = 63))]
+    degree: u32,
+}
+
 /// Import a CCSDS OEM ephemeris file as a satellite.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ObjectImportOem {
+    /// Only for segments lacking both interpolation fields. Omit for exact samples only.
+    #[serde(default)]
+    #[schemars(with = "OemFallback")]
+    missing_interpolation: Option<IgnoredAny>,
     /// OEM file path.
     #[schemars(with = "String")]
     path: Option<IgnoredAny>,
@@ -613,14 +826,14 @@ pub struct SensorCreate {
     /// Sensor name.
     #[schemars(with = "String")]
     name: Option<IgnoredAny>,
-    /// Name of the object carrying the sensor.
+    /// Satellite or facility carrying the sensor.
     #[schemars(with = "String")]
     parent: Option<IgnoredAny>,
     /// Field of view: cone, rect or rectangular; when given, boresight is required too.
     #[serde(default)]
     #[schemars(with = "String")]
     fov_type: Option<IgnoredAny>,
-    /// Boresight: fixed (azDeg, elDeg) or tracking (target); when given, fovType is required too.
+    /// Use fixed (azDeg, elDeg), tracking (target), nadirEci or nadirEcf with fovType. Geocentric nadir requires an Earth satellite. Height follows transverse ICRF or ECEF velocity respectively.
     #[serde(default)]
     #[schemars(with = "String")]
     boresight: Option<IgnoredAny>,
@@ -664,7 +877,7 @@ pub struct SensorCreate {
     #[serde(default)]
     #[schemars(with = "f64", extend("deprecated" = true))]
     el: Option<IgnoredAny>,
-    /// Tracked object name (boresight tracking).
+    /// For tracking, name a satellite, facility or target distinct from the parent.
     #[serde(default)]
     #[schemars(with = "String")]
     target: Option<IgnoredAny>,
@@ -705,7 +918,7 @@ pub struct SensorSet {
     #[serde(default)]
     #[schemars(with = "f64", extend("deprecated" = true))]
     half_height: Option<IgnoredAny>,
-    /// Boresight: fixed or tracking; keeps the current one when absent.
+    /// Use fixed, tracking, nadirEci or nadirEcf. Omit to keep the current mode. Both nadir profiles require an Earth satellite and accept no target or angles.
     #[serde(default)]
     #[schemars(with = "String")]
     boresight: Option<IgnoredAny>,
@@ -725,7 +938,7 @@ pub struct SensorSet {
     #[serde(default)]
     #[schemars(with = "f64", extend("deprecated" = true))]
     el: Option<IgnoredAny>,
-    /// Tracked object name (boresight tracking).
+    /// For tracking, name a satellite, facility or target distinct from the parent.
     #[serde(default)]
     #[schemars(with = "String")]
     target: Option<IgnoredAny>,
@@ -765,6 +978,23 @@ pub struct ObjectAtTime {
     minutes: Option<IgnoredAny>,
 }
 
+/// Position or Earth-fixed WGS84 motion. Inspect epochTai, longitudeDefined and stateContext.geodetic. A basic polar longitude is stored or conventional.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Subpoint {
+    /// Object name.
+    #[schemars(with = "String")]
+    name: Option<IgnoredAny>,
+    /// Signed TAI minutes from the epoch. Defaults to current time.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    minutes: Option<IgnoredAny>,
+    /// True adds Earth-only ITRF rates and velocity heading in deg, deg/s, km and km/s. Required for sensors, using their host position. Undefined angles are null.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    kinematics: Option<IgnoredAny>,
+}
+
 /// Show, hide or query an object's visibility.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -778,11 +1008,11 @@ pub struct ObjectVisible {
     visible: Option<IgnoredAny>,
 }
 
-/// A satellite's ground track.
+/// Geocentric Cartesian states or legacy ICRF positions from the reference epoch.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PropagateTrack {
-    /// Satellite name.
+    /// Name of a satellite, facility, target or center-mounted sensor. Element and SPK tracks are unavailable.
     #[schemars(with = "String")]
     name: Option<IgnoredAny>,
     /// Track length, minutes, 0 to 10080; default 60.
@@ -793,6 +1023,24 @@ pub struct PropagateTrack {
     #[serde(default)]
     #[schemars(with = "f64")]
     step: Option<IgnoredAny>,
+    /// Request geocentric positions (km) and velocities (km/s) every 1 ns to 86400 TAI seconds.
+    /// Includes the stop. At most 10000 points over 7 days. Omit legacy minutes and step.
+    /// Requires an Earth site, TLE, Earth OEM or a sensor on one of these sources.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    sample_seconds: Option<IgnoredAny>,
+    /// With sampleSeconds, signed TAI minutes from the epoch. Supply both bounds or neither for the analysis period.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    from_minutes: Option<IgnoredAny>,
+    /// Inclusive end in signed TAI minutes. Requires fromMinutes and sampleSeconds.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    to_minutes: Option<IgnoredAny>,
+    /// With sampleSeconds, global axes (icrf by default, j2000, gcrf, ecef, itrf, fixed, tod, mod or teme).
+    #[serde(default)]
+    #[schemars(with = "String")]
+    frame: Option<IgnoredAny>,
 }
 
 /// Change a satellite's orbit source (TLE, orbit elements or SPK target), propagator, owner body or
@@ -901,7 +1149,64 @@ pub struct FrameSet {
     display_frame: Option<IgnoredAny>,
 }
 
-/// Set Earth orientation parameters; each value defaults to the current one.
+#[derive(JsonSchema)]
+enum RotationModel {
+    #[schemars(rename = "p03-meeus4-gast-v1")]
+    Equinox,
+    #[schemars(rename = "iers2010-5.2abd-v1")]
+    Cio,
+}
+
+/// Load a local finals2000A daily file. Reopening a project requires the same digest and policy.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EopLoad {
+    /// Local file. Persist the SHA-256, prediction policy and rotation model only.
+    #[schemars(with = "String")]
+    path: Option<IgnoredAny>,
+    /// Expected SHA-256 of exact file bytes, in hexadecimal.
+    #[schemars(with = "String")]
+    sha256: Option<IgnoredAny>,
+    /// Allow predicted UT1 and polar motion. Defaults to the saved policy, otherwise false.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    allow_predicted: Option<IgnoredAny>,
+    /// Use the saved model by default. Selecting CIO requires verified host tables.
+    #[serde(default)]
+    #[schemars(with = "RotationModel")]
+    rotation_model: Option<IgnoredAny>,
+    /// Explicitly change a saved digest, prediction policy or rotation model.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    replace: Option<IgnoredAny>,
+}
+
+#[derive(JsonSchema)]
+#[schemars(rename_all = "lowercase")]
+enum EarthRotationMode {
+    Mission,
+    Compare,
+}
+
+/// Sample at one instant. With neither time argument, sample the current cursor.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EopAt {
+    /// Include the mission Earth attitude or compare with host-provided IERS 2010 series at the same epoch.
+    #[serde(default)]
+    #[schemars(with = "EarthRotationMode")]
+    rotation: Option<IgnoredAny>,
+    /// TAI minutes from the scenario epoch. Exclusive with epoch.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    minutes: Option<IgnoredAny>,
+    /// UTC RFC 3339 or TAI seconds as a string. Exclusive with minutes.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    epoch: Option<IgnoredAny>,
+}
+
+/// Set constant Earth orientation. Replacing a daily file requires all three values.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct EopSet {
@@ -991,7 +1296,8 @@ pub struct PropagatorSet {
     #[serde(default)]
     #[schemars(with = "u8")]
     gravity_degree: Option<IgnoredAny>,
-    /// HPOP atmospheric drag; default false.
+    /// Legacy exponential drag with corotating air and zero EOP, off by default.
+    /// SpaceEnv requires a separate, authorized host call.
     #[serde(default)]
     #[schemars(with = "bool")]
     drag: Option<IgnoredAny>,
@@ -1075,11 +1381,15 @@ pub struct AccessSettings {
     tolerance: Option<IgnoredAny>,
 }
 
-/// Write an orbit, access or object report as an SVG or PNG chart file.
+/// Write an orbit, access or aer report as an SVG or PNG chart file.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ReportChart {
-    /// Report kind: orbit, access or object.
+    /// Orbit charts use position (default) or velocity in ICRF. AER charts use geometry (default) or rates in deg/s and km/s.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    series: Option<IgnoredAny>,
+    /// Report kind: orbit, access or aer.
     #[schemars(with = "String")]
     kind: Option<IgnoredAny>,
     /// Chart format: svg or png.
@@ -1092,7 +1402,7 @@ pub struct ReportChart {
     #[serde(default)]
     #[schemars(with = "String")]
     target: Option<IgnoredAny>,
-    /// Chart start, minutes after the scenario epoch; default 0.
+    /// Chart start in signed minutes from the scenario epoch. Defaults to scenario start.
     #[serde(default)]
     #[schemars(with = "f64")]
     from_minutes: Option<IgnoredAny>,
@@ -1108,19 +1418,28 @@ pub struct ReportChart {
     #[serde(default)]
     #[schemars(with = "u32")]
     height: Option<IgnoredAny>,
-    /// Precomputed access windows ({startMinutes, endMinutes}); when given, access is not recomputed.
+    /// Ordered access windows ({startMinutes, endMinutes}) within the requested TAI minute range. Without expectedContextSha256 omit solve inputs.
+    /// Charts require 1 to 10000 positive, ordered, non-overlapping windows.
     #[serde(default)]
     #[schemars(with = "Vec<Value>")]
     windows: Option<IgnoredAny>,
-    /// Access source object (kind access without windows).
+    /// Access source object (recomputed access or aer).
     #[serde(default)]
     #[schemars(with = "String")]
     from: Option<IgnoredAny>,
-    /// Access target object (kind access without windows).
+    /// Access target object (recomputed access or aer).
     #[serde(default)]
     #[schemars(with = "String")]
     to: Option<IgnoredAny>,
-    /// Access sampling step, seconds.
+    /// Orbit or AER sample interval in seconds (at least 1 ns). Orbit defaults to ten equal intervals. AER defaults to 60 s. Include the exact end.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    sample_seconds: Option<IgnoredAny>,
+    /// Recompute access or AER and require this access context SHA-256. For access, supplied windows must also match every recomputed endpoint.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    expected_context_sha256: Option<IgnoredAny>,
+    /// Access search step, seconds. Independent of AER report cadence.
     #[serde(default)]
     #[schemars(with = "f64")]
     step_seconds: Option<IgnoredAny>,
@@ -1128,7 +1447,11 @@ pub struct ReportChart {
     #[serde(default)]
     #[schemars(with = "f64")]
     tolerance_seconds: Option<IgnoredAny>,
-    /// Access constraints, as for access.compute.
+    /// Recomputed access only (access without windows, checked windows or aer): adaptive (default) or fixed grid.
+    #[serde(default)]
+    #[schemars(with = "AccessSearchMode")]
+    search_mode: Option<IgnoredAny>,
+    /// Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).
     #[serde(default)]
     #[schemars(with = "Vec<Value>")]
     constraints: Option<IgnoredAny>,
@@ -1141,7 +1464,7 @@ pub struct KernelLoad {
     /// Kernel file path.
     #[schemars(with = "String")]
     path: Option<IgnoredAny>,
-    /// Expected kernel kind: spk or non-spk.
+    /// Expected kernel kind. Use spk or binary-pck with an independent digest, or non-spk for legacy loading.
     #[serde(default)]
     #[schemars(with = "String")]
     expected_kind: Option<IgnoredAny>,
@@ -1225,6 +1548,10 @@ pub struct KernelTrajectory {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct KernelOrientation {
+    /// Require this kernel.list summary digest before evaluating. Omit paths from the pinned result.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 64, max = 64))]
+    expected_kernel_set_sha256: Option<IgnoredAny>,
     /// Ephemeris time, TDB seconds past J2000.
     #[schemars(with = "f64")]
     et: Option<IgnoredAny>,
@@ -1235,7 +1562,7 @@ pub struct KernelOrientation {
     #[serde(default)]
     #[schemars(with = "i32")]
     instrument: Option<IgnoredAny>,
-    /// NAIF id of a body (when no instrument is given).
+    /// PCK frame class ID, not a body center ID. Used when instrument is absent.
     #[serde(default)]
     #[schemars(with = "i32")]
     body: Option<IgnoredAny>,

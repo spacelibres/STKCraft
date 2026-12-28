@@ -1,263 +1,74 @@
-//! External, hash-pinned kernel catalog and bounded background loader.
+//! The native engine owns kernel policy, verification and publication.
+//! This adapter only supplies the current focus and schedules repaint.
+#![cfg(not(target_arch = "wasm32"))]
+use stkcraft_engine::managed::{FocusLoader, LoadStatus};
+use stkcraft_trace::{function_result, json};
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
-#[derive(Clone, Debug)]
-struct Entry {
-    group: String,
-    file: String,
-    sha256: String,
-}
-
-#[cfg(any(not(target_arch = "wasm32"), test))]
-fn parse_catalog(input: &str) -> Result<Vec<Entry>, String> {
-    let mut entries = Vec::new();
-    for line in input.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let columns: Vec<_> = line.split('\t').collect();
-        let [group, file, sha256] = columns.as_slice() else { return Err("invalid kernel catalog row".into()) };
-        if entries.len() >= 128
-            || (*group != "time" && stkcraft_ephem::BodyCatalog::get(group).is_none())
-            || file.len() > 128
-            || !if *group == "time" { file.ends_with(".tls") } else { file.ends_with(".bsp") }
-            || !file.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
-            || *file == ".bsp"
-            || file.starts_with('.')
-            || sha256.len() != 64
-            || !sha256.bytes().all(|b| b.is_ascii_hexdigit())
-            || entries.iter().any(|entry: &Entry| entry.file.eq_ignore_ascii_case(file))
-        {
-            return Err("invalid or duplicate kernel catalog entry".into());
-        }
-        entries.push(Entry { group: (*group).into(), file: (*file).into(), sha256: (*sha256).into() });
-    }
-    if !entries.iter().any(|entry| entry.group == "sun") {
-        return Err("kernel catalog has no planetary base".into());
-    }
-    Ok(entries)
-}
-
-#[cfg(any(not(target_arch = "wasm32"), test))]
-fn files_for_focus<'a>(entries: &'a [Entry], focus: &str) -> Vec<&'a str> {
-    let Some(body) = stkcraft_ephem::BodyCatalog::get(focus) else { return Vec::new() };
-    let group = if body.parent == Some("sun") { body.id } else { body.parent.unwrap_or(body.id) };
-    entries.iter().filter(|entry| entry.group == "time" || entry.group == "sun" || entry.group == group).map(|entry| entry.file.as_str()).collect()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-type WorkerResult = Result<stkcraft_engine::VerifiedSpk, (&'static str, String)>;
-
-#[cfg(not(target_arch = "wasm32"))]
 pub struct ManagedKernels {
-    root: std::path::PathBuf,
-    entries: Vec<Entry>,
-    attempted: std::collections::BTreeSet<String>,
-    failures: std::collections::BTreeMap<String, String>,
-    signatures: std::collections::BTreeMap<String, Option<(u64, Option<std::time::SystemTime>)>>,
-    worker: Option<(String, std::sync::mpsc::Receiver<WorkerResult>)>,
+    loader: FocusLoader,
+    pending: bool,
+    focus: Option<&'static str>,
     pub status: Option<String>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl ManagedKernels {
     pub fn new(root: std::path::PathBuf) -> Result<Self, String> {
-        let root = root.canonicalize().map_err(|error| format!("kernel directory {}: {error}", root.display()))?;
-        if !root.is_dir() {
-            return Err("kernel directory is not a directory".into());
-        }
-        let catalog = stkcraft_render::load_kernel_catalog().map_err(|error| error.to_string())?;
-        let entries = parse_catalog(&catalog)?;
-        Ok(Self {
-            root,
-            entries,
-            attempted: Default::default(),
-            failures: Default::default(),
-            signatures: Default::default(),
-            worker: None,
-            status: None,
-        })
+        let result = FocusLoader::new(&root).map(|loader| Self { loader, pending: true, focus: None, status: None });
+        function_result("ui::ManagedKernels::new", || {
+            json!({
+                "input":{"source":"external_naif_catalog"},"output":{"created":result.is_ok()},"error":result.as_ref().err().map(|e|e.code())
+            })
+        });
+        result.map_err(|e| e.to_string())
     }
 
-    pub fn is_pending(&self) -> bool {
-        self.worker.is_some()
+    pub fn is_pending(&self, focus: &str) -> bool {
+        let body = stkcraft_ephem::BodyCatalog::get(focus).map(|b| b.id);
+        let pending = self.pending || body != self.focus;
+        function_result("ui::ManagedKernels::is_pending", || json!({"input":{"focus":body,"selected":self.focus},"output":{"pending":pending}}));
+        pending
     }
 
     pub fn update(&mut self, engine: &mut stkcraft_engine::Engine, focus: &str, ctx: &egui::Context) {
-        if let Some((name, receiver)) = &self.worker {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    let name = name.clone();
-                    self.worker = None;
-                    let result =
-                        result.and_then(|kernel| engine.install_verified_spk(kernel).map_err(|error| ("installation_failed", error.to_string())));
-                    if let Err((reason, error)) = result {
-                        if let Some(entry) = self.entries.iter().find(|entry| entry.file == name) {
-                            engine.record_managed_kernel_failure(&entry.file, &entry.sha256, reason);
-                        }
-                        self.failures.insert(name, error);
-                    } else if let Some(entry) = self.entries.iter().find(|entry| entry.file == name) {
-                        engine.record_managed_kernel_loaded(&entry.file, &entry.sha256);
-                    }
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    if let Some(entry) = self.entries.iter().find(|entry| entry.file == *name) {
-                        engine.record_managed_kernel_failure(&entry.file, &entry.sha256, "worker_disconnected");
-                    }
-                    self.failures.insert(name.clone(), "kernel loading worker stopped".into());
-                    self.worker = None;
-                }
-            }
-        }
-        let names = files_for_focus(&self.entries, focus);
-        for name in &names {
-            if self.failures.contains_key(*name) {
-                let current = file_signature(&self.root.join(name));
-                if self.signatures.get(*name) != Some(&current) {
-                    self.attempted.remove(*name);
-                    self.failures.remove(*name);
-                }
-            }
-        }
-        let system =
-            stkcraft_ephem::BodyCatalog::get(focus).map(|body| if body.parent == Some("sun") { body.id } else { body.parent.unwrap_or(body.id) });
-        let missing_catalog = system
-            .filter(|group| *group != "earth" && *group != "sun")
-            .filter(|group| stkcraft_ephem::BodyCatalog::children(group).next().is_some())
-            .filter(|group| !self.entries.iter().any(|entry| entry.group == *group));
-        self.status = names
-            .iter()
-            .find_map(|name| self.failures.get(*name).cloned())
-            .or_else(|| missing_catalog.map(|group| format!("No verified satellite SPK catalog entry for {group}")));
-        if names.iter().any(|name| self.failures.contains_key(*name)) {
-            ctx.request_repaint_after(std::time::Duration::from_secs(2));
-        }
-        if self.worker.is_some() {
-            return;
-        }
-        let Some(entry) = self.entries.iter().find(|entry| names.contains(&entry.file.as_str()) && !self.attempted.contains(&entry.file)).cloned()
-        else {
-            return;
-        };
-        self.attempted.insert(entry.file.clone());
-        let path = self.root.join(&entry.file);
-        self.signatures.insert(entry.file.clone(), file_signature(&path));
-        if engine.has_kernel_path(&path) {
-            ctx.request_repaint();
-            return;
-        }
-        let resolved = match path.canonicalize() {
-            Ok(path) if path.starts_with(&self.root) => path,
-            Ok(_) => {
-                engine.record_managed_kernel_failure(&entry.file, &entry.sha256, "path_outside_kernel_directory");
-                self.failures.insert(entry.file, "kernel path escapes its configured directory".into());
-                ctx.request_repaint();
-                return;
-            }
-            Err(error) => {
-                let reason = match error.kind() {
-                    std::io::ErrorKind::NotFound => "file_not_found",
-                    std::io::ErrorKind::PermissionDenied => "permission_denied",
-                    _ => "path_resolution_failed",
-                };
-                engine.record_managed_kernel_failure(&entry.file, &entry.sha256, reason);
-                self.failures.insert(entry.file, format!("{}: {error}", path.display()));
-                ctx.request_repaint();
-                return;
-            }
-        };
-        if entry.group == "time" {
-            match engine.install_verified_lsk(&resolved, &entry.sha256) {
-                Ok(()) => engine.record_managed_kernel_loaded(&entry.file, &entry.sha256),
-                Err(error) => {
-                    engine.record_managed_kernel_failure(&entry.file, &entry.sha256, managed_kernel_error(&error));
-                    self.failures.insert(entry.file, error.to_string());
-                }
-            }
-            ctx.request_repaint();
-            return;
-        }
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let repaint = ctx.clone();
-        let name = entry.file.clone();
-        match std::thread::Builder::new().name("stkcraft-naif-loader".into()).spawn(move || {
-            let result = stkcraft_engine::Engine::prepare_verified_spk(&resolved, &entry.sha256)
-                .map_err(|error| (managed_kernel_error(&error), error.to_string()));
-            let _ = sender.send(result);
-            repaint.request_repaint();
-        }) {
-            Ok(_) => {
-                self.status = Some(format!("Verifying {name}"));
-                self.worker = Some((name, receiver));
+        self.focus = stkcraft_ephem::BodyCatalog::get(focus).map(|b| b.id);
+        let was_pending = self.pending;
+        let state = self.loader.poll(engine, focus);
+        self.pending = matches!(state, LoadStatus::Pending);
+        self.status = match state {
+            LoadStatus::Pending => {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                self.focus.map(|body| format!("Verifying NAIF · {body}"))
             }
-            Err(error) => {
-                if let Some(entry) = self.entries.iter().find(|entry| entry.file == name) {
-                    engine.record_managed_kernel_failure(&entry.file, &entry.sha256, "worker_start_failed");
-                }
-                self.failures.insert(name, format!("kernel loader: {error}"));
+            LoadStatus::Ready => None,
+            LoadStatus::Failed(e) => {
+                ctx.request_repaint_after(std::time::Duration::from_secs(2));
+                Some(e.to_string())
             }
+        };
+        if was_pending != self.pending {
+            ctx.request_repaint();
         }
+        function_result("ui::ManagedKernels::update", || {
+            json!({
+                "input":{"focus":self.focus,"was_pending":was_pending},
+                "output":{"pending":self.pending,"generation":engine.kernel_generation()},
+                "error":match state{LoadStatus::Failed(e)=>Some(e.code()),_=>None}
+            })
+        });
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn managed_kernel_error(error: &stkcraft_engine::EngineError) -> &'static str {
-    use stkcraft_engine::EngineError;
-    use stkcraft_ephem::spice::SpiceError;
-    match error {
-        EngineError::Spice(SpiceError::Integrity(_)) => "integrity_check_failed",
-        EngineError::Spice(SpiceError::Malformed(_)) => "malformed_kernel",
-        EngineError::Spice(SpiceError::Unsupported(_)) => "unsupported_kernel",
-        EngineError::Spice(SpiceError::Io(_)) => "kernel_io_failed",
-        _ => "kernel_load_failed",
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn file_signature(path: &std::path::Path) -> Option<(u64, Option<std::time::SystemTime>)> {
-    std::fs::metadata(path).ok().map(|metadata| (metadata.len(), metadata.modified().ok()))
-}
-
-/// Synchronous counterpart for headless exports, using the same verified catalog as the UI.
+/// Compatibility entry point. New clients depend directly on stkcraft-engine.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_focused_kernels(engine: &mut stkcraft_engine::Engine, root: &std::path::Path, focus: &str) -> Result<(), String> {
-    let manager = ManagedKernels::new(root.to_path_buf())?;
-    let names = files_for_focus(&manager.entries, focus);
-    if names.is_empty() {
-        return Err(format!("no verified kernel catalog entry for {focus}"));
-    }
-    let body = stkcraft_ephem::BodyCatalog::get(focus).ok_or_else(|| format!("unknown body {focus}"))?;
-    let group = if body.parent == Some("sun") { body.id } else { body.parent.unwrap_or(body.id) };
-    if group != "sun"
-        && group != "earth"
-        && stkcraft_ephem::BodyCatalog::children(group).next().is_some()
-        && !manager.entries.iter().any(|entry| entry.group == group)
-    {
-        return Err(format!("no verified satellite SPK catalog entry for {group}"));
-    }
-    let mut prepared = Vec::new();
-    for entry in manager.entries.iter().filter(|entry| names.contains(&entry.file.as_str())) {
-        let path = manager.root.join(&entry.file);
-        if engine.has_kernel_path(&path) {
-            continue;
-        }
-        let resolved = path.canonicalize().map_err(|error| format!("{}: {error}", path.display()))?;
-        if !resolved.starts_with(&manager.root) {
-            return Err(format!("kernel path escapes its directory: {}", path.display()));
-        }
-        if entry.group == "time" {
-            engine.install_verified_lsk(&resolved, &entry.sha256).map_err(|error| error.to_string())?;
-        } else {
-            prepared.push(stkcraft_engine::Engine::prepare_verified_spk(&resolved, &entry.sha256).map_err(|error| error.to_string())?);
-        }
-    }
-    for kernel in prepared {
-        engine.install_verified_spk(kernel).map_err(|error| error.to_string())?;
-    }
-    Ok(())
+    let result = stkcraft_engine::managed::load_focused_kernels(engine, root, focus);
+    stkcraft_trace::function_result("ui::load_focused_kernels", || {
+        stkcraft_trace::json!({
+            "input":{"focus":stkcraft_ephem::BodyCatalog::get(focus).map(|b|b.id)},"output":{"loaded":result.is_ok(),"generation":engine.kernel_generation()},
+            "error":result.as_ref().err().map(|e|e.code())
+        })
+    });
+    result.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -265,15 +76,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_rejects_path_escape_duplicate_and_bad_hash() {
-        let hash = "a".repeat(64);
-        assert!(parse_catalog(&format!("saturn\t../bad.bsp\t{hash}\n")).is_err());
-        assert!(parse_catalog(&format!("saturn\tsat.bsp\t{hash}\nsaturn\tsat.bsp\t{hash}\n")).is_err());
-        assert!(parse_catalog("saturn\tsat.bsp\tnot-a-hash\n").is_err());
-        assert!(parse_catalog(&format!("saturn\tsat.bsp\t{hash}\n")).is_err(), "a planetary base is required");
-        let rows = parse_catalog(&format!("sun\tde440s.bsp\t{hash}\nsaturn\tsat441.bsp\t{hash}\n")).unwrap();
-        assert_eq!(files_for_focus(&rows, "titan"), vec!["de440s.bsp", "sat441.bsp"]);
-        assert_eq!(files_for_focus(&rows, "moon"), vec!["de440s.bsp"]);
+    fn replacing_a_directory_retires_the_previous_loader_on_failure() {
+        let mut app = crate::StkApp::new(std::sync::Arc::new(std::sync::Mutex::new(stkcraft_engine::Engine::new())));
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        app.set_kernel_directory(root.clone());
+        assert!(app.managed_kernels.is_some());
+        app.set_kernel_directory(root.join("Cargo.toml"));
+        assert!(app.managed_kernels.is_none());
+        assert!(app.status.contains("not_a_kernel_directory"));
     }
 
     #[test]
@@ -295,7 +105,18 @@ mod tests {
         let mut engine = stkcraft_engine::Engine::new();
         engine.set_diagnostics(stkcraft_engine::diagnostics::Diagnostics::open_with_debug(&logs, true).unwrap());
         let mut manager = ManagedKernels::new(root.clone()).unwrap();
-        manager.update(&mut engine, "earth", &egui::Context::default());
+        let ctx = egui::Context::default();
+        manager.update(&mut engine, "earth", &ctx);
+        assert!(manager.is_pending("earth"));
+        for _ in 0..200 {
+            manager.update(&mut engine, "earth", &ctx);
+            if !manager.is_pending("earth") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(manager.status.as_ref().is_some_and(|s| s.contains("naif0012.tls")));
+        assert!(!manager.is_pending("earth"), "failed files must not keep analysis waiting");
         let file = std::fs::read_dir(logs.join("error")).unwrap().next().unwrap().unwrap().path();
         let content = std::fs::read_to_string(file).unwrap();
         let events: Vec<serde_json::Value> = content.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
@@ -304,35 +125,6 @@ mod tests {
         assert_eq!(failure["fields"]["reason"], "file_not_found");
         assert_eq!(failure["fields"]["kernel"], "naif0012.tls");
         assert!(!content.contains(&root.to_string_lossy().to_string()));
-    }
-
-    #[test]
-    fn a_missing_kernel_is_retried_when_the_file_appears() {
-        let root = std::env::temp_dir().join(format!("stkcraft-kernel-retry-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        if root.join("de440s.bsp").exists() {
-            std::fs::remove_file(root.join("de440s.bsp")).unwrap();
-        }
-        let mut manager = ManagedKernels::new(root.clone()).unwrap();
-        // Isolate SPK retry behavior; the LSK has its own verified-loading tests.
-        manager.entries.retain(|entry| entry.group != "time");
-        let mut engine = stkcraft_engine::Engine::new();
-        let ctx = egui::Context::default();
-        manager.update(&mut engine, "earth", &ctx);
-        assert!(manager.failures.contains_key("de440s.bsp"));
-        std::fs::write(root.join("de440s.bsp"), b"not a kernel").unwrap();
-        manager.update(&mut engine, "earth", &ctx);
-        assert!(manager.worker.is_some(), "a newly available file must be verified without restarting");
-        for _ in 0..100 {
-            manager.update(&mut engine, "earth", &ctx);
-            if manager.worker.is_none() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(manager.worker.is_none());
-        std::fs::remove_file(root.join("de440s.bsp")).unwrap();
-        std::fs::remove_dir(root).unwrap();
     }
 
     #[test]

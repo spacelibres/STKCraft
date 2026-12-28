@@ -10,10 +10,12 @@ workspace = true
 
 [dependencies]
 stkcraft-math.workspace = true
+stkcraft-mathlib.workspace = true
 stkcraft-time.workspace = true
 stkcraft-scenario.workspace = true
 stkcraft-frames.workspace = true
 stkcraft-access.workspace = true
 stkcraft-trace.workspace = true
 image.workspace = true
+serde.workspace = true
 thiserror.workspace = true

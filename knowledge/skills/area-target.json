@@ -3,7 +3,7 @@
   "id": "skill.area-target",
   "objectType": "AreaTarget",
   "displayName": "Area Target",
-  "status": "available",
+  "status": "planned",
   "parentTypes": [
     "Scenario"
   ],
@@ -21,43 +21,14 @@
       "description": "Height mode: ellipsoid/terrain"
     }
   ],
-  "commands": [
-    {
-      "id": "object.rename",
-      "label": "Rename Object",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name",
-        "newName"
-      ]
-    },
-    {
-      "id": "object.remove",
-      "label": "Remove Object",
-      "readOnly": false,
-      "effect": "destructive",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "object.delete",
-      "label": "Delete Object",
-      "readOnly": false,
-      "effect": "destructive",
-      "requiredParams": [
-        "name"
-      ]
-    }
-  ],
+  "commands": [],
   "constraints": [
     {
-      "kind": "maxItems",
+      "kind": "planned",
       "fields": [
         "boundary"
       ],
-      "description": "Boundary vertex count is capped"
+      "description": "Polygon creation and computation are not available"
     }
   ],
   "formulas": [
@@ -72,5 +43,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "f4afbc6c44de"
+  "contentHash": "02d3d2fea4ec"
 }

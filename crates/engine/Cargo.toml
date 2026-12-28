@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+stkcraft-modules = { workspace = true, features = ["geometry"] }
+stkcraft-compute-api = { workspace = true, features = ["access-evidence"] }
 stkcraft-math.workspace = true
 stkcraft-time.workspace = true
 stkcraft-astro.workspace = true
@@ -29,3 +31,9 @@ serde.workspace = true
 schemars.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
+
+[target.'cfg(any(unix, windows))'.dependencies]
+file-id = "=0.2.3"
+
+[dev-dependencies]
+anyhow.workspace = true

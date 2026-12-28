@@ -10,11 +10,14 @@ workspace = true
 
 [dependencies]
 stkcraft-math.workspace = true
+stkcraft-mathlib.workspace = true
 stkcraft-time.workspace = true
 stkcraft-astro.workspace = true
 stkcraft-frames.workspace = true
 stkcraft-ephem.workspace = true
 stkcraft-trace.workspace = true
 serde.workspace = true
+schemars.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true

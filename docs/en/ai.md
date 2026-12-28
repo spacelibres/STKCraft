@@ -1,21 +1,19 @@
-> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-21 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft AI assistant (AI Assistant)
 
-The AI assistant (C14) is an optional STKCraft capability: it answers engineering questions from the user standards
-library, the system knowledge pack and the current scenario context, explains computed results, gives verifiable
-citations, and turns suggestions into "command suggestions" for the user to confirm. It is off by default, never
-sends anything by default, and never executes commands automatically. Data sources and verification basis are in
-[standards-library.md](standards-library.md); the system knowledge pack and object skills in
-[knowledge-and-skills.md](knowledge-and-skills.md); formula provenance in [mathlib.md](mathlib.md); overall
-architecture in [architecture.md](architecture.md); decisions and alternatives in
-[ADR 0003](adr/0003-standards-library-and-deepseek.md) and [ADR 0005](adr/0005-mathlib-and-skills.md).
+AI starts disabled. The local library works independently. An HTTP question requires consent for that submission. Command-shaped replies remain plain text. See [library](standards-library.md) and [acceptance notes](superpowers/plans/2026-12-21-mission-foundations.md).
 
-V0.1.0 delivers only **DeepSeek** as a provider; other providers extend through the same contract without changing
-callers. Every endpoint, model name and price here is target or "to be verified"; none is measured. V0.1.0 remaining
-effort is **1,260–1,950 agent-hours**, full parity remaining **3,840–5,890**; readiness target ≈30% (30.1), AI
-features dimension target 55%, ecosystem and automation 55%, knowledge pack and object skills belong to C16, and the
-leap-second policy and suite apps belong to C18/C19.
+## Implemented send scope · 0.1.116
+
+- The desktop enable button selects only the local mock. It lists retrieved references without drawing engineering conclusions or requiring a key. Submission consumes the checkbox. Editing the question or remounting clears it.
+- `ai.ask` requires an enabled service, a nonempty question of at most 4096 UTF-8 bytes and `consent=true`. HTTP also requires a key and a registered service. Question consent alone includes no library or scenario data, even after mounting. HTTP redirects are disabled.
+- The host must enable `send_standards_text` for excerpts. Users declare redistribution rights through `redistributableSha256` on this mount, then select 1 to 5 distinct full digests in `standardsSha256` for one question. Users must establish those rights. A missing condition, restricted source, missing match or excerpt containing an entire short document rejects the request. Repeating the CLI option `--send-redistributable SHA256` declares rights and selects documents for this call. It requires `--standards`, `--enable-http`, `--ask` and `--consent`.
+- Only selected excerpts, digests, available versions and physical pages accompany the question in the user message. File paths are excluded. `standardsSent` counts submitted excerpts. The `citations` field tracks retrieval and cannot establish model correctness. HTTP checks used a loopback server only. Online answers, cost and latency remain unverified.
+
+## Design scope
+
+The following C14 targets and historical estimates describe planned capabilities. The full knowledge, scenario context and command suggestion workflow still awaits acceptance.
 
 ## Goals and non-goals
 
@@ -270,6 +268,7 @@ retry count) and never the key.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-21 | minor | Specify question consent, per-digest excerpts and the loopback test boundary |
 | 2026-11-09 | minor | Document implemented AI service inversion and explicit embedded-engine registration |
 | 2026-11-08 | minor | Knowledge pack gains the leap-second policy (CGPM-2026 freeze) and the ArtCraft suite apps catalogue; AI can explain the time policy and app capabilities, cross-app discovery is read-only and launch/call requires user confirmation; numbers updated to 1,260–1,950 / 3,840–5,890 |
 | 2026-11-08 | minor | Added system knowledge pack and object skills: AI reads system.knowledge first, answers by skill, formula/skill citations, dual schema validation, read-only pack exposure and human search without AI |

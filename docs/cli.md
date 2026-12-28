@@ -1,6 +1,30 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-12-22 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft 命令行（CLI）
+
+## 本机计算能力 · 0.1.116
+
+`stkcraft-cli info --compute` 输出一个 JSON 对象，包含 `protocolVersion`、`softwareVersion`、限制和每个命令的 `effect`、`task`、`inputSchema`。这份清单面向受信任的本机 Rust 客户端，MCP 权限以会话的 `tools/list` 为准。原有 `info` 保留文本输出。`run` 依次等待各命令完成。报告导出使用共用的暂存与发布检查。详见[本机任务语义](runtime-and-data-services.md#6-统一客户端与传输)。
+
+## 原生星历选择 · 0.1.116
+
+`mcp`、`run`、`report`、`render`、`kernel` 可成对传入 `--kernels <目录> --kernel-focus <天体标识>`，同时省略则保留原有行为。焦点仅选择文件，不修改场景中心天体。例如 `stkcraft-cli kernel --kernels kernels/naif --kernel-focus earth --list` 核验行星基础星历和时间模型后列出本地来源。参见[资源加载](resource-loading.md)和 [MCP](mcp.md)。
+
+## 已实现的项目渲染 · 0.1.116
+
+用 `stkcraft-cli render --project` 在给定时刻渲染已存项目，将 PNG 中的地球定向记录与只读 MCP 的 `eop.at` 结果核对。
+
+```text
+stkcraft-cli render --project mission.stkcraft --eop-file finals2000A.all --minutes 4 --out epoch.png
+```
+
+文件名为占位符。用实际项目、原始快照和未占用的目标路径。项目已固定日表时显式提供同摘要文件，继承保存的预测许可。常量和零默认项目省略 `--eop-file`。不指定 `--project` 仍渲染内置示例。`--minutes` 从项目历元起算，以 TAI 分钟为单位，默认 0。原生 3D 渲染需要可用的 GPU 适配器。导出宽高各限 1 至 8192 像素。
+
+IERS CIO 工程的 render 和 report 同时提供 `--iers-cio-dir` 和 `--eop-file`。原件摘要见 [MCP](mcp.md)。可信本地主机可在 `eop.load` 中将 `rotationModel` 设为 `iers2010-5.2abd-v1` 或 `p03-meeus4-gast-v1`。不填时保留已保存的模型。替换已固定的策略须显式指定 `replace: true`。`eop.set` 设置手工常量时会清除日表并回到 P03。变更后重新计算。
+
+项目模式下成功输出的最后一行是 JSON。与 PNG 的 `STKCraft.EOP` 文本块和 [MCP 单时刻查询](mcp.md#复核场景图)逐字段核对。日表缺源、摘要不符、预测被禁、越界和当前可见对象状态缺失时拒绝出图。目标文件已存在也会拒绝，避免覆盖项目、数据源及其硬链接。
+
+## 设计基线
 
 `stkcraft-cli` 是 STKCraft 的无头命令行：不打开窗口，直接在进程内执行与桌面应用相同的命令注册表，适合脚本、CI、批量计算与 Agent 调用。本文是 V0.1.0 设计基线，不是已实现代码；所有行为、上限与退出码都是 `target`。控制通道见 [control-protocol.md](control-protocol.md)，MCP 见 [mcp.md](mcp.md)，命令模型见 [architecture.md](architecture.md#命令与自动化)。
 
@@ -59,7 +83,7 @@ stkcraft-cli --version
 | `info` | 读取场景/文件摘要 | `--json`、`--detailed`、`--tree-depth N` | 场景名、历元、时间范围、对象数、访问数、schema/EOP 版本 |
 | `new` | 新建空场景 | `--output PATH`、`--name`、`--central-body`、`--epoch`、`--start`、`--stop`、`--step` | 新文件路径与摘要 |
 | `export` | 导出星历/表格 | `--project PATH`、`--object PATH`、`--format oem/csv/tle`、`--output PATH`、`--start`、`--stop`、`--step`、`--frame` | 输出路径、字节数、采样点数 |
-| `report` | 计算并导出报告 | `--project PATH`、`--type object/orbit/access`、`--from`、`--to`、`--access ID`、`--min-elevation DEG`、`--format txt/csv`、`--output PATH` | 报告路径、行数、时间范围 |
+| `report` | 生成报告和图表 | `--scenario PATH`、`--kind object/orbit/access/aer`、`--target`、`--from`、`--to`、`--constraints-json`、`--search-mode`、`--step-seconds`、`--tolerance-seconds`、`--expected-context-sha256`、`--sample-seconds`、`--format txt/csv`、`--chart svg/png`、`--series position/velocity`、`--out PATH` | 报告正文或写入状态 |
 | `convert` | 格式转换 | `--input PATH`、`--output PATH`、`--to stkcraft/oem/csv/tle`、`--name`、`--allow-experimental` | 输出路径与转换摘要 |
 | `mcp` | 启动 MCP server | `--project PATH` 或 `--bridge HOST:PORT`、`--token-file PATH`、`--read-only` | stdio 上的 JSON-RPC；日志走 stderr |
 | `version` | 版本与能力 | `--json` | 应用版本、apiVersion、schemaVersion、EOP/闰秒表版本、构建目标 |
@@ -97,12 +121,12 @@ stkcraft-cli --version
 
 ### report
 
-计算并导出报告：
+用 `--scenario` 打开工程。省略时加载内置示例。省略 `--start-minutes` 或 `--stop-minutes` 时采用场景对应的分析边界。时间为相对场景历元的有符号 TAI 分钟。用 `--out` 指定文件，文本报告也可直接输出到标准输出。
 
-- `--type access` 需要 `--from` 与 `--to`（对象路径）与至少一个约束（`--min-elevation` 等），CLI 先算访问再出报告；也可用 `--access ID` 引用场景里已保存的访问结果，不重算。
-- `--type orbit` 输出对象在时间范围内的轨道根数/状态摘要；`--type object` 输出对象属性与场景信息表。
-- `--format csv` 的列定义稳定、可被表格软件打开；`--format txt` 为定宽人类可读表。两种格式都写 UTF-8（CSV 带 BOM 以便 Windows 表格软件识别，`--no-bom` 关闭）。
-- `--output` 缺省时写到 stdout（`--json` 时仍是 JSON 包裹的表格）；写文件时原子替换。
+- `--kind orbit --target NAME` 提供地心 ICRF 位置和速度。默认十等分，`--sample-seconds` 改为等秒采样，另保留终点。共计不超过 10000 行。用 `--chart svg` 或 `--chart png` 导出图表，`--series position`（默认）或 `--series velocity` 分别表示三个位置或速度分量。需提供 `--out`，宽 320–4096、高 200–4096 像素。
+- `--kind access` 与 `--kind aer` 用 `--from` 和 `--to` 指定有向对象对。AER 仅从地球站点及其挂载传感器观测，默认每个窗口每 60 秒采样并保留终点。可用 `--sample-seconds` 调整。访问搜索步长单独设置。
+- 两种报告的搜索参数为 `--step-seconds`、`--tolerance-seconds`、`--search-mode adaptive|fixed` 和 `--constraints-json`（与 `access.compute` 相同的 JSON 数组，最多 64 KiB）。用 `--expected-context-sha256` 指定已有访问计算的上下文摘要。若输入变化或端点缺源，导出失败。访问窗口与缺口按完整分析范围分轨，起止和时长列为 TAI 分钟，面板时长为秒。
+- `--kind object` 用于对象清单，仅支持文本和 CSV，指定 `--chart` 会报错。`--format txt` 和 `--format csv` 为 UTF-8。读 CSV 前跳过以 `#` 开头的元数据。图表及报告的来源限制见[控制协议](control-protocol.md)。
 
 ### convert
 
@@ -244,13 +268,26 @@ stkcraft-cli convert --input gps-ops.tle --output gps.stkcraft --to stkcraft --n
 stkcraft-cli info gps.stkcraft --json
 ```
 
-**2. 场景 → 访问报告。** 用地面站与卫星算 24 小时访问并导出 CSV：
+**2. 轨道报告与速度图表。** 两个命令采用相同的 24 小时网格。示例要求工程中有名为 ISS 的对象且状态覆盖该时段。
 
 ```sh
-stkcraft-cli report --project gps.stkcraft \
-  --type access --from Scenario/GroundStation --to Scenario/GPS-IIF-2 \
-  --min-elevation 10 --start 2026-11-08T00:00:00Z --stop 2026-11-09T00:00:00Z \
-  --format csv --output access-24h.csv
+stkcraft-cli report --scenario mission.stkcraft \
+  --kind orbit --target ISS --start-minutes 0 --stop-minutes 1440 \
+  --sample-seconds 60 --format csv --out orbit.csv
+
+stkcraft-cli report --scenario mission.stkcraft \
+  --kind orbit --target ISS --start-minutes 0 --stop-minutes 1440 \
+  --sample-seconds 60 --chart svg --series velocity --out velocity.svg
+```
+
+**2a. 访问窗口与缺口。** 工程需包含 GODL 站和 ISS。若要比对文本表，将最后一行换为 `--format csv --out godl.csv`。
+
+```sh
+stkcraft-cli report --scenario mission.stkcraft \
+  --kind access --from GODL --to ISS --start-minutes 0 --stop-minutes 1440 \
+  --constraints-json '["los"]' --search-mode adaptive \
+  --step-seconds 5 --tolerance-seconds 0.1 \
+  --chart svg --width 960 --height 300 --out godl.svg
 ```
 
 **3. 导出 OEM。** 把卫星 24 小时星历写成 CCSDS OEM，供其他工具读取：
@@ -351,6 +388,10 @@ stkcraft-cli knowledge search "attitude" --section skills --top-k 5
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-12-22 | minor | 记录本机计算接口、命令能力与共用的任务限制。 |
+| 2026-12-22 | minor | 说明原生托管星历选择、来源顺序和查询校验。 |
+| 2026-12-22 | minor | 核对项目渲染、PNG 和 MCP 的画面时刻地球定向 |
+| 2026-12-21 | minor | 同步报告实参、轨道采样、位置与速度图表和站心 AER |
 | 2026-11-08 | minor | 新增 knowledge（search/get/status）、mathlib（lookup/cite）、skills（list/get/validate）子命令与示例；全部只读、无 AI 也可用 |
 | 2026-11-08 | minor | 新增 standards（import/list/search/index）与 ai（status/ask/consent）子命令、退出码 6 与无 key/离线行为 |
 | 2026-11-08 | major | 初版：CLI 安装与调用、命令表、脚本格式、退出码、示例、与控制通道和 MCP 的关系、WASM/受限平台差异 |

@@ -2,7 +2,7 @@
 
 # 字体与统一格式（typography-and-style）
 
-STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自系统或 `storytold/craft-fonts` 的可选运行时输入，字体文件不入库；图标由代码绘制；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字体接入与格式统一计入 M16（30–50 agent-hours），其中 L12 字体 8–12、L13 格式检查 3–5；V0.1.0 剩余 **1,260–1,950 agent-hours**、全对标剩余 **3,840–5,890**（[gaps.md](gaps.md)）。本文的字体渲染、字号与对比度数值都是 `target` 或 `estimated`，没有实测。
+STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字体来自系统或 `storytold/craft-fonts` 的可选运行时输入，字体文件不入库；Rust 绘制共享的 SVG 操作图标；颜色与字号来自唯一的 `theme::Tokens`；文档有统一状态行、标题层级、表格、代码围栏与修订历史；代码用统一的 rustfmt/clippy 配置。V0.1.0 的字体接入与格式统一计入 M16（30–50 agent-hours），其中 L12 字体 8–12、L13 格式检查 3–5；V0.1.0 剩余 **1,260–1,950 agent-hours**、全对标剩余 **3,840–5,890**（[gaps.md](gaps.md)）。本文的字体渲染、字号与对比度数值都是 `target` 或 `estimated`，没有实测。
 
 相关文档：图层与 UI 壳见 [architecture.md](architecture.md)；文档语言与英文镜像见 [documentation.md](documentation.md)；版本、release notes 与命名见 [versioning-and-changelog.md](versioning-and-changelog.md)；界面验收见 [ui-parity.md](ui-parity.md)；本地化规则见 [localization-parity.md](localization-parity.md)；套件品牌色与图标见 [suite-integration.md](suite-integration.md)。
 
@@ -64,22 +64,18 @@ STKCraft 的视觉与文档遵循 ArtCraft / Craft 系列的统一规则：字�
 
 ## 图标与品牌色
 
-- **图标全部代码绘制。** 位于 `crates/ui-egui/src/icons.rs`，按 16/20/24 px 网格绘制，1.5 px 描边，使用 `currentColor`，深浅主题自动适配；不引入图标字体、第三方图标包、SVG 图标文件。
+- **操作控件。** 复用 `assets/icons/` 中 24 单位画布的单色 SVG。egui 使用 `icons::action` 或 `icons::button`，将本地化名称用于无障碍树、悬停和键盘焦点。浏览器使用相同图形、提示和无障碍名。数据、单位、参考系、警告和不可逆操作的确认保留文字。
 - **原创与净室。** 不复制任何厂商图标、纹理、字体、截图；地球与星空默认程序化生成；应用图标与字标是项目原创标记，许可记录在 [ATTRIBUTION.md](../ATTRIBUTION.md)。
-- **品牌色。** STKCraft 的套件品牌色初值 `#0B6F88`（取自 README 徽章主色，`target`，注册前由 owner 确认并做对比度校验），只用于 launcher 卡片、应用图标与对外标识；**不用于状态色**，也不替代 UI 的 accent token。
-- **theme tokens 唯一来源。** 颜色只来自 `theme::Tokens`，按名称使用；不得在面板里写字面量。基线（Craft 系列，target）：
+- **Electric Orbit 配色。** 采用 [spacelibre VI](https://github.com/spacelibres/vi)，品牌蓝为 `#007BFF`，浅底小控件使用深一档的蓝。单色标志保留经校验的原色。通过 `theme::Tokens` 和网页主题引用下表角色。地球视图和网页版轨道面板在两种模式下都保留深色底。
 
-| token | 浅色 | 深色 | 用途 |
-|---|---|---|---|
-| `bg` | `#F2F1EE` | `#121316` | 页面/卡片底色 |
-| `sunken` | `#E9E8E4` | `#060607` | 凹槽、悬停、徽章底 |
-| `ink` | `#101014` | `#F2F1EE` | 正文 |
-| `inkStrong` | `#000000` | `#FFFFFF` | 标题 |
-| `muted` / `faint` | ink 62% / 42% | ink 60% / 38% | 次要/三级文字 |
-| `line` / `lineStrong` | ink 16% / 40% | ink 15% / 40% | 细线/强分隔 |
-| `accent` | `#2D81FF` | `#2D81FF` | 主按钮、选中 |
-| `accentInk` | `#1659C4` | `#74AAFF` | 链接、图标 |
-| `good` / `warn` / `bad` | `#0A7563` / `#8A5800` / `#B3261E` | `#3FD6B8` / `#FFC14D` / `#FF6259` | 状态（配图标/文字） |
+| 角色 | 浅色 | 深色 |
+|---|---|---|
+| 工作区 | `#F1F5F9` | `#0D1721` |
+| 正文 | `#122A44` | `#F1F5F9` |
+| 操作 | `#006CE0` | `#007BFF` |
+| 播放头 | `#E00400` | `#FF3733` |
+| 警告 | `#845A0B` | `#F4F764` |
+| 错误 | `#C01C34` | `#FF8684` |
 
 - 文本与背景对比度正文 ≥ 4.5:1、大字 ≥ 3:1；状态色必须同时有图标或文字；主题切换不得改变数据语义。craft-extensions 的主题只能映射到这些命名 token，并重新做对比度检查（见 [suite-integration.md](suite-integration.md)）。
 

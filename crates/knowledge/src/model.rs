@@ -293,11 +293,20 @@ pub struct FormulaInfo {
     pub domain: String,
     pub status: FormulaStatus,
     pub source: String,
+    /// Optional for older packs. Absence conveys no verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<serde_json::Value>,
 }
 
 impl FormulaInfo {
     pub fn public(id: impl Into<String>, name: impl Into<String>, domain: impl Into<String>, source: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), domain: domain.into(), status: FormulaStatus::Public, source: source.into() }
+        let info =
+            Self { id: id.into(), name: name.into(), domain: domain.into(), status: FormulaStatus::Public, source: source.into(), evidence: None };
+        stkcraft_trace::function_result(
+            "knowledge::FormulaInfo::public",
+            || serde_json::json!({"input":{"id_bytes":info.id.len(),"source_bytes":info.source.len()},"output":{"evidence":false}}),
+        );
+        info
     }
 }
 

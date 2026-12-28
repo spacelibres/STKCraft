@@ -32,7 +32,7 @@
   {
     "objectType": "AreaTarget",
     "displayName": "Area Target",
-    "status": "available",
+    "status": "planned",
     "parentTypes": [
       "Scenario"
     ]
@@ -79,7 +79,7 @@
   {
     "objectType": "Planet",
     "displayName": "Planet",
-    "status": "available",
+    "status": "placeholder",
     "parentTypes": [
       "Scenario"
     ]
@@ -87,7 +87,7 @@
   {
     "objectType": "Star",
     "displayName": "Star",
-    "status": "available",
+    "status": "placeholder",
     "parentTypes": [
       "Scenario"
     ]

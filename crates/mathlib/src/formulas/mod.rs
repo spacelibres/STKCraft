@@ -4,7 +4,7 @@
 //! vectors are in the domain modules. `docs/mathlib.md` carries the generated table; this module is
 //! the machine-readable source of truth. Sources are cited and never copied as text.
 
-use crate::registry::{Domain, FormulaSpec, Implementation, ProofStatus, Quantity, Registry, Source, SpecError, Status, TestKind, TestVector};
+use crate::registry::{Domain, FormulaSpec, Implementation, LeanRef, Quantity, Registry, Source, SpecError, Status, TestKind, TestVector};
 
 pub mod access;
 pub mod frames;
@@ -41,23 +41,28 @@ pub(crate) fn public_spec(
     } else {
         TestKind::Unit
     };
-    let tolerance = match test_kind {
-        TestKind::Published => "1e-10 relative to published vector",
-        TestKind::Property => "1e-12 relative invariant",
-        TestKind::Boundary => "1e-12 absolute at boundary",
-        TestKind::Unit => "1e-12 absolute",
-    };
-    FormulaSpec::new(id, name, domain)
+    // A test ID describes a class of checks. Only a measured or specified bound may set tolerance.
+    let mut test = TestVector::new(test_id, test_kind);
+    if let Some((_, criterion)) = crate::evidence::test_contract(id) {
+        test = test.with_tolerance(criterion);
+    }
+    let spec = FormulaSpec::new(id, name, domain)
         .with_status(Status::Public)
         .with_symbols(symbols.iter().copied())
         .with_latex(latex)
         .with_source(source)
-        .with_assumptions(["纯 Rust 实现；数值有限性与适用域由公开测试和边界测试约束。"])
+        .with_assumptions(["Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."])
         .with_inputs(inputs.iter().map(|(name, unit)| Quantity::new(*name, *unit, *name)))
         .with_outputs(outputs.iter().map(|(name, unit)| Quantity::new(*name, *unit, *name)))
         .with_implementation(Implementation::new(module, item))
-        .with_tests([TestVector::new(test_id, test_kind).with_tolerance(tolerance)])
-        .with_used_by(used_by.iter().copied())
+        .with_tests([test])
+        .with_used_by(used_by.iter().copied());
+    stkcraft_trace::function_result("mathlib::formulas::public_spec", || {
+        stkcraft_trace::json!({
+            "input":{"domain":domain,"inputs":inputs.len(),"outputs":outputs.len()},"output":{"id":spec.id,"test_kind":test_kind}
+        })
+    });
+    spec
 }
 
 /// The full public catalog, ordered by domain then id.
@@ -70,26 +75,43 @@ pub fn catalog() -> Vec<FormulaSpec> {
     specs.extend(access::specs());
     specs.extend(sensor::specs());
     specs.extend(stats::specs());
+    if let Ok(evidence) = crate::evidence::records() {
+        for spec in &mut specs {
+            if let Some(proof) = evidence.iter().find(|row| row.formula_id == spec.id) {
+                spec.lean = Some(LeanRef::new("stkcraft_formal", "Stkcraft.Scientific", &proof.theorem, &proof.mathlib_rev));
+            }
+        }
+    }
+    stkcraft_trace::function_result("mathlib::formulas::catalog", || {
+        stkcraft_trace::json!({
+            "input":{"declared_count":catalog_len()},"output":{"count":specs.len()},"error":catalog_len()!=specs.len()
+        })
+    });
     specs
 }
 
 /// The public catalog as a validated [`Registry`].
 pub fn registry() -> Result<Registry, SpecError> {
-    Registry::with_specs(catalog())
+    let result = Registry::with_specs(catalog()).and_then(|registry| {
+        crate::evidence::validate(&registry, &crate::evidence::records()?)?;
+        Ok(registry)
+    });
+    stkcraft_trace::function_result("mathlib::formulas::registry", || {
+        stkcraft_trace::json!({
+            "input":{"expected":catalog_len()},"output":{"count":result.as_ref().ok().map(Registry::len)},"error":result.is_err()
+        })
+    });
+    result
 }
 
-/// Number of public entries in the formula catalog.
+/// Constant catalog size. The traced catalog builder and the catalog
+/// tests check the runtime entry count without I/O in this const function.
 pub const fn catalog_len() -> usize {
-    20
+    48
 }
 
 /// Domains that must be present in the public catalog.
 pub const CAPACITY_DOMAINS: [Domain; 7] = [Domain::Num, Domain::Time, Domain::Frames, Domain::Orbit, Domain::Access, Domain::Sensor, Domain::Stats];
-
-/// Proof status helper used by tests: derived geometry entries are not formalized.
-pub(crate) fn not_formalizable() -> ProofStatus {
-    ProofStatus::NotFormalizable
-}
 
 #[cfg(test)]
 mod tests {
@@ -97,11 +119,23 @@ mod tests {
 
     #[test]
     fn catalog_is_populated_and_public() {
+        assert!(crate::evidence::test_contract("missing.formula.id").is_none());
         let specs = catalog();
         assert_eq!(specs.len(), catalog_len());
-        assert!((10..=20).contains(&specs.len()), "catalog must have 10-20 entries");
+        assert!(specs.iter().any(|spec| spec.id == "access.aer.localRates"));
+        assert!(specs.iter().any(|spec| spec.id == "access.aer.localHorizontal"));
         for spec in &specs {
             assert_eq!(spec.status, Status::Public, "{}", spec.id);
+            if spec.id == "frames.cio.iers2010" {
+                assert!(spec.tests.iter().any(|t| t.tolerance.as_deref().is_some_and(|value| value.contains("SOFA"))));
+            }
+            assert!(
+                spec.tests.iter().filter_map(|t| t.tolerance.as_deref()).all(|value| !matches!(
+                    value,
+                    "1e-10 relative to published vector" | "1e-12 relative invariant" | "1e-12 absolute at boundary" | "1e-12 absolute"
+                )),
+                "test kind alone cannot establish tolerance"
+            );
         }
     }
 

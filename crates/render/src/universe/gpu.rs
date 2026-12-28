@@ -309,70 +309,90 @@ fn finish_scope(device: &wgpu::Device, scope: wgpu::ErrorScopeGuard) -> Result<(
 /// Native only: mapping a buffer requires polling the device, while browser
 /// callers should display the renderer's texture through the existing UI.
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn render_offscreen(frame: &PreparedFrame, width: u32, height: u32, path: &std::path::Path) -> Result<(), UniverseError> {
-    validate_extent(width, height, 8192)?;
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions::default())
-        .await
-        .map_err(|e| UniverseError::Gpu(format!("no offscreen adapter: {e}")))?;
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor { label: Some("universe offscreen device"), ..Default::default() })
-        .await
-        .map_err(|e| UniverseError::Gpu(e.to_string()))?;
-    let mut renderer = GpuRenderer::new(&device, &queue)?;
-    renderer.render(&device, &queue, frame, width, height)?;
-    let row = width.checked_mul(4).ok_or_else(|| UniverseError::Invalid("row size overflow".into()))?;
-    let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let size = u64::from(padded) * u64::from(height);
-    if size > device.limits().max_buffer_size {
-        return Err(UniverseError::Invalid("readback exceeds adapter buffer limit".into()));
+pub async fn render_offscreen(
+    frame: &PreparedFrame,
+    width: u32,
+    height: u32,
+    path: &std::path::Path,
+    orientation: Option<&stkcraft_scenario::OrientationAt>,
+    create_new: bool,
+) -> Result<(), UniverseError> {
+    let result: Result<(), UniverseError> = async {
+        validate_extent(width, height, 8192)?;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .map_err(|e| UniverseError::Gpu(format!("no offscreen adapter: {e}")))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor { label: Some("universe offscreen device"), ..Default::default() })
+            .await
+            .map_err(|e| UniverseError::Gpu(e.to_string()))?;
+        let mut renderer = GpuRenderer::new(&device, &queue)?;
+        renderer.render(&device, &queue, frame, width, height)?;
+        let row = width.checked_mul(4).ok_or_else(|| UniverseError::Invalid("row size overflow".into()))?;
+        let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let size = u64::from(padded) * u64::from(height);
+        if size > device.limits().max_buffer_size {
+            return Err(UniverseError::Invalid("readback exceeds adapter buffer limit".into()));
+        }
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("universe PNG readback"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let texture = renderer.texture().ok_or_else(|| UniverseError::Gpu("offscreen texture missing".into()))?;
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(height) },
+            },
+            texture.size(),
+        );
+        let submission = queue.submit([encoder.finish()]);
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        device
+            .poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(30)) })
+            .map_err(|e| UniverseError::Gpu(e.to_string()))?;
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .map_err(|e| UniverseError::Gpu(e.to_string()))?
+            .map_err(|e| UniverseError::Gpu(e.to_string()))?;
+        let mapped = buffer.slice(..).get_mapped_range().map_err(|e| UniverseError::Gpu(e.to_string()))?;
+        let mut pixels = Vec::with_capacity(row as usize * height as usize);
+        for bytes in mapped.chunks_exact(padded as usize) {
+            let bytes = bytes.get(..row as usize).ok_or_else(|| UniverseError::Gpu("short readback row".into()))?;
+            pixels.extend_from_slice(bytes);
+        }
+        drop(mapped);
+        buffer.unmap();
+        let mut image = image::RgbaImage::from_raw(width, height, pixels).ok_or_else(|| UniverseError::Gpu("invalid readback dimensions".into()))?;
+        for anchor in frame.anchors.iter().filter(|a| a.label_visible) {
+            crate::draw_label(
+                &mut image,
+                &crate::Label { x: anchor.label_x, y: anchor.label_y + 8.0, text: anchor.label.clone(), color: anchor.color },
+            );
+        }
+        for label in &frame.reference_labels {
+            crate::draw_label(&mut image, label);
+        }
+        crate::png_output::save(&image, path, orientation, create_new)?;
+        Ok(())
     }
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("universe PNG readback"),
-        size,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
+    .await;
+    stkcraft_trace::function_result("render::gpu::render_offscreen", || {
+        stkcraft_trace::json!({
+            "input":{"width_px":width,"height_px":height,"epoch_tai":orientation.map(|o|o.epoch_tai),"create_new":create_new},
+            "output":{"written":result.is_ok()},"error":result.is_err()
+        })
     });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    let texture = renderer.texture().ok_or_else(|| UniverseError::Gpu("offscreen texture missing".into()))?;
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(height) },
-        },
-        texture.size(),
-    );
-    let submission = queue.submit([encoder.finish()]);
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-        let _ = sender.send(result);
-    });
-    device
-        .poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(30)) })
-        .map_err(|e| UniverseError::Gpu(e.to_string()))?;
-    receiver
-        .recv_timeout(std::time::Duration::from_secs(1))
-        .map_err(|e| UniverseError::Gpu(e.to_string()))?
-        .map_err(|e| UniverseError::Gpu(e.to_string()))?;
-    let mapped = buffer.slice(..).get_mapped_range().map_err(|e| UniverseError::Gpu(e.to_string()))?;
-    let mut pixels = Vec::with_capacity(row as usize * height as usize);
-    for bytes in mapped.chunks_exact(padded as usize) {
-        let bytes = bytes.get(..row as usize).ok_or_else(|| UniverseError::Gpu("short readback row".into()))?;
-        pixels.extend_from_slice(bytes);
-    }
-    drop(mapped);
-    buffer.unmap();
-    let mut image = image::RgbaImage::from_raw(width, height, pixels).ok_or_else(|| UniverseError::Gpu("invalid readback dimensions".into()))?;
-    for anchor in frame.anchors.iter().filter(|a| a.label_visible) {
-        crate::draw_label(&mut image, &crate::Label { x: anchor.label_x, y: anchor.label_y + 8.0, text: anchor.label.clone(), color: anchor.color });
-    }
-    for label in &frame.reference_labels {
-        crate::draw_label(&mut image, label);
-    }
-    image.save(path)?;
-    Ok(())
+    result
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -495,7 +515,7 @@ mod tests {
             bodies: Vec::new(),
         };
         let path = std::env::temp_dir().join(format!("stkcraft-reverse-depth-{}.png", std::process::id()));
-        pollster::block_on(render_offscreen(&frame, 64, 64, &path)).unwrap();
+        pollster::block_on(render_offscreen(&frame, 64, 64, &path, None, false)).unwrap();
         let image = image::open(&path).unwrap().to_rgba8();
         assert_eq!(image.get_pixel(32, 32).0, [0, 255, 0, 255]);
         std::fs::remove_file(path).unwrap();
@@ -528,7 +548,7 @@ mod tests {
             bodies: Vec::new(),
         };
         let path = std::env::temp_dir().join(format!("stkcraft-transparent-depth-{}.png", std::process::id()));
-        pollster::block_on(render_offscreen(&frame, 64, 64, &path)).unwrap();
+        pollster::block_on(render_offscreen(&frame, 64, 64, &path, None, false)).unwrap();
         let pixel = image::open(&path).unwrap().to_rgba8().get_pixel(32, 32).0;
         assert!(pixel[2] > 50, "later transparent geometry was blocked: {pixel:?}");
         std::fs::remove_file(path).unwrap();
@@ -566,7 +586,7 @@ mod tests {
                 camera: None,
                 bodies: Vec::new(),
             };
-            pollster::block_on(render_offscreen(&frame, 64, 64, path)).unwrap();
+            pollster::block_on(render_offscreen(&frame, 64, 64, path, None, false)).unwrap();
             image::open(path).unwrap().to_rgba8().get_pixel(32, 32).0
         };
         let root = std::env::temp_dir();

@@ -3,26 +3,21 @@
 Lean 4 + mathlib4 formalisation of the core identities listed in
 [../docs/formal-methods.md](../docs/formal-methods.md).
 
-## Status
+## Offline proof verification
 
-**Built.** The package pins Lean **v4.7.0** and mathlib4 **v4.7.0**. Ten core identities compile
-with mathlib4 (quaternion associativity and units, interval intersection/union commutativity,
-Kepler zero-eccentricity identity, Pythagorean identity, exponential addition, absolute-value
-multiplicativity). No `sorry` remains.
+For the independent provider workflow see the [F2 integration standard](../docs/en/module-assembly.md).
+From the Rust host, `cargo xtask lean --provider <reviewed-checkout> --export-bundle <new.json>`
+requires the external sources to reproduce the existing host bindings before Lean starts.
+If the host has no local Lake cache, set `STKCRAFT_LAKE_PACKAGES` to the absolute path
+of the operator's trusted packages directory. Provider mode cannot write host evidence.
+Use `cargo xtask mathlib --check-bundle <file> <reviewed-sha256>` for a standalone file. The default check reads the package bytes against the host digest.
 
-The product never links Lean; this is a development-time proof artefact
-(see [../docs/adr/0007-mathlib4-lean.md](../docs/adr/0007-mathlib4-lean.md)).
+The eight proof inputs are maintained in [STKCraft-MathLib4 0.1.2](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/). Only the Rust verification tool depends on this pinned Git revision. Run `cargo fetch --locked` once before an offline build. Verify the provider digest through `knowledge.status.modules.formal` against an independent review record.
 
-## Toolchain
+Use the provider's [Lean toolchain](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/lean-toolchain) and [Lake manifest](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/lake-manifest.json). Prepare the matching dependencies in the reviewed provider checkout with `lake exe cache get` from its formal directory. Point `STKCRAFT_LAKE_PACKAGES` at the absolute packages path. The host also supports an existing `formal/.lake/packages` cache and a matching Windows compiler under `dist/`.
 
-This checkout keeps the Windows Lean 4.7 release under `dist/lean-4.7.0` (gitignored) and the
-mathlib cache under `dist/home/.cache/mathlib`. `cargo xtask lean` finds that toolchain when
-`lake` is not on `PATH` and runs `lake build` in this directory. CI does not run Lean
-(house rule: shared CI stays shared; this is a release-time owner-run gate).
+From the workspace root run `cargo xtask lean`. The task checks compiler and dependency revisions, recompiles Basic, Scientific, Kepler and KeplerInterval and imports the package root for per-theorem axiom checks. It decodes the published case's three binary64 bit patterns as exact rationals, replays the Rust solution and type-checks the resulting output claim against `Stkcraft.kepler_00005`. See [the proof](https://github.com/spacelibres/STKCraft-MathLib4/blob/5fb0b1ec9463e378f720fd3db3ac329f340e6336/formal/Stkcraft/Kepler.lean). Upstream compiled modules are trusted build inputs. No Lean dependency enters the Rust runtime.
 
-```sh
-cargo xtask lean
-```
+To verify other signed principal inputs offline, run `cargo xtask lean --kepler 0.1859667 -1.5518685050737107 15` from the workspace root. Each triple gives eccentricity, signed mean radians and an absolute error requirement of 10 to the negative power of the last integer, in radians. Supply 1–16 triples with powers from 1 to 36. The solver receives already reduced binary64 inputs in [−π,π]. Requests outside the domain or beyond the available enclosure fail. Only successful runs emit JSON with the exact bits and generated proof text for each case. The text assumes `import Stkcraft.KeplerInterval`. The temporary build contains the requested values. Do not commit it or treat a custom request as a registered certificate.
 
-To rebuild elsewhere: install `elan` + `leanprover/lean4:v4.7.0`, run `lake update`,
-`lake exe cache get`, then `lake build`.
+Revise propositions in the independent provider and review the statement, inputs, assumptions and allowed axioms there. Update the host pins and the matching reviewed scope together. Run `cargo xtask lean --write-evidence` for the host bindings, inspect the diff and repeat the normal audit. See [formal methods](../docs/en/formal-methods.md) for the separate whole-algorithm gate.

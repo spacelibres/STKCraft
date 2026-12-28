@@ -24,44 +24,78 @@ impl StkApp {
     }
 
     pub(crate) fn enable_ai(&mut self) {
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
+        self.ai_consent = false;
+        let enabled = if let Ok(mut engine) = self.engine.lock() {
+            let _scope = engine.debug_trace_scope();
+            engine.set_ai_provider(stkcraft_engine::AiProvider::Mock);
+            engine.set_ai_enabled(true);
+            self.ai_status = self.language.t("AI: local mock enabled").to_string();
+            true
+        } else {
+            false
         };
-        engine.set_ai_enabled(true);
-        self.ai_status = self.language.t("AI: local mock enabled").to_string();
+        stkcraft_trace::function_result(
+            "ui::enable_ai",
+            || serde_json::json!({"input":{"local":true},"output":{"enabled":enabled},"error":!enabled}),
+        );
     }
 
     pub(crate) fn ask_ai(&mut self) {
-        let params = serde_json::json!({"question": self.ai_question, "consent": self.ai_consent});
+        // Consent covers this submission, including a failed one. Never reuse it on retry.
+        let consent = std::mem::take(&mut self.ai_consent);
+        let params = serde_json::json!({"question":self.ai_question,"consent":consent});
+        self.ai_answer.clear();
+        self.ai_citations.clear();
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        match engine.execute("ai.ask", &params) {
+        let _scope = engine.debug_trace_scope();
+        // A control client may have remounted between paint and submission.
+        if engine.standards_revision() != self.standards_revision {
+            stkcraft_trace::function_result("ui::ask_ai", || serde_json::json!({"input":{"consent":consent},"error":"remounted"}));
+            drop(engine);
+            self.refresh_standards();
+            return;
+        }
+        let response = engine.execute("ai.ask", &params);
+        let count = response.as_ref().ok().and_then(|v| v.get("citations")).and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+        stkcraft_trace::function_result("ui::ask_ai", || {
+            serde_json::json!({
+                "input":{"consent":consent,"question_bytes":self.ai_question.len()},"output":{"citations":count},
+                "error":response.as_ref().err().map(stkcraft_engine::error_class)
+            })
+        });
+        match response {
             Ok(result) => {
                 self.ai_answer = result.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-                let mut citations = Vec::new();
-                if let Some(values) = result.get("Citations").and_then(serde_json::Value::as_array) {
-                    for citation in values {
-                        let text = |key: &str| citation.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
-                        citations.push(format!(
-                            "{} — {} (v{}, {} {})",
-                            text("title"),
-                            text("path"),
-                            text("Version"),
-                            self.language.t("license"),
-                            text("license")
-                        ));
-                    }
+                if let Some(values) = result.get("citations").and_then(serde_json::Value::as_array) {
+                    self.ai_citations = values.iter().map(|v| self.reference_label(v)).collect::<Vec<_>>().join("\n\n");
                 }
-                self.ai_status = format!("{}: {} {}", self.language.t("AI"), self.language.t("citations"), citations.len());
-                self.ai_citations = citations.join("\n");
+                self.ai_status = format!("{}: {} {}", self.language.t("AI"), self.language.t("citations"), count);
             }
-            Err(err) => {
-                self.ai_answer.clear();
-                self.ai_citations.clear();
-                self.ai_status = format!("{}: {err}", self.language.t("AI failed"));
-            }
+            Err(err) => self.ai_status = format!("{}: {err}", self.language.t("AI failed")),
         }
+    }
+
+    fn reference_label(&self, v: &serde_json::Value) -> String {
+        let text = |key: &str| v.get(key).and_then(serde_json::Value::as_str).unwrap_or("—");
+        let page = v.get("page").and_then(serde_json::Value::as_u64);
+        let suffix = page.map(|n| format!(" · PDF {n}")).unwrap_or_default();
+        let label = format!(
+            "{}{}\n{} {} · {} {}\nsha256 {}",
+            text("path"),
+            suffix,
+            self.language.t("Version"),
+            text("version"),
+            self.language.t("license"),
+            text("license"),
+            text("sha256")
+        );
+        stkcraft_trace::function_result(
+            "ui::reference_label",
+            || serde_json::json!({"input":{"page":page,"version_known":v.get("version").is_some_and(serde_json::Value::is_string)},"output":{"label_bytes":label.len()}}),
+        );
+        label
     }
 
     pub(crate) fn mount_standards(&mut self) {
@@ -69,20 +103,30 @@ impl StkApp {
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        match engine.execute("standards.mount", &params) {
-            Ok(result) => {
-                self.standards_status = format!(
-                    "{}: {} · {} · {}",
-                    self.language.t("Standards"),
-                    result.get("documents").and_then(serde_json::Value::as_u64).unwrap_or(0),
-                    result.get("skipped").and_then(serde_json::Value::as_u64).unwrap_or(0),
-                    result.get("root").and_then(serde_json::Value::as_str).unwrap_or(""),
-                );
-                self.standards_hits.clear();
-                self.standards_selected = None;
-                self.standards_result.clear();
-            }
+        let _scope = engine.debug_trace_scope();
+        let response = engine.execute("standards.mount", &params);
+        stkcraft_trace::function_result("ui::mount_standards", || {
+            serde_json::json!({
+                "input":{"path_set":!self.standards_path.is_empty()},"output":{"mounted":response.is_ok()},"error":response.as_ref().err().map(stkcraft_engine::error_class)
+            })
+        });
+        drop(engine);
+        match response {
+            Ok(_) => self.refresh_standards(),
             Err(err) => self.standards_status = format!("{}: {err}", self.language.t("Standards mount failed")),
+        }
+    }
+
+    pub(crate) fn sync_standards(&mut self) {
+        let revision = self.engine.try_lock().ok().map(|engine| engine.standards_revision());
+        let changed = revision.is_some_and(|value| value != self.standards_revision);
+        stkcraft_trace::function_result("ui::sync_standards", || {
+            serde_json::json!({
+                "input":{"previous":self.standards_revision,"current":revision},"output":{"refresh":changed},"error":revision.is_none().then_some("busy")
+            })
+        });
+        if changed {
+            self.refresh_standards();
         }
     }
 
@@ -90,16 +134,28 @@ impl StkApp {
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        match engine.execute("standards.status", &serde_json::Value::Null) {
+        let _scope = engine.debug_trace_scope();
+        let revision = engine.standards_revision();
+        let response = engine.execute("standards.status", &serde_json::Value::Null);
+        stkcraft_trace::function_result("ui::refresh_standards", || {
+            serde_json::json!({
+                "input":{"previous":self.standards_revision},"output":{"revision":revision},"error":response.as_ref().err().map(stkcraft_engine::error_class)
+            })
+        });
+        if revision != self.standards_revision {
+            self.standards_revision = revision;
+            self.standards_hits.clear();
+            self.standards_selected = None;
+            self.standards_result.clear();
+            self.ai_consent = false;
+            self.ai_answer.clear();
+            self.ai_citations.clear();
+            self.ai_status = self.language.t("AI: idle").to_string();
+        }
+        match response {
             Ok(result) => {
                 self.standards_status = if result.get("mounted").and_then(serde_json::Value::as_bool).unwrap_or(false) {
-                    format!(
-                        "{}: {} · {} · {}",
-                        self.language.t("Standards"),
-                        result.get("documents").and_then(serde_json::Value::as_u64).unwrap_or(0),
-                        result.get("terms").and_then(serde_json::Value::as_u64).unwrap_or(0),
-                        result.get("root").and_then(serde_json::Value::as_str).unwrap_or(""),
-                    )
+                    format!("{}: {}", self.language.t("Standards"), result.get("documents").and_then(serde_json::Value::as_u64).unwrap_or(0))
                 } else {
                     self.language.t("Standards: not mounted").to_string()
                 };
@@ -109,84 +165,102 @@ impl StkApp {
     }
 
     pub(crate) fn search_standards(&mut self) {
-        let params = serde_json::json!({"query": self.standards_query, "limit": 8});
+        self.standards_hits.clear();
+        self.standards_selected = None;
+        self.standards_result.clear();
+        let params = serde_json::json!({"query":self.standards_query,"limit":8});
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        match engine.execute("standards.search", &params) {
+        let _scope = engine.debug_trace_scope();
+        let response = engine.execute("standards.search", &params);
+        let failed = response.is_err();
+        match response {
             Ok(result) => {
-                self.standards_hits.clear();
                 if let Some(hits) = result.get("hits").and_then(serde_json::Value::as_array) {
                     for hit in hits {
-                        let path = hit.get("path").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-                        let title = hit.get("title").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-                        let snippet = hit.get("snippet").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-                        self.standards_hits.push((path, title, snippet));
+                        let text = |k: &str| hit.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                        self.standards_hits.push(ReferenceHit {
+                            path: text("path"),
+                            title: text("title"),
+                            snippet: text("snippet"),
+                            sha256: text("sha256"),
+                            page: hit.get("page").and_then(serde_json::Value::as_u64),
+                        });
                     }
                 }
                 self.standards_status = format!("{}: {} {}", self.language.t("Standards"), self.standards_hits.len(), self.language.t("hits"));
-                if self.standards_selected.is_none() {
-                    self.standards_selected = self.standards_hits.first().map(|hit| hit.0.clone());
-                }
+                self.standards_selected = (!self.standards_hits.is_empty()).then_some(0);
             }
-            Err(err) => {
-                self.standards_hits.clear();
-                self.standards_status = format!("{}: {err}", self.language.t("Standards search failed"));
-            }
+            Err(err) => self.standards_status = format!("{}: {err}", self.language.t("Standards search failed")),
         }
+        stkcraft_trace::function_result(
+            "ui::search_standards",
+            || serde_json::json!({"input":{"query_bytes":self.standards_query.len()},"output":{"hits":self.standards_hits.len()},"error":failed}),
+        );
     }
 
     pub(crate) fn get_standard(&mut self) {
-        let Some(path) = self.standards_selected.clone() else {
-            self.standards_result = self.language.t("Select a search hit first").to_string();
-            return;
-        };
-        let params = serde_json::json!({"path": path});
+        self.standards_result.clear();
         let Ok(mut engine) = self.engine.lock() else {
             return;
         };
-        match engine.execute("standards.get", &params) {
+        let _scope = engine.debug_trace_scope();
+        let Some(hit) = self.standards_selected.and_then(|i| self.standards_hits.get(i)) else {
+            self.standards_result = self.language.t("Select a search hit first").to_string();
+            stkcraft_trace::function_result("ui::get_standard", || serde_json::json!({"input":{"selected":false},"error":"no_selection"}));
+            return;
+        };
+        let mut params = serde_json::json!({"path":hit.path,"sha256":hit.sha256});
+        if let Some(page) = hit.page {
+            params["page"] = serde_json::json!(page);
+        }
+        let response = engine.execute("standards.get", &params);
+        stkcraft_trace::function_result("ui::get_standard", || {
+            serde_json::json!({
+                "input":{"selected":true,"page":hit.page},"output":{"source":response.as_ref().ok().and_then(|v|v.get("sha256"))},
+                "error":response.as_ref().err().map(stkcraft_engine::error_class)
+            })
+        });
+        match response {
             Ok(result) => {
-                let text = |key: &str| result.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
-                let citation = result.get("citation").cloned().unwrap_or(serde_json::Value::Null);
-                let cite = |key: &str| citation.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
+                let excerpt = result.get("excerpt").and_then(serde_json::Value::as_str).unwrap_or("");
                 self.standards_result = format!(
-                    "{} — {} (v{}, {} {})\n{}: {} · {} · sha256 {}\n{}: {}",
-                    text("title"),
-                    text("path"),
-                    text("Version"),
-                    self.language.t("license"),
-                    text("license"),
+                    "{}\n{}: {}\n{}: {}",
+                    hit.title,
                     self.language.t("Citation"),
-                    cite("title"),
-                    cite("path"),
-                    cite("sha256"),
+                    self.reference_label(result.get("citation").unwrap_or(&serde_json::Value::Null)),
                     self.language.t("Excerpt"),
-                    text("excerpt"),
+                    excerpt
                 );
-                self.standards_status = format!("{}: {}", self.language.t("Standards loaded"), text("path"));
+                self.standards_status = format!("{}: {}", self.language.t("Standards loaded"), hit.path);
             }
-            Err(err) => {
-                self.standards_result.clear();
-                self.standards_status = format!("{}: {err}", self.language.t("Standards get failed"));
-            }
+            Err(err) => self.standards_status = format!("{}: {err}", self.language.t("Standards get failed")),
         }
     }
 
     pub(crate) fn draw_ai(&mut self, ui: &mut egui::Ui) {
+        self.sync_standards();
+        stkcraft_trace::function_result("ui::draw_ai", || {
+            serde_json::json!({
+                "input":{"revision":self.standards_revision},"output":{"has_answer":!self.ai_answer.is_empty(),"has_citations":!self.ai_citations.is_empty()}
+            })
+        });
         ui.heading(self.language.t("AI Assistant"));
         ui.label(&self.ai_status);
         if ui.button(self.language.t("Enable local mock AI")).clicked() {
             self.enable_ai();
         }
-        if ui.button(self.language.t("Refresh AI status")).clicked() {
+        if icons::button(ui, Icon::Refresh, 18., self.language.t("Refresh AI status")).clicked() {
             self.refresh_ai_status();
         }
         ui.checkbox(&mut self.ai_consent, self.language.t("Consent to send the question"));
         ui.horizontal(|ui| {
             ui.label(self.language.t("Ask"));
-            ui.add(egui::TextEdit::singleline(&mut self.ai_question).desired_width(180.0));
-            if ui.button(self.language.t("Ask")).clicked() {
+            if ui.add(egui::TextEdit::singleline(&mut self.ai_question).desired_width(180.0)).changed() {
+                self.ai_consent = false;
+            }
+            if icons::button(ui, Icon::Send, 18., self.language.t("Ask")).clicked() {
                 self.ask_ai();
             }
         });
@@ -201,14 +275,19 @@ impl StkApp {
     }
 
     pub(crate) fn draw_standards(&mut self, ui: &mut egui::Ui) {
+        self.sync_standards();
+        stkcraft_trace::function_result(
+            "ui::draw_standards",
+            || serde_json::json!({"input":{"hits":self.standards_hits.len()},"output":{"selected":self.standards_selected,"detail":!self.standards_result.is_empty()}}),
+        );
         ui.heading(self.language.t("Standards Library"));
         ui.horizontal(|ui| {
             ui.label(self.language.t("Path"));
             ui.add(egui::TextEdit::singleline(&mut self.standards_path).desired_width(180.0));
-            if ui.button(self.language.t("Mount")).clicked() {
+            if icons::button(ui, Icon::Link, 18., self.language.t("Mount")).clicked() {
                 self.mount_standards();
             }
-            if ui.button(self.language.t("Refresh")).clicked() {
+            if icons::button(ui, Icon::Refresh, 18., self.language.t("Refresh")).clicked() {
                 self.refresh_standards();
             }
         });
@@ -216,23 +295,25 @@ impl StkApp {
         ui.horizontal(|ui| {
             ui.label(self.language.t("Search"));
             ui.add(egui::TextEdit::singleline(&mut self.standards_query).desired_width(160.0));
-            if ui.button(self.language.t("Search")).clicked() {
+            if icons::button(ui, Icon::Search, 18., self.language.t("Search")).clicked() {
                 self.search_standards();
             }
         });
         egui::ScrollArea::vertical().max_height(110.0).id_salt("standards-hits").show(ui, |ui| {
-            for (path, title, snippet) in &self.standards_hits {
-                let selected = self.standards_selected.as_deref() == Some(path.as_str());
-                if ui.selectable_label(selected, format!("{title} — {path}")).clicked() {
-                    self.standards_selected = Some(path.clone());
+            for (index, hit) in self.standards_hits.iter().enumerate() {
+                let selected = self.standards_selected == Some(index);
+                let suffix = hit.page.map(|n| format!(" · PDF {n}")).unwrap_or_default();
+                if ui.selectable_label(selected, format!("{} — {}{}", hit.title, hit.path, suffix)).clicked() {
+                    self.standards_selected = Some(index);
+                    self.standards_result.clear();
                 }
-                if !snippet.is_empty() {
-                    ui.small(snippet);
+                if !hit.snippet.is_empty() {
+                    ui.small(&hit.snippet);
                 }
             }
         });
         ui.horizontal(|ui| {
-            if ui.button(self.language.t("Get document")).clicked() {
+            if icons::button(ui, Icon::Open, 18., self.language.t("Get document")).clicked() {
                 self.get_standard();
             }
         });
@@ -411,7 +492,7 @@ impl StkApp {
     pub(crate) fn draw_knowledge(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.language.t("Knowledge"));
         ui.horizontal(|ui| {
-            if ui.button(self.language.t("Refresh")).clicked() {
+            if icons::button(ui, Icon::Refresh, 18., self.language.t("Refresh")).clicked() {
                 self.refresh_knowledge();
             }
             ui.label(&self.knowledge_status);
@@ -419,7 +500,7 @@ impl StkApp {
         ui.horizontal(|ui| {
             ui.label(self.language.t("Search"));
             ui.add(egui::TextEdit::singleline(&mut self.knowledge_query).desired_width(160.0));
-            if ui.button(self.language.t("Search")).clicked() {
+            if icons::button(ui, Icon::Search, 18., self.language.t("Search")).clicked() {
                 self.search_knowledge();
             }
         });
@@ -443,6 +524,10 @@ impl StkApp {
         if let Some(id) = load {
             self.load_knowledge_skill(&id);
         }
+        stkcraft_trace::function_result(
+            "ui::draw_knowledge",
+            || serde_json::json!({"input":{"query_bytes":self.knowledge_query.len()},"output":{"hits":hits.len(),"selected":self.knowledge_selected.is_some(),"detail":!self.knowledge_detail.is_empty()}}),
+        );
         ui.label(self.language.t("Skill details"));
         egui::ScrollArea::vertical().max_height(260.0).id_salt("knowledge-detail").show(ui, |ui| {
             ui.add(egui::TextEdit::multiline(&mut self.knowledge_detail).desired_rows(12).desired_width(f32::INFINITY).interactive(false));

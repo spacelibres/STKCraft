@@ -651,7 +651,7 @@ fn access_refuses_non_earth_hosts_before_any_chain_lookup() {
     let records = sink.0.lock().unwrap();
     let classes: Vec<&str> = records
         .iter()
-        .filter(|record| record["function"] == "access::compute_access_with_resolver")
+        .filter(|record| record["function"] == "access::solve_access_with_resolver")
         .map(|record| record["error"].as_str().unwrap())
         .collect();
     assert_eq!(classes, ["non_earth_host", "non_earth_host"]);

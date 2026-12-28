@@ -1,7 +1,7 @@
 {
   "objectType": "AreaTarget",
   "displayName": "Area Target",
-  "status": "available",
+  "status": "planned",
   "parentTypes": [
     "Scenario"
   ],
@@ -21,11 +21,11 @@
   ],
   "constraints": [
     {
-      "kind": "maxItems",
+      "kind": "planned",
       "fields": [
         "boundary"
       ],
-      "description": "Boundary vertex count is capped"
+      "description": "Polygon creation and computation are not available"
     }
   ]
 }

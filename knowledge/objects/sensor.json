@@ -8,10 +8,22 @@
   ],
   "properties": [
     {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Sensor name"
+    },
+    {
+      "key": "parent",
+      "valueType": "string",
+      "required": true,
+      "description": "Mount on a satellite or facility and inherit its state"
+    },
+    {
       "key": "fovType",
       "valueType": "enum",
-      "required": true,
-      "description": "Field of view: conic/rectangular"
+      "required": false,
+      "description": "Cone or rectangular field"
     },
     {
       "key": "halfAngleDeg",
@@ -21,20 +33,65 @@
       "description": "Cone half angle"
     },
     {
-      "key": "boresightMode",
+      "key": "halfWidthDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Rectangular half width"
+    },
+    {
+      "key": "halfHeightDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Rectangular half height"
+    },
+    {
+      "key": "boresight",
       "valueType": "enum",
       "required": false,
-      "description": "Boresight: fixed/tracking"
+      "description": "fixed, tracking, nadirEci or nadirEcf"
+    },
+    {
+      "key": "azDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Fixed pointing azimuth"
+    },
+    {
+      "key": "elDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Fixed pointing elevation"
+    },
+    {
+      "key": "target",
+      "valueType": "string",
+      "required": false,
+      "description": "Tracked object distinct from the mount"
     }
   ],
   "constraints": [
     {
-      "kind": "oneOf",
+      "kind": "dependency",
       "fields": [
+        "fovType",
         "halfAngleDeg",
-        "rectangularFov"
+        "halfWidthDeg",
+        "halfHeightDeg"
       ],
-      "description": "FOV parameters depend on fovType"
+      "description": "Supply the cone angle or both rectangular half angles for the chosen field."
+    },
+    {
+      "kind": "dependency",
+      "fields": [
+        "boresight",
+        "parent",
+        "target"
+      ],
+      "description": "Fixed uses azimuth and elevation. Tracking needs a target. Geocentric nadir needs an Earth satellite and transverse ICRF or ECEF velocity."
     }
   ]
 }

@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+stkcraft-modules = { workspace = true, features = ["geometry"] }
 stkcraft-math.workspace = true
 stkcraft-frames.workspace = true
 stkcraft-mathlib.workspace = true

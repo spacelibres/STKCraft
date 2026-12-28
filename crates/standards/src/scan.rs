@@ -13,80 +13,97 @@ pub(crate) struct ScanResult {
     pub(crate) skipped: Vec<SkippedEntry>,
 }
 
-pub(crate) fn scan(root: &Path, limits: Limits) -> Result<ScanResult, LibraryError> {
-    let mut documents = Vec::new();
-    let mut skipped = Vec::new();
-    let mut seen_hashes: HashMap<[u8; 32], String> = HashMap::new();
-    let mut entry_count: usize = 0;
-    let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
+pub(crate) fn scan(root: &Path, limits: Limits, max_library_bytes: usize) -> Result<ScanResult, LibraryError> {
+    let mut retained = 0usize;
+    let result = (|| {
+        let mut documents = Vec::new();
+        let mut skipped = Vec::new();
+        let mut seen_hashes: HashMap<[u8; 32], String> = HashMap::new();
+        let mut entry_count: usize = 0;
+        let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
 
-    while let Some((directory, relative_directory, depth)) = stack.pop() {
-        let entries = read_sorted_entries(&directory, &relative_directory, &mut skipped, &mut entry_count, limits.max_entries)?;
-        for entry in entries {
-            let name = match entry.file_name().into_string() {
-                Ok(name) => name,
-                Err(_) => {
-                    skipped.push(SkippedEntry { relative_path: relative_directory.clone(), reason: SkipReason::NonUtf8Path });
-                    continue;
-                }
-            };
-            if name.starts_with('.') || name == "profile.json" || name.starts_with("~$") {
-                continue;
-            }
-            let relative_path = if relative_directory.is_empty() { name } else { format!("{relative_directory}/{name}") };
-            let path = entry.path();
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) => {
-                    skipped.push(SkippedEntry { relative_path, reason: SkipReason::ReadError { message: error.to_string() } });
-                    continue;
-                }
-            };
-            if metadata.file_type().is_symlink() {
-                skipped.push(SkippedEntry { relative_path, reason: SkipReason::Symlink });
-                continue;
-            }
-            if metadata.is_dir() {
-                if depth >= limits.max_depth {
-                    skipped.push(SkippedEntry { relative_path, reason: SkipReason::DepthLimit { limit: limits.max_depth } });
-                } else {
-                    stack.push((path, relative_path, depth.saturating_add(1)));
-                }
-                continue;
-            }
-            if !metadata.is_file() {
-                skipped.push(SkippedEntry { relative_path, reason: SkipReason::NotRegularFile });
-                continue;
-            }
-            let format = match Format::from_path(&path) {
-                Some(format) => format,
-                None => {
-                    skipped.push(SkippedEntry { relative_path, reason: SkipReason::UnsupportedFormat });
-                    continue;
-                }
-            };
-            if metadata.len() > limits.max_file_bytes {
-                skipped.push(SkippedEntry { relative_path, reason: SkipReason::FileTooLarge { size: metadata.len(), limit: limits.max_file_bytes } });
-                continue;
-            }
-
-            match read_document(&path, &relative_path, format, limits) {
-                Ok((document, hash)) => {
-                    if let Some(existing) = seen_hashes.get(&hash) {
-                        skipped.push(SkippedEntry { relative_path, reason: SkipReason::Duplicate { existing: existing.clone() } });
-                    } else {
-                        seen_hashes.insert(hash, relative_path.clone());
-                        documents.push(document);
+        while let Some((directory, relative_directory, depth)) = stack.pop() {
+            let entries = read_sorted_entries(&directory, &relative_directory, &mut skipped, &mut entry_count, limits.max_entries)?;
+            for entry in entries {
+                let name = match entry.file_name().into_string() {
+                    Ok(name) => name,
+                    Err(_) => {
+                        skipped.push(SkippedEntry { relative_path: relative_directory.clone(), reason: SkipReason::NonUtf8Path });
+                        continue;
                     }
+                };
+                if name.starts_with('.') || name == "profile.json" || name.starts_with("~$") {
+                    continue;
                 }
-                Err(reason) => skipped.push(SkippedEntry { relative_path, reason }),
+                let relative_path = if relative_directory.is_empty() { name } else { format!("{relative_directory}/{name}") };
+                let path = entry.path();
+                let metadata = match fs::symlink_metadata(&path) {
+                    Ok(metadata) => metadata,
+                    Err(error) => {
+                        skipped.push(SkippedEntry { relative_path, reason: SkipReason::ReadError { message: error.to_string() } });
+                        continue;
+                    }
+                };
+                if metadata.file_type().is_symlink() {
+                    skipped.push(SkippedEntry { relative_path, reason: SkipReason::Symlink });
+                    continue;
+                }
+                if metadata.is_dir() {
+                    if depth >= limits.max_depth {
+                        skipped.push(SkippedEntry { relative_path, reason: SkipReason::DepthLimit { limit: limits.max_depth } });
+                    } else {
+                        stack.push((path, relative_path, depth.saturating_add(1)));
+                    }
+                    continue;
+                }
+                if !metadata.is_file() {
+                    skipped.push(SkippedEntry { relative_path, reason: SkipReason::NotRegularFile });
+                    continue;
+                }
+                let format = match Format::from_path(&path) {
+                    Some(format) => format,
+                    None => {
+                        skipped.push(SkippedEntry { relative_path, reason: SkipReason::UnsupportedFormat });
+                        continue;
+                    }
+                };
+                if metadata.len() > limits.max_file_bytes {
+                    skipped.push(SkippedEntry {
+                        relative_path,
+                        reason: SkipReason::FileTooLarge { size: metadata.len(), limit: limits.max_file_bytes },
+                    });
+                    continue;
+                }
+
+                match read_document(&path, &relative_path, format, limits) {
+                    Ok((document, hash)) => {
+                        if let Some(existing) = seen_hashes.get(&hash) {
+                            skipped.push(SkippedEntry { relative_path, reason: SkipReason::Duplicate { existing: existing.clone() } });
+                        } else {
+                            // Per-file quotas alone could retain thousands of large files before indexing starts.
+                            retained = retained
+                                .checked_add(document.text().len())
+                                .filter(|&n| n <= max_library_bytes)
+                                .ok_or(LibraryError::LimitExceeded { what: "library text bytes", limit: max_library_bytes })?;
+                            seen_hashes.insert(hash, relative_path.clone());
+                            documents.push(document);
+                        }
+                    }
+                    Err(reason) => skipped.push(SkippedEntry { relative_path, reason }),
+                }
             }
         }
-    }
 
-    documents.sort_by(|left, right| left.metadata.relative_path.cmp(&right.metadata.relative_path));
-    skipped.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-    Ok(ScanResult { documents, skipped })
+        documents.sort_by(|left, right| left.metadata.relative_path.cmp(&right.metadata.relative_path));
+        skipped.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        Ok(ScanResult { documents, skipped })
+    })();
+    stkcraft_trace::function_result("standards::scan::scan", || {
+        serde_json::json!({
+           "input":{"max_entries":limits.max_entries,"max_text_bytes":max_library_bytes},"output":{"retained_bytes":retained,"documents":result.as_ref().ok().map(|s|s.documents.len())},"error":result.is_err().then_some("scan")
+        })
+    });
+    result
 }
 
 fn read_sorted_entries(
@@ -124,52 +141,85 @@ fn read_sorted_entries(
 }
 
 fn read_document(path: &Path, relative_path: &str, format: Format, limits: Limits) -> Result<(Document, [u8; 32]), SkipReason> {
-    let file = File::open(path).map_err(|error| SkipReason::ReadError { message: error.to_string() })?;
-    let mut bytes = Vec::new();
-    file.take(limits.max_file_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| SkipReason::ReadError { message: error.to_string() })?;
-    let size_bytes = bytes.len() as u64;
-    if size_bytes > limits.max_file_bytes {
-        return Err(SkipReason::FileTooLarge { size: size_bytes, limit: limits.max_file_bytes });
-    }
-    let hash: [u8; 32] = Sha256::digest(&bytes).into();
-    let (text, pages) = match format {
-        Format::Pdf => {
-            let (text, page_count) = extract_pdf_text(&bytes, limits)?;
-            (text, Some(page_count as u32))
+    let result = (|| {
+        let file = File::open(path).map_err(|error| SkipReason::ReadError { message: error.to_string() })?;
+        let mut bytes = Vec::new();
+        file.take(limits.max_file_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|error| SkipReason::ReadError { message: error.to_string() })?;
+        let size_bytes = bytes.len() as u64;
+        if size_bytes > limits.max_file_bytes {
+            return Err(SkipReason::FileTooLarge { size: size_bytes, limit: limits.max_file_bytes });
         }
-        _ => {
-            let text = String::from_utf8(bytes).map_err(|_| SkipReason::InvalidTextEncoding)?;
-            let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
-            (text, None)
-        }
-    };
-    let title = extract_title(format, &text).or_else(|| path.file_stem().and_then(|stem| stem.to_str()).map(|stem| truncate_chars(stem, 200)));
-    let version = extract_version(format, &text);
-    let metadata =
-        Metadata { relative_path: relative_path.to_string(), size_bytes, sha256: hash, format, title, version, pages, license: License::Unknown };
-    Ok((Document::new(metadata, text), hash))
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        let (text, page_ranges) = match format {
+            Format::Pdf => extract_pdf_text(&bytes, limits)?,
+            _ => {
+                let text = String::from_utf8(bytes).map_err(|_| SkipReason::InvalidTextEncoding)?;
+                let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+                (text, Vec::new())
+            }
+        };
+        let pages = if format == Format::Pdf {
+            Some(
+                u32::try_from(page_ranges.len())
+                    .map_err(|_| SkipReason::PdfTooManyPages { pages: page_ranges.len(), limit: limits.max_pdf_pages })?,
+            )
+        } else {
+            None
+        };
+        let title = extract_title(format, &text).or_else(|| path.file_stem().and_then(|stem| stem.to_str()).map(|stem| truncate_chars(stem, 200)));
+        let version = extract_version(format, &text);
+        let metadata =
+            Metadata { relative_path: relative_path.to_string(), size_bytes, sha256: hash, format, title, version, pages, license: License::Unknown };
+        Ok((Document::new(metadata, text, page_ranges), hash))
+    })();
+    stkcraft_trace::function_result("standards::scan::read_document", || {
+        serde_json::json!({
+            "input":{"format":format.as_str(),"max_bytes":limits.max_file_bytes},"output":{"source":result.as_ref().ok().map(|(doc,_)|doc.metadata.sha256_hex())},"error":result.is_err().then_some("skipped")
+        })
+    });
+    result
 }
 
-fn extract_pdf_text(bytes: &[u8], limits: Limits) -> Result<(String, usize), SkipReason> {
-    let extracted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pdf_extract::extract_text_from_mem_by_pages(bytes)));
-    let pages = match extracted {
-        Ok(Ok(pages)) => pages,
-        Ok(Err(error)) => return Err(SkipReason::PdfExtractFailed { message: error.to_string() }),
-        Err(_) => return Err(SkipReason::PdfExtractFailed { message: "extractor panicked on malformed PDF".to_string() }),
-    };
-    if pages.len() > limits.max_pdf_pages {
-        return Err(SkipReason::PdfTooManyPages { pages: pages.len(), limit: limits.max_pdf_pages });
-    }
-    let text = pages.iter().map(|page| page.trim()).filter(|page| !page.is_empty()).collect::<Vec<_>>().join("\n\n");
-    if text.is_empty() {
-        return Err(SkipReason::PdfNoTextLayer);
-    }
-    if text.len() > limits.max_text_bytes {
-        return Err(SkipReason::PdfTextTooLarge { size: text.len(), limit: limits.max_text_bytes });
-    }
-    Ok((text, pages.len()))
+type PagedText = (String, Vec<std::ops::Range<usize>>);
+
+fn extract_pdf_text(bytes: &[u8], limits: Limits) -> Result<PagedText, SkipReason> {
+    let result = (|| {
+        let extracted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pdf_extract::extract_text_from_mem_by_pages(bytes)));
+        let pages = match extracted {
+            Ok(Ok(pages)) => pages,
+            Ok(Err(error)) => return Err(SkipReason::PdfExtractFailed { message: error.to_string() }),
+            Err(_) => return Err(SkipReason::PdfExtractFailed { message: "extractor panicked on malformed PDF".to_string() }),
+        };
+        if pages.len() > limits.max_pdf_pages {
+            return Err(SkipReason::PdfTooManyPages { pages: pages.len(), limit: limits.max_pdf_pages });
+        }
+        let mut text = String::new();
+        let mut ranges = Vec::with_capacity(pages.len());
+        for page in pages {
+            let page = page.trim();
+            let separator = if !text.is_empty() && !page.is_empty() { "\n\n" } else { "" };
+            let size = text.len().saturating_add(separator.len()).saturating_add(page.len());
+            if size > limits.max_text_bytes {
+                return Err(SkipReason::PdfTextTooLarge { size, limit: limits.max_text_bytes });
+            }
+            text.push_str(separator);
+            let start = text.len();
+            text.push_str(page);
+            ranges.push(start..text.len());
+        }
+        if text.is_empty() {
+            return Err(SkipReason::PdfNoTextLayer);
+        }
+        Ok((text, ranges))
+    })();
+    stkcraft_trace::function_result("standards::scan::extract_pdf_text", || {
+        serde_json::json!({
+            "input":{"bytes":bytes.len(),"max_pages":limits.max_pdf_pages},"output":{"pages":result.as_ref().ok().map(|(_,pages)|pages.len())},"error":result.is_err().then_some("pdf_rejected")
+        })
+    });
+    result
 }
 
 fn extract_title(format: Format, text: &str) -> Option<String> {
