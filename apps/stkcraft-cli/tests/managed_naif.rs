@@ -2,11 +2,13 @@
 //! Expected Earth/SSB values come only from JPL testpo.440 (DE 3 relative to 12).
 #![cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+#[path = "../../../tests/support/de440.rs"]
+mod de440;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
-use stkcraft_engine::{Engine, managed::load_focused_kernels};
+use stkcraft_engine::{ProjectOems, ProjectSources, modules::propagation::lunisolar};
+use stkcraft_scenario::Scenario;
 
 fn client() -> Command {
     Command::new(env!("CARGO_BIN_EXE_stkcraft-cli"))
@@ -37,19 +39,14 @@ fn managed_naif_cli_refuses_partial_configuration_and_invalid_manifest_before_se
 #[ignore = "requires verified NAIF DE440s, naif0012.tls and STKCRAFT_DE440_TESTPO"]
 fn managed_naif_rust_and_read_only_mcp_match_published_earth_components() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif").canonicalize().unwrap();
-    let path = PathBuf::from(std::env::var_os("STKCRAFT_DE440_TESTPO").expect("set STKCRAFT_DE440_TESTPO"));
-    let mut bytes = Vec::new();
-    std::fs::File::open(path).unwrap().take(858_239).read_to_end(&mut bytes).unwrap();
-    assert_eq!(bytes.len(), 858_238);
-    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "45084a7f406b8e41032e7d99dd8042d4df97a9f752a68c06d1a27af16693429f");
-    let mut e = Engine::new();
-    load_focused_kernels(&mut e, &root, "earth").unwrap();
+    let sources = ProjectSources { oems: ProjectOems::BySha256(&[]), eop: None, gm_pcks: &[], cio_directory: None };
+    let mut e = sources.open_with_planetary_base(Scenario::empty("review"), &root).unwrap();
     let list = json!({"summary":true});
     let manifest = e.execute("kernel.list", &list).unwrap();
     assert_eq!(manifest["count"], 2);
     assert_eq!(manifest["priorityOrder"], "low-to-high");
-    assert_eq!(manifest["kernels"][0]["sha256"], "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2");
-    assert_eq!(manifest["kernels"][1]["sha256"], "678e32bdb5a744117a467cd9601cd6b373f0e9bc9bbde1371d5eee39600a039b");
+    assert_eq!(manifest["kernels"][0]["sha256"], lunisolar::SPK_SHA256);
+    assert_eq!(manifest["kernels"][1]["sha256"], lunisolar::LSK_SHA256);
     let hash = manifest["loadedKernelSetSha256"].as_str().unwrap();
     let mut server = client()
         .args(["mcp", "--read-only", "--kernel-focus", "earth", "--kernels"])
@@ -102,18 +99,7 @@ fn managed_naif_rust_and_read_only_mcp_match_published_earth_components() {
             text
         };
         assert_eq!(call("kernel.list", list), manifest);
-        let mut counts = [0usize; 2];
-        let mut worst = [0_f64; 2];
-        for line in std::str::from_utf8(&bytes).unwrap().lines().filter(|s| s.starts_with("440 ")) {
-            let fields = line.split_whitespace().collect::<Vec<_>>();
-            assert_eq!(fields.len(), 7);
-            if fields[3] != "3" || fields[4] != "12" {
-                continue;
-            }
-            let et = (fields[2].parse::<f64>().unwrap() - 2_451_545.) * 86_400.;
-            if !(-4_734_072_000.0..=4_735_368_000.0).contains(&et) {
-                continue;
-            }
+        de440::check_earth_ssb(|et| {
             let args = json!({"target":399,"center":0,"et":et,"expectedKernelSetSha256":hash});
             let typed = e.execute("kernel.state", &args).unwrap();
             let reply = call("kernel.state", args);
@@ -121,18 +107,9 @@ fn managed_naif_rust_and_read_only_mcp_match_published_earth_components() {
             assert_eq!(reply["loadedKernelSetSha256"], hash);
             assert_eq!(reply["velocityTimeScale"], "TDB");
             assert_eq!(reply["kernels"][0]["sha256"], manifest["kernels"][0]["sha256"]);
-            let component = fields[5].parse::<usize>().unwrap() - 1;
-            let key = ["x", "y", "z", "vx", "vy", "vz"][component];
-            let kind = usize::from(component >= 3);
-            let reference = fields[6].parse::<f64>().unwrap() * 149_597_870.7 / if kind == 0 { 1. } else { 86_400. };
-            let delta = (reference - reply[key].as_f64().unwrap()).abs();
-            assert!(delta.is_finite());
-            counts[kind] += 1;
-            worst[kind] = worst[kind].max(delta);
-        }
-        assert_eq!(counts, [11, 15]);
-        println!("DE440 Earth/SSB count={counts:?} max_km={:e} max_km_per_TDB_second={:e} set={hash}", worst[0], worst[1]);
-        assert!(worst[0] <= 1e-5 && worst[1] <= 1e-10);
+            ["x", "y", "z", "vx", "vy", "vz"].map(|key| reply[key].as_f64().unwrap())
+        })
+        .unwrap();
         let stale = rpc("tools/call", json!({"name":"kernel.state","arguments":{"target":399,"et":0.,"expectedKernelSetSha256":"0".repeat(64)}}));
         assert_eq!(stale["isError"], true);
         assert_eq!(stale["structuredContent"]["class"], "stale_analysis");

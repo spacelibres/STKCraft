@@ -1404,13 +1404,15 @@ fn j2000_to_icrf_untraced(state: SpkState) -> Result<SpkState, SpiceError> {
     Ok(SpkState { position_km: rotate(state.position_km)?, velocity_km_s: rotate(state.velocity_km_s)?, frame: SPK_STATE_FRAME_ICRF })
 }
 #[cfg(test)]
+#[path = "../../../tests/support/de440.rs"]
+mod de440;
+#[cfg(test)]
 #[path = "../../../tests/support/naif.rs"]
 mod naif_test_data;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
     // Share each checked file handle across tests. The file-backed reader
     // verifies individual blocks as they are fetched after the initial hash.
@@ -2581,47 +2583,14 @@ mod tests {
     #[test]
     #[ignore = "requires external DE440s and the JPL testpo.440 reference file"]
     fn de440s_matches_published_earth_barycentric_components() {
-        let path = std::env::var_os("STKCRAFT_DE440_TESTPO")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif/testpo.440"));
-        let file = File::open(path).expect("provide JPL testpo.440 via STKCRAFT_DE440_TESTPO");
-        let mut bytes = Vec::new();
-        file.take(858_239).read_to_end(&mut bytes).unwrap();
-        assert_eq!(bytes.len(), 858_238);
-        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "45084a7f406b8e41032e7d99dd8042d4df97a9f752a68c06d1a27af16693429f");
-        let text = std::str::from_utf8(&bytes).unwrap();
         let spk = local_spk("de440s.bsp");
-        let mut count = [0_usize; 2];
-        let mut worst = [0.0_f64; 2];
-        for line in text.lines().filter(|row| row.starts_with("440 ")) {
-            let fields: Vec<_> = line.split_ascii_whitespace().collect();
-            assert_eq!(fields.len(), 7);
-            if fields[3] != "3" || fields[4] != "12" {
-                continue;
-            }
-            let et = (fields[2].parse::<f64>().unwrap() - 2_451_545.0) * 86_400.0;
-            // Fixed DE440s coverage. Do not skip a row based on lookup success.
-            if !(-4_734_072_000.0..=4_735_368_000.0).contains(&et) {
-                continue;
-            }
+        de440::check_earth_ssb(|et| {
             let state = spk.state_between(399, 0, et).unwrap();
             let p = state.position_km;
             let v = state.velocity_km_s;
-            let index = fields[5].parse::<usize>().unwrap() - 1;
-            let value = [p.x, p.y, p.z, v.x, v.y, v.z][index];
-            let group = usize::from(index >= 3);
-            let expected = fields[6].parse::<f64>().unwrap() * 149_597_870.7 / if group == 0 { 1.0 } else { 86_400.0 };
-            let delta = (value - expected).abs();
-            assert!(delta.is_finite());
-            count[group] += 1;
-            worst[group] = worst[group].max(delta);
-        }
-        eprintln!(
-            "DE440 Earth/SSB: {} position components max {:e} km, {} velocity components max {:e} km/TDB s",
-            count[0], worst[0], count[1], worst[1]
-        );
-        assert_eq!(count, [11, 15]);
-        assert!(worst[0] <= 1e-5 && worst[1] <= 1e-10, "unexpected deviation {worst:?}");
+            [p.x, p.y, p.z, v.x, v.y, v.z]
+        })
+        .unwrap();
     }
 
     #[test]

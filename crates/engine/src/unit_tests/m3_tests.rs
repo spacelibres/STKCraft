@@ -4,9 +4,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[path = "../../../../tests/support/trace.rs"]
-mod propagation_trace;
-
 #[test]
 #[ignore = "requires external DE440s, naif0012.tls and gm_de440.tpc"]
 fn lunisolar_mission_pins_constants_axes_and_active_time_kernel() {

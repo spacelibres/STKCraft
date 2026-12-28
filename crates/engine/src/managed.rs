@@ -197,6 +197,60 @@ impl VerifiedFocus {
     }
 }
 
+impl ProjectSources<'_> {
+    /// Open a detached snapshot with the reviewed DE440s and naif0012 pair.
+    /// The authorized native host chooses a local directory. Neither the
+    /// project nor a compute command can select files. When requested this
+    /// pair is mandatory: never publish a partially equipped session.
+    pub fn open_with_planetary_base(self, scene: Scenario, root: &Path) -> Result<Engine, EngineError> {
+        let result = (|| {
+            if !root.is_absolute() || !local_source_path(root) || stkcraft_scenario::validate_scenario_path(root).is_err() {
+                return Err(invalid_params("expected an absolute local kernel directory"));
+            }
+            let mut engine = self.open(scene)?;
+            let directory = KernelDirectory::open(root).map_err(|e| invalid_params(e.code()))?;
+            if !local_source_path(&directory.root) {
+                return Err(invalid_params("kernel directory must resolve locally"));
+            }
+            directory
+                .request(&engine, "earth")
+                .and_then(FocusLoad::verify_project_base)
+                .and_then(|base| base.install(&mut engine))
+                .map_err(|e| invalid_params(e.code()))?;
+            Ok(engine)
+        })();
+        function_result("engine::ProjectSources::open_with_planetary_base", || {
+            json!({
+                "input":{"source":modules::propagation::lunisolar::SPK_SHA256,"time":modules::propagation::lunisolar::LSK_SHA256},
+                "output":{"kernels":result.as_ref().ok().map(Engine::kernel_generation),"start_tai_minutes":result.as_ref().ok().map(|e|e.minutes)},
+                "error":result.as_ref().err().map(error_class)
+            })
+        });
+        result
+    }
+}
+
+impl FocusLoad {
+    // The runtime catalog can be overridden by the operator. Require the
+    // model's reviewed pair before touching any catalog-selected file.
+    fn verify_project_base(self) -> Result<VerifiedFocus, LoadError> {
+        use modules::propagation::lunisolar::{LSK_SHA256, SPK_SHA256};
+        let count = self.entries.len();
+        let approved = count == 2
+            && [("time", "naif0012.tls", LSK_SHA256), ("sun", "de440s.bsp", SPK_SHA256)]
+                .iter()
+                .all(|&(group, file, digest)| self.entries.iter().any(|e| e.group == group && e.file == file && e.sha256 == digest));
+        let result = if approved { self.verify() } else { Err(LoadError::Session("unexpected_planetary_base")) };
+        function_result("engine::FocusLoad::verify_project_base", || {
+            json!({
+                "input":{"entries":count,"spk":SPK_SHA256,"lsk":LSK_SHA256},
+                "output":{"approved":approved,"verified":result.is_ok()},"error":result.as_ref().err().map(LoadError::code)
+            })
+        });
+        result
+    }
+}
+
 /// Synchronous entry point for headless clients. Interactive hosts can use
 /// KernelDirectory::request, FocusLoad::verify and VerifiedFocus::install.
 pub fn load_focused_kernels(engine: &mut Engine, root: &Path, focus: &str) -> Result<(), LoadError> {
@@ -365,6 +419,68 @@ mod tests {
 
     fn root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif")
+    }
+
+    fn detached() -> ProjectSources<'static> {
+        ProjectSources { oems: ProjectOems::BySha256(&[]), eop: None, gm_pcks: &[], cio_directory: None }
+    }
+
+    #[test]
+    fn project_base_rejects_ambiguous_sources_before_file_access() {
+        let rows = propagation_trace::capture(|| {
+            let scene = Scenario::empty("private-project");
+            for root in [PathBuf::from("private-path"), std::env::temp_dir().join("../private-path"), PathBuf::from("//private-path/data")] {
+                let Err(error) = detached().open_with_planetary_base(scene.clone(), &root) else { panic!() };
+                assert!(!error.to_string().contains("private-"));
+            }
+            let dir = KernelDirectory {
+                root: std::env::temp_dir().join("unavailable-test-base"),
+                catalog: Catalog::parse(include_str!("../../../assets/naif/kernels.tsv")).unwrap(),
+            };
+            for mode in ["missing", "extra", "swapped", "digest", "file"] {
+                let mut request = dir.request(&Engine::new(), "earth").unwrap();
+                let original = request.entries[0].clone();
+                match mode {
+                    "missing" => {
+                        request.entries.pop();
+                    }
+                    "extra" => request.entries.push(original),
+                    "swapped" => request.entries[1] = original,
+                    "digest" => request.entries[0].sha256 = "0".repeat(64),
+                    _ => request.entries[0].file = "private-path.tls".into(),
+                }
+                assert!(matches!(request.verify_project_base(), Err(LoadError::Session("unexpected_planetary_base"))));
+            }
+        });
+        assert!(rows.iter().any(|r| r["function"] == "engine::ProjectSources::open_with_planetary_base" && r["error"] == "invalid_params"));
+        assert!(rows.iter().any(|r| r["function"] == "engine::FocusLoad::verify_project_base" && r["error"] == "unexpected_planetary_base"));
+        assert!(!rows.iter().any(|r| r["function"] == "engine::FocusLoad::verify"));
+        assert!(!serde_json::to_string(&rows).unwrap().contains("private-"));
+    }
+
+    #[test]
+    #[ignore = "requires verified DE440s and naif0012.tls"]
+    fn project_base_is_atomic_and_does_not_modify_the_saved_snapshot() {
+        let rows = propagation_trace::capture(|| {
+            let scene = Scenario::empty("project");
+            let raw = scene.to_json_bytes().unwrap();
+            let dir = root().canonicalize().unwrap();
+            let mut engine = detached().open_with_planetary_base(scene.clone(), &dir).unwrap();
+            let plain = detached().open(scene).unwrap();
+            assert_eq!(plain.kernel_generation(), 0);
+            assert_eq!(engine.kernel_generation(), 2);
+            assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), raw);
+            let summary = engine.execute("kernel.list", &json!({"summary":true})).unwrap();
+            let key = &summary["loadedKernelSetSha256"];
+            let state = engine.execute("kernel.state", &json!({"target":399,"center":0,"et":0,"expectedKernelSetSha256":key})).unwrap();
+            assert_eq!(state["loadedKernelSetSha256"], *key);
+            assert_eq!(state["velocityTimeScale"], "TDB");
+            assert_eq!(state["kernels"][0]["frame1Axes"], "icrf");
+            assert!(state["kernels"][0].get("path").is_none());
+        });
+        for name in ["engine::ProjectSources::open_with_planetary_base", "engine::FocusLoad::verify_project_base"] {
+            assert!(rows.iter().any(|r| r["function"] == name && r["error"].is_null()), "{name}");
+        }
     }
 
     fn settle(loader: &mut FocusLoader, e: &mut Engine, focus: &str) {

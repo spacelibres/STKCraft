@@ -4404,6 +4404,10 @@ mod tests;
 mod m2_tests;
 
 #[cfg(test)]
+#[path = "../../../tests/support/trace.rs"]
+mod propagation_trace;
+
+#[cfg(test)]
 #[path = "unit_tests/m3_tests.rs"]
 mod m3_tests;
 

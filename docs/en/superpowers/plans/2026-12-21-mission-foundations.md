@@ -2108,3 +2108,10 @@ The project format is unchanged. Recompute historical deep-space states and depe
 
 - Reproduce the missing MCP task admission class using input deeper than the compute bound. Check inline and task replies for all four methods before adding any new client coverage.
 - Keep one project query set in the compute API. Test the server handshake and read-only MCP schemas against the engine. Bind a client to this revision before replay. Do not mark H5 complete until the live prerequisites in the [assembly plan](../../module-assembly.md) are met.
+
+### P2do · H4 and H5 detached planetary inputs
+
+2026-12-28 · 0.1.116 integration branch
+
+- Keep model pins and host-only provisioning separate from persisted data. Check invalid paths and altered catalog selections before reading the kernel pair. Exercise the snapshot and DEBUG contracts with `cargo test -p stkcraft-engine --lib managed::tests::project_base -- --include-ignored`.
+- Reuse the P1b files and tolerances. Run `cargo test -p stkcraft-ephem --lib de440s_matches_published_earth_barycentric_components -- --ignored --nocapture` and `cargo test -p stkcraft-cli --test managed_naif -- --include-ignored --nocapture`. Independent reference values come solely from the pinned original testpo.440. Ephemeris, detached project and CLI/MCP comparisons to 11 position and 15 velocity components from JPL testpo.440 gave maxima of 1.4901161193847656e-8 km and 7.105427357601002e-15 km per TDB second.

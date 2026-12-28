@@ -2108,3 +2108,10 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 
 - 使用超过计算深度上限的输入复现 MCP 任务在创建前丢失错误类别的问题。先逐一比对四项同步和任务提交回包，再扩展客户端覆盖。
 - 由计算接口维护唯一工程查询范围，网页会话、只读 MCP 的参数模式与引擎核对。客户端固定本次修订后回放。[总装标准](../../module-assembly.md)的真实联调前置条件完成前，H5 仍待验。
+
+### P2do · H4 与 H5 授权工程行星星历
+
+2026-12-28 · 0.1.116 总装分支
+
+- 各端复用固定模型摘要，宿主选择不写入工程。在内核读取前拒绝越界路径和被替换的目录项。执行 `cargo test -p stkcraft-engine --lib managed::tests::project_base -- --include-ignored` 检查工程原文和 DEBUG 记录。
+- 沿用 P1b 的外部文件与容差。执行 `cargo test -p stkcraft-ephem --lib de440s_matches_published_earth_barycentric_components -- --ignored --nocapture` 和 `cargo test -p stkcraft-cli --test managed_naif -- --include-ignored --nocapture`。独立期望值仅来自固定摘要的原始 testpo.440。星历库、新装载入口及 CLI/MCP 对照 JPL testpo.440 的 11 个位置分量与 15 个速度分量，最大差为 1.4901161193847656e-8 km 与 7.105427357601002e-15 km/TDB 秒。

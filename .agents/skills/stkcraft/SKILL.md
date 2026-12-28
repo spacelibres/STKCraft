@@ -18,6 +18,8 @@ description: Analyze STKCraft mission projects through its local MCP server or R
 
 - Read `modules.geometry.zonalGravity` and check each source's `zonalGravity.scope` in `stateContext`. The J2 formula returns a mean-anomaly drift. The propagator adds the unperturbed rate once. For truncated J4 only its J2 part is referenced. HPOP degree 2 includes central gravity and J2 in one acceleration. Never extend this evidence to degree 4 or 8, other forces or the integrator.
 
+- Native hosts may open a detached project through `ProjectSources::open_with_planetary_base`. Confirm the reviewed DE440s and naif0012 digests with `kernel.list` using `summary=true`. Pass its `loadedKernelSetSha256` to `kernel.state` as `expectedKernelSetSha256`. Preserve ET in TDB seconds past J2000 and the velocity time scale. On a stale digest stop and review the active set. No command can grant local file access.
+
 - An authorized host can preselect a type-2 binary PCK with paired startup options `--binary-pck <file>` and `--binary-pck-sha256 <trusted digest>`. The digest must come from an independent manifest. Check `kernel.list` with `summary` true before any state or orientation query. Never pass paths to MCP.
 
 - For a host-loaded binary PCK, inspect `modules.geometry.binaryPck`. Request `kernel.orientation` with `body` set to the PCK frame class ID, the descriptor base `frame`, `et` in TDB seconds past J2000 and the reviewed `expectedKernelSetSha256`. Keep the returned file digest. The scalar-first quaternion maps class axes to base axes. Type-2 angles are in file order (3-1-3), radians. Their rates per TDB second are not body angular velocity. Never supply an instrument for this operation. A stale digest or different winning base requires review.

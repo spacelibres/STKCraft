@@ -8,6 +8,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- P2do · 2026-12-28 · Add `ProjectSources::open_with_planetary_base` for an authorized host to verify DE440s and naif0012 together. Share a single external JPL reference reader across ephemeris and CLI tests.
 - P2dn · 2026-12-28 · Share the authorized project query set in `stkcraft_compute_api::PROJECT_QUERIES`. Keep the engine rejection class during MCP task submission.
 - P2dm · 2026-12-28 · Add offline assembly review with raw changelog digests for five public providers. Share one record across the engine, MCP, Skill and assembly export.
 
@@ -160,6 +161,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Migration
 
+- P2do · Existing `open` and the project format are unchanged. The new entry requires a local absolute directory. Fail the entire request on catalog, file or digest mismatch. No fallback.
 - P2dn · The service exposes the same commands and inputs. Read `error.data.class` when present. Older responses and protocol errors can omit it.
 - P2dm · Keep the existing export. For a review record, pass five raw logs, two Cargo archives and the scoped proof bundle to `cargo xtask assembly --verify <directory>`.
 
@@ -280,6 +282,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Validation
 
+- P2do · Check directory restrictions, catalog substitution and unchanged saved bytes. Ephemeris, detached project and CLI/MCP comparisons to 11 position and 15 velocity components from JPL testpo.440 gave maxima of 1.4901161193847656e-8 km and 7.105427357601002e-15 km per TDB second.
 - P2dn · Reproduce the missing class with over-depth arguments and compare all four task admissions to inline errors. Check web and read-only MCP schemas against the engine.
 - P2dm · Check logs at pinned commits, release archives and the reviewed bundle. Cover missing inputs, changed text, candidate substitution, incorrect archives and invalid evidence.
 
@@ -412,6 +415,7 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Limitations
 
+- P2do · The comparison covers selected Earth components relative to the solar system barycenter within DE440s coverage. No STK measurement, new model or broader formal evidence.
 - P2dn · This checks interfaces. The list grants no access. No STK comparison, model change or expansion of formal claims.
 - P2dm · Checks local evidence against the current build. Deployment, access rights, branch freshness, physical accuracy and whole-algorithm proofs remain outside this review.
 

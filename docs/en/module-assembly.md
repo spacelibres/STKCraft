@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-28 · P2dn
+Updated 2026-12-28 · P2do
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,12 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2do · Planetary inputs for detached projects
+
+H4 and H5 use the existing managed loader via `ProjectSources::open_with_planetary_base` on native hosts. After authorization, a host can explicitly require a local absolute directory. Match the selected Earth entries of the managed catalog to the DE440s and naif0012 names and SHA-256 values from the reviewed force model before reading kernels. The engine verifies the bytes and installs both or returns an error. Project documents and queries do not select files. The existing `open` remains available without these inputs.
+
+For replay, pin the ordered digest from `kernel.list` on every `kernel.state` call. P1b defines the independent [JPL component comparison](superpowers/plans/2026-12-21-mission-foundations.md). All paths use the same test-only external reference reader in `tests/support/de440.rs`. Do not infer state coverage from the presence of the pair.
 
 ### P2dn · Shared project queries
 
