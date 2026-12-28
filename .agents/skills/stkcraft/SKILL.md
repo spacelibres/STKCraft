@@ -50,6 +50,8 @@ description: Analyze STKCraft mission projects through its local MCP server or R
 
 ## Check module boundaries
 
+Read `knowledge.status` → `modules.time.bulletinA` for the daily Earth orientation policy. Check the original file SHA-256. Use `DailyUt1::window` for UT1 only and `Finals2000A::sample` for combined Earth rotation. At UTC midnight check that row alone. Otherwise check both adjacent rows for each of `polarPredicted` and `ut1Predicted`. Keep `allowPredicted` off without explicit permission. Never fill gaps or extrapolate. `Stkcraft.module_eop_support` covers flags and permission, while `Stkcraft.module_dut1` covers the real offset identity. Neither establishes data accuracy or Rust correspondence.
+
 Read `knowledge.status` → `modules.time.julian` before displaying UTC JD or MJD. Look up its three formula IDs with `knowledge.search`. Nine decimal places round to the nearest 86,400 ns, ties to even. A leap-second label requires ISO UTC. Keep exact TAI nanoseconds for replay, since a rounded label can carry to the next day. `Stkcraft.module_julian` covers integer rounding, carry and the offset only. Calendar conversion and Rust correspondence remain unproved.
 
 - Read `knowledge.status.modules.formal` for the reviewed provider version, exact revision and `bundleSha256`. Check the individual formula ID with `knowledge.search`, including assumptions, scope and remaining obligations. A matching pin alone establishes no whole-algorithm proof or STK equivalence.

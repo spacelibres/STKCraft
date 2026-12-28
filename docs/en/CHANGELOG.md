@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.121] - 2026-12-29
+
+### Changes
+
+- P2dy · 2026-12-29 · T2 / H4. STKCraft-time 0.2.10 decodes Bulletin A UT1. The time adapter owns UTC knots, leap-day support and UT1 forecast consent. Frames decodes polar motion. MCP and the Skill expose this boundary.
+
+### Migration
+
+- P2dy · Project and file formats stay unchanged. DailyUt1::interpolate now accepts observations only. Use window and value for the final midnight or an explicitly authorized forecast.
+
+### Validation
+
+- P2dy · Reproduced implicit predictions, duplicate oversized days and a leap interpolation outside admission limits. Checked 16 quality permutations, knots, adjacent nanoseconds and pinned IERS data.
+
+### Limitations
+
+- P2dy · Stkcraft.module_eop_support covers support and forecast permission. Input quality, floating-point accuracy and full Rust correspondence remain unproved. STK parity is unmeasured.
+
 ## [0.1.120] - 2026-12-29
 
 ### Changes

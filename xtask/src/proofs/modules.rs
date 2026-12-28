@@ -1,5 +1,5 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 13] = [
+pub(super) const AUDITS: [(&str, &str); 14] = [
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
     ("Stkcraft.module_dut1", DUT1),
@@ -13,7 +13,39 @@ pub(super) const AUDITS: [(&str, &str); 13] = [
     ("Stkcraft.module_gfz", GFZ),
     ("Stkcraft.module_probes", PROBES),
     (stkcraft_modules::time::julian::THEOREM, JULIAN),
+    (stkcraft_modules::time::bulletin::THEOREM, EOP_SUPPORT),
 ];
+
+const EOP_SUPPORT: &str = r"
+namespace Stkcraft
+
+-- On a bracket with distinct ends, a forecast matters precisely when
+-- its interpolation weight is nonzero. Apply to each column independently.
+def supportFlag (tick width : ℕ) (left right : Bool) : Bool :=
+  if tick = 0 then left else if tick = width then right else left || right
+
+theorem module_eop_support (tick width : ℕ) (hw : 0 < width) (ht : tick ≤ width)
+    (p q u v allow : Bool) :
+    let pm := supportFlag tick width p q
+    let ut := supportFlag tick width u v
+    (pm = true ↔ (0 < width - tick ∧ p = true) ∨ (0 < tick ∧ q = true)) ∧
+    (ut = true ↔ (0 < width - tick ∧ u = true) ∨ (0 < tick ∧ v = true)) ∧
+    ((allow || !(pm || ut)) = true ↔
+      allow = true ∨ ((tick < width → p = false ∧ u = false) ∧ (0 < tick → q = false ∧ v = false))) := by
+  by_cases hz : tick = 0
+  · subst tick
+    simp [supportFlag, hw]
+  by_cases he : tick = width
+  · subst tick
+    simp [supportFlag, hw, Nat.ne_of_gt hw]
+  have hi : tick < width := lt_of_le_of_ne ht he
+  have hp : 0 < tick := Nat.pos_of_ne_zero hz
+  have hs : 0 < width - tick := by omega
+  simp [supportFlag, hz, he, hs, hi, hp]
+  tauto
+
+end Stkcraft
+";
 
 const JULIAN: &str = r"
 namespace Stkcraft

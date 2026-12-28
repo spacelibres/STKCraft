@@ -4,6 +4,24 @@
 
 历史 0.1.0–0.1.5 为 2026-11-09 根据 git 补录，保留真实版本，不虚构发布或补造遗漏的迭代号。
 
+## [0.1.121] - 2026-12-29
+
+### Changes
+
+- P2dy · 2026-12-29 · T2 / H4。由 STKCraft-time 0.2.10 解码 Bulletin A 的 UT1。时间入口统一 UTC 午夜、闰秒日插值支点和预报许可，坐标层只解码极移。MCP 和 Skill 公开相同边界。
+
+### Migration
+
+- P2dy · 工程和日表格式不变。直接调用 DailyUt1::interpolate 默认只使用观测值。取最后一天零时或明确获准使用预报时改用 window 和 value。
+
+### Validation
+
+- P2dy · 复现默认采用预报、超大日号重复和跨闰秒插值越界。测试 16 组独立质量标记、精确节点和相邻纳秒，并用固定摘要的 IERS 数据核查极移和 UT1。
+
+### Limitations
+
+- P2dy · Stkcraft.module_eop_support 只覆盖支点和预报许可。未证明原始数据质量、浮点精度和完整 Rust 对应关系。未测量 STK 一致性。
+
 ## [0.1.120] - 2026-12-29
 
 ### Changes
