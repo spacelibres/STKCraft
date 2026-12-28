@@ -2178,3 +2178,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Route Gregorian day numbers through STKCraft-time. Compare the forward and reverse mappings with Chrono over 146,097 dates starting in year 1 and check both supported extremes. Reject invalid TLE ordinals at import and after edits.
 2. Test the UTC display without parsing text as binary64. An independent Rust caller compared 0.1.119 and 0.1.120 for each integer nanosecond in [0, 172800) from 2000-01-01 00:00:00 UTC. Each format changed at 28,187 inputs. All new outputs satisfied the half-step bound and even ties. This sample covers two adjacent ticks only.
 3. Audit `Stkcraft.module_julian` and the formula bindings, verify IERS data, propagation and event replay, and check MCP against the Skill. Require a new review for any calendar or leap policy change. STK equivalence remains unmeasured.
+
+### P2dy · T2 / H4 Daily UT1 and polar motion
+
+1. Check Bulletin A order and gaps before delegating UT1 to STKCraft-time. Share midnight indices and TAI weights with polar motion. Require explicit consent for any contributing forecast. Keep the numeric limits as host admission checks.
+2. Validate all 16 combinations of polar and UT1 flags at endpoints and inside a positive leap day. Audit `Stkcraft.module_eop_support` and compare the MCP contract with the Skill.
+3. Replay the pinned 20,031-day file against 0.1.120. Compare each midnight, the first and last interior nanoseconds and the midpoint. All 80,121 combined samples matched bitwise with permission. With forecasts disabled 1,488 were refused. The file covers 25 positive leaps. These checks measure reproduction only.

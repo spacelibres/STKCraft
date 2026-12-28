@@ -24,6 +24,93 @@ fn finals_bulletin_a_matches_independent_astropy_columns() {
 }
 
 #[test]
+#[ignore = "requires pinned STKCRAFT_IERS_A"]
+fn every_bulletin_a_knot_and_interval_obeys_original_flags() {
+    use stkcraft_frames::Finals2000A;
+    use stkcraft_time::{DailyUt1, TimeSpan};
+    let data = reference().unwrap();
+    let table = DailyUt1::from_finals2000a(data.as_bytes()).unwrap();
+    let frames = Finals2000A::parse(data.as_bytes()).unwrap();
+    let days = table.rows().collect::<Vec<_>>();
+    let rows = data.lines().collect::<Vec<_>>();
+    assert_eq!(days.len(), 20_031);
+    let (mut leaps, mut queries, mut blocked) = (0, 0, 0);
+    for (i, &(t, _)) in days.iter().enumerate() {
+        // Inspect the original USNO columns independently of both decoders.
+        let predicted = |j: usize, column: usize| rows[j].as_bytes()[column - 1] == b'P';
+        let raw = |j: usize| rows[j][58..68].trim().parse::<f64>().unwrap();
+        let width = days.get(i + 1).map_or(0, |(b, _)| b.duration_since(t).unwrap().as_nanoseconds());
+        assert!(matches!(width, 0 | 86_400_000_000_000 | 86_401_000_000_000));
+        let leap = width == 86_401_000_000_000;
+        leaps += usize::from(leap);
+        for tick in [0, 1, width / 2, width - 1].into_iter().take(if width == 0 { 1 } else { 4 }) {
+            let j = i + usize::from(tick > 0);
+            let at = t.checked_add(TimeSpan::from_nanoseconds(tick)).unwrap();
+            let pm = predicted(i, 17) || predicted(j, 17);
+            let ut = predicted(i, 58) || predicted(j, 58);
+            assert_eq!(table.window(at, false).is_err(), ut);
+            assert_eq!(frames.sample(at, false).is_err(), pm || ut);
+            let s = frames.sample(at, true).unwrap();
+            assert_eq!((s.polar_predicted, s.ut1_predicted), (pm, ut));
+            if tick == 0 {
+                assert_eq!(s.value.ut1_minus_utc_s.to_bits(), raw(i).to_bits());
+            } else {
+                let right = raw(j) - if leap { 1.0 } else { 0.0 };
+                let expected = (raw(i) * (width - tick) as f64 + right * tick as f64) / width as f64;
+                // Arithmetic replay tolerance only. This is not a precision estimate for IERS data.
+                assert!((s.value.ut1_minus_utc_s - expected).abs() <= 4.0 * f64::EPSILON);
+            }
+            blocked += usize::from(pm || ut);
+            queries += 1;
+        }
+    }
+    assert_eq!((leaps, queries, blocked), (25, 80_121, 1_488));
+}
+
+#[test]
+fn all_bulletin_flags_use_only_nonzero_support_in_both_libraries() {
+    use stkcraft_frames::Finals2000A;
+    use stkcraft_time::{DailyUt1, Epoch, TimeSpan};
+    // Synthetic flag permutations at a known positive leap. Zeros are
+    // placeholders for access-policy testing, never an orientation model.
+    let mark = |p| if p { 'P' } else { 'I' };
+    let row = |date: &str, pm, ut| format!("{date} {}  0.000000           0.000000           {} 0.0000000", mark(pm), mark(ut));
+    let start = Epoch::from_iso_utc("2016-12-31T00:00:00Z").unwrap();
+    let width = 86_401_000_000_000_i128;
+    for flags in 0..16 {
+        let [p, q, u, v] = [1, 2, 4, 8].map(|bit| flags & bit != 0);
+        let a = row("161231 57753.00", p, u);
+        let b = row("17 1 1 57754.00", q, v);
+        let text = format!("{a}\r\n{b}\r\n17 1 2 57755.00");
+        let time = DailyUt1::from_finals2000a(text.as_bytes()).unwrap();
+        let frames = Finals2000A::parse(text.as_bytes()).unwrap();
+        let end = start.checked_add(TimeSpan::from_nanoseconds(width)).unwrap();
+        assert_eq!(frames.coverage(), Some((start, end, 2)));
+        assert_eq!(frames.prediction_flags(start, end).unwrap(), (p || q, u || v));
+        for tick in [0, 1, width / 2, width - 1, width] {
+            let t = start.checked_add(TimeSpan::from_nanoseconds(tick)).unwrap();
+            let pm = (tick < width && p) || (tick > 0 && q);
+            let ut = (tick < width && u) || (tick > 0 && v);
+            for allow in [true, false] {
+                let r = time.window(t, allow);
+                let f = frames.sample(t, allow);
+                assert_eq!(r.is_ok(), allow || !ut);
+                assert_eq!(f.is_ok(), allow || !(pm || ut));
+                if let Ok(w) = r {
+                    let s = w.support();
+                    assert_eq!(s.predicted, ut);
+                    assert_eq!((s.lower, s.upper), (usize::from(tick == width), usize::from(tick != 0)));
+                    if let Ok(sample) = f {
+                        assert_eq!((sample.polar_predicted, sample.ut1_predicted), (pm, ut));
+                        assert_eq!(sample.value.ut1_minus_utc_s.to_bits(), w.value().unwrap().to_bits());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn compact_parser_cannot_swallow_extra_columns_or_bad_dates() {
     // Invalid inputs only. No test data used as scientific evidence.
     for bad in ["20 1 1 58849 I 0 0 0 extra", "20 1 1 58850 I 0 0 0", "20 2 31 58900 P 0 0 0", "20 1 1 0 0 0\nbad"] {
@@ -54,7 +141,7 @@ fn interpolation_goes_through_the_time_provider_but_last_knot_stays_readable() {
             true
         }
         fn record_debug(&self, _event: &'static str, fields: stkcraft_trace::Value) {
-            if fields["function"] == "time::DailyUt1::interpolate" && fields["error"] == false {
+            if fields["function"] == "time::Ut1Window::value" && fields["input"]["interpolated"] == true && fields["error"] == false {
                 self.0.fetch_add(1, Ordering::Relaxed);
             }
         }

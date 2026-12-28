@@ -879,6 +879,16 @@ mod tests {
         assert_eq!(julian["theorem"], "Stkcraft.module_julian");
         assert!(WORKFLOW_SKILL.contains("modules.time.julian"));
         assert!(WORKFLOW_SKILL.contains("Stkcraft.module_julian"));
+        let bulletin = &routes["time"]["bulletinA"];
+        assert_eq!(bulletin["entry"], "stkcraft_time::DailyUt1::from_finals2000a");
+        assert_eq!(bulletin["allowPredictedDefault"], false);
+        assert_eq!(bulletin["independentFlags"], serde_json::json!(["polarPredicted", "ut1Predicted"]));
+        assert_eq!(bulletin["interpolationScale"], "TAI");
+        assert_eq!(bulletin["extrapolation"], false);
+        assert_eq!(bulletin["theorem"], "Stkcraft.module_eop_support");
+        assert_eq!(bulletin["wholeAlgorithmProof"], false);
+        assert!(WORKFLOW_SKILL.contains("modules.time.bulletinA"));
+        assert!(WORKFLOW_SKILL.contains("Stkcraft.module_eop_support"));
         let clock = &response["result"]["structuredContent"]["modules"]["time"]["spacecraftClock"];
         assert_eq!(clock["tdtRequires"], "lskSha256");
         assert_eq!(clock["evidence"], serde_json::json!({"server":"stkcraft-time","tool":"scientific_evidence","arguments":{"algorithm":"sclk"}}));

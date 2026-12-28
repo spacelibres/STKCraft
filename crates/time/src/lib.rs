@@ -17,7 +17,7 @@ pub use epoch::{ClockReading, ClockScale, Epoch, EpochParts, ModelUtc, TimeSpan}
 pub use lsk::LskLeap;
 pub use provider::{EtEvaluation, julian};
 pub use spice_model::SpiceTimeModel;
-pub use ut1::{DailyUt1, DailyUt1Sample, MAX_UT1_DAYS};
+pub use ut1::{DailyUt1, DailyUt1Sample, MAX_DUT1_SECONDS, MAX_FINALS_BYTES, MAX_UT1_DAYS, Ut1Support, Ut1Window};
 
 pub const TAI_EPOCH_UNIX: i64 = 946_684_800; // 2000-01-01T00:00:00Z
 pub const TAI_EPOCH_OFFSET: i32 = 32;
@@ -79,6 +79,8 @@ pub enum TimeError {
     InvalidLeapSecond,
     #[error("UTC Julian date cannot represent a leap second unambiguously")]
     AmbiguousUtcJulianDate,
+    #[error("UT1 prediction requires explicit permission")]
+    PredictedUt1,
     #[error("unsupported leap-second policy version {0}")]
     PolicyNewer(u32),
 }

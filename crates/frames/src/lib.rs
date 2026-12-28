@@ -213,20 +213,34 @@ impl Default for Eop {
 
 impl Eop {
     pub fn validate(&self) -> Result<(), FrameError> {
-        if !self.ut1_minus_utc_s.is_finite() || !self.xp_arcsec.is_finite() || !self.yp_arcsec.is_finite() {
-            return Err(FrameError::InvalidEop("non-finite value"));
-        }
-        if self.ut1_minus_utc_s.abs() > 10.0 {
-            return Err(FrameError::InvalidEop("UT1-UTC out of range"));
-        }
-        if self.xp_arcsec.abs() > 2.0 || self.yp_arcsec.abs() > 2.0 {
-            return Err(FrameError::InvalidEop("polar motion out of range"));
-        }
-        Ok(())
+        let reason = if !self.ut1_minus_utc_s.is_finite() || !self.xp_arcsec.is_finite() || !self.yp_arcsec.is_finite() {
+            Some("non-finite value")
+        } else if self.ut1_minus_utc_s.abs() > stkcraft_time::MAX_DUT1_SECONDS {
+            Some("UT1-UTC out of range")
+        } else if self.xp_arcsec.abs() > 2.0 || self.yp_arcsec.abs() > 2.0 {
+            Some("polar motion out of range")
+        } else {
+            None
+        };
+        stkcraft_trace::function_result("frames::Eop::validate", || {
+            // Both public labels can contain private file names. Only emit known
+            // source classes. Finals2000A::sample records the computed file digest.
+            let source = match self.source.as_str() {
+                "finals2000A-A" => "finals2000A-A",
+                "scenario" => "scenario",
+                "none" => "none",
+                "" => "unlabelled",
+                _ => "external",
+            };
+            json!({"input":{"source":source,"ut1_minus_utc_s":self.ut1_minus_utc_s,
+                "xp_arcsec":self.xp_arcsec,"yp_arcsec":self.yp_arcsec},
+                "output":{"valid":reason.is_none(),"reason":reason},"error":reason.is_some()})
+        });
+        reason.map_or(Ok(()), |what| Err(FrameError::InvalidEop(what)))
     }
-
     /// Read finals2000A Bulletin A values or the compact six/eight-field legacy format.
-    /// Use Finals2000A directly when the prediction flags and time series are needed.
+    /// For inspection only. This legacy projection strips prediction flags.
+    /// Use Finals2000A::sample to enforce forecast policy before a transformation.
     pub fn parse_iers(text: &str) -> Result<Vec<EopEntry>, FrameError> {
         let result = (|| {
             if text.len() > MAX_FINALS_BYTES || !text.is_ascii() {
@@ -256,8 +270,9 @@ impl Eop {
                     return Err(FrameError::InvalidEop("MJD disagrees with date"));
                 }
                 let (xp, yp, ut1) = (parse_f64(x, "xp")?, parse_f64(y, "yp")?, parse_f64(u, "UT1-UTC")?);
-                validate_entry(mjd, year, month, day, xp, yp, ut1)?;
-                entries.push(EopEntry { mjd, xp_arcsec: xp, yp_arcsec: yp, ut1_minus_utc_s: ut1 });
+                let entry = EopEntry { mjd, xp_arcsec: xp, yp_arcsec: yp, ut1_minus_utc_s: ut1 };
+                validate_entry(&entry)?;
+                entries.push(entry);
             }
             if entries.is_empty() {
                 return Err(FrameError::InvalidEop("no EOP entries"));
@@ -323,22 +338,15 @@ fn date_to_mjd(year: i32, month: i32, day: i32) -> Result<f64, FrameError> {
     result
 }
 
-fn validate_entry(mjd: f64, year: i32, month: i32, day: i32, xp: f64, yp: f64, ut1: f64) -> Result<(), FrameError> {
-    if !(1960..=2100).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return Err(FrameError::InvalidEop("date out of range"));
-    }
-    if !(20_000.0..=100_000.0).contains(&mjd) {
-        return Err(FrameError::InvalidEop("MJD out of range"));
-    }
-    if xp.abs() > 2.0 || yp.abs() > 2.0 {
-        return Err(FrameError::InvalidEop("polar motion out of range"));
-    }
-    if ut1.abs() > 10.0 {
-        return Err(FrameError::InvalidEop("UT1-UTC out of range"));
-    }
-    Ok(())
+fn validate_entry(entry: &EopEntry) -> Result<(), FrameError> {
+    let result =
+        if (20_000.0..=100_000.0).contains(&entry.mjd) { entry.to_eop("", "").validate() } else { Err(FrameError::InvalidEop("MJD out of range")) };
+    stkcraft_trace::function_result("frames::validate_entry", || {
+        json!({"input":{"source":"EOP","mjd_utc":entry.mjd,"xp_arcsec":entry.xp_arcsec,"yp_arcsec":entry.yp_arcsec,
+            "ut1_minus_utc_s":entry.ut1_minus_utc_s},"output":{"valid":result.is_ok()},"error":result.is_err()})
+    });
+    result
 }
-
 /// Days from `origin_ns` to `nanoseconds`, subtracted in integer nanoseconds before one f64 conversion.
 fn days_between(origin_ns: i128, nanoseconds: i128) -> f64 {
     TimeSpan::from_nanoseconds(nanoseconds.saturating_sub(origin_ns)).seconds_f64() / 86_400.0
@@ -1377,6 +1385,42 @@ mod tests {
             assert_eq!(rows[0]["input"]["to"], "base");
             assert_eq!(rows[0]["error"], false);
             assert_eq!(rows[1]["error"], true);
+        }
+
+        #[test]
+        fn direct_eop_validation_traces_each_outcome_without_user_labels() {
+            let rows = traces("frames::Eop::validate", || {
+                let mut eop = Eop {
+                    ut1_minus_utc_s: 0.125,
+                    xp_arcsec: -0.25,
+                    yp_arcsec: 0.375,
+                    source: "finals2000A-A".into(),
+                    version: "private-file".into(),
+                };
+                assert!(eop.validate().is_ok());
+                eop.source = "private-path".into();
+                eop.ut1_minus_utc_s = f64::NAN;
+                assert!(eop.validate().is_err());
+                eop.ut1_minus_utc_s = 11.;
+                assert!(eop.validate().is_err());
+                eop.ut1_minus_utc_s = 0.;
+                eop.yp_arcsec = -3.;
+                assert!(eop.validate().is_err());
+            });
+            assert_eq!(rows.len(), 4);
+            assert_eq!(rows[0]["input"]["source"], "finals2000A-A");
+            assert_eq!(rows[0]["input"]["ut1_minus_utc_s"], 0.125);
+            assert_eq!(rows[0]["input"]["xp_arcsec"], -0.25);
+            assert_eq!(rows[0]["input"]["yp_arcsec"], 0.375);
+            assert_eq!(rows[0]["error"], false);
+            assert_eq!(rows[0]["output"]["valid"], true);
+            for (row, reason) in rows.iter().skip(1).zip(["non-finite value", "UT1-UTC out of range", "polar motion out of range"]) {
+                assert_eq!(row["input"]["source"], "external");
+                assert_eq!(row["error"], true);
+                assert_eq!(row["output"]["valid"], false);
+                assert_eq!(row["output"]["reason"], reason);
+            }
+            assert!(!json!(rows).to_string().contains("private-"));
         }
 
         #[test]
