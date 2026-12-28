@@ -28,7 +28,8 @@ pub fn sample_mean(samples: &[f64]) -> Option<f64> {
 /// Each entry is an integer significand times a power of two. Multiply the
 /// entire matrix by one positive power of two (possibly a negative exponent)
 /// to make it integral. At a positive pivot use p*C - b*bᵀ, not a division.
-/// A zero pivot requires a zero residual column. See Stkcraft.covariance_binary64.
+/// A zero pivot requires a zero residual column. See Stkcraft.covariance_packed64
+/// for the raw-word model and its remaining Rust execution obligations.
 /// At most 2098 initial bits, then B' ≤ 2B+1 for five steps (67167 bits).
 pub fn covariance_psd(lower: &[f64; 21]) -> Option<bool> {
     let result = (|| {

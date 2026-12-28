@@ -112,7 +112,7 @@ The formula tables in `docs/mathlib.md` and `docs/en/mathlib.md` come from one r
 
 `access.visibility.lineOfSight` scales the fixed-frame z coordinate by 1/(1−f) and minimizes radius over the closed segment. A radius below the supplied equatorial radius blocks the ray. Tangents and outward surface rays are clear. Surface chords through the interior are blocked. Coincident endpoints give no direction. The solver retains a 10⁻⁶ km allowance in scaled radius by subtracting it from the WGS84 equatorial threshold. This convention excludes terrain and refraction. `segment_clamped_minimum` proves the clamped projection rule for a positive quadratic coefficient.
 
-`sensor.fov.conic` uses atan2 of the cross-product magnitude and dot product of normalized directions. The boundary is included without widening a zero aperture. `cone_components` proves the identity for the sum of squares of the transverse and axial components. Floating-point error, pointing and event search completeness remain open. Rust exposes actual solve work in `AccessSolution.geometry`. Callers constructing a struct literal must supply `GeometryUsage`.
+`sensor.fov.conic` uses atan2 of the cross-product magnitude and dot product of normalized directions. The boundary is included without widening a zero aperture. `Stkcraft.cone_half_chord` recovers the real angle in radians from the difference or sum of unit directions according to their dot product. It gives a geometric reference for this implementation. Floating-point error, pointing and event search completeness remain open. Rust exposes actual solve work in `AccessSolution.geometry`. Callers constructing a struct literal must supply `GeometryUsage`.
 
 ## FormulaSpec field table
 
@@ -257,7 +257,7 @@ verification method. That is not "no source"; see [Provenance rules](#provenance
 
 | id | name | source | used_by | status | proof |
 |---|---|---|---|---|---|
-| sensor.fov.conic | Simple conic field-of-view test | Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame | crate:stkcraft-access, command:access.compute, command:timeline.compute, command:report.preview | public | scoped: Stkcraft.cone_components / algorithm: unproved |
+| sensor.fov.conic | Simple conic field-of-view test | Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame | crate:stkcraft-access, command:access.compute, command:timeline.compute, command:report.preview | public | scoped: Stkcraft.cone_half_chord / algorithm: unproved |
 | sensor.fov.rectangular | Rectangular field of view in the local pointing basis | STK Help, Sensor Definition, Rectangular. Independent projection onto the two aperture planes. https://help.agi.com/stk/Content/stk/sn-01.htm | crate:stkcraft-access, command:access.compute | public | scoped: Stkcraft.side_planes / algorithm: unproved |
 | sensor.pointing.nadir | Geocentric nadir with transverse velocity constraint | STK Help, Vehicle Attitude Profiles, Nadir alignment with ECI or ECF velocity. Independent orthonormal basis construction. https://help.agi.com/stk/Content/stk/referenceframesvehicle.htm | crate:stkcraft-frames, command:sensor.pointing, command:access.compute | public | scoped: Stkcraft.nadir_normal / algorithm: unproved |
 
@@ -265,7 +265,7 @@ verification method. That is not "no source"; see [Provenance rules](#provenance
 
 | id | name | source | used_by | status | proof |
 |---|---|---|---|---|---|
-| stats.covariance.psd | Exact positive semidefiniteness of a state covariance | Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement. Binary64 fields per Oracle Numerical Computation Guide, Table 2-4. https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664 | crate:stkcraft-engine | public | scoped: Stkcraft.covariance_binary64 / algorithm: unproved |
+| stats.covariance.psd | Exact positive semidefiniteness of a state covariance | Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement. Binary64 fields per Oracle Numerical Computation Guide, Table 2-4. https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf#page=664 | crate:stkcraft-engine | public | scoped: Stkcraft.covariance_packed64 / algorithm: unproved |
 | stats.mean.sample | Sample arithmetic mean | Standard definition of the arithmetic mean; validation by hand-computed unit vectors | crate:stkcraft-report | public | scoped: Stkcraft.mean_unique / algorithm: unproved |
 
 <!-- generated:mathlib-catalog:end -->
