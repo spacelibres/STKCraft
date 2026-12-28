@@ -544,10 +544,10 @@ maneuver sequences, target solving or optimization.
 |---|---|---|
 | Central-body point mass | yes | GM (WGS84/IAU) |
 | Non-spherical gravity J2–J4 | yes | J2, J3, J4, Re |
-| 8×8 gravity field | yes (EGM2008 subset, coefficient file shipped) | normalized Cnm/Snm, degree |
+| 8×8 gravity field | static EGM96 through 4×4 or 8×8 in HPOP | normalized Cnm/Snm, degree |
 | Atmospheric drag | yes (exponential density model; NRLMSISE-00 listed for V0.2) | drag coefficient Cd, area/mass ratio, reference density and scale height |
-| Solar radiation pressure | yes (spherical model + cylindrical/dual-cone shadow) | area/mass ratio, reflectivity, shadow model |
-| Sun/Moon third-body gravity | yes (target: locked NAIF positions and matching constants; integration requires acceptance) | data snapshot, kernel/constant SHA-256 |
+| Solar radiation pressure | HPOP sphere with a spherical Earth dual cone and inverse-square range dependence | area, mass, reflectivity, nominal irradiance |
+| Sun/Moon third-body gravity | Earth orbit uses DE440s and naif0012.tls with GM values from gm_de440.tpc. See [assembly plan](module-assembly.md) | three SHA-256 digests and model ID |
 | Relativistic correction | no (evaluated in V0.3) | — |
 | Tides | no | — |
 

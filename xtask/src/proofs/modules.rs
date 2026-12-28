@@ -1,5 +1,5 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 9] = [
+pub(super) const AUDITS: [(&str, &str); 10] = [
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
     ("Stkcraft.module_dut1", DUT1),
@@ -9,7 +9,29 @@ pub(super) const AUDITS: [(&str, &str); 9] = [
     ("Stkcraft.module_drag", DRAG),
     ("Stkcraft.module_environment", ENVIRONMENT),
     ("Stkcraft.module_harmonic", HARMONIC),
+    ("Stkcraft.module_lunisolar", LUNISOLAR),
 ];
+
+// One component of the differential attraction and the inverse-square
+// pressure conversion. No ephemeris, shadow or floating-point claim.
+const LUNISOLAR: &str = r"
+theorem Stkcraft.module_lunisolar (x y mu q u b d au r p : ℝ)
+    (hb : 0 < b) (hu : 0 < u) (hr : 0 < r)
+    (hq : q = u ^ 2 - 1) (hd : d = b * u) :
+    mu * ((-q * (1 + u + u^2) / (1 + u)) * x - y) / d^3 =
+      mu * ((x - y) / d^3 - x / b^3) ∧
+    p * (au / r)^2 / 1000 * r^2 = p * au^2 / 1000 := by
+  have hk : -q * (1 + u + u^2) / (1 + u) = 1 - u^3 := by
+    apply (div_eq_iff (by linarith : (1 + u) ≠ 0)).mpr
+    rw [hq]
+    ring
+  rw [hk, hd]
+  constructor
+  · field_simp
+    ring
+  · field_simp
+    ring
+";
 
 // One normalized potential term along a dimensionless displacement d.
 // a is inverse radius normalized at the sample, dr = dot(u,d).

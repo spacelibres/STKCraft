@@ -179,10 +179,27 @@ pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Re
             let mut rows = doc.lines().filter(|l| l.starts_with("- EGM96 `"));
             ensure!(rows.next() == Some(pin.as_str()) && rows.next().is_none(), "missing, ambiguous or stale EGM96 pin");
         }
+        use stkcraft_modules::propagation::lunisolar;
+        let forces = catalog.pointer("/geometry/tlePropagation/hpop/lunisolar").context("missing lunisolar model")?;
+        let [id, spk, lsk, gm] = lunisolar::PINS;
+        let pin = format!("- DE440s `{id}` · SPK SHA-256 `{spk}` · LSK SHA-256 `{lsk}` · GM SHA-256 `{gm}`");
+        for doc in [zh, en] {
+            let mut lines = doc.lines().filter(|line| line.starts_with("- DE440s `"));
+            ensure!(lines.next() == Some(pin.as_str()) && lines.next().is_none(), "missing, ambiguous or stale lunisolar pin");
+        }
+        // A host fetching the managed inputs must get the same content as
+        // a caller following the assembly manifest.
+        for (name, hash) in [("de440s.bsp", spk), ("naif0012.tls", lsk)] {
+            let mut entries = include_str!("../../assets/naif/kernels.tsv").lines().filter_map(|line| {
+                let mut columns = line.split('\t');
+                if columns.nth(1)? == name { columns.next() } else { None }
+            });
+            ensure!(entries.next() == Some(hash) && entries.next().is_none(), "ambiguous or stale managed kernel {name}");
+        }
         let plan = json!({
             "schema":"stkcraft.assembly.v1", "workspaceVersion":env!("CARGO_PKG_VERSION"), "planRevision":revision, "updated":date,
             "itemCount":rows.len(), "countsByOwner":counts, "items":rows,
-            "modelPins":{"egm96":field},
+            "modelPins":{"egm96":field,"lunisolar":forces},
             "providerPins":provider_pins(zh, en, include_str!("../../Cargo.lock"))?
         });
         serde_json::to_writer(&mut out, &plan)?;
@@ -219,6 +236,7 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     assert_eq!(model["id"], stkcraft_modules::propagation::egm96::MODEL_ID);
     assert_eq!(model["sourceSha256"], stkcraft_modules::propagation::egm96::SOURCE_SHA256);
     assert_eq!(model["subsetSha256"], stkcraft_modules::propagation::egm96::SUBSET_SHA256);
+    assert_eq!(data["modelPins"]["lunisolar"], stkcraft_modules::catalog()["geometry"]["tlePropagation"]["hpop"]["lunisolar"]);
     let pins = &data["providerPins"];
     assert_eq!(pins["identity"], json!({"binding":"privateService"}));
     assert_eq!(pins["safety"]["referenceOnly"], true);
@@ -253,13 +271,16 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
 }
 
 #[test]
-fn export_rejects_changes_to_either_gravity_record() {
+fn export_rejects_changes_to_either_force_record() {
     let mut bytes = Vec::new();
     for key in [
         stkcraft_modules::propagation::egm96::MODEL_ID,
         stkcraft_modules::propagation::egm96::SOURCE_SHA256,
         stkcraft_modules::propagation::egm96::SUBSET_SHA256,
-    ] {
+    ]
+    .into_iter()
+    .chain(stkcraft_modules::propagation::lunisolar::PINS)
+    {
         assert!(write_plan(&PLAN.replacen(key, "stale", 1), MIRROR, &mut bytes).is_err());
         assert!(write_plan(PLAN, &MIRROR.replacen(key, "stale", 1), &mut bytes).is_err());
         assert!(bytes.is_empty());

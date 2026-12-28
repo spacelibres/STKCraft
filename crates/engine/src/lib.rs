@@ -3171,6 +3171,36 @@ impl Engine {
         self.mission_state_with_gm(name, frame, minutes, &HashMap::new())
     }
 
+    // The SPK content and axes, active LSK, and TT-scaled constants must
+    // belong to the same model even if another kernel was loaded later.
+    fn lunisolar_source(&self, options: &HpopOptions) -> Result<stkcraft_astro::LunisolarSource<'_>, ScenarioError> {
+        use crate::modules::propagation::lunisolar as model;
+        let result = (|| {
+            let spk = self
+                .kernels
+                .iter()
+                .find_map(|kernel| match &kernel.data {
+                    KernelData::Spk(spk) if spk.verified_sha256() == Some(model::SPK_SHA256) && spk.frame1_axes() == Frame::Icrf => Some(spk),
+                    _ => None,
+                })
+                .ok_or_else(|| ScenarioError::InvalidValue("HPOP requires verified DE440s (de440s.bsp) on ICRF axes".into()))?;
+            let lsk =
+                self.kernel_time_model().map_err(|_| ScenarioError::InvalidValue("HPOP requires verified naif0012.tls as the active LSK".into()))?;
+            if lsk.sha256 != model::LSK_SHA256 {
+                return Err(ScenarioError::InvalidValue("HPOP requires naif0012.tls as the active LSK".into()));
+            }
+            Ok(stkcraft_astro::LunisolarSource::De440s { spk, time: lsk.model })
+        })();
+        stkcraft_trace::function_result("engine::Engine::lunisolar_source", || {
+            json!({
+                "input":{"model":model::ID,"srp":options.srp,"third_body":options.third_body,"kernels":self.kernels.len()},
+                "output":result.as_ref().ok().map(|source|json!({"source":source.name(),"spk_sha256":model::SPK_SHA256,
+                    "lsk_sha256":model::LSK_SHA256,"gm_sha256":model::GM_SHA256})),"error":result.is_err()
+            })
+        });
+        result
+    }
+
     fn mission_state_with_gm(
         &self,
         name: &str,
@@ -3220,6 +3250,11 @@ impl Engine {
                 return Err(ScenarioError::InvalidValue(
                     "SPK mission state unavailable until coordinate-scale-aware source provenance is implemented".into(),
                 ));
+            }
+            if let Some((Propagator::Hpop, Some(options))) = satellite.orbit_source.resolved_tle_model()
+                && (options.srp || options.third_body)
+            {
+                return scenario.object_state_with_ephemeris(name, frame, minutes, Origin::Geocentric, self.lunisolar_source(&options)?);
             }
             self.analytic_object_state(name, frame, minutes)
         })();

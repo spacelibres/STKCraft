@@ -2155,7 +2155,30 @@ impl Scenario {
     /// Use the native SGP4, two-body and HPOP velocities. The secular J2/J4
     /// propagators return instantaneous two-body velocities that omit the
     /// changing orbital angles, so retain the full position derivative there.
+    /// Standalone HPOP uses analytic preview positions for the Sun and Moon.
     pub fn object_state_in_origin(&self, name: &str, frame: Frame, minutes: f64, origin: Origin) -> Result<ObjectState, ScenarioError> {
+        let result = self.object_state_with_ephemeris(name, frame, minutes, origin, stkcraft_astro::LunisolarSource::AnalyticPreview);
+        stkcraft_trace::function_result("scenario::Scenario::object_state_in_origin", || {
+            stkcraft_trace::json!({
+                "input":{"frame":frame.as_str(),"origin":origin.name(),"minutes":minutes,"time_scale":"TAI"},
+                "output":result.as_ref().ok().map(|s|stkcraft_trace::json!({"object_id":s.identity.object_id,
+                    "owner_naif_id":s.parent_body.naif_id(),"epoch_tai":s.identity.epoch_tai.parts().ok(),"units":["km","km/s"]})),
+                "error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// Host-supplied planetary positions apply only to geocentric HPOP
+    /// and its mounted sensors. Reject modes which would ignore the source.
+    pub fn object_state_with_ephemeris(
+        &self,
+        name: &str,
+        frame: Frame,
+        minutes: f64,
+        origin: Origin,
+        source: stkcraft_astro::LunisolarSource<'_>,
+    ) -> Result<ObjectState, ScenarioError> {
         let result: Result<ObjectState, ScenarioError> = (|| {
             let mut identity = self.state_identity(name, minutes)?;
             identity.origin = StateOrigin::Global(origin);
@@ -2165,12 +2188,19 @@ impl Scenario {
                 ObjectRef::Sensor(sensor) => self.bound_sensor_links(sensor)?.parent,
                 other => other,
             };
+            if matches!(source, stkcraft_astro::LunisolarSource::De440s { .. })
+                && !(origin == Origin::Geocentric
+                    && matches!(terminal,ObjectRef::Satellite(sat)
+                    if matches!(sat.orbit_source.resolved_tle_model(),Some((Propagator::Hpop,Some(options))) if options.srp || options.third_body)))
+            {
+                return Err(ScenarioError::InvalidValue("DE440s force source requires geocentric lunisolar HPOP".into()));
+            }
             let dt = 0.5 / 60.0;
             let (position, velocity) = if let ObjectRef::Satellite(satellite) = terminal
                 && matches!(satellite.orbit_source, OrbitSource::Tle { propagator: Propagator::Sgp4 | Propagator::TwoBody | Propagator::Hpop, .. })
                 && origin == Origin::Geocentric
             {
-                let state = self.satellite_teme_state(satellite, identity.epoch_tai)?;
+                let state = self.satellite_teme_state(satellite, identity.epoch_tai, source)?;
                 self.rotation
                     .transform_state_at(Frame::Teme, frame, state.position_km, state.velocity_km_s, identity.epoch_tai, |t| self.eop_at(t))?
             } else if origin == Origin::Geocentric
@@ -2181,7 +2211,7 @@ impl Scenario {
                 // Evaluate the full secular derivative on exact TAI offsets.
                 // Adding a fractional minute to a large elapsed time can round across a daily knot.
                 let at = |tai| -> Result<Vec3, ScenarioError> {
-                    let p = self.satellite_teme_state(satellite, tai)?.position_km;
+                    let p = self.satellite_teme_state(satellite, tai, source)?.position_km;
                     self.rotation.transform_at(Frame::Teme, frame, p, tai, |t| self.eop_at(t))
                 };
                 let tai = identity.epoch_tai;
@@ -2200,9 +2230,9 @@ impl Scenario {
             };
             Ok(ObjectState { identity, position, velocity, frame, parent_body })
         })();
-        stkcraft_trace::function_result("scenario::Scenario::object_state_in_origin", || {
+        stkcraft_trace::function_result("scenario::Scenario::object_state_with_ephemeris", || {
             stkcraft_trace::json!({
-                "input":{"frame":frame.as_str(),"origin":origin.name(),"minutes":minutes,"time_scale":"TAI"},
+                "input":{"frame":frame.as_str(),"origin":origin.name(),"minutes":minutes,"time_scale":"TAI","ephemeris":source.name()},
                 "output":result.as_ref().ok().map(|s|stkcraft_trace::json!({"object_id":s.identity.object_id,
                     "owner_naif_id":s.parent_body.naif_id(),"epoch_tai":s.identity.epoch_tai.parts().ok(),"units":["km","km/s"]})),
                 "error":result.is_err()
@@ -2382,7 +2412,7 @@ impl Scenario {
                 return Ok(origin + relative);
             }
             let (from, position) = if let ObjectRef::Satellite(satellite) = object {
-                (Frame::Teme, self.satellite_teme_state(satellite, time)?.position_km)
+                (Frame::Teme, self.satellite_teme_state(satellite, time, stkcraft_astro::LunisolarSource::AnalyticPreview)?.position_km)
             } else {
                 let (_, site) = self.surface_body_fixed(name)?.ok_or_else(|| ScenarioError::NoState(name.to_string()))?;
                 (Frame::Ecef, site)
@@ -2431,7 +2461,12 @@ impl Scenario {
         result
     }
 
-    fn satellite_teme_state(&self, satellite: &Satellite, time: Epoch) -> Result<stkcraft_astro::State, ScenarioError> {
+    fn satellite_teme_state(
+        &self,
+        satellite: &Satellite,
+        time: Epoch,
+        source: stkcraft_astro::LunisolarSource<'_>,
+    ) -> Result<stkcraft_astro::State, ScenarioError> {
         let result: Result<stkcraft_astro::State, ScenarioError> = (|| {
             if satellite.body != BodyId::Earth {
                 return Err(ScenarioError::InvalidValue(format!("{}: verified host GM is unavailable", satellite.name)));
@@ -2444,7 +2479,7 @@ impl Scenario {
             // including HPOP's force model, is anchored to the TLE reference instant.
             let tle_minutes = time.duration_since(tle_epoch)?.seconds_f64() / 60.0;
             if let stkcraft_astro::Propagator::Hpop(config) = &propagator
-                && stkcraft_astro::HpopConfig::EGM96_DEGREES.contains(&config.gravity_degree)
+                && (config.drag || config.srp || config.third_body || stkcraft_astro::HpopConfig::EGM96_DEGREES.contains(&config.gravity_degree))
             {
                 // Keep actionable rebind / prediction errors at the scenario boundary.
                 let failed = std::cell::Cell::new(None);
@@ -2454,7 +2489,7 @@ impl Scenario {
                         stkcraft_frames::FrameError::InvalidEop("HPOP EOP unavailable")
                     })
                 };
-                return stkcraft_astro::propagate_hpop_with_orientation(tle, config, tle_minutes, &self.rotation, &at)
+                return stkcraft_astro::propagate_hpop_from_sources(tle, config, tle_minutes, &self.rotation, &at, None, source)
                     .map_err(|error| failed.take().unwrap_or(ScenarioError::from(error)));
             }
             Ok(astro_propagate(tle, &propagator, tle_minutes)?)
@@ -2462,7 +2497,7 @@ impl Scenario {
         stkcraft_trace::function_result("scenario::Scenario::satellite_teme_state", || {
             stkcraft_trace::json!({
                 "input":{"object_id":satellite.object_id,"epoch_tai":time.parts().ok(),
-                    "model":satellite.orbit_source.tle_model().map(|(p,_)|p.as_str()),"rotation":self.rotation.model(),"eop_provided":self.eop.is_some()||self.daily.is_some()},
+                    "model":satellite.orbit_source.tle_model().map(|(p,_)|p.as_str()),"ephemeris":source.name(),"rotation":self.rotation.model(),"eop_provided":self.eop.is_some()||self.daily.is_some()},
                 "output":{"resolved":result.is_ok(),"frame":"teme","units":["km","km/TAI s"]},"error":result.is_err()
             })
         });

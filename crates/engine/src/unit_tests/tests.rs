@@ -2189,3 +2189,16 @@ fn ai_status_consent_and_mock_ask() {
     assert!(no_evidence.get("text").and_then(Value::as_str).unwrap_or_default().contains("没有找到依据"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn lunisolar_mission_requires_bound_sources_for_each_force() {
+    let mut engine = vallado_00005();
+    for (srp, third) in [(true, false), (false, true), (true, true)] {
+        engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","srp":srp,"thirdBody":third})).unwrap();
+        let request = json!({"name":"Vanguard","frame":"teme","minutes":1.});
+        let err = engine.execute("object.state", &request).unwrap_err().to_string();
+        assert!(err.contains("DE440s"), "{err}");
+        assert!(engine.mission_state("Vanguard", Frame::Icrf, 1.).is_err());
+        assert!(engine.mission_state_body_fixed("Vanguard", 1.).is_err());
+    }
+}

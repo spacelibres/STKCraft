@@ -659,6 +659,29 @@ fn cartesian_track_respects_signed_bounds_units_and_tai_leap_and_traces_errors()
 
 #[test]
 #[ignore = "requires pinned STKCRAFT_IERS_A"]
+fn daily_eop_drag_uses_the_same_orientation_at_low_gravity_degrees() {
+    let path = std::env::var("STKCRAFT_IERS_A").unwrap();
+    for degree in [0, 2] {
+        let mut engine = super::tests::vallado_00005();
+        engine.execute("propagator.set", &json!({"name":"Vanguard","propagator":"hpop","gravityDegree":degree,"drag":true})).unwrap();
+        engine.execute("eop.load", &json!({"path":path,"sha256":PIN})).unwrap();
+        let start = engine.require_scenario().unwrap().epoch;
+        let half = stkcraft_frames::ROTATION_HALF_STEP;
+        let request = json!({"name":"Vanguard","frame":"teme","minutes":1.});
+        let actual = engine.execute("object.state", &request).unwrap();
+        assert_eq!(actual["stateContext"]["sources"][0]["dragFrameModel"], stkcraft_astro::HpopConfig::DRAG_FRAME_MODEL);
+        let daily = &actual["stateContext"]["dailyEop"];
+        assert_eq!(daily["used"], true);
+        assert_eq!(daily["supportStartTai"], json!(start.checked_sub(half).unwrap()));
+        assert_eq!(daily["supportStopTai"], json!(start.checked_add(TimeSpan::from_seconds_f64(60.).unwrap()).unwrap().checked_add(half).unwrap()));
+        let doc = engine.require_scenario().unwrap().to_json_bytes().unwrap();
+        engine.scenario = Some(Scenario::from_json_bytes(&doc).unwrap());
+        assert!(engine.execute("object.state", &request).unwrap_err().to_string().contains("eop.load"));
+    }
+}
+
+#[test]
+#[ignore = "requires pinned STKCRAFT_IERS_A"]
 fn daily_eop_harmonics_cover_the_force_arc_even_for_teme_output() {
     let mut engine = super::tests::vallado_00005();
     let path = std::env::var("STKCRAFT_IERS_A").unwrap();

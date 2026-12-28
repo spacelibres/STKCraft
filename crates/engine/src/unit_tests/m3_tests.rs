@@ -7,6 +7,59 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 #[path = "../../../../tests/support/trace.rs"]
 mod propagation_trace;
 
+#[test]
+#[ignore = "requires external DE440s, naif0012.tls and gm_de440.tpc"]
+fn lunisolar_mission_pins_constants_axes_and_active_time_kernel() {
+    use crate::modules::propagation::lunisolar as model;
+    let mut engine = super::tests::vallado_00005();
+    engine
+        .execute("object.create.sensor", &json!({"name":"View","parent":"Vanguard","fovType":"cone","halfAngleDeg":10.,"boresight":"nadirEci"}))
+        .unwrap();
+    let settings = json!({"name":"Vanguard","propagator":"hpop","gravityDegree":4,"drag":true,"srp":true,"thirdBody":true,
+        "stepSeconds":30.,"dragCd":2.5,"srpCr":1.2,"areaM2":12.5,"massKg":750.});
+    engine.execute("propagator.set", &settings).unwrap();
+    load_naif_kernel(&mut engine, "de440s.bsp");
+    let request = json!({"name":"Vanguard","frame":"teme","minutes":1.});
+    let rows = propagation_trace::capture(|| {
+        let err = engine.execute("object.state", &request).unwrap_err().to_string();
+        assert!(err.contains("naif0012.tls"), "{err}");
+        load_naif_kernel(&mut engine, "naif0012.tls");
+        let state = engine.execute("object.state", &request).unwrap();
+        let source = &state["stateContext"]["sources"][0];
+        let forces = &source["lunisolar"];
+        assert_eq!(forces["id"], model::ID);
+        assert_eq!(forces["spkSha256"], model::SPK_SHA256);
+        assert_eq!(forces["lskSha256"], model::LSK_SHA256);
+        assert_eq!(forces["gmSha256"], model::GM_SHA256);
+        assert_eq!(forces["algorithmStatus"], "unproved");
+        assert_eq!(source["harmonicGravity"]["degree"], 4);
+        let scene = engine.scenario.as_ref().unwrap();
+        let source = engine.lunisolar_source(&scene.satellites[0].orbit_source.resolved_tle_model().unwrap().1.unwrap()).unwrap();
+        assert!(scene.object_state_with_ephemeris("Vanguard", Frame::Icrf, 1., Origin::Heliocentric, source).is_err());
+        assert!(source.positions(Epoch::from_tai_nanoseconds(i128::MAX), true).is_err());
+        for minutes in [-1., 1.] {
+            let satellite = engine.mission_state("Vanguard", Frame::Teme, minutes).unwrap();
+            let sensor = engine.mission_state("View", Frame::Teme, minutes).unwrap();
+            let preview = scene.object_state("Vanguard", Frame::Teme, minutes).unwrap();
+            assert_eq!(satellite.position, sensor.position);
+            assert_eq!(satellite.velocity, sensor.velocity);
+            assert_ne!(satellite.velocity, preview.velocity);
+            assert!(engine.mission_state_body_fixed("View", minutes).is_ok());
+        }
+    });
+    for name in ["engine::Engine::lunisolar_source", "scenario::Scenario::object_state_with_ephemeris", "ephem::solar::LunisolarSource::positions"] {
+        for failed in [true, false] {
+            assert!(rows.iter().any(|r| r["function"] == name && r["error"] == failed), "{name}: {failed}");
+        }
+    }
+    load_naif_kernel(&mut engine, "gm_de440.tpc");
+    for (id, expected) in [(10, model::SUN_GM_TDB), (301, model::MOON_GM_TDB)] {
+        let gm = engine.body_constants(id).unwrap().gm.unwrap();
+        assert_eq!(gm.source.sha256, model::GM_SHA256);
+        assert_eq!(gm.gm_km3_s2, expected);
+    }
+}
+
 fn sample() -> Engine {
     let mut engine = Engine::new();
     engine.execute("scenario.sample", &Value::Null).unwrap();
@@ -159,7 +212,7 @@ fn every_propagator_can_be_set_and_produces_state() {
     let name = satellite(&engine);
     for propagator in ["sgp4", "twobody", "j2", "j4", "hpop"] {
         let params = if propagator == "hpop" {
-            json!({"name": name, "propagator": propagator, "gravityDegree": 4, "drag": true, "srp": true, "thirdBody": true, "stepSeconds": 30.0, "dragCd": 2.5, "srpCr": 1.2, "areaM2": 12.5, "massKg": 750.0})
+            json!({"name": name, "propagator": propagator, "gravityDegree": 4, "drag": true, "srp": false, "thirdBody": false, "stepSeconds": 30.0, "dragCd": 2.5, "srpCr": 1.2, "areaM2": 12.5, "massKg": 750.0})
         } else {
             json!({"name": name, "propagator": propagator})
         };

@@ -6,7 +6,7 @@ pub use crate::environment::SpaceEnvPermit;
 use crate::{Engine, SceneRevision, hash_field};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use stkcraft_astro::{AstroError, HpopAtmosphere, State, propagate_hpop_with_atmosphere, tle_epoch_tai};
+use stkcraft_astro::{AstroError, LunisolarSource, State, propagate_hpop_from_sources, tle_epoch_tai};
 use stkcraft_frames::FrameError;
 use stkcraft_math::Vec3;
 pub use stkcraft_modules::atmosphere::{Activity, Ap, DensityRequest, Model, SpaceEnv};
@@ -147,6 +147,15 @@ impl Engine {
                 hash_field(&mut digest, egm96::MODEL_ID.as_bytes());
                 hash_field(&mut digest, egm96::SUBSET_SHA256.as_bytes());
             }
+            let source = if options.srp || options.third_body {
+                use crate::modules::propagation::lunisolar;
+                for pin in lunisolar::PINS {
+                    hash_field(&mut digest, pin.as_bytes());
+                }
+                self.lunisolar_source(options).map_err(|_| Error::Orbit)?
+            } else {
+                LunisolarSource::AnalyticPreview
+            };
             hash_field(&mut digest, model.tool().as_bytes());
             digest.update(service.provider_sha256());
             digest.update(eop);
@@ -217,9 +226,9 @@ impl Engine {
                     AstroError::Propagation("SpaceEnv stage unavailable")
                 })
             };
-            let air = HpopAtmosphere { rotation: scene.earth_rotation(), eop_at: &at, density_at: &mut sample };
-            let state = propagate_hpop_with_atmosphere(tle, &options.into_astro(), elapsed / 60., air)
-                .map_err(|_| failure.unwrap_or(if missing_eop.get() { Error::Orientation } else { Error::Integration }))?;
+            let state =
+                propagate_hpop_from_sources(tle, &options.into_astro(), elapsed / 60., scene.earth_rotation(), &at, Some(&mut sample), source)
+                    .map_err(|_| failure.unwrap_or(if missing_eop.get() { Error::Orientation } else { Error::Integration }))?;
             // A changed final integration formula may keep every trial
             // position and density identical. Bind the returned state too.
             for vector in [state.position_km, state.velocity_km_s] {

@@ -2,6 +2,7 @@
 //! Projects and commands share identifiers. Parsers accept legacy spellings,
 //! but only canonical names are serialized into project files.
 pub mod egm96;
+pub mod lunisolar;
 
 use serde::{Deserialize, Serialize};
 use stkcraft_trace::{function_result, json};
@@ -147,6 +148,8 @@ impl HpopConfig {
         integrator: Integrator::Rk4,
         rel_tol: 1e-9,
     };
+    /// Rotation and stage velocity for project drag, independent of the density profile.
+    pub const DRAG_FRAME_MODEL: &str = "hpop.drag.itrf.scenario.v1";
     pub const MAX_GRAVITY_DEGREE: u8 = 8;
     pub const EGM96_DEGREES: [u8; 2] = [4, Self::MAX_GRAVITY_DEGREE];
     pub const GRAVITY_DEGREES: [u8; 4] = [0, 2, Self::EGM96_DEGREES[0], Self::EGM96_DEGREES[1]];

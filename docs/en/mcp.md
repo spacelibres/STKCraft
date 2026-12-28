@@ -42,6 +42,10 @@ Check `modules.geometry.sgp4` in `knowledge.status`. Query a satellite in a read
 
 For a `stateContext.sources[]` entry with `model=sgp4`, check `gravity=WGS72` and `scope=initl` under `sgp4Initialization`. Call `knowledge.search` with `{"query":"orbit.sgp4.initl"}`. Compare its `formula.evidence.scopedProof.inputsSha256` with the source's `sgp4Initialization.formula.inputsSha256`. This digest identifies proof inputs. The orbital data has a separate source digest. The complete algorithm remains `unproved`. The raw period in `object.list` cannot determine the propagation branch. `sgp4Xp=false` means SGP4-XP is unsupported. A 4 in column 63 of TLE line 1 makes an ordinary SGP4 query fail without coordinates.
 
+### HPOP lunisolar gravity and solar pressure
+
+When `srp` or `thirdBody` is enabled, compare `modules.geometry.tlePropagation.hpop.lunisolar` from `knowledge.status`, the exported `modelPins.lunisolar` and `stateContext.sources[].lunisolar` from `object.state`. Check `id`, `spkSha256`, `lskSha256`, `gmSha256` and the two state flags. The host loads DE440s and the active naif0012.tls. The GM digest identifies the source of the compiled values. Read-only MCP cannot accept kernel paths. Report unavailable inputs. Catalog entries describe capabilities only. The whole algorithm remains `unproved`.
+
 ### Degree 4 and 8 Earth gravity
 
 Compare `knowledge.status.modules.geometry.tlePropagation.hpop.egm96` with `modelPins.egm96` from `cargo xtask assembly`. Check the model ID, degree, order and coefficient digest against `stateContext.sources[].harmonicGravity`. Central attraction is included. Even for TEME output, check `eopSource`, `eopSha256` and daily support from the TLE epoch. Zero EOP is approximate. Recompute earlier trajectories. The projection identity cannot certify the complete algorithm.

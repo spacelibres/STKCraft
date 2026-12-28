@@ -16,7 +16,7 @@ pub struct HpopAtmosphere<'a> {
     pub density_at: &'a mut dyn FnMut(Epoch, Vec3) -> Result<f64, AstroError>,
 }
 
-type DensityAt<'a> = dyn FnMut(Epoch, Vec3) -> Result<f64, AstroError> + 'a;
+pub type DensityAt<'a> = dyn FnMut(Epoch, Vec3) -> Result<f64, AstroError> + 'a;
 
 /// Shared by gravity and drag at every integrator stage. The public
 /// HpopAtmosphere contract still requires a density callback.
@@ -24,6 +24,7 @@ pub(crate) struct HpopForces<'a> {
     pub rotation: &'a EarthRotation,
     pub eop_at: &'a dyn Fn(Epoch) -> Result<Eop, FrameError>,
     pub density_at: Option<&'a mut DensityAt<'a>>,
+    pub ephemeris: crate::LunisolarSource<'a>,
     pub policy: &'static str,
 }
 
@@ -31,7 +32,13 @@ impl HpopForces<'_> {
     // The standalone propagate entry has no host. Its approximation is
     // recorded at the traced force boundary, never used on provider error.
     pub const fn zero_eop() -> Self {
-        Self { rotation: &EarthRotation::Equinox, eop_at: &|_| Ok(Eop::default()), density_at: None, policy: "zeroEop" }
+        Self {
+            rotation: &EarthRotation::Equinox,
+            eop_at: &|_| Ok(Eop::default()),
+            density_at: None,
+            policy: "zeroEop",
+            ephemeris: crate::LunisolarSource::AnalyticPreview,
+        }
     }
 }
 

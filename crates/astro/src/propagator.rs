@@ -17,12 +17,10 @@ const RE_KM: f64 = stkcraft_math::WGS84_A_KM;
 const J2: f64 = 1.082_626_68e-3;
 const J4: f64 = -1.620_429_99e-6;
 const MAX_HPOP_STEPS: u64 = 200_000;
-const MU_SUN_KM3_S2: f64 = 1.327_124_400_18e11;
-const MU_MOON_KM3_S2: f64 = 4.902_800_066e3;
-const SOLAR_PRESSURE_N_M2: f64 = 4.56e-6;
 
-/// Cartesian state in km and km/s. TLE-backed propagators return TEME-like inertial axes;
-/// HPOP integrates in the same inertial axes and uses ICRF third-body positions approximately.
+/// Cartesian state in km and km/s. TLE-backed propagators return TEME.
+/// The simplified HPOP integrator treats these axes as inertial and
+/// rotates each celestial force input into TEME at the trial epoch.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
     pub position_km: Vec3,
@@ -281,27 +279,7 @@ fn hpop_accel(r: Vec3, v: Vec3, tai: Epoch, config: &HpopConfig, atmosphere: &mu
             acc = acc + crate::drag::drag_teme(tai, State { position_km: r, velocity_km_s: v }, config, atmosphere)?;
         }
         if config.srp || config.third_body {
-            let sun = stkcraft_ephem::body_position_icrf(stkcraft_ephem::Body::Sun, tai)
-                .map_err(|_| AstroError::Propagation("Sun ephemeris unavailable"))?;
-            let sun_dist = sun.norm().max(1.0);
-            let sun_unit = sun.scale(1.0 / sun_dist);
-            if config.srp {
-                let projection = r.x * sun_unit.x + r.y * sun_unit.y + r.z * sun_unit.z;
-                let perpendicular = r - sun_unit.scale(projection);
-                let in_shadow = projection < 0.0 && perpendicular.norm() < RE_KM;
-                if !in_shadow {
-                    let to_sat = (r - sun).normalized().ok_or(AstroError::Propagation("invalid SRP direction"))?;
-                    let area_to_mass = config.area_m2 / config.mass_kg.max(1e-9);
-                    let accel_km_s2 = SOLAR_PRESSURE_N_M2 * config.srp_cr * area_to_mass / 1_000.0;
-                    acc = acc + to_sat.scale(accel_km_s2);
-                }
-            }
-            if config.third_body {
-                acc = acc + third_body_accel(r, sun, MU_SUN_KM3_S2)?;
-                let moon = stkcraft_ephem::body_position_icrf(stkcraft_ephem::Body::Moon, tai)
-                    .map_err(|_| AstroError::Propagation("Moon ephemeris unavailable"))?;
-                acc = acc + third_body_accel(r, moon, MU_MOON_KM3_S2)?;
-            }
+            acc = acc + crate::lunisolar::acceleration(r, tai, config, atmosphere.ephemeris, atmosphere.rotation)?;
         }
         if !acc.x.is_finite() || !acc.y.is_finite() || !acc.z.is_finite() {
             return Err(AstroError::Propagation("non-finite HPOP acceleration"));
@@ -316,16 +294,6 @@ fn hpop_accel(r: Vec3, v: Vec3, tai: Epoch, config: &HpopConfig, atmosphere: &mu
         })
     });
     result
-}
-
-fn third_body_accel(r: Vec3, body: Vec3, mu: f64) -> Result<Vec3, AstroError> {
-    let d = body - r;
-    let d_mag = d.norm();
-    let b_mag = body.norm();
-    if !d_mag.is_finite() || d_mag < 1.0 || !b_mag.is_finite() || b_mag < 1.0 {
-        return Err(AstroError::Propagation("invalid third-body geometry"));
-    }
-    Ok(d.scale(mu / (d_mag * d_mag * d_mag)) - body.scale(mu / (b_mag * b_mag * b_mag)))
 }
 
 fn rk4_step(r: Vec3, v: Vec3, dt: f64, tai: Epoch, config: &HpopConfig, atmosphere: &mut HpopForces<'_>) -> Result<(Vec3, Vec3), AstroError> {
@@ -420,20 +388,51 @@ fn rkf45_step(
     result
 }
 
+/// Propagate a TLE in TEME using an explicit orientation, density and
+/// ephemeris policy. A missing density callback selects the legacy profile.
+/// Select De440s for mission work. Errors never switch providers.
+pub fn propagate_hpop_from_sources<'a>(
+    tle: &Tle,
+    config: &HpopConfig,
+    minutes: f64,
+    rotation: &'a EarthRotation,
+    eop_at: &'a dyn Fn(Epoch) -> Result<Eop, FrameError>,
+    density_at: Option<&'a mut crate::DensityAt<'a>>,
+    ephemeris: crate::LunisolarSource<'a>,
+) -> Result<State, AstroError> {
+    let external = density_at.is_some();
+    let result = if external && !config.drag {
+        Err(AstroError::Propagation("external atmosphere requires drag"))
+    } else {
+        hpop_state(tle, config, minutes, HpopForces { rotation, eop_at, density_at, ephemeris, policy: "host" })
+    };
+    stkcraft_trace::function_result("astro::propagate_hpop_from_sources", || {
+        stkcraft_trace::json!({
+            "input":{"tle_epoch_tai":tle_epoch_tai(tle).ok().and_then(|t|t.parts().ok()),"minutes_after_tle_epoch":minutes,
+                "rotation":rotation.model(),"gravity_degree":config.gravity_degree,"step_s":config.step_s,"drag":config.drag,
+                "external_density":external,"srp":config.srp,"third_body":config.third_body,"ephemeris":ephemeris.name()},
+            "output":{"teme_km":result.as_ref().ok().map(|s|[s.position_km.x,s.position_km.y,s.position_km.z]),
+                "teme_km_s":result.as_ref().ok().map(|s|[s.velocity_km_s.x,s.velocity_km_s.y,s.velocity_km_s.z])},
+            "error":result.is_err()
+        })
+    });
+    result
+}
+
+/// With analytic Sun and Moon for preview only.
 /// Evaluate a TLE-initialized HPOP trial in TEME, with Earth-corotating air.
 /// Minutes are measured from the TLE epoch. A host failure aborts the trial.
 /// The trace includes the source class, epoch and final state, never host data.
 pub fn propagate_hpop_with_atmosphere(tle: &Tle, config: &HpopConfig, minutes: f64, atmosphere: HpopAtmosphere<'_>) -> Result<State, AstroError> {
-    let result = if !config.drag {
-        Err(AstroError::Propagation("external atmosphere requires drag"))
-    } else {
-        hpop_state(
-            tle,
-            config,
-            minutes,
-            HpopForces { rotation: atmosphere.rotation, eop_at: atmosphere.eop_at, density_at: Some(atmosphere.density_at), policy: "host" },
-        )
-    };
+    let result = propagate_hpop_from_sources(
+        tle,
+        config,
+        minutes,
+        atmosphere.rotation,
+        atmosphere.eop_at,
+        Some(atmosphere.density_at),
+        crate::LunisolarSource::AnalyticPreview,
+    );
     stkcraft_trace::function_result("astro::propagate_hpop_with_atmosphere", || {
         stkcraft_trace::json!({
             "input": {"tle_epoch_tai": tle_epoch_tai(tle).ok().and_then(|epoch| epoch.parts().ok()), "minutes_after_tle_epoch": minutes,
@@ -446,6 +445,7 @@ pub fn propagate_hpop_with_atmosphere(tle: &Tle, config: &HpopConfig, minutes: f
     result
 }
 
+/// With analytic Sun and Moon for preview only.
 /// Propagate using the host's orientation for fixed gravity and corotating
 /// air. Without external density, drag still uses the legacy profile.
 pub fn propagate_hpop_with_orientation(
@@ -455,8 +455,7 @@ pub fn propagate_hpop_with_orientation(
     rotation: &EarthRotation,
     eop_at: &dyn Fn(Epoch) -> Result<Eop, FrameError>,
 ) -> Result<State, AstroError> {
-    let forces = HpopForces { rotation, eop_at, density_at: None, policy: "host" };
-    let result = hpop_state(tle, config, minutes, forces);
+    let result = propagate_hpop_from_sources(tle, config, minutes, rotation, eop_at, None, crate::LunisolarSource::AnalyticPreview);
     stkcraft_trace::function_result("astro::propagate_hpop_with_orientation", || {
         stkcraft_trace::json!({
             "input":{"tle_epoch_tai":tle_epoch_tai(tle).ok().and_then(|epoch|epoch.parts().ok()),"minutes_after_tle_epoch":minutes,
@@ -554,7 +553,7 @@ fn hpop_state(tle: &Tle, config: &HpopConfig, minutes: f64, mut atmosphere: Hpop
 }
 
 /// Standalone HPOP assumes zero polar motion and UT1 = UTC.
-/// Use propagate_hpop_with_orientation for a host EOP policy.
+/// Sun and Moon use analytic preview positions. Use propagate_hpop_from_sources for mission inputs.
 pub fn propagate(tle: &Tle, propagator: &Propagator, minutes: f64) -> Result<State, AstroError> {
     let result = (|| {
         let minutes = finite_minutes(minutes)?;
@@ -705,6 +704,22 @@ mod tests {
         assert!(extreme.mean_orbit().is_ok());
         for j4 in [false, true] {
             assert!(node_precession_rate_rad_s(&extreme, j4).is_err());
+        }
+    }
+
+    #[test]
+    fn lunisolar_atmosphere_preview_keeps_density_errors_and_trace() {
+        let t = tle(ISS1, ISS2);
+        let config = HpopConfig { drag: true, third_body: true, ..Default::default() };
+        let rows = crate::test_trace::capture(|| {
+            for fail in [false, true] {
+                let mut density = |_, _| if fail { Err(AstroError::Propagation("missing sample")) } else { Ok(1e-12) };
+                let air = HpopAtmosphere { rotation: &EarthRotation::Equinox, eop_at: &|_| Ok(Eop::default()), density_at: &mut density };
+                assert_eq!(propagate_hpop_with_atmosphere(&t, &config, 1. / 60., air).is_err(), fail);
+            }
+        });
+        for failed in [false, true] {
+            assert!(rows.iter().any(|row| row["function"] == "astro::propagate_hpop_with_atmosphere" && row["error"].is_string() == failed));
         }
     }
 
@@ -1013,6 +1028,38 @@ mod tests {
         let a = propagate(&t, &Propagator::Hpop(base), 120.0).unwrap();
         let b = propagate(&t, &Propagator::Hpop(strong), 120.0).unwrap();
         assert!((a.position_km - b.position_km).norm() > 0.0);
+    }
+
+    #[test]
+    fn lunisolar_force_uses_a_common_frame_and_spacecraft_range() {
+        let tai = Epoch::from_utc(utc_date(2024, 1, 1).unwrap()).unwrap();
+        let sun = stkcraft_ephem::body_position_icrf(stkcraft_ephem::Body::Sun, tai).unwrap();
+        let moon = stkcraft_ephem::body_position_icrf(stkcraft_ephem::Body::Moon, tai).unwrap();
+        let force_icrf = |p: Vec3, srp: bool| {
+            let r = transform(Frame::Icrf, Frame::Teme, p, tai, &Eop::default()).unwrap();
+            let only = HpopConfig { gravity_degree: 0, area_m2: 1., mass_kg: 1., srp_cr: 1., ..Default::default() };
+            let accel = |config| hpop_accel(r, Vec3::ZERO, tai, &config, &mut HpopForces::zero_eop()).unwrap();
+            let delta = accel(HpopConfig { srp, third_body: !srp, ..only }) - accel(only);
+            transform(Frame::Teme, Frame::Icrf, delta, tai, &Eop::default()).unwrap()
+        };
+        let p = Vec3::new(-16500., 8400., 12000.);
+        let direct = |q: Vec3, mu: f64| {
+            let pull = |v: Vec3| v.scale(mu / v.norm().powi(3));
+            pull(q - p) - pull(q)
+        };
+        // Independent direct-minus-indirect reference, with TT-scaled GM.
+        let k = (1. - 6.969290134e-10) / (1. - 1.550519768e-8);
+        let reference = direct(sun, k * 1.3271244004127942e11) + direct(moon, k * 4902.80011845755);
+        let tide = (force_icrf(p, false) - reference).norm();
+        let mut light = 0_f64;
+        for fraction in [0.01, 0.25] {
+            let x = sun.scale(fraction);
+            let d = x - sun;
+            let expected = d.scale(1361. / 299792458. * (149597870.7 / d.norm()).powi(2) / (1000. * d.norm()));
+            light = light.max((force_icrf(x, true) - expected).norm());
+        }
+        eprintln!("lunisolar force differences in km/s^2: third body {tide:e}, SRP {light:e}");
+        assert!(tide < 1e-17 && light < 1e-21);
     }
 
     #[test]

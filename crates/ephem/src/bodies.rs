@@ -48,7 +48,7 @@ macro_rules! typed_bodies {
 
 typed_bodies! {
     // Variant, permanent catalog code, NAIF ID, parent, reference radius in km.
-    Sun,       "sun",       10, None,                  695_700.0;
+    Sun,       "sun",       10, None,                  stkcraft_modules::propagation::lunisolar::SUN_RADIUS_KM;
     Mercury,   "mercury",  199, Some(BodyId::Sun),       2_439.7;
     Venus,     "venus",    299, Some(BodyId::Sun),       6_051.8;
     Earth,     "earth",    399, Some(BodyId::Sun),       stkcraft_math::WGS84_A_KM;
@@ -149,13 +149,15 @@ impl BodyId {
         }
     }
 
+    /// Catalog values only. Sun and Moon use DE440 TT-scaled constants,
+    /// traced at the HPOP force boundary. Other entries remain approximate.
     pub const fn mu_km3_s2(self) -> f64 {
         match self {
-            Self::Sun => 1.327_124_4e11,
+            Self::Sun => stkcraft_modules::propagation::lunisolar::SUN_GM_TT,
             Self::Mercury => 2.203_2e4,
             Self::Venus => 3.248_59e5,
             Self::Earth => 3.986_004_418e5,
-            Self::Moon => 4.902_800_12e3,
+            Self::Moon => stkcraft_modules::propagation::lunisolar::MOON_GM_TT,
             Self::Mars => 4.282_837e4,
             Self::Phobos => 7.08e-4,
             Self::Deimos => 9.6e-5,

@@ -847,7 +847,23 @@ fn m3_propagators_and_subpoint() {
     let hpop_options = payload(&hpop).get("hpop").expect("hpop options");
     assert_eq!(hpop_options.get("gravityDegree").and_then(Value::as_u64), Some(8));
     assert_eq!(hpop_options.get("drag").and_then(Value::as_bool), Some(true));
-    let hpop_state = client.send(&authed(&harness.token, 10, "object.state", json!({"name": name, "minutes": 60.0})));
+    assert_eq!(hpop_options["srp"], true);
+    // Configuration can be saved before data is attached. Queries must
+    // fail without the pinned ephemeris until the user changes the model.
+    for (id, method) in [(10, "object.state"), (101, "object.subpoint")] {
+        let missing = client.send(&authed(&harness.token, id, method, json!({"name":name,"minutes":60.0})));
+        assert_eq!(missing["ok"], false, "{method}: {missing}");
+        assert!(missing["error"]["message"].as_str().unwrap_or_default().contains("DE440s"), "{method}: {missing}");
+        assert!(missing.get("result").is_none());
+    }
+    let gravity_drag = client.send(&authed(
+        &harness.token,
+        102,
+        "propagator.set",
+        json!({"name":name,"propagator":"hpop","gravityDegree":8,"drag":true,"srp":false,"thirdBody":false,"stepSeconds":60.}),
+    ));
+    assert_eq!(payload(&gravity_drag)["hpop"]["srp"], false);
+    let hpop_state = client.send(&authed(&harness.token, 103, "object.state", json!({"name": name, "minutes": 60.0})));
     assert_eq!(hpop_state.get("ok").and_then(Value::as_bool), Some(true), "hpop state: {hpop_state}");
     let info = client.send(&authed(&harness.token, 11, "scenario.info", Value::Null));
     assert!(

@@ -236,14 +236,17 @@ fn stage_diagnostics_are_opt_in_and_cover_both_paths() {
     let revision = engine.scene_revision().unwrap();
     let target = engine.scenario.as_ref().unwrap().state_identity(&name, 0.1).unwrap();
     let sink = Arc::new(Capture::default());
-    let _guard = stkcraft_trace::install(sink.clone());
+    let guard = stkcraft_trace::install(sink.clone());
     let experiment = trial(&revision, &target, 0.1);
     engine.hpop_with_spaceenv(experiment, &mut Host::default()).unwrap();
     assert_eq!(engine.hpop_with_spaceenv(experiment, &mut Host { malformed: true, ..Default::default() }), Err(Error::Unavailable));
+    // Disconnect before assertions. A failing assertion must not re-enter
+    // a poisoned capture lock when the engine is dropped.
+    drop(guard);
     let logs = sink.0.lock().unwrap();
     for function in [
         "engine::Engine::hpop_with_spaceenv",
-        "astro::propagate_hpop_with_atmosphere",
+        "astro::propagate_hpop_from_sources",
         "astro::drag_teme",
         "astro::hpop_accel",
         "astro::rk4_step",
@@ -273,4 +276,15 @@ fn harmonic_gravity_binds_external_drag_replay() {
         }
         previous = Some(result.replay_sha256);
     }
+}
+
+#[test]
+fn missing_lunisolar_kernels_prevent_external_disclosure() {
+    let (mut engine, name) = sample("rk4");
+    engine.execute("propagator.set", &json!({"name":name,"propagator":"hpop","drag":true,"srp":true})).unwrap();
+    let revision = engine.scene_revision().unwrap();
+    let target = engine.require_scenario().unwrap().state_identity(&name, 0.1).unwrap();
+    let mut host = Host::default();
+    assert_eq!(engine.hpop_with_spaceenv(trial(&revision, &target, 0.1), &mut host), Err(Error::Orbit));
+    assert!(host.requests.is_empty());
 }

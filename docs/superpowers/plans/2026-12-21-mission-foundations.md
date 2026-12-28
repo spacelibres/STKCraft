@@ -2046,3 +2046,15 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 - 设置 `STKCRAFT_EGM96_GFC` 为固定源文件，执行 `cargo test -p stkcraft-astro --lib egm96 -- --include-ignored --nocapture`。分别用调试及 `--release` 比对原文件、子集和独立 Rodrigues 多项式势函数的五点差分。4 和 8 阶、两个历元、赤道、南北极、近极点及两个倾斜点共 24 组。修正后最大差均为 4.96982×10⁻¹⁴ km/s² 以内。该差是数值一致性检查，不能推断轨道精度。
 - RK4、RKF45 按阶段读取定向，定向失败即终止。设置 `STKCRAFT_IERS_A` 后运行 `cargo test -p stkcraft-engine --lib daily_eop_harmonics -- --ignored`。核对正反向 TEME 状态的日表范围及丢失绑定的错误。重复 P2df 独立 Rust 客户端的 60 个状态对照，逐位一致。模型摘要变化使旧轨迹和大气回放标识失效。STK 对照尚无实测。
 - 跟踪传感器回归先复现可见性报告漏记目标传播区间的前 59.5 秒，将跟踪目标与端点的定向区间合并后复核。独立 Rust 工程另用 Vanguard 00005、零 EOP、仅引力、相同两体初值与坐标转换，按势函数差分和 1 秒 RK4 独立积分，比较正反向各 600 秒。4、8 阶均随 20、10、5 秒步长依次收敛，四组在 5 秒步长的最大位置差约 3.94×10⁻⁸ km。该对照共享初值与坐标转换。
+
+### P2di · H4 日月摄动、太阳光压与地球定向
+
+2026-12-28 · 0.1.116 总装分支 · [输入版本](../../module-assembly.md)
+
+- 依据见 [DE440](https://ssd.jpl.nasa.gov/doc/Park.2021.AJ.DE440.pdf) · [NAIF GM](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/gm_de440.tpc) · [IAU 2006 B3](https://www.iau.org/static/resolutions/IAU2006_Resol3.pdf) · [Klioner, p. 30](https://adams.dm.unipi.it/~mercury/MORE3/feb17/Klioner/klioner.pdf#page=30) · [IAU 2015 B3](https://www.iau.org/static/resolutions/IAU2015_English.pdf) · [JPL](https://ssd.jpl.nasa.gov/astro_par.html) · [Montenbruck & Gill, ch. 3](https://doi.org/10.1007/978-3-642-58351-3) · [STK HPOP SRP](https://help.agi.com/stk/content/hpop/hpopSRP.htm)。STK 文档用于核对功能语义。尚未实测 STK 差值。
+- 旧实现直接混用了 ICRF 和 TEME，光压未按实际日距缩放，地影只有两种状态。任务引擎现要求验证 DE440s，并锁定当前 naif0012.tls。时间库对每个 TAI 试算时刻求 ET，星历库用 GeoCalc 记录求值，按太阳或月球相对地心的同时刻几何位置计算。距离与 GM 乘以 (1−L_G)/(1−L_B)，按 TT 速率近似。旋入试算时刻的 TEME，保留将该坐标系当作惯性系积分的近似。未实现完整相对论坐标变换。
+- 第三体位置 R，航天器位置 r。取 u = |R−r|/|R|，q = r·(r−2R)/|R|²。差分项采用 −q(1+u+u²)/(1+u)，减少直接相减损失。太阳光压沿背日方向，按标称 1361 W/m² 除以光速，乘日距平方反比、反射系数、面积质量比和可见比例，再由 m/s² 转为 km/s²。以 WGS84 赤道半径近似球形地球，使用视圆平面相交面积。忽略月球遮挡、临边昏暗、折射、光行时与光行差。
+- Lean 4.7.0 与锁定的 mathlib4 审核 `Stkcraft.module_lunisolar`。只证明正距离假设下的差分代数与光压缩放。阴影、参数、坐标转换、积分和浮点误差均无整体证明。模型身份、输入摘要和轨迹回放分别验收。
+- 回归命令为 `cargo test -p stkcraft-astro -p stkcraft-engine --lib lunisolar -- --include-ignored --nocapture`。核对三项原始数据摘要和两个 GM 值，测试缺失内核、无授权外发、传感器与卫星正反向一致、等半径交叠、全影、环食和 1001 个半影采样。固定位置的三体、光压加速度对照差分别为 3.69×10⁻²⁰、1.12×10⁻²³ km/s²，使用解析预览的同一输入。这是实现一致性检查。
+- 复现低阶阻力在绑定日表时仍报 `used=false`。修复后，所有工程阻力都使用场景定向。设置前述 `STKCRAFT_IERS_A` 和 `STKCRAFT_ISS_OEM_XML`，运行 `cargo test -p stkcraft-engine --lib daily_eop_ -- --ignored`，6 项通过。旧指数密度剖面仅供兼容。
+- 独立 Rust 客户端的优化构建以 Vanguard 00005 的两体状态为初值，中心引力、日月摄动与光压，1 秒 RK4，正反向各 3600 秒。共享初值、星历读数、时间和坐标转换。对照侧相减质心状态，直接计算引力差，按圆扇形和弦求交叠，独立递推位置。全光、全影、半影的试算次数为 21238、7494、68。两端最大位置差 4.41×10⁻¹¹ km 以内，速度差 1.99×10⁻¹⁴ km/s 以内。不能据此估计真实轨道精度。复跑 `cargo test --release -p stkcraft-astro --test lunisolar -- --ignored --nocapture`。

@@ -22,6 +22,7 @@ pub mod time {
 /// Geometry arithmetic only. File access and frame declarations belong to the host.
 #[cfg(feature = "geometry")]
 pub mod geometry {
+    pub use stkcraft_geocalc::fov::separation;
     pub use stkcraft_geocalc::spk::records::{
         ChebyshevSelection, MAX_RECORD_WORDS, Triplet, chebyshev_record, sampled_window_in_segment, window_start,
     };
@@ -59,7 +60,7 @@ pub const SAFETY_COVARIANCE_FORMULA: &str = "stats.covariance.psd";
 /// Static integration routes. Never use these as grants, live service checks or proof evidence.
 pub fn catalog() -> Value {
     let geometry = if cfg!(feature = "geometry") { "rust" } else { "unlinked" };
-    use propagation::{HpopConfig, Integrator, PropagatorKind, egm96};
+    use propagation::{HpopConfig, Integrator, PropagatorKind, egm96, lunisolar};
     let routes = json!({
         "time":{
             "binding":"rust","package":"stkcraft-time","version":"0.2.10",
@@ -86,6 +87,15 @@ pub fn catalog() -> Value {
             "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.16",
             "tlePropagation":{"provider":"stkcraft-astro","models":PropagatorKind::ALL,"defaultModel":PropagatorKind::default(),
                 "hpop":{"defaults":HpopConfig::DEFAULT,"gravityDegrees":HpopConfig::GRAVITY_DEGREES,"integrators":Integrator::ALL,
+                    "lunisolar":{"id":lunisolar::ID,"ephemeris":"de440s.bsp","spkSha256":lunisolar::SPK_SHA256,"time":"naif0012.tls",
+                        "lskSha256":lunisolar::LSK_SHA256,"gmSource":"gm_de440.tpc","gmSha256":lunisolar::GM_SHA256,
+                        "sunGmTdbKm3S2":lunisolar::SUN_GM_TDB,"moonGmTdbKm3S2":lunisolar::MOON_GM_TDB,
+                        "tdbToTtScale":lunisolar::TDB_TO_TT_SCALE,"axes":"ICRF to TEME","origin":"geocentric",
+                        "srp":{"shadow":"Earth spherical dual cone","irradianceWm2":lunisolar::SOLAR_IRRADIANCE_W_M2,
+                            "auKm":lunisolar::AU_KM,"sunRadiusKm":lunisolar::SUN_RADIUS_KM,"speedOfLightMS":lunisolar::LIGHT_SPEED_M_S,
+                            "pressureAtAuNm2":lunisolar::PRESSURE_AT_AU_N_M2},
+                        "thirdBody":["Sun","Moon"],"analyticFallback":false,"certified":false,"theorem":"Stkcraft.module_lunisolar",
+                        "proofScope":"inverse square pressure and differential attraction algebra"},
                     "egm96":{"id":egm96::MODEL_ID,"degrees":HpopConfig::EGM96_DEGREES,"order":"through degree",
                         "source":egm96::SOURCE,"sourceSha256":egm96::SOURCE_SHA256,"subsetSha256":egm96::SUBSET_SHA256,
                         "gmKm3S2":egm96::GM_KM3_S2,"radiusKm":egm96::RADIUS_KM,"normalization":"fully_normalized","tideSystem":"tide_free",
@@ -117,7 +127,7 @@ pub fn catalog() -> Value {
                         "scalar":"nonnegative","units":"dimensionless","certified":false},
             "localAxes":{"formula":LOCAL_AXES_FORMULA,"provider":"stkcraft-frames","angles":"rad","rows":["east","north","up"],
                          "translation":false,"certified":false},
-            "calls":["matrix_to_quaternion","to_coordinates.latitudinal","planetodetic_to_rectangular","to_coordinates.geodetic",
+            "calls":["fov.separation","matrix_to_quaternion","to_coordinates.latitudinal","planetodetic_to_rectangular","to_coordinates.geodetic",
                      "spk.records.ChebyshevSelection.new","spk.records.ChebyshevSelection.index","spk.records.ChebyshevSelection.evaluate",
                      "spk.records.chebyshev_record","spk.records.window_start","spk.records.sampled_window_in_segment"],
             "geodetic":{"ellipsoid":"WGS84","hostOrder":["latitude_rad","longitude_rad","height_km"],"ambiguousNormal":"reject"},
@@ -142,7 +152,7 @@ pub fn catalog() -> Value {
                     "missing":"unavailable_or_below_resolution","integral":"m^-2 s^-1","differential":"m^-2 s^-1 MeV^-1",
                     "differentialHalfWidthMeV":environment::STENCIL_MEV},
                 "proof":"Stkcraft.module_environment","certified":false},
-            "drag":{"legacy":"legacyExponential","hostEntry":"Engine::hpop_with_spaceenv","wind":"zero in ITRF",
+            "drag":{"legacy":"legacyExponential","frameModel":HpopConfig::DRAG_FRAME_MODEL,"hostEntry":"Engine::hpop_with_spaceenv","wind":"zero in ITRF",
                 "velocity":"ITRF km/TAI s","acceleration":"TEME km/TAI s^2","selection":"each integrator stage",
                 "models":[{"tool":atmosphere::NRL_TOOL,"density":atmosphere::NRL_DENSITY,"altitudeM":[0,atmosphere::NRL_MAX_M],
                     "height":"WGS84 geodetic","inputs":"UTC day and seconds, apparent solar hours, observed F10.7 and Ap"},

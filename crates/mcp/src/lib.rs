@@ -841,6 +841,14 @@ mod tests {
         assert_eq!(harmonic["certified"], false);
         assert_eq!(harmonic["subsetSha256"].as_str().unwrap().len(), 64);
         assert!(WORKFLOW_SKILL.contains("modules.geometry.tlePropagation.hpop.egm96"));
+        let forces = &response["result"]["structuredContent"]["modules"]["geometry"]["tlePropagation"]["hpop"]["lunisolar"];
+        assert_eq!(forces["analyticFallback"], false);
+        assert_eq!(forces["certified"], false);
+        assert_eq!(forces["theorem"], "Stkcraft.module_lunisolar");
+        for key in ["spkSha256", "lskSha256", "gmSha256"] {
+            assert_eq!(forces[key].as_str().unwrap().len(), 64);
+        }
+        assert!(WORKFLOW_SKILL.contains("modules.geometry.tlePropagation.hpop.lunisolar"));
         let zonal = &response["result"]["structuredContent"]["modules"]["geometry"]["zonalGravity"];
         assert_eq!(zonal["secular"]["formula"], "orbit.j2.secular");
         assert_eq!(zonal["hpop"]["formula"], "orbit.forces.j2j4");

@@ -1,6 +1,6 @@
 //! State provenance for the command boundary. Hash physical inputs once per
 //! reply, never in the sampling loop. No paths, object names or TLE text leave here.
-use crate::modules::propagation::{HpopConfig, egm96};
+use crate::modules::propagation::{HpopConfig, egm96, lunisolar};
 use crate::*;
 use stkcraft_scenario::{StateIdentity, StateInputs, StateOrigin};
 
@@ -129,8 +129,20 @@ fn state_source(id: &StateIdentity) -> Result<Value, EngineError> {
             }
             _ => None,
         };
-        let bytes = if harmonic.is_some() {
+        let forces = match &id.inputs {
+            StateInputs::Tle { propagator: Propagator::Hpop, hpop: Some(options), .. } if options.srp || options.third_body => Some(options),
+            _ => None,
+        };
+        let drag = matches!(&id.inputs,StateInputs::Tle {propagator:Propagator::Hpop,hpop:Some(options),..} if options.drag)
+            .then_some(HpopConfig::DRAG_FRAME_MODEL);
+        let bytes = if forces.is_some() {
+            let gravity = harmonic.map(|_| (egm96::MODEL_ID, egm96::SUBSET_SHA256));
+            serde_json::to_vec(&(&id.inputs, gravity, lunisolar::PINS, drag))
+        } else if harmonic.is_some() {
             serde_json::to_vec(&(&id.inputs, egm96::MODEL_ID, egm96::SUBSET_SHA256))
+        } else if let Some(model) = drag {
+            // Degree 0 and 2 previously forced zero EOP even with an attached table.
+            serde_json::to_vec(&(&id.inputs, model))
         } else {
             serde_json::to_vec(&id.inputs)
         }
@@ -203,6 +215,14 @@ fn state_source(id: &StateIdentity) -> Result<Value, EngineError> {
         if let Some(degree) = harmonic {
             value["harmonicGravity"] = json!({"id":egm96::MODEL_ID,"degree":degree,"order":degree,
                 "subsetSha256":egm96::SUBSET_SHA256,"frame":"ITRF","algorithmStatus":"unproved"});
+        }
+        if let Some(model) = drag {
+            value["dragFrameModel"] = json!(model);
+        }
+        if let Some(options) = forces {
+            value["lunisolar"] = json!({"id":lunisolar::ID,"ephemeris":"de440s.bsp","spkSha256":lunisolar::SPK_SHA256,
+                "lskSha256":lunisolar::LSK_SHA256,"gmSha256":lunisolar::GM_SHA256,"srp":options.srp,
+                "thirdBody":options.third_body,"algorithmStatus":"unproved"});
         }
         if let Some(sample) = id.oem_sample {
             value["oemSample"] = json!(sample);
@@ -282,7 +302,7 @@ fn daily_for_states(
             for object in [position, tracking] {
                 let Some(ObjectRef::Satellite(sat)) = object else { continue };
                 let Some((Propagator::Hpop, Some(options))) = sat.orbit_source.resolved_tle_model() else { continue };
-                if !HpopConfig::EGM96_DEGREES.contains(&options.gravity_degree) {
+                if !options.drag && !HpopConfig::EGM96_DEGREES.contains(&options.gravity_degree) {
                     continue;
                 }
                 let tle = sat.orbit_source.tle().ok_or_else(|| invalid_params("HPOP TLE unavailable"))?;

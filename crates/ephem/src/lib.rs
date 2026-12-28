@@ -24,7 +24,7 @@ use stkcraft_time::{Epoch, TimeSpan};
 use stkcraft_trace::json;
 use thiserror::Error;
 
-pub const AU_KM: f64 = 149_597_870.7;
+pub use stkcraft_modules::propagation::lunisolar::AU_KM;
 pub const EARTH_RADIUS_KM: f64 = 6_371.0;
 const DEG: f64 = std::f64::consts::PI / 180.0;
 const J2000_OBLIQUITY_DEG: f64 = 23.439_291_1;
