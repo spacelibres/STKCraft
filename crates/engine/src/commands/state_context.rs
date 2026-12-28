@@ -2,19 +2,18 @@
 //! reply, never in the sampling loop. No paths, object names or TLE text leave here.
 use crate::modules::propagation::{HpopConfig, egm96, lunisolar};
 use crate::*;
+use stkcraft_compute_api::timeline::evidence;
 use stkcraft_scenario::{StateIdentity, StateInputs, StateOrigin};
 
 /// Only immutable built-in evidence can be cited at a command boundary.
 /// A digest identifies the checked inputs, not a proof of a numerical result.
 pub(crate) fn formula_reference(id: &'static str) -> Value {
-    use stkcraft_mathlib::evidence::{ScopedProof, records};
-    static REFERENCES: std::sync::OnceLock<Option<Vec<ScopedProof>>> = std::sync::OnceLock::new();
-    let row = REFERENCES.get_or_init(|| records().ok()).as_ref().and_then(|rows| rows.iter().find(|r| r.formula_id == id));
+    let row = evidence::formula_reference(id);
     stkcraft_trace::function_result("engine::formula_reference", || {
-        json!({"input":{"id":row.map(|r|&r.formula_id),"id_bytes":id.len()},
-            "output":row.map(|r|json!({"inputs_sha256":r.inputs_sha256})),"error":row.is_none()})
+        json!({"input":{"id":row.as_ref().map(|_|id),"id_bytes":id.len()},
+            "output":row.as_ref().map(|r|json!({"inputs_sha256":r.get("inputsSha256")})),"error":row.is_none()})
     });
-    json!({"id":id,"inputsSha256":row.map(|r|&r.inputs_sha256)})
+    row.unwrap_or_else(|| json!({"id":id,"inputsSha256":null}))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -635,20 +634,11 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
             SearchMode::Fixed => ("fixed", stkcraft_access::FIXED_ALGORITHM),
         };
         let g = solution.geometry;
-        let formulas = geometry_references(&[
-            ("frames.geodetic.inverse", g.satellite_inverses > 0),
-            ("access.aer.localHorizontal", g.local_elevations > 0),
-            ("access.aer.localRates", g.station_rates > 0),
-            ("access.range.rate", g.station_rates > 0 || g.range_rate_filters > 0),
-            ("access.visibility.lineOfSight", g.line_of_sight > 0),
-            ("sensor.fov.conic", g.conic > 0),
-            ("sensor.fov.rectangular", g.rectangular > 0),
-            ("sensor.pointing.nadir", g.nadir > 0),
-        ])?;
-        let mut geometry = json!({"scope":"probeGeometry","algorithmStatus":"unproved","formulas":formulas,
+        let mut geometry = json!({"scope":"probeGeometry","algorithmStatus":"unproved",
             "satelliteInverses":g.satellite_inverses,"localElevationTests":g.local_elevations,"stationRateTests":g.station_rates,
             "rangeRateFilterTests":g.range_rate_filters,"lineOfSightTests":g.line_of_sight,
             "conicTests":g.conic,"rectangularTests":g.rectangular,"nadirEvaluations":g.nadir,"coincidentProbes":g.degenerate});
+        geometry["formulas"] = evidence::probe_formulas(&geometry).ok_or(EngineError::AnalysisWorker)?;
         if g.local_elevations > 0 {
             geometry["localHorizontal"] = stkcraft_modules::horizontal::contract();
         }
@@ -688,11 +678,7 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
             events.push(json!({"start":event_boundary(event.start,true,time.start),"stop":event_boundary(event.stop,false,time.stop),
                 "duration":{"estimateNs":time.estimate_ns.to_string(),"minNs":time.minimum_ns.to_string(),"maxNs":time.maximum_ns.to_string()}}));
         }
-        context["access"]["timing"] = json!({"algorithm":BRACKET_MODEL,"timeScale":"TAI","unit":"ns","encoding":"decimalString",
-            "estimate":"quantizedMinuteMidpoint","scope":"conditionalOnCrossingInBracket",
-            "crossings":crossings,"clips":2*events.len()-crossings,"maxRadiusNs":maximum.map(|v|v.to_string()),
-            "algorithmStatus":if events.is_empty() {"notEvaluated"}else{"unproved"},
-            "formulas":geometry_references(&[("access.event.bracket",crossings>0),("access.window.duration",!events.is_empty())])?});
+        context["access"]["timing"] = evidence::timing_metadata(events.len(), crossings, maximum).ok_or(EngineError::AnalysisWorker)?;
         context["access"]["events"] = Value::Array(events);
         let digest = access_digest(&context).ok_or(EngineError::AnalysisWorker)?;
         context["access"]["contextSha256"] = json!(digest);

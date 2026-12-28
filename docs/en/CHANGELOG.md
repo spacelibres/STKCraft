@@ -4,6 +4,25 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.117] - 2026-12-29
+
+### Changes
+
+- P2du · 2026-12-29 · Share formula references, probe records and TAI boundary metadata between the engine and timeline replay in Rust. Document replay checks in read-only MCP and the Skill.
+
+### Migration
+
+- P2du · The project format and fields of valid records are unchanged. Keep inconsistent originals and recompute from an authorized project.
+
+### Validation
+
+- P2du · Reproduced acceptance of a rehashed record with a changed cone test count. The engine regression rejects ten inconsistent records and accepts the original solve. Checked boundary counts, radii, overflow and debug records.
+- An independent Rust client compared eight ISS access cases on 0.1.116 and 0.1.117. The original contexts matched exactly. After removing the formula list contents and recomputing each digest, the old reader accepted all eight records and the new reader rejected all eight. All 14 access integration tests passed with pinned data.
+
+### Limitations
+
+- P2du · Checks cover recorded input relationships only. Retain a digest independently. Search completeness, floating-point accuracy and STK parity remain unverified.
+
 ## [0.1.116] - 2026-12-21
 
 ### Changes

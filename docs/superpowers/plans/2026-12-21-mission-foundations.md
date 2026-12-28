@@ -2150,3 +2150,11 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 
 - 用等分量向量复现尺度依赖，接入统一的 GeoCalc 角度入口。复核速度投影、方向未定义、过期摘要、报表来源和只读 MCP。将适配器与组件身份纳入三条相关命题的校验。
 - `cargo test --locked -p stkcraft-mathlib --lib common_enu` · `cargo test --locked -p stkcraft-engine --lib access_geometry_evidence` · `cargo xtask lean` · `cargo xtask ci`
+
+### P2du · H4 过站记录与离线回放
+
+2026-12-29 · 0.1.117
+
+- 用固定锥形视场复现计数与公式引用不符但摘要自洽的回放。由计算接口统一生成探测公式引用和 TAI 时间边界。引擎按同一规则输出，回放端逐项核对。验证入口包括只读 MCP 和 Skill。
+- 保留一份独立的原始摘要。正常求解可用，缺项、重复、换序、失效的输入摘要、无效计数和越界声明都应拒绝。没有增加数学模型或改变供应库版本。
+- `cargo test --locked -p stkcraft-engine --lib access_replay_requires_the_exact_probed_formulas_after_rehash` · `cargo test --locked -p stkcraft-mcp --lib mcp_skill_metadata_and_workflow_match_the_exposed_tools` · `cargo xtask ci`

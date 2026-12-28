@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-29 · P2dt
+Updated 2026-12-29 · P2du
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,12 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2du · H4 shared access and timeline evidence
+
+The engine and offline replay use `stkcraft_compute_api::timeline::evidence`. Probe counts select an ordered list of formula IDs and input digests from the built-in registry. Adaptive search and an explicit range-rate filter can both use the range derivative. It appears once even when both apply. Timing uses TAI nanoseconds. Only a detected crossing has a crossing radius.
+
+For a single track, supply an independently retained context digest, epoch and analysis range to `checked_access_events`. Inconsistent counts, stale digests, duplicate references and changes in order invalidate replay. Keep the original file and recompute from the authorized project. Self-consistency establishes neither provenance nor event completeness or numerical accuracy.
 
 ### P2dt · G2 / H4 shared local angles
 
