@@ -629,22 +629,17 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
                 }
             })
             .collect();
-        let (mode, algorithm) = match solution.mode {
-            SearchMode::Adaptive => ("adaptive", stkcraft_access::ADAPTIVE_ALGORITHM),
-            SearchMode::Fixed => ("fixed", stkcraft_access::FIXED_ALGORITHM),
-        };
+        let (mode, algorithm) = solution.mode.identity();
         let g = solution.geometry;
-        let mut geometry = json!({"scope":"probeGeometry","algorithmStatus":"unproved",
-            "satelliteInverses":g.satellite_inverses,"localElevationTests":g.local_elevations,"stationRateTests":g.station_rates,
-            "rangeRateFilterTests":g.range_rate_filters,"lineOfSightTests":g.line_of_sight,
-            "conicTests":g.conic,"rectangularTests":g.rectangular,"nadirEvaluations":g.nadir,"coincidentProbes":g.degenerate});
+        let mut geometry = serde_json::to_value(g).map_err(|_| EngineError::AnalysisWorker)?;
+        geometry["scope"] = json!("probeGeometry");
+        geometry["algorithmStatus"] = json!("unproved");
         geometry["formulas"] = evidence::probe_formulas(&geometry).ok_or(EngineError::AnalysisWorker)?;
         if g.local_elevations > 0 {
             geometry["localHorizontal"] = stkcraft_modules::horizontal::contract();
         }
         if g.line_of_sight > 0 {
-            geometry["lineOfSight"] =
-                json!({"datum":"WGS84","allowanceKm":stkcraft_access::LOS_ALLOWANCE_KM,"metric":"scaledEquatorialRadius","tangent":"clear"});
+            geometry["lineOfSight"] = stkcraft_modules::access::line_of_sight_contract();
         }
         context["access"] = json!({
             "geometry":geometry,
@@ -661,6 +656,8 @@ pub(crate) fn access_context(engine: &Engine, request: &AccessRequest, solution:
         if solution.mode == SearchMode::Adaptive {
             context["access"]["search"]["elevationSubdivisions"] = json!(solution.elevation_subdivisions);
         }
+        // Catch drift at the producer before clients receive an unusable digest.
+        evidence::checked_probe_usage(&context, (request.start_minutes, request.stop_minutes)).ok_or(EngineError::AnalysisWorker)?;
         let mut events = Vec::with_capacity(solution.events.len());
         let mut crossings = 0usize;
         let mut maximum: Option<u128> = None;

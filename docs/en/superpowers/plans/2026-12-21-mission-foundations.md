@@ -2158,3 +2158,11 @@ The project format is unchanged. Recompute historical deep-space states and depe
 - Reproduce a self-consistent digest with contradictory probe counts and formula references using a fixed cone. Centralize probe references and TAI boundary metadata in the compute API. Use the same rules for engine output and replay. Check the read-only MCP and Skill guidance.
 - Retain an independent original digest. Accept the original solve and reject missing, duplicated, reordered or stale references, invalid counters and overstated claims. No model or provider version changes.
 - `cargo test --locked -p stkcraft-engine --lib access_replay_requires_the_exact_probed_formulas_after_rehash` · `cargo test --locked -p stkcraft-mcp --lib mcp_skill_metadata_and_workflow_match_the_exposed_tools` · `cargo xtask ci`
+
+### P2dv · H4 / H5 search budget and probe accounting
+
+2026-12-29 · 0.1.118
+
+1. Mutate positive counters, budgets and line-of-sight metadata in fixed and adaptive results. Keep formula references and recompute each digest. Compare acceptance before and after the change.
+2. Share search identities, limits, probe counts and visibility conventions across the engine and Rust consumers. Cover coincident probes, duplicate constraints, tracking and absent velocity directions. Check the Lean accounting result and update MCP and the Skill.
+3. Verify clean Windows knowledge checkouts and pinned ephemeris records. Run bilingual version checks, CI, Lean and the private host locally. Independent safety service validation and publication remain separate.

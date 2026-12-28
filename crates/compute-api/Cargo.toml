@@ -9,9 +9,10 @@ license.workspace = true
 workspace = true
 
 [features]
-access-evidence = ["dep:stkcraft-time", "dep:stkcraft-mathlib"]
+access-evidence = ["dep:stkcraft-time", "dep:stkcraft-mathlib", "dep:stkcraft-modules"]
 
 [dependencies]
+stkcraft-modules = { workspace = true, optional = true }
 stkcraft-time = { workspace = true, optional = true }
 stkcraft-mathlib = { workspace = true, optional = true }
 serde.workspace = true

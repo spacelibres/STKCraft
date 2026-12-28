@@ -2158,3 +2158,11 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 - 用固定锥形视场复现计数与公式引用不符但摘要自洽的回放。由计算接口统一生成探测公式引用和 TAI 时间边界。引擎按同一规则输出，回放端逐项核对。验证入口包括只读 MCP 和 Skill。
 - 保留一份独立的原始摘要。正常求解可用，缺项、重复、换序、失效的输入摘要、无效计数和越界声明都应拒绝。没有增加数学模型或改变供应库版本。
 - `cargo test --locked -p stkcraft-engine --lib access_replay_requires_the_exact_probed_formulas_after_rehash` · `cargo test --locked -p stkcraft-mcp --lib mcp_skill_metadata_and_workflow_match_the_exposed_tools` · `cargo xtask ci`
+
+### P2dv · H4 / H5 搜索预算与逐次探测
+
+2026-12-29 · 0.1.118
+
+1. 在原版固定和自适应搜索结果上，保留引用并改写正计数、搜索预算与视线模型。重算摘要，记录旧版是否接受。用相同的输入核对修复后结果。
+2. 由公共模块维护搜索标识、限额、计数和视线约定。引擎与独立 Rust 回放读取同一合同。区分重合、重复约束、跟踪目标和无速度方向，核查 Lean 的计数命题并同步 MCP 与 Skill。
+3. 验证 Windows 全新检出的知识包，核对固定星历的有效记录，执行双语版本检查、完整 CI、Lean 与配套私有服务的本地联调。空间安全服务及正式发布仍单独验收。

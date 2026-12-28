@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-29 · P2du
+Updated 2026-12-29 · P2dv
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,12 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2dv · H4 / H5 probe accounting
+
+`stkcraft_modules::access` owns search identities, sampling limits, line-of-sight conventions and geometry counters. The producer and timeline reader call `stkcraft_compute_api::timeline::evidence::checked_probe_usage` to check search and geometry relationships. For full event replay call `checked_access_events` with an independently retained digest.
+
+Preflight endpoints, interior grid points, subdivisions and refinements consume one budget. A final regular instant coinciding with the stop on the TAI nanosecond grid counts once. Coincident probes resolve the mounts and any tracking targets but have no direction. Each line-of-sight constraint counts separately. Multiple range-rate filters reuse one projection. A bare satellite can lack a velocity direction, so the record can only constrain the range and consistency of explicit aperture counts. `Stkcraft.module_probes` covers counting a fixed multiplicity for each noncoincident observation in a Boolean list.
 
 ### P2du · H4 shared access and timeline evidence
 

@@ -864,6 +864,8 @@ mod tests {
         report.push_str("\n'Stkcraft.module_lunisolar' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.module_gfz' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.module_gfz' depends on axioms: [propext, Classical.choice, Quot.sound]");
+        assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.module_probes' depends on axioms: [sorryAx]")).is_err());
+        report.push_str("\n'Stkcraft.module_probes' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &report).is_err());
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.interval_u128' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.interval_u128' depends on axioms: [propext, Classical.choice, Quot.sound]");
@@ -950,12 +952,16 @@ mod tests {
         assert!(audit(row, &mut [], &mut [], "").is_err());
         assert!(audit(row, &mut [], &mut [], "'other' does not depend on any axioms").is_err());
         assert!(audit(row, &mut [], &mut [], &format!("'{name}' depends on axioms: [sorryAx]")).is_err());
+        // The separate ordered audit test pins every expected module by name.
+        // Keep this fixture focused on the substituted scientific statement.
+        let module_fixtures =
+            modules::AUDITS.iter().map(|(theorem, _)| format!("'{theorem}' depends on axioms: [propext, Quot.sound]")).collect::<Vec<_>>().join("\n");
         assert!(
             audit(
                 row,
                 &mut [],
                 &mut [],
-                &format!("'{name}' depends on axioms: [propext, Quot.sound]\n'Stkcraft.timeline_group' depends on axioms: [propext, Quot.sound]\n'Stkcraft.module_epoch' depends on axioms: [propext, Quot.sound]\n'Stkcraft.module_lsk' depends on axioms: [propext, Quot.sound]\n'Stkcraft.module_dut1' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.module_spk' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.module_fold' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.module_window' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.module_drag' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.module_environment' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.module_harmonic' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.module_lunisolar' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.module_gfz' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.interval_u128' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.timeline_partition' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.duration_selection' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.ordinal_selection' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.ordinal_partition' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.gap_groups' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.pair_difference' depends on axioms: [propext, Quot.sound, Classical.choice]\n'Stkcraft.pair_touch' depends on axioms: [propext, Quot.sound]\n'Stkcraft.fixed_time_offset' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.interval_extrema' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.gap_extrema' depends on axioms: [propext, Quot.sound, Classical.choice]")
+                &format!("'{name}' depends on axioms: [propext, Quot.sound]\n'Stkcraft.timeline_group' depends on axioms: [propext, Quot.sound]\n{module_fixtures}\n'Stkcraft.interval_u128' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.timeline_partition' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.duration_selection' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.ordinal_selection' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.ordinal_partition' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.gap_groups' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.pair_difference' depends on axioms: [propext, Quot.sound, Classical.choice]\n'Stkcraft.pair_touch' depends on axioms: [propext, Quot.sound]\n'Stkcraft.fixed_time_offset' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.interval_extrema' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Stkcraft.gap_extrema' depends on axioms: [propext, Quot.sound, Classical.choice]")
             )
             .is_ok()
         );

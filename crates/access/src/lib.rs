@@ -11,17 +11,10 @@ use thiserror::Error;
 mod search;
 mod timing;
 use search::Sample;
-pub use search::{AccessSolution, EventBoundary, GeometryUsage, Rejections, SearchMode, WindowEvents, solve_access_with_resolver};
+pub use search::{AccessSolution, EventBoundary, Rejections, WindowEvents, solve_access_with_resolver};
+pub use stkcraft_modules::access::{ADAPTIVE_ALGORITHM, FIXED_ALGORITHM, GeometryUsage, LOS_ALLOWANCE_KM, MAX_SAMPLES, SearchMode};
 pub use timing::{BoundaryTiming, WindowTiming};
 
-/// Discovery identities used by persisted clients to reject stale solve contexts.
-pub const ADAPTIVE_ALGORITHM: &str = "access-v2";
-pub const FIXED_ALGORITHM: &str = "access-v1";
-
-/// Historical 1 mm surface allowance in scaled equatorial kilometres.
-pub const LOS_ALLOWANCE_KM: f64 = 1e-6;
-
-pub const MAX_SAMPLES: u64 = 1_000_000;
 const BISECTION_STEPS: u32 = 64;
 
 #[derive(Debug, Error)]

@@ -1,0 +1,2 @@
+# Knowledge checks compare generated UTF-8 bytes, including line endings.
+/knowledge/** text eol=lf
