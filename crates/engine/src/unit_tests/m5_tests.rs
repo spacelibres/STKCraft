@@ -110,6 +110,44 @@ fn access_evidence_rejects_unserializable_tai_before_json_conversion() {
 }
 
 #[test]
+fn access_replay_requires_the_exact_probed_formulas_after_rehash() {
+    let mut e = sample();
+    facility_under_iss(&mut e);
+    e.execute(
+        "object.create.sensor",
+        &json!({"name":"View","parent":"GS","fovType":"cone","boresight":"fixed","azDeg":0.,"elDeg":90.,"halfAngleDeg":45.}),
+    )
+    .unwrap();
+    let q = json!({"from":"View","to":"ISS (ZARYA)","startMinutes":0.,"stopMinutes":0.02,"constraints":["los"]});
+    let solved = e.execute("access.compute", &q).unwrap();
+    let revision = e.scene_revision().unwrap();
+    let g = &solved["stateContext"]["access"]["geometry"];
+    assert!(g["conicTests"].as_u64().unwrap() > 0);
+    assert!(g["formulas"].as_array().unwrap().iter().any(|r| r["id"] == "sensor.fov.conic"));
+    assert!(intervals::evidence(&solved, &revision).is_some());
+    for case in 0..10 {
+        let mut wrong = solved.clone();
+        let ctx = &mut wrong["stateContext"];
+        let geo = &mut ctx["access"]["geometry"];
+        let refs = geo["formulas"].as_array_mut().unwrap();
+        match case {
+            0 => geo["conicTests"] = json!(0),
+            1 => refs.retain(|r| r["id"] != "sensor.fov.conic"),
+            2 => refs.push(refs[0].clone()),
+            3 => refs[0]["inputsSha256"] = json!("0".repeat(64)),
+            4 => refs.reverse(),
+            5 => refs[0] = formula_reference("sensor.fov.rectangular"),
+            6 => geo["lineOfSightTests"] = json!(-1),
+            7 => geo["coincidentProbes"] = Value::Null,
+            8 => geo["algorithmStatus"] = json!("proved"),
+            _ => geo["scope"] = json!("allGeometry"),
+        }
+        ctx["access"]["contextSha256"] = json!(access_digest(ctx).unwrap());
+        assert!(intervals::evidence(&wrong, &revision).is_none(), "case {case}");
+    }
+}
+
+#[test]
 fn access_geometry_evidence_distinguishes_probe_filters_rates_and_empty_reports() {
     let mut e = sample();
     facility_under_iss(&mut e);
@@ -447,6 +485,19 @@ fn mission_pair_budget_and_debug_contracts_are_enforced() {
     )
     .unwrap();
     assert!(geometry_references(&[("missing", true)]).is_err());
+    assert!(geometry_references(&[("access.aer.localHorizontal", true)]).is_ok());
+    use stkcraft_compute_api::timeline::evidence;
+    assert!(evidence::probe_formulas(&Value::Null).is_none());
+    assert!(evidence::timing_metadata(0, 1, Some(1)).is_none());
+    assert!(evidence::timing_metadata(1, 1, None).is_none());
+    assert!(evidence::timing_metadata(1, 0, Some(0)).is_none());
+    assert!(evidence::timing_metadata(usize::MAX, 0, None).is_none());
+    assert!(evidence::formula_reference("SECRET-FORMULA").is_none());
+    assert_eq!(evidence::timing_metadata(0, 0, None).unwrap()["algorithmStatus"], "notEvaluated");
+    let partial = evidence::timing_metadata(1, 1, Some(10)).unwrap();
+    assert_eq!(partial["clips"], 1);
+    assert_eq!(partial["maxRadiusNs"], "10");
+    assert_eq!(partial["formulas"][0]["id"], "access.event.bracket");
     assert_eq!(access_digest(&Value::Null), None);
     let mut nested = Value::Null;
     for _ in 0..25 {
@@ -491,6 +542,12 @@ fn mission_pair_budget_and_debug_contracts_are_enforced() {
     invalid.epoch = Epoch::from_tai_nanoseconds(1);
     assert!(invalid.analysis_minutes().is_err());
     let records = sink.0.lock().unwrap();
+    for function in ["compute_api::evidence::formula_reference", "compute_api::evidence::probe_formulas", "compute_api::evidence::timing_metadata"] {
+        for failed in [false, true] {
+            assert!(records.iter().any(|r| r["function"] == function && r["error"] == failed), "{function} error={failed}");
+        }
+    }
+    assert!(!serde_json::to_string(&*records).unwrap().contains("SECRET-FORMULA"));
     for name in [
         "engine::cmd_access_compute",
         "engine::access_constraints",

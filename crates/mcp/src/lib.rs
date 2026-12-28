@@ -47,7 +47,7 @@ const MCP_TOOLS: [(&str, &str); 30] = [
     ("access.settings", "Change session access sampling step and event tolerance (TAI seconds). Recompute affected views."),
     (
         "access.compute",
-        "Compute access windows. Inspect stateContext.access.geometry, timing and search.completeness. Event tai.radiusNs is conditional on a crossing in the bracket and null at clips. Signed rangeRate bounds use km/s, positive when receding.",
+        "Compute access windows. Inspect stateContext.access.geometry, timing and search.completeness. Verify the ordered geometry.formulas and inputsSha256 against probe counters and the built-in registry before replay. Event tai.radiusNs is conditional on a crossing in the bracket and null at clips. Signed rangeRate bounds use km/s, positive when receding.",
     ),
     ("timeline.set", "Create or replace an entire named timeline view in memory. Inspect timeline.list first. One to eight ordered tracks."),
     ("timeline.remove", "Delete a named timeline view in memory. Does not delete objects or save the project."),
@@ -693,6 +693,11 @@ mod tests {
             assert_eq!(field["maximum"].as_f64(), Some(20001.));
             assert!(body.contains(&format!("`{key}`")));
         }
+        let access = tools.iter().find(|tool| tool["name"] == "access.compute").unwrap();
+        for key in ["geometry.formulas", "inputsSha256"] {
+            assert!(access["description"].as_str().unwrap().contains(key) && body.contains(key));
+        }
+        assert!(body.contains("probe_formulas") && body.contains("checked_access_events"));
         for field in ["anchorId", "minimumObjects"] {
             assert_eq!(timeline["inputSchema"]["properties"][field]["type"], "integer");
             assert!(body.contains(&format!("`{field}`")));

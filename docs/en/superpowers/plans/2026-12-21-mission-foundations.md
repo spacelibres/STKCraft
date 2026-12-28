@@ -2150,3 +2150,11 @@ The project format is unchanged. Recompute historical deep-space states and depe
 
 - Reproduce scale dependence with equal ENU components. Route both vector types through the reviewed GeoCalc call. Check rate projections, undefined directions, stale pins, report metadata and read-only MCP. Audit the adapter and package identity with the three affected scoped claims.
 - `cargo test --locked -p stkcraft-mathlib --lib common_enu` · `cargo test --locked -p stkcraft-engine --lib access_geometry_evidence` · `cargo xtask lean` · `cargo xtask ci`
+
+### P2du · H4 access evidence and offline replay
+
+2026-12-29 · 0.1.117
+
+- Reproduce a self-consistent digest with contradictory probe counts and formula references using a fixed cone. Centralize probe references and TAI boundary metadata in the compute API. Use the same rules for engine output and replay. Check the read-only MCP and Skill guidance.
+- Retain an independent original digest. Accept the original solve and reject missing, duplicated, reordered or stale references, invalid counters and overstated claims. No model or provider version changes.
+- `cargo test --locked -p stkcraft-engine --lib access_replay_requires_the_exact_probed_formulas_after_rehash` · `cargo test --locked -p stkcraft-mcp --lib mcp_skill_metadata_and_workflow_match_the_exposed_tools` · `cargo xtask ci`

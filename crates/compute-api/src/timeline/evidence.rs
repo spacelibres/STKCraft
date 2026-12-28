@@ -118,31 +118,84 @@ fn boundary(edge: &Value, start: bool, domain: Domain) -> Option<BoundaryEvidenc
     result
 }
 
-fn timing_matches(timing: &Value, count: usize, crossings: usize, max_radius: Option<u128>) -> bool {
+/// Resolve a built-in formula once for all producers and replay consumers.
+/// An input digest does not certify the output of a numerical algorithm.
+pub fn formula_reference(id: &'static str) -> Option<Value> {
     use stkcraft_mathlib::evidence::{ScopedProof, records};
     static RECORDS: std::sync::OnceLock<Option<Vec<ScopedProof>>> = std::sync::OnceLock::new();
+    let row = RECORDS.get_or_init(|| records().ok()).as_ref().and_then(|rows| rows.iter().find(|r| r.formula_id == id));
+    let result = row.map(|r| json!({"id":id,"inputsSha256":r.inputs_sha256}));
+    function_result(
+        "compute_api::evidence::formula_reference",
+        || json!({"input":{"id_bytes":id.len(),"source":"builtin"},"output":result,"error":result.is_none()}),
+    );
+    result
+}
+
+/// Select only the formulas used by the recorded probe counters. The order
+/// is part of the wire identity. Never iterate an untrusted reference list.
+pub fn probe_formulas(geometry: &Value) -> Option<Value> {
     let result = (|| {
-        let rows = RECORDS.get_or_init(|| records().ok()).as_ref()?;
-        let mut formulas = Vec::new();
-        for (id, used) in [("access.event.bracket", crossings > 0), ("access.window.duration", count > 0)] {
-            if used {
-                let entry = rows.iter().find(|r| r.formula_id == id)?;
-                formulas.push(json!({"id":id,"inputsSha256":entry.inputs_sha256}));
+        if geometry.get("scope")? != "probeGeometry" || geometry.get("algorithmStatus")? != "unproved" {
+            return None;
+        }
+        let used = |field: &str| Some(geometry.get(field)?.as_u64()? > 0);
+        let rates = used("stationRateTests")?;
+        let filters = used("rangeRateFilterTests")?;
+        // Coincident probes have no direction. Validate their counter
+        // even though they do not contribute a formula of their own.
+        geometry.get("coincidentProbes")?.as_u64()?;
+        let active = [
+            ("frames.geodetic.inverse", used("satelliteInverses")?),
+            ("access.aer.localHorizontal", used("localElevationTests")?),
+            ("access.aer.localRates", rates),
+            ("access.range.rate", rates || filters),
+            ("access.visibility.lineOfSight", used("lineOfSightTests")?),
+            ("sensor.fov.conic", used("conicTests")?),
+            ("sensor.fov.rectangular", used("rectangularTests")?),
+            ("sensor.pointing.nadir", used("nadirEvaluations")?),
+        ];
+        let mut rows = Vec::new();
+        for (id, present) in active {
+            if present {
+                rows.push(formula_reference(id)?);
             }
         }
+        Some(Value::Array(rows))
+    })();
+    function_result("compute_api::evidence::probe_formulas", || {
+        let count = |key: &str| geometry.get(key).and_then(Value::as_u64);
+        json!({"input":{"frame":"ecef","inverses":count("satelliteInverses"),"elevations":count("localElevationTests"),
+            "rates":count("stationRateTests"),"filters":count("rangeRateFilterTests"),"los":count("lineOfSightTests"),
+            "cones":count("conicTests"),"rectangles":count("rectangularTests"),"nadir":count("nadirEvaluations"),"coincident":count("coincidentProbes")},
+            "output":{"formulas":result.as_ref().and_then(Value::as_array).map(Vec::len)},"error":result.is_none()})
+    });
+    result
+}
+
+/// Summarize only detected event brackets on the TAI nanosecond grid.
+/// A clip has no crossing radius. Every crossing must supply one.
+pub fn timing_metadata(count: usize, crossings: usize, max_radius_ns: Option<u128>) -> Option<Value> {
+    let result = (|| {
         let clips = count.checked_mul(2)?.checked_sub(crossings)?;
-        Some(
-            timing
-                == &json!({"algorithm":BRACKET_MODEL,"timeScale":"TAI","unit":"ns","encoding":"decimalString",
+        if (crossings > 0) != max_radius_ns.is_some() {
+            return None;
+        }
+        let mut formulas = Vec::new();
+        if crossings > 0 {
+            formulas.push(formula_reference("access.event.bracket")?);
+        }
+        if count > 0 {
+            formulas.push(formula_reference("access.window.duration")?);
+        }
+        Some(json!({"algorithm":BRACKET_MODEL,"timeScale":"TAI","unit":"ns","encoding":"decimalString",
             "estimate":"quantizedMinuteMidpoint","scope":"conditionalOnCrossingInBracket",
-            "crossings":crossings,"clips":clips,"maxRadiusNs":max_radius.map(|n|n.to_string()),
-            "algorithmStatus":if count==0{"notEvaluated"}else{"unproved"},"formulas":formulas}),
-        )
-    })() == Some(true);
-    function_result("compute_api::evidence::timing_matches", || {
-        json!({
-        "input":{"model":BRACKET_MODEL,"events":count,"crossings":crossings,"max_radius_ns":max_radius.map(|v|v.to_string())},
-        "output":{"matches":result},"error":!result})
+            "crossings":crossings,"clips":clips,"maxRadiusNs":max_radius_ns.map(|n|n.to_string()),
+            "algorithmStatus":if count==0{"notEvaluated"}else{"unproved"},"formulas":formulas}))
+    })();
+    function_result("compute_api::evidence::timing_metadata", || {
+        json!({"input":{"model":BRACKET_MODEL,"time_scale":"TAI","events":count,"crossings":crossings,"max_radius_ns":max_radius_ns.map(|v|v.to_string())},
+            "output":{"clips":result.as_ref().and_then(|v|v.get("clips"))},"error":result.is_none()})
     });
     result
 }
@@ -180,7 +233,7 @@ pub fn checked_access_events(context: &Value, epoch: Epoch, range: (f64, f64), e
         let geometry = access.get("geometry")?;
         let sampled = geometry.get("localElevationTests")?.as_u64()? > 0;
         let model = sampled.then(stkcraft_mathlib::formulas::access::horizontal_contract);
-        if geometry.get("localHorizontal") != model.as_ref() {
+        if geometry.get("localHorizontal") != model.as_ref() || geometry.get("formulas")? != &probe_formulas(geometry)? {
             return None;
         }
         let domain = Domain { epoch, range, tolerance_s, constraints };
@@ -207,7 +260,7 @@ pub fn checked_access_events(context: &Value, epoch: Epoch, range: (f64, f64), e
             }
             out.push(WindowEvidence { start, stop, min_ns, estimate_ns, max_ns });
         }
-        timing_matches(access.get("timing")?, out.len(), crossings, max_radius).then_some(out)
+        (access.get("timing")? == &timing_metadata(out.len(), crossings, max_radius)?).then_some(out)
     })();
     function_result("compute_api::evidence::checked_access_events", || {
         json!({"input":{"epoch_tai":epoch.parts().ok(),"range_min":range,
