@@ -60,7 +60,7 @@ fn run() -> Result<()> {
 
 fn dispatch(command: &str, args: &[String]) -> Result<()> {
     let result = (|| {
-        if ["ci", "fmt", "clippy", "test", "layers", "assets", "docs", "wasm", "assembly"].contains(&command) && !args.is_empty() {
+        if ["ci", "fmt", "clippy", "test", "layers", "assets", "docs", "wasm"].contains(&command) && !args.is_empty() {
             return Err(format!("{command} does not accept arguments"));
         }
         match command {
@@ -83,7 +83,12 @@ fn dispatch(command: &str, args: &[String]) -> Result<()> {
             "test" => test(),
             "layers" => layers(),
             "assembly" => {
-                module_assembly::write_plan(module_assembly::PLAN, module_assembly::MIRROR, std::io::stdout().lock()).map_err(|e| e.to_string())
+                let root = match args {
+                    [] => None,
+                    [flag, dir] if flag == "--verify" && !dir.is_empty() => Some(Path::new(dir)),
+                    _ => return Err("usage: cargo xtask assembly [--verify <directory>]".into()),
+                };
+                module_assembly::write_plan(module_assembly::PLAN, module_assembly::MIRROR, root, std::io::stdout().lock()).map_err(|e| e.to_string())
             }
             "assets" => assets(),
             "version" => versioning::run(&repo_root(), args),
@@ -108,7 +113,7 @@ fn dispatch(command: &str, args: &[String]) -> Result<()> {
             "parity" => Err("parity oracle measurements are not available; native test success is not STK parity".into()),
             "help" | "--help" | "-h" => {
                 println!(
-                    "xtask ci|fmt|clippy|test|layers|assembly|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]|lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]|i18n [de es fr ja ko ru ...]"
+                    "xtask ci|fmt|clippy|test|layers|assembly [--verify <directory>]|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]|lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]|i18n [de es fr ja ko ru ...]"
                 );
                 Ok(())
             }
@@ -265,7 +270,10 @@ fn mathlib(args: &[String]) -> Result<()> {
             [flag, file, pin] if flag == "--check-bundle" => ("--check", Some((Path::new(file), pin.as_str()))),
             _ => return Err("usage: cargo xtask mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]".to_string()),
         };
-        proofs::check(mode == "--strict", supplied)?;
+        let (count, pending) = proofs::check(mode == "--strict", supplied)?;
+        println!(
+            "mathlib: {count} scoped records and fixed-width interval model match source (offline drift check only), {pending} algorithms unproved"
+        );
         let status = Command::new("cargo")
             .args(["run", "--quiet", "-p", "stkcraft-mathlib", "--bin", "mathlib-gate", "--", mode])
             .status()
@@ -425,6 +433,9 @@ mod cli_tests {
 
     #[test]
     fn missing_gates_and_unknown_commands_must_not_report_success() {
+        assert!(dispatch("assembly", &["--verify".into()]).is_err());
+        assert!(dispatch("assembly", &["--verify".into(), String::new()]).is_err());
+        assert!(dispatch("assembly", &["--unknown".into(), ".".into()]).is_err());
         assert!(dispatch("progress", &[]).is_err());
         assert!(dispatch("release-notes", &[]).is_err());
         assert!(dispatch("not-a-command", &[]).is_err());

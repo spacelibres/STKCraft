@@ -1331,9 +1331,12 @@ fn knowledge_status_reports_bindings_without_claiming_authorization_or_liveness(
     assert_eq!(modules["environment"]["drag"]["hostEntry"], "Engine::hpop_with_spaceenv");
     assert_eq!(modules["environment"]["drag"]["certified"], false);
     assert_eq!(modules["formal"]["binding"], "proofIndex");
+    let (_, _, safety_digest) = crate::modules::releases::PUBLIC.into_iter().find(|(domain, _, _)| *domain == "safety").unwrap();
     assert_eq!(
         modules["safety"],
         json!({"binding":"externalService","recipient":"spacesafety","exchange":["state","covariance"],"requiresAuthorization":true,
+             "changelog":format!("https://github.com/spacelibres/spacesafety/blob/{}/CHANGELOG.md",crate::modules::releases::SAFETY_REVISION),
+             "changelogSha256":safety_digest,
              "revision":crate::modules::releases::SAFETY_REVISION,"referenceOnly":true,"referenceVersion":crate::modules::releases::SAFETY_REFERENCE_VERSION,
              "covarianceCheck":{"formula":"stats.covariance.psd","encoding":"lower21","dimension":6,"regularization":false}})
     );

@@ -50,6 +50,8 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 从 `knowledge.status.modules` 比对 `cargo xtask assembly` 的 `providerPins`，核对提交、版本、包摘要以及 `changelog` 链接所指的修订。空间安全的 `referenceVersion` 仅表示参考仓库，不能认定服务已部署。私有身份服务只公开绑定方式。
 
+`knowledge.status.modules` 的五个公开组件返回 `changelog` 和 `changelogSha256`。摘要针对固定提交的原始字节。只有维护者本地执行 `cargo xtask assembly --verify <目录>` 成功后，导出才包含 `providerReview`。MCP 不接受此目录，也不返回审核成功状态。
+
 ### HPOP 日月引力与太阳光压
 
 启用 `srp` 或 `thirdBody` 时，比对 `knowledge.status` 的 `modules.geometry.tlePropagation.hpop.lunisolar`、总装导出的 `modelPins.lunisolar` 和 `object.state` 的 `stateContext.sources[].lunisolar`。核对 `id`、`spkSha256`、`lskSha256`、`gmSha256` 以及状态中的两个开关。DE440s 与当前 naif0012.tls 由宿主装载。GM 摘要标识内置数值的来源。只读 MCP 不接受内核路径。缺失时报告不可用。模型目录只说明支持的能力，完整算法仍为 `unproved`。

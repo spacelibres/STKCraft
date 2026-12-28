@@ -725,7 +725,7 @@ pub fn run(args: &[String]) -> super::Result<()> {
     .map_err(|e| format!("{e:#}"))
 }
 
-pub fn check(strict: bool, supplied: Option<(&Path, &str)>) -> super::Result<()> {
+pub fn check(strict: bool, supplied: Option<(&Path, &str)>) -> super::Result<(usize, usize)> {
     audited!("check", serde_json::json!({"strict":strict,"bundle":supplied.is_some()}), {
         let root = super::repo_root();
         let registry = formulas::registry()?;
@@ -739,13 +739,13 @@ pub fn check(strict: bool, supplied: Option<(&Path, &str)>) -> super::Result<()>
         let model=interval::record(&binding,&recorded,&ALLOWED_AXIOMS.map(String::from))?;
         interval::check_record(&model,&source(&root,interval::FILE)?)?;
         let pending = registry.iter().filter(|s| s.proof_status != stkcraft_mathlib::ProofStatus::Proved).count();
-        println!("mathlib: {} scoped records and fixed-width interval model match source (offline drift check only), {pending} algorithms unproved", registry.len());
+        // Return counts so a machine-readable caller never emits partial JSON or free text.
         // Local function coverage cannot certify algorithms outside these modules.
         if strict {
             ensure!(pending == 0, "{pending} registered algorithms still lack full refinement proofs. Public formula module bindings complete. Project inventory complete: {}.", stkcraft_mathlib::PROJECT_INVENTORY_COMPLETE);
             ensure!(stkcraft_mathlib::PROJECT_INVENTORY_COMPLETE, "Project-wide inventory is incomplete.");
         }
-        Ok(())
+        Ok((registry.len(),pending))
     })
     .map_err(|e| format!("{e:#}"))
 }

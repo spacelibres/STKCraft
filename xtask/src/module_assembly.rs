@@ -1,5 +1,7 @@
 //! Check the shared work breakdown against the directory exposed to MCP.
 //! No second copy of the dependency graph or the progress reports lives here.
+mod evidence;
+
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,13 +80,7 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
         let parsed = lock.parse::<toml_edit::DocumentMut>()?;
         let packages = parsed.get("package").and_then(|p| p.as_array_of_tables()).context("missing package list")?;
         let mut pins = json!({"identity":{"binding":"privateService"}});
-        for (domain, repo) in [
-            ("time", "STKCraft-time"),
-            ("geometry", "STKCraft-Geocalc"),
-            ("environment", "STKCraft-SpaceEnv"),
-            ("formal", "STKCraft-MathLib4"),
-            ("safety", "spacesafety"),
-        ] {
+        for (domain, repo, digest) in stkcraft_modules::releases::PUBLIC {
             let prefix = format!("| [{repo}](https://github.com/spacelibres/{repo}/tree/");
             let route = directory.get(domain).context("missing module")?;
             // The same typo in both translations must not silently change a
@@ -112,7 +108,15 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
                 ensure!(tail.starts_with(' ') || tail.starts_with(". ") || tail.starts_with('。'), "inconsistent version for {domain}");
             }
             let mut pin = json!({"binding":route.get("binding"),"repository":repo,"revision":revision,"version":version});
-            pin["changelog"] = format!("https://github.com/spacelibres/{repo}/blob/{revision}/CHANGELOG.md").into();
+            ensure!(
+                route["changelog"] == format!("https://github.com/spacelibres/{repo}/blob/{revision}/CHANGELOG.md")
+                    && route["changelogSha256"] == digest
+                    && digest.len() == 64
+                    && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+                "missing or stale changelog identity for {domain}"
+            );
+            pin["changelog"] = route["changelog"].clone();
+            pin["changelogSha256"] = digest.into();
             if reference {
                 pin["referenceOnly"] = true.into();
                 pin["referenceVersion"] = reviewed.into();
@@ -141,6 +145,7 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
                             && digest.bytes().all(|b| b.is_ascii_hexdigit()),
                         "unrecognized registry entry for {package}"
                     );
+                    pin["package"] = package.into();
                     pin["packageSha256"] = digest.into();
                 }
             }
@@ -157,7 +162,7 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
 
 /// Export only after validating both sources. A stale translation must not
 /// produce a usable but incomplete dependency graph for another repository.
-pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Result<()> {
+pub(super) fn write_plan(zh: &str, en: &str, review: Option<&std::path::Path>, mut out: impl std::io::Write) -> Result<()> {
     let result = (|| -> Result<()> {
         // Several plan iterations can share a workspace version on an integration branch.
         let mut plan = stkcraft_modules::assembly_identity();
@@ -221,6 +226,9 @@ pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Re
         plan["providerPins"] = provider_pins(zh, en, include_str!("../../Cargo.lock"))?;
         plan["planChangelog"] = super::versioning::plan_changelog([include_str!("../../CHANGELOG.md"), include_str!("../../docs/en/CHANGELOG.md")])
             .map_err(anyhow::Error::msg)?;
+        if let Some(dir) = review {
+            plan["providerReview"] = evidence::verify(dir, &plan["providerPins"])?;
+        }
         serde_json::to_writer(&mut out, &plan)?;
         out.write_all(b"\n")?;
         out.flush()?;
@@ -228,7 +236,7 @@ pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Re
     })();
     stkcraft_trace::function_result(
         "xtask::module_assembly::write_plan",
-        || json!({"input":{"zh_bytes":zh.len(),"en_bytes":en.len()},"output":{"written":result.is_ok()},"error":result.is_err()}),
+        || json!({"input":{"zh_bytes":zh.len(),"en_bytes":en.len(),"review":review.is_some()},"output":{"written":result.is_ok()},"error":result.is_err()}),
     );
     result
 }
@@ -238,7 +246,7 @@ fn assembly_rejects_unrecorded_revision_in_both_plans() -> Result<()> {
     let header = PLAN.lines().find_map(|line| line.strip_prefix("更新于 ")).context("missing header")?;
     for invalid in ["2026-12-28 · P99zz", "2026-02-30 · P99zz"] {
         let mut bytes = Vec::new();
-        assert!(write_plan(&PLAN.replace(header, invalid), &MIRROR.replace(header, invalid), &mut bytes).is_err());
+        assert!(write_plan(&PLAN.replace(header, invalid), &MIRROR.replace(header, invalid), None, &mut bytes).is_err());
         assert!(bytes.is_empty());
     }
     Ok(())
@@ -255,7 +263,7 @@ fn orphaned_independent_validation_cannot_bypass_final_acceptance() {
 #[test]
 fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     let mut bytes = Vec::new();
-    write_plan(PLAN, MIRROR, &mut bytes)?;
+    write_plan(PLAN, MIRROR, None, &mut bytes)?;
     let data: serde_json::Value = serde_json::from_slice(&bytes)?;
     assert_eq!(data["schema"], "stkcraft.assembly.v1");
     assert_eq!(data["itemCount"], 18);
@@ -268,6 +276,7 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     assert_eq!(model["subsetSha256"], stkcraft_modules::propagation::egm96::SUBSET_SHA256);
     assert_eq!(data["modelPins"]["lunisolar"], stkcraft_modules::catalog()["geometry"]["tlePropagation"]["hpop"]["lunisolar"]);
     assert_eq!(data["modelPins"]["gfz"], stkcraft_modules::catalog()["environment"]["drag"]["gfz"]);
+    assert!(data.get("providerReview").is_none(), "ordinary export has no external evidence");
     let pins = &data["providerPins"];
     assert_eq!(pins["identity"], json!({"binding":"privateService"}));
     assert_eq!(pins["safety"]["referenceOnly"], true);
@@ -275,6 +284,11 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     assert_eq!(pins["safety"]["referenceVersion"], stkcraft_modules::releases::SAFETY_REFERENCE_VERSION);
     for key in ["time", "geometry", "environment", "formal", "safety"] {
         let pin = &pins[key];
+        let digest = pin["changelogSha256"].as_str().context("missing changelog SHA-256")?;
+        assert_eq!(digest.len(), 64);
+        let catalog = stkcraft_modules::catalog();
+        assert_eq!(catalog[key]["changelogSha256"], digest);
+        assert_eq!(catalog[key]["changelog"], pin["changelog"]);
         let repo = pin["repository"].as_str().context("missing repository")?;
         let rev = pin["revision"].as_str().context("missing revision")?;
         assert_eq!(pin["changelog"], format!("https://github.com/spacelibres/{repo}/blob/{rev}/CHANGELOG.md"));
@@ -301,7 +315,7 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     for primary in [&zh, &zh.replace('\n', "\r\n")] {
         for mirror in [&en, &en.replace('\n', "\r\n")] {
             let mut exported = Vec::new();
-            write_plan(primary, mirror, &mut exported)?;
+            write_plan(primary, mirror, None, &mut exported)?;
             assert_eq!(bytes, exported);
         }
     }
@@ -314,7 +328,7 @@ fn assembly_rejects_joint_revision_and_checksum_drift() -> Result<()> {
     let pins = provider_pins(PLAN, MIRROR, lock)?;
     let stale = |doc: &str| doc.replace(stkcraft_modules::atmosphere::gfz::ID, "stale");
     let mut invalid = Vec::new();
-    assert!(write_plan(&stale(PLAN), &stale(MIRROR), &mut invalid).is_err());
+    assert!(write_plan(&stale(PLAN), &stale(MIRROR), None, &mut invalid).is_err());
     assert!(invalid.is_empty());
     for name in ["time", "geometry", "environment", "formal", "safety"] {
         let revision = pins[name]["revision"].as_str().context("missing revision")?;
@@ -331,7 +345,7 @@ fn assembly_rejects_joint_revision_and_checksum_drift() -> Result<()> {
         let en = MIRROR.replace(revision, &fake);
         assert_ne!(zh, PLAN);
         assert_ne!(en, MIRROR);
-        assert!(write_plan(&zh, &en, &mut bytes).is_err(), "joint revision drift in {name}");
+        assert!(write_plan(&zh, &en, None, &mut bytes).is_err(), "joint revision drift in {name}");
         assert!(bytes.is_empty());
         if matches!(name, "time" | "geometry") {
             let sum = pins[name]["packageSha256"].as_str().context("missing package checksum")?;
@@ -354,8 +368,8 @@ fn export_rejects_changes_to_either_force_record() {
     .into_iter()
     .chain(stkcraft_modules::propagation::lunisolar::PINS)
     {
-        assert!(write_plan(&PLAN.replacen(key, "stale", 1), MIRROR, &mut bytes).is_err());
-        assert!(write_plan(PLAN, &MIRROR.replacen(key, "stale", 1), &mut bytes).is_err());
+        assert!(write_plan(&PLAN.replacen(key, "stale", 1), MIRROR, None, &mut bytes).is_err());
+        assert!(write_plan(PLAN, &MIRROR.replacen(key, "stale", 1), None, &mut bytes).is_err());
         assert!(bytes.is_empty());
     }
 }
@@ -382,17 +396,17 @@ fn export_rejects_stale_mirrors_and_reports_failed_writes_without_logging_text()
     let mut bytes = Vec::new();
     let stale = MIRROR.replacen(" · P", " · private-marker-P", 1);
     for drift in [MIRROR.replacen("0.2.16", "0.2.160", 1), MIRROR.replacen(stkcraft_modules::formal::REVISION, &"0".repeat(40), 1)] {
-        assert!(write_plan(PLAN, &drift, &mut bytes).is_err());
+        assert!(write_plan(PLAN, &drift, None, &mut bytes).is_err());
         assert!(bytes.is_empty());
     }
     let wrong_lock = include_str!("../../Cargo.lock").replace(stkcraft_modules::formal::REVISION, &"0".repeat(40));
     assert!(provider_pins(PLAN, MIRROR, &wrong_lock).is_err());
     for bad in [&stale, &MIRROR.replace("| H1 | host | None |", "| H1 | host | private-marker |")] {
-        assert!(write_plan(PLAN, bad, &mut bytes).is_err());
+        assert!(write_plan(PLAN, bad, None, &mut bytes).is_err());
         assert!(bytes.is_empty());
     }
-    assert!(write_plan(PLAN, MIRROR, &mut [0u8; 1][..]).is_err());
-    write_plan(PLAN, MIRROR, &mut bytes)?;
+    assert!(write_plan(PLAN, MIRROR, None, &mut [0u8; 1][..]).is_err());
+    write_plan(PLAN, MIRROR, None, &mut bytes)?;
     assert!(super::dispatch("assembly", &["--write".into()]).is_err());
     let logs = capture.0.lock().map_err(|_| anyhow::anyhow!("trace unavailable"))?;
     for function in ["xtask::module_assembly::items", "xtask::module_assembly::provider_pins", "xtask::module_assembly::write_plan"] {
@@ -422,7 +436,7 @@ fn ownership_and_dependency_drift_are_detected() -> Result<()> {
     let edited = MIRROR.replacen("| E2 | environment | E1, G2 |", "| E2 | environment | E1 |", 1);
     assert_ne!(items(&edited)?, original);
     let mut bytes = Vec::new();
-    assert!(write_plan(PLAN, &edited, &mut bytes).is_err());
+    assert!(write_plan(PLAN, &edited, None, &mut bytes).is_err());
     assert!(bytes.is_empty());
     Ok(())
 }

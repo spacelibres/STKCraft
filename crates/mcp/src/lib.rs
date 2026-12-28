@@ -793,6 +793,8 @@ mod tests {
         let routes = &response["result"]["structuredContent"]["modules"];
         for domain in ["time", "geometry", "environment", "safety", "formal"] {
             assert_eq!(routes[domain]["revision"].as_str().unwrap().len(), 40);
+            assert_eq!(routes[domain]["changelogSha256"].as_str().unwrap().len(), 64);
+            assert!(routes[domain]["changelog"].as_str().unwrap().ends_with("/CHANGELOG.md"));
         }
         for domain in ["time", "geometry"] {
             assert_eq!(routes[domain]["packageSha256"].as_str().unwrap().len(), 64);
@@ -801,6 +803,8 @@ mod tests {
         assert!(routes["safety"]["version"].is_null());
         assert!(routes["safety"]["referenceVersion"].is_string());
         assert!(WORKFLOW_SKILL.contains("referenceVersion"));
+        assert!(WORKFLOW_SKILL.contains("changelogSha256"));
+        assert!(WORKFLOW_SKILL.contains("assembly --verify"));
         assert_eq!(routes["identity"], serde_json::json!({"binding":"privateService"}));
         let weather = &routes["environment"]["drag"]["gfz"];
         assert_eq!(weather["inputs"], serde_json::json!(["Fobs", "Ap", "ap"]));

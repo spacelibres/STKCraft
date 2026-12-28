@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-28 · P2dl
+Updated 2026-12-28 · P2dm
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,14 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2dm · Offline provider review
+
+`cargo xtask assembly` exports registered pins. Run `cargo xtask assembly --verify <directory>` against the following eight local files. Consume output only on success. The export then includes `providerReview` with verified filenames, scoped record count and count of algorithms without full proofs. Missing, changed or incompatible inputs prevent export.
+
+- Obtain the original bytes at each public `providerPins` entry's `changelog` commit. Use `time.CHANGELOG.md`, `geometry.CHANGELOG.md`, `formal.CHANGELOG.md`, `environment.CHANGELOG.md` and `safety.CHANGELOG.md`. Each file is limited to 2 MiB. The first level-two heading starts with the registered version, optionally in square brackets. Use `referenceVersion` for safety. The provider `changelogSha256` covers raw bytes. Only the host bilingual logs use newline normalization.
+- Supply the two original Cargo archives for time and geometry as `<package>-<version>.crate`, each up to 32 MiB. The verifier checks the locked digest without unpacking or executing them.
+- Supply the reviewed `scoped-v1.json` bundle or export it separately with `cargo xtask lean --export-bundle <new-file>`. This command reuses existing formula and scope checks. It never invokes Lean, contacts a network or checks deployments or authorization. Keep private version history and evidence in the private project.
 
 ## P2df · H4 shared TLE settings
 
@@ -243,7 +251,7 @@ H4 requires H3's independent Cargo replay. Each prerequisite must precede its co
 
 | ID | Owner | Requires | Deliverable and exit test | State |
 |---|---|---|---|---|
-| H1 | host | None | Module gateway and Cargo layer checks including aliases, targets and development dependencies | Linked. P2dk checks plan revisions against both histories |
+| H1 | host | None | Module gateway and Cargo layer checks including aliases, targets and development dependencies | Linked. P2dk checks both histories. P2dm verifies provider evidence offline |
 | H2 | host | H1 | One static directory for engine, read-only MCP and Skill with no user data | Linked |
 | T1 | time | H1 | Remove hand-maintained leap data and UTC algorithms. Replay all historical transitions, origin and error boundaries | Linked |
 | G1 | geometry | H1 | Replace spherical conversions in camera and non-Earth sensor paths. Check poles, zero and invalid inputs | Linked |

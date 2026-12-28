@@ -8,6 +8,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- P2dm · 2026-12-28 · Add offline assembly review with raw changelog digests for five public providers. Share one record across the engine, MCP, Skill and assembly export.
+
 - P2dl · 2026-12-28 · Add pinned GFZ historical drivers for authorized NRLMSISE-00 trials. Select observed flux and definitive magnetic indices by UTC. Share the contract across engine, MCP, Skill and assembly export.
 
 - P2dk · 2026-12-28 · Identify integration revisions within one product version via `knowledge.status.assembly`. Export the associated version and both changelog SHA-256 digests in `cargo xtask assembly`. Regenerate the version policy index and advance the knowledge pack from 119 to 120.
@@ -157,6 +159,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Migration
 
+- P2dm · Keep the existing export. For a review record, pass five raw logs, two Cargo archives and the scoped proof bundle to `cargo xtask assembly --verify <directory>`.
+
 - P2dl · Project files are unchanged. Ordinary drag exposes its unverified legacy profile. Recompute prior analyses because drag source hashes now bind both the profile and the frame model at every gravity degree.
 
 - P2dk · `version remote-check` reads the manifest and both histories from one Git tree. Preserve the full mainline records and document corrections in a new version. Project format, algorithms and provider versions are unchanged.
@@ -273,6 +277,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 - Recompute states and trajectories derived from these SPKs. Unlisted files retain the mean J2000 assumption. Check the [input axes](coordinate-systems.md#j2000-and-icrf-frame-bias) before interpreting results.
 
 ### Validation
+
+- P2dm · Check logs at pinned commits, release archives and the reviewed bundle. Cover missing inputs, changed text, candidate substitution, incorrect archives and invalid evidence.
 
 - P2dl · Checked both four-stage Vanguard trials and offline replay using GFZ observations, IERS data and SpaceEnv 0.1.65. Audited UTC bins, window bounds and conversion identities with Lean.
 
@@ -402,6 +408,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 - `cargo xtask ci` passed with 1,237 regular tests. All 32 optional cases passed separately, including five GPU checks. Diagnostic tests now reserve fresh directories to prevent reused process IDs from mixing old logs into new cases. Compared with JPL `testpo.440`, maximum absolute Earth-to-SSB component residuals were 5.96e-8 km (11 positions) and 7.11e-15 km per TDB second (15 velocities). Both the Rust reader and CLI were checked.
 
 ### Limitations
+
+- P2dm · Checks local evidence against the current build. Deployment, access rights, branch freshness, physical accuracy and whole-algorithm proofs remain outside this review.
 
 - P2dl · Retrospective only with complete centered support. The host supplies solar hour angle. Replay uses a USNO approximation. Density and orbit accuracy remain unmeasured. No end-to-end proof.
 

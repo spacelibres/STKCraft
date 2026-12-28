@@ -55,6 +55,15 @@ pub const ELLIPTIC_STATE_FORMULAS: [&str; 3] = [KEPLER_FORMULA, ZXZ_FORMULA, "or
 /// the source commit in .cargo_vcs_info.json. The service reference is
 /// metadata only and grants neither compatibility nor permission to send.
 pub mod releases {
+    /// Domain, public repository and SHA-256 of CHANGELOG.md at the reviewed commit.
+    /// Raw upstream bytes are pinned before any platform newline conversion.
+    pub const PUBLIC: [(&str, &str, &str); 5] = [
+        ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
+        ("geometry", "STKCraft-Geocalc", "c6502d16e0d5eaa884e9759b523ff84459815b276a7ba399b5cd762f44fd421b"),
+        ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
+        ("formal", "STKCraft-MathLib4", "1a3ca907819485c8d5c2c57cc4aadd0e215d59b38bb58ed5256ccd460f566371"),
+        ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
+    ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
     pub const TIME_SHA256: &str = "ee6696b75ef7161def77ad4021637a9578534b91e76030e19dad0184b5e7f402";
     pub const GEOMETRY_REVISION: &str = "f256d21f62fcc419d6c34bc2ea94d46f6d2562bb";
@@ -70,7 +79,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2dl",
+        "planRevision":"P2dm",
         "updated":"2026-12-28"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -87,7 +96,7 @@ pub const SAFETY_COVARIANCE_FORMULA: &str = "stats.covariance.psd";
 pub fn catalog() -> Value {
     let geometry = if cfg!(feature = "geometry") { "rust" } else { "unlinked" };
     use propagation::{HpopConfig, Integrator, PropagatorKind, egm96, lunisolar};
-    let routes = json!({
+    let mut routes = json!({
         "time":{
             "binding":"rust","package":"stkcraft-time","version":"0.2.10","revision":releases::TIME_REVISION,"packageSha256":releases::TIME_SHA256,
             "calls":["utc_to_tai","tai_to_utc","delta_at_for_jdn","parse_kernel_date","convert.ut1_minus_utc",
@@ -198,6 +207,14 @@ pub fn catalog() -> Value {
             "covarianceCheck":{"formula":SAFETY_COVARIANCE_FORMULA,"encoding":"lower21","dimension":6,"regularization":false}},
         "identity":{"binding":"privateService"}
     });
+    for (domain, repo, digest) in releases::PUBLIC {
+        if let Some(route) = routes.get_mut(domain)
+            && let Some(rev) = route.get("revision").and_then(Value::as_str)
+        {
+            route["changelog"] = format!("https://github.com/spacelibres/{repo}/blob/{rev}/CHANGELOG.md").into();
+            route["changelogSha256"] = digest.into();
+        }
+    }
     function_result("modules::catalog", || json!({"input":{},"output":routes}));
     routes
 }

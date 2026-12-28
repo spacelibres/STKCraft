@@ -50,6 +50,8 @@ Match the four fields of `knowledge.status.assembly` to their namesakes in `carg
 
 Compare `knowledge.status.modules` with `providerPins` from `cargo xtask assembly`. Verify revision, version, package digest and the commit identified by the `changelog` link. For safety, `referenceVersion` identifies a source reference only. It cannot confirm a deployment. Only the private identity binding is public.
 
+The five public entries in `knowledge.status.modules` expose `changelog` and `changelogSha256` over the original bytes at the pinned commit. Only a successful local `cargo xtask assembly --verify <directory>` export contains `providerReview`. MCP accepts no review directory and reports no verification outcome.
+
 ### HPOP lunisolar gravity and solar pressure
 
 When `srp` or `thirdBody` is enabled, compare `modules.geometry.tlePropagation.hpop.lunisolar` from `knowledge.status`, the exported `modelPins.lunisolar` and `stateContext.sources[].lunisolar` from `object.state`. Check `id`, `spkSha256`, `lskSha256`, `gmSha256` and the two state flags. The host loads DE440s and the active naif0012.tls. The GM digest identifies the source of the compiled values. Read-only MCP cannot accept kernel paths. Report unavailable inputs. Catalog entries describe capabilities only. The whole algorithm remains `unproved`.
