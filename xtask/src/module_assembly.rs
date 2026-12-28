@@ -69,6 +69,84 @@ fn items(input: &str) -> Result<Vec<Item<'_>>> {
     result
 }
 
+/// Keep the documented public revisions and resolved packages consistent.
+/// A service reference alone is never proof of an installed or authorized service.
+fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
+    use stkcraft_modules::formal;
+    let result = (|| -> Result<_> {
+        let directory = stkcraft_modules::catalog();
+        let parsed = lock.parse::<toml_edit::DocumentMut>()?;
+        let packages = parsed.get("package").and_then(|p| p.as_array_of_tables()).context("missing package list")?;
+        let mut pins = json!({"identity":{"binding":"privateService"}});
+        for (domain, repo) in [
+            ("time", "STKCraft-time"),
+            ("geometry", "STKCraft-Geocalc"),
+            ("environment", "STKCraft-SpaceEnv"),
+            ("formal", "STKCraft-MathLib4"),
+            ("safety", "spacesafety"),
+        ] {
+            let prefix = format!("| [{repo}](https://github.com/spacelibres/{repo}/tree/");
+            let route = directory.get(domain).context("missing module")?;
+            let version = route.get("version").and_then(|s| s.as_str());
+            let mut revision = None;
+            for plan in [zh, en] {
+                let mut entries = plan.lines().filter_map(|line| line.strip_prefix(&prefix));
+                let row = entries.next().context("missing provider revision")?;
+                ensure!(entries.next().is_none(), "duplicate provider {domain}");
+                let (sha, rest) = row.split_once(") | ").context("invalid provider link")?;
+                ensure!(sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "invalid revision for {domain}");
+                ensure!(revision.replace(sha).is_none_or(|other| other == sha), "inconsistent revision for {domain}");
+                if let Some(v) = version {
+                    let note = rest.split_once(" | ").context("missing provider note")?.1;
+                    let first = note
+                        .split(|c: char| !c.is_ascii_digit() && c != '.')
+                        .map(|part| part.trim_end_matches('.'))
+                        .find(|part| semver::Version::parse(part).is_ok());
+                    ensure!(first == Some(v), "inconsistent version for {domain}");
+                }
+            }
+            let mut pin = json!({"binding":route.get("binding"),"repository":repo,"revision":revision,"version":version});
+            if domain == "safety" {
+                pin["referenceOnly"] = true.into();
+            } else if domain != "environment" {
+                let package = if domain == "formal" {
+                    "stkcraft-mathlib4"
+                } else {
+                    route.get("package").and_then(|p| p.as_str()).context("missing package name")?
+                };
+                let mut locked = packages.iter().filter(|p| p.get("name").and_then(|f| f.as_str()) == Some(package) && p.get("source").is_some());
+                let entry = locked.next().context("missing locked provider")?;
+                ensure!(locked.next().is_none() && entry.get("version").and_then(|f| f.as_str()) == version, "ambiguous or stale lock for {package}");
+                let source = entry.get("source").and_then(|v| v.as_str()).context("missing source")?;
+                if domain == "formal" {
+                    ensure!(
+                        revision == Some(formal::REVISION)
+                            && source == format!("git+{}?rev={}#{}", formal::REPOSITORY, formal::REVISION, formal::REVISION),
+                        "unreviewed proof revision"
+                    );
+                    pin["bundleSha256"] = formal::BUNDLE_SHA256.into();
+                } else {
+                    let digest = entry.get("checksum").and_then(|v| v.as_str()).context("missing package digest")?;
+                    ensure!(
+                        source == "registry+https://github.com/rust-lang/crates.io-index"
+                            && digest.len() == 64
+                            && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+                        "unrecognized registry entry for {package}"
+                    );
+                    pin["packageSha256"] = digest.into();
+                }
+            }
+            pins[domain] = pin;
+        }
+        Ok(pins)
+    })();
+    stkcraft_trace::function_result(
+        "xtask::module_assembly::provider_pins",
+        || json!({"input":{"planBytes":[zh.len(),en.len()],"lockBytes":lock.len()},"output":{"count":result.as_ref().ok().and_then(|p|p.as_object()).map(|p|p.len())},"error":result.is_err()}),
+    );
+    result
+}
+
 /// Export only after validating both sources. A stale translation must not
 /// produce a usable but incomplete dependency graph for another repository.
 pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Result<()> {
@@ -93,7 +171,8 @@ pub(super) fn write_plan(zh: &str, en: &str, mut out: impl std::io::Write) -> Re
         }
         let plan = json!({
             "schema":"stkcraft.assembly.v1", "workspaceVersion":env!("CARGO_PKG_VERSION"), "planRevision":revision, "updated":date,
-            "itemCount":rows.len(), "countsByOwner":counts, "items":rows
+            "itemCount":rows.len(), "countsByOwner":counts, "items":rows,
+            "providerPins":provider_pins(zh, en, include_str!("../../Cargo.lock"))?
         });
         serde_json::to_writer(&mut out, &plan)?;
         out.write_all(b"\n")?;
@@ -124,6 +203,14 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     assert_eq!(data["itemCount"], 18);
     assert_eq!(data["countsByOwner"]["host"], 6);
     assert_eq!(data["countsByOwner"]["geometry"], 2);
+    let pins = &data["providerPins"];
+    assert_eq!(pins["identity"], json!({"binding":"privateService"}));
+    assert_eq!(pins["safety"]["referenceOnly"], true);
+    assert!(pins["safety"]["version"].is_null());
+    assert_eq!(pins["formal"]["bundleSha256"], stkcraft_mathlib4::SCOPED_V1_SHA256);
+    assert_eq!(pins["time"]["version"], "0.2.10");
+    assert_eq!(pins["geometry"]["version"], "0.2.16");
+    assert_eq!(pins["environment"]["version"], stkcraft_modules::environment::VERSION);
     let rows = data["items"].as_array().context("missing export")?;
     assert_eq!(rows.len(), 18);
     let last = rows.last().context("empty export")?;
@@ -162,6 +249,12 @@ fn export_rejects_stale_mirrors_and_reports_failed_writes_without_logging_text()
     let _scope = stkcraft_trace::install(capture.clone());
     let mut bytes = Vec::new();
     let stale = MIRROR.replacen(" · P", " · private-marker-P", 1);
+    for drift in [MIRROR.replacen("0.2.16", "0.2.160", 1), MIRROR.replacen(stkcraft_modules::formal::REVISION, &"0".repeat(40), 1)] {
+        assert!(write_plan(PLAN, &drift, &mut bytes).is_err());
+        assert!(bytes.is_empty());
+    }
+    let wrong_lock = include_str!("../../Cargo.lock").replace(stkcraft_modules::formal::REVISION, &"0".repeat(40));
+    assert!(provider_pins(PLAN, MIRROR, &wrong_lock).is_err());
     for bad in [&stale, &MIRROR.replace("| H1 | host | None |", "| H1 | host | private-marker |")] {
         assert!(write_plan(PLAN, bad, &mut bytes).is_err());
         assert!(bytes.is_empty());
@@ -170,7 +263,7 @@ fn export_rejects_stale_mirrors_and_reports_failed_writes_without_logging_text()
     write_plan(PLAN, MIRROR, &mut bytes)?;
     assert!(super::dispatch("assembly", &["--write".into()]).is_err());
     let logs = capture.0.lock().map_err(|_| anyhow::anyhow!("trace unavailable"))?;
-    for function in ["xtask::module_assembly::items", "xtask::module_assembly::write_plan"] {
+    for function in ["xtask::module_assembly::items", "xtask::module_assembly::provider_pins", "xtask::module_assembly::write_plan"] {
         for error in [false, true] {
             assert!(logs.iter().any(|row| row["function"] == function && row["error"] == error));
         }

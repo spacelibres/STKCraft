@@ -370,7 +370,7 @@ pub fn geodetic_motion(lat_rad: f64, height_km: f64, enu_km_s: [f64; 3]) -> Opti
         // at zero height. Cancel cos(phi) before computing their norm.
         let subpoint_speed = (m * lat_rate).hypot(n * east_rate);
         let oriented = c.abs() > 64. * f64::EPSILON;
-        let lon_rate = oriented.then(|| east_rate / c);
+        let lon_rate = if oriented { Some(east_rate / c) } else { None };
         if !speed.is_finite() || !subpoint_speed.is_finite() || lon_rate.is_some_and(|v| !v.is_finite()) {
             return None;
         }

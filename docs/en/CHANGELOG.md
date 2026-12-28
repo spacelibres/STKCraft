@@ -8,6 +8,8 @@ Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Act
 
 ### Changes
 
+- Export component pins and check both plans against Cargo.lock. Pin STKCraft-MathLib4 0.1.0 by Git revision and digest and remove eight duplicate proof inputs. Cache the locked dependencies before offline use. Lean rechecked 48 scoped propositions and six output certificates. Complete algorithms remain unproved.
+- Protect selected host inputs against hard-link aliases. Trace deep-space intermediates and repeat the 666-state comparison. Keep division guarded at the poles and for zero vectors and refresh Rust evidence digests. No project format change.
 - Shared TLE model identifiers and HPOP settings. The sidebar uses degree 4, RK4 and 10 seconds by default. Readback includes effective defaults. Explicit settings and project encoding are unchanged. Rust emits `twobody` and accepts legacy input aliases. An independent Rust caller checked 60 states against read-only MCP.
 - SGP4 shares WGS-72 initialization and TEME state evaluation across both branches. Fixed branch selection, half-day resonance and partial steps. Debug and release replay matched 666 public reference states within tolerance and rejected one invalid case. Recompute prior deep-space results. Ordinary SGP4 now rejects type 4 SGP4-XP inputs. Project files are unchanged. The proof covers only a denominator.
 - `cargo xtask assembly` exports 18 deliverables from the bilingual plan after checking revisions, owners and dependencies. H4 now requires H3 independent replay. Every item must lead to final acceptance. Project files and runtime APIs are unchanged.

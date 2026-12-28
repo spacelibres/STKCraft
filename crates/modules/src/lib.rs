@@ -28,6 +28,14 @@ pub mod geometry {
     pub use stkcraft_geocalc::{CoordinateSystem, matrix_to_quaternion, planetodetic_to_rectangular, to_coordinates};
 }
 
+/// The verifier checks these host pins before using upstream evidence.
+pub mod formal {
+    pub const VERSION: &str = "0.1.0";
+    pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
+    pub const REVISION: &str = "cf841edb12702c8d241a9db3d9aba8d2e0538102";
+    pub const BUNDLE_SHA256: &str = "0f8676560e56509fe2c27192c164180d52b19ecf91fe0420b7822e1d0aeb359d";
+}
+
 pub const ATTITUDE_FORMULA: &str = "frames.rotation.quaternion";
 pub const LOCAL_AXES_FORMULA: &str = "frames.rotation.enu";
 pub const KEPLER_FORMULA: &str = "orbit.twobody.kepler";
@@ -134,7 +142,9 @@ pub fn catalog() -> Value {
                     "height":"WGS84 geodetic","inputs":"UTC day and seconds, apparent solar hours, observed F10.7 and Ap"},
                     {"tool":atmosphere::US_TOOL,"density":atmosphere::US_DENSITY,"altitudeM":[0,atmosphere::US_MAX_M],"height":"geometric"}],
                 "proof":"Stkcraft.module_drag","certified":false}},
-        "formal":{"binding":"proofIndex","evidence":"knowledge.search"},
+        "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
+            "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
+            "wholeAlgorithmProof":false},
         "safety":{"binding":"externalService","recipient":SAFETY_RECIPIENT,"exchange":["state","covariance"],"requiresAuthorization":true,
             "covarianceCheck":{"formula":SAFETY_COVARIANCE_FORMULA,"encoding":"lower21","dimension":6,"regularization":false}},
         "identity":{"binding":"privateService"}

@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-28 · P2df
+更新于 2026-12-28 · P2dg
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -15,7 +15,7 @@
 | [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | 民用时、闰秒、时间尺度、EOP 时间分量 | MIT 0.2.10。已用独立库的 UTC ↔ TAI、闰秒数据、偏移查询、跨闰秒 UT1 插值、隐式 ET 正反解和速度导数。主工程保留存档纪元与政策版本 |
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.16。统一球面方向、WGS84 正逆解、旋转矩阵转四元数及选定星历记录求值。只用时间的工程无需编译几何 |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | 大气、磁场、辐射模型及系数 | 0.1.65 的许可包含 LGPL，时间依赖固定为 0.1.30。大气、内磁场和历史辐射谱已通过独立 MCP 服务联调，禁止直接链接或跨版本传内部 Epoch |
-| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/d87ea86b6df8a7aa524056669f65077d6969d76a) | 公式标识、定理、假设和证据发布 | 链接的公开修订仍是索引。P2cr 在本地验证独立证明库候选版。通过 `knowledge.search` 读取限定范围 |
+| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/cf841edb12702c8d241a9db3d9aba8d2e0538102) | 公式标识、定理、假设和证据发布 | 0.1.0 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
 | [spacesafety](https://github.com/spacelibres/spacesafety/tree/593366ac238cf9f5db06f4bbf703e081c37c9195) | 交会筛查、协方差与碰撞风险 | 独立服务。禁止引入源码或直接链接。Rust 在本地逐次提交授权审核，尚未启用网络传输 |
 | 私有身份与工程服务 | 注册、验证、账户恢复、授权、工程归属和修订冲突 | 公开端只消费授权结果与允许的工程操作。禁止带入密码实现、用户资料、内部地址或密钥 |
 
@@ -46,6 +46,13 @@
 格式库的 `checked_covariance_entries` 只负责 CCSDS 字段存在性、顺序、范围和对称性。引擎将这 21 项交给数学库的 `stats.covariance.psd`，在授权审核前拒绝非半正定矩阵。判定针对实际输入的二进制浮点值。接受奇异半正定矩阵，禁止补零、截断负值或调整对角线。通过此项不表示不确定度已校准。
 
 引擎和支持 `knowledge.status` 的调用方可从返回值的 `modules.safety.covarianceCheck.formula` 查询同一标识。证明边界见[形式化方法](formal-methods.md)。独立服务保留交会与风险模型的唯一实现职责。S2 的服务核验仍依赖 I1。
+
+## P2dg · 组件版本控制与科学审核
+
+- `cargo xtask assembly` 导出 `providerPins`。时间与几何按 Cargo 版本和包摘要核对，环境服务登记接口版本，证明包登记提交及独立摘要。安全仓修订仅作参考，服务版本未知。私有版本和变更记录留在私有仓库。发现版本冲突、分支漂移或证据不全时，停止依赖升级并保留上一组已验输入。
+- 每次组件变更在责任仓记录版本、变更原因、受影响模型、兼容性、回退方法和实测结果。宿主通过 PR 更新锁定版本、双语变更记录及验收项。保留旧输入、工具版本和参考值，在新旧版本回放相同工程，区分数值变化和接口变化。回退时恢复整组锁文件、组件提交和原始数据，重新检查后再生成派生结果。
+- 参数要有来源、版本、单位、参考系、时间尺度和有效范围。没有可靠来源的量标记缺测或未验证，不填入确定性模型。合成测试值只验证边界。STK 对齐须逐项记录同场景黑盒差异，独立检查公式、限定命题、Rust、MCP 和 Skill。未完成的检验不得计入对齐率。
+- F2 的 8 份证明输入由独立仓唯一维护。仅 `xtask` 使用固定 Git 修订。首次运行前执行 `cargo fetch --locked`，缓存后可离线核查。只读 MCP 的 `knowledge.status.modules.formal` 返回版本、修订与 `bundleSha256`。详见[核验记录](superpowers/plans/2026-12-21-mission-foundations.md)。
 
 ## P2df · H4 统一 TLE 配置
 
@@ -118,14 +125,14 @@
 
 1. 证明提供方负责 `formal/` 下的 8 个固定输入及 `Stkcraft/Scientific.lean` 的限定命题。使用已审查的源码和固定 Lake 缓存执行 `cargo xtask lean --export-bundle target/scoped.json`。只允许写新文件。导出前完整运行 Lean 审计并匹配已有证据，输出 SHA-256 后另行保存摘要。
 2. 交换格式 `stkcraft.mathlib4.scoped.v1` 使用键排序的紧凑 UTF-8 JSON，末尾一个 LF，上限 512 KiB。`sources` 按固定名称保存统一为 LF 的文本和逐文件 SHA-256。`claims` 按声明顺序保存公式 ID、定理名、命题、适用范围、未证明事项与公理。Lean 版本和 mathlib 修订适用于全包。
-3. 使用方执行 `cargo xtask mathlib --check-bundle <文件> <已审查的摘要>`。检查器只读数据，不解包到文件系统、不执行 Lean。除核对整包摘要外，还要求命题逐项匹配，并以包内来源重新计算主工程已有的 Rust 绑定。公式实现、回归测试、依赖、常量、具体输出证书和时间轴核验由宿主维护。独立提供方完成固定版本接入前，常规离线检查继续使用本地来源。
+3. 使用方执行 `cargo xtask mathlib --check-bundle <文件> <已审查的摘要>`。检查器只读数据，不解包到文件系统、不执行 Lean。除核对整包摘要外，还要求命题逐项匹配，并以包内来源重新计算主工程已有的 Rust 绑定。公式实现、回归测试、依赖、常量、具体输出证书和时间轴核验由宿主维护。常规离线检查使用固定版本的独立包。
 4. 通过 `knowledge.search` 查询单项证明范围。离线匹配和证明包均不能证明整套算法。变更命题必须另行审查、重跑证明并更新相应证据。导入不能重写注册表或授予提供方权限。
 
 ### P2cr · 从独立仓库复核证明
 
-1. 证明库维护 8 个输入、限定命题及生成的 JSON。本地 `stkcraft-mathlib4` 0.1.0 候选版向 Rust 核验工具提供 `SCOPED_V1_JSON` 和 `SCOPED_V1_SHA256`。调用方独立保存审查过的摘要。数值计算不依赖这个包。
+1. 证明库维护 8 个输入、限定命题及生成的 JSON。固定的 `stkcraft-mathlib4` 0.1.0向 Rust 核验工具提供 `SCOPED_V1_JSON` 和 `SCOPED_V1_SHA256`。调用方独立保存审查过的摘要。数值计算不依赖这个包。
 2. 主工程执行 `cargo xtask lean --provider <仓库目录> --export-bundle <新文件>`。编译前复用离线导入检查，按已有宿主记录逐项核对。外部模式禁止 `--write-evidence`。只在新的目录中编译规范化后的源码快照。宿主没有本地缓存时，`STKCRAFT_LAKE_PACKAGES` 指向操作者准备的固定版本依赖目录，使用绝对路径。禁止从证据包加载构建脚本、库或缓存路径。
-3. 与已审查的 JSON 核对后，在不含本地证明源码的副本重复 F2 离线检查。具体输出证书在主工程单独核验。取得发布授权并固定独立版本之前，保留主工程中的现有证明输入。见[验收记录](superpowers/plans/2026-12-21-mission-foundations.md)。
+3. 与已审查的 JSON 核对后，在不含本地证明源码的副本重复 F2 离线检查。具体输出证书在主工程单独核验。版本控制见 P2dg。见[验收记录](superpowers/plans/2026-12-21-mission-foundations.md)。
 
 ### P2cx · F2 打包核验
 
@@ -144,7 +151,7 @@
 | 时间 | `crates/time/src/epoch.rs`、`lsk.rs`、`spice_model.rs`、`crates/frames/src/finals.rs`、`crates/ephem/src/spice/clock.rs` | 保留工程纪元、日表来源和预报开关。通过 `LskLeap::from_delta_at`、`DailyUt1`、`Type1Clock` 和 `SpiceTimeModel` 使用时间库。禁止为不同终端复制月份解析、闰秒表、UT1 插值或 ET 迭代 |
 | 几何 | `crates/ephem/src/spice.rs` 的 `evaluate_record`、`evaluate_states`，`BinaryPck::orientation_at`、`frames::pck_axes_to_base`、`crates/mathlib/src/formulas/frames.rs`，`Scenario::surface_state_body_fixed`、`BodyState::from_translation` | 保留分段覆盖、来源轴系、天体归属和旋转检查。GeoCalc 求值选定记录、转换坐标和提取四元数。渲染中的方向查询走 `latitudinal_km`，不可代替法线纬度 |
 | 环境 | `Engine::sample_spaceenv`、`Engine::hpop_with_spaceenv`、`crates/astro/src/propagator.rs` | 宿主按试算点授权并积分。环境服务维护模型与系数。无驱动数据时禁止把本地近似作为服务结果 |
-| 形式化 | `xtask/src/proofs.rs` 的 `bind_audit` 与 `cargo xtask mathlib --check-bundle` | 宿主绑定 Rust 实现、依赖和具体输出。独立包固定前保留本地定理，界面和 MCP 只读知识包中的证明范围 |
+| 形式化 | `xtask/src/proofs.rs` 的 `bind_audit` 与 `cargo xtask mathlib --check-bundle` | 宿主绑定 Rust 实现、依赖和具体输出。界面和 MCP 只读知识包中的证明范围 |
 | 空间安全 | `crates/engine/src/safety.rs` 的 `Engine::handoff_spacesafety` | 宿主生成并审核成对状态与协方差。授权一次有效。S2 验收前维持本地交接，无远程发送或重复传播 |
 | 工程 | `apps/stkcraft-server/src/service.rs` 的 `Service::route`、`Scenario::from_json_bytes` / `ProjectSources::open` | 私有宿主在进入只读计算前核对访问权和修订。场景库解析工程。禁止在界面、工具或计算库中另建账号验证和存储实现 |
 
@@ -221,7 +228,7 @@ H4 依赖 H3 的独立 Cargo 调用验证。每条前置关系只能引用更早
 | E1 | environment | H2、T1 | 由授权宿主发现环境服务，验证工具、系数摘要、坐标、输入历元与模型范围，拒绝缺项 | 大气、两份磁场系数和四份图谱的本地服务已核验。P2cv 通过逐次审核。线上鉴权见 I1 |
 | E2 | environment | E1、G2 | 为 `astro/propagator.rs` 提供指定模型的密度样本，分开验证阻力单位、相对速度、缺测与重放，禁止把旧指数近似标成 NRLMSISE | P2cf 核验大气接口。P2cw 完成本机跨会话逐次审核与离线回放 |
 | S1 | safety | H1 | 定义独立服务边界。复用任务状态和 CCSDS 协方差顺序，拒绝不完整、不匹配或未获授权的数据对 | 已验证本地合同 |
-| F2 | formal | F1 | 独立证明仓发布可固定的证据包后，按公式 ID、源码摘要和公理集导入，移除本地同一定理副本 | P2cr 已核验独立仓库本地候选与隔离调用方。待上游版本固定后移除本地副本 |
+| F2 | formal | F1 | 独立证明仓发布可固定的证据包后，按公式 ID、源码摘要和公理集导入，移除本地同一定理副本 | P2dg 接入固定的 0.1.0 证据包，已移除重复证明输入 |
 | I1 | identity | H2 | 两端共用官方登录和工程授权，在私有服务验证拒绝、吊销、越权和最小返回字段 | P2dc 已核验本地拒绝、撤销和单工程核验的空响应，线上待验 |
 | I2 | identity | I1 | 共用工程列表、打开、保存、修订前提、冲突响应和跨端恢复，验证跨账户隔离 | 已核验本地隔离、冲突和重开，P2cn 统一修订号规则，P2dc 核验跨端下载及连续切换修订，线上待验 |
 | S2 | safety | S1、G2、I1 | 私有宿主核对服务与传输，验证协方差半正定性，按独立参考值核验交会时间、错失距离与碰撞概率。禁止另起轨道传播 | P2cm 已验证半正定性，P2cn 已核对本地逐次审核。服务与结果核验等待 I1 |

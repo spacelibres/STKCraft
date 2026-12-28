@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "knowledgeVersion": 118,
+  "knowledgeVersion": 119,
   "generatedAt": "2026-11-08T00:00:00Z",
   "generator": {
     "name": "stkcraft-knowledge",
@@ -16,7 +16,7 @@
     "commands": "4bcf068c8bd15c58eb2b01657588e92c016df675f3be8fdfaac68b4bcc2bb795",
     "objects": "174eaf6d880bd539b2d946f67046fa5c62f69e3af675ff40095f194c3ecb9585",
     "skills": "82188130a72cf82cb8bdc6bd86b2dedef0a6ec1266bca64f6a7aa585eeacda72",
-    "formulas": "4f479133ae7f75eaf44487f8d19f5f60d8215fd2a0a000d488023ae0588cfff3",
+    "formulas": "19175777e5ac5e6db2c0e0a8ed03e0c1442037f37ad558f5dd89e0f1a0aa52b3",
     "docs": "10da9c70a1f08ba60d03ef8355a8bd019c10be609c0d3180f928aa89d7744b85"
   },
   "counts": {

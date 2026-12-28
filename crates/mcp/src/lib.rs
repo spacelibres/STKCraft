@@ -786,6 +786,12 @@ mod tests {
         let response = mcp_tools_call(Value::from(1), Some(&request), &mut engine, &mut session);
         assert_eq!(response["result"]["structuredContent"]["modules"], stkcraft_engine::modules::catalog());
         assert!(WORKFLOW_SKILL.contains("knowledge.status.modules"));
+        let provider = &response["result"]["structuredContent"]["modules"]["formal"];
+        assert_eq!(provider["version"], "0.1.0");
+        assert_eq!(provider["revision"], "cf841edb12702c8d241a9db3d9aba8d2e0538102");
+        assert_eq!(provider["bundleSha256"], "0f8676560e56509fe2c27192c164180d52b19ecf91fe0420b7822e1d0aeb359d");
+        assert_eq!(provider["wholeAlgorithmProof"], false);
+        assert!(WORKFLOW_SKILL.contains("modules.formal"));
         let clock = &response["result"]["structuredContent"]["modules"]["time"]["spacecraftClock"];
         assert_eq!(clock["tdtRequires"], "lskSha256");
         assert_eq!(clock["evidence"], serde_json::json!({"server":"stkcraft-time","tool":"scientific_evidence","arguments":{"algorithm":"sclk"}}));

@@ -68,7 +68,19 @@ fn validate(metadata: &Value, names: &BTreeMap<String, u32>) -> Result<()> {
                 if !host_time && matches!(target, "stkcraft-time" | "stkcraft-geocalc") && name != "stkcraft-modules" {
                     return Err(format!("module boundary: {name} must reach {target} through stkcraft-modules"));
                 }
-                if matches!(target, "spaceenv" | "stkcraft-spaceenv" | "spacesafety" | "stkcraft-auth" | "stkcraft_auth" | "stkcraft-mathlib4") {
+                // The pinned data crate belongs to the offline verifier only. A
+                // path override, alias or target-specific edge would bypass review.
+                if target == "stkcraft-mathlib4" {
+                    use stkcraft_modules::formal::{REPOSITORY, REVISION, VERSION};
+                    if name != "xtask"
+                        || dependency.get("source").and_then(Value::as_str) != Some(&format!("git+{REPOSITORY}?rev={REVISION}"))
+                        || dependency.get("req").and_then(Value::as_str) != Some(&format!("={VERSION}"))
+                        || ["kind", "rename", "path", "target"].iter().any(|key| dependency.get(key).is_some_and(|v| !v.is_null()))
+                    {
+                        return Err(format!("module boundary: {name} cannot import unapproved proof data"));
+                    }
+                }
+                if matches!(target, "spaceenv" | "stkcraft-spaceenv" | "spacesafety" | "stkcraft-auth" | "stkcraft_auth") {
                     return Err(format!("module boundary: {target} has no approved direct runtime binding"));
                 }
                 if let Some(target_level) = names.get(target) {
@@ -112,6 +124,30 @@ mod tests {
             {"id":"low","name":"low","dependencies":[dep]},
             {"id":"high","name":"high","dependencies":[]}
         ]})
+    }
+    #[test]
+    fn only_the_verifier_can_consume_the_reviewed_proof_revision() {
+        let names = BTreeMap::from([("xtask".into(), 6), ("high".into(), 4)]);
+        let dep = json!({"name":"stkcraft-mathlib4","kind":null,"target":null,"rename":null,
+            "source":"git+https://github.com/spacelibres/STKCraft-MathLib4?rev=cf841edb12702c8d241a9db3d9aba8d2e0538102","req":"=0.1.0"});
+        let mut metadata = fixture(dep);
+        metadata["packages"][0]["name"] = json!("xtask");
+        assert!(validate(&metadata, &names).is_ok());
+        for (key, bad) in [
+            ("kind", "build"),
+            ("rename", "other"),
+            ("target", "cfg(unix)"),
+            ("source", "git+https://github.com/spacelibres/STKCraft-MathLib4?branch=main"),
+            ("req", "^0.1"),
+            ("path", "unreviewed"),
+        ] {
+            let mut modified = metadata.clone();
+            modified["packages"][0]["dependencies"][0][key] = json!(bad);
+            assert!(validate(&modified, &names).is_err(), "{key}");
+        }
+        let mut other = metadata.clone();
+        other["packages"][1]["dependencies"] = metadata["packages"][0]["dependencies"].clone();
+        assert!(validate(&other, &names).is_err());
     }
     #[test]
     fn rejects_inversions_of_every_kind_and_target_even_when_renamed() {

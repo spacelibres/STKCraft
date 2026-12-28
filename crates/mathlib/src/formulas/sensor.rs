@@ -13,7 +13,7 @@ pub fn conic_fov(boresight: [f64; 3], target: [f64; 3], half_angle_rad: f64) -> 
         }
         let unit = |[x, y, z]: [f64; 3]| {
             let n = x.hypot(y).hypot(z);
-            (n.is_finite() && n > 0.).then(|| [x / n, y / n, z / n])
+            if n.is_finite() && n > 0. { Some([x / n, y / n, z / n]) } else { None }
         };
         let [x, y, z] = unit(boresight)?;
         let [u, v, w] = unit(target)?;
@@ -59,7 +59,7 @@ pub fn nadir_axes(position_km: [f64; 3], velocity_km_s: [f64; 3]) -> Option<[[f6
     let result = (|| {
         let unit = |[a, b, c]: [f64; 3], floor: f64| {
             let n = a.hypot(b).hypot(c);
-            (n.is_normal() && n > floor).then(|| [a / n, b / n, c / n])
+            if n.is_normal() && n > floor { Some([a / n, b / n, c / n]) } else { None }
         };
         let cross = |[a, b, c]: [f64; 3], [d, e, f]: [f64; 3]| [b * f - c * e, c * d - a * f, a * e - b * d];
         let z = unit(position_km.map(|q| -q), 0.)?;

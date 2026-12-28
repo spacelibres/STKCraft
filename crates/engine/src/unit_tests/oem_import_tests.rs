@@ -321,6 +321,15 @@ fn project_sources_match_by_digest_keep_policy_and_withdraw_only_changed_data() 
     assert!(!log.iter().any(|r| r.to_string().contains("private-")));
     assert!(session.prepare_analysis("report.generate", json!({"kind":"orbit","target":"Renamed","path":b})).is_err());
     assert!(session.execute("scenario.save", &json!({"path":b})).is_err());
+    let alias = dir.file("linked.csv");
+    std::fs::hard_link(&b, &alias).unwrap();
+    let report = json!({"kind":"orbit","target":"Renamed","fromMinutes":0.0,"toMinutes":1.0,"path":alias});
+    let other = dir.file("unrelated.csv");
+    std::fs::write(&other, b"changed").unwrap();
+    assert!(session.execute("report.generate", &json!({"kind":"orbit","target":"Renamed","fromMinutes":0.0,"toMinutes":1.0,"path":other})).is_ok());
+    assert!(session.execute("report.generate", &report).is_err());
+    assert!(session.prepare_analysis("report.generate", report).is_err());
+    assert!(session.check_session_output(&alias).is_err());
     assert_eq!(std::fs::read(&b).unwrap(), b"changed");
     assert!(session.mission_state("Renamed", Frame::Icrf, 1.5).is_ok());
     for name in ["Third", "Alias"] {

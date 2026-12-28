@@ -7,7 +7,7 @@
     "remaining": "Differentiability of the WGS84 chart, polar limits, heading branches and floating-point error.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "e1db7b52e7c9c39b8a8b09e3395f8cb603c08f6a6b6c182d075a9a50f54ab3f4",
+    "inputsSha256": "91e14900c6b0452bd6b872f8deff2a57198bd8dab4b7b956cc02ee1adbb4f5d7",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -22,7 +22,7 @@
     "remaining": "Existence and convergence of the finite iteration, floating-point rounding and azimuth at a pole.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "98b5db7706c913d5a697da8cb26685a21e51cd21b65fdcf4d4d287ca94cace03",
+    "inputsSha256": "8e46477dcfc79b86e177816b933b4dd6f6873000936eed131794de47a91a2bca",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -37,7 +37,7 @@
     "remaining": "Forward trigonometry and floating-point rounding. Inversion has a separate record.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "e92f91fde0519438bbf32174cae9d28b5d2e241da4ff28c397399bedb8e13c9d",
+    "inputsSha256": "fbb4ac3e58fcf6f8485c1e21f487a843ecdabd2fecf1145a893872c094c97f29",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -52,7 +52,7 @@
     "remaining": "Positive axis selection, geodetic trigonometry, rotation, provider implementation and binary64 arithmetic.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "5901b484a21ed401ff51cd5c3d955f9ec96c50b9dea683c3821942f3b85e24dc",
+    "inputsSha256": "71af35dd4253500b0169ae769cf60681318ba165855b4cbe836d47f3797fe1d3",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -67,7 +67,7 @@
     "remaining": "Site selection, latitude type, meridian convention at poles, trigonometric evaluation and binary64 arithmetic.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "354ab1a7a5aa232c7d29f0e2b12b25623a6852504c032671ae4ac187a3754772",
+    "inputsSha256": "23eb625181a401276b4da8171936e8928eaf17bb8112622e47800ef338044f37",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -82,7 +82,7 @@
     "remaining": "Off-diagonal recovery, input validation, sign at half turns, provider implementation, normalization and binary64 arithmetic.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "c6012f775396f5f5bef263f939fce11888ae7e1512d9feba7f92ac4cc812d596",
+    "inputsSha256": "abc3be7bae820e6cae64ca9f45bbe66c1bf9e16843c7d49c65d06af7b35970df",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -97,7 +97,7 @@
     "remaining": "Component order at the Rust boundary, normalization and finite precision.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "6c1d97be9632c8beeb8c3bd200b8db0f03c9f6faf27bcef566a2fb6d6bf4c9d4",
+    "inputsSha256": "825497e85ff1eb5b9151b173b5d0caffef21e0351fbe6f8f3f667154a456a47e",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -112,7 +112,7 @@
     "remaining": "Precession polynomial coefficients, rotation order, epoch conversion and matrix evaluation.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "ac1e8c84b5159a7373b16405ab1c947ba14ab7a0e6d9d0a97fd087986412fb5c",
+    "inputsSha256": "ec3b6e374b86da35bb316bc3430b50d3d9f49d8bd42cfba530aac0501f01d846",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -127,7 +127,7 @@
     "remaining": "Physical range of the fitted coefficients, conversion to radians, TT input and evaluation in binary64.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "ca4237ed7577e6b36be3813139b1240fca37d4c011c138a8f60e6019136119b0",
+    "inputsSha256": "081895320ac20a5faef500992553de310d2f35402f4a26ecdf513364af66522d",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -142,7 +142,7 @@
     "remaining": "Fit error and range, TT conversions, binary64 coefficients and rounding to radians.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "1a0ec341fe39786edb485ad2fe9fa4e51048c4ed2cda7907e972c85edd2cc6b3",
+    "inputsSha256": "67cf13c28af20ba3e58df6d619d37b7b0d7ff6bca7b0fa5f84ecd1e2945d3a9a",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -157,7 +157,7 @@
     "remaining": "Complementary terms, choice of nutation series, angular conventions and floating-point rounding.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "b18557590d10e90622166e4eef79e796fba128f5422743a735d9283331d0a76e",
+    "inputsSha256": "8d53e746da8fb2faecca3168d896debf3ae22582a43f58550355b01bcda08231",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -172,7 +172,7 @@
     "remaining": "Direction, sign and adopted bias values against IERS, binary64 evaluation and matrix assembly.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "1974ef35fdec7cda42b84dee1e2ae9069e0252d406bfd0faabe4329b3360201a",
+    "inputsSha256": "40da479a3e601a2b98ed01f6275e812eb4aec2d0853157ba6a99f4c603b7cb80",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -187,7 +187,7 @@
     "remaining": "Argument polynomials, obliquity, series truncation error and coefficients against observations.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "140bb0163a8f0f598fbefbe69fc4db3e50d556fa709a4013b88d8c116098ed38",
+    "inputsSha256": "bdc1d6b23836e8ab82369e52353837e2cc1d6760c4a051425f76dde2deaf5ef1",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -202,7 +202,7 @@
     "remaining": "Equation of the equinoxes, remaining bias and nutation chain and velocity derivatives.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "5ee8a4bf3e4b74e61fafde586274c0e2e0f2fd55f64fa4be1c9dc7eb04795b35",
+    "inputsSha256": "6c2824da4f2d0bc4c91252835095be76e4fe192881263a6bbcabcdd1e2a8e93c",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -217,7 +217,7 @@
     "remaining": "Series evaluation, time scales, polar motion, Earth rotation composition and derivative accuracy.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "083222982f060d55db50901006c23137f476aee84b3cd4f1c0e4f1f0bdd1de9b",
+    "inputsSha256": "f5404e9f42fa8356538d7419624c2e65d15419d4f8e08c9e78eba4095a7666e5",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -337,7 +337,7 @@
     "remaining": "Normalization, atan2 branch, angular rounding, aperture comparison and pointing.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "1853d44302776a66974cd34c4712e78dad11f63cb59a4c1f0b5ec4e9804de66b",
+    "inputsSha256": "dc40e36358260c3e4d0cb9d76cd1b13cfee1a41acebca99a4d47d98d693c0a1a",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -352,7 +352,7 @@
     "remaining": "Conversion from atan2 to a slope, rear hemisphere and wide-angle conventions.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "c8ee0943c372046a575b56d07094a6f807c01a23b95733855852e268a24067a8",
+    "inputsSha256": "dd7ae5363b957873708df42d04e6b640defef2ff7674be5f77b3e455c8bf7539",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -367,7 +367,7 @@
     "remaining": "Degenerate cases, normalization, handedness and frame and pointing composition.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "e26e0e2145310951cc4ef95bd2c7fa10705b31a8452fcf321217c8f864fab802",
+    "inputsSha256": "d3ac5c6c49a1cf85732395c916810ff8d2abd65adb052151ac25925607d87339",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -558,7 +558,7 @@
     "remaining": "Executable arithmetic, model selection, gravity data, elliptic solve and composition with the reference frame.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "ef6c4ae3a7437eac386ba6e07905221f44a15d9483b32cd4a00aad404676b8a0",
+    "inputsSha256": "3ed0da9b09e4b23c68ce55a837ca66ec8c2fcc49ab22af8d3ee0c783edce7585",
     "axioms": [
       "propext",
       "Classical.choice",
@@ -573,7 +573,7 @@
     "remaining": "Angle conventions at the caller, matrix composition order, frame provenance and rounding.",
     "leanVersion": "4.7.0",
     "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
-    "inputsSha256": "1c2e31f1efc3ceb8ba631f3b54817876ded7c4bdc174e3f3d9749eaf4d81e98a",
+    "inputsSha256": "a05ef6ae9f1e472070dfe3732d8eef08e5adff70c4e41c20df22294fc1377c26",
     "axioms": [
       "propext",
       "Classical.choice",

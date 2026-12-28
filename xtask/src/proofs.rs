@@ -614,8 +614,11 @@ pub fn run(args: &[String]) -> super::Result<()> {
             _=>anyhow::bail!("usage: cargo xtask lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --extrema <file> <sha256> ... | --gap-extrema <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]"),
         };
         let root = super::repo_root();
-        let source_root=provider.unwrap_or(&root);
-        let library = bundle::local(source_root)?;
+        let load = || match provider {
+            Some(path) => bundle::local(path),
+            None => bundle::pinned(&stkcraft_mathlib::evidence::records()?),
+        };
+        let library = load()?;
         let mut rows = expected(&root, &library)?;
         if provider.is_some(){
             require_reviewed(&rows,&stkcraft_mathlib::evidence::records()?)?;
@@ -628,7 +631,7 @@ pub fn run(args: &[String]) -> super::Result<()> {
             row.axioms.clear();
             for c in row.certified_output.iter_mut().chain(&mut row.additional_outputs) {c.axioms.clear();}
         }
-        ensure!(library == bundle::local(source_root)? && expected(&root, &library)? == snapshot, "proof inputs changed during verification");
+        ensure!(library == load()? && expected(&root, &library)? == snapshot, "proof inputs changed during verification");
         bind_audit(&mut snapshot, &rows)?;
         let json = serde_json::to_string_pretty(&snapshot)? + "\n";
         let model=interval::record(&binding,&snapshot,&model_axioms)?;
@@ -729,7 +732,7 @@ pub fn check(strict: bool, supplied: Option<(&Path, &str)>) -> super::Result<()>
         let recorded=stkcraft_mathlib::evidence::records()?;
         let library = match supplied {
             Some((path,pin)) => bundle::read(path,pin,&recorded)?,
-            None => bundle::local(&root)?,
+            None => bundle::pinned(&recorded)?,
         };
         require_reviewed(&expected(&root,&library)?,&recorded)?;
         let binding=interval::inputs(&root)?;
@@ -754,7 +757,7 @@ mod tests {
     #[test]
     fn external_source_cannot_rewrite_evidence_or_start_lean_on_a_changed_declaration() {
         let root = crate::repo_root();
-        let inputs = bundle::local(&root).unwrap();
+        let inputs = bundle::pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap();
         let provider = bundle::stage(&root.join("target"), &inputs).unwrap();
         let dir = provider.to_str().unwrap().to_owned();
         let original = source(&root, FILE).unwrap();
@@ -814,7 +817,7 @@ mod tests {
             assert!(exact_dyadic(v.to_bits()).is_err());
         }
         let root = super::super::repo_root();
-        let mut rows = expected(&root, &bundle::local(&root).unwrap()).unwrap();
+        let mut rows = expected(&root, &bundle::pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap()).unwrap();
         rows.retain(|p| p.certified_output.is_some());
         assert_eq!(rows.len(), 1);
         let name = rows[0].theorem.clone();
@@ -924,7 +927,7 @@ mod tests {
         specs.get_mut("orbit.twobody.kepler").unwrap().implementation.item = "missing".into();
         assert!(bindings(&super::super::repo_root(), &specs).is_err());
         let root = super::super::repo_root();
-        let mut rows = expected(&root, &bundle::local(&root).unwrap()).unwrap();
+        let mut rows = expected(&root, &bundle::pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap()).unwrap();
         let row = &mut rows[..1];
         let name = row[0].theorem.clone();
         assert!(audit(row, &mut [], &mut [], "").is_err());

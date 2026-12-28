@@ -119,8 +119,23 @@ pub(super) fn read(path: &Path, pin: &str, recorded: &[ScopedProof]) -> Result<S
         ensure!(meta.is_file() && meta.len() <= MAX_BYTES as u64, "expected a bounded regular proof bundle");
         let mut bytes = Vec::new();
         File::open(path)?.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= MAX_BYTES && format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(pin), "proof bundle SHA-256 mismatch");
-        let body: serde_json::Value = serde_json::from_slice(&bytes).context("invalid proof bundle")?;
+        decode(&bytes, pin, recorded)
+    })
+}
+
+/// Use the host's independently reviewed digest even when Cargo already pinned the commit.
+pub(super) fn pinned(recorded: &[ScopedProof]) -> Result<Sources> {
+    use stkcraft_modules::formal::{BUNDLE_SHA256, REVISION};
+    audited!("bundle::pinned", serde_json::json!({"provider":REVISION,"sha256":BUNDLE_SHA256,"records":recorded.len()}), {
+        ensure!(stkcraft_mathlib4::SCOPED_V1_SHA256 == BUNDLE_SHA256, "unexpected provider digest");
+        decode(stkcraft_mathlib4::SCOPED_V1_JSON, BUNDLE_SHA256, recorded)
+    })
+}
+
+fn decode(bytes: &[u8], pin: &str, recorded: &[ScopedProof]) -> Result<Sources> {
+    audited!("bundle::decode", serde_json::json!({"bytes":bytes.len(),"pinLength":pin.len(),"records":recorded.len(),"revision":MATHLIB_REV}), {
+        ensure!(bytes.len() <= MAX_BYTES && format!("{:x}", Sha256::digest(bytes)).eq_ignore_ascii_case(pin), "proof bundle SHA-256 mismatch");
+        let body: serde_json::Value = serde_json::from_slice(bytes).context("invalid proof bundle")?;
         let mut files = Sources::new();
         for name in FILES {
             let text =
@@ -141,9 +156,21 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn pinned_provider_needs_both_the_host_digest_and_reviewed_claims() {
+        let mut rows = stkcraft_mathlib::evidence::records().unwrap();
+        let files = pinned(&rows).unwrap();
+        let mut bytes = encode(&files, &rows).unwrap();
+        assert_eq!(bytes, stkcraft_mathlib4::SCOPED_V1_JSON);
+        bytes.push(b' ');
+        assert!(decode(&bytes, stkcraft_modules::formal::BUNDLE_SHA256, &rows).is_err());
+        rows.pop();
+        assert!(pinned(&rows).is_err());
+    }
+
+    #[test]
     fn build_uses_only_the_captured_files_and_never_reopens_a_stale_import() {
         let root = crate::repo_root();
-        let mut files = local(&root).unwrap();
+        let mut files = pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap();
         let target = root.join("target");
         let one = stage(&target, &files).unwrap();
         fs::write(one.join("Stkcraft/Basic.olean"), "stale").unwrap();
@@ -160,7 +187,7 @@ mod tests {
     #[test]
     fn provider_sources_are_bounded_nonempty_regular_files() {
         let root = crate::repo_root();
-        let original = local(&root).unwrap();
+        let original = pinned(&stkcraft_mathlib::evidence::records().unwrap()).unwrap();
         let staging = root.join(format!("target/provider-inputs-{}", std::process::id()));
         fs::create_dir(&staging).unwrap();
         fs::create_dir_all(staging.join("formal/Stkcraft")).unwrap();
@@ -182,8 +209,8 @@ mod tests {
     #[test]
     fn portable_scope_rebinds_to_host_but_excludes_host_artifacts() {
         let root = crate::repo_root();
-        let files = local(&root).unwrap();
         let rows = stkcraft_mathlib::evidence::records().unwrap();
+        let files = pinned(&rows).unwrap();
         let path = root.join(format!("target/proof-roundtrip-{}.json", std::process::id()));
         let pin = write(&path, &files, &rows).unwrap();
         assert!(write(&path, &files, &rows).is_err());
@@ -226,8 +253,8 @@ mod tests {
 
     #[test]
     fn own_digest_does_not_authorize_a_substituted_claim_or_file() {
-        let files = local(&crate::repo_root()).unwrap();
         let rows = stkcraft_mathlib::evidence::records().unwrap();
+        let files = pinned(&rows).unwrap();
         let path = crate::repo_root().join(format!("target/proof-reject-{}.json", std::process::id()));
         let bytes = encode(&files, &rows).unwrap();
         let parsed: Value = serde_json::from_slice(&bytes).unwrap();

@@ -153,12 +153,26 @@ fn gstime(jdut1: f64) -> f64 {
     if temp < 0.0 {
         temp += TAU;
     }
+    function_result("astro::sgp4::gstime", || {
+        json!({
+            "input":{"jd_ut1_approx_utc":jdut1,"source":"TLE","model":"SGP4"},
+            "output":{"gst_rad":temp},"error":!temp.is_finite()
+        })
+    });
     temp
 }
 
 fn tle_jd(tle: &Tle) -> Result<f64, AstroError> {
-    let jan1 = utc_date(tle.epoch_year, 1, 1).map_err(|_| AstroError::InvalidTle("TLE epoch year"))?;
-    Ok(jan1.timestamp() as f64 / 86_400.0 + 2_440_587.5 + (tle.epoch_day - 1.0))
+    let result = utc_date(tle.epoch_year, 1, 1)
+        .map_err(|_| AstroError::InvalidTle("TLE epoch year"))
+        .map(|jan1| jan1.timestamp() as f64 / 86_400.0 + 2_440_587.5 + (tle.epoch_day - 1.0));
+    function_result("astro::sgp4::tle_jd", || {
+        json!({
+            "input":{"year_utc":tle.epoch_year,"day_utc":tle.epoch_day,"source":"TLE"},
+            "output":{"jd_utc":result.as_ref().ok()},"error":!result.as_ref().is_ok_and(|jd|jd.is_finite())
+        })
+    });
+    result
 }
 
 fn dscom(epoch: f64, ep: f64, argpp: f64, tc: f64, inclp: f64, nodep: f64, np: f64) -> Dscom {
@@ -349,6 +363,14 @@ fn dscom(epoch: f64, ep: f64, argpp: f64, tc: f64, inclp: f64, nodep: f64, np: f
     let xh2 = -2.0 * s2 * z22;
     let xh3 = -2.0 * s2 * (z23 - z21);
 
+    function_result("astro::sgp4::dscom", || {
+        json!({
+            "input":{"epoch_days_since_jd2433281_5_utc":epoch,"offset_min":tc,"frame":"TEME","e":ep,
+                "inclination_rad":inclp,"node_rad":nodep,"perigee_rad":argpp,"recovered_rad_min":np},
+            "output":{"solar_phase_rad":zmos,"lunar_phase_rad":zmol,"solar_e2":se2,"lunar_e2":ee2},
+            "error":![zmos,zmol,se2,ee2].iter().all(|v|v.is_finite())
+        })
+    });
     Dscom {
         snodm,
         cnodm,
@@ -430,6 +452,7 @@ fn dscom(epoch: f64, ep: f64, argpp: f64, tc: f64, inclp: f64, nodep: f64, np: f
 
 #[allow(clippy::too_many_arguments)]
 fn dpper(deep: &Deep, t: f64, init: bool, mut ep: f64, mut inclp: f64, mut nodep: f64, mut argpp: f64, mut mp: f64) -> (f64, f64, f64, f64, f64) {
+    let initial = (ep, inclp, nodep, argpp, mp);
     let zns = 1.194_59e-5;
     let zes = 0.016_75;
     let znl = 1.583_521_8e-4;
@@ -515,6 +538,14 @@ fn dpper(deep: &Deep, t: f64, init: bool, mut ep: f64, mut inclp: f64, mut nodep
             argpp = xls - mp - cosip * nodep;
         }
     }
+    function_result("astro::sgp4::dpper", || {
+        json!({
+            "input":{"minutes_after_tle_epoch":t,"frame":"TEME","init":init,"resonance":deep.irez,
+                "e":initial.0,"inclination_rad":initial.1,"node_rad":initial.2,"perigee_rad":initial.3,"anomaly_rad":initial.4},
+            "output":{"e":ep,"inclination_rad":inclp,"node_rad":nodep,"perigee_rad":argpp,"anomaly_rad":mp},
+            "error":!(0.0..1.0).contains(&ep) || ![inclp,nodep,argpp,mp].iter().all(|v|v.is_finite())
+        })
+    });
     (ep, inclp, nodep, argpp, mp)
 }
 
@@ -882,6 +913,24 @@ mod tests {
 
     fn tle(l1: &str, l2: &str) -> Tle {
         Tle::parse("deep", l1, l2).unwrap()
+    }
+
+    #[test]
+    fn intermediate_trace_flags_invalid_inputs_without_tle_text() {
+        let mut t = tle(
+            "1 04632U 70093B   04031.91070959 -.00000084  00000-0  10000-3 0  9955",
+            "2 04632  11.4628 273.1101 1450506 207.6000 143.9350  1.20231981 44145",
+        );
+        let rows = crate::test_trace::capture(|| {
+            t.epoch_year = i32::MAX;
+            assert!(tle_jd(&t).is_err());
+            assert!(gstime(f64::NAN).is_nan());
+            let _ = dscom(f64::NAN, 0.1, 0., 0., 0., 0., 0.01);
+        });
+        for id in ["astro::sgp4::tle_jd", "astro::sgp4::gstime", "astro::sgp4::dscom"] {
+            assert!(rows.iter().any(|v| v["function"] == id && v["error"] == true), "{id}");
+        }
+        assert!(!json!(rows).to_string().contains("04632U"));
     }
 
     #[test]

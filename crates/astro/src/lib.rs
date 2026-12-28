@@ -390,6 +390,15 @@ mod tests {
                 assert!(rows.iter().any(|v| v["function"] == name && v["error"] == error), "{name} error={error}");
             }
         }
+        for (name, field) in [
+            ("astro::sgp4::tle_jd", "jd_utc"),
+            ("astro::sgp4::gstime", "gst_rad"),
+            ("astro::sgp4::dscom", "solar_phase_rad"),
+            ("astro::sgp4::dpper", "node_rad"),
+        ] {
+            assert!(rows.iter().any(|r| r["function"] == name && r["error"] == false && r["output"][field].is_number()), "{name}");
+        }
+        assert!(rows.iter().any(|r| r["function"] == "astro::sgp4::dpper" && r["error"] == true));
         assert!(rows.iter().any(|r| r["function"] == "astro::Sgp4::info" && r["output"]["resonance_hours"] == 24));
         assert!(rows.iter().any(|r| r["function"] == "astro::Sgp4::state_km" && r["input"]["frame"] == "TEME" && r["output"]["km_s"].is_array()));
         let log = stkcraft_trace::json!(rows).to_string();

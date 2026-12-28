@@ -851,8 +851,22 @@ impl Engine {
                 Err(e) => Err(io(e)),
             };
             let target = resolve(path)?;
+            // A hard link can still reach a protected input after its bytes
+            // change and its recorded digest no longer identifies it.
+            #[cfg(any(unix, windows))]
+            let identity = |p: &Path| match file_id::get_file_id(p) {
+                Ok(id) => Ok(Some(id)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(io(e)),
+            };
+            #[cfg(any(unix, windows))]
+            let destination_id = identity(path)?;
             for source in files.oem.values().chain(files.eop.iter()).chain(files.gm.values().map(|(_, p)| p)).chain(files.cio.iter()) {
-                if source == path || resolve(source)? == target {
+                #[cfg(any(unix, windows))]
+                let alias = destination_id.is_some() && identity(source)? == destination_id;
+                #[cfg(not(any(unix, windows)))]
+                let alias = false;
+                if source == path || resolve(source)? == target || alias {
                     return Err(invalid_params("output would overwrite a host-selected project source"));
                 }
             }
