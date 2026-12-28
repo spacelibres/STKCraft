@@ -824,6 +824,12 @@ mod tests {
         assert_eq!(weather["certified"], false);
         assert_eq!(weather["autoDownload"], false);
         assert!(WORKFLOW_SKILL.contains("Stage::gfz_forcing"));
+        let opm = &routes["safety"]["covarianceCheck"]["opm"];
+        assert_eq!(opm["entriesIfPresent"], 21);
+        assert_eq!(opm["implicitZeros"], false);
+        assert_eq!(opm["frameConversion"], false);
+        assert_eq!(opm["automaticHandoff"], false);
+        assert!(WORKFLOW_SKILL.contains("Opm::covariance_frame"));
         let covariance_query = serde_json::json!({"name":"knowledge.search","arguments":{"query":routes["safety"]["covarianceCheck"]["formula"]}});
         let covariance = mcp_tools_call(Value::from(2), Some(&covariance_query), &mut engine, &mut session);
         let proof = &covariance["result"]["structuredContent"]["formula"]["evidence"];

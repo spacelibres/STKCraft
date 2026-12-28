@@ -2129,3 +2129,10 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 
 - 固定 [STKCraft-MathLib4 0.1.2](https://github.com/spacelibres/STKCraft-MathLib4/tree/5fb0b1ec9463e378f720fd3db3ac329f340e6336)。协方差计算和两处开普勒证书生成复用同一解码器。核验全部指数字段和两种符号，保留执行层未证明项。
 - `cargo test -p stkcraft-mathlib --test binary64 --test covariance` · `cargo xtask lean --export-bundle <file>` · SHA-256 `d2420011e8edc9500a4f885319c983ac9cf581a224d5736c492f34584323607b` · `cargo xtask mathlib --check-bundle <file> <sha256>`
+
+### P2dr · P1b / S1 OPM 字段完整性
+
+2026-12-28 · 0.1.116 总装分支
+
+- KVN 和 XML 共用同一个 Rust 校验组件，拒绝缺失和重复的协方差字段，保留显式参考系。空间安全服务继续独立。
+- `cargo test --locked -p stkcraft-formats --test opm_covariance` · `cargo test --locked -p stkcraft-mcp --lib read_only_module_discovery_matches_engine_and_skill` · `cargo xtask ci`

@@ -79,7 +79,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2dq",
+        "planRevision":"P2dr",
         "updated":"2026-12-28"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -204,7 +204,9 @@ pub fn catalog() -> Value {
             "wholeAlgorithmProof":false},
         "safety":{"binding":"externalService","referenceOnly":true,"referenceVersion":releases::SAFETY_REFERENCE_VERSION,
             "revision":releases::SAFETY_REVISION,"recipient":SAFETY_RECIPIENT,"exchange":["state","covariance"],"requiresAuthorization":true,
-            "covarianceCheck":{"formula":SAFETY_COVARIANCE_FORMULA,"encoding":"lower21","dimension":6,"regularization":false}},
+            "covarianceCheck":{"formula":SAFETY_COVARIANCE_FORMULA,"encoding":"lower21","dimension":6,"regularization":false,
+             "opm":{"standard":"CCSDS 502.0-B-3","encodings":["KVN","XML"],"frame":"Opm::covariance_frame",
+                "entriesIfPresent":21,"implicitZeros":false,"frameConversion":false,"automaticHandoff":false}}},
         "identity":{"binding":"privateService"}
     });
     for (domain, repo, digest) in releases::PUBLIC {

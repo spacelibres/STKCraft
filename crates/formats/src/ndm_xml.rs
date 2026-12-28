@@ -12,7 +12,7 @@
 //!
 //! Unknown-element policy: structural and leaf elements outside the documented NDM subset are
 //! rejected with their element path. COMMENT elements are ignored. Optional standard elements that
-//! are not part of the core model (MEAN_ELEMENT_THEORY, REF_FRAME_EPOCH, COV_REF_FRAME,
+//! are not part of the core model (MEAN_ELEMENT_THEORY, REF_FRAME_EPOCH,
 //! MESSAGE_ID, OBJECT1_ID/OBJECT2_ID) are accepted and ignored. TDM observation element names are
 //! a documented whitelist of measurement types; unknown names fail with the observation path.
 //! Writers emit a deterministic, indented document with fixed element order.
@@ -24,10 +24,7 @@ mod oem;
 pub use oem::{parse_oem_xml, write_oem_xml};
 
 use crate::FormatError;
-use crate::ccsds::{
-    AdmSegment, Aem, Apm, AttitudeState, Cdm, Covariance, MAX_VALUE, Omm, Opm, Prm, StateVector, covariance_key, covariance_lower_triangle,
-    covariance_name,
-};
+use crate::ccsds::{AdmSegment, Aem, Apm, AttitudeState, Cdm, ExtraField, MAX_VALUE, Omm, Opm, Prm, covariance_lower_triangle, covariance_name, opm};
 
 pub const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_XML_DEPTH: usize = 64;
@@ -481,71 +478,136 @@ fn version_value(root: &XmlElement, payload: &XmlElement, kind: &str) -> Result<
         .ok_or_else(|| FormatError::Xml { path: payload.path.clone(), message: format!("{kind} is missing the version attribute") })
 }
 
-fn covariance_matrix(element: &XmlElement) -> Result<Covariance, FormatError> {
-    let allowed: Vec<&str> = std::iter::once("COV_REF_FRAME")
-        .chain(std::iter::once("COMMENT"))
-        .chain((0..6).flat_map(|row| (0..=row).map(move |column| covariance_name(row, column))))
-        .collect();
-    check_container(element, &allowed)?;
-    let mut covariance = Covariance::zero();
-    for child in &element.children {
-        if child.name == "COMMENT" || child.name == "COV_REF_FRAME" {
-            continue;
+// OPM metadata has no repeated fields in this profile. Never select the
+// first of two conflicting epochs, frame declarations or covariance blocks.
+fn opm_container(element: &XmlElement, allowed: &[&str]) -> Result<(), FormatError> {
+    let result = (|| {
+        check_container(element, allowed)?;
+        let mut seen = std::collections::BTreeSet::new();
+        for item in &element.children {
+            if item.name != "COMMENT"
+                && !matches!(item.name.as_str(), "HEADER" | "BODY" | "SEGMENT" | "METADATA" | "DATA" | "STATEVECTOR" | "COVARIANCEMATRIX")
+                && (item.text.len() > crate::ccsds::MAX_TEXT || item.text.trim().chars().any(char::is_control) || !item.children.is_empty())
+            {
+                return Err(FormatError::Xml { path: item.path.clone(), message: "invalid OPM metadata field".into() });
+            }
+            if item.name != "COMMENT" && !seen.insert(item.name.as_str()) {
+                return Err(FormatError::Xml { path: item.path.clone(), message: "duplicate OPM element".into() });
+            }
         }
-        let (row, column) = covariance_key(&child.name)
-            .ok_or_else(|| FormatError::Xml { path: child.path.clone(), message: "unknown covariance element".to_string() })?;
-        covariance.matrix[row][column] = number_value(child)?;
-    }
-    for row in 0..6 {
-        for column in 0..row {
-            covariance.matrix[column][row] = covariance.matrix[row][column];
+        Ok(())
+    })();
+    stkcraft_trace::function_result("formats::ndm_xml::opm_container", || {
+        stkcraft_trace::json!({
+            "input":{"children":element.children.len(),"allowed":allowed.len()},
+            "output":{"valid":result.is_ok()},"error_class":result.as_ref().err().map(FormatError::class)
+        })
+    });
+    result
+}
+
+fn opm_fields(element: &XmlElement, numbers: &mut opm::Numbers, covariance: bool) -> Result<(), FormatError> {
+    let result = (|| {
+        if !element.text.trim().is_empty() {
+            return Err(FormatError::Xml { path: element.path.clone(), message: "unexpected OPM text".into() });
         }
-    }
-    Ok(covariance)
+        let label = if covariance { "COV_REF_FRAME" } else { "EPOCH" };
+        let mut seen_label = false;
+        for item in &element.children {
+            if item.name == "COMMENT" {
+                continue;
+            }
+            let error = |msg: &str| FormatError::Xml { path: item.path.clone(), message: msg.into() };
+            // A multiline label could become a second KVN assignment on export.
+            // A nested element would let a partial number survive as plain text.
+            if !item.children.is_empty() || item.text.len() > crate::ccsds::MAX_TEXT || item.text.trim().chars().any(char::is_control) {
+                return Err(error("invalid OPM scalar content"));
+            }
+            if item.name == label {
+                if !item.attributes.is_empty() {
+                    return Err(error("unexpected OPM label attribute"));
+                }
+                if seen_label {
+                    return Err(error("duplicate OPM label"));
+                }
+                seen_label = true;
+                continue;
+            }
+            let name = opm::canonical(&item.name);
+            if opm::COMPONENTS.contains(&name) == covariance || item.attributes.keys().any(|key| key != "UNITS") {
+                return Err(error("unexpected OPM field or attribute"));
+            }
+            if !numbers.record(name, &leaf_text(item)?, item.attribute("UNITS")).map_err(error)? {
+                return Err(error("unknown OPM component"));
+            }
+        }
+        Ok(())
+    })();
+    stkcraft_trace::function_result("formats::ndm_xml::opm_fields", || {
+        stkcraft_trace::json!({
+            "input":{"children":element.children.len(),"covariance":covariance},
+            "output":{"valid":result.is_ok()},"error_class":result.as_ref().err().map(FormatError::class)
+        })
+    });
+    result
 }
 
 pub fn parse_opm_xml(text: &str) -> Result<Opm, FormatError> {
-    let root = parse_document(text)?;
-    let (payload, kind) = root_payload(&root)?;
-    if kind != "OPM" {
-        return Err(FormatError::Xml { path: payload.path.clone(), message: "expected an OPM payload".to_string() });
-    }
-    let version = version_value(&root, payload, kind)?;
-    check_container(payload, &["HEADER", "BODY"])?;
-    let header = required_child(payload, "HEADER")?;
-    check_container(header, &["CREATION_DATE", "ORIGINATOR"])?;
-    let creation_date = required_text(header, "CREATION_DATE")?;
-    let originator = required_text(header, "ORIGINATOR")?;
-    let body = required_child(payload, "BODY")?;
-    check_container(body, &["SEGMENT"])?;
-    let segment = required_child(body, "SEGMENT")?;
-    check_container(segment, &["METADATA", "DATA"])?;
-    let metadata = required_child(segment, "METADATA")?;
-    check_container(metadata, &["OBJECT_NAME", "OBJECT_ID", "CENTER_NAME", "REF_FRAME", "TIME_SYSTEM", "EPOCH", "REF_FRAME_EPOCH"])?;
-    let object_name = required_text(metadata, "OBJECT_NAME")?;
-    let object_id = optional_text(metadata, "OBJECT_ID")?;
-    let center_name = required_text(metadata, "CENTER_NAME")?;
-    let ref_frame = required_text(metadata, "REF_FRAME")?;
-    let time_system = required_text(metadata, "TIME_SYSTEM")?;
-    let data = required_child(segment, "DATA")?;
-    check_container(data, &["STATEVECTOR", "COVARIANCEMATRIX"])?;
-    let state_vector = required_child(data, "STATEVECTOR")?;
-    check_container(state_vector, &["EPOCH", "X", "Y", "Z", "VX", "VY", "VZ"])?;
-    let epoch = match optional_text(state_vector, "EPOCH")? {
-        Some(epoch) => epoch,
-        None => optional_text(metadata, "EPOCH")?
-            .ok_or_else(|| FormatError::Xml { path: format!("{}/EPOCH", state_vector.path), message: "missing EPOCH".to_string() })?,
-    };
-    let state = StateVector {
-        epoch,
-        position: [required_number(state_vector, "X")?, required_number(state_vector, "Y")?, required_number(state_vector, "Z")?],
-        velocity: [required_number(state_vector, "VX")?, required_number(state_vector, "VY")?, required_number(state_vector, "VZ")?],
-    };
-    let covariance = match child(data, "COVARIANCEMATRIX") {
-        Some(element) => Some(covariance_matrix(element)?),
-        None => None,
-    };
-    Ok(Opm { version, creation_date, originator, object_name, object_id, center_name, ref_frame, time_system, state, covariance, extra: Vec::new() })
+    let result: Result<Opm, FormatError> = (|| {
+        let root = parse_document(text)?;
+        let (payload, kind) = root_payload(&root)?;
+        if kind != "OPM" {
+            return Err(FormatError::Xml { path: payload.path.clone(), message: "expected an OPM payload".to_string() });
+        }
+        let version = version_value(&root, payload, kind)?;
+        opm_container(payload, &["HEADER", "BODY"])?;
+        let header = required_child(payload, "HEADER")?;
+        opm_container(header, &["CREATION_DATE", "ORIGINATOR"])?;
+        let creation_date = required_text(header, "CREATION_DATE")?;
+        let originator = required_text(header, "ORIGINATOR")?;
+        let body = required_child(payload, "BODY")?;
+        opm_container(body, &["SEGMENT"])?;
+        let segment = required_child(body, "SEGMENT")?;
+        opm_container(segment, &["METADATA", "DATA"])?;
+        let metadata = required_child(segment, "METADATA")?;
+        opm_container(metadata, &["OBJECT_NAME", "OBJECT_ID", "CENTER_NAME", "REF_FRAME", "TIME_SYSTEM", "EPOCH", "REF_FRAME_EPOCH"])?;
+        let object_name = required_text(metadata, "OBJECT_NAME")?;
+        let object_id = optional_text(metadata, "OBJECT_ID")?;
+        let center_name = required_text(metadata, "CENTER_NAME")?;
+        let ref_frame = required_text(metadata, "REF_FRAME")?;
+        let time_system = required_text(metadata, "TIME_SYSTEM")?;
+        let data = required_child(segment, "DATA")?;
+        opm_container(data, &["STATEVECTOR", "COVARIANCEMATRIX"])?;
+        let state_vector = required_child(data, "STATEVECTOR")?;
+        let mut numbers = opm::Numbers::default();
+        opm_fields(state_vector, &mut numbers, false)?;
+        let epoch = match (optional_text(state_vector, "EPOCH")?, optional_text(metadata, "EPOCH")?) {
+            (Some(v), None) | (None, Some(v)) => v,
+            _ => return Err(FormatError::Xml { path: format!("{}/EPOCH", state_vector.path), message: "expected exactly one epoch".into() }),
+        };
+        let state = numbers
+            .state(epoch)
+            .map_err(|key| FormatError::Xml { path: format!("{}/{key}", state_vector.path), message: "missing state component".into() })?;
+        let block = child(data, "COVARIANCEMATRIX");
+        let mut extra = Vec::new();
+        if let Some(element) = block {
+            opm_fields(element, &mut numbers, true)?;
+            if let Some(value) = optional_text(element, "COV_REF_FRAME")? {
+                extra.push(ExtraField { key: "COV_REF_FRAME".into(), value });
+            }
+        }
+        let covariance = numbers
+            .covariance(block.is_some())
+            .map_err(|message| FormatError::Xml { path: format!("{}/COVARIANCEMATRIX", data.path), message: message.into() })?;
+        Ok(Opm { version, creation_date, originator, object_name, object_id, center_name, ref_frame, time_system, state, covariance, extra })
+    })();
+    stkcraft_trace::function_result("formats::ndm_xml::parse_opm_xml", || {
+        stkcraft_trace::json!({
+            "input":{"bytes":text.len(),"source":"CCSDS ODM OPM","units":["km","km/s"]},
+            "output":{"covariance":result.as_ref().ok().map(|opm| opm.covariance.is_some())},"error_class":result.as_ref().err().map(FormatError::class)
+        })
+    });
+    result
 }
 
 pub fn parse_omm_xml(text: &str) -> Result<Omm, FormatError> {
@@ -1326,18 +1388,6 @@ fn push_number(out: &mut String, indent: &str, name: &str, value: f64) {
 /// Write an OPM in NDM/XML. Traced as `formats::ndm_xml::write_opm_xml`: whether a covariance is
 /// written and the output bytes; never text or names.
 pub fn write_opm_xml(opm: &Opm) -> String {
-    let out = write_opm_xml_untraced(opm);
-    stkcraft_trace::function_result("formats::ndm_xml::write_opm_xml", || {
-        stkcraft_trace::json!({
-            "input": {"covariance": opm.covariance.is_some()},
-            "output": {"bytes": out.len()},
-            "error_class": Option::<&str>::None,
-        })
-    });
-    out
-}
-
-fn write_opm_xml_untraced(opm: &Opm) -> String {
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm>\n");
     out.push_str("  <opm version=\"");
@@ -1356,21 +1406,28 @@ fn write_opm_xml_untraced(opm: &Opm) -> String {
     push_leaf(&mut out, "          ", "TIME_SYSTEM", &opm.time_system);
     out.push_str("        </metadata>\n        <data>\n          <stateVector>\n");
     push_leaf(&mut out, "            ", "EPOCH", &opm.state.epoch);
-    push_number(&mut out, "            ", "X", opm.state.position[0]);
-    push_number(&mut out, "            ", "Y", opm.state.position[1]);
-    push_number(&mut out, "            ", "Z", opm.state.position[2]);
-    push_number(&mut out, "            ", "VX", opm.state.velocity[0]);
-    push_number(&mut out, "            ", "VY", opm.state.velocity[1]);
-    push_number(&mut out, "            ", "VZ", opm.state.velocity[2]);
+    for (key, value) in opm::COMPONENTS.into_iter().zip(opm.state.position.into_iter().chain(opm.state.velocity)) {
+        push_number(&mut out, "            ", key, value);
+    }
     out.push_str("          </stateVector>\n");
     if let Some(covariance) = &opm.covariance {
         out.push_str("          <covarianceMatrix>\n");
+        for frame in opm.extra.iter().filter(|field| field.key == "COV_REF_FRAME") {
+            push_leaf(&mut out, "            ", "COV_REF_FRAME", &frame.value);
+        }
         for (row, column, value) in covariance_lower_triangle(&covariance.matrix) {
             push_number(&mut out, "            ", covariance_name(row, column), value);
         }
         out.push_str("          </covarianceMatrix>\n");
     }
     out.push_str("        </data>\n      </segment>\n    </body>\n  </opm>\n</ndm>\n");
+    stkcraft_trace::function_result("formats::ndm_xml::write_opm_xml", || {
+        stkcraft_trace::json!({
+            "input": {"covariance": opm.covariance.is_some()},
+            "output": {"bytes": out.len()},
+            "error_class": Option::<&str>::None,
+        })
+    });
     out
 }
 
@@ -1411,13 +1468,30 @@ pub fn write_omm_xml(omm: &Omm) -> String {
 mod tests {
     use super::*;
 
-    const OPM: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm xmlns:xsi=\"urn:test\" xsi:schemaLocation=\"test\">\n  <opm id=\"OPM-ID\" version=\"2.0\">\n    <header>\n      <CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE>\n      <ORIGINATOR>TEST &amp; CO</ORIGINATOR>\n    </header>\n    <body>\n      <segment>\n        <metadata>\n          <OBJECT_NAME>SAT&#45;A</OBJECT_NAME>\n          <OBJECT_ID>2026-001A</OBJECT_ID>\n          <CENTER_NAME>EARTH</CENTER_NAME>\n          <REF_FRAME>ICRF</REF_FRAME>\n          <TIME_SYSTEM>UTC</TIME_SYSTEM>\n        </metadata>\n        <data>\n          <stateVector>\n            <EPOCH>2026-01-01T00:00:00Z</EPOCH>\n            <X>7000.0</X><Y>10.0</Y><Z>20.0</Z>\n            <VX>0.1</VX><VY>7.5</VY><VZ>0.2</VZ>\n          </stateVector>\n          <covarianceMatrix>\n            <CX_X>1.0</CX_X>\n            <CY_X>0.1</CY_X>\n            <CY_Y>2.0</CY_Y>\n          </covarianceMatrix>\n        </data>\n      </segment>\n    </body>\n  </opm>\n</ndm>\n";
+    const OPM: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ndm xmlns:xsi=\"urn:test\" xsi:schemaLocation=\"test\">\n  <opm id=\"OPM-ID\" version=\"2.0\">\n    <header>\n      <CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE>\n      <ORIGINATOR>TEST &amp; CO</ORIGINATOR>\n    </header>\n    <body>\n      <segment>\n        <metadata>\n          <OBJECT_NAME>SAT&#45;A</OBJECT_NAME>\n          <OBJECT_ID>2026-001A</OBJECT_ID>\n          <CENTER_NAME>EARTH</CENTER_NAME>\n          <REF_FRAME>ICRF</REF_FRAME>\n          <TIME_SYSTEM>UTC</TIME_SYSTEM>\n        </metadata>\n        <data>\n          <stateVector>\n            <EPOCH>2026-01-01T00:00:00Z</EPOCH>\n            <X>7000.0</X><Y>10.0</Y><Z>20.0</Z>\n            <VX>0.1</VX><VY>7.5</VY><VZ>0.2</VZ>\n          </stateVector>\n          <covarianceMatrix>\n          </covarianceMatrix>\n        </data>\n      </segment>\n    </body>\n  </opm>\n</ndm>\n";
+
+    fn complete_opm() -> String {
+        let lines: String = COVARIANCE_NAMES
+            .iter()
+            .enumerate()
+            .map(|(i, key)| {
+                let n = match i {
+                    0 => 1.0,
+                    1 => 0.1,
+                    2 => 2.0,
+                    _ => 0.0,
+                };
+                format!("            <{key}>{n}</{key}>\n")
+            })
+            .collect();
+        OPM.replace("          </covarianceMatrix>", &format!("{lines}          </covarianceMatrix>"))
+    }
 
     const OMM: &str = "<?xml version=\"1.0\"?>\n<ndm>\n  <omm version=\"2.0\">\n    <header><CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE><ORIGINATOR>TEST</ORIGINATOR></header>\n    <body><segment>\n      <metadata>\n        <OBJECT_NAME>SAT-A</OBJECT_NAME>\n        <OBJECT_ID>2026-001A</OBJECT_ID>\n        <CENTER_NAME>EARTH</CENTER_NAME>\n        <REF_FRAME>TEME</REF_FRAME>\n        <TIME_SYSTEM>UTC</TIME_SYSTEM>\n        <MEAN_ELEMENT_THEORY>SGP4</MEAN_ELEMENT_THEORY>\n      </metadata>\n      <data><meanElements>\n        <EPOCH>2026-01-01T00:00:00Z</EPOCH>\n        <SEMI_MAJOR_AXIS>7000.0</SEMI_MAJOR_AXIS>\n        <ECCENTRICITY>0.001</ECCENTRICITY>\n        <INCLINATION>51.6</INCLINATION>\n        <RA_OF_ASC_NODE>100.0</RA_OF_ASC_NODE>\n        <ARG_OF_PERICENTER>90.0</ARG_OF_PERICENTER>\n        <MEAN_ANOMALY>270.0</MEAN_ANOMALY>\n        <GM>398600.4418</GM>\n        <MEAN_MOTION>15.5</MEAN_MOTION>\n      </meanElements></data>\n    </segment></body>\n  </omm>\n</ndm>\n";
 
     #[test]
     fn opm_xml_round_trip_and_determinism() {
-        let opm = parse_opm_xml(OPM).unwrap();
+        let opm = parse_opm_xml(&complete_opm()).unwrap();
         assert_eq!(opm.version, "2.0");
         assert_eq!(opm.originator, "TEST & CO");
         assert_eq!(opm.object_name, "SAT-A");
@@ -1434,8 +1508,27 @@ mod tests {
     }
 
     const COVARIANCE_NAMES: [&str; 21] = [
-        "CX_X", "CY_X", "CY_Y", "CZ_X", "CZ_Y", "CZ_Z", "CVX_X", "CVX_Y", "CVX_Z", "CVX_VX", "CVY_X", "CVY_Y", "CVY_Z", "CVY_VX", "CVY_VY", "CVZ_X",
-        "CVZ_Y", "CVZ_Z", "CVZ_VX", "CVZ_VY", "CVZ_VZ",
+        "CX_X",
+        "CY_X",
+        "CY_Y",
+        "CZ_X",
+        "CZ_Y",
+        "CZ_Z",
+        "CX_DOT_X",
+        "CX_DOT_Y",
+        "CX_DOT_Z",
+        "CX_DOT_X_DOT",
+        "CY_DOT_X",
+        "CY_DOT_Y",
+        "CY_DOT_Z",
+        "CY_DOT_X_DOT",
+        "CY_DOT_Y_DOT",
+        "CZ_DOT_X",
+        "CZ_DOT_Y",
+        "CZ_DOT_Z",
+        "CZ_DOT_X_DOT",
+        "CZ_DOT_Y_DOT",
+        "CZ_DOT_Z_DOT",
     ];
 
     /// A full covariance (the n-th key holding n + 0.5) is written back as XML in key order and
@@ -1444,7 +1537,7 @@ mod tests {
     fn opm_xml_writes_the_full_covariance_lower_triangle_in_order() {
         let lines: String =
             COVARIANCE_NAMES.iter().enumerate().map(|(index, name)| format!("            <{name}>{}.5</{name}>\n", index + 1)).collect();
-        let text = OPM.replace("            <CX_X>1.0</CX_X>\n            <CY_X>0.1</CY_X>\n            <CY_Y>2.0</CY_Y>\n", &lines);
+        let text = OPM.replace("          </covarianceMatrix>", &format!("{lines}          </covarianceMatrix>"));
         let opm = parse_opm_xml(&text).unwrap();
         let covariance = opm.covariance.as_ref().unwrap();
         assert_eq!(covariance.get(5, 5), 21.5);
@@ -1457,7 +1550,7 @@ mod tests {
             .filter(|tag| COVARIANCE_NAMES.contains(tag))
             .collect();
         assert_eq!(order, COVARIANCE_NAMES);
-        assert!(written.contains("<CVZ_VZ>21.5</CVZ_VZ>"), "{written}");
+        assert!(written.contains("<CZ_DOT_Z_DOT>21.5</CZ_DOT_Z_DOT>"), "{written}");
         assert_eq!(parse_opm_xml(&written).unwrap(), opm);
     }
 
@@ -1475,7 +1568,7 @@ mod tests {
 
     #[test]
     fn opm_xml_write_trace_records_counts_but_never_text() {
-        let opm = parse_opm_xml(OPM).unwrap();
+        let opm = parse_opm_xml(&complete_opm()).unwrap();
         let sink = std::sync::Arc::new(Capture::default());
         let guard = stkcraft_trace::install(sink.clone());
         let text = write_opm_xml(&opm);
@@ -1504,13 +1597,13 @@ mod tests {
 
     #[test]
     fn unknown_elements_and_values_report_paths() {
-        let unknown = OPM.replace("<OBJECT_NAME>SAT&#45;A</OBJECT_NAME>", "<OBJECT_NAME>SAT-A</OBJECT_NAME><BOGUS>1</BOGUS>");
+        let unknown = complete_opm().replace("<OBJECT_NAME>SAT&#45;A</OBJECT_NAME>", "<OBJECT_NAME>SAT-A</OBJECT_NAME><BOGUS>1</BOGUS>");
         assert!(matches!(parse_opm_xml(&unknown), Err(FormatError::Xml { path, .. }) if path.ends_with("/METADATA/BOGUS")));
-        let bad_number = OPM.replace("<X>7000.0</X>", "<X>NaN</X>");
+        let bad_number = complete_opm().replace("<X>7000.0</X>", "<X>NaN</X>");
         assert!(
             matches!(parse_opm_xml(&bad_number), Err(FormatError::Xml { path, .. }) if path.ends_with("/STATVECTOR/X") || path.ends_with("/STATEVECTOR/X"))
         );
-        let missing = OPM.replace("<header>", "<header><BOGUS>1</BOGUS>");
+        let missing = complete_opm().replace("<header>", "<header><BOGUS>1</BOGUS>");
         assert!(matches!(parse_opm_xml(&missing), Err(FormatError::Xml { path, .. }) if path.ends_with("/HEADER/BOGUS")));
         let unknown_entity = OPM.replace("TEST &amp; CO", "TEST &custom; CO");
         assert!(matches!(parse_opm_xml(&unknown_entity), Err(FormatError::Xml { path, .. }) if path.ends_with("/ORIGINATOR")));
@@ -1522,9 +1615,9 @@ mod tests {
 
     #[test]
     fn missing_required_elements_report_paths() {
-        let missing = OPM.replace("<CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE>", "");
+        let missing = complete_opm().replace("<CREATION_DATE>2026-01-01T00:00:00Z</CREATION_DATE>", "");
         assert!(matches!(parse_opm_xml(&missing), Err(FormatError::Xml { path, .. }) if path.ends_with("/HEADER/CREATION_DATE")));
-        let missing_state = OPM.replace("<X>7000.0</X>", "");
+        let missing_state = complete_opm().replace("<X>7000.0</X>", "");
         assert!(matches!(parse_opm_xml(&missing_state), Err(FormatError::Xml { path, .. }) if path.ends_with("/STATEVECTOR/X")));
         let missing_gm = OMM.replace("<GM>398600.4418</GM>", "");
         assert!(matches!(parse_omm_xml(&missing_gm), Err(FormatError::Xml { path, .. }) if path.contains("GM")));

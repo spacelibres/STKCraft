@@ -1338,7 +1338,9 @@ fn knowledge_status_reports_bindings_without_claiming_authorization_or_liveness(
              "changelog":format!("https://github.com/spacelibres/spacesafety/blob/{}/CHANGELOG.md",crate::modules::releases::SAFETY_REVISION),
              "changelogSha256":safety_digest,
              "revision":crate::modules::releases::SAFETY_REVISION,"referenceOnly":true,"referenceVersion":crate::modules::releases::SAFETY_REFERENCE_VERSION,
-             "covarianceCheck":{"formula":"stats.covariance.psd","encoding":"lower21","dimension":6,"regularization":false}})
+             "covarianceCheck":{"formula":"stats.covariance.psd","encoding":"lower21","dimension":6,"regularization":false,
+             "opm":{"standard":"CCSDS 502.0-B-3","encodings":["KVN","XML"],"frame":"Opm::covariance_frame",
+                "entriesIfPresent":21,"implicitZeros":false,"frameConversion":false,"automaticHandoff":false}}})
     );
     assert_eq!(modules["identity"], json!({"binding":"privateService"}));
     assert!(modules.as_object().unwrap().values().all(|m| m.get("available").is_none()));

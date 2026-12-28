@@ -2,7 +2,7 @@
 
 One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
 
-Updated 2026-12-28 · P2dq
+Updated 2026-12-28 · P2dr
 
 This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
 
@@ -72,6 +72,12 @@ The engine and clients that support `knowledge.status` can read the same ID from
 - Record the version, reason, affected models, compatibility, rollback and observed results in the owning repository. Update host pins, both changelogs and the acceptance item by PR. Retain the original inputs, tool versions and reference values. Replay the same project before and after an upgrade, separating numerical effects from interface changes. For rollback restore the lockfiles, component revisions and original data together, then verify before regenerating results.
 - Require provenance, version, units, frame, time scale and validity for applicable parameters. Leave undocumented quantities missing or unverified. Keep synthetic test values out of confirmed models. Record same-scenario black-box differences for each STK comparison. Check formulas, scoped proofs, Rust, MCP and Skill separately. Exclude unmeasured cases from parity claims.
 - F2 has one owner for the eight proof inputs. Only `xtask` uses the pinned Git package. Run `cargo fetch --locked` to populate the cache for offline checks. Read-only MCP reports the version, revision and `bundleSha256` in `knowledge.status.modules.formal`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2dr · OPM covariance exchange
+
+The KVN and XML adapters share `stkcraft_formats::ccsds` numeric validation. [CCSDS 502.0-B-3 §3.2.4](https://ccsds.org/Pubs/502x0b3e1.pdf) governs the state and ordered lower triangle. [505.0-B-3](https://ccsds.org/Pubs/505x0b3e2.pdf) describes XML exchange. A missing block remains absent. An explicit block requires exactly 21 values including measured zeros. Check `Opm::covariance_frame()` before using the matrix. An explicit `COV_REF_FRAME` is retained in `extra`, otherwise the state frame applies. The labels are kept as supplied. This does not rotate a covariance.
+
+Writers emit X_DOT, Y_DOT, Z_DOT and the corresponding covariance names. The readers recognize the former VX, VY and VZ forms and reject duplicate aliases. Supported units use km and s with products determined by the row and column. Mismatches and underflow to zero fail. An old zero-filled export cannot prove the original field presence. Use the original source. This subset does not validate full XML schemas or authorize disclosure. Match the object, state, frame and epoch separately and keep the S1 review.
 
 ### P2dq · Shared binary64 decoding
 
@@ -279,7 +285,7 @@ H4 requires H3's independent Cargo replay. Each prerequisite must precede its co
 | G2 | geometry | G1, T2 | Migrate equivalent `ephem/spice.rs` evaluations and frame transforms. Retain file verification, block reads and axes guards. Compare per-type position and velocity | Integrated four SPK types, WGS84, owner-fixed sites and attitude. See P2ce for windows, P2ci for sites and P2co for orientation. P2cz covers binary PCK type 2 |
 | E1 | environment | H2, T1 | Authorized service discovery, validate tools, coefficients, axes, time and model domains. Reject missing inputs | Local atmosphere, two coefficient sets and four maps verified. P2cv checked per-call review. See I1 for online authorization |
 | E2 | environment | E1, G2 | Supply model-specific density samples to `astro/propagator.rs`. Check drag units, relative velocity, missing inputs and replay. Keep the legacy exponential approximation distinct from NRLMSISE | P2cf checked the atmosphere interface. P2cw checked per-stage review and offline replay across local sessions. P2dl checked GFZ observed drivers |
-| S1 | safety | H1 | Independent service boundary. Reuse mission states and the CCSDS covariance field order. Reject incomplete, mismatched and unauthorized pairs | Local contract tested |
+| S1 | safety | H1 | Independent service boundary. Reuse mission states and the CCSDS covariance field order. Reject incomplete, mismatched and unauthorized pairs | Local contract tested. P2dr checks OPM completeness in both encodings |
 | F2 | formal | F1 | Import pinned independent evidence by formula ID, source hash and axioms, then remove duplicated local theorems | P2dg consumes the pinned 0.1.0 package. Duplicate proof inputs removed. P2dp extends the covariance claim in 0.1.1. P2dq verifies finite field scaling in 0.1.2 |
 | I1 | identity | H2 | Official login and project grants on both hosts. Test denial, revocation, isolation and minimal responses privately | P2dc verified local denial, revocation and empty responses to single-project checks. Live verification pending |
 | I2 | identity | I1 | Shared listing, open, save, revision precondition, conflicts and cross-host recovery with account isolation | Local isolation, conflicts and reopening tested. P2cn unified revision syntax. P2dc verified downloads across hosts and successive revision changes. Live verification pending |

@@ -2129,3 +2129,10 @@ The project format is unchanged. Recompute historical deep-space states and depe
 
 - Pin [STKCraft-MathLib4 0.1.2](https://github.com/spacelibres/STKCraft-MathLib4/tree/5fb0b1ec9463e378f720fd3db3ac329f340e6336). Use one decoder for covariance and both Kepler certificate paths. Check all exponent fields and both signs. Keep execution obligations visible.
 - `cargo test -p stkcraft-mathlib --test binary64 --test covariance` · `cargo xtask lean --export-bundle <file>` · SHA-256 `d2420011e8edc9500a4f885319c983ac9cf581a224d5736c492f34584323607b` · `cargo xtask mathlib --check-bundle <file> <sha256>`
+
+### P2dr · P1b / S1 OPM field integrity
+
+2026-12-28 · 0.1.116 assembly branch
+
+- Validate KVN and XML through one Rust component. Reject incomplete and duplicate covariance fields and retain the explicit frame. Keep the safety service independent.
+- `cargo test --locked -p stkcraft-formats --test opm_covariance` · `cargo test --locked -p stkcraft-mcp --lib read_only_module_discovery_matches_engine_and_skill` · `cargo xtask ci`

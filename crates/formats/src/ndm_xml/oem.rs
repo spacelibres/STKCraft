@@ -1,7 +1,7 @@
 //! Unqualified OEM XML. CCSDS 502.0-B-2/B-3 §5, 505.0-B-3 §3 and the SANA
 //! NDM/XML 4.0.0 common and OEM schemas determine order, cardinality and units.
 
-use super::{MAX_XML_BYTES, XmlElement, XmlParser, child, number_value, optional_text, push_leaf, required_child, required_text};
+use super::{MAX_XML_BYTES, XmlElement, XmlParser, child, optional_text, push_leaf, required_child, required_text};
 use crate::FormatError;
 use crate::ccsds::{ExtraField, MAX_OEM_SEGMENTS, MAX_STATE_VECTORS, MAX_TEXT, Oem, OemSegment, StateVector};
 use crate::timecode::{TimeCodeError, TimeSystem, parse_ascii_time};
@@ -197,13 +197,8 @@ fn read_segment(node: &XmlElement) -> Result<(OemSegment, Epoch, Epoch), FormatE
             last = Some(at);
             let number = |key| {
                 let element = required_child(vector, key)?;
-                let value = number_value(element)?;
-                // Parsing a nonzero value below the f64 subnormal range can silently yield zero.
-                let mantissa = element.text.split_once(['e', 'E']).map_or(element.text.as_str(), |(m, _)| m);
-                if value == 0.0 && mantissa.bytes().any(|digit| matches!(digit, b'1'..=b'9')) {
-                    return Err(FormatError::Xml { path: element.path.clone(), message: "component underflow".into() });
-                }
-                Ok(value)
+                crate::ccsds::orbital_number(element.text.trim())
+                    .map_err(|message| FormatError::Xml { path: element.path.clone(), message: message.into() })
             };
             states.push(StateVector {
                 epoch: label,
