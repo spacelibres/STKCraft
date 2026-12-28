@@ -2172,3 +2172,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Bind `stats.covariance.psd` to the 21 input words in [MathLib4 0.1.4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e881b8924aec3cc1c742e98c86d4b066aaf4c665). Check all exponent fields, nonfinite rejection, signed zeros, singular blocks and both sides of the exact minor boundary. Keep the public Rust API and data format.
 2. For `sensor.fov.conic`, review the real half-chord angle separately from the binary64 cross-product and atan2 implementation. Keep the published GeoCalc dependency. Rebuild all 48 bindings, compare the provider export byte for byte and check the MCP and Skill disclosures.
 3. Compare the Rust and Lean decisions on 4,762 synthetic inputs. Encode each verdict (0 invalid, 1 non-PSD, 2 PSD) as one byte followed by the 21 little-endian u64 words in the order of `packed_words_distinguish_invalid_negative_and_semidefinite`. SHA-256 is `c875a1268b174dfb2790bf2a9380de5dd2d638a346dc7f3964f9373159e0305e`. These cases exercise execution without certifying statistical quality.
+
+### P2dx · T2 / H4 Gregorian day numbering and UTC display
+
+1. Route Gregorian day numbers through STKCraft-time. Compare the forward and reverse mappings with Chrono over 146,097 dates starting in year 1 and check both supported extremes. Reject invalid TLE ordinals at import and after edits.
+2. Test the UTC display without parsing text as binary64. An independent Rust caller compared 0.1.119 and 0.1.120 for each integer nanosecond in [0, 172800) from 2000-01-01 00:00:00 UTC. Each format changed at 28,187 inputs. All new outputs satisfied the half-step bound and even ties. This sample covers two adjacent ticks only.
+3. Audit `Stkcraft.module_julian` and the formula bindings, verify IERS data, propagation and event replay, and check MCP against the Skill. Require a new review for any calendar or leap policy change. STK equivalence remains unmeasured.

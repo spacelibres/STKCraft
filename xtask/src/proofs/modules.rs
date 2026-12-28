@@ -1,5 +1,5 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 12] = [
+pub(super) const AUDITS: [(&str, &str); 13] = [
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
     ("Stkcraft.module_dut1", DUT1),
@@ -12,7 +12,31 @@ pub(super) const AUDITS: [(&str, &str); 12] = [
     ("Stkcraft.module_lunisolar", LUNISOLAR),
     ("Stkcraft.module_gfz", GFZ),
     ("Stkcraft.module_probes", PROBES),
+    (stkcraft_modules::time::julian::THEOREM, JULIAN),
 ];
+
+const JULIAN: &str = r"
+namespace Stkcraft
+
+-- One unit of the nine-digit display is 86,400 ns.
+def dayTicks (ns : ℤ) : ℤ :=
+  let q := ns / 86400
+  let r := ns % 86400
+  if 43200 < r ∨ (r = 43200 ∧ q % 2 = 1) then q + 1 else q
+
+theorem module_julian (jdn ns : ℤ) (h : 0 ≤ ns ∧ ns < 86400000000000) :
+    let t := dayTicks ns
+    let jd := jdn * 1000000000 - 500000000 + t
+    let mjd := (jdn - 2400001) * 1000000000 + t
+    (0 ≤ t ∧ t ≤ 1000000000) ∧
+    -43200 ≤ ns - t * 86400 ∧ ns - t * 86400 ≤ 43200 ∧
+    (ns % 86400 = 43200 → t % 2 = 0) ∧
+    jd - mjd = 2400000500000000 ∧
+    (t = 1000000000 ↔ 86399999956800 ≤ ns) := by
+  dsimp [dayTicks]
+  split <;> omega
+end Stkcraft
+";
 
 // True means coincident. Count a repeated filter for every directed ray.
 // This does not prove which physical rays the search actually observed.

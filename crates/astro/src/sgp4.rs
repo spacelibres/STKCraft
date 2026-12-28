@@ -129,6 +129,11 @@ impl Sgp4 {
                 return Err(AstroError::Propagation("invalid mean motion"));
             }
             let is_deep = period_min >= SGP4_DEEP_SPACE_PERIOD_MIN;
+            // Public elements may have changed since parsing. Deep::new validates
+            // the same ordinal in tle_jd, which the near-Earth branch never calls.
+            if !is_deep && stkcraft_time::julian::ordinal(tle.epoch_year, tle.epoch_day).is_none() {
+                return Err(AstroError::InvalidTle("epoch day out of range"));
+            }
             let ao = (xke / no_unkozai).powf(X2O3);
             let sinio = inclo.sin();
             let po = ao * omeosq;

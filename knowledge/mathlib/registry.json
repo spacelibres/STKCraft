@@ -3404,7 +3404,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.julian.calendar",
-        "inputsSha256": "15294354d733f47f5c21f6a08d13854bbbbb4d4313061f35d92806135a7e9109",
+        "inputsSha256": "fcdf9d8d105b4adc2594d628d16025836ec4e8ed533d1ea6b5b3b4e966f131b3",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Gregorian ordinal mapping in Chrono, represented range and floating-point division of the calendar day.",
@@ -3471,7 +3471,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.julian.date",
-        "inputsSha256": "06a699a5306e150e7cede8014e451bbefb208f4788dd706139d9128d283865f1",
+        "inputsSha256": "99762cbc32d6faa365b61eab3939516371731df9d09f303a164ec50e253a2af0",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Chrono date validation, ordinal conversion, time scale selection and floating-point rounding near midnight.",
@@ -3528,7 +3528,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.julian.mjd",
-        "inputsSha256": "028b59e5ab0120c4a0390e39efbde6ca857caf63501fece43fd3528510d05d86",
+        "inputsSha256": "af71db813a3838c4a35afd75f4eee45e19bafe29a51201a70f9833732f070321",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Gregorian calendar conversion, leap years, time scale choice and floating-point precision.",
@@ -3590,7 +3590,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.leap.taiMinusUtc",
-        "inputsSha256": "75ff5b2fae11f9399fe49a7e8bba03a8b62627b924c75ca2f49e52d09b086d75",
+        "inputsSha256": "5bfb010133b5bf33449edd23d41f19959ef4a0c86b9c8c75a2d943c17aab6630",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Table provenance, boundary parser, actual lookup implementation and post-table policy.",
@@ -3652,7 +3652,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.scale.tai",
-        "inputsSha256": "d5b7ef0436caabd1d6064b1000dcc168bc6c090401ba0b64d938c91f284e2842",
+        "inputsSha256": "446afaa9c5778e6e1d38d65f156dc7274b5d64a776d597a76d3ae2d245e6e7cf",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Leap labels, the selected table, time span limits and exact integer representation.",
@@ -3709,7 +3709,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.scale.taiFromTt",
-        "inputsSha256": "85d9cf7c054918a51abae576718407f6c598cb00ecbab5fbdade1376419be5a1",
+        "inputsSha256": "56e595b877615a7697c189e1b869189cb8a9fc96c8edcd34cdfb665aa724b208",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Floating-point subtraction and timestamp range.",
@@ -3766,7 +3766,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.scale.tt",
-        "inputsSha256": "21985223b9fbf261622e368574019265367b792a22961eee25bd88a7f2f16a29",
+        "inputsSha256": "8de8e9a528a13ce500d8befeea44ce4c830a9fffcb2d347b2a77505efa3a3493",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Rounding at the Rust boundary, astronomical conventions and timestamp range.",
@@ -3828,7 +3828,7 @@
           "Quot.sound"
         ],
         "formulaId": "time.scale.utc",
-        "inputsSha256": "0300528e79c19991627ca7f0de9a629f7ecd1e2c99a711b13e95b34819910af1",
+        "inputsSha256": "c0f9598922f4a4af64d2dcf05891e3ea9f637fe7c0604abf182f3036f4d54110",
         "leanVersion": "4.7.0",
         "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
         "remaining": "Choice of segment, leap labels, inverse ambiguity and binary64 range and rounding.",

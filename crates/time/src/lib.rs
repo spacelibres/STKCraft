@@ -4,7 +4,7 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Timelike, Utc};
 use stkcraft_modules::time as provider;
 use stkcraft_trace::{function_result, json};
 use thiserror::Error;
@@ -15,7 +15,7 @@ mod spice_model;
 mod ut1;
 pub use epoch::{ClockReading, ClockScale, Epoch, EpochParts, ModelUtc, TimeSpan};
 pub use lsk::LskLeap;
-pub use provider::EtEvaluation;
+pub use provider::{EtEvaluation, julian};
 pub use spice_model::SpiceTimeModel;
 pub use ut1::{DailyUt1, DailyUt1Sample, MAX_UT1_DAYS};
 
@@ -138,17 +138,24 @@ pub fn utc_date(year: i32, month: u32, day: u32) -> Result<DateTime<Utc>, TimeEr
 /// Convert a UTC year and one-based fractional ordinal day (as used in TLEs)
 /// into the shared TAI timeline, applying the leap offset at the actual date.
 pub fn epoch_from_utc_ordinal(year: i32, day: f64) -> Result<Epoch, TimeError> {
-    if !day.is_finite() || !(1.0..367.0).contains(&day) {
-        return Err(TimeError::OutOfRange);
-    }
-    // The bounded finite ordinal makes this conversion safe; chrono validates
-    // whether day 366 exists in this year rather than rolling into the next one.
-    let date = NaiveDate::from_yo_opt(year, day.floor() as u32).ok_or(TimeError::OutOfRange)?;
-    let midnight = date.and_hms_opt(0, 0, 0).ok_or(TimeError::OutOfRange)?;
-    let nanos = (day.fract() * 86_400.0 * 1e9).round() as i64;
-    let instant = midnight.checked_add_signed(Duration::nanoseconds(nanos)).ok_or(TimeError::OutOfRange)?;
-    let utc = Utc.from_utc_datetime(&instant);
-    Epoch::from_utc(utc)
+    let result = (|| {
+        let date = julian::ordinal(year, day).ok_or(TimeError::OutOfRange)?;
+        let midnight = date.and_hms_opt(0, 0, 0).ok_or(TimeError::OutOfRange)?;
+        let nanos = (day.fract() * 86_400.0 * 1e9).round() as i64;
+        let instant = midnight.checked_add_signed(Duration::nanoseconds(nanos)).ok_or(TimeError::OutOfRange)?;
+        // A rounded ordinal must not select another calendar day or skip a leap second.
+        if instant.date() != date {
+            return Err(TimeError::OutOfRange);
+        }
+        Epoch::from_utc(Utc.from_utc_datetime(&instant))
+    })();
+    function_result("time::epoch_from_utc_ordinal", || {
+        json!({
+            "input":{"year_utc":year,"ordinal_day_utc":day,"source":"Gregorian"},
+            "output":{"tai_ns":result.as_ref().ok().map(|e| e.tai_nanoseconds().to_string())},"error":result.is_err()
+        })
+    });
+    result
 }
 
 // ---------- TT and TDB relative to J2000.0 (derived from exact epochs; never stored) ----------
@@ -241,29 +248,50 @@ pub enum TimeFormat {
 }
 
 /// Format an exact epoch without first converting it to floating-point seconds.
-/// UTC is used for ISO 8601, UTCG, JD and MJD.
+/// UTC is used for ISO 8601, UTCG, JD and MJD. The last two round to
+/// the nearest nanoday (ties to even) and cannot encode a leap label.
 pub fn format_epoch(epoch: Epoch, format: TimeFormat) -> Result<String, TimeError> {
-    format_utc_datetime(epoch.to_utc()?, format)
+    let result = epoch.to_utc().and_then(|dt| match format {
+        TimeFormat::Iso8601 => Ok(dt.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string()),
+        TimeFormat::UtcG => Ok(dt.format("%Y-%m-%d %H:%M:%S%.9f").to_string()),
+        TimeFormat::JulianDate | TimeFormat::Mjd => julian_text(dt, format == TimeFormat::Mjd),
+    });
+    function_result("time::format_epoch", || {
+        json!({
+            "input":{"epoch_tai":epoch.parts().ok(),"format":format!("{format:?}"),"policy":POLICY_ID},
+            "output":{"utc":result.as_ref().ok()},"error":result.as_ref().err().map(ToString::to_string)
+        })
+    });
+    result
 }
 
-fn format_utc_datetime(dt: DateTime<Utc>, format: TimeFormat) -> Result<String, TimeError> {
+fn julian_text(dt: DateTime<Utc>, modified: bool) -> Result<String, TimeError> {
     // NAIF JDUTC has no representation for an instant inside a leap second.
     // Reject it rather than aliasing it to the following day.
     // https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/time.html
-    if matches!(format, TimeFormat::JulianDate | TimeFormat::Mjd) && dt.timestamp_subsec_nanos() >= 1_000_000_000 {
-        return Err(TimeError::AmbiguousUtcJulianDate);
-    }
-    match format {
-        TimeFormat::Iso8601 => Ok(dt.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string()),
-        TimeFormat::UtcG => Ok(dt.format("%Y-%m-%d %H:%M:%S%.9f").to_string()),
-        TimeFormat::JulianDate => Ok(format!("{:.9}", utc_julian_date(&dt))),
-        TimeFormat::Mjd => Ok(format!("{:.9}", utc_julian_date(&dt) - 2_400_000.5)),
-    }
-}
-
-fn utc_julian_date(dt: &DateTime<Utc>) -> f64 {
-    let seconds = dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1e9;
-    seconds / 86_400.0 + 2_440_587.5
+    use julian::{MJD_ZERO_JDN, NS_PER_TICK, TICKS_PER_DAY, midnight};
+    let result = if dt.nanosecond() >= 1_000_000_000 {
+        Err(TimeError::AmbiguousUtcJulianDate)
+    } else {
+        let day = midnight(dt.date_naive());
+        let ns = i64::from(dt.num_seconds_from_midnight()) * 1_000_000_000 + i64::from(dt.nanosecond());
+        let (q, r) = (ns / NS_PER_TICK, ns % NS_PER_TICK);
+        // Both origins have even tick counts. Round once, before adding
+        // the origin. A carry at midnight or noon is then ordinary addition.
+        let tick = q + i64::from(2 * r > NS_PER_TICK || (2 * r == NS_PER_TICK && q % 2 == 1));
+        let offset = if modified { 0 } else { MJD_ZERO_JDN * TICKS_PER_DAY - TICKS_PER_DAY / 2 };
+        // Supported UTC starts in 1972. Chrono bounds the day number
+        // below 100 million, so both nonnegative tick counts fit in i64.
+        let ticks = day.mjd * TICKS_PER_DAY + offset + tick;
+        Ok(format!("{}.{:09}", ticks / TICKS_PER_DAY, ticks % TICKS_PER_DAY))
+    };
+    function_result("time::julian_text", || {
+        json!({
+            "input":{"utc":[dt.timestamp(),dt.nanosecond()],"modified":modified,"source":julian::THEOREM},
+            "output":{"days":result.as_ref().ok(),"ns_per_tick":NS_PER_TICK},"error":result.is_err()
+        })
+    });
+    result
 }
 
 #[cfg(test)]

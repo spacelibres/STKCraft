@@ -100,6 +100,39 @@ fn decimal_input_preserves_nanoseconds_without_float_rounding() {
 }
 
 #[test]
+fn ordinal_day_does_not_silently_cross_a_date_when_rounded() {
+    let day = f64::from_bits(2.0_f64.to_bits() - 1);
+    assert!(stkcraft_time::epoch_from_utc_ordinal(2024, day).is_err());
+    assert!(stkcraft_time::epoch_from_utc_ordinal(2024, 366.99999999).is_ok());
+    assert!(stkcraft_time::epoch_from_utc_ordinal(2023, 366.0).is_err());
+}
+
+#[test]
+fn julian_decimal_rounds_once_at_the_half_tick_in_utc() {
+    // One nanoday is 86,400 ns. Compare strings so f64 cannot hide a one-tick error.
+    for (ns, digits) in [(43_199, 0), (43_200, 0), (43_201, 1), (129_599, 1), (129_600, 2), (129_601, 2), (215_999, 2), (216_000, 2), (216_001, 3)] {
+        let t = Epoch::from_tai_nanoseconds(ns);
+        assert_eq!(format_epoch(t, TimeFormat::JulianDate).unwrap(), format!("2451544.{:09}", 500_000_000 + digits), "ns={ns}");
+        assert_eq!(format_epoch(t, TimeFormat::Mjd).unwrap(), format!("51544.{digits:09}"), "ns={ns}");
+    }
+}
+
+#[test]
+fn julian_carry_at_noon_and_midnight_preserves_the_original_instant() {
+    for (iso, jd, mjd) in [
+        ("2000-01-01T11:59:59.999956799Z", "2451544.999999999", "51544.499999999"),
+        ("2000-01-01T11:59:59.999956800Z", "2451545.000000000", "51544.500000000"),
+        ("2016-12-31T23:59:59.999956799Z", "2457754.499999999", "57753.999999999"),
+        ("2016-12-31T23:59:59.999956800Z", "2457754.500000000", "57754.000000000"),
+    ] {
+        let instant = Epoch::from_utc(utc(iso)).unwrap();
+        assert_eq!(format_epoch(instant, TimeFormat::JulianDate).unwrap(), jd);
+        assert_eq!(format_epoch(instant, TimeFormat::Mjd).unwrap(), mjd);
+        assert_eq!(instant.to_utc().unwrap(), utc(iso));
+    }
+}
+
+#[test]
 fn utc_julian_formats_do_not_alias_a_leap_second_to_next_midnight() {
     let leap = Epoch::from_utc(utc("2016-12-31T23:59:60Z")).unwrap();
     for format in [TimeFormat::JulianDate, TimeFormat::Mjd] {

@@ -50,6 +50,8 @@ description: Analyze STKCraft mission projects through its local MCP server or R
 
 ## Check module boundaries
 
+Read `knowledge.status` → `modules.time.julian` before displaying UTC JD or MJD. Look up its three formula IDs with `knowledge.search`. Nine decimal places round to the nearest 86,400 ns, ties to even. A leap-second label requires ISO UTC. Keep exact TAI nanoseconds for replay, since a rounded label can carry to the next day. `Stkcraft.module_julian` covers integer rounding, carry and the offset only. Calendar conversion and Rust correspondence remain unproved.
+
 - Read `knowledge.status.modules.formal` for the reviewed provider version, exact revision and `bundleSha256`. Check the individual formula ID with `knowledge.search`, including assumptions, scope and remaining obligations. A matching pin alone establishes no whole-algorithm proof or STK equivalence.
 
 - Match `knowledge.status.assembly` to `cargo xtask assembly` from a trusted checkout. Compare `schema`, `workspaceVersion`, `planRevision` and `updated`. Review both logs in `planChangelog` using SHA-256 over UTF-8 with CRLF normalized to LF. A mismatch requires a matching checkout before using its review evidence. A plan revision can span multiple builds.

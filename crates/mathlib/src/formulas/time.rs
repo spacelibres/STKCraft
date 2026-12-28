@@ -4,6 +4,7 @@ use crate::registry::{Domain, FormulaSpec, Source, SourceKind};
 
 use super::public_spec;
 use chrono::{Datelike, NaiveDate};
+use stkcraft_modules::time::julian;
 
 /// TT minus TAI is a fixed 32.184 s (IAU 1991 Resolution A4).
 pub const TT_MINUS_TAI_SECONDS: f64 = 32.184;
@@ -82,10 +83,6 @@ pub fn tai_from_tt(tt_seconds: f64) -> Option<f64> {
     result
 }
 
-// Gregorian CE day 1 is JD 1721425.5 at midnight. This is an
-// equal-day calendar coordinate, not a conversion of UTC leap labels.
-const JD_BEFORE_CE: f64 = 1_721_424.5;
-
 /// Proleptic Gregorian date (astronomical year numbering) to Julian date.
 /// Day 1.5 is noon on the first. Reject invalid dates and loss of the civil
 /// day at a rounding boundary. No leap label or time scale is implied.
@@ -95,7 +92,7 @@ pub fn julian_date(year: i32, month: u32, day: f64) -> Option<f64> {
             return None;
         }
         let d = NaiveDate::from_ymd_opt(year, month, day.floor() as u32)?;
-        let midnight = f64::from(d.num_days_from_ce()) + JD_BEFORE_CE;
+        let midnight = julian::midnight(d).jd;
         let jd = midnight + day.fract();
         (jd < midnight + 1.).then_some(jd)
     })();
@@ -110,7 +107,7 @@ pub fn julian_date(year: i32, month: u32, day: f64) -> Option<f64> {
 
 /// Modified Julian Date in the same time scale.
 pub fn mjd_from_julian_date(jd: f64) -> Option<f64> {
-    let result = jd.is_finite().then_some(jd - 2_400_000.5);
+    let result = jd.is_finite().then_some(jd - julian::MJD_OFFSET_DAYS);
     stkcraft_trace::function_result("mathlib::time::mjd_from_julian_date", || {
         stkcraft_trace::json!({
             "input":{"jd_days":jd,"scale":"caller_preserved"},"output":{"mjd_days":result},"error":result.is_none()
@@ -125,12 +122,11 @@ pub fn calendar_from_julian_date(jd: f64) -> Option<(i32, u32, f64)> {
         if !(-4_000_000.0..=10_000_000.0).contains(&jd) {
             return None;
         }
-        // Split at noon before subtracting the large CE offset. A subtraction
-        // from a small JD first can erase which side of midnight was requested.
+        // Avoid floor(jd + 0.5). That addition can round the last
+        // representable instant of a day up across midnight.
         let noon = jd.floor();
         let midnight = if jd < noon + 0.5 { noon - 0.5 } else { noon + 0.5 };
-        let ordinal = (midnight - JD_BEFORE_CE) as i32;
-        let date = NaiveDate::from_num_days_from_ce_opt(ordinal)?;
+        let date = julian::calendar((midnight + 0.5) as i64)?;
         let day = f64::from(date.day());
         let fractional = day + (jd - midnight);
         (fractional >= day && fractional < day + 1.).then_some((date.year(), date.month(), fractional))

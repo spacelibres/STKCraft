@@ -189,7 +189,20 @@ fn provider_identity(lock: &str, package: &'static str) -> Result<String> {
     audited!("provider_identity", serde_json::json!({"package":package,"bytes":lock.len()}), {
         let parsed = lock.parse::<toml_edit::DocumentMut>()?;
         let packages = parsed.get("package").and_then(|v| v.as_array_of_tables()).context("missing package list")?;
-        let mut found = packages.iter().filter(|p| p.get("name").and_then(|v| v.as_str()) == Some(package));
+        let named = || packages.iter().filter(|p| p.get("name").and_then(|v| v.as_str()) == Some(package));
+        // The host clock adapter shares the registry name. Only the actual workspace
+        // package can be excluded, otherwise a second source could escape the audit.
+        let adapter = |p: &&toml_edit::Table| {
+            package == "stkcraft-time"
+                && p.get("source").is_none()
+                && p.get("checksum").is_none()
+                && p.get("version").and_then(|v| v.as_str()) == Some(env!("CARGO_PKG_VERSION"))
+                && p.get("dependencies").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|v| v.as_str() == Some("stkcraft-modules")))
+        };
+        if package == "stkcraft-time" {
+            ensure!(named().filter(adapter).count() == 1, "expected one workspace time adapter");
+        }
+        let mut found = named().filter(|p| !adapter(p));
         let provider = found.next().with_context(|| format!("missing provider {package}"))?;
         ensure!(found.next().is_none(), "ambiguous provider {package}");
         let field = |key: &str| provider.get(key).and_then(|v| v.as_str()).context("incomplete package identity");
@@ -198,6 +211,9 @@ fn provider_identity(lock: &str, package: &'static str) -> Result<String> {
         let version = field("version")?.parse::<semver::Version>()?;
         let checksum = field("checksum")?;
         ensure!(checksum.len() == 64 && checksum.bytes().all(|b| b.is_ascii_hexdigit()), "invalid checksum for {package}");
+        if package == "stkcraft-time" {
+            ensure!(checksum == stkcraft_modules::releases::TIME_SHA256, "unexpected time provider");
+        }
         Ok(format!("{package}@{version}#{checksum}"))
     })
 }
@@ -275,6 +291,12 @@ fn expected(root: &Path, library: &bundle::Sources) -> Result<Vec<ScopedProof>> 
             let mut hash = digest.clone();
             hash.update(serde_json::to_vec(&spec)?);
             hash.update(source(root, &format!("crates/mathlib/src/formulas/{}.rs", spec.domain.as_str()))?);
+            if id.starts_with("time.julian.") {
+                hash.update(source(root, "crates/modules/src/time/julian.rs")?);
+                for package in ["chrono", "stkcraft-time"] {
+                    hash.update(provider_identity(&lock, package)?.as_bytes());
+                }
+            }
             // Both the PSD runtime and exact Kepler witnesses depend on this decoder.
             // A change to its field interpretation must invalidate their bindings.
             if matches!(id, "stats.covariance.psd" | "orbit.twobody.kepler") {
@@ -806,7 +828,13 @@ mod tests {
     #[test]
     fn proof_rejects_ambiguous_or_unpinned_providers() {
         let lock = include_str!("../../Cargo.lock");
-        for name in ["stkcraft-geocalc", "num-bigint", "num-integer", "num-traits"] {
+        let clock = "stkcraft-time";
+        let adapter = format!("name = \"{clock}\"\nversion = \"{}\"", env!("CARGO_PKG_VERSION"));
+        let normalized = lock.replace("\r\n", "\n");
+        assert!(provider_identity(&normalized.replace(&adapter, "name = \"other\""), clock).is_err());
+        assert!(provider_identity(&format!("{lock}\n[[package]]\n{adapter}\ndependencies = [\"stkcraft-modules\"]"), clock).is_err());
+        assert!(provider_identity(&lock.replace(stkcraft_modules::releases::TIME_SHA256, &"0".repeat(64)), clock).is_err());
+        for name in ["stkcraft-geocalc", "num-bigint", "num-integer", "num-traits", "chrono", clock] {
             let identity = provider_identity(lock, name).unwrap();
             let (package, checksum) = identity.split_once('#').unwrap();
             assert!(package.starts_with(&format!("{name}@")));
@@ -866,6 +894,8 @@ mod tests {
         report.push_str("\n'Stkcraft.module_gfz' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.module_probes' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.module_probes' depends on axioms: [propext, Classical.choice, Quot.sound]");
+        assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.module_julian' depends on axioms: [sorryAx]")).is_err());
+        report.push_str("\n'Stkcraft.module_julian' depends on axioms: [propext, Classical.choice, Quot.sound]");
         assert!(audit(&mut rows, &mut [], &mut [], &report).is_err());
         assert!(audit(&mut rows, &mut [], &mut [], &format!("{report}\n'Stkcraft.interval_u128' depends on axioms: [sorryAx]")).is_err());
         report.push_str("\n'Stkcraft.interval_u128' depends on axioms: [propext, Classical.choice, Quot.sound]");

@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.120] - 2026-12-29
+
+### Changes
+
+- P2dx · 2026-12-29 · T2 / H4. STKCraft-time 0.2.10 supplies Gregorian day numbers. UTC JD and MJD displays round directly from integer nanoseconds. TLE import and both SGP4 paths share ordinal validation.
+
+### Migration
+
+- P2dx · Stored TAI nanoseconds stay unchanged. Nine-place labels can change. Common-year day 366 and ordinals rounding across midnight fail. Keep exact epochs for replay.
+
+### Validation
+
+- P2dx · Reproduced a lost last digit at 43,201 ns after midnight in both the time library and engine. Added noon, midnight, leap-second, Gregorian cycle and TLE regressions. Lean 4.7.0 audited 48 scoped theorems and the display lemma. All 172,800 sampled instants passed both label checks in an independent Rust caller. Seven IERS/CIO and 14 event replay tests passed.
+
+### Limitations
+
+- P2dx · Stkcraft.module_julian covers integer rounding, carry and offset only. Calendar conversion, Rust correspondence and SGP4 remain unproved. STK parity is unmeasured.
+
 ## [0.1.119] - 2026-12-29
 
 ### Changes

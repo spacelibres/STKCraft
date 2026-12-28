@@ -2172,3 +2172,9 @@ cargo test --locked --offline -p stkcraft-server -p stkcraft-engine --lib --bin 
 1. 将 `stats.covariance.psd` 绑定到 [MathLib4 0.1.4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e881b8924aec3cc1c742e98c86d4b066aaf4c665) 的 21 个输入位串。核对全部指数字段、非有限值拦截、正负零、奇异块与精确子式边界两侧。保持 Rust 公开接口和数据格式。
 2. 对 `sensor.fov.conic` 分别核查实数半弦角与二进制浮点叉积、atan2 的实现范围。保留已发布的 GeoCalc 依赖。重建 48 份绑定，逐字节比较独立导出，核对 MCP 和 Skill 的说明。
 3. 用 4,762 组构造输入比较 Rust 与 Lean 的判定。按 `packed_words_distinguish_invalid_negative_and_semidefinite` 的顺序，每组先写一个判定字节（0 无效、1 非半正定、2 半正定），再依次写 21 个小端 u64。SHA-256 为 `c875a1268b174dfb2790bf2a9380de5dd2d638a346dc7f3964f9373159e0305e`。这些样例检验执行行为，不能用于判定数据的统计质量。
+
+### P2dx · T2 / H4 公历日号与 UTC 显示
+
+1. 公历日号统一调用 STKCraft-time。与 Chrono 比较公元 1 年起的 146,097 天双向映射及两端极值。导入和编辑后的 TLE 都校验年积日。
+2. 直接核对 UTC 标签的十进制数字。独立 Rust 工程比较 0.1.119 和 0.1.120，自 2000-01-01 UTC 零时起，在 [0, 172800) ns 逐纳秒检查。两种格式各有 28,187 个输入的输出改变，新值全部满足半步误差界和中点取偶。采样仅覆盖相邻两步。
+3. 审核 `Stkcraft.module_julian` 和公式绑定，回放 IERS 数据、轨道传播与事件，核对 MCP 和 Skill。变更历法或闰秒政策须重新评审。尚无 STK 一致性实测。
