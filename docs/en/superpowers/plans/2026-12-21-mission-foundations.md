@@ -2184,3 +2184,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Check Bulletin A order and gaps before delegating UT1 to STKCraft-time. Share midnight indices and TAI weights with polar motion. Require explicit consent for any contributing forecast. Keep the numeric limits as host admission checks.
 2. Validate all 16 combinations of polar and UT1 flags at endpoints and inside a positive leap day. Audit `Stkcraft.module_eop_support` and compare the MCP contract with the Skill.
 3. Replay the pinned 20,031-day file against 0.1.120. Compare each midnight, the first and last interior nanoseconds and the midpoint. All 80,121 combined samples matched bitwise with permission. With forecasts disabled 1,488 were refused. The file covers 25 positive leaps. These checks measure reproduction only.
+
+### P2dz · T2 / H4 TLE time adapter
+
+1. Reproduce signed years with a correct checksum and rejection of day 000. Share the fixed-width parser, normalize the calendar date, preserve the input for checksums and use one conversion for propagation. Review MCP, Skill and the integer theorem together.
+2. From an independent Rust consumer, enumerate years 1957–2056 and days 000–367 at ticks 0, 1, 2, 12345678, 49999999, 50000000, 78495062, 99999998 and 99999999. Compare against Chrono January 1 plus a day offset, decimal parsing and mission midnight plus integer nanoseconds. Of 329,625 valid labels, 280,179 matched TAI and 49,446 preceded the policy. Reject 1,575 invalid days. Check both adjacent binary64 values against general ordinal conversion for 560,358 edits.
+3. Compare all 34 P2de input epochs with 0.1.121. Replay 666 published states. Separately compare equivalent day 000 and December 31 labels on synthetic edits. Neither reproduction nor the scoped proof measures STK parity.

@@ -1,5 +1,5 @@
 // One ordered list drives Lean input, output validation and status reporting.
-pub(super) const AUDITS: [(&str, &str); 14] = [
+pub(super) const AUDITS: [(&str, &str); 15] = [
     ("Stkcraft.module_epoch", EPOCH),
     ("Stkcraft.module_lsk", LSK),
     ("Stkcraft.module_dut1", DUT1),
@@ -14,7 +14,28 @@ pub(super) const AUDITS: [(&str, &str); 14] = [
     ("Stkcraft.module_probes", PROBES),
     (stkcraft_modules::time::julian::THEOREM, JULIAN),
     (stkcraft_modules::time::bulletin::THEOREM, EOP_SUPPORT),
+    (stkcraft_modules::time::tle::THEOREM, TLE_EPOCH),
 ];
+
+const TLE_EPOCH: &str = r"
+namespace Stkcraft
+
+-- The ordinal has already been normalized by the Gregorian calendar.
+-- This covers integer arithmetic only, before any binary64 projection.
+theorem module_tle_epoch (yy day t : ℕ) (hy : yy < 100)
+    (hd : 1 ≤ day) (hu : day ≤ 366) (ht : t < 100000000) :
+    let year := if yy ≥ 57 then 1900 + yy else 2000 + yy
+    let n := day * 100000000 + t
+    let ns := t * 864000
+    1957 ≤ year ∧ year ≤ 2056 ∧ year % 100 = yy ∧
+    n < 68719476736 ∧ n / 100000000 = day ∧ n % 100000000 = t ∧
+    ns < 86400000000000 ∧ ns / 864000 = t ∧
+    (100000000 - t) * 864000 + ns = 86400000000000 := by
+  dsimp
+  split <;> omega
+
+end Stkcraft
+";
 
 const EOP_SUPPORT: &str = r"
 namespace Stkcraft

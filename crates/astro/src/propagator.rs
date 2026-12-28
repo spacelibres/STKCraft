@@ -219,33 +219,10 @@ fn zonal_state(tle: &Tle, minutes: f64, j4: bool) -> Result<State, AstroError> {
 /// TLE reference instant on the shared TAI timeline. Propagation durations and
 /// HPOP force evaluation must use this same epoch rather than a scenario epoch.
 pub fn tle_epoch_tai(tle: &Tle) -> Result<Epoch, AstroError> {
-    // Each tick of a standard DDD.dddddddd TLE field is exactly 864,000 ns.
-    // Recover it from the original decimal digits before a binary64 day can
-    // move the epoch by a nanosecond. A caller may edit the public epoch_day
-    // independently, so stale text must never override the supplied value.
-    let fraction = tle.line1.get(20..32).and_then(|field| {
-        let (ordinal, digits) = field.split_once('.')?;
-        if ordinal.len() != 3
-            || digits.len() != 8
-            || !digits.bytes().all(|b| b.is_ascii_digit())
-            || field.trim().parse::<f64>().ok()? != tle.epoch_day
-        {
-            return None;
-        }
-        digits.parse::<u32>().ok()
-    });
-    let result = (|| {
-        if let Some(ticks) = fraction {
-            let midnight = stkcraft_time::epoch_from_utc_ordinal(tle.epoch_year, tle.epoch_day.floor())?;
-            midnight.checked_add(TimeSpan::from_nanoseconds(i128::from(ticks) * 864_000))
-        } else {
-            stkcraft_time::epoch_from_utc_ordinal(tle.epoch_year, tle.epoch_day)
-        }
-    })()
-    .map_err(|_| AstroError::InvalidTle("TLE epoch year or ordinal day"));
+    let result = stkcraft_time::epoch_from_tle(tle.epoch_year, tle.epoch_day).map_err(|_| AstroError::InvalidTle("TLE epoch year or ordinal day"));
     stkcraft_trace::function_result("astro::propagator::tle_epoch_tai", || {
         stkcraft_trace::json!({
-            "input":{"source":"TLE","year_utc":tle.epoch_year,"ordinal_day_utc":tle.epoch_day,"fraction_ticks_864000ns":fraction},
+            "input":{"source":"TLE","year_utc":tle.epoch_year,"ordinal_day_utc":tle.epoch_day},
             "output":{"epoch_tai":result.as_ref().ok().and_then(|t|t.parts().ok())},"error":result.is_err()
         })
     });
@@ -626,6 +603,22 @@ mod tests {
 
     fn tle(l1: &str, l2: &str) -> Tle {
         Tle::parse("test", l1, l2).unwrap()
+    }
+
+    #[test]
+    fn day_zero_preserves_the_last_decimal_tick_before_the_leap_second() {
+        let mut elements = tle(&V1.replace("00179.78495062", "17000.99999999"), V2);
+        let next = Epoch::from_utc(utc_date(2017, 1, 1).unwrap()).unwrap();
+        let last = next.checked_add(TimeSpan::from_nanoseconds(-1_000_864_000)).unwrap();
+        assert_eq!(tle_epoch_tai(&elements).unwrap(), last);
+        elements.line1.clear();
+        assert_eq!(tle_epoch_tai(&elements).unwrap(), last);
+        elements.epoch_day = 366.00000001;
+        let start = Epoch::from_utc(utc_date(2016, 12, 31).unwrap()).unwrap();
+        assert_eq!(tle_epoch_tai(&elements).unwrap(), start.checked_add(TimeSpan::from_nanoseconds(864_000)).unwrap());
+        elements.epoch_year = 1957;
+        elements.epoch_day = 1.;
+        assert!(tle_epoch_tai(&elements).is_err());
     }
 
     #[test]
