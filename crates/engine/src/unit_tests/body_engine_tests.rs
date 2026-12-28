@@ -526,6 +526,28 @@ fn bound_pck_gm_drives_elements_independently_of_kernel_load_order_and_survives_
     let report = reopened.execute("report.generate", &json!({"kind":"orbit", "target":name, "fromMinutes":0.0,"toMinutes":1.0})).unwrap();
     let state_response = reopened.execute("object.state", &json!({"name":name, "frame":"icrf"})).unwrap();
     assert_eq!(report["gmSource"], state_response["gmSource"]);
+    let mounted = reopened.execute("report.preview", &json!({"kind":"orbit","target":"PROBE-SENSOR","fromMinutes":0.,"toMinutes":1.})).unwrap();
+    assert_eq!(mounted["gmSource"], report["gmSource"]);
+    assert_eq!(mounted["samples"], report["samples"]);
+    assert_eq!(mounted["stateContext"]["sources"], sensor_state["stateContext"]["sources"]);
+    assert!(
+        reopened
+            .execute(
+                "report.chart",
+                &json!({"kind":"orbit","target":"PROBE-SENSOR","fromMinutes":0.,"toMinutes":1.,
+        "format":"svg","path":dir.join("sensor.svg")})
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("provenance")
+    );
+    assert!(!dir.join("sensor.svg").exists());
+    for output in [&state_response, &sensor_state, &report] {
+        assert!(!output.to_string().contains("gm-a.tpc"));
+        assert!(!output.to_string().contains("stkcraft-gm-binding"));
+    }
+    assert_eq!(report["stateContext"]["sources"][0]["gmSha256"], state_response["gmSource"]["sha256"]);
+    assert_eq!(report["stateContext"]["sources"], state_response["stateContext"]["sources"]);
     assert!(report["content"].as_str().unwrap().contains(report["gmSource"]["sha256"].as_str().unwrap()));
     assert!(
         reopened
@@ -675,6 +697,10 @@ fn host_epoch_outside_a_loaded_spk_is_an_error_not_an_analytic_fallback() {
     let mut bytes = synthetic_spk_edge(499, 399, 1000.0, 2000.0, 3000.0);
     push_f64(&mut bytes, 1048, et + 1000.0);
     push_f64(&mut bytes, 1056, et + 2000.0);
+    // Give the two type 9 nodes a nonzero X velocity (km per ET second).
+    for offset in [8192 + 3 * 8, 8192 + 9 * 8] {
+        push_f64(&mut bytes, offset, 1.25);
+    }
     let mars = dir.join("mars-window.bsp");
     std::fs::write(&mars, bytes).unwrap();
     engine.execute("kernel.load", &fixture_kernel_params(&mars)).unwrap();
@@ -691,6 +717,12 @@ fn host_epoch_outside_a_loaded_spk_is_an_error_not_an_analytic_fallback() {
     let native = engine.execute("kernel.state", &json!({"target":499,"center":399,"et":inside_et})).unwrap();
     let expected = stkcraft_math::Vec3::new(native["x"].as_f64().unwrap(), native["y"].as_f64().unwrap(), native["z"].as_f64().unwrap());
     assert!((inside.position_km - expected).norm() < 1e-9, "{:?} vs {expected:?}", inside.position_km);
+    let source = engine.kernel_time_model().unwrap();
+    let rate = source.model.rate_from_epoch(inside_tai).unwrap();
+    assert_ne!(rate, 1.);
+    let native_vx = native["vx"].as_f64().unwrap();
+    assert!(native_vx.abs() > 1.);
+    assert!((inside.velocity_km_s.x - native_vx * rate).abs() < 1e-14);
     assert!(engine.mission_host_position(BodyId::Mars, 0.0).is_err());
     assert!(engine.mission_host_position(BodyId::Mars, 25.0).is_ok());
     assert!(engine.mission_state("MARS-BASE", Frame::Icrf, 0.0).is_err());
@@ -698,6 +730,9 @@ fn host_epoch_outside_a_loaded_spk_is_an_error_not_an_analytic_fallback() {
     assert!(engine.mission_state(&earth_satellite, Frame::Icrf, 0.0).is_ok(), "Earth objects are unaffected");
     let records = sink.0.lock().unwrap();
     let traced: Vec<_> = records.iter().filter(|record| record["function"] == "engine::kernel_host_state").collect();
+    // One fixed point per lookup, including the out-of-coverage request.
+    assert_eq!(records.iter().filter(|record| record["function"] == "time::SpiceTimeModel::evaluate").count(), 2);
+    assert!(traced.iter().any(|entry| entry["input"]["lsk_sha256"] == source.sha256 && entry["input"]["d_et_d_tai"] == rate));
     assert!(
         traced.iter().any(|record| record["input"]["naif_id"] == 499
             && record["error"].as_str().is_some_and(|error| error.contains("no loaded SPK chain to Earth")))
@@ -826,6 +861,42 @@ fn display_body_parameter_is_typed_and_traced() {
 }
 
 #[test]
+fn mission_identity_traces_allow_only_validated_frames_and_origins() {
+    let mut engine = sample_engine();
+    let name = engine.require_scenario().unwrap().satellites[0].name.clone();
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let state = engine.execute("object.state", &json!({"name":name,"frame":"teme","minutes":0})).unwrap();
+    assert!(engine.execute("object.state", &json!({"name":name,"frame":"PRIVATE-FRAME"})).is_err());
+    assert!(engine.execute("object.state", &json!({"name":name,"origin":"PRIVATE-ORIGIN"})).is_err());
+    let scene = engine.require_scenario().unwrap();
+    let first = scene.state_identity(&name, 0.0).unwrap();
+    let wrong = scene.state_identity(&name, 1.0).unwrap();
+    assert!(state_context(&engine, Frame::Ecef, &first, Some(&wrong), wrong.epoch_tai).is_err());
+    let mut unsupported = first.clone();
+    unsupported.inputs = stkcraft_scenario::StateInputs::Spk { target: 399 };
+    assert!(state_context(&engine, Frame::Icrf, &unsupported, None, first.epoch_tai).is_err());
+    let request = ReportRequest { kind: ReportKind::Orbit, target: name.clone(), from_minutes: 0.0, to_minutes: 1.0 };
+    assert!(report_context(&engine, None, &request, 0, None).is_err());
+    drop(guard);
+    let records = sink.0.lock().unwrap();
+    for r in records.iter() {
+        let text = r.to_string();
+        assert!(!text.contains("PRIVATE-") && !text.contains(&name), "unexpected text in {}", r["function"]);
+    }
+    for function in ["engine::state_source", "engine::state_context", "engine::cmd_object_state_untraced"] {
+        let traced = records.iter().filter(|r| r["function"] == function).collect::<Vec<_>>();
+        assert!(traced.iter().any(|r| r["error"].is_string()), "{function}");
+        assert!(
+            traced
+                .iter()
+                .any(|r| r["output"].is_object() && r["input"]["object_id"] == state["objectId"] || r["output"]["object_id"] == state["objectId"]),
+            "{function}"
+        );
+    }
+}
+
+#[test]
 fn object_state_body_is_the_owner_on_every_path_and_display_body_is_separate() {
     let mut engine = sample_engine();
     engine.execute("object.create.facility", &json!({"name":"MARS-BASE", "body":"mars", "latDeg":0.0, "lonDeg":0.0, "heightKm":0.0})).unwrap();
@@ -840,6 +911,11 @@ fn object_state_body_is_the_owner_on_every_path_and_display_body_is_separate() {
             assert_eq!(state["body"], owner, "{name} {frame}");
             assert_eq!(state["parentBody"], owner, "{name} {frame}");
             assert_eq!(state["centralBody"], "moon", "{name} {frame}");
+            let mars_fixed = owner == "mars" && frame == "bodyfixed";
+            assert_eq!(state["originNaifId"], if mars_fixed { 499 } else { 399 });
+            assert_eq!(state["origin"], if mars_fixed { "parent" } else { "geocentric" });
+            assert_eq!(state["stateContext"]["originNaifId"], state["originNaifId"]);
+            assert_eq!(state["stateContext"]["sources"][0]["ownerNaifId"], if owner == "mars" { 499 } else { 399 });
         }
     }
     assert!(engine.execute("object.state", &json!({"name":"MARS-BASE", "frame":"bodyfixed", "origin":"heliocentric"})).is_err());
@@ -1115,15 +1191,19 @@ fn scene_trajectory_reports_missing_sources_and_invalid_host() {
     assert!(Engine::new().scene_body_trajectories("earth").is_err());
 }
 
-#[test]
-#[ignore = "requires local NASA DE440s and SAT441 kernels"]
-fn scene_trajectory_samples_real_titan_kernel_states() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif");
+fn titan_engine() -> Engine {
     let mut engine = sample_engine();
-    for name in ["de440s.bsp", "sat441.bsp"] {
-        let path = root.join(name).canonicalize().expect("local kernel is required");
-        engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
+    assert!(engine.spice_et(engine.current_epoch().unwrap()).is_err());
+    for name in ["naif0012.tls", "de440s.bsp", "sat441.bsp"] {
+        load_naif_kernel(&mut engine, name);
     }
+    engine
+}
+
+#[test]
+#[ignore = "requires external NAIF naif0012.tls, de440s.bsp and sat441.bsp"]
+fn scene_trajectory_samples_real_titan_kernel_states() {
+    let mut engine = titan_engine();
     let tracks = engine.scene_body_trajectories("saturn").unwrap();
     let titan =
         tracks.trajectories.iter().find(|track| track.body_id == "titan").unwrap_or_else(|| panic!("Titan unavailable: {:?}", tracks.unavailable));
@@ -1321,6 +1401,7 @@ fn kernel_trajectory_reports_source_change_at_coverage_boundary() {
         json!([{
             "path":managed_path.canonicalize().unwrap(),
             "sha256":earlier_hash,
+            "frame1Axes":"j2000",
             "loadOrigin":"managed-catalog"
         }])
     );
@@ -1329,23 +1410,16 @@ fn kernel_trajectory_reports_source_change_at_coverage_boundary() {
         json!([{
             "path":manual_path.canonicalize().unwrap(),
             "sha256":later_hash,
+            "frame1Axes":"j2000",
             "loadOrigin":"user-supplied"
         }])
     );
 }
 
 #[test]
-#[ignore = "requires local NAIF de440s.bsp and sat441.bsp"]
+#[ignore = "requires external NAIF naif0012.tls, de440s.bsp and sat441.bsp"]
 fn local_saturn_titan_state_matches_scene_and_sampled_trajectory() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif");
-    let base = root.join("de440s.bsp");
-    let saturn = root.join("sat441.bsp");
-    assert!(base.is_file() && saturn.is_file(), "local NAIF kernels are required");
-    let mut engine = sample_engine();
-    for path in [base, saturn] {
-        let path = path.canonicalize().unwrap();
-        engine.execute("kernel.load", &fixture_kernel_params((path.display().to_string()).as_ref())).unwrap();
-    }
+    let mut engine = titan_engine();
     let et = engine.spice_et(engine.current_epoch().unwrap()).unwrap();
     let state = engine.execute("kernel.state", &json!({"target": 606, "center": 699, "et": et})).unwrap();
     let expected = stkcraft_math::Vec3::new(state["x"].as_f64().unwrap(), state["y"].as_f64().unwrap(), state["z"].as_f64().unwrap());
@@ -1658,14 +1732,17 @@ fn an_unverified_spk_is_refused_by_every_guard_if_one_is_ever_held() {
     assert_eq!(helper[0]["error_class"], "kernel_integrity");
     drop(records);
 
-    engine.kernels.push(LoadedKernel {
-        origin: KernelLoadOrigin::Manual,
-        path: std::env::temp_dir().join("stkcraft-0192-memory.bsp"),
-        bytes: bytes.len() as u64,
-        text_sha256: None,
-        content_sha256: format!("{:x}", Sha256::digest(&bytes)),
-        data: KernelData::Spk(spk),
-    });
+    engine.kernels.push(
+        LoadedKernel {
+            origin: KernelLoadOrigin::Manual,
+            path: std::env::temp_dir().join("stkcraft-0192-memory.bsp"),
+            bytes: bytes.len() as u64,
+            text_sha256: None,
+            content_sha256: format!("{:x}", Sha256::digest(&bytes)),
+            data: KernelData::Spk(spk),
+        }
+        .into(),
+    );
     let tai = engine.current_epoch().unwrap();
     let et = engine.spice_et(tai).unwrap();
     let state = engine.execute("kernel.state", &json!({"target":499, "center":399, "et":et})).unwrap_err().to_string();
@@ -1678,7 +1755,7 @@ fn an_unverified_spk_is_refused_by_every_guard_if_one_is_ever_held() {
 
 /// Owner decision: `body.set` and `scenario.set centralBody` accept all 32 typed bodies. The display
 /// body never changes a mission state's owner, an unknown body leaves the scenario unchanged, and
-/// the project file stores the body in the current schema (13).
+/// the project file stores the body in the current schema.
 #[test]
 fn every_typed_body_is_a_display_central_body_saved_in_the_current_schema() {
     let mut engine = sample_engine();
@@ -1697,7 +1774,7 @@ fn every_typed_body_is_a_display_central_body_saved_in_the_current_schema() {
     assert!(engine.execute("scenario.set", &json!({"centralBody": "phoebe"})).is_err());
     assert_eq!(engine.require_scenario().unwrap().to_json_bytes().unwrap(), before, "refusals leave the scenario unchanged");
     let saved: Value = serde_json::from_slice(&before).unwrap();
-    assert_eq!(saved["schemaVersion"], 13);
+    assert_eq!(saved["schemaVersion"], SCENARIO_SCHEMA_VERSION);
     assert_eq!(saved["centralBody"], "titan");
     assert_eq!(Scenario::from_json_bytes(&before).unwrap().central_body, CentralBody::Titan);
 }

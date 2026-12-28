@@ -1,6 +1,30 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-12-22 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft command line (CLI)
+
+## Local compute capabilities · 0.1.116
+
+`stkcraft-cli info --compute` emits one JSON object. Inspect `protocolVersion`, `softwareVersion`, limits and each command's `effect`, `task` and `inputSchema`. This describes a trusted local Rust client. Use MCP `tools/list` for session permissions. Plain `info` retains text output. `run` waits for each command in order. Report exports use the shared staging and publication checks. See [local task semantics](runtime-and-data-services.md#6-shared-client-and-transport).
+
+## Native kernel selection · 0.1.116
+
+`mcp`, `run`, `report`, `render` and `kernel` accept the pair `--kernels <directory> --kernel-focus <body-id>`. These options are opt-in. Omitting both preserves existing CLI behavior. The focus selects required files, independently of the scenario's central body. For example, `stkcraft-cli kernel --kernels kernels/naif --kernel-focus earth --list` verifies the planetary base and time model, then lists the local sources. See [resource loading](resource-loading.md) and [MCP](mcp.md).
+
+## Implemented project rendering · 0.1.116
+
+Use `stkcraft-cli render --project` at a chosen instant and check the PNG Earth orientation record against read-only MCP `eop.at`.
+
+```text
+stkcraft-cli render --project mission.stkcraft --eop-file finals2000A.all --minutes 4 --out epoch.png
+```
+
+Substitute a real project, original snapshot and unused destination. Explicitly supply the matching snapshot for a pinned project. Its saved prediction policy applies. Omit `--eop-file` for constant or zero-default projects. Omitting `--project` renders the built-in sample. The default time is zero elapsed TAI minutes from the project epoch. Native 3D rendering requires a GPU adapter. Each output dimension must be between 1 and 8192 pixels.
+
+For an IERS CIO mission, pass `--iers-cio-dir` together with `--eop-file` on render and report. See [MCP](mcp.md) for exact input digests. Only a trusted local host may change the policy via `eop.load` with `rotationModel` set to `iers2010-5.2abd-v1` or `p03-meeus4-gast-v1`. Omitting the option preserves the saved model. Replacing a pinned policy requires `replace: true`. Setting a manual constant with `eop.set` clears daily inputs and selects P03. Recompute results after a change.
+
+In project mode the last line on success is JSON. Compare it with the PNG `STKCraft.EOP` text chunk and the corresponding [MCP point query](mcp.md#check-a-scene-image). Missing daily data, digest mismatch, forbidden predictions, times outside coverage and unresolved visible objects at that instant prevent export. Existing destinations are refused to protect the project, source files and hard links.
+
+## Design baseline
 
 `stkcraft-cli` is STKCraft's headless command line: it opens no window and executes the same command registry as the
 desktop application directly in-process, for scripts, CI, batch computation and agent calls. This is a V0.1.0 design
@@ -68,7 +92,7 @@ application being open and does not "continue from last time" — to continue st
 | `info` | Read scenario/file summary | `--json`, `--detailed`, `--tree-depth N` | Scenario name, epoch, time range, object count, access count, schema/EOP versions |
 | `new` | Create an empty scenario | `--output PATH`, `--name`, `--central-body`, `--epoch`, `--start`, `--stop`, `--step` | New file path and summary |
 | `export` | Export ephemeris/tables | `--project PATH`, `--object PATH`, `--format oem/csv/tle`, `--output PATH`, `--start`, `--stop`, `--step`, `--frame` | Output path, byte count, sample count |
-| `report` | Compute and export a report | `--project PATH`, `--type object/orbit/access`, `--from`, `--to`, `--access ID`, `--min-elevation DEG`, `--format txt/csv`, `--output PATH` | Report path, row count, time range |
+| `report` | Generate reports and charts | `--scenario PATH`, `--kind object/orbit/access/aer`, `--target`, `--from`, `--to`, `--constraints-json`, `--search-mode`, `--step-seconds`, `--tolerance-seconds`, `--expected-context-sha256`, `--sample-seconds`, `--format txt/csv`, `--chart svg/png`, `--series position/velocity`, `--out PATH` | Report text or file status |
 | `convert` | Format conversion | `--input PATH`, `--output PATH`, `--to stkcraft/oem/csv/tle`, `--name`, `--allow-experimental` | Output path and conversion summary |
 | `mcp` | Start the MCP server | `--project PATH` or `--bridge HOST:PORT`, `--token-file PATH`, `--read-only` | JSON-RPC on stdio; logs on stderr |
 | `version` | Version and capabilities | `--json` | Application version, apiVersion, schemaVersion, EOP/leap-second table versions, build target |
@@ -115,12 +139,12 @@ Export one object's ephemeris or tables:
 
 ### report
 
-Compute and export a report:
+Use `--scenario` to load a project. Omitting it loads the built-in sample. Omitted `--start-minutes` or `--stop-minutes` use the corresponding analysis bounds. Times are signed TAI minutes from the scenario epoch. Use `--out` for a file. Text reports can also go to standard output.
 
-- `--type access` needs `--from` and `--to` (object paths) and at least one constraint (`--min-elevation` etc.); the CLI computes access first and then produces the report; alternatively `--access ID` references a saved access result without recomputation.
-- `--type orbit` outputs an orbit-element/state summary of the object over the time range; `--type object` outputs an object property and scenario information table.
-- `--format csv` has a stable column definition openable by spreadsheet software; `--format txt` is a fixed-width human-readable table. Both write UTF-8 (CSV with a BOM so Windows spreadsheet software detects it; `--no-bom` disables it).
-- Without `--output` the report goes to stdout (still a JSON-wrapped table under `--json`); writing a file is atomic.
+- `--kind orbit --target NAME` gives geocentric ICRF position and velocity. The default is ten equal intervals. Set `--sample-seconds` for fixed steps plus the exact stop. The limit is 10,000 rows. Use `--chart svg` or `--chart png` with `--series position` (default) or `--series velocity` for the three components. Supply `--out`, width 320–4096 and height 200–4096 pixels.
+- Use `--from` and `--to` for the ordered pair in `--kind access` and `--kind aer`. AER observes from Earth sites or their mounted sensors. It includes both endpoints and samples each window every 60 seconds by default. Set `--sample-seconds` to change this independently of the access search.
+- For either report set `--step-seconds`, `--tolerance-seconds`, `--search-mode adaptive|fixed` and `--constraints-json` (the `access.compute` array, up to 64 KiB). Use `--expected-context-sha256` to require an existing access context digest. Changed inputs or unavailable endpoint sources prevent export. Access windows and gaps use separate lanes across the whole span. Start, end and duration columns use TAI minutes. The panel shows duration in seconds.
+- Use `--kind object` for the inventory. It supports text and CSV only and rejects `--chart`. Both `--format txt` and `--format csv` write UTF-8. Skip initial `#` metadata when reading CSV. See [control protocol](control-protocol.md) for provenance limitations.
 
 ### convert
 
@@ -284,13 +308,26 @@ stkcraft-cli convert --input gps-ops.tle --output gps.stkcraft --to stkcraft --n
 stkcraft-cli info gps.stkcraft --json
 ```
 
-**2. Scenario → access report.** Compute 24 hours of access between a ground station and a satellite and export CSV:
+**2. Orbit report and velocity chart.** Both commands use the same 24-hour grid. The project must contain an object named ISS with state coverage for this interval.
 
 ```sh
-stkcraft-cli report --project gps.stkcraft \
-  --type access --from Scenario/GroundStation --to Scenario/GPS-IIF-2 \
-  --min-elevation 10 --start 2026-11-08T00:00:00Z --stop 2026-11-09T00:00:00Z \
-  --format csv --output access-24h.csv
+stkcraft-cli report --scenario mission.stkcraft \
+  --kind orbit --target ISS --start-minutes 0 --stop-minutes 1440 \
+  --sample-seconds 60 --format csv --out orbit.csv
+
+stkcraft-cli report --scenario mission.stkcraft \
+  --kind orbit --target ISS --start-minutes 0 --stop-minutes 1440 \
+  --sample-seconds 60 --chart svg --series velocity --out velocity.svg
+```
+
+**2a. Access windows and gaps.** The project must contain GODL and ISS. For the matching table replace the last line with `--format csv --out godl.csv`.
+
+```sh
+stkcraft-cli report --scenario mission.stkcraft \
+  --kind access --from GODL --to ISS --start-minutes 0 --stop-minutes 1440 \
+  --constraints-json '["los"]' --search-mode adaptive \
+  --step-seconds 5 --tolerance-seconds 0.1 \
+  --chart svg --width 960 --height 300 --out godl.svg
 ```
 
 **3. Export OEM.** Write 24 hours of satellite ephemeris as CCSDS OEM for other tools:
@@ -399,6 +436,10 @@ directly.
 ## Revision history
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-22 | minor | Describe the local compute client, command discovery and shared admission limits. |
+| 2026-12-22 | minor | Document native managed kernel selection, source order and query checks. |
+| 2026-12-22 | minor | Check the displayed Earth orientation across project rendering, PNG and MCP |
+| 2026-12-21 | minor | Document current report arguments, orbit sampling, position and velocity charts and AER |
 | 2026-11-08 | minor | Added knowledge (search/get/status), mathlib (lookup/cite) and skills (list/get/validate) subcommands and examples; all read-only and usable without AI |
 | 2026-11-08 | minor | Added standards (import/list/search/index) and ai (status/ask/consent) subcommands, exit code 6 and no-key/offline behaviour |
 | 2026-11-08 | major | Initial version: CLI installation and invocation, command table, script format, exit codes, examples, relationship to the control channel and MCP, WASM/restricted-platform differences |

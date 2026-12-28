@@ -67,6 +67,42 @@ fn kernel_list(engine: &mut Engine) -> Value {
 }
 
 #[test]
+fn active_kernels_and_gm_bindings_cannot_be_overwritten_by_analysis_or_save() {
+    let dir = TestDir::new();
+    let path = dir.path("source.bsp");
+    let hash = write_spk(&path);
+    let pck = dir.path("gravity.tpc");
+    let contents = b"KPL/PCK\n\\begindata\nBODY399_GM = 398600.4418\n";
+    fs::write(&pck, contents).unwrap();
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &Value::Null).unwrap();
+    engine.execute("kernel.load", &json!({"path":path,"sha256":hash})).unwrap();
+    engine
+        .execute(
+            "kernel.bind_gm",
+            &json!({"body":399,"path":pck,"sha256":format!("{:x}",Sha256::digest(contents)),
+        "dynamicalConvention":"geocentricTtScaled"}),
+        )
+        .unwrap();
+    for (i, source) in [&path, &pck].into_iter().enumerate() {
+        let before = fs::read(source).unwrap();
+        let alias = dir.path(&format!("alias-{i}.csv"));
+        fs::hard_link(source, &alias).unwrap();
+        for output in [source, &alias] {
+            for (id, format) in [("report.generate", "csv"), ("report.chart", "svg")] {
+                let params = json!({"kind":"orbit","target":"ISS (ZARYA)","format":format,"fromMinutes":0,"toMinutes":5,"path":output});
+                assert!(engine.prepare_analysis(id, params.clone()).unwrap().run().publish(&engine).unwrap_err().to_string().contains("overwrite"));
+                assert!(engine.execute(id, &params).unwrap_err().to_string().contains("overwrite"));
+            }
+            assert!(engine.execute("scenario.save", &json!({"path":output})).unwrap_err().to_string().contains("overwrite"));
+            assert_eq!(fs::read(output).unwrap(), before);
+        }
+        assert_eq!(fs::read(source).unwrap(), before);
+    }
+    engine.execute("scenario.save", &json!({"path":dir.path("ok.stkcraft")})).unwrap();
+}
+
+#[test]
 fn manual_spk_requires_expected_sha_without_changing_loaded_kernels() {
     let dir = TestDir::new();
     let path = dir.path("source.bsp");

@@ -4,12 +4,19 @@
 
 use std::path::Path;
 
+mod analysis;
+mod daily_eop;
+use analysis::{AerMode, AnalysisIntent, PanelAnalysis, ReportDraft, ReportOutput};
 mod brand;
 pub mod i18n;
 pub mod icons;
+use icons::{Icon, action as tool};
 mod menus;
 // `StkApp` methods grouped by panel live in `panels/<panel>.rs`.
 mod panels;
+mod seek;
+mod selection;
+mod timeline;
 mod universe_view;
 pub use i18n::Language;
 use std::sync::{Arc, Mutex};
@@ -34,8 +41,13 @@ mod managed_kernels;
 mod manual_spk;
 #[cfg(not(target_arch = "wasm32"))]
 pub use managed_kernels::load_focused_kernels;
-mod theme;
 #[cfg(test)]
+#[path = "../../../tests/support/naif.rs"]
+mod naif_test_data;
+mod theme;
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "../../engine/tests/support/time_fixture.rs"]
 mod time_fixture;
 mod trajectories;
@@ -87,22 +99,49 @@ impl View {
     }
 }
 
-/// Time span of a scenario in minutes after the epoch (0 .. duration).
+/// Playback bounds are signed minutes from the epoch, like analysis commands.
 pub fn time_range(scenario: &Scenario) -> (f64, f64) {
-    let span = scenario.stop.duration_since(scenario.start).map_or(f64::NAN, |span| span.seconds_f64() / 60.0);
-    if span.is_finite() && span > 0.0 { (0.0, span) } else { (0.0, 1.0) }
+    let offsets = scenario.analysis_minutes();
+    let range = offsets.as_ref().copied().ok().filter(|(start, stop)| start <= stop).unwrap_or((0.0, 0.0));
+    stkcraft_trace::function_result("ui::time_range", || {
+        json!({
+            "input":{"time_scale":"TAI","offsets_minutes":offsets.ok()},"output":{"range_minutes":range}
+        })
+    });
+    range
 }
 
 /// Advance the clock by a wall-clock delta, speed multiplier and playback range.
 pub fn advance_minutes(minutes: f64, dt_seconds: f64, speed: f64, range: (f64, f64)) -> f64 {
-    if !minutes.is_finite() || !dt_seconds.is_finite() || !speed.is_finite() || !range.1.is_finite() {
-        return range.0;
-    }
-    let span = (range.1 - range.0).max(1.0);
+    let span = range.1 - range.0;
     let next = minutes + dt_seconds * speed / 60.0;
-    range.0 + (next - range.0).rem_euclid(span)
+    let valid = span.is_finite() && span > 0.0 && (next - range.0).is_finite();
+    let result = if valid {
+        let wrapped = range.0 + (next - range.0).rem_euclid(span);
+        if wrapped < range.1 { wrapped } else { range.0 }
+    } else if range.0.is_finite() {
+        range.0
+    } else {
+        0.0
+    };
+    stkcraft_trace::function_result("ui::advance_minutes", || {
+        json!({
+            "input":{"minutes":minutes,"dt_s":dt_seconds,"speed":speed,"range_minutes":range,"time_scale":"TAI"},
+            "output":{"minutes":result,"valid":valid}
+        })
+    });
+    result
 }
 
+// Unit tests open and save temporary projects in parallel. They must never
+// read or replace desktop history, even when a developer set an override.
+// Persistence tests pass their private file directly to load/save_recent_*.
+#[cfg(test)]
+fn recent_settings_path() -> Option<std::path::PathBuf> {
+    None
+}
+
+#[cfg(not(test))]
 fn recent_settings_path() -> Option<std::path::PathBuf> {
     if let Some(path) = std::env::var_os("STKCRAFT_RECENT_FILE") {
         return Some(std::path::PathBuf::from(path));
@@ -206,6 +245,7 @@ fn scenario_has_no_objects(scenario: &Scenario) -> bool {
 /// One row of the grouped object tree; sensors are depth 1 under their parent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeRow {
+    pub object_id: u32,
     pub name: String,
     pub kind: ObjectKind,
     pub depth: usize,
@@ -218,44 +258,74 @@ pub struct TreeRow {
 /// Flatten the scenario into grouped rows: satellites (with child sensors), facilities
 /// (with child sensors), targets, then any orphan sensors.
 pub fn object_tree(scenario: &Scenario) -> Vec<TreeRow> {
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(scenario.total_objects());
+    let mut children = std::collections::HashMap::<u32, Vec<_>>::new();
+    for sensor in &scenario.sensors {
+        children.entry(sensor.parent_id()).or_default().push(sensor);
+    }
     for body in BodyId::ALL {
         for satellite in scenario.satellites.iter().filter(|satellite| satellite.body == body) {
+            let object_id = ObjectRef::Satellite(satellite).id();
             rows.push(TreeRow {
+                object_id,
                 name: satellite.name.clone(),
                 kind: ObjectKind::Satellite,
                 depth: 0,
                 propagator: satellite.orbit_source.tle_model().map(|(propagator, _)| propagator),
                 body,
             });
-            for sensor in scenario.sensors.iter().filter(|sensor| sensor.parent == satellite.name) {
-                rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 1, propagator: None, body });
+            for sensor in children.remove(&object_id).into_iter().flatten() {
+                rows.push(TreeRow {
+                    object_id: ObjectRef::Sensor(sensor).id(),
+                    name: sensor.name.clone(),
+                    kind: ObjectKind::Sensor,
+                    depth: 1,
+                    propagator: None,
+                    body,
+                });
             }
         }
         for facility in scenario.facilities.iter().filter(|facility| facility.body == body) {
-            rows.push(TreeRow { name: facility.name.clone(), kind: ObjectKind::Facility, depth: 0, propagator: None, body });
-            for sensor in scenario.sensors.iter().filter(|sensor| sensor.parent == facility.name) {
-                rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 1, propagator: None, body });
+            let object_id = ObjectRef::Facility(facility).id();
+            rows.push(TreeRow { object_id, name: facility.name.clone(), kind: ObjectKind::Facility, depth: 0, propagator: None, body });
+            for sensor in children.remove(&object_id).into_iter().flatten() {
+                rows.push(TreeRow {
+                    object_id: ObjectRef::Sensor(sensor).id(),
+                    name: sensor.name.clone(),
+                    kind: ObjectKind::Sensor,
+                    depth: 1,
+                    propagator: None,
+                    body,
+                });
             }
         }
         for target in scenario.targets.iter().filter(|target| target.body == body) {
-            rows.push(TreeRow { name: target.name.clone(), kind: ObjectKind::Target, depth: 0, propagator: None, body });
+            rows.push(TreeRow {
+                object_id: ObjectRef::Target(target).id(),
+                name: target.name.clone(),
+                kind: ObjectKind::Target,
+                depth: 0,
+                propagator: None,
+                body,
+            });
         }
     }
     for sensor in &scenario.sensors {
-        let known = scenario.satellites.iter().any(|satellite| satellite.name == sensor.parent)
-            || scenario.facilities.iter().any(|facility| facility.name == sensor.parent);
-        if !known {
-            let body = scenario
-                .satellites
-                .iter()
-                .find(|satellite| satellite.name == sensor.parent)
-                .map(|satellite| satellite.body)
-                .or_else(|| scenario.facilities.iter().find(|facility| facility.name == sensor.parent).map(|facility| facility.body))
-                .unwrap_or(BodyId::Earth);
-            rows.push(TreeRow { name: sensor.name.clone(), kind: ObjectKind::Sensor, depth: 0, propagator: None, body });
+        if children.contains_key(&sensor.parent_id()) {
+            rows.push(TreeRow {
+                object_id: ObjectRef::Sensor(sensor).id(),
+                name: sensor.name.clone(),
+                kind: ObjectKind::Sensor,
+                depth: 0,
+                propagator: None,
+                body: BodyId::Earth,
+            });
         }
     }
+    stkcraft_trace::function_result("ui::object_tree", || {
+        json!({"input":{"objects":scenario.total_objects(),"sensors":scenario.sensors.len()},
+        "output":{"rows":rows.len(),"missing_parents":children.len()},"error":!children.is_empty()})
+    });
     rows
 }
 
@@ -460,26 +530,41 @@ fn frame_label(language: Language, frame: DisplayFrame) -> String {
     if frame == DisplayFrame::BodyFixed { language.t("Body-fixed").to_string() } else { frame.as_str().to_string() }
 }
 
-fn kind_color(kind: ObjectKind) -> [u8; 3] {
-    match kind {
-        ObjectKind::Satellite => [80, 200, 255],
-        ObjectKind::Facility => [110, 220, 150],
-        ObjectKind::Target => [235, 170, 90],
-        ObjectKind::Sensor => [210, 140, 235],
-    }
+fn kind_color(kind: ObjectKind) -> Color32 {
+    let t = Tokens::get();
+    let color = match kind {
+        ObjectKind::Satellite => t.hover,
+        ObjectKind::Facility => t.tracks[0],
+        ObjectKind::Target => t.tracks[1],
+        ObjectKind::Sensor => t.tracks[3],
+    };
+    stkcraft_trace::function_result("ui::kind_color", || json!({"input":{"kind":format!("{kind:?}")},"output":{"rgba":color.to_array()}}));
+    color
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointingMode {
+    Fixed,
+    Tracking,
+    NadirEci,
+    NadirEcf,
 }
 
 #[derive(Clone, Debug)]
 pub enum PendingEdit {
     Facility { name: String, lat: f64, lon: f64, height: f64, mask: f64 },
     Target { name: String, lat: f64, lon: f64, height: f64, mask: f64 },
-    Sensor { name: String, rect: bool, half: f64, half_w: f64, half_h: f64, tracking: bool, target: String, az: f64, el: f64 },
+    Sensor { name: String, rect: bool, half: f64, half_w: f64, half_h: f64, pointing: PointingMode, target: String, az: f64, el: f64 },
 }
 
 #[derive(Clone, Debug)]
 pub struct ScenarioEditDraft {
     pub name: String,
     pub epoch: String,
+    pub start_utc: String,
+    pub stop_utc: String,
+    pub use_duration: bool,
+    pub revision: stkcraft_engine::SceneRevision,
     pub duration_minutes: f64,
     pub unit: LengthUnit,
     pub time_format: TimeFormat,
@@ -631,6 +716,7 @@ fn prioritized_scene_notes(
     notices: &[stkcraft_render::SceneNotice],
     analytic: &[&'static str],
     eop_source: &str,
+    orientation: Option<&stkcraft_scenario::OrientationAt>,
     notes: &[String],
     focus: &str,
 ) -> Vec<String> {
@@ -660,7 +746,7 @@ fn prioritized_scene_notes(
             }
         }
     }
-    if let Some(line) = eop_scene_label(language, eop_source) {
+    if let Some(line) = eop_scene_label(language, eop_source, orientation) {
         result.push(line);
     }
     if !analytic.is_empty() {
@@ -672,23 +758,54 @@ fn prioritized_scene_notes(
         ));
     }
     result.extend(notes.iter().take(5usize.saturating_sub(result.len())).cloned());
+    stkcraft_trace::function_result("ui::prioritized_scene_notes", || {
+        stkcraft_trace::json!({
+            "input":{"language":language.code(),"notices":notices.len(),"analytic":analytic.len(),"notes":notes.len(),"global":global,
+            "epoch_tai":orientation.map(|o|o.epoch_tai)},"output":{"lines":result.len()}
+        })
+    });
     result
 }
 
-/// Label lines every export and the 2D map draw beside the scene: the zero-EOP line, then the
-/// analytic-ephemeris label, by the same rule as `prioritized_scene_notes`.
-fn export_scene_labels(language: Language, analytic: &[&'static str], eop_source: &str) -> Vec<String> {
-    prioritized_scene_notes(language, &[], analytic, eop_source, &[], "solar-system")
+/// Keep the Earth orientation line ahead of analytic ephemeris labels.
+fn export_scene_labels(
+    language: Language,
+    analytic: &[&'static str],
+    eop_source: &str,
+    orientation: Option<&stkcraft_scenario::OrientationAt>,
+) -> Vec<String> {
+    let lines = prioritized_scene_notes(language, &[], analytic, eop_source, orientation, &[], "solar-system");
+    stkcraft_trace::function_result("ui::export_scene_labels", || {
+        stkcraft_trace::json!({
+            "input":{"language":language.code(),"analytic":analytic.len(),"epoch_tai":orientation.map(|o|o.epoch_tai)},
+            "output":{"lines":lines.len()}
+        })
+    });
+    lines
 }
 
 /// Localization key of the line shown wherever a result used the zero-EOP default.
 const ZERO_EOP_LABEL: &str = "EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set";
 
-/// The zero-EOP line for a scene built from a scenario without EOP (`Scenario::eop_source` is
-/// `zero_default`), or none when EOP is provided or the scene has no scenario. DEBUG contract
-/// `ui::eop_scene_label`: the EOP class in; whether the line is shown out.
-fn eop_scene_label(language: Language, eop_source: &str) -> Option<String> {
-    let shown = eop_source == "zero_default";
+/// The point label is independent of the timeline's interval and velocity support.
+fn eop_scene_label(language: Language, eop_source: &str, orientation: Option<&stkcraft_scenario::OrientationAt>) -> Option<String> {
+    let line = match (eop_source, orientation) {
+        ("zero_default", _) => Some(language.t(ZERO_EOP_LABEL).to_string()),
+        ("provided", Some(o)) => o.quality.as_ref().map(|quality| {
+            let time = stkcraft_time::Epoch::from_parts(o.epoch_tai)
+                .and_then(|t| t.to_utc())
+                .map(|t| t.format("%Y-%m-%d %H:%M:%S%.f UTC").to_string())
+                .unwrap_or_else(|_| format!("{} s + {} ns TAI", o.epoch_tai.seconds, o.epoch_tai.nanoseconds));
+            let flag = |p| language.t(if p { "P · Predicted" } else { "I · Bulletin A" });
+            let flags = if quality.polar_predicted == quality.ut1_predicted {
+                format!("xp/yp + UT1  {}", flag(quality.polar_predicted))
+            } else {
+                format!("xp/yp  {}  |  UT1  {}", flag(quality.polar_predicted), flag(quality.ut1_predicted))
+            };
+            format!("IERS A  |  {time}  |  {flags}")
+        }),
+        _ => None,
+    };
     stkcraft_trace::function_result("ui::eop_scene_label", || {
         let class = match eop_source {
             "provided" => "provided",
@@ -696,9 +813,9 @@ fn eop_scene_label(language: Language, eop_source: &str) -> Option<String> {
             "" => "none",
             _ => "other",
         };
-        stkcraft_trace::json!({"input": {"eop_source": class}, "output": {"shown": shown}})
+        stkcraft_trace::json!({"input": {"eop_source": class,"epoch_tai":orientation.map(|o|o.epoch_tai),"quality":orientation.and_then(|o|o.quality.as_ref()),"language":language.code()}, "output": {"shown": line.is_some()}})
     });
-    shown.then(|| language.t(ZERO_EOP_LABEL).to_string())
+    line
 }
 
 #[derive(Clone, Debug)]
@@ -742,7 +859,7 @@ pub struct EditBuffers {
     half: f64,
     half_w: f64,
     half_h: f64,
-    tracking: bool,
+    pointing: PointingMode,
     target: String,
     az: f64,
     el: f64,
@@ -750,6 +867,7 @@ pub struct EditBuffers {
 
 impl Default for EditBuffers {
     fn default() -> Self {
+        stkcraft_trace::function_result("ui::EditBuffers::default", || json!({"input":{},"output":{"mode":"fixed","rect":false}}));
         Self {
             lat: 0.0,
             lon: 0.0,
@@ -759,7 +877,7 @@ impl Default for EditBuffers {
             half: 30.0,
             half_w: 20.0,
             half_h: 10.0,
-            tracking: false,
+            pointing: PointingMode::Fixed,
             target: String::new(),
             az: 0.0,
             el: 0.0,
@@ -947,6 +1065,69 @@ pub enum ObjectAction {
     ToggleHidden(String),
 }
 
+/// A completed access belongs to one scene and one ordered pair with its
+/// enabled constraints. A valid empty run is distinct from no run.
+#[derive(Clone)]
+struct AccessRun {
+    evidence: Option<stkcraft_engine::intervals::Evidence>,
+    filters: stkcraft_scenario::timeline::TrackFilters,
+    revision: stkcraft_engine::SceneRevision,
+    constraints: Vec<serde_json::Value>,
+    overlay: AccessOverlay,
+    events: Arc<Vec<serde_json::Value>>,
+    spans: Arc<Vec<stkcraft_engine::intervals::Span>>,
+    duration_minutes: f64,
+}
+
+struct WindowCapture {
+    path: std::path::PathBuf,
+    receipt: std::sync::mpsc::SyncSender<Result<(), &'static str>>,
+}
+
+impl WindowCapture {
+    fn finish(self, engine: &Mutex<Engine>, image: &egui::ColorImage, target_size: Option<(u32, u32)>) {
+        let _trace = engine.lock().ok().and_then(|live| live.debug_trace_scope());
+        let result = (|| {
+            const SIZE_ERROR: &str = "invalid screenshot dimensions";
+            let [width, height] = image.size;
+            let w = u32::try_from(width).map_err(|_| SIZE_ERROR)?;
+            let h = u32::try_from(height).map_err(|_| SIZE_ERROR)?;
+            let (tw, th) = target_size.unwrap_or((w, h));
+            // Limit both the image and the intermediate buffer of the two-pass resize.
+            let valid = |x: u32, y: u32| x > 0 && y > 0 && x <= 16_384 && y <= 16_384 && u64::from(x) * u64::from(y) <= 16_777_216;
+            if !valid(w, h) || !valid(tw, th) || !valid(w, th) || !valid(tw, h) || width.checked_mul(height) != Some(image.pixels.len()) {
+                return Err(SIZE_ERROR);
+            }
+            let mut buffer = image::RgbaImage::new(w, h);
+            for (dest, src) in buffer.pixels_mut().zip(&image.pixels) {
+                *dest = image::Rgba(src.to_array());
+            }
+            if (w, h) != (tw, th) {
+                buffer = image::imageops::resize(&buffer, tw, th, image::imageops::FilterType::Triangle);
+            }
+            // The callback can run after a new kernel or scenario has been installed.
+            let live = engine.lock().map_err(|_| "screenshot engine unavailable")?;
+            live.check_source_output(&self.path).map_err(|_| "screenshot output failed source verification")?;
+            buffer.save(&self.path).map_err(|_| "could not save window screenshot")
+        })();
+        stkcraft_trace::function_result("ui::WindowCapture::finish", || {
+            json!({
+                "input":{"frame_px":image.size,"requested_px":target_size},
+                "output":{"written":result.is_ok()},"error":result.err()
+            })
+        });
+        let _ = self.receipt.try_send(result);
+    }
+}
+
+struct ReferenceHit {
+    path: String,
+    title: String,
+    snippet: String,
+    sha256: String,
+    page: Option<u64>,
+}
+
 pub struct StkApp {
     engine: Arc<Mutex<Engine>>,
     playing: bool,
@@ -958,6 +1139,8 @@ pub struct StkApp {
     pending_body_focus: Option<String>,
     applied_view: View,
     selected: Option<String>,
+    binding: Option<selection::Binding>,
+    pick_press: Option<(stkcraft_scenario::ScenarioIdentity, u32)>,
     frame_selected: bool,
     zoom_scroll: f32,
     save_path: String,
@@ -968,11 +1151,12 @@ pub struct StkApp {
     engine_central_body: Option<String>,
     engine_display_frame: Option<String>,
     eop_summary: String,
+    eop_input: daily_eop::Input,
     notes: Vec<String>,
     pending_propagator: Option<(String, Propagator)>,
     edit: EditBuffers,
     edit_for: Option<String>,
-    pending_edit: Option<PendingEdit>,
+    pending_edit: Option<(stkcraft_engine::SceneRevision, PendingEdit)>,
     access_from: Option<String>,
     access_to: Option<String>,
     access_min_elevation: f64,
@@ -980,6 +1164,10 @@ pub struct StkApp {
     access_range_min: f64,
     access_range_max: f64,
     access_range_on: bool,
+    rate_min_on: bool,
+    rate_max_on: bool,
+    rate_min_km_s: f64,
+    rate_max_km_s: f64,
     access_los: bool,
     access_cone_on: bool,
     access_cone_half: f64,
@@ -987,15 +1175,25 @@ pub struct StkApp {
     access_rect_width: f64,
     access_rect_height: f64,
     access_tracking: bool,
-    access_windows: Vec<(f64, f64)>,
+    access_run: Option<AccessRun>,
+    access_draft: Option<(stkcraft_engine::SceneRevision, stkcraft_scenario::AccessSettings)>,
+    access_page: usize,
     access_status: String,
-    pending_access_compute: bool,
+    startup_analysis: Option<RightTab>,
+    panel_analysis: Option<PanelAnalysis>,
     pending_export_png: bool,
     report_kind: String,
     report_target: String,
     report_access_to: String,
+    report_use_access: bool,
     report_format: String,
+    report_sample_s: f64,
+    orbit_sample_s: Option<f64>,
+    orbit_velocity: bool,
+    lla_view: usize,
+    aer_mode: AerMode,
     report_content: String,
+    report_preview: Option<(stkcraft_engine::SceneRevision, ReportDraft)>,
     report_status: String,
     report_save_path: String,
     report_chart_format: String,
@@ -1029,32 +1227,35 @@ pub struct StkApp {
     ai_status: String,
     standards_path: String,
     standards_status: String,
+    standards_revision: u64,
     standards_query: String,
-    standards_hits: Vec<(String, String, String)>,
-    standards_selected: Option<String>,
+    standards_hits: Vec<ReferenceHit>,
+    standards_selected: Option<usize>,
     standards_result: String,
     knowledge_status: String,
     knowledge_query: String,
     knowledge_hits: Vec<(String, String, String)>,
     knowledge_selected: Option<String>,
     knowledge_detail: String,
-    ui_screenshot: Option<std::path::PathBuf>,
+    ui_screenshot: Option<WindowCapture>,
     ui_screenshot_size: Option<(u32, u32)>,
-    ui_screenshot_requested: bool,
     ui_screenshot_frames: u32,
     ui_screenshot_start: Option<f64>,
     active_tab: RightTab,
-    tree_window_open: bool,
-    tools_window_open: bool,
-    time_window_open: bool,
+    windows: stkcraft_render::workspace::Layout,
+    scene_chrome_height: f32,
+    #[cfg(test)]
+    last_scene_rect: Option<egui::Rect>,
+    timeline: timeline::TimelineState,
+    reset_press: Option<stkcraft_engine::SceneRevision>,
     tools_tab: ToolsTab,
     create_dialog: Option<CreateDialog>,
-    rename_target: Option<String>,
+    rename_target: Option<(String, stkcraft_engine::SceneRevision)>,
     rename_new_name: String,
     pending_object: Option<ObjectAction>,
     pending_file: Option<PendingFile>,
     confirm_discard: Option<PendingFile>,
-    confirm_delete: Option<String>,
+    confirm_delete: Option<(String, stkcraft_engine::SceneRevision)>,
     delete_modal_rect: Option<egui::Rect>,
     hidden: std::collections::HashSet<String>,
     dirty: bool,
@@ -1103,6 +1304,8 @@ impl StkApp {
             pending_body_focus: None,
             applied_view: View::Globe,
             selected: None,
+            binding: None,
+            pick_press: None,
             frame_selected: false,
             zoom_scroll: 0.0,
             save_path: "stkcraft-save.stkcraft".to_string(),
@@ -1112,7 +1315,8 @@ impl StkApp {
             display_frame: DisplayFrame::Icrf,
             engine_central_body: None,
             engine_display_frame: None,
-            eop_summary: "EOP: not available (M2 engine pending)".to_string(),
+            eop_summary: "EOP: —".to_string(),
+            eop_input: daily_eop::Input::default(),
             notes: Vec::new(),
             pending_propagator: None,
             edit: EditBuffers::default(),
@@ -1125,6 +1329,10 @@ impl StkApp {
             access_range_min: 0.0,
             access_range_max: 100_000.0,
             access_range_on: false,
+            rate_min_on: false,
+            rate_max_on: false,
+            rate_min_km_s: 0.,
+            rate_max_km_s: 0.,
             access_los: false,
             access_cone_on: false,
             access_cone_half: 30.0,
@@ -1132,15 +1340,25 @@ impl StkApp {
             access_rect_width: 20.0,
             access_rect_height: 10.0,
             access_tracking: false,
-            access_windows: Vec::new(),
+            access_run: None,
+            access_draft: None,
+            access_page: 0,
             access_status: "Access: not computed".to_string(),
-            pending_access_compute: false,
+            startup_analysis: None,
+            panel_analysis: None,
             pending_export_png: false,
             report_kind: "orbit".to_string(),
             report_target: String::new(),
             report_access_to: String::new(),
+            report_use_access: true,
             report_format: "txt".to_string(),
+            report_sample_s: 60.0,
+            orbit_sample_s: None,
+            orbit_velocity: false,
+            lla_view: 0,
+            aer_mode: AerMode::Geometry,
             report_content: String::new(),
+            report_preview: None,
             report_status: "Report: idle".to_string(),
             report_save_path: "dist/report.txt".to_string(),
             report_chart_format: "svg".to_string(),
@@ -1174,6 +1392,7 @@ impl StkApp {
             ai_status: "AI: idle".to_string(),
             standards_path: String::new(),
             standards_status: "Standards: not mounted".to_string(),
+            standards_revision: 0,
             standards_query: String::new(),
             standards_hits: Vec::new(),
             standards_selected: None,
@@ -1197,13 +1416,15 @@ impl StkApp {
                 }
                 width.zip(height)
             },
-            ui_screenshot_requested: false,
             ui_screenshot_frames: 0,
             ui_screenshot_start: None,
             active_tab: RightTab::Properties,
-            tree_window_open: false,
-            tools_window_open: false,
-            time_window_open: false,
+            windows: Default::default(),
+            scene_chrome_height: 0.,
+            #[cfg(test)]
+            last_scene_rect: None,
+            timeline: timeline::TimelineState::default(),
+            reset_press: None,
             tools_tab: ToolsTab::Import,
             create_dialog: None,
             rename_target: None,
@@ -1241,6 +1462,7 @@ impl StkApp {
         };
         {
             let Ok(engine) = app.engine.lock() else {
+                stkcraft_trace::function_result("ui::StkApp::new", || json!({"input":{"engine":false},"error":"lock"}));
                 return app;
             };
             app.selected = engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone()));
@@ -1256,7 +1478,7 @@ impl StkApp {
         app.knowledge_status = app.language.t("Knowledge: idle").to_string();
         if let Ok(state) = std::env::var("STKCRAFT_UI_STATE") {
             if state.starts_with("tools") || state.starts_with("access-panel") || state == "report-panel" {
-                app.tools_window_open = true;
+                app.windows.inspector = true;
             }
             match state.as_str() {
                 "create-satellite" => {
@@ -1267,6 +1489,7 @@ impl StkApp {
                 "empty-scenario" => {
                     {
                         let Ok(mut engine) = app.engine.lock() else {
+                            stkcraft_trace::function_result("ui::StkApp::new", || json!({"input":{"empty":true},"error":"lock"}));
                             return app;
                         };
                         let _ = engine.execute("scenario.new", &json!({"name": "Empty Scenario"}));
@@ -1289,7 +1512,9 @@ impl StkApp {
                 "help-menu" => app.force_menu = Some(ForceMenu::Help),
                 "delete-confirm" => {
                     app.select_first_satellite();
-                    app.confirm_delete = app.selected.clone();
+                    if let Some(name) = app.selected.clone() {
+                        app.apply_object_action(ObjectAction::Delete(name));
+                    }
                 }
                 "create-mars-satellite" => {
                     let mut dialog = CreateDialog::new(CreateKind::Satellite);
@@ -1326,15 +1551,59 @@ impl StkApp {
                     app.select_first_satellite();
                     app.open_satellite_edit();
                 }
-                "access-panel" => {
-                    app.active_tab = RightTab::Access;
+                "access-panel"
+                | "timeline"
+                | "timeline-selection"
+                | "timeline-intervals"
+                | "timeline-coincidence"
+                | "timeline-aer"
+                | "timeline-aer-rates"
+                | "timeline-aer-summary"
+                | "timeline-orbit"
+                | "timeline-report" => {
+                    app.timeline.startup_orbit = state == "timeline-orbit";
+                    app.timeline.startup_report = state == "timeline-report";
+                    app.timeline.startup_intervals = match state.as_str() {
+                        "timeline-intervals" => Some("ui.timeline.gaps"),
+                        "timeline-coincidence" => Some("ui.timeline.coincidence"),
+                        _ => None,
+                    };
+                    app.aer_mode = match state.as_str() {
+                        "timeline-aer-rates" => AerMode::Rates,
+                        "timeline-aer-summary" => AerMode::Summary,
+                        _ => AerMode::Geometry,
+                    };
+                    app.timeline.startup_aer = state.starts_with("timeline-aer");
+                    app.windows.timeline = state != "access-panel";
+                    if app.windows.timeline {
+                        app.timeline.startup_stations = true;
+                        app.access_min_elevation_on = false;
+                        app.access_los = true;
+                    }
+                    app.active_tab = if matches!(
+                        state.as_str(),
+                        "timeline-selection"
+                            | "timeline-intervals"
+                            | "timeline-coincidence"
+                            | "timeline-aer"
+                            | "timeline-aer-rates"
+                            | "timeline-aer-summary"
+                            | "timeline-orbit"
+                            | "timeline-report"
+                    ) {
+                        app.windows.inspector = true;
+                        app.windows.tree = true;
+                        RightTab::Properties
+                    } else {
+                        RightTab::Access
+                    };
                     if let Ok(engine) = app.engine.lock() {
                         if let Some(scenario) = &engine.scenario {
                             app.access_from = scenario.facilities.first().map(|facility| facility.name.clone());
                             app.access_to = scenario.satellites.first().map(|satellite| satellite.name.clone());
                         }
                     }
-                    app.pending_access_compute = true;
+                    app.startup_analysis = Some(RightTab::Access);
                 }
                 "access-panel-scrolled" => {
                     app.active_tab = RightTab::Access;
@@ -1344,7 +1613,7 @@ impl StkApp {
                             app.access_to = scenario.satellites.first().map(|satellite| satellite.name.clone());
                         }
                     }
-                    app.pending_access_compute = true;
+                    app.startup_analysis = Some(RightTab::Access);
                     app.right_scroll_offset = Some(700.0);
                 }
                 "report-panel" => {
@@ -1356,7 +1625,7 @@ impl StkApp {
                     }
                     app.report_kind = "orbit".to_string();
                     app.report_format = "txt".to_string();
-                    app.generate_report();
+                    app.startup_analysis = Some(RightTab::Report);
                 }
                 "galaxy" => app.view = View::Galaxy,
                 _ => {}
@@ -1365,6 +1634,12 @@ impl StkApp {
         if let Ok(menu) = std::env::var("STKCRAFT_FORCE_MENU") {
             app.force_menu = ForceMenu::parse(&menu);
         }
+        app.forget_missing_selection();
+        let _trace = app.engine.lock().ok().and_then(|e| e.debug_trace_scope());
+        stkcraft_trace::function_result(
+            "ui::StkApp::new",
+            || json!({"input":{"engine":true},"output":{"selected":app.selected.is_some(),"timeline":app.windows.timeline,"aer_mode":format!("{:?}",app.aer_mode),"startup_interval_command":app.timeline.startup_intervals,"queued_analysis":app.startup_analysis.map(RightTab::as_key)}}),
+        );
         app
     }
 
@@ -1419,17 +1694,35 @@ impl StkApp {
     /// Configure the external NAIF directory; files are verified and loaded on demand.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_kernel_directory(&mut self, path: std::path::PathBuf) {
-        match managed_kernels::ManagedKernels::new(path) {
-            Ok(manager) => self.managed_kernels = Some(manager),
-            Err(error) => self.status = format!("Kernel catalog: {error}"),
-        }
+        let _scope = self.engine.try_lock().ok().and_then(|e| e.debug_trace_scope());
+        let replaced = self.managed_kernels.is_some();
+        // Retire the previous worker even if the newly selected root is
+        // unavailable. It must never publish into the new selection.
+        self.managed_kernels = match managed_kernels::ManagedKernels::new(path) {
+            Ok(manager) => Some(manager),
+            Err(error) => {
+                self.status = format!("Kernel catalog: {error}");
+                None
+            }
+        };
+        stkcraft_trace::function_result("ui::StkApp::set_kernel_directory", || {
+            stkcraft_trace::json!({
+                "input":{"replaced":replaced},"output":{"configured":self.managed_kernels.is_some()},
+                "error":self.managed_kernels.is_none().then_some("directory_or_catalog")
+            })
+        });
     }
 
     fn reset_universe_camera(&mut self) {
         let target = self.universe.camera.target.clone();
-        self.universe.camera = Default::default();
-        self.focus_universe(&target);
+        let reset = self.universe.camera.navigate(universe::CameraInput::Home).is_ok();
+        let focused = reset && self.focus_universe(&target);
         self.camera.reset();
+        stkcraft_trace::function_result("ui::StkApp::reset_universe_camera", || {
+            json!({
+                "input":{"earth":target=="earth"},"output":{"focused":focused,"distance_km":self.universe.camera.distance_km},"error":!focused
+            })
+        });
     }
 
     /// Human label for a body, reporting missing ephemeris when no SPICE state is available.
@@ -1466,16 +1759,39 @@ impl StkApp {
     }
 
     /// Request a full-window UI screenshot after the next frame, then close the app.
-    pub fn set_ui_screenshot(&mut self, path: std::path::PathBuf) {
-        self.ui_screenshot = Some(path);
+    pub fn set_ui_screenshot(&mut self, path: std::path::PathBuf) -> std::sync::mpsc::Receiver<Result<(), &'static str>> {
+        let _trace = self.engine.lock().ok().and_then(|engine| engine.debug_trace_scope());
+        let (receipt, receiver) = std::sync::mpsc::sync_channel(1);
+        let previous = self.ui_screenshot.replace(WindowCapture { path, receipt });
+        stkcraft_trace::function_result(
+            "ui::StkApp::set_ui_screenshot",
+            || json!({"input":{"requested_px":self.ui_screenshot_size,"replaced":previous.is_some()},"output":{"queued":true}}),
+        );
+        receiver
     }
 
     fn advance(&mut self, dt_seconds: f64) {
         let Ok(mut engine) = self.engine.lock() else {
+            self.playing = false;
+            stkcraft_trace::function_result("ui::StkApp::advance", || json!({"input":{"dt_s":dt_seconds},"error":"lock"}));
             return;
         };
-        let range = engine.scenario.as_ref().map(time_range).unwrap_or((0.0, 1.0));
-        engine.minutes = advance_minutes(engine.minutes, dt_seconds, self.speed, range);
+        let _scope = engine.debug_trace_scope();
+        let before = engine.minutes;
+        let range = self.timeline.playback_bounds(&engine, self.windows.timeline);
+        let valid = range.filter(|_| dt_seconds.is_finite() && dt_seconds >= 0. && self.speed.is_finite() && (dt_seconds * self.speed).is_finite());
+        if let Some(((start, stop), looping)) = valid {
+            let base = if looping && !(start..=stop).contains(&before) { start } else { before };
+            engine.minutes = advance_minutes(base, dt_seconds, self.speed, (start, stop));
+        } else {
+            self.playing = false;
+        }
+        stkcraft_trace::function_result("ui::StkApp::advance", || {
+            json!({
+                "input":{"dt_s":dt_seconds,"speed":self.speed,"minutes":before,"range_min":range.map(|r|r.0),"looping":range.map(|r|r.1),"time_scale":"TAI"},
+                "output":{"minutes":engine.minutes,"playing":self.playing},"error":valid.is_none()
+            })
+        });
     }
 
     fn undo(&mut self) {
@@ -1509,16 +1825,15 @@ impl StkApp {
     }
 
     fn forget_missing_selection(&mut self) {
-        let Some(name) = self.selected.clone() else {
-            return;
-        };
-        let Ok(engine) = self.engine.lock() else {
-            return;
-        };
-        let exists = engine.scenario.as_ref().is_some_and(|scenario| scenario.object(&name).is_some());
-        if !exists {
-            self.selected = None;
+        let shared = self.engine.clone();
+        let e = shared.lock();
+        if let Ok(engine) = &e {
+            self.refresh_selection(engine.scenario.as_ref());
         }
+        stkcraft_trace::function_result(
+            "ui::forget_missing_selection",
+            || json!({"input":{"engine":e.is_ok()},"output":{"selected":self.selected.is_some()},"error":e.is_err()}),
+        );
     }
 
     fn set_unit(&mut self, unit: LengthUnit) {
@@ -1541,12 +1856,19 @@ impl StkApp {
         };
     }
 
-    /// Ask the engine for central body / display frame / EOP state when it exposes it.
+    /// Refresh body, frame and orientation from the active project.
     fn sync_engine_display(&mut self) {
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
-        };
-        let Ok(info) = engine.scenario_display_snapshot() else {
+        let snapshot = self.engine.lock().ok().and_then(|mut e| e.scenario_display_snapshot().ok());
+        stkcraft_trace::function_result("ui::StkApp::sync_engine_display", || {
+            json!({
+                "input":{"source":"scenario"},"output":{"daily_eop":snapshot.as_ref().and_then(|s|s.pointer("/eop/sha256")),
+                    "rotation":snapshot.as_ref().and_then(|s|s.pointer("/eop/rotationModel"))},
+                "error":snapshot.is_none()
+            })
+        });
+        let Some(info) = snapshot else {
+            self.eop_input = daily_eop::Input::default();
+            self.eop_summary = "EOP: —".into();
             return;
         };
         if let Some(value) = info.get("centralBody").and_then(serde_json::Value::as_str) {
@@ -1562,6 +1884,22 @@ impl StkApp {
             }
         }
         self.eop_summary = match info.get("eop") {
+            Some(daily) if daily.get("product").is_some() => {
+                if daily.get("loaded").is_some_and(|v| v == true) {
+                    format!(
+                        "IERS A · {}\n{} → {}",
+                        if daily.get("rotationModel").and_then(serde_json::Value::as_str) == Some(stkcraft_scenario::CIO_MODEL) {
+                            "CIO"
+                        } else {
+                            "P03 · GAST"
+                        },
+                        daily.pointer("/coverage/firstUtc").and_then(serde_json::Value::as_str).unwrap_or("?"),
+                        daily.pointer("/coverage/lastUtc").and_then(serde_json::Value::as_str).unwrap_or("?")
+                    )
+                } else {
+                    self.language.t("EOP · Rebind file").to_string()
+                }
+            }
             Some(serde_json::Value::Object(values)) => {
                 let ut1 = values.get("ut1MinusUtcS").and_then(serde_json::Value::as_f64);
                 let xp = values.get("xpArcsec").and_then(serde_json::Value::as_f64);
@@ -1572,7 +1910,7 @@ impl StkApp {
                 }
             }
             Some(serde_json::Value::String(text)) => format!("EOP: {text}"),
-            _ => "EOP: default (zero) — configure with eop.set".to_string(),
+            _ => "EOP: 0 · UT1−UTC = 0 s · xp = yp = 0″".to_string(),
         };
     }
 
@@ -1590,7 +1928,7 @@ impl StkApp {
         };
     }
 
-    fn apply_edit(&mut self, edit: PendingEdit) {
+    fn apply_edit(&mut self, (expected, edit): (stkcraft_engine::SceneRevision, PendingEdit)) {
         let (id, params) = match edit {
             PendingEdit::Facility { name, lat, lon, height, mask } => {
                 ("facility.set", serde_json::json!({"name": name, "latDeg": lat, "lonDeg": lon, "heightKm": height, "elevationMaskDeg": mask}))
@@ -1598,7 +1936,7 @@ impl StkApp {
             PendingEdit::Target { name, lat, lon, height, mask } => {
                 ("target.set", serde_json::json!({"name": name, "latDeg": lat, "lonDeg": lon, "heightKm": height, "elevationMaskDeg": mask}))
             }
-            PendingEdit::Sensor { name, rect, half, half_w, half_h, tracking, target, az, el } => {
+            PendingEdit::Sensor { name, rect, half, half_w, half_h, pointing, target, az, el } => {
                 let mut params = serde_json::json!({"name": name});
                 if rect {
                     params["fovType"] = serde_json::json!("rect");
@@ -1608,42 +1946,55 @@ impl StkApp {
                     params["fovType"] = serde_json::json!("cone");
                     params["halfAngleDeg"] = serde_json::json!(half);
                 }
-                if tracking {
-                    params["boresight"] = serde_json::json!("tracking");
-                    params["target"] = serde_json::json!(target);
-                } else {
-                    params["boresight"] = serde_json::json!("fixed");
-                    params["azDeg"] = serde_json::json!(az);
-                    params["elDeg"] = serde_json::json!(el);
-                }
+                let law = match pointing {
+                    PointingMode::Fixed => {
+                        params["azDeg"] = json!(az);
+                        params["elDeg"] = json!(el);
+                        Boresight::Fixed { az_deg: az, el_deg: el }
+                    }
+                    PointingMode::Tracking => {
+                        params["target"] = json!(target);
+                        Boresight::Tracking { target }
+                    }
+                    PointingMode::NadirEci => Boresight::NadirEci,
+                    PointingMode::NadirEcf => Boresight::NadirEcf,
+                };
+                params["boresight"] = json!(law.mode());
                 ("sensor.set", params)
             }
         };
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
+        // The property panel releases the lock before frame-end command dispatch.
+        // A same-name replacement must never receive the old object's draft.
+        let (status, outcome) = match self.engine.lock() {
+            Err(_) => (self.language.t("Inputs changed. Run again.").into(), "lock"),
+            Ok(engine) if engine.scene_revision().as_ref() != Some(&expected) => (self.language.t("Inputs changed. Run again.").into(), "stale"),
+            Ok(mut engine) => match engine.execute(id, &params) {
+                Ok(_) => {
+                    self.dirty = true;
+                    (format!("Applied {id}"), "applied")
+                }
+                Err(err) => (format!("{id} failed: {err}"), "rejected"),
+            },
         };
-        self.status = match engine.execute(id, &params) {
-            Ok(_) => {
-                self.dirty = true;
-                format!("Applied {id}")
-            }
-            Err(err) => format!("{id} failed: {err}"),
-        };
+        self.status = status;
+        stkcraft_trace::function_result("ui::apply_edit", || {
+            json!({"input":{"command":id,"mode":params.get("boresight"),"angles":"deg","length":"km"},
+            "output":{"outcome":outcome,"dirty":self.dirty},"error":outcome!="applied"})
+        });
     }
 
     fn set_propagator(&mut self, name: &str, propagator: Propagator) {
-        let mut params = serde_json::json!({"name": name, "propagator": propagator.as_str()});
-        if propagator == Propagator::Hpop {
-            params["gravityDegree"] = serde_json::json!(8);
-            params["drag"] = serde_json::json!(false);
-            params["srp"] = serde_json::json!(false);
-            params["thirdBody"] = serde_json::json!(false);
-            params["stepSeconds"] = serde_json::json!(60.0);
-        }
-        let Ok(mut engine) = self.engine.lock() else {
-            return;
+        // The command owns all default force and integration settings.
+        let params = serde_json::json!({"name": name, "propagator": propagator.as_str()});
+        let result = match self.engine.lock() {
+            Ok(mut engine) => engine.execute("propagator.set", &params).map_err(|err| err.to_string()),
+            Err(_) => Err("engine unavailable".to_owned()),
         };
-        self.status = match engine.execute("propagator.set", &params) {
+        stkcraft_trace::function_result("ui::StkApp::set_propagator", || {
+            json!({"input":{"model":propagator},"output":result.as_ref().ok().map(|v|json!({"model":v.get("propagator"),"hpop":v.get("hpop")})),
+                "error":result.is_err()})
+        });
+        self.status = match result {
             Ok(_) => {
                 self.dirty = true;
                 format!("Propagator: {} ({})", name, propagator.as_str())
@@ -1668,6 +2019,7 @@ impl StkApp {
 
 impl StkApp {
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        let _trace = self.engine.lock().ok().and_then(|engine| engine.debug_trace_scope());
         theme::refresh(ui.ctx());
         if matches!(self.language.catalog_status(), i18n::CatalogStatus::Loading) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
@@ -1675,6 +2027,7 @@ impl StkApp {
         let style = ui.ctx().style_of(theme::active());
         ui.set_style((*style).clone());
         self.ensure_brand(ui.ctx());
+        self.forget_missing_selection();
         self.sync_engine_display();
         if self.playing {
             let dt = ui.ctx().input(|input| input.stable_dt) as f64;
@@ -1727,6 +2080,7 @@ impl StkApp {
             self.palette_open = !self.palette_open;
         }
         if ui.ctx().input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.windows.maximized = false;
             self.palette_open = false;
             self.about_open = false;
             self.shortcuts_open = false;
@@ -1766,310 +2120,389 @@ impl StkApp {
                 self.shortcuts_open = true;
             }
         }
-        let (range, can_undo, can_redo, has_scenario) = {
+        let (range, revision, can_undo, can_redo) = {
             let Ok(engine) = self.engine.lock() else {
+                stkcraft_trace::function_result("ui::StkApp::show", || json!({"input":{"engine":false},"error":"lock"}));
                 return;
             };
             let range = engine.scenario.as_ref().map(time_range).unwrap_or((0.0, 1.0));
-            (range, engine.can_undo(), engine.can_redo(), engine.scenario.is_some())
+            (range, engine.scene_revision(), engine.can_undo(), engine.can_redo())
         };
+        let has_scenario = revision.is_some();
         let _ = ctrl;
 
-        egui::Panel::top("menubar").frame(egui::Frame::NONE.fill(Tokens::get().chrome).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
-            self.draw_menubar(ui);
-        });
-
-        egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(Tokens::get().chrome_dark).inner_margin(egui::Margin::symmetric(6, 3))).show(
-            ui,
-            |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let (play_icon, play_key) = if self.playing { (icons::Icon::Pause, "pause") } else { (icons::Icon::Play, "play") };
-                    if icons::button(ui, play_icon, 18.0, self.language.t(play_key)).clicked() {
-                        self.playing = !self.playing;
+        let narrow = ui.available_width() < 760.;
+        let work_area = ui.available_rect_before_wrap();
+        let ctx = ui.ctx().clone();
+        let has_canvas = has_scenario || self.central_body_override || matches!(self.view, View::SolarSystem | View::Galaxy);
+        let inset = egui::vec2(12., 10.);
+        let full = self.windows.maximized && has_canvas;
+        let chrome =
+            egui::Area::new(egui::Id::unique("workspace-chrome")).fixed_pos(work_area.min + inset).order(egui::Order::Foreground).show(&ctx, |ui| {
+                if full {
+                    if tool(ui, Icon::Fullscreen, self.language.t("Restore workspace"), true, true).clicked() {
+                        self.run_command("ui.window.focus");
                     }
-                    if ui.button(self.language.t("Reset time")).clicked() {
-                        if let Ok(mut engine) = self.engine.lock() {
-                            engine.minutes = range.0;
-                        }
-                    }
-                    ui.separator();
-                    let add_label = self.language.t("Add");
-                    ui.menu_button(add_label, |ui| {
-                        if ui.button(self.language.t("New satellite")).clicked() {
-                            self.request_object_action(ObjectAction::Create(CreateKind::Satellite));
-                            ui.close();
-                        }
-                        if ui.button(self.language.t("New facility")).clicked() {
-                            self.request_object_action(ObjectAction::Create(CreateKind::Facility));
-                            ui.close();
-                        }
-                        if ui.button(self.language.t("New target")).clicked() {
-                            self.request_object_action(ObjectAction::Create(CreateKind::Target));
-                            ui.close();
-                        }
-                        if ui.button(self.language.t("New sensor")).clicked() {
-                            self.request_object_action(ObjectAction::Create(CreateKind::Sensor));
-                            ui.close();
-                        }
-                    });
-                    ui.separator();
-                    if ui.selectable_label(self.view == View::SolarSystem, self.language.t("Solar System")).clicked() {
-                        self.run_command("view.solar_system");
-                    }
-                    if ui.button(self.language.t("Inner Solar System")).clicked() {
-                        self.run_command("view.solar_inner");
-                    }
-                    ui.selectable_value(&mut self.view, View::Globe, self.language.t("3D Globe"));
-                    if ui.selectable_label(self.view == View::Orbit2d, self.language.t("2D Map")).clicked() {
-                        if self.view == View::SolarSystem {
-                            self.central_body = CentralBody::Sun;
-                        }
-                        self.view = View::Orbit2d;
-                        self.camera.reset();
-                    }
-                    ui.selectable_value(&mut self.view, View::Galaxy, self.language.t("Galaxy"));
-                    ui.separator();
-                    let mut body = self.central_body;
-                    let body_text = self.body_label(self.central_body);
-                    egui::ComboBox::from_id_salt("toolbar-body").selected_text(body_text).show_ui(ui, |ui| {
-                        ui.label(self.language.t("Star"));
-                        if let Some(spec) = BodyCatalog::get("sun") {
-                            if ui.selectable_label(body == CentralBody::Sun, body_option_text(self.language, CentralBody::Sun)).clicked() {
-                                body = CentralBody::Sun;
-                            }
-                            let _ = spec;
-                        }
-                        ui.separator();
-                        ui.label(self.language.t("Planets"));
-                        for spec in BodyCatalog::planets() {
-                            let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
-                            if ui.selectable_label(body == candidate, self.body_label(candidate)).clicked() {
-                                body = candidate;
-                            }
-                        }
-                        ui.separator();
-                        ui.label(self.language.t("Dwarf planets"));
-                        for spec in BodyCatalog::dwarf_planets() {
-                            let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
-                            if ui.selectable_label(body == candidate, body_spec_text(self.language, spec)).clicked() {
-                                body = candidate;
-                            }
-                        }
-                        ui.separator();
-                        ui.label(self.language.t("Moons"));
-                        for spec in BodyCatalog::satellites() {
-                            let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
-                            if ui.selectable_label(body == candidate, body_spec_text(self.language, spec)).clicked() {
-                                body = candidate;
-                            }
-                        }
-                    });
-                    if body != self.central_body {
-                        self.select_body(body);
-                    }
-                    let mut frame = self.display_frame;
-                    egui::ComboBox::from_id_salt("toolbar-frame").selected_text(frame_label(self.language, frame)).show_ui(ui, |ui| {
-                        for candidate in DisplayFrame::ALL {
-                            ui.selectable_value(&mut frame, candidate, frame_label(self.language, candidate));
-                        }
-                    });
-                    if frame != self.display_frame {
-                        self.display_frame = frame;
-                        self.apply_engine_display();
-                    }
-                    ui.separator();
-                    if ui.add_enabled(can_undo, egui::Button::new(self.language.t("Undo"))).clicked() {
-                        self.undo();
-                    }
-                    if ui.add_enabled(can_redo, egui::Button::new(self.language.t("Redo"))).clicked() {
-                        self.redo();
-                    }
-                    ui.separator();
-                    if icons::button(ui, icons::Icon::Target, 18.0, self.language.t("Reset camera")).clicked() {
-                        self.reset_universe_camera();
-                    }
-                    if icons::button(ui, icons::Icon::View, 18.0, self.language.t("Scenario tree")).clicked() {
-                        self.run_command("ui.window.tree");
-                    }
-                    if icons::button(ui, icons::Icon::Selected, 18.0, self.language.t("Properties")).clicked() {
-                        self.run_command("ui.window.tools");
-                    }
-                    if icons::button(ui, icons::Icon::Time, 18.0, self.language.t("Time")).clicked() {
-                        self.run_command("ui.window.time");
-                    }
-                    if icons::button(ui, icons::Icon::Settings, 18.0, self.language.t("Tools")).clicked() {
-                        self.active_tab = RightTab::Tools;
-                        self.tools_window_open = true;
-                    }
+                    return;
+                }
+                ui.set_width((work_area.width() - 2. * inset.x).max(1.));
+                ui.spacing_mut().item_spacing.y = 0.;
+                egui::Frame::NONE.fill(Tokens::get().chrome).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+                    self.draw_menubar(ui);
                 });
-            },
-        );
-
-        if self.tree_window_open {
-            let mut open = self.tree_window_open;
-            egui::Window::new(self.language.t("Scenario tree"))
-                .id(egui::Id::unique("tree-window"))
-                .open(&mut open)
-                .default_pos(egui::pos2(12.0, 100.0))
-                .default_size(egui::vec2(260.0, 400.0))
-                .show(ui.ctx(), |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        self.draw_tree(ui);
-                    });
-                });
-            self.tree_window_open = open;
-        }
-        if self.tools_window_open {
-            let mut open = self.tools_window_open;
-            egui::Window::new(self.language.t(self.active_tab.as_key()))
-                .id(egui::Id::unique("tools-window"))
-                .open(&mut open)
-                .default_pos(egui::pos2(720.0, 100.0))
-                .default_size(egui::vec2(360.0, 450.0))
-                .show(ui.ctx(), |ui| {
-                    ui.horizontal(|ui| {
-                        for tab in RightTab::ALL {
-                            ui.selectable_value(&mut self.active_tab, tab, self.language.t(tab.as_key()));
+                egui::Frame::NONE.fill(Tokens::get().chrome_dark).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    theme::tool_row(ui, "workspace-tools", |ui| {
+                        let (play_icon, play_key) = if self.playing { (Icon::Pause, "Pause playback") } else { (Icon::Play, "Play") };
+                        if icons::button(ui, play_icon, 18.0, self.language.t(play_key)).clicked() {
+                            self.playing = !self.playing;
                         }
-                    });
-                    ui.separator();
-                    {
-                        let style = ui.style_mut();
-                        style.spacing.scroll.floating = false;
-                        style.spacing.scroll.bar_width = 10.0;
-                        style.spacing.scroll.bar_inner_margin = 2.0;
-                        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(95, 125, 155);
-                        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(120, 165, 205);
-                        style.visuals.extreme_bg_color = Color32::from_rgb(28, 36, 46);
-                    }
-                    let mut right_scroll = egui::ScrollArea::vertical()
-                        .auto_shrink(false)
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                        .id_salt("right-scroll");
-                    if let Some(offset) = self.right_scroll_offset {
-                        right_scroll = right_scroll.vertical_scroll_offset(offset);
-                    }
-                    right_scroll.show(ui, |ui| match self.active_tab {
-                        RightTab::Properties => {
-                            self.draw_properties(ui);
-                            ui.separator();
-                            self.draw_legend(ui);
+                        let reset = tool(ui, Icon::Reset, self.language.t("Reset time"), has_scenario, false);
+                        if ui.input(|i| i.pointer.primary_pressed()) {
+                            self.reset_press = revision.clone();
                         }
-                        RightTab::Access => self.draw_access(ui),
-                        RightTab::Report => self.draw_report(ui),
-                        RightTab::Tools => {
-                            ui.horizontal_wrapped(|ui| {
-                                for tab in ToolsTab::ALL {
-                                    ui.selectable_value(&mut self.tools_tab, tab, self.language.t(tab.label_key()));
+                        if reset.clicked()
+                            && let Ok(mut engine) = self.engine.lock()
+                            && let Err(error) = seek::seek(&mut engine, self.reset_press.as_ref().or(revision.as_ref()), range.0, &mut self.playing)
+                        {
+                            self.status = error.to_string();
+                        }
+                        if !ui.input(|i| i.pointer.primary_down()) {
+                            self.reset_press = None;
+                        }
+                        ui.separator();
+                        let add_label = self.language.t("Add");
+                        egui::Popup::menu(&icons::button(ui, Icon::Add, 18., add_label)).show(|ui| {
+                            if ui.button(self.language.t("New satellite")).clicked() {
+                                self.request_object_action(ObjectAction::Create(CreateKind::Satellite));
+                                ui.close();
+                            }
+                            if ui.button(self.language.t("New facility")).clicked() {
+                                self.request_object_action(ObjectAction::Create(CreateKind::Facility));
+                                ui.close();
+                            }
+                            if ui.button(self.language.t("New target")).clicked() {
+                                self.request_object_action(ObjectAction::Create(CreateKind::Target));
+                                ui.close();
+                            }
+                            if ui.button(self.language.t("New sensor")).clicked() {
+                                self.request_object_action(ObjectAction::Create(CreateKind::Sensor));
+                                ui.close();
+                            }
+                        });
+                        ui.separator();
+                        for (icon, label, current) in [
+                            (Icon::System, "Solar System", self.view == View::SolarSystem),
+                            (Icon::Sun, "Inner Solar System", false),
+                            (Icon::Globe, "3D Globe", self.view == View::Globe),
+                            (Icon::Map, "2D Map", matches!(self.view, View::Map | View::Orbit2d)),
+                            (Icon::Galaxy, "Galaxy", self.view == View::Galaxy),
+                        ] {
+                            if tool(ui, icon, self.language.t(label), true, current).clicked() {
+                                match icon {
+                                    Icon::System => {
+                                        self.run_command("view.solar_system");
+                                    }
+                                    Icon::Sun => {
+                                        self.run_command("view.solar_inner");
+                                    }
+                                    Icon::Globe => self.view = View::Globe,
+                                    Icon::Map => {
+                                        if self.view == View::SolarSystem {
+                                            self.central_body = CentralBody::Sun;
+                                        }
+                                        self.view = View::Orbit2d;
+                                        self.camera.reset();
+                                    }
+                                    _ => self.view = View::Galaxy,
+                                }
+                            }
+                        }
+                        ui.separator();
+                        let mut body = self.central_body;
+                        let body_text = self.body_label(self.central_body);
+                        egui::ComboBox::from_id_salt("toolbar-body").width(if narrow { 80. } else { 106. }).selected_text(body_text).show_ui(
+                            ui,
+                            |ui| {
+                                ui.label(self.language.t("Star"));
+                                if let Some(spec) = BodyCatalog::get("sun") {
+                                    if ui.selectable_label(body == CentralBody::Sun, body_option_text(self.language, CentralBody::Sun)).clicked() {
+                                        body = CentralBody::Sun;
+                                    }
+                                    let _ = spec;
+                                }
+                                ui.separator();
+                                ui.label(self.language.t("Planets"));
+                                for spec in BodyCatalog::planets() {
+                                    let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                                    if ui.selectable_label(body == candidate, self.body_label(candidate)).clicked() {
+                                        body = candidate;
+                                    }
+                                }
+                                ui.separator();
+                                ui.label(self.language.t("Dwarf planets"));
+                                for spec in BodyCatalog::dwarf_planets() {
+                                    let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                                    if ui.selectable_label(body == candidate, body_spec_text(self.language, spec)).clicked() {
+                                        body = candidate;
+                                    }
+                                }
+                                ui.separator();
+                                ui.label(self.language.t("Moons"));
+                                for spec in BodyCatalog::satellites() {
+                                    let Some(candidate) = CentralBody::from_id(spec.id) else { continue };
+                                    if ui.selectable_label(body == candidate, body_spec_text(self.language, spec)).clicked() {
+                                        body = candidate;
+                                    }
+                                }
+                            },
+                        );
+                        if body != self.central_body {
+                            self.select_body(body);
+                        }
+                        let mut frame = self.display_frame;
+                        egui::ComboBox::from_id_salt("toolbar-frame")
+                            .width(if narrow { 80. } else { 106. })
+                            .selected_text(frame_label(self.language, frame))
+                            .show_ui(ui, |ui| {
+                                for candidate in DisplayFrame::ALL {
+                                    ui.selectable_value(&mut frame, candidate, frame_label(self.language, candidate));
                                 }
                             });
-                            ui.separator();
-                            match self.tools_tab {
-                                ToolsTab::Import => self.draw_import(ui),
-                                ToolsTab::Kernels => self.draw_kernels(ui),
-                                ToolsTab::Ai => self.draw_ai(ui),
-                                ToolsTab::Standards => self.draw_standards(ui),
-                                ToolsTab::Knowledge => self.draw_knowledge(ui),
-                            }
+                        if frame != self.display_frame {
+                            self.display_frame = frame;
+                            self.apply_engine_display();
+                        }
+                        ui.separator();
+                        if tool(ui, Icon::Undo, &format!("{} · Ctrl+Z", self.language.t("Undo")), can_undo, false).clicked() {
+                            self.undo();
+                        }
+                        if tool(ui, Icon::Redo, &format!("{} · Ctrl+Y", self.language.t("Redo")), can_redo, false).clicked() {
+                            self.redo();
+                        }
+                        ui.separator();
+                        if matches!(self.view, View::Map | View::Orbit2d)
+                            && icons::button(ui, icons::Icon::Target, 18.0, self.language.t("Reset camera")).clicked()
+                        {
+                            self.run_command("ui.camera.home");
+                        }
+                        if tool(ui, Icon::Tree, self.language.t("Scenario tree"), true, self.windows.tree).clicked() {
+                            self.run_command("ui.window.tree");
+                        }
+                        if tool(ui, Icon::Properties, self.language.t("Properties"), true, self.windows.inspector).clicked() {
+                            self.run_command("ui.window.tools");
+                        }
+                        if tool(ui, Icon::Timeline, self.language.t("Timeline"), true, self.windows.timeline).clicked() {
+                            self.run_command("ui.window.time");
+                        }
+                        if tool(ui, Icon::Settings, self.language.t("Tools"), true, self.windows.inspector && self.active_tab == RightTab::Tools)
+                            .clicked()
+                        {
+                            self.active_tab = RightTab::Tools;
+                            self.windows.inspector = true;
+                        }
+                        if self.windows.timeline && tool(ui, Icon::Height, self.language.t("Timeline height"), true, self.windows.expanded).clicked()
+                        {
+                            self.run_command("ui.window.height");
+                        }
+                        if has_canvas && tool(ui, Icon::Fullscreen, self.language.t("Focus scene"), true, false).clicked() {
+                            self.run_command("ui.window.focus");
                         }
                     });
+                    if has_canvas {
+                        if self.view != View::Map {
+                            ui.horizontal_wrapped(|ui| {
+                                let path = self
+                                    .engine
+                                    .lock()
+                                    .ok()
+                                    .map(|engine| menus::focus_path(&self.universe.camera.target, engine.scenario.as_ref()))
+                                    .unwrap_or_default();
+                                for (index, (id, label)) in path.iter().enumerate() {
+                                    if index > 0 {
+                                        ui.label("›");
+                                    }
+                                    if index + 1 == path.len() {
+                                        ui.strong(label);
+                                    } else if ui.selectable_label(false, label).clicked() {
+                                        self.pending_focus = Some(id.clone());
+                                    }
+                                }
+                            });
+                        }
+                        if !has_scenario {
+                            ui.label(self.language.t("Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time"));
+                        }
+                    }
                 });
-            self.tools_window_open = open;
-        }
-
-        if self.time_window_open {
-            let mut open = self.time_window_open;
-            egui::Window::new(self.language.t("Time"))
-                .id(egui::Id::unique("time-window"))
-                .open(&mut open)
-                .default_pos(egui::pos2(300.0, 110.0))
-                .default_width(520.0)
-                .show(ui.ctx(), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(self.language.t("Time"));
-                        let visuals = ui.visuals_mut();
-                        visuals.widgets.inactive.bg_fill = Color32::from_rgb(38, 58, 78);
-                        visuals.widgets.hovered.bg_fill = Color32::from_rgb(58, 88, 118);
-                        visuals.selection.bg_fill = Color32::from_rgb(78, 138, 198);
-                        let mut minutes = self.engine.lock().map(|engine| engine.minutes).unwrap_or(range.0);
-                        let slider_width = (ui.available_width() - 180.0).max(120.0);
-                        if ui.add_sized([slider_width, 18.0], egui::Slider::new(&mut minutes, range.0..=range.1).show_value(false)).changed() {
-                            if let Ok(mut engine) = self.engine.lock() {
-                                engine.minutes = minutes;
-                            }
-                        }
-                        ui.label(if self.dirty { format!("● {}", self.language.t("Unsaved")) } else { String::new() });
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        let status = if self.status.is_empty() { self.language.t("Status").to_string() } else { self.status.clone() };
-                        ui.colored_label(Color32::from_rgb(150, 180, 200), status);
-                        ui.separator();
-                        if let i18n::CatalogStatus::Unavailable(error) = self.language.catalog_status() {
-                            ui.colored_label(Tokens::get().warn, format!("Language resource unavailable: {error}"));
-                            ui.separator();
-                        }
-                        if let Ok(engine) = self.engine.lock() {
-                            if let Some(scenario) = &engine.scenario {
-                                ui.label(format!(
-                                    "{}: {}",
-                                    self.language.t("Objects"),
-                                    scenario.satellites.len() + scenario.facilities.len() + scenario.targets.len() + scenario.sensors.len()
-                                ));
-                                ui.separator();
-                            }
-                        }
-                        if let Some(selected) = &self.selected {
-                            ui.label(format!("{}: {selected}", self.language.t("Selected")));
-                            ui.separator();
-                        }
-                        ui.label(&self.spice_status);
-
-                        ui.separator();
-
-                        if let Ok(engine) = self.engine.lock() {
-                            if let Some(scenario) = &engine.scenario {
-                                ui.label(engine.current_epoch().map(|epoch| format_clock(scenario, epoch)).unwrap_or_else(|_| "—".into()));
-                            }
-                        }
-
-                        ui.separator();
-
-                        ui.label(self.language.t("Ctrl+K command palette"));
-                        ui.separator();
-                        if ui.button(self.language.t("Keyboard shortcuts")).clicked() {
-                            self.shortcuts_open = true;
-                        }
-                        ui.separator();
-                        ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
-                    });
-                });
-            self.time_window_open = open;
-        }
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            if has_scenario || self.central_body_override || matches!(self.view, View::SolarSystem | View::Galaxy) {
-                if self.view != View::Map {
-                    ui.horizontal_wrapped(|ui| {
-                        let path = self
-                            .engine
-                            .lock()
-                            .ok()
-                            .map(|engine| menus::focus_path(&self.universe.camera.target, engine.scenario.as_ref()))
-                            .unwrap_or_default();
-                        for (index, (id, label)) in path.iter().enumerate() {
-                            if index > 0 {
-                                ui.label("›");
-                            }
-                            if index + 1 == path.len() {
-                                ui.strong(label);
-                            } else if ui.small_button(label).clicked() {
-                                self.pending_focus = Some(id.clone());
-                            }
-                        }
-                    });
+            });
+        let top = ((chrome.response.rect.bottom() - work_area.top() + 8.).min(work_area.height() * 0.5)).max(0.);
+        self.scene_chrome_height = top;
+        // Leave the model / EOP warning visible above all movable title bars.
+        let top = if has_canvas { (top + 34.).min(work_area.height() * 0.5) } else { top };
+        let allowed = egui::Rect::from_min_max(work_area.min + egui::vec2(0., top), work_area.max);
+        let frame = egui::Frame::window(ui.style()).fill(Tokens::get().panel);
+        use stkcraft_render::workspace::Panel;
+        let layout = self.windows;
+        let placement = |panel| layout.bounds(panel, work_area.width() as i32, work_area.height() as i32, top.ceil() as i32);
+        let remember = |state: &mut stkcraft_render::workspace::Layout, panel, response: Option<egui::InnerResponse<Option<()>>>| {
+            if let Some(shown) = response
+                && let Some(b) = placement(panel)
+                && ctx.input(|i| i.pointer.primary_down() && i.pointer.delta() != egui::Vec2::ZERO)
+            {
+                let pos = shown.response.rect.min - work_area.min;
+                if pos.is_finite() && ((pos.x - b.x as f32).abs() > 0.5 || (pos.y - b.y as f32).abs() > 0.5) {
+                    state.place(panel, Some((pos.x.round() as i32, pos.y.round() as i32)));
                 }
-                if !has_scenario {
-                    ui.label(self.language.t("Preview epoch: 2026-01-01 UTC · create or open a scenario to set mission time"));
+            }
+        };
+        let floating = |panel, id: &'static str, title: &str| {
+            let mut window = egui::Window::new(title)
+                .id(egui::Id::unique(id))
+                .frame(frame)
+                // Let the shared layout position this window again after DPI changes.
+                .drag_area(egui::WindowDrag::Anywhere)
+                .constrain_to(allowed)
+                .resizable(true)
+                .max_size((allowed.size() - egui::vec2(22., 46.)).max(egui::vec2(60., 60.)));
+            if let Some(b) = placement(panel) {
+                window =
+                    window.current_pos(work_area.min + egui::vec2(b.x as f32, b.y as f32)).default_size(egui::vec2(b.width as f32, b.height as f32));
+            }
+            window
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let kernel_loading = has_scenario
+            && self
+                .managed_kernels
+                .as_ref()
+                .is_some_and(|manager| manager.is_pending(if self.view == View::SolarSystem { "sun" } else { self.central_body.body_id() }));
+        #[cfg(target_arch = "wasm32")]
+        let kernel_loading = false;
+        if self.panel_analysis.is_some() || self.startup_analysis.is_some() {
+            egui::Area::new(egui::Id::unique("workspace-progress")).fixed_pos(allowed.min).order(egui::Order::Foreground).show(&ctx, |ui| {
+                ui.set_width(allowed.width());
+                self.draw_analysis(ui, kernel_loading);
+            });
+        }
+        let has_pins = self.timeline.has_tracks();
+        if self.windows.timeline && !full {
+            let mut open = true;
+            let response =
+                floating(Panel::Timeline, if layout.expanded { "time-window-expanded" } else { "time-window" }, self.language.t("Timeline"))
+                    .open(&mut open)
+                    .show(&ctx, |ui| {
+                        egui::ScrollArea::vertical().id_salt("time-body").auto_shrink([false, false]).show(ui, |ui| {
+                            self.draw_timeline(ui);
+                            ui.collapsing(self.language.t("Status"), |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(&self.status);
+                                    if let i18n::CatalogStatus::Unavailable(error) = self.language.catalog_status() {
+                                        ui.colored_label(Tokens::get().warn, format!("Language resource unavailable: {error}"));
+                                    }
+                                    if let Ok(engine) = self.engine.lock()
+                                        && let Some(scene) = &engine.scenario
+                                    {
+                                        ui.label(format!("{}: {}", self.language.t("Objects"), scene.total_objects()));
+                                    }
+                                    if let Some(selected) = &self.selected {
+                                        ui.label(format!("{}: {selected}", self.language.t("Selected")));
+                                    }
+                                    ui.label(&self.spice_status);
+                                    ui.label(self.language.t("Ctrl+K command palette"));
+                                    if icons::button(ui, Icon::Keyboard, 18., self.language.t("Keyboard shortcuts")).clicked() {
+                                        self.shortcuts_open = true;
+                                    }
+                                    ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
+                                })
+                            });
+                        });
+                    });
+            remember(&mut self.windows, Panel::Timeline, response);
+            if !open {
+                self.run_command("ui.window.time");
+            }
+        }
+        if self.windows.tree && !full {
+            let mut open = true;
+            let response = floating(Panel::Tree, "tree-window", self.language.t("Scenario tree")).open(&mut open).show(ui.ctx(), |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.draw_tree(ui);
+                });
+            });
+            remember(&mut self.windows, Panel::Tree, response);
+            self.windows.tree = open;
+        }
+        if self.windows.inspector && !full {
+            let mut open = self.windows.inspector;
+            let title = self.language.t(self.active_tab.as_key());
+            let contents = |ui: &mut egui::Ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for tab in RightTab::ALL {
+                        let icon = match tab {
+                            RightTab::Properties => Icon::Properties,
+                            RightTab::Access => Icon::Access,
+                            RightTab::Report => Icon::Report,
+                            RightTab::Tools => Icon::Settings,
+                        };
+                        if tool(ui, icon, self.language.t(tab.as_key()), true, self.active_tab == tab).clicked() {
+                            self.active_tab = tab;
+                        }
+                    }
+                });
+                ui.separator();
+                {
+                    let style = ui.style_mut();
+                    style.spacing.scroll.floating = false;
+                    style.spacing.scroll.bar_width = 10.0;
+                    style.spacing.scroll.bar_inner_margin = 2.0;
+                    let tokens = Tokens::get();
+                    style.visuals.widgets.inactive.bg_fill = tokens.control;
+                    style.visuals.widgets.hovered.bg_fill = tokens.control_hover;
+                    style.visuals.extreme_bg_color = tokens.field;
+                }
+                let mut right_scroll = egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                    .id_salt("right-scroll");
+                if let Some(offset) = self.right_scroll_offset {
+                    right_scroll = right_scroll.vertical_scroll_offset(offset);
+                }
+                right_scroll.show(ui, |ui| match self.active_tab {
+                    RightTab::Properties => {
+                        self.draw_properties(ui);
+                        ui.separator();
+                        self.draw_legend(ui);
+                    }
+                    RightTab::Access => self.draw_access(ui),
+                    RightTab::Report => self.draw_report(ui),
+                    RightTab::Tools => {
+                        ui.horizontal_wrapped(|ui| {
+                            for tab in ToolsTab::ALL {
+                                ui.selectable_value(&mut self.tools_tab, tab, self.language.t(tab.label_key()));
+                            }
+                        });
+                        ui.separator();
+                        match self.tools_tab {
+                            ToolsTab::Import => self.draw_import(ui),
+                            ToolsTab::Kernels => self.draw_kernels(ui),
+                            ToolsTab::Ai => self.draw_ai(ui),
+                            ToolsTab::Standards => self.draw_standards(ui),
+                            ToolsTab::Knowledge => self.draw_knowledge(ui),
+                        }
+                    }
+                });
+            };
+            let response = floating(Panel::Inspector, "tools-window", title).open(&mut open).show(&ctx, contents);
+            remember(&mut self.windows, Panel::Inspector, response);
+            self.windows.inspector = open;
+        }
+
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            if has_canvas {
+                #[cfg(test)]
+                {
+                    self.last_scene_rect = Some(ui.available_rect_before_wrap());
                 }
                 self.draw_canvas(ui);
             } else {
@@ -2117,55 +2550,54 @@ impl StkApp {
             self.pending_export_png = false;
             self.export_png_to("dist/ui-export.png", 1280, 800);
         }
-        if self.pending_access_compute {
-            self.pending_access_compute = false;
-            if let (Some(from), Some(to)) = (self.access_from.clone(), self.access_to.clone()) {
-                self.compute_access(&from, &to, range.0, range.1);
-            }
-        }
         if let Some(edit) = self.pending_edit.take() {
             self.apply_edit(edit);
         }
         if let Some((name, propagator)) = self.pending_propagator.take() {
             self.set_propagator(&name, propagator);
         }
+        // Only the initial panel preset waits for managed kernels. An explicit
+        // submission always binds to the visible scene and is never replayed.
+        if !kernel_loading && let Some(tab) = self.startup_analysis.take() {
+            if tab == RightTab::Report {
+                self.generate_report();
+            } else if std::mem::take(&mut self.timeline.startup_stations) {
+                // Only the explicit timeline demonstration preset replays on startup.
+                let name = self.engine.lock().ok().and_then(|e| e.scenario.as_ref()?.timeline_views().first().map(|v| v.name.clone()));
+                if let Some(name) = name {
+                    self.timeline.view_name = name;
+                    self.run_command("ui.timeline.replay");
+                } else {
+                    self.run_command("ui.timeline.stations");
+                }
+            } else if let (Some(from), Some(to)) = (self.access_from.clone(), self.access_to.clone()) {
+                self.compute_access(&from, &to);
+            }
+            ctx.request_repaint();
+        }
+        // Process this frame's edits and cancellation before a worker can publish.
+        let was_running = self.panel_analysis.is_some();
+        self.poll_analysis(&ctx);
 
+        stkcraft_trace::function_result("ui::StkApp::show", || {
+            json!({
+                "input":{"has_scenario":has_scenario,"range_minutes":range,"time_scale":"TAI"},
+                "output":{"docked":false,"focus":full,"width_pt":work_area.width(),"narrow":narrow,"work_height_pt":work_area.height(),"tools_open":self.windows.inspector,"timeline_open":self.windows.timeline,"has_pins":has_pins,"window_height_pt":ctx.content_rect().height(),"playing":self.playing,"view":self.view.trace_name(),
+                   "analysis_running":self.panel_analysis.is_some(),"startup_waiting":self.startup_analysis.is_some()}
+            })
+        });
         self.ui_screenshot_frames = self.ui_screenshot_frames.saturating_add(1);
         if self.ui_screenshot.is_some() && self.ui_screenshot_start.is_none() {
             self.ui_screenshot_start = Some(ctx.input(|input| input.time));
         }
         let elapsed = self.ui_screenshot_start.map(|start| ctx.input(|input| input.time) - start).unwrap_or(0.0);
-        #[cfg(not(target_arch = "wasm32"))]
-        let kernel_loading = self.managed_kernels.as_ref().is_some_and(|manager| manager.is_pending());
-        #[cfg(target_arch = "wasm32")]
-        let kernel_loading = false;
-        if !self.ui_screenshot_requested
-            && self.ui_screenshot_frames >= 3
-            && ((!self.trajectory_cache.is_pending() && !kernel_loading) || elapsed >= 60.0)
-        {
-            if let Some(path) = self.ui_screenshot.clone() {
-                self.ui_screenshot_requested = true;
+        if !was_running && self.ui_screenshot_frames >= 3 && ((!self.trajectory_cache.is_pending() && !kernel_loading) || elapsed >= 60.0) {
+            if let Some(request) = self.ui_screenshot.take() {
                 let ctx_for_close = ctx.clone();
                 let target_size = self.ui_screenshot_size;
+                let engine = Arc::clone(&self.engine);
                 ctx.request_screenshot(move |image| {
-                    let width = image.size[0];
-                    let height = image.size[1];
-                    let mut rgba = Vec::with_capacity(width.saturating_mul(height).saturating_mul(4));
-                    for pixel in &image.pixels {
-                        rgba.extend_from_slice(&[pixel.r(), pixel.g(), pixel.b(), pixel.a()]);
-                    }
-                    if let Some(buffer) = image::RgbaImage::from_raw(width as u32, height as u32, rgba) {
-                        let saved = if let Some((target_width, target_height)) = target_size {
-                            if target_width > 0 && target_height > 0 && (target_width, target_height) != (buffer.width(), buffer.height()) {
-                                image::imageops::resize(&buffer, target_width, target_height, image::imageops::FilterType::Triangle)
-                            } else {
-                                buffer.clone()
-                            }
-                        } else {
-                            buffer.clone()
-                        };
-                        let _ = saved.save(&path);
-                    }
+                    request.finish(&engine, &image, target_size);
                     ctx_for_close.send_viewport_cmd(egui::ViewportCommand::Close);
                 });
             }
@@ -2181,6 +2613,10 @@ impl eframe::App for StkApp {
 #[cfg(test)]
 #[path = "unit_tests/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "unit_tests/timeline_tests.rs"]
+mod timeline_tests;
 
 #[cfg(test)]
 #[path = "unit_tests/export_snapshot_tests.rs"]

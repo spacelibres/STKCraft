@@ -48,43 +48,96 @@ impl BodySpec {
     }
 }
 
+// Preserve both public enum types and their different serialization and label
+// APIs. Only the display order and the total conversions are shared. Exhaustive
+// matching makes an omitted typed body a compile error. The runtime boundaries
+// are scenario::CentralBody::parse and render::CentralBody::from_id.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! declare_central_body {
+    ($(#[$attr:meta])*) => {
+        $crate::declare_central_body! {
+            @variants [$(#[$attr])*]
+            Earth, Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune, Pluto,
+            Phobos, Deimos, Io, Europa, Ganymede, Callisto, Mimas, Enceladus, Tethys, Dione,
+            Rhea, Titan, Hyperion, Iapetus, Miranda, Ariel, Umbriel, Titania, Oberon, Triton, Charon
+        }
+    };
+    (@variants [$(#[$attr:meta])*] $first:ident, $($other:ident),+) => {
+        $(#[$attr])*
+        pub enum CentralBody {
+            #[default]
+            $first,
+            $($other,)+
+        }
+        impl CentralBody {
+            /// Stable display order, independent of NAIF or hierarchy order.
+            pub const ALL: [Self; $crate::BodyId::ALL.len()] = [Self::$first, $(Self::$other,)+];
+
+            pub const fn typed_body(self) -> $crate::BodyId {
+                match self {
+                    Self::$first => $crate::BodyId::$first,
+                    $(Self::$other => $crate::BodyId::$other,)+
+                }
+            }
+
+            pub const fn from_body_id(body: $crate::BodyId) -> Self {
+                match body {
+                    $crate::BodyId::$first => Self::$first,
+                    $($crate::BodyId::$other => Self::$other,)+
+                }
+            }
+        }
+    };
+}
+
 fn by_naif_id_untraced(naif_id: i32) -> Option<&'static BodySpec> {
     BODIES.iter().find(|body| body.naif_id == naif_id)
 }
 
+/// The typed rows use the same physical data as the state resolver. This const
+/// projection is covered by BodyId::catalog_body's runtime trace.
+const fn typed(body: BodyId) -> BodySpec {
+    let parent = match body.parent() {
+        Some(parent) => Some(parent.catalog_id()),
+        None => None,
+    };
+    BodySpec { id: body.catalog_id(), name: body.name(), parent, naif_id: body.naif_id(), radius_km: body.radius_km() }
+}
+
 pub const BODIES: &[BodySpec] = &[
-    BodySpec { id: "sun", name: "Sun", parent: None, naif_id: 10, radius_km: 695_700.0 },
-    BodySpec { id: "mercury", name: "Mercury", parent: Some("sun"), naif_id: 199, radius_km: 2439.7 },
-    BodySpec { id: "venus", name: "Venus", parent: Some("sun"), naif_id: 299, radius_km: 6051.8 },
-    BodySpec { id: "earth", name: "Earth", parent: Some("sun"), naif_id: 399, radius_km: 6_378.137 },
-    BodySpec { id: "mars", name: "Mars", parent: Some("sun"), naif_id: 499, radius_km: 3389.5 },
-    BodySpec { id: "jupiter", name: "Jupiter", parent: Some("sun"), naif_id: 599, radius_km: 69_911.0 },
-    BodySpec { id: "saturn", name: "Saturn", parent: Some("sun"), naif_id: 699, radius_km: 58_232.0 },
-    BodySpec { id: "uranus", name: "Uranus", parent: Some("sun"), naif_id: 799, radius_km: 25_362.0 },
-    BodySpec { id: "neptune", name: "Neptune", parent: Some("sun"), naif_id: 899, radius_km: 24_622.0 },
-    BodySpec { id: "pluto", name: "Pluto", parent: Some("sun"), naif_id: 999, radius_km: 1188.3 },
-    BodySpec { id: "moon", name: "Moon", parent: Some("earth"), naif_id: 301, radius_km: 1_737.4 },
-    BodySpec { id: "phobos", name: "Phobos", parent: Some("mars"), naif_id: 401, radius_km: 11.3 },
-    BodySpec { id: "deimos", name: "Deimos", parent: Some("mars"), naif_id: 402, radius_km: 6.2 },
-    BodySpec { id: "io", name: "Io", parent: Some("jupiter"), naif_id: 501, radius_km: 1_821.6 },
-    BodySpec { id: "europa", name: "Europa", parent: Some("jupiter"), naif_id: 502, radius_km: 1_560.8 },
-    BodySpec { id: "ganymede", name: "Ganymede", parent: Some("jupiter"), naif_id: 503, radius_km: 2_634.1 },
-    BodySpec { id: "callisto", name: "Callisto", parent: Some("jupiter"), naif_id: 504, radius_km: 2_410.3 },
-    BodySpec { id: "mimas", name: "Mimas", parent: Some("saturn"), naif_id: 601, radius_km: 198.2 },
-    BodySpec { id: "enceladus", name: "Enceladus", parent: Some("saturn"), naif_id: 602, radius_km: 252.1 },
-    BodySpec { id: "tethys", name: "Tethys", parent: Some("saturn"), naif_id: 603, radius_km: 531.1 },
-    BodySpec { id: "dione", name: "Dione", parent: Some("saturn"), naif_id: 604, radius_km: 561.4 },
-    BodySpec { id: "rhea", name: "Rhea", parent: Some("saturn"), naif_id: 605, radius_km: 763.8 },
-    BodySpec { id: "titan", name: "Titan", parent: Some("saturn"), naif_id: 606, radius_km: 2_574.7 },
-    BodySpec { id: "hyperion", name: "Hyperion", parent: Some("saturn"), naif_id: 607, radius_km: 135.0 },
-    BodySpec { id: "iapetus", name: "Iapetus", parent: Some("saturn"), naif_id: 608, radius_km: 734.5 },
-    BodySpec { id: "miranda", name: "Miranda", parent: Some("uranus"), naif_id: 705, radius_km: 235.8 },
-    BodySpec { id: "ariel", name: "Ariel", parent: Some("uranus"), naif_id: 701, radius_km: 578.9 },
-    BodySpec { id: "umbriel", name: "Umbriel", parent: Some("uranus"), naif_id: 702, radius_km: 584.7 },
-    BodySpec { id: "titania", name: "Titania", parent: Some("uranus"), naif_id: 703, radius_km: 788.9 },
-    BodySpec { id: "oberon", name: "Oberon", parent: Some("uranus"), naif_id: 704, radius_km: 761.4 },
-    BodySpec { id: "triton", name: "Triton", parent: Some("neptune"), naif_id: 801, radius_km: 1_353.4 },
-    BodySpec { id: "charon", name: "Charon", parent: Some("pluto"), naif_id: 901, radius_km: 606.0 },
+    typed(BodyId::Sun),
+    typed(BodyId::Mercury),
+    typed(BodyId::Venus),
+    typed(BodyId::Earth),
+    typed(BodyId::Mars),
+    typed(BodyId::Jupiter),
+    typed(BodyId::Saturn),
+    typed(BodyId::Uranus),
+    typed(BodyId::Neptune),
+    typed(BodyId::Pluto),
+    typed(BodyId::Moon),
+    typed(BodyId::Phobos),
+    typed(BodyId::Deimos),
+    typed(BodyId::Io),
+    typed(BodyId::Europa),
+    typed(BodyId::Ganymede),
+    typed(BodyId::Callisto),
+    typed(BodyId::Mimas),
+    typed(BodyId::Enceladus),
+    typed(BodyId::Tethys),
+    typed(BodyId::Dione),
+    typed(BodyId::Rhea),
+    typed(BodyId::Titan),
+    typed(BodyId::Hyperion),
+    typed(BodyId::Iapetus),
+    typed(BodyId::Miranda),
+    typed(BodyId::Ariel),
+    typed(BodyId::Umbriel),
+    typed(BodyId::Titania),
+    typed(BodyId::Oberon),
+    typed(BodyId::Triton),
+    typed(BodyId::Charon),
     BodySpec { id: "amalthea", name: "Amalthea", parent: Some("jupiter"), naif_id: 505, radius_km: 83.5 },
     BodySpec { id: "himalia", name: "Himalia", parent: Some("jupiter"), naif_id: 506, radius_km: 85.0 },
     BodySpec { id: "elara", name: "Elara", parent: Some("jupiter"), naif_id: 507, radius_km: 43.0 },
@@ -265,10 +318,12 @@ impl BodyId {
     /// Look up the 164-row catalogue row for one of the 32 strongly typed hierarchy bodies by NAIF id.
     pub fn catalog_body(self) -> Option<&'static BodySpec> {
         let body = by_naif_id_untraced(self.naif_id());
-        stkcraft_trace::function_result(
-            "ephem::BodyId::catalog_body",
-            || stkcraft_trace::json!({"input": {"naif_id": self.naif_id()}, "output": {"catalog_id": body.map(|body| body.id)}}),
-        );
+        stkcraft_trace::function_result("ephem::BodyId::catalog_body", || {
+            stkcraft_trace::json!({"input": {"naif_id": self.naif_id()}, "output": {
+                "catalog_id": body.map(|entry|entry.id), "name":body.map(|entry|entry.name),
+                "parent":body.and_then(|entry|entry.parent), "radius_km":body.map(|entry|entry.radius_km)
+            }, "error":body.is_none()})
+        });
         body
     }
 }
@@ -306,6 +361,25 @@ mod tests {
         }
         assert_eq!(BodyCatalog::by_naif_id(609).map(|body| body.id), Some("phoebe"));
         assert!(BodyCatalog::by_naif_id(0).is_none());
+    }
+
+    #[test]
+    fn typed_catalog_is_a_lossless_projection_of_the_hierarchy() {
+        let mut typed = 0;
+        for entry in BodyCatalog::all() {
+            if let Some(body) = entry.body_id() {
+                typed += 1;
+                assert_eq!(entry.id, body.catalog_id());
+                assert_eq!(entry.name, body.name());
+                assert_eq!(entry.parent, body.parent().map(BodyId::catalog_id));
+                assert_eq!(entry.radius_km.to_bits(), body.radius_km().to_bits());
+                assert_eq!(entry.id, entry.name.to_ascii_lowercase());
+                assert_eq!(BodyId::parse(entry.id), Some(body));
+            }
+        }
+        assert_eq!(typed, BodyId::ALL.len());
+        assert_eq!(BodyCatalog::all().len(), 164);
+        assert!(BodyId::parse("phoebe").is_none());
     }
 
     #[test]
@@ -349,7 +423,11 @@ mod tests {
         let by_naif = named("ephem::BodyCatalog::by_naif_id");
         assert_eq!(by_naif[0]["output"]["catalog_id"], "phoebe");
         assert!(by_naif[1]["output"]["catalog_id"].is_null());
-        assert_eq!(named("ephem::BodyId::catalog_body")[0]["output"]["catalog_id"], "titan");
+        let projection = &named("ephem::BodyId::catalog_body")[0]["output"];
+        assert_eq!(projection["catalog_id"], "titan");
+        assert_eq!(projection["parent"], "saturn");
+        assert_eq!(projection["name"], "Titan");
+        assert_eq!(projection["radius_km"], 2574.7);
         let body_id = named("ephem::BodySpec::body_id");
         assert_eq!(body_id[0]["input"]["naif_id"], 609);
         assert!(body_id[0]["output"]["body"].is_null());

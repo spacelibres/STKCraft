@@ -6,6 +6,181 @@ use std::sync::{Arc, Mutex};
 const ISS: &str = "ISS (ZARYA)";
 const GPS: &str = "GPS BIIR-5";
 
+#[test]
+fn exact_formula_search_distinguishes_scoped_evidence_from_algorithm_status() {
+    let mut engine = Engine::new();
+    let status = engine.execute("knowledge.status", &Value::Null).unwrap();
+    assert_eq!(
+        status["verification"],
+        json!({"scopedTheorems":stkcraft_mathlib::formulas::catalog_len(),"certifiedOutputs":6,"provedAlgorithms":0,"inventoryComplete":false})
+    );
+    let records = stkcraft_mathlib::evidence::records().unwrap();
+    for record in &records {
+        let data = engine.execute("knowledge.search", &json!({"query":record.formula_id,"limit":1})).unwrap();
+        assert_eq!(data["formula"]["id"], record.formula_id);
+        let evidence = &data["formula"]["evidence"];
+        assert_eq!(evidence["algorithmStatus"], "unproved");
+        assert_eq!(evidence["scopedProof"], json!(record));
+        if record.formula_id == "access.interval.accumulate" {
+            let machine = &evidence["fixedWidthModel"];
+            assert_eq!(machine["theorem"], "Stkcraft.interval_u128");
+            assert_eq!(machine["formulaInputsSha256"], record.inputs_sha256);
+            assert_eq!(machine["rustCorrespondence"], "unverified");
+            assert_eq!(machine["modelStatus"], "proved");
+            assert_eq!(machine["algorithmStatus"], "unproved");
+            assert_eq!(machine["leanVersion"], record.lean_version);
+            assert_eq!(machine["mathlibRev"], record.mathlib_rev);
+            assert_eq!(machine["proofSha256"].as_str().unwrap().len(), 64);
+            assert_eq!(machine["rustSourceSha256"].as_str().unwrap().len(), 64);
+            let audit = &evidence["timelineAudit"];
+            let gaps = &audit["gapExtrema"];
+            assert_eq!(gaps["theorem"], "Stkcraft.gap_extrema");
+            assert_eq!(gaps["proofSha256"], stkcraft_compute_api::timeline::GAP_EXTREMA_PROOF_SHA256);
+            assert_eq!(gaps["rustSourceSha256"], stkcraft_compute_api::timeline::GAP_EXTREMA_RUST_SHA256);
+            assert_eq!(gaps["includesScenarioMargins"], false);
+            assert_eq!(gaps["positiveOnly"], true);
+            let extrema = &audit["intervalExtrema"];
+            assert_eq!(extrema["theorem"], "Stkcraft.interval_extrema");
+            assert_eq!(extrema["proofSha256"], stkcraft_compute_api::timeline::EXTREMA_PROOF_SHA256);
+            assert_eq!(extrema["rustSourceSha256"], stkcraft_compute_api::timeline::EXTREMA_RUST_SHA256);
+            assert_eq!(extrema["tieBreak"], "first");
+            assert_eq!(extrema["usesDisplayFilters"], false);
+            let schedule = &audit["fixedTimeOffset"];
+            assert_eq!(schedule["theorem"], "Stkcraft.fixed_time_offset");
+            assert_eq!(schedule["proofSha256"], stkcraft_compute_api::timeline::OFFSET_PROOF_SHA256);
+            assert_eq!(schedule["rustSourceSha256"], stkcraft_compute_api::timeline::OFFSET_RUST_SHA256);
+            assert_eq!(schedule["scope"], "scheduleOnly");
+            assert_eq!(schedule["affectsCoverage"], false);
+            assert_eq!(schedule["operands"], json!(["offsetSource", "timeOffsetNs", "expectedSourceSetSha256"]));
+            let pair = &audit["difference"];
+            assert_eq!(pair["theorem"], "Stkcraft.pair_difference");
+            assert_eq!(pair["proofSha256"], stkcraft_compute_api::timeline::PAIR_PROOF_SHA256);
+            assert_eq!(pair["rustSourceSha256"], stkcraft_compute_api::timeline::PAIR_RUST_SHA256);
+            assert_eq!(pair["mathlibRev"], record.mathlib_rev);
+            assert_eq!(pair["returnPath"], "intervalReport.difference");
+            assert_eq!(pair["operands"], json!(["leftSource", "rightSource", "expectedSourceSetSha256"]));
+            assert_eq!(pair["scope"], "reportedIntegerSourceWindowsOnly");
+            assert_eq!(pair["algorithmStatus"], "unproved");
+            assert_eq!(pair["rustCorrespondence"], "unverified");
+            let gaps = &audit["gapGrouping"];
+            assert_eq!(gaps["theorem"], "Stkcraft.gap_groups");
+            assert_eq!(gaps["proofSha256"], stkcraft_compute_api::timeline::GAP_GROUP_PROOF_SHA256);
+            assert_eq!(gaps["rustSourceSha256"], stkcraft_compute_api::timeline::GAP_GROUP_RUST_SHA256);
+            assert_eq!(gaps["mathlibRev"], record.mathlib_rev);
+            assert_eq!(gaps["scope"], "reportedIntervalsAndGapGroups");
+            assert_eq!(gaps["order"], json!(["duration", "ordinal", "grouping"]));
+            assert_eq!(gaps["retainBoundary"], json!({"at-least":"gap >= threshold","at-most":"gap <= threshold"}));
+            assert_eq!(gaps["ordinalHoles"], "separate");
+            assert_eq!(gaps["affectsCoverage"], false);
+            assert_eq!(gaps["algorithmStatus"], "unproved");
+            assert_eq!(gaps["rustCorrespondence"], "unverified");
+            assert_eq!(gaps["exclusiveParameters"], json!(["keepGapsAtLeastNs", "keepGapsAtMostNs"]));
+            assert_eq!(gaps["returnPath"], "intervalReport.gapGrouping");
+            assert_eq!(gaps["algorithm"], stkcraft_compute_api::timeline::transitions::grouping::ALGORITHM);
+            assert!(gaps["offline"].as_str().unwrap().starts_with("cargo xtask lean --groups "));
+            let cut = &audit["ordinalSelection"];
+            assert_eq!(cut["theorem"], "Stkcraft.ordinal_selection");
+            assert_eq!(cut["proofSha256"], stkcraft_compute_api::timeline::ORDINAL_PROOF_SHA256);
+            assert_eq!(cut["rustSourceSha256"], stkcraft_compute_api::timeline::ORDINAL_RUST_SHA256);
+            assert_eq!(cut["algorithmStatus"], "unproved");
+            assert_eq!(cut["rustCorrespondence"], "unverified");
+            let filter = &audit["durationSelection"];
+            assert_eq!(filter["theorem"], "Stkcraft.duration_selection");
+            assert_eq!(filter["proofSha256"], stkcraft_compute_api::timeline::DURATION_PROOF_SHA256);
+            assert_eq!(filter["rustSourceSha256"], stkcraft_compute_api::timeline::DURATION_RUST_SHA256);
+            assert_eq!(filter["inclusive"], true);
+            assert_eq!(filter["algorithmStatus"], "unproved");
+            assert_eq!(filter["rustCorrespondence"], "unverified");
+            let partition = &audit["partition"];
+            assert_eq!(partition["theorem"], "Stkcraft.timeline_partition");
+            assert_eq!(partition["boundary"], "[start,stop)");
+            assert_eq!(partition["scope"], "reportedAnyAndGapsOnly");
+            assert_eq!(partition["proofSha256"].as_str().unwrap().len(), 64);
+            assert_eq!(partition["rustSourceSha256"].as_str().unwrap().len(), 64);
+            assert_eq!(partition["algorithmStatus"], "unproved");
+            assert_eq!(partition["rustCorrespondence"], "unverified");
+            assert_eq!(partition["formulaInputsSha256"], record.inputs_sha256);
+            assert_eq!(audit["finiteSetLemma"]["proofSha256"], stkcraft_mathlib::TRANSITION_PROOF_SHA256);
+            assert_eq!(audit["finiteSetLemma"]["theorem"], "Stkcraft.timeline_group");
+            assert_eq!(audit["scope"], "reportedIntegerDurationsOnly");
+            assert_eq!(audit["requiresTransitions"], true);
+            assert_eq!(audit["registration"], "onDemandOnly");
+            assert_eq!(audit["algorithmStatus"], "unproved");
+            assert_eq!(audit["rust"], "stkcraft_compute_api::timeline::durations::checked_durations");
+        } else {
+            assert!(evidence.get("timelineAudit").is_none());
+            assert!(evidence.get("fixedWidthModel").is_none());
+        }
+        let single = &evidence["scopedProof"]["certifiedOutput"];
+        if record.formula_id == "orbit.twobody.kepler" {
+            let [e, m, x] = stkcraft_mathlib::evidence::VANGUARD_BITS.map(f64::from_bits);
+            assert_eq!(*single, json!(stkcraft_mathlib::evidence::kepler_output(e, m, x, 1e-15).unwrap()));
+            let extras = evidence["scopedProof"]["additionalOutputs"].as_array().unwrap();
+            assert_eq!(extras.len(), stkcraft_mathlib::evidence::VANGUARD_HOLDOUTS.len());
+            for (c, (_, mb, xb)) in extras.iter().zip(stkcraft_mathlib::evidence::VANGUARD_HOLDOUTS) {
+                assert_eq!(*c, json!(stkcraft_mathlib::evidence::kepler_output(e, f64::from_bits(mb), f64::from_bits(xb), 1e-15).unwrap()));
+            }
+            assert_eq!(evidence["numericalAccuracy"], "unverified");
+        } else {
+            assert!(single.is_null());
+        }
+        assert_eq!(evidence["rustCorrespondence"], "unverified");
+        let (name, criterion) = stkcraft_mathlib::evidence::test_contract(&record.formula_id).unwrap();
+        assert_eq!(evidence["regression"], name);
+        assert_eq!(evidence["testReferences"][0]["tolerance"], criterion);
+    }
+    for query in ["orbit", "orbit.unregistered.method", "satellite"] {
+        assert!(engine.execute("knowledge.search", &json!({"query":query})).unwrap().get("formula").is_none());
+    }
+    assert!(engine.execute("knowledge.search", &json!({"query":"orbit","limit":51})).is_err());
+}
+
+#[test]
+fn scientific_skills_match_executable_methods_and_units() {
+    let mut engine = Engine::new();
+    let editable = ["Satellite", "Facility", "Target", "Sensor"];
+    let objects = stkcraft_knowledge::default_objects();
+    assert_eq!(objects.len(), 12);
+    for kind in objects.iter().map(|o| o.object_type.as_str()) {
+        let card = engine.execute("knowledge.skill", &json!({"id":kind,"includeSchemas":true})).unwrap();
+        let methods = card["commands"].as_array().unwrap();
+        let active = editable.contains(&kind) || matches!(kind, "Access" | "Scenario");
+        assert_eq!(card["status"] == "available", active, "{kind}");
+        assert_eq!(!methods.is_empty(), active, "{kind}");
+        let has = |id: &str| methods.iter().any(|m| m["id"] == id);
+        for unrelated in ["knowledge.skill", "standards.mount", "ai.ask", "kernel.list", "edit.undo"] {
+            assert!(!has(unrelated), "{kind} incorrectly advertises {unrelated}");
+        }
+        for id in ["object.rename", "object.remove", "object.delete", "object.visible", "object.info", "object.state", "propagate.track"] {
+            assert_eq!(has(id), editable.contains(&kind), "{kind} {id}");
+        }
+        assert_eq!(has("object.subpoint"), editable.contains(&kind));
+        assert_eq!(has("access.compute"), kind == "Access" || editable.contains(&kind));
+        assert_eq!(has("satellite.set"), kind == "Satellite");
+        assert_eq!(has("facility.set"), kind == "Facility");
+        assert_eq!(has("target.set"), kind == "Target");
+        assert_eq!(has("sensor.set"), kind == "Sensor");
+        for method in methods {
+            let id = method["id"].as_str().unwrap();
+            assert_eq!(method["inputSchema"], engine.param_schema(id).unwrap(), "{kind} {id}");
+        }
+        if active {
+            for property in card["properties"].as_array().unwrap() {
+                let key = property["key"].as_str().unwrap();
+                assert!(methods.iter().any(|m| m["inputSchema"]["properties"].get(key).is_some()), "{kind} {key}");
+                if matches!(property["valueType"].as_str(), Some("angle" | "length" | "duration" | "mass" | "area")) {
+                    assert!(property["unit"].is_string(), "{kind} {key}");
+                }
+            }
+        }
+        let summary = engine.execute("knowledge.skill", &json!({"id":kind})).unwrap();
+        assert!(summary["commands"].as_array().unwrap().iter().all(|m| m.get("inputSchema").is_none()));
+    }
+    for bad in [json!({"id":"Unknown"}), json!({"id":"Scenario","includeSchemas":"true"}), json!({"id":"Sensor","includeSchemas":null})] {
+        assert!(engine.execute("knowledge.skill", &bad).is_err());
+    }
+}
+
 fn sample() -> Engine {
     let mut engine = Engine::new();
     engine.execute("scenario.sample", &Value::Null).unwrap();
@@ -67,8 +242,37 @@ fn commands_that_change_or_send_are_never_read_only() {
     assert_eq!(spec(&engine, "object.delete").effect, Effect::Destructive);
 }
 
+#[test]
+fn preview_is_path_free_and_equivalent_to_an_in_memory_report() {
+    let mut engine = sample();
+    let before = fingerprint(&engine);
+    let params = json!({"kind":"object","format":"csv"});
+    let expected = engine.execute("report.generate", &params).unwrap();
+    let sink = Arc::new(Capture::default());
+    let scope = stkcraft_trace::install(sink.clone());
+    let cmd = spec(&engine, "report.preview");
+    assert!(cmd.effect.is_read_only());
+    let mut schema = engine.param_schema("report.generate").unwrap();
+    schema["properties"].as_object_mut().unwrap().remove("path").unwrap();
+    assert_eq!(engine.param_schema(cmd.id).unwrap()["properties"], schema["properties"]);
+    assert_eq!(engine.execute(cmd.id, &params).unwrap(), expected);
+    assert_eq!(engine.prepare_analysis(cmd.id, params).unwrap().run().publish(&engine).unwrap(), expected);
+    for path in [Value::Null, json!("")] {
+        let invalid = json!({"kind":"object","path":path});
+        assert!(matches!(engine.execute(cmd.id, &invalid), Err(EngineError::InvalidParams(_))));
+        assert!(matches!((cmd.run)(&mut engine, &invalid), Err(EngineError::InvalidParams(_))));
+    }
+    drop(scope);
+    let logs = sink.0.lock().unwrap();
+    let traces: Vec<_> = logs.iter().filter(|v| v["function"] == "engine::cmd_report_preview").collect();
+    assert!(traces.iter().any(|v| v["input"]["destination"] == false && v["error"].is_null()));
+    assert!(traces.iter().any(|v| v["input"]["destination"] == true && v["error"] == "invalid_params"));
+    assert_eq!(fingerprint(&engine), before);
+}
+
 fn representative_params(id: &str) -> Value {
     match id {
+        "report.preview" => json!({"kind":"object"}),
         "propagate.track" => json!({"name": ISS, "minutes": 30.0}),
         "satellite.state" | "object.state" | "object.subpoint" => json!({"name": ISS, "minutes": 10.0}),
         "object.info" => json!({"name": ISS}),
@@ -139,12 +343,17 @@ impl stkcraft_trace::Sink for Capture {
 #[test]
 fn knowledge_catalog_traces_counts_per_declared_effect() {
     let mut engine = Engine::new();
+    // Exercise the preview before the per-function diagnostic cap is reached.
+    let preview = engine.commands().iter().position(|spec| spec.id == "report.preview").unwrap();
+    engine.commands.swap(0, preview);
     let count = |engine: &Engine, effect: Effect| engine.commands().iter().filter(|spec| spec.effect == effect).count();
     let sink = Arc::new(Capture::default());
     let guard = stkcraft_trace::install(sink.clone());
     engine.execute("knowledge.status", &Value::Null).unwrap();
     drop(guard);
     let records = sink.0.lock().unwrap().clone();
+    let mapping = records.iter().find(|record| record["function"] == "engine::command_applies_to" && record["input"]["preview"] == true).unwrap();
+    assert_eq!(mapping["output"]["object_types"], 5);
     let catalog: Vec<&Value> = records.iter().filter(|record| record["function"] == "engine::knowledge_commands").collect();
     assert!(!catalog.is_empty(), "no engine::knowledge_commands record");
     let record = catalog[0];

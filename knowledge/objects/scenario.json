@@ -7,57 +7,69 @@
     {
       "key": "name",
       "valueType": "string",
-      "required": true,
+      "required": false,
       "description": "Scenario name"
     },
     {
       "key": "centralBody",
       "valueType": "string",
       "required": false,
-      "description": "Central body name"
+      "description": "Central body for the scenario"
     },
     {
       "key": "epoch",
       "valueType": "time",
       "required": false,
-      "description": "Scenario epoch"
+      "description": "Scenario epoch. Use explicit UTC or TAI and preserve nanoseconds"
     },
     {
-      "key": "timeStart",
-      "valueType": "time",
-      "unit": "s",
-      "required": false,
-      "description": "Analysis start time"
-    },
-    {
-      "key": "timeStop",
-      "valueType": "time",
-      "unit": "s",
-      "required": false,
-      "description": "Analysis stop time"
-    },
-    {
-      "key": "step",
+      "key": "startMinutes",
       "valueType": "duration",
-      "unit": "s",
+      "unit": "min",
       "required": false,
-      "description": "Animation and sampling step"
+      "description": "Signed TAI offset from the resulting epoch"
     },
     {
-      "key": "units",
+      "key": "stopMinutes",
+      "valueType": "duration",
+      "unit": "min",
+      "required": false,
+      "description": "Signed TAI offset from the resulting epoch"
+    },
+    {
+      "key": "lengthUnit",
       "valueType": "enum",
       "required": false,
-      "description": "Display unit system"
+      "description": "Display length in km, mi or nmi"
+    },
+    {
+      "key": "timeFormat",
+      "valueType": "enum",
+      "required": false,
+      "description": "Display clock format"
+    },
+    {
+      "key": "rotationModel",
+      "valueType": "enum",
+      "required": false,
+      "description": "Earth-fixed rotation selected by eop.load with pinned daily inputs"
     }
   ],
   "constraints": [
     {
       "kind": "ordered",
       "fields": [
-        "timeStart",
-        "timeStop"
+        "startMinutes",
+        "stopMinutes"
       ],
-      "description": "Start must not be after stop"
+      "description": "Use the same time representation for both ends. A start can also be paired with duration."
+    },
+    {
+      "kind": "source",
+      "fields": [
+        "rotationModel"
+      ],
+      "description": "CIO requires the pinned IERS series and daily EOP. A display frame does not change the orbital source."
     }
   ]
 }

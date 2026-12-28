@@ -1,6 +1,273 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-28 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft MCP server
+
+## Verified scope · 0.1.116
+
+Use `stkcraft-cli mcp` to reopen a local project, recompute a multitrack timeline and preview reports. This example selects a project at startup for a read-only session.
+
+MCP and the [read-only HTTPS service](runtime-and-data-services.md#read-only-https-available-now) own separate sessions. Task IDs cannot cross processes. Both omit GM paths and local diagnostics, OEM filenames and kernel paths. Compare sources by digest. The daily file hash appears in `eop.sha256` or `dailyEop.sha256`. The separate `eopSha256` includes the model, prediction policy and loading status.
+
+When the owner enables `--web-dir`, the Rust/WASM browser and native HTTPS clients share a backend snapshot, request sequence and task slot. The workflow is available at `stkcraft://skills/stkcraft`. Browsers do not launch stdio MCP. Compare `timeline.compute` by saved view, time scale, source digests and complete result. Local sorting and hiding affect display only.
+
+[WSS progress](runtime-and-data-services.md#read-only-wss-task-notifications) belongs to the HTTPS computation session. MCP `tasks/get`, `tasks/result` and `tasks/cancel` require a task ID assigned on their own stdio connection. Never substitute an event sequence, state-call count or HTTPS request ID.
+
+```sh
+stkcraft-cli mcp --project mission.stkcraft --read-only
+```
+
+The local stdio server loads the selected project before serving requests. Omit `--project` for an empty session. A load failure stops startup. If a referenced ephemeris is unavailable, clients can still inspect saved views but computations that need it fail. Clients cannot switch project paths.
+
+- `--read-only` uses one catalog for discovery and execution. Only 19 explicitly exposed commands with a declared schema and a read-only engine effect can run. Omitting this flag enables 30 tools, including `scenario.sample`, `scenario.new`, `scenario.set`, `object.create.satellite`, `object.create.facility`, `object.create.sensor`, `sensor.set`, `access.settings`, `timeline.set`, `timeline.remove` and the file-capable `report.generate`. Read-only mode governs command effects. Diagnostic logs remain available.
+- Use command IDs as tool names. Call `timeline.list` and pass a saved `name` to `timeline.compute`. It returns the `view`, recomputed `tracks` in saved order and the `intervalReport`. Visibility affects display only. Hidden tracks participate in the saved view's interval operations. For one station call `access.compute`. To verify a report against that calculation, pass the same endpoints and constraints and supply `stateContext.access.contextSha256` as `expectedContextSha256` to `report.preview`. Preview rejects any `path`, including null.
+- Native hosts accept 2025-11-25. All hosts support 2025-06-18, 2025-03-26 and legacy 2024-11-05. Unsupported versions negotiate to 2025-06-18. Omitting the version retains legacy behavior. Successful responses include JSON text. Versions 2025-11-25 and 2025-06-18 add `structuredContent` for objects. Modern parameter errors use `-32602` with engine classes in `error.data.class`. Execution failures return `isError=true` with a JSON `class` field in the content. Legacy engine failures retain `-32603`. Requests above 8 MiB and encoded replies above 64 MiB return `-32600` and `-32603` respectively.
+
+### Reproducible SPK queries
+
+Start the local process with `stkcraft-cli mcp --read-only --kernels kernels/naif --kernel-focus earth` to use a host-selected NAIF directory. Both options are required together. The server verifies the selected files before accepting requests. Missing or inconsistent inputs stop startup. MCP cannot choose a directory or load a file.
+
+1. Call `kernel.list` with `{"summary":true}`. Inspect the low-to-high source order, origin, kind, byte count and SHA-256. Check against the expected catalog before accepting `loadedKernelSetSha256`.
+2. Call `kernel.state` with NAIF `target`, `center`, TDB seconds past J2000 in `et` and the accepted digest in `expectedKernelSetSha256`. For Earth relative to the solar system barycenter use 399 and 0. Positions use km and velocities use km per TDB second.
+3. A changed set returns `stale_analysis`. Review the new manifest before repeating a calculation. Neither tool exposes source paths over MCP, even without these optional fields. A matched set does not establish segment coverage, coordinate convention or accuracy.
+
+### TLE propagation settings
+
+Read `modules.geometry.tlePropagation` in `knowledge.status`. Check model names in `models`. Only HPOP uses `hpop.defaults`. The inclusive range `hpop.projectStepSeconds` is in seconds.
+
+In a read-only session inspect `objects[]` in `object.list` or `propagators[]` in `scenario.info`. Omitted HPOP options yield effective defaults. Other models have a null `hpop` field. Check the integrator, configured step, gravity degree and force switches before comparing states. Ordinary `drag` uses a local approximation. External atmosphere samples require separate authorization.
+
+### SGP4 initialization evidence
+
+Check `modules.geometry.sgp4` in `knowledge.status`. Query a satellite in a read-only project through `object.state`. The command counts `minutes` from the scenario epoch. The Rust propagator counts minutes from the TLE epoch. Align epochs and request `frame: "teme"` for comparison with reference vectors.
+
+For a `stateContext.sources[]` entry with `model=sgp4`, check `gravity=WGS72` and `scope=initl` under `sgp4Initialization`. Call `knowledge.search` with `{"query":"orbit.sgp4.initl"}`. Compare its `formula.evidence.scopedProof.inputsSha256` with the source's `sgp4Initialization.formula.inputsSha256`. This digest identifies proof inputs. The orbital data has a separate source digest. The complete algorithm remains `unproved`. The raw period in `object.list` cannot determine the propagation branch. `sgp4Xp=false` means SGP4-XP is unsupported. A 4 in column 63 of TLE line 1 makes an ordinary SGP4 query fail without coordinates.
+
+### Zonal gravity evidence
+
+Compare `knowledge.status.modules.geometry.zonalGravity` with `stateContext.sources[].zonalGravity` in `object.state`. Look up `formula.id` with `knowledge.search` and verify `formula.inputsSha256`. The scopes are `secularJ2` for secular J2 terms, `j2PartOfTruncatedJ4` for only the J2 component of truncated J4 and `centralAndJ2` for central gravity and J2 in the HPOP degree 2 configuration. Other degrees omit this field. Every scope reports `algorithmStatus` as `unproved`.
+
+### Elliptic diagnostics and previews
+
+Inspect `knowledge.status.modules.geometry.elliptic`. For a TLE, `orbit.semiMajorAxisKm` and `orbit.periodMinutes` in `object.list` derive from mean motion. Check the source if the summary is missing. Use the state query's `stateContext` for the mission propagator and actual evidence. The Rust shortcut `position_eci` returns a TEME two-body approximation. The planetary fit uses a TT approximation and substitutes the Earth-Moon barycenter for Earth. Verify SPK centers, frames and coverage separately for precision work.
+
+### Binary PCK orientation
+
+Start the host with `stkcraft-cli mcp --read-only --binary-pck <file> --binary-pck-sha256 <digest>`. The two options are a pair. Use an independent SHA-256. Installation fails before the first request if the file does not match. MCP cannot select a file.
+
+After checking `kernel.list` with `summary=true`, call `kernel.orientation` with the ordered digest as `expectedKernelSetSha256`. Include the PCK frame class ID in `body`, the base frame ID in `frame` and TDB seconds past J2000 in `et`. Omit `instrument`, which selects a legacy CK fixture. A changed set returns `stale_analysis`. Keep `kernelSha256` with the result. A class ID is distinct from the body's center ID. See [P2cz](module-assembly.md) for the direction, units and type-2 scope.
+
+### Concurrent access to at least N distinct counterparts
+
+Use `timeline.list` to check filters and endpoint IDs. Every track must share the same `fromId` or the same `toId`. Supply the saved view `name`, that common `anchorId` and an integer `minimumObjects` to read-only `timeline.compute`. The minimum ranges from one to the number of distinct opposite IDs. Partial queries, mixed directions, self-links and out-of-range thresholds fail. Existing name-only queries are unchanged.
+
+- `intervalReport.algorithm` is `interval-set-tai-v2`. Parse `spanNs`, `sources[].totalNs`, each series' `totalNs` and each window's `startOffsetNs`, `endOffsetNs` and `durationNs` as decimal integer strings. Signed offsets are relative to `epochTai`. Match a source by directed endpoint IDs and solve digest, independently of display order. Verify `timing.formula` against `knowledge.search` for `access.interval.accumulate`.
+- Each minute offset is quantized separately. Identical boundaries are grouped. Touching intervals merge in the union and contribute no instantaneous overlap. Distinct offsets rounding to a single tick fail the comparison. An exact duration tie selects the first interval. Verify `any.totalNs + gaps.totalNs = spanNs`. The total of all tracks counts overlaps repeatedly. Seconds are for display.
+- The coincidence lane uses `distinct-counterparts-tai-v2`. Recompute both hashes after upgrading. The CSV columns retain their original positions and append the two signed offsets, duration, series total, analysis span and formula input digest. The three-series CSV also appends its algorithm. Keep integer columns as text on import to spreadsheets.
+- `intervalReport.coincidence` includes `anchorRole`, sorted unique `memberIds`, the threshold, positive-duration windows, total seconds and the longest window number. Boundaries are TAI minutes from the scenario epoch. Hidden tracks participate. A member qualifies if any of its filtered tracks qualifies. Sensors and parents are separate objects.
+- This covers one directed hop of the [STK constellation constraint](https://help.agi.com/stk/Content/chains/constellation-02.htm). It combines completed solutions. Physical station availability and completeness for short events remain unverified. Keep `accuracy=unverified`.
+- `sourceSetSha256` identifies the input solves. `coincidence.contextSha256` also binds direction, members, anchor, threshold and algorithm version. Use each track’s own `stateContext.access.contextSha256` for its report preview.
+- Choose Combine tracks. A unique common endpoint and at least two distinct members enable the Concurrent lane. Select it to change the minimum with −1 and +1. Hover the endpoint for members. Copy CSV exports this lane alone. An empty result retains the query with empty event fields. Other combined lanes export the original three series. Threshold changes last for the session.
+- Rust clients can call `stkcraft_engine::intervals::compare_members` or `stkcraft_report::intervals::combine_at_least`. Report callers must supply completed solves with a common epoch, span and direction.
+
+### Background analysis tasks
+
+A synchronous analysis during an outstanding job returns the engine class `analysis_busy` under the negotiated error convention. This includes a completed worker awaiting publication. Keep using the original task handle. Lightweight calls such as `scenario.info` remain available. Use `tools/list` for allowed operations. The local CLI catalog can include privileged commands.
+
+While a task is awaiting publication, another task submission returns `-32001` even if the worker has finished. Only `tasks/get` or `tasks/result` for the original ID can publish that result. Until then `tasks/cancel` can still cancel the job. A rejected submission cannot commit an earlier result or remove a retained one before expiry. If a saved view changes, pending `timeline.compute` results can be stale even when the scene revision is unchanged. Keep the original query, view and source digests with the task. Never apply an earlier published result to a changed view.
+
+Native stdio and Rust `serve` support [experimental tasks in MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks). Request this version explicitly at initialization. Check `capabilities.tasks.requests.tools.call` and look for `execution.taskSupport` set to `optional` in `tools/list`. Both access modes support tasks for `propagate.track`, `access.compute`, `timeline.compute` and `report.preview` only. Omit `task` for a synchronous call. Earlier versions and WASM do not advertise tasks.
+
+Send this line in a session with the ISS project already loaded. Sampling uses TAI seconds. Retention uses milliseconds.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"propagate.track","arguments":{"name":"ISS","frame":"ecef","sampleSeconds":37},"task":{"ttl":60000}}}
+```
+
+1. Keep `result.task.taskId`. Use a fresh JSON-RPC request ID for each subsequent request, passing the opaque string as `params.taskId`. The task starts in `working`. Poll `tasks/get` according to `pollInterval`. The state count measures calls started. It cannot predict completion percentage. The session can answer `ping` and scenario queries during computation.
+2. `tasks/result` waits for a terminal response. One stdio stream serves requests in sequence. To keep cancellation available, poll first. Check `io.modelcontextprotocol/related-task` in the result’s `_meta` or in `error.data._meta` for protocol errors. Check both JSON-RPC errors and `isError`. Retrieval is repeatable until expiry.
+3. Use `tasks/cancel` before publication to transition to `cancelled`. The worker stops at checkpoints. A queued but unpublished result can still be cancelled. A stale scene or source at publication produces `failed` with `stale_analysis`. Terminal states `completed`, `failed` and `cancelled` are immutable. Published results reflect earlier inputs. Recompute after edits.
+4. One background worker per engine, no queue. Retain up to 32 tasks and 128 MiB of encoded results, reserving 64 MiB before accepting another task. Busy and capacity errors return `-32001`. The default lifetime is 60000 ms. Nonnegative integer requests are clamped to 1000–300000 ms. Check the actual `ttl` in the reply. A monotonic clock measures elapsed time from creation. The worker checks expiry before state calls. The next request prunes expired records. Expired and invalid IDs or cancellation of a terminal task return `-32602`.
+5. Only the current connection owns its tasks. Disconnecting or reinitializing discards them and signals any active worker to stop. Stdio has no independent user authentication, so `tasks/list` is unavailable. Keep random task IDs private and use a separate session per caller.
+
+### Setting the analysis period
+
+Read `scenario.info` first. With approval in a writable session, use `scenario.set` for an in-memory edit. This example selects the P2x ISS interval. Use it only when this reference epoch and period are intended.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scenario.set","arguments":{"epoch":"2026-12-18T12:00:00Z","startUtc":"2026-12-18T15:53:00Z","stopUtc":"2026-12-18T16:11:00Z"}}}
+```
+
+The period runs from minute 233 to minute 251 from epoch and the cursor moves to minute 233. Alternatives are `startTai` and `stopTai`, or `startMinutes` and `stopMinutes`. See [control protocol](control-protocol.md) for time semantics. Verify the exact TAI bounds, recompute affected views and preview reports again. In read-only mode use per-query bounds where available.
+
+### Layering by signed range rate
+
+Range rate projects relative velocity onto the line of sight at a common TAI instant in Earth-fixed axes. Positive denotes recession and negative denotes approach in km/s. For approaching objects use `"constraints":[{"type":"rangeRate","maxKmS":0},"los"]` in access and reports. Line of sight is a separate condition. Supply at least one of `minKmS` and `maxKmS`. Bounds are finite, ordered and inclusive. Use `minRangeRateKmS` and `maxRangeRateKmS` in track `filters`. Keep explicit zero and omit unused bounds.
+
+Edit only with approval in a writable session. Read existing definitions with `timeline.list` and object IDs with `object.list`. Use `timeline.set` to create or fully replace a named view. Retain desired rows and display settings. Use `timeline.remove` only on explicit request. Edits stay in memory. `access.settings` updates scenario-wide sampling and refinement tolerance in TAI seconds. Recompute with `timeline.compute` and preview reports with each track's `stateContext.access.constraints` and `contextSha256`. Read-only sessions can recompute saved views.
+
+## Cross-platform setup
+
+Run `cargo build --locked --release -p stkcraft-cli` at the repository root. Set the client's `command` to the absolute executable path under `target/release`. Use `stkcraft-cli.exe` on Windows and `stkcraft-cli` on other native systems. Pass each argument separately, keeping a path containing spaces in one argument. For hosts supporting `mcpServers`, adapt the paths below or place the executable on PATH.
+
+```json
+{
+  "mcpServers": {
+    "stkcraft": {
+      "command": "stkcraft-cli",
+      "args": ["mcp", "--read-only", "--project", "mission.stkcraft"]
+    }
+  }
+}
+```
+
+For a project pinned to a daily table, append `"--eop-file", "finals2000A.all"` to `args` using the actual snapshot path. Startup reuses the engine's digest check and the saved prediction policy. An unpinned project rejects this option. A mismatch exits before serving requests. Without the file, saved views remain inspectable and calculations requiring the table fail. Clients cannot call `eop.load`, replace the table or enable predictions. Query `eop.at` for polar motion and UT1 flags and `object.state` for an object at a specific time and frame. Flags at one instant cannot establish quality for the entire interval.
+
+### Inspect object capabilities
+
+Call `knowledge.skill` with `{"id":"Facility","includeSchemas":true}`. Check status first. Only available types expose operations. Each command includes its own `inputSchema` from the engine. Use required parameters for that method and inspect constraints for conditional fields. A card describes a collection of operations. Intersect the methods with `tools/list` and observe the session's permissions. A catalog entry is never permission to execute a command.
+
+Only Satellite, Facility, Target and Sensor are editable instances. Scenario is the container and Access is a computation. AreaTarget, Constellation and Chain are planned. Coverage, Planet and Star are placeholders. Existing central bodies and rendered stars are not editable instances. Sensor state follows the mount. The subpoint query accepts sites and Earth satellites. A site's height is measured from the owner ellipsoid in km. Access offsets use TAI minutes and the search step and tolerance use seconds. Read `object.info` through the engine for actual values, subject to transport availability.
+
+### Inspecting Earth-fixed attitude
+
+The optional `rotation` parameter on `eop.at` accepts `mission` or `compare`. Omit it for the original response. Supply either elapsed TAI `minutes` or an `epoch`. Start with `{"minutes":0,"rotation":"mission"}` and check `earthFixed.comparisonAvailable`. Check the Earth orientation source and prediction flags before interpreting the result.
+
+- `earthFixed.mission` carries the saved model. Read `model` on both results. Existing projects default to P03 precession, four-term nutation and apparent sidereal time. The row-major `icrfToFixed` matrix acts on a geocentric ICRF column vector. `poleRaRad` and `poleDecRad` locate terrestrial Z including polar motion. `rotationFromNodeRad` runs about positive terrestrial Z from inertial Z cross terrestrial Z to terrestrial X. At a common pole, right ascension and the node angle are null.
+- `compare` adds `earthFixed.comparison` and the principal relative angle `earthFixed.separationRad`. The CIO result uses the truncated IAU 2006/2000A_R06 series from IERS 2010 chapter 5 within one Julian century of J2000.0 TT, subject to UTC availability. `cipX` and `cipY` are dimensionless direction cosines. CIO, TIO and Earth rotation angles are radians. Both paths use the same UT1 and polar motion. No observed dX, dY, subdaily tidal or realization corrections are applied. This measures model differences only. On a CIO project the comparison is the P03 path. The query never switches the mission model.
+- [STK Earth Fixed Frame](https://help.agi.com/stk/12.9.0/Subsystems/dataProviders/Content/html/dataProviders/Earth_Fixed_Frame.htm) separately reports the difference between J2000 and ICRF axes. Here `separationRad` compares two Earth rotation models using the same input axes. Report those quantities separately.
+- The host may pass `--iers-cio-dir <directory>` at startup to `stkcraft`, `stkcraft-cli mcp` or `stkcraft-server`. Rust hosts can use `Engine::bind_cio_directory` or supply ordered bytes to `Engine::bind_cio_tables`, also available on WASM. No file arguments in tools or automatic downloads. The series are mandatory for CIO projects using `--eop-file` and for all comparison requests. A bad directory fails startup. A failed rebind preserves the previous verified series.
+- The [IERS numerical files](https://github.com/CS-SI/Orekit/tree/13.1/src/main/resources/assets/org/orekit/IERS-conventions/2010) are checked by exact bytes and capped at 192 KiB each. Preserve line endings and whitespace. Tables are external.
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `tab5.2a.txt` | `19549252df9eb77c8237dbf5b749de82b7fd7713a8b60b35371538cd36b6aa1d` |
+| `tab5.2b.txt` | `1f17a3a6ad0b468705b3323bfe72d0320ce996798ec7cba0cdde4405d88f14d9` |
+| `tab5.2d.txt` | `fe94c83e1ef6f92b15b3f007779ae70c0984c06ee45d5511b4c821ee9a0ecded` |
+
+Read `stateContext.dailyEop` on object states, computed access results, report previews and individual timeline tracks. With a daily policy, `loaded` describes file binding and `used` describes the calculation. Earth-fixed site pairs and celestial-only rotations can return `used=false` with prediction flags omitted. Crossing between celestial and Earth-fixed axes requires the table. Tracking a satellite can introduce that dependency through a sensor. For `used=true`, inspect both polar motion and UT1 prediction flags across `supportStartTai` through `supportStopTai`. Each time uses `seconds` and `nanoseconds` elapsed since 2000-01-01T00:00:00 UTC on the TAI scale. Central differences extend both ends of the analysis interval by 0.5 seconds. Recompute results with a daily policy after upgrading and use the new `expectedContextSha256` for previews.
+
+The [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) exchanges UTF-8 JSON lines separately from logs. Lines over 8 MiB are discarded through the next newline. Beyond 16 MiB the session stops to bound work. Browser WASM needs a host-supplied channel to reach a native process.
+
+### Check a scene image
+
+Call `eop.at` at the same `minutes` as [project rendering](cli.md). Match the keys in the PNG `STKCraft.EOP` text chunk or control-channel `ui.screenshot` result under `orientation` against the MCP response. The query retains `eop` and `epochUtc`. Read-only MCP has no image-writing tool.
+
+- Check seconds and nanoseconds in `epochTai`, then `eopSource`, `xpArcsec`, `ypArcsec`, `ut1MinusUtcS` and `accuracy`.
+- For a daily table, `dailyEop` identifies the product, bulletin, model, SHA-256 and prediction policy. `quality` gives the bracketing UTC MJD knots and flags for polar motion and UT1. Both fields are null for constant or zero-default inputs.
+- This record describes Earth orientation at the displayed instant only. Editors can remove or change metadata. A missing record prevents comparison. Verify object states and trajectories separately.
+
+### Center-mounted sensors
+
+`sensor.pointing` is read-only. Pass a sensor `name` and optional TAI `minutes` since the scenario epoch. The default is the playhead. It returns `epochTai`, `axesModel` and dimensionless ECEF unit vectors `boresight`, `width` and `height`, with height × width = boresight. On-axis membership is independent of roll. For vertical tracking without azimuth, `rollDefined=false` and both transverse vectors are null. Indeterminate off-axis rectangular tests fail. Coincident targets have no direction and the query fails. This endpoint requires Earth hosts.
+
+Fixed and tracking modes use `local-az-el-v1`. For a center-mounted sensor on an Earth satellite, use either `boresight` below with `object.create.sensor` or `sensor.set`. Omit target and angles. Both use `axesModel` = `geocentric-nadir-velocity-v1`.
+
+| Mode | Frame for the position derivative | Height +X |
+|---|---|---|
+| `nadirEci` | `icrf` | Inertial velocity projected onto the plane normal to the geocentric radius |
+| `nadirEcf` | `ecef` | Earth-fixed velocity projected onto the same plane, accounting for Earth rotation |
+
++Z points to the center of Earth. Width +Y is +Z × +X. Normalize all axes. Zero radius, zero speed and radial motion leave this frame undefined. Output vectors always use ECEF components. Check `velocityFrame` and `velocityTimeScale` (TAI) under `stateContext.pointing.boresight`. Both modes describe model assumptions. Actual attitude is unverified. Fixed −90° follows the local ellipsoid normal downward. Recompute windows after a change.
+
+`stateContext.pointing` records aperture and pointing inputs. `sources[0]` identifies the sensor and its mount. For tracking, `sources[1]` identifies the target, including actual OEM sample evidence where applicable. Azimuth is north through east. Fixed nadir retains the given azimuth for the width axis. Use `access.compute` for obstruction and site constraints. Recompute earlier access digests for sensors or explicit rectangles.
+
+A center-mounted sensor on an OEM spacecraft has its own `objectId`. The mount supplies `positionSourceId`, position, velocity, owner and interpolation evidence. `object.state` and orbit reports query location independently of pointing. Continuous operations check the mount's usable segments. Access also checks the tracked object. A grid of valid nodes cannot bridge an unsupported interval.
+
+In an authorized writable session, create with `object.create.sensor` and change the FOV or pointing with `sensor.set`. Use a `parent` from `object.list`. For tracking, specify `boresight` as `tracking` and provide the actual `target`. Keep the pointing and FOV definitions together with your analysis. Recompute access after retargeting. The project file remains unchanged.
+
+### WGS84 position and velocity heading
+
+In a read-only session, call `object.subpoint` with `{"name":"ISS","minutes":720,"kinematics":true}` for one instant. Use `report.preview` with `{"kind":"lla","target":"ISS","format":"csv","sampleSeconds":240}` for the analysis period. A sensor needs `kinematics:true` to query its host position. Check `stateContext.lla` and prediction flags before interpreting results. The angles describe Earth-fixed velocity and the normal foot uses the WGS84 ellipsoid. The [units, source restrictions and export checks](runtime-and-data-services.md) apply to both API and UI.
+
+Read `epochTai`, `longitudeDefined` and `stateContext.geodetic` first. For each ID in `formulas`, call `knowledge.search` and check `formulaId` and `inputsSha256` in `formula.evidence.scopedProof`. Object skills list possible dependencies. Cite the projection returned by this call. Treat missing or mismatched evidence as unverified. `unproved` means the complete algorithm still lacks proof.
+
+### Cartesian tracks
+
+Read-only `propagate.track` selects position and velocity samples when given `sampleSeconds`. It accepts Earth sites and targets, Earth-centered OEMs, TLEs and their center-mounted sensors. Omit the bounds for the analysis period. To inspect one timeline window, pass `windows[i].startMinutes` and `endMinutes` as `fromMinutes` and `toMinutes`. Both are signed TAI minutes from the scenario epoch. The cursor stays in place.
+
+```json
+{"name":"ISS","frame":"ecef","fromMinutes":233,"toMinutes":251,"sampleSeconds":37}
+```
+
+- The origin is geocentric. Axes default to `icrf`. Other choices are `j2000`, `gcrf`, `ecef`, `itrf`, `fixed`, `tod`, `mod` and `teme`. Each point carries `minutes`, exact `epochTai`, `positionKm` and `velocityKmS`. Velocity differentiates position in those axes with respect to TAI seconds. Display units have no effect on either vector.
+- The grid matches the `orbit` grid of `report.preview`. Use 1 ns to 86400 s steps, a positive span up to 7 days and at most 10000 points including both ends. STKCraft includes a short final step. The example yields 31 points with a 7 s last step. Deduplicate shared `epochTai` values when joining requests. Inexact default bounds, non-increasing instants or missing data fail the whole request.
+- Check `stateContext.track`, `sources` and `dailyEop`. Each OEM point carries `oemSample` with zero-based segment and window start, size and model provenance. One node indicates a direct sample. Without a declared or explicitly selected interpolation model, continuous sampling fails even if every grid point lands on a node.
+- Legacy calls take only `name` and optional `minutes` and `step`, both in TAI minutes. They give ICRF positions from the scenario epoch in display units and omit a partial last step. See `stateContext.track.lastSampleMinutes` and `positionUnit`. Mixing modes fails.
+
+### Evidence for access calculations
+
+- Read `stateContext.access.geometry` from `access.compute` or each track of `timeline.compute`. Its `formulas` list covers actual geodetic inversion, local angles, rates, visibility and sensor geometry. Resolve IDs with `knowledge.search` and match `inputsSha256`. Recompute both fixed and adaptive digests because this evidence now enters the solve hash. Use the separate `contextSha256` of each track.
+- `stationRateTests` counts adaptive probes at stationary endpoints. These compute range rate internally. `rangeRateFilterTests` counts evaluations for explicit rate filters. Multiple limits share one evaluation at the same probe. Coincident points increment `coincidentProbes` and skip direction and visibility tests. Check the actual sensor pointing mode.
+- `stateContext.aer.geometry` covers report samples separately. Angles, rates and summaries use the same local geometry. Empty windows have no report formula calls. Externally supplied windows have no solve evidence. Export comments distinguish `phase=access` and `phase=aer`.
+- `search.completeness` remains `unverified`. Tolerance applies to detected brackets only. A clipped edge does not establish a crossing. An isolated touch cannot establish positive duration. Formula evidence does not bound missed events between probes.
+
+### Short ground passes
+
+Read `stateContext.access.timing` for `access-bracket-tai-v1`. The access digest now includes the events and their proof references. Recompute old fixed and adaptive results before passing `expectedContextSha256`. Each event has the following fields.
+
+- `start.tai` and `stop.tai` carry the sampled endpoints and the estimate as TAI epochs. Parse `widthNs` and `radiusNs` as decimal integers. `widthSeconds` retains the floating minute difference in seconds. `radiusNs` uses the farther endpoint after rounding. It is null for a clip, rendered as `clip` in report comments.
+- `duration` carries `estimateNs`, `minNs` and `maxNs` as decimal strings. Hold domain clips fixed. The bounds assume the corresponding transitions lie in their brackets. They cannot bound missed windows or physical errors.
+- Verify `timing.formulas` against `knowledge.search`. A detected crossing uses `access.event.bracket`. A computed window uses `access.window.duration`. An empty solve uses neither. Computed access and AER exports carry timing and per-window comments. Disregard lines beginning with `#` when reading numeric columns.
+
+Adaptive `access-v2` keeps `elevationSubdivisions` as the subset of `subdivisions` triggered solely by a reversal of elevation rate at a fixed ground endpoint. Recompute adaptive v1 results before using `expectedContextSha256`. The fixed grid keeps `access-v1`.
+
+Geometry and rate samples keep both edges. If there is no interior grid point, the solver inserts the TAI midpoint or fails when it cannot distinguish all three instants. Check `stateContext.aer.minimumSamplesPerWindow` (3). The midpoint need not be a peak.
+
+### Ground observer AER rates
+
+Take `from`, `to` and `stateContext.access.contextSha256` from the selected `timeline.compute` track. Keep its constraints, search settings and analysis span. Pass `kind: "aer"`, `series: "rates"` and `expectedContextSha256` to `report.preview`. Read-only previews reject paths. The default cadence is 60 TAI seconds. Sampling restarts at each window start and includes its exact end. The `minutes` field uses elapsed TAI minutes from the scenario epoch.
+
+| Field in samples | Unit | Positive direction |
+|---|---|---|
+| `azimuthRateDegS` | °/s | Clockwise from north |
+| `elevationRateDegS` | °/s | Increasing elevation |
+| `rangeRateKmS` | km/s | Receding |
+
+The observer must be a fixed Earth facility, a ground target or a facility-mounted sensor. At zenith or nadir both angular rates are `null` and the CSV and TXT cells are blank. Zero distance fails. Omit `series` or use `"geometry"` to read the original angles and distance. Both series carry the same access digest. No signal propagation or Doppler measurement is modeled.
+
+### AER pass summaries
+
+Use the same endpoints, access constraints, span and digest as above. Set `series` to `"summary"` in `report.preview`. The `summaries` array contains one record per window and is empty for zero windows. Missing data, stale context, invalid inputs and work limits fail the entire request. Writable sessions can use `report.generate` for CSV or TXT. This series is unavailable in `report.chart`.
+
+| Fields | Meaning |
+|---|---|
+| `window`, `startMinutes`, `stopMinutes` | One-based window and access boundaries. All Minutes fields use elapsed TAI minutes from the scenario epoch |
+| `minElevationDeg`, `maxElevationDeg`, `meanElevationDeg` | Minimum, maximum and time-weighted mean elevation in degrees |
+| `minRangeKm`, `maxRangeKm`, `meanRangeKm` | Minimum, maximum and time-weighted mean slant range in km |
+| `minElevationMinutes`, `maxElevationMinutes`, `minRangeMinutes`, `maxRangeMinutes` | Four distinct event fields. Do not assume simultaneous extrema |
+
+`sampleSeconds` caps the initial integration step for this series. Inspect `maxPanelSeconds`, `refinementSeconds` and `evaluations` in `stateContext.aer`. Refinement width applies only to detected rate reversals. A finite scan can miss extrema. See [limitations](mission-analysis-design.md#per-pass-elevation-and-slant-range).
+
+### Rust library
+
+Use the same snapshot for typed samples once the engine has a scenario and the required sources. Pass `None` to use the analysis period.
+
+```rust
+use stkcraft_engine::{CartesianTrack, Engine, EngineError, Frame};
+
+fn interval(engine: &Engine, name: &str, bounds: Option<(f64, f64)>) -> Result<CartesianTrack, EngineError> {
+    engine.mission_snapshot().cartesian_track(name, Frame::Ecef, bounds, 37.0)
+}
+```
+
+Depend on `stkcraft-engine` and `stkcraft-mcp` by Cargo path or Git. For direct computation call `Engine::execute`. To speak MCP, give [serve](../../crates/mcp/src/lib.rs) that same preloaded engine, access mode and streams. It blocks until EOF and returns the number of replies sent. The caller owns stream lifetimes, timeouts and write authority. Failed reply writes do not undo an executed command.
+
+```rust
+use stkcraft_mcp::{Access, serve};
+use stkcraft_engine::Engine;
+
+fn session(engine: &mut Engine) -> std::io::Result<usize> {
+    serve(engine, Access::ReadOnly, std::io::stdin().lock(), std::io::stdout().lock())
+}
+```
+
+### Skills and resources
+
+[Codex](https://learn.chatgpt.com/docs/build-skills) can discover the [repository workflow](../../.agents/skills/stkcraft/SKILL.md). Try `$stkcraft Recompute my saved timeline by station and identify predicted inputs.` For use across repositories, copy the entire `stkcraft` skill folder to the user-level `.agents/skills/` directory. Configure the MCP server separately.
+
+Use `resources/list` and `resources/read` via [MCP resources](https://modelcontextprotocol.io/specification/2025-06-18/server/resources). The 15 read-only resources include `stkcraft://knowledge/system`, the workflow `stkcraft://skills/stkcraft`, the index `stkcraft://skills/index` and 12 generated object cards such as `stkcraft://skills/skill.satellite`. Only exact listed URIs are accepted. Object cards describe engine capabilities. Use `tools/list` for the session's callable tools. See the [replay record](superpowers/plans/2026-12-21-mission-foundations.md). The remainder describes design targets, including unavailable bridge mode, prefixed tools and remote interfaces.
+
+## Design baseline
 
 `stkcraft-cli mcp` exposes STKCraft's command registry as an MCP (Model Context Protocol) server so an agent can
 create scenarios, propagate orbits, compute access, produce reports and take screenshots for verification within one
@@ -32,10 +299,10 @@ can switch between the three transports.
 |---|---|
 | Transport | stdio: read requests from stdin, write responses to stdout; stderr for logs only |
 | Protocol | JSON-RPC 2.0; one JSON object per message, one per line (newline separated), UTF-8 |
-| MCP version | Supports `2025-06-18`, also accepts `2025-03-26`; `initialize` negotiates and falls back to the nearest supported version |
+| MCP version | Native `2025-11-25`, shared `2025-06-18`, `2025-03-26` and `2024-11-05`. Unknown versions negotiate to `2025-06-18`. |
 | Message limits | Request 8 MiB, response 64 MiB; over-limit returns JSON-RPC `-32603` and logs to stderr |
 | Lifecycle | `initialize` → `notifications/initialized` → normal requests; `shutdown` → `exit` |
-| Capabilities | `tools` (`listChanged: false`), `resources` (`subscribe: false`); no sampling, roots, prompts or elicitation |
+| Capabilities | `tools`, `resources` and optional native `tasks` as negotiated above |
 | Concurrency | Requests within one session are serial (the engine is single-writer); separate processes do not affect each other |
 | Timeouts | Headless mode has no per-request timeout; bridge mode is bound by the control channel's 60 s per-request timeout |
 
@@ -327,13 +594,13 @@ Returns: `entry` (details, related links, version), `stale`. Missing returns `is
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `formulaId` | string | yes | Dot-separated formula id, e.g. `astro.sgp4.initl` |
+| `formulaId` | string | yes | Dot-separated formula id, e.g. `orbit.sgp4.initl` |
 
 Returns: `formula` (symbol, latex, inputs/outputs, units, assumptions, source, tests, usedBy, limits, version). Read-only
 registry; never executes formulas or computes numbers. Example:
 
 ```json
-{"name":"stkcraft_mathlib_lookup","arguments":{"formulaId":"astro.sgp4.initl"}}
+{"name":"stkcraft_mathlib_lookup","arguments":{"formulaId":"orbit.sgp4.initl"}}
 ```
 
 ### stkcraft_mathlib_cite
@@ -553,6 +820,30 @@ start of the content for log comparison.
 ## Revision history
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-23 | minor | Document task publication, competing submissions and saved-view changes. |
+| 2026-12-22 | minor | Separate solve and report geometry evidence and document digest migration. |
+| 2026-12-22 | minor | Expose read-only subpoint queries and LLA previews. |
+| 2026-12-22 | minor | Add Earth attitude queries, series binding and interpretation limits. |
+| 2026-12-22 | minor | Distinguish compute notifications from MCP task control. |
+| 2026-12-22 | minor | Document the shared browser and native HTTPS slot and the separate MCP boundary. |
+| 2026-12-22 | minor | Distinguish MCP and HTTPS sessions, source digests and omitted fields. |
+| 2026-12-22 | minor | Describe the local compute client, command discovery and shared admission limits. |
+| 2026-12-22 | minor | Document native managed kernel selection, source order and query checks. |
+| 2026-12-22 | minor | Describe directed concurrent access, repeated filter tracks and query identity. |
+| 2026-12-22 | minor | Describe cancellable native analysis tasks and the shared track worker. |
+| 2026-12-22 | minor | Document interval Cartesian states and legacy track behavior. |
+| 2026-12-22 | minor | Support analysis period editing in writable MCP with read-only restrictions intact. |
+| 2026-12-22 | minor | Expose in-memory view editing and sampling settings. Describe range-rate layers. |
+| 2026-12-22 | minor | Distinguish inertial and Earth-fixed velocity constraints at nadir |
+| 2026-12-22 | minor | Identify sensor axes and rectangular aperture semantics |
+| 2026-12-22 | minor | Cover OEM sensor mounts, trajectory provenance and MCP permissions |
+| 2026-12-22 | minor | Describe adaptive elevation turns and the three-point minimum per AER pass |
+| 2026-12-22 | minor | Check the displayed Earth orientation across project rendering, PNG and MCP |
+| 2026-12-22 | minor | Per-pass AER extrema, time means and event times |
+| 2026-12-22 | minor | Add geometric ground observer AER rates, signs, units and singular cases |
+| 2026-12-22 | minor | Explain daily table dependency, velocity support and digest refresh |
+| 2026-12-22 | minor | Add Rust stream embedding, pinned EOP startup, object state tools and workflow discovery |
+| 2026-12-21 | minor | Document project startup, read-only tracks, previews, versioned tool responses and replay limits |
 | 2026-11-08 | minor | Added six read-only knowledge tools (`stkcraft_knowledge_search/get`, `mathlib_lookup/cite`, `skill_list/get`) and three resources; all `openWorldHint=false`, side-effect free and usable with AI off |
 | 2026-11-08 | minor | Added seven library/AI tools (`stkcraft_standards_*`, `stkcraft_ai_ask/status`), library and AI resources, consent-first and off-by-default rules, apiVersion 2 |
 | 2026-11-08 | major | Initial version: MCP transport and versioning, 7 tools, resources, example session, security and permissions, relationship to CLI/control channel |

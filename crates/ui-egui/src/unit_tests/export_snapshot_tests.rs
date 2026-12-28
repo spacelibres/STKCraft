@@ -1,6 +1,8 @@
 //! The scene PNG export resolves states from the same verified mission snapshot as the view.
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use sha2::Digest;
+#[cfg(not(target_arch = "wasm32"))]
 use stkcraft_scenario::{ElementFrame, Frame, OrbitElements};
 
 #[derive(Default)]
@@ -15,6 +17,7 @@ impl stkcraft_trace::Sink for TraceCapture {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn elements(convention: DynamicalConvention, epoch: stkcraft_time::Epoch, semi_major_axis_km: f64) -> OrbitElements {
     OrbitElements {
         dynamical_convention: convention,
@@ -30,6 +33,7 @@ fn elements(convention: DynamicalConvention, epoch: stkcraft_time::Epoch, semi_m
 }
 
 /// Sample scenario plus an Earth element satellite `Probe` with a bound, verifiable Earth GM.
+#[cfg(not(target_arch = "wasm32"))]
 fn engine_with_probe(tag: &str) -> (Engine, std::path::PathBuf) {
     let mut engine = Engine::new();
     engine.execute("scenario.sample", &Default::default()).unwrap();
@@ -48,10 +52,49 @@ fn engine_with_probe(tag: &str) -> (Engine, std::path::PathBuf) {
     (engine, pck)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn window_capture_checks_live_sources_and_bounds_before_writing() {
+    let (engine, pck) = engine_with_probe("window-guard");
+    let snapshot = std::fs::read(&pck).unwrap();
+    let path = pck.with_extension("png");
+    let engine = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&engine));
+    let image = egui::ColorImage::filled([2, 3], Color32::WHITE);
+    let sink = Arc::new(TraceCapture::default());
+    let _trace = stkcraft_trace::install(sink.clone());
+    let receipt = app.set_ui_screenshot(path.clone());
+    // The alias is created after requesting the capture, before the callback.
+    std::fs::hard_link(&pck, &path).unwrap();
+    let request = app.ui_screenshot.take().unwrap();
+    request.finish(&engine, &image, Some((4, 6)));
+    assert_eq!(receipt.try_recv().unwrap(), Err("screenshot output failed source verification"));
+    assert_eq!(std::fs::read(&pck).unwrap(), snapshot);
+    std::fs::remove_file(&path).unwrap();
+    let receipt = app.set_ui_screenshot(path.clone());
+    app.ui_screenshot.take().unwrap().finish(&engine, &image, Some((u32::MAX, u32::MAX)));
+    assert_eq!(receipt.try_recv().unwrap(), Err("invalid screenshot dimensions"));
+    assert!(!path.exists());
+    let receipt = app.set_ui_screenshot(path.clone());
+    app.ui_screenshot.take().unwrap().finish(&engine, &image, Some((4, 6)));
+    assert_eq!(receipt.try_recv().unwrap(), Ok(()));
+    assert_eq!(image::image_dimensions(&path).unwrap(), (4, 6));
+    let records = sink.0.lock().unwrap();
+    let values: Vec<_> = records.iter().filter(|record| record["function"] == "ui::WindowCapture::finish").collect();
+    assert_eq!(values.len(), 3);
+    assert!(values.iter().all(|record| !record.to_string().contains("window-guard")));
+    assert_eq!(values[0]["output"]["written"], false);
+    assert_eq!(values[2]["output"]["written"], true);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(pck).unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn export_records(sink: &TraceCapture) -> Vec<serde_json::Value> {
     sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::export_png_to").cloned().collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn assert_private(sink: &TraceCapture, path_fragment: &str) {
     for record in sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::export_png_to") {
         let text = record.to_string();
@@ -72,8 +115,7 @@ fn verified_element_scene_exports_from_the_snapshot() {
         let guard = shared.lock().unwrap();
         let engine: &Engine = &guard;
         let mission = app.gm_validation.mission(engine).snapshot().expect("a current verified snapshot");
-        let base = universe_scene_options(engine, None, Some(&mission)).unwrap();
-        let options = app.export_options(base);
+        let options = app.view_scene_options(engine, Some(&mission));
         assert!(options.orbit_periods_minutes.contains_key("Probe"), "the export takes the snapshot's orbit periods");
         let world = app.export_world(engine, Some(&mission), engine.scenario.as_ref().unwrap(), &options).unwrap();
         let object = world.objects.iter().find(|object| object.id == "Probe").expect("Probe in the export world");
@@ -201,7 +243,7 @@ fn scene_status_lines_order_hidden_reasons_then_the_analytic_label() {
         IncompatibleAnalyticBody { body_id: "moon", kernel_parent_id: "earth" },
     ];
     let notes = vec!["first note".to_string()];
-    let lines = prioritized_scene_notes(Language::En, &notices, &["sun", "jupiter"], "zero_default", &notes, "solar-system");
+    let lines = prioritized_scene_notes(Language::En, &notices, &["sun", "jupiter"], "zero_default", None, &notes, "solar-system");
     assert_eq!(lines.len(), 5, "{lines:?}");
     assert!(
         lines[0].starts_with("Bodies hidden: loaded kernels describe these bodies but have no state at this epoch: mars / mars, phobos / mars"),
@@ -214,17 +256,19 @@ fn scene_status_lines_order_hidden_reasons_then_the_analytic_label() {
     assert!(focus_notice(&notices, "phobos").is_some_and(|notice| notice.reason() == "kernel_state_unavailable"));
     assert!(scene_notice_text(Language::En, &notices[1]).contains("(phobos; mars)"));
     let many: Vec<&'static str> = stkcraft_ephem::BodyCatalog::all().iter().map(|body| body.id).take(20).collect();
-    let label = export_scene_labels(Language::En, &many, "").into_iter().next().unwrap();
+    let label = export_scene_labels(Language::En, &many, "", None).into_iter().next().unwrap();
     assert!(label.ends_with("Additional analytic bodies: 8"), "{label}");
-    assert!(export_scene_labels(Language::En, &[], "").into_iter().next().is_none());
-    let zh = export_scene_labels(Language::ZhHans, &["sun"], "").into_iter().next().unwrap();
+    assert!(export_scene_labels(Language::En, &[], "", None).into_iter().next().is_none());
+    let zh = export_scene_labels(Language::ZhHans, &["sun"], "", None).into_iter().next().unwrap();
     assert!(zh.starts_with("解析星历（精度未验证）"), "{zh}");
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn view_input_records(sink: &TraceCapture) -> Vec<serde_json::Value> {
     sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::view_scene_inputs").cloned().collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn scene_option_records(sink: &TraceCapture) -> Vec<serde_json::Value> {
     sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::universe_scene_options").cloned().collect()
 }
@@ -295,6 +339,7 @@ fn view_keeps_tle_tracks_and_adds_element_tracks_only_once_verified() {
 }
 
 /// One SPK type 9 segment (two records on the line p + v * ET) of `target` about `center`, J2000.
+#[cfg(not(target_arch = "wasm32"))]
 fn spk_edge(target: i32, center: i32, position: [f64; 3], velocity: [f64; 3]) -> Vec<u8> {
     const SPAN: f64 = 1.0e9;
     fn i32_at(bytes: &mut [u8], offset: usize, value: i32) {
@@ -365,7 +410,7 @@ fn map_export_and_view_label_an_analytic_sun_beside_kernel_bodies() {
     app.spice_et = states.epoch_et;
     {
         let guard = shared.lock().unwrap();
-        let options = app.map_scene_options(&guard, None);
+        let options = app.view_scene_options(&guard, None);
         assert_eq!(options.body_positions, states.body_positions);
         assert_eq!(options.kernel_unavailable_bodies, states.kernel_unavailable);
         assert_eq!(options.epoch_et, states.epoch_et);
@@ -478,7 +523,7 @@ fn export_takes_the_view_scene_inputs_refreshed_for_the_current_epoch() {
         assert_eq!(inputs.kernel_unavailable_bodies, states.kernel_unavailable);
         assert_eq!(inputs.epoch_et, states.epoch_et);
         assert_eq!(inputs.orbit_periods_minutes, guard.interactive_orbit_periods());
-        let map = app.map_scene_options(&guard, None);
+        let map = app.view_scene_options(&guard, None);
         assert_eq!(map.body_positions, inputs.body_positions);
         assert_eq!(map.kernel_unavailable_bodies, inputs.kernel_unavailable_bodies);
         assert_eq!(map.epoch_et, inputs.epoch_et);
@@ -540,7 +585,7 @@ fn view_scene_inputs_carry_every_cached_input() {
     assert_eq!(inputs.body_trajectories, app.body_trajectories);
     assert_eq!(inputs.orbit_periods_minutes, guard.interactive_orbit_periods());
     assert!(inputs.orbit_gm_sources.is_empty());
-    let map = app.map_scene_options(&guard, None);
+    let map = app.view_scene_options(&guard, None);
     assert_eq!(map.kernel_unavailable_bodies, inputs.kernel_unavailable_bodies);
     assert_eq!(map.body_trajectories, inputs.body_trajectories);
 }
@@ -549,8 +594,165 @@ fn trace_records(sink: &TraceCapture, function: &str) -> Vec<serde_json::Value> 
     sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
 }
 
+#[test]
+fn panel_analysis_traces_cancellation_request_before_ack_and_stale_output_separately() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &json!({})).unwrap();
+    let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+    app.report_kind = "object".into();
+    let sink = Arc::new(TraceCapture::default());
+    let _guard = stkcraft_trace::install(sink.clone());
+    let complete = |app: &mut StkApp| {
+        let ctx = egui::Context::default();
+        for _ in 0..2_000 {
+            // Like the actual UI, each frame gets a fresh trace budget.
+            let _frame = stkcraft_trace::install(sink.clone());
+            app.poll_analysis(&ctx);
+            if app.panel_analysis.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("analysis worker did not finish");
+    };
+    app.generate_report();
+    app.run_command("ui.analysis.cancel");
+    app.run_command("ui.analysis.cancel");
+    complete(&mut app);
+    app.run_command("ui.analysis.cancel");
+    let commands = trace_records(&sink, "ui::run_command");
+    assert_eq!(commands.len(), 3);
+    assert_eq!(commands[0]["output"]["outcome"], "cancellation_requested");
+    assert_eq!(commands[1]["output"]["outcome"], "already_requested");
+    assert_eq!(commands[2]["output"]["outcome"], "idle");
+    let path = std::env::temp_dir().join(format!("PRIVATE-PATH-{}.txt", std::process::id()));
+    std::fs::write(&path, "keep").unwrap();
+    app.report_save_path = path.to_string_lossy().into_owned();
+    app.save_report();
+    app.report_save_path = "PRIVATE-EDITOR".into();
+    complete(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep");
+    std::fs::remove_file(path).unwrap();
+    let polls = trace_records(&sink, "ui::poll_analysis");
+    for expected in ["cancelled", "stale"] {
+        assert!(polls.iter().any(|record| record["error"] == expected && record["output"]["published"] == false));
+    }
+    for record in sink.0.lock().unwrap().iter() {
+        let text = record.to_string();
+        assert!(!text.contains("PRIVATE-PATH") && !text.contains("PRIVATE-EDITOR"));
+    }
+}
+
+#[test]
+fn panel_analysis_traces_completed_commands_and_errors_without_editor_text() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &json!({})).unwrap();
+    engine.execute("scenario.set", &json!({"durationMinutes":10.0})).unwrap();
+    let mut app = StkApp::new(Arc::new(Mutex::new(engine)));
+    app.language = Language::En;
+    app.access_from = Some("Goldstone".into());
+    let sink = Arc::new(TraceCapture::default());
+    let _guard = stkcraft_trace::install(sink.clone());
+    for name in ["ISS (ZARYA)", "PRIVATE-OBJECT"] {
+        app.access_to = Some(name.into());
+        app.compute_access("Goldstone", name);
+        crate::tests::finish_panel_analysis(&mut app);
+        app.report_target = name.into();
+        app.generate_report();
+        crate::tests::finish_panel_analysis(&mut app);
+    }
+    assert!(app.access_run.is_none() && app.report_content.is_empty());
+    assert!(app.report_status.starts_with("Report failed:"));
+    for event in ["ui::finish_access", "ui::finish_report"] {
+        let records = trace_records(&sink, event);
+        assert_eq!(records.len(), 2, "{event}");
+        assert!(records[0]["output"]["kernel_set"].is_string());
+        assert!(records[1]["error"] != false && !records[1]["error"].is_null());
+        for record in records {
+            let text = record.to_string();
+            assert!(!text.contains("Goldstone") && !text.contains("ZARYA") && !text.contains("PRIVATE-OBJECT"));
+        }
+    }
+}
+
+#[test]
+fn mission_pair_report_preview_expires_after_an_external_edit_and_traces_no_names() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.demo", &json!({})).unwrap();
+    engine.execute("scenario.set", &json!({"durationMinutes":360.0})).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(shared.clone());
+    app.access_from = Some("Goldstone".into());
+    app.access_to = Some("ISS (ZARYA)".into());
+    app.report_kind = "access".into();
+    let ctx = egui::Context::default();
+    let paint = |app: &mut StkApp| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_report(ui));
+        output.textures_delta.clear();
+    };
+    let sink = Arc::new(TraceCapture::default());
+    let _guard = stkcraft_trace::install(sink.clone());
+    app.compute_access("Goldstone", "ISS (ZARYA)");
+    crate::tests::finish_panel_analysis(&mut app);
+    app.generate_report();
+    crate::tests::finish_panel_analysis(&mut app);
+    paint(&mut app);
+    assert!(app.report_content.contains("start_minutes"));
+    shared.lock().unwrap().execute("scenario.demo", &json!({})).unwrap();
+    paint(&mut app);
+    assert!(app.report_content.is_empty());
+    app.generate_report();
+    crate::tests::finish_panel_analysis(&mut app);
+    app.compute_access("Goldstone", "SECRET-NAME");
+    crate::tests::finish_panel_analysis(&mut app);
+    assert!(app.access_run.is_none());
+    for name in ["ui::compute_access", "ui::draw_report", "ui::run_report", "ui::generate_report"] {
+        let records = trace_records(&sink, name);
+        assert_eq!(records.len(), 2, "{name}");
+        assert_ne!(records[0]["output"], records[1]["output"]);
+        for record in records {
+            let text = record.to_string();
+            assert!(!text.contains("Goldstone") && !text.contains("ZARYA") && !text.contains("SECRET-NAME"));
+        }
+    }
+}
+
 fn object_ids(world: &WorldSnapshot) -> std::collections::BTreeSet<String> {
     world.objects.iter().map(|object| object.id.clone()).collect()
+}
+
+#[test]
+fn mission_identity_canvas_projects_a_visible_selection_without_cloning_the_scenario() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Default::default()).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(shared.clone());
+    app.view = View::Map;
+    app.hidden.insert("ISS (ZARYA)".into());
+    let ctx = egui::Context::default();
+    let sink = Arc::new(TraceCapture::default());
+    let trace = stkcraft_trace::install(sink.clone());
+    for (selection, drawn, error) in [("GPS BIIR-5", true, false), ("ISS (ZARYA)", false, false), ("PRIVATE-MISSING", false, true)] {
+        app.selected = Some(selection.into());
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.draw_map_canvas(ui));
+        output.textures_delta.clear();
+        let records = trace_records(&sink, "ui::draw_map_canvas");
+        let last = records.last().unwrap();
+        assert_eq!(last["output"]["selection_drawn"], drawn);
+        assert_eq!(last["error"], error);
+        assert!(!last.to_string().contains(selection));
+    }
+    let mut engine = shared.lock().unwrap();
+    let visible = app.world_for_view(&engine).unwrap();
+    assert!(object_ids(&visible).contains("GPS BIIR-5"));
+    engine.minutes = f64::NAN;
+    assert!(app.world_for_view(&engine).is_err());
+    drop(trace);
+    let records = trace_records(&sink, "ui::world_for_view");
+    assert_eq!(records[0]["error"], false);
+    assert_eq!(records[1]["error"], true);
+    assert!(trace_records(&sink, "scenario::Scenario::clone").is_empty());
 }
 
 /// The PNG export draws exactly the objects the view shows: a satellite hidden in the sidebar, and
@@ -560,8 +762,20 @@ fn object_ids(world: &WorldSnapshot) -> std::collections::BTreeSet<String> {
 #[test]
 fn export_leaves_out_objects_hidden_in_the_view() {
     const HIDDEN: &str = "ISS (ZARYA)";
+    const KEPT: &str = "GPS BIIR-5";
     let mut engine = Engine::new();
     engine.execute("scenario.sample", &Default::default()).unwrap();
+    let scenario = engine.scenario.as_mut().unwrap();
+    scenario.add_sensor("Attached", HIDDEN, 10.0, 0.0, 45.0, None).unwrap();
+    scenario
+        .add_sensor_with_fov(
+            "Tracking",
+            KEPT,
+            stkcraft_scenario::SensorFov::Cone { half_angle_deg: 10.0 },
+            stkcraft_scenario::Boresight::Tracking { target: HIDDEN.into() },
+            Some([1, 2, 3]),
+        )
+        .unwrap();
     let removed = engine.scenario.clone().unwrap().remove_object(HIDDEN).unwrap().len();
     let shared = Arc::new(Mutex::new(engine));
     let mut app = StkApp::new(Arc::clone(&shared));
@@ -575,15 +789,21 @@ fn export_leaves_out_objects_hidden_in_the_view() {
         let guard = shared.lock().unwrap();
         let engine: &Engine = &guard;
         let full = engine.scenario.as_ref().unwrap();
-        let visible = app.visible_scenario(full);
-        assert!(visible.object(HIDDEN).is_none() && full.object(HIDDEN).is_some());
-        let options = app.export_options(SceneOptions::from_inputs(app.view_scene_inputs(engine, None)));
-        let exported = app.export_world(engine, None, &visible, &options).unwrap();
+        let options = app.view_scene_options(engine, None);
+        assert!(full.object(HIDDEN).is_some());
+        assert_eq!(options.hidden_objects.len(), removed);
+        let exported = app.export_world(engine, None, full, &options).unwrap();
         let viewed = app.world_for_view(engine).unwrap();
         assert_eq!(object_ids(&exported), object_ids(&viewed), "the export draws the view's objects");
-        assert!(!object_ids(&exported).contains(HIDDEN));
-        let map = app.export_map_scene(engine, None, &visible, &options, (640, 320));
-        assert!(!map.labels.iter().any(|label| label.text.contains(HIDDEN)), "hidden satellite labelled on the map export");
+        assert!(object_ids(&exported).contains(KEPT));
+        assert!(!exported.paths.iter().any(|path| path.color == [1, 2, 3]));
+        let map = app.export_map_scene(engine, None, full, &options, (640, 320));
+        assert!(map.labels.iter().any(|label| label.text == KEPT));
+        for name in [HIDDEN, "Attached", "Tracking"] {
+            assert!(options.hidden_objects.contains(name));
+            assert!(!object_ids(&exported).contains(name));
+            assert!(!map.labels.iter().any(|label| label.text.contains(name)), "hidden object labelled on the map export");
+        }
     }
     let dir = std::env::temp_dir().join(format!("stkcraft-hidden-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -609,10 +829,13 @@ fn export_leaves_out_objects_hidden_in_the_view() {
         let guard = shared.lock().unwrap();
         let engine: &Engine = &guard;
         let full = engine.scenario.as_ref().unwrap();
-        let visible = app.visible_scenario(full);
-        assert!(matches!(visible, std::borrow::Cow::Borrowed(_)), "nothing hidden borrows the scenario");
-        let options = app.export_options(SceneOptions::from_inputs(app.view_scene_inputs(engine, None)));
-        assert!(object_ids(&app.export_world(engine, None, &visible, &options).unwrap()).contains(HIDDEN), "shown again");
+        let options = app.view_scene_options(engine, None);
+        assert!(options.hidden_objects.is_empty());
+        let restored = app.export_world(engine, None, full, &options).unwrap();
+        assert!(object_ids(&restored).contains(HIDDEN), "shown again");
+        assert!(object_ids(&restored).contains("Attached"));
+        assert!(object_ids(&restored).contains("Tracking"));
+        assert!(restored.paths.iter().any(|path| path.color == [1, 2, 3]));
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -679,8 +902,10 @@ fn export_omits_an_access_line_to_a_hidden_endpoint() {
     app.view = View::Globe;
     app.access_from = Some(facility.clone());
     app.access_to = Some(satellite.clone());
-    app.access_windows = vec![(minutes - 1.0, minutes + 1.0)];
-    assert!(app.access_overlay().is_some_and(|access| access.active_at(minutes)));
+    app.compute_access(&facility, &satellite);
+    crate::tests::finish_panel_analysis(&mut app);
+    app.access_run.as_mut().unwrap().overlay.windows = vec![(minutes - 1.0, minutes + 1.0)];
+    assert!(app.access_overlay(&app.engine.lock().unwrap()).is_some_and(|access| access.active_at(minutes)));
     let dir = std::env::temp_dir().join(format!("stkcraft-hidden-access-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("globe.png");
@@ -713,15 +938,15 @@ fn export_omits_an_access_line_to_a_hidden_endpoint() {
 fn zero_eop_line_is_shown_only_for_the_zero_default() {
     let sink = Arc::new(TraceCapture::default());
     let guard = stkcraft_trace::install(sink.clone());
-    let zero = export_scene_labels(Language::En, &["sun"], "zero_default");
-    let provided = export_scene_labels(Language::En, &["sun"], "provided");
-    let none = export_scene_labels(Language::En, &[], "");
+    let zero = export_scene_labels(Language::En, &["sun"], "zero_default", None);
+    let provided = export_scene_labels(Language::En, &["sun"], "provided", None);
+    let none = export_scene_labels(Language::En, &[], "", None);
     drop(guard);
     let analytic = "Analytic ephemeris, accuracy unverified: sun".to_string();
     assert_eq!(zero, vec![ZERO_EOP_LABEL.to_string(), analytic.clone()]);
     assert_eq!(provided, vec![analytic]);
     assert!(none.is_empty());
-    assert!(export_scene_labels(Language::ZhHans, &[], "zero_default")[0].starts_with("EOP：零默认值"));
+    assert!(export_scene_labels(Language::ZhHans, &[], "zero_default", None)[0].starts_with("EOP：零默认值"));
     let records: Vec<serde_json::Value> =
         sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ui::eop_scene_label").cloned().collect();
     let classes: Vec<&str> = records.iter().map(|record| record["input"]["eop_source"].as_str().unwrap()).collect();

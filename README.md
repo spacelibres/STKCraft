@@ -117,7 +117,7 @@ L1  scenario / access                        对象模型、约束与访问区�
 L2  render / report                          3D/2D 渲染、报告与图表
 L2/L3 knowledge                              系统知识包、对象 skills、检索
 L3  formats（CCSDS NDM）/ standards / engine   标准消息、用户资料库、项目文件、命令注册表
-L4  automation / ai / suite                  控制通道、CLI、MCP、DeepSeek/RAG、launcher/跨应用
+L4  automation / mcp / ai / suite            控制通道、CLI、MCP、DeepSeek/RAG、launcher/跨应用
 L5  ui-egui                                  egui 壳（可替换）
     apps                                     stkcraft / stkcraft-cli / stkcraft-web
 ```
@@ -133,8 +133,7 @@ L5  ui-egui                                  egui 壳（可替换）
   协议见 [docs/control-protocol.md](docs/control-protocol.md)。
 - **CLI**：`stkcraft-cli run --script ...`、`info`、`export`、`report`、`convert`、`mcp`。
   见 [docs/cli.md](docs/cli.md)。
-- **MCP**：`stkcraft-cli mcp`（无头）或 `--connect HOST:PORT`（驱动运行中的应用）。
-  见 [docs/mcp.md](docs/mcp.md)。
+- 通过 `stkcraft-cli mcp --read-only --project mission.stkcraft` 启动本机 [MCP 服务](docs/mcp.md)。其他 Rust 工程可直接调用 `stkcraft_mcp::serve`。仓库的 [`$stkcraft` 技能](.agents/skills/stkcraft/SKILL.md)指导输入核查、分轨重算和报告复核。
 
 示例（设计目标，V0.1.0 实现）：
 

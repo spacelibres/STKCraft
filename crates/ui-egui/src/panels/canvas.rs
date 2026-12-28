@@ -67,72 +67,46 @@ impl StkApp {
         let mut open_clicked = false;
         let mut sample_clicked = false;
         let mut open_recent: Option<String> = None;
-        ui.add_space(24.0);
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(230.0);
-                if let Some(texture) = &self.brand_texture {
-                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(72.0, 72.0)));
-                } else {
-                    icons::show(ui, icons::Icon::Brand, 64.0, Color32::from_rgb(120, 190, 240));
+        let width = ui.available_width().min(420.);
+        ui.add_space((ui.available_height() * 0.15).min(104.));
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(width);
+            if let Some(texture) = &self.brand_texture {
+                ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(64., 64.)));
+            } else {
+                icons::brand(ui, 64.);
+            }
+            ui.add_space(8.);
+            ui.heading(egui::RichText::new("STKCraft").size(28.));
+            ui.add_space(16.);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.;
+                ui.add_space(((width - 126.) * 0.5).max(0.));
+                for (title, description, icon, hit) in [
+                    ("New", "Start a blank mission scenario", icons::Icon::New, &mut new_clicked),
+                    ("Open…", "Open an existing .stkcraft project", icons::Icon::Open, &mut open_clicked),
+                    ("Load sample", "Explore a ready-made demo scenario", icons::Icon::Satellite, &mut sample_clicked),
+                ] {
+                    *hit = icons::button(ui, icon, 26., &format!("{}\n{}", self.language.t(title), self.language.t(description))).clicked();
                 }
-                ui.add_space(8.0);
-                ui.heading(egui::RichText::new("STKCraft").size(30.0));
-                ui.label(
-                    egui::RichText::new(self.language.t("Space mission analysis, open and native"))
-                        .size(13.0)
-                        .color(Color32::from_rgb(150, 175, 200)),
-                );
             });
-            ui.add_space(28.0);
-            ui.vertical(|ui| {
-                ui.heading(egui::RichText::new(self.language.t("Welcome to STKCraft")).size(24.0));
-                ui.label(self.language.t("Create a new scenario, open a project, or load the sample."));
-                ui.add_space(12.0);
-                ui.horizontal_top(|ui| {
-                    let cards = [
-                        ("New", "Start a blank mission scenario", icons::Icon::Add, &mut new_clicked),
-                        ("Open…", "Open an existing .stkcraft project", icons::Icon::Facility, &mut open_clicked),
-                        ("Load sample", "Explore a ready-made demo scenario", icons::Icon::Satellite, &mut sample_clicked),
-                    ];
-                    for (title_key, desc_key, icon, clicked) in cards {
-                        egui::Frame::group(ui.style()).inner_margin(12.0).show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(150.0);
-                                icons::show(ui, icon, 26.0, Color32::from_rgb(130, 190, 235));
-                                ui.add_space(4.0);
-                                ui.heading(egui::RichText::new(self.language.t(title_key)).size(18.0));
-                                ui.label(egui::RichText::new(self.language.t(desc_key)).small().color(Color32::from_rgb(150, 175, 200)));
-                                ui.add_space(4.0);
-                                if ui.button(self.language.t(title_key)).clicked() {
-                                    *clicked = true;
-                                }
-                            });
-                        });
-                    }
-                });
-            });
-            ui.add_space(28.0);
-            ui.vertical(|ui| {
-                ui.set_width(210.0);
-                ui.label(egui::RichText::new(self.language.t("Capabilities")).strong());
-                for cap in
-                    ["CCSDS-first navigation data", "SPICE kernels and ephemerides", "Access and coverage analysis", "Local, private AI assistance"]
-                {
-                    ui.label(format!("· {}", self.language.t(cap)));
-                }
-                ui.add_space(12.0);
+            if !self.recent_projects.is_empty() {
+                ui.add_space(20.);
+                ui.separator();
+                ui.add_space(8.);
                 ui.label(egui::RichText::new(self.language.t("Recent projects")).strong());
-                if self.recent_projects.is_empty() {
-                    ui.label(egui::RichText::new("—").weak());
-                }
-                for path in self.recent_projects.clone().into_iter().take(5) {
-                    if ui.link(path.clone()).clicked() {
-                        open_recent = Some(path);
+                for path in self.recent_projects.iter().take(5) {
+                    let name = Path::new(path).file_name().and_then(|v| v.to_str()).unwrap_or(path);
+                    if ui.link(name).on_hover_text(path).clicked() {
+                        open_recent = Some(path.clone());
                     }
                 }
-            });
+            }
         });
+        stkcraft_trace::function_result(
+            "ui::draw_welcome",
+            || json!({"input":{"width_pt":width,"recent":self.recent_projects.len()},"output":{"new":new_clicked,"open":open_clicked,"sample":sample_clicked,"recent":open_recent.is_some()}}),
+        );
         if new_clicked {
             self.request_file(PendingFile::New);
         }
@@ -159,6 +133,8 @@ impl StkApp {
             self.applied_view = self.view;
         }
         let rect = ui.available_rect_before_wrap();
+        // The warning strip must neither change the projection nor sit behind the toolbar.
+        let separate_notes = rect.height() >= 160.0 && self.view != View::Galaxy;
         let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         let tokens = Tokens::get();
@@ -168,22 +144,60 @@ impl StkApp {
         }
         let width = rect.width().ceil().clamp(2.0, 4096.0) as u32;
         let height = rect.height().ceil().clamp(2.0, 4096.0) as u32;
+        use universe::{CameraButton, CameraInput, WheelUnit};
+        // Read raw units once. Frame-smoothed deltas would make a trackpad
+        // gesture depend on frame rate and continue over a floating panel.
+        let mut rejected = false;
         if response.hovered() {
-            let scroll = ui.input(|input| input.smooth_scroll_delta.y);
-            if scroll.is_finite() && scroll.abs() > 0.0 {
-                self.universe.camera.dolly(f64::from(scroll) * 0.06);
-            }
+            ui.input(|input| {
+                for event in input.events.iter().take(1024) {
+                    if let egui::Event::MouseWheel { unit, delta, modifiers, .. } = event
+                        && !modifiers.ctrl
+                        && !modifiers.command
+                        && !modifiers.mac_cmd
+                    {
+                        let unit = match unit {
+                            egui::MouseWheelUnit::Point => WheelUnit::Point,
+                            egui::MouseWheelUnit::Line => WheelUnit::Line,
+                            egui::MouseWheelUnit::Page => WheelUnit::Page,
+                        };
+                        rejected |= self.universe.camera.navigate(CameraInput::Wheel { unit, up: f64::from(delta.y) }).is_err();
+                    }
+                }
+            });
         }
-        let delta = ui.input(|input| input.pointer.delta());
-        if response.dragged_by(egui::PointerButton::Secondary) {
-            self.universe.camera.pan(f64::from(delta.x), f64::from(delta.y), width, height);
-        } else if response.dragged_by(egui::PointerButton::Primary) {
-            self.universe.camera.orbit(f64::from(delta.x), f64::from(delta.y));
+        let drag = [
+            (egui::PointerButton::Secondary, CameraButton::Secondary),
+            (egui::PointerButton::Middle, CameraButton::Middle),
+            (egui::PointerButton::Primary, CameraButton::Primary),
+        ]
+        .into_iter()
+        .find(|(key, _)| response.dragged_by(*key));
+        if let Some((_, button)) = drag {
+            let delta = ui.input(|input| input.pointer.delta());
+            rejected |= self
+                .universe
+                .camera
+                .navigate(CameraInput::Drag {
+                    button,
+                    dx_pt: f64::from(delta.x),
+                    dy_pt: f64::from(delta.y),
+                    width_pt: rect.width().ceil() as u32,
+                    height_pt: rect.height().ceil() as u32,
+                })
+                .is_err();
         }
-        if response.hovered() && ui.input(|input| input.key_pressed(egui::Key::Home)) {
-            self.reset_universe_camera();
+        if response.hovered()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|input| input.modifiers.is_none() && input.key_pressed(egui::Key::Home))
+        {
+            self.run_command("ui.camera.home");
         }
-        let world = {
+        stkcraft_trace::function_result("ui::draw_universe_canvas", || {
+            json!({"input":{"hover":response.hovered(),"drag":drag.is_some(),"surface_pt":[width,height]},
+                "output":{"distance_km":self.universe.camera.distance_km},"error":rejected})
+        });
+        let (world, access_line, instance, selected) = {
             let Ok(engine) = self.engine.lock() else { return };
             if let Some(error) = &self.spice_error {
                 painter.text(rect.center(), Align2::CENTER_CENTER, error, FontId::proportional(15.0), tokens.warn);
@@ -193,7 +207,20 @@ impl StkApp {
                 ui.ctx().request_repaint();
                 return;
             }
-            self.world_for_view(&engine)
+            let world = self.world_for_view(&engine);
+            let line = self.active_access(&engine);
+            stkcraft_trace::function_result("ui::draw_universe_canvas", || {
+                json!({
+                    "input":{"minutes":engine.minutes,"time_scale":"TAI","view":self.view.trace_name()},
+                    "output":{"world":world.is_ok(),"active_line":line.is_some()}
+                })
+            });
+            (
+                world,
+                line,
+                engine.scenario.as_ref().map(Scenario::identity),
+                engine.scenario.as_ref().and_then(|s| self.selection_name(s)).map(str::to_owned),
+            )
         };
         let mut world = match world {
             Ok(world) => world,
@@ -211,16 +238,15 @@ impl StkApp {
             return;
         }
         if self.frame_selected {
-            if let Some(id) = self.selected.as_deref() {
+            if let Some(id) = selected.as_deref() {
                 if let Err(err) = self.universe.camera.focus(id, &world) {
                     self.status = err.to_string();
                 }
             }
             self.frame_selected = false;
         }
-        let minutes = self.engine.lock().ok().map(|engine| engine.minutes).unwrap_or(0.0);
-        if let Some(access) = self.access_overlay().filter(|access| access.active_at(minutes)) {
-            if let Err(err) = world.add_access(&access.from, &access.to, access.color) {
+        if let Some((from, to, color)) = access_line {
+            if let Err(err) = world.add_access(&from, &to, color) {
                 self.status = err.to_string();
             }
         }
@@ -229,7 +255,7 @@ impl StkApp {
             painter.text(rect.center(), Align2::CENTER_CENTER, &self.status, FontId::proportional(14.0), tokens.warn);
             return;
         }
-        let frame = match universe::prepare(&world, &self.universe.camera, width, height, self.selected.as_deref()) {
+        let frame = match universe::prepare(&world, &self.universe.camera, width, height, selected.as_deref()) {
             Ok(frame) => frame,
             Err(err) => {
                 painter.text(rect.center(), Align2::CENTER_CENTER, err.to_string(), FontId::proportional(15.0), tokens.warn);
@@ -244,23 +270,43 @@ impl StkApp {
                     Align2::CENTER_CENTER,
                     "3D renderer unavailable: no GPU attached",
                     FontId::proportional(14.0),
-                    tokens.warn,
+                    Tokens::DARK.warn,
                 );
             }
             Err(err) => {
                 self.status = format!("3D renderer: {err}");
             }
         }
-        if response.clicked() || response.double_clicked() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let local = pointer - rect.min;
-                if let Some(anchor) = frame.pick(local.x, local.y) {
-                    if universe::node(&anchor.id).is_some() {
+        let pressed = ui.input(|i| i.pointer.primary_pressed());
+        if pressed {
+            self.pick_press = None;
+        }
+        if (pressed || response.clicked())
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let local = pointer - rect.min;
+            if let Some(anchor) = frame.pick(local.x, local.y) {
+                if matches!(anchor.kind, universe::AnchorKind::Body | universe::AnchorKind::System) {
+                    if response.clicked() {
                         self.pending_focus = Some(anchor.id.clone());
-                    } else {
-                        self.selected = Some(anchor.id.clone());
-                        if response.double_clicked() {
-                            if let Err(err) = self.universe.camera.focus(&anchor.id, &world) {
+                    }
+                } else if let Some(expected) = instance {
+                    let shared = self.engine.clone();
+                    if let Ok(e) = shared.lock()
+                        && let Some(s) = e.scenario.as_ref().filter(|s| s.identity() == expected)
+                        && let Some(o) = s.object(&anchor.id)
+                    {
+                        if pressed {
+                            self.pick_press = Some((expected.clone(), o.id()));
+                        }
+                        if response.clicked()
+                            && self.pick_press.take() == Some((expected.clone(), o.id()))
+                            && self.choose_object(&e, o.id(), &expected)
+                        {
+                            ui.ctx().request_repaint();
+                            if response.double_clicked()
+                                && let Err(err) = self.universe.camera.focus(&anchor.id, &world)
+                            {
                                 self.status = err.to_string();
                             }
                         }
@@ -270,7 +316,16 @@ impl StkApp {
         }
         // Collision-free label placement is shared by the GUI and exported frame.
         // Keep original anchors for picking; the GPU owns the depth-tested selection ring.
-        for anchor in frame.anchors.iter().filter(|anchor| anchor.label_visible) {
+        // A suppressed label keeps its original pick target. Never draw
+        // a leader from that target to the off-canvas sentinel.
+        let visible_labels = frame.anchors.iter().filter(|anchor| anchor.label_visible && anchor.label_x >= 0.);
+        stkcraft_trace::function_result("ui::draw_universe_canvas", || {
+            json!({
+                "input":{"width_pt":rect.width(),"height_pt":rect.height(),"anchors":frame.anchors.len()},
+                "output":{"labels":visible_labels.clone().count()}
+            })
+        });
+        for anchor in visible_labels {
             let color = Color32::from_rgb(anchor.color[0], anchor.color[1], anchor.color[2]);
             if (anchor.label_x - anchor.x).hypot(anchor.label_y - anchor.y) > anchor.radius + 18.0 {
                 painter.line_segment(
@@ -295,30 +350,91 @@ impl StkApp {
                 Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
             );
         }
-        let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 12.0 };
+        // The star field stays dark even when the surrounding chrome is light.
+        let sky_text = Tokens::DARK.text;
+        let mut note_y = rect.top() + self.scene_chrome_height + if self.gm_validation.snapshot().is_some() { 30.0 } else { 12.0 };
         // The galaxy overview is not an Earth-rotation result, so it carries no EOP line.
         let eop_source = if self.view == View::Galaxy { "" } else { world.eop_source };
-        for note in prioritized_scene_notes(self.language, &frame.notices, &analytic, eop_source, &frame.notes, &focus) {
-            let galley = painter.layout(note, FontId::proportional(11.0), tokens.text_dim, (rect.width() - 24.0).max(1.0));
-            let height = galley.size().y;
-            painter.galley(egui::pos2(rect.left() + 12.0, note_y), galley, tokens.text_dim);
-            note_y += height + 3.0;
+        let notes = prioritized_scene_notes(self.language, &frame.notices, &analytic, eop_source, Some(&world.orientation), &frame.notes, &focus);
+        let notes_count = notes.len();
+        if separate_notes {
+            // The first line carries the highest-priority condition. Keep
+            // it in view and expose all other notices from one SVG indicator.
+            if let Some((first, rest)) = notes.split_first() {
+                egui::Area::new(egui::Id::unique("scene-model-notices")).fixed_pos(egui::pos2(rect.left() + 12., note_y)).show(ui.ctx(), |ui| {
+                    ui.set_max_width((rect.width() - 24.).max(1.));
+                    ui.horizontal(|ui| {
+                        if !rest.is_empty() {
+                            let detail = rest.join("\n");
+                            let icon = icons::show(ui, Icon::Warning, 16., tokens.warn);
+                            icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &detail));
+                            icon.on_hover_text(&detail);
+                        }
+                        let line = egui::Label::new(egui::RichText::new(first).size(11.).color(tokens.text)).truncate();
+                        ui.add(line).on_hover_text(notes.join("\n"));
+                    });
+                });
+            }
+        } else {
+            for note in notes {
+                let galley = painter.layout(note, FontId::proportional(11.0), sky_text, (rect.width() - 24.0).max(1.0));
+                let height = galley.size().y;
+                painter.galley(egui::pos2(rect.left() + 12.0, note_y), galley, sky_text);
+                note_y += height + 3.0;
+            }
         }
-        painter.text(
-            egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
-            Align2::RIGHT_BOTTOM,
-            self.language.t("Drag to orbit · right-drag to pan · scroll to zoom"),
-            FontId::proportional(11.0),
-            tokens.text_dim,
-        );
+        stkcraft_trace::function_result("ui::draw_universe_canvas", || {
+            json!({
+                "input":{"view":self.view.trace_name(),"width_pt":rect.width(),"height_pt":rect.height(),"epoch_tai":world.orientation.epoch_tai,"eop_source":eop_source},
+                "output":{"separate_notes":separate_notes,"lines":notes_count,"collapsed":separate_notes && notes_count>1}
+            })
+        });
+        // Paint on the scene layer. Floating windows stay above these
+        // buttons and the allocated scene rect never shrinks.
+        if !self.windows.maximized && rect.width() >= 120. && rect.height() >= 300. {
+            let mut top = rect.right_center() - egui::vec2(44., 54.);
+            for (id, label, action) in stkcraft_render::workspace::CAMERA_TOOLS {
+                let icon = match action {
+                    CameraInput::Closer => Icon::ZoomIn,
+                    CameraInput::Further => Icon::ZoomOut,
+                    CameraInput::Home => Icon::Fit,
+                    _ => continue,
+                };
+                let area = egui::Rect::from_min_size(top, egui::vec2(32., 32.));
+                let response = ui.interact(area, ui.make_persistent_id(id), egui::Sense::click());
+                let hot = response.hovered() || response.has_focus();
+                let t = Tokens::DARK;
+                painter.rect_filled(area, 6., if hot { t.control_hover } else { t.chrome });
+                painter.rect_stroke(area, 6., egui::Stroke::new(1., if hot { t.hover } else { t.border }), egui::StrokeKind::Inside);
+                icons::paint(&painter, area.shrink(7.), icon, if hot { t.hover } else { t.text });
+                let tip = self.language.t(label);
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, false, tip));
+                if response.on_hover_text(tip).clicked() {
+                    self.run_command(id);
+                }
+                top.y += 38.;
+            }
+        }
+        let help = egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(30., 30.), egui::vec2(24., 24.));
+        if rect.contains_rect(help) {
+            let hint = ui.interact(help, ui.make_persistent_id("orbit-help"), egui::Sense::hover());
+            icons::paint(&painter, help.shrink(3.), Icon::Help, if hint.hovered() { Tokens::DARK.hover } else { sky_text });
+            hint.on_hover_text(self.language.t("Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset"));
+        }
     }
 
-    /// Options of the interactive 2D map: `view_scene_inputs`, the same inputs as `world_for_view`
-    /// and the PNG export, so the map applies the same analytic-label rule to its terminator Sun.
-    pub(crate) fn map_scene_options(&self, engine: &Engine, mission: Option<&stkcraft_engine::MissionSnapshot<'_>>) -> SceneOptions {
+    /// The map, 3D view and PNG export all use the same input sources and visibility mask.
+    pub(crate) fn view_scene_options(&self, engine: &Engine, mission: Option<&stkcraft_engine::MissionSnapshot<'_>>) -> SceneOptions {
         let mut options = SceneOptions::from_inputs(self.view_scene_inputs(engine, mission));
-        options.selected = self.selected.clone();
+        options.selected = engine.scenario.as_ref().and_then(|s| self.selection_name(s)).map(str::to_owned);
         options.map_body = Some(self.central_body.body_id().to_string());
+        if let Some(scenario) = &engine.scenario {
+            self.visible_scenario(scenario, &mut options);
+        }
+        stkcraft_trace::function_result("ui::view_scene_options", || {
+            json!({"input":{"minutes":engine.minutes,"time_scale":"TAI","verified_gm":mission.is_some(),"view":self.view.trace_name()},
+                "output":{"map_naif_id":self.central_body.typed_body().naif_id(),"selected":options.selected.is_some(),"hidden":options.hidden_objects.len()}})
+        });
         options
     }
 
@@ -373,48 +489,37 @@ impl StkApp {
         result
     }
 
-    /// The scenario as the user sees it: objects hidden in the sidebar removed, with the sensors
-    /// mounted on or aimed at them (`Scenario::remove_object`). Borrowed when nothing is hidden. The
-    /// views, the map and the PNG export all draw from this one filter. DEBUG contract
-    /// `ui::visible_scenario`: hidden-name and object counts in; removed object count and the number
-    /// of hidden names not in the scenario out. Object names are never recorded.
-    pub(crate) fn visible_scenario<'a>(&self, scenario: &'a Scenario) -> std::borrow::Cow<'a, Scenario> {
-        let count = |scenario: &Scenario| scenario.satellites.len() + scenario.facilities.len() + scenario.targets.len() + scenario.sensors.len();
-        let objects = count(scenario);
-        let unknown = self.hidden.iter().filter(|name| scenario.object(name.as_str()).is_none()).count();
-        let visible = if self.hidden.is_empty() {
-            std::borrow::Cow::Borrowed(scenario)
-        } else {
-            let mut visible = scenario.clone();
-            for name in &self.hidden {
-                let _ = visible.remove_object(name);
+    /// A copied scenario has a distinct state identity. Hide objects and their dependent sensors
+    /// only for drawing so every resolver still sees the engine's original, complete scenario.
+    fn visible_scenario(&self, scenario: &Scenario, options: &mut SceneOptions) {
+        let hidden = &mut options.hidden_objects;
+        let mut hidden_ids = std::collections::HashSet::new();
+        if !self.hidden.is_empty() {
+            for object in scenario.objects().into_iter().filter(|object| self.hidden.contains(object.name())) {
+                hidden.insert(object.name().to_owned());
+                hidden_ids.insert(object.id());
             }
-            std::borrow::Cow::Owned(visible)
-        };
-        let removed = objects.saturating_sub(count(&visible));
-        stkcraft_trace::function_result(
-            "ui::visible_scenario",
-            || stkcraft_trace::json!({"input": {"hidden": self.hidden.len(), "objects": objects}, "output": {"removed": removed, "unknown_hidden": unknown}}),
-        );
-        visible
+            for sensor in &scenario.sensors {
+                if hidden_ids.contains(&sensor.parent_id()) || sensor.target_id().is_some_and(|id| hidden_ids.contains(&id)) {
+                    hidden.insert(sensor.name.clone());
+                }
+            }
+        }
+        if options.selected.as_ref().is_some_and(|name| hidden.contains(name)) {
+            options.selected = None;
+        }
+        stkcraft_trace::function_result("ui::visible_scenario", || {
+            json!({"input":{"hidden":self.hidden.len(),"objects":scenario.total_objects()},
+                "output":{"removed":hidden.len(),"unknown_hidden":self.hidden.len().saturating_sub(hidden_ids.len())}})
+        });
     }
 
     pub(crate) fn world_for_view(&self, engine: &Engine) -> Result<WorldSnapshot, universe::UniverseError> {
         let mission = self.gm_validation.mission(engine).snapshot();
-        let mut options = SceneOptions::from_inputs(self.view_scene_inputs(engine, mission.as_ref()));
-        options.selected = self.selected.clone();
-        let base = engine.scenario.clone().unwrap_or_else(|| {
-            let mut scenario = Scenario::sample();
-            scenario.satellites.clear();
-            scenario.facilities.clear();
-            scenario.targets.clear();
-            scenario.sensors.clear();
-            scenario
-        });
-        let scenario = self.visible_scenario(&base);
-        let result = if engine.scenario.is_some() {
+        let options = self.view_scene_options(engine, mission.as_ref());
+        let result = if let Some(scenario) = &engine.scenario {
             WorldSnapshot::build_with_resolvers(
-                &scenario,
+                scenario,
                 engine.minutes,
                 &options,
                 &|name, frame, minutes| {
@@ -425,6 +530,11 @@ impl StkApp {
                 &|body, minutes| engine.mission_host_position(body, minutes),
             )
         } else {
+            let mut scenario = Scenario::sample();
+            scenario.satellites.clear();
+            scenario.facilities.clear();
+            scenario.targets.clear();
+            scenario.sensors.clear();
             WorldSnapshot::build_with_resolvers(
                 &scenario,
                 engine.minutes,
@@ -434,7 +544,13 @@ impl StkApp {
                 &|name, _, _| Err(stkcraft_scenario::ScenarioError::InvalidValue(format!("{name}: no scenario loaded"))),
                 &|body, minutes| scenario.body_origin_icrf(body, minutes),
             )
-        }?;
+        };
+        stkcraft_trace::function_result("ui::world_for_view", || {
+            json!({"input":{"minutes":engine.minutes,"time_scale":"TAI","frame":"icrf","units":"km",
+                "preview":engine.scenario.is_none(),"hidden":options.hidden_objects.len()},
+                "output":{"objects":result.as_ref().ok().map(|world|world.objects.len())},"error":result.is_err()})
+        });
+        let result = result?;
         let notices: Vec<_> = result
             .notices
             .iter()
@@ -466,7 +582,7 @@ impl StkApp {
         if let Some(snapshot) = self.gm_validation.snapshot() {
             if self.engine.lock().ok().is_some_and(|engine| engine.mission_snapshot_from_validation(snapshot).is_ok()) {
                 ui.painter_at(rect).text(
-                    rect.left_top() + egui::vec2(8.0, 8.0),
+                    rect.left_top() + egui::vec2(8.0, self.scene_chrome_height + 8.0),
                     Align2::LEFT_TOP,
                     format!(
                         "{}: {} · {} · {}",
@@ -544,6 +660,12 @@ impl StkApp {
                 f64::from(self.camera.zoom),
             )
         };
+        stkcraft_trace::function_result("ui::draw_orbit2d_canvas", || {
+            stkcraft_trace::json!({
+                "input":{"epoch_tai":world.orientation.epoch_tai,"width_pt":rect.width(),"height_pt":rect.height(),"frame":"icrf","zoom":self.camera.zoom},
+                "output":{"points":scene.as_ref().ok().map(|s|s.points.len())},"error":scene.is_err()
+            })
+        });
         let scene = match scene {
             Ok(scene) => scene,
             Err(error) => {
@@ -566,38 +688,75 @@ impl StkApp {
                 Color32::from_rgb(point.color[0], point.color[1], point.color[2]),
             );
         }
-        for label in &scene.labels {
-            painter.text(
-                rect.min + egui::vec2(label.x, label.y),
-                Align2::LEFT_BOTTOM,
-                &label.text,
-                FontId::proportional(12.0),
-                Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
-            );
-        }
-        let mut note_y = rect.top() + if self.gm_validation.snapshot().is_some() { 30.0 } else { 8.0 };
+
+        let mut note_y = rect.top() + self.scene_chrome_height + if self.gm_validation.snapshot().is_some() { 30.0 } else { 8.0 };
         for note in prioritized_scene_notes(
             self.language,
             &scene.notices,
             &world.analytic_body_ids(),
             scene.eop_source,
+            scene.orientation.as_ref(),
             &scene.notes,
             self.central_body.body_id(),
         ) {
-            let color = Tokens::get().text_dim;
+            let color = Tokens::DARK.text_dim;
             let galley = painter.layout(note, FontId::proportional(11.0), color, (rect.width() - 16.0).max(1.0));
             let height = galley.size().y;
             painter.galley(egui::pos2(rect.left() + 8.0, note_y), galley, color);
             note_y += height + 3.0;
         }
+        // Reserve notices before placing names. Labels can move, projected points cannot.
+        // Bound both text shaping and the search even for dense imported catalogs.
+        let mut safe = rect.shrink(8.);
+        safe.min.y = note_y + 4.;
+        if self.trajectory_cache.status.is_some() {
+            safe.max.y -= 20.;
+        }
+        let mut occupied = scene
+            .points
+            .iter()
+            .take(256)
+            .map(|p| egui::Rect::from_center_size(rect.min + egui::vec2(p.x, p.y), egui::Vec2::splat(10.)))
+            .collect::<Vec<_>>();
+        let mut placed = 0usize;
+        for (point, label) in scene.points.iter().zip(&scene.labels).take(256) {
+            let color = Color32::from_rgb(label.color[0], label.color[1], label.color[2]);
+            let anchor = rect.min + egui::vec2(point.x, point.y);
+            let text = label.text.chars().take(64).collect::<String>();
+            let galley = painter.layout_no_wrap(text, FontId::proportional(13.), Tokens::DARK.text);
+            let size = galley.size();
+            let offset = 12.;
+            let mut slot = None;
+            for dy in [-1., 1., -3., 3., -5., 5., -7., 7.] {
+                for side in [1., -1.] {
+                    let center = anchor + egui::vec2(side * (offset + size.x * 0.5), dy * (size.y + 6.) * 0.5);
+                    let target = egui::Rect::from_center_size(center, size).expand(2.);
+                    if safe.contains_rect(target) && occupied.iter().all(|r| !target.intersects(*r)) {
+                        slot = Some((target, side));
+                        break;
+                    }
+                }
+                if slot.is_some() {
+                    break;
+                }
+            }
+            let Some((target, side)) = slot else {
+                continue;
+            };
+            occupied.push(target);
+            let edge = target.center() - egui::vec2(side * target.width() * 0.5, 0.);
+            painter.line_segment([anchor, edge], Stroke::new(1., color.gamma_multiply(0.7)));
+            painter.rect_filled(target, 2., Tokens::DARK.canvas);
+            painter.galley(target.min + egui::vec2(2., 2.), galley, Tokens::DARK.text);
+            placed += 1;
+        }
+        stkcraft_trace::function_result("ui::draw_orbit2d_canvas::labels", || {
+            stkcraft_trace::json!({
+                "input":{"labels":scene.labels.len(),"height_pt":safe.height(),"width_pt":safe.width()},"output":{"placed":placed,"omitted":scene.labels.len().saturating_sub(placed)}
+            })
+        });
         if let Some(status) = &self.trajectory_cache.status {
-            painter.text(
-                rect.right_bottom() - egui::vec2(8.0, 8.0),
-                Align2::RIGHT_BOTTOM,
-                status,
-                FontId::proportional(11.0),
-                Tokens::get().text_dim,
-            );
+            painter.text(rect.right_bottom() - egui::vec2(8.0, 8.0), Align2::RIGHT_BOTTOM, status, FontId::proportional(11.0), Tokens::DARK.text_dim);
         }
     }
 
@@ -632,11 +791,19 @@ impl StkApp {
         }
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(6, 10, 16));
+        let skip = |reason: &'static str| {
+            stkcraft_trace::function_result("ui::draw_map_canvas", || {
+                json!({"input":{"width_px":rect.width(),"height_px":rect.height(),"map_naif_id":self.central_body.typed_body().naif_id()},
+                    "output":{"active_line":false,"selection_drawn":false},"error_class":reason})
+            });
+        };
         if rect.width() < 2.0 || rect.height() < 2.0 {
+            skip("small_viewport");
             return;
         }
         // Earth ground positions and access overlays cannot describe another host.
         if self.central_body != CentralBody::Earth {
+            skip("unsupported_body");
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -646,7 +813,9 @@ impl StkApp {
             );
             return;
         }
-        let Ok(engine) = self.engine.lock() else {
+        let shared = self.engine.clone();
+        let Ok(engine) = shared.lock() else {
+            skip("engine_unavailable");
             return;
         };
         let empty_mission = engine.scenario.as_ref().is_some_and(scenario_has_no_objects);
@@ -660,6 +829,7 @@ impl StkApp {
             preview
         });
         let Some(scenario) = engine.scenario.as_ref().or(preview.as_ref()) else {
+            skip("no_scenario");
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -669,13 +839,12 @@ impl StkApp {
             );
             return;
         };
-        let visible = self.visible_scenario(scenario);
-        let scenario: &Scenario = &visible;
         let width = rect.width().max(1.0) as u32;
         let height = rect.height().max(1.0) as u32;
-        let overlay = self.access_overlay();
         let mission = self.gm_validation.mission(&engine).snapshot();
-        let options = self.map_scene_options(&engine, mission.as_ref());
+        let options = self.view_scene_options(&engine, mission.as_ref());
+        let overlay =
+            self.active_access(&engine).filter(|(from, to, _)| !options.hidden_objects.contains(from) && !options.hidden_objects.contains(to));
         self.frame_selected = false;
         let resolve = |name: &str, frame, t| {
             if engine.scenario.is_some() {
@@ -689,6 +858,32 @@ impl StkApp {
             if engine.scenario.is_some() { engine.mission_host_position(body, t) } else { scenario.body_origin_icrf(body, t) }
         };
         let scene = build_map_with_options(scenario, engine.minutes, width, height, &options, &resolve, &hosts);
+        if scene.orientation_unavailable {
+            self.pick_press = None;
+            skip("orientation_unavailable");
+            paint_map_notes(&painter, rect, &scene.notes);
+            return;
+        }
+        let pressed = ui.input(|i| i.pointer.primary_pressed());
+        if pressed || response.clicked() {
+            let hit = response
+                .interact_pointer_pos()
+                .and_then(|p| {
+                    let local = p - rect.min;
+                    scene.pick_map_object(local.x, local.y)
+                })
+                .map(|id| (scenario.identity(), id));
+            if pressed {
+                self.pick_press = hit.clone();
+            }
+            if response.clicked()
+                && self.pick_press.take() == hit
+                && let Some((instance, id)) = hit
+                && self.choose_object(&engine, id, &instance)
+            {
+                ui.ctx().request_repaint();
+            }
+        }
         if scene.resource_pending {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
@@ -740,7 +935,8 @@ impl StkApp {
             painter.circle_filled(center, point.radius, color);
             painter.circle_stroke(center, point.radius + 1.5, Stroke::new(1.0, Color32::from_rgb(235, 245, 255)));
         }
-        let selected_position = self.selected.as_deref().and_then(|name| map_object_position(name, engine.minutes, width, height, &resolve).ok());
+        let project = |name: &str| map_object_position(scenario, name, engine.minutes, width, height, &resolve);
+        let selected_position = options.selected.as_deref().and_then(|name| project(name).ok());
         let mut seen_labels: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let astronomy = !matches!(self.central_body, CentralBody::Earth | CentralBody::Moon | CentralBody::Sun) && self.view == View::Globe;
         let close_view = self.camera.zoom >= 1.5;
@@ -750,7 +946,7 @@ impl StkApp {
                 continue;
             }
             if !detail_labels
-                && self.selected.as_deref() != Some(label.text.as_str())
+                && options.selected.as_deref() != Some(label.text.as_str())
                 && !label.text.contains("AU")
                 && !label.text.contains("km")
                 && BodyCatalog::by_name(&label.text).is_none()
@@ -762,10 +958,10 @@ impl StkApp {
             }
             let first_token = label.text.split_whitespace().next().unwrap_or("");
             let is_moon = BodyCatalog::by_name(first_token).map(|spec| spec.is_satellite()).unwrap_or(false);
-            if is_moon && !close_view && self.selected.as_deref() != Some(label.text.as_str()) {
+            if is_moon && !close_view && options.selected.as_deref() != Some(label.text.as_str()) {
                 continue;
             }
-            if let (Some(name), Some((sx, sy))) = (self.selected.as_deref(), selected_position) {
+            if let (Some(name), Some((sx, sy))) = (options.selected.as_deref(), selected_position) {
                 if label.text == name {
                     painter.line_segment(
                         [egui::pos2(rect.min.x + label.x, rect.min.y + label.y), egui::pos2(rect.min.x + sx, rect.min.y + sy)],
@@ -781,11 +977,13 @@ impl StkApp {
                 Color32::from_rgb(label.color[0], label.color[1], label.color[2]),
             );
         }
-        if let Some(access) = overlay.as_ref().filter(|access| access.active_at(engine.minutes)) {
-            let from = map_object_position(&access.from, engine.minutes, width, height, &resolve);
-            let to = map_object_position(&access.to, engine.minutes, width, height, &resolve);
+        let mut active_line = false;
+        if let Some((from, to, rgb)) = &overlay {
+            let from = project(from);
+            let to = project(to);
             if let (Ok(from), Ok(to)) = (from, to) {
-                let color = Color32::from_rgb(access.color[0], access.color[1], access.color[2]);
+                active_line = true;
+                let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
                 painter.line_segment(
                     [egui::pos2(rect.min.x + from.0, rect.min.y + from.1), egui::pos2(rect.min.x + to.0, rect.min.y + to.1)],
                     Stroke::new(2.0, color),
@@ -799,15 +997,22 @@ impl StkApp {
                 );
             }
         }
-        if let Some(name) = self.selected.as_deref() {
-            let position = map_object_position(name, engine.minutes, width, height, &resolve);
-            if let Ok((x, y)) = position {
-                painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
-            }
+        if let Some((x, y)) = selected_position {
+            painter.circle_stroke(egui::pos2(rect.min.x + x, rect.min.y + y), 9.0, Stroke::new(2.0, Color32::WHITE));
         }
+        stkcraft_trace::function_result("ui::draw_map_canvas", || {
+            json!({
+                "input":{"minutes":engine.minutes,"time_scale":"TAI","frame":"ecef","width_px":width,"height_px":height,
+                    "overlay":overlay.is_some(),"selected":options.selected.is_some()},
+                "output":{"active_line":active_line,"selection_drawn":selected_position.is_some(),"notes":scene.notes.len()},
+                "error":(overlay.is_some() && !active_line) || (options.selected.is_some() && selected_position.is_none())
+            })
+        });
         // The same analytic label as the 3D view when the terminator's Sun is analytic beside kernel bodies.
-        let map_notes: Vec<String> =
-            export_scene_labels(self.language, &scene.analytic_bodies, scene.eop_source).into_iter().chain(scene.notes.iter().cloned()).collect();
+        let map_notes: Vec<String> = export_scene_labels(self.language, &scene.analytic_bodies, scene.eop_source, scene.orientation.as_ref())
+            .into_iter()
+            .chain(scene.notes.iter().cloned())
+            .collect();
         paint_map_notes(&painter, rect, &map_notes);
         if empty_mission {
             let card = egui::Rect::from_center_size(rect.center(), egui::vec2(540.0, 96.0));
@@ -825,15 +1030,6 @@ impl StkApp {
                 self.language.t("Add an object from the scenario tree to begin planning."),
                 FontId::proportional(13.0),
                 Color32::from_rgb(145, 170, 195),
-            );
-        }
-        if matches!(self.view, View::Globe | View::SolarSystem | View::Galaxy) {
-            painter.text(
-                egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
-                Align2::RIGHT_BOTTOM,
-                self.language.t("Drag to orbit · right-drag to pan · scroll to zoom"),
-                FontId::proportional(11.0),
-                Color32::from_rgb(110, 135, 160),
             );
         }
     }

@@ -16,44 +16,54 @@ licensed with the project under MIT OR Apache-2.0 unless a `LICENSE-brand.txt` s
 Generated-in-code assets are original and have no file to list:
 - the procedural Earth and star field (`crates/render/src/globe.rs`, `stars.rs`);
 - the sample scenario (`crates/engine/src/sample.rs`);
+- Access, AER and orbit chart marks and raster labels drawn by STKCraft contributors in
+  `crates/report/src/plot.rs`, `access.rs`, `aer/plot.rs` and `orbit.rs` (MIT OR Apache-2.0).
 - the 2D map graticule and coastlines derived from public-domain Natural Earth data (to be
   recorded here when the first coastline file is committed).
 
 | Asset | Author | Source | Licence | Notes |
 |---|---|---|---|---|
-| `assets/icons/circle-check.svg` and `assets/icons/circle-check.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/circle-check.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/circle-help.svg` and `assets/icons/circle-help.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/circle-help.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/clock.svg` and `assets/icons/clock.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/clock.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/crosshair.svg` and `assets/icons/crosshair.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/crosshair.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/download.svg` and `assets/icons/download.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/download.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/eye.svg` and `assets/icons/eye.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/eye.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/eye-off.svg` and `assets/icons/eye-off.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/eye-off.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/file-plus.svg` and `assets/icons/file-plus.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/file-plus.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/folder-open.svg` and `assets/icons/folder-open.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/folder-open.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/house.svg` and `assets/icons/house.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/house.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/maximize-2.svg` and `assets/icons/maximize-2.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/maximize-2.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/moon.svg` and `assets/icons/moon.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/moon.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/orbit.svg` and `assets/icons/orbit.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/orbit.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/palette.svg` and `assets/icons/palette.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/palette.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/pause.svg` and `assets/icons/pause.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/pause.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/play.svg` and `assets/icons/play.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/play.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/plus.svg` and `assets/icons/plus.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/plus.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/radar.svg` and `assets/icons/radar.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/radar.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/redo-2.svg` and `assets/icons/redo-2.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/redo-2.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/satellite.svg` and `assets/icons/satellite.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/satellite.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/save.svg` and `assets/icons/save.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/save.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/search.svg` and `assets/icons/search.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/search.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/settings.svg` and `assets/icons/settings.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/settings.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/sparkles.svg` and `assets/icons/sparkles.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/sparkles.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/sun.svg` and `assets/icons/sun.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/sun.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/triangle-alert.svg` and `assets/icons/triangle-alert.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/triangle-alert.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/undo-2.svg` and `assets/icons/undo-2.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/undo-2.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/zoom-in.svg` and `assets/icons/zoom-in.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/zoom-in.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
-| `assets/icons/zoom-out.svg` and `assets/icons/zoom-out.png` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/zoom-out.svg | ISC AND MIT | SVG from lucide-static 1.49.0; 64 px PNG derived from original geometry. |
+| `assets/icons/ui-*.svg` (63 files) | STKCraft contributors | Original 24-unit control drawings | MIT OR Apache-2.0 | Single-colour SVG shared by the Rust interfaces. |
+| `assets/icons/circle-check.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/circle-check.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/circle-help.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/circle-help.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/clock.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/clock.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/crosshair.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/crosshair.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/download.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/download.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/eye.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/eye.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/eye-off.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/eye-off.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/file-plus.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/file-plus.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/folder-open.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/folder-open.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/house.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/house.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/maximize-2.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/maximize-2.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/moon.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/moon.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/orbit.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/orbit.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/palette.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/palette.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/pause.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/pause.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/play.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/play.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/plus.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/plus.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/radar.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/radar.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/redo-2.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/redo-2.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/satellite.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/satellite.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/save.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/save.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/search.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/search.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/settings.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/settings.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/sparkles.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/sparkles.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/sun.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/sun.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/triangle-alert.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/triangle-alert.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/undo-2.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/undo-2.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/zoom-in.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/zoom-in.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
+| `assets/icons/zoom-out.svg` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz#icons/zoom-out.svg | ISC AND MIT | SVG from lucide-static 1.49.0. |
 | `assets/icons/LICENSE-lucide.txt` | Lucide contributors | https://registry.npmjs.org/lucide-static/-/lucide-static-1.49.0.tgz | ISC AND MIT | Original package licence, including MIT notice for Feather-derived icons. |
 | `assets/brand/albatross.png` | ArtCraft Team / STKCraft contributors | https://github.com/spacelibres/STKCraft_web/blob/main/public/brand/albatross.png | MIT | Project albatross mark; brand use only. |
 | `crates/render/assets/textures/saturn-ring.png` | Solar System Scope | https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_8k_saturn_ring_alpha.png | CC-BY-4.0 | NASA-imagery-based radial texture; original SHA-1 9b1bb78abcebc4b30fc4436cf44b71a09641f399, resized from 8192x500 to 4096x250. Radial mapping is illustrative. |
 | `crates/render/assets/textures/{sun,mercury,venus,earth,mars,jupiter,saturn,uranus,neptune,moon,milkyway}.jpg` | Solar System Scope | https://www.solarsystemscope.com/textures/ | CC-BY-4.0 | Public planet maps derived from NASA imagery; downscaled to 1024x512 (milkyway 2048x1024) with Pillow. |
+
+## Optional native and browser identity
+
+| Input | Owner and source | Rights and distribution |
+| --- | --- | --- |
+| `icon-white.svg` | spacelibre, [VI master](https://github.com/spacelibres/vi/blob/b9d766e3eb4dd8cef87d97f5792703ecab24a2b2/skills/spacelibre-vi/assets/icon-white.svg), SHA-256 `91e2e044a633df1b388040d425345f1737776da53d6fde3c0bb8bb581886fa79` | Optional external input supplied by an authorized owner. No copy bundled or redistribution licence asserted. The browser masthead and dark desktop theme retain the original white ink. |
+| `icon-navy.svg` | spacelibre, [VI master](https://github.com/spacelibres/vi/blob/b9d766e3eb4dd8cef87d97f5792703ecab24a2b2/skills/spacelibre-vi/assets/icon-navy.svg), SHA-256 `42da2ed4c0bac6900e1b444de64db223f7981e67e607aed0f8b2b022b46d5728` | Optional external owner-supplied master for the light desktop theme. Retains the original navy ink. No copy bundled or redistribution licence asserted. |
 
 ## Standards documents, kernels and reference data
 
@@ -63,6 +73,8 @@ These are not shipped assets, but they need a licence note all the same.
 |---|---|---|---|---|
 | CCSDS standards corpus (496 PDFs, local only) | CCSDS | https://ccsds.org/ | CCSDS publication terms; development reference only | Stored under `docs/ccsds_standards/`, git-ignored, never redistributed with the app. Index and SHA-256 in `docs/ccsds-standards.md` / `docs/ccsds-standards.sha256`. |
 | NAIF/SPICE kernels (optional download) | NASA/JPL NAIF | https://naif.jpl.nasa.gov/ | NAIF rules: unmodified kernels may be redistributed with attribution | Not committed; downloaded with a pinned SHA-256 and the original attribution preserved. |
+| UTC policy v1 numeric transitions | IERS historical offsets via NASA/JPL NAIF | [STKCraft-time 0.2.10 attribution](https://github.com/spacelibres/STKCraft-time/blob/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06/ATTRIBUTION.md) | MIT library, separate NAIF kernel terms | The build extracts effective dates and integer offsets and checks their identity against the previous policy. No kernel text is copied into the repository or emitted as a runtime resource. |
+| Spherical coordinates, WGS84 and selected SPK records | STKCraft-Geocalc | [0.2.16 attribution](https://github.com/spacelibres/STKCraft-Geocalc/blob/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb/ATTRIBUTION.md) | MIT | Rust dependency only. No fixtures, imagery or kernels imported. |
 | nyx-space, ANISE, hifitime (reference only) | Nyx Space | https://github.com/nyx-space | AGPL-3.0 / MPL-2.0 | Not dependencies, not linked, not vendored; see `docs/adr/0002-ccsds-first-and-spice-kernels.md`. |
 
 ## Rules for adding an asset

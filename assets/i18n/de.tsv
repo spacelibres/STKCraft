@@ -76,6 +76,13 @@
 	Radius	Radius
 	Propagator	Propagator
 	HPOP: not configured	HPOP: nicht konfiguriert
+	Gravity degree	Grad des Schwerefelds
+	Atmospheric drag	Atmosphärischer Widerstand
+	Solar radiation pressure	Sonnenstrahlungsdruck
+	Third-body gravity	Gravitation von Drittkörpern
+	Enabled	Aktiviert
+	Disabled	Deaktiviert
+	Integrator	Integrator
 	Selected	Ausgewählt
 	Visible	Sichtbar
 	Hidden	Verborgen
@@ -90,7 +97,7 @@
 	Display frame	Anzeigebezugssystem
 	Time format	Zeitformat
 	Policy	Richtlinie
-	Drag to orbit · right-drag to pan · scroll to zoom	Ziehen zum Drehen · Rechtsziehen zum Verschieben · Scrollen zum Zoomen
+	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset	Links ziehen zum Drehen · Mitte zum Verschieben · rechts ziehen oder scrollen zum Zoomen · Pos1 zum Zurücksetzen
 	Galaxy	Galaxie
 	Solar System	Sonnensystem
 	Star	Stern
@@ -323,3 +330,248 @@
 	Analytic ephemeris, accuracy unverified	Analytische Ephemeride, Genauigkeit nicht verifiziert
 	Additional analytic bodies	Weitere analytische Himmelskörper
 	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP: Nullvorgabe (UT1-UTC = 0, keine Polbewegung; Genauigkeit nicht verifiziert); mit eop.set setzen
+	Step	Schrittweite
+	Tolerance	Toleranz
+	Pointing	Ausrichtung
+	Access changed. Recompute.	Zugriff neu berechnen.
+	Go to midpoint	Zur Intervallmitte
+	Use computed windows	Berechnete Intervalle verwenden
+	Apply sampling	Abtastung übernehmen
+	A coarse step can miss short windows. Tolerance only refines detected boundaries.	Ein großer Schritt kann kurze Fenster übersehen. Die Toleranz verfeinert nur erkannte Grenzen.
+	OEM imported	OEM importiert
+	OEM import failed	OEM-Import fehlgeschlagen
+	Segments without interpolation support exact samples only.	Segmente ohne Interpolation liefern nur Originalwerte zu den Abtastzeiten.
+	State evaluations	Zustandsauswertungen
+	Cancel analysis	Analyse abbrechen
+	Cancellation requested	Abbruch angefordert
+	Analysis cancelled	Analyse abgebrochen
+	Inputs changed. Run again.	Eingaben geändert. Erneut ausführen.
+	Waiting for kernels	Warten auf Kernel
+	Timeline	Zeitachse
+	End	Ende
+	Go to start	Zum Beginn
+	Go to end	Zum Ende
+	No access intervals	Keine Zugriffsintervalle
+	Boundary cause unavailable	Grenzursache nicht verfügbar
+	Window bounds	Fenstergrenzen
+	Filter intervals	Intervalle filtern
+	Apply interval filter	Intervallfilter anwenden
+	Clear interval filter	Intervallfilter löschen
+	First N intervals	Erste N Intervalle
+	Last N intervals	Letzte N Intervalle
+	Keep gaps ≥ threshold	Lücken ≥ Schwelle beibehalten
+	Keep gaps ≤ threshold	Lücken ≤ Schwelle beibehalten
+	Group across other gaps. Leave blank to disable grouping.	Andere Lücken überbrücken. Zum Deaktivieren leer lassen.
+	Invalid gap in seconds	Ungültige Lücke in Sekunden
+	Interval groups	Intervallgruppen
+	Selected duration	Ausgewählte Dauer
+	Gaps within groups	Lücken innerhalb der Gruppen
+	Go to first member	Zum ersten Intervall der Gruppe
+	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.	Nach dem Dauerfilter 1–20001 Intervalle pro Spur behalten. N für alle leer lassen.
+	Enter a count from 1 to 20001	Ganze Zahl von 1 bis 20001 eingeben
+	Minimum duration	Mindestdauer
+	Maximum duration	Höchstdauer
+	Inclusive limits in TAI seconds	Grenzen in TAI-Sekunden, einschließlich
+	Invalid duration range	Ungültiger Dauerbereich
+	No duration match	Keine passende Dauer
+	CSV includes all intervals	Die CSV enthält alle Intervalle
+	Window sources	Fensterquellen
+	Within window	Im Fenster
+	Track count	Spuren
+	Detected windows only. Combined timing accuracy is unverified.	Nur erkannte Fenster. Die Zeitgenauigkeit der Kombination ist ungeprüft.
+	Search radius	Suchradius
+	Estimate	Schätzwert
+	Bracket width	Intervallbreite
+	Crossing	Übergang
+	Clipped	Begrenzt
+	Fixed limit	Feste Grenze
+	TAI offsets from scenario epoch · ns	TAI seit Szenarioepoche · ns
+	Both limits are fixed. Actual crossing times are unknown.	Beide Grenzen sind fest. Die tatsächlichen Übergangszeiten sind unbekannt.
+	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.	Die Grenzen gelten für Übergänge in den Suchintervallen. Verpasste Ereignisse und physikalische Genauigkeit sind ungeprüft.
+	Start of analysis	Analysebeginn
+	End of analysis	Analyseende
+	Rejected at boundary	Nicht erfüllt am Rand
+	Source elevation mask	Höhenmaske am Start
+	Destination elevation mask	Höhenmaske am Ziel
+	Source field of view	Sichtfeld am Start
+	Destination field of view	Sichtfeld am Ziel
+	Degenerate geometry	Entartete Geometrie
+	Time outside scenario	Zeit außerhalb des Szenarios
+	Drag to change time	Zum Ändern der Zeit ziehen
+	No time span	Keine Zeitspanne
+	Computing access	Zugriff wird berechnet
+	Pin track	Spur anheften
+	Unpin track	Spur lösen
+	Move track up	Spur nach oben
+	Move track down	Spur nach unten
+	Toggle track	Spur ein-/ausblenden
+	Solo track	Spur solo
+	End solo	Solo beenden
+	Show all tracks	Alle Spuren zeigen
+	Hidden by solo	Bei Solo ausgeblendet
+	Track height	Spurhöhe
+	Fit timeline	Gesamtzeit
+	Pinned track	Angeheftete Spur
+	Current result	Aktuelles Ergebnis
+	Pan timeline	Zeitachse verschieben
+	All stations	Alle Stationen
+	Track limit reached	Spurgrenze erreicht
+	Select a satellite and add stations	Satellit wählen und Stationen hinzufügen
+	Compute and pin each station for the selected satellite	Alle Stationen für den gewählten Satelliten berechnen und anheften
+	Views	Ansichten
+	Saved views	Gespeicherte Ansichten
+	View name	Ansichtsname
+	Save view	Ansicht speichern
+	Update view	Ansicht aktualisieren
+	Delete view	Ansicht löschen
+	Recompute view	Ansicht neu berechnen
+	View recomputed	Ansicht neu berechnet
+	Pin a track to save a view	Zum Speichern eine Spur anheften
+	Save the project to keep changes	Projekt speichern, um Änderungen zu behalten
+	Select source	Start wählen
+	Select destination	Ziel wählen
+	Next track	Nächste Spur
+	Previous page	Vorherige Seite
+	Next page	Nächste Seite
+	Previous track	Vorige Spur
+	No matching track	Keine passende Spur
+	Choose a track	Spur wählen
+	Selected object	Ausgewähltes Objekt
+	Focus interval	Intervall vergrößern
+	Play backward	Rückwärts
+	Pause playback	Wiedergabe pausieren
+	Play forward	Vorwärts
+	Step backward	Schritt zurück
+	Step forward	Schritt vor
+	Previous boundary	Vorige Grenze
+	Next boundary	Nächste Grenze
+	Previous visible source boundary	Vorige Grenze sichtbarer Quellen
+	Next visible source boundary	Nächste Grenze sichtbarer Quellen
+	Playback step	Wiedergabeschritt
+	Playback speed	Wiedergaberate
+	Track boundaries	Spurgrenzen
+	Visible sources	Sichtbare Quellen
+	No reachable time in this direction	Kein erreichbarer Zeitpunkt in dieser Richtung
+	Mark in	In-Punkt
+	Mark out	Out-Punkt
+	Mark interval	Intervall markieren
+	Go to in	Zum In-Punkt
+	Go to out	Zum Out-Punkt
+	Zoom to range	Bereich vergrößern
+	Loop range	Bereich wiederholen
+	Clear marks	Marken löschen
+	Shift-drag the ruler to mark a range	Mit Umschalt auf der Zeitleiste ziehen, um einen Bereich zu markieren
+	Playback range	Wiedergabebereich
+	Choose an interval or check the mark order	Intervall wählen oder Reihenfolge der Marken prüfen
+	Recompute selected track	Ausgewählte Spur neu berechnen
+	Auto	Auto
+	Position	Position
+	Velocity	Geschwindigkeit
+	LLA position	Breite, Länge und ellipsoidische Höhe
+	LLA rates	LLA-Änderungsraten
+	Velocity heading	Azimut und Elevation der Geschwindigkeit
+	Speed magnitudes	Gesamt-, Horizontal- und Subpunktgeschwindigkeit
+	Geocentric subpoint	Geozentrische Koordinaten des Subpunkts
+	Geocentric · unverified	Geozentrisch · ungeprüft
+	Sample interval	Abtastintervall
+	Geometric AER · unverified	Geometrische AER · ungeprüft
+	AER rates	AER-Raten
+	AER summary	AER-Übersicht
+	Per pass: extrema and time averages	Extremwerte und Zeitmittel je Überflug
+	Time mean	Zeitmittel
+	Max integration step	Max. Integrationsschritt
+	Range rate is positive when receding. Angular rates are unavailable at the vertical.	Positiv bei zunehmender Entfernung. In Zenit und Nadir fehlen die Winkelraten.
+	Combine tracks	Spuren kombinieren
+	Compare two tracks	Zwei Spuren vergleichen
+	Fixed time offset	Fester Zeitversatz
+	Next schedule source	Nächste Zeitplanquelle
+	Apply time offset	Zeitversatz anwenden
+	Previous schedule row	Voriger Eintrag
+	Next schedule row	Nächster Eintrag
+	Original start	Ursprünglicher Anfang
+	Original end	Ursprüngliches Ende
+	Scheduled start	Geplanter Anfang
+	Source	Quelle
+	Schedule	Zeitplan
+	Inside period	Im Zeitraum
+	Start clipped	Anfang gekürzt
+	End clipped	Ende gekürzt
+	Before period	Vor Zeitraum
+	After period	Nach Zeitraum
+	Schedule only, no access test	Nur Zeitplan, Sichtbarkeit ungeprüft
+	Signed time offset in nanoseconds	Zeitversatz in Nanosekunden mit Vorzeichen
+	Invalid offset, previous schedule retained	Ungültiger Versatz, bisheriger Plan bleibt
+	No source windows	Keine Quellintervalle
+	Next source A	Nächste Quelle A
+	Next source B	Nächste Quelle B
+	Swap sources	Quellen tauschen
+	Only A	Nur A
+	Only B	Nur B
+	Exclusive to either track	Genau eine Spur
+	Select two distinct tracks	Zwei unterschiedliche Spuren auswählen
+	All intervals	Alle Intervalle
+	CSV contains the combined tracks, without A/B differences	CSV enthält die kombinierten Spuren ohne A/B-Differenzen
+	Any track	Mindestens eine Spur
+	All tracks	Alle Spuren
+	Access gaps	Zugriffslücken
+	Concurrent	Gleichzeitig
+	Decrease minimum objects	Mindestanzahl verringern
+	Increase minimum objects	Mindestanzahl erhöhen
+	Distinct objects	Verschiedene Objekte
+	Copy concurrent CSV	Gleichzeitige Fenster als CSV kopieren
+	Pin tracks with one common endpoint	Spuren mit einem gemeinsamen Endpunkt anheften
+	Copy CSV	CSV kopieren
+	Copy combined CSV	Alle drei Reihen als CSV kopieren
+	Longest	Am längsten
+	Shortest	Am kürzesten
+	Focus scene	Szene fokussieren
+	Restore workspace	Arbeitsbereich wiederherstellen
+	Timeline height	Höhe der Zeitleiste
+	Longest gap	Längste Lücke
+	Shortest gap	Kürzeste Lücke
+	Interval span	Zeitspanne
+	Interior gaps	Innere Lücken
+	Complete list	Gesamtliste
+	Includes hidden pins	Fixierte Spuren inkl. ausgeblendeter
+	Pin computed tracks first	Zuerst berechnete Spuren fixieren
+	No matching intervals	Keine passenden Intervalle
+
+	EOP · Not used	EOP · Nicht verwendet
+	I · Bulletin A	I · Bulletin A
+	P · Predicted	P · Vorhersage
+	P · Blocked	P · Gesperrt
+	EOP · No coverage	EOP · Keine Abdeckung
+	EOP · Rebind file	EOP · Datei neu zuordnen
+	EOP · Zoom in	EOP · Vergrößern
+
+	Allow predicted EOP	EOP-Vorhersagen zulassen
+	Earth rotation	Erdrotation
+	CIO requires --iers-cio-dir at startup	CIO benötigt --iers-cio-dir beim Start
+	Replace EOP file or policy	EOP-Datei oder Regel ersetzen
+
+	Cone	Kegel
+	Rectangular	Rechteck
+	Half width	Halbe Breite
+	Half height	Halbe Höhe
+	Fixed boresight	Feste Richtung
+	Tracking	Nachführung
+	Nadir · ECI	Nadir · ECI
+	Nadir · ECF	Nadir · ECF
+	Geocentric nadir	Geozentrischer Nadir
+	Height along transverse ICRF velocity	Höhenachse entlang der tangentialen ICRF-Geschwindigkeit
+	Height along transverse ECEF velocity	Höhenachse entlang der tangentialen ECEF-Geschwindigkeit
+
+	Range rate	Entfernungsrate
+	Lower bound	Untergrenze
+	Upper bound	Obergrenze
+	Lower bound exceeds upper bound	Untergrenze übersteigt Obergrenze
+	Negative when approaching, positive when receding	Negativ bei Annäherung, positiv bei Entfernung
+
+	Analysis period	Analysezeitraum
+	Use duration instead of end time	Dauer statt Endzeit verwenden
+	Changing the period requires recomputing tracks.	Nach einer Änderung des Zeitraums Spuren neu berechnen.
+	Use marks for analysis	Markierungen übernehmen
+	Scenario changed. Reopen the editor.	Szenario geändert. Editor erneut öffnen.
+	Analysis period unavailable in UTC	Analysezeitraum in UTC nicht verfügbar
+
+	Check UTC dates and end after start.	UTC prüfen. Das Ende muss nach dem Start liegen.

@@ -20,6 +20,9 @@ struct Args {
     demo: bool,
     #[arg(long)]
     kernels: Option<PathBuf>,
+    /// Host-supplied IERS 2010 CIO tables. Select the model when binding daily EOP.
+    #[arg(long)]
+    iers_cio_dir: Option<PathBuf>,
     #[arg(long)]
     body: Option<String>,
     #[arg(long)]
@@ -48,7 +51,19 @@ fn main() -> anyhow::Result<()> {
     let log_dir = stkcraft_engine::diagnostics::Diagnostics::default_directory()?;
     let diagnostics = stkcraft_engine::diagnostics::Diagnostics::open_with_debug(&log_dir, args.debug_log)?;
     eprintln!("STKCraft diagnostics: {}", log_dir.display());
-    engine.set_diagnostics(diagnostics);
+    engine.set_diagnostics(diagnostics.clone());
+    if let Some(dir) = &args.iers_cio_dir {
+        let _guard = engine.debug_trace_scope();
+        let result = engine.bind_cio_directory(dir);
+        if args.debug_log {
+            diagnostics.record(
+                stkcraft_engine::diagnostics::Level::Debug,
+                "function.result",
+                serde_json::json!({"function":"stkcraft::main","input":{"bind_cio":true},"output":{"bound":result.is_ok()},"error":result.is_err()}),
+            );
+        }
+        result?;
+    }
     engine.set_ai_http_factory(stkcraft_ai::http_provider);
     // A headless screenshot without a scenario shows the sample, loaded through the engine so
     // every object state comes from the same mission-state service as other entry points.
@@ -72,39 +87,51 @@ fn main() -> anyhow::Result<()> {
         }
     }
     if let Some(path) = args.screenshot {
-        let scenario = engine.require_scenario()?.clone();
-        stkcraft_automation::ensure_screenshot_mission_supported(&scenario).map_err(anyhow::Error::msg)?;
-        // A globe about the focus: the same host rule as the GUI and the control-channel screenshot.
-        let host_ids = stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, args.body.as_deref().unwrap_or("earth"));
-        let hosts: Vec<&str> = host_ids.iter().map(String::as_str).collect();
-        let mission = engine.mission_snapshot();
-        let options = stkcraft_ui_egui::universe_scene_options_with_tracks(&engine, None, Some(&mission), &hosts)?;
-        let world = WorldSnapshot::build_with_resolvers(
-            &scenario,
-            engine.minutes,
-            &options,
-            &|name, frame, minutes| mission.mission_state(name, frame, minutes),
-            &|body, minutes| engine.mission_host_position(body, minutes),
-        )?;
-        // The checks every headless image shares, in the control channel's order.
-        let analytic = stkcraft_automation::check_headless_world(&engine, &scenario, &world).map_err(|(_, message)| anyhow::Error::msg(message))?;
-        let mut camera = Camera3d::default();
-        if let Some(body) = &args.body {
-            camera.focus(&body.to_ascii_lowercase(), &world)?;
+        let _scope = engine.debug_trace_scope();
+        let result: anyhow::Result<()> = (|| {
+            engine.check_source_output(&path)?;
+            let scenario = engine.require_scenario()?;
+            stkcraft_automation::ensure_screenshot_mission_supported(scenario).map_err(anyhow::Error::msg)?;
+            // A globe about the focus: the same host rule as the GUI and the control-channel screenshot.
+            let host_ids = stkcraft_render::trajectory_hosts(stkcraft_render::TrajectoryView::Globe, args.body.as_deref().unwrap_or("earth"));
+            let hosts: Vec<&str> = host_ids.iter().map(String::as_str).collect();
+            let mission = engine.mission_snapshot();
+            let options = stkcraft_ui_egui::universe_scene_options_with_tracks(&engine, None, Some(&mission), &hosts)?;
+            let world = WorldSnapshot::build_with_resolvers(
+                scenario,
+                engine.minutes,
+                &options,
+                &|name, frame, minutes| mission.mission_state(name, frame, minutes),
+                &|body, minutes| engine.mission_host_position(body, minutes),
+            )?;
+            // The checks every headless image shares, in the control channel's order.
+            let analytic =
+                stkcraft_automation::check_headless_world(&engine, scenario, &world).map_err(|(_, message)| anyhow::Error::msg(message))?;
+            let mut camera = Camera3d::default();
+            if let Some(body) = &args.body {
+                camera.focus(&body.to_ascii_lowercase(), &world)?;
+            }
+            if let Some(zoom) = args.zoom.filter(|zoom| zoom.is_finite()) {
+                camera.distance_km /= f64::from(zoom.clamp(1e-4, 1e2));
+            }
+            if let Some(yaw) = args.yaw.filter(|yaw| yaw.is_finite()) {
+                camera.yaw = f64::from(yaw);
+            }
+            if let Some(pitch) = args.pitch.filter(|pitch| pitch.is_finite()) {
+                camera.pitch = f64::from(pitch).clamp(-1.45, 1.45);
+            }
+            render_headless_screenshot(&world, &camera, args.width, args.height, &path)?;
+            let analytic_suffix = if analytic.is_empty() { String::new() } else { format!(", analyticBodies: {}", analytic.join(",")) };
+            println!("wrote {} (minutes: {}, eopSource: {}{analytic_suffix})", path.display(), engine.minutes, world.eop_source);
+            Ok(())
+        })();
+        if args.debug_log {
+            diagnostics.record(stkcraft_engine::diagnostics::Level::Debug,"function.result",serde_json::json!({
+                "function":"stkcraft::main::screenshot","input":{"width_px":args.width,"height_px":args.height,"minutes":engine.minutes,"time_scale":"TAI"},
+                "output":{"written":result.is_ok()},"error":result.is_err().then_some("screenshot_failed")
+            }));
         }
-        if let Some(zoom) = args.zoom.filter(|zoom| zoom.is_finite()) {
-            camera.distance_km /= f64::from(zoom.clamp(1e-4, 1e2));
-        }
-        if let Some(yaw) = args.yaw.filter(|yaw| yaw.is_finite()) {
-            camera.yaw = f64::from(yaw);
-        }
-        if let Some(pitch) = args.pitch.filter(|pitch| pitch.is_finite()) {
-            camera.pitch = f64::from(pitch).clamp(-1.45, 1.45);
-        }
-        render_headless_screenshot(&world, &camera, args.width, args.height, &path)?;
-        let analytic_suffix = if analytic.is_empty() { String::new() } else { format!(", analyticBodies: {}", analytic.join(",")) };
-        println!("wrote {} (minutes: {}, eopSource: {}{analytic_suffix})", path.display(), engine.minutes, world.eop_source);
-        return Ok(());
+        return result;
     }
     // The GUI process verifies PCK GM in the background; switch before the control channel starts so
     // no request in this process verifies on its own.
@@ -132,9 +159,7 @@ fn main() -> anyhow::Result<()> {
     if args.yaw.is_some() || args.pitch.is_some() {
         app.set_camera_angles(args.yaw.unwrap_or(0.6), args.pitch.unwrap_or(0.35));
     }
-    if let Some(path) = args.ui_screenshot {
-        app.set_ui_screenshot(path);
-    }
+    let screenshot = args.ui_screenshot.map(|path| app.set_ui_screenshot(path));
     eframe::run_native(
         "STKCraft",
         options,
@@ -145,6 +170,20 @@ fn main() -> anyhow::Result<()> {
         }),
     )
     .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    if let Some(receipt) = screenshot {
+        let result = receipt.try_recv().unwrap_or(Err("window closed before screenshot completed"));
+        if args.debug_log {
+            diagnostics.record(
+                stkcraft_engine::diagnostics::Level::Debug,
+                "function.result",
+                serde_json::json!({
+                    "function":"stkcraft::main::ui_screenshot","input":{"requested":true},
+                    "output":{"written":result.is_ok()},"error":result.err()
+                }),
+            );
+        }
+        result.map_err(anyhow::Error::msg)?;
+    }
     Ok(())
 }
 

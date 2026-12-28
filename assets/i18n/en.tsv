@@ -77,6 +77,13 @@
 	Radius	Radius
 	Propagator	Propagator
 	HPOP: not configured	HPOP: not configured
+	Gravity degree	Gravity degree
+	Atmospheric drag	Atmospheric drag
+	Solar radiation pressure	Solar radiation pressure
+	Third-body gravity	Third-body gravity
+	Enabled	Enabled
+	Disabled	Disabled
+	Integrator	Integrator
 	Selected	Selected
 	Visible	Visible
 	Hidden	Hidden
@@ -91,7 +98,7 @@
 	Display frame	Display frame
 	Time format	Time format
 	Policy	Policy
-	Drag to orbit · right-drag to pan · scroll to zoom	Drag to orbit · right-drag to pan · scroll to zoom
+	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset
 	Galaxy	Galaxy
 	Solar System	Solar System
 	Star	Star
@@ -324,3 +331,248 @@
 	Analytic ephemeris, accuracy unverified	Analytic ephemeris, accuracy unverified
 	Additional analytic bodies	Additional analytic bodies
 	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set
+	Step	Step
+	Tolerance	Tolerance
+	Pointing	Pointing
+	Access changed. Recompute.	Access changed. Recompute.
+	Go to midpoint	Go to midpoint
+	Use computed windows	Use computed windows
+	Apply sampling	Apply sampling
+	A coarse step can miss short windows. Tolerance only refines detected boundaries.	A coarse step can miss short windows. Tolerance only refines detected boundaries.
+	OEM imported	OEM imported
+	OEM import failed	OEM import failed
+	Segments without interpolation support exact samples only.	Segments without interpolation support exact samples only.
+	State evaluations	State evaluations
+	Cancel analysis	Cancel analysis
+	Cancellation requested	Cancellation requested
+	Analysis cancelled	Analysis cancelled
+	Inputs changed. Run again.	Inputs changed. Run again.
+	Waiting for kernels	Waiting for kernels
+	Timeline	Timeline
+	End	End
+	Go to start	Go to start
+	Go to end	Go to end
+	No access intervals	No access intervals
+	Boundary cause unavailable	Boundary cause unavailable
+	Window bounds	Window bounds
+	Filter intervals	Filter intervals
+	Apply interval filter	Apply interval filter
+	Clear interval filter	Clear interval filter
+	First N intervals	First N intervals
+	Last N intervals	Last N intervals
+	Keep gaps ≥ threshold	Keep gaps ≥ threshold
+	Keep gaps ≤ threshold	Keep gaps ≤ threshold
+	Group across other gaps. Leave blank to disable grouping.	Group across other gaps. Leave blank to disable grouping.
+	Invalid gap in seconds	Invalid gap in seconds
+	Interval groups	Interval groups
+	Selected duration	Selected duration
+	Gaps within groups	Gaps within groups
+	Go to first member	Go to first member
+	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.
+	Enter a count from 1 to 20001	Enter a count from 1 to 20001
+	Minimum duration	Minimum duration
+	Maximum duration	Maximum duration
+	Inclusive limits in TAI seconds	Inclusive limits in TAI seconds
+	Invalid duration range	Invalid duration range
+	No duration match	No duration match
+	CSV includes all intervals	CSV includes all intervals
+	Window sources	Window sources
+	Within window	Within window
+	Track count	Track count
+	Detected windows only. Combined timing accuracy is unverified.	Detected windows only. Combined timing accuracy is unverified.
+	Search radius	Search radius
+	Estimate	Estimate
+	Bracket width	Bracket width
+	Crossing	Crossing
+	Clipped	Clipped
+	Fixed limit	Fixed limit
+	TAI offsets from scenario epoch · ns	TAI offsets from scenario epoch · ns
+	Both limits are fixed. Actual crossing times are unknown.	Both limits are fixed. Actual crossing times are unknown.
+	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.
+	Start of analysis	Start of analysis
+	End of analysis	End of analysis
+	Rejected at boundary	Rejected at boundary
+	Source elevation mask	Source elevation mask
+	Destination elevation mask	Destination elevation mask
+	Source field of view	Source field of view
+	Destination field of view	Destination field of view
+	Degenerate geometry	Degenerate geometry
+	Time outside scenario	Time outside scenario
+	Drag to change time	Drag to change time
+	No time span	No time span
+	Computing access	Computing access
+	Pin track	Pin track
+	Unpin track	Unpin track
+	Move track up	Move track up
+	Move track down	Move track down
+	Toggle track	Toggle track
+	Solo track	Solo track
+	End solo	End solo
+	Show all tracks	Show all tracks
+	Hidden by solo	Hidden by solo
+	Track height	Track height
+	Fit timeline	Fit timeline
+	Pinned track	Pinned track
+	Current result	Current result
+	Pan timeline	Pan timeline
+	All stations	All stations
+	Track limit reached	Track limit reached
+	Select a satellite and add stations	Select a satellite and add stations
+	Compute and pin each station for the selected satellite	Compute and pin each station for the selected satellite
+	Views	Views
+	Saved views	Saved views
+	View name	View name
+	Save view	Save view
+	Update view	Update view
+	Delete view	Delete view
+	Recompute view	Recompute view
+	View recomputed	View recomputed
+	Pin a track to save a view	Pin a track to save a view
+	Save the project to keep changes	Save the project to keep changes
+	Select source	Select source
+	Select destination	Select destination
+	Next track	Next track
+	Previous page	Previous page
+	Next page	Next page
+	Previous track	Previous track
+	No matching track	No matching track
+	Choose a track	Choose a track
+	Selected object	Selected object
+	Focus interval	Focus interval
+	Play backward	Play backward
+	Pause playback	Pause playback
+	Play forward	Play forward
+	Step backward	Step backward
+	Step forward	Step forward
+	Previous boundary	Previous boundary
+	Next boundary	Next boundary
+	Previous visible source boundary	Previous visible source boundary
+	Next visible source boundary	Next visible source boundary
+	Playback step	Playback step
+	Playback speed	Playback speed
+	Track boundaries	Track boundaries
+	Visible sources	Visible sources
+	No reachable time in this direction	No reachable time in this direction
+	Mark in	Mark in
+	Mark out	Mark out
+	Mark interval	Mark interval
+	Go to in	Go to in
+	Go to out	Go to out
+	Zoom to range	Zoom to range
+	Loop range	Loop range
+	Clear marks	Clear marks
+	Shift-drag the ruler to mark a range	Shift-drag the ruler to mark a range
+	Playback range	Playback range
+	Choose an interval or check the mark order	Choose an interval or check the mark order
+	Recompute selected track	Recompute selected track
+	Auto	Auto
+	Position	Position
+	Velocity	Velocity
+	LLA position	LLA position
+	LLA rates	LLA rates
+	Velocity heading	Velocity heading
+	Speed magnitudes	Speed magnitudes
+	Geocentric subpoint	Geocentric subpoint
+	Geocentric · unverified	Geocentric · unverified
+	Sample interval	Sample interval
+	Geometric AER · unverified	Geometric AER · unverified
+	AER rates	AER rates
+	AER summary	AER summary
+	Per pass: extrema and time averages	Per pass: extrema and time averages
+	Time mean	Time mean
+	Max integration step	Max integration step
+	Range rate is positive when receding. Angular rates are unavailable at the vertical.	Range rate is positive when receding. Angular rates are unavailable at the vertical.
+	Combine tracks	Combine tracks
+	Compare two tracks	Compare two tracks
+	Fixed time offset	Fixed time offset
+	Next schedule source	Next schedule source
+	Apply time offset	Apply time offset
+	Previous schedule row	Previous schedule row
+	Next schedule row	Next schedule row
+	Original start	Original start
+	Original end	Original end
+	Scheduled start	Scheduled start
+	Source	Source
+	Schedule	Schedule
+	Inside period	Inside period
+	Start clipped	Start clipped
+	End clipped	End clipped
+	Before period	Before period
+	After period	After period
+	Schedule only, no access test	Schedule only, no access test
+	Signed time offset in nanoseconds	Signed time offset in nanoseconds
+	Invalid offset, previous schedule retained	Invalid offset, previous schedule retained
+	No source windows	No source windows
+	Next source A	Next source A
+	Next source B	Next source B
+	Swap sources	Swap sources
+	Only A	Only A
+	Only B	Only B
+	Exclusive to either track	Exclusive to either track
+	Select two distinct tracks	Select two distinct tracks
+	All intervals	All intervals
+	CSV contains the combined tracks, without A/B differences	CSV contains the combined tracks, without A/B differences
+	Any track	Any track
+	All tracks	All tracks
+	Access gaps	Access gaps
+	Concurrent	Concurrent
+	Decrease minimum objects	Decrease minimum objects
+	Increase minimum objects	Increase minimum objects
+	Distinct objects	Distinct objects
+	Copy concurrent CSV	Copy concurrent CSV
+	Pin tracks with one common endpoint	Pin tracks with one common endpoint
+	Copy CSV	Copy CSV
+	Copy combined CSV	Copy combined CSV
+	Longest	Longest
+	Shortest	Shortest
+	Focus scene	Focus scene
+	Restore workspace	Restore workspace
+	Timeline height	Timeline height
+	Longest gap	Longest gap
+	Shortest gap	Shortest gap
+	Interval span	Interval span
+	Interior gaps	Interior gaps
+	Complete list	Complete list
+	Includes hidden pins	Includes hidden pins
+	Pin computed tracks first	Pin computed tracks first
+	No matching intervals	No matching intervals
+
+	EOP · Not used	EOP · Not used
+	I · Bulletin A	I · Bulletin A
+	P · Predicted	P · Predicted
+	P · Blocked	P · Blocked
+	EOP · No coverage	EOP · No coverage
+	EOP · Rebind file	EOP · Rebind file
+	EOP · Zoom in	EOP · Zoom in
+
+	Allow predicted EOP	Allow predicted EOP
+	Earth rotation	Earth rotation
+	CIO requires --iers-cio-dir at startup	CIO requires --iers-cio-dir at startup
+	Replace EOP file or policy	Replace EOP file or policy
+
+	Cone	Cone
+	Rectangular	Rectangular
+	Half width	Half width
+	Half height	Half height
+	Fixed boresight	Fixed boresight
+	Tracking	Tracking
+	Nadir · ECI	Nadir · ECI
+	Nadir · ECF	Nadir · ECF
+	Geocentric nadir	Geocentric nadir
+	Height along transverse ICRF velocity	Height along transverse ICRF velocity
+	Height along transverse ECEF velocity	Height along transverse ECEF velocity
+
+	Range rate	Range rate
+	Lower bound	Lower bound
+	Upper bound	Upper bound
+	Lower bound exceeds upper bound	Lower bound exceeds upper bound
+	Negative when approaching, positive when receding	Negative when approaching, positive when receding
+
+	Analysis period	Analysis period
+	Use duration instead of end time	Use duration instead of end time
+	Changing the period requires recomputing tracks.	Changing the period requires recomputing tracks.
+	Use marks for analysis	Use marks for analysis
+	Scenario changed. Reopen the editor.	Scenario changed. Reopen the editor.
+	Analysis period unavailable in UTC	Analysis period unavailable in UTC
+
+	Check UTC dates and end after start.	Check UTC dates and end after start.

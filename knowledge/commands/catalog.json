@@ -65,7 +65,7 @@
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "Change scenario properties: name, epoch, duration, central body and display units; at least\none must be given.",
+      "description": "Change scenario properties. Pair start and stop in one representation or use\nstart with duration. Explicit periods must be strictly increasing.",
       "properties": {
         "body": {
           "deprecated": true,
@@ -82,7 +82,7 @@
           "type": "object"
         },
         "duration": {
-          "description": "Scenario duration, minutes (finite, at least 0).",
+          "description": "Scenario duration, TAI minutes. Positive with a start, otherwise nonnegative from the current start.",
           "format": "double",
           "type": "number"
         },
@@ -110,6 +110,66 @@
         },
         "name": {
           "description": "Scenario name.",
+          "type": "string"
+        },
+        "startMinutes": {
+          "description": "Signed TAI minutes from the resulting epoch. Use stopMinutes or duration.",
+          "format": "double",
+          "type": "number"
+        },
+        "startTai": {
+          "additionalProperties": false,
+          "description": "Exact TAI start. Use stopTai or duration.",
+          "properties": {
+            "nanoseconds": {
+              "format": "uint32",
+              "maximum": 999999999,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seconds": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "seconds",
+            "nanoseconds"
+          ],
+          "type": "object"
+        },
+        "startUtc": {
+          "description": "UTC start as YYYY-MM-DDTHH:MM:SS[.fffffffff]Z. Use stopUtc or duration.",
+          "type": "string"
+        },
+        "stopMinutes": {
+          "description": "Signed TAI minutes from the same epoch, paired with startMinutes.",
+          "format": "double",
+          "type": "number"
+        },
+        "stopTai": {
+          "additionalProperties": false,
+          "description": "Exact TAI end paired with startTai.",
+          "properties": {
+            "nanoseconds": {
+              "format": "uint32",
+              "maximum": 999999999,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seconds": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "seconds",
+            "nanoseconds"
+          ],
+          "type": "object"
+        },
+        "stopUtc": {
+          "description": "UTC end with Z, paired with startUtc. Up to nine fractional digits.",
           "type": "string"
         },
         "timeFormat": {
@@ -242,6 +302,32 @@
       "additionalProperties": false,
       "description": "Import a CCSDS OEM ephemeris file as a satellite.",
       "properties": {
+        "missingInterpolation": {
+          "additionalProperties": false,
+          "description": "Only for segments lacking both interpolation fields. Omit for exact samples only.",
+          "properties": {
+            "degree": {
+              "description": "LINEAR 1, LAGRANGE 1..63 or HERMITE odd 3..63.",
+              "format": "uint32",
+              "maximum": 63,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "method": {
+              "enum": [
+                "LINEAR",
+                "LAGRANGE",
+                "HERMITE"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "degree"
+          ],
+          "type": "object"
+        },
         "name": {
           "description": "Satellite name; default the OEM OBJECT_NAME, made unique.",
           "type": "string"
@@ -338,7 +424,7 @@
           "type": "number"
         },
         "drag": {
-          "description": "HPOP atmospheric drag; default false.",
+          "description": "Legacy exponential drag with corotating air and zero EOP, off by default.\nSpaceEnv requires a separate, authorized host call.",
           "type": "boolean"
         },
         "dragCd": {
@@ -636,7 +722,7 @@
           "type": "number"
         },
         "boresight": {
-          "description": "Boresight: fixed (azDeg, elDeg) or tracking (target); when given, fovType is required too.",
+          "description": "Use fixed (azDeg, elDeg), tracking (target), nadirEci or nadirEcf with fovType. Geocentric nadir requires an Earth satellite. Height follows transverse ICRF or ECEF velocity respectively.",
           "type": "string"
         },
         "el": {
@@ -692,11 +778,11 @@
           "type": "string"
         },
         "parent": {
-          "description": "Name of the object carrying the sensor.",
+          "description": "Satellite or facility carrying the sensor.",
           "type": "string"
         },
         "target": {
-          "description": "Tracked object name (boresight tracking).",
+          "description": "For tracking, name a satellite, facility or target distinct from the parent.",
           "type": "string"
         }
       },
@@ -714,15 +800,10 @@
     "readOnly": false,
     "effect": "mutating",
     "appliesTo": [
-      "Scenario",
       "Satellite",
       "Facility",
       "Target",
-      "AreaTarget",
-      "Sensor",
-      "Access",
-      "Planet",
-      "Star"
+      "Sensor"
     ],
     "requiredParams": [
       "name",
@@ -755,15 +836,10 @@
     "readOnly": false,
     "effect": "destructive",
     "appliesTo": [
-      "Scenario",
       "Satellite",
       "Facility",
       "Target",
-      "AreaTarget",
-      "Sensor",
-      "Access",
-      "Planet",
-      "Star"
+      "Sensor"
     ],
     "requiredParams": [
       "name"
@@ -790,15 +866,10 @@
     "readOnly": false,
     "effect": "destructive",
     "appliesTo": [
-      "Scenario",
       "Satellite",
       "Facility",
       "Target",
-      "AreaTarget",
-      "Sensor",
-      "Access",
-      "Planet",
-      "Star"
+      "Sensor"
     ],
     "requiredParams": [
       "name"
@@ -825,26 +896,48 @@
     "readOnly": true,
     "effect": "read_only",
     "appliesTo": [
-      "Satellite"
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
     ],
     "requiredParams": [
       "name"
     ],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "A satellite's ground track.",
+      "description": "Geocentric Cartesian states or legacy ICRF positions from the reference epoch.",
       "properties": {
+        "frame": {
+          "description": "With sampleSeconds, global axes (icrf by default, j2000, gcrf, ecef, itrf, fixed, tod, mod or teme).",
+          "type": "string"
+        },
+        "fromMinutes": {
+          "description": "With sampleSeconds, signed TAI minutes from the epoch. Supply both bounds or neither for the analysis period.",
+          "format": "double",
+          "type": "number"
+        },
         "minutes": {
           "description": "Track length, minutes, 0 to 10080; default 60.",
           "format": "double",
           "type": "number"
         },
         "name": {
-          "description": "Satellite name.",
+          "description": "Name of a satellite, facility, target or center-mounted sensor. Element and SPK tracks are unavailable.",
           "type": "string"
+        },
+        "sampleSeconds": {
+          "description": "Request geocentric positions (km) and velocities (km/s) every 1 ns to 86400 TAI seconds.\nIncludes the stop. At most 10000 points over 7 days. Omit legacy minutes and step.\nRequires an Earth site, TLE, Earth OEM or a sensor on one of these sources.",
+          "format": "double",
+          "type": "number"
         },
         "step": {
           "description": "Sample step, minutes, above 0 and up to 1440; default 1.",
+          "format": "double",
+          "type": "number"
+        },
+        "toMinutes": {
+          "description": "Inclusive end in signed TAI minutes. Requires fromMinutes and sampleSeconds.",
           "format": "double",
           "type": "number"
         }
@@ -862,7 +955,7 @@
     "readOnly": false,
     "effect": "mutating",
     "appliesTo": [
-      "Scenario"
+      "Satellite"
     ],
     "requiredParams": [
       "name"
@@ -1037,6 +1130,90 @@
     }
   },
   {
+    "id": "eop.load",
+    "label": "Bind Bulletin A Daily Earth Orientation",
+    "namespace": "eop",
+    "readOnly": false,
+    "effect": "mutating",
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": [
+      "path",
+      "sha256"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Load a local finals2000A daily file. Reopening a project requires the same digest and policy.",
+      "properties": {
+        "allowPredicted": {
+          "description": "Allow predicted UT1 and polar motion. Defaults to the saved policy, otherwise false.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Local file. Persist the SHA-256, prediction policy and rotation model only.",
+          "type": "string"
+        },
+        "replace": {
+          "description": "Explicitly change a saved digest, prediction policy or rotation model.",
+          "type": "boolean"
+        },
+        "rotationModel": {
+          "description": "Use the saved model by default. Selecting CIO requires verified host tables.",
+          "enum": [
+            "p03-meeus4-gast-v1",
+            "iers2010-5.2abd-v1"
+          ],
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Expected SHA-256 of exact file bytes, in hexadecimal.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "eop.at",
+    "label": "Sample Earth Orientation",
+    "namespace": "eop",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Sample at one instant. With neither time argument, sample the current cursor.",
+      "properties": {
+        "epoch": {
+          "description": "UTC RFC 3339 or TAI seconds as a string. Exclusive with minutes.",
+          "type": "string"
+        },
+        "minutes": {
+          "description": "TAI minutes from the scenario epoch. Exclusive with epoch.",
+          "format": "double",
+          "type": "number"
+        },
+        "rotation": {
+          "description": "Include the mission Earth attitude or compare with host-provided IERS 2010 series at the same epoch.",
+          "enum": [
+            "mission",
+            "compare"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "id": "eop.set",
     "label": "Set Earth Orientation",
     "namespace": "eop",
@@ -1048,7 +1225,7 @@
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "Set Earth orientation parameters; each value defaults to the current one.",
+      "description": "Set constant Earth orientation. Replacing a daily file requires all three values.",
       "properties": {
         "ut1": {
           "deprecated": true,
@@ -1094,7 +1271,10 @@
     "readOnly": true,
     "effect": "read_only",
     "appliesTo": [
-      "Scenario"
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
     ],
     "requiredParams": [
       "name"
@@ -1139,7 +1319,10 @@
     "readOnly": true,
     "effect": "read_only",
     "appliesTo": [
-      "Scenario"
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
     ],
     "requiredParams": [
       "name"
@@ -1166,7 +1349,10 @@
     "readOnly": false,
     "effect": "mutating",
     "appliesTo": [
-      "Scenario"
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
     ],
     "requiredParams": [
       "name"
@@ -1191,13 +1377,45 @@
     }
   },
   {
+    "id": "sensor.pointing",
+    "label": "Sensor Pointing Axes",
+    "namespace": "sensor",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Sensor"
+    ],
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "One object at a scenario time.",
+      "properties": {
+        "minutes": {
+          "description": "Minutes after the scenario epoch; default the current scenario time.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Object name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "id": "sensor.set",
     "label": "Set Sensor FOV",
     "namespace": "sensor",
     "readOnly": false,
     "effect": "mutating",
     "appliesTo": [
-      "Scenario"
+      "Sensor"
     ],
     "requiredParams": [
       "name"
@@ -1218,7 +1436,7 @@
           "type": "number"
         },
         "boresight": {
-          "description": "Boresight: fixed or tracking; keeps the current one when absent.",
+          "description": "Use fixed, tracking, nadirEci or nadirEcf. Omit to keep the current mode. Both nadir profiles require an Earth satellite and accept no target or angles.",
           "type": "string"
         },
         "el": {
@@ -1274,7 +1492,7 @@
           "type": "string"
         },
         "target": {
-          "description": "Tracked object name (boresight tracking).",
+          "description": "For tracking, name a satellite, facility or target distinct from the parent.",
           "type": "string"
         }
       },
@@ -1291,7 +1509,7 @@
     "readOnly": false,
     "effect": "mutating",
     "appliesTo": [
-      "Scenario"
+      "Facility"
     ],
     "requiredParams": [
       "name"
@@ -1372,7 +1590,7 @@
     "readOnly": false,
     "effect": "mutating",
     "appliesTo": [
-      "Scenario"
+      "Target"
     ],
     "requiredParams": [
       "name"
@@ -1453,17 +1671,24 @@
     "readOnly": true,
     "effect": "read_only",
     "appliesTo": [
-      "Scenario"
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
     ],
     "requiredParams": [
       "name"
     ],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "One object at a scenario time.",
+      "description": "Position or Earth-fixed WGS84 motion. Inspect epochTai, longitudeDefined and stateContext.geodetic. A basic polar longitude is stored or conventional.",
       "properties": {
+        "kinematics": {
+          "description": "True adds Earth-only ITRF rates and velocity heading in deg, deg/s, km and km/s. Required for sensors, using their host position. Undefined angles are null.",
+          "type": "boolean"
+        },
         "minutes": {
-          "description": "Minutes after the scenario epoch; default the current scenario time.",
+          "description": "Signed TAI minutes from the epoch. Defaults to current time.",
           "format": "double",
           "type": "number"
         },
@@ -1519,7 +1744,7 @@
           "type": "number"
         },
         "drag": {
-          "description": "HPOP atmospheric drag; default false.",
+          "description": "Legacy exponential drag with corotating air and zero EOP, off by default.\nSpaceEnv requires a separate, authorized host call.",
           "type": "boolean"
         },
         "dragCd": {
@@ -1595,6 +1820,342 @@
     }
   },
   {
+    "id": "timeline.set",
+    "label": "Save Timeline View",
+    "namespace": "timeline",
+    "readOnly": false,
+    "effect": "mutating",
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": [
+      "view"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Create or replace one project timeline, with no cached results.",
+      "properties": {
+        "view": {
+          "additionalProperties": false,
+          "description": "Named view with one to eight ordered access tracks, display state and relative viewport.",
+          "properties": {
+            "compact": {
+              "type": "boolean"
+            },
+            "left": {
+              "description": "Left edge as a fraction of the full scenario duration.",
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "type": "string"
+            },
+            "selected": {
+              "description": "Zero-based row, including hidden rows.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tracks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "filters": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "coneHalfAngleDeg": {
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "los": {
+                        "type": "boolean"
+                      },
+                      "maxRangeRateKmS": {
+                        "description": "Inclusive signed upper bound in km/s. Negative is approaching.",
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "minElevationDeg": {
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "minRangeRateKmS": {
+                        "description": "Inclusive signed lower bound in km/s. Positive is receding.",
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "rangeKm": {
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": [
+                          "array",
+                          "null"
+                        ]
+                      },
+                      "rectHalfAnglesDeg": {
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": [
+                          "array",
+                          "null"
+                        ]
+                      },
+                      "tracking": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "fromId": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "swatch": {
+                    "format": "uint",
+                    "maximum": 7,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "toId": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "fromId",
+                  "toId",
+                  "filters",
+                  "visible",
+                  "swatch"
+                ],
+                "type": "object"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            "zoomPower": {
+              "format": "uint8",
+              "maximum": 12,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "tracks",
+            "compact",
+            "left",
+            "zoomPower",
+            "selected"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "timeline.list",
+    "label": "List Timeline Views",
+    "namespace": "timeline",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": [],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "The command takes no parameters.",
+      "type": "object"
+    }
+  },
+  {
+    "id": "timeline.remove",
+    "label": "Remove Timeline View",
+    "namespace": "timeline",
+    "readOnly": false,
+    "effect": "destructive",
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Select an existing view by its exact name.",
+      "properties": {
+        "name": {
+          "description": "Exact name of the project timeline view.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "id": "timeline.compute",
+    "label": "Recompute Timeline View",
+    "namespace": "timeline",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Scenario"
+    ],
+    "requiredParams": [
+      "name"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Recompute the view and distinct simultaneous objects when requested. Use intervalReport.sources[].totalNs and intervalReport.timing for exact TAI totals and the formula reference.",
+      "properties": {
+        "anchorId": {
+          "description": "Common fromId or common toId on all tracks. Requires minimumObjects.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "expectedSourceSetSha256": {
+          "description": "Pin intervalReport.sourceSetSha256 from a prior complete solve. A stale source set invalidates comparison and scheduling.",
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "firstIntervals": {
+          "description": "Keep the first N matches on each lane after duration filtering. Exclusive with lastIntervals. See intervalReport.ordinalSelection for original one-based numbers.",
+          "format": "uint32",
+          "maximum": 20001,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "includeGapExtrema": {
+          "description": "Return intervalReport.gapExtrema for positive internal gaps between adjacent rows of each complete list. Requires includeTransitions true. Defaults to false.",
+          "type": "boolean"
+        },
+        "includeIntervalExtrema": {
+          "description": "Return intervalReport.intervalExtrema with span, internal gaps and first shortest and longest rows for complete lists. Requires includeTransitions true. Defaults to false.",
+          "type": "boolean"
+        },
+        "includeTransitions": {
+          "description": "Return intervalReport.transitions with directed sources, simultaneous changes and exact TAI offsets. Defaults to false.",
+          "type": "boolean"
+        },
+        "keepGapsAtLeastNs": {
+          "description": "Preserve gaps at least this long and join shorter ones after duration and count selection. Canonical unsigned decimal TAI ns. Exclusive with keepGapsAtMostNs. See intervalReport.gapGrouping.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^(0|[1-9][0-9]{0,38})$",
+          "type": "string"
+        },
+        "keepGapsAtMostNs": {
+          "description": "Preserve gaps at most this long and join longer ones. Canonical unsigned decimal TAI ns. Exclusive with keepGapsAtLeastNs. Equality and missing original rows always separate groups. Bridged time never changes coverage.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^(0|[1-9][0-9]{0,38})$",
+          "type": "string"
+        },
+        "lastIntervals": {
+          "description": "Keep the last N matches in chronological order on each lane after duration filtering. Exclusive with firstIntervals. Full coverage remains unchanged.",
+          "format": "uint32",
+          "maximum": 20001,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "leftSource": {
+          "description": "One-based left operand in intervalReport.sources. Requires rightSource, expectedSourceSetSha256 and includeTransitions true. Returns intervalReport.difference over complete source windows.",
+          "format": "uint32",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "maximumDurationNs": {
+          "description": "Inclusive maximum elapsed TAI ns as a canonical unsigned decimal string. May be used alone or with minimumDurationNs.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^(0|[1-9][0-9]{0,38})$",
+          "type": "string"
+        },
+        "minimumDurationNs": {
+          "description": "Inclusive minimum elapsed TAI ns as a canonical unsigned decimal string. Returns intervalReport.durationSelection with original one-based row numbers. Full lanes remain unchanged.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^(0|[1-9][0-9]{0,38})$",
+          "type": "string"
+        },
+        "minimumObjects": {
+          "description": "Require at least this many distinct opposite endpoints, including hidden pins. Requires anchorId.",
+          "format": "uint32",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Exact name of the project timeline view.",
+          "type": "string"
+        },
+        "offsetSource": {
+          "description": "One-based complete source in intervalReport.sources. Requires timeOffsetNs, expectedSourceSetSha256 and includeTransitions true. Returns intervalReport.fixedTimeOffset for scheduling only.",
+          "format": "uint32",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rightSource": {
+          "description": "Different one-based right operand from the same canonical source list. The response includes left minus right, right minus left and XOR.",
+          "format": "uint32",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "timeOffsetNs": {
+          "description": "Fixed offset in canonical signed i128 decimal TAI nanoseconds. Positive is later. Clip to the original domain and retain every original row, including exclusions.",
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^(0|-?[1-9][0-9]{0,38})$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "id": "access.settings",
     "label": "Access Settings",
     "namespace": "access",
@@ -1641,7 +2202,11 @@
     "readOnly": true,
     "effect": "read_only",
     "appliesTo": [
-      "Access"
+      "Access",
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
     ],
     "requiredParams": [
       "from",
@@ -1649,15 +2214,23 @@
     ],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "Compute access windows between two objects.",
+      "description": "Compute access windows between two objects. Inspect stateContext.access.geometry and timing for evaluated formulas. Event radii in TAI ns apply only to detected crossings within their brackets. Search completeness is unverified.",
       "properties": {
         "constraints": {
-          "description": "Constraints: \"los\" or \"tracking\", or objects with type minElevation, range, los, cone, rect\nor tracking and their limits.",
+          "description": "Both endpoints enforce site masks and sensor fields of view. Additional constraints accept\n\"los\", \"tracking\" or objects of type minElevation, range, rangeRate, los, cone, rect or tracking.\nrangeRate accepts minKmS and/or maxKmS, inclusive. Positive km/s means receding.\nElevation and pointing limits apply at the source. At most 64 additional constraints.",
           "items": true,
           "type": "array"
         },
         "from": {
           "description": "Source object name.",
+          "type": "string"
+        },
+        "searchMode": {
+          "description": "Event search: adaptive (default) or fixed grid. Both refine observed transitions to toleranceSeconds.",
+          "enum": [
+            "adaptive",
+            "fixed"
+          ],
           "type": "string"
         },
         "start": {
@@ -1667,7 +2240,7 @@
           "type": "number"
         },
         "startMinutes": {
-          "description": "Interval start, minutes after the scenario epoch; default 0.",
+          "description": "Interval start in signed minutes from the scenario epoch. Defaults to scenario start.",
           "format": "double",
           "type": "number"
         },
@@ -1717,6 +2290,104 @@
     }
   },
   {
+    "id": "report.preview",
+    "label": "Preview Report",
+    "namespace": "report",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Access",
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
+    ],
+    "requiredParams": [
+      "kind"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Orbit, Earth-fixed LLA, access, AER or object report in text or CSV.",
+      "properties": {
+        "constraints": {
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).",
+          "items": true,
+          "type": "array"
+        },
+        "expectedContextSha256": {
+          "description": "Require the LLA context SHA-256 or the recomputed access context SHA-256 for access or AER. For access, supplied windows must also match every recomputed endpoint.",
+          "type": "string"
+        },
+        "format": {
+          "description": "Output format: txt (default) or csv.",
+          "type": "string"
+        },
+        "from": {
+          "description": "Access source object (recomputed access or aer).",
+          "type": "string"
+        },
+        "fromMinutes": {
+          "description": "Report start in signed minutes from the scenario epoch. Defaults to scenario start.",
+          "format": "double",
+          "type": "number"
+        },
+        "kind": {
+          "description": "Report kind: orbit, lla (WGS84 rates and velocity heading), access, aer or object.",
+          "type": "string"
+        },
+        "sampleSeconds": {
+          "description": "Orbit, LLA or AER sample interval in seconds (at least 1 ns). Orbit defaults to ten equal intervals. LLA and AER default to 60 s. Include the exact end.",
+          "format": "double",
+          "type": "number"
+        },
+        "searchMode": {
+          "description": "Recomputed access only (access without windows, checked windows or aer): adaptive (default) or fixed grid.",
+          "enum": [
+            "adaptive",
+            "fixed"
+          ],
+          "type": "string"
+        },
+        "series": {
+          "description": "AER only. geometry (default), rates (deg/s, deg/s, km/s, positive receding), or summary\n(per-window extrema with TAI minutes and time means, deg and km). For summary, sampleSeconds caps the integration panel width.",
+          "type": "string"
+        },
+        "stepSeconds": {
+          "description": "Access search step, seconds. Independent of AER report cadence.",
+          "format": "double",
+          "type": "number"
+        },
+        "target": {
+          "description": "Object the report is about.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Access target object (recomputed access or aer).",
+          "type": "string"
+        },
+        "toMinutes": {
+          "description": "Report stop, minutes after the scenario epoch; default the scenario stop.",
+          "format": "double",
+          "type": "number"
+        },
+        "toleranceSeconds": {
+          "description": "Access event time tolerance, seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "windows": {
+          "description": "Ordered access windows ({startMinutes, endMinutes}) within the requested TAI minute range. Without expectedContextSha256 omit solve inputs.\nUp to 10000 positive, ordered, non-overlapping windows. An empty array yields a zero-row report.",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "id": "report.generate",
     "label": "Generate Report",
     "namespace": "report",
@@ -1734,36 +2405,57 @@
     ],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "Generate an orbit, access or object report as text or CSV, optionally written to a file.",
+      "description": "Orbit, Earth-fixed LLA, access, AER or object report in text or CSV.",
       "properties": {
         "constraints": {
-          "description": "Access constraints, as for access.compute.",
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).",
           "items": true,
           "type": "array"
+        },
+        "expectedContextSha256": {
+          "description": "Require the LLA context SHA-256 or the recomputed access context SHA-256 for access or AER. For access, supplied windows must also match every recomputed endpoint.",
+          "type": "string"
         },
         "format": {
           "description": "Output format: txt (default) or csv.",
           "type": "string"
         },
         "from": {
-          "description": "Access source object (kind access without windows).",
+          "description": "Access source object (recomputed access or aer).",
           "type": "string"
         },
         "fromMinutes": {
-          "description": "Report start, minutes after the scenario epoch; default 0.",
+          "description": "Report start in signed minutes from the scenario epoch. Defaults to scenario start.",
           "format": "double",
           "type": "number"
         },
         "kind": {
-          "description": "Report kind: orbit, access or object.",
+          "description": "Report kind: orbit, lla (WGS84 rates and velocity heading), access, aer or object.",
           "type": "string"
         },
         "path": {
-          "description": "File to write; when given, the report is written there.",
+          "description": "Export destination.",
+          "type": "string"
+        },
+        "sampleSeconds": {
+          "description": "Orbit, LLA or AER sample interval in seconds (at least 1 ns). Orbit defaults to ten equal intervals. LLA and AER default to 60 s. Include the exact end.",
+          "format": "double",
+          "type": "number"
+        },
+        "searchMode": {
+          "description": "Recomputed access only (access without windows, checked windows or aer): adaptive (default) or fixed grid.",
+          "enum": [
+            "adaptive",
+            "fixed"
+          ],
+          "type": "string"
+        },
+        "series": {
+          "description": "AER only. geometry (default), rates (deg/s, deg/s, km/s, positive receding), or summary\n(per-window extrema with TAI minutes and time means, deg and km). For summary, sampleSeconds caps the integration panel width.",
           "type": "string"
         },
         "stepSeconds": {
-          "description": "Access sampling step, seconds.",
+          "description": "Access search step, seconds. Independent of AER report cadence.",
           "format": "double",
           "type": "number"
         },
@@ -1772,7 +2464,7 @@
           "type": "string"
         },
         "to": {
-          "description": "Access target object (kind access without windows).",
+          "description": "Access target object (recomputed access or aer).",
           "type": "string"
         },
         "toMinutes": {
@@ -1786,7 +2478,7 @@
           "type": "number"
         },
         "windows": {
-          "description": "Precomputed access windows ({startMinutes, endMinutes}); when given, access is not recomputed.",
+          "description": "Ordered access windows ({startMinutes, endMinutes}) within the requested TAI minute range. Without expectedContextSha256 omit solve inputs.\nUp to 10000 positive, ordered, non-overlapping windows. An empty array yields a zero-row report.",
           "items": true,
           "type": "array"
         }
@@ -1817,23 +2509,27 @@
     ],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "Write an orbit, access or object report as an SVG or PNG chart file.",
+      "description": "Write an orbit, access or aer report as an SVG or PNG chart file.",
       "properties": {
         "constraints": {
-          "description": "Access constraints, as for access.compute.",
+          "description": "Access constraints as for access.compute, including rangeRate with minKmS and/or maxKmS (positive for recession).",
           "items": true,
           "type": "array"
+        },
+        "expectedContextSha256": {
+          "description": "Recompute access or AER and require this access context SHA-256. For access, supplied windows must also match every recomputed endpoint.",
+          "type": "string"
         },
         "format": {
           "description": "Chart format: svg or png.",
           "type": "string"
         },
         "from": {
-          "description": "Access source object (kind access without windows).",
+          "description": "Access source object (recomputed access or aer).",
           "type": "string"
         },
         "fromMinutes": {
-          "description": "Chart start, minutes after the scenario epoch; default 0.",
+          "description": "Chart start in signed minutes from the scenario epoch. Defaults to scenario start.",
           "format": "double",
           "type": "number"
         },
@@ -1844,15 +2540,32 @@
           "type": "integer"
         },
         "kind": {
-          "description": "Report kind: orbit, access or object.",
+          "description": "Report kind: orbit, access or aer.",
           "type": "string"
         },
         "path": {
           "description": "Chart file to write.",
           "type": "string"
         },
+        "sampleSeconds": {
+          "description": "Orbit or AER sample interval in seconds (at least 1 ns). Orbit defaults to ten equal intervals. AER defaults to 60 s. Include the exact end.",
+          "format": "double",
+          "type": "number"
+        },
+        "searchMode": {
+          "description": "Recomputed access only (access without windows, checked windows or aer): adaptive (default) or fixed grid.",
+          "enum": [
+            "adaptive",
+            "fixed"
+          ],
+          "type": "string"
+        },
+        "series": {
+          "description": "Orbit charts use position (default) or velocity in ICRF. AER charts use geometry (default) or rates in deg/s and km/s.",
+          "type": "string"
+        },
         "stepSeconds": {
-          "description": "Access sampling step, seconds.",
+          "description": "Access search step, seconds. Independent of AER report cadence.",
           "format": "double",
           "type": "number"
         },
@@ -1861,7 +2574,7 @@
           "type": "string"
         },
         "to": {
-          "description": "Access target object (kind access without windows).",
+          "description": "Access target object (recomputed access or aer).",
           "type": "string"
         },
         "toMinutes": {
@@ -1881,7 +2594,7 @@
           "type": "integer"
         },
         "windows": {
-          "description": "Precomputed access windows ({startMinutes, endMinutes}); when given, access is not recomputed.",
+          "description": "Ordered access windows ({startMinutes, endMinutes}) within the requested TAI minute range. Without expectedContextSha256 omit solve inputs.\nCharts require 1 to 10000 positive, ordered, non-overlapping windows.",
           "items": true,
           "type": "array"
         }
@@ -1900,9 +2613,7 @@
     "namespace": "kernel",
     "readOnly": false,
     "effect": "mutating",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "path"
     ],
@@ -1911,7 +2622,7 @@
       "description": "Load a SPICE kernel read-only, optionally verified by SHA-256.",
       "properties": {
         "expectedKind": {
-          "description": "Expected kernel kind: spk or non-spk.",
+          "description": "Expected kernel kind. Use spk or binary-pck with an independent digest, or non-spk for legacy loading.",
           "type": "string"
         },
         "path": {
@@ -1935,13 +2646,17 @@
     "namespace": "kernel",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "The command takes no parameters.",
+      "description": "Inspect loaded sources. The full inventory includes local file paths.",
+      "properties": {
+        "summary": {
+          "description": "Set true for path-free source identities and the ordered set digest, without segment arrays.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     }
   },
@@ -1951,9 +2666,7 @@
     "namespace": "kernel",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "body"
     ],
@@ -1979,9 +2692,7 @@
     "namespace": "kernel",
     "readOnly": false,
     "effect": "mutating",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "body",
       "dynamicalConvention",
@@ -2025,9 +2736,7 @@
     "namespace": "kernel",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "target",
       "et"
@@ -2045,6 +2754,12 @@
           "description": "Ephemeris time, TDB seconds past J2000.",
           "format": "double",
           "type": "number"
+        },
+        "expectedKernelSetSha256": {
+          "description": "Require this kernel.list summary digest before evaluating. Omit paths from the pinned result.",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
         },
         "target": {
           "description": "NAIF id of the target body.",
@@ -2065,9 +2780,7 @@
     "namespace": "kernel",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
@@ -2088,9 +2801,7 @@
     "namespace": "kernel",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "target"
     ],
@@ -2142,9 +2853,7 @@
     "namespace": "kernel",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "et",
       "frame"
@@ -2154,7 +2863,7 @@
       "description": "A body's or instrument's orientation from the loaded kernels.",
       "properties": {
         "body": {
-          "description": "NAIF id of a body (when no instrument is given).",
+          "description": "PCK frame class ID, not a body center ID. Used when instrument is absent.",
           "format": "int32",
           "type": "integer"
         },
@@ -2162,6 +2871,12 @@
           "description": "Ephemeris time, TDB seconds past J2000.",
           "format": "double",
           "type": "number"
+        },
+        "expectedKernelSetSha256": {
+          "description": "Require this kernel.list summary digest before evaluating. Omit paths from the pinned result.",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
         },
         "frame": {
           "description": "NAIF id of the reference frame.",
@@ -2187,9 +2902,7 @@
     "namespace": "standards",
     "readOnly": false,
     "effect": "mutating",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "path"
     ],
@@ -2200,6 +2913,15 @@
         "path": {
           "description": "Folder to mount.",
           "type": "string"
+        },
+        "redistributableSha256": {
+          "description": "Explicit user redistribution declarations for 1 to 5 indexed SHA-256 identities. Resets on remount.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": "array"
         }
       },
       "required": [
@@ -2214,9 +2936,7 @@
     "namespace": "standards",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
@@ -2230,9 +2950,7 @@
     "namespace": "standards",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "query"
     ],
@@ -2241,13 +2959,14 @@
       "description": "Search the mounted standards library.",
       "properties": {
         "limit": {
-          "description": "Maximum hits, 1 to 100; default 8.",
+          "description": "Maximum hits, 1 to 100. Defaults to 8.",
           "format": "uint32",
-          "minimum": 0,
+          "maximum": 100,
+          "minimum": 1,
           "type": "integer"
         },
         "query": {
-          "description": "Search text.",
+          "description": "Nonempty search text, at most 4096 UTF-8 bytes.",
           "type": "string"
         }
       },
@@ -2263,18 +2982,16 @@
     "namespace": "standards",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
-      "description": "Read one document of the mounted standards library by path or SHA-256 (path wins).",
+      "description": "Read one document of the mounted standards library by path or SHA-256. Both must identify the same content if supplied.",
       "properties": {
         "page": {
-          "description": "Page number to return.",
+          "description": "One-based physical PDF page. Other formats have no pages.",
           "format": "uint32",
-          "minimum": 0,
+          "minimum": 1,
           "type": "integer"
         },
         "path": {
@@ -2282,7 +2999,7 @@
           "type": "string"
         },
         "sha256": {
-          "description": "Document SHA-256, used when path is absent.",
+          "description": "Document SHA-256, also accepted as a pin alongside the path.",
           "type": "string"
         }
       },
@@ -2295,9 +3012,7 @@
     "namespace": "ai",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
@@ -2311,9 +3026,7 @@
     "namespace": "ai",
     "readOnly": false,
     "effect": "external",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "question"
     ],
@@ -2326,8 +3039,17 @@
           "type": "boolean"
         },
         "question": {
-          "description": "The question.",
+          "description": "Nonempty question, at most 4096 UTF-8 bytes.",
           "type": "string"
+        },
+        "standardsSha256": {
+          "description": "Optional one-shot scope of 1 to 5 approved redistributable document digests for HTTP. Defaults to question only.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": "array"
         }
       },
       "required": [
@@ -2342,9 +3064,7 @@
     "namespace": "knowledge",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
@@ -2358,9 +3078,7 @@
     "namespace": "knowledge",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
@@ -2374,9 +3092,7 @@
     "namespace": "knowledge",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "query"
     ],
@@ -2407,9 +3123,7 @@
     "namespace": "knowledge",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [
       "id"
     ],
@@ -2420,6 +3134,10 @@
         "id": {
           "description": "Object type or skill id, for example Satellite.",
           "type": "string"
+        },
+        "includeSchemas": {
+          "description": "Include each method's registered inputSchema. Availability in a particular transport is checked separately.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2434,9 +3152,7 @@
     "namespace": "knowledge",
     "readOnly": true,
     "effect": "read_only",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
@@ -2532,9 +3248,7 @@
     "namespace": "edit",
     "readOnly": false,
     "effect": "mutating",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,
@@ -2548,9 +3262,7 @@
     "namespace": "edit",
     "readOnly": false,
     "effect": "mutating",
-    "appliesTo": [
-      "Scenario"
-    ],
+    "appliesTo": [],
     "requiredParams": [],
     "paramSchema": {
       "additionalProperties": false,

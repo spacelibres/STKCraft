@@ -5,13 +5,86 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod cio;
+pub use cio::{CIO_MODEL, CIO_TABLES, CioOrientation, EQUINOX_MODEL, EarthAttitude, EarthRotation, IersCio, MAX_CIO_TABLE_BYTES};
+mod finals;
+mod sensor;
+pub use finals::{EopSample, EopSpan, Finals2000A, MAX_FINALS_BYTES};
+pub use sensor::{NADIR_AXES_MODEL, SENSOR_AXES_MODEL, SensorAxes};
+pub use stkcraft_mathlib::formulas::frames::{enu_matrix, rotation_quaternion};
+
 use std::fmt;
 use stkcraft_math::{Mat3, Vec3};
+
+/// At 2^52 turns the spacing of binary64 turn counts reaches a full
+/// revolution. This rejection limit is not an accuracy guarantee below it.
+pub const TURN_LIMIT_EXCLUSIVE: f64 = 4_503_599_627_370_496.;
+
+/// Checked active Rz(first) Rx(second) Rz(third), applied right-to-left
+/// to a column vector. Callers set the axes and the direction. Only the
+/// PCK record adapter reduces whole turns of the third angle.
+pub fn active_zxz(angles_rad: [f64; 3]) -> Option<Mat3> {
+    let [first, second, third] = angles_rad;
+    let result = stkcraft_mathlib::formulas::frames::perifocal_to_inertial(first, second, third).map(|m| Mat3 { m });
+    stkcraft_trace::function_result("frames::active_zxz", || {
+        json!({
+            "input":{"formula":"frames.rotation.perifocal","angles_rad":angles_rad,"frame":"caller_supplied","order":"313"},
+            "output":{"matrix":result.map(|r|r.m)},"error":result.is_none()
+        })
+    });
+    result
+}
+
+/// Rotate an ecliptic vector in km about the common equinox into equatorial
+/// axes for the same date. The caller supplies the model's obliquity, in radians.
+pub fn ecliptic_to_equatorial(position_km: Vec3, obliquity_rad: f64) -> Option<Vec3> {
+    let v = Mat3::rot_x(obliquity_rad).mul_vec(position_km);
+    let result = [v.x, v.y, v.z].into_iter().all(f64::is_finite).then_some(v);
+    stkcraft_trace::function_result("frames::ecliptic_to_equatorial", || {
+        json!({
+            "input":{"frame":"ecliptic","position_km":[position_km.x,position_km.y,position_km.z],"obliquity_rad":obliquity_rad},
+            "output":{"frame":"equatorial","position_km":result.map(|p|[p.x,p.y,p.z])},"error":result.is_none()
+        })
+    });
+    result
+}
+
+/// Body-fixed to descriptor base, using the three type-2 PCK angles in
+/// record order. NAIF PCKMAT gives the opposite mapping. Its transpose
+/// has the same active Z-X-Z factorization as frames.rotation.perifocal.
+/// No orbital elements or assumed base (e.g. J2000) are involved.
+pub fn pck_axes_to_base(angles_rad: [f64; 3]) -> Option<stkcraft_math::Quat> {
+    let [phi, delta, psi] = angles_rad;
+    // Match the GeoCalc PCKMAT convention for the third angle only. Retain
+    // original angles and derivatives in the result. A floating remainder
+    // or leaving reduction to sin_cos differs for many-turn records.
+    let turns = (psi / std::f64::consts::TAU).trunc();
+    let spin = psi - std::f64::consts::TAU * turns;
+    // A binary64 quotient this large has lost all fractional turns.
+    let rotation = (turns.abs() < TURN_LIMIT_EXCLUSIVE).then(|| active_zxz([phi, delta, spin])).flatten();
+    let result = rotation.and_then(rotation_quaternion);
+    stkcraft_trace::function_result("frames::pck_axes_to_base", || {
+        json!({
+            "input":{"source":"PCK 3-1-3","angles_rad":angles_rad,"from":"class","to":"base"},
+            "output":{"wxyz":result.map(|q|[q.w,q.x,q.y,q.z])},"error":result.is_none()
+        })
+    });
+    result
+}
 
 /// Rotation from an orbit's perifocal axes into its ICRF-aligned reference axes.
 /// Angles are right ascension of ascending node, inclination and argument of periapsis, in radians.
 pub fn perifocal_to_icrf(node: f64, inclination: f64, periapsis: f64) -> Mat3 {
-    Mat3::rot_z(node).mul_mat(Mat3::rot_x(inclination)).mul_mat(Mat3::rot_z(periapsis))
+    let rotation = active_zxz([node, inclination, periapsis]).map(|r| r.m);
+    stkcraft_trace::function_result("frames::perifocal_to_icrf", || {
+        json!({
+            "input":{"formula":"frames.rotation.perifocal","frame":"PQW","node_rad":node,"inclination_rad":inclination,"periapsis_rad":periapsis},
+            "output":{"frame":"ICRF","matrix":rotation},"error":rotation.is_none()
+        })
+    });
+    // Keep the legacy infallible matrix signature and its non-finite failure signal.
+    // The checked state path calls the fallible rotation directly.
+    Mat3 { m: rotation.unwrap_or([[f64::NAN; 3]; 3]) }
 }
 use stkcraft_time::{Epoch, TimeSpan, tai_minus_utc, utc_date};
 use stkcraft_trace::{Value, json};
@@ -82,6 +155,18 @@ impl Frame {
         matches!(self, Self::Ned | Self::Enu)
     }
 
+    /// Whether a global rotation crosses between the terrestrial and celestial
+    /// axes of our model. Local ENU/NED are resolved separately via ECEF.
+    pub fn requires_eop(self, to: Self) -> bool {
+        let required = !self.is_local() && !to.is_local() && self.is_earth_fixed() != to.is_earth_fixed();
+        stkcraft_trace::function_result("frames::Frame::requires_eop", || {
+            json!({
+                "input":{"from":self.as_str(),"to":to.as_str()},"output":{"required":required}
+            })
+        });
+        required
+    }
+
     pub fn is_earth_fixed(self) -> bool {
         matches!(self, Self::Ecef | Self::Itrf | Self::Fixed)
     }
@@ -140,46 +225,51 @@ impl Eop {
         Ok(())
     }
 
-    /// Parse a tolerant subset of IERS finals/C04 text. Two line forms are accepted:
-    /// YYYY MM DD xp_arcsec yp_arcsec ut1_minus_utc_s, and the finals-like
-    /// YY MM DD MJD I|P xp yp ut1. Header/comment lines are skipped; bad values are errors.
+    /// Read finals2000A Bulletin A values or the compact six/eight-field legacy format.
+    /// Use Finals2000A directly when the prediction flags and time series are needed.
     pub fn parse_iers(text: &str) -> Result<Vec<EopEntry>, FrameError> {
-        let mut entries = Vec::new();
-        for raw in text.lines() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') || line.starts_with("---") || line.starts_with("Year") {
-                continue;
+        let result = (|| {
+            if text.len() > MAX_FINALS_BYTES || !text.is_ascii() {
+                return Err(FrameError::InvalidEop("unsupported text or size"));
             }
-            let tokens: Vec<&str> = line.split_whitespace().collect();
-            let entry = if tokens.len() >= 8 && (tokens[4] == "I" || tokens[4] == "P") {
-                let year = parse_year(tokens[0])?;
-                let month = parse_int(tokens[1], "month")?;
-                let day = parse_int(tokens[2], "day")?;
-                let mjd = parse_f64(tokens[3], "MJD")?;
-                let xp = parse_f64(tokens[5], "xp")?;
-                let yp = parse_f64(tokens[6], "yp")?;
-                let ut1 = parse_f64(tokens[7], "UT1-UTC")?;
-                validate_entry(mjd, year, month, day, xp, yp, ut1)?;
-                EopEntry { mjd, xp_arcsec: xp, yp_arcsec: yp, ut1_minus_utc_s: ut1 }
-            } else if tokens.len() >= 6 {
-                let year = parse_year(tokens[0])?;
-                let month = parse_int(tokens[1], "month")?;
-                let day = parse_int(tokens[2], "day")?;
-                let xp = parse_f64(tokens[3], "xp")?;
-                let yp = parse_f64(tokens[4], "yp")?;
-                let ut1 = parse_f64(tokens[5], "UT1-UTC")?;
+            let mut entries = Vec::new();
+            for raw in text.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') || line.starts_with("---") || line.starts_with("Year") {
+                    continue;
+                }
+                if entries.is_empty() && raw.len() >= 68 && raw.get(15..18).is_some_and(|s| matches!(s, " I " | " P ")) {
+                    return Ok(Finals2000A::parse(text.as_bytes())?.days.into_iter().map(|d| d.entry).collect());
+                }
+                if raw.len() > 256 || entries.len() >= finals::MAX_DAYS {
+                    return Err(FrameError::InvalidEop("compact input limit"));
+                }
+                let fields: Vec<_> = line.split_whitespace().take(9).collect();
+                let (year, month, day, check, x, y, u) = match *fields.as_slice() {
+                    [year, month, day, x, y, u] => (year, month, day, None, x, y, u),
+                    [year, month, day, mjd, "I" | "P", x, y, u] => (year, month, day, Some(parse_f64(mjd, "MJD")?), x, y, u),
+                    _ => return Err(FrameError::InvalidEop("compact columns")),
+                };
+                let (year, month, day) = (parse_year(year)?, parse_int(month, "month")?, parse_int(day, "day")?);
                 let mjd = date_to_mjd(year, month, day)?;
+                if check.is_some_and(|given| given != mjd) {
+                    return Err(FrameError::InvalidEop("MJD disagrees with date"));
+                }
+                let (xp, yp, ut1) = (parse_f64(x, "xp")?, parse_f64(y, "yp")?, parse_f64(u, "UT1-UTC")?);
                 validate_entry(mjd, year, month, day, xp, yp, ut1)?;
-                EopEntry { mjd, xp_arcsec: xp, yp_arcsec: yp, ut1_minus_utc_s: ut1 }
-            } else {
-                continue;
-            };
-            entries.push(entry);
-        }
-        if entries.is_empty() {
-            return Err(FrameError::InvalidEop("no EOP entries"));
-        }
-        Ok(entries)
+                entries.push(EopEntry { mjd, xp_arcsec: xp, yp_arcsec: yp, ut1_minus_utc_s: ut1 });
+            }
+            if entries.is_empty() {
+                return Err(FrameError::InvalidEop("no EOP entries"));
+            }
+            Ok(entries)
+        })();
+        stkcraft_trace::function_result("frames::Eop::parse_iers", || {
+            json!({
+                "input":{"bytes":text.len()},"output":{"rows":result.as_ref().ok().map(Vec::len),"units":["MJD UTC","arcsec","s"]},"error":result.is_err()
+            })
+        });
+        result
     }
 }
 
@@ -274,7 +364,7 @@ fn error_class(error: &FrameError) -> &'static str {
 /// UT1 days since J2000.0 (2000-01-01T12:00 UT1): UTC = TAI - (TAI-UTC) from the leap-second
 /// table, then UT1 = UTC + (UT1-UTC) from the EOP.
 fn ut1_days_since_j2000(t: Epoch, eop: &Eop) -> Result<f64, FrameError> {
-    let result = ut1_days_since_j2000_untraced(t, eop);
+    let result = utc_nanoseconds_for_rotation(t, eop).map(|utc_ns| days_between(ORIGIN_TO_J2000_NOON_NS, utc_ns) + eop.ut1_minus_utc_s / 86_400.0);
     stkcraft_trace::function_result("frames::ut1_days_since_j2000", || {
         json!({
             "input": {"epoch_tai": epoch_json(t), "eop": eop_json(eop)},
@@ -285,13 +375,22 @@ fn ut1_days_since_j2000(t: Epoch, eop: &Eop) -> Result<f64, FrameError> {
     result
 }
 
-fn ut1_days_since_j2000_untraced(t: Epoch, eop: &Eop) -> Result<f64, FrameError> {
-    eop.validate()?;
-    let utc = t.to_utc().map_err(|_| FrameError::TimeOutOfRange)?;
-    let tai_utc = tai_minus_utc(utc.timestamp()).map_err(|_| FrameError::TimeOutOfRange)?;
-    let shift = i128::from(tai_utc - stkcraft_time::TAI_EPOCH_OFFSET) * NANOS_PER_SECOND;
-    let utc_ns = t.tai_nanoseconds().checked_sub(shift).ok_or(FrameError::TimeOutOfRange)?;
-    Ok(days_between(ORIGIN_TO_J2000_NOON_NS, utc_ns) + eop.ut1_minus_utc_s / 86_400.0)
+fn utc_nanoseconds_for_rotation(t: Epoch, eop: &Eop) -> Result<i128, FrameError> {
+    let result = (|| {
+        eop.validate()?;
+        let utc = t.to_utc().map_err(|_| FrameError::TimeOutOfRange)?;
+        let tai_utc = tai_minus_utc(utc.timestamp()).map_err(|_| FrameError::TimeOutOfRange)?;
+        let shift = i128::from(tai_utc - stkcraft_time::TAI_EPOCH_OFFSET) * NANOS_PER_SECOND;
+        t.tai_nanoseconds().checked_sub(shift).ok_or(FrameError::TimeOutOfRange)
+    })();
+    stkcraft_trace::function_result("frames::utc_nanoseconds_for_rotation", || {
+        json!({
+            "input":{"epoch_tai":epoch_json(t),"eop":eop_json(eop)},
+            "output":{"utc_ns_from_2000_01_01":result.as_ref().ok().map(|v|v.to_string())},
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 // ---------- GMST / GAST ----------
@@ -413,34 +512,23 @@ fn icrf_to_itrf_matrix(t: Epoch, eop: &Eop) -> Result<Mat3, FrameError> {
     Ok(polar.mul_mat(frame_rot_z(theta)).mul_mat(icrf_to_tod_matrix(t)?))
 }
 
-fn to_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
-    match frame {
-        Frame::Icrf | Frame::Gcrf => Ok(p),
-        Frame::J2000 => Ok(frame_bias_j2000_to_icrf().mul_vec(p)),
-        Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.transpose().mul_vec(p)),
-        Frame::Mod => Ok(frame_bias_j2000_to_icrf().mul_mat(precession_matrix(t)?.transpose()).mul_vec(p)),
-        Frame::Tod => Ok(frame_bias_j2000_to_icrf().mul_mat(icrf_to_tod_matrix_no_bias(t)?.transpose()).mul_vec(p)),
-        Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)?).mul_vec(p)),
-        Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
-    }
-}
-
-fn from_icrf(frame: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
-    match frame {
-        Frame::Icrf | Frame::Gcrf => Ok(p),
-        Frame::J2000 => Ok(frame_bias_icrf_to_j2000().mul_vec(p)),
-        Frame::Ecef | Frame::Itrf | Frame::Fixed => Ok(icrf_to_itrf_matrix(t, eop)?.mul_vec(p)),
-        Frame::Mod => Ok(precession_matrix(t)?.mul_mat(frame_bias_icrf_to_j2000()).mul_vec(p)),
-        Frame::Tod => Ok(icrf_to_tod_matrix(t)?.mul_vec(p)),
-        Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)?).transpose().mul_vec(p)),
-        Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
-    }
+/// Transform a position with lazily resolved Earth orientation. In this
+/// model celestial rotations use TT alone and terrestrial aliases share axes.
+pub fn transform_at<E: From<FrameError>>(from: Frame, to: Frame, p: Vec3, t: Epoch, at: impl FnOnce(Epoch) -> Result<Eop, E>) -> Result<Vec3, E> {
+    let result = EarthRotation::Equinox.transform_at(from, to, p, t, at);
+    stkcraft_trace::function_result("frames::transform_at", || {
+        json!({
+            "input":{"from":from.as_str(),"to":to.as_str(),"position_km":vector_json(p),"epoch_tai":epoch_json(t),"requires_eop":from.requires_eop(to)},
+            "output":{"position_km":result.as_ref().ok().map(|v|vector_json(*v))},"error":result.is_err()
+        })
+    });
+    result
 }
 
 /// Transform a position between global frames at a TAI epoch and EOP. NED/ENU require
 /// transform_with_site (an observer latitude/longitude).
 pub fn transform(from: Frame, to: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
-    let result = transform_untraced(from, to, p, t, eop);
+    let result = transform_axes(&EarthRotation::Equinox, from, to, p, t, Some(eop));
     stkcraft_trace::function_result("frames::transform", || {
         json!({
             "input": {"from": from.as_str(), "to": to.as_str(), "position_km": vector_json(p), "epoch_tai": epoch_json(t), "eop": eop_json(eop)},
@@ -451,33 +539,168 @@ pub fn transform(from: Frame, to: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result
     result
 }
 
-fn transform_untraced(from: Frame, to: Frame, p: Vec3, t: Epoch, eop: &Eop) -> Result<Vec3, FrameError> {
-    if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
-        return Err(FrameError::NonFinite);
+fn transform_axes(rotation: &EarthRotation, from: Frame, to: Frame, p: Vec3, t: Epoch, eop: Option<&Eop>) -> Result<Vec3, FrameError> {
+    let result = (|| {
+        if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
+            return Err(FrameError::NonFinite);
+        }
+        if let Some(eop) = eop {
+            eop.validate()?;
+        }
+        // ECEF, ITRF and Earth Fixed have no realization offsets in this
+        // model. Going through ICRF here would invent a velocity by roundoff.
+        if from == to || (from.is_earth_fixed() && to.is_earth_fixed()) {
+            return Ok(p);
+        }
+        if from.is_local() || to.is_local() {
+            return Err(FrameError::MissingObserver);
+        }
+        let p = match from {
+            Frame::Icrf | Frame::Gcrf => Ok(p),
+            Frame::J2000 => Ok(frame_bias_j2000_to_icrf().mul_vec(p)),
+            Frame::Ecef | Frame::Itrf | Frame::Fixed => {
+                Ok(rotation.matrix(t, eop.ok_or(FrameError::InvalidEop("Earth rotation requires EOP"))?)?.transpose().mul_vec(p))
+            }
+            Frame::Mod => Ok(frame_bias_j2000_to_icrf().mul_mat(precession_matrix(t)?.transpose()).mul_vec(p)),
+            Frame::Tod => Ok(frame_bias_j2000_to_icrf().mul_mat(icrf_to_tod_matrix_no_bias(t)?.transpose()).mul_vec(p)),
+            Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)?).mul_vec(p)),
+            Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
+        }?;
+        match to {
+            Frame::Icrf | Frame::Gcrf => Ok(p),
+            Frame::J2000 => Ok(frame_bias_icrf_to_j2000().mul_vec(p)),
+            Frame::Ecef | Frame::Itrf | Frame::Fixed => {
+                Ok(rotation.matrix(t, eop.ok_or(FrameError::InvalidEop("Earth rotation requires EOP"))?)?.mul_vec(p))
+            }
+            Frame::Mod => Ok(precession_matrix(t)?.mul_mat(frame_bias_icrf_to_j2000()).mul_vec(p)),
+            Frame::Tod => Ok(icrf_to_tod_matrix(t)?.mul_vec(p)),
+            Frame::Teme => Ok(icrf_to_tod_matrix(t)?.transpose().mul_mat(teme_to_tod_matrix(t)?).transpose().mul_vec(p)),
+            Frame::Ned | Frame::Enu => Err(FrameError::MissingObserver),
+        }
+    })();
+    stkcraft_trace::function_result("frames::transform_axes", || {
+        json!({
+            "input":{"from":from.as_str(),"to":to.as_str(),"position_km":vector_json(p),"epoch_tai":epoch_json(t),"eop":eop.map(eop_json),"model":rotation.model()},
+            "output":{"position_km":result.as_ref().ok().map(|v|vector_json(*v))},"error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
+}
+
+/// Half of the one-second TAI baseline for the rotation derivative. Report
+/// provenance must include both epochs even at an exact UTC midnight.
+pub const ROTATION_HALF_STEP: TimeSpan = TimeSpan::from_nanoseconds(500_000_000);
+
+/// Transform a position and a supplied velocity at one TAI epoch. Differentiate
+/// only the frame rotation over +/-0.5 s, keeping the source vector fixed.
+/// The product rule is the existing OEM convention and needs no off-epoch orbit samples.
+pub fn transform_state(from: Frame, to: Frame, position: Vec3, velocity: Vec3, tai: Epoch, eop: &Eop) -> Result<(Vec3, Vec3), FrameError> {
+    let result: Result<_, FrameError> = eop.validate().and_then(|()| transform_state_at(from, to, position, velocity, tai, |_| Ok(eop.clone())));
+    stkcraft_trace::function_result("frames::transform_state", || {
+        stkcraft_trace::json!({
+            "input":{"from":from.as_str(),"to":to.as_str(),"epoch_tai":tai.parts().ok(),
+              "position_km":vector_json(position),"velocity_km_per_tai_s":vector_json(velocity)},
+            "output":result.as_ref().ok().map(|(p,v)|stkcraft_trace::json!({"position_km":vector_json(*p),"velocity_km_per_tai_s":vector_json(*v)})),
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
+}
+
+/// Sample orientation independently at each differentiation epoch. An offset
+/// step at UTC midnight must not cancel one second of Earth rotation.
+pub fn transform_state_at<E: From<FrameError>>(
+    from: Frame,
+    to: Frame,
+    position: Vec3,
+    velocity: Vec3,
+    tai: Epoch,
+    at: impl Fn(Epoch) -> Result<Eop, E>,
+) -> Result<(Vec3, Vec3), E> {
+    let result = EarthRotation::Equinox.transform_state_at(from, to, position, velocity, tai, at);
+    stkcraft_trace::function_result("frames::transform_state_at", || {
+        json!({
+            "input":{"from":from.as_str(),"to":to.as_str(),"epoch_tai":tai.parts().ok(),"requires_eop":from.requires_eop(to),
+              "position_km":vector_json(position),"velocity_km_per_tai_s":vector_json(velocity)},
+            "output":result.as_ref().ok().map(|(p,v)|json!({"position_km":vector_json(*p),"velocity_km_per_tai_s":vector_json(*v)})),
+            "error":result.is_err()
+        })
+    });
+    result
+}
+
+impl EarthRotation {
+    /// Transform in the selected model. Resolve EOP only when crossing the fixed axes.
+    pub fn transform_at<E: From<FrameError>>(
+        &self,
+        from: Frame,
+        to: Frame,
+        p: Vec3,
+        t: Epoch,
+        at: impl FnOnce(Epoch) -> Result<Eop, E>,
+    ) -> Result<Vec3, E> {
+        let required = from.requires_eop(to);
+        let result = (|| {
+            let eop = required.then(|| at(t)).transpose()?;
+            transform_axes(self, from, to, p, t, eop.as_ref()).map_err(E::from)
+        })();
+        stkcraft_trace::function_result("frames::EarthRotation::transform_at", || {
+            json!({"input":{"from":from.as_str(),"to":to.as_str(),"position_km":vector_json(p),"epoch_tai":epoch_json(t),"requires_eop":required,"model":self.model()},
+                "output":result.as_ref().ok().map(|v|vector_json(*v)),"error":result.is_err()})
+        });
+        result
     }
-    eop.validate()?;
-    if from == to {
-        return Ok(p);
+
+    /// Use the same rotation model at all three epochs of the TAI velocity stencil.
+    pub fn transform_state_at<E: From<FrameError>>(
+        &self,
+        from: Frame,
+        to: Frame,
+        position: Vec3,
+        velocity: Vec3,
+        tai: Epoch,
+        at: impl Fn(Epoch) -> Result<Eop, E>,
+    ) -> Result<(Vec3, Vec3), E> {
+        let result = (|| {
+            let eop = from.requires_eop(to).then(|| at(tai)).transpose()?;
+            let p = transform_axes(self, from, to, position, tai, eop.as_ref())?;
+            let mut v = transform_axes(self, from, to, velocity, tai, eop.as_ref())?;
+            if from != to && !(from.is_earth_fixed() && to.is_earth_fixed()) {
+                let lo = tai.checked_sub(ROTATION_HALF_STEP).map_err(|_| FrameError::TimeOutOfRange)?;
+                let hi = tai.checked_add(ROTATION_HALF_STEP).map_err(|_| FrameError::TimeOutOfRange)?;
+                let before = self.transform_at(from, to, position, lo, &at)?;
+                let after = self.transform_at(from, to, position, hi, &at)?;
+                v = v + (after - before);
+            }
+            if [p, v].iter().any(|a| !a.x.is_finite() || !a.y.is_finite() || !a.z.is_finite()) {
+                return Err(E::from(FrameError::NonFinite));
+            }
+            Ok((p, v))
+        })();
+        stkcraft_trace::function_result("frames::EarthRotation::transform_state_at", || {
+            stkcraft_trace::json!({
+                "input":{"from":from.as_str(),"to":to.as_str(),"epoch_tai":tai.parts().ok(),"requires_eop":from.requires_eop(to),"model":self.model(),
+                  "position_km":vector_json(position),"velocity_km_per_tai_s":vector_json(velocity)},
+                "output":result.as_ref().ok().map(|(p,v)|stkcraft_trace::json!({"position_km":vector_json(*p),"velocity_km_per_tai_s":vector_json(*v)})),
+                "error":result.is_err()
+            })
+        });
+        result
     }
-    if from.is_local() || to.is_local() {
-        return Err(FrameError::MissingObserver);
-    }
-    let icrf = to_icrf(from, p, t, eop)?;
-    from_icrf(to, icrf, t, eop)
 }
 
 // ---------- local NED / ENU ----------
 
 fn ned_matrix(lat_rad: f64, lon_rad: f64) -> Mat3 {
-    let (slat, clat) = lat_rad.sin_cos();
-    let (slon, clon) = lon_rad.sin_cos();
-    Mat3 { m: [[-slat * clon, -slat * slon, clat], [-slon, clon, 0.0], [-clat * clon, -clat * slon, -slat]] }
-}
-
-fn enu_matrix(lat_rad: f64, lon_rad: f64) -> Mat3 {
-    let (slat, clat) = lat_rad.sin_cos();
-    let (slon, clon) = lon_rad.sin_cos();
-    Mat3 { m: [[-slon, clon, 0.0], [-slat * clon, -slat * slon, clat], [clat * clon, clat * slon, slat]] }
+    let [east, north, up] = enu_matrix(lat_rad, lon_rad).m;
+    let result = Mat3 { m: [north, east, up.map(|v| -v)] };
+    stkcraft_trace::function_result("frames::ned_matrix", || {
+        stkcraft_trace::json!({
+            "input":{"latitude_rad":lat_rad,"longitude_rad":lon_rad,"source":"ENU","from":"ECEF"},
+            "output":{"to":"NED","matrix":result.m},"error":!lat_rad.is_finite() || !lon_rad.is_finite()
+        })
+    });
+    result
 }
 
 /// ECEF km to local NED (north, east, down) at a geodetic latitude/longitude.
@@ -531,39 +754,65 @@ fn transform_with_site_untraced(from: Frame, to: Frame, p: Vec3, t: Epoch, eop: 
     }
 }
 
-/// Geodetic latitude/longitude/height (WGS84) to ECEF km.
+/// Geodetic latitude/longitude (rad) and height (km) on WGS84 to ECEF km.
+/// Invalid inputs produce a nonfinite vector in this legacy signature.
+/// Use the mathlib formula directly for a checked Option.
 pub fn geodetic_to_ecef(lat_rad: f64, lon_rad: f64, height_km: f64) -> Vec3 {
-    let a = stkcraft_math::WGS84_A_KM;
-    let e2 = stkcraft_math::WGS84_F * (2.0 - stkcraft_math::WGS84_F);
-    let (slat, clat) = lat_rad.sin_cos();
-    let (slon, clon) = lon_rad.sin_cos();
-    let n = a / (1.0 - e2 * slat * slat).max(1e-12).sqrt();
-    Vec3::new((n + height_km) * clat * clon, (n + height_km) * clat * slon, (n * (1.0 - e2) + height_km) * slat)
+    let result = stkcraft_mathlib::formulas::frames::geodetic_to_ecef(lat_rad, lon_rad, height_km);
+    stkcraft_trace::function_result("frames::geodetic_to_ecef", || {
+        json!({"input":{"formula":"frames.geodetic.wgs84","lat_rad":lat_rad,"lon_rad":lon_rad,"height_km":height_km},
+            "output":{"ecef_km":result},"error":result.is_none()})
+    });
+    // A latitude past a pole must not silently identify another valid site.
+    let [x, y, z] = result.unwrap_or([f64::NAN; 3]);
+    Vec3::new(x, y, z)
 }
 
-/// ECEF km to geodetic (lat, lon, height) with bounded iteration (never panics).
+/// ECEF km to WGS84 (lat rad, lon rad, height km). The legacy tuple
+/// uses the zero meridian at a pole. The geocentre has no unique normal.
+/// Use `itrf_geodetic` for checked reports with undefined angular fields.
 pub fn ecef_to_geodetic(p: Vec3) -> (f64, f64, f64) {
-    let a = stkcraft_math::WGS84_A_KM;
-    let f = stkcraft_math::WGS84_F;
-    let e2 = f * (2.0 - f);
-    let lon = p.y.atan2(p.x);
-    let r = (p.x * p.x + p.y * p.y).max(1e-12).sqrt();
-    let mut lat = p.z.atan2(r * (1.0 - e2));
-    for _ in 0..8 {
-        let slat = lat.sin();
-        let n = a / (1.0 - e2 * slat * slat).max(1e-12).sqrt();
-        let h = if lat.cos().abs() > 1e-9 { r / lat.cos() - n } else { p.z.abs() - n * (1.0 - e2) };
-        let next = (p.z / (1.0 - e2 * n / (n + h).max(1e-12))).atan2(r);
-        if (next - lat).abs() < 1e-12 {
-            lat = next;
-            break;
-        }
-        lat = next;
-    }
-    let slat = lat.sin();
-    let n = a / (1.0 - e2 * slat * slat).max(1e-12).sqrt();
-    let h = r / lat.cos().max(1e-9) - n;
+    let result = stkcraft_mathlib::formulas::frames::ecef_to_geodetic(p.x, p.y, p.z);
+    stkcraft_trace::function_result(
+        "frames::ecef_to_geodetic",
+        || json!({"input":{"ecef_km":[p.x,p.y,p.z]},"output":{"lat_lon_rad_height_km":result},"error":result.is_none()}),
+    );
+    // Preserve the equatorial convention for the centre in this infallible
+    // API. Do not return plausible coordinates for other invalid inputs.
+    let [lat, lon, h] = match result {
+        Some(values) => values,
+        None if p == Vec3::ZERO => [0., 0., -stkcraft_math::WGS84_A_KM],
+        None => [f64::NAN; 3],
+    };
     (lat, lon, h)
+}
+
+/// WGS84 normal coordinates and velocity relative to the rotating Earth.
+#[derive(Clone, Copy, Debug)]
+pub struct GeodeticState {
+    pub latitude_rad: f64,
+    pub longitude_rad: Option<f64>,
+    pub height_km: f64,
+    pub motion: stkcraft_mathlib::formulas::frames::GeodeticMotion,
+}
+
+/// The velocity must already include the rotation derivative. An inverse
+/// without a unique geodetic normal cannot identify a course.
+pub fn itrf_geodetic(position_km: Vec3, velocity_km_s: Vec3) -> Option<GeodeticState> {
+    use stkcraft_mathlib::formulas::frames::{ecef_to_geodetic, geodetic_motion};
+    let p = position_km;
+    let v = velocity_km_s;
+    let result = (|| {
+        let [lat, lon, height_km] = ecef_to_geodetic(p.x, p.y, p.z)?;
+        let enu = ecef_to_enu(v, lat, lon);
+        let motion = geodetic_motion(lat, height_km, [enu.x, enu.y, enu.z])?;
+        Some(GeodeticState { latitude_rad: lat, longitude_rad: motion.longitude_rate.map(|_| lon), height_km, motion })
+    })();
+    stkcraft_trace::function_result("frames::itrf_geodetic", || {
+        json!({"input":{"frame":"ITRF","time_scale":"TAI","km":[p.x,p.y,p.z],"km_s":[v.x,v.y,v.z]},
+        "output":result.map(|s|json!({"lat_rad":s.latitude_rad,"lon_rad":s.longitude_rad,"height_km":s.height_km,"azimuth_rad":s.motion.azimuth,"speed_km_s":s.motion.speed})),"error":result.is_none()})
+    });
+    result
 }
 
 #[cfg(test)]
@@ -573,6 +822,15 @@ mod tests {
 
     fn site() -> (f64, f64) {
         (0.6, 1.2)
+    }
+
+    #[test]
+    fn checked_perifocal_preserves_the_active_rotation_convention() {
+        // Independently compose the three active rotations on the basis.
+        let (node, i, w) = (std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_4, std::f64::consts::FRAC_PI_3);
+        let expected = Mat3::rot_z(node).mul_mat(Mat3::rot_x(i)).mul_mat(Mat3::rot_z(w));
+        assert_eq!(perifocal_to_icrf(node, i, w), expected);
+        assert!(perifocal_to_icrf(f64::INFINITY, i, w).m.iter().flatten().all(|v| !v.is_finite()));
     }
 
     #[test]
@@ -646,12 +904,49 @@ mod tests {
         ];
         let bias = frame_bias_icrf_to_j2000().m;
         let through_transform = icrf_matrix(Frame::J2000, Epoch::default(), &Eop::default());
+        let lazy = transform_at(Frame::Icrf, Frame::J2000, Vec3::new(1., 0., 0.), Epoch::default(), |_| Err(FrameError::InvalidEop("missing table")))
+            .unwrap();
+        assert!((lazy - Vec3::new(published[0][0], published[1][0], published[2][0])).norm() < 1e-14);
         for row in 0..3 {
             for column in 0..3 {
                 assert!((bias[row][column] - published[row][column]).abs() < 1e-14, "rb[{row}][{column}] = {}", bias[row][column]);
                 assert!((through_transform[row][column] - published[row][column]).abs() < 1e-14, "transform [{row}][{column}]");
             }
         }
+    }
+
+    #[test]
+    fn earth_orientation_is_only_resolved_across_the_terrestrial_boundary() {
+        let t = Epoch::from_utc(utc_date(2026, 10, 29).unwrap()).unwrap();
+        let site = geodetic_to_ecef(39.0206_f64.to_radians(), (-76.8277_f64).to_radians(), 0.019184);
+        let unavailable = |_| Err(FrameError::InvalidEop("missing table"));
+        let fixed = [Frame::Ecef, Frame::Itrf, Frame::Fixed];
+        let celestial = [Frame::Teme, Frame::Mod, Frame::Tod, Frame::Icrf, Frame::J2000, Frame::Gcrf];
+        for a in fixed {
+            for b in fixed {
+                assert!(!a.requires_eop(b));
+                assert_eq!(transform_state_at(a, b, site, Vec3::ZERO, t, unavailable).unwrap(), (site, Vec3::ZERO));
+            }
+            for b in celestial {
+                assert!(a.requires_eop(b) && b.requires_eop(a));
+                assert!(transform_at(a, b, site, t, unavailable).is_err());
+                assert!(transform_state_at(b, a, site, Vec3::ZERO, t, unavailable).is_err());
+            }
+        }
+        for a in celestial {
+            for b in celestial {
+                assert!(!a.requires_eop(b));
+                let p = transform_at(a, b, site, t, unavailable).unwrap();
+                let roundtrip = transform_at(b, a, p, t, unavailable).unwrap();
+                assert!((site - roundtrip).norm() < 1e-9);
+                let state = transform_state_at(a, b, site, Vec3::ZERO, t, unavailable).unwrap();
+                assert_eq!(state.0, p);
+            }
+        }
+        assert!(matches!(transform_at(Frame::Enu, Frame::Itrf, site, t, unavailable), Err(FrameError::MissingObserver)));
+        assert!(matches!(transform_axes(&EarthRotation::Equinox, Frame::Ecef, Frame::Icrf, site, t, None), Err(FrameError::InvalidEop(_))));
+        let bad = Eop { xp_arcsec: f64::NAN, ..Eop::default() };
+        assert!(transform_state(Frame::Ecef, Frame::Itrf, site, Vec3::ZERO, t, &bad).is_err());
     }
 
     #[test]
@@ -952,12 +1247,54 @@ mod tests {
     }
 
     #[test]
+    fn mission_identity_teme_velocity_includes_the_earth_rotation_rate() {
+        // Vallado AIAA 2006-6753 Rev 3 Appendix E, case 00005 at its epoch.
+        // With zero polar motion the TEME to ITRF rotation is about z.
+        let tai = stkcraft_time::epoch_from_utc_ordinal(2000, 179.78495062).unwrap();
+        let p = Vec3::new(7022.46529266, -1400.08296755, 0.03995155);
+        let v = Vec3::new(1.893841015, 6.405893759, 4.534807250);
+        let eop = Eop::default();
+        let (r, w) = transform_state(Frame::Teme, Frame::Itrf, p, v, tai, &eop).unwrap();
+        let expected = transform(Frame::Teme, Frame::Itrf, v, tai, &eop).unwrap() - Vec3::new(0.0, 0.0, EARTH_ROTATION_RAD_S).cross(r);
+        assert!((w - expected).norm() < 1e-6, "{w:?} vs {expected:?}");
+        assert_eq!(transform_state(Frame::Teme, Frame::Teme, p, v, tai, &eop).unwrap(), (p, v));
+        assert!(transform_state(Frame::Teme, Frame::Itrf, p, Vec3::new(f64::INFINITY, 0.0, 0.0), tai, &eop).is_err());
+    }
+
+    #[test]
     fn transform_rejects_bad_input() {
         let eop = Eop::default();
         assert!(matches!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(f64::NAN, 0.0, 0.0), Epoch::default(), &eop), Err(FrameError::NonFinite)));
         let mut bad = eop.clone();
         bad.xp_arcsec = f64::INFINITY;
         assert!(transform(Frame::Icrf, Frame::Itrf, Vec3::new(1.0, 0.0, 0.0), Epoch::default(), &bad).is_err());
+    }
+
+    #[test]
+    fn polar_height_comes_from_the_semi_minor_axis() {
+        let b = stkcraft_math::WGS84_A_KM * (1. - stkcraft_math::WGS84_F);
+        for sign in [-1., 1.] {
+            let (lat, _, h) = ecef_to_geodetic(Vec3::new(0., 0., sign * b));
+            assert!(h.abs() < 1e-9, "height at WGS84 pole: {h} km");
+            assert_eq!(lat, sign * std::f64::consts::FRAC_PI_2);
+            // At 1 mm from the rotation axis the offset from b is below
+            // double precision. A division by cos(latitude) loses the height.
+            let (_, _, near) = ecef_to_geodetic(Vec3::new(1e-6, 0., sign * b));
+            assert!(near.abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn fixed_heading_uses_the_detic_horizontal_and_marks_singularities() {
+        assert!(itrf_geodetic(Vec3::ZERO, Vec3::ZERO).is_none());
+        let b = stkcraft_math::WGS84_A_KM * (1. - stkcraft_math::WGS84_F);
+        let pole = itrf_geodetic(Vec3::new(0., 0., b), Vec3::ZERO).expect("pole");
+        assert_eq!(pole.longitude_rad, None);
+        assert_eq!(pole.motion.azimuth, None);
+        assert_eq!(pole.motion.elevation, None);
+        let west = itrf_geodetic(Vec3::new(stkcraft_math::WGS84_A_KM, 0., 0.), Vec3::new(0., -1., 0.)).expect("equator");
+        assert_eq!(west.motion.azimuth, Some(3. * std::f64::consts::FRAC_PI_2));
+        assert_eq!(west.motion.height_rate, 0.);
     }
 
     #[test]
@@ -995,6 +1332,59 @@ mod tests {
         }
 
         #[test]
+        fn checked_rotations_share_one_active_convention() {
+            let rows = traces("frames::active_zxz", || {
+                let half = std::f64::consts::FRAC_PI_2;
+                let rotation = active_zxz([0., half, 0.]).unwrap();
+                let v = rotation.mul_vec(Vec3::new(0., 1., 0.));
+                assert!((v.z - 1.).abs() < 1e-14 && v.x == 0. && v.y.abs() < 1e-14);
+                assert!(active_zxz([0., 0., f64::INFINITY]).is_none());
+            });
+            assert_eq!(rows[0]["error"], false);
+            assert_eq!(rows[1]["error"], true);
+            let tilt = traces("frames::ecliptic_to_equatorial", || {
+                let y = Vec3::new(0., 1., 0.);
+                let p = ecliptic_to_equatorial(y, std::f64::consts::FRAC_PI_2).unwrap();
+                assert!((p.z - 1.).abs() < 1e-14 && p.x == 0. && p.y.abs() < 1e-14);
+                assert!(ecliptic_to_equatorial(y, f64::NAN).is_none());
+                assert!(ecliptic_to_equatorial(y.scale(f64::INFINITY), 0.).is_none());
+            });
+            assert_eq!(tilt[0]["error"], false);
+            assert_eq!(tilt[1]["error"], true);
+        }
+
+        #[test]
+        fn pck_direction_and_diagnostics_are_explicit() {
+            let rows = traces("frames::pck_axes_to_base", || {
+                let half = std::f64::consts::FRAC_PI_2;
+                let q = pck_axes_to_base([half, half, 0.]).unwrap();
+                for (axis, expected) in [
+                    (Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.)),
+                    (Vec3::new(0., 1., 0.), Vec3::new(0., 0., 1.)),
+                    (Vec3::new(0., 0., 1.), Vec3::new(1., 0., 0.)),
+                ] {
+                    assert!((q.rotate(axis) - expected).norm() < 1e-14);
+                }
+                assert!(pck_axes_to_base([0., f64::NAN, 0.]).is_none());
+                assert!(pck_axes_to_base([0., 0., f64::MAX]).is_none());
+            });
+            assert_eq!(rows[0]["input"]["to"], "base");
+            assert_eq!(rows[0]["error"], false);
+            assert_eq!(rows[1]["error"], true);
+        }
+
+        #[test]
+        fn ned_matrix_records_derived_basis_and_invalid_angles() {
+            let rows = traces("frames::ned_matrix", || {
+                assert_eq!(ned_matrix(0., 0.).m, [[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]]);
+                assert!(!ned_matrix(f64::NAN, 0.).m[0][0].is_finite());
+            });
+            assert_eq!(rows[0]["input"]["source"], "ENU");
+            assert_eq!(rows[0]["output"]["to"], "NED");
+            assert_eq!(rows[1]["error"], true);
+        }
+
+        #[test]
         fn precession_is_traced_by_mathlib_and_range_errors_by_transform() {
             let t = Epoch::from_tai_nanoseconds(800_000_000 * NANOS_PER_SECOND);
             let p = Vec3::new(7_000.0, 0.0, 0.0);
@@ -1010,6 +1400,24 @@ mod tests {
             });
             assert_eq!(failed[0]["error_class"], "time_out_of_range");
             assert!(failed[0]["output"]["position_km"].is_null());
+        }
+
+        #[test]
+        fn site_conversion_rejects_folded_latitudes_and_traces_the_public_formula() {
+            let rows = traces("frames::geodetic_to_ecef", || {
+                let (lat, lon, h) = (39.0206_f64.to_radians(), (-76.82770_f64).to_radians(), 0.019184);
+                let pos = geodetic_to_ecef(lat, lon, h);
+                let direct = stkcraft_mathlib::formulas::frames::geodetic_to_ecef(lat, lon, h).unwrap();
+                assert_eq!([pos.x, pos.y, pos.z], direct);
+                let invalid = geodetic_to_ecef(std::f64::consts::PI, 0., 0.);
+                assert!([invalid.x, invalid.y, invalid.z].iter().all(|x| x.is_nan()));
+            });
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["input"]["formula"], "frames.geodetic.wgs84");
+            assert_eq!(rows[0]["input"]["height_km"], 0.019184);
+            assert!(rows[0]["output"]["ecef_km"][0].is_number());
+            assert_eq!(rows[1]["error"], true);
+            assert!(rows[1]["output"]["ecef_km"].is_null());
         }
 
         #[test]

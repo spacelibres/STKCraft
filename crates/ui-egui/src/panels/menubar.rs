@@ -6,7 +6,16 @@ impl StkApp {
     /// Draw the whole shell into a root Ui (also used by the headless test).
     pub(crate) fn draw_menubar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("STKCraft");
+            let style = ui.style_mut();
+            style.spacing.interact_size.y = 24.;
+            style.spacing.item_spacing.x = 4.;
+            style.spacing.button_padding = egui::vec2(8., 4.);
+            style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+            icons::brand(ui, 24.);
+            ui.add_space(2.);
+            ui.label(egui::RichText::new("STKCraft").strong().size(17.));
+            ui.add_space(12.);
             let file = self.language.t("File");
             ui.menu_button(file, |ui| self.file_menu_ui(ui));
             let edit = self.language.t("Edit");
@@ -21,7 +30,7 @@ impl StkApp {
             ui.menu_button(help, |ui| self.help_menu_ui(ui));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.dirty {
-                    ui.colored_label(Color32::from_rgb(235, 180, 90), format!("● {}", self.language.t("Unsaved")));
+                    ui.colored_label(Tokens::get().warn, format!("● {}", self.language.t("Unsaved")));
                 }
                 let mut language = self.language;
                 egui::ComboBox::from_id_salt("menubar-language").selected_text(language.as_str()).show_ui(ui, |ui| {
@@ -30,9 +39,15 @@ impl StkApp {
                     }
                 });
                 self.language = language;
-                ui.label(self.language.t("Language"));
+                if ui.available_width() > 88. {
+                    icons::show(ui, Icon::Language, 16., Tokens::get().icon).on_hover_text(self.language.t("Language"));
+                }
             });
         });
+        stkcraft_trace::function_result(
+            "ui::StkApp::draw_menubar",
+            || stkcraft_trace::json!({"input":{"width_pt":ui.available_width()},"output":{"dirty":self.dirty,"language":self.language.code()}}),
+        );
     }
 
     pub(crate) fn file_menu_ui(&mut self, ui: &mut egui::Ui) {
@@ -59,7 +74,7 @@ impl StkApp {
         }
         if ui.button(self.language.t("Import STK .sc")).clicked() {
             self.active_tab = RightTab::Tools;
-            self.tools_window_open = true;
+            self.windows.inspector = true;
             self.tools_tab = ToolsTab::Import;
             ui.close();
         }
@@ -103,10 +118,12 @@ impl StkApp {
     }
 
     pub(crate) fn view_menu_ui(&mut self, ui: &mut egui::Ui) {
+        let before = self.windows.timeline;
         for (id, label, open) in [
-            ("ui.window.tree", "Scenario tree", self.tree_window_open),
-            ("ui.window.tools", "Properties", self.tools_window_open),
-            ("ui.window.time", "Time", self.time_window_open),
+            ("ui.window.focus", "Focus scene", self.windows.maximized),
+            ("ui.window.tree", "Scenario tree", self.windows.tree),
+            ("ui.window.tools", "Properties", self.windows.inspector),
+            ("ui.window.time", "Timeline", self.windows.timeline),
         ] {
             if ui.selectable_label(open, self.language.t(label)).clicked() {
                 self.run_command(id);
@@ -142,7 +159,7 @@ impl StkApp {
             }
         }
         if ui.button(self.language.t("Reset camera")).clicked() {
-            self.reset_universe_camera();
+            self.run_command("ui.camera.home");
             ui.close();
         }
         if ui.add_enabled(self.selected.is_some(), egui::Button::new(self.language.t("Frame selected"))).clicked() {
@@ -151,12 +168,10 @@ impl StkApp {
         }
         ui.separator();
         if ui.button(self.language.t("Zoom +")).clicked() {
-            self.camera.zoom_in();
-            self.universe.camera.dolly(1.0);
+            self.run_command("ui.camera.closer");
         }
         if ui.button(self.language.t("Zoom -")).clicked() {
-            self.camera.zoom_out();
-            self.universe.camera.dolly(-1.0);
+            self.run_command("ui.camera.further");
         }
         ui.separator();
         let mut language = self.language;
@@ -179,6 +194,10 @@ impl StkApp {
                 theme::apply(ui.ctx(), candidate);
             }
         }
+        stkcraft_trace::function_result(
+            "ui::view_menu_ui",
+            || json!({"input":{"timeline":before},"output":{"timeline":self.windows.timeline,"view":self.view.trace_name(),"distance_km":self.universe.camera.distance_km}}),
+        );
     }
 
     pub(crate) fn scenario_menu_ui(&mut self, ui: &mut egui::Ui) {
@@ -201,7 +220,7 @@ impl StkApp {
         ui.separator();
         if ui.button(self.language.t("Scenario properties")).clicked() {
             self.active_tab = RightTab::Properties;
-            self.tools_window_open = true;
+            self.windows.inspector = true;
             ui.close();
         }
         if ui.button(self.language.t("Edit scenario")).clicked() {
@@ -218,7 +237,7 @@ impl StkApp {
         for tab in [RightTab::Access, RightTab::Report, RightTab::Tools] {
             if ui.selectable_label(self.active_tab == tab, self.language.t(tab.as_key())).clicked() {
                 self.active_tab = tab;
-                self.tools_window_open = true;
+                self.windows.inspector = true;
                 ui.close();
             }
         }
@@ -232,7 +251,7 @@ impl StkApp {
         ] {
             if ui.button(self.language.t(key)).clicked() {
                 self.active_tab = RightTab::Tools;
-                self.tools_window_open = true;
+                self.windows.inspector = true;
                 self.tools_tab = tab;
                 ui.close();
             }

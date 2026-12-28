@@ -3,41 +3,62 @@
 use crate::*;
 
 pub(crate) fn cmd_object_visible(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?.to_string();
-    if engine.require_scenario()?.object(&name).is_none() {
-        return Err(EngineError::Scenario(stkcraft_scenario::ScenarioError::UnknownObject(name)));
-    }
-    if let Some(value) = params.get("visible") {
-        let visible = value.as_bool().ok_or_else(|| invalid_params("visible: expected a boolean"))?;
-        if visible {
-            engine.hidden_objects.remove(&name);
-        } else {
-            engine.hidden_objects.insert(name.clone());
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let id = engine.require_scenario()?.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_owned())))?.id();
+        if let Some(value) = params.get("visible") {
+            let visible = value.as_bool().ok_or_else(|| invalid_params("visible: expected a boolean"))?;
+            if visible {
+                engine.hidden_objects.remove(&id);
+            } else {
+                engine.hidden_objects.insert(id);
+            }
         }
-    }
-    Ok(json!({"name": name, "visible": !engine.hidden_objects.contains(&name)}))
+        Ok(json!({"name": name, "objectId":id, "visible": !engine.hidden_objects.contains(&id)}))
+    })();
+    stkcraft_trace::function_result("engine::cmd_object_visible", || {
+        json!({
+            "input":{"name_bytes":params.get("name").and_then(Value::as_str).map(str::len),"visible":params.get("visible").and_then(Value::as_bool)},
+            "output":{"object_id":result.as_ref().ok().and_then(|v|v.get("objectId"))},
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_object_list(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
-    let scenario = engine.require_scenario()?;
-    let unit = scenario.display.length_unit;
-    let mut objects = scenario.objects().iter().map(|object| object_json(*object, unit)).collect::<Vec<_>>();
-    for object in &mut objects {
-        if let Some(name) = object.get("name").and_then(Value::as_str) {
-            object["visible"] = json!(!engine.hidden_objects.contains(name));
-        }
-    }
-    Ok(json!({
-        "objects": objects,
-        "count": objects.len(),
-        "centralBody": scenario.central_body.as_str(),
-        "displayFrame": frame_name(scenario.display_frame),
-        "eop": eop_json(scenario.eop.clone()),
-        "policyId": scenario.policy_id.clone(),
-        "policyVersion": scenario.policy_version,
-        "lengthUnit": unit.symbol(),
-        "timeFormat": scenario.display.time_format.as_str(),
-    }))
+    let result: Result<Value, EngineError> = (|| {
+        let scenario = engine.require_scenario()?;
+        let unit = scenario.display.length_unit;
+        let objects = scenario
+            .objects()
+            .into_iter()
+            .map(|object| {
+                let mut value = object_json(object, unit);
+                value["visible"] = json!(!engine.hidden_objects.contains(&object.id()));
+                value
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "objects": objects,
+            "count": objects.len(),
+            "centralBody": scenario.central_body.as_str(),
+            "displayFrame": frame_name(scenario.display_frame),
+            "eop": eop_json(scenario),
+            "policyId": scenario.policy_id.clone(),
+            "policyVersion": scenario.policy_version,
+            "lengthUnit": unit.symbol(),
+            "timeFormat": scenario.display.time_format.as_str(),
+        }))
+    })();
+    stkcraft_trace::function_result("engine::cmd_object_list", || {
+        json!({
+            "input":{"objects":engine.scenario.as_ref().map(Scenario::total_objects)},
+            "output":{"count":result.as_ref().ok().and_then(|v|v.get("count"))},
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_object_create_satellite(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -122,75 +143,158 @@ pub(crate) fn cmd_object_create_sensor(engine: &mut Engine, params: &Value) -> R
 }
 
 pub(crate) fn cmd_object_rename(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let new_name = string_param(params, "newName")?;
-    let renamed = engine.require_scenario_mut()?.rename_object(name, new_name)?;
-    if engine.hidden_objects.remove(name) {
-        engine.hidden_objects.insert(new_name.to_string());
-    }
-    Ok(json!({"renamed": renamed, "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects())}))
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let new_name = string_param(params, "newName")?;
+        let renamed = engine.require_scenario_mut()?.rename_object(name, new_name)?;
+        Ok(json!({"renamed": renamed, "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects())}))
+    })();
+    stkcraft_trace::function_result("engine::cmd_object_rename", || {
+        json!({
+            "input":{"name_bytes":params.get("name").and_then(Value::as_str).map(str::len)},
+            "output":{"object_id":result.as_ref().ok().and_then(|v|v.get("renamed")?.get("objectId"))},
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_object_remove(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let removed = engine.require_scenario_mut()?.remove_object(name)?;
-    let names = removed.iter().map(|object| object.name.clone()).collect::<Vec<_>>();
-    let existing: BTreeSet<String> = engine.scenario.as_ref().map(|scenario| scenario.object_names().into_iter().collect()).unwrap_or_default();
-    engine.hidden_objects.retain(|hidden| existing.contains(hidden));
-    Ok(json!({
-        "removed": names,
-        "deleted": names.first(),
-        "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects()),
-    }))
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let removed = engine.require_scenario_mut()?.remove_object(name)?;
+        let names = removed.iter().map(|object| object.name.clone()).collect::<Vec<_>>();
+        Ok(json!({
+            "removed": names,
+            "removedIds":removed.iter().map(|v|v.object_id).collect::<Vec<_>>(),
+            "deleted": names.first(),
+            "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects()),
+        }))
+    })();
+    stkcraft_trace::function_result("engine::cmd_object_remove", || {
+        json!({
+            "input":{"name_bytes":params.get("name").and_then(Value::as_str).map(str::len)},
+            "output":{"object_id":result.as_ref().ok().and_then(|v|v.get("removedIds")?.as_array()?.first())},
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_object_delete(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let removed = engine.require_scenario_mut()?.remove_object(name)?;
-    let deleted = removed.first().map(|object| object.name.clone()).unwrap_or_default();
-    let existing: BTreeSet<String> = engine.scenario.as_ref().map(|scenario| scenario.object_names().into_iter().collect()).unwrap_or_default();
-    engine.hidden_objects.retain(|hidden| existing.contains(hidden));
-    Ok(json!({"deleted": deleted, "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects())}))
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let removed = engine.require_scenario_mut()?.remove_object(name)?;
+        let deleted = removed.first().map(|object| object.name.clone()).unwrap_or_default();
+        Ok(
+            json!({"deleted": deleted, "deletedId":removed.first().map(|v|v.object_id), "objectCount": engine.scenario.as_ref().map_or(0, |scenario| scenario.total_objects())}),
+        )
+    })();
+    stkcraft_trace::function_result("engine::cmd_object_delete", || {
+        json!({
+            "input":{"name_bytes":params.get("name").and_then(Value::as_str).map(str::len)},
+            "output":{"object_id":result.as_ref().ok().and_then(|v|v.get("deletedId"))},
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_propagate_track(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    if element_satellite(engine.require_scenario()?, name).is_some() {
-        return Err(invalid_params("element track export unavailable: per-sample source provenance is not yet provided"));
-    }
-    let minutes = f64_param(params, "minutes", DEFAULT_TRACK_MINUTES)?;
-    let step = f64_param(params, "step", DEFAULT_TRACK_STEP_MINUTES)?;
-    if !minutes.is_finite() || !(0.0..=MAX_TRACK_MINUTES).contains(&minutes) {
-        return Err(invalid_params(format!("minutes: expected a finite value in [0, {MAX_TRACK_MINUTES}]")));
-    }
-    if !step.is_finite() || !(f64::MIN_POSITIVE..=MAX_TRACK_STEP_MINUTES).contains(&step) {
-        return Err(invalid_params(format!("step: expected a finite value in (0, {MAX_TRACK_STEP_MINUTES}]")));
-    }
-    let raw_samples = minutes / step + 1.0;
-    if !raw_samples.is_finite() || raw_samples > MAX_TRACK_SAMPLES as f64 {
-        return Err(invalid_params(format!("minutes/step: more than {MAX_TRACK_SAMPLES} samples")));
-    }
-    let sample_count = raw_samples.floor() as usize;
-    let scenario = engine.require_scenario()?;
-    let unit = scenario.display.length_unit;
-    let mission = engine.mission_snapshot();
-    let mut points = Vec::with_capacity(sample_count);
-    for index in 0..sample_count {
-        let track_minutes = index as f64 * step;
-        if track_minutes > minutes + 1e-9 {
-            break;
+    let mut trace_frame = params.get("frame").is_none().then_some(Frame::Icrf);
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        if element_satellite(engine.require_scenario()?, name).is_some() {
+            return Err(invalid_params("element track export unavailable: per-sample source provenance is not yet provided"));
         }
-        let position = mission.mission_state(name, Frame::Icrf, track_minutes)?.position;
-        points.push(json!({
-            "minutes": track_minutes,
-            "x": unit.from_km(position.x),
-            "y": unit.from_km(position.y),
-            "z": unit.from_km(position.z),
-            "unit": unit.symbol(),
-        }));
-    }
-    // An object, not a bare array, so the reply can name the EOP policy like every state reply.
-    Ok(json!({"points": points, "eopSource": eop_source(scenario)}))
+        if ["sampleSeconds", "frame", "fromMinutes", "toMinutes"].iter().any(|key| params.get(*key).is_some()) {
+            if params.get("minutes").is_some() || params.get("step").is_some() {
+                return Err(invalid_params("minutes and step cannot be combined with Cartesian track options"));
+            }
+            let seconds = required_number(params, &["sampleSeconds"])?;
+            let span = if params.get("fromMinutes").is_some() || params.get("toMinutes").is_some() {
+                Some((required_number(params, &["fromMinutes"])?, required_number(params, &["toMinutes"])?))
+            } else {
+                None
+            };
+            let frame = if params.get("frame").is_some() {
+                // Frame parsing normalizes case and may echo an unknown name in its error.
+                if string_param(params, "frame")?.len() > 32 {
+                    return Err(invalid_params("frame: expected a short global frame name"));
+                }
+                frame_param(params)?
+            } else {
+                Frame::Icrf
+            };
+            trace_frame = Some(frame);
+            let track = engine.mission_snapshot().cartesian_track(name, frame, span, seconds)?;
+            let points = serde_json::to_value(track.points).map_err(|_| EngineError::AnalysisWorker)?;
+            let mut response = json!({"eopSource":track.state_context.get("eopSource")});
+            response["points"] = points;
+            response["stateContext"] = track.state_context;
+            return Ok(response);
+        }
+        let minutes = f64_param(params, "minutes", DEFAULT_TRACK_MINUTES)?;
+        let step = f64_param(params, "step", DEFAULT_TRACK_STEP_MINUTES)?;
+        if !minutes.is_finite() || !(0.0..=MAX_TRACK_MINUTES).contains(&minutes) {
+            return Err(invalid_params(format!("minutes: expected a finite value in [0, {MAX_TRACK_MINUTES}]")));
+        }
+        if !step.is_finite() || !(f64::MIN_POSITIVE..=MAX_TRACK_STEP_MINUTES).contains(&step) {
+            return Err(invalid_params(format!("step: expected a finite value in (0, {MAX_TRACK_STEP_MINUTES}]")));
+        }
+        let raw_samples = minutes / step + 1.0;
+        if !raw_samples.is_finite() || raw_samples > MAX_TRACK_SAMPLES as f64 {
+            return Err(invalid_params(format!("minutes/step: more than {MAX_TRACK_SAMPLES} samples")));
+        }
+        engine.check_oem_interval(name, 0.0, minutes)?;
+        let sample_count = raw_samples.floor() as usize;
+        let scenario = engine.require_scenario()?;
+        let unit = scenario.display.length_unit;
+        let mission = engine.mission_snapshot();
+        let mut points = Vec::with_capacity(sample_count);
+        let mut last_minutes = 0.;
+        let mut last_tai = None;
+        for index in 0..sample_count {
+            let track_minutes = index as f64 * step;
+            if track_minutes > minutes + 1e-9 {
+                break;
+            }
+            let state = mission.mission_state(name, Frame::Icrf, track_minutes)?;
+            if last_tai.is_some_and(|prior| prior >= state.identity.epoch_tai) {
+                return Err(invalid_params("step: track cannot advance at TAI resolution"));
+            }
+            last_tai = Some(state.identity.epoch_tai);
+            last_minutes = track_minutes;
+            let position = state.position;
+            points.push(json!({
+                "minutes": track_minutes,
+                "x": unit.from_km(position.x),
+                "y": unit.from_km(position.y),
+                "z": unit.from_km(position.z),
+                "unit": unit.symbol(),
+            }));
+        }
+        // The regular grid may end before the requested stop. Identify
+        // just the sampled span and retain the requested bound separately.
+        let first = scenario.state_identity(name, 0.)?;
+        let mut context = state_context(engine, Frame::Icrf, &first, None, last_tai.ok_or(EngineError::AnalysisWorker)?)?;
+        context["track"] = json!({"stepMinutes":step,"requestedStopMinutes":minutes,
+            "lastSampleMinutes":last_minutes,"positionUnit":unit.symbol()});
+        Ok(json!({"points": points, "eopSource": eop_source(scenario),"stateContext":context}))
+    })();
+    stkcraft_trace::function_result("engine::cmd_propagate_track", || {
+        let output = result.as_ref().ok();
+        json!({"input":{"minutes":params.get("minutes").and_then(Value::as_f64),"step_minutes":params.get("step").and_then(Value::as_f64),
+                "from_minutes":params.get("fromMinutes").and_then(Value::as_f64),"to_minutes":params.get("toMinutes").and_then(Value::as_f64),
+                "sample_s":params.get("sampleSeconds").and_then(Value::as_f64),"time_scale":"TAI",
+                "frame":trace_frame.map(Frame::as_str)},
+            "output":output.map(|v|json!({"object_id":v.pointer("/stateContext/sources/0/objectId"),
+                "position_source_id":v.pointer("/stateContext/sources/0/positionSourceId"),"points":v.get("points").and_then(Value::as_array).map(Vec::len),
+                "unit":v.pointer("/stateContext/track/positionUnit"),"velocity_unit":v.pointer("/stateContext/track/velocityUnit"),
+                "last_minutes":v.pointer("/stateContext/track/lastSampleMinutes")})),
+            "error":result.as_ref().err().map(error_class)})
+    });
+    result
 }
 
 pub(crate) fn cmd_satellite_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -265,64 +369,50 @@ pub(crate) fn cmd_satellite_set(engine: &mut Engine, params: &Value) -> Result<V
 }
 
 pub(crate) fn cmd_satellite_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let minutes = f64_param(params, "minutes", engine.minutes)?;
-    if !minutes.is_finite() {
-        return Err(invalid_params("minutes: expected a finite number"));
-    }
-    let scenario = engine.require_scenario()?;
-    if element_satellite(scenario, name).is_some() {
-        return cmd_object_state(engine, &json!({"name": name, "minutes": minutes, "frame":"icrf"}));
-    }
-    let unit = scenario.display.length_unit;
-    let state = engine.mission_state(name, Frame::Icrf, minutes)?;
-    Ok(json!({
-        "name": name,
-        "minutes": minutes,
-        "x": unit.from_km(state.position.x),
-        "y": unit.from_km(state.position.y),
-        "z": unit.from_km(state.position.z),
-        "vx": unit.from_km(state.velocity.x),
-        "vy": unit.from_km(state.velocity.y),
-        "vz": unit.from_km(state.velocity.z),
-        "unit": unit.symbol(),
-        "velocityUnit": format!("{}/s", unit.symbol()),
-        "velocityTimeScale": "TAI",
-        "eopSource": eop_source(scenario),
-    }))
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let minutes = f64_param(params, "minutes", engine.minutes)?;
+        if !minutes.is_finite() {
+            return Err(invalid_params("minutes: expected a finite number"));
+        }
+        cmd_object_state(engine, &json!({"name":name,"minutes":minutes,"frame":"icrf"}))
+    })();
+    stkcraft_trace::function_result("engine::cmd_satellite_state", || {
+        json!({
+            "input":{"minutes":params.get("minutes").and_then(Value::as_f64).unwrap_or(engine.minutes),"time_scale":"TAI","frame":"icrf"},
+            "output":result.as_ref().ok().map(|v|json!({"object_id":v.get("objectId"),"epoch_tai":v.get("epochTai"),"position_unit":v.get("unit"),"velocity_unit":v.get("velocityUnit")})),
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_body_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let body = body_param(params)?;
-    engine.require_scenario_mut()?.central_body = body;
-    let scenario = engine.require_scenario()?;
-    Ok(json!({"centralBody": body.as_str(), "displayFrame": frame_name(scenario.display_frame), "eop": eop_json(scenario.eop.clone())}))
+    let result: Result<Value, EngineError> = (|| {
+        let body = body_param(params)?;
+        engine.require_scenario_mut()?.central_body = body;
+        let scenario = engine.require_scenario()?;
+        Ok(json!({"centralBody": body.as_str(), "displayFrame": frame_name(scenario.display_frame), "eop": eop_json(scenario)}))
+    })();
+    stkcraft_trace::function_result(
+        "engine::cmd_body_set",
+        || stkcraft_trace::json!({"input":{"scenario":engine.scenario.is_some()},"output":result.as_ref().ok().map(|v|json!({"body":v.get("centralBody"),"frame":v.get("displayFrame"),"daily_sha256":v.pointer("/eop/sha256")})),"error":result.is_err()}),
+    );
+    result
 }
 
 pub(crate) fn cmd_frame_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let frame = frame_param(params)?;
-    engine.require_scenario_mut()?.display_frame = frame;
-    let scenario = engine.require_scenario()?;
-    Ok(json!({"displayFrame": frame_name(frame), "centralBody": scenario.central_body.as_str(), "eop": eop_json(scenario.eop.clone())}))
-}
-
-pub(crate) fn cmd_eop_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let current = engine.require_scenario()?.eop.clone().unwrap_or_default();
-    let ut1_minus_utc_s = optional_number(params, &["ut1MinusUtcS", "ut1"], current.ut1_minus_utc_s)?;
-    let xp_arcsec = optional_number(params, &["xpArcsec", "xp"], current.xp_arcsec)?;
-    let yp_arcsec = optional_number(params, &["ypArcsec", "yp"], current.yp_arcsec)?;
-    let eop = Eop { ut1_minus_utc_s, xp_arcsec, yp_arcsec, source: "user".to_string(), version: "1".to_string() };
-    eop.validate().map_err(|err| invalid_params(format!("eop: {err}")))?;
-    let payload = eop_json(Some(eop.clone()));
-    engine.require_scenario_mut()?.eop = Some(eop);
-    Ok(json!({"eop": payload}))
-}
-
-/// Resolve the explicitly selected spacecraft kernel through the same graph and epoch.
-pub(crate) fn spk_state_wrt_tai(engine: &Engine, mut state: SpkState, tai: Epoch) -> Result<SpkState, EngineError> {
-    let rate = engine.kernel_time_model()?.model.rate_from_epoch(tai)?;
-    state.velocity_km_s = state.velocity_km_s.scale(rate);
-    Ok(state)
+    let result: Result<Value, EngineError> = (|| {
+        let frame = frame_param(params)?;
+        engine.require_scenario_mut()?.display_frame = frame;
+        let scenario = engine.require_scenario()?;
+        Ok(json!({"displayFrame": frame_name(frame), "centralBody": scenario.central_body.as_str(), "eop": eop_json(scenario)}))
+    })();
+    stkcraft_trace::function_result(
+        "engine::cmd_frame_set",
+        || stkcraft_trace::json!({"input":{"scenario":engine.scenario.is_some()},"output":result.as_ref().ok().map(|v|json!({"body":v.get("centralBody"),"frame":v.get("displayFrame"),"daily_sha256":v.pointer("/eop/sha256")})),"error":result.is_err()}),
+    );
+    result
 }
 
 /// An SPK satellite, or a sensor on one: objects every state entry refuses until
@@ -360,8 +450,9 @@ pub(crate) fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Va
     };
     stkcraft_trace::function_result("engine::cmd_object_state", || {
         let input = json!({
-            "frame": params.get("frame").or_else(|| params.get("displayFrame")).and_then(Value::as_str),
-            "origin": params.get("origin").and_then(Value::as_str),
+            // Malformed frame or origin strings may contain arbitrary user data.
+            "frame": result.as_ref().ok().and_then(|v|v.get("frame")),
+            "origin": origin_param(params).ok().map(|o|o.name()),
             "minutes": params.get("minutes").and_then(Value::as_f64),
         });
         match &result {
@@ -380,42 +471,47 @@ pub(crate) fn cmd_object_state(engine: &mut Engine, params: &Value) -> Result<Va
 }
 
 fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let scenario = engine.require_scenario()?;
-    let element_owner = element_satellite(scenario, name);
-    let mission = engine.mission_snapshot();
-    let frame_text = params.get("frame").or_else(|| params.get("displayFrame")).and_then(Value::as_str).map(|text| text.trim().to_ascii_lowercase());
-    let body_fixed = matches!(frame_text.as_deref(), Some("bodyfixed" | "body_fixed" | "body-fixed"));
-    let frame = if body_fixed {
-        Frame::Icrf
-    } else if params.get("frame").is_some() || params.get("displayFrame").is_some() {
-        frame_param(params)?
-    } else {
-        scenario.display_frame
-    };
-    let origin = origin_param(params)?;
-    // Only SPK satellites had a global (SSB or heliocentric) state; they are refused like every
-    // entry until coordinate-scale-aware SPK mission states exist, so no object has one.
-    if origin != Origin::Geocentric {
-        return Err(invalid_params("global origin conversion unavailable: geocentric to barycentric coordinates are not implemented"));
-    }
-    let minutes = f64_param(params, "minutes", engine.minutes)?;
-    if !minutes.is_finite() {
-        return Err(invalid_params("minutes: expected a finite number"));
-    }
-    let unit = scenario.display.length_unit;
-    if body_fixed {
-        // SPK satellites and their sensors are refused by the mission service itself, with the same
-        // reason in every frame and entry.
-        let state = mission.mission_state_body_fixed(name, minutes)?;
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let scenario = engine.require_scenario()?;
+        let element_owner = element_satellite(scenario, name);
+        let mission = engine.mission_snapshot();
+        let frame_text =
+            params.get("frame").or_else(|| params.get("displayFrame")).and_then(Value::as_str).map(|text| text.trim().to_ascii_lowercase());
+        let body_fixed = matches!(frame_text.as_deref(), Some("bodyfixed" | "body_fixed" | "body-fixed"));
+        let frame = if body_fixed {
+            Frame::Icrf
+        } else if params.get("frame").is_some() || params.get("displayFrame").is_some() {
+            frame_param(params)?
+        } else {
+            scenario.display_frame
+        };
+        let origin = origin_param(params)?;
+        // Only SPK satellites had a global (SSB or heliocentric) state; they are refused like every
+        // entry until coordinate-scale-aware SPK mission states exist, so no object has one.
+        if origin != Origin::Geocentric {
+            return Err(invalid_params("global origin conversion unavailable: geocentric to barycentric coordinates are not implemented"));
+        }
+        let minutes = f64_param(params, "minutes", engine.minutes)?;
+        if !minutes.is_finite() {
+            return Err(invalid_params("minutes: expected a finite number"));
+        }
+        let unit = scenario.display.length_unit;
+        let state = if body_fixed { mission.mission_state_body_fixed(name, minutes)? } else { mission.mission_state(name, frame, minutes)? };
+        let tai = state.identity.epoch_tai;
+        let mut expected = scenario.state_identity(name, minutes)?;
+        if body_fixed {
+            expected.origin = stkcraft_scenario::StateOrigin::BodyFixed(expected.parent_body);
+        }
+        state.identity.check(&expected)?;
+        let label = if body_fixed { "bodyfixed" } else { frame_name(state.frame) };
+        let context = state_context(engine, state.frame, &state.identity, None, tai)?;
         let mut result = json!({
-            "name": name,
-            "frame": "bodyfixed",
-            "body": body_slug(state.parent_body),
-            "parentBody": body_slug(state.parent_body),
-            "centralBody": scenario.central_body.as_str(),
-            "origin": "geocentric",
-            "global": false,
+            "name":name,"objectId":state.identity.object_id,"epochTai":tai,"frame":label,
+            "body":body_slug(state.parent_body),"parentBody":body_slug(state.parent_body),"centralBody":scenario.central_body.as_str(),
+            "origin":context.get("origin"),"originNaifId":context.get("originNaifId"),
+            "global":!body_fixed && state.parent_body!=BodyId::Earth,
+            "stateContext":context,
             "minutes": minutes,
             "x": unit.from_km(state.position.x),
             "y": unit.from_km(state.position.y),
@@ -425,49 +521,27 @@ fn cmd_object_state_untraced(engine: &mut Engine, params: &Value) -> Result<Valu
             "vz": unit.from_km(state.velocity.z),
             "unit": unit.symbol(),
             "velocityUnit": format!("{}/s", unit.symbol()),
+            "velocityTimeScale": "TAI",
+            "eopSource": eop_source(scenario),
         });
-        let surface = match scenario.object(name) {
-            Some(ObjectRef::Facility(_) | ObjectRef::Target(_)) => true,
-            Some(ObjectRef::Sensor(sensor)) => matches!(scenario.object(&sensor.parent), Some(ObjectRef::Facility(_))),
-            _ => false,
-        };
-        if surface {
+        if body_fixed && matches!(state.identity.inputs, stkcraft_scenario::StateInputs::Surface { .. }) {
             result["positionModel"] = json!("stored surface coordinates");
         } else {
-            let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
             state_provenance(engine, &mission, element_owner, state.parent_body, tai, &mut result)?;
         }
-        return Ok(result);
-    }
-    let tai = scenario.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-
-    let state = mission.mission_state(name, frame, minutes)?;
-    let mut result = json!({
-        "name": name,
-        "frame": frame_name(state.frame),
-        "body": body_slug(state.parent_body),
-        "parentBody": body_slug(state.parent_body),
-        "centralBody": scenario.central_body.as_str(),
-        "origin": origin.name(),
-        "global": state.parent_body != BodyId::Earth || origin != Origin::Geocentric,
-        "minutes": minutes,
-        "x": unit.from_km(state.position.x),
-        "y": unit.from_km(state.position.y),
-        "z": unit.from_km(state.position.z),
-        "vx": unit.from_km(state.velocity.x),
-        "vy": unit.from_km(state.velocity.y),
-        "vz": unit.from_km(state.velocity.z),
-        "unit": unit.symbol(),
-        "velocityUnit": format!("{}/s", unit.symbol()),
-        "velocityTimeScale": "TAI",
-        "eopSource": eop_source(scenario),
+        Ok(result)
+    })();
+    stkcraft_trace::function_result("engine::cmd_object_state_untraced", || {
+        json!({
+            "input":{"minutes":params.get("minutes").and_then(Value::as_f64).unwrap_or(engine.minutes),"time_scale":"TAI"},
+            "output":result.as_ref().ok().map(|v|json!({"object_id":v.get("objectId"),"epoch_tai":v.get("epochTai"),"frame":v.get("frame"),"position_unit":v.get("unit"),"velocity_unit":v.get("velocityUnit"),"input_sha256":v.pointer("/stateContext/sources/0/inputSha256")})),
+            "error":result.as_ref().err().map(error_class)
+        })
     });
-    state_provenance(engine, &mission, element_owner, state.parent_body, tai, &mut result)?;
-    Ok(result)
+    result
 }
 
-/// Source labels shared by the ICRF and body-fixed `object.state` branches; traced at the
-/// `engine::cmd_object_state` boundary.
+/// Source labels shared by the ICRF and body-fixed `object.state` branches.
 fn state_provenance(
     engine: &Engine,
     mission: &crate::MissionSnapshot<'_>,
@@ -476,20 +550,28 @@ fn state_provenance(
     tai: Epoch,
     result: &mut Value,
 ) -> Result<(), EngineError> {
-    if let Some(satellite) = element_owner
-        && let Some(binding) = mission.orbit_gm_bindings().get(&satellite.name)
-    {
-        result["gmSource"] = json!({"body":binding.naif_id,"path":binding.path,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"gm":binding.validate()?,"unit":"km**3/s**2","sourceKind":"user-supplied","dynamicalConvention":binding.dynamical_convention,"integrity":"content-matched"});
-        let (_, host_source) = engine.element_host_state(satellite.body, tai)?;
-        result["orbitModel"] = json!({"type":"two-body","perturbations":"none","elementEpochTai":satellite.orbit_source.elements().and_then(|v| v.epoch_tai.parts().ok()),"dynamicalConvention":binding.dynamical_convention,"timeConversionModel":if binding.dynamical_convention == DynamicalConvention::BarycentricTdbScaled { "TDB-scaled elements unavailable" } else { "TT-TAI fixed offset" },"hostStateSource":host_source});
-    } else {
-        let (_, source) = engine.resolved_host_state(parent_body, tai, 0)?;
-        result["parentSource"] = json!(source);
-        if source == "analytic" {
-            result["parentAccuracy"] = json!("unverified");
+    let response: Result<(), EngineError> = (|| {
+        if let Some(satellite) = element_owner
+            && let Some(binding) = mission.orbit_gm_bindings().get(&satellite.name)
+        {
+            result["gmSource"] = json!({"body":binding.naif_id,"sha256":binding.sha256,"variable":binding.variable,"gmBits":binding.gm_bits,"gm":binding.validate()?,"unit":"km**3/s**2","sourceKind":"user-supplied","dynamicalConvention":binding.dynamical_convention,"integrity":"content-matched"});
+            let (_, host_source) = engine.element_host_state(satellite.body, tai)?;
+            result["orbitModel"] = json!({"type":"two-body","perturbations":"none","elementEpochTai":satellite.orbit_source.elements().and_then(|v| v.epoch_tai.parts().ok()),"dynamicalConvention":binding.dynamical_convention,"timeConversionModel":if binding.dynamical_convention == DynamicalConvention::BarycentricTdbScaled { "TDB-scaled elements unavailable" } else { "TT-TAI fixed offset" },"hostStateSource":host_source});
+        } else {
+            let (_, source) = engine.resolved_host_state(parent_body, tai, 0)?;
+            result["parentSource"] = json!(source);
+            if source == "analytic" {
+                result["parentAccuracy"] = json!("unverified");
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })();
+    stkcraft_trace::function_result("engine::state_provenance", || {
+        json!({
+             "input":{"owner_naif_id":parent_body.naif_id(),"epoch_tai":tai.parts().ok(),"element_id":element_owner.map(|s|ObjectRef::Satellite(s).id())},"output":response.as_ref().ok().map(|_|json!({"bound_gm":result.get("gmSource").is_some(),"frame":result.get("frame")})),"error_class":response.as_ref().err().map(error_class)
+        })
+    });
+    response
 }
 
 /// `object.subpoint`: satellites through the body-fixed mission state (the same GM snapshot and
@@ -497,7 +579,19 @@ fn state_provenance(
 /// owner body and datum. DEBUG contract `engine::cmd_object_subpoint`: object kind and minutes in;
 /// owner, datum and lat/lon/alt out, or an error class. Object names are never recorded.
 pub(crate) fn cmd_object_subpoint(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let result = cmd_object_subpoint_untraced(engine, params);
+    let result = match params.get("kinematics") {
+        None | Some(Value::Bool(false)) => (|| {
+            let name = string_param(params, "name")?;
+            let minutes = f64_param(params, "minutes", engine.minutes)?;
+            let crate::lla::GeodeticPoint { identity, lat_deg, lon_deg, alt_km, longitude_defined, context } =
+                engine.geodetic_point(name, minutes)?;
+            Ok(json!({"name": name, "minutes": minutes, "epochTai":identity.epoch_tai,"body": body_slug(identity.parent_body),
+                "datum":context["geodetic"]["datum"],"latDeg":lat_deg,"lonDeg":lon_deg,"altKm":alt_km,"longitudeDefined":longitude_defined,
+                "eopSource":context["eopSource"],"stateContext":context}))
+        })(),
+        Some(Value::Bool(true)) => crate::lla::subpoint(engine, params),
+        _ => Err(invalid_params("kinematics must be a boolean")),
+    };
     stkcraft_trace::function_result("engine::cmd_object_subpoint", || {
         let kind =
             params.get("name").and_then(Value::as_str).and_then(|name| engine.scenario.as_ref().and_then(|scenario| scenario.object(name))).map(
@@ -508,89 +602,98 @@ pub(crate) fn cmd_object_subpoint(engine: &mut Engine, params: &Value) -> Result
                     ObjectRef::Sensor(_) => "sensor",
                 },
             );
-        let input = json!({"object_kind": kind, "minutes": params.get("minutes").and_then(Value::as_f64), "time_scale": "TAI"});
+        let input = json!({"object_kind": kind, "kinematics":params.get("kinematics").and_then(Value::as_bool),"minutes": params.get("minutes").and_then(Value::as_f64), "time_scale": "TAI"});
         match &result {
             Ok(value) => json!({"input": input, "output": {"body": value.get("body"), "datum": value.get("datum"),
-                "lat_deg": value.get("latDeg"), "lon_deg": value.get("lonDeg"), "alt_km": value.get("altKm")}}),
+                "lat_deg": value.get("latDeg"), "lon_deg": value.get("lonDeg"), "alt_km": value.get("altKm"),
+                "epoch_tai":value.get("epochTai"),"method":value.pointer("/stateContext/geodetic/method"),"longitude_defined":value.get("longitudeDefined")}}),
             Err(error) => json!({"input": input, "error_class": crate::error_class(error)}),
         }
     });
     result
 }
 
-fn cmd_object_subpoint_untraced(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let minutes = f64_param(params, "minutes", engine.minutes)?;
-    if !minutes.is_finite() {
-        return Err(invalid_params("minutes: expected a finite number"));
-    }
-    let scenario = engine.require_scenario()?;
-    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
-    let (owner, lat_deg, lon_deg, alt_km) = match object {
-        // Stored coordinates define a surface site; they are returned as given.
-        ObjectRef::Facility(facility) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
-        ObjectRef::Target(target) => (target.body, target.lat_deg, target.lon_deg, target.height_km),
-        ObjectRef::Sensor(_) => return Err(EngineError::Scenario(ScenarioError::NoState(name.to_string()))),
-        ObjectRef::Satellite(satellite) => {
-            if satellite.body != BodyId::Earth {
-                return Err(invalid_params("geodetic subpoint is available only for Earth-owned satellites"));
-            }
-            let state = engine.mission_snapshot().mission_state_body_fixed(name, minutes)?;
-            let (lat, lon, alt) = stkcraft_frames::ecef_to_geodetic(state.position);
-            (BodyId::Earth, lat.to_degrees(), lon.to_degrees(), alt)
-        }
-    };
-    let datum = if owner == BodyId::Earth { "WGS84" } else { "reference ellipsoid" };
-    Ok(json!({"name": name, "minutes": minutes, "body": body_slug(owner), "datum": datum, "latDeg": lat_deg, "lonDeg": lon_deg, "altKm": alt_km,
-        "eopSource": eop_source(scenario)}))
-}
-
 pub(crate) fn cmd_propagator_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let propagator = propagator_param(params)?;
-    let hpop = if propagator == Propagator::Hpop { Some(hpop_options(params)?) } else { None };
-    {
-        let scenario = engine.require_scenario_mut()?;
-        let satellite = scenario
-            .satellites
-            .iter_mut()
-            .find(|satellite| satellite.name == name)
-            .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
-        let OrbitSource::Tle { propagator: model, hpop: options, .. } = &mut satellite.orbit_source else {
-            return Err(invalid_params("propagator is unavailable for this orbit source"));
-        };
-        *model = propagator;
-        *options = hpop;
-    }
-    Ok(json!({"name": name, "propagator": propagator.as_str(), "hpop": match hpop { Some(options) => hpop_json(options), None => Value::Null }}))
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let propagator = propagator_param(params)?;
+        let hpop = if propagator == Propagator::Hpop { Some(hpop_options(params)?) } else { None };
+        {
+            let scenario = engine.require_scenario_mut()?;
+            let satellite = scenario
+                .satellites
+                .iter_mut()
+                .find(|satellite| satellite.name == name)
+                .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+            let OrbitSource::Tle { propagator: model, hpop: options, .. } = &mut satellite.orbit_source else {
+                return Err(invalid_params("propagator is unavailable for this orbit source"));
+            };
+            *model = propagator;
+            *options = hpop;
+        }
+        Ok(json!({"name": name, "propagator": propagator.as_str(), "hpop": hpop}))
+    })();
+    stkcraft_trace::function_result("engine::cmd_propagator_set", || {
+        json!({"input":{"model_bytes":params.get("propagator").and_then(Value::as_str).map(str::len)},
+            "output":result.as_ref().ok().map(|v|json!({"model":v.get("propagator"),"hpop":v.get("hpop")})),
+            "error":result.as_ref().err().map(error_class)})
+    });
+    result
 }
 
 pub(crate) fn cmd_object_info(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let scenario = engine.require_scenario()?;
-    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
-    let mut value = object_json(object, scenario.display.length_unit);
-    value["visible"] = json!(!engine.hidden_objects.contains(name));
-    Ok(value)
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let scenario = engine.require_scenario()?;
+        let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+        let mut value = object_json(object, scenario.display.length_unit);
+        value["visible"] = json!(!engine.hidden_objects.contains(&object.id()));
+        Ok(value)
+    })();
+    stkcraft_trace::function_result("engine::cmd_object_info", || {
+        json!({
+            "input":{"name_bytes":params.get("name").and_then(Value::as_str).map(str::len)},
+            "output":{"object_id":result.as_ref().ok().and_then(|v|v.get("objectId"))},
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_sensor_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let name = string_param(params, "name")?;
-    let scenario = engine.require_scenario()?;
-    let sensor = scenario
-        .sensors
-        .iter()
-        .find(|sensor| sensor.name == name)
-        .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
-    let fov = if params.get("fovType").is_some() { fov_param(params)? } else { sensor.fov.clone() };
-    let boresight = if params.get("boresight").is_some() { boresight_param(params)? } else { sensor.boresight.clone() };
-    if params.get("fovType").is_none() && params.get("boresight").is_none() {
-        return Err(invalid_params("sensor.set: expected fovType and/or boresight"));
-    }
-    engine.require_scenario_mut()?.set_sensor(name, fov, boresight)?;
-    let scenario = engine.require_scenario()?;
-    let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
-    Ok(object_json(object, scenario.display.length_unit))
+    let result: Result<Value, EngineError> = (|| {
+        let name = string_param(params, "name")?;
+        let scenario = engine.require_scenario()?;
+        let sensor = scenario
+            .sensors
+            .iter()
+            .find(|sensor| sensor.name == name)
+            .ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+        let fov = if params.get("fovType").is_some() { fov_param(params)? } else { sensor.fov.clone() };
+        let boresight = if params.get("boresight").is_some() {
+            boresight_param(params)?
+        } else {
+            if sensor.boresight.velocity_frame().is_some() {
+                validate_nadir_fields(params)?;
+            }
+            sensor.boresight.clone()
+        };
+        if params.get("fovType").is_none() && params.get("boresight").is_none() {
+            return Err(invalid_params("sensor.set: expected fovType and/or boresight"));
+        }
+        engine.require_scenario_mut()?.set_sensor(name, fov, boresight)?;
+        let scenario = engine.require_scenario()?;
+        let object = scenario.object(name).ok_or_else(|| EngineError::Scenario(ScenarioError::UnknownObject(name.to_string())))?;
+        Ok(object_json(object, scenario.display.length_unit))
+    })();
+    stkcraft_trace::function_result("engine::cmd_sensor_set", || {
+        json!({
+            "input":{"changes_fov":params.get("fovType").is_some(),"changes_law":params.get("boresight").is_some()},
+            "output":result.as_ref().ok().map(|v|json!({"object_id":v.get("objectId"),"mode":v.pointer("/boresight/mode"),"parent_id":v.get("parentId")})),
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_facility_set(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {

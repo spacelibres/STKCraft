@@ -4,6 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[path = "../../../../tests/support/trace.rs"]
+mod propagation_trace;
+
 fn sample() -> Engine {
     let mut engine = Engine::new();
     engine.execute("scenario.sample", &Value::Null).unwrap();
@@ -12,6 +15,132 @@ fn sample() -> Engine {
 
 fn satellite(engine: &Engine) -> String {
     engine.scenario.as_ref().and_then(|scenario| scenario.satellites.first().map(|satellite| satellite.name.clone())).unwrap_or_default()
+}
+
+#[test]
+fn propagation_contract_reports_the_configuration_used_for_an_implicit_hpop() {
+    let mut engine = sample();
+    let name = satellite(&engine);
+    let scene = engine.scenario.as_mut().unwrap();
+    let OrbitSource::Tle { propagator, hpop, .. } = &mut scene.satellites[0].orbit_source else { panic!() };
+    *propagator = Propagator::Hpop;
+    *hpop = None;
+    let saved = scene.to_json_bytes().unwrap();
+    *scene = Scenario::from_json_bytes(&saved).unwrap();
+    assert_eq!(scene.satellite(&name).unwrap().orbit_source.tle_model(), Some((Propagator::Hpop, None)));
+    let expected = json!(HpopOptions::default());
+    let info = engine.execute("scenario.info", &Value::Null).unwrap();
+    assert_eq!(info["propagators"][0]["hpop"], expected);
+    let list = engine.execute("object.list", &Value::Null).unwrap();
+    assert_eq!(object_value(&list, &name).unwrap()["hpop"], expected);
+    let rows = propagation_trace::capture(|| {
+        let info = engine.execute("object.info", &json!({"name":name})).unwrap();
+        assert_eq!(info["hpop"], expected);
+    });
+    assert!(rows.iter().any(|r| r["function"] == "engine::object_json" && r["output"]["propagator"] == "hpop" && r["output"]["hpop"] == expected));
+    assert_eq!(engine.scenario.as_ref().unwrap().to_json_bytes().unwrap(), saved);
+    let query = json!({"name":name,"frame":"teme","minutes":1.});
+    let implicit = engine.execute("object.state", &query).unwrap();
+    let set = engine.execute("propagator.set", &json!({"name":name,"propagator":"hpop"})).unwrap();
+    assert_eq!(set["hpop"], expected);
+    let explicit = engine.execute("object.state", &query).unwrap();
+    for key in ["x", "y", "z", "vx", "vy", "vz", "stateContext"] {
+        assert!(explicit.get(key).is_some());
+        assert_eq!(implicit[key], explicit[key], "{key}");
+    }
+}
+
+#[test]
+fn propagation_contract_checks_fields_and_traces_without_names() {
+    use stkcraft_astro::{HpopConfig, Propagator as Runtime};
+    let mut engine = sample();
+    let name = satellite(&engine);
+    let rows = propagation_trace::capture(|| {
+        let defaults = HpopConfig::default();
+        assert_eq!(Runtime::parse("hpop").unwrap(), Runtime::Hpop(defaults));
+        assert!(Runtime::parse("private-rejected").is_err());
+        assert!(Runtime::from_kind(Propagator::J2, Some(defaults)).is_err());
+        let settings = json!({"name":name,"propagator":"hpop","stepSeconds":60.125,"gravityDegree":8,
+            "cd":1.25,"cr":2.,"area":35.,"mass":123.,"integrator":"rkf45_adaptive","rel_tol":1e-10,"drag":true,"thirdBody":true});
+        let set = engine.execute("propagator.set", &settings).unwrap();
+        let options: HpopOptions = serde_json::from_value(set["hpop"].clone()).unwrap();
+        assert_eq!(options.integrator, HpopIntegrator::Rkf45);
+        assert_eq!(options.step_seconds, 60.125);
+        let runtime = options.into_astro();
+        assert_eq!(json!(runtime), set["hpop"]);
+        assert_eq!(
+            runtime,
+            HpopConfig {
+                step_s: 60.125,
+                gravity_degree: 8,
+                drag_cd: 1.25,
+                srp_cr: 2.,
+                area_m2: 35.,
+                mass_kg: 123.,
+                integrator: stkcraft_astro::Integrator::Rkf45,
+                rel_tol: 1e-10,
+                drag: true,
+                third_body: true,
+                ..defaults
+            }
+        );
+        let saved = engine.scenario.as_ref().unwrap().to_json_bytes().unwrap();
+        let loaded = Scenario::from_json_bytes(&saved).unwrap();
+        assert_eq!(loaded.satellite(&name).unwrap().orbit_source.resolved_tle_model(), Some((Propagator::Hpop, Some(options))));
+        for field in ["gravityDegree", "stepSeconds", "drag", "srp", "thirdBody"] {
+            let mut invalid = set["hpop"].clone();
+            invalid.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<HpopOptions>(invalid).is_err());
+        }
+        let mut invalid = set["hpop"].clone();
+        invalid["unknown"] = json!(1);
+        assert!(serde_json::from_value::<HpopOptions>(invalid).is_err());
+        for (key, bad) in [("integrator", json!("private-rejected")), ("stepSeconds", json!(0.01)), ("massKg", json!(0))] {
+            let mut request = settings.clone();
+            request[key] = bad;
+            assert!(engine.execute("propagator.set", &request).is_err());
+            assert_eq!(engine.scenario.as_ref().unwrap().to_json_bytes().unwrap(), saved);
+        }
+        let small = HpopConfig { step_s: 0.0001, ..defaults };
+        assert!(small.validate().is_ok() && small.validate_project().is_err());
+        for step_s in [HpopConfig::MIN_PROJECT_STEP_S, HpopConfig::MAX_PROJECT_STEP_S] {
+            assert!(HpopConfig { step_s, ..defaults }.validate_project().is_ok());
+        }
+    });
+    for id in [
+        "modules::PropagatorKind::parse",
+        "modules::Integrator::parse",
+        "astro::Propagator::parse",
+        "astro::Propagator::from_kind",
+        "modules::HpopConfig::validate",
+        "modules::HpopConfig::validate_project",
+        "scenario::HpopOptions::validate",
+        "engine::cmd_propagator_set",
+        "engine::hpop_options",
+    ] {
+        let seen = |error| rows.iter().any(|r| r["function"] == id && (r["error"] != false && !r["error"].is_null()) == error);
+        assert!(seen(false) && seen(true), "{id}");
+    }
+    for id in [
+        "modules::HpopConfig::default",
+        "scenario::HpopOptions::from",
+        "scenario::HpopConfig::from",
+        "scenario::HpopOptions::into_astro",
+        "scenario::HpopOptions::default",
+        "scenario::OrbitSource::resolved_tle_model",
+    ] {
+        assert!(rows.iter().any(|r| r["function"] == id && r["output"].is_object()), "{id}");
+    }
+    assert!(!json!(rows).to_string().contains("private-rejected"));
+}
+
+#[test]
+fn propagation_contract_round_trips_all_model_names() {
+    for input in ["sgp4", "two_body", "two-body", " TwoBody ", "J2", "j4", "hpop"] {
+        let model = Propagator::parse(input).unwrap();
+        assert_eq!(stkcraft_astro::Propagator::parse(input).unwrap().as_str(), model.as_str());
+        assert_eq!(json!(model), model.as_str());
+    }
 }
 
 fn temp_dir() -> PathBuf {
@@ -142,14 +271,14 @@ fn propagator_set_is_undoable() {
 }
 
 #[test]
-fn schema_v10_round_trips_and_v3_is_rejected() {
+fn current_schema_round_trips_and_v3_is_rejected() {
     let dir = temp_dir();
     let path = dir.join("m3.stkcraft");
     let mut engine = sample();
     let name = satellite(&engine);
     engine.execute("propagator.set", &json!({"name": name, "propagator": "hpop", "gravityDegree": 4, "stepSeconds": 45.0})).unwrap();
     let saved = engine.execute("scenario.save", &json!({"path": path.display().to_string()})).unwrap();
-    assert_eq!(saved.get("schemaVersion").and_then(Value::as_u64), Some(13));
+    assert_eq!(saved["schemaVersion"], 14);
     let mut loaded = Engine::new();
     loaded.execute("scenario.load", &json!({"path": path.display().to_string()})).unwrap();
     assert_eq!(

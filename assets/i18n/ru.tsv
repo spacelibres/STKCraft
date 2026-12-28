@@ -76,6 +76,13 @@
 	Radius	Радиус
 	Propagator	Пропагатор
 	HPOP: not configured	HPOP: не настроен
+	Gravity degree	Степень гравитационного поля
+	Atmospheric drag	Атмосферное сопротивление
+	Solar radiation pressure	Давление солнечного излучения
+	Third-body gravity	Притяжение третьих тел
+	Enabled	Включено
+	Disabled	Отключено
+	Integrator	Интегратор
 	Selected	Выбрано
 	Visible	Видимый
 	Hidden	Скрытый
@@ -90,7 +97,7 @@
 	Display frame	Система отображения
 	Time format	Формат времени
 	Policy	Политика
-	Drag to orbit · right-drag to pan · scroll to zoom	Перетаскивание — вращение · правая кнопка — сдвиг · колесо — масштаб
+	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset	Левая кнопка — вращение · средняя — сдвиг · правая или колесо — масштаб · Home — сброс
 	Galaxy	Галактика
 	Solar System	Солнечная система
 	Star	Звезда
@@ -323,3 +330,248 @@
 	Analytic ephemeris, accuracy unverified	Аналитические эфемериды, точность не проверена
 	Additional analytic bodies	Другие аналитические тела
 	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP: нулевые значения по умолчанию (UT1-UTC = 0, без движения полюса; точность не проверена); задайте через eop.set
+	Step	Шаг
+	Tolerance	Допуск
+	Pointing	Наведение
+	Access changed. Recompute.	Пересчитайте доступ.
+	Go to midpoint	К середине интервала
+	Use computed windows	Использовать рассчитанные интервалы
+	Apply sampling	Применить настройки шага
+	A coarse step can miss short windows. Tolerance only refines detected boundaries.	При большом шаге можно пропустить короткие интервалы. Допуск уточняет только найденные границы.
+	OEM imported	OEM импортирован
+	OEM import failed	Ошибка импорта OEM
+	Segments without interpolation support exact samples only.	На участках без интерполяции доступны только исходные отсчёты.
+	State evaluations	Вычислений состояния
+	Cancel analysis	Отменить анализ
+	Cancellation requested	Запрошена отмена
+	Analysis cancelled	Анализ отменён
+	Inputs changed. Run again.	Входные данные изменились. Повторите анализ.
+	Waiting for kernels	Ожидание загрузки ядер
+	Timeline	Временная шкала
+	End	Конец
+	Go to start	Перейти к началу
+	Go to end	Перейти к концу
+	No access intervals	Нет интервалов доступа
+	Boundary cause unavailable	Причина границы неизвестна
+	Window bounds	Границы окна
+	Filter intervals	Фильтр интервалов
+	Apply interval filter	Применить фильтр интервалов
+	Clear interval filter	Сбросить фильтр интервалов
+	First N intervals	Первые N интервалов
+	Last N intervals	Последние N интервалов
+	Keep gaps ≥ threshold	Сохранить разрывы ≥ порога
+	Keep gaps ≤ threshold	Сохранить разрывы ≤ порога
+	Group across other gaps. Leave blank to disable grouping.	Объединить через остальные разрывы. Оставьте поле пустым для отключения.
+	Invalid gap in seconds	Недопустимый разрыв в секундах
+	Interval groups	Группы интервалов
+	Selected duration	Длительность выбранных интервалов
+	Gaps within groups	Разрывы внутри групп
+	Go to first member	К первому интервалу группы
+	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.	После фильтра по длительности оставить от 1 до 20001 интервала на дорожке. Оставьте N пустым для выбора всех.
+	Enter a count from 1 to 20001	Введите целое число от 1 до 20001
+	Minimum duration	Минимальная длительность
+	Maximum duration	Максимальная длительность
+	Inclusive limits in TAI seconds	Включая границы, в секундах TAI
+	Invalid duration range	Неверный диапазон длительности
+	No duration match	Нет совпадений по длительности
+	CSV includes all intervals	CSV содержит все интервалы
+	Window sources	Источники окна
+	Within window	Изменение в окне
+	Track count	Число дорожек
+	Detected windows only. Combined timing accuracy is unverified.	Только обнаруженные окна. Точность суммарных границ не проверена.
+	Search radius	Радиус поиска
+	Estimate	Оценка
+	Bracket width	Ширина интервала
+	Crossing	Пересечение
+	Clipped	Обрезано
+	Fixed limit	Фиксированная граница
+	TAI offsets from scenario epoch · ns	Смещение TAI от эпохи сценария · нс
+	Both limits are fixed. Actual crossing times are unknown.	Обе границы фиксированы. Фактические моменты пересечений неизвестны.
+	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.	Границы действуют при пересечениях внутри интервалов поиска. Пропуски событий и физическая точность не проверены.
+	Start of analysis	Начало анализа
+	End of analysis	Конец анализа
+	Rejected at boundary	Не выполнено на границе
+	Source elevation mask	Маска угла места начала
+	Destination elevation mask	Маска угла места конца
+	Source field of view	Поле зрения начала
+	Destination field of view	Поле зрения конца
+	Degenerate geometry	Вырожденная геометрия
+	Time outside scenario	Время вне сценария
+	Drag to change time	Перетащите для изменения времени
+	No time span	Нет диапазона времени
+	Computing access	Расчёт доступа
+	Pin track	Закрепить дорожку
+	Unpin track	Открепить дорожку
+	Move track up	Поднять дорожку
+	Move track down	Опустить дорожку
+	Toggle track	Видимость дорожки
+	Solo track	Соло дорожки
+	End solo	Выключить соло
+	Show all tracks	Показать все дорожки
+	Hidden by solo	Скрыто в режиме соло
+	Track height	Высота дорожки
+	Fit timeline	Весь интервал
+	Pinned track	Закреплённая дорожка
+	Current result	Текущий результат
+	Pan timeline	Прокрутить время
+	All stations	Все станции
+	Track limit reached	Достигнут предел дорожек
+	Select a satellite and add stations	Выберите спутник и добавьте станции
+	Compute and pin each station for the selected satellite	Вычислить и закрепить каждую станцию для выбранного спутника
+	Views	Представления
+	Saved views	Сохранённые представления
+	View name	Имя представления
+	Save view	Сохранить представление
+	Update view	Обновить представление
+	Delete view	Удалить представление
+	Recompute view	Пересчитать представление
+	View recomputed	Представление пересчитано
+	Pin a track to save a view	Для сохранения закрепите дорожку
+	Save the project to keep changes	Сохраните проект, чтобы сохранить изменения
+	Select source	Выбрать начало
+	Select destination	Выбрать конец
+	Next track	Следующая дорожка
+	Previous page	Предыдущая страница
+	Next page	Следующая страница
+	Previous track	Предыдущая дорожка
+	No matching track	Нет подходящей дорожки
+	Choose a track	Выберите дорожку
+	Selected object	Выбранный объект
+	Focus interval	Увеличить интервал
+	Play backward	Назад
+	Pause playback	Приостановить
+	Play forward	Вперёд
+	Step backward	Шаг назад
+	Step forward	Шаг вперёд
+	Previous boundary	Предыдущая граница
+	Next boundary	Следующая граница
+	Previous visible source boundary	Предыдущая граница видимых источников
+	Next visible source boundary	Следующая граница видимых источников
+	Playback step	Шаг воспроизведения
+	Playback speed	Скорость воспроизведения
+	Track boundaries	Границы дорожки
+	Visible sources	Видимые источники
+	No reachable time in this direction	В этом направлении нет доступных моментов времени
+	Mark in	Начало
+	Mark out	Конец
+	Mark interval	Выделить интервал
+	Go to in	К началу выделения
+	Go to out	К концу выделения
+	Zoom to range	Увеличить выделение
+	Loop range	Цикл
+	Clear marks	Снять метки
+	Shift-drag the ruler to mark a range	Выделите участок на шкале, удерживая Shift
+	Playback range	Диапазон воспроизведения
+	Choose an interval or check the mark order	Выберите интервал или проверьте порядок меток
+	Recompute selected track	Пересчитать выбранную дорожку
+	Auto	Авто
+	Position	Положение
+	Velocity	Скорость
+	LLA position	Широта, долгота и высота над эллипсоидом
+	LLA rates	Скорости изменения широты, долготы и высоты
+	Velocity heading	Азимут и угол места вектора скорости
+	Speed magnitudes	Полная и горизонтальная скорости, скорость подспутниковой точки
+	Geocentric subpoint	Геоцентрические координаты подспутниковой точки
+	Geocentric · unverified	Геоцентрическая система · не проверено
+	Sample interval	Шаг выборки
+	Geometric AER · unverified	Геометрические AER · точность не проверена
+	AER rates	Скорости AER
+	AER summary	Сводка AER
+	Per pass: extrema and time averages	Экстремумы и средние по времени за сеанс
+	Time mean	Среднее по времени
+	Max integration step	Макс. шаг интегрирования
+	Range rate is positive when receding. Angular rates are unavailable at the vertical.	При удалении скорость положительна. В зените и надире угловые скорости не определены.
+	Combine tracks	Объединить дорожки
+	Compare two tracks	Сравнить две дорожки
+	Fixed time offset	Фиксированный сдвиг времени
+	Next schedule source	Следующий источник плана
+	Apply time offset	Применить сдвиг
+	Previous schedule row	Предыдущая запись
+	Next schedule row	Следующая запись
+	Original start	Исходное начало
+	Original end	Исходный конец
+	Scheduled start	Начало по плану
+	Source	Источник
+	Schedule	План
+	Inside period	В периоде
+	Start clipped	Начало обрезано
+	End clipped	Конец обрезан
+	Before period	До периода
+	After period	После периода
+	Schedule only, no access test	Только план, видимость не проверена
+	Signed time offset in nanoseconds	Сдвиг в наносекундах со знаком
+	Invalid offset, previous schedule retained	Неверный сдвиг, сохранён прежний план
+	No source windows	Нет исходных окон
+	Next source A	Следующий источник A
+	Next source B	Следующий источник B
+	Swap sources	Поменять источники местами
+	Only A	Только A
+	Only B	Только B
+	Exclusive to either track	Только одна из двух дорожек
+	Select two distinct tracks	Выберите две разные дорожки
+	All intervals	Все интервалы
+	CSV contains the combined tracks, without A/B differences	CSV содержит объединённые дорожки без разностей A/B
+	Any track	Хотя бы одна
+	All tracks	Все дорожки
+	Access gaps	Нет доступа
+	Concurrent	Одновременно
+	Decrease minimum objects	Уменьшить минимум объектов
+	Increase minimum objects	Увеличить минимум объектов
+	Distinct objects	Различные объекты
+	Copy concurrent CSV	Скопировать одновременные интервалы в CSV
+	Pin tracks with one common endpoint	Закрепите дорожки с одним общим концом
+	Copy CSV	Копировать CSV
+	Copy combined CSV	Копировать три ряда CSV
+	Longest	Самый длинный
+	Shortest	Самый короткий
+	Focus scene	Фокус на сцене
+	Restore workspace	Восстановить рабочую область
+	Timeline height	Высота шкалы времени
+	Longest gap	Самый длинный промежуток
+	Shortest gap	Самый короткий промежуток
+	Interval span	Размах
+	Interior gaps	Сумма разрывов
+	Complete list	Весь список
+	Includes hidden pins	Закреплённые, в том числе скрытые
+	Pin computed tracks first	Сначала закрепите рассчитанные дорожки
+	No matching intervals	Нет подходящих интервалов
+
+	EOP · Not used	EOP · Не использованы
+	I · Bulletin A	I · Бюллетень A
+	P · Predicted	P · Прогноз
+	P · Blocked	P · Запрещено
+	EOP · No coverage	EOP · Нет данных
+	EOP · Rebind file	EOP · Привязать файл
+	EOP · Zoom in	EOP · Увеличить
+
+	Allow predicted EOP	Разрешить прогнозы EOP
+	Earth rotation	Вращение Земли
+	CIO requires --iers-cio-dir at startup	Для CIO укажите --iers-cio-dir при запуске
+	Replace EOP file or policy	Заменить файл или правило EOP
+
+	Cone	Конус
+	Rectangular	Прямоугольник
+	Half width	Полуширина
+	Half height	Полувысота
+	Fixed boresight	Фиксированное направление
+	Tracking	Слежение
+	Nadir · ECI	Надир · ECI
+	Nadir · ECF	Надир · ECF
+	Geocentric nadir	Геоцентрический надир
+	Height along transverse ICRF velocity	Ось высоты вдоль поперечной скорости в ICRF
+	Height along transverse ECEF velocity	Ось высоты вдоль поперечной скорости в ECEF
+
+	Range rate	Скорость изменения дальности
+	Lower bound	Нижняя граница
+	Upper bound	Верхняя граница
+	Lower bound exceeds upper bound	Нижняя граница превышает верхнюю
+	Negative when approaching, positive when receding	При сближении отрицательная, при удалении положительная
+
+	Analysis period	Период анализа
+	Use duration instead of end time	Задать длительность вместо времени окончания
+	Changing the period requires recomputing tracks.	После изменения периода пересчитайте дорожки.
+	Use marks for analysis	Период по меткам
+	Scenario changed. Reopen the editor.	Сценарий изменён. Откройте редактор ещё раз.
+	Analysis period unavailable in UTC	Период анализа недоступен в UTC
+
+	Check UTC dates and end after start.	Проверьте формат UTC. Конец должен быть позже начала.

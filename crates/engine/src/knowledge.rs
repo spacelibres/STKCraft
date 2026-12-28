@@ -17,7 +17,8 @@ const SEARCH_LIMIT_MAX: usize = 50;
 const DOC_LIMIT: usize = 2_000;
 const DOC_DEPTH: usize = 5;
 const GENERATED_AT_FALLBACK: &str = "2026-11-08T00:00:00Z";
-const AVAILABLE_OBJECTS: [&str; 9] = ["Scenario", "Satellite", "Facility", "Target", "AreaTarget", "Sensor", "Access", "Planet", "Star"];
+// Only these scenario instances have stable object IDs and can be edited by name.
+const EDITABLE_OBJECTS: [&str; 4] = ["Satellite", "Facility", "Target", "Sensor"];
 
 fn repo_root() -> Option<PathBuf> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -64,15 +65,28 @@ fn command_namespace(id: &str) -> String {
 fn command_applies_to(id: &str) -> Vec<String> {
     let names: Vec<&str> = match id {
         "object.create.satellite" => vec!["Satellite"],
-        "object.create.facility" => vec!["Facility"],
-        "object.create.target" => vec!["Target"],
-        "object.create.sensor" => vec!["Sensor"],
-        "propagate.track" | "satellite.state" | "propagator.set" | "object.import.oem" | "oem.reverify" => vec!["Satellite"],
-        "access.settings" | "access.compute" => vec!["Access"],
-        "report.generate" | "report.chart" => vec!["Access", "Satellite", "Facility", "Target", "Sensor"],
-        "object.rename" | "object.remove" | "object.delete" => AVAILABLE_OBJECTS.to_vec(),
-        _ => vec!["Scenario"],
+        "object.create.facility" | "facility.set" => vec!["Facility"],
+        "object.create.target" | "target.set" => vec!["Target"],
+        "object.create.sensor" | "sensor.set" | "sensor.pointing" => vec!["Sensor"],
+        "object.info" | "object.visible" | "object.state" | "propagate.track" | "object.rename" | "object.remove" | "object.delete" => {
+            EDITABLE_OBJECTS.to_vec()
+        }
+        // Sensors inherit their parent state but do not implement a subpoint query.
+        "object.subpoint" => vec!["Satellite", "Facility", "Target", "Sensor"],
+        "satellite.state" | "satellite.set" | "propagator.set" | "object.import.oem" | "oem.reverify" => vec!["Satellite"],
+        "access.settings" => vec!["Access"],
+        "access.compute" | "report.preview" | "report.generate" | "report.chart" => vec!["Access", "Satellite", "Facility", "Target", "Sensor"],
+        "object.list" | "units.set" | "body.set" | "frame.set" | "time.set" | "time.format" => vec!["Scenario"],
+        _ if id.starts_with("scenario.") || id.starts_with("eop.") || id.starts_with("timeline.") => vec!["Scenario"],
+        // Kernel administration, undo, AI and discovery belong to the
+        // session. Unknown commands need an explicit object mapping.
+        _ => Vec::new(),
     };
+    // Only registry identifiers arrive here. Log the category, never labels or object names.
+    stkcraft_trace::function_result("engine::command_applies_to", || {
+        json!({"input":{"preview":id=="report.preview","report":id.starts_with("report."),"modeled_state":matches!(id,"object.state"|"propagate.track"),"sensor":matches!(id,"object.create.sensor"|"sensor.set" | "sensor.pointing")},
+            "output":{"object_types":names.len()}})
+    });
     names.into_iter().map(str::to_string).collect()
 }
 
@@ -113,17 +127,188 @@ fn math_formula_status(status: MathFormulaStatus) -> FormulaStatus {
 }
 
 fn knowledge_formulas() -> Result<Vec<FormulaInfo>, EngineError> {
-    let registry = formulas::registry().map_err(|error| invalid_params(format!("mathlib registry: {error}")))?;
-    Ok(registry
-        .iter()
-        .map(|spec| FormulaInfo {
-            id: spec.id.clone(),
-            name: spec.name.clone(),
-            domain: spec.domain.as_str().to_string(),
-            status: math_formula_status(spec.status),
-            source: spec.source.citation.clone(),
+    let result: Result<Vec<FormulaInfo>, EngineError> = (|| {
+        let registry = formulas::registry().map_err(|error| invalid_params(format!("mathlib registry: {error}")))?;
+        let proofs = stkcraft_mathlib::evidence::records().map_err(|_| invalid_params("mathlib evidence unavailable"))?;
+        registry
+            .iter()
+            .map(|spec| {
+                let proof = proofs.iter().find(|p| p.formula_id == spec.id).ok_or_else(|| invalid_params("missing scoped evidence"))?;
+                let mut evidence=json!({
+                    "algorithmStatus":spec.proof_status,"scopedProof":proof,"assumptions":spec.assumptions,
+                    "inputs":spec.inputs,"outputs":spec.outputs,"implementation":spec.implementation,
+                    "testReferences":spec.tests,
+                    "regression":stkcraft_mathlib::evidence::test_contract(&spec.id).map(|v|v.0),
+                    "numericalAccuracy":"unverified","rustCorrespondence":"unverified"
+                });
+                // Local instance checks are never part of the registry's certificate count.
+                if spec.id=="access.interval.accumulate" {
+                    let model = stkcraft_mathlib::interval_machine::checked_for(&proof.inputs_sha256)
+                        .map_err(|_| invalid_params("fixed-width interval evidence unavailable"))?;
+                    evidence["fixedWidthModel"] = json!(model);
+                    let ordinal=json!({
+                        "theorem":stkcraft_compute_api::timeline::ORDINAL_THEOREM,
+                        "algorithm":stkcraft_compute_api::timeline::transitions::ordinal::ALGORITHM,
+                        "proofSha256":stkcraft_compute_api::timeline::ORDINAL_PROOF_SHA256,
+                        "rustSourceSha256":stkcraft_compute_api::timeline::ORDINAL_RUST_SHA256,
+                        "requiresTheorem":stkcraft_compute_api::timeline::DURATION_THEOREM,
+                        "partitionTheorem":stkcraft_compute_api::timeline::ORDINAL_PARTITION_THEOREM,
+                        "partitionProofSha256":stkcraft_mathlib::PARTITION_PROOF_SHA256,
+                        "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"orderedDurationMatchesOnly",
+                        "exclusiveParameters":["firstIntervals","lastIntervals"],"minimum":1,
+                        "maximum":stkcraft_compute_api::timeline::transitions::ordinal::MAX_INTERVALS,
+                        "rowOrigin":1,"durationFirst":true,"order":"chronological",
+                        "returnPath":"intervalReport.ordinalSelection","timeScale":"TAI","unit":"ns",
+                        "rust":"stkcraft_compute_api::timeline::durations::selected_intervals","archiveRequiresTransitions":true,
+                        "commandRequiresTransitions":false,"algorithmStatus":spec.proof_status,"rustCorrespondence":"unverified",
+                        "checks":["prefixOrSuffix","originalOrdinals","stableOrder","boundedCount","durationDecomposition","retainedAndExcludedPartitionBudget"],
+                        "remaining":["sourceClassification","endpointQuantization","eventCompleteness","rustCorrespondence"]
+                    });
+                    let extrema=json!({
+                        "theorem":stkcraft_compute_api::timeline::EXTREMA_THEOREM,
+                        "proofSha256":stkcraft_compute_api::timeline::EXTREMA_PROOF_SHA256,
+                        "rustSourceSha256":stkcraft_compute_api::timeline::EXTREMA_RUST_SHA256,
+                        "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,
+                        "operands":["includeIntervalExtrema","includeTransitions"],
+                        "returnPath":"intervalReport.intervalExtrema","timeScale":"TAI","unit":"ns",
+                        "scope":"completeLists","tieBreak":"first","rowOrigin":1,"emptyExtrema":null,
+                        "usesDisplayFilters":false,"spanIncludesInteriorGaps":true,
+                        "rust":"stkcraft_compute_api::timeline::transitions::extrema::IntervalSummary::from_intervals",
+                        "archiveReplay":"stkcraft_compute_api::timeline::durations::checked_interval_extrema",
+                        "checks":["firstMaximum","firstMinimum","spanDuration","interiorGapBudget"],
+                        "algorithmStatus":spec.proof_status,"rustCorrespondence":"unverified",
+                        "remaining":["sourceClassification","endpointQuantization","eventCompleteness","rustCorrespondence"]
+                    });
+                    let gaps=json!({
+                        "theorem":stkcraft_compute_api::timeline::GAP_EXTREMA_THEOREM,
+                        "proofSha256":stkcraft_compute_api::timeline::GAP_EXTREMA_PROOF_SHA256,
+                        "rustSourceSha256":stkcraft_compute_api::timeline::GAP_EXTREMA_RUST_SHA256,
+                        "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,
+                        "operands":["includeGapExtrema","includeTransitions"],
+                        "returnPath":"intervalReport.gapExtrema","timeScale":"TAI","unit":"ns",
+                        "scope":"completeLists","tieBreak":"first","rowOrigin":1,"emptyExtrema":null,
+                        "usesDisplayFilters":false,"includesScenarioMargins":false,"positiveOnly":true,
+                        "rust":"stkcraft_compute_api::timeline::transitions::gap_extrema::GapSummary::from_intervals",
+                        "archiveReplay":"stkcraft_compute_api::timeline::durations::checked_gap_extrema",
+                        "checks":["firstMaximum","firstMinimum","adjacentRows","interiorGapBudget"],
+                        "algorithmStatus":spec.proof_status,"rustCorrespondence":"unverified",
+                        "remaining":["sourceClassification","endpointQuantization","eventCompleteness","rustCorrespondence"]
+                    });
+                    let schedule=json!({
+                        "theorem":stkcraft_compute_api::timeline::OFFSET_THEOREM,
+                        "proofSha256":stkcraft_compute_api::timeline::OFFSET_PROOF_SHA256,
+                        "rustSourceSha256":stkcraft_compute_api::timeline::OFFSET_RUST_SHA256,
+                        "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,
+                        "algorithm":stkcraft_compute_api::timeline::transitions::offset::ALGORITHM,
+                        "operands":["offsetSource","timeOffsetNs","expectedSourceSetSha256"],
+                        "sourceOrder":"intervalReport.sources","sourceOrigin":1,"commandRequiresTransitions":true,
+                        "returnPath":"intervalReport.fixedTimeOffset","timeScale":"TAI","unit":"ns",
+                        "boundary":"[start,stop)","input":"completeDetectedSourceWindows","positive":"later",
+                        "scope":"scheduleOnly","clip":"originalAnalysisDomain","affectsCoverage":false,
+                        "usesDisplayFilters":false,"registration":"onDemandOnly",
+                        "rust":"stkcraft_compute_api::timeline::durations::selected_time_offset",
+                        "archiveReplay":"stkcraft_compute_api::timeline::durations::checked_time_offset",
+                        "checks":["translation","rawDuration","order","clippedMembership","excludedRows","retainedTotalNs"],
+                        "remaining":["eventCompleteness","physicalAccuracy","rustCorrespondence"]
+                    });
+                    let difference=json!({
+                        "theorem":stkcraft_compute_api::timeline::PAIR_THEOREM,
+                        "proofSha256":stkcraft_compute_api::timeline::PAIR_PROOF_SHA256,
+                        "rustSourceSha256":stkcraft_compute_api::timeline::PAIR_RUST_SHA256,
+                        "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,
+                        "scope":"reportedIntegerSourceWindowsOnly","registration":"onDemandOnly",
+                        "algorithm":stkcraft_compute_api::timeline::transitions::difference::ALGORITHM,
+                        "operands":["leftSource","rightSource","expectedSourceSetSha256"],
+                        "sourceOrder":"intervalReport.sources","sourceOrigin":1,"commandRequiresTransitions":true,
+                        "returnPath":"intervalReport.difference","outputs":["minus","reverseMinus","xor"],
+                        "timeScale":"TAI","unit":"ns","boundary":"[start,stop)","input":"completeDetectedSourceWindows",
+                        "changeOrigin":1,"affectsCoverage":false,"usesDisplayFilters":false,
+                        "rust":"stkcraft_compute_api::timeline::durations::selected_difference",
+                        "archiveReplay":"stkcraft_compute_api::timeline::durations::checked_difference",
+                        "offline":"cargo xtask lean --timeline <compact-json-file> <independently-retained-sha256>",
+                        "algorithmStatus":spec.proof_status,"rustCorrespondence":"unverified",
+                        "remaining":["sourceClassification","endpointQuantization","eventCompleteness","physicalAccuracy","rustCorrespondence"]
+                    });
+                    let grouping=json!({
+                        "theorem":stkcraft_compute_api::timeline::GAP_GROUP_THEOREM,
+                        "proofSha256":stkcraft_compute_api::timeline::GAP_GROUP_PROOF_SHA256,
+                        "rustSourceSha256":stkcraft_compute_api::timeline::GAP_GROUP_RUST_SHA256,
+                        "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,
+                        "scope":"reportedIntervalsAndGapGroups","registration":"onDemandOnly",
+                        "algorithm":stkcraft_compute_api::timeline::transitions::grouping::ALGORITHM,
+                        "exclusiveParameters":["keepGapsAtLeastNs","keepGapsAtMostNs"],"commandRequiresTransitions":false,
+                        "returnPath":"intervalReport.gapGrouping","archiveReplay":"stkcraft_compute_api::timeline::durations::checked_grouping",
+                        "parentDigests":["sourceSetSha256","durationSelectionSha256","ordinalSelectionSha256"],
+                        "rust":"stkcraft_compute_api::timeline::groups::GapRule::group",
+                        "offline":"cargo xtask lean --groups <at-least|at-most> <ns> <compact-json-file> <independently-retained-sha256>",
+                        "archiveRequiresTransitions":true,"timeScale":"TAI","unit":"ns","rowOrigin":1,
+                        "order":["duration","ordinal","grouping"],"ordinalHoles":"separate",
+                        "retainBoundary":{"at-least":"gap >= threshold","at-most":"gap <= threshold"},
+                        "affectsCoverage":false,"checks":["originalOrdinals","stableOrder","internalGaps","retainedBoundaries","spanEqualsSelectedPlusBridged"],
+                        "algorithmStatus":spec.proof_status,"rustCorrespondence":"unverified",
+                        "remaining":["sourceClassification","endpointQuantization","eventCompleteness","physicalAccuracy","rustCorrespondence"]
+                    });
+                    evidence["timelineAudit"]=json!({
+                        "command":"timeline.compute","requiresTransitions":true,
+                        "algorithm":stkcraft_compute_api::timeline::INTERVAL_ALGORITHM,
+                        "algorithmStatus":spec.proof_status,"scope":"reportedIntegerDurationsOnly",
+                        "timeScale":"TAI","unit":"ns","registration":"onDemandOnly",
+                        "rust":"stkcraft_compute_api::timeline::durations::checked_durations","feature":"access-evidence",
+                        "offline":"cargo xtask lean --timeline <compact-json-file> <independently-retained-sha256>",
+                        "checks":["positiveWidths","orderedDisjointRows","seriesTotals","coveragePlusGaps"],
+                        "remaining":["archiveAuthenticity","minuteConversion","sourceClassification","rustCorrespondence","eventCompleteness","physicalAccuracy"],
+                        "ordinalSelection":ordinal,"gapGrouping":grouping,"difference":difference,"fixedTimeOffset":schedule,"intervalExtrema":extrema,
+                        "durationSelection":{
+                            "theorem":stkcraft_compute_api::timeline::DURATION_THEOREM,
+                            "algorithm":stkcraft_compute_api::timeline::transitions::filter::ALGORITHM,
+                            "proofSha256":stkcraft_compute_api::timeline::DURATION_PROOF_SHA256,
+                            "rustSourceSha256":stkcraft_compute_api::timeline::DURATION_RUST_SHA256,
+                            "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"orderedWidthsOnly",
+                            "parameters":["minimumDurationNs","maximumDurationNs"],"inclusive":true,"rowOrigin":1,
+                            "returnPath":"intervalReport.durationSelection","timeScale":"TAI","unit":"ns",
+                            "rust":"stkcraft_compute_api::timeline::durations::selected_durations","archiveRequiresTransitions":true,
+                            "commandRequiresTransitions":false,"algorithmStatus":spec.proof_status,"rustCorrespondence":"unverified",
+                            "checks":["originalOrdinals","stableOrder","inclusiveBounds","selectedTotal"],
+                            "remaining":["sourceClassification","endpointQuantization","eventCompleteness","rustCorrespondence"]
+                        },
+                        "partition":{
+                            "theorem":"Stkcraft.timeline_partition","scope":"reportedAnyAndGapsOnly","boundary":"[start,stop)",
+                            "formulaInputsSha256":proof.inputs_sha256,"proofSha256":stkcraft_mathlib::PARTITION_PROOF_SHA256,
+                            "rustSourceSha256":stkcraft_mathlib::PARTITION_RUST_SHA256,"leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,
+                            "rust":"stkcraft_mathlib::partition::checked_partition","algorithmStatus":spec.proof_status,
+                            "rustCorrespondence":"unverified","registration":"onDemandOnly","timeScale":"TAI","unit":"ns",
+                            "requires":["positiveDomain","oneEpoch","contiguousPositiveRuns","maximalAlternatingLanes"],
+                            "checks":["oneHitInside","zeroHitsOutside","laneDurations","coveragePlusGaps"],
+                            "remaining":["sourceClassification","endpointQuantization","eventCompleteness","physicalAccuracy","rustCorrespondence"],
+                            "offline":"cargo xtask lean --partition <compact-json-file> <independently-retained-sha256>"
+                        },
+                        "finiteSetLemma":{"theorem":"Stkcraft.timeline_group","proofSha256":stkcraft_mathlib::TRANSITION_PROOF_SHA256,
+                            "leanVersion":proof.lean_version,"mathlibRev":proof.mathlib_rev,"scope":"oneGroupedUpdateAndDistinctVotes"}
+                    });
+                    evidence["timelineAudit"]["gapExtrema"] = gaps;
+                }
+                Ok(FormulaInfo {
+                    id: spec.id.clone(),
+                    name: spec.name.clone(),
+                    domain: spec.domain.as_str().to_string(),
+                    status: math_formula_status(spec.status),
+                    source: spec.source.citation.clone(),
+                    evidence: Some(evidence),
+                })
+            })
+            .collect()
+    })();
+    stkcraft_trace::function_result("engine::knowledge_formulas", || {
+        json!({
+            "input":{"mathlib":stkcraft_mathlib::evidence::MATHLIB_REV,"timeline_proof_sha256":stkcraft_mathlib::TRANSITION_PROOF_SHA256,
+                "partition_proof_sha256":stkcraft_mathlib::PARTITION_PROOF_SHA256,"duration_proof_sha256":stkcraft_compute_api::timeline::DURATION_PROOF_SHA256,"ordinal_proof_sha256":stkcraft_compute_api::timeline::ORDINAL_PROOF_SHA256,
+                "gap_proof_sha256":stkcraft_compute_api::timeline::GAP_GROUP_PROOF_SHA256,"offset_proof_sha256":stkcraft_compute_api::timeline::OFFSET_PROOF_SHA256},
+            "output":{"count":result.as_ref().ok().map(Vec::len),"interval_model":result.as_ref().ok().is_some_and(|rows|
+                rows.iter().any(|r| r.evidence.as_ref().is_some_and(|v| v.get("fixedWidthModel").is_some())))},
+            "error":result.as_ref().err().map(crate::error_class)
         })
-        .collect())
+    });
+    result
 }
 
 fn doc_summary(text: &str) -> String {
@@ -356,19 +541,36 @@ pub(crate) fn cmd_knowledge_status(engine: &mut Engine, _params: &Value) -> Resu
 }
 
 fn knowledge_status(engine: &mut Engine) -> Result<Value, EngineError> {
-    let pack = engine.knowledge_pack()?;
-    let summary = pack.summary();
-    Ok(json!({
-        "schemaVersion": summary.schema_version,
-        "knowledgeVersion": summary.version,
-        "commands": summary.commands,
-        "objects": summary.objects,
-        "skills": summary.skills,
-        "formulas": summary.formulas,
-        "docs": summary.docs,
-        "describedCommands": pack.commands.iter().filter(|command| command.param_schema.is_some()).count(),
-        "requiredObjectsCovered": true,
-    }))
+    let result = (|| {
+        let pack = engine.knowledge_pack()?;
+        let summary = pack.summary();
+        Ok(json!({
+            "schemaVersion": summary.schema_version,
+            "knowledgeVersion": summary.version,
+            "commands": summary.commands,
+            "objects": summary.objects,
+            "skills": summary.skills,
+            "formulas": summary.formulas,
+            "modules":crate::modules::catalog(),
+            "verification":{
+                "scopedTheorems":pack.formulas.iter().filter(|s|s.evidence.as_ref().is_some_and(|e|e["scopedProof"].is_object())).count(),
+                "certifiedOutputs":pack.formulas.iter().filter_map(|s|s.evidence.as_ref()).map(|e|{
+                    let proof=&e["scopedProof"];
+                    usize::from(proof["certifiedOutput"].is_object())+proof["additionalOutputs"].as_array().map_or(0,Vec::len)
+                }).sum::<usize>(),
+                "provedAlgorithms":pack.formulas.iter().filter(|s|s.evidence.as_ref().is_some_and(|e|e["algorithmStatus"]=="proved")).count(),
+                "inventoryComplete":stkcraft_mathlib::PROJECT_INVENTORY_COMPLETE
+            },
+            "docs": summary.docs,
+            "describedCommands": pack.commands.iter().filter(|command| command.param_schema.is_some()).count(),
+            "requiredObjectsCovered": true,
+        }))
+    })();
+    stkcraft_trace::function_result(
+        "engine::knowledge_status",
+        || json!({"input":{},"output":result.as_ref().ok().map(|v:&Value|json!({"verification":v.get("verification"),"module_count":v.get("modules").and_then(Value::as_object).map(serde_json::Map::len)})),"error":result.as_ref().err().map(crate::error_class)}),
+    );
+    result
 }
 
 pub(crate) fn cmd_knowledge_list(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
@@ -386,32 +588,74 @@ pub(crate) fn cmd_knowledge_list(engine: &mut Engine, _params: &Value) -> Result
 }
 
 pub(crate) fn cmd_knowledge_search(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let query = string_param(params, "query")?;
-    let limit = match params.get("limit") {
-        Some(value) => {
-            let number = value.as_u64().ok_or_else(|| invalid_params("limit: expected an integer in 0..=50"))?;
-            usize::try_from(number).map_err(|_| invalid_params("limit: expected an integer in 0..=50"))?
+    let result = (|| {
+        let query = string_param(params, "query")?;
+        let limit = match params.get("limit") {
+            Some(value) => {
+                let number = value.as_u64().ok_or_else(|| invalid_params("limit: expected an integer in 0..=50"))?;
+                usize::try_from(number).map_err(|_| invalid_params("limit: expected an integer in 0..=50"))?
+            }
+            None => SEARCH_LIMIT_DEFAULT,
+        };
+        if limit > SEARCH_LIMIT_MAX {
+            return Err(invalid_params(format!("limit: expected an integer in 0..={SEARCH_LIMIT_MAX}")));
         }
-        None => SEARCH_LIMIT_DEFAULT,
-    };
-    if limit > SEARCH_LIMIT_MAX {
-        return Err(invalid_params(format!("limit: expected an integer in 0..={SEARCH_LIMIT_MAX}")));
-    }
-    let pack = engine.knowledge_pack()?;
-    let results = pack.search(query, limit);
-    serde_json::to_value(results).map_err(|error| invalid_params(format!("knowledge search: {error}")))
+        let pack = engine.knowledge_pack()?;
+        let results = pack.search(query, limit);
+        let mut response = serde_json::to_value(&results).map_err(|error| invalid_params(format!("knowledge search: {error}")))?;
+        // An exact formula query can attach at most one evidence record. Broad search stays compact.
+        if let Some(info) = pack.formulas.iter().find(|f| f.id.eq_ignore_ascii_case(results.query.trim())) {
+            response["formula"] = json!(info);
+        }
+        Ok(response)
+    })();
+    stkcraft_trace::function_result("engine::cmd_knowledge_search", || {
+        json!({
+            "input":{"query_bytes":params.get("query").and_then(Value::as_str).map(str::len),"limit":params.get("limit").and_then(Value::as_u64)},
+            "output":{"formula":result.as_ref().ok().is_some_and(|v:&Value|v.get("formula").is_some()),"total":result.as_ref().ok().and_then(|v|v.get("total"))},
+            "error":result.as_ref().err().map(crate::error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_knowledge_skill(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let id = string_param(params, "id")?;
-    let pack = engine.knowledge_pack()?;
-    let wanted = skill_id_for(id);
-    let skill = pack
-        .skills
-        .iter()
-        .find(|skill| skill.id == id || skill.id.eq_ignore_ascii_case(id) || skill.object_type.eq_ignore_ascii_case(id) || skill.id == wanted)
-        .ok_or_else(|| invalid_params(format!("id: unknown knowledge skill {id}")))?;
-    serde_json::to_value(skill).map_err(|error| invalid_params(format!("knowledge skill: {error}")))
+    let result: Result<Value, EngineError> = (|| {
+        let id = string_param(params, "id")?;
+        let include = crate::optional_bool(params, "includeSchemas", false)?;
+        let pack = engine.knowledge_pack()?;
+        let wanted = skill_id_for(id);
+        let skill = pack
+            .skills
+            .iter()
+            .find(|s| s.id.eq_ignore_ascii_case(id) || s.object_type.eq_ignore_ascii_case(id) || s.id == wanted)
+            .ok_or_else(|| invalid_params("id: unknown knowledge skill"))?;
+        let mut card = serde_json::to_value(skill).map_err(|_| invalid_params("knowledge skill serialization failed"))?;
+        if include {
+            // Project the exact command definitions. A missing schema must never
+            // be treated as permission to invoke a method with arbitrary input.
+            let methods =
+                card.get_mut("commands").and_then(Value::as_array_mut).ok_or_else(|| invalid_params("knowledge skill methods unavailable"))?;
+            for method in methods {
+                let key = string_param(method, "id")?;
+                let schema = pack
+                    .commands
+                    .iter()
+                    .find(|entry| entry.id == key)
+                    .and_then(|entry| entry.param_schema.as_ref())
+                    .ok_or_else(|| invalid_params("missing registered parameters"))?;
+                method["inputSchema"] = schema.clone();
+            }
+        }
+        Ok(card)
+    })();
+    stkcraft_trace::function_result("engine::cmd_knowledge_skill", || {
+        let card = result.as_ref().ok();
+        json!({"input":{"id_bytes":params.get("id").and_then(Value::as_str).map(str::len),"include_schemas":params.get("includeSchemas").and_then(Value::as_bool)},
+            "output":{"type":card.and_then(|v|v.get("objectType")),"methods":card.and_then(|v|v.get("commands")?.as_array()).map(Vec::len)},
+            "error":result.as_ref().err().map(crate::error_class)})
+    });
+    result
 }
 
 pub(crate) fn cmd_knowledge_system(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {

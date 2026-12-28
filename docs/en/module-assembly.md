@@ -1,0 +1,236 @@
+# STKCraft integration standard and work plan for six modules
+
+One work list covers time, geometry, environment, formal evidence, space safety and private project authorization. See [the authoritative plan](../module-assembly.md).
+
+Updated 2026-12-28 · P2df
+
+This mirrors the cross-repository responsibility and acceptance list under the [project plan](project-plan.md). Each project references work IDs and maintains its implementation, API examples and vectors. Each row counts one independently reviewable deliverable. No hours or completion percentages have been estimated.
+
+## One entry point
+
+Desktop and WASM share object, timeline, camera and command semantics. A host checks project scope before calling the compute API or engine. The engine coordinates scenarios, resources and results. `stkcraft-modules` isolates external library versions. CLI, MCP and Skill consume the same `knowledge.status.modules`. Discovery does not launch programs, transmit projects, grant access or certify results.
+
+| Owner | Responsibility | Current route and limits |
+|---|---|---|
+| [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | Civil time, leap seconds, scales and EOP time components | MIT 0.2.10. UTC ↔ TAI, leap data, offset lookup, leap-aware UT1 interpolation, implicit ET, inverse and rate are linked. The host retains its persisted origin and policy version |
+| [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb) | Vector coordinates, body geometry and kernel evaluation | MIT 0.2.16. Spherical directions, WGS84, rotation matrix to quaternion conversion and selected SPK records. Time-only consumers omit geometry |
+| [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | Atmosphere, magnetic fields, radiation models and coefficients | 0.1.65 includes LGPL and pins time 0.1.30. Atmosphere, internal field and historical spectra tested through a standalone MCP service. No direct linkage or exchange of internal epoch values across versions |
+| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/d87ea86b6df8a7aa524056669f65077d6969d76a) | Formula IDs, theorems, assumptions and evidence releases | The linked revision is an index. P2cr tests an unpublished local source package. Use `knowledge.search` for scoped evidence |
+| [spacesafety](https://github.com/spacelibres/spacesafety/tree/593366ac238cf9f5db06f4bbf703e081c37c9195) | Screening, covariance and collision risk | Independent service only. No source or linked dependency. Local Rust handoff requires per-pair authorization. No live transport |
+| Private identity and project service | Registration, authentication, recovery, grants, ownership and revision conflicts | Public clients consume authorized project operations. Keep passwords, personal data, private addresses and keys out of the public repository |
+
+## Interoperability contract
+
+- Persist continuous TAI as integral seconds and nonnegative nanoseconds in `EpochParts`, relative to 2000-01-01 UTC midnight. The library origin is TAI midnight that day. Only `Epoch::to_module/from_module` shifts the seconds field by 32. Never apply the observation date's offset as an origin shift. Name the UTC, UT1, TT, TDB and ET models. Preserve the [versioned UTC policy](leap-seconds.md).
+- Use the selected, validated LSK with `ImplicitEtModel`. ET and dET/dTAI come from the same fixed point. Multiply velocities measured per ET second by this ratio once. Query the matching time MCP via `modules.time.implicitEt.evidence`. The argument is a model ID. The catalog does not route user data or trigger a service.
+- Apply [NAIF assignment semantics](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/kernel.html) for replacement and accumulation in external LSKs. Check `modules.time.lsk` for the supported UTC midnight and offset convention. Preserve source order and reject nonexistent dates. A manual load permits inspection. Both managed installation and mission evaluation require a full policy match. Recheck the SHA-256 after reformatting a source.
+- A state carries target, center, frame, exact instant, coordinates and units. Default inertial states use ICRF, km and km/s. Name TAI or TDB for velocity derivatives. Angles use radians. Distinguish radial direction, ellipsoid normal and display axes. Camera focus cannot identify the physical origin.
+- The host ephemeris catalog owns typed body identity. `BodyId::catalog_id` is the external project code. The 32 typed records project into the full catalog. Numeric NAIF IDs join sources. Display text cannot determine a physical host. The WGS84 axes come from `stkcraft-math` and AU in km from `stkcraft-ephem`. Never substitute a catalog radius for a reference ellipsoid or a local terrain sample.
+- Mount inputs read-only and check source, version, SHA-256, coverage and prediction flags. Different LSK bytes retain distinct hashes even when the transitions agree. Use [CCSDS exchange rules](scientific-data-exchange.md). Distinguish missing data, coverage, provenance mismatch, denied access and calculation errors. Never fill a missing result with zero.
+- Server-side authorization must check session, project, capability and revision on each protected operation and reject expired and cross-project requests. Static discovery, UI switches and transport authentication cannot establish project grants. Coverage across all entry points is pending.
+- Freeze old contracts and negative cases first. The sole owner supplies Rust APIs, sources, units, domains, tests and proof status. Compare independently, redirect callers, remove old paths and pin versions. Roll back to a verified dependency set. Parallel evaluation belongs in verification only. Never change physical models silently.
+
+## S1 disclosure boundary
+
+The trusted project host calls `Engine::handoff_spacesafety` with the expected scene revision, scenario-relative minutes and two `CovarianceInput` records. Bind each record to `Scenario::state_identity` at the same instant. Use explicit source presence for all 21 lower entries. An OPM that already filled missing fields with zeros cannot supply that evidence.
+
+| Local review only | Allowed outward data |
+|---|---|
+| Authenticated project and consent, scene revision, recipient, ordered object IDs, exact pair | One `EpochParts` in mission TAI and two geocentric ICRF position and velocity vectors with their respective covariances |
+| Session, credentials, identifiers, names, files, TLE, provenance and paths stay local | Rows X, Y, Z, VX, VY, VZ use km and km per TAI second. Each covariance entry uses the product of its row and column units, in CCSDS ODM 502.0-B-3 lower triangle order |
+
+The private host implements `SpaceSafetyHost` and checks current consent for the whole pair. Deny partial or revoked scope. Each delivery consumes one permit. Failures cannot trigger a retry. This is a typed in-process boundary. No remote endpoint, automatic export, command or MCP submission is enabled. S2 must validate the actual recipient, service contract and numerical results separately.
+
+### P2cm · Local covariance validation
+
+The format library checks CCSDS field presence, order, range and symmetry in `checked_covariance_entries`. The engine passes the 21 entries to `stats.covariance.psd` in the math library. Indefinite inputs fail before authorization review. The check uses the supplied binary floating-point values and accepts singular positive semidefinite matrices. Never fill missing data, clip negatives or change the diagonal. Passing this check cannot establish statistical calibration.
+
+The engine and clients that support `knowledge.status` can read the same ID from `modules.safety.covarianceCheck.formula` in the result. See [formal methods](formal-methods.md) for the scope. The independent service owns encounter and risk models. S2 service verification still depends on I1.
+
+## P2df · H4 shared TLE settings
+
+- `stkcraft_modules::propagation` owns model identifiers, integrators, HPOP fields, defaults and validation. `stkcraft-astro` owns computation. Existing Rust imports remain available. Both `HpopOptions.step_seconds` and `HpopConfig.step_s` use seconds. The stored field remains `stepSeconds`.
+- `OrbitSource::tle_model()` reads stored settings. `resolved_tle_model()` supplies effective settings for computation, state identity, properties and commands. Selecting HPOP from the sidebar uses the project defaults of degree 4, RK4 and 10 seconds. Explicit settings keep their values.
+- `knowledge.status.modules.geometry.tlePropagation` exports model names and settings. Two-body output uses `twobody`. Parsers still accept `two_body` and `two-body`. Serialized enum spellings are unchanged. See the [P2df verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+## P2de · Shared SGP4 propagation for H4
+
+- `stkcraft-astro` owns both branches. Prepare a model once with `Sgp4::from_tle`. Inspect recovered mean motion, period and resonance with `info()`. Query `state_km(minutes)` in any order using signed minutes from the TLE epoch for geocentric TEME position and velocity in km and km/s. Rebuild when the TLE changes. Existing `propagate` uses this path. `Tle::sgp4_position_eci` remains near-Earth only. Preserve type 4 elements on input. Ordinary SGP4 rejects them during initialization.
+- Both branches use `orbit.sgp4.initl` from `stkcraft-mathlib` with WGS-72. A recovered period of at least 225 minutes activates deep-space terms. The deep-space module owns lunisolar perturbations and resonance. Drag and TEME state evaluation are shared. Each resonance query allows up to 10,000 full 720-minute steps and one fractional remainder. Excess work returns an error.
+- `knowledge.status.modules.geometry.sgp4` describes the interface. The existing theorem covers positivity of the initialization denominator only. Recompute historical deep-space results, particularly resonant orbits. See [P2de for data sources, replay and limits](superpowers/plans/2026-12-21-mission-foundations.md).
+
+## P2db · Zonal terms and degree-two gravity for H4
+
+- `stkcraft-mathlib` owns first-order J2 secular terms and degree-two gravity. Each propagation derives the TLE elements once. `j2_secular_rates` gives perturbations of the ascending node, argument of perigee and mean anomaly in rad/s. Add the unperturbed mean motion once when advancing mean anomaly. See [MIT 12.540, lecture 5, slide 14](https://ocw.mit.edu/courses/12-540-principles-of-the-global-positioning-system-spring-2012/2e7e22888dd18714ed32cbd3a592c520_MIT12_540S12_lec5.pdf#page=14). Retain the existing truncated J4 correction. The internal instantaneous Keplerian velocity excludes derivatives of the secular angles.
+- HPOP degree 2 calls `j2j4_acceleration` with unnormalized J2 and zero J3 and J4. The output in km/s² includes central gravity. The existing TEME equatorial approximation remains. Degree 0 and the degree 4 and 8 EGM96 paths use separate models.
+- `knowledge.status.modules.geometry.zonalGravity` lists available formulas. `stateContext.sources[].zonalGravity` identifies the part applicable to the selected configuration. The references do not establish the truncated correction, integration or mission accuracy. See [P2db for replay conditions](superpowers/plans/2026-12-21-mission-foundations.md).
+
+## P2da · Elliptic orbits and reference frames for H4 and G2
+
+- `Tle::mean_orbit` converts [TLE mean motion](https://celestrak.org/NORAD/documentation/tle-fmt.php) in revolutions per day to rad/s, a two-body semimajor axis in km and a period in minutes. Orbit summaries, two-body and secular propagation and branch selection for near-Earth and deep-space propagation use this conversion. Nonpositive, nonfinite or unrepresentable results fail. Legacy scalar getters return NaN on error and the project omits the summary. New Rust callers should handle the `Result`.
+- `Tle::position_eci` extracts TEME position in km from `propagate(TwoBody)` at minutes after the TLE epoch. Mean elements depend on [the generating propagation model](https://celestrak.org/columns/v04n05/). Treat this as a two-body diagnostic. SGP4 and SDP4 retain their generalized equations. Two-body and secular state evaluation rejects angles at or above 2⁵² turns in magnitude. Smaller inputs still require independent accuracy assessment.
+- The preview retains the [JPL short-range fit](https://ssd.jpl.nasa.gov/planets/approx_pos.html), its date limits and the TT approximation. The Earth row represents the Earth-Moon barycenter, introducing an origin offset in geocentric previews. Position evaluation needs only the root and rotation. It introduces no assumed solar GM or instantaneous Keplerian velocity. The angles of `frames::active_zxz` follow the matrix factors left to right, in radians. The factors act right to left on column vectors. Planetary positions, nominal IAU spin and binary PCK share the operation while preserving their own bases, directions and time arguments. The obliquity rotation lives in `frames`.
+- `knowledge.status.modules.geometry.elliptic` identifies the Rust providers. State evidence and discovery share `ELLIPTIC_STATE_FORMULAS`. The planetary fit references only the solver and rotation. See [P2da](superpowers/plans/2026-12-21-mission-foundations.md) for checks and proof scope.
+
+## P2cz · Binary PCK orientation for G2 and H4
+
+1. `kernel.load` with `expectedKind="binary-pck"` requires an independent file SHA-256. CLI and MCP hosts pass `--binary-pck` and `--binary-pck-sha256` together. Verified loading retains the original handle and shares SPK block verification up to 4 GiB. Path-based in-memory snapshots have a 32 MiB limit. Source paths remain local.
+2. The host owns [PCKR02](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/spicelib/pckr02.html) type-2 record selection and reads. Search files and segments in reverse load order by frame class and epoch, including the last endpoint. Skip uncovered epochs. A different base, corrupt record or unsupported type in a winning segment must fail without falling back to a lower priority segment.
+3. The three angular series in [PCKE02](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/spicelib/pcke02.html) reuse GeoCalc 0.2.16 `spk.records.chebyshev_record`. Retain the original 3-1-3 order, radians and derivatives per TDB second. Remove whole turns of the third angle only for the rotation using the GeoCalc convention. Reject absolute turn counts of 2⁵² or more. `frames::pck_axes_to_base` reuses the active Z-X-Z factorization of `frames.rotation.perifocal` and `frames.rotation.quaternion`. The descriptor selects the base. No assumption of ICRF is made.
+4. Discover the API via `knowledge.status.modules.geometry.binaryPck`. For `kernel.orientation`, `body` is the PCK frame class ID and `frame` the base frame ID. The scalar-first quaternion maps class to base, the inverse of [PCKMAT](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/spicelib/pckmat.html). `kernel.state` and `kernel.orientation` share `expectedKernelSetSha256` validation. MCP never exposes paths or a kernel loading tool.
+5. [Native type 3](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/pck.html) may have unequal intervals and its last three series represent body-axis angular velocity. Native types 3 and 20 and big-endian formats remain unsupported for orientation. Use `BinaryPck::parse_legacy_fixed_degrees` explicitly for untagged fixed-length degree fixtures. Project formats are unchanged. Recompute previous orientations from the original files. See [P2cz in the main plan](superpowers/plans/2026-12-21-mission-foundations.md) for proof and replay scope.
+
+## P2cy · T2, G2 and H4 spacecraft clocks and kernel directories
+
+1. Pass a negative NAIF spacecraft ID, original SCLK bytes and independently retained SHA-256 to `stkcraft_ephem::spice::Type1Clock::load`. The limit is 1 MiB per text kernel. One data block may define several clocks. Require complete assignments with explicit type 1 and time system. Reject appended or repeated variables and mixed ID signs. The old `Sclk` supports only the original fixed-frequency format.
+2. STKCraft-time 0.2.10 handles [NAIF SCLK](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/sclk.html) partitions, coefficient selection and continuous encoded ticks in both directions. Direct TDB clocks use the SCLK alone. TDT clocks additionally require a pinned LSK. Check the UTC policy and all five parameters before applying the provider’s UNITIM convention. Retain fractional ticks at the [SCT2E](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html) and [SCE2C](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sce2c_c.html) boundaries. SPK retains its declared implicit ET model.
+3. SPK, binary PCK and CK share one bounded DAF directory reader. For standard [CK descriptors](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/ck.html), supply the open file, independent digest and host-verified spacecraft, instrument and reference frame association. `ck_descriptor_times` accepts LTL-IEEE with ND=2 and NI=6. It preserves segment order, index, angular rate flag, encoded ticks and TDB seconds past J2000. Reads use the same block verification. Missing matches or any conversion failure withhold the result. The legacy NI=5 fixture path rejects standard CK.
+4. MCP and Skill describe the Rust interface through `knowledge.status.modules.time.spacecraftClock` without accepting kernel contents or paths. Endpoints do not establish continuous pointing. Native CK pointing remains unavailable. Lean scope is unchanged. See [P2cy in the main plan](superpowers/plans/2026-12-21-mission-foundations.md) for inputs and checks.
+5. `spacecraftClock.evidence` identifies `scientific_evidence` on the matching time provider. Send only `{"algorithm":"sclk"}`. The [time theorems](https://github.com/spacelibres/STKCraft-time/blob/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06/formal/TimeProofs.lean#L412-L427) cover real inversion within one fixed segment with nonzero rate and scale (`sclk_segment`), integer partition translation (`sclk_partition`) and quotient and remainder for a positive radix (`sclk_radix`). Segment choice, floating-point rounding and the full conversion need separate checks. `certified` stays `false`.
+
+## G2 geometry contract
+
+- Keep the open, verified handle. Pass only the chosen record or window to GeoCalc. The host owns coverage, segment priority and axes. Use GeoCalc `ChebyshevSelection` for types 2 and 3 with closed descriptor coverage. Use `window_start` for types 9 and 13. Choose the preceding bracket at even-width exact nodes and the later node at odd-width ties. Verify raw components on complete files. Reject extrapolation, malformed directories and nonfinite outputs.
+- Use WGS84 axes from stkcraft-math. Adapt the provider’s longitude-first inverse to host latitude, longitude and height. Reject non-unique equatorial normals before calling the solver. The proof digest includes the GeoCalc release and package checksum.
+- See [P2ce](superpowers/plans/2026-12-21-mission-foundations.md) for replay conditions. SCI-027 stays open. No external data is sent.
+- [P2ci](superpowers/plans/2026-12-21-mission-foundations.md) delegates site conversion to GeoCalc. `BodyId::surface_axes_km` supplies both rendering and state resolution with the equatorial and polar radii. Earth uses WGS84. Other bodies use their reference ellipsoid when available, with an explicit catalog sphere otherwise. Longitude increases from +X toward +Y. Latitude follows the normal, as does signed height in km. No terrain or general triaxial model is implied.
+- Both scene and engine use `Scenario::surface_state_body_fixed`. Facilities, targets and facility-mounted sensors have zero velocity in their owner's axes. The state remains unavailable without a rotation model. `stateContext.sources[].surfaceReference` identifies model, axes and forward formula evidence. Reading stored coordinates in `object.subpoint` leaves the projection formula list empty.
+
+## E1 and E2 atmosphere service
+
+1. The host verifies the approved recipient and the SHA-256 of the SpaceEnv executable including its embedded coefficients. Read `spaceenv_workflow` and `spaceenv_capabilities` in one session and pass them to `stkcraft_modules::atmosphere::SpaceEnv::discover`. Require matching version, tools and status. The host must check the pin independently. Discovery grants no access.
+2. `Engine::hpop_with_spaceenv` runs a read-only Earth TLE experiment using the current revision, target state identity and explicit EOP. The target is relative to the scene epoch. Integration starts at the TLE epoch, possibly before scene start. Supply traceable drivers for each trial position and review the revision, object, exact inputs, service, expiry and remaining budget each time. Include repeated epochs, rejected steps and reverse propagation. Send only the tool name and numeric arguments with their mode tags. Keep project information, hashes, credentials and raw states local.
+3. NRLMSISE-00 requires WGS84 geodetic height from 0 to 1000 km, geodetic angles in radians, UTC ordinal day and seconds, local apparent solar time, previous day's observed F10.7, centred 81-day mean and Ap. Never substitute mean solar time. Reject unrepresentable leap seconds. Use only GTD7D including anomalous oxygen for drag. The US1976 subset separately requires geometric height from 0 to 70 km with a host-verified datum. Both tools take metres. See the [model definitions](https://github.com/spacelibres/STKCraft-SpaceEnv/blob/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902/docs/MODELS.md).
+4. Assume wind-free corotation. Compute ITRF relative velocity once through `frames` and rotate physical acceleration back to TEME as a vector. Abort on incorrect model, echoed inputs or density. Offline replay matches each request and checks a SHA-256 covering the provider, model, EOP, orbit inputs, driver identities, prediction flags, ordered samples and output state. Retain original evidence for replay.
+5. Ordinary `drag:true` selects the legacy exponential profile, spherical height and zero EOP. Existing projects remain readable. Recompute results with drag or RKF45. See [P2cf](superpowers/plans/2026-12-21-mission-foundations.md) for MCP evidence and limitations. Production host authorization, cross-client replay and independent accuracy checks remain under I1, H5 and H6.
+
+### E1 registered inputs and authorized samples
+
+`knowledge.status.modules.environment.samples` describes the shared entry and physical limits. Availability depends on the owner's standalone service. Follow the [SpaceEnv MCP contract](https://github.com/spacelibres/STKCraft-SpaceEnv/blob/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902/docs/MCP.md).
+
+1. The host verifies the executable and inputs against a trusted independent manifest. Pass the executable digest, selected product, registration ID, file SHA-256 and same-session discovery results to `Dataset::discover`. Reject duplicate IDs across categories, missing tools, invalid ranges and changed digests. Recheck the registration in every reply.
+2. The trusted host calls `Engine::sample_spaceenv`. Review the account, project revision, recipient, inputs, echo policy and expiry locally before each single-use grant. Send only the tool name, registration ID and model arguments. Keep project and object names, credentials, paths, state evidence and internal TAI epochs local.
+3. `Sample::Magnetic` and `object.subpoint` share one projection. Use the original stored coordinates for surface objects and the mission snapshot, explicit EOP and WGS84 inverse for orbital objects. Require a defined longitude and epoch. UTC ordinal day starts at one. Decimal years start at midnight on January 1. Return the geodetic north, east, down components and magnitude in tesla for the internal field only.
+4. Exact matching is the default. Only explicit, locally approved `FieldEcho::AdjacentBinary64` permits the service to echo an adjacent binary64 number for continuous field inputs. Never cross year, pole or model boundaries or move a zero. Retain the original in `request.arguments()` and actual inputs in `InternalField.evaluated`. This option has no effect on atmospheric or radiation requests.
+5. `Sample::Spectrum` takes an independent source digest, historical L, B/B₀ and MeV thresholds. Geocentric distance, modern B/Bmin and IGRF cannot supply these inputs. Enforce the actual map nodes and service limit of at most 256 energies. Require both differential endpoints in range. Preserve order, duplicate energies and missing states. No geographic mapping, dose or current observations are implied. See [P2cg](superpowers/plans/2026-12-21-mission-foundations.md) for evidence.
+
+## F2 portable proof evidence
+
+1. The proof provider maintains the eight pinned inputs under `formal/` and the scoped statements in `Stkcraft/Scientific.lean`. Run `cargo xtask lean --export-bundle target/scoped.json` with the reviewed source tree and pinned Lake cache. The output must be new. The exporter runs the full local Lean audit and checks existing evidence before emitting a digest. Retain that SHA-256 separately.
+2. The exchange format `stkcraft.mathlib4.scoped.v1` uses compact UTF-8 JSON with sorted keys and one final LF. The limit is 512 KiB. `sources` maps fixed names to LF-normalized text and its SHA-256. `claims` follows declaration order and includes formula ID, theorem, statement, scope, outstanding obligations and axioms. The Lean version and mathlib revision apply to every claim.
+3. On the receiving side run `cargo xtask mathlib --check-bundle <file> <reviewed-sha256>`. The checker reads data only. It neither extracts paths nor invokes Lean. It requires the audited claims and recomputes the existing Rust bindings using the supplied source bytes. A matching digest alone is insufficient. The host retains the formula implementation, tests, dependencies, constants, output certificates and timeline checks. The normal offline check still uses local sources until the independent provider is pinned.
+4. Use `knowledge.search` for individual scopes. Neither an offline match nor the bundle establishes full algorithm correctness. Changing a theorem requires a reviewed proof run and corresponding evidence update. An import cannot rewrite the registry or authorize a provider.
+
+### P2cr · Verification from an independent checkout
+
+1. The provider owns the eight source inputs, scoped theorem statements and generated JSON. The local `stkcraft-mathlib4` 0.1.0 candidate exposes `SCOPED_V1_JSON` and `SCOPED_V1_SHA256` to Rust verification tools. Keep the reviewed digest on the consumer side. The solver has no dependency on this crate.
+2. In the host, run `cargo xtask lean --provider <checkout> --export-bundle <new.json>`. Before compilation the same check used for offline import binds each claim to the host's existing records. This mode forbids `--write-evidence`. Compile only the captured, normalized sources in a fresh directory. If the host lacks a local cache, set `STKCRAFT_LAKE_PACKAGES` to the absolute directory of operator-provisioned pinned packages. Never take build scripts, libraries or cache paths from a bundle.
+3. Compare the export with the reviewed JSON and repeat the F2 offline check without local proof sources. Compare exact certificates separately in the host. Keep local proof inputs until an authorized release is pinned and verified. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+### P2cx · F2 package verification
+
+An independent Rust consumer read `SCOPED_V1_JSON` offline from the local 0.1.0 candidate and checked it against a separately retained digest. A fresh Lean 4.7.0 audit of the independent checkout using the P2cr command verified 48 scoped claims and six exact output certificates. All 76,230 bytes of the export matched the package, with SHA-256 `0f8676560e56509fe2c27192c164180d52b19ecf91fe0420b7822e1d0aeb359d`. Appending one byte failed verification. Proof scope and release status are unchanged.
+
+### P2cs · Historical timelines and current evidence
+
+Verify the archive, project revision, sources, formula bindings and output context separately. A valid file digest cannot refresh a stale formula binding. Preserve the archive and recompute from the authorized project and verified sources. Use the fresh source set digest for differences and offsets. Compare windows, membership, selection and totals, then review changes to evidence separately. P2ct consolidates archive and project pins, source binding and the scientific comparison in `tests/support/timeline_replay.rs`. The engine and proof tool both use it in tests. Only the latter needs the read-only MCP adapter in `xtask/src/proofs/archives.rs`. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md).
+
+## P2cj · H4 call sites
+
+Locate the call site by capability. Check its inputs, provider and remaining host responsibilities before migrating a caller. The inventory covers the paths inspected so far. H4 still needs cross-host replay of existing projects and live authorization checks.
+
+| Domain | Host call site | Host responsibilities and reuse rules |
+|---|---|---|
+| Time | `crates/time/src/epoch.rs`, `lsk.rs`, `spice_model.rs`, `crates/frames/src/finals.rs`, `crates/ephem/src/spice/clock.rs` | Keep the mission epoch, daily data provenance and prediction policy. Reach the time provider through `LskLeap::from_delta_at`, `DailyUt1`, `Type1Clock` and `SpiceTimeModel`. Never duplicate month parsing, leap data, UT1 interpolation or ET iteration in clients |
+| Geometry | `evaluate_record` and `evaluate_states` in `crates/ephem/src/spice.rs`, `BinaryPck::orientation_at`, `frames::pck_axes_to_base`, `crates/mathlib/src/formulas/frames.rs`, `Scenario::surface_state_body_fixed`, `BodyState::from_translation` | Check segment coverage, source axes, body and rotation. GeoCalc evaluates selected records, converts coordinates and extracts quaternions. Use `latitudinal_km` for rendering directions only. Normal latitude requires a separate calculation |
+| Environment | `Engine::sample_spaceenv`, `Engine::hpop_with_spaceenv`, `crates/astro/src/propagator.rs` | The host authorizes each trial and integrates the trajectory. The service owns models and coefficients. Never report a local approximation as a service result when drivers are missing |
+| Formal evidence | `bind_audit` in `xtask/src/proofs.rs` and `cargo xtask mathlib --check-bundle` | Bind Rust code, dependencies and specific outputs locally. Retain theorems until the independent bundle is pinned. UI and MCP read proof scope from the knowledge pack |
+| Space safety | `Engine::handoff_spacesafety` in `crates/engine/src/safety.rs` | Prepare and review paired states and covariances under a single-use permit. Keep the handoff local pending S2. No remote submission or duplicate propagation |
+| Projects | `Service::route` in `apps/stkcraft-server/src/service.rs` and `Scenario::from_json_bytes` / `ProjectSources::open` | The private host checks access and revision before read-only computation. The scenario library parses the project. Keep identity checks and storage out of UI, tools and compute libraries |
+
+**Local I1 and I2 checks**. A shared Rust contract limits list and save replies to project ID, name and revision. External file references must match their recorded digest placeholders. File contents still require independent verification. Temporary accounts exercised a web rename on the archived ISS project. The shared desktop reader reopened revision 3 with the same analysis start. Tests also covered stale revisions, account isolation, revocation and foreign file paths. Local routing tests do not cover installed applications, production sign-in or public network transport.
+
+## P2cl · Shared project loading
+
+1. Use `Scenario::detach_source_paths` on a copy for exchange. Reject incoming paths or mismatched placeholders. OEM and GM placeholders identify content and cannot select working-directory files.
+2. The host checks authorization and revision and chooses local inputs independently. `Engine::from_project_snapshot` accepts one OEM satellite and one daily EOP file. Multiple OEM satellites require the explicit P2cp list. These compatibility APIs leave GM detached. Select GM and CIO through P2cq. Missing data preserves the model, digest and prediction policy.
+3. The archived ISS check compared five results from the same revision through the local web, desktop read-only and MCP interfaces. See the [verification record](superpowers/plans/2026-12-21-mission-foundations.md). Production identity, packaged applications and end-to-end acceptance remain open below.
+
+## P2dc · Reading one revision across hosts
+
+- Official web, desktop, Rust and MCP clients select a project together with its revision. A check on a selected project verifies only that revision and returns no project names. Fetch the list during project selection or an explicit refresh. The private service owns credentials, session checks and persistence.
+- Switching revisions requires a fresh compute snapshot. Never automatically apply old tickets, results or unsaved edits to a newer revision. Obtain a new link from the project page if a download link has no revision. Workspace concurrency counts distinct projects. Repeated edits to one project consume no additional slots.
+- Hosts must check authority before reading and before returning results. See the [local regression](superpowers/plans/2026-12-21-mission-foundations.md). Online validation is still pending.
+
+## P2cn · Project revisions and local handoff
+
+1. Stored projects have positive revisions. Text uses decimal digits without a sign or leading zeros. Creation may use `0`. Project views, computation, saves and desktop downloads share this rule. Duplicate or inconsistent download revisions cannot select a document.
+2. The private host opens the pinned project revision for the current account. Each covariance belongs to a state from this specific load. Review covers the recipient, ordered objects, ICRF states at one TAI instant and both complete covariances. Revocation, a new revision, deletion or cancellation prevents delivery.
+3. The local Rust call returns only the numerical `EarthIcrfPair`. Operator UI, production identity, remote receipt and encounter results need separate acceptance. There is no new network transfer path. Never cache a local decision as authorization for a later network request.
+
+## P2co · G2 attitude and local axes
+
+- Analytic and SPK ephemerides supply translation independently. `BodyState::from_translation` assembles attitude and nominal spin and fails if orientation is unavailable. Earth uses `EarthRotation::Equinox` with default EOP. Supply measured EOP explicitly through the frames API.
+- Use the shared `stkcraft-frames` entry points. Derive NED from `enu_matrix` as north, east and negative up. Matrices multiply column vectors on the left. `rotation_quaternion` calls GeoCalc, checks unit length and all three basis images and rejects invalid matrices. `stkcraft-math` owns matrix primitives and quaternion multiplication.
+- Read `modules.geometry.attitude` and `modules.geometry.localAxes` and resolve their formula IDs for [proof scope](formal-methods.md). Attitude uses wxyz with nonnegative scalar. Signs may flip near half turns. The existing `compose` arrays still use xyzw and require explicit reordering.
+
+## P2cp · H4 multiple OEM sources
+
+1. The authorized Rust host calls `Engine::from_project_sources(scene, ProjectOems::BySha256(&files), eop)`. Each entry pairs a lowercase SHA-256 with an absolute local path. Never derive paths from object names, order, documents or tool requests. The old API delegates to the same loader. A single unlabelled path cannot select among multiple OEM satellites.
+2. The scenario crate owns digest syntax and the `MAX_OEM_SOURCES` limit. Reject duplicate digests, invalid path syntax and lists over 16 before file access. Open only referenced entries. Verify each complete identity once, keeping distinct interpolation policies separate. Missing, changed or mismatched data disables only dependent objects.
+3. Store paths in the session. Rechecking, renaming and undo/redo preserve selections. Save and export protect selected OEM and daily EOP paths. Replacing a project clears the bindings. Client requests cannot select host files.
+
+## P2cq · H4 session inputs and verification
+
+1. After authorization, the Rust host supplies OEM, daily EOP, text PCK selections and an optional native CIO directory to `ProjectSources::open`. Both legacy APIs delegate to this loader. Keep selections in the session, protect them from save/export and drop them on project replacement. A project, command or MCP call cannot grant file access.
+2. The scenario library limits GM to 32 bindings and four PCKs. Select files by lowercase SHA-256. A verification reads each path once and checks the digest, body variable and binary64 bits in km³/s². Bind the result to the full identity including the declared dynamical convention, document revision and engine session. Background reports may reuse a current verification. TDB-scaled element states remain unavailable.
+3. Only the saved CIO policy uses the three pinned IERS tables with the daily file. Use the existing frame loader and `eop.load`. Missing or invalid data preserves the selected policy and disables dependent operations. Neither switch models nor infer missing observations. See [replay scope](superpowers/plans/2026-12-21-mission-foundations.md).
+
+## P2cu · H4 opening a project and restoring daily EOP
+
+1. Desktop, CLI render and report, MCP startup and the compute service use `Engine::open_native_project` for trusted native files. Only the host may add a local daily file at startup. Reject a project path that cannot be represented losslessly in UTF-8. An explicit user edit still goes through `eop.load`.
+2. With a daily file, stage the project separately. Check its saved SHA-256, rotation model and prediction policy before switching projects. Failure preserves the old session and history. Success advances the scenario revision once and leaves no undo step. The session protects the daily path even if the file changes. Clients must read a new snapshot instead of inferring a revision.
+3. For remote or detached projects the authorized host still uses `ProjectSources::open`. Both entry points use `restore_project_eop`. When a table is unavailable the detached snapshot retains independent calculations. Never pass uploaded content to the native file loader or solicit local paths in tool requests.
+
+## P2cv and P2cw · Local environment replay
+
+- **E1.** With the registered standalone SpaceEnv process, local checks covered the internal field and a historical radiation spectrum. Missing spectrum values stayed missing. Project authority and the exact request were reviewed for each call.
+- **E2 and H4.** A ten-second RK4 run used an archived ISS TLE, a pinned EOP table and the P2cf test drivers. Four density requests were reviewed separately. The two midpoint requests had equal times and different heights. With the provider stopped, a desktop session replayed the browser session’s recording in memory at the same project revision. The request sequence, provenance digest and final state matched. Changed inputs, a different project or a stale revision were rejected.
+- **Limits.** Test callbacks supplied approval. Fixed drivers do not describe measured activity. These checks cover local host behavior only. Live sign-in, operator review, cross-machine replay and independent accuracy remain open.
+
+## Work breakdown and order
+
+18 deliverables cover two items per domain and six integration items. Use the dependency column for ordering and keep previously verified paths until prerequisites are met. Linked status applies only to the specified capability.
+
+Owner keys match `knowledge.status.modules`. The `host` rows belong to STKCraft integration. Run `cargo test -p xtask --bin xtask module_assembly` to check IDs, ownership and prerequisite order against the Chinese plan.
+
+Run `cargo xtask assembly` to export the bilingual tables compiled into this build as one UTF-8 JSON document. Reference work by `id` and filter by `owner`. The `stkcraft.assembly.v1` schema reports `workspaceVersion`, `planRevision` and `updated` separately. In table order, `items` lists direct prerequisites in `requires` and bilingual `deliverable` and `status` text. Both `itemCount` and `countsByOwner` count deliverables only. Do not infer hours, progress percentages or live authorization from the text. Consume the complete output only after a successful exit.
+
+H4 requires H3's independent Cargo replay. Each prerequisite must precede its consumer and every item must lead to H6. Export fails on a revision, ID, owner or dependency mismatch between languages. Descriptions and evidence still require human review.
+
+| ID | Owner | Requires | Deliverable and exit test | State |
+|---|---|---|---|---|
+| H1 | host | None | Module gateway and Cargo layer checks including aliases, targets and development dependencies | Linked |
+| H2 | host | H1 | One static directory for engine, read-only MCP and Skill with no user data | Linked |
+| T1 | time | H1 | Remove hand-maintained leap data and UTC algorithms. Replay all historical transitions, origin and error boundaries | Linked |
+| G1 | geometry | H1 | Replace spherical conversions in camera and non-Earth sensor paths. Check poles, zero and invalid inputs | Linked |
+| F1 | formal | T1 | Audit integral origin shift, fractional remainder, round trip and range in Lean | Stkcraft.module_epoch checked |
+| H3 | host | T1, G1 | External Cargo consumer checks state, time and direction with pinned LSK and DE440s | Replayed |
+| T2 | time | T1, F1 | Migrate equivalent parts of `time/spice_model.rs` and `frames/finals.rs`. Check ET inverse and derivative, missing EOP and predictions. Preserve distinct models | UT1, implicit ET and external LSK dates linked and replayed. See P2ck. P2cy integrates type-1 SCLK |
+| G2 | geometry | G1, T2 | Migrate equivalent `ephem/spice.rs` evaluations and frame transforms. Retain file verification, block reads and axes guards. Compare per-type position and velocity | Integrated four SPK types, WGS84, owner-fixed sites and attitude. See P2ce for windows, P2ci for sites and P2co for orientation. P2cz covers binary PCK type 2 |
+| E1 | environment | H2, T1 | Authorized service discovery, validate tools, coefficients, axes, time and model domains. Reject missing inputs | Local atmosphere, two coefficient sets and four maps verified. P2cv checked per-call review. See I1 for online authorization |
+| E2 | environment | E1, G2 | Supply model-specific density samples to `astro/propagator.rs`. Check drag units, relative velocity, missing inputs and replay. Keep the legacy exponential approximation distinct from NRLMSISE | P2cf checked the atmosphere interface. P2cw checked per-stage review and offline replay across local sessions |
+| S1 | safety | H1 | Independent service boundary. Reuse mission states and the CCSDS covariance field order. Reject incomplete, mismatched and unauthorized pairs | Local contract tested |
+| F2 | formal | F1 | Import pinned independent evidence by formula ID, source hash and axioms, then remove duplicated local theorems | P2cr audited the local independent checkout and isolated consumer. Pin the upstream release before removing local copies |
+| I1 | identity | H2 | Official login and project grants on both hosts. Test denial, revocation, isolation and minimal responses privately | P2dc verified local denial, revocation and empty responses to single-project checks. Live verification pending |
+| I2 | identity | I1 | Shared listing, open, save, revision precondition, conflicts and cross-host recovery with account isolation | Local isolation, conflicts and reopening tested. P2cn unified revision syntax. P2dc verified downloads across hosts and successive revision changes. Live verification pending |
+| S2 | safety | S1, G2, I1 | Verify the service and transport with the private host. Check covariance definiteness, approach time, miss distance and probability against independent references. No parallel propagation | Local definiteness tested in P2cm and per-request local review in P2cn. Service and result checks await I1 |
+| H4 | host | H3, T2, G2, I1 | Retain orchestration and data loading in hosts. Inventory callers, remove duplicate models and replay legacy projects | P2cj mapped six routes. P2cl and P2cp unified single and multiple source loading. P2co unified attitude assembly. P2cq covers GM and CIO binding. P2ct replays two projects through Rust and MCP. P2cu unifies native opening and daily EOP restoration. P2cw replays an atmosphere experiment. P2cy unifies DAF directories. P2cz shares the kernel set check for state and orientation. P2da unifies TLE diagnostics and analytic orbital geometry. P2db shares J2 secular terms and degree-two gravity. P2de unifies SGP4 and corrects deep-space resonance. P2df shares TLE configuration and readback. Awaiting I1 and full replay |
+| H5 | host | H4, E2, S2, I2 | Replay one authorized project on desktop, Web, CLI and MCP. Compare provenance, values and errors | Waiting |
+| H6 | host | H5, F2 | Pin compatibility, migration and rollback records. Require layers, CI, proof, license and independent science review | Waiting |
+
+## Verification
+
+- `cargo xtask layers` checks direct Cargo edges. Reviewing equivalent handwritten algorithms still requires source inspection.
+- `cargo test --manifest-path crates/time/Cargo.toml` selects the local adapter despite the identical package names. `cargo test -p stkcraft-modules --no-default-features` tests minimal dependencies.
+- `cargo xtask ci` checks hosts, WASM and knowledge. `cargo xtask lean` separately verifies scoped theorems. STK accuracy and whole-algorithm proofs remain unverified.

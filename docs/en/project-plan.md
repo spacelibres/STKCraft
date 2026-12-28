@@ -7,6 +7,8 @@ This plan follows repository code, the Cargo dependency graph and git history in
 
 **Active design alignment:** [design-realignment.md](design-realignment.md) records A01–A12 corrections and implementation handoff. Preserve approved scope and foundation-first order; historical full-conformance labels, format mappings and browser limits cannot override the scientific-exchange/runtime contracts. This chat refines documentation; parallel source changes remain independently reviewed and verified.
 
+See the [six-module integration standard and work plan](module-assembly.md) for cross-repository ownership, interfaces, prerequisites and acceptance by work ID.
+
 ## 1. Product boundary and tradeoffs
 
 The owner further requires scientific exchange for every model to use applicable CCSDS Blue Books and official schemas, withdrawing default custom Protobuf/DYN science formats while preserving native NAIF originals. Record unmapped models as standards gaps without conformance claims. See [scientific exchange](scientific-data-exchange.md) for revisions, propagation/interpolation distinctions and both clients. This design constraint does not mark unverified capabilities complete.

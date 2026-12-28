@@ -2,7 +2,7 @@
 
 # Fonts and unified format (typography-and-style)
 
-STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from the system or `storytold/craft-fonts` as optional runtime input, font files are not committed; icons are drawn in code; colours and type sizes come only from `theme::Tokens`; documents share a unified status line, heading hierarchy, tables, code fences and revision history; code uses unified rustfmt/clippy configuration. V0.1.0 font integration and format unification are in M16 (30–50 agent-hours), with L12 fonts 8–12 and L13 format checks 3–5; V0.1.0 remaining **1,260–1,950 agent-hours**, full parity remaining **3,840–5,890** ([gaps.md](gaps.md)). Font rendering, type sizes and contrast figures here are `target` or `estimated`, none measured.
+STKCraft's visuals and documents follow the ArtCraft/Craft unified rules: fonts come from the system or `storytold/craft-fonts` as optional runtime input, font files are not committed; Rust renders shared SVG controls; colours and type sizes come only from `theme::Tokens`; documents share a unified status line, heading hierarchy, tables, code fences and revision history; code uses unified rustfmt/clippy configuration. V0.1.0 font integration and format unification are in M16 (30–50 agent-hours), with L12 fonts 8–12 and L13 format checks 3–5; V0.1.0 remaining **1,260–1,950 agent-hours**, full parity remaining **3,840–5,890** ([gaps.md](gaps.md)). Font rendering, type sizes and contrast figures here are `target` or `estimated`, none measured.
 
 Related: layers and UI shell in [architecture.md](architecture.md); document language and English mirror in [documentation.md](../documentation.md); versioning, release notes and naming in [versioning-and-changelog.md](../versioning-and-changelog.md); UI acceptance in [ui-parity.md](ui-parity.md); localization rules in [localization-parity.md](localization-parity.md); suite brand colours and icons in [suite-integration.md](suite-integration.md).
 
@@ -64,22 +64,18 @@ Font families follow Craft: **Archivo** (620 weight, 118% width) for headings an
 
 ## Icons and brand colours
 
-- **All icons drawn in code.** In `crates/ui-egui/src/icons.rs`, on 16/20/24 px grids, 1.5 px strokes, using `currentColor`, adapting to light/dark themes; no icon fonts, third-party icon packs or SVG icon files.
+- **Controls.** Reuse the 24-unit, single-ink SVG files under `assets/icons/`. Use `icons::action` or `icons::button` in egui. Bind the localized name to the accessibility tree, hover and keyboard focus. Web buttons use the same drawings with a title and accessible name. Keep data, units, reference frames, warnings and irreversible decisions readable.
 - **Original and clean-room.** Do not copy vendor icons, textures, fonts or screenshots; Earth and star fields are procedural by default; app icons and wordmarks are original project marks, licences recorded in [ATTRIBUTION.md](../../ATTRIBUTION.md).
-- **Brand colour.** STKCraft's suite brand colour initial value is `#0B6F88` (from the README badge primary colour, `target`, confirmed by the owner and contrast-checked before registration), used only for launcher cards, app icons and external identity; **not for status colours** and not replacing the UI accent token.
-- **Theme tokens are the only source.** Colours come only from `theme::Tokens`, used by name; no literals in panels. Baseline (Craft series, target):
+- **Electric Orbit.** Use [spacelibre VI](https://github.com/spacelibres/vi). The brand blue is `#007BFF`. Use the light-background variant for small actions on paper. Keep monochrome marks in their verified ink. Apply these named roles through `theme::Tokens` and the web theme. The globe and browser timeline use a dark viewing surface in both modes.
 
-| token | Light | Dark | Use |
-|---|---|---|---|
-| `bg` | `#F2F1EE` | `#121316` | page/card background |
-| `sunken` | `#E9E8E4` | `#060607` | wells, hover, badge background |
-| `ink` | `#101014` | `#F2F1EE` | body text |
-| `inkStrong` | `#000000` | `#FFFFFF` | headings |
-| `muted` / `faint` | ink 62% / 42% | ink 60% / 38% | secondary/tertiary text |
-| `line` / `lineStrong` | ink 16% / 40% | ink 15% / 40% | thin/strong separators |
-| `accent` | `#2D81FF` | `#2D81FF` | primary buttons, selection |
-| `accentInk` | `#1659C4` | `#74AAFF` | links, icons |
-| `good` / `warn` / `bad` | `#0A7563` / `#8A5800` / `#B3261E` | `#3FD6B8` / `#FFC14D` / `#FF6259` | status (with icon/text) |
+| Role | Light | Dark |
+|---|---|---|
+| Workspace | `#F1F5F9` | `#0D1721` |
+| Text | `#122A44` | `#F1F5F9` |
+| Actions | `#006CE0` | `#007BFF` |
+| Playhead | `#E00400` | `#FF3733` |
+| Warning | `#845A0B` | `#F4F764` |
+| Error | `#C01C34` | `#FF8684` |
 
 - Text/background contrast: body ≥ 4.5:1, large text ≥ 3:1; status colours must also have an icon or text; theme switching must not change data semantics. craft-extensions themes may only map to these named tokens and must re-check contrast (see [suite-integration.md](suite-integration.md)).
 

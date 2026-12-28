@@ -10,22 +10,64 @@
       "key": "name",
       "valueType": "string",
       "required": true,
-      "description": "Target name"
+      "description": "Object name"
     },
     {
-      "key": "latitude",
+      "key": "body",
+      "valueType": "string",
+      "required": true,
+      "description": "Owner of the reference ellipsoid"
+    },
+    {
+      "key": "lat",
       "valueType": "angle",
       "unit": "deg",
       "required": true,
-      "description": "Geodetic latitude"
+      "description": "Geodetic latitude on the owner ellipsoid"
     },
     {
-      "key": "longitude",
+      "key": "lon",
       "valueType": "angle",
       "unit": "deg",
       "required": true,
-      "description": "Geodetic longitude"
+      "description": "Longitude on the owner ellipsoid"
+    },
+    {
+      "key": "height",
+      "valueType": "length",
+      "unit": "km",
+      "required": true,
+      "description": "Ellipsoidal height, including on WGS84 for Earth"
+    },
+    {
+      "key": "elevationMaskDeg",
+      "valueType": "angle",
+      "unit": "deg",
+      "required": false,
+      "description": "Site elevation limit applied at either access endpoint"
     }
   ],
-  "constraints": []
+  "constraints": [
+    {
+      "kind": "range",
+      "fields": [
+        "lat"
+      ],
+      "description": "Finite, −90 to 90 deg inclusive"
+    },
+    {
+      "kind": "range",
+      "fields": [
+        "lon"
+      ],
+      "description": "Finite, −180 to 180 deg inclusive"
+    },
+    {
+      "kind": "range",
+      "fields": [
+        "height"
+      ],
+      "description": "Finite, −1 to 100000 km inclusive"
+    }
+  ]
 }

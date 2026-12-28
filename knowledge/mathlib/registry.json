@@ -1,142 +1,3848 @@
 [
   {
+    "id": "access.aer.localHorizontal",
+    "name": "Geometric azimuth, elevation and slant range from local ENU",
+    "domain": "access",
+    "status": "public",
+    "source": "ESA Navipedia, Transformations between ECEF and ENU coordinates, eqs. 6–10, quadrant-aware inversion",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Nonzero finite simultaneous relative position in geodetic ENU, finite norm. No refraction, light time or aberration.",
+        "Azimuth clockwise from north, absent at horizontal/range <= 16 machine epsilons. Elevation in [-pi/2,pi/2]."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "local_aer",
+        "module": "formulas::access"
+      },
+      "inputs": [
+        {
+          "description": "east",
+          "name": "east",
+          "unit": "km"
+        },
+        {
+          "description": "north",
+          "name": "north",
+          "unit": "km"
+        },
+        {
+          "description": "up",
+          "name": "up",
+          "unit": "km"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "azimuth",
+          "name": "azimuth",
+          "unit": "rad"
+        },
+        {
+          "description": "elevation",
+          "name": "elevation",
+          "unit": "rad"
+        },
+        {
+          "description": "range",
+          "name": "range",
+          "unit": "km"
+        }
+      ],
+      "regression": "local_aer_cardinals_vertical_quadrants_and_invalid_input",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "access.aer.localHorizontal",
+        "inputsSha256": "8ef46fc18398de94568e36b9e5b756a34d2e83ab2f886db48518d72128886128",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Inverse atan2 conventions and zenith handling, local-axis construction and numerical error.",
+        "scope": "The azimuth and elevation decomposition gives a unit ENU direction.",
+        "statement": "theorem aer_unit (a e : ℝ) :\n    (Real.sin a*Real.cos e)^2 + (Real.cos a*Real.cos e)^2 + Real.sin e^2 = 1",
+        "theorem": "Stkcraft.aer_unit"
+      },
+      "testReferences": [
+        {
+          "id": "access.aer.localHorizontal.boundary",
+          "kind": "boundary",
+          "tolerance": "Cardinal azimuth absolute difference < 1e-12 degrees"
+        }
+      ]
+    }
+  },
+  {
+    "id": "access.aer.localRates",
+    "name": "Geometric azimuth, elevation and range rates from a fixed ground site",
+    "domain": "access",
+    "status": "public",
+    "source": "Differentiation of ESA Navipedia, Transformations between ECEF and ENU coordinates, eqs. 6–11, fixed geodetic observer",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Simultaneous finite ENU relative state per TAI second at a stationary Earth site. Nonzero range. Positive range rate means recession.",
+        "Both angular rates absent for horizontal/range <= 16 machine epsilons. No refraction, light time or aberration."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "local_aer_rates",
+        "module": "formulas::access"
+      },
+      "inputs": [
+        {
+          "description": "relativeEnu",
+          "name": "relativeEnu",
+          "unit": "km"
+        },
+        {
+          "description": "relativeVelocityEnu",
+          "name": "relativeVelocityEnu",
+          "unit": "km/s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "azimuthRate",
+          "name": "azimuthRate",
+          "unit": "rad/s"
+        },
+        {
+          "description": "elevationRate",
+          "name": "elevationRate",
+          "unit": "rad/s"
+        },
+        {
+          "description": "rangeRate",
+          "name": "rangeRate",
+          "unit": "km/s"
+        }
+      ],
+      "regression": "local_rates_use_tangent_directions_and_leave_vertical_angles_undefined",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "access.aer.localRates",
+        "inputsSha256": "b59e1324dbfaf49ca3795369a03220cb2977a93571c28d72cb872b74228a1557",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Elevation derivative, singularity threshold, frame motion and numerical error.",
+        "scope": "Radial and azimuthal components reconstruct the planar ENU velocity off the vertical axis.",
+        "statement": "theorem planar_rates (e n u v : ℝ) (h : e^2+n^2 ≠ 0) :\n    let d := (e*u+n*v)/(e^2+n^2)\n    let a := (n*u-e*v)/(e^2+n^2)\n    d*e+a*n=u ∧ d*n-a*e=v",
+        "theorem": "Stkcraft.planar_rates"
+      },
+      "testReferences": [
+        {
+          "id": "access.aer.localRates.boundary",
+          "kind": "boundary",
+          "tolerance": "Pure radial case angular rate magnitudes < 1e-12 rad/s, range rate difference < 1e-12 km/s"
+        }
+      ]
+    }
+  },
+  {
+    "id": "access.event.bracket",
+    "name": "Conditional event time radius in an ordered TAI bracket",
+    "domain": "access",
+    "status": "public",
+    "source": "Ordered interval endpoint distances, derived in Stkcraft.Scientific.event_bracket_radius",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Ordered integer nanoseconds on one TAI clock. Radius bounds distance only to instants in the bracket.",
+        "No guarantee of existence, uniqueness or search completeness. Clipped domain bounds have no crossing radius."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "bracket_bounds_ns",
+        "module": "formulas::access"
+      },
+      "inputs": [
+        {
+          "description": "lower",
+          "name": "lower",
+          "unit": "ns"
+        },
+        {
+          "description": "estimate",
+          "name": "estimate",
+          "unit": "ns"
+        },
+        {
+          "description": "upper",
+          "name": "upper",
+          "unit": "ns"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "width",
+          "name": "width",
+          "unit": "ns"
+        },
+        {
+          "description": "radius",
+          "name": "radius",
+          "unit": "ns"
+        }
+      ],
+      "regression": "bracket_radius_is_tight_on_signed_ticks",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "access.event.bracket",
+        "inputsSha256": "7864e00025c113f8ad594038e1f10e0fe0d8e08d1655390967cffb0c89454f6d",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Existence and uniqueness of a crossing, sampling completeness, clock conversion and correspondence with Rust integer operations.",
+        "scope": "The farther endpoint gives the least uniform distance bound for points in an ordered bracket. An exact midpoint halves both subintervals.",
+        "statement": "theorem event_bracket_radius (l m u : ℝ) (hl : l ≤ m) (hu : m ≤ u) :\n    (∀ r : ℝ, max (m-l) (u-m) ≤ r ↔ ∀ x : ℝ, l ≤ x → x ≤ u → |x-m| ≤ r) ∧\n    (m = (l+u)/2 → m-l = (u-l)/2 ∧ u-m = (u-l)/2 ∧ max (m-l) (u-m) = (u-l)/2)",
+        "theorem": "Stkcraft.event_bracket_radius"
+      },
+      "testReferences": [
+        {
+          "id": "access.event.bracket.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact tick enumeration, odd widths, reversed intervals and signed extremes"
+        }
+      ]
+    }
+  },
+  {
+    "id": "access.interval.accumulate",
+    "name": "Add a disjoint TAI interval to elapsed duration",
+    "domain": "access",
+    "status": "public",
+    "source": "Additivity of integer differences, derived in Stkcraft.interval_accumulation",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Signed integer offsets A < B on one TAI grid. T is a nonnegative accumulated duration. Reject unsigned overflow.",
+        "Set totals require disjoint interiors. Classify each span once after grouping equal endpoints."
+      ],
+      "fixedWidthModel": {
+        "algorithmStatus": "unproved",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "binding": "checkedSourceSyntax",
+        "checkerSha256": "48b1acc420aed28e26ce0e309914f75e4e9d6cf1e758413f95a6baaa52a2c9e2",
+        "checkerSource": "xtask/src/proofs/interval.rs",
+        "definitions": "namespace Stkcraft\n\ndef intervalAbsDiff (stop start : ℤ) : ℤ :=\n  let m : ℤ := 2^128\n  if start < stop then (stop % m - start % m) % m\n  else (start % m - stop % m) % m\n\ndef intervalCheckedAdd (total width : ℤ) : Option ℤ :=\n  let low := (total + width) % (2^128)\n  if low < total then none else some low\n\ndef intervalMachine (total start stop : ℤ) : Option (ℤ × ℤ) :=\n  let width := intervalAbsDiff stop start\n  if start < stop then (intervalCheckedAdd total width).map (fun sum => (width, sum))\n  else none",
+        "endpointType": "i128",
+        "formulaId": "access.interval.accumulate",
+        "formulaInputsSha256": "73e12af1944a365c57308b801a09e7a7e1ca8cf53520c241d0aabb77255e4195",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "modelStatus": "proved",
+        "proofSha256": "e883e36a9d000d46888e45d863487d0125ac45ba2cdcd762462d76e6046716c2",
+        "remaining": [
+          "rustPrimitiveSemantics",
+          "diagnosticEffects",
+          "compilerCorrespondence",
+          "endpointQuantization",
+          "disjointness",
+          "eventCompleteness"
+        ],
+        "rustCorrespondence": "unverified",
+        "rustSource": "crates/mathlib/src/formulas/access.rs",
+        "rustSourceSha256": "692624614e287ccb7eb2d1e213c76b4915b4fffe05ed76c0146b48bd802e2d03",
+        "scope": "singleIntervalArithmetic",
+        "statement": "theorem interval_u128 (total start stop : ℤ)\n    (ht : 0 ≤ total ∧ total < 2^128)\n    (ha : -(2^127) ≤ start ∧ start < 2^127)\n    (hb : -(2^127) ≤ stop ∧ stop < 2^127) :\n    intervalAbsDiff stop start = |stop - start| ∧\n    (0 ≤ intervalAbsDiff stop start ∧ intervalAbsDiff stop start < 2^128) ∧\n    (intervalMachine total start stop =\n      if start < stop ∧ total + (stop - start) < 2^128\n      then some (stop - start, total + (stop - start)) else none) ∧\n    (intervalMachine total start stop = none ↔\n      stop ≤ start ∨ 2^128 ≤ total + (stop - start)) ∧\n    (start < stop → total + (stop - start) = 2^128 - 1 →\n      intervalMachine total start stop = some (stop - start, 2^128 - 1))",
+        "theorem": "Stkcraft.interval_u128",
+        "timeScale": "TAI",
+        "totalType": "u128",
+        "unit": "ns"
+      },
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "accumulate_interval_ns",
+        "module": "formulas::access"
+      },
+      "inputs": [
+        {
+          "description": "total",
+          "name": "total",
+          "unit": "ns"
+        },
+        {
+          "description": "start",
+          "name": "start",
+          "unit": "ns"
+        },
+        {
+          "description": "stop",
+          "name": "stop",
+          "unit": "ns"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "width",
+          "name": "width",
+          "unit": "ns"
+        },
+        {
+          "description": "sum",
+          "name": "sum",
+          "unit": "ns"
+        }
+      ],
+      "regression": "interval_sum_conserves_signed_partitions_and_rejects_overflow",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Quot.sound",
+          "Classical.choice"
+        ],
+        "formulaId": "access.interval.accumulate",
+        "inputsSha256": "73e12af1944a365c57308b801a09e7a7e1ca8cf53520c241d0aabb77255e4195",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Minute conversion, sorting and member classification, fixed width overflow checks, and correspondence with Rust.",
+        "scope": "For ordered integer ticks, duration is additive across a split. Assigning the next positive span to either coverage or gap preserves their sum.",
+        "statement": "theorem interval_accumulation (a b c origin covered gap : ℤ)\n    (hab : a < b) (hbc : b < c) (partition : covered + gap = b - origin) :\n    0 < c - b ∧ (b - a) + (c - b) = c - a ∧\n    (covered + (c - b)) + gap = c - origin ∧\n    covered + (gap + (c - b)) = c - origin ∧\n    covered + (c - b) > covered ∧ 0 < c - a",
+        "theorem": "Stkcraft.interval_accumulation"
+      },
+      "testReferences": [
+        {
+          "id": "access.interval.accumulate.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact tick counts across splits, nonpositive spans and unsigned overflow"
+        }
+      ],
+      "timelineAudit": {
+        "algorithm": "interval-set-tai-v2",
+        "algorithmStatus": "unproved",
+        "checks": [
+          "positiveWidths",
+          "orderedDisjointRows",
+          "seriesTotals",
+          "coveragePlusGaps"
+        ],
+        "command": "timeline.compute",
+        "difference": {
+          "affectsCoverage": false,
+          "algorithm": "source-difference-tai-v1",
+          "algorithmStatus": "unproved",
+          "archiveReplay": "stkcraft_compute_api::timeline::durations::checked_difference",
+          "boundary": "[start,stop)",
+          "changeOrigin": 1,
+          "commandRequiresTransitions": true,
+          "input": "completeDetectedSourceWindows",
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "offline": "cargo xtask lean --timeline <compact-json-file> <independently-retained-sha256>",
+          "operands": [
+            "leftSource",
+            "rightSource",
+            "expectedSourceSetSha256"
+          ],
+          "outputs": [
+            "minus",
+            "reverseMinus",
+            "xor"
+          ],
+          "proofSha256": "41d6c92b77eac54379c63be8f3de024d3f11b3c7ed15d07b0fe2a7ce2687f7a8",
+          "registration": "onDemandOnly",
+          "remaining": [
+            "sourceClassification",
+            "endpointQuantization",
+            "eventCompleteness",
+            "physicalAccuracy",
+            "rustCorrespondence"
+          ],
+          "returnPath": "intervalReport.difference",
+          "rust": "stkcraft_compute_api::timeline::durations::selected_difference",
+          "rustCorrespondence": "unverified",
+          "rustSourceSha256": "200eebd4fb08a979c295c9f7a10b60383e9e682808ea210c6675fccf0283a358",
+          "scope": "reportedIntegerSourceWindowsOnly",
+          "sourceOrder": "intervalReport.sources",
+          "sourceOrigin": 1,
+          "theorem": "Stkcraft.pair_difference",
+          "timeScale": "TAI",
+          "unit": "ns",
+          "usesDisplayFilters": false
+        },
+        "durationSelection": {
+          "algorithm": "duration-selection-tai-v1",
+          "algorithmStatus": "unproved",
+          "archiveRequiresTransitions": true,
+          "checks": [
+            "originalOrdinals",
+            "stableOrder",
+            "inclusiveBounds",
+            "selectedTotal"
+          ],
+          "commandRequiresTransitions": false,
+          "inclusive": true,
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "parameters": [
+            "minimumDurationNs",
+            "maximumDurationNs"
+          ],
+          "proofSha256": "7c295c1d5bcd93b7905165dd1d7d02b09e583aad885857c22de645e830e5f7ae",
+          "remaining": [
+            "sourceClassification",
+            "endpointQuantization",
+            "eventCompleteness",
+            "rustCorrespondence"
+          ],
+          "returnPath": "intervalReport.durationSelection",
+          "rowOrigin": 1,
+          "rust": "stkcraft_compute_api::timeline::durations::selected_durations",
+          "rustCorrespondence": "unverified",
+          "rustSourceSha256": "1c77f4210061a0cb428d8ba093d713f07ce333c416155195843a0a3242ec8a41",
+          "scope": "orderedWidthsOnly",
+          "theorem": "Stkcraft.duration_selection",
+          "timeScale": "TAI",
+          "unit": "ns"
+        },
+        "feature": "access-evidence",
+        "finiteSetLemma": {
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "proofSha256": "721d4d10711a087ae982797ec5cd7fbaa824bdfd8e264c4a4105160cefb47e26",
+          "scope": "oneGroupedUpdateAndDistinctVotes",
+          "theorem": "Stkcraft.timeline_group"
+        },
+        "fixedTimeOffset": {
+          "affectsCoverage": false,
+          "algorithm": "source-fixed-offset-tai-v1",
+          "archiveReplay": "stkcraft_compute_api::timeline::durations::checked_time_offset",
+          "boundary": "[start,stop)",
+          "checks": [
+            "translation",
+            "rawDuration",
+            "order",
+            "clippedMembership",
+            "excludedRows",
+            "retainedTotalNs"
+          ],
+          "clip": "originalAnalysisDomain",
+          "commandRequiresTransitions": true,
+          "input": "completeDetectedSourceWindows",
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "operands": [
+            "offsetSource",
+            "timeOffsetNs",
+            "expectedSourceSetSha256"
+          ],
+          "positive": "later",
+          "proofSha256": "136b74e4f9d38bc668c75b1b61de42452c58055e4c2da5cf73d719bda3894425",
+          "registration": "onDemandOnly",
+          "remaining": [
+            "eventCompleteness",
+            "physicalAccuracy",
+            "rustCorrespondence"
+          ],
+          "returnPath": "intervalReport.fixedTimeOffset",
+          "rust": "stkcraft_compute_api::timeline::durations::selected_time_offset",
+          "rustSourceSha256": "136befe943f5125e8f34b8dd8b5ac95b06e62867d07436de2d84970779ace53a",
+          "scope": "scheduleOnly",
+          "sourceOrder": "intervalReport.sources",
+          "sourceOrigin": 1,
+          "theorem": "Stkcraft.fixed_time_offset",
+          "timeScale": "TAI",
+          "unit": "ns",
+          "usesDisplayFilters": false
+        },
+        "gapExtrema": {
+          "algorithmStatus": "unproved",
+          "archiveReplay": "stkcraft_compute_api::timeline::durations::checked_gap_extrema",
+          "checks": [
+            "firstMaximum",
+            "firstMinimum",
+            "adjacentRows",
+            "interiorGapBudget"
+          ],
+          "emptyExtrema": null,
+          "includesScenarioMargins": false,
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "operands": [
+            "includeGapExtrema",
+            "includeTransitions"
+          ],
+          "positiveOnly": true,
+          "proofSha256": "c2320efded4a4f9f8640a092a41a00d0247c9364f6d54a7fed6af3b85e767f62",
+          "remaining": [
+            "sourceClassification",
+            "endpointQuantization",
+            "eventCompleteness",
+            "rustCorrespondence"
+          ],
+          "returnPath": "intervalReport.gapExtrema",
+          "rowOrigin": 1,
+          "rust": "stkcraft_compute_api::timeline::transitions::gap_extrema::GapSummary::from_intervals",
+          "rustCorrespondence": "unverified",
+          "rustSourceSha256": "9ff37a6339d3db708316854d915acb3cfa6cfe6ca3f31741975e292b9cff512d",
+          "scope": "completeLists",
+          "theorem": "Stkcraft.gap_extrema",
+          "tieBreak": "first",
+          "timeScale": "TAI",
+          "unit": "ns",
+          "usesDisplayFilters": false
+        },
+        "gapGrouping": {
+          "affectsCoverage": false,
+          "algorithm": "gap-grouping-tai-v1",
+          "algorithmStatus": "unproved",
+          "archiveReplay": "stkcraft_compute_api::timeline::durations::checked_grouping",
+          "archiveRequiresTransitions": true,
+          "checks": [
+            "originalOrdinals",
+            "stableOrder",
+            "internalGaps",
+            "retainedBoundaries",
+            "spanEqualsSelectedPlusBridged"
+          ],
+          "commandRequiresTransitions": false,
+          "exclusiveParameters": [
+            "keepGapsAtLeastNs",
+            "keepGapsAtMostNs"
+          ],
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "offline": "cargo xtask lean --groups <at-least|at-most> <ns> <compact-json-file> <independently-retained-sha256>",
+          "order": [
+            "duration",
+            "ordinal",
+            "grouping"
+          ],
+          "ordinalHoles": "separate",
+          "parentDigests": [
+            "sourceSetSha256",
+            "durationSelectionSha256",
+            "ordinalSelectionSha256"
+          ],
+          "proofSha256": "bbd73d0c3a6e8d3ef7b1eb8a1fe5d06ffa2c97fea7f71500d4deda465a25eae5",
+          "registration": "onDemandOnly",
+          "remaining": [
+            "sourceClassification",
+            "endpointQuantization",
+            "eventCompleteness",
+            "physicalAccuracy",
+            "rustCorrespondence"
+          ],
+          "retainBoundary": {
+            "at-least": "gap >= threshold",
+            "at-most": "gap <= threshold"
+          },
+          "returnPath": "intervalReport.gapGrouping",
+          "rowOrigin": 1,
+          "rust": "stkcraft_compute_api::timeline::groups::GapRule::group",
+          "rustCorrespondence": "unverified",
+          "rustSourceSha256": "417205226de64dba395b6e65d7dac82495112778b9979a1388fed2b31b2ad11c",
+          "scope": "reportedIntervalsAndGapGroups",
+          "theorem": "Stkcraft.gap_groups",
+          "timeScale": "TAI",
+          "unit": "ns"
+        },
+        "intervalExtrema": {
+          "algorithmStatus": "unproved",
+          "archiveReplay": "stkcraft_compute_api::timeline::durations::checked_interval_extrema",
+          "checks": [
+            "firstMaximum",
+            "firstMinimum",
+            "spanDuration",
+            "interiorGapBudget"
+          ],
+          "emptyExtrema": null,
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "operands": [
+            "includeIntervalExtrema",
+            "includeTransitions"
+          ],
+          "proofSha256": "2cfd6432f6e61689dd472be58e6be3155081d8f12b8530fcde377bec70586945",
+          "remaining": [
+            "sourceClassification",
+            "endpointQuantization",
+            "eventCompleteness",
+            "rustCorrespondence"
+          ],
+          "returnPath": "intervalReport.intervalExtrema",
+          "rowOrigin": 1,
+          "rust": "stkcraft_compute_api::timeline::transitions::extrema::IntervalSummary::from_intervals",
+          "rustCorrespondence": "unverified",
+          "rustSourceSha256": "e5b4a9689cefc8a8e76e71c18e50d70db3c4770383063ac1461133ec4b7ea5d5",
+          "scope": "completeLists",
+          "spanIncludesInteriorGaps": true,
+          "theorem": "Stkcraft.interval_extrema",
+          "tieBreak": "first",
+          "timeScale": "TAI",
+          "unit": "ns",
+          "usesDisplayFilters": false
+        },
+        "offline": "cargo xtask lean --timeline <compact-json-file> <independently-retained-sha256>",
+        "ordinalSelection": {
+          "algorithm": "ordinal-selection-tai-v1",
+          "algorithmStatus": "unproved",
+          "archiveRequiresTransitions": true,
+          "checks": [
+            "prefixOrSuffix",
+            "originalOrdinals",
+            "stableOrder",
+            "boundedCount",
+            "durationDecomposition",
+            "retainedAndExcludedPartitionBudget"
+          ],
+          "commandRequiresTransitions": false,
+          "durationFirst": true,
+          "exclusiveParameters": [
+            "firstIntervals",
+            "lastIntervals"
+          ],
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "maximum": 20001,
+          "minimum": 1,
+          "order": "chronological",
+          "partitionProofSha256": "aa510862ee20a29e5b15bd122aa253a68e1d8335af7ef649d52439925898e376",
+          "partitionTheorem": "Stkcraft.ordinal_partition",
+          "proofSha256": "c36ba1497354a3824a4da2ca9c552e1175e2d560491920340c7dc1e34d4998e5",
+          "remaining": [
+            "sourceClassification",
+            "endpointQuantization",
+            "eventCompleteness",
+            "rustCorrespondence"
+          ],
+          "requiresTheorem": "Stkcraft.duration_selection",
+          "returnPath": "intervalReport.ordinalSelection",
+          "rowOrigin": 1,
+          "rust": "stkcraft_compute_api::timeline::durations::selected_intervals",
+          "rustCorrespondence": "unverified",
+          "rustSourceSha256": "371ecfde4c8aae49694a3690b7a63a1e49a2be2592caecb8f8f6952c3edbc7de",
+          "scope": "orderedDurationMatchesOnly",
+          "theorem": "Stkcraft.ordinal_selection",
+          "timeScale": "TAI",
+          "unit": "ns"
+        },
+        "partition": {
+          "algorithmStatus": "unproved",
+          "boundary": "[start,stop)",
+          "checks": [
+            "oneHitInside",
+            "zeroHitsOutside",
+            "laneDurations",
+            "coveragePlusGaps"
+          ],
+          "formulaInputsSha256": "73e12af1944a365c57308b801a09e7a7e1ca8cf53520c241d0aabb77255e4195",
+          "leanVersion": "4.7.0",
+          "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+          "offline": "cargo xtask lean --partition <compact-json-file> <independently-retained-sha256>",
+          "proofSha256": "aa510862ee20a29e5b15bd122aa253a68e1d8335af7ef649d52439925898e376",
+          "registration": "onDemandOnly",
+          "remaining": [
+            "sourceClassification",
+            "endpointQuantization",
+            "eventCompleteness",
+            "physicalAccuracy",
+            "rustCorrespondence"
+          ],
+          "requires": [
+            "positiveDomain",
+            "oneEpoch",
+            "contiguousPositiveRuns",
+            "maximalAlternatingLanes"
+          ],
+          "rust": "stkcraft_mathlib::partition::checked_partition",
+          "rustCorrespondence": "unverified",
+          "rustSourceSha256": "93b41fe55155f4d6950ea79ef631d0c759b5b5af8b34ea1c1b5f4c6c0b436cac",
+          "scope": "reportedAnyAndGapsOnly",
+          "theorem": "Stkcraft.timeline_partition",
+          "timeScale": "TAI",
+          "unit": "ns"
+        },
+        "registration": "onDemandOnly",
+        "remaining": [
+          "archiveAuthenticity",
+          "minuteConversion",
+          "sourceClassification",
+          "rustCorrespondence",
+          "eventCompleteness",
+          "physicalAccuracy"
+        ],
+        "requiresTransitions": true,
+        "rust": "stkcraft_compute_api::timeline::durations::checked_durations",
+        "scope": "reportedIntegerDurationsOnly",
+        "timeScale": "TAI",
+        "unit": "ns"
+      }
+    }
+  },
+  {
+    "id": "access.range.rate",
+    "name": "Signed geometric range rate",
+    "domain": "access",
+    "status": "public",
+    "source": "Derivative of Euclidean distance. STK Help, Basic Constraints, Range Rate.",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite simultaneous relative state in a common orthonormal Cartesian frame. Nonzero separation. Velocity per TAI second.",
+        "Positive for increasing separation. No light time, aberration, atmospheric or frequency model."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "range_rate",
+        "module": "formulas::access"
+      },
+      "inputs": [
+        {
+          "description": "relativePosition",
+          "name": "relativePosition",
+          "unit": "km"
+        },
+        {
+          "description": "relativeVelocity",
+          "name": "relativeVelocity",
+          "unit": "km/s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "rangeRate",
+          "name": "rangeRate",
+          "unit": "km/s"
+        }
+      ],
+      "regression": "range_rate_is_an_endpoint_symmetric_signed_projection",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "access.range.rate",
+        "inputsSha256": "73e9f502415711c3c0e7d29fcc7727f96ae4da7428cad2e848d73027b0448e7f",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "State and frame derivatives, differentiability at the requested epoch and numerical conditioning.",
+        "scope": "Differentiating the squared range identity determines a unique radial rate at positive range.",
+        "statement": "theorem radial_rate (r d x y z vx vy vz : ℝ) (hr : 0<r)\n    (h : 2*r*d=2*x*vx+2*y*vy+2*z*vz) : d=(x*vx+y*vy+z*vz)/r",
+        "theorem": "Stkcraft.radial_rate"
+      },
+      "testReferences": [
+        {
+          "id": "access.range.rate.projection",
+          "kind": "unit",
+          "tolerance": "Exact signed radial and zero transverse projection on the test vectors"
+        }
+      ]
+    }
+  },
+  {
     "id": "access.visibility.lineOfSight",
     "name": "Line-of-sight visibility against the central-body ellipsoid",
     "domain": "access",
     "status": "public",
-    "source": "Independent derivation from WGS84 ellipsoid geometry (NIMA TR8350.2) and the line-ellipsoid intersection condition; validated against analytic sphere cases"
+    "source": "Independent derivation from WGS84 ellipsoid geometry (NIMA TR8350.2) and the line-ellipsoid intersection condition; validated against analytic sphere cases",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "line_of_sight",
+        "module": "formulas::access"
+      },
+      "inputs": [
+        {
+          "description": "observer",
+          "name": "observer",
+          "unit": "km"
+        },
+        {
+          "description": "target",
+          "name": "target",
+          "unit": "km"
+        },
+        {
+          "description": "a",
+          "name": "a",
+          "unit": "km"
+        },
+        {
+          "description": "f",
+          "name": "f",
+          "unit": "1"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "visible",
+          "name": "visible",
+          "unit": "bool"
+        }
+      ],
+      "regression": "sphere_clear_and_blocked_cases",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "access.visibility.lineOfSight",
+        "inputsSha256": "4ac01d69d98bf6cfec7657657ba0ab7b1ddb1905e6483fdca1bd88fd72bdbc64",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Ellipsoid scaling, floating point evaluation, surface allowance and search completeness.",
+        "scope": "For positive quadratic coefficient the clamped projection minimizes the scaled segment quadratic on the closed unit interval.",
+        "statement": "theorem segment_clamped_minimum (a b c : ℝ) (ha : 0 < a) :\n    let p := max 0 (min 1 (-b / a))\n    0 ≤ p ∧ p ≤ 1 ∧ ∀ t : ℝ, 0 ≤ t → t ≤ 1 →\n      a*p^2+2*b*p+c ≤ a*t^2+2*b*t+c",
+        "theorem": "Stkcraft.segment_clamped_minimum"
+      },
+      "testReferences": [
+        {
+          "id": "access.visibility.lineOfSight.property",
+          "kind": "property",
+          "tolerance": "Exact visibility decisions for sphere cases"
+        }
+      ]
+    }
+  },
+  {
+    "id": "access.window.duration",
+    "name": "Conditional duration bounds for an access window",
+    "domain": "access",
+    "status": "public",
+    "source": "Ordered interval difference, derived in Stkcraft.Scientific.window_duration_bounds",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "A <= S <= B < C <= T <= F on a single TAI clock. Each clip fixes its bracket to the analysis limit.",
+        "Bounds apply to this pair of edges only if each event lies in its bracket. No inference about undetected events."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "window_duration_ns",
+        "module": "formulas::access"
+      },
+      "inputs": [
+        {
+          "description": "start",
+          "name": "start",
+          "unit": "ns"
+        },
+        {
+          "description": "stop",
+          "name": "stop",
+          "unit": "ns"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "minimum",
+          "name": "minimum",
+          "unit": "ns"
+        },
+        {
+          "description": "estimate",
+          "name": "estimate",
+          "unit": "ns"
+        },
+        {
+          "description": "maximum",
+          "name": "maximum",
+          "unit": "ns"
+        }
+      ],
+      "regression": "duration_encloses_all_ordered_tick_pairs",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "access.window.duration",
+        "inputsSha256": "37c5c594846f4be67d5d1d4d4d60bd07ecb08ed653972724300fc88951e36438",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Event identity, missed windows, clock quantization, Rust correspondence and propagation of model errors.",
+        "scope": "For separated ordered brackets, the extreme endpoint differences give attained duration limits, including degenerate brackets.",
+        "statement": "theorem window_duration_bounds (a b c d : ℝ) (hab : a ≤ b) (hbc : b < c) (hcd : c ≤ d) :\n    0 < c-b ∧\n    (∀ s t : ℝ, a ≤ s → s ≤ b → c ≤ t → t ≤ d → c-b ≤ t-s ∧ t-s ≤ d-a) ∧\n    (∀ l u : ℝ, (∀ s t : ℝ, a ≤ s → s ≤ b → c ≤ t → t ≤ d → l ≤ t-s ∧ t-s ≤ u) →\n      l ≤ c-b ∧ d-a ≤ u)",
+        "theorem": "Stkcraft.window_duration_bounds"
+      },
+      "testReferences": [
+        {
+          "id": "access.window.duration.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact duration extrema over signed tick pairs, clips, overlaps and extreme timestamps"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.bias.j2000",
+    "name": "Frame bias from ICRF to mean J2000 axes",
+    "domain": "frames",
+    "status": "public",
+    "source": "IERS Conventions 2010, Technical Note 36, sec. 5.4.4, frame bias",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Fixed frame angles. Passive rotations of axes applied to column vectors. No time argument or precession."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "frame_bias_icrf_to_j2000",
+        "module": "formulas::frames"
+      },
+      "inputs": [],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "icrfToMeanJ2000",
+          "name": "icrfToMeanJ2000",
+          "unit": "matrix"
+        }
+      ],
+      "regression": "frame_bias_matches_the_published_rb_matrix_and_obliquity_its_published_value",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.bias.j2000",
+        "inputsSha256": "1974ef35fdec7cda42b84dee1e2ae9069e0252d406bfd0faabe4329b3360201a",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Direction, sign and adopted bias values against IERS, binary64 evaluation and matrix assembly.",
+        "scope": "The passive R1 R2 R3 frame-bias chain preserves squared length for every real input vector.",
+        "statement": "theorem frame_bias_length (x y z a b c : ℝ) :\n    let u := x * Real.cos a + y * Real.sin a\n    let v := y * Real.cos a - x * Real.sin a\n    let w := z * Real.cos b + u * Real.sin b\n    let i := u * Real.cos b - z * Real.sin b\n    i^2 + (v * Real.cos c + w * Real.sin c)^2 + (w * Real.cos c - v * Real.sin c)^2 = x^2+y^2+z^2",
+        "theorem": "Stkcraft.frame_bias_length"
+      },
+      "testReferences": [
+        {
+          "id": "frames.bias.j2000.published",
+          "kind": "published",
+          "tolerance": "Absolute component difference below 1e-14 against the reference frame bias matrix"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.cio.iers2010",
+    "name": "Celestial to terrestrial orientation via the CIO",
+    "domain": "frames",
+    "status": "public",
+    "source": "IERS Conventions (2010), Technical Note 36, chapter 5, sections 5.2–5.5",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Same epoch in TT and UT1, within one TT century of J2000.0. Absolute polar motion components at most 2 arcsec.",
+        "Unit-sphere northern CIP, X²+Y² < 1. The caller provides the CIO locator and applies any observed pole offsets."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "cio_rotation",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "ttSinceJ2000",
+          "name": "ttSinceJ2000",
+          "unit": "Julian centuries"
+        },
+        {
+          "description": "ut1SinceJ2000",
+          "name": "ut1SinceJ2000",
+          "unit": "days"
+        },
+        {
+          "description": "X",
+          "name": "X",
+          "unit": "1"
+        },
+        {
+          "description": "Y",
+          "name": "Y",
+          "unit": "1"
+        },
+        {
+          "description": "s",
+          "name": "s",
+          "unit": "rad"
+        },
+        {
+          "description": "polarMotion",
+          "name": "polarMotion",
+          "unit": "arcsec"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "gcrsToItrs",
+          "name": "gcrsToItrs",
+          "unit": "matrix"
+        },
+        {
+          "description": "era",
+          "name": "era",
+          "unit": "rad"
+        },
+        {
+          "description": "tioLocator",
+          "name": "tioLocator",
+          "unit": "rad"
+        }
+      ],
+      "regression": "cio_rotation_matches_earth_attitude_cookbook",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.cio.iers2010",
+        "inputsSha256": "083222982f060d55db50901006c23137f476aee84b3cd4f1c0e4f1f0bdd1de9b",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Series evaluation, time scales, polar motion, Earth rotation composition and derivative accuracy.",
+        "scope": "The normalized celestial pole satisfies the coefficient relation used in the pole rotation.",
+        "statement": "theorem pole_coefficient (x y z : ℝ) (hz : x^2+y^2+z^2=1) (hp : 0 ≤ z) :\n    (x^2+y^2) / (1+z) = 1-z",
+        "theorem": "Stkcraft.pole_coefficient"
+      },
+      "testReferences": [
+        {
+          "id": "frames.cio.iers2010.published",
+          "kind": "published",
+          "tolerance": "SOFA Earth Attitude 5.6, absolute matrix component and ERA (rad) differences below 1e-10"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.equinoxes.principal",
+    "name": "Classical equation of the equinoxes, principal term",
+    "domain": "frames",
+    "status": "public",
+    "source": "Classical term only, IERS Conventions 2010, Technical Note 36, chapter 5. Mean obliquity from P03.",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite longitude nutation and TT for the same instant. Complementary terms are omitted. This does not describe the CIO path."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "equation_of_equinoxes",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "deltaPsi",
+          "name": "deltaPsi",
+          "unit": "rad"
+        },
+        {
+          "description": "ttSinceJ2000",
+          "name": "ttSinceJ2000",
+          "unit": "Julian centuries"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "principalTerm",
+          "name": "principalTerm",
+          "unit": "rad"
+        }
+      ],
+      "regression": "p03_checks_exact_decimal_coefficients_at_integral_centuries",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.equinoxes.principal",
+        "inputsSha256": "b18557590d10e90622166e4eef79e796fba128f5422743a735d9283331d0a76e",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Complementary terms, choice of nutation series, angular conventions and floating-point rounding.",
+        "scope": "Orthogonal projection of longitude nutation conserves squared displacement and bounds the classical equinox term.",
+        "statement": "theorem equinox_projection (d ε : ℝ) :\n    (d * Real.cos ε)^2 + (d * Real.sin ε)^2 = d^2 ∧ |d * Real.cos ε| ≤ |d|",
+        "theorem": "Stkcraft.equinox_projection"
+      },
+      "testReferences": [
+        {
+          "id": "frames.equinoxes.principal.property",
+          "kind": "property",
+          "tolerance": "Complementary-angle projection within 2e-21 rad for 0 and +/-1 arcsec at integral centuries -2 to 2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.geodetic.inverse",
+    "name": "WGS84 ECEF to geodetic coordinates",
+    "domain": "frames",
+    "status": "public",
+    "source": "Resolve the meridian and normal components of EPSG 9602 for WGS84, using the GeoCalc nearest ellipsoid point.",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "p is the equatorial radius of the position vector. Regular branch h > -N(1-e²). Reject the centre, folded equatorial branch, nonfinite input and invalid nearest-point results.",
+        "On the polar axis zero longitude is a convention in this helper. Checked subpoint reports omit undefined longitude."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "ecef_to_geodetic",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "ecef",
+          "name": "ecef",
+          "unit": "km"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "latitude",
+          "name": "latitude",
+          "unit": "rad"
+        },
+        {
+          "description": "longitude",
+          "name": "longitude",
+          "unit": "rad"
+        },
+        {
+          "description": "height",
+          "name": "height",
+          "unit": "km"
+        }
+      ],
+      "regression": "geodetic_inverse_branch",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.geodetic.inverse",
+        "inputsSha256": "98b5db7706c913d5a697da8cb26685a21e51cd21b65fdcf4d4d287ca94cace03",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Existence and convergence of the finite iteration, floating-point rounding and azimuth at a pole.",
+        "scope": "Exact fixed direction recovers height and meridian coordinates. The ellipsoid normal multiplier is unique on the regular branch t > -q.",
+        "statement": "theorem geodetic_inverse (p z q n c s r : ℝ)\n    (hp : p = r*c) (hz : z + (1-q)*n*s = r*s) (hc : c^2+s^2 = 1)\n    (hq : 0 < q) (hb : q ≤ 1) (hpos : p ≠ 0 ∨ z ≠ 0) :\n    (p*c + z*s - n*(c^2+q*s^2) = r-n ∧ p = (n+(r-n))*c ∧ z = (q*n+(r-n))*s) ∧\n    ∀ t u : ℝ, 0 < q+t → 0 < q+u →\n      p^2/(1+t)^2 + q*(z^2/(q+t)^2) = p^2/(1+u)^2 + q*(z^2/(q+u)^2) → t = u",
+        "theorem": "Stkcraft.geodetic_inverse"
+      },
+      "testReferences": [
+        {
+          "id": "frames.geodetic.inverse.boundary",
+          "kind": "boundary",
+          "tolerance": "Reject geocentre and ambiguous equatorial fold. Polar and equatorial test heights within 1e-9 km"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.geodetic.motion",
+    "name": "WGS84 rates, Earth-fixed velocity heading and subpoint speed",
+    "domain": "frames",
+    "status": "public",
+    "source": "Differentiate EPSG method 9602 in the WGS84 geodetic east, north and up basis. Project the normal foot to h=0.",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "WGS84, ITRF velocity per TAI second, geodetic latitude within +/- pi/2 and height above -a(1-e^2).",
+        "Angular rates and azimuth are undefined on the axis. Vertical motion has no azimuth and zero velocity has no elevation."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "geodetic_motion",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "latitude",
+          "name": "latitude",
+          "unit": "rad"
+        },
+        {
+          "description": "height",
+          "name": "height",
+          "unit": "km"
+        },
+        {
+          "description": "velocity_enu",
+          "name": "velocity_enu",
+          "unit": "km/s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "latitude_rate",
+          "name": "latitude_rate",
+          "unit": "rad/s"
+        },
+        {
+          "description": "longitude_rate",
+          "name": "longitude_rate",
+          "unit": "rad/s"
+        },
+        {
+          "description": "height_rate",
+          "name": "height_rate",
+          "unit": "km/s"
+        },
+        {
+          "description": "azimuth",
+          "name": "azimuth",
+          "unit": "rad"
+        },
+        {
+          "description": "elevation",
+          "name": "elevation",
+          "unit": "rad"
+        },
+        {
+          "description": "horizontal_speed",
+          "name": "horizontal_speed",
+          "unit": "km/s"
+        },
+        {
+          "description": "speed",
+          "name": "speed",
+          "unit": "km/s"
+        },
+        {
+          "description": "subpoint_speed",
+          "name": "subpoint_speed",
+          "unit": "km/s"
+        },
+        {
+          "description": "centric_latitude",
+          "name": "centric_latitude",
+          "unit": "rad"
+        },
+        {
+          "description": "subpoint_radius",
+          "name": "subpoint_radius",
+          "unit": "km"
+        }
+      ],
+      "regression": "geodetic_motion_boundary",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.geodetic.motion",
+        "inputsSha256": "e1db7b52e7c9c39b8a8b09e3395f8cb603c08f6a6b6c182d075a9a50f54ab3f4",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Differentiability of the WGS84 chart, polar limits, heading branches and floating-point error.",
+        "scope": "Local curvature rates and normal-foot velocity recover the ENU components at height.",
+        "statement": "theorem foot_rates (m n h c e v : ℝ) (hm : m + h ≠ 0) (hn : n + h ≠ 0) (hc : c ≠ 0) :\n    let dφ := v / (m + h)\n    let dLon := e / ((n + h) * c)\n    (m + h) * dφ = v ∧ (n + h) * c * dLon = e ∧\n    (m * dφ)^2 + (n * c * dLon)^2 = (m * v / (m + h))^2 + (n * e / (n + h))^2",
+        "theorem": "Stkcraft.foot_rates"
+      },
+      "testReferences": [
+        {
+          "id": "frames.geodetic.motion.boundary",
+          "kind": "boundary",
+          "tolerance": "East subpoint speed within 1e-12 km/s and polar radius within 1e-9 km"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.geodetic.spheroid",
+    "name": "Geodetic site to owner-fixed Cartesian position",
+    "domain": "frames",
+    "status": "public",
+    "source": "EPSG method 9602 forward equations with the chosen body's axes. NAIF GEOREC, Detailed Input and Particulars, positive X toward positive Y.",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs, absolute latitude at most pi/2. Sphere or oblate spheroid with 0 < b <= a and representable flattening below one.",
+        "Height follows the outward surface normal. Axes are supplied by the host. No terrain or rotation is evaluated."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "spheroid_to_fixed",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "lat",
+          "name": "lat",
+          "unit": "rad"
+        },
+        {
+          "description": "east_lon",
+          "name": "east_lon",
+          "unit": "rad"
+        },
+        {
+          "description": "height",
+          "name": "height",
+          "unit": "km"
+        },
+        {
+          "description": "equatorial_radius",
+          "name": "equatorial_radius",
+          "unit": "km"
+        },
+        {
+          "description": "polar_radius",
+          "name": "polar_radius",
+          "unit": "km"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "x",
+          "name": "x",
+          "unit": "km"
+        },
+        {
+          "description": "y",
+          "name": "y",
+          "unit": "km"
+        },
+        {
+          "description": "z",
+          "name": "z",
+          "unit": "km"
+        }
+      ],
+      "regression": "spheroid_forward_normal_and_limits",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.geodetic.spheroid",
+        "inputsSha256": "5901b484a21ed401ff51cd5c3d955f9ec96c50b9dea683c3821942f3b85e24dc",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Positive axis selection, geodetic trigonometry, rotation, provider implementation and binary64 arithmetic.",
+        "scope": "The three-dimensional foot obeys the spheroid equation and its normal displacement projects to signed height for any longitude.",
+        "statement": "theorem spheroid_site (n a q c s u v h : ℝ) (hc : c^2 + s^2 = 1)\n    (hu : u^2 + v^2 = 1) (hn : n^2 * (c^2 + q * s^2) = a^2) :\n    q * ((n*c*u)^2 + (n*c*v)^2) + (n*q*s)^2 = q*a^2 ∧\n    ((n+h)*c*u - n*c*u)*(c*u) + ((n+h)*c*v - n*c*v)*(c*v) +\n      ((n*q+h)*s - n*q*s)*s = h",
+        "theorem": "Stkcraft.spheroid_site"
+      },
+      "testReferences": [
+        {
+          "id": "frames.geodetic.spheroid.property",
+          "kind": "property",
+          "tolerance": "Absolute component error below 1e-12 km for the analytic 4:3 spheroid cases"
+        }
+      ]
+    }
   },
   {
     "id": "frames.geodetic.wgs84",
-    "name": "WGS84 geodetic to ECEF and inverse",
+    "name": "WGS84 geodetic to ECEF",
     "domain": "frames",
     "status": "public",
-    "source": "NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition"
+    "source": "NIMA TR8350.2 (3rd ed., 2000), §4; WGS84 ellipsoid definition",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "geodetic_to_ecef",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "lat",
+          "name": "lat",
+          "unit": "rad"
+        },
+        {
+          "description": "lon",
+          "name": "lon",
+          "unit": "rad"
+        },
+        {
+          "description": "height",
+          "name": "height",
+          "unit": "km"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "x",
+          "name": "x",
+          "unit": "km"
+        },
+        {
+          "description": "y",
+          "name": "y",
+          "unit": "km"
+        },
+        {
+          "description": "z",
+          "name": "z",
+          "unit": "km"
+        }
+      ],
+      "regression": "geodetic_round_trip_and_known_points",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.geodetic.wgs84",
+        "inputsSha256": "e92f91fde0519438bbf32174cae9d28b5d2e241da4ff28c397399bedb8e13c9d",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Forward trigonometry and floating-point rounding. Inversion has a separate record.",
+        "scope": "The normal foot lies on the oblate ellipsoid and projecting the displacement recovers signed height.",
+        "statement": "theorem normal_foot (n a q c s h : ℝ) (hc : c^2 + s^2 = 1)\n    (hn : n^2 * (c^2 + q * s^2) = a^2) :\n    q * (n * c)^2 + (n * q * s)^2 = q * a^2 ∧\n    ((n+h)*c - n*c)*c + ((n*q+h)*s - n*q*s)*s = h",
+        "theorem": "Stkcraft.normal_foot"
+      },
+      "testReferences": [
+        {
+          "id": "frames.geodetic.wgs84.property",
+          "kind": "property",
+          "tolerance": "Round trip within 1e-12 rad in latitude and longitude and 1e-6 km in height"
+        }
+      ]
+    }
   },
   {
     "id": "frames.nutation.truncated",
-    "name": "Low-accuracy nutation (four leading terms) and equation of the equinoxes",
+    "name": "Low-accuracy nutation (four leading terms)",
     "domain": "frames",
     "status": "public",
-    "source": "Meeus 1998, Astronomical Algorithms (2nd ed.), ch. 22 (low-accuracy nutation)"
+    "source": "Meeus 1998, Astronomical Algorithms (2nd ed.), ch. 22 (low-accuracy nutation)",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "nutation_truncated",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "tt",
+          "name": "tt",
+          "unit": "julian centuries"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "delta_psi",
+          "name": "delta_psi",
+          "unit": "rad"
+        },
+        {
+          "description": "delta_epsilon",
+          "name": "delta_epsilon",
+          "unit": "rad"
+        }
+      ],
+      "regression": "nutation_matches_the_published_low_accuracy_example_and_its_amplitudes",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.nutation.truncated",
+        "inputsSha256": "140bb0163a8f0f598fbefbe69fc4db3e50d556fa709a4013b88d8c116098ed38",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Argument polynomials, obliquity, series truncation error and coefficients against observations.",
+        "scope": "The four longitude terms have a uniform absolute bound in hundredths of an arcsecond.",
+        "statement": "theorem longitude_bound (a b c d : ℝ) :\n    |-1720 * Real.sin a - 132 * Real.sin b - 23 * Real.sin c + 21 * Real.sin d| ≤ 1896",
+        "theorem": "Stkcraft.longitude_bound"
+      },
+      "testReferences": [
+        {
+          "id": "frames.nutation.truncated.published",
+          "kind": "published",
+          "tolerance": "Meeus 22.a longitude difference < 0.5 arcsec, obliquity difference < 0.1 arcsec"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.obliquity.iau2006",
+    "name": "P03 mean obliquity",
+    "domain": "frames",
+    "status": "public",
+    "source": "Capitaine, Wallace & Chapront 2003, A&A 412, p. 581, eq. 39",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite TT Julian centuries from J2000. Callers check time domain and result. Mean ecliptic of date, excluding nutation."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "mean_obliquity_iau2006",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "ttSinceJ2000",
+          "name": "ttSinceJ2000",
+          "unit": "Julian centuries"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "meanObliquity",
+          "name": "meanObliquity",
+          "unit": "rad"
+        }
+      ],
+      "regression": "p03_checks_exact_decimal_coefficients_at_integral_centuries",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.obliquity.iau2006",
+        "inputsSha256": "1a0ec341fe39786edb485ad2fe9fa4e51048c4ed2cda7907e972c85edd2cc6b3",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Fit error and range, TT conversions, binary64 coefficients and rounding to radians.",
+        "scope": "P03 mean obliquity in arcseconds equals the scaled nested polynomial with integer coefficients for every real Julian century argument.",
+        "statement": "theorem p03_obliquity (t : ℝ) :\n    84381.406 - 46.836769*t - 0.0001831*t^2 + 0.00200340*t^3 - 0.000000576*t^4 - 0.0000000434*t^5 =\n      (843814060000000+t*(-468367690000+t*(-1831000+t*(20034000+t*(-5760-t*434)))))/10000000000",
+        "theorem": "Stkcraft.p03_obliquity"
+      },
+      "testReferences": [
+        {
+          "id": "frames.obliquity.iau2006.property",
+          "kind": "property",
+          "tolerance": "P03 integer polynomial comparison at -2 to 2 integral Julian centuries within 2e-16 rad"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.precession.angles",
+    "name": "P03 equatorial precession angles",
+    "domain": "frames",
+    "status": "public",
+    "source": "Capitaine, Wallace & Chapront 2003, A&A 412, p. 582, eq. 40",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "TT seconds since J2000. T is the corresponding number of Julian centuries. The input guard of 1e14 s is not an accuracy interval."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "precession_angles_iau2006",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "ttSinceJ2000",
+          "name": "ttSinceJ2000",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "zetaA",
+          "name": "zetaA",
+          "unit": "rad"
+        },
+        {
+          "description": "zA",
+          "name": "zA",
+          "unit": "rad"
+        },
+        {
+          "description": "thetaA",
+          "name": "thetaA",
+          "unit": "rad"
+        }
+      ],
+      "regression": "p03_checks_exact_decimal_coefficients_at_integral_centuries",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.precession.angles",
+        "inputsSha256": "ca4237ed7577e6b36be3813139b1240fca37d4c011c138a8f60e6019136119b0",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Physical range of the fitted coefficients, conversion to radians, TT input and evaluation in binary64.",
+        "scope": "P03 equatorial angles in arcseconds equal the nested integer polynomials scaled by ten billion for every real Julian century argument.",
+        "statement": "theorem p03_angles (t : ℝ) :\n    2.650545 + 2306.083227*t + 0.2988499*t^2 + 0.01801828*t^3 - 0.000005971*t^4 - 0.0000003173*t^5 =\n      (26505450000+t*(23060832270000+t*(2988499000+t*(180182800+t*(-59710-t*3173)))))/10000000000 ∧\n    -2.650545 + 2306.077181*t + 1.0927348*t^2 + 0.01826837*t^3 - 0.000028596*t^4 - 0.0000002904*t^5 =\n      (-26505450000+t*(23060771810000+t*(10927348000+t*(182683700+t*(-285960-t*2904)))))/10000000000 ∧\n    2004.191903*t - 0.4294934*t^2 - 0.04182264*t^3 - 0.000007089*t^4 - 0.0000001274*t^5 =\n      t*(20041919030000+t*(-4294934000+t*(-418226400+t*(-70890-t*1274))))/10000000000",
+        "theorem": "Stkcraft.p03_angles"
+      },
+      "testReferences": [
+        {
+          "id": "frames.precession.angles.property",
+          "kind": "property",
+          "tolerance": "P03 integer polynomial comparison at -2 to 2 integral Julian centuries within 2e-16 rad"
+        }
+      ]
+    }
   },
   {
     "id": "frames.precession.iau2006",
     "name": "IAU 2006 (P03) precession matrix",
     "domain": "frames",
     "status": "public",
-    "source": "Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3"
+    "source": "Capitaine, Wallace & Chapront 2003, A&A 412:567-586, §3",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "precession_iau2006",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "tt",
+          "name": "tt",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "P",
+          "name": "P",
+          "unit": "matrix"
+        }
+      ],
+      "regression": "precession_with_published_bias_matches_erfa_pmat06",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.precession.iau2006",
+        "inputsSha256": "ac1e8c84b5159a7373b16405ab1c947ba14ab7a0e6d9d0a97fd087986412fb5c",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Precession polynomial coefficients, rotation order, epoch conversion and matrix evaluation.",
+        "scope": "Each passive two-axis rotation preserves squared length for every precession angle.",
+        "statement": "theorem passive_length (x y t : ℝ) :\n    (x * Real.cos t + y * Real.sin t)^2 + (y * Real.cos t - x * Real.sin t)^2 = x^2+y^2",
+        "theorem": "Stkcraft.passive_length"
+      },
+      "testReferences": [
+        {
+          "id": "frames.precession.iau2006.published",
+          "kind": "published",
+          "tolerance": "With published bias, absolute matrix component difference < 5e-8"
+        }
+      ]
+    }
   },
   {
     "id": "frames.rotation.compose",
     "name": "Quaternion composition is associative",
     "domain": "frames",
     "status": "public",
-    "source": "Shoemake 1985, Computer Graphics 19(3):245-254, §2"
+    "source": "Shoemake 1985, Computer Graphics 19(3):245-254, §2",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "compose",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "q1",
+          "name": "q1",
+          "unit": "quaternion"
+        },
+        {
+          "description": "q2",
+          "name": "q2",
+          "unit": "quaternion"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "q12",
+          "name": "q12",
+          "unit": "quaternion"
+        }
+      ],
+      "regression": "quaternion_composition_is_associative",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.rotation.compose",
+        "inputsSha256": "6c1d97be9632c8beeb8c3bd200b8db0f03c9f6faf27bcef566a2fb6d6bf4c9d4",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Component order at the Rust boundary, normalization and finite precision.",
+        "scope": "Associativity of Hamilton composition before normalization.",
+        "statement": "theorem hamilton_associative (a b c : Quat) :\n    Quat.mul (Quat.mul a b) c = Quat.mul a (Quat.mul b c)",
+        "theorem": "Stkcraft.hamilton_associative"
+      },
+      "testReferences": [
+        {
+          "id": "frames.rotation.compose.property",
+          "kind": "property",
+          "tolerance": "Each component difference <= 1e-12"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.rotation.enu",
+    "name": "Local east, north and up basis",
+    "domain": "frames",
+    "status": "public",
+    "source": "IOGP Guidance Note 7-2, EPSG method 9836, geocentric to topocentric conversion",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite angles specifying the outward normal. East-positive longitude sets the meridian even at a pole.",
+        "Rotate displacement vectors only. The caller selects the site and subtracts the origin."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "enu_matrix",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "latitude",
+          "name": "latitude",
+          "unit": "rad"
+        },
+        {
+          "description": "longitude",
+          "name": "longitude",
+          "unit": "rad"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "body_fixed_to_enu",
+          "name": "body_fixed_to_enu",
+          "unit": "1"
+        }
+      ],
+      "regression": "enu_basis_known_directions",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.rotation.enu",
+        "inputsSha256": "354ab1a7a5aa232c7d29f0e2b12b25623a6852504c032671ae4ac187a3754772",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Site selection, latitude type, meridian convention at poles, trigonometric evaluation and binary64 arithmetic.",
+        "scope": "For unit trigonometric pairs the east and north rows are orthonormal and their cross product is the up row.",
+        "statement": "theorem local_enu (s c u v : ℝ) (hlat : s^2+c^2=1) (hlon : u^2+v^2=1) :\n    (-u)^2 + v^2 = 1 ∧ (-s*v)^2 + (-s*u)^2 + c^2 = 1 ∧\n    (-u)*(-s*v) + v*(-s*u) = 0 ∧\n    v*c = c*v ∧ -(-u*c) = c*u ∧ (-u)*(-s*u) - v*(-s*v) = s",
+        "theorem": "Stkcraft.local_enu"
+      },
+      "testReferences": [
+        {
+          "id": "frames.rotation.enu.axes",
+          "kind": "unit",
+          "tolerance": "Absolute direction component error <= 1e-15 for specified local axes"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.rotation.perifocal",
+    "name": "Perifocal to reference axes",
+    "domain": "frames",
+    "status": "public",
+    "source": "Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2, perifocal rotation",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Active right-handed Z-X-Z rotations. Column vectors in the orbit plane. Target basis defined by the supplied elements."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "perifocal_to_inertial",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "node",
+          "name": "node",
+          "unit": "rad"
+        },
+        {
+          "description": "inclination",
+          "name": "inclination",
+          "unit": "rad"
+        },
+        {
+          "description": "periapsis",
+          "name": "periapsis",
+          "unit": "rad"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "perifocalToInertial",
+          "name": "perifocalToInertial",
+          "unit": "matrix"
+        }
+      ],
+      "regression": "perifocal_axes_follow_node_inclination_and_periapsis",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.rotation.perifocal",
+        "inputsSha256": "1c2e31f1efc3ceb8ba631f3b54817876ded7c4bdc174e3f3d9749eaf4d81e98a",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Angle conventions at the caller, matrix composition order, frame provenance and rounding.",
+        "scope": "Active Z-X-Z rotations preserve squared vector norm at every step, hence also for the full perifocal rotation.",
+        "statement": "theorem perifocal_norm (x y z Ω i ω : ℝ) :\n    let x₁ := x*Real.cos ω - y*Real.sin ω\n    let y₁ := x*Real.sin ω + y*Real.cos ω\n    let y₂ := y₁*Real.cos i - z*Real.sin i\n    let z₂ := y₁*Real.sin i + z*Real.cos i\n    (x₁*Real.cos Ω - y₂*Real.sin Ω)^2 + (x₁*Real.sin Ω + y₂*Real.cos Ω)^2 + z₂^2 =\n      x^2+y^2+z^2",
+        "theorem": "Stkcraft.perifocal_norm"
+      },
+      "testReferences": [
+        {
+          "id": "frames.rotation.perifocal.property",
+          "kind": "property",
+          "tolerance": "Active principal-axis projections within 1e-14 per component"
+        }
+      ]
+    }
+  },
+  {
+    "id": "frames.rotation.quaternion",
+    "name": "Rotation matrix to a scalar-first unit quaternion",
+    "domain": "frames",
+    "status": "public",
+    "source": "NAIF SPICE M2Q, Particulars, matrix and quaternion relationship",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Proper rotation acting on column vectors. At half turns either axis sign is equivalent.",
+        "Unit norm and each reconstructed matrix entry must agree within 64 binary64 epsilons. No continuity guarantee."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "rotation_quaternion",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "rotation",
+          "name": "rotation",
+          "unit": "1"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "wxyz",
+          "name": "wxyz",
+          "unit": "1"
+        }
+      ],
+      "regression": "rotation_quaternion_axes_and_rejection",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.rotation.quaternion",
+        "inputsSha256": "c6012f775396f5f5bef263f939fce11888ae7e1512d9feba7f92ac4cc812d596",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Off-diagonal recovery, input validation, sign at half turns, provider implementation, normalization and binary64 arithmetic.",
+        "scope": "For a real unit quaternion the four diagonal recovery expressions are four times the squared components and at least one is at least one.",
+        "statement": "theorem rotation_quaternion (w x y z : ℝ) (h : w^2 + x^2 + y^2 + z^2 = 1) :\n    let a := 1 - 2*(y^2 + z^2)\n    let b := 1 - 2*(x^2 + z^2)\n    let c := 1 - 2*(x^2 + y^2)\n    let t := a + b + c\n    1+t = 4*w^2 ∧ 1-t+2*a = 4*x^2 ∧ 1-t+2*b = 4*y^2 ∧ 1-t+2*c = 4*z^2 ∧\n    (1 ≤ 1+t ∨ 1 ≤ 1-t+2*a ∨ 1 ≤ 1-t+2*b ∨ 1 ≤ 1-t+2*c)",
+        "theorem": "Stkcraft.rotation_quaternion"
+      },
+      "testReferences": [
+        {
+          "id": "frames.rotation.quaternion.axes",
+          "kind": "unit",
+          "tolerance": "Exact identity and principal half-turns, unit norm and basis residuals within 64 binary64 epsilons"
+        }
+      ]
+    }
   },
   {
     "id": "frames.teme.icrf",
     "name": "TEME to ICRF rotation",
     "domain": "frames",
     "status": "public",
-    "source": "Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753"
+    "source": "Vallado, Crawford, Hujsak & Kelso 2006, AIAA 2006-6753",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "teme_to_icrf",
+        "module": "formulas::frames"
+      },
+      "inputs": [
+        {
+          "description": "teme",
+          "name": "teme",
+          "unit": "km,km/s"
+        },
+        {
+          "description": "tt",
+          "name": "tt",
+          "unit": "s"
+        },
+        {
+          "description": "delta_psi",
+          "name": "delta_psi",
+          "unit": "rad"
+        },
+        {
+          "description": "delta_epsilon",
+          "name": "delta_epsilon",
+          "unit": "rad"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "icrf",
+          "name": "icrf",
+          "unit": "km,km/s"
+        }
+      ],
+      "regression": "teme_rotation_preserves_position_norm",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "frames.teme.icrf",
+        "inputsSha256": "5ee8a4bf3e4b74e61fafde586274c0e2e0f2fd55f64fa4be1c9dc7eb04795b35",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Equation of the equinoxes, remaining bias and nutation chain and velocity derivatives.",
+        "scope": "The inverse equinox rotation undoes the forward rotation for any correction angle.",
+        "statement": "theorem equinox_inverse (x y s c : ℝ) (h : s^2+c^2=1) :\n    (c*x+s*y)*c-(c*y-s*x)*s=x ∧ (c*x+s*y)*s+(c*y-s*x)*c=y",
+        "theorem": "Stkcraft.equinox_inverse"
+      },
+      "testReferences": [
+        {
+          "id": "frames.teme.icrf.published",
+          "kind": "published",
+          "tolerance": "Position norm change <= 1e-9 km"
+        }
+      ]
+    }
   },
   {
     "id": "num.integrate.rk4",
     "name": "Classical fourth-order Runge-Kutta step",
     "domain": "num",
     "status": "public",
-    "source": "Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1"
+    "source": "Hairer, Norsett & Wanner 1993, Solving Ordinary Differential Equations I (2nd ed.), §II.1",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "rk4_step",
+        "module": "formulas::num"
+      },
+      "inputs": [
+        {
+          "description": "y_n",
+          "name": "y_n",
+          "unit": "state"
+        },
+        {
+          "description": "h",
+          "name": "h",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "y_{n+1}",
+          "name": "y_{n+1}",
+          "unit": "state"
+        }
+      ],
+      "regression": "rk4_matches_exponential_growth",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "num.integrate.rk4",
+        "inputsSha256": "a1d239b6419546101b6cef37d678770b5a2e56b872f33b156f3742c368a7da33",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Nonlinear order conditions, step control, finite arithmetic and stability of the mission system.",
+        "scope": "The four RK stages give the fourth-degree stability polynomial for a linear autonomous scalar equation.",
+        "statement": "theorem rk4_linear (y z : ℝ) :\n    let a := z*y\n    let b := z*(y+a/2)\n    let c := z*(y+b/2)\n    let d := z*(y+c)\n    y + (a+2*b+2*c+d)/6 = y*(1+z+z^2/2+z^3/6+z^4/24)",
+        "theorem": "Stkcraft.rk4_linear"
+      },
+      "testReferences": [
+        {
+          "id": "num.integrate.rk4.property",
+          "kind": "property",
+          "tolerance": "One step vs exp(0.1), absolute difference < 1e-7"
+        }
+      ]
+    }
+  },
+  {
+    "id": "num.interp.cubic",
+    "name": "Two-node cubic Hermite interpolation",
+    "domain": "num",
+    "status": "public",
+    "source": "Burden and Faires 2011, Numerical Analysis (9th ed.), section 3.4",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs. Positive interval h. Fraction s in [0,1]. This helper delegates to the divided difference implementation."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "hermite",
+        "module": "formulas::num"
+      },
+      "inputs": [
+        {
+          "description": "p0",
+          "name": "p0",
+          "unit": "value"
+        },
+        {
+          "description": "m0",
+          "name": "m0",
+          "unit": "value/unit"
+        },
+        {
+          "description": "p1",
+          "name": "p1",
+          "unit": "value"
+        },
+        {
+          "description": "m1",
+          "name": "m1",
+          "unit": "value/unit"
+        },
+        {
+          "description": "h",
+          "name": "h",
+          "unit": "unit"
+        },
+        {
+          "description": "s",
+          "name": "s",
+          "unit": "1"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "interpolated",
+          "name": "interpolated",
+          "unit": "value"
+        }
+      ],
+      "regression": "cubic_reproduces_monomials",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "num.interp.cubic",
+        "inputsSha256": "83aeeca30e22f1cf03d170aa5d69f5252db3119c4ff4e515d757768cc316085b",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Floating-point node scaling, divided differences and correspondence to the derivative evaluator.",
+        "scope": "With interval length h, the two-point Hermite basis exactly reproduces any cubic polynomial at fraction t.",
+        "statement": "theorem cubic_reproduction (a b c d h t : ℝ) :\n    (2*t^3-3*t^2+1)*a + (t^3-2*t^2+t)*h*b +\n    (-2*t^3+3*t^2)*(a+b*h+c*h^2+d*h^3) +\n    (t^3-t^2)*h*(b+2*c*h+3*d*h^2) = a+b*(h*t)+c*(h*t)^2+d*(h*t)^3",
+        "theorem": "Stkcraft.cubic_reproduction"
+      },
+      "testReferences": [
+        {
+          "id": "num.interp.cubic.property",
+          "kind": "property",
+          "tolerance": "Exact reproduction of degree 0 through 3 monomials at five dyadic fractions on [1,3]"
+        }
+      ]
+    }
   },
   {
     "id": "num.interp.hermite",
     "name": "Hermite interpolation through values and first derivatives (divided differences on doubled nodes)",
     "domain": "num",
     "status": "public",
-    "source": "Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4"
+    "source": "Burden & Faires 2011, Numerical Analysis (9th ed.), §3.4",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "hermite_with_derivative",
+        "module": "formulas::num"
+      },
+      "inputs": [
+        {
+          "description": "t_i",
+          "name": "t_i",
+          "unit": "s"
+        },
+        {
+          "description": "f_i",
+          "name": "f_i",
+          "unit": "state"
+        },
+        {
+          "description": "f_prime_i",
+          "name": "f_prime_i",
+          "unit": "state/s"
+        },
+        {
+          "description": "t",
+          "name": "t",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "H",
+          "name": "H",
+          "unit": "state"
+        },
+        {
+          "description": "dH/dt",
+          "name": "dH/dt",
+          "unit": "state/s"
+        }
+      ],
+      "regression": "hermite_with_derivative_reproduces_a_quintic_and_its_derivative",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "num.interp.hermite",
+        "inputsSha256": "950b5cbda19eb892fb2840602f408f1f2cc7b68575bd47cbc158c6540ddaa376",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Divided differences at arbitrary order, node selection and error amplification.",
+        "scope": "The two-node cubic has the specified values and tangent coefficients at both endpoints.",
+        "statement": "theorem hermite_endpoints (a b u v : ℝ) :\n    let p := fun s : ℝ => (2*s^3-3*s^2+1)*a + (s^3-2*s^2+s)*u + (-2*s^3+3*s^2)*b + (s^3-s^2)*v\n    let d := fun s : ℝ => (6*s^2-6*s)*a + (3*s^2-4*s+1)*u + (-6*s^2+6*s)*b + (3*s^2-2*s)*v\n    p 0=a ∧ p 1=b ∧ d 0=u ∧ d 1=v",
+        "theorem": "Stkcraft.hermite_endpoints"
+      },
+      "testReferences": [
+        {
+          "id": "num.interp.hermite.property",
+          "kind": "property",
+          "tolerance": "Quintic value error < 1e-11 times max(1, absolute value), derivative absolute error < 1e-11"
+        }
+      ]
+    }
   },
   {
     "id": "num.interp.lagrange",
     "name": "Lagrange interpolation through a centred window of nodes",
     "domain": "num",
     "status": "public",
-    "source": "Burden & Faires 2011, Numerical Analysis (9th ed.), §3.1"
+    "source": "Burden & Faires 2011, Numerical Analysis (9th ed.), §3.1",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "lagrange",
+        "module": "formulas::num"
+      },
+      "inputs": [
+        {
+          "description": "t_i",
+          "name": "t_i",
+          "unit": "s"
+        },
+        {
+          "description": "f_i",
+          "name": "f_i",
+          "unit": "state"
+        },
+        {
+          "description": "t",
+          "name": "t",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "L",
+          "name": "L",
+          "unit": "state"
+        }
+      ],
+      "regression": "lagrange_reproduces_polynomials_up_to_its_degree_on_uneven_nodes",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "num.interp.lagrange",
+        "inputsSha256": "6147cf2298f7074b68d08f03e4ac059f0f5ba80cf4750d44e90ddf8a157137b3",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Arbitrary order and node choice, repeated-node rejection and stability.",
+        "scope": "Two distinct nodes reproduce any affine polynomial by Lagrange interpolation.",
+        "statement": "theorem affine_interpolation (x a b m c : ℝ) (h : a≠b) :\n    (m*a+c)*(x-b)/(a-b) + (m*b+c)*(x-a)/(b-a) = m*x+c",
+        "theorem": "Stkcraft.affine_interpolation"
+      },
+      "testReferences": [
+        {
+          "id": "num.interp.lagrange.property",
+          "kind": "property",
+          "tolerance": "Cubic value error < 1e-10 times max(1, absolute value)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "num.interp.window",
+    "name": "Centred interpolation window",
+    "domain": "num",
+    "status": "public",
+    "source": "NAIF SPK Required Reading, types 8, 9, 12 and 13, window selection",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite strictly increasing nodes on one scale, in-range query. SPK 9/13 uses TDB seconds from J2000. Odd windows select the earlier node on an exact tie. OEM uses a separate integer TAI path."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "centred_window",
+        "module": "formulas::num"
+      },
+      "inputs": [
+        {
+          "description": "nodes",
+          "name": "nodes",
+          "unit": "s"
+        },
+        {
+          "description": "count",
+          "name": "count",
+          "unit": "nodes"
+        },
+        {
+          "description": "query",
+          "name": "query",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "start",
+          "name": "start",
+          "unit": "index"
+        }
+      ],
+      "regression": "centred_window_resolves_rounded_ties",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "num.interp.window",
+        "inputsSha256": "3a71af29d2045053034b7a9639b074cf2b992ece0d0db4af1f6295be52da850c",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Binary64 residual extraction, epoch search, tie policy and the separate OEM integer-time implementation.",
+        "scope": "A bounded window contains its anchor and stays in range. For equal rounded distances, comparing exact residuals preserves nearest-node ordering and ties.",
+        "statement": "theorem centred_nodes (n k i : ℕ) (hk : 0 < k) (hkn : k ≤ n) (hi : i < n)\n    (d left right : ℝ) :\n    let s := min (i - k/2) (n-k)\n    s ≤ i ∧ i < s+k ∧ s+k ≤ n ∧\n    (d+right < d+left ↔ right < left) ∧ (d+left = d+right ↔ left = right)",
+        "theorem": "Stkcraft.centred_nodes"
+      },
+      "testReferences": [
+        {
+          "id": "num.interp.window.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact zero-based start index on either side of a rounded tie and on an exact tie"
+        }
+      ]
+    }
   },
   {
     "id": "num.root.brent",
     "name": "Brent root finder with bisection fallback",
     "domain": "num",
     "status": "public",
-    "source": "Brent 1973, Algorithms for Minimization without Derivatives, ch. 4"
+    "source": "Brent 1973, Algorithms for Minimization without Derivatives, ch. 4",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "brent_root",
+        "module": "formulas::num"
+      },
+      "inputs": [
+        {
+          "description": "f",
+          "name": "f",
+          "unit": "fn"
+        },
+        {
+          "description": "a",
+          "name": "a",
+          "unit": "domain"
+        },
+        {
+          "description": "b",
+          "name": "b",
+          "unit": "domain"
+        },
+        {
+          "description": "tol",
+          "name": "tol",
+          "unit": "domain"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "x",
+          "name": "x",
+          "unit": "domain"
+        }
+      ],
+      "regression": "brent_finds_square_root_two",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "num.root.brent",
+        "inputsSha256": "1309f8b9c909345817887e7c76f285dc657afc9ac2874a01c7dc5544beaec719",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Sign preservation, interpolation acceptance, termination and rounding at machine resolution.",
+        "scope": "A midpoint fallback strictly reduces either side of an ordered real bracket by half.",
+        "statement": "theorem midpoint_bracket (a b : ℝ) (h : a<b) :\n    a<(a+b)/2 ∧ (a+b)/2<b ∧ (a+b)/2-a=(b-a)/2 ∧ b-(a+b)/2=(b-a)/2",
+        "theorem": "Stkcraft.midpoint_bracket"
+      },
+      "testReferences": [
+        {
+          "id": "num.root.brent.unit",
+          "kind": "unit",
+          "tolerance": "Root vs sqrt(2), absolute difference < 1e-11"
+        }
+      ]
+    }
   },
   {
     "id": "orbit.forces.j2j4",
-    "name": "J2-J4 non-spherical gravity acceleration",
+    "name": "Central and unnormalized J2-J4 zonal gravity acceleration",
     "domain": "orbit",
     "status": "public",
-    "source": "Montenbruck & Gill 2000, Satellite Orbits, ch. 3"
+    "source": "Montenbruck & Gill 2000, Satellite Orbits, ch. 3",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Body-equatorial Cartesian state, positive GM and radius, nonzero distance. Unnormalized zonal coefficients with u=z/r. Exterior potential only. Velocity is checked for finiteness but does not enter the potential."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "j2j4_acceleration",
+        "module": "formulas::orbit"
+      },
+      "inputs": [
+        {
+          "description": "position",
+          "name": "position",
+          "unit": "km"
+        },
+        {
+          "description": "velocity",
+          "name": "velocity",
+          "unit": "km/s"
+        },
+        {
+          "description": "mu",
+          "name": "mu",
+          "unit": "km^3/s^2"
+        },
+        {
+          "description": "J2",
+          "name": "J2",
+          "unit": "1"
+        },
+        {
+          "description": "J3",
+          "name": "J3",
+          "unit": "1"
+        },
+        {
+          "description": "J4",
+          "name": "J4",
+          "unit": "1"
+        },
+        {
+          "description": "R",
+          "name": "R",
+          "unit": "km"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "acceleration",
+          "name": "acceleration",
+          "unit": "km/s^2"
+        }
+      ],
+      "regression": "zonal_equator_retains_the_odd_gradient",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "orbit.forces.j2j4",
+        "inputsSha256": "4584fa899f0993fcdc923e5ef8d7ef7b66fd13e1145556d4d48d715a6d14f1bf",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Full gradient of each zonal potential, normalization and numerical agreement with a gravity reference.",
+        "scope": "Removing the latitude division gives the same vertical zonal term off the equator and a finite value on it.",
+        "statement": "theorem zonal_vertical (u n p d : ℝ) :\n    (u≠0 → u*(n*p - (1-u^2)/u*d) = u*n*p - (1-u^2)*d) ∧\n    (u=0 → u*n*p - (1-u^2)*d = -d)",
+        "theorem": "Stkcraft.zonal_vertical"
+      },
+      "testReferences": [
+        {
+          "id": "orbit.forces.j2j4.property",
+          "kind": "property",
+          "tolerance": "Equatorial J3 relative error <= 1e-14, symmetric mean relative error < 1e-13"
+        }
+      ]
+    }
   },
   {
     "id": "orbit.j2.secular",
     "name": "J2 secular drift of RAAN, argument of perigee and mean anomaly",
     "domain": "orbit",
     "status": "public",
-    "source": "Vallado 2013, ch. 9; Montenbruck & Gill 2000, ch. 3"
+    "source": "Vallado 2013, ch. 9; Montenbruck & Gill 2000, ch. 3",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "j2_secular_rates",
+        "module": "formulas::orbit"
+      },
+      "inputs": [
+        {
+          "description": "J2",
+          "name": "J2",
+          "unit": "1"
+        },
+        {
+          "description": "R",
+          "name": "R",
+          "unit": "km"
+        },
+        {
+          "description": "p",
+          "name": "p",
+          "unit": "km"
+        },
+        {
+          "description": "n",
+          "name": "n",
+          "unit": "rad/s"
+        },
+        {
+          "description": "i",
+          "name": "i",
+          "unit": "rad"
+        },
+        {
+          "description": "e",
+          "name": "e",
+          "unit": "1"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "node",
+          "name": "node",
+          "unit": "rad/s"
+        },
+        {
+          "description": "perigee",
+          "name": "perigee",
+          "unit": "rad/s"
+        },
+        {
+          "description": "mean",
+          "name": "mean",
+          "unit": "rad/s"
+        }
+      ],
+      "regression": "j2_rates_have_published_signs",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "orbit.j2.secular",
+        "inputsSha256": "047431712e2293f324ee98f42f0c3a1eaa4357379367a0f54ab9a96b30c6c7f7",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Derivation from the disturbing potential, fitted constants and domain of secular validity.",
+        "scope": "The perigee rate cancels at the critical inclination and the node rate reverses with the inclination cosine.",
+        "statement": "theorem j2_inclination (k c : ℝ) (h : 5*c^2=1) :\n    k/2*(5*c*c-1)=0 ∧ -k*(-c) = -(-k*c)",
+        "theorem": "Stkcraft.j2_inclination"
+      },
+      "testReferences": [
+        {
+          "id": "orbit.j2.secular.property",
+          "kind": "property",
+          "tolerance": "Negative node rate and positive perigee rate for the tested inclination, all finite"
+        }
+      ]
+    }
   },
   {
     "id": "orbit.sgp4.initl",
     "name": "SGP4 initialization (INITL)",
     "domain": "orbit",
     "status": "public",
-    "source": "Hoots & Roehrich 1980, Spacetrack Report No. 3, §2; Vallado et al. 2006, AIAA 2006-6753, §3"
+    "source": "Hoots & Roehrich 1980, Spacetrack Report No. 3, §2; Vallado et al. 2006, AIAA 2006-6753, §3",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "sgp4_initl",
+        "module": "formulas::orbit"
+      },
+      "inputs": [
+        {
+          "description": "k_e",
+          "name": "k_e",
+          "unit": "1/min"
+        },
+        {
+          "description": "n_0",
+          "name": "n_0",
+          "unit": "rad/min"
+        },
+        {
+          "description": "k_2",
+          "name": "k_2",
+          "unit": "1"
+        },
+        {
+          "description": "i_0",
+          "name": "i_0",
+          "unit": "rad"
+        },
+        {
+          "description": "e_0",
+          "name": "e_0",
+          "unit": "1"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "a1",
+          "name": "a1",
+          "unit": "Earth radii"
+        },
+        {
+          "description": "del1",
+          "name": "del1",
+          "unit": "1"
+        },
+        {
+          "description": "ao",
+          "name": "ao",
+          "unit": "Earth radii"
+        },
+        {
+          "description": "delo",
+          "name": "delo",
+          "unit": "1"
+        }
+      ],
+      "regression": "sgp4_initl_matches_first_order_constants",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "orbit.sgp4.initl",
+        "inputsSha256": "48d84883f76307b92f90c92c2403fc7a305004587bd661505b4c6a9bc2bcda7a",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "SGP4 model, mean motion recovery, other denominators, validity of TLE inputs and propagation error.",
+        "scope": "The elliptic eccentricity bound gives a positive beta cubed denominator for a positive initial axis.",
+        "statement": "theorem init_denominator (e a : ℝ) (h : 0 ≤ e) (he : e<1) (ha : 0<a) :\n    0 < a^2 * (Real.sqrt (1-e^2))^3",
+        "theorem": "Stkcraft.init_denominator"
+      },
+      "testReferences": [
+        {
+          "id": "orbit.sgp4.initl.property",
+          "kind": "property",
+          "tolerance": "First-order a1 absolute difference < 1e-12 Earth radii"
+        }
+      ]
+    }
+  },
+  {
+    "id": "orbit.twobody.elements",
+    "name": "Cartesian state from classical elliptic elements",
+    "domain": "orbit",
+    "status": "public",
+    "source": "Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2, classical elements to state",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Positive GM and semimajor axis, 0 <= e < 1. Common inertial basis and epoch. Instantaneous Kepler velocity excludes derivatives of secular angles.",
+        "TLE mean elements used as a two-body approximation do not become an osculating SGP4 state."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "elements_to_state",
+        "module": "formulas::orbit"
+      },
+      "inputs": [
+        {
+          "description": "semimajorAxis",
+          "name": "semimajorAxis",
+          "unit": "km"
+        },
+        {
+          "description": "e",
+          "name": "e",
+          "unit": "1"
+        },
+        {
+          "description": "inclination",
+          "name": "inclination",
+          "unit": "rad"
+        },
+        {
+          "description": "node",
+          "name": "node",
+          "unit": "rad"
+        },
+        {
+          "description": "periapsis",
+          "name": "periapsis",
+          "unit": "rad"
+        },
+        {
+          "description": "meanAnomaly",
+          "name": "meanAnomaly",
+          "unit": "rad"
+        },
+        {
+          "description": "mu",
+          "name": "mu",
+          "unit": "km^3/s^2"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "position",
+          "name": "position",
+          "unit": "km"
+        },
+        {
+          "description": "velocity",
+          "name": "velocity",
+          "unit": "km/s"
+        }
+      ],
+      "regression": "periapsis_and_apoapsis_agree_with_vis_viva",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "orbit.twobody.elements",
+        "inputsSha256": "ef6c4ae3a7437eac386ba6e07905221f44a15d9483b32cd4a00aad404676b8a0",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Executable arithmetic, model selection, gravity data, elliptic solve and composition with the reference frame.",
+        "scope": "In perifocal axes the scaled Cartesian state has the expected radius, angular momentum and vis-viva energy for a bound orbit.",
+        "statement": "theorem elliptic_state (a e c s b k μ : ℝ) (h : c^2+s^2=1) (hb : b^2=1-e^2)\n    (hk : k^2=μ*a) (hd : a*(1-e*c) ≠ 0) :\n    let x := a*(c-e)\n    let y := a*b*s\n    let r := a*(1-e*c)\n    let vx := -k*s/r\n    let vy := k*b*c/r\n    x^2+y^2=r^2 ∧ x*vy-y*vx=k*b ∧ r^2*(vx^2+vy^2)=μ*a*(1-(e*c)^2)",
+        "theorem": "Stkcraft.elliptic_state"
+      },
+      "testReferences": [
+        {
+          "id": "orbit.twobody.elements.property",
+          "kind": "property",
+          "tolerance": "Radius and speed at apses within 8 binary64 epsilons relative to analytic values"
+        }
+      ]
+    }
   },
   {
     "id": "orbit.twobody.kepler",
-    "name": "Kepler equation solution and two-body state conversion",
+    "name": "Elliptic Kepler equation solution",
     "domain": "orbit",
     "status": "public",
-    "source": "Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2"
+    "source": "Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Elliptic only, 0 <= e < 1. Input is reduced modulo binary64 tau. The real error estimate is for one unwrapped branch.",
+        "Positive-angle public result. State evaluation uses the signed root. Local termination tests do not certify a global floating-point error bound.",
+        "Independent of the generalized equations inside SGP4 and SDP4."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "kepler_equation",
+        "module": "formulas::orbit"
+      },
+      "inputs": [
+        {
+          "description": "e",
+          "name": "e",
+          "unit": "1"
+        },
+        {
+          "description": "M",
+          "name": "M",
+          "unit": "rad"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "E",
+          "name": "E",
+          "unit": "rad"
+        }
+      ],
+      "regression": "elliptic_kepler_near_parabolic_limits",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "additionalOutputs": [
+          {
+            "absoluteErrorRad": "1e-15",
+            "axioms": [
+              "propext",
+              "Classical.choice",
+              "Quot.sound"
+            ],
+            "eccentricRadBits": "bffbc3e2f9932739",
+            "eccentricityBits": "3fc7cdc1bf5290c7",
+            "meanRadBits": "bff8d47411cfbe74",
+            "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at -40 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+            "statement": "∃ E : ℝ, Stkcraft.keplerMean (((206789343255670013160402386403401614517509571826767972404297728:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) E = -(((1725630819836836449620251755478288984388116578818773939843497984:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) ∧ |-(((1929627647834545482953085091946934595754117705459674562942730240:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+            "theorem": "Stkcraft.kepler_signed_0"
+          },
+          {
+            "absoluteErrorRad": "1e-15",
+            "axioms": [
+              "propext",
+              "Classical.choice",
+              "Quot.sound"
+            ],
+            "eccentricRadBits": "bfdcf4939eefa755",
+            "eccentricityBits": "3fc7cdc1bf5290c7",
+            "meanRadBits": "bfd7c0a1fae4cca5",
+            "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at -15 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+            "statement": "∃ E : ℝ, Stkcraft.keplerMean (((22976593695074445906711376267044623835278841314085330267144192:ℤ):ℝ)/((123552193457616037474579843216996498068142662213385591317331968:ℤ):ℝ)) E = -(((45854218259773596257889826977619333715231629553495719507132416:ℤ):ℝ)/((123552193457616037474579843216996498068142662213385591317331968:ℤ):ℝ)) ∧ |-(((55898443818932999812327093943943404954279210529487739563278336:ℤ):ℝ)/((123552193457616037474579843216996498068142662213385591317331968:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+            "theorem": "Stkcraft.kepler_signed_1"
+          },
+          {
+            "absoluteErrorRad": "1e-15",
+            "axioms": [
+              "propext",
+              "Classical.choice",
+              "Quot.sound"
+            ],
+            "eccentricRadBits": "3ff386d60873ed09",
+            "eccentricityBits": "3fc7cdc1bf5290c7",
+            "meanRadBits": "3ff0bb6564fb73fc",
+            "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at +15 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+            "statement": "∃ E : ℝ, Stkcraft.keplerMean (((68929781085223337720134128801133871505836523942255990801432576:ℤ):ℝ)/((370656580372848112423739529650989494204427986640156773951995904:ℤ):ℝ)) E = (((387614487420228741668160404448811906504825041973414501671763968:ℤ):ℝ)/((370656580372848112423739529650989494204427986640156773951995904:ℤ):ℝ)) ∧ |(((452356318907702456419207706139994642623182109020651243578589184:ℤ):ℝ)/((370656580372848112423739529650989494204427986640156773951995904:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+            "theorem": "Stkcraft.kepler_signed_2"
+          },
+          {
+            "absoluteErrorRad": "1e-15",
+            "axioms": [
+              "propext",
+              "Classical.choice",
+              "Quot.sound"
+            ],
+            "eccentricRadBits": "4002dcba45c2cd4c",
+            "eccentricityBits": "3fc7cdc1bf5290c7",
+            "meanRadBits": "4001cfd87c08ffa3",
+            "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at +40 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+            "statement": "∃ E : ℝ, Stkcraft.keplerMean (((206789343255670013160402386403401614517509571826767972404297728:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) E = (((2475786317759560123123563134583761747951699936655713983361187840:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) ∧ |(((2621776860005402752823581948410652377384395700779399750753452032:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+            "theorem": "Stkcraft.kepler_signed_3"
+          },
+          {
+            "absoluteErrorRad": "1e-15",
+            "axioms": [
+              "propext",
+              "Classical.choice",
+              "Quot.sound"
+            ],
+            "eccentricRadBits": "400903562ad248f6",
+            "eccentricityBits": "3fc7cdc1bf5290c7",
+            "meanRadBits": "4008fda348689af7",
+            "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at +59 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+            "statement": "∃ E : ℝ, Stkcraft.keplerMean (((620368029767010039481207159210204843552528715480303917212893184:ℤ):ℝ)/((3335909223355633011813655766858905447839851879761410965567963136:ℤ):ℝ)) E = (((10420868663816112205248028086295179475843371379045530850226601984:ℤ):ℝ)/((3335909223355633011813655766858905447839851879761410965567963136:ℤ):ℝ)) ∧ |(((10430151168869276843524824265986613793883172679325554677968273408:ℤ):ℝ)/((3335909223355633011813655766858905447839851879761410965567963136:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+            "theorem": "Stkcraft.kepler_signed_4"
+          }
+        ],
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "certifiedOutput": {
+          "absoluteErrorRad": "1e-15",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ],
+          "eccentricRadBits": "3fda59d48575d23e",
+          "eccentricityBits": "3fc7cdc1bf5290c7",
+          "meanRadBits": "3fd59679cc8481a5",
+          "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005 epoch. Two-body equation only. Excludes decimal input conversion, propagation and SGP4.",
+          "statement": "∃ E : ℝ, Stkcraft.keplerMean (6700156486586567/36028797018963968) E = 6076424377368997/18014398509481984 ∧ |7417118701507134/18014398509481984 - E| ≤ 1/1000000000000000",
+          "theorem": "Stkcraft.kepler_00005"
+        },
+        "formulaId": "orbit.twobody.kepler",
+        "inputsSha256": "b5802c604fe49c099d0570a2be0f064dfc6abf71610586f34c30cc995b7a1610",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Rounding in argument reduction, trigonometry and evaluation, iteration termination and correspondence of the executable branches.",
+        "scope": "Unique real elliptic root in M ± e. For 0 ≤ M ≤ π the bracket tightens to M through min(π,M+e). A residual with known absolute uncertainty bounds the forward error.",
+        "statement": "theorem kepler_solution (e M : ℝ) (h0 : 0 ≤ e) (h1 : e < 1) :\n    StrictMono (keplerMean e) ∧\n    ∃ E : ℝ, E ∈ Set.Icc (M-e) (M+e) ∧ keplerMean e E = M ∧\n      (∀ x, keplerMean e x = M → x = E) ∧\n      (0 ≤ M → M ≤ Real.pi → E ∈ Set.Icc M (min Real.pi (M+e))) ∧\n      (∀ x, |x-E| ≤ |keplerMean e x - M|/(1-e)) ∧\n      ∀ x r δ, |(keplerMean e x - M) - r| ≤ δ → |x-E| ≤ (|r|+δ)/(1-e)",
+        "theorem": "Stkcraft.kepler_solution"
+      },
+      "testReferences": [
+        {
+          "id": "orbit.twobody.kepler.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact zero at periapsis, near-parabolic inverse within 16 binary64 epsilons relative to the small-angle analytic limit"
+        }
+      ]
+    }
+  },
+  {
+    "id": "orbit.twobody.mean",
+    "name": "True to mean anomaly at epoch",
+    "domain": "orbit",
+    "status": "public",
+    "source": "Vallado 2013, Fundamentals of Astrodynamics and Applications (4th ed.), ch. 2, anomaly conversion",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Elliptic orbit, 0 <= e < 1. True anomaly measured from periapsis. Signed principal angles at a common epoch."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "true_to_mean",
+        "module": "formulas::orbit"
+      },
+      "inputs": [
+        {
+          "description": "e",
+          "name": "e",
+          "unit": "1"
+        },
+        {
+          "description": "trueAnomaly",
+          "name": "trueAnomaly",
+          "unit": "rad"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "meanAnomaly",
+          "name": "meanAnomaly",
+          "unit": "rad"
+        }
+      ],
+      "regression": "signed_true_anomaly_and_quadrature",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "orbit.twobody.mean",
+        "inputsSha256": "869e2e86aeea46b6df4a1e4a47b5caa8373e2bae02721e05a5f0aa3bc3d8aeef",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Floating-point half-angle reduction, atan2 branch cuts, series truncation and time advancement.",
+        "scope": "The true-to-eccentric anomaly direction is a unit vector after positive radial scaling and the cancellation-resistant mean anomaly identity holds.",
+        "statement": "theorem epoch_anomaly (e c s b E : ℝ) (h : c^2+s^2=1) (hb : b^2=1-e^2)\n    (hp : 0 < 1+e*c) :\n    ((e+c)/(1+e*c))^2 + (b*s/(1+e*c))^2 = 1 ∧\n    keplerMean e E = (1-e)*E + e*(E-Real.sin E)",
+        "theorem": "Stkcraft.epoch_anomaly"
+      },
+      "testReferences": [
+        {
+          "id": "orbit.twobody.mean.boundary",
+          "kind": "boundary",
+          "tolerance": "Mean anomaly at signed quadrature for e=1/2 within 1e-14 rad and exact apses"
+        }
+      ]
+    }
   },
   {
     "id": "sensor.fov.conic",
     "name": "Simple conic field-of-view test",
     "domain": "sensor",
     "status": "public",
-    "source": "Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame"
+    "source": "Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "conic_fov",
+        "module": "formulas::sensor"
+      },
+      "inputs": [
+        {
+          "description": "boresight",
+          "name": "boresight",
+          "unit": "unit vector"
+        },
+        {
+          "description": "target",
+          "name": "target",
+          "unit": "unit vector"
+        },
+        {
+          "description": "half_angle",
+          "name": "half_angle",
+          "unit": "rad"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "inside",
+          "name": "inside",
+          "unit": "bool"
+        }
+      ],
+      "regression": "cone_boundary_and_invalid_vectors",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "sensor.fov.conic",
+        "inputsSha256": "1853d44302776a66974cd34c4712e78dad11f63cb59a4c1f0b5ec4e9804de66b",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Normalization, atan2 branch, angular rounding, aperture comparison and pointing.",
+        "scope": "The squared transverse and axial components sum to the product of squared direction lengths.",
+        "statement": "theorem cone_components (x y z u v w : ℝ) :\n    (y*w-z*v)^2+(z*u-x*w)^2+(x*v-y*u)^2+(x*u+y*v+z*w)^2 =\n      (x^2+y^2+z^2)*(u^2+v^2+w^2)",
+        "theorem": "Stkcraft.cone_components"
+      },
+      "testReferences": [
+        {
+          "id": "sensor.fov.conic.unit",
+          "kind": "unit",
+          "tolerance": "Exact boundary classification and refusal of invalid directions"
+        }
+      ]
+    }
+  },
+  {
+    "id": "sensor.fov.rectangular",
+    "name": "Rectangular field of view in the local pointing basis",
+    "domain": "sensor",
+    "status": "public",
+    "source": "STK Help, Sensor Definition, Rectangular. Independent projection onto the two aperture planes.",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite nonzero ray in orthonormal width, height and boresight axes. Both edges included.",
+        "Half-angles in [0,pi]. Values at or above pi/2 use projected-angle limits, outside the finite rectangular projection."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "rectangular_fov",
+        "module": "formulas::sensor"
+      },
+      "inputs": [
+        {
+          "description": "width",
+          "name": "width",
+          "unit": "km"
+        },
+        {
+          "description": "height",
+          "name": "height",
+          "unit": "km"
+        },
+        {
+          "description": "forward",
+          "name": "forward",
+          "unit": "km"
+        },
+        {
+          "description": "half_width",
+          "name": "half_width",
+          "unit": "rad"
+        },
+        {
+          "description": "half_height",
+          "name": "half_height",
+          "unit": "rad"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "inside",
+          "name": "inside",
+          "unit": "bool"
+        }
+      ],
+      "regression": "rectangle_inclusive_corners_and_invalid_projections",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "sensor.fov.rectangular",
+        "inputsSha256": "c8ee0943c372046a575b56d07094a6f807c01a23b95733855852e268a24067a8",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Conversion from atan2 to a slope, rear hemisphere and wide-angle conventions.",
+        "scope": "A projected absolute slope bound at positive depth is equivalent to its two side planes.",
+        "statement": "theorem side_planes (x f k : ℝ) (hf : 0<f) :\n    |x|/f ≤ k ↔ - (k*f) ≤ x ∧ x ≤ k*f",
+        "theorem": "Stkcraft.side_planes"
+      },
+      "testReferences": [
+        {
+          "id": "sensor.fov.rectangular.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact inclusion and exclusion at the tested corners and projections"
+        }
+      ]
+    }
+  },
+  {
+    "id": "sensor.pointing.nadir",
+    "name": "Geocentric nadir with transverse velocity constraint",
+    "domain": "sensor",
+    "status": "public",
+    "source": "STK Help, Vehicle Attitude Profiles, Nadir alignment with ECI or ECF velocity. Independent orthonormal basis construction.",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Geocentric position and its time derivative in one frame at the same instant. Finite normal magnitudes.",
+        "Sine of the angle between radius and velocity exceeds 64 binary64 machine epsilons."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "nadir_axes",
+        "module": "formulas::sensor"
+      },
+      "inputs": [
+        {
+          "description": "position",
+          "name": "position",
+          "unit": "km"
+        },
+        {
+          "description": "velocity",
+          "name": "velocity",
+          "unit": "km/s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "height",
+          "name": "height",
+          "unit": "unit vector"
+        },
+        {
+          "description": "width",
+          "name": "width",
+          "unit": "unit vector"
+        },
+        {
+          "description": "boresight",
+          "name": "boresight",
+          "unit": "unit vector"
+        }
+      ],
+      "regression": "nadir_right_handed_projection_and_degeneracy",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "sensor.pointing.nadir",
+        "inputsSha256": "e26e0e2145310951cc4ef95bd2c7fa10705b31a8452fcf321217c8f864fab802",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Degenerate cases, normalization, handedness and frame and pointing composition.",
+        "scope": "The position-velocity cross product is perpendicular to the orbital plane.",
+        "statement": "theorem nadir_normal (x y z u v w : ℝ) :\n    x*(y*w-z*v)+y*(z*u-x*w)+z*(x*v-y*u)=0 ∧\n    u*(y*w-z*v)+v*(z*u-x*w)+w*(x*v-y*u)=0",
+        "theorem": "Stkcraft.nadir_normal"
+      },
+      "testReferences": [
+        {
+          "id": "sensor.pointing.nadir.axes",
+          "kind": "unit",
+          "tolerance": "Pairwise absolute axis dot products < 1e-14"
+        }
+      ]
+    }
+  },
+  {
+    "id": "stats.covariance.psd",
+    "name": "Exact positive semidefiniteness of a state covariance",
+    "domain": "stats",
+    "status": "public",
+    "source": "Boyd and Vandenberghe, Convex Optimization (2004), Appendix A.5.5, Schur complement",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Symmetric 6x6 covariance with 21 finite binary64 values in lower-triangle row order.",
+        "Checks the represented numbers exactly. No tolerance, diagonal adjustment or statistical calibration."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "covariance_psd",
+        "module": "formulas::stats"
+      },
+      "inputs": [
+        {
+          "description": "lowerTriangle",
+          "name": "lowerTriangle",
+          "unit": "products of row and column units"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "positiveSemidefinite",
+          "name": "positiveSemidefinite",
+          "unit": "boolean"
+        }
+      ],
+      "regression": "covariance_matches_principal_minors",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "stats.covariance.psd",
+        "inputsSha256": "b994777cfa1380a53359023b48694385180e3211e18986085798e8bcbadcba7c",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "IEEE binary64 decoding, array and integer implementation, recursive composition and the statistical validity of the reported uncertainty.",
+        "scope": "Exact equivalence of a positively scaled real block quadratic form with the positive or zero pivot tests, including singular blocks.",
+        "statement": "theorem covariance_pivot {V : Type} [Zero V] (p scale : ℝ) (hs : 0 < scale)\n    (b q : V → ℝ) (hb : b 0 = 0) (hq : q 0 = 0) :\n    (∀ (x : ℝ) (y : V), 0 ≤ scale * (p*x^2 + 2*b y*x + q y)) ↔\n      (p = 0 ∧ (∀ y, b y = 0) ∧ ∀ y, 0 ≤ q y) ∨\n      (0 < p ∧ ∀ y, 0 ≤ p*q y - (b y)^2)",
+        "theorem": "Stkcraft.covariance_pivot"
+      },
+      "testReferences": [
+        {
+          "id": "stats.covariance.psd.property",
+          "kind": "property",
+          "tolerance": "Exact agreement with all principal minors on bounded integer fixtures, no tolerance or regularization"
+        }
+      ]
+    }
   },
   {
     "id": "stats.mean.sample",
     "name": "Sample arithmetic mean",
     "domain": "stats",
     "status": "public",
-    "source": "Standard definition of the arithmetic mean; validation by hand-computed unit vectors"
+    "source": "Standard definition of the arithmetic mean; validation by hand-computed unit vectors",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "sample_mean",
+        "module": "formulas::stats"
+      },
+      "inputs": [
+        {
+          "description": "samples",
+          "name": "samples",
+          "unit": "any"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "mean",
+          "name": "mean",
+          "unit": "any"
+        }
+      ],
+      "regression": "mean_of_hand_computed_sample",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "stats.mean.sample",
+        "inputsSha256": "707b77457741e61698a62a69d54abe4292731e150174aa16834ea3f6244e17d0",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Floating-point summation, overflow and the behavior on invalid samples.",
+        "scope": "For a nonempty list the real arithmetic mean uniquely solves the zero residual sum equation.",
+        "statement": "theorem mean_unique (xs : List ℝ) (h : 0 < xs.length) (m : ℝ) :\n    xs.sum - (xs.length : ℝ)*m=0 ↔ m=xs.sum/(xs.length : ℝ)",
+        "theorem": "Stkcraft.mean_unique"
+      },
+      "testReferences": [
+        {
+          "id": "stats.mean.sample.unit",
+          "kind": "unit",
+          "tolerance": "Exact equality for the hand-computed samples"
+        }
+      ]
+    }
+  },
+  {
+    "id": "time.julian.calendar",
+    "name": "Julian date to proleptic Gregorian calendar",
+    "domain": "time",
+    "status": "public",
+    "source": "Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "JD from -4000000 to 10000000. Equal days, astronomical years, no Julian calendar cutover."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "calendar_from_julian_date",
+        "module": "formulas::time"
+      },
+      "inputs": [
+        {
+          "description": "jd",
+          "name": "jd",
+          "unit": "day"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "year",
+          "name": "year",
+          "unit": "year"
+        },
+        {
+          "description": "month",
+          "name": "month",
+          "unit": "month"
+        },
+        {
+          "description": "day",
+          "name": "day",
+          "unit": "day"
+        }
+      ],
+      "regression": "proleptic_calendar_rejects_impossible_dates_and_round_trips",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "time.julian.calendar",
+        "inputsSha256": "fee92723598f1a179d1278ca74b8fdc7be96c400dc63b558abd4bfef069861df",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Gregorian ordinal mapping in Chrono, represented range and floating-point division of the calendar day.",
+        "scope": "Removing the offset and taking the floor recovers the exact ordinal and fraction, including negative ordinals.",
+        "statement": "theorem jd_ordinal (d : ℤ) (f : ℝ) (h : 0 ≤ f) (h' : f < 1) :\n    let jd := (d:ℝ) + 1721424.5 + f\n    ⌊jd - 1721424.5⌋ = d ∧ jd - ((d:ℝ)+1721424.5) = f",
+        "theorem": "Stkcraft.jd_ordinal"
+      },
+      "testReferences": [
+        {
+          "id": "time.julian.calendar.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact Gregorian dates and quarter days against independent integer Julian day numbers at the tested dates"
+        }
+      ]
+    }
   },
   {
     "id": "time.julian.date",
-    "name": "Julian date and modified Julian date calendar conversion",
+    "name": "Proleptic Gregorian calendar to Julian date",
     "domain": "time",
     "status": "public",
-    "source": "Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2"
+    "source": "Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Valid proleptic Gregorian date, astronomical years -4000 to 10000. Equal length days without leap labels."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "julian_date",
+        "module": "formulas::time"
+      },
+      "inputs": [
+        {
+          "description": "year",
+          "name": "year",
+          "unit": "year"
+        },
+        {
+          "description": "month",
+          "name": "month",
+          "unit": "month"
+        },
+        {
+          "description": "day",
+          "name": "day",
+          "unit": "day"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "jd",
+          "name": "jd",
+          "unit": "day"
+        }
+      ],
+      "regression": "julian_date_known_epochs_and_round_trip",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "time.julian.date",
+        "inputsSha256": "987be35ad4b0082afd6ebc8e0d5a19bf33d158877e03884d7daa5fdb33228021",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Chrono date validation, ordinal conversion, time scale selection and floating-point rounding near midnight.",
+        "scope": "On an equal-length calendar day the Gregorian ordinal plus its fraction maps to a Julian day between consecutive midnight boundaries.",
+        "statement": "theorem jd_midnight (ordinal f : ℝ) (h : 0 ≤ f) (h' : f < 1) :\n    ordinal + 1721424.5 ≤ ordinal + 1721424.5 + f ∧\n    ordinal + 1721424.5 + f < ordinal + 1 + 1721424.5",
+        "theorem": "Stkcraft.jd_midnight"
+      },
+      "testReferences": [
+        {
+          "id": "time.julian.date.property",
+          "kind": "property",
+          "tolerance": "J2000 JD and MJD absolute difference < 1e-9 days"
+        }
+      ]
+    }
+  },
+  {
+    "id": "time.julian.mjd",
+    "name": "Modified Julian date",
+    "domain": "time",
+    "status": "public",
+    "source": "Explanatory Supplement to the Astronomical Almanac (3rd ed., 2013), ch. 2",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "The input and output use the same time scale."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "mjd_from_julian_date",
+        "module": "formulas::time"
+      },
+      "inputs": [
+        {
+          "description": "jd",
+          "name": "jd",
+          "unit": "day"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "mjd",
+          "name": "mjd",
+          "unit": "day"
+        }
+      ],
+      "regression": "scalar_offsets_reject_nonfinite_results",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "time.julian.mjd",
+        "inputsSha256": "031c08085825c8b2e0ed3ce68cfd8888c921fa4d055b217d12bfc93691887fbb",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Gregorian calendar conversion, leap years, time scale choice and floating-point precision.",
+        "scope": "The modified Julian date offset preserves date differences and is reversible.",
+        "statement": "theorem mjd_offset (a b : ℝ) :\n    a-2400000.5+2400000.5=a ∧ (a-2400000.5)-(b-2400000.5)=a-b",
+        "theorem": "Stkcraft.mjd_offset"
+      },
+      "testReferences": [
+        {
+          "id": "time.julian.mjd.unit",
+          "kind": "unit",
+          "tolerance": "Exact zero at JD 2400000.5 and rejection of NaN"
+        }
+      ]
+    }
   },
   {
     "id": "time.leap.taiMinusUtc",
     "name": "Cumulative leap-second offset and UTC/TAI conversion",
     "domain": "time",
     "status": "public",
-    "source": "IERS Bulletin C (latest issue), p. 1; IERS Conventions (2010), ch. 2"
+    "source": "IERS Bulletin C (latest issue), p. 1; IERS Conventions (2010), ch. 2",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "tai_minus_utc",
+        "module": "formulas::time"
+      },
+      "inputs": [
+        {
+          "description": "utc",
+          "name": "utc",
+          "unit": "s"
+        },
+        {
+          "description": "table",
+          "name": "table",
+          "unit": "leap-seconds"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "tai_minus_utc",
+          "name": "tai_minus_utc",
+          "unit": "s"
+        }
+      ],
+      "regression": "leap_table_is_data_driven",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "time.leap.taiMinusUtc",
+        "inputsSha256": "434903cd50c8481deffeb3632640077c6fc853cf84b185db4ef9768219a5d1ed",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Table provenance, boundary parser, actual lookup implementation and post-table policy.",
+        "scope": "In a strictly increasing sequence of effective times each valid interval selects a unique entry.",
+        "statement": "theorem leap_unique (t : ℕ → ℝ) (h : StrictMono t) (x : ℝ) (i j : ℕ)\n    (hi : t i ≤ x ∧ x < t (i+1)) (hj : t j ≤ x ∧ x < t (j+1)) : i=j",
+        "theorem": "Stkcraft.leap_unique"
+      },
+      "testReferences": [
+        {
+          "id": "time.leap.taiMinusUtc.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact offset selection or refusal for absent or unsorted input"
+        }
+      ]
+    }
   },
   {
     "id": "time.scale.tai",
     "name": "TAI time scale and the SI second",
     "domain": "time",
     "status": "public",
-    "source": "IERS Conventions (2010), ch. 2 (time scales)"
+    "source": "IERS Conventions (2010), ch. 2 (time scales)",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "tai_from_utc",
+        "module": "formulas::time"
+      },
+      "inputs": [
+        {
+          "description": "utc",
+          "name": "utc",
+          "unit": "s"
+        },
+        {
+          "description": "taiMinusUtc",
+          "name": "taiMinusUtc",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "tai",
+          "name": "tai",
+          "unit": "s"
+        }
+      ],
+      "regression": "leap_table_is_data_driven",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "time.scale.tai",
+        "inputsSha256": "1064dd07290c5c72a72e381d9c7a809530a42b7e1f60b224fac5f1ab0d908e27",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Leap labels, the selected table, time span limits and exact integer representation.",
+        "scope": "UTC and TAI arithmetic are inverse given a fixed external offset.",
+        "statement": "theorem tai_inverse (u d : ℝ) : (u+d)-d = u ∧ (u-d)+d=u",
+        "theorem": "Stkcraft.tai_inverse"
+      },
+      "testReferences": [
+        {
+          "id": "time.scale.tai.property",
+          "kind": "property",
+          "tolerance": "Exact forward and inverse values for integral seconds with a supplied offset"
+        }
+      ]
+    }
+  },
+  {
+    "id": "time.scale.taiFromTt",
+    "name": "TAI from terrestrial time",
+    "domain": "time",
+    "status": "public",
+    "source": "IAU 1991 Resolution A4, Recommendation IV. IERS Conventions (2010), ch. 2",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Both coordinates have the same reference origin."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "tai_from_tt",
+        "module": "formulas::time"
+      },
+      "inputs": [
+        {
+          "description": "tt",
+          "name": "tt",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "tai",
+          "name": "tai",
+          "unit": "s"
+        }
+      ],
+      "regression": "scalar_offsets_reject_nonfinite_results",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "time.scale.taiFromTt",
+        "inputsSha256": "8404800c5d7c6030fd03d7bfd1a6315f3e0fc41df7cedfed9a8bcfaf810514d1",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Floating-point subtraction and timestamp range.",
+        "scope": "Inverse TT offset recovers the unique TAI coordinate on the same scale origin.",
+        "statement": "theorem inverse_tt (t a : ℝ) : a + 32.184 = t ↔ a = t - 32.184",
+        "theorem": "Stkcraft.inverse_tt"
+      },
+      "testReferences": [
+        {
+          "id": "time.scale.taiFromTt.unit",
+          "kind": "unit",
+          "tolerance": "Exact cancellation of the same binary64 TT offset and rejection of infinite input"
+        }
+      ]
+    }
   },
   {
     "id": "time.scale.tt",
     "name": "Terrestrial Time TT = TAI + 32.184 s",
     "domain": "time",
     "status": "public",
-    "source": "IAU 1991 Resolution A4; IERS Conventions (2010), ch. 2 (cross-check)"
+    "source": "IAU 1991 Resolution A4; IERS Conventions (2010), ch. 2 (cross-check)",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Finite inputs in the stated units. Further domain restrictions require the cited source and the implementation checks."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "tt_from_tai",
+        "module": "formulas::time"
+      },
+      "inputs": [
+        {
+          "description": "tai",
+          "name": "tai",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "tt",
+          "name": "tt",
+          "unit": "s"
+        }
+      ],
+      "regression": "tt_is_fixed_offset_and_reversible",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "time.scale.tt",
+        "inputsSha256": "424deaf72e5ca9f77340c650f244d53ffb51cff7d0e62d375e3761a277def3eb",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Rounding at the Rust boundary, astronomical conventions and timestamp range.",
+        "scope": "The exact TT offset in seconds is reversible and preserves time intervals.",
+        "statement": "theorem tt_offset (a b : ℝ) : (a+32.184)-32.184=a ∧ (a+32.184)-(b+32.184)=a-b",
+        "theorem": "Stkcraft.tt_offset"
+      },
+      "testReferences": [
+        {
+          "id": "time.scale.tt.unit",
+          "kind": "unit",
+          "tolerance": "Exact equality on selected offset pair, reject NaN"
+        }
+      ]
+    }
+  },
+  {
+    "id": "time.scale.utc",
+    "name": "UTC scalar for a supplied TAI minus UTC offset",
+    "domain": "time",
+    "status": "public",
+    "source": "IERS Conventions (2010), ch. 2, time scales",
+    "evidence": {
+      "algorithmStatus": "unproved",
+      "assumptions": [
+        "Caller supplies the correct offset for this segment. A scalar does not distinguish leap labels."
+      ],
+      "implementation": {
+        "crateName": "stkcraft-mathlib",
+        "item": "utc_from_tai",
+        "module": "formulas::time"
+      },
+      "inputs": [
+        {
+          "description": "tai",
+          "name": "tai",
+          "unit": "s"
+        },
+        {
+          "description": "taiMinusUtc",
+          "name": "taiMinusUtc",
+          "unit": "s"
+        }
+      ],
+      "numericalAccuracy": "unverified",
+      "outputs": [
+        {
+          "description": "utc",
+          "name": "utc",
+          "unit": "s"
+        }
+      ],
+      "regression": "scalar_offsets_reject_nonfinite_results",
+      "rustCorrespondence": "unverified",
+      "scopedProof": {
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "formulaId": "time.scale.utc",
+        "inputsSha256": "cf712e6fb1eb0e2f125780a59732fc3907174e6784b0ad03b90cc536000b94fb",
+        "leanVersion": "4.7.0",
+        "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+        "remaining": "Choice of segment, leap labels, inverse ambiguity and binary64 range and rounding.",
+        "scope": "A given offset selects the unique UTC scalar on the corresponding affine time segment.",
+        "statement": "theorem utc_segment (t d u : ℝ) : u+d=t ↔ u=t-d",
+        "theorem": "Stkcraft.utc_segment"
+      },
+      "testReferences": [
+        {
+          "id": "time.scale.utc.boundary",
+          "kind": "boundary",
+          "tolerance": "Exact inverse at supplied 37 s offset and rejection of overflow"
+        }
+      ]
+    }
   }
 ]

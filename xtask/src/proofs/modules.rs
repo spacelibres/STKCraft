@@ -1,0 +1,191 @@
+// One ordered list drives Lean input, output validation and status reporting.
+pub(super) const AUDITS: [(&str, &str); 8] = [
+    ("Stkcraft.module_epoch", EPOCH),
+    ("Stkcraft.module_lsk", LSK),
+    ("Stkcraft.module_dut1", DUT1),
+    ("Stkcraft.module_spk", RECORDS),
+    ("Stkcraft.module_fold", FOLD),
+    ("Stkcraft.module_window", WINDOW),
+    ("Stkcraft.module_drag", DRAG),
+    ("Stkcraft.module_environment", ENVIRONMENT),
+];
+
+// Exact epoch transport only. The astronomical source for the offset and
+// the provider's calendar algorithms need their own evidence.
+pub(super) const EPOCH: &str = r"
+theorem Stkcraft.module_epoch (s n : ℤ)
+    (hs : -9007199254740991 ≤ s ∧ s ≤ 9007199254740991)
+    (hn : 0 ≤ n ∧ n < 1000000000) :
+    let t := s + 32
+    (-9223372036854775808 : ℤ) ≤ t ∧ t ≤ 9223372036854775807 ∧
+    t - 32 = s ∧
+    (t * 1000000000 + n) % 1000000000 = n ∧
+    t * 1000000000 + n - (s * 1000000000 + n) = 32000000000 := by
+  dsimp
+  omega
+";
+
+// Effective dates are distinct UTC midnights. For either sign of a
+// one-second offset step, the corresponding TAI instants remain ordered.
+const LSK: &str = r"
+theorem Stkcraft.module_lsk (a b x y : ℤ) (days : a < b)
+    (jump : y - x = 1 ∨ y - x = -1) :
+    let t0 := a * 86400 + x
+    let t1 := b * 86400 + y
+    t0 < t1 ∧ t1 - t0 = (b - a) * 86400 + (y - x) ∧
+      (b = a + 1 → t1 - t0 = 86401 ∨ t1 - t0 = 86399) := by
+  dsimp
+  omega
+";
+
+// DUT1 = UT1 - UTC, d = TAI - UTC. Compare linear interpolation of
+// UT1 - TAI with the provider's translation to the offset at the query.
+// On an interior interval between consecutive midnights d = d0.
+pub(super) const DUT1: &str = r"
+theorem Stkcraft.module_dut1 (u v d0 d1 d f : ℝ) :
+    let l := u + (d - d0)
+    let r := v + (d - d1)
+    (l + f * (r - l) - d = (1 - f) * (u - d0) + f * (v - d1)) ∧
+    (d = d0 → l + f * (r - l) = u + f * (v - u - (d1 - d0))) := by
+  dsimp
+  constructor
+  · ring
+  · intro h
+    rw [h]
+    ring
+";
+
+// Native SPK selection. Window safety and bracket inclusion at the endpoints.
+// The degree-one tangent has the prescribed value and derivative at its node.
+pub(super) const WINDOW: &str = r"
+theorem Stkcraft.module_window (n w k : ℕ) (hw : 1 ≤ w) (hn : w ≤ n) (hk : k < n)
+    (a b t y v : ℝ) (ha : a ≤ t) (hb : t ≤ b) :
+    let start := min (k - (w - 1) / 2) (n - w)
+    start ≤ k ∧ k < start + w ∧ start + w ≤ n ∧
+    (2 ≤ w → k + 1 < n → k + 1 < start + w) ∧
+    (t - a = b - t → ¬ |t - a| < |b - t|) ∧
+    (y + v * (a - a) = y) ∧
+    HasDerivAt (fun u => y + v * (u - a)) v t := by
+  dsimp
+  refine ⟨by omega, by omega, by omega, ?_, ?_, by ring, ?_⟩
+  · intro _ _
+    omega
+  · rw [abs_of_nonneg (sub_nonneg.mpr ha), abs_of_nonneg (sub_nonneg.mpr hb)]
+    exact fun h => not_lt.mpr h.ge
+  · convert ((((hasDerivAt_id' t).sub_const a).const_mul v).const_add y) using 1
+    ring
+";
+
+// Equatorial WGS84 branch. A meridian foot (x,z) satisfies the ellipse
+// constraint below. The squared distance is a shifted positive quadratic.
+// When the vertex lies inside the equator the two signs of z tie.
+pub(super) const FOLD: &str = r"
+theorem Stkcraft.module_fold (a p e x z : ℝ) (_ha : 0 < a)
+    (he : 0 < e) (he1 : e < 1) (hp : 0 ≤ p)
+    (hs : z^2 = (1-e)*(a^2-x^2)) :
+    ((p-x)^2 + z^2 = e*(x-p/e)^2 + (1-e)*(a^2-p^2/e)) ∧
+    ((p-x)^2 + z^2 = (p-x)^2 + (-z)^2) ∧
+    (p < a*e → x = p/e → z ≠ 0 ∧ (p-x)^2 + z^2 < (p-a)^2) ∧
+    (p > a*e ↔ p-a > -(a*(1-e))) := by
+  have hne := ne_of_gt he
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [hs]
+    field_simp
+    ring
+  · ring
+  · intro hi hv
+    have hxa : x < a := by rw [hv]; exact (div_lt_iff he).mpr hi
+    have hx : 0 ≤ x := by rw [hv]; exact div_nonneg hp he.le
+    have hpos : 0 < z^2 := by
+      rw [hs]
+      exact mul_pos (sub_pos.mpr he1) (by nlinarith)
+    have hpx : p = e*x := by
+      rw [hv]
+      field_simp
+      ring
+    constructor
+    · intro hz
+      rw [hz] at hpos
+      norm_num at hpos
+    · have hdiff : 0 < e * (a-x)^2 := mul_pos he (pow_pos (sub_pos.mpr hxa) 2)
+      rw [hs,hpx]
+      linarith
+  · constructor <;> intro h <;> linarith
+";
+
+// Real-valued UTC year fraction, fixed-stencil domain, and SI unit
+// identities. No claim about model physics or binary floating point.
+pub(super) const ENVIRONMENT: &str = r"
+theorem Stkcraft.module_environment (y day days sec lo hi e v f : ℝ)
+    (hday : 0 ≤ day) (hend : day + 1 ≤ days)
+    (hs : 0 ≤ sec) (hs' : sec < 86400) :
+    (y ≤ y + (day + sec / 86400) / days ∧
+     y + (day + sec / 86400) / days < y + 1) ∧
+    ((lo ≤ e - 1/1000 ∧ e + 1/1000 ≤ hi) ↔
+     (lo + 1/1000 ≤ e ∧ e ≤ hi - 1/1000)) ∧
+    v * 1000000000 / 1000000000 = v ∧
+    f * 100 * 100 = f * 10000 := by
+  have hd : 0 < days := by linarith
+  refine ⟨⟨?_, ?_⟩, ?_, by ring, by ring⟩
+  · exact le_add_of_nonneg_right (by positivity)
+  · have h : (day + sec / 86400) / days < 1 := (div_lt_iff hd).mpr (by linarith)
+    linarith
+  · constructor <;> intro h <;> constructor <;> linarith [h.1,h.2]
+";
+
+// Component-wise SI conversion and work against the atmosphere-relative
+// velocity. No claims about observational inputs, model fidelity or RK error.
+pub(super) const DRAG: &str = r"
+theorem Stkcraft.module_drag (rho cd a m s x y z err tol : ℝ)
+    (hr : 0 ≤ rho) (hc : 0 ≤ cd) (ha : 0 ≤ a) (hm : 0 < m)
+    (hs : 0 ≤ s) (ht : 0 < tol) :
+    (- (1/2:ℝ) * rho * cd * (a / m) * (1000 * s) * (1000 * x)) / 1000 =
+      (-500 * rho * cd * (a / m) * s) * x ∧
+    (let k := -500 * rho * cd * (a / m) * s
+     k*x*x + k*y*y + k*z*z ≤ 0) ∧
+    (err / tol ≤ 1 ↔ err ≤ tol) := by
+  refine ⟨by ring, ?_, ?_⟩
+  · dsimp
+    have h : 0 ≤ 500 * rho * cd * (a / m) * s * (x^2 + y^2 + z^2) := by positivity
+    linarith
+  · rw [div_le_iff ht, one_mul]
+";
+
+// Selected SPK records. Real-arithmetic derivative steps only, without
+// asserting that file layout, window selection or binary64 is certified.
+pub(super) const RECORDS: &str = r"
+theorem Stkcraft.module_spk (f g : ℝ → ℝ) (x p q c a b m r : ℝ)
+    (hf : HasDerivAt f p x) (hg : HasDerivAt g q x)
+    (hab : a < b) (hr : 0 < r) :
+    HasDerivAt (fun t => c + (2 * t * f t - g t))
+      (2 * f x + p * (2 * x) - q) x ∧
+    HasDerivAt (fun t => c + (t * f t - g t))
+      (f x + x * p - q) x ∧
+    HasDerivAt (fun t => f ((t - m) / r)) (p / r) (m + r * x) ∧
+    ((x - b) * f x + (a - x) * g x) / (a - b) =
+      ((b - x) * f x + (x - a) * g x) / (b - a) ∧
+    HasDerivAt (fun t => ((b - t) * f t + (t - a) * g t) / (b - a))
+      (((b - x) * p + (x - a) * q + (g x - f x)) / (b - a)) x := by
+  have hx : HasDerivAt (fun t : ℝ => t) 1 x := hasDerivAt_id' x
+  have hne : b - a ≠ 0 := sub_ne_zero.mpr (ne_of_gt hab)
+  have hr' : r ≠ 0 := ne_of_gt hr
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · convert ((((hx.const_mul 2).mul hf).sub hg).const_add c) using 1
+    ring
+  · convert (((hx.mul hf).sub hg).const_add c) using 1
+    ring
+  · have he : (m + r * x - m) / r = x := by
+      field_simp
+      ring
+    have h : HasDerivAt f p ((m + r * x - m) / r) := by
+      rw [he]
+      exact hf
+    convert h.comp (m + r * x) (((hasDerivAt_id' (m + r * x)).sub_const m).div_const r)
+      using 1
+    ring
+  · apply (div_eq_div_iff (sub_ne_zero.mpr (ne_of_lt hab)) hne).mpr
+    ring
+  · convert ((((hx.const_sub b).mul hf).add ((hx.sub_const a).mul hg)).div_const (b - a))
+      using 1
+    ring
+";

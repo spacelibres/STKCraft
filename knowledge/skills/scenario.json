@@ -9,47 +9,52 @@
     {
       "key": "name",
       "valueType": "string",
-      "required": true,
+      "required": false,
       "description": "Scenario name"
     },
     {
       "key": "centralBody",
       "valueType": "string",
       "required": false,
-      "description": "Central body name"
+      "description": "Central body for the scenario"
     },
     {
       "key": "epoch",
       "valueType": "time",
       "required": false,
-      "description": "Scenario epoch"
+      "description": "Scenario epoch. Use explicit UTC or TAI and preserve nanoseconds"
     },
     {
-      "key": "timeStart",
-      "valueType": "time",
-      "unit": "s",
-      "required": false,
-      "description": "Analysis start time"
-    },
-    {
-      "key": "timeStop",
-      "valueType": "time",
-      "unit": "s",
-      "required": false,
-      "description": "Analysis stop time"
-    },
-    {
-      "key": "step",
+      "key": "startMinutes",
       "valueType": "duration",
-      "unit": "s",
+      "unit": "min",
       "required": false,
-      "description": "Animation and sampling step"
+      "description": "Signed TAI offset from the resulting epoch"
     },
     {
-      "key": "units",
+      "key": "stopMinutes",
+      "valueType": "duration",
+      "unit": "min",
+      "required": false,
+      "description": "Signed TAI offset from the resulting epoch"
+    },
+    {
+      "key": "lengthUnit",
       "valueType": "enum",
       "required": false,
-      "description": "Display unit system"
+      "description": "Display length in km, mi or nmi"
+    },
+    {
+      "key": "timeFormat",
+      "valueType": "enum",
+      "required": false,
+      "description": "Display clock format"
+    },
+    {
+      "key": "rotationModel",
+      "valueType": "enum",
+      "required": false,
+      "description": "Earth-fixed rotation selected by eop.load with pinned daily inputs"
     }
   ],
   "commands": [
@@ -123,43 +128,6 @@
       "requiredParams": []
     },
     {
-      "id": "object.rename",
-      "label": "Rename Object",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name",
-        "newName"
-      ]
-    },
-    {
-      "id": "object.remove",
-      "label": "Remove Object",
-      "readOnly": false,
-      "effect": "destructive",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "object.delete",
-      "label": "Delete Object",
-      "readOnly": false,
-      "effect": "destructive",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "satellite.set",
-      "label": "Set Satellite",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
       "id": "body.set",
       "label": "Set Central Body",
       "readOnly": false,
@@ -178,6 +146,23 @@
       ]
     },
     {
+      "id": "eop.load",
+      "label": "Bind Bulletin A Daily Earth Orientation",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "path",
+        "sha256"
+      ]
+    },
+    {
+      "id": "eop.at",
+      "label": "Sample Earth Orientation",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": []
+    },
+    {
       "id": "eop.set",
       "label": "Set Earth Orientation",
       "readOnly": false,
@@ -185,227 +170,38 @@
       "requiredParams": []
     },
     {
-      "id": "object.state",
-      "label": "Object State",
+      "id": "timeline.set",
+      "label": "Save Timeline View",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "view"
+      ]
+    },
+    {
+      "id": "timeline.list",
+      "label": "List Timeline Views",
       "readOnly": true,
       "effect": "read_only",
+      "requiredParams": []
+    },
+    {
+      "id": "timeline.remove",
+      "label": "Remove Timeline View",
+      "readOnly": false,
+      "effect": "destructive",
       "requiredParams": [
         "name"
       ]
     },
     {
-      "id": "object.info",
-      "label": "Object Info",
+      "id": "timeline.compute",
+      "label": "Recompute Timeline View",
       "readOnly": true,
       "effect": "read_only",
       "requiredParams": [
         "name"
       ]
-    },
-    {
-      "id": "object.visible",
-      "label": "Set Object Visibility",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "sensor.set",
-      "label": "Set Sensor FOV",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "facility.set",
-      "label": "Set Facility",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "target.set",
-      "label": "Set Target",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "object.subpoint",
-      "label": "Object Subpoint",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "kernel.load",
-      "label": "Load SPICE Kernel",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "path"
-      ]
-    },
-    {
-      "id": "kernel.list",
-      "label": "List SPICE Kernels",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": []
-    },
-    {
-      "id": "kernel.constants",
-      "label": "Body Kernel Constants",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": [
-        "body"
-      ]
-    },
-    {
-      "id": "kernel.bind_gm",
-      "label": "Bind Host GM",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "body",
-        "dynamicalConvention",
-        "path",
-        "sha256"
-      ]
-    },
-    {
-      "id": "kernel.state",
-      "label": "SPK State",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": [
-        "target",
-        "et"
-      ]
-    },
-    {
-      "id": "kernel.bodies",
-      "label": "SPK Bodies",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": []
-    },
-    {
-      "id": "kernel.trajectory",
-      "label": "SPK Trajectory",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": [
-        "target"
-      ]
-    },
-    {
-      "id": "kernel.orientation",
-      "label": "Kernel Orientation",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": [
-        "et",
-        "frame"
-      ]
-    },
-    {
-      "id": "standards.mount",
-      "label": "Mount Standards Library",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "path"
-      ]
-    },
-    {
-      "id": "standards.status",
-      "label": "Standards Status",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": []
-    },
-    {
-      "id": "standards.search",
-      "label": "Search Standards",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": [
-        "query"
-      ]
-    },
-    {
-      "id": "standards.get",
-      "label": "Standards Document",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": []
-    },
-    {
-      "id": "ai.status",
-      "label": "AI Status",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": []
-    },
-    {
-      "id": "ai.ask",
-      "label": "Ask AI",
-      "readOnly": false,
-      "effect": "external",
-      "requiredParams": [
-        "question"
-      ]
-    },
-    {
-      "id": "knowledge.status",
-      "label": "Knowledge Status",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": []
-    },
-    {
-      "id": "knowledge.list",
-      "label": "Knowledge List",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": []
-    },
-    {
-      "id": "knowledge.search",
-      "label": "Search Knowledge",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": [
-        "query"
-      ]
-    },
-    {
-      "id": "knowledge.skill",
-      "label": "Knowledge Skill",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": [
-        "id"
-      ]
-    },
-    {
-      "id": "knowledge.system",
-      "label": "Knowledge System Page",
-      "readOnly": true,
-      "effect": "read_only",
-      "requiredParams": []
     },
     {
       "id": "units.set",
@@ -433,39 +229,56 @@
       "requiredParams": [
         "minutes"
       ]
-    },
-    {
-      "id": "edit.undo",
-      "label": "Undo",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": []
-    },
-    {
-      "id": "edit.redo",
-      "label": "Redo",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": []
     }
   ],
   "constraints": [
     {
       "kind": "ordered",
       "fields": [
-        "timeStart",
-        "timeStop"
+        "startMinutes",
+        "stopMinutes"
       ],
-      "description": "Start must not be after stop"
+      "description": "Use the same time representation for both ends. A start can also be paired with duration."
+    },
+    {
+      "kind": "source",
+      "fields": [
+        "rotationModel"
+      ],
+      "description": "CIO requires the pinned IERS series and daily EOP. A display frame does not change the orbital source."
     }
   ],
   "formulas": [
+    {
+      "id": "access.interval.accumulate",
+      "role": "timeline totals"
+    },
     {
       "id": "time.scale.tai",
       "role": "time"
     },
     {
       "id": "frames.precession.iau2006",
+      "role": "frames"
+    },
+    {
+      "id": "frames.precession.angles",
+      "role": "P03 with TT seconds"
+    },
+    {
+      "id": "frames.obliquity.iau2006",
+      "role": "mean obliquity with TT centuries"
+    },
+    {
+      "id": "frames.equinoxes.principal",
+      "role": "classical projection without complementary terms"
+    },
+    {
+      "id": "frames.bias.j2000",
+      "role": "ICRF to mean J2000 axes"
+    },
+    {
+      "id": "frames.cio.iers2010",
       "role": "frames"
     }
   ],
@@ -479,5 +292,5 @@
       "path": "docs/target-app-parity.md"
     }
   ],
-  "contentHash": "57676a2f0db2"
+  "contentHash": "55e9ada5a870"
 }

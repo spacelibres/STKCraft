@@ -1,10 +1,19 @@
-> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-21 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft AI 助手（AI Assistant）
 
-AI 助手（C14）是 STKCraft 的可选能力：基于用户资料库、系统知识包与当前场景上下文回答工程问题、解释计算结果、给出可核验的引用，并把建议落成"命令建议"交给用户确认。它默认关闭、默认不外发任何内容，也绝不自动执行命令。数据来源与校验依据见 [standards-library.md](standards-library.md)，系统知识包与对象 skills 见 [knowledge-and-skills.md](knowledge-and-skills.md)，公式出处见 [mathlib.md](mathlib.md)，整体架构见 [architecture.md](architecture.md)，决策与替代方案见 [ADR 0003](adr/0003-standards-library-and-deepseek.md) 与 [ADR 0005](adr/0005-mathlib-and-skills.md)。
+当前版本默认关闭 AI。资料库在本地独立运行。只有用户本次同意后，HTTP 服务才会收到问题。命令形态的回答仅作文本显示。见[资料库](standards-library.md)和[验收记录](superpowers/plans/2026-12-21-mission-foundations.md)。
 
-V0.1.0 只交付 **DeepSeek** 一个 provider；其余 provider 通过同一契约扩展，不改变调用方。本文所有端点、模型名与价格都是 target 或"待核实"，没有一项是 measured。V0.1.0 剩余工时 **1,260–1,950 agent-hours**、全对标剩余 **3,840–5,890**；就绪度目标 ≈30%（30.1），AI 功能维度目标 55%，生态与自动化 55%，知识包与对象 skills 属于 C16，闰秒政策与套件 apps 属于 C18/C19。
+## 已实现的发送范围 · 0.1.116
+
+- 原生面板的启用按钮只启用本地模拟服务。它报告检索命中与文档引用，不生成工程结论。每次提交消耗一次勾选，编辑问题或重新挂载会清除勾选。本地模拟不需要密钥。
+- `ai.ask` 需要启用服务、非空问题（最多 4096 个 UTF-8 字节）和 `consent=true`。HTTP 路径还需要密钥和注册的服务。只同意问题时，已有挂载不会附加资料或场景。HTTP 不跟随重定向。
+- 发送片段时，宿主必须允许 `send_standards_text`。用户须在本次挂载通过 `redistributableSha256` 声明确有再分发权，再在单次提问的 `standardsSha256` 列举 1 至 5 个不同的完整摘要。系统无法替用户判定权利。缺少任何一项、受限、未命中或片段包含整份短文档都会拒绝请求。命令行的 `--send-redistributable SHA256` 同时表示声明和本次选择，可重复，需同时指定 `--standards`、`--enable-http`、`--ask` 和 `--consent`。
+- 发出的用户消息只附带选中片段、摘要、可用版本与物理页，不附加文件路径。结果中的 `standardsSent` 是提交的片段数，`citations` 记录检索来源，无法证明模型引用正确。仅在本机回环服务核对 HTTP 协议，未测线上回答、费用和延迟。
+
+## 后续设计范围
+
+以下描述保留 C14 的目标和历史估计。系统知识、场景上下文与命令建议的完整流程尚未验收。
 
 ## 目标与非目标
 
@@ -247,6 +256,7 @@ provider 契约（由 craft-ai-core 定义）要求实现：发起请求、流�
 
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-12-21 | minor | 说明问题授权、逐摘要片段选择和回环测试范围 |
 | 2026-11-09 | minor | 记录已实现的 AI 服务依赖倒置与嵌入引擎的明确注册规程 |
 | 2026-11-08 | minor | 知识包新增闰秒政策（CGPM-2026 冻结）与 ArtCraft 套件 apps 目录；AI 可解释时间政策与应用能力，跨应用发现只读、启动/调用须用户确认；数字更新为 1,260–1,950 / 3,840–5,890 |
 | 2026-11-08 | minor | 新增系统知识包与对象 skills：AI 先读 system.knowledge、按 skill 回答、公式/skill 引用、schema 双重校验、知识包只读暴露与无 AI 时人类检索 |

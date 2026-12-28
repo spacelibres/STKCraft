@@ -12,28 +12,41 @@
       "key": "name",
       "valueType": "string",
       "required": true,
-      "description": "Facility name"
+      "description": "Object name"
     },
     {
-      "key": "latitude",
+      "key": "body",
+      "valueType": "string",
+      "required": true,
+      "description": "Owner of the reference ellipsoid"
+    },
+    {
+      "key": "lat",
       "valueType": "angle",
       "unit": "deg",
       "required": true,
-      "description": "WGS84 geodetic latitude"
+      "description": "Geodetic latitude on the owner ellipsoid"
     },
     {
-      "key": "longitude",
+      "key": "lon",
       "valueType": "angle",
       "unit": "deg",
       "required": true,
-      "description": "WGS84 geodetic longitude"
+      "description": "Longitude on the owner ellipsoid"
     },
     {
       "key": "height",
       "valueType": "length",
       "unit": "km",
+      "required": true,
+      "description": "Ellipsoidal height, including on WGS84 for Earth"
+    },
+    {
+      "key": "elevationMaskDeg",
+      "valueType": "angle",
+      "unit": "deg",
       "required": false,
-      "description": "Height above the ellipsoid"
+      "description": "Site elevation limit applied at either access endpoint"
     }
   ],
   "commands": [
@@ -79,6 +92,79 @@
       ]
     },
     {
+      "id": "propagate.track",
+      "label": "Propagate Track",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.state",
+      "label": "Object State",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.info",
+      "label": "Object Info",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.visible",
+      "label": "Set Object Visibility",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "facility.set",
+      "label": "Set Facility",
+      "readOnly": false,
+      "effect": "mutating",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "object.subpoint",
+      "label": "Object Subpoint",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "name"
+      ]
+    },
+    {
+      "id": "access.compute",
+      "label": "Compute Access",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "from",
+        "to"
+      ]
+    },
+    {
+      "id": "report.preview",
+      "label": "Preview Report",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "kind"
+      ]
+    },
+    {
       "id": "report.generate",
       "label": "Generate Report",
       "readOnly": false,
@@ -103,25 +189,56 @@
     {
       "kind": "range",
       "fields": [
-        "latitude"
+        "lat"
       ],
-      "description": "Latitude in [-90, 90] deg"
+      "description": "Finite, −90 to 90 deg inclusive"
     },
     {
       "kind": "range",
       "fields": [
-        "longitude"
+        "lon"
       ],
-      "description": "Longitude in [-180, 180] deg"
+      "description": "Finite, −180 to 180 deg inclusive"
+    },
+    {
+      "kind": "range",
+      "fields": [
+        "height"
+      ],
+      "description": "Finite, −1 to 100000 km inclusive"
     }
   ],
   "formulas": [
     {
       "id": "frames.geodetic.wgs84",
-      "role": "frames"
+      "role": "Earth site to ITRF for state queries"
+    },
+    {
+      "id": "frames.geodetic.spheroid",
+      "role": "Site or mount in owner-fixed axes using the supplied radii"
+    },
+    {
+      "id": "frames.geodetic.inverse",
+      "role": "Earth site kinematics and LLA only"
+    },
+    {
+      "id": "frames.geodetic.motion",
+      "role": "Earth site kinematics and LLA only"
     },
     {
       "id": "access.visibility.lineOfSight",
+      "role": "access"
+    },
+    {
+      "id": "access.range.rate",
+      "role": "access"
+    },
+    {
+      "id": "access.aer.localHorizontal",
+      "role": "access"
+    },
+    {
+      "id": "access.aer.localRates",
       "role": "access"
     }
   ],
@@ -131,5 +248,5 @@
       "path": "docs/architecture.md"
     }
   ],
-  "contentHash": "321a73c7e15d"
+  "contentHash": "52fc461de454"
 }

@@ -10,6 +10,13 @@ use crate::registry::{Domain, FormulaSpec, ProofStatus, Registry, Status, valida
 pub const CATALOG_START: &str = "<!-- generated:mathlib-catalog:start -->";
 pub const CATALOG_END: &str = "<!-- generated:mathlib-catalog:end -->";
 pub const DOCS_PATH: &str = "docs/mathlib.md";
+pub const CATALOG_DOCUMENTS: [(&str, CatalogLanguage); 2] = [(DOCS_PATH, CatalogLanguage::Chinese), ("docs/en/mathlib.md", CatalogLanguage::English)];
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum CatalogLanguage {
+    Chinese,
+    English,
+}
 
 /// One gate failure. The id is optional because a registry-wide failure has no single formula.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,17 +116,23 @@ pub fn check_catalog() -> Result<GateReport, String> {
     Ok(check_registry(&registry))
 }
 
-fn domain_heading(domain: Domain) -> &'static str {
-    match domain {
-        Domain::Num => "数值方法",
-        Domain::Time => "时间",
-        Domain::Frames => "坐标与参考系",
-        Domain::Orbit => "轨道力学",
-        Domain::Access => "访问几何",
-        Domain::Sensor => "传感器几何",
-        Domain::Coverage => "覆盖 FOM",
-        Domain::Stats => "统计与误差传播",
-    }
+fn domain_heading(domain: Domain, language: CatalogLanguage) -> &'static str {
+    let (zh, en) = match domain {
+        Domain::Num => ("数值方法", "Numerical methods"),
+        Domain::Time => ("时间", "Time"),
+        Domain::Frames => ("坐标与参考系", "Coordinates and reference frames"),
+        Domain::Orbit => ("轨道力学", "Orbital mechanics"),
+        Domain::Access => ("访问几何", "Access geometry"),
+        Domain::Sensor => ("传感器几何", "Sensor geometry"),
+        Domain::Coverage => ("覆盖 FOM", "Coverage FOM"),
+        Domain::Stats => ("统计与误差传播", "Statistics and error propagation"),
+    };
+    let heading = if language == CatalogLanguage::English { en } else { zh };
+    stkcraft_trace::function_result(
+        "mathlib::gate::domain_heading",
+        || stkcraft_trace::json!({"input":{"domain":domain,"english":language==CatalogLanguage::English},"output":{"heading":heading}}),
+    );
+    heading
 }
 
 fn status_text(status: Status) -> &'static str {
@@ -131,14 +144,19 @@ fn status_text(status: Status) -> &'static str {
 }
 
 fn proof_text(spec: &FormulaSpec) -> String {
-    match &spec.lean {
-        Some(lean) => format!("lean:{}", lean.theorem),
+    let text = match &spec.lean {
+        Some(lean) => format!("scoped: {} / algorithm: unproved", lean.theorem),
         None => match spec.proof_status {
             ProofStatus::Proved => "proved".to_string(),
             ProofStatus::Unproved => "unproved".to_string(),
             ProofStatus::NotFormalizable => "not-formalizable".to_string(),
         },
-    }
+    };
+    stkcraft_trace::function_result(
+        "mathlib::gate::proof_text",
+        || stkcraft_trace::json!({"input":{"reference":spec.lean.is_some()},"output":{"bytes":text.len()}}),
+    );
+    text
 }
 
 fn markdown_cell(value: &str) -> String {
@@ -163,6 +181,16 @@ fn source_text(spec: &FormulaSpec) -> String {
 
 /// Render the deterministic generated block. No timestamp, environment or locale data is included.
 pub fn generated_catalog_block(registry: &Registry) -> String {
+    let out = catalog_block(registry, CatalogLanguage::Chinese);
+    stkcraft_trace::function_result(
+        "mathlib::gate::generated_catalog_block",
+        || stkcraft_trace::json!({"input":{"entries":registry.len()},"output":{"bytes":out.len()}}),
+    );
+    out
+}
+
+/// Translate only the headings. Data and proof references share one rendering path.
+pub fn catalog_block(registry: &Registry, language: CatalogLanguage) -> String {
     let mut out = String::new();
     out.push_str(CATALOG_START);
     out.push('\n');
@@ -173,10 +201,13 @@ pub fn generated_catalog_block(registry: &Registry) -> String {
         }
         out.push('\n');
         out.push_str("### ");
-        out.push_str(domain_heading(domain));
+        out.push_str(domain_heading(domain, language));
         out.push('\n');
         out.push('\n');
-        out.push_str("| id | 名称 | 出处 | used_by | 状态 | 证明 |\n");
+        out.push_str(match language {
+            CatalogLanguage::Chinese => "| id | 名称 | 出处 | used_by | 状态 | 证明 |\n",
+            CatalogLanguage::English => "| id | name | source | used_by | status | proof |\n",
+        });
         out.push_str("|---|---|---|---|---|---|\n");
         for spec in specs {
             let used = spec.used_by.join(", ");
@@ -197,6 +228,10 @@ pub fn generated_catalog_block(registry: &Registry) -> String {
     }
     out.push('\n');
     out.push_str(CATALOG_END);
+    stkcraft_trace::function_result(
+        "mathlib::gate::catalog_block",
+        || stkcraft_trace::json!({"input":{"entries":registry.len(),"english":language==CatalogLanguage::English},"output":{"bytes":out.len()}}),
+    );
     out
 }
 
@@ -240,18 +275,34 @@ pub fn replace_generated_block(document: &str, block: &str) -> Result<String, St
 
 /// Check that the catalog block in a document matches the registry exactly.
 pub fn check_docs(registry: &Registry, document: &str) -> Result<(), String> {
-    let existing = extract_catalog_block(document)?;
-    let expected = generated_catalog_block(registry);
-    // Git may check Markdown out with CRLF on Windows. Compare catalog content,
-    // preserving drift detection without mistaking platform newlines for changes.
-    if existing.replace("\r\n", "\n") == expected {
-        return Ok(());
-    }
-    let actual_lines = existing.lines().count();
-    let expected_lines = expected.lines().count();
-    Err(format!(
-        "docs catalog block is out of date; run cargo xtask mathlib --write-docs (actual {actual_lines} lines, expected {expected_lines} lines)"
-    ))
+    let result = check_catalog_document(registry, document, CatalogLanguage::Chinese);
+    stkcraft_trace::function_result(
+        "mathlib::gate::check_docs",
+        || stkcraft_trace::json!({"input":{"bytes":document.len(),"entries":registry.len()},"output":{"matches":result.is_ok()},"error":result.is_err()}),
+    );
+    result
+}
+
+pub fn check_catalog_document(registry: &Registry, document: &str, language: CatalogLanguage) -> Result<(), String> {
+    let result = (|| {
+        let existing = extract_catalog_block(document)?;
+        let expected = catalog_block(registry, language);
+        // Git may check Markdown out with CRLF on Windows. Compare catalog content,
+        // preserving drift detection without mistaking platform newlines for changes.
+        if existing.replace("\r\n", "\n") == expected {
+            return Ok(());
+        }
+        let actual_lines = existing.lines().count();
+        let expected_lines = expected.lines().count();
+        Err(format!(
+            "docs catalog block is out of date; run cargo xtask mathlib --write-docs (actual {actual_lines} lines, expected {expected_lines} lines)"
+        ))
+    })();
+    stkcraft_trace::function_result("mathlib::gate::check_catalog_document", || {
+        stkcraft_trace::json!({"input":{"bytes":document.len(),"entries":registry.len(),"english":language==CatalogLanguage::English},
+            "output":{"matches":result.is_ok()},"error":result.is_err()})
+    });
+    result
 }
 
 #[cfg(test)]
@@ -267,8 +318,8 @@ mod tests {
         let registry = valid_registry();
         let report = check_registry(&registry);
         assert!(report.is_ok(), "{:?}", report.issues);
-        assert_eq!(report.total, 20);
-        assert_eq!(report.public, 20);
+        assert_eq!(report.total, crate::formulas::catalog_len());
+        assert_eq!(report.public, crate::formulas::catalog_len());
         assert_eq!(report.planned, 0);
         let first = generated_catalog_block(&registry);
         assert_eq!(first, generated_catalog_block(&registry));
@@ -276,6 +327,21 @@ mod tests {
         assert!(first.contains(CATALOG_END));
         for id in registry.ids() {
             assert!(first.contains(id), "generated block missing {id}");
+        }
+    }
+
+    #[test]
+    fn both_catalogs_reject_missing_changed_or_cross_language_records() {
+        let registry = valid_registry();
+        for (_, language) in CATALOG_DOCUMENTS {
+            let text = catalog_block(&registry, language);
+            let check = |s: &str| check_catalog_document(&registry, s, language);
+            assert!(check(&text.replace('\n', "\r\n")).is_ok());
+            assert!(check(&text.replace("stats.covariance.psd", "unknown")).is_err());
+            assert!(check(&text.replace("Stkcraft.covariance_pivot", "Stkcraft.other")).is_err());
+            assert!(check(&text.replace(CATALOG_END, "")).is_err());
+            let other = if language == CatalogLanguage::English { CatalogLanguage::Chinese } else { CatalogLanguage::English };
+            assert!(check(&catalog_block(&registry, other)).is_err());
         }
     }
 

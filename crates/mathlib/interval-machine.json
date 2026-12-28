@@ -1,0 +1,36 @@
+{
+  "algorithmStatus": "unproved",
+  "axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "binding": "checkedSourceSyntax",
+  "checkerSha256": "48b1acc420aed28e26ce0e309914f75e4e9d6cf1e758413f95a6baaa52a2c9e2",
+  "checkerSource": "xtask/src/proofs/interval.rs",
+  "definitions": "namespace Stkcraft\n\ndef intervalAbsDiff (stop start : ℤ) : ℤ :=\n  let m : ℤ := 2^128\n  if start < stop then (stop % m - start % m) % m\n  else (start % m - stop % m) % m\n\ndef intervalCheckedAdd (total width : ℤ) : Option ℤ :=\n  let low := (total + width) % (2^128)\n  if low < total then none else some low\n\ndef intervalMachine (total start stop : ℤ) : Option (ℤ × ℤ) :=\n  let width := intervalAbsDiff stop start\n  if start < stop then (intervalCheckedAdd total width).map (fun sum => (width, sum))\n  else none",
+  "endpointType": "i128",
+  "formulaId": "access.interval.accumulate",
+  "formulaInputsSha256": "73e12af1944a365c57308b801a09e7a7e1ca8cf53520c241d0aabb77255e4195",
+  "leanVersion": "4.7.0",
+  "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+  "modelStatus": "proved",
+  "proofSha256": "e883e36a9d000d46888e45d863487d0125ac45ba2cdcd762462d76e6046716c2",
+  "remaining": [
+    "rustPrimitiveSemantics",
+    "diagnosticEffects",
+    "compilerCorrespondence",
+    "endpointQuantization",
+    "disjointness",
+    "eventCompleteness"
+  ],
+  "rustCorrespondence": "unverified",
+  "rustSource": "crates/mathlib/src/formulas/access.rs",
+  "rustSourceSha256": "692624614e287ccb7eb2d1e213c76b4915b4fffe05ed76c0146b48bd802e2d03",
+  "scope": "singleIntervalArithmetic",
+  "statement": "theorem interval_u128 (total start stop : ℤ)\n    (ht : 0 ≤ total ∧ total < 2^128)\n    (ha : -(2^127) ≤ start ∧ start < 2^127)\n    (hb : -(2^127) ≤ stop ∧ stop < 2^127) :\n    intervalAbsDiff stop start = |stop - start| ∧\n    (0 ≤ intervalAbsDiff stop start ∧ intervalAbsDiff stop start < 2^128) ∧\n    (intervalMachine total start stop =\n      if start < stop ∧ total + (stop - start) < 2^128\n      then some (stop - start, total + (stop - start)) else none) ∧\n    (intervalMachine total start stop = none ↔\n      stop ≤ start ∨ 2^128 ≤ total + (stop - start)) ∧\n    (start < stop → total + (stop - start) = 2^128 - 1 →\n      intervalMachine total start stop = some (stop - start, 2^128 - 1))",
+  "theorem": "Stkcraft.interval_u128",
+  "timeScale": "TAI",
+  "totalType": "u128",
+  "unit": "ns"
+}

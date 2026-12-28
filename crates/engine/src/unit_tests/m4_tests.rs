@@ -46,6 +46,59 @@ fn facility_and_target_setters_and_info() {
 }
 
 #[test]
+fn mission_foundation_sensor_edits_and_reload_are_transactional() {
+    let mut engine = sample();
+    let site = json!({"body":"earth","name":"P","lat":0.0,"lon":0.0,"height":0.0});
+    let target = json!({"body":"earth","name":"T","lat":1.0,"lon":2.0,"height":0.0});
+    engine.execute("object.create.facility", &site).unwrap();
+    let target_id = engine.execute("object.create.target", &target).unwrap()["objectId"].as_u64().unwrap();
+    engine
+        .execute(
+            "object.create.sensor",
+            &json!({"name":"S","parent":"P","fovType":"cone","halfAngleDeg":12.0,
+        "boresight":"tracking","target":"T"}),
+        )
+        .unwrap();
+    let bytes = |engine: &Engine| engine.scenario.as_ref().unwrap().to_json_bytes().unwrap();
+    let original = bytes(&engine);
+    let history = engine.undo_len();
+    let invalid = json!({"name":"S","boresight":"tracking","target":"P","fovType":"cone","halfAngleDeg":4.0});
+    assert!(engine.execute("sensor.set", &invalid).is_err());
+    assert_eq!(bytes(&engine), original);
+    assert_eq!(engine.undo_len(), history);
+    for (name, new) in [("T", "T2"), ("P", "P2")] {
+        engine.execute("object.rename", &json!({"name":name,"newName":new})).unwrap();
+    }
+    let renamed = bytes(&engine);
+    assert_eq!(object(&mut engine, "S")["parent"], "P2");
+    assert_eq!(object(&mut engine, "S")["boresight"]["target"], "T2");
+    assert_eq!(object(&mut engine, "S")["boresight"]["targetId"], target_id);
+    engine.execute("object.remove", &json!({"name":"T2"})).unwrap();
+    assert!(engine.execute("object.info", &json!({"name":"S"})).is_err());
+    engine.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(bytes(&engine), renamed);
+    engine.execute("edit.redo", &json!({})).unwrap();
+    let replacement = engine.execute("object.create.target", &json!({"body":"earth","name":"T2","lat":3.0,"lon":4.0,"height":0.0})).unwrap();
+    assert!(replacement["objectId"].as_u64().unwrap() > target_id);
+    assert!(engine.execute("object.info", &json!({"name":"S"})).is_err());
+    let dir = temp_dir();
+    let path = dir.join("links.stkcraft");
+    std::fs::write(&path, &renamed).unwrap();
+    engine.execute("scenario.load", &json!({"path":path})).unwrap();
+    assert_eq!(bytes(&engine), renamed);
+    let mut broken: Value = serde_json::from_slice(&renamed).unwrap();
+    let sensor = broken["objects"].as_array_mut().unwrap().iter_mut().find(|o| o["name"] == "S").unwrap();
+    assert_eq!(sensor["parentId"], object(&mut engine, "P2")["objectId"]);
+    sensor["boresight"]["targetId"] = sensor["parentId"].clone();
+    let corrupt = serde_json::to_vec(&broken).unwrap();
+    std::fs::write(&path, &corrupt).unwrap();
+    assert!(engine.execute("scenario.load", &json!({"path":path})).is_err());
+    assert_eq!(bytes(&engine), renamed);
+    assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn sensor_set_fov_and_boresight() {
     let mut engine = sample();
     engine.execute("object.create.facility", &json!({"body": "earth", "name": "FAC", "lat": 10.0, "lon": 20.0, "height": 0.5})).unwrap();
@@ -123,4 +176,61 @@ fn v4_legacy_sensor_is_rejected() {
     assert!(loaded.execute("scenario.load", &json!({"path": v4_path.display().to_string()})).is_err());
     assert_eq!(std::fs::read(&v4_path).unwrap(), before);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nadir_rejects_ambiguous_laws_and_corrupt_reload_without_mutating_history() {
+    // Historical CelesTrak GP in Scenario::sample. Only the editing and
+    // source contracts are under test here.
+    let mut e = sample();
+    let host = e.require_scenario().unwrap().satellites.first().unwrap().name.clone();
+    e.execute("object.create.sensor", &json!({"name":"View","parent":host,"fovType":"cone","halfAngleDeg":10.,"boresight":"nadirEci"})).unwrap();
+    for (mode, frame) in [("nadirEci", "icrf"), ("nadirEcf", "ecef")] {
+        e.execute("sensor.set", &json!({"name":"View","boresight":mode})).unwrap();
+        let before = object(&mut e, "View");
+        assert_eq!(before["boresight"], json!({"mode":mode,"velocityFrame":frame,"velocityTimeScale":"TAI"}));
+        assert!(before.get("azDeg").is_none() && before.get("elDeg").is_none());
+        let history = e.undo_len();
+        let revision = e.scene_revision();
+        let scene = e.require_scenario().unwrap();
+        let bytes = scene.to_json_bytes().unwrap();
+        let loaded = Scenario::from_json_bytes(&bytes).unwrap();
+        assert_eq!(loaded.to_json_bytes().unwrap(), bytes);
+        let scene_law = &loaded.sensors.iter().find(|s| s.name == "View").unwrap().boresight;
+        assert_eq!(scene_law.mode(), mode);
+        assert_eq!(scene_law.axes_model(), stkcraft_frames::NADIR_AXES_MODEL);
+        assert!(loaded.nadir_sensor_axes("View", 0., &|_, _, _| Err(ScenarioError::InvalidValue("no state".into()))).is_err());
+        assert!(loaded.nadir_sensor_axes(&host, 0., &|_, _, _| panic!("wrong kind must fail before resolution")).is_err());
+        for key in ["targetId", "azDeg", "elDeg"] {
+            let mut bad: Value = serde_json::from_slice(&bytes).unwrap();
+            let sensor = bad["objects"].as_array_mut().unwrap().iter_mut().find(|o| o["name"] == "View").unwrap();
+            sensor["boresight"][key] = json!(1);
+            assert!(Scenario::from_json_bytes(&serde_json::to_vec(&bad).unwrap()).is_err());
+        }
+        for key in ["target", "azDeg", "elDeg", "az", "el"] {
+            let mut bad = json!({"name":"View","boresight":mode});
+            bad[key] = if key == "target" { json!(host) } else { json!(0.) };
+            assert!(e.execute("sensor.set", &bad).is_err());
+            // A FOV-only edit retains the current law. Extra fields must not
+            // silently disappear when that law has no angles or target.
+            let mut fov_only = json!({"name":"View","fovType":"cone","halfAngleDeg":9.});
+            fov_only[key] = bad[key].clone();
+            assert!(e.execute("sensor.set", &fov_only).is_err());
+        }
+        assert_eq!(e.undo_len(), history);
+        assert_eq!(e.scene_revision(), revision);
+        assert_eq!(object(&mut e, "View"), before);
+    }
+    e.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(object(&mut e, "View")["boresight"]["mode"], "nadirEci");
+    e.execute("edit.redo", &json!({})).unwrap();
+    let edited = e.execute("sensor.set", &json!({"name":"View","fovType":"cone","halfAngleDeg":9.})).unwrap();
+    assert_eq!(edited["halfAngleDeg"], 9.);
+    assert_eq!(object(&mut e, "View")["boresight"]["mode"], "nadirEcf");
+    e.execute("object.create.facility", &json!({"body":"earth","name":"YARL","lat":-29.0464,"lon":115.3467,"height":0.244})).unwrap();
+    for mode in ["nadirEci", "nadirEcf"] {
+        assert!(
+            e.execute("object.create.sensor", &json!({"parent":"YARL","name":"Bad","boresight":mode,"fovType":"cone","halfAngleDeg":10.})).is_err()
+        );
+    }
 }

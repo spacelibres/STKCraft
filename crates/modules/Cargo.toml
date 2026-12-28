@@ -1,0 +1,21 @@
+[package]
+name = "stkcraft-modules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["geometry"]
+geometry = ["dep:stkcraft-geocalc"]
+
+[dependencies]
+# The external package and the host's persisted Epoch adapter share a Cargo name.
+upstream-time = { package = "stkcraft-time", version = "=0.2.10" }
+stkcraft-geocalc = { version = "=0.2.16", optional = true }
+stkcraft-trace.workspace = true
+serde.workspace = true
+serde_json.workspace = true

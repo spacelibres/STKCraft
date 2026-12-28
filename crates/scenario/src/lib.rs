@@ -5,7 +5,7 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path};
@@ -14,20 +14,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use stkcraft_astro::{AstroError, Tle, propagate as astro_propagate};
-pub use stkcraft_frames::{Eop, Frame};
+pub use stkcraft_frames::{CIO_MODEL, EQUINOX_MODEL, EarthRotation, Eop, Frame};
 use stkcraft_math::Vec3;
 use stkcraft_time::{Epoch, EpochParts, TimeSpan, utc_date};
 use thiserror::Error;
 
-/// Current .stkcraft schema version. Schema 13 adds the `oem` orbit source.
-pub const SCENARIO_SCHEMA_VERSION: u32 = 13;
-/// Schema 12: identical to 13 except that it has no `oem` orbit source. It is read and migrated;
-/// saving always writes `SCENARIO_SCHEMA_VERSION`.
-pub const PREVIOUS_SCENARIO_SCHEMA_VERSION: u32 = 12;
-/// Schema 11: no `oem` orbit source, and the display central body could only be Earth, Sun or
-/// Moon. It is read and migrated; saving always writes `SCENARIO_SCHEMA_VERSION`.
-pub const LEGACY_SCENARIO_SCHEMA_VERSION: u32 = 11;
-/// Most distinct OEM files one scenario may reference.
+mod earth_orientation;
+pub use earth_orientation::{DailyEop, DailyQuality, OrientationAt};
+mod state_identity;
+pub mod timeline;
+pub use state_identity::{StateIdentity, StateInputs, StateOrigin};
+
+/// Schema 14 binds sensor edges to scenario-local IDs. Older files have no identities.
+pub const SCENARIO_SCHEMA_VERSION: u32 = 14;
+/// Cap distinct file + policy identities to bound reads and in-memory ephemerides.
 pub const MAX_OEM_SOURCES: usize = 16;
 /// Version of the leap-second policy recorded in a scenario file.
 pub const SCENARIO_POLICY_VERSION: u32 = 1;
@@ -103,338 +103,100 @@ impl ObjectKind {
     }
 }
 
-/// Propagation model selected for a satellite. Serialised as a lowercase string.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Propagator {
-    #[default]
-    Sgp4,
-    TwoBody,
-    J2,
-    J4,
-    Hpop,
-}
+use stkcraft_astro::HpopConfig;
+pub use stkcraft_astro::{Integrator as HpopIntegrator, PropagatorKind as Propagator};
 
-impl Propagator {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sgp4 => "sgp4",
-            Self::TwoBody => "twobody",
-            Self::J2 => "j2",
-            Self::J4 => "j4",
-            Self::Hpop => "hpop",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "sgp4" => Some(Self::Sgp4),
-            "twobody" | "two_body" | "two-body" => Some(Self::TwoBody),
-            "j2" => Some(Self::J2),
-            "j4" => Some(Self::J4),
-            "hpop" => Some(Self::Hpop),
-            _ => None,
-        }
-    }
-}
-
-/// HPOP numerical integrator choice, serialised as a lowercase string in schema v4.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HpopIntegrator {
-    #[default]
-    Rk4,
-    Rkf45,
-}
-
-impl HpopIntegrator {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Rk4 => "rk4",
-            Self::Rkf45 => "rkf45",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "rk4" => Some(Self::Rk4),
-            "rkf45" | "rkf" | "rkf45_adaptive" => Some(Self::Rkf45),
-            _ => None,
-        }
-    }
-}
-
-/// HPOP force-model options. M3 stores them with the satellite and validates the ranges; the
-/// numerical force model is owned by the astro crate.
+/// Source-compatible project view of the shared HPOP configuration.
+/// Only the Rust step field differs. The wire schema is owned by HpopConfig.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(from = "HpopConfig", into = "HpopConfig")]
 pub struct HpopOptions {
     pub gravity_degree: u8,
     pub drag: bool,
     pub srp: bool,
     pub third_body: bool,
     pub step_seconds: f64,
-    #[serde(default = "default_drag_cd")]
     pub drag_cd: f64,
-    #[serde(default = "default_srp_cr")]
     pub srp_cr: f64,
-    #[serde(default = "default_area_m2")]
     pub area_m2: f64,
-    #[serde(default = "default_mass_kg")]
     pub mass_kg: f64,
-    #[serde(default)]
     pub integrator: HpopIntegrator,
-    #[serde(default = "default_rel_tol")]
     pub rel_tol: f64,
 }
 
-fn default_rel_tol() -> f64 {
-    1e-9
+impl From<HpopConfig> for HpopOptions {
+    fn from(config: HpopConfig) -> Self {
+        let HpopConfig { gravity_degree, drag, srp, third_body, step_s, drag_cd, srp_cr, area_m2, mass_kg, integrator, rel_tol } = config;
+        let options = Self { gravity_degree, drag, srp, third_body, step_seconds: step_s, drag_cd, srp_cr, area_m2, mass_kg, integrator, rel_tol };
+        // Never serialize HpopOptions in a conversion trace. Its serializer calls into_astro.
+        stkcraft_trace::function_result(
+            "scenario::HpopOptions::from",
+            || stkcraft_trace::json!({"input":config,"output":{"step_seconds":options.step_seconds},"error":false}),
+        );
+        options
+    }
 }
 
-fn default_drag_cd() -> f64 {
-    2.2
-}
-
-fn default_srp_cr() -> f64 {
-    1.5
-}
-
-fn default_area_m2() -> f64 {
-    20.0
-}
-
-fn default_mass_kg() -> f64 {
-    1_000.0
+impl From<HpopOptions> for HpopConfig {
+    fn from(options: HpopOptions) -> Self {
+        let config = options.into_astro();
+        stkcraft_trace::function_result(
+            "scenario::HpopConfig::from",
+            || stkcraft_trace::json!({"input":{"step_seconds":options.step_seconds},"output":config,"error":false}),
+        );
+        config
+    }
 }
 
 impl Default for HpopOptions {
     fn default() -> Self {
-        Self {
-            gravity_degree: 4,
-            drag: false,
-            srp: false,
-            third_body: false,
-            step_seconds: 10.0,
-            drag_cd: default_drag_cd(),
-            srp_cr: default_srp_cr(),
-            area_m2: default_area_m2(),
-            mass_kg: default_mass_kg(),
-            integrator: HpopIntegrator::Rk4,
-            rel_tol: default_rel_tol(),
-        }
+        let config = HpopConfig::default();
+        let options = Self::from(config);
+        stkcraft_trace::function_result("scenario::HpopOptions::default", || stkcraft_trace::json!({"input":{},"output":config,"error":false}));
+        options
     }
 }
 
 impl HpopOptions {
-    pub const MAX_GRAVITY_DEGREE: u8 = 8;
-    pub const MIN_STEP_SECONDS: f64 = 0.1;
-    pub const MAX_STEP_SECONDS: f64 = 3_600.0;
+    pub const MAX_GRAVITY_DEGREE: u8 = HpopConfig::MAX_GRAVITY_DEGREE;
+    pub const MIN_STEP_SECONDS: f64 = HpopConfig::MIN_PROJECT_STEP_S;
+    pub const MAX_STEP_SECONDS: f64 = HpopConfig::MAX_PROJECT_STEP_S;
 
     pub fn validate(&self) -> Result<(), ScenarioError> {
-        if ![0, 2, 4, 8].contains(&self.gravity_degree) {
-            return Err(ScenarioError::InvalidValue("gravityDegree must be 0, 2, 4 or 8".to_string()));
-        }
-        if !self.step_seconds.is_finite() || !(Self::MIN_STEP_SECONDS..=Self::MAX_STEP_SECONDS).contains(&self.step_seconds) {
-            return Err(ScenarioError::InvalidValue(format!(
-                "stepSeconds must be finite and within [{}, {}]",
-                Self::MIN_STEP_SECONDS,
-                Self::MAX_STEP_SECONDS
-            )));
-        }
-        if !self.drag_cd.is_finite() || !(0.0..=5.0).contains(&self.drag_cd) {
-            return Err(ScenarioError::InvalidValue("dragCd must be finite and within [0, 5]".to_string()));
-        }
-        if !self.srp_cr.is_finite() || !(0.0..=5.0).contains(&self.srp_cr) {
-            return Err(ScenarioError::InvalidValue("srpCr must be finite and within [0, 5]".to_string()));
-        }
-        if !self.area_m2.is_finite() || self.area_m2 <= 0.0 || self.area_m2 > 1_000_000.0 {
-            return Err(ScenarioError::InvalidValue("areaM2 must be finite and within (0, 1000000]".to_string()));
-        }
-        if !self.mass_kg.is_finite() || self.mass_kg <= 0.0 || self.mass_kg > 1_000_000_000.0 {
-            return Err(ScenarioError::InvalidValue("massKg must be finite and within (0, 1000000000]".to_string()));
-        }
-        if !self.rel_tol.is_finite() || !(1e-14..=1e-3).contains(&self.rel_tol) {
-            return Err(ScenarioError::InvalidValue("relTol must be finite and within [1e-14, 1e-3]".to_string()));
-        }
-        Ok(())
+        let config = self.into_astro();
+        let result = config.validate_project();
+        stkcraft_trace::function_result(
+            "scenario::HpopOptions::validate",
+            || stkcraft_trace::json!({"input":config,"output":{"valid":result.is_ok()},"error":result.err()}),
+        );
+        result.map_err(|reason| ScenarioError::InvalidValue(reason.to_string()))
     }
 
-    pub fn into_astro(self) -> stkcraft_astro::HpopConfig {
-        stkcraft_astro::HpopConfig {
-            gravity_degree: self.gravity_degree,
-            drag: self.drag,
-            srp: self.srp,
-            third_body: self.third_body,
-            step_s: self.step_seconds,
-            drag_cd: self.drag_cd,
-            srp_cr: self.srp_cr,
-            area_m2: self.area_m2,
-            mass_kg: self.mass_kg,
-            integrator: match self.integrator {
-                HpopIntegrator::Rk4 => stkcraft_astro::Integrator::Rk4,
-                HpopIntegrator::Rkf45 => stkcraft_astro::Integrator::Rkf45,
-            },
-            rel_tol: self.rel_tol,
-        }
+    pub fn into_astro(self) -> HpopConfig {
+        let Self { gravity_degree, drag, srp, third_body, step_seconds, drag_cd, srp_cr, area_m2, mass_kg, integrator, rel_tol } = self;
+        let config =
+            HpopConfig { gravity_degree, drag, srp, third_body, step_s: step_seconds, drag_cd, srp_cr, area_m2, mass_kg, integrator, rel_tol };
+        stkcraft_trace::function_result(
+            "scenario::HpopOptions::into_astro",
+            || stkcraft_trace::json!({"input":{"step_seconds":step_seconds},"output":config,"error":false}),
+        );
+        config
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CentralBody {
-    #[default]
-    Earth,
-    Sun,
-    Moon,
-    Mercury,
-    Venus,
-    Mars,
-    Jupiter,
-    Saturn,
-    Uranus,
-    Neptune,
-    Pluto,
-    Phobos,
-    Deimos,
-    Io,
-    Europa,
-    Ganymede,
-    Callisto,
-    Mimas,
-    Enceladus,
-    Tethys,
-    Dione,
-    Rhea,
-    Titan,
-    Hyperion,
-    Iapetus,
-    Miranda,
-    Ariel,
-    Umbriel,
-    Titania,
-    Oberon,
-    Triton,
-    Charon,
+stkcraft_ephem::declare_central_body! {
+    /// Display central body saved in the project.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "lowercase")]
 }
 
 impl CentralBody {
-    /// Every typed body, Earth, Sun and Moon first (the UI order of `render::CentralBody`).
-    pub const ALL: [Self; 32] = [
-        Self::Earth,
-        Self::Sun,
-        Self::Moon,
-        Self::Mercury,
-        Self::Venus,
-        Self::Mars,
-        Self::Jupiter,
-        Self::Saturn,
-        Self::Uranus,
-        Self::Neptune,
-        Self::Pluto,
-        Self::Phobos,
-        Self::Deimos,
-        Self::Io,
-        Self::Europa,
-        Self::Ganymede,
-        Self::Callisto,
-        Self::Mimas,
-        Self::Enceladus,
-        Self::Tethys,
-        Self::Dione,
-        Self::Rhea,
-        Self::Titan,
-        Self::Hyperion,
-        Self::Iapetus,
-        Self::Miranda,
-        Self::Ariel,
-        Self::Umbriel,
-        Self::Titania,
-        Self::Oberon,
-        Self::Triton,
-        Self::Charon,
-    ];
-
-    /// Catalogue id of the body; also its project-file name (`body_slug` of `body_id`).
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Earth => "earth",
-            Self::Sun => "sun",
-            Self::Moon => "moon",
-            Self::Mercury => "mercury",
-            Self::Venus => "venus",
-            Self::Mars => "mars",
-            Self::Jupiter => "jupiter",
-            Self::Saturn => "saturn",
-            Self::Uranus => "uranus",
-            Self::Neptune => "neptune",
-            Self::Pluto => "pluto",
-            Self::Phobos => "phobos",
-            Self::Deimos => "deimos",
-            Self::Io => "io",
-            Self::Europa => "europa",
-            Self::Ganymede => "ganymede",
-            Self::Callisto => "callisto",
-            Self::Mimas => "mimas",
-            Self::Enceladus => "enceladus",
-            Self::Tethys => "tethys",
-            Self::Dione => "dione",
-            Self::Rhea => "rhea",
-            Self::Titan => "titan",
-            Self::Hyperion => "hyperion",
-            Self::Iapetus => "iapetus",
-            Self::Miranda => "miranda",
-            Self::Ariel => "ariel",
-            Self::Umbriel => "umbriel",
-            Self::Titania => "titania",
-            Self::Oberon => "oberon",
-            Self::Triton => "triton",
-            Self::Charon => "charon",
-        }
+        self.typed_body().catalog_id()
     }
 
-    /// Typed body shown as this display central body. A const mapping: its callers trace it.
     pub const fn body_id(self) -> BodyId {
-        match self {
-            Self::Earth => BodyId::Earth,
-            Self::Sun => BodyId::Sun,
-            Self::Moon => BodyId::Moon,
-            Self::Mercury => BodyId::Mercury,
-            Self::Venus => BodyId::Venus,
-            Self::Mars => BodyId::Mars,
-            Self::Jupiter => BodyId::Jupiter,
-            Self::Saturn => BodyId::Saturn,
-            Self::Uranus => BodyId::Uranus,
-            Self::Neptune => BodyId::Neptune,
-            Self::Pluto => BodyId::Pluto,
-            Self::Phobos => BodyId::Phobos,
-            Self::Deimos => BodyId::Deimos,
-            Self::Io => BodyId::Io,
-            Self::Europa => BodyId::Europa,
-            Self::Ganymede => BodyId::Ganymede,
-            Self::Callisto => BodyId::Callisto,
-            Self::Mimas => BodyId::Mimas,
-            Self::Enceladus => BodyId::Enceladus,
-            Self::Tethys => BodyId::Tethys,
-            Self::Dione => BodyId::Dione,
-            Self::Rhea => BodyId::Rhea,
-            Self::Titan => BodyId::Titan,
-            Self::Hyperion => BodyId::Hyperion,
-            Self::Iapetus => BodyId::Iapetus,
-            Self::Miranda => BodyId::Miranda,
-            Self::Ariel => BodyId::Ariel,
-            Self::Umbriel => BodyId::Umbriel,
-            Self::Titania => BodyId::Titania,
-            Self::Oberon => BodyId::Oberon,
-            Self::Triton => BodyId::Triton,
-            Self::Charon => BodyId::Charon,
-        }
-    }
-
-    /// Whether schema 11 could store this central body: it allowed only Earth, Sun and Moon, so a
-    /// schema-11 file naming another body is corrupt rather than migrated.
-    pub const fn allowed_in_schema_11(self) -> bool {
-        matches!(self, Self::Earth | Self::Sun | Self::Moon)
+        self.typed_body()
     }
 
     /// Parse a display central body name, ignoring ASCII case and surrounding whitespace.
@@ -452,11 +214,11 @@ impl CentralBody {
     }
 }
 
-/// Position of one object after propagation, in the requested frame.
-/// The state carries only the dynamical owner; the scenario's display central body is a view
-/// setting (`Scenario::central_body`) and is deliberately not part of a mission state.
+/// Position (km) and velocity (km per TAI second) of one identified sample.
+/// Display central body and display units do not change the state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectState {
+    pub identity: StateIdentity,
     pub position: Vec3,
     pub velocity: Vec3,
     pub frame: Frame,
@@ -467,16 +229,58 @@ pub struct ObjectState {
 /// Epoch-specific state lookup supplied by the caller's selected data sources.
 pub type StateResolver<'a> = dyn Fn(&str, Frame, f64) -> Result<ObjectState, ScenarioError> + 'a;
 
-/// Reject a resolver that returned an incompatible or non-finite state before analysis.
-pub fn resolve_checked(resolver: &StateResolver<'_>, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
-    let state = resolver(name, frame, minutes)?;
-    if state.frame != frame {
-        return Err(ScenarioError::InvalidValue(format!("state resolver returned the wrong frame for {name}")));
-    }
-    if [state.position, state.velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
-        return Err(ScenarioError::InvalidValue(format!("state resolver returned non-finite values for {name}")));
-    }
-    Ok(state)
+/// Check the frame and numerical fields independently of sample identity.
+fn resolve_checked(resolver: &StateResolver<'_>, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
+    let result = resolver(name, frame, minutes).and_then(|state| {
+        if state.frame != frame {
+            return Err(ScenarioError::InvalidValue(format!("state resolver returned the wrong frame for {name}")));
+        }
+        if [state.position, state.velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
+            return Err(ScenarioError::InvalidValue(format!("state resolver returned non-finite values for {name}")));
+        }
+        Ok(state)
+    });
+    stkcraft_trace::function_result("scenario::resolve_checked", || {
+        stkcraft_trace::json!({
+            "input":{"frame":frame.as_str(),"minutes":minutes,"time_scale":"TAI","units":["km","km/s"]},
+            "output":{"object_id":result.as_ref().ok().map(|s|s.identity.object_id)},"error":result.is_err()
+        })
+    });
+    result
+}
+
+/// A frame describes the axes. The resolved object's dynamical owner must
+/// independently agree with its definition, regardless of the display centre.
+pub fn resolve_for_body(
+    scenario: &Scenario,
+    resolver: &StateResolver<'_>,
+    name: &str,
+    frame: Frame,
+    minutes: f64,
+    expected: BodyId,
+) -> Result<ObjectState, ScenarioError> {
+    let resolved = resolve_checked(resolver, name, frame, minutes);
+    let actual = resolved.as_ref().ok().map(|s| s.parent_body.naif_id());
+    let result = resolved.and_then(|state| {
+        if state.parent_body != expected || state.identity.parent_body != expected {
+            return Err(ScenarioError::InvalidValue("state resolver returned the wrong host".into()));
+        }
+        state.identity.check(&scenario.state_identity(name, minutes)?)?;
+        Ok(state)
+    });
+    stkcraft_trace::function_result("scenario::resolve_for_body", || {
+        stkcraft_trace::json!({
+            "input":{"expected_host_naif_id":expected.naif_id(),"frame":frame.as_str(),"minutes":minutes,
+                     "time_scale":"TAI","position_unit":"km","velocity_unit":"km/s"},
+            "output":{"resolved_host_naif_id":actual},
+            "error":result.as_ref().err().map(|_|match actual {
+                None => "state_unavailable",
+                Some(id) if id != expected.naif_id() => "host_mismatch",
+                Some(_) => "identity_mismatch"
+            })
+        })
+    });
+    result
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -593,7 +397,12 @@ pub struct SceneInputs {
 
 /// Lower-case body name used by the JSON project format and command results.
 pub fn body_slug(body: BodyId) -> String {
-    body.name().to_ascii_lowercase()
+    let code = body.catalog_id();
+    stkcraft_trace::function_result(
+        "scenario::body_slug",
+        || stkcraft_trace::json!({"input":{"naif_id":body.naif_id()},"output":{"catalog_id":code}}),
+    );
+    code.to_owned()
 }
 /// Classical osculating elements in a host-centered ICRF-aligned frame at an explicit TAI epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -648,7 +457,7 @@ impl OrbitElements {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum OrbitSource {
     Tle {
         tle: Tle,
@@ -662,10 +471,39 @@ pub enum OrbitSource {
     Oem(OemSource),
 }
 
+/// Zero-based OEM segment and sample indices used to evaluate a single epoch.
+/// One sample identifies an exact point, even if the segment has a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OemSample {
+    pub segment_index: usize,
+    pub window_start: usize,
+    pub window_size: usize,
+    pub model: Option<OemPolicy>,
+    pub user_selected: bool,
+}
+
+/// Explicit fallback for segments that declare neither method nor degree.
+/// This is user configuration, never a claim about the source product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OemPolicy {
+    pub method: OemMethod,
+    pub degree: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum OemMethod {
+    Linear,
+    Lagrange,
+    Hermite,
+}
+
 /// Identity of an external CCSDS OEM file used as an orbit source: the canonical path, the pinned
 /// SHA-256 of its bytes, its useable coverage (TAI) and segment count. The file is referenced, never
 /// embedded, and is never read or written by this crate.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct OemSource {
     pub path: String,
@@ -674,9 +512,25 @@ pub struct OemSource {
     pub coverage_start_tai: EpochParts,
     pub coverage_stop_tai: EpochParts,
     pub segments: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_interpolation: Option<OemPolicy>,
+}
+
+/// Canonical spelling shared by portable OEM identities, daily EOP selections
+/// and host-side indexes. An identifier alone never verifies a file's bytes.
+pub fn is_canonical_source_digest(value: &str) -> bool {
+    let valid = value.len() == 64 && value.bytes().all(|byte| matches!(byte,b'0'..=b'9' | b'a'..=b'f'));
+    stkcraft_trace::function_result("scenario::is_canonical_source_digest", || {
+        stkcraft_trace::json!({
+            "input":{"bytes":value.len(),"algorithm":"SHA-256"},"output":{"canonical":valid},"error":!valid
+        })
+    });
+    valid
 }
 
 impl OemSource {
+    /// A portable reference names content only. It must never be opened as a relative path.
+    pub const DETACHED_PREFIX: &'static str = "unbound-oem-";
     pub const SOURCE_KIND: &'static str = "user-supplied";
     /// Matches the OEM parser's segment cap.
     pub const MAX_SEGMENTS: u32 = 1_000;
@@ -690,33 +544,44 @@ impl OemSource {
     /// count, path length and the first 12 hex digits of the hash in; the coverage length in
     /// seconds and the failing field out. The path itself is never recorded.
     pub fn validate(&self) -> Result<(), ScenarioError> {
-        let result = self.validate_untraced();
+        let result: Result<_, (&'static str, ScenarioError)> = (|| {
+            validate_scenario_path(Path::new(&self.path)).map_err(|error| ("path", error))?;
+            if !is_canonical_source_digest(&self.sha256) {
+                return Err(("sha256", ScenarioError::Corrupt("OEM SHA-256 must be 64 lowercase hexadecimal digits".into())));
+            }
+            if self.source_kind != Self::SOURCE_KIND {
+                return Err(("source_kind", ScenarioError::Corrupt("OEM source kind must be user-supplied".into())));
+            }
+            if self.segments == 0 || self.segments > Self::MAX_SEGMENTS {
+                return Err(("segments", ScenarioError::Corrupt("OEM segment count is out of range".into())));
+            }
+            let (start, stop) = self.coverage().map_err(|error| ("coverage", error))?;
+            // Only a single exact sample may have zero duration.
+            if start > stop || (start == stop && (self.segments != 1 || self.missing_interpolation.is_some())) {
+                return Err(("coverage", ScenarioError::Corrupt("invalid OEM coverage".into())));
+            }
+            if let Some(OemPolicy { method, degree }) = self.missing_interpolation {
+                // Match the bounded numerical kernel before reading a referenced file.
+                let valid = match method {
+                    OemMethod::Linear => degree == 1,
+                    OemMethod::Lagrange => (1..=63).contains(&degree),
+                    OemMethod::Hermite => (3..=63).contains(&degree) && degree % 2 == 1,
+                };
+                if !valid {
+                    return Err(("missingInterpolation", ScenarioError::Corrupt("invalid OEM interpolation degree".into())));
+                }
+            }
+            Ok(())
+        })();
         stkcraft_trace::function_result("scenario::OemSource::validate", || {
             stkcraft_trace::json!({
-                "input": {"segments": self.segments, "path_bytes": self.path.len(), "sha256_prefix": self.sha256.get(..12)},
+                "input": {"segments": self.segments, "path_bytes": self.path.len(), "missing_interpolation":self.missing_interpolation,
+                    "sha256_prefix": self.sha256.get(..12).filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))},
                 "output": {"coverage_seconds": self.coverage().ok().and_then(|(start, stop)| stop.duration_since(start).ok()).map(TimeSpan::seconds_f64)},
                 "error_field": result.as_ref().err().map(|(field, _)| *field),
             })
         });
         result.map_err(|(_, error)| error)
-    }
-
-    fn validate_untraced(&self) -> Result<(), (&'static str, ScenarioError)> {
-        validate_scenario_path(Path::new(&self.path)).map_err(|error| ("path", error))?;
-        if self.sha256.len() != 64 || !self.sha256.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
-            return Err(("sha256", ScenarioError::Corrupt("OEM SHA-256 must be 64 lowercase hexadecimal digits".into())));
-        }
-        if self.source_kind != Self::SOURCE_KIND {
-            return Err(("source_kind", ScenarioError::Corrupt("OEM source kind must be user-supplied".into())));
-        }
-        if self.segments == 0 || self.segments > Self::MAX_SEGMENTS {
-            return Err(("segments", ScenarioError::Corrupt("OEM segment count is out of range".into())));
-        }
-        let (start, stop) = self.coverage().map_err(|error| ("coverage", error))?;
-        if start >= stop {
-            return Err(("coverage", ScenarioError::Corrupt("OEM coverage must start before it stops".into())));
-        }
-        Ok(())
     }
 }
 
@@ -727,6 +592,19 @@ impl OrbitSource {
     pub fn tle(&self) -> Option<&Tle> {
         if let Self::Tle { tle, .. } = self { Some(tle) } else { None }
     }
+    /// Return the configuration used for computation, including defaults
+    /// when a stored HPOP source omits its options. Never edit the source.
+    pub fn resolved_tle_model(&self) -> Option<(Propagator, Option<HpopOptions>)> {
+        let stored = self.tle_model();
+        let result = stored.map(|(kind, options)| (kind, (kind == Propagator::Hpop).then(|| options.unwrap_or_default())));
+        stkcraft_trace::function_result("scenario::OrbitSource::resolved_tle_model", || {
+            stkcraft_trace::json!({"input":{"model":stored.map(|(p,_)|p),"explicit":stored.is_some_and(|(_,o)|o.is_some())},
+                "output":{"tle":result.is_some(),"hpop":result.and_then(|(_,o)|o).map(HpopOptions::into_astro)},"error":false})
+        });
+        result
+    }
+
+    /// Stored options, preserving omission for editing and saving.
     pub fn tle_model(&self) -> Option<(Propagator, Option<HpopOptions>)> {
         if let Self::Tle { propagator, hpop, .. } = self { Some((*propagator, *hpop)) } else { None }
     }
@@ -738,8 +616,9 @@ impl OrbitSource {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Satellite {
+    object_id: u32,
     pub name: String,
     pub body: BodyId,
     pub orbit_source: OrbitSource,
@@ -748,6 +627,7 @@ pub struct Satellite {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Facility {
+    object_id: u32,
     pub name: String,
     pub body: BodyId,
     pub lat_deg: f64,
@@ -759,6 +639,7 @@ pub struct Facility {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
+    object_id: u32,
     pub name: String,
     pub body: BodyId,
     pub lat_deg: f64,
@@ -791,32 +672,78 @@ impl SensorFov {
     }
 }
 
-/// Sensor boresight direction: fixed az/el or tracking another object.
+/// Sensor pointing law. Nadir profiles use the geocentric vertical.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Boresight {
-    Fixed { az_deg: f64, el_deg: f64 },
-    Tracking { target: String },
+    Fixed {
+        az_deg: f64,
+        el_deg: f64,
+    },
+    Tracking {
+        target: String,
+    },
+    /// Height follows transverse inertial velocity.
+    NadirEci,
+    /// Height follows transverse Earth-fixed coordinate velocity.
+    NadirEcf,
 }
 
 impl Boresight {
     pub fn mode(&self) -> &'static str {
-        match self {
+        let mode = match self {
             Self::Fixed { .. } => "fixed",
             Self::Tracking { .. } => "tracking",
-        }
+            Self::NadirEci => "nadirEci",
+            Self::NadirEcf => "nadirEcf",
+        };
+        stkcraft_trace::function_result("scenario::Boresight::mode", || stkcraft_trace::json!({"input":{"law":mode},"output":{"mode":mode}}));
+        mode
     }
 
     pub fn target(&self) -> Option<&str> {
-        match self {
-            Self::Tracking { target } => Some(target),
-            Self::Fixed { .. } => None,
-        }
+        let result = match self {
+            Self::Tracking { target } => Some(target.as_str()),
+            _ => None,
+        };
+        stkcraft_trace::function_result(
+            "scenario::Boresight::target",
+            || stkcraft_trace::json!({"input":{"mode":self.mode()},"output":{"has_target":result.is_some()}}),
+        );
+        result
+    }
+
+    /// Stable model identity shared by the solver, reports and diagnostics.
+    pub fn axes_model(&self) -> &'static str {
+        let model = if self.velocity_frame().is_some() { stkcraft_frames::NADIR_AXES_MODEL } else { stkcraft_frames::SENSOR_AXES_MODEL };
+        stkcraft_trace::function_result(
+            "scenario::Boresight::axes_model",
+            || stkcraft_trace::json!({"input":{"mode":self.mode()},"output":{"model":model}}),
+        );
+        model
+    }
+
+    /// Coordinate frame in which to differentiate position for a nadir law.
+    pub fn velocity_frame(&self) -> Option<Frame> {
+        let frame = match self {
+            Self::NadirEci => Some(Frame::Icrf),
+            Self::NadirEcf => Some(Frame::Ecef),
+            _ => None,
+        };
+        stkcraft_trace::function_result(
+            "scenario::Boresight::velocity_frame",
+            || stkcraft_trace::json!({"input":{"mode":self.mode()},"output":{"frame":frame.map(Frame::as_str)}}),
+        );
+        frame
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sensor {
+    object_id: u32,
     pub name: String,
+    parent_id: u32,
+    target_id: Option<u32>,
+    /// Display mirror of the parent. Native projects store only its ID.
     pub parent: String,
     pub fov: SensorFov,
     pub boresight: Boresight,
@@ -829,24 +756,125 @@ pub struct Sensor {
 }
 
 impl Sensor {
-    pub fn new(name: String, parent: String, fov: SensorFov, boresight: Boresight, color: [u8; 3]) -> Self {
-        let half_angle_deg = fov.half_angle_deg();
-        let (az_deg, el_deg) = match &boresight {
-            Boresight::Fixed { az_deg, el_deg } => (*az_deg, *el_deg),
-            Boresight::Tracking { .. } => (0.0, 0.0),
+    fn new(object_id: u32, name: String, parent: String, ids: (u32, Option<u32>), fov: SensorFov, boresight: Boresight, color: [u8; 3]) -> Self {
+        let (parent_id, target_id) = ids;
+        let mut sensor = Self { object_id, name, parent_id, target_id, parent, fov, boresight, color, half_angle_deg: 0.0, az_deg: 0.0, el_deg: 0.0 };
+        sensor.sync_legacy();
+        stkcraft_trace::function_result("scenario::Sensor::new", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":object_id,"parent_id":parent_id,"target_id":target_id},
+                "output":{"half_angle_deg":sensor.half_angle_deg,"mode":sensor.boresight.mode()}
+            })
+        });
+        sensor
+    }
+
+    pub fn parent_id(&self) -> u32 {
+        stkcraft_trace::function_result("scenario::Sensor::parent_id", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":self.object_id},"output":{"parent_id":self.parent_id}
+            })
+        });
+        self.parent_id
+    }
+
+    pub fn target_id(&self) -> Option<u32> {
+        stkcraft_trace::function_result("scenario::Sensor::target_id", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":self.object_id},"output":{"target_id":self.target_id}
+            })
+        });
+        self.target_id
+    }
+
+    fn resolve_links<'a>(&self, by_id: impl Fn(u32) -> Option<ObjectRef<'a>>) -> Result<SensorLinks<'a>, ScenarioError> {
+        let result = if self.target_id.is_some() != self.boresight.target().is_some() {
+            Err(ScenarioError::InvalidValue("sensor tracking mode conflicts with targetId".into()))
+        } else {
+            checked_sensor_links(&self.parent, &self.boresight, |name| {
+                let id = if name == self.parent { self.parent_id } else { self.target_id? };
+                by_id(id).filter(|v| v.name() == name)
+            })
         };
-        Self { name, parent, fov, boresight, color, half_angle_deg, az_deg, el_deg }
+        stkcraft_trace::function_result("scenario::Sensor::resolve_links", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":self.object_id,"parent_id":self.parent_id,"target_id":self.target_id},
+                "output":{"resolved":result.is_ok()},"error":result.is_err()
+            })
+        });
+        result
     }
 
     fn sync_legacy(&mut self) {
         self.half_angle_deg = self.fov.half_angle_deg();
         let (az, el) = match &self.boresight {
             Boresight::Fixed { az_deg, el_deg } => (*az_deg, *el_deg),
-            Boresight::Tracking { .. } => (0.0, 0.0),
+            // Only fixed pointing has constant legacy angles.
+            _ => (0.0, 0.0),
         };
         self.az_deg = az;
         self.el_deg = el;
+        stkcraft_trace::function_result("scenario::Sensor::sync_legacy", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":self.object_id,"mode":self.boresight.mode()},
+                "output":{"legacy_az_deg":az,"legacy_el_deg":el,"legacy_half_angle_deg":self.half_angle_deg}
+            })
+        });
     }
+}
+
+/// Links are borrowed from one immutable view. Both leaves are non-sensors,
+/// so following either edge is bounded even for a manually altered scenario.
+#[derive(Clone, Copy, Debug)]
+pub struct SensorLinks<'a> {
+    pub parent: ObjectRef<'a>,
+    pub tracking: Option<ObjectRef<'a>>,
+}
+
+fn checked_sensor_links<'a>(
+    parent: &str,
+    boresight: &Boresight,
+    lookup: impl Fn(&str) -> Option<ObjectRef<'a>>,
+) -> Result<SensorLinks<'a>, ScenarioError> {
+    let result = (|| {
+        validate_object_name(parent)?;
+        let host = match lookup(parent) {
+            Some(object @ (ObjectRef::Satellite(_) | ObjectRef::Facility(_))) => object,
+            _ => return Err(ScenarioError::InvalidParent(parent.to_owned())),
+        };
+        if boresight.velocity_frame().is_some() && !matches!(host,ObjectRef::Satellite(s) if s.body==BodyId::Earth) {
+            return Err(ScenarioError::InvalidValue("geocentric nadir requires an Earth satellite".into()));
+        }
+        let tracking = if let Some(name) = boresight.target() {
+            validate_object_name(name)?;
+            // This vector is identically zero at every epoch, independent of propagation.
+            if name == parent {
+                return Err(ScenarioError::InvalidValue("sensor cannot track its own parent".into()));
+            }
+            match lookup(name) {
+                Some(ObjectRef::Sensor(_)) => return Err(ScenarioError::InvalidParent(name.to_owned())),
+                None => return Err(ScenarioError::UnknownObject(name.to_owned())),
+                Some(target) => Some(target),
+            }
+        } else {
+            None
+        };
+        Ok(SensorLinks { parent: host, tracking })
+    })();
+    stkcraft_trace::function_result("scenario::checked_sensor_links", || {
+        stkcraft_trace::json!({
+            "input":{"mode":boresight.mode(),"tracking":boresight.target().is_some()},
+            "output":result.as_ref().ok().map(|l|stkcraft_trace::json!({"parent":l.parent.kind(),"target":l.tracking.map(ObjectRef::kind)})),
+            "error":result.as_ref().err().map(|e|match e {
+                ScenarioError::UnknownObject(_) => "missing_target",
+                ScenarioError::InvalidParent(_) => "invalid_link",
+                ScenarioError::InvalidName(_) => "invalid_name",
+                _ if boresight.velocity_frame().is_some() => "invalid_nadir_parent",
+                _ => "tracking_parent",
+            })
+        })
+    });
+    result
 }
 
 /// Read-only view of one object in the tree.
@@ -859,6 +887,22 @@ pub enum ObjectRef<'a> {
 }
 
 impl<'a> ObjectRef<'a> {
+    /// Positive and unique within this project, independent of vector order and display name.
+    pub fn id(self) -> u32 {
+        let id = match self {
+            Self::Satellite(v) => v.object_id,
+            Self::Facility(v) => v.object_id,
+            Self::Target(v) => v.object_id,
+            Self::Sensor(v) => v.object_id,
+        };
+        stkcraft_trace::function_result("scenario::ObjectRef::id", || {
+            stkcraft_trace::json!({
+                "input":{"kind":self.kind()},"output":{"object_id":id}
+            })
+        });
+        id
+    }
+
     pub fn name(self) -> &'a str {
         match self {
             Self::Satellite(object) => &object.name,
@@ -894,7 +938,13 @@ impl<'a> ObjectRef<'a> {
     }
 
     pub fn info(self) -> ObjectInfo {
-        ObjectInfo { name: self.name().to_string(), kind: self.kind(), parent: self.parent().map(str::to_string), color: self.color() }
+        let object_id = self.id();
+        stkcraft_trace::function_result("scenario::ObjectRef::info", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":object_id},"output":{"kind":self.kind(),"has_parent":self.parent().is_some()}
+            })
+        });
+        ObjectInfo { object_id, name: self.name().to_string(), kind: self.kind(), parent: self.parent().map(str::to_string), color: self.color() }
     }
 }
 
@@ -902,6 +952,7 @@ impl<'a> ObjectRef<'a> {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectInfo {
+    pub object_id: u32,
     pub name: String,
     pub kind: ObjectKind,
     pub parent: Option<String>,
@@ -924,17 +975,28 @@ pub struct OrbitSummary {
 
 impl Satellite {
     pub fn orbit_summary(&self) -> Option<OrbitSummary> {
-        let tle = self.orbit_source.tle()?;
-        Some(OrbitSummary {
-            inclination_deg: tle.inclination_deg,
-            raan_deg: tle.raan_deg,
-            eccentricity: tle.eccentricity,
-            arg_perigee_deg: tle.arg_perigee_deg,
-            mean_anomaly_deg: tle.mean_anomaly_deg,
-            mean_motion_rev_per_day: tle.mean_motion_rev_day,
-            semi_major_axis_km: tle.semi_major_axis_km(),
-            period_minutes: tle.period_minutes(),
-        })
+        let source = self.orbit_source.tle();
+        let summary = source.and_then(|tle| {
+            let orbit = tle.mean_orbit().ok()?;
+            Some(OrbitSummary {
+                inclination_deg: tle.inclination_deg,
+                raan_deg: tle.raan_deg,
+                eccentricity: tle.eccentricity,
+                arg_perigee_deg: tle.arg_perigee_deg,
+                mean_anomaly_deg: tle.mean_anomaly_deg,
+                mean_motion_rev_per_day: tle.mean_motion_rev_day,
+                semi_major_axis_km: orbit.semi_major_axis_km,
+                period_minutes: orbit.period_minutes,
+            })
+        });
+        stkcraft_trace::function_result("scenario::Satellite::orbit_summary", || {
+            stkcraft_trace::json!({
+                "input":{"tle":source.is_some(),"rev_day":source.map(|t|t.mean_motion_rev_day)},
+                "output":summary.as_ref().map(|v|stkcraft_trace::json!({"a_km":v.semi_major_axis_km,"period_minutes":v.period_minutes})),
+                "error":source.is_some() && summary.is_none()
+            })
+        });
+        summary
     }
 }
 
@@ -948,9 +1010,21 @@ impl PartialEq for ScenarioIdentity {
 }
 impl Eq for ScenarioIdentity {}
 
+/// Namespace of persistent object IDs. History follows the document, but
+/// a fresh open of even the same bytes creates an independent namespace.
+/// Never use this as a state or cache revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectScope(ScenarioIdentity);
+
 #[derive(Debug)]
 pub struct Scenario {
     identity: ScenarioIdentity,
+    object_scope: ObjectScope,
+    // Separate from the scene instance so refreshing external data cannot
+    // reset the UI or invalidate object references. Never serialized.
+    state_sources: Option<ScenarioIdentity>,
+    // Persists after deleting the newest object. Never derive this counter from live rows.
+    last_object_id: u32,
     pub name: String,
     pub epoch: Epoch,
     pub start: Epoch,
@@ -960,8 +1034,12 @@ pub struct Scenario {
     pub central_body: CentralBody,
     pub display_frame: Frame,
     pub eop: Option<Eop>,
+    daily: Option<DailyEop>,
+    daily_table: Option<Arc<stkcraft_frames::Finals2000A>>,
+    rotation: EarthRotation,
     pub display: DisplaySettings,
     pub access: AccessSettings,
+    timeline_views: Vec<timeline::TimelineView>,
     pub gm_bindings: Vec<GmBinding>,
     pub satellites: Vec<Satellite>,
     pub facilities: Vec<Facility>,
@@ -971,8 +1049,16 @@ pub struct Scenario {
 
 impl Clone for Scenario {
     fn clone(&self) -> Self {
+        stkcraft_trace::function_result("scenario::Scenario::clone", || {
+            stkcraft_trace::json!({
+                "input":{"objects":self.total_objects()},"output":{"last_object_id":self.last_object_id,"views":self.timeline_views.len()}
+            })
+        });
         Self {
             identity: ScenarioIdentity(Arc::new(())),
+            object_scope: self.object_scope.clone(),
+            state_sources: None,
+            last_object_id: self.last_object_id,
             name: self.name.clone(),
             epoch: self.epoch,
             start: self.start,
@@ -982,8 +1068,12 @@ impl Clone for Scenario {
             central_body: self.central_body,
             display_frame: self.display_frame,
             eop: self.eop.clone(),
+            daily: self.daily.clone(),
+            daily_table: self.daily_table.clone(),
+            rotation: self.rotation.clone(),
             display: self.display,
             access: self.access,
+            timeline_views: self.timeline_views.clone(),
             gm_bindings: self.gm_bindings.clone(),
             satellites: self.satellites.clone(),
             facilities: self.facilities.clone(),
@@ -1008,6 +1098,9 @@ pub struct GmBinding {
 }
 
 impl GmBinding {
+    /// Companion to OemSource::DETACHED_PREFIX for portable GM identities.
+    pub const DETACHED_PREFIX: &'static str = "unbound-gm-";
+
     pub fn validate(&self) -> Result<f64, ScenarioError> {
         if self.dynamical_convention == DynamicalConvention::GeocentricTtScaled && self.naif_id != BodyId::Earth.naif_id() {
             return Err(ScenarioError::InvalidValue("geocentric TT-scaled GM requires Earth host".into()));
@@ -1031,10 +1124,12 @@ impl GmBinding {
     }
 }
 
+/// Maximum number of body variables and distinct PCK inputs per project.
+pub const MAX_GM_BINDINGS: usize = 32;
+pub const MAX_GM_FILES: usize = 4;
+
 /// Validate externally supplied GM binding identities and resource bounds.
 pub fn validate_gm_bindings(bindings: &[GmBinding]) -> Result<(), ScenarioError> {
-    const MAX_GM_BINDINGS: usize = 32;
-    const MAX_GM_FILES: usize = 4;
     if bindings.len() > MAX_GM_BINDINGS {
         return Err(ScenarioError::Corrupt("too many host GM bindings".into()));
     }
@@ -1112,10 +1207,24 @@ impl EopFile {
     }
 }
 
+// Omission preserves old files. An explicit null or a misspelled model
+// must not silently change the dynamics of a saved mission.
+fn read_rotation<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    let result = String::deserialize(input)
+        .and_then(|model| if model == CIO_MODEL { Ok(Some(model)) } else { Err(serde::de::Error::custom("unsupported Earth rotation")) });
+    stkcraft_trace::function_result("scenario::read_rotation", || {
+        stkcraft_trace::json!({
+            "input":{"present":true},"output":{"model":result.as_ref().ok()},"error":result.is_err()
+        })
+    });
+    result
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ScenarioFile {
     schema_version: u32,
+    last_object_id: u32,
     name: String,
     epoch_tai: EpochParts,
     start_tai: EpochParts,
@@ -1128,9 +1237,15 @@ struct ScenarioFile {
     display_frame: String,
     #[serde(default)]
     eop: Option<EopFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finals2000a: Option<DailyEop>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_rotation")]
+    earth_rotation: Option<String>,
     display: DisplaySettings,
     #[serde(default)]
     access: AccessSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "timeline::bounded::<_, _, {timeline::MAX_VIEWS}>")]
+    timeline_views: Vec<timeline::TimelineView>,
     gm_bindings: Vec<GmBinding>,
     objects: Vec<ObjectFile>,
 }
@@ -1157,7 +1272,7 @@ struct BoresightFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     el_deg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    target: Option<String>,
+    target_id: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1172,6 +1287,7 @@ enum OrbitFile {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ObjectFile {
+    object_id: u32,
     kind: String,
     name: String,
     color: [u8; 3],
@@ -1184,7 +1300,7 @@ struct ObjectFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     height_km: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    parent: Option<String>,
+    parent_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     elevation_mask_deg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1205,13 +1321,13 @@ struct VersionPeek {
 }
 
 impl Scenario {
-    /// EOP policy behind every Earth-rotation result of this scenario: `provided` when `eop.set` gave
-    /// values, `zero_default` when UT1-UTC = 0 and no polar motion are used because none was set.
+    /// EOP policy behind every Earth-rotation result of this scenario: `provided` for an explicit constant
+    /// or a selected daily table, `zero_default` when UT1-UTC = 0 and no polar motion are used because none was set.
     /// Replies, views, exports, screenshots and report files all label results by this one rule.
     /// DEBUG contract `scenario::eop_source`: whether EOP is set in; the class out. EOP values are
     /// never recorded.
     pub fn eop_source(&self) -> &'static str {
-        let has_eop = self.eop.is_some();
+        let has_eop = self.eop.is_some() || self.daily.is_some();
         let source = if has_eop { "provided" } else { "zero_default" };
         stkcraft_trace::function_result(
             "scenario::eop_source",
@@ -1224,6 +1340,55 @@ impl Scenario {
     pub fn identity(&self) -> ScenarioIdentity {
         self.identity.clone()
     }
+
+    /// A clone has fresh identity and cache handles. Compare only the inputs,
+    /// including changes made in place by an embedding application.
+    pub fn same_analysis_inputs(&self, other: &Self) -> bool {
+        let equal = self.epoch == other.epoch
+            && self.start == other.start
+            && self.stop == other.stop
+            && self.access == other.access
+            && self.central_body == other.central_body
+            && self.eop == other.eop
+            && self.daily == other.daily
+            && self.rotation.model() == other.rotation.model()
+            && self.daily_table.is_some() == other.daily_table.is_some()
+            && self.display == other.display
+            && self.display_frame == other.display_frame
+            && self.name == other.name
+            && self.policy_id == other.policy_id
+            && self.policy_version == other.policy_version
+            && self.last_object_id == other.last_object_id
+            && self.gm_bindings == other.gm_bindings
+            && self.facilities == other.facilities
+            && self.targets == other.targets
+            && self.sensors == other.sensors
+            && self.satellites == other.satellites;
+        stkcraft_trace::function_result("scenario::Scenario::same_analysis_inputs", || {
+            stkcraft_trace::json!({
+                "input":{"snapshot_objects":self.total_objects(),"current_objects":other.total_objects(),"time_scale":"TAI"},
+                "output":{"equal":equal}
+            })
+        });
+        equal
+    }
+
+    /// Signed TAI offsets for consumers using minutes from the scenario epoch.
+    /// Subtract before conversion so short intervals retain subsecond precision.
+    pub fn analysis_minutes(&self) -> Result<(f64, f64), stkcraft_time::TimeError> {
+        let result = self
+            .start
+            .duration_since(self.epoch)
+            .and_then(|start| self.stop.duration_since(self.epoch).map(|stop| (start.seconds_f64() / 60.0, stop.seconds_f64() / 60.0)));
+        stkcraft_trace::function_result("scenario::Scenario::analysis_minutes", || {
+            stkcraft_trace::json!({
+                "input":{"time_scale":"TAI","epoch":self.epoch.parts().ok(),"start":self.start.parts().ok(),"stop":self.stop.parts().ok()},
+                "output":{"offsets_minutes":result.as_ref().ok()},"error":result.as_ref().err().map(|_| "out_of_range")
+            })
+        });
+        result
+    }
+
     pub fn set_gm_binding(&mut self, binding: GmBinding) -> Result<(), ScenarioError> {
         let mut bindings = self.gm_bindings.clone();
         bindings.retain(|item| item.naif_id != binding.naif_id);
@@ -1235,10 +1400,18 @@ impl Scenario {
     }
     /// A blank scenario: no satellites, facilities, targets or sensors.
     pub fn empty(name: &str) -> Self {
+        stkcraft_trace::function_result("scenario::Scenario::empty", || {
+            stkcraft_trace::json!({
+                "input":{"name_bytes":name.len()},"output":{"last_object_id":0,"objects":0}
+            })
+        });
         let epoch = utc_date(2026, 1, 1).and_then(Epoch::from_utc).unwrap_or_default();
         let (policy_id, policy_version) = default_policy();
         Self {
             identity: ScenarioIdentity(Arc::new(())),
+            object_scope: ObjectScope(ScenarioIdentity(Arc::new(()))),
+            state_sources: None,
+            last_object_id: 0,
             name: name.to_string(),
             epoch,
             start: epoch,
@@ -1248,8 +1421,12 @@ impl Scenario {
             central_body: CentralBody::Earth,
             display_frame: Frame::Icrf,
             eop: None,
+            daily: None,
+            daily_table: None,
+            rotation: EarthRotation::Equinox,
             display: DisplaySettings::default(),
             access: AccessSettings::default(),
+            timeline_views: Vec::new(),
             gm_bindings: Vec::new(),
             satellites: Vec::new(),
             facilities: Vec::new(),
@@ -1275,6 +1452,7 @@ impl Scenario {
         let mut satellites = Vec::new();
         if let Ok(tle) = iss {
             satellites.push(Satellite {
+                object_id: 1,
                 name: tle.name.clone(),
                 body: BodyId::Earth,
                 orbit_source: OrbitSource::Tle { tle, propagator: Propagator::Sgp4, hpop: None },
@@ -1283,6 +1461,7 @@ impl Scenario {
         }
         if let Ok(tle) = gps {
             satellites.push(Satellite {
+                object_id: 2,
                 name: tle.name.clone(),
                 body: BodyId::Earth,
                 orbit_source: OrbitSource::Tle { tle, propagator: Propagator::Sgp4, hpop: None },
@@ -1290,8 +1469,16 @@ impl Scenario {
             });
         }
         let (policy_id, policy_version) = default_policy();
+        stkcraft_trace::function_result("scenario::Scenario::sample", || {
+            stkcraft_trace::json!({
+                "input":{"source":"historical_gp_2026_11_08"},"output":{"satellites":satellites.len(),"last_object_id":2},"error":satellites.len()!=2
+            })
+        });
         Self {
             identity: ScenarioIdentity(Arc::new(())),
+            object_scope: ObjectScope(ScenarioIdentity(Arc::new(()))),
+            state_sources: None,
+            last_object_id: 2,
             name: "Sample Scenario (historical TLE: 2026-11-08)".to_string(),
             epoch,
             start: epoch,
@@ -1301,8 +1488,12 @@ impl Scenario {
             central_body: CentralBody::Earth,
             display_frame: Frame::Icrf,
             eop: None,
+            daily: None,
+            daily_table: None,
+            rotation: EarthRotation::Equinox,
             display: DisplaySettings::default(),
             access: AccessSettings::default(),
+            timeline_views: Vec::new(),
             gm_bindings: Vec::new(),
             satellites,
             facilities: Vec::new(),
@@ -1333,6 +1524,30 @@ impl Scenario {
         objects
     }
 
+    pub fn object_scope(&self) -> ObjectScope {
+        stkcraft_trace::function_result(
+            "scenario::Scenario::object_scope",
+            || stkcraft_trace::json!({"input":{"objects":self.total_objects()},"output":{"last_object_id":self.last_object_id}}),
+        );
+        self.object_scope.clone()
+    }
+
+    pub fn object_by_id(&self, id: u32) -> Option<ObjectRef<'_>> {
+        let object = self
+            .satellites
+            .iter()
+            .map(ObjectRef::Satellite)
+            .chain(self.facilities.iter().map(ObjectRef::Facility))
+            .chain(self.targets.iter().map(ObjectRef::Target))
+            .chain(self.sensors.iter().map(ObjectRef::Sensor))
+            .find(|o| o.id() == id);
+        stkcraft_trace::function_result(
+            "scenario::Scenario::object_by_id",
+            || stkcraft_trace::json!({"input":{"object_id":id,"objects":self.total_objects()},"output":{"found":object.is_some()},"error":object.is_none()}),
+        );
+        object
+    }
+
     pub fn object(&self, name: &str) -> Option<ObjectRef<'_>> {
         if let Some(object) = self.satellites.iter().find(|object| object.name == name) {
             return Some(ObjectRef::Satellite(object));
@@ -1348,6 +1563,30 @@ impl Scenario {
 
     pub fn satellite(&self, name: &str) -> Result<&Satellite, ScenarioError> {
         self.satellites.iter().find(|object| object.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))
+    }
+
+    fn allocate_object_id(&mut self) -> Result<u32, ScenarioError> {
+        let next = self.last_object_id.checked_add(1);
+        stkcraft_trace::function_result("scenario::Scenario::allocate_object_id", || {
+            stkcraft_trace::json!({
+                "input":{"last_object_id":self.last_object_id},"output":{"object_id":next},"error":next.is_none()
+            })
+        });
+        let next = next.ok_or_else(|| ScenarioError::InvalidValue("scenario object IDs exhausted".into()))?;
+        self.last_object_id = next;
+        Ok(next)
+    }
+
+    /// When restoring a snapshot from this scenario's history, also reserve IDs
+    /// from the discarded branch. An undo must not make them available again.
+    pub fn retain_object_ids_from(&mut self, newer: &Scenario) {
+        let previous = self.last_object_id;
+        self.last_object_id = previous.max(newer.last_object_id);
+        stkcraft_trace::function_result("scenario::Scenario::retain_object_ids_from", || {
+            stkcraft_trace::json!({
+                "input":{"previous":previous,"other":newer.last_object_id},"output":{"last_object_id":self.last_object_id}
+            })
+        });
     }
 
     fn next_color(&self) -> [u8; 3] {
@@ -1371,19 +1610,30 @@ impl Scenario {
 
     /// Create a satellite from two TLE lines. The name must be unique and path-safe.
     pub fn add_satellite(&mut self, name: &str, line1: &str, line2: &str, color: Option<[u8; 3]>) -> Result<&Satellite, ScenarioError> {
-        self.ensure_new_name(name)?;
-        self.ensure_capacity()?;
-        if line1.len() > MAX_TLE_LINE_BYTES || line2.len() > MAX_TLE_LINE_BYTES {
-            return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
-        }
-        let tle = Tle::parse(name, line1, line2)?;
-        let color = color.unwrap_or_else(|| self.next_color());
-        self.satellites.push(Satellite {
-            name: name.to_string(),
-            body: BodyId::Earth,
-            orbit_source: OrbitSource::Tle { tle, propagator: Propagator::Sgp4, hpop: None },
-            color,
+        let result = (|| {
+            self.ensure_new_name(name)?;
+            self.ensure_capacity()?;
+            if line1.len() > MAX_TLE_LINE_BYTES || line2.len() > MAX_TLE_LINE_BYTES {
+                return Err(ScenarioError::Corrupt("TLE line too long".to_string()));
+            }
+            let tle = Tle::parse(name, line1, line2)?;
+            let color = color.unwrap_or_else(|| self.next_color());
+            let object_id = self.allocate_object_id()?;
+            self.satellites.push(Satellite {
+                object_id,
+                name: name.to_string(),
+                body: BodyId::Earth,
+                orbit_source: OrbitSource::Tle { tle, propagator: Propagator::Sgp4, hpop: None },
+                color,
+            });
+            Ok::<_, ScenarioError>(object_id)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::add_satellite", || {
+            stkcraft_trace::json!({
+                "input":{"source":"tle","line1_bytes":line1.len(),"line2_bytes":line2.len()},"output":{"object_id":result.as_ref().ok()},"error":result.is_err()
+            })
         });
+        result?;
         self.satellites.last().ok_or_else(|| ScenarioError::Corrupt("satellite disappeared".to_string()))
     }
 
@@ -1396,19 +1646,29 @@ impl Scenario {
         spk_target: Option<i32>,
         color: Option<[u8; 3]>,
     ) -> Result<&Satellite, ScenarioError> {
-        self.ensure_new_name(name)?;
-        self.ensure_capacity()?;
-        if let Some(elements) = elements.as_ref() {
-            elements.validate()?;
-            validate_element_binding(body, elements, &self.gm_bindings)?;
-        }
-        let orbit_source = match (elements, spk_target) {
-            (Some(elements), None) => OrbitSource::Elements(elements),
-            (None, Some(target)) => OrbitSource::Spk(target),
-            _ => return Err(ScenarioError::InvalidValue("exactly one orbit source is required".to_string())),
-        };
-        let color = color.unwrap_or_else(|| self.next_color());
-        self.satellites.push(Satellite { name: name.to_string(), body, orbit_source, color });
+        let result = (|| {
+            self.ensure_new_name(name)?;
+            self.ensure_capacity()?;
+            if let Some(elements) = elements.as_ref() {
+                elements.validate()?;
+                validate_element_binding(body, elements, &self.gm_bindings)?;
+            }
+            let orbit_source = match (elements, spk_target) {
+                (Some(elements), None) => OrbitSource::Elements(elements),
+                (None, Some(target)) => OrbitSource::Spk(target),
+                _ => return Err(ScenarioError::InvalidValue("exactly one orbit source is required".to_string())),
+            };
+            let color = color.unwrap_or_else(|| self.next_color());
+            let object_id = self.allocate_object_id()?;
+            self.satellites.push(Satellite { object_id, name: name.to_string(), body, orbit_source, color });
+            Ok::<_, ScenarioError>(object_id)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::add_satellite_orbit", || {
+            stkcraft_trace::json!({
+                "input":{"body_naif_id":body.naif_id(),"elements":elements.is_some(),"spk_target":spk_target},"output":{"object_id":result.as_ref().ok()},"error":result.is_err()
+            })
+        });
+        result?;
         self.satellites.last().ok_or_else(|| ScenarioError::Corrupt("satellite disappeared".to_string()))
     }
 
@@ -1430,21 +1690,30 @@ impl Scenario {
     }
 
     fn add_satellite_oem_untraced(&mut self, name: &str, body: BodyId, source: OemSource, color: Option<[u8; 3]>) -> Result<(), ScenarioError> {
-        self.ensure_new_name(name)?;
-        self.ensure_capacity()?;
-        source.validate()?;
-        let distinct = {
-            let mut paths: HashSet<&str> =
-                self.satellites.iter().filter_map(|satellite| satellite.orbit_source.oem()).map(|oem| oem.path.as_str()).collect();
-            paths.insert(source.path.as_str());
-            paths.len()
-        };
-        if distinct > MAX_OEM_SOURCES {
-            return Err(ScenarioError::InvalidValue(format!("a scenario may reference at most {MAX_OEM_SOURCES} OEM files")));
-        }
-        let color = color.unwrap_or_else(|| self.next_color());
-        self.satellites.push(Satellite { name: name.to_string(), body, orbit_source: OrbitSource::Oem(source), color });
-        Ok(())
+        let segments = source.segments;
+        let result = (|| {
+            self.ensure_new_name(name)?;
+            self.ensure_capacity()?;
+            source.validate()?;
+            let distinct = {
+                let mut sources: HashSet<_> = self.satellites.iter().filter_map(|sat| sat.orbit_source.oem()).collect();
+                sources.insert(&source);
+                sources.len()
+            };
+            if distinct > MAX_OEM_SOURCES {
+                return Err(ScenarioError::InvalidValue(format!("a scenario may reference at most {MAX_OEM_SOURCES} OEM source identities")));
+            }
+            let color = color.unwrap_or_else(|| self.next_color());
+            let object_id = self.allocate_object_id()?;
+            self.satellites.push(Satellite { object_id, name: name.to_string(), body, orbit_source: OrbitSource::Oem(source), color });
+            Ok::<_, ScenarioError>(object_id)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::add_satellite_oem_untraced", || {
+            stkcraft_trace::json!({
+                "input":{"body_naif_id":body.naif_id(),"segments":segments},"output":{"object_id":result.as_ref().ok()},"error":result.is_err()
+            })
+        });
+        result.map(|_| ())
     }
 
     pub fn add_facility_on_body(
@@ -1456,11 +1725,21 @@ impl Scenario {
         height_km: f64,
         color: Option<[u8; 3]>,
     ) -> Result<&Facility, ScenarioError> {
-        self.ensure_new_name(name)?;
-        self.ensure_capacity()?;
-        validate_ground_position(lat_deg, lon_deg, height_km)?;
-        let color = color.unwrap_or_else(|| self.next_color());
-        self.facilities.push(Facility { name: name.to_string(), body, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
+        let result = (|| {
+            self.ensure_new_name(name)?;
+            self.ensure_capacity()?;
+            validate_ground_position(lat_deg, lon_deg, height_km)?;
+            let color = color.unwrap_or_else(|| self.next_color());
+            let object_id = self.allocate_object_id()?;
+            self.facilities.push(Facility { object_id, name: name.to_string(), body, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
+            Ok::<_, ScenarioError>(object_id)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::add_facility_on_body", || {
+            stkcraft_trace::json!({
+                "input":{"body_naif_id":body.naif_id(),"units":["deg","km"],"position_valid":validate_ground_position(lat_deg,lon_deg,height_km).is_ok()},"output":{"object_id":result.as_ref().ok()},"error":result.is_err()
+            })
+        });
+        result?;
         self.facilities.last().ok_or_else(|| ScenarioError::Corrupt("facility disappeared".to_string()))
     }
 
@@ -1473,11 +1752,21 @@ impl Scenario {
         height_km: f64,
         color: Option<[u8; 3]>,
     ) -> Result<&Target, ScenarioError> {
-        self.ensure_new_name(name)?;
-        self.ensure_capacity()?;
-        validate_ground_position(lat_deg, lon_deg, height_km)?;
-        let color = color.unwrap_or_else(|| self.next_color());
-        self.targets.push(Target { name: name.to_string(), body, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
+        let result = (|| {
+            self.ensure_new_name(name)?;
+            self.ensure_capacity()?;
+            validate_ground_position(lat_deg, lon_deg, height_km)?;
+            let color = color.unwrap_or_else(|| self.next_color());
+            let object_id = self.allocate_object_id()?;
+            self.targets.push(Target { object_id, name: name.to_string(), body, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
+            Ok::<_, ScenarioError>(object_id)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::add_target_on_body", || {
+            stkcraft_trace::json!({
+                "input":{"body_naif_id":body.naif_id(),"units":["deg","km"],"position_valid":validate_ground_position(lat_deg,lon_deg,height_km).is_ok()},"output":{"object_id":result.as_ref().ok()},"error":result.is_err()
+            })
+        });
+        result?;
         self.targets.last().ok_or_else(|| ScenarioError::Corrupt("target disappeared".to_string()))
     }
     pub fn add_facility(
@@ -1488,21 +1777,25 @@ impl Scenario {
         height_km: f64,
         color: Option<[u8; 3]>,
     ) -> Result<&Facility, ScenarioError> {
-        self.ensure_new_name(name)?;
-        self.ensure_capacity()?;
-        validate_ground_position(lat_deg, lon_deg, height_km)?;
-        let color = color.unwrap_or_else(|| self.next_color());
-        self.facilities.push(Facility { name: name.to_string(), body: BodyId::Earth, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
-        self.facilities.last().ok_or_else(|| ScenarioError::Corrupt("facility disappeared".to_string()))
+        let result = self.add_facility_on_body(name, BodyId::Earth, lat_deg, lon_deg, height_km, color);
+        stkcraft_trace::function_result("scenario::Scenario::add_facility", || {
+            stkcraft_trace::json!({
+                "input":{"body_naif_id":BodyId::Earth.naif_id(),"units":["deg","km"],"position_valid":validate_ground_position(lat_deg,lon_deg,height_km).is_ok()},
+                "output":{"object_id":result.as_ref().ok().map(|v|v.object_id)},"error":result.is_err()
+            })
+        });
+        result
     }
 
     pub fn add_target(&mut self, name: &str, lat_deg: f64, lon_deg: f64, height_km: f64, color: Option<[u8; 3]>) -> Result<&Target, ScenarioError> {
-        self.ensure_new_name(name)?;
-        self.ensure_capacity()?;
-        validate_ground_position(lat_deg, lon_deg, height_km)?;
-        let color = color.unwrap_or_else(|| self.next_color());
-        self.targets.push(Target { name: name.to_string(), body: BodyId::Earth, lat_deg, lon_deg, height_km, elevation_mask_deg: 0.0, color });
-        self.targets.last().ok_or_else(|| ScenarioError::Corrupt("target disappeared".to_string()))
+        let result = self.add_target_on_body(name, BodyId::Earth, lat_deg, lon_deg, height_km, color);
+        stkcraft_trace::function_result("scenario::Scenario::add_target", || {
+            stkcraft_trace::json!({
+                "input":{"body_naif_id":BodyId::Earth.naif_id(),"units":["deg","km"],"position_valid":validate_ground_position(lat_deg,lon_deg,height_km).is_ok()},
+                "output":{"object_id":result.as_ref().ok().map(|v|v.object_id)},"error":result.is_err()
+            })
+        });
+        result
     }
 
     /// M0-M3 sensor creation shorthand: cone field of view with a fixed boresight.
@@ -1526,34 +1819,56 @@ impl Scenario {
         boresight: Boresight,
         color: Option<[u8; 3]>,
     ) -> Result<&Sensor, ScenarioError> {
-        self.ensure_new_name(name)?;
-        self.ensure_capacity()?;
-        validate_object_name(parent)?;
-        if !self.satellites.iter().any(|object| object.name == parent) && !self.facilities.iter().any(|object| object.name == parent) {
-            return Err(ScenarioError::InvalidParent(parent.to_string()));
-        }
-        validate_fov(&fov)?;
-        validate_boresight(&boresight)?;
-        if let Boresight::Tracking { target } = &boresight {
-            self.validate_tracking_target(target)?;
-        }
-        let color = color.unwrap_or_else(|| self.next_color());
-        self.sensors.push(Sensor::new(name.to_string(), parent.to_string(), fov, boresight, color));
-        self.sensors.last().ok_or_else(|| ScenarioError::Corrupt("sensor disappeared".to_string()))
+        let count = self.total_objects();
+        let tracking = boresight.target().is_some();
+        let half_angle_deg = fov.half_angle_deg();
+        let result = (|| {
+            self.ensure_new_name(name)?;
+            self.ensure_capacity()?;
+            validate_fov(&fov)?;
+            validate_boresight(&boresight)?;
+            let links = self.sensor_links(parent, &boresight)?;
+            let ids = (links.parent.id(), links.tracking.map(ObjectRef::id));
+            let object_id = self.allocate_object_id()?;
+            let color = color.unwrap_or_else(|| self.next_color());
+            self.sensors.push(Sensor::new(object_id, name.to_owned(), parent.to_owned(), ids, fov, boresight, color));
+            Ok::<_, ScenarioError>(())
+        })();
+        let result = result.and_then(|()| self.sensors.last().ok_or_else(|| ScenarioError::Corrupt("sensor disappeared".into())));
+        stkcraft_trace::function_result("scenario::Scenario::add_sensor_with_fov", || {
+            stkcraft_trace::json!({
+                "input":{"objects_before":count,"tracking":tracking,"half_angle_deg":half_angle_deg},
+                "output":{"created":result.is_ok(),"object_id":result.as_ref().ok().map(|v|v.object_id)}, "error":result.is_err()
+            })
+        });
+        result
     }
 
-    /// Update an existing sensor's FOV and/or boresight (already resolved by the caller).
+    /// Validate all links before changing either the aperture or the pointing.
     pub fn set_sensor(&mut self, name: &str, fov: SensorFov, boresight: Boresight) -> Result<ObjectInfo, ScenarioError> {
-        validate_fov(&fov)?;
-        validate_boresight(&boresight)?;
-        if let Boresight::Tracking { target } = &boresight {
-            self.validate_tracking_target(target)?;
-        }
-        let sensor = self.sensors.iter_mut().find(|sensor| sensor.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        sensor.fov = fov;
-        sensor.boresight = boresight;
-        sensor.sync_legacy();
-        Ok(object_info_sensor(sensor))
+        let tracking = boresight.target().is_some();
+        let half_angle_deg = fov.half_angle_deg();
+        let result = (|| {
+            validate_fov(&fov)?;
+            validate_boresight(&boresight)?;
+            let (index, current) =
+                self.sensors.iter().enumerate().find(|(_, s)| s.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_owned()))?;
+            self.bound_sensor_links(current)?;
+            let links = self.sensor_links(&current.parent, &boresight)?;
+            let target_id = links.tracking.map(ObjectRef::id);
+            let sensor = self.sensors.get_mut(index).ok_or_else(|| ScenarioError::UnknownObject(name.to_owned()))?;
+            sensor.fov = fov;
+            sensor.target_id = target_id;
+            sensor.boresight = boresight;
+            sensor.sync_legacy();
+            Ok::<_, ScenarioError>(ObjectRef::Sensor(sensor).info())
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::set_sensor", || {
+            stkcraft_trace::json!({
+                "input":{"tracking":tracking,"half_angle_deg":half_angle_deg},"output":{"updated":result.is_ok()},"error":result.is_err()
+            })
+        });
+        result
     }
 
     pub fn set_facility(
@@ -1565,19 +1880,26 @@ impl Scenario {
         elevation_mask_deg: f64,
         color: Option<[u8; 3]>,
     ) -> Result<ObjectInfo, ScenarioError> {
-        validate_ground_position(lat_deg, lon_deg, height_km)?;
-        validate_elevation_mask(elevation_mask_deg)?;
-        let facility =
-            self.facilities.iter_mut().find(|facility| facility.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        facility.lat_deg = lat_deg;
-        facility.lon_deg = lon_deg;
-        facility.height_km = height_km;
-        facility.elevation_mask_deg = elevation_mask_deg;
-        if let Some(color) = color {
-            facility.color = color;
-        }
-        let info = ObjectInfo { name: facility.name.clone(), kind: ObjectKind::Facility, parent: None, color: facility.color };
-        Ok(info)
+        let result = (|| {
+            validate_ground_position(lat_deg, lon_deg, height_km)?;
+            validate_elevation_mask(elevation_mask_deg)?;
+            let facility =
+                self.facilities.iter_mut().find(|facility| facility.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+            facility.lat_deg = lat_deg;
+            facility.lon_deg = lon_deg;
+            facility.height_km = height_km;
+            facility.elevation_mask_deg = elevation_mask_deg;
+            if let Some(color) = color {
+                facility.color = color;
+            }
+            Ok::<_, ScenarioError>(ObjectRef::Facility(facility).info())
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::set_facility", || {
+            stkcraft_trace::json!({
+            "input":{"units":["deg","km"],"position_valid":validate_ground_position(lat_deg,lon_deg,height_km).is_ok(),"mask_valid":validate_elevation_mask(elevation_mask_deg).is_ok()},"output":{"object_id":result.as_ref().ok().map(|v|v.object_id)},"error":result.is_err()
+            })
+        });
+        result
     }
 
     pub fn set_target(
@@ -1589,18 +1911,25 @@ impl Scenario {
         elevation_mask_deg: f64,
         color: Option<[u8; 3]>,
     ) -> Result<ObjectInfo, ScenarioError> {
-        validate_ground_position(lat_deg, lon_deg, height_km)?;
-        validate_elevation_mask(elevation_mask_deg)?;
-        let target = self.targets.iter_mut().find(|target| target.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        target.lat_deg = lat_deg;
-        target.lon_deg = lon_deg;
-        target.height_km = height_km;
-        target.elevation_mask_deg = elevation_mask_deg;
-        if let Some(color) = color {
-            target.color = color;
-        }
-        let info = ObjectInfo { name: target.name.clone(), kind: ObjectKind::Target, parent: None, color: target.color };
-        Ok(info)
+        let result = (|| {
+            validate_ground_position(lat_deg, lon_deg, height_km)?;
+            validate_elevation_mask(elevation_mask_deg)?;
+            let target = self.targets.iter_mut().find(|target| target.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+            target.lat_deg = lat_deg;
+            target.lon_deg = lon_deg;
+            target.height_km = height_km;
+            target.elevation_mask_deg = elevation_mask_deg;
+            if let Some(color) = color {
+                target.color = color;
+            }
+            Ok::<_, ScenarioError>(ObjectRef::Target(target).info())
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::set_target", || {
+            stkcraft_trace::json!({
+            "input":{"units":["deg","km"],"position_valid":validate_ground_position(lat_deg,lon_deg,height_km).is_ok(),"mask_valid":validate_elevation_mask(elevation_mask_deg).is_ok()},"output":{"object_id":result.as_ref().ok().map(|v|v.object_id)},"error":result.is_err()
+            })
+        });
+        result
     }
 
     pub fn set_access_settings(&mut self, access: AccessSettings) -> Result<AccessSettings, ScenarioError> {
@@ -1609,90 +1938,170 @@ impl Scenario {
         Ok(access)
     }
 
-    fn validate_tracking_target(&self, target: &str) -> Result<(), ScenarioError> {
-        validate_object_name(target)?;
-        match self.object(target).map(ObjectRef::kind) {
-            Some(ObjectKind::Satellite | ObjectKind::Facility | ObjectKind::Target) => Ok(()),
-            Some(ObjectKind::Sensor) => Err(ScenarioError::InvalidParent(target.to_string())),
-            None => Err(ScenarioError::UnknownObject(target.to_string())),
-        }
+    /// Resolve a stored edge by its ID and check the display mirrors. A stale name
+    /// must never substitute a different object after removal and re-creation.
+    pub fn bound_sensor_links(&self, sensor: &Sensor) -> Result<SensorLinks<'_>, ScenarioError> {
+        let result = sensor.resolve_links(|id| {
+            self.satellites
+                .iter()
+                .find(|v| v.object_id == id)
+                .map(ObjectRef::Satellite)
+                .or_else(|| self.facilities.iter().find(|v| v.object_id == id).map(ObjectRef::Facility))
+                .or_else(|| self.targets.iter().find(|v| v.object_id == id).map(ObjectRef::Target))
+                // Some state providers still take names. Refuse a shadowed label
+                // before they can resolve it to a different row in a mutated scene.
+                .filter(|v| self.object(v.name()).is_some_and(|named| named.id() == id))
+        });
+        stkcraft_trace::function_result("scenario::Scenario::bound_sensor_links", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":sensor.object_id,"parent_id":sensor.parent_id,"target_id":sensor.target_id},
+                "output":{"resolved":result.is_ok()},"error":result.is_err()
+            })
+        });
+        result
     }
 
-    /// Remove an object; removing a satellite/facility also removes its sensors.
+    /// Resolve a zero-offset Earth satellite's geocentric pointing axes in ECEF.
+    /// Use the coordinate derivative from the selected state source. Rotating
+    /// the ICRF velocity as a free vector preserves the inertial constraint.
+    pub fn nadir_sensor_axes(&self, name: &str, minutes: f64, resolver: &StateResolver<'_>) -> Result<stkcraft_frames::SensorAxes, ScenarioError> {
+        let sensor = self.object(name);
+        let result = (|| {
+            let Some(ObjectRef::Sensor(s)) = sensor else { return Err(ScenarioError::InvalidValue("expected a nadir sensor".into())) };
+            self.bound_sensor_links(s)?;
+            let frame = s.boresight.velocity_frame().ok_or_else(|| ScenarioError::InvalidValue("expected velocity-constrained nadir".into()))?;
+            let state = resolve_for_body(self, resolver, name, frame, minutes, BodyId::Earth)?;
+            let (p, v) = if frame == Frame::Icrf {
+                let t = state.identity.epoch_tai;
+                let eop = self.eop_at(t)?;
+                let rotate = |v| self.rotation.transform_at(frame, Frame::Ecef, v, t, |_| Ok::<_, ScenarioError>(eop.clone()));
+                (rotate(state.position)?, rotate(state.velocity)?)
+            } else {
+                (state.position, state.velocity)
+            };
+            stkcraft_frames::SensorAxes::nadir(p, v, frame)
+                .ok_or_else(|| ScenarioError::InvalidValue("nadir requires nonzero radius and transverse velocity".into()))
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::nadir_sensor_axes", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":sensor.map(ObjectRef::id),"minutes":minutes,"time_scale":"TAI","mode":sensor.and_then(|o|if let ObjectRef::Sensor(s)=o{Some(s.boresight.mode())}else{None})},
+                "output":{"frame":"ecef","axes_model":stkcraft_frames::NADIR_AXES_MODEL,"resolved":result.is_ok()},"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// Resolve user-entered names when creating or explicitly retargeting a sensor.
+    pub fn sensor_links(&self, parent: &str, boresight: &Boresight) -> Result<SensorLinks<'_>, ScenarioError> {
+        let result = checked_sensor_links(parent, boresight, |name| self.object(name));
+        stkcraft_trace::function_result("scenario::Scenario::sensor_links", || {
+            stkcraft_trace::json!({
+                "input":{"tracking":boresight.target().is_some()},"output":{"resolved":result.is_ok()},"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// Remove the object and all sensors attached to or tracking that specific ID.
     pub fn remove_object(&mut self, name: &str) -> Result<Vec<ObjectInfo>, ScenarioError> {
-        let info = self.object(name).map(ObjectRef::info).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let children: Vec<ObjectInfo> =
-            self.sensors.iter().filter(|sensor| sensor.parent == name || sensor.boresight.target() == Some(name)).map(object_info_sensor).collect();
-        match info.kind {
-            ObjectKind::Satellite => self.satellites.retain(|object| object.name != name),
-            ObjectKind::Facility => self.facilities.retain(|object| object.name != name),
-            ObjectKind::Target => self.targets.retain(|object| object.name != name),
-            ObjectKind::Sensor => self.sensors.retain(|object| object.name != name),
-        }
-        self.sensors.retain(|sensor| sensor.parent != name && sensor.boresight.target() != Some(name));
-        let mut removed = Vec::with_capacity(1 + children.len());
-        removed.push(info);
-        removed.extend(children);
-        Ok(removed)
+        let result = (|| {
+            let info = self.object(name).map(ObjectRef::info).ok_or_else(|| ScenarioError::UnknownObject(name.to_owned()))?;
+            let id = info.object_id;
+            let mut removed = vec![info];
+            self.satellites.retain(|v| v.object_id != id);
+            self.facilities.retain(|v| v.object_id != id);
+            self.targets.retain(|v| v.object_id != id);
+            self.sensors.retain(|v| {
+                if v.parent_id == id || v.target_id == Some(id) {
+                    removed.push(ObjectRef::Sensor(v).info());
+                    return false;
+                }
+                v.object_id != id
+            });
+            self.prune_timeline_views(&removed);
+            Ok::<_, ScenarioError>(removed)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::remove_object", || {
+            stkcraft_trace::json!({
+                "input":{"name_bytes":name.len()},
+                "output":{"object_id":result.as_ref().ok().and_then(|v|v.first()).map(|v|v.object_id),"removed":result.as_ref().ok().map(Vec::len),"views":self.timeline_views.len()},"error":result.is_err()
+            })
+        });
+        result
     }
 
-    /// M0-compatible satellite removal; child sensors are removed with it.
+    /// M0-compatible satellite removal follows the same cascade as object.remove.
     pub fn remove_satellite(&mut self, name: &str) -> Result<Satellite, ScenarioError> {
-        if self.object(name).map(ObjectRef::kind) != Some(ObjectKind::Satellite) {
-            return Err(ScenarioError::UnknownObject(name.to_string()));
-        }
-        self.sensors.retain(|sensor| sensor.parent != name && sensor.boresight.target() != Some(name));
-        let index = self.satellites.iter().position(|object| object.name == name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        Ok(self.satellites.remove(index))
+        let result = (|| {
+            let satellite = self.satellite(name)?.clone();
+            self.remove_object(name)?;
+            Ok::<_, ScenarioError>(satellite)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::remove_satellite", || {
+            stkcraft_trace::json!({
+                "input":{"name_bytes":name.len()},
+                "output":{"object_id":result.as_ref().ok().map(|v|v.object_id)},"error":result.is_err()
+            })
+        });
+        result
     }
 
     /// Rename an object; sensors follow a renamed satellite/facility parent.
     pub fn rename_object(&mut self, name: &str, new_name: &str) -> Result<ObjectInfo, ScenarioError> {
-        if name == new_name {
-            return self.object(name).map(ObjectRef::info).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()));
-        }
-        let kind = self.object(name).map(ObjectRef::kind).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        validate_object_name(new_name)?;
-        if self.has_name(new_name) {
-            return Err(ScenarioError::DuplicateObject(new_name.to_string()));
-        }
-        match kind {
-            ObjectKind::Satellite => {
-                if let Some(object) = self.satellites.iter_mut().find(|object| object.name == name) {
-                    object.name = new_name.to_string();
+        let result = (|| {
+            if name == new_name {
+                return self.object(name).map(ObjectRef::info).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()));
+            }
+            let (kind, id) = self.object(name).map(|v| (v.kind(), v.id())).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+            validate_object_name(new_name)?;
+            if self.has_name(new_name) {
+                return Err(ScenarioError::DuplicateObject(new_name.to_string()));
+            }
+            match kind {
+                ObjectKind::Satellite => {
+                    if let Some(object) = self.satellites.iter_mut().find(|object| object.object_id == id) {
+                        object.name = new_name.to_string();
+                    }
+                }
+                ObjectKind::Facility => {
+                    if let Some(object) = self.facilities.iter_mut().find(|object| object.object_id == id) {
+                        object.name = new_name.to_string();
+                    }
+                }
+                ObjectKind::Target => {
+                    if let Some(object) = self.targets.iter_mut().find(|object| object.object_id == id) {
+                        object.name = new_name.to_string();
+                    }
+                }
+                ObjectKind::Sensor => {
+                    if let Some(object) = self.sensors.iter_mut().find(|object| object.object_id == id) {
+                        object.name = new_name.to_string();
+                    }
                 }
             }
-            ObjectKind::Facility => {
-                if let Some(object) = self.facilities.iter_mut().find(|object| object.name == name) {
-                    object.name = new_name.to_string();
+            if matches!(kind, ObjectKind::Satellite | ObjectKind::Facility) {
+                for sensor in &mut self.sensors {
+                    if sensor.parent_id == id {
+                        sensor.parent = new_name.to_string();
+                    }
                 }
             }
-            ObjectKind::Target => {
-                if let Some(object) = self.targets.iter_mut().find(|object| object.name == name) {
-                    object.name = new_name.to_string();
-                }
-            }
-            ObjectKind::Sensor => {
-                if let Some(object) = self.sensors.iter_mut().find(|object| object.name == name) {
-                    object.name = new_name.to_string();
-                }
-            }
-        }
-        if matches!(kind, ObjectKind::Satellite | ObjectKind::Facility) {
             for sensor in &mut self.sensors {
-                if sensor.parent == name {
-                    sensor.parent = new_name.to_string();
+                if let Boresight::Tracking { target } = &mut sensor.boresight {
+                    if sensor.target_id == Some(id) {
+                        *target = new_name.to_string();
+                    }
                 }
             }
-        }
-        for sensor in &mut self.sensors {
-            if let Boresight::Tracking { target } = &mut sensor.boresight {
-                if target == name {
-                    *target = new_name.to_string();
-                }
-            }
-        }
-        self.object(new_name).map(ObjectRef::info).ok_or_else(|| ScenarioError::Corrupt("renamed object disappeared".to_string()))
+            self.object(new_name).map(ObjectRef::info).ok_or_else(|| ScenarioError::Corrupt("renamed object disappeared".to_string()))
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::rename_object", || {
+            stkcraft_trace::json!({
+                "input":{"name_bytes":name.len(),"new_name_bytes":new_name.len()},
+                "output":{"object_id":result.as_ref().ok().map(|v|v.object_id)},"error":result.is_err()
+            })
+        });
+        result
     }
 
     /// ICRF position (km) for any object at minutes after the scenario epoch.
@@ -1701,60 +2110,160 @@ impl Scenario {
     }
 
     fn object_parent_body(&self, object: ObjectRef<'_>) -> Result<BodyId, ScenarioError> {
-        match object {
+        let result = (|| match object {
             ObjectRef::Satellite(satellite) => Ok(satellite.body),
             ObjectRef::Facility(facility) => Ok(facility.body),
             ObjectRef::Target(target) => Ok(target.body),
-            ObjectRef::Sensor(sensor) => self
-                .satellites
-                .iter()
-                .find(|host| host.name == sensor.parent)
-                .map(|host| host.body)
-                .or_else(|| self.facilities.iter().find(|host| host.name == sensor.parent).map(|host| host.body))
-                .ok_or_else(|| ScenarioError::InvalidParent(sensor.parent.clone())),
-        }
+            ObjectRef::Sensor(sensor) => match self.bound_sensor_links(sensor)?.parent {
+                ObjectRef::Satellite(v) => Ok(v.body),
+                ObjectRef::Facility(v) => Ok(v.body),
+                _ => Err(ScenarioError::InvalidParent(sensor.parent.clone())),
+            },
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::object_parent_body", || {
+            stkcraft_trace::json!({
+            "input":{"object_id":object.id(),"kind":object.kind()},"output":{"parent_naif_id":result.as_ref().ok().map(|body|body.naif_id())},"error":result.is_err()
+            })
+        });
+        result
     }
 
-    fn surface_offset(body: BodyId, lat_deg: f64, lon_deg: f64, height_km: f64) -> Vec3 {
-        let lat = lat_deg.to_radians();
-        let lon = lon_deg.to_radians();
-        let (a, b) = body.reference_ellipsoid_km().unwrap_or((body.radius_km(), body.radius_km()));
-        let e2 = 1.0 - b * b / (a * a);
-        let n = a / (1.0 - e2 * lat.sin().powi(2)).sqrt();
-        Vec3::new((n + height_km) * lat.cos() * lon.cos(), (n + height_km) * lat.cos() * lon.sin(), (n * (1.0 - e2) + height_km) * lat.sin())
+    fn surface_offset(body: BodyId, lat_deg: f64, lon_deg: f64, height_km: f64) -> Result<Vec3, ScenarioError> {
+        use stkcraft_mathlib::formulas::frames::{geodetic_to_ecef, spheroid_to_fixed};
+        let (a, b) = body.surface_axes_km();
+        let result = (|| {
+            // Site fields are public and may have changed since insertion. Check
+            // before both fixed and inertial use, even on a sensor's parent.
+            validate_ground_position(lat_deg, lon_deg, height_km)?;
+            let (lat, lon) = (lat_deg.to_radians(), lon_deg.to_radians());
+            let [x, y, z] = if body == BodyId::Earth { geodetic_to_ecef(lat, lon, height_km) } else { spheroid_to_fixed(lat, lon, height_km, a, b) }
+                .ok_or_else(|| ScenarioError::InvalidValue("invalid body-fixed site coordinates".into()))?;
+            Ok(Vec3::new(x, y, z))
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::surface_offset", || {
+            stkcraft_trace::json!({"input":{"owner_naif_id":body.naif_id(),"axes_km":[a,b],"units":["deg","deg","km"],
+                "source":"stkcraft-geocalc","coordinates_finite":([lat_deg,lon_deg,height_km].into_iter().all(f64::is_finite))},
+                "output":{"frame":"bodyfixed","units":"km","resolved":result.is_ok()},"error":result.is_err()})
+        });
+        result
     }
     /// Position (km) of an object in the requested frame, using the scenario EOP when present.
     pub fn object_state(&self, name: &str, frame: Frame, minutes: f64) -> Result<ObjectState, ScenarioError> {
         self.object_state_in_origin(name, frame, minutes, Origin::Geocentric)
     }
 
-    /// User-defined non-Earth Kepler orbit relative to its host in ICRF axes.
-    /// Object state in a global origin (geocentric default, or heliocentric). Non-ICRF frames
-    /// are only valid for geocentric Earth objects.
+    /// Use the native SGP4, two-body and HPOP velocities. The secular J2/J4
+    /// propagators return instantaneous two-body velocities that omit the
+    /// changing orbital angles, so retain the full position derivative there.
     pub fn object_state_in_origin(&self, name: &str, frame: Frame, minutes: f64, origin: Origin) -> Result<ObjectState, ScenarioError> {
-        let position = self.position_in_frame_in_origin(name, frame, minutes, origin)?;
-        let dt_minutes = 0.5 / 60.0;
-        let before = self.position_in_frame_in_origin(name, frame, minutes - dt_minutes, origin)?;
-        let after = self.position_in_frame_in_origin(name, frame, minutes + dt_minutes, origin)?;
-        let velocity = (after - before).scale(1.0); // km / s over the 1 s central difference
-        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let parent_body = self.object_parent_body(object)?;
-        Ok(ObjectState { position, velocity, frame, parent_body })
+        let result: Result<ObjectState, ScenarioError> = (|| {
+            let mut identity = self.state_identity(name, minutes)?;
+            identity.origin = StateOrigin::Global(origin);
+            let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+            let parent_body = self.object_parent_body(object)?;
+            let terminal = match object {
+                ObjectRef::Sensor(sensor) => self.bound_sensor_links(sensor)?.parent,
+                other => other,
+            };
+            let dt = 0.5 / 60.0;
+            let (position, velocity) = if let ObjectRef::Satellite(satellite) = terminal
+                && matches!(satellite.orbit_source, OrbitSource::Tle { propagator: Propagator::Sgp4 | Propagator::TwoBody | Propagator::Hpop, .. })
+                && origin == Origin::Geocentric
+            {
+                let state = self.satellite_teme_state(satellite, identity.epoch_tai)?;
+                self.rotation
+                    .transform_state_at(Frame::Teme, frame, state.position_km, state.velocity_km_s, identity.epoch_tai, |t| self.eop_at(t))?
+            } else if origin == Origin::Geocentric
+                && parent_body == BodyId::Earth
+                && let ObjectRef::Satellite(satellite) = terminal
+                && matches!(satellite.orbit_source, OrbitSource::Tle { propagator: Propagator::J2 | Propagator::J4, .. })
+            {
+                // Evaluate the full secular derivative on exact TAI offsets.
+                // Adding a fractional minute to a large elapsed time can round across a daily knot.
+                let at = |tai| -> Result<Vec3, ScenarioError> {
+                    let p = self.satellite_teme_state(satellite, tai)?.position_km;
+                    self.rotation.transform_at(Frame::Teme, frame, p, tai, |t| self.eop_at(t))
+                };
+                let tai = identity.epoch_tai;
+                let half = stkcraft_frames::ROTATION_HALF_STEP;
+                (at(tai)?, at(tai.checked_add(half)?)? - at(tai.checked_sub(half)?)?)
+            } else if origin == Origin::Geocentric
+                && parent_body == BodyId::Earth
+                && let Some((_, site)) = self.surface_body_fixed(name)?
+            {
+                self.rotation.transform_state_at(Frame::Ecef, frame, site, Vec3::ZERO, identity.epoch_tai, |t| self.eop_at(t))?
+            } else {
+                let position = self.position_in_frame_in_origin(name, frame, minutes, origin)?;
+                let before = self.position_in_frame_in_origin(name, frame, minutes - dt, origin)?;
+                let after = self.position_in_frame_in_origin(name, frame, minutes + dt, origin)?;
+                (position, after - before)
+            };
+            Ok(ObjectState { identity, position, velocity, frame, parent_body })
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::object_state_in_origin", || {
+            stkcraft_trace::json!({
+                "input":{"frame":frame.as_str(),"origin":origin.name(),"minutes":minutes,"time_scale":"TAI"},
+                "output":result.as_ref().ok().map(|s|stkcraft_trace::json!({"object_id":s.identity.object_id,
+                    "owner_naif_id":s.parent_body.naif_id(),"epoch_tai":s.identity.epoch_tai.parts().ok(),"units":["km","km/s"]})),
+                "error":result.is_err()
+            })
+        });
+        result
     }
 
-    /// Body-fixed state of an object relative to its parent body. The returned `frame` is
-    /// `Frame::Fixed` as a marker (the frames crate has no generic body-fixed variant); callers
-    /// should label it with the object's parent body. Earth uses the renderer's ITRF/EOP path;
-    /// other bodies use the ephem IAU body-fixed attitude.
+    /// Body-fixed state relative to the owner. Frame::Fixed alone cannot identify the origin.
     pub fn object_state_body_fixed(&self, name: &str, minutes: f64) -> Result<ObjectState, ScenarioError> {
-        let position = self.body_fixed_position(name, minutes)?;
-        let dt_minutes = 0.5 / 60.0;
-        let before = self.body_fixed_position(name, minutes - dt_minutes)?;
-        let after = self.body_fixed_position(name, minutes + dt_minutes)?;
-        let velocity = after - before;
-        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let parent_body = self.object_parent_body(object)?;
-        Ok(ObjectState { position, velocity, frame: Frame::Fixed, parent_body })
+        let result: Result<ObjectState, ScenarioError> = (|| {
+            if let Some(site) = self.surface_state_body_fixed(name, minutes)? {
+                return Ok(site);
+            }
+            let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+            let parent_body = self.object_parent_body(object)?;
+            let mut state = if parent_body == BodyId::Earth {
+                self.object_state(name, Frame::Itrf, minutes)?
+            } else {
+                let position = self.body_fixed_position(name, minutes)?;
+                let dt_minutes = 0.5 / 60.0;
+                let before = self.body_fixed_position(name, minutes - dt_minutes)?;
+                let after = self.body_fixed_position(name, minutes + dt_minutes)?;
+                ObjectState { identity: self.state_identity(name, minutes)?, position, velocity: after - before, frame: Frame::Fixed, parent_body }
+            };
+            state.frame = Frame::Fixed;
+            state.identity.origin = StateOrigin::BodyFixed(parent_body);
+            Ok(state)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::object_state_body_fixed", || {
+            stkcraft_trace::json!({
+                "input":{"frame":"bodyfixed","minutes":minutes,"time_scale":"TAI"},
+                "output":result.as_ref().ok().map(|s|stkcraft_trace::json!({"object_id":s.identity.object_id,
+                    "owner_naif_id":s.parent_body.naif_id(),"epoch_tai":s.identity.epoch_tai.parts().ok(),"units":["km","km/s"]})),
+                "error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// A stationary site has zero velocity in its owner's axes. Do not subtract
+    /// two large translated inertial positions or sample adjacent epochs.
+    pub fn surface_state_body_fixed(&self, name: &str, minutes: f64) -> Result<Option<ObjectState>, ScenarioError> {
+        let result: Result<Option<ObjectState>, ScenarioError> = (|| {
+            let Some((body, position)) = self.surface_body_fixed(name)? else { return Ok(None) };
+            let mut identity = self.state_identity(name, minutes)?;
+            if body != BodyId::Earth {
+                // Without a defined rotation (e.g. Titan), no body-fixed frame can be reported.
+                BodyFrame::body_fixed(body)
+                    .rotation_from_icrf(identity.epoch_tai)
+                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?;
+            }
+            identity.origin = StateOrigin::BodyFixed(body);
+            Ok(Some(ObjectState { identity, position, velocity: Vec3::ZERO, frame: Frame::Fixed, parent_body: body }))
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::surface_state_body_fixed", || {
+            stkcraft_trace::json!({"input":{"name_bytes":name.len(),"minutes_tai":minutes},"output":{
+                "surface":result.as_ref().ok().map(Option::is_some),"frame":"bodyfixed","units":["km","km/TAI s"],
+                "owner_naif_id":result.as_ref().ok().and_then(Option::as_ref).map(|s|s.parent_body.naif_id())},"error":result.is_err()})
+        });
+        result
     }
 
     /// Body-fixed position of a surface object (facility, target, or a sensor on a facility)
@@ -1766,8 +2275,8 @@ impl Scenario {
         // Object names and stored coordinates are user data; only the owner and result are traced.
         stkcraft_trace::function_result("Scenario::surface_body_fixed", || {
             let output = match &result {
-                Ok(Some((body, p))) => {
-                    stkcraft_trace::json!({"surface": true, "owner_naif_id": body.naif_id(), "frame": "bodyfixed", "units": "km", "position_km": [p.x, p.y, p.z]})
+                Ok(Some((body, _))) => {
+                    stkcraft_trace::json!({"surface": true, "owner_naif_id": body.naif_id(), "frame": "bodyfixed", "units": "km"})
                 }
                 Ok(None) => stkcraft_trace::json!({"surface": false}),
                 Err(_) => stkcraft_trace::Value::Null,
@@ -1783,150 +2292,167 @@ impl Scenario {
     }
 
     fn surface_body_fixed_untraced(&self, name: &str) -> Result<Option<(BodyId, Vec3)>, ScenarioError> {
-        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let (body, lat_deg, lon_deg, height_km) = match object {
-            ObjectRef::Satellite(_) => return Ok(None),
-            ObjectRef::Facility(facility) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
-            ObjectRef::Target(target) => (target.body, target.lat_deg, target.lon_deg, target.height_km),
-            ObjectRef::Sensor(sensor) => match self.object(&sensor.parent) {
-                Some(ObjectRef::Satellite(_)) => return Ok(None),
-                Some(ObjectRef::Facility(facility)) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
-                _ => return Err(ScenarioError::InvalidParent(sensor.parent.clone())),
-            },
-        };
-        if ![lat_deg, lon_deg, height_km].iter().all(|value| value.is_finite()) {
-            return Err(ScenarioError::InvalidValue("surface coordinates must be finite".to_string()));
-        }
-        let position = if body == BodyId::Earth {
-            stkcraft_frames::geodetic_to_ecef(lat_deg.to_radians(), lon_deg.to_radians(), height_km)
-        } else {
-            Self::surface_offset(body, lat_deg, lon_deg, height_km)
-        };
-        Ok(Some((body, position)))
+        let result = (|| {
+            let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+            let (body, lat_deg, lon_deg, height_km) = match object {
+                ObjectRef::Satellite(_) => return Ok(None),
+                ObjectRef::Facility(facility) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
+                ObjectRef::Target(target) => (target.body, target.lat_deg, target.lon_deg, target.height_km),
+                ObjectRef::Sensor(sensor) => match self.bound_sensor_links(sensor)?.parent {
+                    ObjectRef::Satellite(_) => return Ok(None),
+                    ObjectRef::Facility(facility) => (facility.body, facility.lat_deg, facility.lon_deg, facility.height_km),
+                    _ => return Err(ScenarioError::InvalidParent(sensor.parent.clone())),
+                },
+            };
+            let position = Self::surface_offset(body, lat_deg, lon_deg, height_km)?;
+            Ok(Some((body, position)))
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::surface_body_fixed_untraced", || {
+            stkcraft_trace::json!({
+            "input":{"name_bytes":name.len()},"output":{"surface":result.as_ref().ok().map(Option::is_some),"frame":"bodyfixed","units":"km"},"error":result.is_err()
+            })
+        });
+        result
     }
 
     fn body_fixed_position(&self, name: &str, minutes: f64) -> Result<Vec3, ScenarioError> {
-        let time = self.time_at(minutes)?;
-        let eop = self.eop.clone().unwrap_or_default();
-        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        let parent_body = self.object_parent_body(object)?;
-        let global = self.position_in_frame(name, Frame::Icrf, minutes)?;
-        let origin = self.body_origin_icrf(parent_body, minutes)?;
-        let relative = global - origin;
-        if parent_body == BodyId::Earth {
-            return Ok(stkcraft_frames::transform(Frame::Icrf, Frame::Itrf, relative, time, &eop)?);
-        }
-        BodyFrame::body_fixed(parent_body)
-            .transform_from_icrf(relative, time)
-            .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))
+        let result: Result<Vec3, ScenarioError> = (|| {
+            let time = self.time_at(minutes)?;
+            let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+            let parent_body = self.object_parent_body(object)?;
+            let global = self.position_in_frame(name, Frame::Icrf, minutes)?;
+            let origin = self.body_origin_icrf(parent_body, minutes)?;
+            let relative = global - origin;
+            if parent_body == BodyId::Earth {
+                return self.rotation.transform_at(Frame::Icrf, Frame::Itrf, relative, time, |t| self.eop_at(t));
+            }
+            BodyFrame::body_fixed(parent_body)
+                .transform_from_icrf(relative, time)
+                .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))
+        })();
+        stkcraft_trace::function_result(
+            "scenario::Scenario::body_fixed_position",
+            || stkcraft_trace::json!({"input":{"name_bytes":name.len(),"minutes_tai":minutes},"output":result.as_ref().ok().map(|p|stkcraft_trace::json!({"frame":"bodyfixed","km":[p.x,p.y,p.z]})),"error":result.is_err()}),
+        );
+        result
     }
     fn position_in_frame(&self, name: &str, frame: Frame, minutes: f64) -> Result<Vec3, ScenarioError> {
         self.position_in_frame_in_origin(name, frame, minutes, Origin::Geocentric)
     }
 
     fn position_in_frame_in_origin(&self, name: &str, frame: Frame, minutes: f64, origin: Origin) -> Result<Vec3, ScenarioError> {
-        let time = self.time_at(minutes)?;
-        let eop = self.eop.clone().unwrap_or_default();
-        let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
-        // Scenario has no kernel graph. An explicitly selected SPK must be
-        // resolved by a kernel-aware service; stored TLE/elements are not a fallback.
-        if matches!(object, ObjectRef::Satellite(satellite) if satellite.orbit_source.spk_target().is_some()) {
-            return Err(ScenarioError::InvalidValue(format!("{name}: selected SPK state requires a kernel-aware service")));
-        }
-        // The scenario never reads files: an OEM state needs the engine's verified OEM service.
-        if matches!(object, ObjectRef::Satellite(satellite) if satellite.orbit_source.oem().is_some()) {
-            return Err(ScenarioError::InvalidValue(format!("{name}: OEM state requires the verified OEM service")));
-        }
-        if let ObjectRef::Sensor(sensor) = object {
-            let host = self.object(&sensor.parent).ok_or_else(|| ScenarioError::InvalidParent(sensor.parent.clone()))?;
-            // Only a satellite or facility may host a sensor, bounding attachment traversal to one step.
-            if !matches!(host, ObjectRef::Satellite(_) | ObjectRef::Facility(_)) {
-                return Err(ScenarioError::InvalidParent(sensor.parent.clone()));
+        let result = (|| {
+            let time = self.time_at(minutes)?;
+            let object = self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))?;
+            let object = match object {
+                ObjectRef::Sensor(sensor) => self.bound_sensor_links(sensor)?.parent,
+                terminal => terminal,
+            };
+            // Scenario has no kernel graph. An explicitly selected SPK must be
+            // resolved by a kernel-aware service; stored TLE/elements are not a fallback.
+            if matches!(object, ObjectRef::Satellite(satellite) if satellite.orbit_source.spk_target().is_some()) {
+                return Err(ScenarioError::InvalidValue(format!("{name}: selected SPK state requires a kernel-aware service")));
             }
-            return self.position_in_frame_in_origin(&sensor.parent, frame, minutes, origin);
-        }
-        let parent_body = self.object_parent_body(object)?;
-        if origin == Origin::Ssb {
-            return Err(ScenarioError::InvalidValue("solar-system barycentric origin is not implemented".to_string()));
-        }
-        if origin != Origin::Geocentric {
-            if frame != Frame::Icrf {
-                return Err(ScenarioError::InvalidValue("heliocentric states support only the ICRF frame".to_string()));
+            // The scenario never reads files: an OEM state needs the engine's verified OEM service.
+            if matches!(object, ObjectRef::Satellite(satellite) if satellite.orbit_source.oem().is_some()) {
+                return Err(ScenarioError::InvalidValue(format!("{name}: OEM state requires the verified OEM service")));
             }
-            // Heliocentric = geocentric ICRF + Earth's heliocentric position (Earth_helio = -Sun_geo).
-            let earth_origin = self.body_origin(BodyId::Earth, origin, minutes)?;
-            return Ok(self.position_in_frame(name, Frame::Icrf, minutes)? + earth_origin);
-        }
-        if parent_body != BodyId::Earth {
-            if frame != Frame::Icrf {
-                return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".to_string()));
+            let parent_body = self.object_parent_body(object)?;
+            if origin == Origin::Ssb {
+                return Err(ScenarioError::InvalidValue("solar-system barycentric origin is not implemented".to_string()));
             }
-            let origin = self.body_origin_icrf(parent_body, minutes)?;
-            let relative = match object {
-                ObjectRef::Satellite(satellite) => {
-                    let _ = satellite;
-                    return Err(ScenarioError::InvalidValue(format!("{name}: verified host GM is unavailable")));
+            if origin != Origin::Geocentric {
+                if frame != Frame::Icrf {
+                    return Err(ScenarioError::InvalidValue("heliocentric states support only the ICRF frame".to_string()));
                 }
-                ObjectRef::Facility(facility) => BodyFrame::body_fixed(parent_body)
-                    .transform_to_icrf(Self::surface_offset(parent_body, facility.lat_deg, facility.lon_deg, facility.height_km), time)
-                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?,
-                ObjectRef::Target(target) => BodyFrame::body_fixed(parent_body)
-                    .transform_to_icrf(Self::surface_offset(parent_body, target.lat_deg, target.lon_deg, target.height_km), time)
-                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?,
+                // Heliocentric = geocentric ICRF + Earth's heliocentric position (Earth_helio = -Sun_geo).
+                let earth_origin = self.body_origin(BodyId::Earth, origin, minutes)?;
+                return Ok(self.position_in_frame(name, Frame::Icrf, minutes)? + earth_origin);
+            }
+            if parent_body != BodyId::Earth {
+                if frame != Frame::Icrf {
+                    return Err(ScenarioError::InvalidValue("non-Earth objects support only the ICRF frame".to_string()));
+                }
+                let origin = self.body_origin_icrf(parent_body, minutes)?;
+                let (_, site) =
+                    self.surface_body_fixed(name)?.ok_or_else(|| ScenarioError::InvalidValue(format!("{name}: verified host GM is unavailable")))?;
+                let relative = BodyFrame::body_fixed(parent_body)
+                    .transform_to_icrf(site, time)
+                    .map_err(|error| ScenarioError::InvalidValue(format!("body-fixed frame: {error}")))?;
+                return Ok(origin + relative);
+            }
+            let (from, position) = if let ObjectRef::Satellite(satellite) = object {
+                (Frame::Teme, self.satellite_teme_state(satellite, time)?.position_km)
+            } else {
+                let (_, site) = self.surface_body_fixed(name)?.ok_or_else(|| ScenarioError::NoState(name.to_string()))?;
+                (Frame::Ecef, site)
+            };
+            self.rotation.transform_at(from, frame, position, time, |t| self.eop_at(t))
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::position_in_frame_in_origin", || {
+            stkcraft_trace::json!({
+            "input":{"name_bytes":name.len(),"minutes":minutes,"time_scale":"TAI","frame":frame.as_str(),"origin":origin.name()},
+                "output":{"resolved":result.is_ok(),"units":"km"},"error":result.is_err()
+            })
+        });
+        result
+    }
+    /// Geodetic latitude and longitude in degrees, ellipsoidal height in km.
+    /// Offsets are elapsed TAI minutes. Sites preserve their stored meridian.
+    /// A satellite on the axis uses the zero meridian by convention. The
+    /// geocentre and failed inverse projections have no valid subpoint.
+    pub fn object_subpoint(&self, name: &str, minutes: f64) -> Result<(f64, f64, f64), ScenarioError> {
+        let mut inverse = false;
+        let result = (|| {
+            self.time_at(minutes)?.parts()?;
+            let (lat, lon, h) = match self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))? {
+                ObjectRef::Satellite(_) => {
+                    let p = self.position_in_frame(name, Frame::Ecef, minutes)?;
+                    inverse = true;
+                    let [lat, lon, h] = stkcraft_mathlib::formulas::frames::ecef_to_geodetic(p.x, p.y, p.z)
+                        .ok_or_else(|| ScenarioError::InvalidValue("WGS84 inverse failed at this position".into()))?;
+                    return Ok((lat.to_degrees(), lon.to_degrees(), h));
+                }
+                ObjectRef::Facility(f) => (f.lat_deg, f.lon_deg, f.height_km),
+                ObjectRef::Target(t) => (t.lat_deg, t.lon_deg, t.height_km),
                 ObjectRef::Sensor(_) => return Err(ScenarioError::NoState(name.to_string())),
             };
-            return Ok(origin + relative);
-        }
-        match object {
-            ObjectRef::Satellite(satellite) => {
-                let teme = self.satellite_position(satellite, minutes)?;
-                Ok(stkcraft_frames::transform(Frame::Teme, frame, teme, time, &eop)?)
-            }
-            ObjectRef::Facility(facility) => {
-                let ecef = stkcraft_frames::geodetic_to_ecef(facility.lat_deg.to_radians(), facility.lon_deg.to_radians(), facility.height_km);
-                Ok(stkcraft_frames::transform(Frame::Ecef, frame, ecef, time, &eop)?)
-            }
-            ObjectRef::Target(target) => {
-                let ecef = stkcraft_frames::geodetic_to_ecef(target.lat_deg.to_radians(), target.lon_deg.to_radians(), target.height_km);
-                Ok(stkcraft_frames::transform(Frame::Ecef, frame, ecef, time, &eop)?)
-            }
-            ObjectRef::Sensor(_) => Err(ScenarioError::NoState(name.to_string())),
-        }
-    }
-    /// Geodetic subpoint (latitude, longitude, altitude km) at minutes after the epoch.
-    /// Geodetic latitude and longitude in degrees, and height in kilometres.
-    pub fn object_subpoint(&self, name: &str, minutes: f64) -> Result<(f64, f64, f64), ScenarioError> {
-        match self.object(name).ok_or_else(|| ScenarioError::UnknownObject(name.to_string()))? {
-            ObjectRef::Satellite(_) => {
-                let ecef = self.position_in_frame(name, Frame::Ecef, minutes)?;
-                let (lat, lon, height) = stkcraft_frames::ecef_to_geodetic(ecef);
-                Ok((lat.to_degrees(), lon.to_degrees(), height))
-            }
-            ObjectRef::Facility(facility) => Ok((facility.lat_deg, facility.lon_deg, facility.height_km)),
-            ObjectRef::Target(target) => Ok((target.lat_deg, target.lon_deg, target.height_km)),
-            ObjectRef::Sensor(_) => Err(ScenarioError::NoState(name.to_string())),
-        }
+            validate_ground_position(lat, lon, h)?;
+            Ok((lat, lon, h))
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::object_subpoint", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":self.object(name).map(ObjectRef::id),"minutes":minutes,"time_scale":"TAI",
+                    "inverse_ecef_wgs84":inverse},
+                "output":result.as_ref().ok().map(|(lat,lon,h)|stkcraft_trace::json!({"lat_deg":lat,"lon_deg":lon,"height_km":h})),
+                "error":result.is_err()
+            })
+        });
+        result
     }
 
-    fn satellite_position(&self, satellite: &Satellite, minutes: f64) -> Result<Vec3, ScenarioError> {
-        if satellite.body != BodyId::Earth {
-            return Err(ScenarioError::InvalidValue(format!("{}: verified host GM is unavailable", satellite.name)));
-        }
-        let (model, hpop) = satellite.orbit_source.tle_model().ok_or_else(|| ScenarioError::NoState(satellite.name.clone()))?;
-        let propagator = match model {
-            Propagator::Sgp4 => stkcraft_astro::Propagator::Sgp4,
-            Propagator::TwoBody => stkcraft_astro::Propagator::TwoBody,
-            Propagator::J2 => stkcraft_astro::Propagator::J2,
-            Propagator::J4 => stkcraft_astro::Propagator::J4,
-            Propagator::Hpop => stkcraft_astro::Propagator::Hpop(hpop.unwrap_or_default().into_astro()),
-        };
-        let time = self.epoch.checked_add(TimeSpan::from_seconds_f64(minutes * 60.0)?)?;
-        let tle = satellite.orbit_source.tle().ok_or_else(|| ScenarioError::NoState(satellite.name.clone()))?;
-        let tle_epoch = stkcraft_astro::tle_epoch_tai(tle)?;
-        // The public scenario time is relative to its epoch; every TLE propagator,
-        // including HPOP's force model, is anchored to the TLE reference instant.
-        let tle_minutes = time.duration_since(tle_epoch)?.seconds_f64() / 60.0;
-        Ok(astro_propagate(tle, &propagator, tle_minutes)?.position_km)
+    fn satellite_teme_state(&self, satellite: &Satellite, time: Epoch) -> Result<stkcraft_astro::State, ScenarioError> {
+        let result: Result<stkcraft_astro::State, ScenarioError> = (|| {
+            if satellite.body != BodyId::Earth {
+                return Err(ScenarioError::InvalidValue(format!("{}: verified host GM is unavailable", satellite.name)));
+            }
+            let (model, hpop) = satellite.orbit_source.resolved_tle_model().ok_or_else(|| ScenarioError::NoState(satellite.name.clone()))?;
+            let propagator = stkcraft_astro::Propagator::from_kind(model, hpop.map(HpopOptions::into_astro))?;
+            let tle = satellite.orbit_source.tle().ok_or_else(|| ScenarioError::NoState(satellite.name.clone()))?;
+            let tle_epoch = stkcraft_astro::tle_epoch_tai(tle)?;
+            // The public scenario time is relative to its epoch; every TLE propagator,
+            // including HPOP's force model, is anchored to the TLE reference instant.
+            let tle_minutes = time.duration_since(tle_epoch)?.seconds_f64() / 60.0;
+            Ok(astro_propagate(tle, &propagator, tle_minutes)?)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::satellite_teme_state", || {
+            stkcraft_trace::json!({
+                "input":{"object_id":satellite.object_id,"epoch_tai":time.parts().ok(),
+                    "model":satellite.orbit_source.tle_model().map(|(p,_)|p.as_str())},
+                "output":{"resolved":result.is_ok(),"frame":"teme","units":["km","km/TAI s"]},"error":result.is_err()
+            })
+        });
+        result
     }
 
     /// Position (km) of a parent body at the scenario time in the requested global origin.
@@ -1941,7 +2467,7 @@ impl Scenario {
     }
 
     /// Scenario-relative minutes to a TAI instant: the f64 boundary into the exact epoch.
-    fn time_at(&self, minutes: f64) -> Result<Epoch, ScenarioError> {
+    pub fn time_at(&self, minutes: f64) -> Result<Epoch, ScenarioError> {
         let instant = if minutes.is_finite() {
             TimeSpan::from_seconds_f64(minutes * 60.0).and_then(|span| self.epoch.checked_add(span)).map_err(ScenarioError::from)
         } else {
@@ -1957,112 +2483,182 @@ impl Scenario {
         instant
     }
 
-    /// Serialise and validate the current .stkcraft JSON form before saving it.
-    pub fn to_json_bytes(&self) -> Result<Vec<u8>, ScenarioError> {
-        if self.total_objects() > MAX_OBJECTS {
-            return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
-        }
-        validate_scenario_times(self.epoch, self.start, self.stop)?;
-        validate_policy(&self.policy_id, self.policy_version)?;
-        if let Some(eop) = self.eop.as_ref() {
-            eop.validate()?;
-        }
-        self.access.validate()?;
-        validate_gm_bindings(&self.gm_bindings)?;
-        validate_satellite_conventions(&self.satellites, &self.gm_bindings)?;
-        let mut objects = Vec::with_capacity(self.total_objects());
-        for satellite in &self.satellites {
-            objects.push(ObjectFile {
-                kind: "satellite".to_string(),
-                name: satellite.name.clone(),
-                color: satellite.color,
-                body: Some(body_slug(satellite.body)),
-                orbit_source: Some(match &satellite.orbit_source {
-                    OrbitSource::Tle { tle, propagator, hpop } => {
-                        OrbitFile::Tle { tle: [tle.line1.clone(), tle.line2.clone()], propagator: *propagator, hpop: *hpop }
-                    }
-                    OrbitSource::Elements(elements) => OrbitFile::Elements { elements: *elements },
-                    OrbitSource::Spk(target) => OrbitFile::Spk { target: *target },
-                    OrbitSource::Oem(source) => OrbitFile::Oem { oem: source.clone() },
-                }),
-                ..ObjectFile::default()
-            });
-        }
-        for facility in &self.facilities {
-            objects.push(ObjectFile {
-                kind: "facility".to_string(),
-                name: facility.name.clone(),
-                color: facility.color,
-                body: Some(body_slug(facility.body)),
-                lat_deg: Some(facility.lat_deg),
-                lon_deg: Some(facility.lon_deg),
-                height_km: Some(facility.height_km),
-                elevation_mask_deg: Some(facility.elevation_mask_deg),
-                ..ObjectFile::default()
-            });
-        }
-        for target in &self.targets {
-            objects.push(ObjectFile {
-                kind: "target".to_string(),
-                name: target.name.clone(),
-                color: target.color,
-                body: Some(body_slug(target.body)),
-                lat_deg: Some(target.lat_deg),
-                lon_deg: Some(target.lon_deg),
-                height_km: Some(target.height_km),
-                elevation_mask_deg: Some(target.elevation_mask_deg),
-                ..ObjectFile::default()
-            });
-        }
-        for sensor in &self.sensors {
-            objects.push(ObjectFile {
-                kind: "sensor".to_string(),
-                name: sensor.name.clone(),
-                color: sensor.color,
-                parent: Some(sensor.parent.clone()),
-                fov: Some(fov_file(&sensor.fov)),
-                boresight: Some(boresight_file(&sensor.boresight)),
-                ..ObjectFile::default()
-            });
-        }
-        let file = ScenarioFile {
-            schema_version: SCENARIO_SCHEMA_VERSION,
-            name: self.name.clone(),
-            epoch_tai: self.epoch.parts()?,
-            start_tai: self.start.parts()?,
-            stop_tai: self.stop.parts()?,
-            policy_id: self.policy_id.clone(),
-            policy_version: self.policy_version,
-            central_body: self.central_body,
-            display_frame: self.display_frame.as_str().to_string(),
-            eop: self.eop.as_ref().map(|eop| EopFile::from_eop(eop.clone())),
-            display: self.display,
-            access: self.access,
-            gm_bindings: self.gm_bindings.clone(),
-            objects,
-        };
-        let bytes = serde_json::to_vec(&file).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
-        if bytes.len() as u64 > MAX_SCENARIO_BYTES {
-            return Err(ScenarioError::TooLarge { size: bytes.len() as u64, limit: MAX_SCENARIO_BYTES });
-        }
-        // Public scenario fields can be changed by library callers; reject invalid models before
-        // an atomic save can replace a readable project with one the loader would reject.
-        Self::from_json_bytes(&bytes)?;
-        Ok(bytes)
+    /// Replace file references on a copy before exchange. A receiver can reject
+    /// a non-portable document by checking whether this changed any field.
+    /// Validate before editing so a bad digest cannot become a path fragment.
+    pub fn detach_source_paths(&mut self) -> Result<bool, ScenarioError> {
+        let result = (|| {
+            if self.satellites.len() > MAX_OBJECTS {
+                return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
+            }
+            validate_gm_bindings(&self.gm_bindings)?;
+            // A Rust caller may have edited public satellite fields since decoding.
+            // Check the same cache budget before rewriting paths or reading any files.
+            let mut identities = HashSet::new();
+            for source in self.satellites.iter().filter_map(|s| s.orbit_source.oem()) {
+                source.validate()?;
+                identities.insert(source);
+                if identities.len() > MAX_OEM_SOURCES {
+                    return Err(ScenarioError::Corrupt("too many distinct OEM source identities".into()));
+                }
+            }
+            let mut changed = false;
+            for sat in &mut self.satellites {
+                if let OrbitSource::Oem(source) = &mut sat.orbit_source {
+                    let reference = format!("{}{}", OemSource::DETACHED_PREFIX, source.sha256);
+                    changed |= source.path != reference;
+                    source.path = reference;
+                }
+            }
+            for binding in &mut self.gm_bindings {
+                let reference = format!("{}{}", GmBinding::DETACHED_PREFIX, binding.sha256);
+                changed |= binding.path != reference;
+                binding.path = reference;
+            }
+            if changed {
+                self.invalidate_state_sources();
+            }
+            Ok(changed)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::detach_source_paths", || {
+            stkcraft_trace::json!({"input":{"satellites":self.satellites.len(),"gm_bindings":self.gm_bindings.len()},
+                "output":{"changed":result.as_ref().ok()},"error":result.is_err()})
+        });
+        result
     }
 
-    /// Parse the current schema (13) or migrate schema 12 or 11. Neither older schema has the `oem`
-    /// orbit source, and schema 11 also limits the display central body to Earth, Sun or Moon. Other
-    /// schemas are rejected; input bytes are never changed.
-    /// DEBUG contract `scenario::load_schema`: the schema version in; the class (`current`,
-    /// `migrated_from_12`, `migrated_from_11`, `unsupported`, `corrupt`, `too_large` or `invalid`)
-    /// and the central body NAIF id out. Names, paths and error text are never recorded.
+    /// Serialise and validate the current .stkcraft JSON form before saving it.
+    pub fn to_json_bytes(&self) -> Result<Vec<u8>, ScenarioError> {
+        let result = (|| {
+            if self.total_objects() > MAX_OBJECTS {
+                return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
+            }
+            validate_scenario_times(self.epoch, self.start, self.stop)?;
+            validate_policy(&self.policy_id, self.policy_version)?;
+            if self.daily.is_some() && self.eop.is_some() {
+                return Err(ScenarioError::InvalidValue("conflicting EOP sources".into()));
+            }
+            if let Some(eop) = self.eop.as_ref() {
+                eop.validate()?;
+            }
+            self.access.validate()?;
+            validate_gm_bindings(&self.gm_bindings)?;
+            validate_satellite_conventions(&self.satellites, &self.gm_bindings)?;
+            let mut objects = Vec::with_capacity(self.total_objects());
+            for satellite in &self.satellites {
+                objects.push(ObjectFile {
+                    object_id: satellite.object_id,
+                    kind: "satellite".to_string(),
+                    name: satellite.name.clone(),
+                    color: satellite.color,
+                    body: Some(body_slug(satellite.body)),
+                    orbit_source: Some(match &satellite.orbit_source {
+                        OrbitSource::Tle { tle, propagator, hpop } => {
+                            OrbitFile::Tle { tle: [tle.line1.clone(), tle.line2.clone()], propagator: *propagator, hpop: *hpop }
+                        }
+                        OrbitSource::Elements(elements) => OrbitFile::Elements { elements: *elements },
+                        OrbitSource::Spk(target) => OrbitFile::Spk { target: *target },
+                        OrbitSource::Oem(source) => OrbitFile::Oem { oem: source.clone() },
+                    }),
+                    ..ObjectFile::default()
+                });
+            }
+            for facility in &self.facilities {
+                objects.push(ObjectFile {
+                    object_id: facility.object_id,
+                    kind: "facility".to_string(),
+                    name: facility.name.clone(),
+                    color: facility.color,
+                    body: Some(body_slug(facility.body)),
+                    lat_deg: Some(facility.lat_deg),
+                    lon_deg: Some(facility.lon_deg),
+                    height_km: Some(facility.height_km),
+                    elevation_mask_deg: Some(facility.elevation_mask_deg),
+                    ..ObjectFile::default()
+                });
+            }
+            for target in &self.targets {
+                objects.push(ObjectFile {
+                    object_id: target.object_id,
+                    kind: "target".to_string(),
+                    name: target.name.clone(),
+                    color: target.color,
+                    body: Some(body_slug(target.body)),
+                    lat_deg: Some(target.lat_deg),
+                    lon_deg: Some(target.lon_deg),
+                    height_km: Some(target.height_km),
+                    elevation_mask_deg: Some(target.elevation_mask_deg),
+                    ..ObjectFile::default()
+                });
+            }
+            // A single index prevents a quadratic scan when validating a large sensor set.
+            let index: HashMap<_, _> = self.objects().into_iter().map(|v| (v.id(), v)).collect();
+            for sensor in &self.sensors {
+                sensor.resolve_links(|id| index.get(&id).copied())?;
+                objects.push(ObjectFile {
+                    object_id: sensor.object_id,
+                    kind: "sensor".to_string(),
+                    name: sensor.name.clone(),
+                    color: sensor.color,
+                    parent_id: Some(sensor.parent_id),
+                    fov: Some(fov_file(&sensor.fov)),
+                    boresight: Some(boresight_file(sensor)),
+                    ..ObjectFile::default()
+                });
+            }
+            let file = ScenarioFile {
+                schema_version: SCENARIO_SCHEMA_VERSION,
+                last_object_id: self.last_object_id,
+                name: self.name.clone(),
+                epoch_tai: self.epoch.parts()?,
+                start_tai: self.start.parts()?,
+                stop_tai: self.stop.parts()?,
+                policy_id: self.policy_id.clone(),
+                policy_version: self.policy_version,
+                central_body: self.central_body,
+                display_frame: self.display_frame.as_str().to_string(),
+                eop: self.eop.as_ref().map(|eop| EopFile::from_eop(eop.clone())),
+                finals2000a: self.daily.clone(),
+                earth_rotation: match self.rotation {
+                    EarthRotation::Equinox => None,
+                    EarthRotation::Iers2010(_) => Some(stkcraft_frames::CIO_MODEL.to_owned()),
+                },
+                display: self.display,
+                access: self.access,
+                timeline_views: self.timeline_views.clone(),
+                gm_bindings: self.gm_bindings.clone(),
+                objects,
+            };
+            let bytes = serde_json::to_vec(&file).map_err(|err| ScenarioError::Corrupt(err.to_string()))?;
+            if bytes.len() as u64 > MAX_SCENARIO_BYTES {
+                return Err(ScenarioError::TooLarge { size: bytes.len() as u64, limit: MAX_SCENARIO_BYTES });
+            }
+            // Public scenario fields can be changed by library callers; reject invalid models before
+            // an atomic save can replace a readable project with one the loader would reject.
+            Self::from_json_bytes(&bytes)?;
+            Ok(bytes)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::to_json_bytes", || {
+            stkcraft_trace::json!({
+            "input":{"objects":self.total_objects(),"last_object_id":self.last_object_id,"views":self.timeline_views.len()},"output":{"schema_version":SCENARIO_SCHEMA_VERSION,"bytes":result.as_ref().ok().map(Vec::len)},"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// Parse only the current schema. Never infer new identities from an older project.
+    /// The version probe records a safe class before any graph is installed.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ScenarioError> {
         let (version, class, result) = Self::load_schema(bytes);
         stkcraft_trace::function_result("scenario::load_schema", || {
             stkcraft_trace::json!({
                 "input": {"schema_version": version},
                 "output": {"class": class, "central_body_naif_id": result.as_ref().ok().map(|scenario| scenario.central_body.body_id().naif_id())},
+            })
+        });
+        stkcraft_trace::function_result("scenario::Scenario::from_json_bytes", || {
+            stkcraft_trace::json!({
+            "input":{"bytes":bytes.len()},"output":{"schema_version":result.as_ref().ok().map(|_|SCENARIO_SCHEMA_VERSION)},"error":result.is_err()
             })
         });
         result
@@ -2077,60 +2673,72 @@ impl Scenario {
             Err(err) => return (None, "corrupt", Err(ScenarioError::Corrupt(err.to_string()))),
         };
         let version = peek.schema_version;
-        let class = if version == SCENARIO_SCHEMA_VERSION {
-            "current"
-        } else if version == PREVIOUS_SCENARIO_SCHEMA_VERSION {
-            "migrated_from_12"
-        } else if version == LEGACY_SCENARIO_SCHEMA_VERSION {
-            "migrated_from_11"
-        } else {
+        if version != SCENARIO_SCHEMA_VERSION {
             return (Some(version), "unsupported", Err(ScenarioError::UnsupportedSchema(version)));
-        };
+        }
         let file: ScenarioFile = match serde_json::from_slice(bytes) {
             Ok(file) => file,
             Err(err) => return (Some(version), "corrupt", Err(ScenarioError::Corrupt(err.to_string()))),
         };
-        if version == LEGACY_SCENARIO_SCHEMA_VERSION && !file.central_body.allowed_in_schema_11() {
-            return (
-                Some(version),
-                "corrupt",
-                Err(ScenarioError::Corrupt(format!("schema 11 allows only earth, sun or moon as central body, not {}", file.central_body.as_str()))),
-            );
-        }
-        if version != SCENARIO_SCHEMA_VERSION && file.objects.iter().any(|object| matches!(object.orbit_source, Some(OrbitFile::Oem { .. }))) {
-            return (Some(version), "corrupt", Err(ScenarioError::Corrupt(format!("schema {version} has no OEM orbit source"))));
-        }
         match Self::from_file(file) {
-            Ok(scenario) => (Some(version), class, Ok(scenario)),
+            Ok(scenario) => (Some(version), "current", Ok(scenario)),
             Err(error) => (Some(version), "invalid", Err(error)),
         }
     }
 
     fn from_file(file: ScenarioFile) -> Result<Self, ScenarioError> {
-        let display_frame = Frame::parse(&file.display_frame)?;
-        let eop = match file.eop {
-            Some(eop) => {
-                let eop = eop.to_eop();
-                eop.validate()?;
-                Some(eop)
+        let result = (|| {
+            let display_frame = Frame::parse(&file.display_frame)?;
+            let eop = match file.eop {
+                Some(eop) => {
+                    let eop = eop.to_eop();
+                    eop.validate()?;
+                    Some(eop)
+                }
+                None => None,
+            };
+            let mut scene = Self::from_parts(
+                file.name,
+                Epoch::from_parts(file.epoch_tai)?,
+                Epoch::from_parts(file.start_tai)?,
+                Epoch::from_parts(file.stop_tai)?,
+                file.policy_id,
+                file.policy_version,
+                file.central_body,
+                display_frame,
+                eop,
+                file.display,
+                file.access,
+                file.gm_bindings,
+                file.last_object_id,
+                file.objects,
+            )?;
+            if let Some(d) = file.finals2000a {
+                if scene.eop.is_some() || !is_canonical_source_digest(&d.sha256) {
+                    return Err(ScenarioError::Corrupt("conflicting EOP sources or invalid finals2000A digest".into()));
+                }
+                scene.daily = Some(d);
             }
-            None => None,
-        };
-        Self::from_parts(
-            file.name,
-            Epoch::from_parts(file.epoch_tai)?,
-            Epoch::from_parts(file.start_tai)?,
-            Epoch::from_parts(file.stop_tai)?,
-            file.policy_id,
-            file.policy_version,
-            file.central_body,
-            display_frame,
-            eop,
-            file.display,
-            file.access,
-            file.gm_bindings,
-            file.objects,
-        )
+            if file.earth_rotation.is_some() {
+                if scene.daily.is_none() {
+                    return Err(ScenarioError::Corrupt("missing daily EOP binding for Earth rotation".into()));
+                }
+                scene.rotation = EarthRotation::Iers2010(None);
+            }
+            for view in file.timeline_views {
+                if scene.timeline_views.iter().any(|v| v.name == view.name) {
+                    return Err(ScenarioError::Corrupt("duplicate timeline view".into()));
+                }
+                scene.set_timeline_view(view)?;
+            }
+            Ok(scene)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::from_file", || {
+            stkcraft_trace::json!({
+            "input":{"schema_version":file.schema_version,"last_object_id":file.last_object_id},"output":{"objects":result.as_ref().ok().map(Scenario::total_objects),"views":result.as_ref().ok().map(|s|s.timeline_views.len())},"error":result.is_err()
+            })
+        });
+        result
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2147,166 +2755,266 @@ impl Scenario {
         display: DisplaySettings,
         access: AccessSettings,
         gm_bindings: Vec<GmBinding>,
+        last_object_id: u32,
         objects: Vec<ObjectFile>,
     ) -> Result<Self, ScenarioError> {
-        validate_object_name(&name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
-        validate_scenario_times(epoch, start, stop)?;
-        validate_policy(&policy_id, policy_version)?;
-        if let Some(eop) = eop.as_ref() {
-            eop.validate()?;
-        }
-        access.validate()?;
-        validate_gm_bindings(&gm_bindings)?;
-        if objects.len() > MAX_OBJECTS {
-            return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
-        }
-        let mut names = HashSet::with_capacity(objects.len());
-        let mut satellites = Vec::new();
-        let mut facilities = Vec::new();
-        let mut targets = Vec::new();
-        let mut sensors = Vec::new();
-        let mut oem_paths: HashSet<String> = HashSet::new();
-        for object in objects {
-            validate_object_name(&object.name)?;
-            if !names.insert(object.name.clone()) {
-                return Err(ScenarioError::DuplicateObject(object.name));
+        let count = objects.len();
+        let result = (|| {
+            validate_object_name(&name).map_err(|_| ScenarioError::Corrupt("invalid scenario name".to_string()))?;
+            validate_scenario_times(epoch, start, stop)?;
+            validate_policy(&policy_id, policy_version)?;
+            if let Some(eop) = eop.as_ref() {
+                eop.validate()?;
             }
-            match object.kind.as_str() {
-                "satellite" => {
-                    reject_fields(&object, true, false, false, false)?;
-                    reject_ground_extras(&object)?;
-                    reject_sensor_extras(&object)?;
-                    let body = parse_object_body(object.body.as_deref())?;
-                    let orbit_source = match object.orbit_source.ok_or_else(|| ScenarioError::Corrupt("satellite is missing orbitSource".into()))? {
-                        OrbitFile::Tle { tle: lines, propagator, hpop } if body == BodyId::Earth => {
-                            if lines[0].len() > MAX_TLE_LINE_BYTES || lines[1].len() > MAX_TLE_LINE_BYTES {
-                                return Err(ScenarioError::Corrupt("TLE line too long".into()));
-                            }
-                            if let Some(hpop) = hpop {
-                                hpop.validate()?;
-                            }
-                            if hpop.is_some() && propagator != Propagator::Hpop {
-                                return Err(ScenarioError::Corrupt("HPOP options require HPOP propagator".into()));
-                            }
-                            OrbitSource::Tle { tle: Tle::parse(&object.name, &lines[0], &lines[1])?, propagator, hpop }
-                        }
-                        OrbitFile::Elements { elements } => {
-                            elements.validate()?;
-                            OrbitSource::Elements(elements)
-                        }
-                        OrbitFile::Spk { target } => OrbitSource::Spk(target),
-                        OrbitFile::Oem { oem } => {
-                            oem.validate()?;
-                            oem_paths.insert(oem.path.clone());
-                            if oem_paths.len() > MAX_OEM_SOURCES {
-                                return Err(ScenarioError::Corrupt("too many distinct OEM files".into()));
-                            }
-                            OrbitSource::Oem(oem)
-                        }
-                        _ => return Err(ScenarioError::Corrupt("TLE requires Earth host".into())),
-                    };
-                    satellites.push(Satellite { name: object.name, body, orbit_source, color: object.color });
-                }
-                "facility" => {
-                    reject_fields(&object, false, true, false, false)?;
-                    reject_satellite_fields(&object)?;
-                    reject_sensor_extras(&object)?;
-                    let (lat, lon, height) = ground_fields(&object)?;
-                    validate_ground_position(lat, lon, height)?;
-                    let elevation_mask_deg = object.elevation_mask_deg.unwrap_or(0.0);
-                    validate_elevation_mask(elevation_mask_deg)?;
-                    facilities.push(Facility {
-                        name: object.name,
-                        body: parse_object_body(object.body.as_deref())?,
-                        lat_deg: lat,
-                        lon_deg: lon,
-                        height_km: height,
-                        elevation_mask_deg,
-                        color: object.color,
-                    });
-                }
-                "target" => {
-                    reject_fields(&object, false, false, true, false)?;
-                    reject_satellite_fields(&object)?;
-                    reject_sensor_extras(&object)?;
-                    let (lat, lon, height) = ground_fields(&object)?;
-                    validate_ground_position(lat, lon, height)?;
-                    let elevation_mask_deg = object.elevation_mask_deg.unwrap_or(0.0);
-                    validate_elevation_mask(elevation_mask_deg)?;
-                    targets.push(Target {
-                        name: object.name,
-                        body: parse_object_body(object.body.as_deref())?,
-                        lat_deg: lat,
-                        lon_deg: lon,
-                        height_km: height,
-                        elevation_mask_deg,
-                        color: object.color,
-                    });
-                }
-                "sensor" => {
-                    reject_fields(&object, false, false, false, true)?;
-                    reject_satellite_fields(&object)?;
-                    reject_ground_extras(&object)?;
-                    let parent = object.parent.clone().ok_or_else(|| ScenarioError::Corrupt("sensor is missing parent".to_string()))?;
-                    validate_object_name(&parent)?;
-                    let (fov, boresight) = parse_sensor_fields(&object)?;
-                    sensors.push(Sensor::new(object.name, parent, fov, boresight, object.color));
-                }
-                other => return Err(ScenarioError::Corrupt(format!("unknown object kind {other}"))),
+            access.validate()?;
+            validate_gm_bindings(&gm_bindings)?;
+            if objects.len() > MAX_OBJECTS {
+                return Err(ScenarioError::TooManyObjects { limit: MAX_OBJECTS });
             }
-        }
-        for sensor in &sensors {
-            if !satellites.iter().any(|object| object.name == sensor.parent) && !facilities.iter().any(|object| object.name == sensor.parent) {
-                return Err(ScenarioError::InvalidParent(sensor.parent.clone()));
+            let mut satellites = Vec::new();
+            let mut facilities = Vec::new();
+            let mut targets = Vec::new();
+            // Only live IDs are indexed. A hostile lastObjectId must never size an allocation.
+            let mut names = HashSet::with_capacity(count);
+            let mut ids = HashSet::with_capacity(count);
+            for object in &objects {
+                validate_object_name(&object.name)?;
+                if !names.insert(object.name.as_str()) {
+                    return Err(ScenarioError::DuplicateObject(object.name.clone()));
+                }
+                if object.object_id == 0 || object.object_id > last_object_id || !ids.insert(object.object_id) {
+                    return Err(ScenarioError::Corrupt("invalid or duplicate objectId".into()));
+                }
             }
-            if let Boresight::Tracking { target } = &sensor.boresight {
-                let is_valid_kind = satellites.iter().any(|object| object.name == *target)
-                    || facilities.iter().any(|object| object.name == *target)
-                    || targets.iter().any(|object| object.name == *target);
-                if !is_valid_kind {
-                    if sensors.iter().any(|object| object.name == *target) {
-                        return Err(ScenarioError::InvalidParent(target.clone()));
+            let mut pending_sensors = Vec::new();
+            let mut oem_sources: HashSet<OemSource> = HashSet::new();
+            for object in objects {
+                match object.kind.as_str() {
+                    "satellite" => {
+                        reject_fields(&object, true, false, false, false)?;
+                        reject_ground_extras(&object)?;
+                        reject_sensor_extras(&object)?;
+                        let body = parse_object_body(object.body.as_deref())?;
+                        let orbit_source =
+                            match object.orbit_source.ok_or_else(|| ScenarioError::Corrupt("satellite is missing orbitSource".into()))? {
+                                OrbitFile::Tle { tle: lines, propagator, hpop } if body == BodyId::Earth => {
+                                    if lines[0].len() > MAX_TLE_LINE_BYTES || lines[1].len() > MAX_TLE_LINE_BYTES {
+                                        return Err(ScenarioError::Corrupt("TLE line too long".into()));
+                                    }
+                                    if let Some(hpop) = hpop {
+                                        hpop.validate()?;
+                                    }
+                                    if hpop.is_some() && propagator != Propagator::Hpop {
+                                        return Err(ScenarioError::Corrupt("HPOP options require HPOP propagator".into()));
+                                    }
+                                    OrbitSource::Tle { tle: Tle::parse(&object.name, &lines[0], &lines[1])?, propagator, hpop }
+                                }
+                                OrbitFile::Elements { elements } => {
+                                    elements.validate()?;
+                                    OrbitSource::Elements(elements)
+                                }
+                                OrbitFile::Spk { target } => OrbitSource::Spk(target),
+                                OrbitFile::Oem { oem } => {
+                                    oem.validate()?;
+                                    oem_sources.insert(oem.clone());
+                                    if oem_sources.len() > MAX_OEM_SOURCES {
+                                        return Err(ScenarioError::Corrupt("too many distinct OEM source identities".into()));
+                                    }
+                                    OrbitSource::Oem(oem)
+                                }
+                                _ => return Err(ScenarioError::Corrupt("TLE requires Earth host".into())),
+                            };
+                        satellites.push(Satellite { object_id: object.object_id, name: object.name, body, orbit_source, color: object.color });
                     }
-                    return Err(ScenarioError::UnknownObject(target.clone()));
+                    "facility" => {
+                        reject_fields(&object, false, true, false, false)?;
+                        reject_satellite_fields(&object)?;
+                        reject_sensor_extras(&object)?;
+                        let (lat, lon, height) = ground_fields(&object)?;
+                        validate_ground_position(lat, lon, height)?;
+                        let elevation_mask_deg = object.elevation_mask_deg.unwrap_or(0.0);
+                        validate_elevation_mask(elevation_mask_deg)?;
+                        facilities.push(Facility {
+                            object_id: object.object_id,
+                            name: object.name,
+                            body: parse_object_body(object.body.as_deref())?,
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            height_km: height,
+                            elevation_mask_deg,
+                            color: object.color,
+                        });
+                    }
+                    "target" => {
+                        reject_fields(&object, false, false, true, false)?;
+                        reject_satellite_fields(&object)?;
+                        reject_sensor_extras(&object)?;
+                        let (lat, lon, height) = ground_fields(&object)?;
+                        validate_ground_position(lat, lon, height)?;
+                        let elevation_mask_deg = object.elevation_mask_deg.unwrap_or(0.0);
+                        validate_elevation_mask(elevation_mask_deg)?;
+                        targets.push(Target {
+                            object_id: object.object_id,
+                            name: object.name,
+                            body: parse_object_body(object.body.as_deref())?,
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            height_km: height,
+                            elevation_mask_deg,
+                            color: object.color,
+                        });
+                    }
+                    "sensor" => {
+                        reject_fields(&object, false, false, false, true)?;
+                        reject_satellite_fields(&object)?;
+                        reject_ground_extras(&object)?;
+                        pending_sensors.push(object);
+                    }
+                    other => return Err(ScenarioError::Corrupt(format!("unknown object kind {other}"))),
                 }
             }
-        }
-        validate_satellite_conventions(&satellites, &gm_bindings)?;
-        Ok(Self {
-            identity: ScenarioIdentity(Arc::new(())),
-            name,
-            epoch,
-            start,
-            stop,
-            policy_id,
-            policy_version,
-            central_body,
-            display_frame,
-            eop,
-            display,
-            access,
-            gm_bindings,
-            satellites,
-            facilities,
-            targets,
-            sensors,
-        })
+            validate_satellite_conventions(&satellites, &gm_bindings)?;
+            // No sensor can reference another sensor. Resolve the pending rows against
+            // terminals only so cycles and dangling IDs fail without recursion.
+            let mut index = HashMap::with_capacity(count);
+            index.extend(satellites.iter().map(|v| (v.object_id, ObjectRef::Satellite(v))));
+            index.extend(facilities.iter().map(|v| (v.object_id, ObjectRef::Facility(v))));
+            index.extend(targets.iter().map(|v| (v.object_id, ObjectRef::Target(v))));
+            let mut sensors = Vec::with_capacity(pending_sensors.len());
+            for object in pending_sensors {
+                sensors.push(parse_sensor_fields(object, &index)?);
+            }
+            let scenario = Self {
+                identity: ScenarioIdentity(Arc::new(())),
+                object_scope: ObjectScope(ScenarioIdentity(Arc::new(()))),
+                state_sources: None,
+                last_object_id,
+                name,
+                epoch,
+                start,
+                stop,
+                policy_id,
+                policy_version,
+                central_body,
+                display_frame,
+                eop,
+                daily: None,
+                daily_table: None,
+                rotation: EarthRotation::Equinox,
+                display,
+                access,
+                timeline_views: Vec::new(),
+                gm_bindings,
+                satellites,
+                facilities,
+                targets,
+                sensors,
+            };
+            Ok(scenario)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::from_parts", || {
+            stkcraft_trace::json!({
+                "input":{"objects":count,"last_object_id":last_object_id,"time_scale":"TAI","central_body_naif_id":central_body.body_id().naif_id()},
+                "output":{"sensors":result.as_ref().ok().map(|s|s.sensors.len())},"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// Protect original data across project, report and raster writes. Checking
+    /// just the output spelling would miss symlinks, hard links and renamed copies.
+    /// Never follow paths supplied by the project to perform this check.
+    pub fn check_oem_output(&self, path: &Path) -> Result<(), ScenarioError> {
+        use sha2::{Digest, Sha256};
+        let mut inspected = false;
+        let sources = self.satellites.iter().filter_map(|s| s.orbit_source.oem());
+        let result = (|| {
+            if sources.clone().next().is_none() && self.gm_bindings.is_empty() && self.daily.is_none() {
+                return Ok(());
+            }
+            let refused = || ScenarioError::InvalidValue("output would overwrite a referenced OEM source".into());
+            let gm_refused = || ScenarioError::InvalidValue("output would overwrite a bound PCK source".into());
+            let target = match fs::canonicalize(path) {
+                Ok(target) => target,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e.into()),
+            };
+            if sources.clone().any(|s| Path::new(&s.path) == target) {
+                return Err(refused());
+            }
+            if self.gm_bindings.iter().any(|b| Path::new(&b.path) == target) {
+                return Err(gm_refused());
+            }
+            let metadata = target.metadata()?;
+            if !metadata.is_file() {
+                return Err(ScenarioError::InvalidValue("output must be a regular file".into()));
+            }
+            // Only hash the requested output if it can be a pinned OEM, EOP or
+            // text PCK copy. Never open an untrusted binding to check aliases.
+            const MAX_OEM_BYTES: u64 = 8 * 1024 * 1024;
+            const MAX_PCK_BYTES: u64 = 16 * 1024 * 1024;
+            let limit = if self.gm_bindings.is_empty() { MAX_OEM_BYTES } else { MAX_PCK_BYTES };
+            if metadata.len() <= limit {
+                inspected = true;
+                let mut input = File::open(target)?.take(limit + 1);
+                let mut hash = Sha256::new();
+                let mut buffer = [0u8; 8192];
+                loop {
+                    let n = input.read(&mut buffer)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(buffer.get(..n).ok_or_else(refused)?);
+                }
+                let digest = format!("{:x}", hash.finalize());
+                if stkcraft_frames::CIO_TABLES.iter().any(|(_, expected)| *expected == digest) {
+                    return Err(ScenarioError::InvalidValue("output would overwrite an IERS rotation source".into()));
+                }
+                if self.daily.as_ref().is_some_and(|d| d.sha256 == digest) {
+                    return Err(ScenarioError::InvalidValue("output would overwrite a daily EOP source".into()));
+                }
+                if sources.clone().any(|s| s.sha256 == digest) {
+                    return Err(refused());
+                }
+                if self.gm_bindings.iter().any(|b| b.sha256.eq_ignore_ascii_case(&digest)) {
+                    return Err(gm_refused());
+                }
+            }
+            Ok(())
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::check_oem_output", || {
+            stkcraft_trace::json!({
+                "input":{"path_bytes":path.as_os_str().len(),"oem_satellites":sources.count(),"daily_eop":self.daily.is_some(),"gm_bindings":self.gm_bindings.len()},
+                "output":{"checked_digest":inspected,"allowed":result.is_ok()},"error":result.is_err()
+            })
+        });
+        result
     }
 
     /// Save atomically: write a sibling temporary file, fsync, then rename over path.
     pub fn save_to_path(&self, path: &Path) -> Result<u64, ScenarioError> {
-        validate_scenario_path(path)?;
-        let bytes = self.to_json_bytes()?;
-        let size = bytes.len() as u64;
-        if size > MAX_SCENARIO_BYTES {
-            return Err(ScenarioError::TooLarge { size, limit: MAX_SCENARIO_BYTES });
-        }
-        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-        let name = path.file_name().ok_or_else(|| ScenarioError::PathEscape(path.display().to_string()))?;
-        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let temp = parent.join(format!(".{}.{}.{}.tmp", name.to_string_lossy(), std::process::id(), counter));
-        write_scenario_bytes(&temp, path, &bytes)?;
-        Ok(size)
+        let result: Result<u64, ScenarioError> = (|| {
+            validate_scenario_path(path)?;
+            self.check_oem_output(path)?;
+            let bytes = self.to_json_bytes()?;
+            let size = bytes.len() as u64;
+            if size > MAX_SCENARIO_BYTES {
+                return Err(ScenarioError::TooLarge { size, limit: MAX_SCENARIO_BYTES });
+            }
+            let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+            let name = path.file_name().ok_or_else(|| ScenarioError::PathEscape(path.display().to_string()))?;
+            let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let temp = parent.join(format!(".{}.{}.{}.tmp", name.to_string_lossy(), std::process::id(), counter));
+            write_scenario_bytes(&temp, path, &bytes)?;
+            Ok(size)
+        })();
+        stkcraft_trace::function_result("scenario::Scenario::save_to_path", || {
+            stkcraft_trace::json!({
+                "input":{"path_bytes":path.as_os_str().len(),"objects":self.total_objects()},
+                "output":{"bytes":result.as_ref().ok()},"error":result.is_err()
+            })
+        });
+        result
     }
 
     /// Load a .stkcraft document, rejecting oversized or path-escaping files.
@@ -2324,10 +3032,6 @@ impl Scenario {
         }
         Self::from_json_bytes(&bytes)
     }
-}
-
-fn object_info_sensor(sensor: &Sensor) -> ObjectInfo {
-    ObjectInfo { name: sensor.name.clone(), kind: ObjectKind::Sensor, parent: Some(sensor.parent.clone()), color: sensor.color }
 }
 
 fn reject_ground_extras(object: &ObjectFile) -> Result<(), ScenarioError> {
@@ -2353,13 +3057,16 @@ fn reject_satellite_fields(object: &ObjectFile) -> Result<(), ScenarioError> {
 fn reject_fields(object: &ObjectFile, satellite: bool, ground: bool, target: bool, sensor: bool) -> Result<(), ScenarioError> {
     let unexpected_ground = !ground && !target && (object.lat_deg.is_some() || object.lon_deg.is_some() || object.height_km.is_some());
     let unexpected_tle = !satellite && object.orbit_source.is_some();
-    let unexpected_parent = !sensor && object.parent.is_some();
+    let unexpected_parent = !sensor && object.parent_id.is_some();
     let unexpected_body = sensor && object.body.is_some();
-    if unexpected_ground || unexpected_tle || unexpected_parent || unexpected_body {
-        Err(ScenarioError::Corrupt(format!("unexpected field for object {}", object.name)))
-    } else {
-        Ok(())
-    }
+    let invalid = unexpected_ground || unexpected_tle || unexpected_parent || unexpected_body;
+    stkcraft_trace::function_result("scenario::reject_fields", || {
+        stkcraft_trace::json!({
+            "input":{"object_id":object.object_id,"sensor":sensor,"satellite":satellite,"ground":ground,"target":target},
+            "output":{"valid":!invalid},"error":invalid
+        })
+    });
+    if invalid { Err(ScenarioError::Corrupt(format!("unexpected field for object {}", object.name))) } else { Ok(()) }
 }
 
 fn ground_fields(object: &ObjectFile) -> Result<(f64, f64, f64), ScenarioError> {
@@ -2383,13 +3090,21 @@ fn fov_file(fov: &SensorFov) -> SensorFovFile {
     }
 }
 
-fn boresight_file(boresight: &Boresight) -> BoresightFile {
-    match boresight {
+fn boresight_file(sensor: &Sensor) -> BoresightFile {
+    let result = match &sensor.boresight {
         Boresight::Fixed { az_deg, el_deg } => {
-            BoresightFile { mode: "fixed".to_string(), az_deg: Some(*az_deg), el_deg: Some(*el_deg), ..BoresightFile::default() }
+            BoresightFile { mode: "fixed".into(), az_deg: Some(*az_deg), el_deg: Some(*el_deg), ..BoresightFile::default() }
         }
-        Boresight::Tracking { target } => BoresightFile { mode: "tracking".to_string(), target: Some(target.clone()), ..BoresightFile::default() },
-    }
+        Boresight::NadirEci | Boresight::NadirEcf => BoresightFile { mode: sensor.boresight.mode().into(), ..BoresightFile::default() },
+        Boresight::Tracking { .. } => BoresightFile { mode: "tracking".into(), target_id: sensor.target_id, ..BoresightFile::default() },
+    };
+    stkcraft_trace::function_result("scenario::boresight_file", || {
+        stkcraft_trace::json!({
+            "input":{"object_id":sensor.object_id,"mode":sensor.boresight.mode()},
+            "output":{"target_id":result.target_id,"fixed_angles_deg":result.az_deg.is_some()&&result.el_deg.is_some()}
+        })
+    });
+    result
 }
 
 fn parse_object_body(text: Option<&str>) -> Result<BodyId, ScenarioError> {
@@ -2440,75 +3155,70 @@ pub fn parse_owner_body(text: &str) -> Result<BodyId, OwnerBodyError> {
 }
 
 pub fn orbital_elements_state(elements: &OrbitElements, mu: f64, elapsed_seconds: f64) -> Result<(Vec3, Vec3), ScenarioError> {
-    elements.validate()?;
-    if !mu.is_finite() || mu <= 0.0 || !elapsed_seconds.is_finite() {
-        return Err(ScenarioError::InvalidValue("invalid orbit parameters or elapsed time".into()));
-    }
-    let a = elements.semi_major_axis_km;
-    let e = elements.eccentricity;
-    let mean_motion = (mu / a.powi(3)).sqrt();
-    if !mean_motion.is_finite() || mean_motion <= 0.0 {
-        return Err(ScenarioError::InvalidValue("orbit mean motion is not finite and positive".into()));
-    }
-    // Convert the supplied true anomaly to eccentric and then mean anomaly at
-    // the epoch before advancing it: JPL Mission Planning Guide, Eqs. 7-49–51.
-    let true_anomaly = elements.true_anomaly_deg.to_radians();
-    let eccentric_at_epoch = ((1.0 - e * e).sqrt() * true_anomaly.sin()).atan2(e + true_anomaly.cos());
-    let raw_mean = eccentric_at_epoch - e * eccentric_at_epoch.sin() + mean_motion * elapsed_seconds;
-    if !raw_mean.is_finite() {
-        return Err(ScenarioError::InvalidValue("orbit mean anomaly is not finite".into()));
-    }
-    let mut mean_anomaly = raw_mean % std::f64::consts::TAU;
-    if mean_anomaly > std::f64::consts::PI {
-        mean_anomaly -= std::f64::consts::TAU;
-    } else if mean_anomaly < -std::f64::consts::PI {
-        mean_anomaly += std::f64::consts::TAU;
-    }
-    // Kepler's elliptic equation is monotone. Keep every Newton step inside
-    // its root bracket so high-eccentricity cases cannot diverge silently.
-    let (mut lo, mut hi) = (-std::f64::consts::PI, std::f64::consts::PI);
-    let mut ecc_anom = mean_anomaly;
-    for _ in 0..80 {
-        let residual = ecc_anom - e * ecc_anom.sin() - mean_anomaly;
-        if residual == 0.0 {
-            break;
+    let result = (|| {
+        elements.validate()?;
+        if !mu.is_finite() || mu <= 0.0 || !elapsed_seconds.is_finite() {
+            return Err(ScenarioError::InvalidValue("invalid orbit parameters or elapsed time".into()));
         }
-        if residual > 0.0 {
-            hi = ecc_anom
-        } else {
-            lo = ecc_anom
+        let a = elements.semi_major_axis_km;
+        let e = elements.eccentricity;
+        let mean_motion = (mu / a.powi(3)).sqrt();
+        if !mean_motion.is_finite() || mean_motion <= 0.0 {
+            return Err(ScenarioError::InvalidValue("orbit mean motion is not finite and positive".into()));
         }
-        if hi - lo < 1e-14 {
-            ecc_anom = (lo + hi) * 0.5;
-            break;
-        }
-        let candidate = ecc_anom - residual / (1.0 - e * ecc_anom.cos());
-        ecc_anom = if candidate > lo && candidate < hi { candidate } else { (lo + hi) * 0.5 };
-    }
-    let xv = a * (ecc_anom.cos() - e);
-    let yv = a * (1.0 - e * e).max(0.0).sqrt() * ecc_anom.sin();
-    let radius = a * (1.0 - e * ecc_anom.cos());
-    if !radius.is_finite() || radius <= 0.0 {
-        return Err(ScenarioError::InvalidValue("orbit radius is not finite and positive".into()));
-    }
-    let factor = (mu * a).sqrt() / radius;
-    let vx = -factor * ecc_anom.sin();
-    let vy = factor * (1.0 - e * e).max(0.0).sqrt() * ecc_anom.cos();
-    let rotation = stkcraft_frames::perifocal_to_icrf(
-        elements.raan_deg.to_radians(),
-        elements.inclination_deg.to_radians(),
-        elements.arg_perigee_deg.to_radians(),
-    );
-    let (position, velocity) = (rotation.mul_vec(Vec3::new(xv, yv, 0.0)), rotation.mul_vec(Vec3::new(vx, vy, 0.0)));
-    if [position, velocity].into_iter().any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite()) {
-        return Err(ScenarioError::InvalidValue("orbit state is not finite".into()));
-    }
-    Ok((position, velocity))
+        // Convert the supplied true anomaly to eccentric and then mean anomaly at
+        // the epoch before advancing it: JPL Mission Planning Guide, Eqs. 7-49–51.
+        let true_anomaly = elements.true_anomaly_deg.to_radians();
+        let m0 = stkcraft_mathlib::formulas::orbit::true_to_mean(e, true_anomaly)
+            .ok_or_else(|| ScenarioError::InvalidValue("unresolved elliptic anomaly at epoch".into()))?;
+        let mean = mean_motion.mul_add(elapsed_seconds, m0);
+        let [x, y, z, vx, vy, vz] = stkcraft_mathlib::formulas::orbit::elements_to_state(
+            a,
+            e,
+            elements.inclination_deg.to_radians(),
+            elements.raan_deg.to_radians(),
+            elements.arg_perigee_deg.to_radians(),
+            mean,
+            mu,
+        )
+        .ok_or_else(|| ScenarioError::InvalidValue("invalid or unresolved elliptic state".into()))?;
+        Ok((Vec3::new(x, y, z), Vec3::new(vx, vy, vz)))
+    })();
+    stkcraft_trace::function_result("scenario::orbital_elements_state", || {
+        stkcraft_trace::json!({
+            "input":{"formula":"orbit.twobody.elements","frame":elements.frame,"convention":elements.dynamical_convention,
+            "epoch_tai":elements.epoch_tai,"elapsed_seconds":elapsed_seconds,"mu_km3_s2":mu,"a_km":elements.semi_major_axis_km,
+            "e":elements.eccentricity,"inclination_deg":elements.inclination_deg,"node_deg":elements.raan_deg,
+            "periapsis_deg":elements.arg_perigee_deg,"true_anomaly_deg":elements.true_anomaly_deg},
+            "output":result.as_ref().ok().map(|(p,v)|stkcraft_trace::json!({"position_km":[p.x,p.y,p.z],"velocity_km_s":[v.x,v.y,v.z]})),
+            "error":result.is_err()
+        })
+    });
+    result
 }
-fn parse_sensor_fields(object: &ObjectFile) -> Result<(SensorFov, Boresight), ScenarioError> {
-    let fov = object.fov.as_ref().ok_or_else(|| ScenarioError::Corrupt("sensor is missing fov".into()))?;
-    let boresight = object.boresight.as_ref().ok_or_else(|| ScenarioError::Corrupt("sensor is missing boresight".into()))?;
-    Ok((fov_from_file(fov)?, boresight_from_file(boresight)?))
+fn parse_sensor_fields(object: ObjectFile, index: &HashMap<u32, ObjectRef<'_>>) -> Result<Sensor, ScenarioError> {
+    let object_id = object.object_id;
+    let parent = object.parent_id;
+    let target = object.boresight.as_ref().and_then(|b| b.target_id);
+    let result = (|| {
+        let parent_id = parent.ok_or_else(|| ScenarioError::Corrupt("sensor is missing parentId".into()))?;
+        let host = index.get(&parent_id).ok_or_else(|| ScenarioError::InvalidParent(parent_id.to_string()))?;
+        let fov = fov_from_file(object.fov.as_ref().ok_or_else(|| ScenarioError::Corrupt("sensor is missing fov".into()))?)?;
+        let pointing = object.boresight.as_ref().ok_or_else(|| ScenarioError::Corrupt("sensor is missing boresight".into()))?;
+        let boresight = boresight_from_file(pointing, index)?;
+        validate_fov(&fov)?;
+        validate_boresight(&boresight)?;
+        let sensor = Sensor::new(object_id, object.name, host.name().to_owned(), (parent_id, target), fov, boresight, object.color);
+        sensor.resolve_links(|id| index.get(&id).copied())?;
+        Ok::<_, ScenarioError>(sensor)
+    })();
+    stkcraft_trace::function_result("scenario::parse_sensor_fields", || {
+        stkcraft_trace::json!({
+            "input":{"object_id":object_id,"parent_id":parent,"target_id":target},
+            "output":{"loaded":result.is_ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
 fn fov_from_file(file: &SensorFovFile) -> Result<SensorFov, ScenarioError> {
@@ -2533,11 +3243,11 @@ fn fov_from_file(file: &SensorFovFile) -> Result<SensorFov, ScenarioError> {
     }
 }
 
-fn boresight_from_file(file: &BoresightFile) -> Result<Boresight, ScenarioError> {
-    match file.mode.to_ascii_lowercase().as_str() {
+fn boresight_from_file(file: &BoresightFile, index: &HashMap<u32, ObjectRef<'_>>) -> Result<Boresight, ScenarioError> {
+    let result = (|| match file.mode.to_ascii_lowercase().as_str() {
         "fixed" => {
-            if file.target.is_some() {
-                return Err(ScenarioError::Corrupt("fixed boresight must not carry target".to_string()));
+            if file.target_id.is_some() {
+                return Err(ScenarioError::Corrupt("fixed boresight must not carry targetId".to_string()));
             }
             let az_deg = file.az_deg.ok_or_else(|| ScenarioError::Corrupt("fixed boresight is missing azDeg".to_string()))?;
             let el_deg = file.el_deg.ok_or_else(|| ScenarioError::Corrupt("fixed boresight is missing elDeg".to_string()))?;
@@ -2547,11 +3257,25 @@ fn boresight_from_file(file: &BoresightFile) -> Result<Boresight, ScenarioError>
             if file.az_deg.is_some() || file.el_deg.is_some() {
                 return Err(ScenarioError::Corrupt("tracking boresight must not carry azDeg/elDeg".to_string()));
             }
-            let target = file.target.clone().ok_or_else(|| ScenarioError::Corrupt("tracking boresight is missing target".to_string()))?;
+            let id = file.target_id.ok_or_else(|| ScenarioError::Corrupt("tracking boresight is missing targetId".into()))?;
+            let target = index.get(&id).ok_or_else(|| ScenarioError::UnknownObject(id.to_string()))?.name().to_owned();
             Ok(Boresight::Tracking { target })
         }
+        mode @ ("nadireci" | "nadirecf") => {
+            if file.az_deg.is_some() || file.el_deg.is_some() || file.target_id.is_some() {
+                return Err(ScenarioError::Corrupt("nadir cannot carry targetId or azDeg/elDeg".into()));
+            }
+            Ok(if mode == "nadireci" { Boresight::NadirEci } else { Boresight::NadirEcf })
+        }
         other => Err(ScenarioError::Corrupt(format!("unknown boresight mode {other}"))),
-    }
+    })();
+    stkcraft_trace::function_result("scenario::boresight_from_file", || {
+        stkcraft_trace::json!({
+            "input":{"target_id":file.target_id,"has_az_deg":file.az_deg.is_some(),"has_el_deg":file.el_deg.is_some()},
+            "output":{"mode":result.as_ref().ok().map(Boresight::mode)},"error":result.is_err()
+        })
+    });
+    result
 }
 
 fn validate_fov(fov: &SensorFov) -> Result<(), ScenarioError> {
@@ -2639,16 +3363,27 @@ pub fn validate_object_name(name: &str) -> Result<(), ScenarioError> {
 fn write_scenario_bytes(temp: &Path, path: &Path, bytes: &[u8]) -> Result<(), ScenarioError> {
     // Ownership starts only after create_new succeeds. Never remove another
     // writer's staging file when name creation fails or a stale path exists.
-    let mut file = OpenOptions::new().write(true).create_new(true).open(temp)?;
-    let result = (|| -> Result<(), ScenarioError> {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        commit_scenario_file(temp, path, |from, to| fs::rename(from, to)).map_err(ScenarioError::Io)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
+    let result = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(temp)
+        .and_then(|file| {
+            // Close the native handle on both paths before renaming or removing the file.
+            let written = {
+                let mut file = file;
+                file.write_all(bytes).and_then(|()| file.sync_all())
+            };
+            let committed = written.and_then(|()| commit_scenario_file(temp, path, |from, to| fs::rename(from, to)));
+            if committed.is_err() {
+                let _ = fs::remove_file(temp);
+            }
+            committed
+        })
+        .map_err(ScenarioError::Io);
+    stkcraft_trace::function_result(
+        "scenario::write_scenario_bytes",
+        || stkcraft_trace::json!({"input":{"bytes":bytes.len()},"output":{"committed":result.is_ok()},"error":result.is_err()}),
+    );
     result
 }
 
@@ -2733,7 +3468,7 @@ mod tests {
     fn all_prior_schemas_are_rejected_without_modifying_input_bytes() {
         let scenario = super::Scenario::sample();
         let original: serde_json::Value = serde_json::from_slice(&scenario.to_json_bytes().unwrap()).unwrap();
-        for version in 1..=10 {
+        for version in 1..SCENARIO_SCHEMA_VERSION {
             let mut value = original.clone();
             value["schemaVersion"] = serde_json::json!(version);
             let bytes = serde_json::to_vec(&value).unwrap();
@@ -2778,6 +3513,31 @@ mod tests {
         };
         assert!(scenario.set_gm_binding(fifth).unwrap_err().to_string().contains("too many distinct"));
         assert_eq!(scenario.gm_bindings, before);
+    }
+
+    #[test]
+    fn elliptic_epoch_quadrature_recovers_the_semilatus_rectum() {
+        // At true anomaly ±π/2, x=0 and |y|=p for every elliptic orbit.
+        for e in [0.999_999_9, 1. - 2.0_f64.powi(-42), 1.0 - f64::EPSILON / 2.] {
+            let p = 2.0 * stkcraft_math::WGS84_A_KM;
+            for direction in [-1., 1.] {
+                let elements = super::OrbitElements {
+                    dynamical_convention: super::DynamicalConvention::GeocentricTtScaled,
+                    epoch_tai: stkcraft_time::Epoch::from_tai_nanoseconds(0),
+                    frame: super::ElementFrame::Icrf,
+                    semi_major_axis_km: p / ((1. - e) * (1. + e)),
+                    eccentricity: e,
+                    inclination_deg: 0.,
+                    raan_deg: 0.,
+                    arg_perigee_deg: 0.,
+                    true_anomaly_deg: direction * 90.,
+                };
+                let (pos, vel) = super::orbital_elements_state(&elements, stkcraft_math::WGS84_MU_KM3_S2, 0.).unwrap();
+                let v = (stkcraft_math::WGS84_MU_KM3_S2 / p).sqrt();
+                assert!(pos.x.abs() < 1e-12 * p && (pos.y - direction * p).abs() < 1e-12 * p, "{pos:?}");
+                assert!((vel.x + direction * v).abs() < 1e-12 * v && (vel.y - e * v).abs() < 1e-12 * v, "{vel:?}");
+            }
+        }
     }
 
     #[test]
@@ -2954,7 +3714,7 @@ mod tests {
         scenario.policy_version = 7;
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":13"));
+        assert!(text.contains("\"schemaVersion\":14"));
         assert!(text.contains("\"objects\""));
         assert!(text.contains("\"policyId\":\"TEST-POLICY\""));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3084,7 +3844,7 @@ mod tests {
     fn unsupported_schema_unknown_fields_and_kinds_are_rejected() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let unsupported = text.replace("\"schemaVersion\":13", "\"schemaVersion\":99");
+        let unsupported = text.replace("\"schemaVersion\":14", "\"schemaVersion\":99");
         assert!(matches!(Scenario::from_json_bytes(unsupported.as_bytes()), Err(ScenarioError::UnsupportedSchema(99))));
 
         let unknown_top = text.replacen("{", "{\"unknown\":true,", 1);
@@ -3101,14 +3861,51 @@ mod tests {
     fn v2_parent_and_range_validation() {
         let scenario = sample_with_all();
         let text = String::from_utf8(scenario.to_json_bytes().unwrap()).unwrap();
-        let missing_parent = text.replace("\"parent\":\"STATION\"", "\"parent\":\"NOPE\"");
-        assert!(matches!(Scenario::from_json_bytes(missing_parent.as_bytes()), Err(ScenarioError::InvalidParent(_))));
+        let mut missing_parent: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let sensor = missing_parent["objects"].as_array_mut().unwrap().iter_mut().find(|row| row["kind"] == "sensor").unwrap();
+        sensor["parentId"] = u32::MAX.into();
+        assert!(matches!(Scenario::from_json_bytes(&serde_json::to_vec(&missing_parent).unwrap()), Err(ScenarioError::InvalidParent(_))));
 
         let bad_lat = text.replace("\"latDeg\":10.0", "\"latDeg\":100.0");
         assert!(matches!(Scenario::from_json_bytes(bad_lat.as_bytes()), Err(ScenarioError::InvalidValue(_))));
 
         let bad_policy = text.replace("\"policyVersion\":1", "\"policyVersion\":0");
         assert!(matches!(Scenario::from_json_bytes(bad_policy.as_bytes()), Err(ScenarioError::Corrupt(_))));
+    }
+
+    #[test]
+    fn staging_reports_success_and_failed_replacement_without_exposing_paths() {
+        #[derive(Default)]
+        struct Writes(std::sync::Mutex<Vec<stkcraft_trace::Value>>);
+        impl stkcraft_trace::Sink for Writes {
+            fn debug_enabled(&self) -> bool {
+                true
+            }
+            fn record_debug(&self, _: &'static str, record: stkcraft_trace::Value) {
+                if record["function"] == "scenario::write_scenario_bytes" {
+                    self.0.lock().unwrap().push(record);
+                }
+            }
+        }
+        let dir = temp_dir();
+        let temp = dir.join("private.tmp");
+        let saved = dir.join("private.stkcraft");
+        let bytes = Scenario::sample().to_json_bytes().unwrap();
+        let sink = std::sync::Arc::new(Writes::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        write_scenario_bytes(&temp, &saved, &bytes).unwrap();
+        assert!(write_scenario_bytes(&temp, &dir, &bytes).is_err());
+        drop(guard);
+        assert!(!temp.exists());
+        assert_eq!(fs::read(&saved).unwrap(), bytes);
+        fs::remove_file(saved).unwrap();
+        fs::remove_dir(dir).unwrap();
+        let rows = sink.0.lock().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["input"]["bytes"], bytes.len());
+        assert_eq!(rows[0]["output"]["committed"], true);
+        assert_eq!(rows[1]["error"], true);
+        assert!(rows.iter().all(|r| !r.to_string().contains("private")));
     }
 
     #[test]
@@ -3202,6 +3999,18 @@ mod m2_tests {
     use super::*;
 
     #[test]
+    fn orbit_summary_does_not_fabricate_a_period_or_axis() {
+        let mut scenario = Scenario::sample();
+        let sat = scenario.satellites.first_mut().unwrap();
+        let summary = sat.orbit_summary().unwrap();
+        let OrbitSource::Tle { tle, .. } = &mut sat.orbit_source else { panic!("sample needs TLE") };
+        assert_eq!(summary.period_minutes, tle.period_minutes());
+        assert_eq!(summary.semi_major_axis_km, tle.semi_major_axis_km());
+        tle.mean_motion_rev_day = 0.;
+        assert!(sat.orbit_summary().is_none());
+    }
+
+    #[test]
     fn sample_tles_have_valid_checksums_and_match_the_scenario_epoch() {
         let scenario = Scenario::sample();
         for satellite in &scenario.satellites {
@@ -3248,6 +4057,9 @@ mod m2_tests {
             .unwrap();
             let teme = shifted.object_state("SYNTHETIC", Frame::Teme, -330.0).unwrap();
             assert!((teme.position - reference.position_km).norm() < 1e-8);
+            if !matches!(propagator, Propagator::J2 | Propagator::J4) {
+                assert_eq!(teme.velocity, reference.velocity_km_s);
+            }
         }
     }
 
@@ -3295,6 +4107,7 @@ mod m2_tests {
         let guard = stkcraft_trace::install(sink.clone());
         assert_eq!(CentralBody::parse(" Moon "), Some(CentralBody::Moon));
         assert_eq!(CentralBody::parse(" TITAN "), Some(CentralBody::Titan));
+        assert_eq!(body_slug(BodyId::Titan), "titan");
         for bad in ["", "earth2", "phoebe", "amalthea"] {
             assert_eq!(CentralBody::parse(bad), None, "{bad}");
         }
@@ -3304,11 +4117,14 @@ mod m2_tests {
         for body in BodyId::ALL {
             let matches: Vec<_> = CentralBody::ALL.into_iter().filter(|central| central.body_id() == body).collect();
             assert_eq!(matches.len(), 1, "{body:?} is a display central body exactly once");
+            assert_eq!(matches[0], CentralBody::from_body_id(body));
             assert_eq!(matches[0].as_str(), body_slug(body));
             assert_eq!(serde_json::to_value(matches[0]).unwrap(), serde_json::json!(body_slug(body)), "project-file name of {body:?}");
-            assert_eq!(matches[0].allowed_in_schema_11(), matches!(body, BodyId::Earth | BodyId::Sun | BodyId::Moon));
         }
         let records = sink.0.lock().unwrap();
+        let slug = records.iter().find(|record| record["function"] == "scenario::body_slug").unwrap();
+        assert_eq!(slug["input"]["naif_id"], 606);
+        assert_eq!(slug["output"]["catalog_id"], "titan");
         let parsed: Vec<_> = records.iter().filter(|record| record["function"] == "scenario::CentralBody::parse").collect();
         assert!(parsed.iter().any(|record| record["output"]["central_body"] == "moon" && record["output"]["naif_id"] == 301));
         assert!(parsed.iter().any(|record| record["input"]["chars"] == 8 && record["output"]["central_body"].is_null()));
@@ -3333,12 +4149,45 @@ mod m2_tests {
     }
 
     #[test]
+    fn surface_contract_has_no_host_round_trip_or_spurious_velocity() {
+        let mut scene = Scenario::sample();
+        scene.add_facility_on_body("Site", BodyId::Mars, 47., -117., 0.5, None).unwrap();
+        scene.add_sensor("Mount", "Site", 20., 0., 90., None).unwrap();
+        scene.add_target_on_body("Mark", BodyId::Mars, 47., -117., 0.5, None).unwrap();
+        let (_, fixed) = scene.surface_body_fixed("Site").unwrap().unwrap();
+        for name in ["Site", "Mount", "Mark"] {
+            for minutes in [-60., 0., 7., 900.] {
+                let state = scene.object_state_body_fixed(name, minutes).unwrap();
+                assert_eq!(state.velocity, Vec3::ZERO);
+                assert_eq!(state.position, fixed);
+                assert_eq!(state.identity.origin, StateOrigin::BodyFixed(BodyId::Mars));
+                assert_eq!(state.identity.epoch_tai, scene.time_at(minutes).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn surface_contract_refuses_mutated_sites_before_inertial_rotation() {
+        let mut scene = Scenario::sample();
+        scene.add_facility_on_body("Site", BodyId::Mars, 41., 5., 1., None).unwrap();
+        scene.add_sensor("Mount", "Site", 20., 0., 90., None).unwrap();
+        scene.add_target_on_body("Mark", BodyId::Mars, 41., 5., 1., None).unwrap();
+        scene.facilities.last_mut().unwrap().lat_deg = 91.;
+        scene.targets.last_mut().unwrap().lon_deg = 181.;
+        for name in ["Site", "Mount", "Mark"] {
+            assert!(scene.surface_body_fixed(name).is_err());
+            assert!(scene.object_state(name, Frame::Icrf, 0.).is_err(), "{name}");
+            assert!(scene.object_state_body_fixed(name, 0.).is_err());
+        }
+    }
+
+    #[test]
     fn non_earth_sites_follow_the_reference_ellipsoid() {
-        let equator = Scenario::surface_offset(BodyId::Saturn, 0.0, 0.0, 0.0);
-        let north = Scenario::surface_offset(BodyId::Saturn, 90.0, 0.0, 0.0);
+        let equator = Scenario::surface_offset(BodyId::Saturn, 0.0, 0.0, 0.0).unwrap();
+        let north = Scenario::surface_offset(BodyId::Saturn, 90.0, 0.0, 0.0).unwrap();
         assert!((equator.x - 60_268.0).abs() < 1e-9);
         assert!((north.z - 54_364.0).abs() < 1e-9);
-        let elevated = Scenario::surface_offset(BodyId::Saturn, 90.0, 0.0, 0.5);
+        let elevated = Scenario::surface_offset(BodyId::Saturn, 90.0, 0.0, 0.5).unwrap();
         assert!((elevated.z - 54_364.5).abs() < 1e-9);
     }
 
@@ -3403,11 +4252,39 @@ mod m2_tests {
     }
 
     #[test]
+    fn mission_identity_rejects_reused_ids_changed_model_and_stale_eop() {
+        let mut scene = Scenario::sample();
+        let name = scene.satellites[0].name.clone();
+        let state = scene.object_state(&name, Frame::Icrf, 0.0).unwrap();
+        let resolve = |scene: &Scenario| resolve_for_body(scene, &|_, _, _| Ok(state.clone()), &name, Frame::Icrf, 0.0, BodyId::Earth);
+        assert!(resolve(&scene).is_ok());
+        assert!(resolve(&scene.clone()).unwrap_err().to_string().contains("wrong scenario"));
+        scene.eop = Some(Eop::default());
+        assert!(resolve(&scene).unwrap_err().to_string().contains("wrong source"));
+        scene.eop = None;
+        let OrbitSource::Tle { propagator, .. } = &mut scene.satellites[0].orbit_source else { panic!("sample satellite") };
+        *propagator = Propagator::J2;
+        assert!(resolve(&scene).unwrap_err().to_string().contains("wrong source"));
+        let OrbitSource::Tle { propagator, tle, .. } = &mut scene.satellites[0].orbit_source else { panic!("sample satellite") };
+        *propagator = Propagator::Sgp4;
+        tle.bstar += 1e-8;
+        assert!(resolve(&scene).unwrap_err().to_string().contains("wrong source"));
+        assert!(scene.state_identity(&name, f64::NAN).is_err());
+    }
+
+    #[test]
     fn sensor_inherits_host_state_and_unsupported_frames_report() {
         let mut scenario = Scenario::sample();
         scenario.add_facility("FAC", 0.0, 0.0, 0.0, None).unwrap();
         scenario.add_sensor("SENSOR", "FAC", 10.0, 0.0, 0.0, None).unwrap();
-        assert_eq!(scenario.object_state("SENSOR", Frame::Icrf, 0.0).unwrap(), scenario.object_state("FAC", Frame::Icrf, 0.0).unwrap());
+        let sensor = scenario.object_state("SENSOR", Frame::Icrf, 0.0).unwrap();
+        let facility = scenario.object_state("FAC", Frame::Icrf, 0.0).unwrap();
+        assert_ne!(sensor.identity.object_id, facility.identity.object_id);
+        assert_eq!(sensor.identity.position_source_id, facility.identity.object_id);
+        assert_eq!(sensor.position, facility.position);
+        assert_eq!(sensor.velocity, facility.velocity);
+        assert_eq!(sensor.frame, facility.frame);
+        assert_eq!(sensor.parent_body, facility.parent_body);
         assert!(matches!(scenario.object_state("NOPE", Frame::Icrf, 0.0), Err(ScenarioError::UnknownObject(_))));
         assert!(scenario.object_state("FAC", Frame::Ned, 0.0).is_err());
     }
@@ -3495,7 +4372,7 @@ mod m3_tests {
         }
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":13"));
+        assert!(text.contains("\"schemaVersion\":14"));
         assert!(text.contains("\"propagator\":\"hpop\""));
         assert!(text.contains("\"hpop\":{"));
 
@@ -3646,11 +4523,52 @@ mod m4_tests {
     }
 
     #[test]
+    fn mission_foundation_tracking_requires_a_distinct_object() {
+        let mut scenario = scenario_with_all();
+        let before = scenario.to_json_bytes().unwrap();
+        for parent in ["STATION", "ISS (ZARYA)"] {
+            let pointing = Boresight::Tracking { target: parent.to_owned() };
+            assert!(scenario.add_sensor_with_fov("SELF", parent, SensorFov::Cone { half_angle_deg: 10.0 }, pointing, None).is_err());
+        }
+        assert_eq!(scenario.to_json_bytes().unwrap(), before);
+    }
+
+    #[test]
+    fn mission_foundation_load_checks_links_independently_of_file_order() {
+        use serde_json::{Value, json};
+        let scenario = scenario_with_all();
+        let before = scenario.to_json_bytes().unwrap();
+        let mut file: Value = serde_json::from_slice(&before).unwrap();
+        file["objects"].as_array_mut().unwrap().reverse();
+        let valid = Scenario::from_json_bytes(&serde_json::to_vec(&file).unwrap()).unwrap();
+        assert_eq!(valid.object("RECT").unwrap().parent(), Some("STATION"));
+        for (parent, target) in [
+            ("STATION", "STATION"),
+            ("STATION", "CONE"),
+            ("STATION", "absent"),
+            ("RECT", "TARGET-1"),
+            ("TARGET-1", "STATION"),
+            ("absent", "TARGET-1"),
+        ] {
+            let mut bad = file.clone();
+            let item = bad["objects"].as_array_mut().unwrap().iter_mut().find(|o| o["name"] == "RECT").unwrap();
+            let id = |label| valid.object(label).map(ObjectRef::id).unwrap_or(u32::MAX);
+            item["parentId"] = json!(id(parent));
+            item["boresight"]["targetId"] = json!(id(target));
+            let bytes = serde_json::to_vec(&bad).unwrap();
+            assert!(Scenario::from_json_bytes(&bytes).is_err(), "{parent} -> {target}");
+        }
+        let objects = file["objects"].as_array_mut().unwrap();
+        objects.push(objects.first().unwrap().clone());
+        assert!(matches!(Scenario::from_json_bytes(&serde_json::to_vec(&file).unwrap()), Err(ScenarioError::DuplicateObject(_))));
+    }
+
+    #[test]
     fn fov_and_boresight_round_trip() {
         let scenario = scenario_with_all();
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":13"));
+        assert!(text.contains("\"schemaVersion\":14"));
         assert!(text.contains("\"fov\":{"));
         assert!(text.contains("\"boresight\":{"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3818,7 +4736,7 @@ mod m5_tests {
         scenario.access = AccessSettings { step_seconds: 10.0, tolerance_seconds: 0.5 };
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":13"));
+        assert!(text.contains("\"schemaVersion\":14"));
         assert!(text.contains("\"access\":{"));
         assert!(text.contains("\"stepSeconds\":10.0"));
         let back = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3856,7 +4774,7 @@ mod body_tests {
         for (name, lat, lon, height) in [("MARS-BASE", 10.0, 20.0, 0.5), ("MARS-TARGET", -5.0, 30.0, 0.0)] {
             for minutes in [0.0, 300.0] {
                 let fixed = scenario.object_state_body_fixed(name, minutes).unwrap();
-                let expected = Scenario::surface_offset(BodyId::Mars, lat, lon, height);
+                let expected = Scenario::surface_offset(BodyId::Mars, lat, lon, height).unwrap();
                 assert!((fixed.position - expected).norm() < 1e-6, "surface site must stay fixed on its host");
             }
         }
@@ -3892,7 +4810,7 @@ mod body_tests {
 
         let bytes = scenario.to_json_bytes().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"schemaVersion\":13"));
+        assert!(text.contains("\"schemaVersion\":14"));
         assert!(text.contains("\"body\":\"mars\""));
         assert!(text.contains("\"orbitSource\""));
         let loaded = Scenario::from_json_bytes(&bytes).unwrap();
@@ -3960,7 +4878,7 @@ mod body_tests {
         mars.add_facility_on_body("MARS-BASE", BodyId::Mars, 10.0, 20.0, 0.5, None).unwrap();
         assert!(mars.object_state_body_fixed("MARS-ORBITER", 0.0).unwrap_err().to_string().contains("verified host GM is unavailable"));
         let base = mars.object_state_body_fixed("MARS-BASE", 0.0).unwrap();
-        let expected_base = Scenario::surface_offset(BodyId::Mars, 10.0, 20.0, 0.5);
+        let expected_base = Scenario::surface_offset(BodyId::Mars, 10.0, 20.0, 0.5).unwrap();
         assert!((base.position - expected_base).norm() < 1e-6);
     }
 }
@@ -3981,6 +4899,79 @@ mod trace_tests {
         fn record_debug(&self, _event: &'static str, fields: Value) {
             self.0.lock().unwrap().push(fields);
         }
+    }
+
+    #[test]
+    fn mission_foundation_traces_success_and_refusal_without_object_text() {
+        let mut scenario = Scenario::sample();
+        let station = "PRIVATE-STATION";
+        let aim = "PRIVATE-TARGET";
+        scenario.add_facility(station, 0.0, 0.0, 0.0, None).unwrap();
+        scenario.add_target(aim, 1.0, 2.0, 0.0, None).unwrap();
+        let tracking = |name: &str| Boresight::Tracking { target: name.to_owned() };
+        let cone = SensorFov::Cone { half_angle_deg: 10.0 };
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        assert!(scenario.add_sensor_with_fov("PRIVATE-BAD", station, cone.clone(), tracking(station), None).is_err());
+        scenario.add_sensor("PRIVATE-S", station, 10.0, 0.0, 90.0, None).unwrap();
+        scenario.set_sensor("PRIVATE-S", cone.clone(), tracking(aim)).unwrap();
+        assert!(scenario.set_sensor("PRIVATE-S", cone, tracking(station)).is_err());
+        let valid = scenario.to_json_bytes().unwrap();
+        let mut invalid: Value = serde_json::from_slice(&valid).unwrap();
+        let sensor = invalid["objects"].as_array_mut().unwrap().last_mut().unwrap();
+        sensor["boresight"]["targetId"] = sensor["parentId"].clone();
+        assert!(Scenario::from_json_bytes(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        for function in [
+            "scenario::Scenario::sensor_links",
+            "scenario::Scenario::set_sensor",
+            "scenario::Scenario::add_sensor_with_fov",
+            "scenario::Scenario::from_parts",
+        ] {
+            for failed in [false, true] {
+                assert!(records.iter().any(|r| r["function"] == function && r["error"] == failed), "{function} failed={failed}");
+            }
+        }
+        assert!(records.iter().any(|r| r["function"] == "scenario::checked_sensor_links" && r["error"] == "tracking_parent"));
+        assert!(records.iter().any(|r| r["function"] == "scenario::checked_sensor_links" && r["output"]["target"] == "target"));
+        assert!(records.iter().all(|r| !r.to_string().contains("PRIVATE-")));
+    }
+
+    #[test]
+    fn subpoint_contract_rejects_unrepresentable_epochs_and_invalid_public_sites() {
+        let mut scenario = Scenario::sample();
+        let station = "PRIVATE-AXIS";
+        scenario.add_facility(station, 90., 90., 0., None).unwrap();
+        scenario.add_target("PRIVATE-AIM", 0., 0., 0., None).unwrap();
+        let sink = Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        assert_eq!(scenario.object_subpoint(station, 0.).unwrap(), (90., 90., 0.));
+        for minutes in [f64::NAN, f64::INFINITY, f64::MAX] {
+            assert!(scenario.object_subpoint(station, minutes).is_err());
+            assert!(scenario.object_subpoint("PRIVATE-AIM", minutes).is_err());
+        }
+        assert!(scenario.surface_body_fixed(station).unwrap().unwrap().1.z.is_finite());
+        assert!(scenario.surface_state_body_fixed(station, 0.).unwrap().is_some());
+        scenario.facilities.iter_mut().find(|f| f.name == station).unwrap().lat_deg = 180.;
+        assert!(scenario.object_subpoint(station, 0.).is_err());
+        assert!(scenario.surface_body_fixed(station).is_err());
+        assert!(scenario.surface_state_body_fixed(station, 0.).is_err());
+        scenario.targets.iter_mut().find(|t| t.name == "PRIVATE-AIM").unwrap().height_km = f64::NAN;
+        assert!(scenario.object_subpoint("PRIVATE-AIM", 0.).is_err());
+        drop(guard);
+        let rows = sink.0.lock().unwrap();
+        for name in [
+            "scenario::Scenario::object_subpoint",
+            "scenario::Scenario::surface_body_fixed_untraced",
+            "scenario::Scenario::surface_offset",
+            "scenario::Scenario::surface_state_body_fixed",
+        ] {
+            for failed in [false, true] {
+                assert!(rows.iter().any(|v| v["function"] == name && v["error"] == failed), "{name} failed={failed}");
+            }
+        }
+        assert!(!rows.iter().any(|v| v.to_string().contains("PRIVATE-")));
     }
 
     fn time_at_traces(run: impl FnOnce(&Scenario)) -> Vec<Value> {
@@ -4059,7 +5050,7 @@ mod eop_source_rule_tests {
 }
 
 #[cfg(test)]
-mod schema_12_tests {
+mod schema_14_tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
@@ -4083,53 +5074,162 @@ mod schema_12_tests {
     }
 
     #[test]
-    fn every_typed_body_round_trips_as_a_schema_13_central_body() {
+    fn persistent_object_identity_survives_reordering_rename_and_reuse() {
+        let mut scene = Scenario::sample();
+        let (host, aim) = (scene.satellites[0].name.clone(), scene.satellites[1].name.clone());
+        scene
+            .add_sensor_with_fov("Track", &host, SensorFov::Cone { half_angle_deg: 10.0 }, Boresight::Tracking { target: aim.clone() }, None)
+            .unwrap();
+        let mut wire: serde_json::Value = serde_json::from_slice(&scene.to_json_bytes().unwrap()).unwrap();
+        let objects = wire["objects"].as_array_mut().unwrap();
+        let host_id = objects[0]["objectId"].as_u64().unwrap();
+        let target_id = objects[1]["objectId"].as_u64().unwrap();
+        let sensor_id = objects[2]["objectId"].as_u64().unwrap();
+        assert!(0 < host_id && host_id < target_id && target_id < sensor_id);
+        assert_eq!(objects[2]["parentId"], host_id);
+        assert_eq!(objects[2]["boresight"]["targetId"], target_id);
+        assert!(objects[2].get("parent").is_none() && objects[2]["boresight"].get("target").is_none());
+        objects[0]["name"] = "Renamed".into();
+        objects[1]["name"] = host.clone().into();
+        objects.reverse();
+        let mut scene = Scenario::from_json_bytes(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert_eq!(scene.sensors[0].parent, "Renamed");
+        assert_eq!(scene.sensors[0].boresight.target(), Some(host.as_str()));
+        scene.rename_object("Renamed", &aim).unwrap();
+        assert_eq!(scene.sensors[0].parent, aim);
+        assert_eq!(scene.remove_object(&host).unwrap().len(), 2);
+        let deleted = scene.to_json_bytes().unwrap();
+        let mut restored = Scenario::from_json_bytes(&deleted).unwrap();
+        let tle = restored.satellites[0].orbit_source.tle().unwrap().clone();
+        restored.add_satellite(&host, &tle.line1, &tle.line2, None).unwrap();
+        let after: serde_json::Value = serde_json::from_slice(&restored.to_json_bytes().unwrap()).unwrap();
+        assert!(after["objects"][1]["objectId"].as_u64().unwrap() > sensor_id);
+        assert_eq!(after["objects"][1]["objectId"], after["lastObjectId"]);
+        assert_eq!(after["objects"][0]["objectId"], host_id);
+        assert!(restored.sensors.is_empty());
+    }
+
+    #[test]
+    fn persistent_object_identity_refuses_damaged_files_and_exhaustion() {
+        let scene = Scenario::sample();
+        let original: serde_json::Value = serde_json::from_slice(&scene.to_json_bytes().unwrap()).unwrap();
+        for id in [serde_json::Value::Null, 0.into(), 1.into(), 3.into(), (-1).into(), 1.5.into(), (u64::from(u32::MAX) + 1).into()] {
+            let mut bad = original.clone();
+            bad["objects"][1]["objectId"] = id;
+            assert!(Scenario::from_json_bytes(&serde_json::to_vec(&bad).unwrap()).is_err());
+        }
+        let mut exhausted = original;
+        exhausted["lastObjectId"] = u32::MAX.into();
+        let mut scene = Scenario::from_json_bytes(&serde_json::to_vec(&exhausted).unwrap()).unwrap();
+        let before = scene.to_json_bytes().unwrap();
+        assert!(scene.add_sensor("No IDs left", "ISS (ZARYA)", 10.0, 0.0, 0.0, None).is_err());
+        assert_eq!(scene.to_json_bytes().unwrap(), before);
+    }
+
+    #[test]
+    fn persistent_object_identity_rejects_shadowed_labels_in_public_fields() {
+        let mut scene = Scenario::sample();
+        let first = scene.satellites[0].name.clone();
+        let second = scene.satellites[1].name.clone();
+        scene.add_sensor("Track", &second, 10.0, 0.0, 0.0, None).unwrap();
+        assert!(scene.bound_sensor_links(&scene.sensors[0]).is_ok());
+        scene.satellites[0].name = second;
+        assert!(scene.bound_sensor_links(&scene.sensors[0]).is_err());
+        scene.satellites[0].name = first;
+        assert!(scene.bound_sensor_links(&scene.sensors[0]).is_ok());
+    }
+
+    #[test]
+    fn persistent_object_identity_diagnostics_omit_site_coordinates() {
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let mut scene = Scenario::sample();
+        let gps = scene.satellites[1].name.clone();
+        scene.add_facility("PRIVATE-SITE", 35.426, -116.890, 1.0, None).unwrap();
+        assert!(scene.add_facility("PRIVATE-SITE", 35.426, -116.890, 1.0, None).is_err());
+        scene
+            .add_sensor_with_fov(
+                "PRIVATE-SENSOR",
+                "PRIVATE-SITE",
+                SensorFov::Cone { half_angle_deg: 45.0 },
+                Boresight::Tracking { target: gps },
+                None,
+            )
+            .unwrap();
+        let original = scene.to_json_bytes().unwrap();
+        let loaded = Scenario::from_json_bytes(&original).unwrap();
+        let state = loaded.object_state("PRIVATE-SENSOR", Frame::Icrf, 0.0).unwrap();
+        let position = loaded.position_in_frame_in_origin("PRIVATE-SENSOR", Frame::Icrf, 0.0, Origin::Geocentric).unwrap();
+        assert_eq!(state.position, position);
+        scene.sensors[0].parent = "PRIVATE-UNBOUND".into();
+        assert!(scene.to_json_bytes().is_err());
+        assert!(scene.object_state("PRIVATE-SENSOR", Frame::Icrf, 0.0).is_err());
+        // Identity resolution now rejects this before the lower position path.
+        assert!(scene.position_in_frame_in_origin("PRIVATE-SENSOR", Frame::Icrf, 0.0, Origin::Geocentric).is_err());
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        for name in ["add_facility", "to_json_bytes", "position_in_frame_in_origin", "bound_sensor_links", "state_identity", "object_state_in_origin"]
+        {
+            for failed in [true, false] {
+                assert!(
+                    records.iter().any(|r| r["function"] == format!("scenario::Scenario::{name}") && r["error"] == failed),
+                    "{name} error {failed}"
+                );
+            }
+        }
+        let text = serde_json::to_string(&*records).unwrap();
+        // Frame transforms have their own numerical trace contract. The scenario
+        // layer must not add a second positional log linked to object IDs.
+        for record in records.iter().filter(|r| r["function"].as_str().is_some_and(|name| name.starts_with("scenario::"))) {
+            assert!(!record.to_string().contains("position_km"));
+        }
+        for key in ["PRIVATE-", "35.426", "-116.89"] {
+            assert!(!text.contains(key), "unexpected site detail: {key}");
+        }
+    }
+
+    #[test]
+    fn persistent_object_identity_never_rebinds_or_saves_a_stale_label() {
+        let mut scene = Scenario::sample();
+        let (host, aim) = (scene.satellites[0].name.clone(), scene.satellites[1].name.clone());
+        scene.add_sensor("Track", &host, 10.0, 0.0, 0.0, None).unwrap();
+        scene.sensors[0].parent = aim;
+        assert!(scene.object_state("Track", Frame::Icrf, 0.0).is_err());
+        assert!(scene.to_json_bytes().is_err());
+    }
+
+    #[test]
+    fn every_typed_body_round_trips_as_a_schema_14_central_body() {
         for body in CentralBody::ALL {
             let mut scenario = Scenario::sample();
             scenario.central_body = body;
             let bytes = scenario.to_json_bytes().unwrap();
             let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(saved["schemaVersion"], 13);
+            assert_eq!(saved["schemaVersion"], 14);
             assert_eq!(saved["centralBody"], body.as_str());
             assert_eq!(Scenario::from_json_bytes(&bytes).unwrap().central_body, body);
         }
     }
 
     #[test]
-    fn schema_11_and_12_files_migrate_and_save_as_schema_13() {
-        // Fixtures first: building them saves (and so loads) a scenario, which is traced too.
-        let old = document(11, "moon");
-        let before = old.clone();
+    fn version_probe_rejects_all_legacy_and_future_schemas_before_reading_objects() {
         let fixtures =
-            [document(11, "mars"), document(12, "mars"), document(12, "phoebe"), document(10, "earth"), document(14, "earth"), document(13, "mars")];
+            [document(11, "moon"), document(12, "mars"), document(13, "earth"), document(15, "earth"), document(14, "phoebe"), document(14, "mars")];
         let sink = std::sync::Arc::new(Capture::default());
         let guard = stkcraft_trace::install(sink.clone());
-        let migrated = Scenario::from_json_bytes(&old);
-        let [legacy_mars, previous_mars, unknown, older, newer, current_mars] = fixtures.map(|bytes| Scenario::from_json_bytes(&bytes));
+        for (expected, bytes) in [11, 12, 13, 15].into_iter().zip(&fixtures) {
+            assert!(matches!(Scenario::from_json_bytes(bytes),Err(ScenarioError::UnsupportedSchema(v)) if v==expected));
+        }
+        assert!(matches!(Scenario::from_json_bytes(&fixtures[4]), Err(ScenarioError::Corrupt(_))));
+        assert_eq!(Scenario::from_json_bytes(&fixtures[5]).unwrap().central_body, CentralBody::Mars);
         drop(guard);
-        let migrated = migrated.unwrap();
-        assert_eq!(old, before, "the input bytes are never modified");
-        assert_eq!(migrated.central_body, CentralBody::Moon);
-        let resaved: serde_json::Value = serde_json::from_slice(&migrated.to_json_bytes().unwrap()).unwrap();
-        assert_eq!(resaved["schemaVersion"], 13, "a migrated file is saved as schema 13");
-        assert!(matches!(legacy_mars, Err(ScenarioError::Corrupt(ref text)) if text.contains("schema 11")), "{legacy_mars:?}");
-        let previous_mars = previous_mars.unwrap();
-        assert_eq!(previous_mars.central_body, CentralBody::Mars);
-        let resaved: serde_json::Value = serde_json::from_slice(&previous_mars.to_json_bytes().unwrap()).unwrap();
-        assert_eq!(resaved["schemaVersion"], 13, "a schema 12 file is saved as schema 13");
-        assert_eq!(current_mars.unwrap().central_body, CentralBody::Mars);
-        assert!(matches!(unknown, Err(ScenarioError::Corrupt(_))), "{unknown:?}");
-        assert!(matches!(older, Err(ScenarioError::UnsupportedSchema(10))));
-        assert!(matches!(newer, Err(ScenarioError::UnsupportedSchema(14))));
         let records: Vec<_> = sink.0.lock().unwrap().iter().filter(|record| record["function"] == "scenario::load_schema").cloned().collect();
         let classes: Vec<&str> = records.iter().map(|record| record["output"]["class"].as_str().unwrap()).collect();
-        assert_eq!(classes, ["migrated_from_11", "corrupt", "migrated_from_12", "corrupt", "unsupported", "unsupported", "current"]);
+        assert_eq!(classes, ["unsupported", "unsupported", "unsupported", "unsupported", "corrupt", "current"]);
         let versions: Vec<u64> = records.iter().map(|record| record["input"]["schema_version"].as_u64().unwrap()).collect();
-        assert_eq!(versions, [11, 11, 12, 12, 10, 14, 13]);
-        assert_eq!(records[0]["output"]["central_body_naif_id"], 301);
-        assert_eq!(records[2]["output"]["central_body_naif_id"], 499);
-        assert_eq!(records[6]["output"]["central_body_naif_id"], 499);
-        assert!(records[1]["output"]["central_body_naif_id"].is_null());
+        assert_eq!(versions, [11, 12, 13, 15, 14, 14]);
+        assert!(records[..5].iter().all(|r| r["output"]["central_body_naif_id"].is_null()));
+        assert_eq!(records[5]["output"]["central_body_naif_id"], 499);
         for record in &records {
             let text = record.to_string();
             assert!(!text.contains("phoebe") && !text.contains("ISS") && !text.contains("allows only"), "text in trace: {text}");
@@ -4160,17 +5260,18 @@ mod oem_source_tests {
             source_kind: OemSource::SOURCE_KIND.to_string(),
             coverage_start_tai: EpochParts { seconds: 820_540_837, nanoseconds: 0 },
             coverage_stop_tai: EpochParts { seconds: 820_627_237, nanoseconds: 500 },
+            missing_interpolation: None,
             segments: 2,
         }
     }
 
     #[test]
-    fn oem_satellites_round_trip_in_schema_13_and_are_never_evaluated_here() {
+    fn oem_satellites_round_trip_in_schema_14_and_are_never_evaluated_here() {
         let mut scenario = Scenario::sample();
         scenario.add_satellite_oem("OEM-1", BodyId::Earth, source("C:/data/sat.oem"), None).unwrap();
         let bytes = scenario.to_json_bytes().unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(saved["schemaVersion"], 13);
+        assert_eq!(saved["schemaVersion"], 14);
         let object = saved["objects"].as_array().unwrap().iter().find(|object| object["name"] == "OEM-1").unwrap();
         assert_eq!(object["orbitSource"]["type"], "oem");
         assert_eq!(object["orbitSource"]["oem"]["sha256"], "ab".repeat(32));
@@ -4182,11 +5283,11 @@ mod oem_source_tests {
         let error = loaded.object_state("OEM-1", Frame::Icrf, 0.0).unwrap_err();
         assert!(error.to_string().contains("verified OEM service"), "{error}");
 
-        for schema in [11, 12] {
+        for schema in [11, 12, 13] {
             let mut old: serde_json::Value = saved.clone();
             old["schemaVersion"] = serde_json::json!(schema);
             let error = Scenario::from_json_bytes(&serde_json::to_vec(&old).unwrap()).unwrap_err();
-            assert!(matches!(error, ScenarioError::Corrupt(ref text) if text.contains("no OEM orbit source")), "schema {schema}: {error:?}");
+            assert!(matches!(error, ScenarioError::UnsupportedSchema(v) if v == schema), "schema {schema}: {error:?}");
         }
     }
 
@@ -4207,6 +5308,11 @@ mod oem_source_tests {
             wrong.segments = segments;
             bad.push(wrong);
         }
+        for (method, degree) in [(OemMethod::Hermite, 4), (OemMethod::Linear, 2), (OemMethod::Lagrange, 64)] {
+            let mut wrong = source("C:/data/sat.oem");
+            wrong.missing_interpolation = Some(OemPolicy { method, degree });
+            bad.push(wrong);
+        }
         let mut reversed = source("C:/data/sat.oem");
         reversed.coverage_stop_tai = reversed.coverage_start_tai;
         bad.push(reversed);
@@ -4225,8 +5331,47 @@ mod oem_source_tests {
         }
         scenario.add_satellite_oem("OEM-shared", BodyId::Earth, source("C:/data/sat-0.oem"), None).unwrap();
         let error = scenario.add_satellite_oem("OEM-extra", BodyId::Earth, source("C:/data/sat-extra.oem"), None).unwrap_err();
-        assert!(error.to_string().contains("at most 16 OEM files"), "{error}");
+        assert!(error.to_string().contains("at most 16 OEM source identities"), "{error}");
         assert!(scenario.to_json_bytes().is_ok(), "sixteen distinct files are allowed");
+    }
+
+    #[test]
+    fn oem_cache_budget_includes_every_policy_even_for_one_file() {
+        let mut scenario = Scenario::sample();
+        let with_degree = |degree| {
+            let mut s = source("C:/data/one.oem");
+            s.missing_interpolation = Some(OemPolicy { method: OemMethod::Lagrange, degree });
+            s
+        };
+        for degree in 1..=16 {
+            scenario.add_satellite_oem(&format!("Policy-{degree}"), BodyId::Earth, with_degree(degree), None).unwrap();
+        }
+        scenario.add_satellite_oem("Repeat", BodyId::Earth, with_degree(1), None).unwrap();
+        let bytes = scenario.to_json_bytes().unwrap();
+        assert!(Scenario::from_json_bytes(&bytes).is_ok());
+        assert!(scenario.add_satellite_oem("Excess", BodyId::Earth, with_degree(17), None).is_err());
+        let mut file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let shared = file["objects"].as_array_mut().unwrap().iter_mut().find(|o| o["name"] == "Repeat").unwrap();
+        shared["orbitSource"]["oem"]["missingInterpolation"]["degree"] = serde_json::json!(17);
+        let bytes = serde_json::to_vec(&file).unwrap();
+        assert!(Scenario::from_json_bytes(&bytes).unwrap_err().to_string().contains("too many distinct OEM"));
+    }
+
+    #[test]
+    fn portable_source_digest_spelling_is_shared_without_echoing_values() {
+        let sink = std::sync::Arc::new(Capture::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        assert!(is_canonical_source_digest(&"0a".repeat(32)));
+        for invalid in ["A".repeat(64), "0".repeat(63), "0".repeat(65), "é".repeat(32), "z".repeat(64)] {
+            assert!(!is_canonical_source_digest(&invalid));
+        }
+        drop(guard);
+        let records = sink.0.lock().unwrap();
+        let checks: Vec<_> = records.iter().filter(|r| r["function"] == "scenario::is_canonical_source_digest").collect();
+        assert_eq!(checks.len(), 6);
+        assert_eq!(checks[0]["output"]["canonical"], true);
+        assert!(checks[1..].iter().all(|r| r["error"] == true));
+        assert!(!checks.iter().any(|r| r.to_string().contains(&"0a".repeat(32))));
     }
 
     #[test]

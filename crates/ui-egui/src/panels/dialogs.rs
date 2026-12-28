@@ -5,6 +5,7 @@ use crate::*;
 impl StkApp {
     pub(crate) fn draw_create_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.create_dialog.clone() else {
+            stkcraft_trace::function_result("ui::draw_create_dialog", || serde_json::json!({"input":{"open":false},"output":{"drawn":false}}));
             return;
         };
         let title = self.language.t("Create object").to_string();
@@ -129,14 +130,18 @@ impl StkApp {
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button(create).clicked() {
+                    if icons::button(ui, Icon::Add, 18., &create).clicked() {
                         apply = true;
                     }
-                    if ui.button(cancel).clicked() {
+                    if icons::button(ui, Icon::Close, 18., &cancel).clicked() {
                         close = true;
                     }
                 });
             });
+        stkcraft_trace::function_result(
+            "ui::draw_create_dialog",
+            || serde_json::json!({"input":{"open":true},"output":{"apply":apply,"cancel":close}}),
+        );
         self.create_dialog = Some(dialog);
         if close {
             self.create_dialog = None;
@@ -148,6 +153,7 @@ impl StkApp {
 
     pub(crate) fn draw_rename_dialog(&mut self, ctx: &egui::Context) {
         let Some(_target) = self.rename_target.clone() else {
+            stkcraft_trace::function_result("ui::draw_rename_dialog", || serde_json::json!({"input":{"open":false},"output":{"drawn":false}}));
             return;
         };
         let title = self.language.t("Rename object").to_string();
@@ -161,14 +167,18 @@ impl StkApp {
                 ui.text_edit_singleline(&mut self.rename_new_name);
             });
             ui.horizontal(|ui| {
-                if ui.button(rename).clicked() {
+                if icons::button(ui, Icon::Edit, 18., &rename).clicked() {
                     apply = true;
                 }
-                if ui.button(cancel).clicked() {
+                if icons::button(ui, Icon::Close, 18., &cancel).clicked() {
                     close = true;
                 }
             });
         });
+        stkcraft_trace::function_result(
+            "ui::draw_rename_dialog",
+            || serde_json::json!({"input":{"open":true},"output":{"apply":apply,"cancel":close}}),
+        );
         if close {
             self.rename_target = None;
         }
@@ -178,7 +188,8 @@ impl StkApp {
     }
 
     pub(crate) fn draw_delete_confirm(&mut self, ctx: &egui::Context) {
-        let Some(name) = self.confirm_delete.clone() else {
+        let Some((name, _)) = self.confirm_delete.clone() else {
+            stkcraft_trace::function_result("ui::draw_delete_confirm", || json!({"input":{"pending":false},"output":{"open":false}}));
             return;
         };
         let title = self.language.t("Delete object?").to_string();
@@ -208,6 +219,7 @@ impl StkApp {
         if response.should_close() {
             close = true;
         }
+        stkcraft_trace::function_result("ui::draw_delete_confirm", || json!({"input":{"pending":true},"output":{"confirm":confirm,"cancel":close}}));
         if confirm {
             self.confirm_delete_object();
         } else if close {
@@ -258,6 +270,7 @@ impl StkApp {
 
     pub(crate) fn draw_shortcuts(&mut self, ctx: &egui::Context) {
         if !self.shortcuts_open {
+            stkcraft_trace::function_result("ui::draw_shortcuts", || serde_json::json!({"input":{"open":false},"output":{"drawn":false}}));
             return;
         }
         let title = self.language.t("Keyboard shortcuts").to_string();
@@ -279,12 +292,13 @@ impl StkApp {
                 ui.label(line);
             }
             ui.separator();
-            if ui.button(close).clicked() {
+            if icons::button(ui, Icon::Close, 18., &close).clicked() {
                 self.shortcuts_open = false;
             }
         });
         if !open {
             self.shortcuts_open = false;
         }
+        stkcraft_trace::function_result("ui::draw_shortcuts", || serde_json::json!({"input":{"open":true},"output":{"open":self.shortcuts_open}}));
     }
 }

@@ -76,6 +76,13 @@
 	Radius	반지름
 	Propagator	전파기
 	HPOP: not configured	HPOP: 구성되지 않음
+	Gravity degree	중력장 차수
+	Atmospheric drag	대기 항력
+	Solar radiation pressure	태양 복사압
+	Third-body gravity	제3체 중력
+	Enabled	사용
+	Disabled	사용 안 함
+	Integrator	적분기
 	Selected	선택됨
 	Visible	표시
 	Hidden	숨김
@@ -90,7 +97,7 @@
 	Display frame	표시 기준계
 	Time format	시간 형식
 	Policy	정책
-	Drag to orbit · right-drag to pan · scroll to zoom	드래그하여 회전 · 오른쪽 드래그로 이동 · 스크롤로 확대/축소
+	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset	왼쪽 드래그로 회전 · 가운데 드래그로 이동 · 오른쪽 드래그 또는 휠로 확대/축소 · Home으로 초기화
 	Galaxy	은하
 	Solar System	태양계
 	Star	항성
@@ -323,3 +330,248 @@
 	Analytic ephemeris, accuracy unverified	해석 천체력, 정확도 미검증
 	Additional analytic bodies	추가 해석 천체 수
 	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP: 기본값 0 (UT1-UTC = 0, 극운동 없음, 정확도 미검증). eop.set으로 설정
+	Step	간격
+	Tolerance	허용 오차
+	Pointing	지향 조건
+	Access changed. Recompute.	접근을 다시 계산하세요.
+	Go to midpoint	구간 중간으로 이동
+	Use computed windows	계산된 구간 사용
+	Apply sampling	샘플링 설정 적용
+	A coarse step can miss short windows. Tolerance only refines detected boundaries.	간격이 크면 짧은 가시 구간을 놓칠 수 있습니다. 허용 오차는 감지된 경계에만 적용됩니다.
+	OEM imported	OEM 가져오기 완료
+	OEM import failed	OEM 가져오기 실패
+	Segments without interpolation support exact samples only.	보간 설정이 없는 구간에서는 원래 표본 시각만 사용할 수 있습니다.
+	State evaluations	상태 평가 횟수
+	Cancel analysis	분석 취소
+	Cancellation requested	취소 요청됨
+	Analysis cancelled	분석이 취소되었습니다
+	Inputs changed. Run again.	입력이 변경되었습니다. 다시 실행하세요.
+	Waiting for kernels	커널 로드 대기 중
+	Timeline	시간축
+	End	종료
+	Go to start	시작 시각으로 이동
+	Go to end	종료 시각으로 이동
+	No access intervals	가시 구간 없음
+	Boundary cause unavailable	경계 원인 정보 없음
+	Window bounds	구간 경계
+	Filter intervals	구간 필터
+	Apply interval filter	구간 필터 적용
+	Clear interval filter	구간 필터 지우기
+	First N intervals	처음 N개 구간
+	Last N intervals	마지막 N개 구간
+	Keep gaps ≥ threshold	임계값 이상의 간격 유지
+	Keep gaps ≤ threshold	임계값 이하의 간격 유지
+	Group across other gaps. Leave blank to disable grouping.	그 외 간격을 기준으로 구간을 묶습니다. 비워 두면 해제됩니다.
+	Invalid gap in seconds	간격을 초 단위로 올바르게 입력하세요
+	Interval groups	구간 그룹
+	Selected duration	선택 구간의 합계
+	Gaps within groups	그룹 내 간격
+	Go to first member	그룹의 첫 구간으로 이동
+	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.	지속 시간 필터 적용 후 트랙당 1~20001개 구간을 유지합니다. 모두 유지하려면 N을 비워 두세요.
+	Enter a count from 1 to 20001	1~20001 사이의 정수를 입력하세요
+	Minimum duration	최소 지속 시간
+	Maximum duration	최대 지속 시간
+	Inclusive limits in TAI seconds	TAI 초, 양 끝값 포함
+	Invalid duration range	유효하지 않은 지속 시간 범위
+	No duration match	지속 시간 조건에 맞는 구간 없음
+	CSV includes all intervals	CSV에 모든 구간 포함
+	Window sources	구간 출처
+	Within window	구간 내 변화
+	Track count	트랙 수
+	Detected windows only. Combined timing accuracy is unverified.	검출된 구간만 표시합니다. 결합 경계의 시간 정확도는 검증되지 않았습니다.
+	Search radius	탐색 반경
+	Estimate	추정값
+	Bracket width	탐색 구간 폭
+	Crossing	교차
+	Clipped	잘림
+	Fixed limit	고정 경계
+	TAI offsets from scenario epoch · ns	시나리오 기준 시각부터의 TAI 시간 · ns
+	Both limits are fixed. Actual crossing times are unknown.	양 끝은 분석 구간 경계입니다. 실제 교차 시각은 알 수 없습니다.
+	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.	교차가 탐색 구간 안에 있을 때의 범위입니다. 누락된 이벤트와 물리적 정확도는 검증되지 않았습니다.
+	Start of analysis	분석 시작
+	End of analysis	분석 종료
+	Rejected at boundary	경계에서 충족하지 않는 조건
+	Source elevation mask	시작점 고도각 마스크
+	Destination elevation mask	끝점 고도각 마스크
+	Source field of view	시작점 시야
+	Destination field of view	끝점 시야
+	Degenerate geometry	퇴화한 기하 구조
+	Time outside scenario	시나리오 시간 범위 밖
+	Drag to change time	드래그하여 시각 변경
+	No time span	유효한 시간 구간 없음
+	Computing access	가시성 계산 중
+	Pin track	트랙 고정
+	Unpin track	트랙 고정 해제
+	Move track up	트랙 위로
+	Move track down	트랙 아래로
+	Toggle track	트랙 표시 전환
+	Solo track	트랙 솔로
+	End solo	솔로 해제
+	Show all tracks	모든 트랙 표시
+	Hidden by solo	솔로 중 숨김
+	Track height	트랙 높이
+	Fit timeline	전체 보기
+	Pinned track	고정 트랙
+	Current result	현재 결과
+	Pan timeline	시간축 이동
+	All stations	모든 지상국
+	Track limit reached	트랙 한도 도달
+	Select a satellite and add stations	위성을 선택하고 지상국을 추가하세요
+	Compute and pin each station for the selected satellite	선택한 위성에 대한 지상국별 계산 및 고정
+	Views	보기
+	Saved views	저장된 보기
+	View name	보기 이름
+	Save view	보기 저장
+	Update view	보기 업데이트
+	Delete view	보기 삭제
+	Recompute view	보기 다시 계산
+	View recomputed	보기 재계산 완료
+	Pin a track to save a view	트랙을 고정하면 보기를 저장할 수 있습니다
+	Save the project to keep changes	변경 내용을 유지하려면 프로젝트를 저장하세요
+	Select source	시작점 선택
+	Select destination	끝점 선택
+	Next track	다음 트랙
+	Previous page	이전 페이지
+	Next page	다음 페이지
+	Previous track	이전 트랙
+	No matching track	일치하는 트랙이 없습니다
+	Choose a track	트랙 선택
+	Selected object	선택한 객체
+	Focus interval	현재 구간 확대
+	Play backward	역재생
+	Pause playback	재생 일시 정지
+	Play forward	정방향 재생
+	Step backward	한 단계 뒤로
+	Step forward	한 단계 앞으로
+	Previous boundary	이전 경계
+	Next boundary	다음 경계
+	Previous visible source boundary	표시된 원본 트랙의 이전 경계
+	Next visible source boundary	표시된 원본 트랙의 다음 경계
+	Playback step	재생 간격
+	Playback speed	재생 속도
+	Track boundaries	트랙 경계
+	Visible sources	표시된 원본 트랙
+	No reachable time in this direction	이 방향으로 이동할 수 있는 시각이 없습니다
+	Mark in	시작점
+	Mark out	종료점
+	Mark interval	구간 표시
+	Go to in	시작점으로 이동
+	Go to out	종료점으로 이동
+	Zoom to range	선택 영역 확대
+	Loop range	구간 반복
+	Clear marks	표시 지우기
+	Shift-drag the ruler to mark a range	Shift 키를 누른 채 눈금자를 드래그하여 구간 선택
+	Playback range	재생 구간
+	Choose an interval or check the mark order	구간을 선택하거나 시작점과 종료점의 순서를 확인하세요
+	Recompute selected track	선택한 트랙 다시 계산
+	Auto	자동
+	Position	위치
+	Velocity	속도
+	LLA position	위도·경도·타원체고
+	LLA rates	위도·경도·타원체고 변화율
+	Velocity heading	속도 방위각과 고도각
+	Speed magnitudes	속력·수평 속력·직하점 속력
+	Geocentric subpoint	직하점의 지심 좌표
+	Geocentric · unverified	지구 중심 · 미검증
+	Sample interval	샘플 간격
+	Geometric AER · unverified	기하학적 AER · 정확도 미검증
+	AER rates	AER 변화율
+	AER summary	AER 요약
+	Per pass: extrema and time averages	통과별 극값 및 시간 평균
+	Time mean	시간 평균
+	Max integration step	최대 적분 간격
+	Range rate is positive when receding. Angular rates are unavailable at the vertical.	멀어질 때 양수입니다. 천정과 천저에서는 각속도가 정의되지 않습니다.
+	Combine tracks	트랙 결합
+	Compare two tracks	두 트랙 비교
+	Fixed time offset	고정 시간 이동
+	Next schedule source	다음 일정 원본
+	Apply time offset	시간 이동 적용
+	Previous schedule row	이전 일정
+	Next schedule row	다음 일정
+	Original start	원래 시작
+	Original end	원래 끝
+	Scheduled start	일정 시작
+	Source	원본
+	Schedule	일정
+	Inside period	기간 내
+	Start clipped	시작 잘림
+	End clipped	끝 잘림
+	Before period	기간 전
+	After period	기간 후
+	Schedule only, no access test	일정 전용, 가시성 미검증
+	Signed time offset in nanoseconds	부호 있는 시간 이동량(나노초)
+	Invalid offset, previous schedule retained	잘못된 값으로 이전 일정 유지
+	No source windows	원본 구간 없음
+	Next source A	다음 소스 A
+	Next source B	다음 소스 B
+	Swap sources	소스 맞바꾸기
+	Only A	A만
+	Only B	B만
+	Exclusive to either track	한 트랙만 충족
+	Select two distinct tracks	서로 다른 트랙 두 개를 선택하세요
+	All intervals	모든 구간
+	CSV contains the combined tracks, without A/B differences	CSV에는 결합된 트랙이 포함되며 A/B 차집합은 제외됩니다
+	Any track	하나 이상 충족
+	All tracks	모두 충족
+	Access gaps	접근 공백
+	Concurrent	동시 가시
+	Decrease minimum objects	최소 객체 수 줄이기
+	Increase minimum objects	최소 객체 수 늘리기
+	Distinct objects	중복을 제외한 객체
+	Copy concurrent CSV	동시 가시 구간을 CSV로 복사
+	Pin tracks with one common endpoint	한쪽 끝점이 같은 트랙을 고정하세요
+	Copy CSV	CSV 복사
+	Copy combined CSV	세 구간 계열 CSV 복사
+	Longest	최장
+	Shortest	최단
+	Focus scene	장면에 집중
+	Restore workspace	작업 공간 복원
+	Timeline height	타임라인 높이
+	Longest gap	가장 긴 공백
+	Shortest gap	가장 짧은 공백
+	Interval span	구간 범위
+	Interior gaps	내부 공백 합계
+	Complete list	전체 목록
+	Includes hidden pins	고정 트랙(숨김 포함)
+	Pin computed tracks first	계산된 트랙을 먼저 고정하세요
+	No matching intervals	해당 구간 없음
+
+	EOP · Not used	EOP · 미사용
+	I · Bulletin A	I · 공보 A
+	P · Predicted	P · 예측
+	P · Blocked	P · 예측 차단
+	EOP · No coverage	EOP · 범위 밖
+	EOP · Rebind file	EOP · 파일 다시 연결
+	EOP · Zoom in	EOP · 확대
+
+	Allow predicted EOP	EOP 예측값 허용
+	Earth rotation	지구 회전 모델
+	CIO requires --iers-cio-dir at startup	CIO를 사용하려면 시작 시 --iers-cio-dir 옵션이 필요합니다
+	Replace EOP file or policy	EOP 파일 또는 정책 교체
+
+	Cone	원뿔
+	Rectangular	직사각형
+	Half width	가로 반각
+	Half height	세로 반각
+	Fixed boresight	고정 지향
+	Tracking	추적
+	Nadir · ECI	천저 · ECI
+	Nadir · ECF	천저 · ECF
+	Geocentric nadir	지구 중심 방향
+	Height along transverse ICRF velocity	세로축은 ICRF 속도의 횡방향 성분과 평행
+	Height along transverse ECEF velocity	세로축은 ECEF 속도의 횡방향 성분과 평행
+
+	Range rate	거리 변화율
+	Lower bound	하한
+	Upper bound	상한
+	Lower bound exceeds upper bound	하한이 상한을 초과합니다
+	Negative when approaching, positive when receding	접근할 때 음수, 멀어질 때 양수
+
+	Analysis period	분석 기간
+	Use duration instead of end time	종료 시각 대신 지속 시간 사용
+	Changing the period requires recomputing tracks.	기간 변경 후 트랙을 다시 계산해야 합니다.
+	Use marks for analysis	선택 범위를 분석 기간으로 설정
+	Scenario changed. Reopen the editor.	시나리오가 변경되었습니다. 편집기를 다시 여세요.
+	Analysis period unavailable in UTC	분석 기간을 UTC로 표시할 수 없습니다
+
+	Check UTC dates and end after start.	UTC 형식과 시작 시각 이후의 종료 시각을 확인하세요.

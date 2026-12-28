@@ -69,7 +69,7 @@
 
 - **版本不重复。** macOS 的 `$(STKCRAFT_VERSION)`/`$(STKCRAFT_BUILD_NUMBER)` 与 WiX 的 `Product/Version` 都由打包脚本在打包时从 `[workspace.package].version` 注入；AppStream 的 `<releases>` 是发布历史，按版本号与日期逐条追加（当前 0.1.0 条目的日期是占位，发布时改实际日期），不在片段里写“当前版本”变量。
 - **不抢占默认。** `.stkcraft` 是本项目自有格式，可作为默认打开方式；`.tle`、`.oem`、`.sc` 只提供“打开方式”，默认处理程序由用户与系统决定。
-- **图标与字体。** 注册片段引用图标主题名、MIME 图标名与 AppStream launchable，但仓库不提交图标、截图或字体文件；图标由代码绘制、由发布构建安装，缺图标时回退通用图标，缺字体时回退系统字体（规则见 [typography-and-style.md](typography-and-style.md)）。AppStream 的 `screenshots` 与品牌资产在 owner 提供合规素材前留空。
+- **图标与字体。** 安装共享的 `assets/icons/*.svg` 操作图标和 Lucide 许可说明。桌面窗口保留信天翁项目标志。外部 VI 原件不随包再分发。注册片段和 MIME 图标名引用系统资源。缺字体时回退系统字体，见[排版与样式](typography-and-style.md)。
 - **未接线，不是已完成。** 片段尚未接入 `packaging/package-*.sh` / `.ps1` 或共享 release 工作流；`.deb`/`.rpm`/`.dmg`/`.msi`/AppImage/Flatpak 的实际装配、签名与公证仍未完成。在 M16 接线并通过三平台安装验证前，不宣称注册已生效。
 - **与套件注册的关系。** launcher catalog 行与只读发现按 [suite-integration.md](suite-integration.md) 执行；本片段只提供桌面入口、文件类型与商店元数据，不实现 launcher 协议。
 

@@ -10,115 +10,79 @@ use stkcraft_time::Epoch;
 use crate::Body as EphemBody;
 use crate::origin::Origin;
 
-pub const AU_KM: f64 = 149_597_870.7;
+pub use crate::AU_KM;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BodyId {
-    Sun,
-    Mercury,
-    Venus,
-    Earth,
-    Moon,
-    Mars,
-    Phobos,
-    Deimos,
-    Jupiter,
-    Io,
-    Europa,
-    Ganymede,
-    Callisto,
-    Saturn,
-    Mimas,
-    Enceladus,
-    Tethys,
-    Dione,
-    Rhea,
-    Titan,
-    Hyperion,
-    Iapetus,
-    Uranus,
-    Miranda,
-    Ariel,
-    Umbriel,
-    Titania,
-    Oberon,
-    Neptune,
-    Triton,
-    Pluto,
-    Charon,
+// The order of this declaration is the public BodyId::ALL order. Catalogue and
+// display ordering are independent. BodyId::catalog_body traces these const fields.
+macro_rules! typed_bodies {
+    ($($variant:ident, $code:literal, $naif:literal, $parent:expr, $radius:expr;)+) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum BodyId { $($variant,)+ }
+
+        impl BodyId {
+            pub const ALL: [Self; 32] = [$(Self::$variant,)+];
+
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$variant => stringify!($variant),)+ }
+            }
+
+            /// Stable external code. It is independent of localized display names.
+            pub const fn catalog_id(self) -> &'static str {
+                match self { $(Self::$variant => $code,)+ }
+            }
+
+            pub const fn naif_id(self) -> i32 {
+                match self { $(Self::$variant => $naif,)+ }
+            }
+
+            pub const fn parent(self) -> Option<Self> {
+                match self { $(Self::$variant => $parent,)+ }
+            }
+
+            pub const fn radius_km(self) -> f64 {
+                match self { $(Self::$variant => $radius,)+ }
+            }
+        }
+    };
+}
+
+typed_bodies! {
+    // Variant, permanent catalog code, NAIF ID, parent, reference radius in km.
+    Sun,       "sun",       10, None,                  695_700.0;
+    Mercury,   "mercury",  199, Some(BodyId::Sun),       2_439.7;
+    Venus,     "venus",    299, Some(BodyId::Sun),       6_051.8;
+    Earth,     "earth",    399, Some(BodyId::Sun),       stkcraft_math::WGS84_A_KM;
+    Moon,      "moon",     301, Some(BodyId::Earth),     1_737.4;
+    Mars,      "mars",     499, Some(BodyId::Sun),       3_389.5;
+    Phobos,    "phobos",   401, Some(BodyId::Mars),         11.3;
+    Deimos,    "deimos",   402, Some(BodyId::Mars),          6.2;
+    Jupiter,   "jupiter",  599, Some(BodyId::Sun),      69_911.0;
+    Io,        "io",       501, Some(BodyId::Jupiter),   1_821.6;
+    Europa,    "europa",   502, Some(BodyId::Jupiter),   1_560.8;
+    Ganymede,  "ganymede", 503, Some(BodyId::Jupiter),   2_634.1;
+    Callisto,  "callisto", 504, Some(BodyId::Jupiter),   2_410.3;
+    Saturn,    "saturn",   699, Some(BodyId::Sun),      58_232.0;
+    Mimas,     "mimas",    601, Some(BodyId::Saturn),      198.2;
+    Enceladus, "enceladus",602, Some(BodyId::Saturn),      252.1;
+    Tethys,    "tethys",   603, Some(BodyId::Saturn),      531.1;
+    Dione,     "dione",    604, Some(BodyId::Saturn),      561.4;
+    Rhea,      "rhea",     605, Some(BodyId::Saturn),      763.8;
+    Titan,     "titan",    606, Some(BodyId::Saturn),    2_574.7;
+    Hyperion,  "hyperion", 607, Some(BodyId::Saturn),      135.0;
+    Iapetus,   "iapetus",  608, Some(BodyId::Saturn),      734.5;
+    Uranus,    "uranus",   799, Some(BodyId::Sun),      25_362.0;
+    Miranda,   "miranda",  705, Some(BodyId::Uranus),      235.8;
+    Ariel,     "ariel",    701, Some(BodyId::Uranus),      578.9;
+    Umbriel,   "umbriel",  702, Some(BodyId::Uranus),      584.7;
+    Titania,   "titania",  703, Some(BodyId::Uranus),      788.9;
+    Oberon,    "oberon",   704, Some(BodyId::Uranus),      761.4;
+    Neptune,   "neptune",  899, Some(BodyId::Sun),      24_622.0;
+    Triton,    "triton",   801, Some(BodyId::Neptune),   1_353.4;
+    Pluto,     "pluto",    999, Some(BodyId::Sun),       1_188.3;
+    Charon,    "charon",   901, Some(BodyId::Pluto),       606.0;
 }
 
 impl BodyId {
-    pub const ALL: [Self; 32] = [
-        Self::Sun,
-        Self::Mercury,
-        Self::Venus,
-        Self::Earth,
-        Self::Moon,
-        Self::Mars,
-        Self::Phobos,
-        Self::Deimos,
-        Self::Jupiter,
-        Self::Io,
-        Self::Europa,
-        Self::Ganymede,
-        Self::Callisto,
-        Self::Saturn,
-        Self::Mimas,
-        Self::Enceladus,
-        Self::Tethys,
-        Self::Dione,
-        Self::Rhea,
-        Self::Titan,
-        Self::Hyperion,
-        Self::Iapetus,
-        Self::Uranus,
-        Self::Miranda,
-        Self::Ariel,
-        Self::Umbriel,
-        Self::Titania,
-        Self::Oberon,
-        Self::Neptune,
-        Self::Triton,
-        Self::Pluto,
-        Self::Charon,
-    ];
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Sun => "Sun",
-            Self::Mercury => "Mercury",
-            Self::Venus => "Venus",
-            Self::Earth => "Earth",
-            Self::Moon => "Moon",
-            Self::Mars => "Mars",
-            Self::Phobos => "Phobos",
-            Self::Deimos => "Deimos",
-            Self::Jupiter => "Jupiter",
-            Self::Io => "Io",
-            Self::Europa => "Europa",
-            Self::Ganymede => "Ganymede",
-            Self::Callisto => "Callisto",
-            Self::Saturn => "Saturn",
-            Self::Mimas => "Mimas",
-            Self::Enceladus => "Enceladus",
-            Self::Tethys => "Tethys",
-            Self::Dione => "Dione",
-            Self::Rhea => "Rhea",
-            Self::Titan => "Titan",
-            Self::Hyperion => "Hyperion",
-            Self::Iapetus => "Iapetus",
-            Self::Uranus => "Uranus",
-            Self::Miranda => "Miranda",
-            Self::Ariel => "Ariel",
-            Self::Umbriel => "Umbriel",
-            Self::Titania => "Titania",
-            Self::Oberon => "Oberon",
-            Self::Neptune => "Neptune",
-            Self::Triton => "Triton",
-            Self::Pluto => "Pluto",
-            Self::Charon => "Charon",
-        }
-    }
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|body| body.name().eq_ignore_ascii_case(value.trim()))
     }
@@ -135,59 +99,7 @@ impl BodyId {
     pub(crate) fn from_naif_id_untraced(naif_id: i32) -> Option<Self> {
         Self::ALL.into_iter().find(|body| body.naif_id() == naif_id)
     }
-    pub const fn naif_id(self) -> i32 {
-        match self {
-            Self::Sun => 10,
-            Self::Mercury => 199,
-            Self::Venus => 299,
-            Self::Earth => 399,
-            Self::Moon => 301,
-            Self::Mars => 499,
-            Self::Phobos => 401,
-            Self::Deimos => 402,
-            Self::Jupiter => 599,
-            Self::Io => 501,
-            Self::Europa => 502,
-            Self::Ganymede => 503,
-            Self::Callisto => 504,
-            Self::Saturn => 699,
-            Self::Mimas => 601,
-            Self::Enceladus => 602,
-            Self::Tethys => 603,
-            Self::Dione => 604,
-            Self::Rhea => 605,
-            Self::Titan => 606,
-            Self::Hyperion => 607,
-            Self::Iapetus => 608,
-            Self::Uranus => 799,
-            Self::Miranda => 705,
-            Self::Ariel => 701,
-            Self::Umbriel => 702,
-            Self::Titania => 703,
-            Self::Oberon => 704,
-            Self::Neptune => 899,
-            Self::Triton => 801,
-            Self::Pluto => 999,
-            Self::Charon => 901,
-        }
-    }
-    pub const fn parent(self) -> Option<Self> {
-        match self {
-            Self::Sun => None,
-            Self::Mercury | Self::Venus | Self::Earth | Self::Mars | Self::Jupiter | Self::Saturn | Self::Uranus | Self::Neptune | Self::Pluto => {
-                Some(Self::Sun)
-            }
-            Self::Moon => Some(Self::Earth),
-            Self::Phobos | Self::Deimos => Some(Self::Mars),
-            Self::Io | Self::Europa | Self::Ganymede | Self::Callisto => Some(Self::Jupiter),
-            Self::Mimas | Self::Enceladus | Self::Tethys | Self::Dione | Self::Rhea | Self::Titan | Self::Hyperion | Self::Iapetus => {
-                Some(Self::Saturn)
-            }
-            Self::Miranda | Self::Ariel | Self::Umbriel | Self::Titania | Self::Oberon => Some(Self::Uranus),
-            Self::Triton => Some(Self::Neptune),
-            Self::Charon => Some(Self::Pluto),
-        }
-    }
+
     /// Root-to-body chain through [`Self::parent`]. The parent table is a fixed match and tests
     /// prove it acyclic; the walk is still bounded by the hierarchy size so a bad edit cannot loop.
     pub fn chain(self) -> Vec<Self> {
@@ -209,42 +121,7 @@ impl BodyId {
         });
         chain
     }
-    pub const fn radius_km(self) -> f64 {
-        match self {
-            Self::Sun => 695_700.0,
-            Self::Mercury => 2_439.7,
-            Self::Venus => 6_051.8,
-            Self::Earth => 6_378.137,
-            Self::Moon => 1_737.4,
-            Self::Mars => 3_389.5,
-            Self::Phobos => 11.3,
-            Self::Deimos => 6.2,
-            Self::Jupiter => 69_911.0,
-            Self::Io => 1_821.6,
-            Self::Europa => 1_560.8,
-            Self::Ganymede => 2_634.1,
-            Self::Callisto => 2_410.3,
-            Self::Saturn => 58_232.0,
-            Self::Mimas => 198.2,
-            Self::Enceladus => 252.1,
-            Self::Tethys => 531.1,
-            Self::Dione => 561.4,
-            Self::Rhea => 763.8,
-            Self::Titan => 2_574.7,
-            Self::Hyperion => 135.0,
-            Self::Iapetus => 734.5,
-            Self::Uranus => 25_362.0,
-            Self::Miranda => 235.8,
-            Self::Ariel => 578.9,
-            Self::Umbriel => 584.7,
-            Self::Titania => 788.9,
-            Self::Oberon => 761.4,
-            Self::Neptune => 24_622.0,
-            Self::Triton => 1_353.4,
-            Self::Pluto => 1_188.3,
-            Self::Charon => 606.0,
-        }
-    }
+
     /// Equatorial and polar radii (km) of the reference ellipsoid for each major planet.
     /// NAIF pck00011, based on the IAU 2015 report, except Earth uses WGS84 to
     /// match the existing geodetic frame chain. This is not a terrain model.
@@ -262,6 +139,16 @@ impl BodyId {
             _ => None,
         }
     }
+    /// Axes of the existing site model, in km. A body without a spheroid uses
+    /// its catalog sphere, never another planet's datum or a terrain estimate.
+    /// The checked Scenario::surface_offset boundary traces the selected model.
+    pub const fn surface_axes_km(self) -> (f64, f64) {
+        match self.reference_ellipsoid_km() {
+            Some(axes) => axes,
+            None => (self.radius_km(), self.radius_km()),
+        }
+    }
+
     pub const fn mu_km3_s2(self) -> f64 {
         match self {
             Self::Sun => 1.327_124_4e11,
@@ -344,6 +231,7 @@ pub struct BodyState {
     pub origin: Origin,
     pub position_icrf_km: Vec3,
     pub velocity_icrf_km_s: Vec3,
+    /// Unit quaternion with nonnegative scalar. Sign may jump at half turns.
     pub attitude_icrf_to_body: Quat,
     pub angular_velocity_body_rad_s: Vec3,
     pub parent_chain: Vec<BodyId>,
@@ -374,6 +262,41 @@ pub enum BodyFrame {
     BodyFixed { body: BodyId },
     Enu { body: BodyId, lat_deg: f64, lon_deg: f64 },
 }
+impl BodyState {
+    /// Translation comes from the requested ephemeris. Both sources share
+    /// the body-fixed model for attitude and nominal spin.
+    pub(crate) fn from_translation(
+        body: BodyId,
+        origin: Origin,
+        time: Epoch,
+        position_icrf_km: Vec3,
+        velocity_icrf_km_s: Vec3,
+    ) -> Result<Self, BodyError> {
+        let result: Result<_, BodyError> = (|| {
+            Ok(Self {
+                body,
+                origin,
+                position_icrf_km,
+                velocity_icrf_km_s,
+                attitude_icrf_to_body: BodyFrame::body_fixed(body).quaternion_from_icrf(time)?,
+                angular_velocity_body_rad_s: Vec3::new(0., 0., body_rotation_rate_rad_s(body)?),
+                parent_chain: body.chain(),
+            })
+        })();
+        stkcraft_trace::function_result("ephem::BodyState::from_translation", || {
+            stkcraft_trace::json!({
+                "input":{"body":body.naif_id(),"origin":origin.name(),"epoch_tai":time.parts().ok(),"time_scale":"TAI",
+                    "position_icrf_km":[position_icrf_km.x,position_icrf_km.y,position_icrf_km.z],
+                    "velocity_icrf_km_s":[velocity_icrf_km_s.x,velocity_icrf_km_s.y,velocity_icrf_km_s.z],"source":"BodyFrame::body_fixed"},
+                "output":{"spin_body_z_rad_s":result.as_ref().ok().map(|s|s.angular_velocity_body_rad_s.z),
+                    "icrf_to_body_wxyz":result.as_ref().ok().map(|s| {let q=s.attitude_icrf_to_body;[q.w,q.x,q.y,q.z]})},
+                "error":result.as_ref().err().map(ToString::to_string)
+            })
+        });
+        result
+    }
+}
+
 impl BodyFrame {
     pub const fn body_fixed(body: BodyId) -> Self {
         Self::BodyFixed { body }
@@ -388,22 +311,24 @@ impl BodyFrame {
         }
     }
     pub fn rotation_from_icrf(self, time: Epoch) -> Result<Mat3, BodyError> {
-        match self {
+        let result = (|| match self {
             Self::Icrf => Ok(Mat3::IDENTITY),
             Self::BodyFixed { body } => body_fixed_rotation(body, time),
             Self::Enu { body, lat_deg, lon_deg } => {
                 if !lat_deg.is_finite() || !lon_deg.is_finite() || !(-90.0..=90.0).contains(&lat_deg) {
                     return Err(BodyError::Unavailable("invalid ENU site latitude/longitude"));
                 }
-                let lat = lat_deg.to_radians();
-                let lon = lon_deg.to_radians();
-                let east = Vec3::new(-lon.sin(), lon.cos(), 0.0);
-                let north = Vec3::new(-lat.sin() * lon.cos(), -lat.sin() * lon.sin(), lat.cos());
-                let up = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
-                let enu = Mat3 { m: [[east.x, east.y, east.z], [north.x, north.y, north.z], [up.x, up.y, up.z]] };
+                let enu = stkcraft_frames::enu_matrix(lat_deg.to_radians(), lon_deg.to_radians());
                 Ok(enu.mul_mat(body_fixed_rotation(body, time)?))
             }
-        }
+        })();
+        stkcraft_trace::function_result("ephem::BodyFrame::rotation_from_icrf", || {
+            stkcraft_trace::json!({
+                "input":{"source":"ICRF","to":format!("{self:?}"),"epoch_tai":time.parts().ok(),"time_scale":"TAI"},
+                "output":{"matrix":result.as_ref().ok().map(|m|m.m)},"error":result.as_ref().err().map(ToString::to_string)
+            })
+        });
+        result
     }
     pub fn transform_from_icrf(self, vector: Vec3, time: Epoch) -> Result<Vec3, BodyError> {
         Ok(self.rotation_from_icrf(time)?.mul_vec(vector))
@@ -412,7 +337,16 @@ impl BodyFrame {
         Ok(self.rotation_from_icrf(time)?.transpose().mul_vec(vector))
     }
     pub fn quaternion_from_icrf(self, time: Epoch) -> Result<Quat, BodyError> {
-        Ok(quat_from_rotation(self.rotation_from_icrf(time)?))
+        let result = self
+            .rotation_from_icrf(time)
+            .and_then(|rotation| stkcraft_frames::rotation_quaternion(rotation).ok_or(BodyError::Unavailable("invalid attitude rotation")));
+        stkcraft_trace::function_result("ephem::BodyFrame::quaternion_from_icrf", || {
+            stkcraft_trace::json!({
+                "input":{"from":"ICRF","to":format!("{self:?}"),"epoch_tai":time.parts().ok(),"time_scale":"TAI","source":"stkcraft_frames::rotation_quaternion"},
+                "output":{"wxyz":result.as_ref().ok().map(|q|[q.w,q.x,q.y,q.z])},"error":result.as_ref().err().map(ToString::to_string)
+            })
+        });
+        result
     }
 }
 
@@ -482,65 +416,53 @@ fn iau_pole(body: BodyId) -> Option<IauPole> {
     })
 }
 fn body_fixed_rotation(body: BodyId, time: Epoch) -> Result<Mat3, BodyError> {
-    let result = body_fixed_rotation_untraced(body, time);
+    let result = (|| {
+        if body == BodyId::Earth {
+            // This low-level API has no measured EOP input. Keep the zero-EOP convention.
+            return stkcraft_frames::EarthRotation::Equinox.matrix(time, &stkcraft_frames::Eop::default()).map_err(|_| BodyError::OutOfRange);
+        }
+        let pole = iau_pole(body).ok_or(BodyError::Unsupported("IAU rotation is not implemented for this body"))?;
+        // NAIF PCK orientation arguments are TDB days since 2000-01-01 12:00 TDB.
+        let et = crate::spice::et_from_tai(time).map_err(|_| BodyError::OutOfRange)?;
+        let w = pole.w0_deg.to_radians() + pole.w_rate_deg_per_day.to_radians() * (et / 86_400.0);
+        let body_to_icrf =
+            stkcraft_frames::active_zxz([(90.0 + pole.ra_deg).to_radians(), (90.0 - pole.dec_deg).to_radians(), w]).ok_or(BodyError::NonFinite)?;
+        Ok(body_to_icrf.transpose())
+    })();
     stkcraft_trace::function_result("ephem::body_fixed_rotation", || {
         stkcraft_trace::json!({
             "input": {"body": format!("{body:?}"), "epoch_tai": time.parts().ok(), "time_scale": "TAI"},
-            "output": {"rotation_icrf_to_body_fixed": result.as_ref().ok().map(|rotation| rotation.m)},
+            "output": {"rotation_icrf_to_body_fixed": result.as_ref().ok().map(|rotation| rotation.m),
+                "source":if body == BodyId::Earth {"equinox_default_eop"} else {"iau_pole"}},
             "error": result.as_ref().err().map(ToString::to_string),
         })
     });
     result
 }
 
-fn body_fixed_rotation_untraced(body: BodyId, time: Epoch) -> Result<Mat3, BodyError> {
-    if body == BodyId::Earth {
-        let epoch = time;
-        // This low-level frame has no EOP input; callers with measured EOP must
-        // use the frames crate directly instead of treating zero as an observation.
-        let mut axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)];
-        for axis in &mut axes {
-            *axis = stkcraft_frames::transform(
-                stkcraft_frames::Frame::Icrf,
-                stkcraft_frames::Frame::Itrf,
-                *axis,
-                epoch,
-                &stkcraft_frames::Eop::default(),
-            )
-            .map_err(|_| BodyError::OutOfRange)?;
-        }
-        return Ok(Mat3 { m: [[axes[0].x, axes[1].x, axes[2].x], [axes[0].y, axes[1].y, axes[2].y], [axes[0].z, axes[1].z, axes[2].z]] });
-    }
-    let pole = iau_pole(body).ok_or(BodyError::Unsupported("IAU rotation is not implemented for this body"))?;
-    // NAIF PCK orientation arguments are TDB days since 2000-01-01 12:00 TDB.
-    let et = crate::spice::et_from_tai(time).map_err(|_| BodyError::OutOfRange)?;
-    let w = pole.w0_deg.to_radians() + pole.w_rate_deg_per_day.to_radians() * (et / 86_400.0);
-    let body_to_icrf =
-        Mat3::rot_z((90.0 + pole.ra_deg).to_radians()).mul_mat(Mat3::rot_x((90.0 - pole.dec_deg).to_radians())).mul_mat(Mat3::rot_z(w));
-    Ok(body_to_icrf.transpose())
-}
-pub(crate) fn quat_from_rotation(matrix: Mat3) -> Quat {
-    let m = matrix.m;
-    let trace = m[0][0] + m[1][1] + m[2][2];
-    let quat = if trace > 0.0 {
-        let s = (trace + 1.0).sqrt() * 2.0;
-        Quat { w: 0.25 * s, x: (m[2][1] - m[1][2]) / s, y: (m[0][2] - m[2][0]) / s, z: (m[1][0] - m[0][1]) / s }
-    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
-        let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt() * 2.0;
-        Quat { w: (m[2][1] - m[1][2]) / s, x: 0.25 * s, y: (m[0][1] + m[1][0]) / s, z: (m[0][2] + m[2][0]) / s }
-    } else if m[1][1] > m[2][2] {
-        let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt() * 2.0;
-        Quat { w: (m[0][2] - m[2][0]) / s, x: (m[0][1] + m[1][0]) / s, y: 0.25 * s, z: (m[1][2] + m[2][1]) / s }
-    } else {
-        let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt() * 2.0;
-        Quat { w: (m[1][0] - m[0][1]) / s, x: (m[0][2] + m[2][0]) / s, y: (m[1][2] + m[2][1]) / s, z: 0.25 * s }
-    };
-    quat.normalized().unwrap_or(Quat::IDENTITY)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invalid_attitude_is_not_reported_as_identity() {
+        let mut invalid = Mat3::IDENTITY;
+        invalid.m[0][0] = f64::NAN;
+        assert!(stkcraft_frames::rotation_quaternion(invalid).is_none());
+        assert!(BodyFrame::enu(BodyId::Earth, 91., 0.).quaternion_from_icrf(t()).is_err());
+    }
+    #[test]
+    fn body_quaternions_use_the_nonnegative_scalar_convention() {
+        for body in [BodyId::Earth, BodyId::Moon, BodyId::Mars] {
+            for hour in 0..24 {
+                let epoch = Epoch::from_tai_nanoseconds(800_000_000_000_000_000 + hour * 3_600_000_000_000);
+                let frame = BodyFrame::body_fixed(body);
+                let q = frame.quaternion_from_icrf(epoch).unwrap();
+                assert!(q.w >= 0., "body {body:?}, hour {hour}");
+                let v = Vec3::new(0.25, -0.5, 0.75);
+                assert!((q.rotate(v) - frame.transform_from_icrf(v, epoch).unwrap()).norm() < 1e-14);
+            }
+        }
+    }
     fn t() -> Epoch {
         Epoch::from_tai_nanoseconds(800_000_000_000_000_000)
     }
@@ -621,6 +543,8 @@ mod tests {
             assert!((a - equatorial).abs() < 1e-8 && (b - polar).abs() < 1e-8, "{body:?}: {a} {b}");
         }
         assert!(BodyId::Phobos.reference_ellipsoid_km().is_none());
+        assert_eq!(BodyId::Phobos.surface_axes_km(), (11.3, 11.3));
+        assert_eq!(BodyId::Saturn.surface_axes_km(), (60_268., 54_364.));
     }
     #[test]
     fn parent_chain_path_records_root_to_body() {

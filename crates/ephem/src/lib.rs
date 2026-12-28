@@ -6,6 +6,7 @@
 
 pub mod bodies;
 pub mod catalog;
+pub mod kernel_catalog;
 pub mod origin;
 pub mod solar;
 pub mod spice;
@@ -17,8 +18,8 @@ pub use catalog::{BODIES, BodyCatalog, BodySpec};
 pub use origin::{GlobalOrigin, Origin, body_state};
 pub use spice::{KernelGraph, MAX_GRAPH_DEPTH, SpkSet, spk_body_state};
 
-use stkcraft_frames::{Eop, Frame, transform};
-use stkcraft_math::{Mat3, Vec3};
+use stkcraft_frames::{Eop, Frame, ecliptic_to_equatorial, transform};
+use stkcraft_math::Vec3;
 use stkcraft_time::{Epoch, TimeSpan};
 use stkcraft_trace::json;
 use thiserror::Error;
@@ -100,10 +101,6 @@ fn analytic_planet_preview_interval_untraced(time: Epoch, period_seconds: f64) -
     Ok((window_start, window_start.checked_add(period).map_err(out)?))
 }
 
-fn ecliptic_to_equatorial(v: Vec3, obliquity_rad: f64) -> Vec3 {
-    Mat3::rot_x(obliquity_rad).mul_vec(v)
-}
-
 /// Low-precision Sun (Meeus): geocentric ecliptic-of-date coordinates, then TOD -> ICRF.
 fn sun_icrf(t: Epoch, tc: f64) -> Result<Vec3, EphemError> {
     let l0 = (280.466_46 + 36_000.769_83 * tc + 0.000_303_2 * tc * tc).rem_euclid(360.0);
@@ -115,9 +112,7 @@ fn sun_icrf(t: Epoch, tc: f64) -> Result<Vec3, EphemError> {
     let nu = m + center * DEG;
     let radius_au = 1.000_001_018 * (1.0 - e * e) / (1.0 + e * nu.cos());
     let ecliptic = Vec3::new(radius_au * AU_KM * true_long.cos(), radius_au * AU_KM * true_long.sin(), 0.0);
-    let obliquity = (J2000_OBLIQUITY_DEG - 0.013_004_2 * tc) * DEG;
-    let equatorial_of_date = ecliptic_to_equatorial(ecliptic, obliquity);
-    tod_to_icrf("ephem::sun_icrf", t, tc, equatorial_of_date)
+    ecliptic_of_date_to_icrf("ephem::sun_icrf", t, tc, ecliptic)
 }
 
 /// Low-precision Moon (Meeus, truncated series): geocentric ecliptic-of-date, then TOD -> ICRF.
@@ -163,25 +158,35 @@ fn moon_icrf(t: Epoch, tc: f64) -> Result<Vec3, EphemError> {
     let lon = lon_deg * DEG;
     let lat = lat_deg * DEG;
     let ecliptic = Vec3::new(distance_km * lat.cos() * lon.cos(), distance_km * lat.cos() * lon.sin(), distance_km * lat.sin());
-    let obliquity = (J2000_OBLIQUITY_DEG - 0.013_004_2 * tc) * DEG;
-    let equatorial_of_date = ecliptic_to_equatorial(ecliptic, obliquity);
-    tod_to_icrf("ephem::moon_icrf", t, tc, equatorial_of_date)
+    ecliptic_of_date_to_icrf("ephem::moon_icrf", t, tc, ecliptic)
 }
 
-/// Rotate an equator-and-equinox-of-date vector to ICRF and trace the analytic body result.
-fn tod_to_icrf(function: &'static str, t: Epoch, tc: f64, equatorial_of_date: Vec3) -> Result<Vec3, EphemError> {
-    let result = transform(Frame::Tod, Frame::Icrf, equatorial_of_date, t, &Eop::default()).map_err(|_| EphemError::OutOfRange);
+/// The low-precision Sun and Moon series share their obliquity of date.
+/// Trace the caller even when the tilt fails before the TOD transformation.
+fn ecliptic_of_date_to_icrf(function: &'static str, t: Epoch, tc: f64, ecliptic_km: Vec3) -> Result<Vec3, EphemError> {
+    let obliquity = (J2000_OBLIQUITY_DEG - 0.013_004_2 * tc) * DEG;
+    let result = ecliptic_to_equatorial(ecliptic_km, obliquity)
+        .ok_or(EphemError::OutOfRange)
+        .and_then(|v| transform(Frame::Tod, Frame::Icrf, v, t, &Eop::default()).map_err(|_| EphemError::OutOfRange));
+    stkcraft_trace::function_result("ephem::ecliptic_of_date_to_icrf", || {
+        json!({
+            "input":{"caller":function,"frame":"ecliptic of date","epoch_tai":t.parts().ok(),"tt_julian_centuries":tc,
+                     "position_km":[ecliptic_km.x,ecliptic_km.y,ecliptic_km.z],"obliquity_rad":obliquity,"eop":"default"},
+            "output":{"frame":"ICRF","position_km":result.as_ref().ok().map(|v|[v.x,v.y,v.z])},"error":result.is_err()
+        })
+    });
     stkcraft_trace::function_result(function, || {
         json!({
             "input": {"epoch_tai": t.parts().ok(), "tt_julian_centuries": tc, "time_scale": "TAI", "source": "analytic Meeus series"},
-            "output": {"position_icrf_km": result.as_ref().ok().map(|v| [v.x, v.y, v.z]), "origin": "geocentric"},
+            "output": {"frame":"ICRF", "position_icrf_km": result.as_ref().ok().map(|v| [v.x, v.y, v.z]), "origin": "geocentric"},
             "error_class": result.as_ref().err().map(|_| "out_of_range"),
         })
     });
     result
 }
 
-/// J2000 ecliptic mean elements: a (AU), e, i, L, longitude of perihelion, longitude of node.
+/// JPL J2000 ecliptic fit: a (AU), e, i, L, longitude of perihelion, longitude of node.
+/// The Earth row represents the Earth-Moon barycenter.
 fn planet_elements(body: Body) -> Option<([f64; 6], [f64; 6])> {
     match body {
         Body::Mercury => Some((
@@ -221,49 +226,56 @@ fn planet_elements(body: Body) -> Option<([f64; 6], [f64; 6])> {
 }
 
 fn heliocentric_ecliptic(body: Body, tc: f64) -> Result<Vec3, EphemError> {
-    // JPL's table 1 is fitted for 1800 through 2050; extrapolating it silently
-    // would present unsupported planetary positions as scientific data.
-    if !(PLANET_FIT_START_CENTURIES..PLANET_FIT_END_CENTURIES).contains(&tc) {
-        return Err(EphemError::OutOfRange);
-    }
-    let (base, rate) = planet_elements(body).ok_or(EphemError::NotAvailable(body))?;
-    let a = base[0] + rate[0] * tc;
-    let e = (base[1] + rate[1] * tc).clamp(0.0, 0.999);
-    let incl = (base[2] + rate[2] * tc) * DEG;
-    let mean_longitude = (base[3] + rate[3] * tc).rem_euclid(360.0) * DEG;
-    let varpi = (base[4] + rate[4] * tc).rem_euclid(360.0) * DEG;
-    let node = (base[5] + rate[5] * tc).rem_euclid(360.0) * DEG;
-    let m = (mean_longitude - varpi).rem_euclid(std::f64::consts::TAU);
-    let mut ecc_anom = m;
-    for _ in 0..12 {
-        let f = ecc_anom - e * ecc_anom.sin() - m;
-        let fp = 1.0 - e * ecc_anom.cos();
-        if fp.abs() < 1e-15 {
-            break;
+    let result = (|| {
+        // Preserve the existing TT approximation and JPL table 1 date limits.
+        if !(PLANET_FIT_START_CENTURIES..PLANET_FIT_END_CENTURIES).contains(&tc) {
+            return Err(EphemError::OutOfRange);
         }
-        let step = f / fp;
-        ecc_anom -= step;
-        if step.abs() < 1e-14 {
-            break;
+        let (base, rate) = planet_elements(body).ok_or(EphemError::NotAvailable(body))?;
+        let a = base[0] + rate[0] * tc;
+        let e = base[1] + rate[1] * tc;
+        let incl = (base[2] + rate[2] * tc) * DEG;
+        let mean_longitude = (base[3] + rate[3] * tc).rem_euclid(360.) * DEG;
+        let varpi = (base[4] + rate[4] * tc).rem_euclid(360.) * DEG;
+        let node = (base[5] + rate[5] * tc).rem_euclid(360.) * DEG;
+        // JPL's fit gives positions. Do not invent a gravitational parameter
+        // to request an instantaneous velocity from an element state routine.
+        let eccentric = stkcraft_mathlib::formulas::orbit::kepler_equation(e, mean_longitude - varpi).ok_or(EphemError::OutOfRange)?;
+        let (s, c) = eccentric.sin_cos();
+        let orbital_au = Vec3::new(a * (c - e), a * (1. - e * e).sqrt() * s, 0.);
+        let rotation = stkcraft_frames::active_zxz([node, incl, varpi - node]).ok_or(EphemError::OutOfRange)?;
+        let km = rotation.mul_vec(orbital_au).scale(AU_KM);
+        if ![km.x, km.y, km.z].into_iter().all(f64::is_finite) {
+            return Err(EphemError::OutOfRange);
         }
-    }
-    let xv = a * (ecc_anom.cos() - e);
-    let yv = a * (1.0 - e * e).max(0.0).sqrt() * ecc_anom.sin();
-    let omega = varpi - node;
-    let (so, co) = omega.sin_cos();
-    let (si, ci) = incl.sin_cos();
-    let (sn, cn) = node.sin_cos();
-    let x = (cn * co - sn * so * ci) * xv + (-cn * so - sn * co * ci) * yv;
-    let y = (sn * co + cn * so * ci) * xv + (-sn * so + cn * co * ci) * yv;
-    let z = so * si * xv + co * si * yv;
-    Ok(Vec3::new(x * AU_KM, y * AU_KM, z * AU_KM))
+        Ok(km)
+    })();
+    stkcraft_trace::function_result("ephem::heliocentric_ecliptic", || {
+        json!({
+            "input":{"body":format!("{body:?}"),"source":"JPL short-range table 1","earth_moon_barycenter":body==Body::Earth,
+                "time_scale":"TT","centuries_since_j2000":tc,"solver":"orbit.twobody.kepler","rotation":"frames.rotation.perifocal"},
+            "output":{"frame":"J2000 ecliptic","origin":"Sun","position_km":result.as_ref().ok().map(|v|[v.x,v.y,v.z])},
+            "error":result.is_err()
+        })
+    });
+    result
 }
 
 fn geocentric_planet_icrf(body: Body, tc: f64) -> Result<Vec3, EphemError> {
-    let planet = heliocentric_ecliptic(body, tc)?;
-    let earth = heliocentric_ecliptic(Body::Earth, tc)?;
-    let geo_ecliptic = Vec3::new(planet.x - earth.x, planet.y - earth.y, planet.z - earth.z);
-    Ok(ecliptic_to_equatorial(geo_ecliptic, J2000_OBLIQUITY_DEG * DEG))
+    let result = (|| {
+        let planet = heliocentric_ecliptic(body, tc)?;
+        // JPL supplies the Earth-Moon barycenter, a proxy in this preview only.
+        let emb = heliocentric_ecliptic(Body::Earth, tc)?;
+        ecliptic_to_equatorial(planet - emb, J2000_OBLIQUITY_DEG * DEG).ok_or(EphemError::OutOfRange)
+    })();
+    stkcraft_trace::function_result("ephem::geocentric_planet_icrf", || {
+        json!({
+            "input":{"body":format!("{body:?}"),"source":"JPL short-range table 1","tt_centuries_since_j2000":tc,"obliquity_deg":J2000_OBLIQUITY_DEG},
+            "output":{"frame":"ICRF approximation","origin_proxy":"Earth-Moon barycenter","position_km":result.as_ref().ok().map(|v|[v.x,v.y,v.z])},
+            "error":result.is_err()
+        })
+    });
+    result
 }
 
 /// ICRF position (km) of a body at a TAI instant, geocentric (Earth origin).
@@ -300,6 +312,10 @@ pub fn body_position_icrf(body: Body, t: Epoch) -> Result<Vec3, EphemError> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/support/trace.rs"]
+mod test_trace;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -323,6 +339,87 @@ mod tests {
         let r = body_position_icrf(Body::Moon, t()).unwrap();
         let km = r.norm();
         assert!((350_000.0..410_000.0).contains(&km), "Moon distance = {km} km");
+    }
+
+    #[test]
+    fn orbit_and_attitude_use_registered_formulas() {
+        let rows = crate::test_trace::capture(|| {
+            assert!(heliocentric_ecliptic(Body::Mars, 0.).is_ok());
+            assert!(heliocentric_ecliptic(Body::Mars, f64::NAN).is_err());
+            assert!(BodyFrame::body_fixed(BodyId::Mars).rotation_from_icrf(t()).is_ok());
+        });
+        let named = |name: &str| rows.iter().filter(|r| r["function"] == name).collect::<Vec<_>>();
+        assert_eq!(named("mathlib::orbit::kepler_equation").len(), 1);
+        assert_eq!(named("mathlib::frames::perifocal_to_inertial").len(), 2);
+        let evaluations = named("ephem::heliocentric_ecliptic");
+        assert_eq!(evaluations[0]["input"]["time_scale"], "TT");
+        assert_eq!(evaluations[0]["output"]["frame"], "J2000 ecliptic");
+        assert_eq!(evaluations[0]["error"], false);
+        assert_eq!(evaluations[1]["error"], true);
+    }
+
+    #[test]
+    fn preview_errors_keep_the_calling_body_and_source_in_the_trace() {
+        let epoch = t();
+        let tc = centuries_tt(epoch).unwrap();
+        let rows = crate::test_trace::capture(|| {
+            for (value, valid) in [(tc, true), (f64::NAN, false)] {
+                assert_eq!(sun_icrf(epoch, value).is_ok(), valid);
+                assert_eq!(moon_icrf(epoch, value).is_ok(), valid);
+                assert_eq!(geocentric_planet_icrf(Body::Mars, value).is_ok(), valid);
+            }
+        });
+        let transforms: Vec<_> = rows.iter().filter(|r| r["function"] == "ephem::ecliptic_of_date_to_icrf").collect();
+        assert_eq!(transforms.len(), 4);
+        assert_eq!(transforms[0]["error"], false);
+        assert_eq!(transforms[2]["error"], true);
+        for name in ["ephem::sun_icrf", "ephem::moon_icrf"] {
+            let entries: Vec<_> = rows.iter().filter(|r| r["function"] == name).collect();
+            assert_eq!(entries.len(), 2, "{name}");
+            assert_eq!(entries[0]["output"]["frame"], "ICRF");
+            assert_eq!(entries[1]["error_class"], "out_of_range");
+        }
+        let planet: Vec<_> = rows.iter().filter(|r| r["function"] == "ephem::geocentric_planet_icrf").collect();
+        assert_eq!(planet[0]["output"]["origin_proxy"], "Earth-Moon barycenter");
+        assert_eq!(planet[0]["error"], false);
+        assert_eq!(planet[1]["error"], true);
+    }
+
+    #[test]
+    fn planet_fit_matches_bisection_and_an_independent_orbital_basis() {
+        // JPL short-range fit. Check the evaluation independently of the input
+        // coefficients, without inferring a solar GM or a velocity for the fit.
+        let mut worst = 0.0_f64;
+        for body in [Body::Mercury, Body::Venus, Body::Earth, Body::Mars, Body::Jupiter, Body::Saturn, Body::Uranus, Body::Neptune] {
+            let (base, rate) = planet_elements(body).unwrap();
+            for tc in [PLANET_FIT_START_CENTURIES, -1., 0., 0.25, 0.5, PLANET_FIT_END_CENTURIES.next_down()] {
+                let [a, e, i, l, varpi, node] = std::array::from_fn(|k| base[k] + rate[k] * tc);
+                let mean = (l.rem_euclid(360.) - varpi.rem_euclid(360.)).rem_euclid(360.).to_radians();
+                let (mut lo, mut hi) = (0.0_f64, std::f64::consts::TAU);
+                for _ in 0..64 {
+                    let mid = (lo + hi) * 0.5;
+                    if mid - e * mid.sin() < mean {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let (sn, cn) = node.to_radians().sin_cos();
+                let (si, ci) = i.to_radians().sin_cos();
+                let (sa, ca) = (varpi - node).to_radians().sin_cos();
+                let ascending = Vec3::new(cn, sn, 0.);
+                let normal = Vec3::new(si * sn, -si * cn, ci);
+                let p = ascending.scale(ca) + normal.cross(ascending).scale(sa);
+                let q = normal.cross(p);
+                let expected = p.scale(hi.cos() - e) + q.scale((1. - e * e).sqrt() * hi.sin());
+                let delta = heliocentric_ecliptic(body, tc).unwrap().scale(1. / (a * AU_KM)) - expected;
+                let error = delta.x.hypot(delta.y).hypot(delta.z);
+                assert!(error.is_finite());
+                worst = worst.max(error);
+            }
+        }
+        eprintln!("planetary fit, worst error / semimajor axis = {worst:e}");
+        assert!(worst < 5e-14, "{worst:e}");
     }
 
     #[test]

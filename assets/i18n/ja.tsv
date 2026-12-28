@@ -76,6 +76,13 @@
 	Radius	半径
 	Propagator	伝播器
 	HPOP: not configured	HPOP: 未設定
+	Gravity degree	重力場の次数
+	Atmospheric drag	大気抵抗
+	Solar radiation pressure	太陽輻射圧
+	Third-body gravity	第三天体の引力
+	Enabled	有効
+	Disabled	無効
+	Integrator	積分器
 	Selected	選択中
 	Visible	表示
 	Hidden	非表示
@@ -90,7 +97,7 @@
 	Display frame	表示基準系
 	Time format	時刻形式
 	Policy	ポリシー
-	Drag to orbit · right-drag to pan · scroll to zoom	ドラッグで回転 · 右ドラッグで移動 · スクロールでズーム
+	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset	左ドラッグで回転 · 中ドラッグで移動 · 右ドラッグまたはホイールでズーム · Home でリセット
 	Galaxy	銀河
 	Solar System	太陽系
 	Star	恒星
@@ -323,3 +330,248 @@
 	Analytic ephemeris, accuracy unverified	解析暦（精度未検証）
 	Additional analytic bodies	その他の解析天体数
 	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP：既定値ゼロ（UT1-UTC = 0、極運動なし。精度未検証）。eop.set で設定
+	Step	ステップ
+	Tolerance	許容誤差
+	Pointing	指向制約
+	Access changed. Recompute.	アクセスを再計算してください。
+	Go to midpoint	区間の中点へ移動
+	Use computed windows	計算済みの区間を使用
+	Apply sampling	サンプリング設定を適用
+	A coarse step can miss short windows. Tolerance only refines detected boundaries.	刻みが大きいと短い可視区間を見逃すことがあります。許容誤差は検出した境界の精度にのみ影響します。
+	OEM imported	OEM をインポートしました
+	OEM import failed	OEM のインポートに失敗しました
+	Segments without interpolation support exact samples only.	補間指定のない区間では元のサンプル時刻のみ利用できます。
+	State evaluations	状態評価回数
+	Cancel analysis	解析をキャンセル
+	Cancellation requested	キャンセルを要求しました
+	Analysis cancelled	解析をキャンセルしました
+	Inputs changed. Run again.	入力が変更されました。再実行してください。
+	Waiting for kernels	カーネルの読み込み待ち
+	Timeline	タイムライン
+	End	終了
+	Go to start	開始時刻へ
+	Go to end	終了時刻へ
+	No access intervals	アクセス区間なし
+	Boundary cause unavailable	境界の原因は不明です
+	Window bounds	ウィンドウ境界
+	Filter intervals	区間の絞り込み
+	Apply interval filter	区間フィルターを適用
+	Clear interval filter	区間フィルターを解除
+	First N intervals	最初の N 区間
+	Last N intervals	最後の N 区間
+	Keep gaps ≥ threshold	しきい値以上の間隔を残す
+	Keep gaps ≤ threshold	しきい値以下の間隔を残す
+	Group across other gaps. Leave blank to disable grouping.	それ以外の間隔をまたいでグループ化します。空欄で無効にします。
+	Invalid gap in seconds	間隔を秒単位で正しく入力してください
+	Interval groups	区間グループ
+	Selected duration	選択区間の合計時間
+	Gaps within groups	グループ内の間隔
+	Go to first member	グループの先頭区間へ移動
+	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.	継続時間で絞り込んだ後、各トラックに 1～20001 区間を残します。N が空欄の場合はすべて残します。
+	Enter a count from 1 to 20001	1～20001 の整数を入力してください
+	Minimum duration	最短時間
+	Maximum duration	最長時間
+	Inclusive limits in TAI seconds	TAI 秒、上下限を含む
+	Invalid duration range	時間の範囲が無効です
+	No duration match	該当する時間区間なし
+	CSV includes all intervals	CSV にはすべての区間が含まれます
+	Window sources	ウィンドウの出典
+	Within window	区間内の変化
+	Track count	トラック数
+	Detected windows only. Combined timing accuracy is unverified.	検出された区間のみ。合成した区間の時刻精度は未検証です。
+	Search radius	探索半径
+	Estimate	推定値
+	Bracket width	探索区間の幅
+	Crossing	交差
+	Clipped	切り取り
+	Fixed limit	固定境界
+	TAI offsets from scenario epoch · ns	シナリオ元期からの TAI 経過時間 · ns
+	Both limits are fixed. Actual crossing times are unknown.	両端は解析区間の境界です。実際の交差時刻は不明です。
+	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.	交差が探索区間内にあると仮定した範囲です。見落としと物理的精度は未検証です。
+	Start of analysis	解析開始
+	End of analysis	解析終了
+	Rejected at boundary	境界外で満たさない条件
+	Source elevation mask	始点の仰角マスク
+	Destination elevation mask	終点の仰角マスク
+	Source field of view	始点の視野
+	Destination field of view	終点の視野
+	Degenerate geometry	退化した幾何条件
+	Time outside scenario	シナリオの範囲外
+	Drag to change time	ドラッグして時刻を変更
+	No time span	時間幅なし
+	Computing access	アクセスを計算中
+	Pin track	トラックを固定
+	Unpin track	固定を解除
+	Move track up	トラックを上へ
+	Move track down	トラックを下へ
+	Toggle track	トラックの表示切替
+	Solo track	トラックをソロにする
+	End solo	ソロ解除
+	Show all tracks	全トラックを表示
+	Hidden by solo	ソロ中は非表示
+	Track height	トラックの高さ
+	Fit timeline	全体表示
+	Pinned track	固定トラック
+	Current result	現在の結果
+	Pan timeline	タイムラインを移動
+	All stations	全地上局
+	Track limit reached	トラック上限に到達
+	Select a satellite and add stations	衛星を選択して地上局を追加
+	Compute and pin each station for the selected satellite	選択した衛星の各局の結果を計算し固定
+	Views	ビュー
+	Saved views	保存済みビュー
+	View name	ビュー名
+	Save view	ビューを保存
+	Update view	ビューを更新
+	Delete view	ビューを削除
+	Recompute view	ビューを再計算
+	View recomputed	再計算完了
+	Pin a track to save a view	トラックを固定すると保存できます
+	Save the project to keep changes	変更を保持するにはプロジェクトを保存してください
+	Select source	始点を選択
+	Select destination	終点を選択
+	Next track	次のトラック
+	Previous page	前のページ
+	Next page	次のページ
+	Previous track	前のトラック
+	No matching track	該当するトラックがありません
+	Choose a track	トラックを選択
+	Selected object	選択したオブジェクト
+	Focus interval	現在の区間を拡大
+	Play backward	逆再生
+	Pause playback	一時停止
+	Play forward	順再生
+	Step backward	1 ステップ戻る
+	Step forward	1 ステップ進む
+	Previous boundary	前の境界
+	Next boundary	次の境界
+	Previous visible source boundary	表示中の元トラックの前の境界
+	Next visible source boundary	表示中の元トラックの次の境界
+	Playback step	再生ステップ
+	Playback speed	再生速度
+	Track boundaries	トラック境界
+	Visible sources	表示中の元トラック
+	No reachable time in this direction	この方向に移動できる時刻はありません
+	Mark in	イン点
+	Mark out	アウト点
+	Mark interval	区間をマーク
+	Go to in	イン点へ
+	Go to out	アウト点へ
+	Zoom to range	選択範囲を拡大
+	Loop range	範囲をループ
+	Clear marks	マークを消去
+	Shift-drag the ruler to mark a range	Shift を押しながら目盛りをドラッグして範囲を選択
+	Playback range	再生範囲
+	Choose an interval or check the mark order	区間を選択するか、イン点とアウト点の順序を確認してください
+	Recompute selected track	選択したトラックを再計算
+	Auto	自動
+	Position	位置
+	Velocity	速度
+	LLA position	緯度・経度・楕円体高
+	LLA rates	緯度・経度・高さの変化率
+	Velocity heading	速度の方位角と仰角
+	Speed magnitudes	速さ・水平速度・直下点速度
+	Geocentric subpoint	直下点の地心座標
+	Geocentric · unverified	地心座標 · 未検証
+	Sample interval	サンプル間隔
+	Geometric AER · unverified	幾何学的 AER · 精度未検証
+	AER rates	AER 変化率
+	AER summary	AER 集計
+	Per pass: extrema and time averages	各パスの極値と時間平均
+	Time mean	時間平均
+	Max integration step	積分刻みの上限
+	Range rate is positive when receding. Angular rates are unavailable at the vertical.	距離の増加が正。天頂と天底では角速度を表示できません。
+	Combine tracks	トラック合成
+	Compare two tracks	2 トラックを比較
+	Fixed time offset	固定時間オフセット
+	Next schedule source	次の予定元
+	Apply time offset	時間オフセットを適用
+	Previous schedule row	前の予定
+	Next schedule row	次の予定
+	Original start	元の開始
+	Original end	元の終了
+	Scheduled start	予定開始
+	Source	元データ
+	Schedule	予定
+	Inside period	期間内
+	Start clipped	開始を切り詰め
+	End clipped	終了を切り詰め
+	Before period	期間前
+	After period	期間後
+	Schedule only, no access test	予定のみ、可視性は未検証
+	Signed time offset in nanoseconds	符号付きオフセット（ナノ秒）
+	Invalid offset, previous schedule retained	無効な値のため前の予定を維持
+	No source windows	元の区間なし
+	Next source A	次のソース A
+	Next source B	次のソース B
+	Swap sources	ソースを入れ替える
+	Only A	A のみ
+	Only B	B のみ
+	Exclusive to either track	どちらか一方のみ
+	Select two distinct tracks	異なる 2 トラックを選択してください
+	All intervals	全区間
+	CSV contains the combined tracks, without A/B differences	CSV には結合トラックが含まれます。A/B の差分は含まれません
+	Any track	いずれか成立
+	All tracks	すべて成立
+	Access gaps	アクセス空白
+	Concurrent	同時可視
+	Decrease minimum objects	必要な対象数を減らす
+	Increase minimum objects	必要な対象数を増やす
+	Distinct objects	重複を除いた対象
+	Copy concurrent CSV	同時可視区間を CSV でコピー
+	Pin tracks with one common endpoint	一方の端点が共通のトラックを固定してください
+	Copy CSV	CSV をコピー
+	Copy combined CSV	3 系列を CSV でコピー
+	Longest	最長
+	Shortest	最短
+	Focus scene	シーンに集中
+	Restore workspace	ワークスペースを復元
+	Timeline height	タイムラインの高さ
+	Longest gap	最長の空白時間
+	Shortest gap	最短の空白時間
+	Interval span	区間の幅
+	Interior gaps	内部の空白時間
+	Complete list	全リスト
+	Includes hidden pins	固定トラック（非表示を含む）
+	Pin computed tracks first	計算済みトラックを固定してください
+	No matching intervals	該当する区間なし
+
+	EOP · Not used	EOP · 未使用
+	I · Bulletin A	I · 公報 A
+	P · Predicted	P · 予測
+	P · Blocked	P · 予測不可
+	EOP · No coverage	EOP · 範囲外
+	EOP · Rebind file	EOP · ファイルを再指定
+	EOP · Zoom in	EOP · 拡大
+
+	Allow predicted EOP	EOP 予測値を許可
+	Earth rotation	地球の回転モデル
+	CIO requires --iers-cio-dir at startup	CIO には起動時に --iers-cio-dir が必要です
+	Replace EOP file or policy	EOP ファイルまたは方針を変更
+
+	Cone	円錐
+	Rectangular	矩形
+	Half width	半幅角
+	Half height	半高角
+	Fixed boresight	固定指向
+	Tracking	追尾
+	Nadir · ECI	天底 · ECI
+	Nadir · ECF	天底 · ECF
+	Geocentric nadir	地心方向
+	Height along transverse ICRF velocity	高さ軸は ICRF 速度の横方向成分に平行
+	Height along transverse ECEF velocity	高さ軸は ECEF 速度の横方向成分に平行
+
+	Range rate	距離変化率
+	Lower bound	下限
+	Upper bound	上限
+	Lower bound exceeds upper bound	下限が上限を超えています
+	Negative when approaching, positive when receding	接近時は負、遠ざかるときは正
+
+	Analysis period	解析期間
+	Use duration instead of end time	終了時刻の代わりに継続時間を指定
+	Changing the period requires recomputing tracks.	期間の変更後はトラックの再計算が必要です。
+	Use marks for analysis	選択範囲を解析期間に設定
+	Scenario changed. Reopen the editor.	シナリオが変更されました。エディターを開き直してください。
+	Analysis period unavailable in UTC	解析期間を UTC で表示できません
+
+	Check UTC dates and end after start.	UTC 形式を確認し、開始後の終了時刻を指定してください。

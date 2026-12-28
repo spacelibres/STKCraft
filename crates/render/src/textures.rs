@@ -86,7 +86,15 @@ pub fn load_language_catalog(code: &str) -> Result<String, TextureError> {
 /// Read the external, hash-pinned NAIF kernel catalog.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_kernel_catalog() -> Result<String, TextureError> {
-    load_native_text("naif/kernels.tsv")
+    // Keep the original public API for downstream render clients.
+    let result = stkcraft_ephem::kernel_catalog::read_native().map_err(|e| TextureError::Unavailable(e.to_string()));
+    stkcraft_trace::function_result("render::textures::load_kernel_catalog", || {
+        stkcraft_trace::json!({
+            "input":{"source":"external_naif_catalog"},"output":{"bytes":result.as_ref().ok().map(String::len)},
+            "error":result.as_ref().err().map(TextureError::class)
+        })
+    });
+    result
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -131,6 +139,36 @@ pub(crate) fn load_universe_shader() -> Result<String, TextureError> {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn load_universe_shader() -> Result<String, TextureError> {
     web::load_text("shaders/universe.wgsl", "assets/shaders/universe.wgsl".into())
+}
+
+/// External SVG text only. The UI validates the drawing vocabulary or
+/// checks the digest of an authorized VI master before parsing geometry.
+pub fn load_interface_svg(name: &str) -> Result<String, TextureError> {
+    let allowed = matches!(name, "brand/icon-white.svg" | "brand/icon-navy.svg")
+        || name
+            .strip_prefix("icons/")
+            .and_then(|s| s.strip_suffix(".svg"))
+            .is_some_and(|s| (1..=48).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    let result = (|| {
+        if !allowed {
+            return Err(TextureError::InvalidName("SVG".into()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let svg = load_native_text(name)?;
+        #[cfg(target_arch = "wasm32")]
+        let svg = web::load_text(name, format!("assets/{name}"))?;
+        if svg.len() > 16 * 1024 {
+            return Err(TextureError::TooLarge(name.to_owned()));
+        }
+        Ok(svg)
+    })();
+    stkcraft_trace::function_result("render::textures::load_interface_svg", || {
+        stkcraft_trace::json!({
+            "input":{"permitted":allowed,"asset":allowed.then_some(name)},"output":{"bytes":result.as_ref().ok().map(String::len)},
+            "error":result.as_ref().err().map(TextureError::class)
+        })
+    });
+    result
 }
 
 fn validate_name(name: &str) -> Result<(), TextureError> {
@@ -431,6 +469,25 @@ mod web {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    #[test]
+    fn compatibility_catalog_follows_ephemeris_assets() {
+        const MISSING: &str = "stkcraft-test-no-naif-manifest";
+        if std::env::var("STKCRAFT_ASSETS_DIR").as_deref() == Ok(MISSING) {
+            assert!(matches!(load_kernel_catalog(), Err(TextureError::Unavailable(_))));
+            return;
+        }
+        let input = load_kernel_catalog().unwrap();
+        assert_eq!(input, stkcraft_ephem::kernel_catalog::read_native().unwrap());
+        assert!(stkcraft_ephem::kernel_catalog::Catalog::parse(&input).is_ok());
+        // A subprocess isolates the override from parallel tests.
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("compatibility_catalog_follows_ephemeris_assets")
+            .env("STKCRAFT_ASSETS_DIR", MISSING)
+            .output()
+            .unwrap();
+        assert!(child.status.success());
+    }
 
     #[test]
     fn external_language_catalog_is_bounded_and_rejects_invalid_names() {

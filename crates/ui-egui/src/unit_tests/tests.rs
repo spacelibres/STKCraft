@@ -14,6 +14,470 @@ fn engine_with_objects() -> Engine {
     engine
 }
 
+pub(super) fn finish_panel_analysis(app: &mut StkApp) {
+    let ctx = egui::Context::default();
+    for _ in 0..15_000 {
+        if app.panel_analysis.is_none() {
+            return;
+        }
+        app.poll_analysis(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(app.panel_analysis.is_none(), "analysis worker did not finish");
+}
+
+#[test]
+fn panel_analysis_cancel_before_publication_preserves_the_file() {
+    let shared = Arc::new(Mutex::new(engine_with_objects()));
+    let mut app = StkApp::new(shared.clone());
+    app.language = Language::En;
+    app.report_kind = "object".into();
+    let dir = std::env::temp_dir().join(format!("stkcraft-pending-save-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("keep.txt");
+    let wait_for_files = |expected| {
+        for _ in 0..2_000 {
+            if std::fs::read_dir(&dir).unwrap().count() == expected {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("expected {expected} files in the staging directory");
+    };
+    std::fs::write(&path, b"existing").unwrap();
+    app.report_save_path = path.to_string_lossy().into_owned();
+    app.save_report();
+    assert!(app.panel_analysis.is_some());
+    wait_for_files(2);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "existing");
+    assert!(app.filtered_commands().iter().any(|(id, label, _)| id == "ui.analysis.cancel" && label == "Cancel analysis"));
+    app.run_command("ui.analysis.cancel");
+    assert_eq!(app.report_status, "Cancellation requested");
+    assert!(app.panel_analysis.is_some());
+    assert!(!app.cancel_analysis());
+    assert!(matches!(
+        shared.lock().unwrap().start_analysis("report.generate", json!({"kind":"object"})),
+        Err(stkcraft_engine::EngineError::AnalysisBusy)
+    ));
+    finish_panel_analysis(&mut app);
+    assert_eq!(app.report_status, "Analysis cancelled");
+    assert!(app.panel_analysis.is_none());
+    wait_for_files(1);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "existing");
+    app.generate_report();
+    finish_panel_analysis(&mut app);
+    assert!(!app.report_content.is_empty());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn panel_analysis_displays_real_work_and_cancels_outside_the_originating_panel() {
+    let shared = Arc::new(Mutex::new(engine_with_objects()));
+    let mut app = StkApp::new(shared);
+    app.language = Language::En;
+    app.access_from = Some("STATION".into());
+    app.access_to = Some("ISS (ZARYA)".into());
+    app.compute_access("STATION", "ISS (ZARYA)");
+    app.windows.inspector = false;
+    let job = &app.panel_analysis.as_ref().unwrap().job;
+    for _ in 0..2_000 {
+        if job.state_calls() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let calls = job.state_calls();
+    assert!(calls > 0);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut frame = |events| {
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 300.0)));
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| app.draw_analysis(ui, false));
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) => Some((text.galley.text().to_string(), text.pos + text.galley.size() * 0.5)),
+                _ => None,
+            })
+            .chain(icons::named_buttons(&output.platform_output).into_iter().map(|(label, rect)| (label, rect.center())))
+            .collect::<Vec<_>>()
+    };
+    frame(vec![]);
+    let labels = frame(vec![]);
+    assert!(labels.iter().any(|(label, _)| label == "State evaluations"));
+    assert!(labels.iter().any(|(label, _)| label.parse::<usize>().is_ok_and(|count| count >= calls)));
+    let pos = labels.iter().find(|(label, _)| label == "Cancel analysis").unwrap().1;
+    let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+    frame(vec![click(false)]);
+    assert_eq!(app.access_status, "Cancellation requested");
+    finish_panel_analysis(&mut app);
+    assert!(app.panel_analysis.is_none());
+    assert!(app.access_run.is_none());
+    assert_eq!(app.access_status, "Analysis cancelled");
+    assert!(!app.cancel_analysis());
+    app.startup_analysis = Some(RightTab::Report);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.draw_analysis(ui, true));
+    output.textures_delta.clear();
+    assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()=="Waiting for kernels")));
+    assert!(app.cancel_analysis());
+    assert!(app.startup_analysis.is_none());
+    assert_eq!(app.report_status, "Analysis cancelled");
+}
+
+#[test]
+fn panel_analysis_rejects_edited_report_outputs_before_publication() {
+    let path = std::env::temp_dir().join(format!("stkcraft-pending-edit-{}.svg", std::process::id()));
+    std::fs::write(&path, b"existing").unwrap();
+    for change in ["save-path", "chart-size", "chart-format", "report-input", "scene"] {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(shared.clone());
+        app.language = Language::En;
+        app.report_target = "ISS (ZARYA)".into();
+        app.report_save_path = path.to_string_lossy().into_owned();
+        if change.starts_with("chart") {
+            app.export_chart_to(&path.to_string_lossy(), app.report_width, app.report_height);
+        } else {
+            app.save_report();
+        }
+        assert!(app.panel_analysis.is_some(), "{}", app.report_status);
+        match change {
+            "save-path" => app.report_save_path.clear(),
+            "chart-size" => app.report_width += 1,
+            "chart-format" => app.report_chart_format = "png".into(),
+            "report-input" => app.report_target = "GPS BIIR-5".into(),
+            _ => {
+                shared.lock().unwrap().execute("scenario.sample", &json!({})).unwrap();
+            }
+        }
+        finish_panel_analysis(&mut app);
+        assert_eq!(app.report_status, "Inputs changed. Run again.", "{change}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "existing", "{change}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn panel_analysis_rejects_changed_access_or_linked_report_inputs() {
+    for change in ["pair", "constraint", "sampling", "linked", "undo"] {
+        let shared = Arc::new(Mutex::new(engine_with_objects()));
+        let mut app = StkApp::new(shared.clone());
+        app.language = Language::En;
+        app.access_from = Some("STATION".into());
+        app.access_to = Some("ISS (ZARYA)".into());
+        app.compute_access("STATION", "ISS (ZARYA)");
+        assert!(app.panel_analysis.is_some() && app.access_run.is_none());
+        match change {
+            "pair" => app.access_to = Some("GPS BIIR-5".into()),
+            "constraint" => app.access_min_elevation = 45.0,
+            "sampling" => {
+                let engine = shared.lock().unwrap();
+                let mut draft = engine.scenario.as_ref().unwrap().access;
+                draft.step_seconds *= 2.0;
+                app.access_draft = Some((engine.scene_revision().unwrap(), draft));
+            }
+            "linked" => {
+                finish_panel_analysis(&mut app);
+                app.report_kind = "access".into();
+                app.generate_report();
+                assert!(app.panel_analysis.is_some());
+                app.access_min_elevation = 45.0;
+                finish_panel_analysis(&mut app);
+                assert!(app.report_content.is_empty());
+                assert_eq!(app.report_status, "Inputs changed. Run again.");
+                continue;
+            }
+            _ => {
+                let mut engine = shared.lock().unwrap();
+                engine.execute("access.settings", &json!({"stepSeconds":37.0})).unwrap();
+                engine.execute("edit.undo", &json!({})).unwrap();
+            }
+        }
+        finish_panel_analysis(&mut app);
+        assert!(app.access_run.is_none(), "{change}");
+        assert_eq!(app.access_status, "Inputs changed. Run again.", "{change}");
+    }
+}
+
+#[test]
+fn panel_analysis_manual_preview_expires_after_replacing_the_scenario() {
+    let shared = Arc::new(Mutex::new(engine_with_objects()));
+    let mut app = StkApp::new(shared.clone());
+    app.report_kind = "object".into();
+    app.generate_report();
+    finish_panel_analysis(&mut app);
+    assert!(!app.report_content.is_empty());
+    shared.lock().unwrap().execute("scenario.sample", &json!({})).unwrap();
+    let ctx = egui::Context::default();
+    ctx.run_ui(egui::RawInput::default(), |ui| app.draw_report(ui)).textures_delta.clear();
+    assert!(app.report_content.is_empty());
+}
+
+#[test]
+fn panel_analysis_manual_access_sampling_expires_preview_and_protects_export() {
+    let mut engine = engine_with_objects();
+    engine.execute("scenario.set", &json!({"durationMinutes":10.0})).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(shared.clone());
+    app.language = Language::En;
+    app.report_kind = "access".into();
+    app.report_use_access = false;
+    app.report_target = "STATION".into();
+    app.report_access_to = "ISS (ZARYA)".into();
+    app.generate_report();
+    finish_panel_analysis(&mut app);
+    assert!(!app.report_content.is_empty(), "{}", app.report_status);
+    let path = std::env::temp_dir().join(format!("stkcraft-manual-access-{}.txt", std::process::id()));
+    std::fs::write(&path, "keep").unwrap();
+    app.report_save_path = path.to_string_lossy().into_owned();
+    app.save_report();
+    assert!(app.panel_analysis.is_some());
+    let (revision, mut sampling) = {
+        let e = shared.lock().unwrap();
+        (e.scene_revision().unwrap(), e.scenario.as_ref().unwrap().access)
+    };
+    sampling.tolerance_seconds /= 2.0;
+    app.access_draft = Some((revision, sampling));
+    finish_panel_analysis(&mut app);
+    assert!(app.report_content.is_empty());
+    assert_eq!(app.report_status, "Inputs changed. Run again.");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep");
+    std::fs::remove_file(path).unwrap();
+
+    for kind in ["object", "orbit"] {
+        app.report_kind = kind.into();
+        app.report_target = "ISS (ZARYA)".into();
+        app.generate_report();
+        app.access_draft = None;
+        finish_panel_analysis(&mut app);
+        assert!(!app.report_content.is_empty(), "{kind}: {}", app.report_status);
+        app.access_draft = Some((shared.lock().unwrap().scene_revision().unwrap(), sampling));
+        app.poll_analysis(&egui::Context::default());
+        assert!(!app.report_content.is_empty(), "{kind}: {}", app.report_status);
+    }
+}
+
+#[test]
+fn panel_analysis_paused_results_schedule_refresh_and_repaint_after_late_edits() {
+    use std::time::Duration;
+    for (tab, linked) in [(RightTab::Access, false), (RightTab::Report, false), (RightTab::Report, true)] {
+        let mut engine = engine_with_objects();
+        engine.execute("scenario.set", &json!({"durationMinutes":10.0})).unwrap();
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(shared.clone());
+        app.language = Language::En;
+        app.playing = false;
+        app.windows.inspector = true;
+        app.active_tab = tab;
+        let notice = if tab == RightTab::Report && !linked {
+            app.report_kind = "object".into();
+            app.generate_report();
+            "Inputs changed. Run again."
+        } else {
+            app.access_from = Some("STATION".into());
+            app.access_to = Some("ISS (ZARYA)".into());
+            if linked {
+                app.access_min_elevation_on = true;
+                app.access_min_elevation = 90.0;
+                app.report_kind = "access".into();
+                app.report_use_access = true;
+            }
+            app.compute_access("STATION", "ISS (ZARYA)");
+            "Access changed. Recompute."
+        };
+        finish_panel_analysis(&mut app);
+        if linked {
+            assert!(app.access_run.as_ref().unwrap().overlay.windows.is_empty());
+            assert!(app.report_preview.is_none());
+        }
+        let ctx = egui::Context::default();
+        let delays = Arc::new(Mutex::new(Vec::new()));
+        let observed = delays.clone();
+        ctx.set_repaint_observer(move |request| observed.lock().unwrap().push(request.delay));
+        let paint = |app: &mut StkApp| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                if tab == RightTab::Report {
+                    app.draw_report(ui);
+                } else {
+                    app.draw_access(ui);
+                }
+            });
+            output.textures_delta.clear();
+            output.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()==notice))
+        };
+        assert!(!paint(&mut app));
+        delays.lock().unwrap().clear();
+        app.poll_analysis(&ctx);
+        assert_eq!(delays.lock().unwrap().as_slice(), &[Duration::from_millis(250)]);
+        // The control connection replaces the scenario after the panel has
+        // drawn, but before the idle end-of-frame poll.
+        assert!(!paint(&mut app));
+        shared.lock().unwrap().execute("scenario.sample", &json!({})).unwrap();
+        delays.lock().unwrap().clear();
+        app.poll_analysis(&ctx);
+        assert!(delays.lock().unwrap().contains(&Duration::ZERO));
+        assert!(app.access_run.is_none() && app.report_content.is_empty());
+        assert!(paint(&mut app));
+        delays.lock().unwrap().clear();
+        app.poll_analysis(&ctx);
+        assert!(delays.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn mission_pair_sampling_editor_applies_one_undoable_command() {
+    use egui::{Event, Pos2};
+    let shared = Arc::new(Mutex::new(engine_with_objects()));
+    let mut app = StkApp::new(shared.clone());
+    app.language = Language::En;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ctx.global_style_mut(|style| style.animation_time = 0.0);
+    let mut frame = |events: Vec<Event>| {
+        let input =
+            egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 800.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |root| {
+            egui::CentralPanel::default().show(root, |ui| app.draw_access(ui));
+        });
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.size() * 0.5)),
+                _ => None,
+            })
+            .chain(icons::named_buttons(&output.platform_output).into_iter().map(|(label, rect)| (label, rect.center())))
+            .collect::<Vec<_>>()
+    };
+    let pointer = |pos: Pos2, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let locate = |items: &[(String, Pos2)], label: &str| {
+        items.iter().find(|(text, _)| text.starts_with(label)).unwrap_or_else(|| panic!("missing {label} in {items:?}")).1
+    };
+    frame(vec![]);
+    let header = locate(&frame(vec![]), "Step ");
+    frame(vec![Event::PointerMoved(header), pointer(header, true)]);
+    frame(vec![pointer(header, false)]);
+    let fields = frame(vec![]);
+    let step = locate(&fields, "60");
+    let moved = step + egui::vec2(30.0, 0.0);
+    frame(vec![Event::PointerMoved(step), pointer(step, true)]);
+    frame(vec![Event::PointerMoved(moved)]);
+    frame(vec![pointer(moved, false)]);
+    let read = || shared.lock().unwrap().scenario.as_ref().unwrap().access;
+    let before = read();
+    assert_eq!(before.step_seconds, 60.0);
+    let apply = locate(&frame(vec![]), "Apply sampling");
+    frame(vec![Event::PointerMoved(apply), pointer(apply, true)]);
+    frame(vec![pointer(apply, false)]);
+    assert!(read().step_seconds > before.step_seconds);
+    assert_eq!(read().tolerance_seconds, before.tolerance_seconds);
+    shared.lock().unwrap().execute("edit.undo", &json!({})).unwrap();
+    let restored = frame(vec![]);
+    locate(&restored, "Step 60 s");
+    assert_eq!(read(), before);
+}
+
+#[test]
+fn mission_pair_playback_uses_signed_offsets_and_short_windows() {
+    let mut scenario = Scenario::sample();
+    scenario.start = scenario.epoch.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(-12.0).unwrap()).unwrap();
+    scenario.stop = scenario.epoch.checked_add(stkcraft_time::TimeSpan::from_seconds_f64(6.0).unwrap()).unwrap();
+    let range = time_range(&scenario);
+    assert_eq!(range, (-0.2, 0.1));
+    assert!((advance_minutes(0.0, 12.0, 1.0, range) + 0.1).abs() < 1e-12);
+    assert_eq!(advance_minutes(0.0, 12.0, 1.0, (2.0, 2.0)), 2.0);
+}
+
+#[test]
+fn mission_pair_ui_honors_saved_settings_and_does_not_relabel_old_windows() {
+    let mut engine = engine_with_objects();
+    engine.execute("access.settings", &json!({"stepSeconds": 37.0, "toleranceSeconds": 0.01})).unwrap();
+    engine.execute("scenario.set", &json!({"durationMinutes":2880.0})).unwrap();
+    let direct = engine
+        .execute(
+            "access.compute",
+            &json!({"from":"STATION","to":"ISS (ZARYA)", "stopMinutes":2880.0,
+        "constraints":[{"type":"minElevation","minElevationDeg":10.0}]}),
+        )
+        .unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(shared.clone());
+    app.access_from = Some("STATION".into());
+    app.access_to = Some("ISS (ZARYA)".into());
+    app.compute_access("STATION", "ISS (ZARYA)");
+    finish_panel_analysis(&mut app);
+    let expected: Vec<_> =
+        direct["windows"].as_array().unwrap().iter().map(|w| (w["startMinutes"].as_f64().unwrap(), w["endMinutes"].as_f64().unwrap())).collect();
+    assert!(!expected.is_empty());
+    assert_eq!(app.access_run.as_ref().unwrap().overlay.windows, expected);
+    app.report_kind = "access".into();
+    app.report_format = "csv".into();
+    app.language = Language::En;
+    app.generate_report();
+    finish_panel_analysis(&mut app);
+    let report = shared
+        .lock()
+        .unwrap()
+        .execute(
+            "report.generate",
+            &json!({"kind":"access","format":"csv","from":"STATION","to":"ISS (ZARYA)",
+        "constraints":[{"type":"minElevation","minElevationDeg":10.0}]}),
+        )
+        .unwrap();
+    assert_eq!(report["stateContext"], direct["stateContext"]);
+    assert_eq!(app.report_content, report["content"]);
+    let dir = std::env::temp_dir().join(format!("stkcraft-access-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("report.csv");
+    let chart = dir.join("report.svg");
+    app.report_save_path = path.to_string_lossy().to_string();
+    app.save_report();
+    finish_panel_analysis(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), app.report_content);
+    app.export_chart_to(&chart.to_string_lossy(), 800, 500);
+    finish_panel_analysis(&mut app);
+    assert_eq!(std::fs::read_to_string(&chart).unwrap().matches("data-lane=\"access\"").count(), expected.len());
+    shared.lock().unwrap().execute("time.set", &json!({"minutes":expected[0].0})).unwrap();
+    assert!(app.active_access(&shared.lock().unwrap()).is_some());
+    app.access_min_elevation = 30.0;
+    assert!(app.access_overlay(&shared.lock().unwrap()).is_none());
+    app.generate_report();
+    finish_panel_analysis(&mut app);
+    assert!(app.report_content.is_empty());
+    app.access_min_elevation = 10.0;
+    app.access_to = Some("TARGET-1".into());
+    assert!(app.access_overlay(&shared.lock().unwrap()).is_none());
+    app.access_to = Some("ISS (ZARYA)".into());
+    shared.lock().unwrap().execute("access.settings", &json!({"stepSeconds":30.0})).unwrap();
+    assert!(app.access_overlay(&shared.lock().unwrap()).is_none());
+    for file in [&path, &chart] {
+        std::fs::write(file, "keep").unwrap();
+    }
+    app.save_report();
+    finish_panel_analysis(&mut app);
+    app.export_chart_to(&chart.to_string_lossy(), 800, 500);
+    finish_panel_analysis(&mut app);
+    for file in [&path, &chart] {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "keep");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    app.access_range_on = true;
+    app.access_range_max = 0.01;
+    app.compute_access("STATION", "ISS (ZARYA)");
+    finish_panel_analysis(&mut app);
+    app.generate_report();
+    finish_panel_analysis(&mut app);
+    assert!(app.report_content.contains("start_minutes"));
+    assert_eq!(app.access_run.as_ref().unwrap().overlay.windows.len(), 0);
+    app.compute_access("STATION", "MISSING");
+    finish_panel_analysis(&mut app);
+    assert!(app.access_run.is_none());
+}
+
 #[test]
 fn time_range_is_seven_days_for_sample() {
     let s = Scenario::sample();
@@ -106,7 +570,7 @@ fn structured_scale_notice_precedes_other_notes_in_both_views() {
     let frame = universe::prepare(&world, &universe::Camera3d::default(), 800, 400, None).unwrap();
     let notes = (0..8).map(|i| format!("ordinary note {i}")).collect::<Vec<_>>();
     for notices in [&scene.notices, &frame.notices] {
-        let shown = prioritized_scene_notes(Language::En, notices, &[], "", &notes, "earth");
+        let shown = prioritized_scene_notes(Language::En, notices, &[], "", None, &notes, "earth");
         assert!(shown.first().unwrap().contains("analytic coordinates cannot be combined"), "{shown:?}");
         assert!(shown.first().unwrap().contains("moon") && shown.first().unwrap().contains("earth"), "{shown:?}");
     }
@@ -114,7 +578,7 @@ fn structured_scale_notice_precedes_other_notes_in_both_views() {
     let moon = stkcraft_render::SceneNotice::IncompatibleAnalyticBody { body_id: "moon", kernel_parent_id: "earth" };
     let mut many = vec![other; 7];
     many.push(moon);
-    assert!(prioritized_scene_notes(Language::En, &many, &[], "", &notes, "earth")[0].contains("moon"));
+    assert!(prioritized_scene_notes(Language::En, &many, &[], "", None, &notes, "earth")[0].contains("moon"));
 }
 
 #[test]
@@ -129,18 +593,18 @@ fn local_scene_notices_exclude_unrelated_bodies_and_global_summary_retains_all()
         Notice { body_id: "neptune", kernel_parent_id: "sun" },
     ];
     let notes = vec!["Saturn orbit trajectory".to_string()];
-    let saturn = prioritized_scene_notes(Language::En, &notices, &[], "", &notes, "saturn");
+    let saturn = prioritized_scene_notes(Language::En, &notices, &[], "", None, &notes, "saturn");
     assert!(saturn.iter().any(|line| line.contains("titan")));
     assert!(saturn.iter().all(|line| !line.contains("mars") && !line.contains("jupiter") && !line.contains("uranus") && !line.contains("neptune")));
     assert!(saturn.contains(&notes[0]));
     for focus in ["earth", "moon"] {
-        let lines = prioritized_scene_notes(Language::En, &notices, &[], "", &notes, focus);
+        let lines = prioritized_scene_notes(Language::En, &notices, &[], "", None, &notes, focus);
         assert!(lines.iter().any(|line| line.contains("moon") && line.contains("earth")));
         assert!(lines.iter().all(|line| !line.contains("titan") && !line.contains("mars")));
         assert!(lines.contains(&notes[0]));
     }
     for focus in ["solar-system", "milky-way"] {
-        let lines = prioritized_scene_notes(Language::En, &notices, &[], "", &notes, focus);
+        let lines = prioritized_scene_notes(Language::En, &notices, &[], "", None, &notes, focus);
         let summary = lines.join(" ");
         for body in ["moon", "mars", "titan", "jupiter", "uranus", "neptune"] {
             assert!(summary.contains(body), "{focus} missing {body}: {summary}");
@@ -148,7 +612,7 @@ fn local_scene_notices_exclude_unrelated_bodies_and_global_summary_retains_all()
         assert!(lines.contains(&notes[0]));
     }
     let many = vec![Notice { body_id: "moon", kernel_parent_id: "earth" }; 100];
-    let lines = prioritized_scene_notes(Language::En, &many, &[], "", &notes, "solar-system");
+    let lines = prioritized_scene_notes(Language::En, &many, &[], "", None, &notes, "solar-system");
     assert!(lines[0].contains("Additional hidden bodies: 88"), "{lines:?}");
     assert!(lines[0].len() < 500, "summary must be bounded");
     assert!(lines.contains(&notes[0]));
@@ -350,7 +814,7 @@ fn selectors_update_engine_state() {
     app.central_body = CentralBody::Sun;
     app.access_from = Some("STATION".to_string());
     app.access_to = Some("ISS (ZARYA)".to_string());
-    app.access_windows = vec![(0.0, 10_000.0)];
+
     app.language = Language::ZhHans;
     app.palette_open = true;
     app.about_open = true;
@@ -389,12 +853,65 @@ fn propagator_selection_updates_engine() {
     let engine = engine_with_objects();
     let shared = Arc::new(Mutex::new(engine));
     let mut app = StkApp::new(Arc::clone(&shared));
+    let sink = Arc::new(RecentTrace::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    app.set_propagator("absent-private-name", Propagator::Hpop);
+    assert!(!app.dirty);
     app.set_propagator("ISS (ZARYA)", Propagator::Hpop);
     assert!(app.status.contains("hpop"), "{}", app.status);
+    drop(guard);
+    let rows = sink.0.lock().unwrap();
+    let actions: Vec<_> = rows.iter().filter(|r| r["function"] == "ui::StkApp::set_propagator").collect();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0]["error"], true);
+    assert_eq!(actions[1]["output"]["hpop"], json!(stkcraft_scenario::HpopOptions::default()));
+    assert!(!json!(actions).to_string().contains("absent-private-name"));
     let engine = shared.lock().unwrap();
     let satellite = engine.scenario.as_ref().unwrap().satellite("ISS (ZARYA)").unwrap();
     assert_eq!(satellite.orbit_source.tle_model().unwrap().0, Propagator::Hpop);
-    assert!(satellite.orbit_source.tle_model().unwrap().1.is_some());
+    assert_eq!(satellite.orbit_source.tle_model().unwrap().1, Some(stkcraft_scenario::HpopOptions::default()));
+}
+
+#[test]
+fn hpop_properties_use_effective_steps_and_integrators() {
+    use stkcraft_scenario::{HpopIntegrator, HpopOptions, OrbitSource};
+    for (configured, integrator, step) in [
+        (None, "RK4", "10 s"),
+        (Some(HpopOptions { integrator: HpopIntegrator::Rkf45, step_seconds: 60.125, gravity_degree: 8, ..Default::default() }), "RKF45", "60.125 s"),
+    ] {
+        let mut engine = engine_with_objects();
+        let scene = engine.scenario.as_mut().unwrap();
+        let OrbitSource::Tle { propagator, hpop, .. } = &mut scene.satellites[0].orbit_source else { panic!() };
+        *propagator = Propagator::Hpop;
+        *hpop = configured;
+        let shared = Arc::new(Mutex::new(engine));
+        let mut app = StkApp::new(Arc::clone(&shared));
+        {
+            let guard = shared.lock().unwrap();
+            let scene = guard.scenario.as_ref().unwrap();
+            app.remember_object(scene, ObjectRef::Satellite(&scene.satellites[0]));
+        }
+        let ctx = egui::Context::default();
+        let sink = Arc::new(RecentTrace::default());
+        let guard = stkcraft_trace::install(sink.clone());
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 640.))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.draw_properties(ui));
+        });
+        out.textures_delta.clear();
+        drop(guard);
+        let labels: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&integrator) && labels.contains(&step), "{labels:?}");
+        let rows = sink.0.lock().unwrap();
+        assert!(rows.iter().any(|r| r["function"] == "ui::draw_properties::tle" && r["output"]["hpop"] == json!(configured.unwrap_or_default())));
+    }
 }
 
 #[test]
@@ -402,17 +919,21 @@ fn sensor_edit_updates_engine() {
     let engine = engine_with_objects();
     let shared = Arc::new(Mutex::new(engine));
     let mut app = StkApp::new(Arc::clone(&shared));
-    app.apply_edit(PendingEdit::Sensor {
-        name: "STATION-SENSOR".to_string(),
-        rect: true,
-        half: 30.0,
-        half_w: 12.0,
-        half_h: 6.0,
-        tracking: true,
-        target: "TARGET-1".to_string(),
-        az: 0.0,
-        el: 0.0,
-    });
+    let revision = shared.lock().unwrap().scene_revision().unwrap();
+    app.apply_edit((
+        revision,
+        PendingEdit::Sensor {
+            name: "STATION-SENSOR".to_string(),
+            rect: true,
+            half: 30.0,
+            half_w: 12.0,
+            half_h: 6.0,
+            pointing: PointingMode::Tracking,
+            target: "TARGET-1".to_string(),
+            az: 0.0,
+            el: 0.0,
+        },
+    ));
     assert!(app.status.contains("sensor.set"), "{}", app.status);
     let engine = shared.lock().unwrap();
     let scenario = engine.scenario.as_ref().unwrap();
@@ -432,7 +953,8 @@ fn facility_edit_updates_engine() {
     let engine = engine_with_objects();
     let shared = Arc::new(Mutex::new(engine));
     let mut app = StkApp::new(Arc::clone(&shared));
-    app.apply_edit(PendingEdit::Facility { name: "STATION".to_string(), lat: 10.5, lon: 20.5, height: 0.5, mask: 5.0 });
+    let revision = shared.lock().unwrap().scene_revision().unwrap();
+    app.apply_edit((revision, PendingEdit::Facility { name: "STATION".to_string(), lat: 10.5, lon: 20.5, height: 0.5, mask: 5.0 }));
     assert!(app.status.contains("facility.set"), "{}", app.status);
     let engine = shared.lock().unwrap();
     let facility = engine.scenario.as_ref().unwrap().facilities.iter().find(|facility| facility.name == "STATION").unwrap();
@@ -449,9 +971,10 @@ fn access_panel_computes_windows() {
     app.access_to = Some("ISS (ZARYA)".to_string());
     app.access_min_elevation_on = true;
     app.access_min_elevation = 0.0;
-    app.compute_access("STATION", "ISS (ZARYA)", 0.0, 2880.0);
+    app.compute_access("STATION", "ISS (ZARYA)");
+    finish_panel_analysis(&mut app);
     assert!(app.access_status.starts_with("Access:"), "{}", app.access_status);
-    assert!(app.access_overlay().is_some());
+    assert!(app.access_overlay(&shared.lock().unwrap()).is_some());
 }
 
 #[test]
@@ -604,24 +1127,29 @@ fn report_panel_generates_previews_exports_and_reports_errors() {
     app.report_target = "ISS (ZARYA)".to_string();
     app.report_format = "txt".to_string();
     app.generate_report();
+    finish_panel_analysis(&mut app);
     assert!(app.report_status.starts_with("Report:"), "{}", app.report_status);
     assert!(!app.report_content.is_empty());
     assert!(app.report_content.contains("ISS"));
     app.report_format = "csv".to_string();
     app.generate_report();
+    finish_panel_analysis(&mut app);
     assert!(app.report_content.contains(','), "{}", app.report_content);
     app.report_target = "MISSING".to_string();
     app.generate_report();
+    finish_panel_analysis(&mut app);
     assert!(app.report_status.starts_with("Report failed:"), "{}", app.report_status);
     app.report_target = "ISS (ZARYA)".to_string();
     let report_path = std::env::temp_dir().join("stkcraft_m7_report.txt");
     app.report_save_path = report_path.to_string_lossy().to_string();
     app.save_report();
+    finish_panel_analysis(&mut app);
     assert!(app.report_status.starts_with("Report saved:"), "{}", app.report_status);
     assert!(report_path.exists());
     let chart_path = std::env::temp_dir().join("stkcraft_m7_report.svg");
     app.report_chart_format = "svg".to_string();
     app.export_chart_to(&chart_path.to_string_lossy(), 320, 200);
+    finish_panel_analysis(&mut app);
     assert!(app.report_status.starts_with("Chart exported:"), "{}", app.report_status);
     assert!(chart_path.exists());
     let _ = std::fs::remove_file(&report_path);
@@ -729,10 +1257,10 @@ fn kernel_state_panel_displays_actual_source_and_scale_metadata() {
 fn kernel_load_command_opens_the_manual_kernel_panel() {
     let shared = Arc::new(Mutex::new(engine_with_objects()));
     let mut app = StkApp::new(shared);
-    app.tools_window_open = false;
+    app.windows.inspector = false;
     app.active_tab = RightTab::Properties;
     app.run_command("kernel.load");
-    assert!(app.tools_window_open && app.active_tab == RightTab::Tools && app.tools_tab == ToolsTab::Kernels);
+    assert!(app.windows.inspector && app.active_tab == RightTab::Tools && app.tools_tab == ToolsTab::Kernels);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -968,7 +1496,10 @@ fn language_table_switches_between_english_and_chinese() {
     assert_eq!(Language::En.t("About"), "About");
     assert_eq!(Language::ZhHans.t("About"), "关于");
     assert_eq!(Language::ZhHans.t("Clock"), "时钟");
-    assert_eq!(Language::ZhHans.t("Drag to orbit · right-drag to pan · scroll to zoom"), "拖拽旋转 · 右键平移 · 滚轮缩放");
+    assert_eq!(
+        Language::ZhHans.t("Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset"),
+        "左键旋转 · 中键平移 · 右键上下拖动或滚轮缩放 · Home 重置"
+    );
     assert_eq!(Language::ZhHans.t("Satellites"), "卫星");
     assert_eq!(Language::En.t("unknown_key"), "unknown_key");
     assert_ne!(Language::En.as_str(), Language::ZhHans.as_str());
@@ -1017,6 +1548,8 @@ fn ai_panel_requires_consent_and_can_use_mock_provider() {
     app.ask_ai();
     assert!(app.ai_status.contains("failed"), "{}", app.ai_status);
     app.enable_ai();
+    assert!(!app.ai_consent);
+    app.ai_consent = true;
     app.ask_ai();
     assert!(app.ai_status.contains("AI:") && app.ai_status.contains("citations"), "{}", app.ai_status);
     assert!(!app.ai_answer.is_empty());
@@ -1043,12 +1576,30 @@ Orbit determination reference text",
     app.standards_path = dir.to_string_lossy().to_string();
     app.mount_standards();
     assert!(app.standards_status.contains("Standards"), "{}", app.standards_status);
+    app.enable_ai();
+    app.ai_question = "orbit".into();
+    app.ai_consent = true;
+    app.ask_ai();
+    assert!(!app.ai_consent);
+    assert!(app.ai_citations.contains("notes.txt") && app.ai_citations.contains("sha256"));
     app.standards_query = "orbit".to_string();
     app.search_standards();
     assert!(!app.standards_hits.is_empty(), "{}", app.standards_status);
     app.get_standard();
     assert!(app.standards_result.contains("Citation:"), "{}", app.standards_result);
     assert!(app.standards_result.contains("Excerpt:"), "{}", app.standards_result);
+    let mut observer = StkApp::new(Arc::clone(&shared));
+    observer.sync_standards();
+    assert!(observer.standards_status.ends_with(": 2"));
+    app.ai_consent = true;
+    shared.lock().unwrap().execute("standards.mount", &serde_json::json!({"path":dir})).unwrap();
+    app.sync_standards();
+    assert!(app.standards_hits.is_empty() && app.standards_result.is_empty() && app.standards_selected.is_none());
+    assert!(!app.ai_consent && app.ai_answer.is_empty() && app.ai_citations.is_empty());
+    app.ai_consent = true;
+    shared.lock().unwrap().execute("standards.mount", &serde_json::json!({"path":dir})).unwrap();
+    app.ask_ai();
+    assert!(!app.ai_consent && app.ai_answer.is_empty());
     app.standards_path = dir.join("missing").to_string_lossy().to_string();
     app.mount_standards();
     assert!(app.standards_status.contains("failed"), "{}", app.standards_status);
@@ -1407,7 +1958,7 @@ fn object_create_rename_delete_actions_update_engine() {
     assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC2").is_some());
     app.apply_object_action(ObjectAction::Delete("NEWFAC2".to_string()));
     assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC2").is_some());
-    assert_eq!(app.confirm_delete.as_deref(), Some("NEWFAC2"));
+    assert_eq!(app.confirm_delete.as_ref().map(|v| v.0.as_str()), Some("NEWFAC2"));
     app.confirm_delete_object();
     assert!(shared.lock().unwrap().scenario.as_ref().unwrap().object("NEWFAC2").is_none());
 }
@@ -1416,7 +1967,7 @@ fn object_create_rename_delete_actions_update_engine() {
 fn delete_confirm_modal_is_centered_sized_and_keeps_object() {
     let shared = Arc::new(Mutex::new(engine_with_objects()));
     let mut app = StkApp::new(Arc::clone(&shared));
-    app.confirm_delete = Some("ISS (ZARYA)".to_string());
+    app.apply_object_action(ObjectAction::Delete("ISS (ZARYA)".to_string()));
     let ctx = egui::Context::default();
     let screen = egui::vec2(900.0, 650.0);
     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
@@ -1513,7 +2064,7 @@ fn right_panel_scroll_area_renders_access_before_and_after_scroll() {
     let ctx = egui::Context::default();
     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
     app.active_tab = RightTab::Access;
-    app.tools_window_open = true;
+    app.windows.inspector = true;
     let (from, to) = {
         let engine = shared.lock().unwrap();
         let scenario = engine.scenario.as_ref().unwrap();
@@ -1521,14 +2072,15 @@ fn right_panel_scroll_area_renders_access_before_and_after_scroll() {
     };
     app.access_from = Some(from);
     app.access_to = Some(to);
-    app.pending_access_compute = true;
+    app.startup_analysis = Some(RightTab::Access);
     for _ in 0..2 {
         let mut output = ctx.run_ui(input.clone(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
         });
         output.textures_delta.clear();
     }
-    assert!(!app.access_windows.is_empty());
+    finish_panel_analysis(&mut app);
+    assert!(!app.access_run.as_ref().unwrap().overlay.windows.is_empty());
     app.right_scroll_offset = Some(700.0);
     for _ in 0..2 {
         let mut output = ctx.run_ui(input.clone(), |ctx| {
@@ -1536,22 +2088,71 @@ fn right_panel_scroll_area_renders_access_before_and_after_scroll() {
         });
         output.textures_delta.clear();
     }
-    assert!(!app.access_windows.is_empty());
+    finish_panel_analysis(&mut app);
+    assert!(!app.access_run.as_ref().unwrap().overlay.windows.is_empty());
+}
+
+#[test]
+fn narrow_camera_toolbar_wraps_and_all_scene_commands_are_registered() {
+    let commands = crate::menus::navigation_commands(Language::ZhHans);
+    for (id, label, _) in stkcraft_render::workspace::CAMERA_TOOLS {
+        assert_eq!(commands.iter().filter(|(k, title, _)| k == id && title == Language::ZhHans.t(label)).count(), 1);
+    }
+    let mut app = StkApp::new(Arc::new(Mutex::new(Engine::new())));
+    app.view = View::Globe;
+    app.run_command("ui.camera.closer");
+    let distance = app.universe.camera.distance_km;
+    app.view = View::Map;
+    let zoom = app.camera.zoom;
+    app.run_command("ui.camera.closer");
+    assert!(app.camera.zoom > zoom);
+    app.run_command("ui.camera.home");
+    assert_eq!(app.universe.camera.distance_km, distance);
+    for (width, wraps) in [(528., true), (1024., false)] {
+        let ctx = egui::Context::default();
+        let surface = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(surface), ..Default::default() }, |ui| {
+            let mut last = egui::Rect::NOTHING;
+            theme::tool_row(ui, "workspace-tools", |ui| {
+                for _ in 0..24 {
+                    last = ui.allocate_exact_size(egui::vec2(26., 26.), egui::Sense::click()).0;
+                }
+            });
+            assert!(surface.contains_rect(last), "{last:?}");
+            assert_eq!(last.top() >= 26., wraps);
+        })
+        .textures_delta
+        .clear();
+    }
 }
 
 #[test]
 fn auxiliary_windows_start_closed_and_are_independently_toggleable() {
     let shared = Arc::new(Mutex::new(engine_with_objects()));
     let mut app = StkApp::new(shared);
-    assert!(!app.tree_window_open);
-    assert!(!app.tools_window_open);
-    assert!(!app.time_window_open);
+    assert!(!app.windows.tree);
+    assert!(!app.windows.inspector);
+    assert!(!app.windows.timeline);
     app.run_command("ui.window.tree");
     app.run_command("ui.window.tools");
     app.run_command("ui.window.time");
-    assert!(app.tree_window_open && app.tools_window_open && app.time_window_open);
+    assert!(app.windows.tree && app.windows.inspector && app.windows.timeline);
+    let ctx = egui::Context::default();
+    let surface = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1072., 990.));
+    for action in ["", "ui.window.focus", "ui.window.focus"] {
+        if !action.is_empty() {
+            app.run_command(action);
+        }
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(surface), ..Default::default() }, |ui| app.show(ui));
+            output.textures_delta.clear();
+            assert_eq!(app.last_scene_rect, Some(surface));
+        }
+        assert!(app.windows.tree && app.windows.inspector && app.windows.timeline);
+    }
+    assert!(!app.windows.maximized);
     app.run_command("ui.window.tree");
-    assert!(!app.tree_window_open && app.tools_window_open && app.time_window_open);
+    assert!(!app.windows.tree && app.windows.inspector && app.windows.timeline);
 }
 
 #[test]
@@ -1572,7 +2173,7 @@ fn audit_states_render_and_expose_key_controls() {
 
     app.satellite_edit = None;
     app.active_tab = RightTab::Access;
-    app.tools_window_open = true;
+    app.windows.inspector = true;
     let (from, to) = {
         let engine = shared.lock().unwrap();
         let scenario = engine.scenario.as_ref().unwrap();
@@ -1580,14 +2181,15 @@ fn audit_states_render_and_expose_key_controls() {
     };
     app.access_from = Some(from);
     app.access_to = Some(to);
-    app.pending_access_compute = true;
+    app.startup_analysis = Some(RightTab::Access);
     for _ in 0..2 {
         let mut output = ctx.run_ui(input.clone(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
         });
         output.textures_delta.clear();
     }
-    assert!(!app.access_windows.is_empty(), "{}", app.access_status);
+    finish_panel_analysis(&mut app);
+    assert!(!app.access_run.as_ref().unwrap().overlay.windows.is_empty(), "{}", app.access_status);
     assert!(app.access_status.contains(":"), "{}", app.access_status);
 
     app.active_tab = RightTab::Report;
@@ -1595,6 +2197,7 @@ fn audit_states_render_and_expose_key_controls() {
     app.report_target = "ISS (ZARYA)".to_string();
     app.report_format = "txt".to_string();
     app.generate_report();
+    finish_panel_analysis(&mut app);
     assert!(!app.report_content.is_empty(), "{}", app.report_status);
     let mut output = ctx.run_ui(input, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
@@ -1655,7 +2258,7 @@ fn tools_subtabs_switch_and_preserve_panel_state() {
     app.standards_query = "access".to_string();
     app.knowledge_query = "satellite".to_string();
     app.active_tab = RightTab::Tools;
-    app.tools_window_open = true;
+    app.windows.inspector = true;
     let ctx = egui::Context::default();
     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() };
     for tab in ToolsTab::ALL {
@@ -1725,6 +2328,25 @@ fn workflow_create_edit_delete_cancel_save_open_and_recent() {
     assert!(shared3.lock().unwrap().scenario.as_ref().unwrap().object("FLOW-SAT").is_none());
     assert!(reopened2.recent_projects.iter().any(|entry| entry == &path2.to_string_lossy().to_string()));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn native_open_failure_preserves_editor_and_omits_private_paths() {
+    let shared = Arc::new(Mutex::new(Engine::new()));
+    shared.lock().unwrap().execute("scenario.sample", &serde_json::Value::Null).unwrap();
+    let mut app = StkApp::new(Arc::clone(&shared));
+    app.save_path = "current.stkcraft".into();
+    app.dirty = true;
+    let recent = app.recent_projects.clone();
+    let revision = shared.lock().unwrap().scene_revision();
+    let missing = std::env::temp_dir().join(format!("private-stkcraft-missing-{}.stkcraft", std::process::id()));
+    assert!(!missing.exists());
+    app.open_path(&missing);
+    assert_eq!(shared.lock().unwrap().scene_revision(), revision);
+    assert!(app.dirty);
+    assert_eq!(app.save_path, "current.stkcraft");
+    assert_eq!(app.recent_projects, recent);
+    assert!(app.status.contains("cannot load project") && !app.status.contains("private-stkcraft"));
 }
 
 #[test]
@@ -1849,49 +2471,44 @@ fn galaxy_view_switches_and_renders_milky_way() {
 }
 
 #[test]
-fn spice_refresh_falls_back_without_kernels_and_loads_local_spk_when_available() {
-    let engine = engine_with_objects();
-    let shared = Arc::new(Mutex::new(engine));
-    let mut app = StkApp::new(Arc::clone(&shared));
+fn spice_refresh_falls_back_without_kernels() {
+    let mut app = StkApp::new(Arc::new(Mutex::new(engine_with_objects())));
     app.refresh_spice_positions();
     assert!(app.spice_positions.is_empty());
     assert!(app.spice_status.contains("analytic"), "{}", app.spice_status);
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let spk = manifest.join("../../kernels/naif/de440s.bsp");
-    if spk.is_file() {
-        let spk = spk.canonicalize().unwrap_or(spk);
-        {
-            let mut engine = shared.lock().unwrap();
-            crate::time_fixture::load(&mut engine);
-            engine
-                .execute(
-                    "kernel.load",
-                    &serde_json::json!({
-                        "path": spk.to_string_lossy(),
-                        "sha256": "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2"
-                    }),
-                )
-                .unwrap();
-        }
-        app.refresh_spice_positions();
-        assert!(!app.spice_positions.is_empty(), "{}", app.spice_status);
-        assert_eq!(app.spice_positions, shared.lock().unwrap().scene_states().unwrap().body_positions);
-        assert_eq!(app.spice_kernel_unavailable, shared.lock().unwrap().scene_states().unwrap().kernel_unavailable);
-        assert!(app.spice_status.contains("SPICE"), "{}", app.spice_status);
-        assert!(app.spice_positions.contains_key("moon"));
-        assert!(app.spice_positions["moon"].norm() > 300_000.0);
-        assert!(app.spice_positions.contains_key("earth"));
-        app.playing = true;
-        let ctx = egui::Context::default();
-        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() };
-        let mut output = ctx.run_ui(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
-        });
-        output.textures_delta.clear();
-        assert_eq!(app.spice_positions, shared.lock().unwrap().scene_states().unwrap().body_positions);
-        assert_eq!(app.spice_kernel_unavailable, shared.lock().unwrap().scene_states().unwrap().kernel_unavailable);
-    }
 }
+
+#[test]
+#[ignore = "requires external NAIF naif0012.tls and de440s.bsp"]
+fn spice_refresh_uses_verified_de440s_during_playback() {
+    let shared = Arc::new(Mutex::new(engine_with_objects()));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    app.refresh_spice_positions();
+    assert!(app.spice_positions.is_empty());
+    for name in ["naif0012.tls", "de440s.bsp"] {
+        let (path, digest) = crate::naif_test_data::required(name);
+        let params = serde_json::json!({"path":path, "sha256":digest});
+        shared.lock().unwrap().execute("kernel.load", &params).unwrap();
+    }
+    app.refresh_spice_positions();
+    assert!(!app.spice_positions.is_empty(), "{}", app.spice_status);
+    assert_eq!(app.spice_positions, shared.lock().unwrap().scene_states().unwrap().body_positions);
+    assert_eq!(app.spice_kernel_unavailable, shared.lock().unwrap().scene_states().unwrap().kernel_unavailable);
+    assert!(app.spice_status.contains("SPICE"), "{}", app.spice_status);
+    assert!(app.spice_positions.contains_key("moon"));
+    assert!(app.spice_positions["moon"].norm() > 300_000.0);
+    assert!(app.spice_positions.contains_key("earth"));
+    app.playing = true;
+    let ctx = egui::Context::default();
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() };
+    let mut output = ctx.run_ui(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.show(ui));
+    });
+    output.textures_delta.clear();
+    assert_eq!(app.spice_positions, shared.lock().unwrap().scene_states().unwrap().body_positions);
+    assert_eq!(app.spice_kernel_unavailable, shared.lock().unwrap().scene_states().unwrap().kernel_unavailable);
+}
+
 #[test]
 fn solar_system_tree_nests_moons_under_their_parents() {
     let rows = solar_system_rows();
@@ -1912,6 +2529,7 @@ fn scenario_edit_updates_engine_and_reports_validation_errors() {
     let draft = app.scenario_edit.as_mut().expect("scenario draft");
     draft.name = "Edited Scenario".to_string();
     draft.epoch = "2026-01-02T00:00:00.000Z".to_string();
+    draft.use_duration = true;
     draft.duration_minutes = 120.0;
     draft.unit = LengthUnit::Mi;
     draft.time_format = TimeFormat::UtcG;
@@ -1969,6 +2587,13 @@ fn satellite_edit_updates_tle_and_propagator_with_error_feedback() {
 }
 
 #[test]
+fn gui_tests_never_use_the_desktop_recent_file() {
+    // Opening a temporary project must not evict the user's real history.
+    assert!(recent_settings_path().is_none());
+    assert!(load_recent_projects().is_empty());
+}
+
+#[test]
 fn recent_projects_round_trip_caps_at_eight_and_ignores_bad_json() {
     let dir = std::env::temp_dir().join(format!("stkcraft-recent-{}-{}", std::process::id(), TEST_COUNTER.fetch_add(1, Ordering::Relaxed)));
     let path = dir.join("recent.json");
@@ -2001,6 +2626,33 @@ impl stkcraft_trace::Sink for RecentTrace {
     fn record_debug(&self, _event: &'static str, fields: serde_json::Value) {
         self.0.lock().unwrap().push(fields);
     }
+}
+
+#[test]
+fn timeline_selection_traces_accept_and_reject_ids_without_labels() {
+    let mut engine = engine_with_objects();
+    engine.execute("object.rename", &json!({"name":"STATION","newName":"SITE-PRIVATE"})).unwrap();
+    let shared = Arc::new(Mutex::new(engine));
+    let mut app = StkApp::new(Arc::clone(&shared));
+    let e = shared.lock().unwrap();
+    let scene = e.require_scenario().unwrap();
+    let id = scene.object("SITE-PRIVATE").unwrap().id();
+    let stale = scene.clone().identity();
+    let sink = Arc::new(RecentTrace::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    assert!(app.choose_object(&e, id, &scene.identity()));
+    assert!(!app.choose_object(&e, id, &stale));
+    assert!(!app.choose_object(&e, 0, &scene.identity()));
+    assert_eq!(app.selection_name(scene), Some("SITE-PRIVATE"));
+    drop(guard);
+    let records = sink.0.lock().unwrap();
+    assert!(records.iter().all(|r| !r.to_string().contains("SITE-PRIVATE")));
+    let outcomes: Vec<_> = records
+        .iter()
+        .filter(|r| r["function"] == "ui::choose_object")
+        .map(|r| (r["input"]["object_id"].as_u64().unwrap(), r["output"]["selected"].as_bool().unwrap(), r["error"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(outcomes, [(u64::from(id), true, false), (u64::from(id), false, true), (0, false, true)]);
 }
 
 /// Saving the recent list succeeds into a new folder and fails, without writing, when the folder

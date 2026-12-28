@@ -1,12 +1,14 @@
 //! Integration tests for the knowledge pack skeleton: generation, validation, skills, search.
 
+mod support;
 use stkcraft_knowledge::{
-    CommandInfo, DocEntry, DocRef, FormulaInfo, FormulaRef, KnowledgeError, KnowledgePack, ObjectStatus, SearchKind, default_objects, skill_id_for,
+    CommandInfo, DocEntry, DocRef, FormulaRef, KnowledgeError, KnowledgePack, ObjectStatus, SearchKind, default_objects, skill_id_for,
 };
+use support::formulas;
 
 fn commands() -> Vec<CommandInfo> {
-    let editable = ["Satellite", "Facility", "Target", "AreaTarget", "Sensor", "Planet", "Star"];
-    let access_objects = ["Facility", "Target", "AreaTarget", "Sensor", "Access"];
+    let editable = ["Satellite", "Facility", "Target", "Sensor"];
+    let access_objects = ["Satellite", "Facility", "Target", "Sensor", "Access"];
     vec![
         CommandInfo::new("scenario.new", "New scenario", "scenario").mutating().with_applies_to(["Scenario"]).with_required_params(["name"]),
         CommandInfo::new("scenario.save", "Save scenario", "scenario").mutating().with_applies_to(["Scenario"]),
@@ -16,21 +18,6 @@ fn commands() -> Vec<CommandInfo> {
         CommandInfo::new("propagate.compute", "Propagate", "propagate").with_applies_to(["Satellite"]),
         CommandInfo::new("access.compute", "Compute access", "access").with_applies_to(access_objects),
         CommandInfo::new("report.compute", "Compute report", "report").with_applies_to(["Access"]),
-    ]
-}
-
-fn formulas() -> Vec<FormulaInfo> {
-    vec![
-        FormulaInfo::public("time.scale.tai", "TAI scale", "time", "IERS Conventions 2010, ch. 2"),
-        FormulaInfo::public("time.leap.taiMinusUtc", "TAI-UTC offset", "time", "IERS Bulletin C"),
-        FormulaInfo::public("frames.precession.iau2006", "IAU 2006 precession", "frames", "Capitaine 2003"),
-        FormulaInfo::public("frames.geodetic.wgs84", "WGS84 geodetic", "frames", "NIMA TR8350.2"),
-        FormulaInfo::public("orbit.twobody.kepler", "Kepler equation", "orbit", "Vallado 2013"),
-        FormulaInfo::public("orbit.j2.secular", "J2 secular drift", "orbit", "Vallado 2013"),
-        FormulaInfo::public("orbit.sgp4.initl", "SGP4 INITL", "orbit", "Hoots & Roehrich 1980"),
-        FormulaInfo::public("orbit.forces.j2j4", "J2-J4 acceleration", "orbit", "Montenbruck & Gill 2000"),
-        FormulaInfo::public("access.visibility.lineOfSight", "Line of sight", "access", "Derived"),
-        FormulaInfo::public("sensor.fov.conic", "Conic FOV", "sensor", "Derived"),
     ]
 }
 
@@ -169,7 +156,41 @@ fn lookups_and_helpers_work() {
     assert!(pack.doc("docs/nope.md").is_none());
     assert!(!pack.properties_of("Satellite").is_empty());
     assert!(pack.properties_of("Nope").is_empty());
-    assert!(!pack.formulas_of("Satellite").is_empty());
+    for object in ["Satellite", "Facility", "Target", "Sensor"] {
+        for id in ["frames.geodetic.inverse", "frames.geodetic.motion"] {
+            assert!(pack.formulas_of(object).iter().any(|f| f.id == id), "{object} lacks {id}");
+        }
+        if object != "Satellite" {
+            assert!(pack.formulas_of(object).iter().any(|f| f.id == "frames.geodetic.wgs84"), "{object} lacks site conversion");
+            assert!(pack.formulas_of(object).iter().any(|f| f.id == "frames.geodetic.spheroid"), "{object} lacks owner-fixed conversion");
+        }
+    }
+    for object in ["Scenario", "Access"] {
+        assert!(pack.formulas_of(object).iter().any(|f| f.id == "access.interval.accumulate"));
+    }
+    for id in ["frames.precession.angles", "frames.obliquity.iau2006", "frames.equinoxes.principal", "frames.bias.j2000"] {
+        assert!(pack.formulas_of("Scenario").iter().any(|f| f.id == id), "missing {id}");
+    }
+    for object in ["Facility", "Target", "Sensor", "Access"] {
+        for id in ["access.aer.localHorizontal", "access.aer.localRates"] {
+            assert!(pack.formulas_of(object).contains(&FormulaRef::new(id, "access")), "{object} lacks {id}");
+        }
+    }
+    for object in ["Satellite", "Facility", "Target", "Sensor", "Access"] {
+        for id in ["access.visibility.lineOfSight", "access.range.rate"] {
+            assert!(pack.formulas_of(object).iter().any(|v| v.id == id), "{object} lacks {id}");
+        }
+    }
+    for id in [
+        "access.event.bracket",
+        "access.window.duration",
+        "frames.geodetic.inverse",
+        "sensor.fov.conic",
+        "sensor.fov.rectangular",
+        "sensor.pointing.nadir",
+    ] {
+        assert!(pack.formulas_of("Access").iter().any(|v| v.id == id), "Access lacks {id}");
+    }
     assert!(pack.docs_of("Satellite").iter().any(|doc| doc.path == "docs/architecture.md"));
     assert!(stkcraft_knowledge::pack::covers_required_objects(&pack));
 }

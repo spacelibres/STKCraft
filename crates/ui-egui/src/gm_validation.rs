@@ -136,7 +136,7 @@ impl GmValidationCache {
     }
 
     /// Publish a verification result synchronously (tests only; production uses the worker).
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn publish_for_test(&mut self, validated: ValidatedGm) {
         self.key = Some(validated.key().clone());
         self.ready = Some(Arc::new(validated));

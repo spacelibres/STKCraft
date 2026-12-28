@@ -1,39 +1,36 @@
 //! SPICE kernel readers (M8): DAF summary parsing, SPK type 2/3/9/13 position queries,
 //! text PCK/LSK/FK assignments and meta-kernel lists. All parsing is bounded and returns errors.
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+mod daf;
+use daf::{CachedDafReader, DafStorage, FileSource, daf_summaries};
+#[cfg(test)]
+use daf::{RECORD_BYTES, RawSummary, VERIFIED_BLOCK_BYTES};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use stkcraft_frames::{Eop, Frame};
 use stkcraft_math::Vec3;
+use stkcraft_modules::geometry;
 use stkcraft_time::Epoch;
 
-use crate::bodies::{BodyFrame, BodyId, BodyState, body_rotation_rate_rad_s, quat_from_rotation};
+use crate::bodies::{BodyId, BodyState};
 use crate::origin::Origin;
 use thiserror::Error;
 
-const RECORD_BYTES: usize = 1024;
-const MAX_SUMMARIES: usize = 125;
-const MAX_RECORDS: usize = 4_000_000;
-// Bound allocation and work independently of the maximum valid DAF record address.
-const MAX_DAF_SUMMARIES: usize = 65_536;
-const MAX_SUMMARY_RECORDS: usize = 65_536;
 const MAX_TABLE_ENTRIES: usize = 2_000_000;
-/// File-backed verification hashes at most 4 GiB in 64 KiB blocks.
-const MAX_VERIFIED_SPK_BYTES: u64 = 4_294_967_296;
-const VERIFIED_BLOCK_BYTES: usize = 65_536;
-const MAX_VERIFIED_BLOCKS: usize = 65_536;
+
+/// Shared cap on in-memory DAF snapshots loaded by the host and the path APIs.
+pub const MAX_BINARY_KERNEL_MEMORY_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum SpiceError {
     #[error("I/O error: {0}")]
     Io(String),
-    #[error("SPK file integrity failure: {0}")]
+    #[error("kernel integrity failure: {0}")]
     Integrity(&'static str),
     #[error("malformed SPICE kernel: {0}")]
     Malformed(&'static str),
@@ -45,8 +42,8 @@ pub enum SpiceError {
     NoSegment { target: i32, center: i32 },
 }
 
-/// Frame code reported by SPK states after the J2000->ICRF rotation: SPK frame 1 is J2000 and
-/// the crate contract exposes ICRF vectors under the same numeric code.
+/// Frame code of the ICRF output. The SPK numeric frame 1 label by itself
+/// does not tell whether the underlying axes are mean J2000 or ICRF.
 pub const SPK_STATE_FRAME_ICRF: i32 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,8 +51,24 @@ pub struct SpkState {
     pub position_km: Vec3,
     /// Velocity per TDB second, matching the ET argument used by SPK state APIs.
     pub velocity_km_s: Vec3,
-    /// Always [`SPK_STATE_FRAME_ICRF`]; the stored SPK J2000 frame is never exposed raw.
+    /// Always [`SPK_STATE_FRAME_ICRF`] for a resolved state.
     pub frame: i32,
+}
+
+impl SpkState {
+    // Finite input words can overflow during interpolation, rotation or path addition.
+    fn checked_icrf(self) -> Result<Self, SpiceError> {
+        let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        let position_ok = finite(self.position_km);
+        let velocity_ok = finite(self.velocity_km_s);
+        stkcraft_trace::function_result("ephem::SpkState::checked_icrf", || {
+            stkcraft_trace::json!({
+                "input":{"frame":"icrf","finite_position_km":position_ok,"finite_velocity_km_per_tdb_s":velocity_ok},
+                "output":{"accepted":position_ok && velocity_ok},"error":!position_ok || !velocity_ok
+            })
+        });
+        if position_ok && velocity_ok { Ok(self) } else { Err(SpiceError::Malformed("non-finite SPK state")) }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,400 +109,11 @@ pub struct SpkSegment {
     pub end_word: i32,
 }
 
-#[derive(Clone)]
-enum SpkStorage {
-    Owned(Vec<u8>),
-    File(Arc<FileSource>),
-}
-
-struct FileSource {
-    file: Mutex<File>,
-    len: u64,
-    verified: Option<VerifiedBlocks>,
-}
-
-struct VerifiedBlocks {
-    sha256: String,
-    hashes: Vec<[u8; 32]>,
-}
-
-impl FileSource {
-    fn open(path: &Path) -> Result<Self, SpiceError> {
-        let file = File::open(path).map_err(|error| SpiceError::Io(error.to_string()))?;
-        let len = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len();
-        Ok(Self { file: Mutex::new(file), len, verified: None })
-    }
-
-    fn from_verified_file(mut file: File, expected: &str) -> Result<Self, SpiceError> {
-        if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(SpiceError::Integrity("expected SHA-256 must be 64 hexadecimal digits"));
-        }
-        let metadata = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?;
-        let len = metadata.len();
-        if !metadata.is_file() || len == 0 || len > MAX_VERIFIED_SPK_BYTES {
-            return Err(SpiceError::Integrity("SPK must be a non-empty regular file no larger than 4 GiB"));
-        }
-        let count = len.div_ceil(VERIFIED_BLOCK_BYTES as u64) as usize;
-        if count > MAX_VERIFIED_BLOCKS {
-            return Err(SpiceError::Integrity("SPK block count exceeds limit"));
-        }
-        file.seek(SeekFrom::Start(0)).map_err(|error| SpiceError::Io(error.to_string()))?;
-        let mut full = Sha256::new();
-        let mut hashes = Vec::with_capacity(count);
-        let mut buffer = vec![0u8; VERIFIED_BLOCK_BYTES];
-        let mut remaining = len;
-        while remaining > 0 {
-            let size = remaining.min(VERIFIED_BLOCK_BYTES as u64) as usize;
-            file.read_exact(&mut buffer[..size]).map_err(|_| SpiceError::Integrity("file truncated while verifying"))?;
-            full.update(&buffer[..size]);
-            hashes.push(Sha256::digest(&buffer[..size]).into());
-            remaining -= size as u64;
-        }
-        if file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len() != len {
-            return Err(SpiceError::Integrity("file length changed while verifying"));
-        }
-        let actual = format!("{:x}", full.finalize());
-        if !actual.eq_ignore_ascii_case(expected) {
-            return Err(SpiceError::Integrity("SHA-256 mismatch"));
-        }
-        Ok(Self { file: Mutex::new(file), len, verified: Some(VerifiedBlocks { sha256: actual, hashes }) })
-    }
-}
-
-impl std::fmt::Debug for FileSource {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("FileSource").field("len", &self.len).finish()
-    }
-}
-
-impl SpkStorage {
-    fn len(&self) -> u64 {
-        match self {
-            Self::Owned(bytes) => bytes.len() as u64,
-            Self::File(source) => source.len,
-        }
-    }
-
-    fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<(), SpiceError> {
-        let end = offset.checked_add(out.len() as u64).ok_or(SpiceError::Malformed("file offset overflow"))?;
-        if end > self.len() {
-            return Err(SpiceError::Malformed("truncated kernel read"));
-        }
-        match self {
-            Self::Owned(bytes) => {
-                let start = offset as usize;
-                let end = start + out.len();
-                out.copy_from_slice(&bytes[start..end]);
-                Ok(())
-            }
-            Self::File(source) if source.verified.is_some() => {
-                let mut cache = None;
-                read_verified_at(source, offset, out, &mut cache)
-            }
-            Self::File(source) => {
-                let mut file = source.file.lock().map_err(|_| SpiceError::Io("SPK file lock poisoned".to_string()))?;
-                file.seek(SeekFrom::Start(offset)).map_err(|error| SpiceError::Io(error.to_string()))?;
-                file.read_exact(out).map_err(|error| SpiceError::Io(error.to_string()))?;
-                Ok(())
-            }
-        }
-    }
-}
-
-// The bounded cache belongs to one parsing/evaluation operation, never to the open file:
-// a later state query must read and authenticate the relevant disk blocks again.
-type VerifiedCache = Option<(u64, Vec<u8>)>;
-
-fn read_verified_at(source: &FileSource, offset: u64, out: &mut [u8], cache: &mut VerifiedCache) -> Result<(), SpiceError> {
-    let verified = source.verified.as_ref().ok_or(SpiceError::Integrity("source is not verified"))?;
-    let end = offset.checked_add(out.len() as u64).ok_or(SpiceError::Malformed("file offset overflow"))?;
-    if end > source.len {
-        return Err(SpiceError::Malformed("truncated kernel read"));
-    }
-    let mut file = source.file.lock().map_err(|_| SpiceError::Io("SPK file lock poisoned".to_string()))?;
-    if file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len() != source.len {
-        return Err(SpiceError::Integrity("file length changed"));
-    }
-    let mut cursor = offset;
-    let mut written = 0usize;
-    while cursor < end {
-        let block = cursor / VERIFIED_BLOCK_BYTES as u64;
-        if cache.as_ref().is_none_or(|(index, _)| *index != block) {
-            let start = block * VERIFIED_BLOCK_BYTES as u64;
-            let size = (source.len - start).min(VERIFIED_BLOCK_BYTES as u64) as usize;
-            let mut bytes = vec![0u8; size];
-            file.seek(SeekFrom::Start(start)).map_err(|error| SpiceError::Io(error.to_string()))?;
-            file.read_exact(&mut bytes).map_err(|_| SpiceError::Integrity("file truncated while reading a block"))?;
-            let actual: [u8; 32] = Sha256::digest(&bytes).into();
-            let expected = verified.hashes.get(block as usize).ok_or(SpiceError::Integrity("block index out of range"))?;
-            if &actual != expected {
-                return Err(SpiceError::Integrity("file block SHA-256 mismatch"));
-            }
-            *cache = Some((block, bytes));
-        }
-        let (_, bytes) = cache.as_ref().ok_or(SpiceError::Integrity("verified block unavailable"))?;
-        let within = (cursor % VERIFIED_BLOCK_BYTES as u64) as usize;
-        let count = (end - cursor).min((bytes.len() - within) as u64) as usize;
-        out[written..written + count].copy_from_slice(&bytes[within..within + count]);
-        cursor += count as u64;
-        written += count;
-    }
-    Ok(())
-}
-
-struct CachedSpkReader<'a> {
-    storage: &'a SpkStorage,
-    cache: RefCell<VerifiedCache>,
-}
-impl<'a> CachedSpkReader<'a> {
-    fn new(storage: &'a SpkStorage) -> Self {
-        Self { storage, cache: RefCell::new(None) }
-    }
-    fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<(), SpiceError> {
-        match self.storage {
-            SpkStorage::File(source) if source.verified.is_some() => {
-                let mut cache = self.cache.try_borrow_mut().map_err(|_| SpiceError::Integrity("verified read cache is already borrowed"))?;
-                if let Some((index, bytes)) = cache.as_ref() {
-                    let block = offset / VERIFIED_BLOCK_BYTES as u64;
-                    let within = (offset % VERIFIED_BLOCK_BYTES as u64) as usize;
-                    if *index == block && within.checked_add(out.len()).is_some_and(|end| end <= bytes.len()) {
-                        out.copy_from_slice(&bytes[within..within + out.len()]);
-                        return Ok(());
-                    }
-                }
-                read_verified_at(source, offset, out, &mut cache)
-            }
-            _ => self.storage.read_at(offset, out),
-        }
-    }
-    fn read_i32(&self, offset: usize) -> Result<i32, SpiceError> {
-        let mut bytes = [0; 4];
-        self.read_at(offset as u64, &mut bytes)?;
-        Ok(i32::from_le_bytes(bytes))
-    }
-    fn read_f64(&self, offset: usize) -> Result<f64, SpiceError> {
-        let mut bytes = [0; 8];
-        self.read_at(offset as u64, &mut bytes)?;
-        let value = f64::from_le_bytes(bytes);
-        if value.is_finite() { Ok(value) } else { Err(SpiceError::Malformed("non-finite double")) }
-    }
-    fn read_word(&self, word: i32) -> Result<f64, SpiceError> {
-        if word <= 0 {
-            return Err(SpiceError::Malformed("word address out of range"));
-        }
-        let offset = (word as usize - 1).checked_mul(8).ok_or(SpiceError::Malformed("word offset overflow"))?;
-        self.read_f64(offset)
-    }
-}
-
-impl std::fmt::Debug for SpkStorage {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Owned(bytes) => formatter.debug_tuple("Owned").field(&bytes.len()).finish(),
-            Self::File(source) => formatter.debug_tuple("File").field(&source.len).finish(),
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Spk {
-    storage: SpkStorage,
+    storage: DafStorage,
+    frame1_axes: Frame,
     segments: Vec<SpkSegment>,
-}
-
-fn read_i32(bytes: &[u8], offset: usize) -> Result<i32, SpiceError> {
-    let slice = bytes.get(offset..offset + 4).ok_or(SpiceError::Malformed("truncated integer"))?;
-    let mut array = [0u8; 4];
-    array.copy_from_slice(slice);
-    Ok(i32::from_le_bytes(array))
-}
-
-fn read_f64(bytes: &[u8], offset: usize) -> Result<f64, SpiceError> {
-    let slice = bytes.get(offset..offset + 8).ok_or(SpiceError::Malformed("truncated double"))?;
-    let mut array = [0u8; 8];
-    array.copy_from_slice(slice);
-    let value = f64::from_le_bytes(array);
-    if value.is_finite() { Ok(value) } else { Err(SpiceError::Malformed("non-finite double")) }
-}
-
-fn record_offset(record: i32) -> Result<usize, SpiceError> {
-    if record <= 0 || record as usize > MAX_RECORDS {
-        return Err(SpiceError::Malformed("record number out of range"));
-    }
-    (record as usize - 1).checked_mul(RECORD_BYTES).ok_or(SpiceError::Malformed("record offset overflow"))
-}
-
-fn word_f64(bytes: &[u8], word: i32) -> Result<f64, SpiceError> {
-    if word <= 0 {
-        return Err(SpiceError::Malformed("word address out of range"));
-    }
-    let offset = (word as usize - 1).checked_mul(8).ok_or(SpiceError::Malformed("word offset overflow"))?;
-    read_f64(bytes, offset)
-}
-
-struct RawSummary {
-    start_et: f64,
-    stop_et: f64,
-    ints: Vec<i32>,
-    begin_word: i32,
-    end_word: i32,
-}
-
-fn check_summary_record(visited: &mut HashSet<i32>, record: i32, total: usize, count: usize, summary_size: usize) -> Result<(), SpiceError> {
-    if !visited.insert(record) {
-        return Err(SpiceError::Malformed("summary record cycle"));
-    }
-    if visited.len() > MAX_SUMMARY_RECORDS {
-        return Err(SpiceError::Malformed("summary record chain is too long"));
-    }
-    if count.checked_mul(summary_size).and_then(|size| size.checked_add(24)).is_none_or(|end| end > RECORD_BYTES) {
-        return Err(SpiceError::Malformed("summaries exceed record boundary"));
-    }
-    if total.checked_add(count).is_none_or(|size| size > MAX_DAF_SUMMARIES) {
-        return Err(SpiceError::Malformed("too many DAF summaries"));
-    }
-    Ok(())
-}
-
-fn next_summary_record(next: f64) -> Result<i32, SpiceError> {
-    if !next.is_finite() || next.fract() != 0.0 || next < 0.0 || next > f64::from(i32::MAX) {
-        return Err(SpiceError::Malformed("next record out of range"));
-    }
-    Ok(next as i32)
-}
-
-fn parse_daf(bytes: &[u8], magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary>), SpiceError> {
-    if bytes.len() < RECORD_BYTES {
-        return Err(SpiceError::Malformed("file smaller than one DAF record"));
-    }
-    if bytes.get(0..magic.len()) != Some(magic) {
-        return Err(SpiceError::Malformed("unexpected DAF file type"));
-    }
-    let nd = read_i32(bytes, 8)?;
-    let ni = read_i32(bytes, 12)?;
-    if !(0..=124).contains(&nd) || !(2..=250).contains(&ni) {
-        return Err(SpiceError::Malformed("invalid DAF summary sizes"));
-    }
-    let nd = nd as usize;
-    let ni = ni as usize;
-    let summary_size = (nd + ni.div_ceil(2)) * 8;
-    let mut record = read_i32(bytes, 76)?;
-    let mut visited = HashSet::new();
-    let mut summaries = Vec::new();
-    while record != 0 {
-        let offset = record_offset(record)?;
-        if offset + RECORD_BYTES > bytes.len() {
-            return Err(SpiceError::Malformed("summary record is truncated"));
-        }
-        let next = read_f64(bytes, offset)?;
-        let _previous = read_f64(bytes, offset + 8)?;
-        let count = read_f64(bytes, offset + 16)?;
-        if !count.is_finite() || count < 0.0 || count > MAX_SUMMARIES as f64 || count.fract() != 0.0 {
-            return Err(SpiceError::Malformed("invalid summary count"));
-        }
-        let count = count as usize;
-        check_summary_record(&mut visited, record, summaries.len(), count, summary_size)?;
-        for index in 0..count {
-            let summary = offset + 24 + index * summary_size;
-            if summary + summary_size > bytes.len() {
-                return Err(SpiceError::Malformed("summary is truncated"));
-            }
-            let start_et = read_f64(bytes, summary)?;
-            let stop_et = read_f64(bytes, summary + 8)?;
-            if !start_et.is_finite() || !stop_et.is_finite() || stop_et < start_et {
-                return Err(SpiceError::Malformed("invalid segment coverage"));
-            }
-            let mut ints = Vec::with_capacity(ni);
-            for position in 0..ni {
-                ints.push(read_i32(bytes, summary + nd * 8 + position * 4)?);
-            }
-            let begin_word = *ints.get(ni.saturating_sub(2)).ok_or(SpiceError::Malformed("summary has no address"))?;
-            let end_word = *ints.get(ni.saturating_sub(1)).ok_or(SpiceError::Malformed("summary has no end address"))?;
-            if begin_word <= 0 || end_word < begin_word {
-                return Err(SpiceError::Malformed("invalid segment address range"));
-            }
-            summaries.push(RawSummary { start_et, stop_et, ints, begin_word, end_word });
-        }
-        record = next_summary_record(next)?;
-    }
-    Ok((nd, ni, summaries))
-}
-
-fn parse_daf_source(source: &SpkStorage, magic: &[u8]) -> Result<(usize, usize, Vec<RawSummary>), SpiceError> {
-    let reader = CachedSpkReader::new(source);
-    let len = source.len();
-    if len < RECORD_BYTES as u64 {
-        return Err(SpiceError::Malformed("file smaller than one DAF record"));
-    }
-    let mut header = vec![0; magic.len()];
-    reader.read_at(0, &mut header)?;
-    if header.as_slice() != magic {
-        return Err(SpiceError::Malformed("unexpected DAF file type"));
-    }
-    let nd = reader.read_i32(8)?;
-    let ni = reader.read_i32(12)?;
-    if !(0..=124).contains(&nd) || !(2..=250).contains(&ni) {
-        return Err(SpiceError::Malformed("invalid DAF summary sizes"));
-    }
-    let nd = nd as usize;
-    let ni = ni as usize;
-    let summary_size = (nd + ni.div_ceil(2)) * 8;
-    let mut record = reader.read_i32(76)?;
-    let mut visited = HashSet::new();
-    let mut summaries = Vec::new();
-    while record != 0 {
-        let offset = record_offset(record)?;
-        if offset as u64 + RECORD_BYTES as u64 > len {
-            return Err(SpiceError::Malformed("summary record is truncated"));
-        }
-        let next = reader.read_f64(offset)?;
-        let _previous = reader.read_f64(offset + 8)?;
-        let count = reader.read_f64(offset + 16)?;
-        if !count.is_finite() || count < 0.0 || count > MAX_SUMMARIES as f64 || count.fract() != 0.0 {
-            return Err(SpiceError::Malformed("invalid summary count"));
-        }
-        let count = count as usize;
-        check_summary_record(&mut visited, record, summaries.len(), count, summary_size)?;
-        for index in 0..count {
-            let summary = offset + 24 + index * summary_size;
-            if summary as u64 + summary_size as u64 > len {
-                return Err(SpiceError::Malformed("summary is truncated"));
-            }
-            let start_et = reader.read_f64(summary)?;
-            let stop_et = reader.read_f64(summary + 8)?;
-            let mut ints = Vec::with_capacity(ni);
-            for position in 0..ni {
-                ints.push(reader.read_i32(summary + nd * 8 + position * 4)?);
-            }
-            let begin_word = *ints.get(ni - 2).ok_or(SpiceError::Malformed("DAF summary begin word"))?;
-            let end_word = *ints.get(ni - 1).ok_or(SpiceError::Malformed("DAF summary end word"))?;
-            summaries.push(RawSummary { start_et, stop_et, ints, begin_word, end_word });
-        }
-        record = next_summary_record(next)?;
-    }
-    Ok((nd, ni, summaries))
-}
-
-fn validate_words_source(source: &SpkStorage, begin: i32, end: i32) -> Result<(), SpiceError> {
-    if begin <= 0 || end < begin {
-        return Err(SpiceError::Malformed("invalid word range"));
-    }
-    let bytes_end = (end as u64).checked_mul(8).ok_or(SpiceError::Malformed("word range overflow"))?;
-    if bytes_end > source.len() {
-        return Err(SpiceError::Malformed("word range extends past end of file"));
-    }
-    Ok(())
-}
-
-fn validate_words(bytes: &[u8], begin: i32, end: i32) -> Result<(), SpiceError> {
-    if begin <= 0 || end < begin {
-        return Err(SpiceError::Malformed("invalid word range"));
-    }
-    let bytes_end = (end as usize).checked_mul(8).ok_or(SpiceError::Malformed("word range overflow"))?;
-    if bytes_end > bytes.len() {
-        return Err(SpiceError::Malformed("word range extends past end of file"));
-    }
-    Ok(())
 }
 
 /// A borrowed set of SPK kernels whose segment graphs are merged for cross-kernel state composition.
@@ -522,84 +146,120 @@ impl<'a> SpkSet<'a> {
 
     /// State and contributing kernel indices, in path order, for provenance.
     pub fn state_between_with_sources(&self, target: i32, center: i32, et: f64) -> Result<(SpkState, Vec<usize>), SpiceError> {
-        if !et.is_finite() {
-            return Err(SpiceError::Malformed("non-finite query time"));
-        }
-        if target == center {
-            return Ok((SpkState { position_km: Vec3::ZERO, velocity_km_s: Vec3::ZERO, frame: SPK_STATE_FRAME_ICRF }, Vec::new()));
-        }
-        // NAIF selects one highest-priority covering segment per target before
-        // composing the graph; a later segment can change that target's center.
-        let mut selected = std::collections::BTreeMap::new();
-        for (kernel_index, kernel) in self.kernels.iter().enumerate() {
-            for (segment_index, segment) in kernel.segments.iter().enumerate() {
-                if et >= segment.start_et && et <= segment.stop_et {
-                    if selected.len() >= MAX_GRAPH_TARGETS && !selected.contains_key(&segment.target) {
-                        return Err(SpiceError::Malformed("SPK target limit exceeded"));
-                    }
-                    selected.insert(segment.target, (kernel_index, segment_index));
-                }
+        let result = (|| {
+            if !et.is_finite() {
+                return Err(SpiceError::Malformed("non-finite query time"));
             }
-        }
-        let mut visited: BTreeSet<i32> = BTreeSet::new();
-        let mut queue: VecDeque<(i32, GraphPath)> = VecDeque::new();
-        queue.push_back((center, Vec::new()));
-        visited.insert(center);
-        while let Some((current, path)) = queue.pop_front() {
-            if current == target {
-                let mut position = Vec3::ZERO;
-                let mut velocity = Vec3::ZERO;
-                let mut sources = Vec::new();
-                for (kernel_index, segment_index, sign) in path {
-                    let kernel = self.kernels.get(kernel_index).ok_or(SpiceError::Malformed("SPK kernel index out of range"))?;
-                    let segment = kernel.segments.get(segment_index).ok_or(SpiceError::Malformed("SPK segment index out of range"))?;
-                    let state = kernel.evaluate(segment, et)?;
-                    let factor = f64::from(sign);
-                    position = position + state.position_km.scale(factor);
-                    velocity = velocity + state.velocity_km_s.scale(factor);
-                    if !sources.contains(&kernel_index) {
-                        sources.push(kernel_index);
+            if target == center {
+                return Ok((SpkState { position_km: Vec3::ZERO, velocity_km_s: Vec3::ZERO, frame: SPK_STATE_FRAME_ICRF }, Vec::new()));
+            }
+            // NAIF selects one highest-priority covering segment per target before
+            // composing the graph; a later segment can change that target's center.
+            let mut selected = std::collections::BTreeMap::new();
+            for (kernel_index, kernel) in self.kernels.iter().enumerate() {
+                for (segment_index, segment) in kernel.segments.iter().enumerate() {
+                    if et >= segment.start_et && et <= segment.stop_et {
+                        if selected.len() >= MAX_GRAPH_TARGETS && !selected.contains_key(&segment.target) {
+                            return Err(SpiceError::Malformed("SPK target limit exceeded"));
+                        }
+                        selected.insert(segment.target, (kernel_index, segment_index));
                     }
                 }
-                return Ok((SpkState { position_km: position, velocity_km_s: velocity, frame: SPK_STATE_FRAME_ICRF }, sources));
             }
-            if path.len() >= MAX_GRAPH_DEPTH {
-                continue;
-            }
-            for &(kernel_index, segment_index) in selected.values() {
-                let Some(kernel) = self.kernels.get(kernel_index) else { continue };
-                let Some(segment) = kernel.segments.get(segment_index) else { continue };
-                let (next, sign) = if segment.center == current {
-                    (segment.target, 1)
-                } else if segment.target == current {
-                    (segment.center, -1)
-                } else {
-                    continue;
-                };
-                if !visited.insert(next) {
+            let mut visited: BTreeSet<i32> = BTreeSet::new();
+            let mut queue: VecDeque<(i32, GraphPath)> = VecDeque::new();
+            queue.push_back((center, Vec::new()));
+            visited.insert(center);
+            while let Some((current, path)) = queue.pop_front() {
+                if current == target {
+                    let mut position = Vec3::ZERO;
+                    let mut velocity = Vec3::ZERO;
+                    let mut sources = Vec::new();
+                    for (edge, (kernel_index, segment_index, sign)) in path.into_iter().enumerate() {
+                        let kernel = self.kernels.get(kernel_index).ok_or(SpiceError::Malformed("SPK kernel index out of range"))?;
+                        let segment = kernel.segments.get(segment_index).ok_or(SpiceError::Malformed("SPK segment index out of range"))?;
+                        let state = kernel.evaluate(segment, et)?;
+                        let factor = f64::from(sign);
+                        let offset = state.position_km.scale(factor);
+                        let rate = state.velocity_km_s.scale(factor);
+                        // Adding +0 to the first edge destroys the provider's negative zero.
+                        if edge == 0 {
+                            position = offset;
+                            velocity = rate;
+                        } else {
+                            position = position + offset;
+                            velocity = velocity + rate;
+                        }
+                        if !sources.contains(&kernel_index) {
+                            sources.push(kernel_index);
+                        }
+                    }
+                    let state = SpkState { position_km: position, velocity_km_s: velocity, frame: SPK_STATE_FRAME_ICRF };
+                    return Ok((state.checked_icrf()?, sources));
+                }
+                if path.len() >= MAX_GRAPH_DEPTH {
                     continue;
                 }
-                if visited.len() > MAX_GRAPH_VISITS {
-                    return Err(SpiceError::Malformed("SPK graph traversal limit exceeded"));
+                for &(kernel_index, segment_index) in selected.values() {
+                    let Some(kernel) = self.kernels.get(kernel_index) else { continue };
+                    let Some(segment) = kernel.segments.get(segment_index) else { continue };
+                    let (next, sign) = if segment.center == current {
+                        (segment.target, 1)
+                    } else if segment.target == current {
+                        (segment.center, -1)
+                    } else {
+                        continue;
+                    };
+                    if !visited.insert(next) {
+                        continue;
+                    }
+                    if visited.len() > MAX_GRAPH_VISITS {
+                        return Err(SpiceError::Malformed("SPK graph traversal limit exceeded"));
+                    }
+                    let mut next_path = path.clone();
+                    next_path.push((kernel_index, segment_index, sign));
+                    queue.push_back((next, next_path));
                 }
-                let mut next_path = path.clone();
-                next_path.push((kernel_index, segment_index, sign));
-                queue.push_back((next, next_path));
             }
-        }
-        Err(SpiceError::NoSegment { target, center })
+            Err(SpiceError::NoSegment { target, center })
+        })();
+        stkcraft_trace::function_result("ephem::SpkSet::state_between_with_sources", || {
+            let sources = result.as_ref().ok().map(|(_, indices)| {
+                indices.iter().take(MAX_GRAPH_DEPTH).map(|i| self.kernels.get(*i).and_then(|k| k.verified_sha256())).collect::<Vec<_>>()
+            });
+            stkcraft_trace::json!({
+                "input":{"target":target,"center":center,"et_tdb_s":et,"kernels":self.kernels.len()},
+                "output":{"frame":"icrf","position_unit":"km","velocity_unit":"km/TDB s","source_sha256":sources},
+                "error":result.is_err()
+            })
+        });
+        result
     }
 
     /// Body state relative to the SSB at a TAI instant, composed across every kernel in the set.
     /// Velocity is per TAI second using the time crate's unverified single-sine approximation.
     pub fn body_state(&self, body: BodyId, origin: Origin, tai: Epoch) -> Result<BodyState, SpiceError> {
-        let result = self.body_state_untraced(body, origin, tai);
+        let result = (|| {
+            if origin != Origin::Ssb {
+                return Err(SpiceError::Unsupported("SPK set body_state supports only the SSB origin"));
+            }
+            let et = et_from_tai(tai)?;
+            let relative = self.state_between(body.naif_id(), 0, et)?;
+            let tdb_rate = stkcraft_time::tdb_rate(tai);
+            let velocity = relative.velocity_km_s.scale(tdb_rate);
+            if !velocity.x.is_finite() || !velocity.y.is_finite() || !velocity.z.is_finite() {
+                return Err(SpiceError::Malformed("non-finite TAI velocity"));
+            }
+            BodyState::from_translation(body, origin, tai, relative.position_km, velocity)
+                .map_err(|_| SpiceError::Unsupported("body-fixed attitude is unavailable for this body"))
+        })();
         stkcraft_trace::function_result("ephem::SpkSet::body_state", || {
             stkcraft_trace::json!({
                 "input": {"naif_id": body.naif_id(), "origin": origin.name(), "epoch_tai": tai.parts().ok(), "time_scale": "TAI"},
                 "output": {
                     "position_icrf_km": result.as_ref().ok().map(|s| [s.position_icrf_km.x, s.position_icrf_km.y, s.position_icrf_km.z]),
                     "velocity_icrf_km_s": result.as_ref().ok().map(|s| [s.velocity_icrf_km_s.x, s.velocity_icrf_km_s.y, s.velocity_icrf_km_s.z]),
+                "icrf_to_body_wxyz": result.as_ref().ok().map(|s| {let q=s.attitude_icrf_to_body;[q.w,q.x,q.y,q.z]}),
                     "velocity_time_scale": "TAI", "source": "SPK",
                 },
                 "error": result.as_ref().err().map(ToString::to_string),
@@ -607,77 +267,89 @@ impl<'a> SpkSet<'a> {
         });
         result
     }
-
-    fn body_state_untraced(&self, body: BodyId, origin: Origin, tai: Epoch) -> Result<BodyState, SpiceError> {
-        if origin != Origin::Ssb {
-            return Err(SpiceError::Unsupported("SPK set body_state supports only the SSB origin"));
-        }
-        let et = et_from_tai(tai)?;
-        let relative = self.state_between(body.naif_id(), 0, et)?;
-        let tdb_rate = stkcraft_time::tdb_rate(tai);
-        let velocity = relative.velocity_km_s.scale(tdb_rate);
-        if !velocity.x.is_finite() || !velocity.y.is_finite() || !velocity.z.is_finite() {
-            return Err(SpiceError::Malformed("non-finite TAI velocity"));
-        }
-        let rotation = BodyFrame::body_fixed(body)
-            .rotation_from_icrf(tai)
-            .map_err(|_| SpiceError::Unsupported("body-fixed attitude is unavailable for this body"))?;
-        let rate = body_rotation_rate_rad_s(body).unwrap_or(0.0);
-        Ok(BodyState {
-            body,
-            origin,
-            position_icrf_km: relative.position_km,
-            velocity_icrf_km_s: velocity,
-            attitude_icrf_to_body: quat_from_rotation(rotation),
-            angular_velocity_body_rad_s: Vec3::new(0.0, 0.0, rate),
-            parent_chain: body.chain(),
-        })
-    }
 }
 impl Spk {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, SpiceError> {
-        Self::from_storage(SpkStorage::Owned(bytes))
+        Self::from_storage(DafStorage::Owned(bytes))
     }
 
-    fn from_storage(storage: SpkStorage) -> Result<Self, SpiceError> {
-        let (nd, ni, raw) = parse_daf_source(&storage, b"DAF/SPK ")?;
-        if nd != 2 || ni != 6 {
-            return Err(SpiceError::Unsupported("SPK summaries must have ND=2, NI=6"));
-        }
-        let mut segments = Vec::with_capacity(raw.len());
-        for summary in raw {
-            let target = *summary.ints.first().ok_or(SpiceError::Malformed("SPK summary target"))?;
-            let center = *summary.ints.get(1).ok_or(SpiceError::Malformed("SPK summary center"))?;
-            let frame = *summary.ints.get(2).ok_or(SpiceError::Malformed("SPK summary frame"))?;
-            let data_type = *summary.ints.get(3).ok_or(SpiceError::Malformed("SPK summary type"))?;
-            segments.push(SpkSegment {
-                start_et: summary.start_et,
-                stop_et: summary.stop_et,
-                target,
-                center,
-                frame,
-                data_type,
-                begin_word: summary.begin_word,
-                end_word: summary.end_word,
-            });
-        }
-        for segment in &segments {
-            validate_words_source(&storage, segment.begin_word, segment.end_word)?;
-        }
-        Ok(Self { storage, segments })
+    fn from_storage(storage: DafStorage) -> Result<Self, SpiceError> {
+        let bytes = storage.len();
+        let result = (|| {
+            let raw = daf_summaries(&storage, b"DAF/SPK ", 6)?;
+            let mut segments = Vec::with_capacity(raw.len());
+            for summary in raw {
+                let target = *summary.ints.first().ok_or(SpiceError::Malformed("SPK summary target"))?;
+                let center = *summary.ints.get(1).ok_or(SpiceError::Malformed("SPK summary center"))?;
+                let frame = *summary.ints.get(2).ok_or(SpiceError::Malformed("SPK summary frame"))?;
+                let data_type = *summary.ints.get(3).ok_or(SpiceError::Malformed("SPK summary type"))?;
+                segments.push(SpkSegment {
+                    start_et: summary.start,
+                    stop_et: summary.stop,
+                    target,
+                    center,
+                    frame,
+                    data_type,
+                    begin_word: summary.begin_word,
+                    end_word: summary.end_word,
+                });
+            }
+            Ok(Self { storage, segments, frame1_axes: Frame::J2000 })
+        })();
+        stkcraft_trace::function_result("ephem::Spk::from_storage", || {
+            stkcraft_trace::json!({
+                "input":{"bytes":bytes},"output":{"segments":result.as_ref().ok().map(|s|s.segments.len())},"error":result.is_err()
+            })
+        });
+        result
     }
 
+    /// Input axes for segments tagged frame 1. All evaluated states use ICRF.
+    pub fn frame1_axes(&self) -> Frame {
+        stkcraft_trace::function_result("ephem::Spk::frame1_axes", || {
+            stkcraft_trace::json!({
+                "input":{"verified":self.verified_sha256().is_some()},"output":{"axes":self.frame1_axes.as_str()}
+            })
+        });
+        self.frame1_axes
+    }
+
+    /// Explicit axes for an unverified file. This is a caller declaration,
+    /// not an integrity check. The application uses verified files instead.
+    pub fn from_path_with_frame1_axes(path: &Path, axes: Frame) -> Result<Self, SpiceError> {
+        let result = (|| {
+            if !matches!(axes, Frame::Icrf | Frame::J2000) {
+                return Err(SpiceError::Unsupported("frame 1 axes must be ICRF or mean J2000"));
+            }
+            let mut spk = Self::from_path(path)?;
+            spk.frame1_axes = axes;
+            Ok(spk)
+        })();
+        stkcraft_trace::function_result("ephem::Spk::from_path_with_frame1_axes", || {
+            stkcraft_trace::json!({
+                "input":{"axes":axes.as_str(),"source":"unverified"},"output":{"segments":result.as_ref().ok().map(|s|s.segments.len())},"error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// Compatibility reader for unverified mean J2000 data. For JPL ICRF data
+    /// use a pinned catalog kernel or explicitly specify the axes.
     /// Open a SPK file and read it through a seek/read handle. The file is never loaded into
     /// memory as a whole; DAF summaries and the record needed for each query are read on demand.
     pub fn from_path(path: &Path) -> Result<Self, SpiceError> {
         let source = FileSource::open(path)?;
-        Self::from_storage(SpkStorage::File(Arc::new(source)))
+        Self::from_storage(DafStorage::File(Arc::new(source)))
     }
 
     /// Retain the same open file that a caller has inspected, without reopening its path.
     pub fn from_file(file: File) -> Result<Self, SpiceError> {
-        let len = file.metadata().map_err(|error| SpiceError::Io(error.to_string()))?.len();
-        Self::from_storage(SpkStorage::File(Arc::new(FileSource { file: Mutex::new(file), len, verified: None })))
+        let result = FileSource::from_file(file).and_then(|source| Self::from_storage(DafStorage::File(Arc::new(source))));
+        stkcraft_trace::function_result(
+            "ephem::Spk::from_file",
+            || stkcraft_trace::json!({"input":{"source":"file","verified":false},"output":{"loaded":result.is_ok()},"error":result.is_err()}),
+        );
+        result
     }
 
     /// Open one external file, pin its supplied SHA-256, and authenticate each block
@@ -689,15 +361,37 @@ impl Spk {
 
     /// Verify and retain this same open handle; path replacement cannot redirect reads.
     pub fn from_verified_file(file: File, expected_sha256: &str) -> Result<Self, SpiceError> {
-        let source = FileSource::from_verified_file(file, expected_sha256)?;
-        Self::from_storage(SpkStorage::File(Arc::new(source)))
+        let result = (|| {
+            let source = FileSource::from_verified_file(file, expected_sha256)?;
+            let mut spk = Self::from_storage(DafStorage::File(Arc::new(source)))?;
+            // NAIF Frames Required Reading, "ICRF vs J2000". Only apply the
+            // JPL convention to verified identities, never a filename or ID.
+            if let Some(digest) = spk.verified_sha256() {
+                if include_str!("../../../assets/naif/kernels.tsv").lines().any(|line| {
+                    let mut fields = line.split('\t');
+                    let (_, name, hash) = (fields.next(), fields.next(), fields.next());
+                    matches!(name, Some("de440s.bsp" | "sat441.bsp" | "jup365.bsp" | "mar099.bsp")) && hash == Some(digest)
+                }) {
+                    spk.frame1_axes = Frame::Icrf;
+                }
+            }
+            Ok::<_, SpiceError>(spk)
+        })();
+        stkcraft_trace::function_result("ephem::Spk::from_verified_file", || {
+            stkcraft_trace::json!({
+                "input":{"expected_digest_chars":expected_sha256.len()},
+                "output":result.as_ref().ok().map(|s|stkcraft_trace::json!({"frame1_axes":s.frame1_axes.as_str(),"sha256":s.verified_sha256()})),
+                "error":result.is_err()
+            })
+        });
+        result
     }
 
     /// The verified full-file identity, or None for unverified and memory-backed sources.
     pub fn verified_sha256(&self) -> Option<&str> {
         match &self.storage {
-            SpkStorage::File(source) => source.verified.as_ref().map(|verified| verified.sha256.as_str()),
-            SpkStorage::Owned(_) => None,
+            DafStorage::File(source) => source.verified.as_ref().map(|verified| verified.sha256.as_str()),
+            DafStorage::Owned(_) => None,
         }
     }
 
@@ -708,7 +402,7 @@ impl Spk {
     }
 
     pub fn is_file_backed(&self) -> bool {
-        matches!(self.storage, SpkStorage::File(_))
+        matches!(self.storage, DafStorage::File(_))
     }
 
     pub fn segments(&self) -> &[SpkSegment] {
@@ -801,115 +495,130 @@ impl Spk {
     }
 
     fn evaluate(&self, segment: &SpkSegment, et: f64) -> Result<SpkState, SpiceError> {
-        // SPK summary frame 1 is J2000; the crate contract is ICRF. Reject every other frame
-        // explicitly rather than returning mislabelled vectors.
-        if segment.frame != 1 {
-            return Err(SpiceError::Unsupported("SPK segment frame is not J2000"));
-        }
-        let begin = segment.begin_word;
-        let end = segment.end_word;
-        let count = (end - begin + 1) as usize;
-        if count < 3 {
-            return Err(SpiceError::Malformed("segment data is too short"));
-        }
-        let reader = CachedSpkReader::new(&self.storage);
-        let words = |index: usize| reader.read_word(begin + index as i32);
-        let state = match segment.data_type {
-            2 | 3 => self.evaluate_chebyshev(segment, et, 0.0, 0, 0, words, begin, end),
-            9 | 13 => evaluate_states(segment, et, count, words),
-            _ => Err(SpiceError::Unsupported("unsupported SPK data type")),
-        }?;
-        j2000_to_icrf(state, et)
+        let result = (|| {
+            // Only frame code 1 has a declared interpretation. Never relabel another frame.
+            if segment.frame != 1 {
+                return Err(SpiceError::Unsupported("SPK segment frame is not J2000"));
+            }
+            let begin = segment.begin_word;
+            let end = segment.end_word;
+            let count = (end - begin + 1) as usize;
+            if count < 3 {
+                return Err(SpiceError::Malformed("segment data is too short"));
+            }
+            let reader = CachedDafReader::new(&self.storage);
+            let words = |index: usize| reader.read_word(begin + index as i32);
+            let state = match segment.data_type {
+                2 | 3 => evaluate_record(RecordSource::Spk(segment), et, count, words).map(|result| {
+                    let [x, y, z] = result.values;
+                    let [vx, vy, vz] = result.rates;
+                    SpkState { position_km: Vec3::new(x, y, z), velocity_km_s: Vec3::new(vx, vy, vz), frame: segment.frame }
+                }),
+                9 | 13 => evaluate_states(segment, et, count, words),
+                _ => Err(SpiceError::Unsupported("unsupported SPK data type")),
+            }?;
+            match self.frame1_axes {
+                Frame::Icrf => Ok(state),
+                Frame::J2000 => j2000_to_icrf(state, et),
+                _ => Err(SpiceError::Unsupported("undeclared SPK frame 1 axes")),
+            }
+            .and_then(SpkState::checked_icrf)
+        })();
+        stkcraft_trace::function_result("ephem::Spk::evaluate", || {
+            stkcraft_trace::json!({
+                "input":{"target":segment.target,"center":segment.center,"et_tdb_s":et,"frame":segment.frame,
+                    "frame1_axes":self.frame1_axes.as_str(),"source_sha256":self.verified_sha256(),"type":segment.data_type},
+                "output":{"resolved":result.is_ok(),"frame":"icrf","position_unit":"km","velocity_unit":"km/TDB s"},"error":result.is_err()
+            })
+        });
+        result
     }
+}
 
-    #[allow(clippy::too_many_arguments)]
-    fn evaluate_chebyshev(
-        &self,
-        segment: &SpkSegment,
-        et: f64,
-        _radius: f64,
-        _n: usize,
-        _record_len: usize,
-        words: impl Fn(usize) -> Result<f64, SpiceError>,
-        begin: i32,
-        end: i32,
-    ) -> Result<SpkState, SpiceError> {
-        let total = (end - begin + 1) as usize;
-        if total < 6 {
-            return Err(SpiceError::Malformed("SPK type 2/3 segment is too short"));
+#[derive(Clone, Copy)]
+enum RecordSource<'a> {
+    Spk(&'a SpkSegment),
+    Pck(&'a PckSegment, bool),
+}
+
+/// Read the selected record from an already opened source. PCK and SPK
+/// share polynomial evaluation. Only SPK uses its writer's edge allowance.
+fn evaluate_record(
+    source: RecordSource<'_>,
+    et: f64,
+    total: usize,
+    word: impl Fn(usize) -> Result<f64, SpiceError>,
+) -> Result<geometry::Triplet, SpiceError> {
+    let (kind, object, frame, data_type, unit) = match source {
+        RecordSource::Spk(s) => ("SPK", s.target, s.frame, s.data_type, "km"),
+        RecordSource::Pck(s, legacy) => ("PCK", s.body, s.frame, s.data_type, if legacy { "deg" } else { "rad" }),
+    };
+    let result = (|| {
+        if total < 9 {
+            return Err(SpiceError::Malformed("truncated Chebyshev directory"));
         }
-        let init = words(total - 4)?;
-        let intlen = words(total - 3)?;
-        let rsize = words(total - 2)?;
-        let n = words(total - 1)?;
+        let init = word(total - 4)?;
+        let interval = word(total - 3)?;
+        let size = word(total - 2)?;
+        let count = word(total - 1)?;
+        // Bound hostile floats before integer conversion, allocation or address arithmetic.
         if !init.is_finite()
-            || !intlen.is_finite()
-            || intlen <= 0.0
-            || !rsize.is_finite()
-            || rsize.fract() != 0.0
-            || rsize < 5.0
-            || !n.is_finite()
-            || n.fract() != 0.0
-            || n <= 0.0
-            || n > MAX_TABLE_ENTRIES as f64
+            || !interval.is_finite()
+            || interval <= 0.0
+            || !(5.0..=geometry::MAX_RECORD_WORDS as f64).contains(&size)
+            || size.fract() != 0.0
+            || !(1.0..=MAX_TABLE_ENTRIES as f64).contains(&count)
+            || count.fract() != 0.0
         {
-            return Err(SpiceError::Malformed("invalid SPK type 2/3 directory"));
+            return Err(SpiceError::Malformed("invalid Chebyshev directory"));
         }
-        let rsize = rsize as usize;
-        let n = n as usize;
-        if rsize.checked_mul(n).is_none_or(|records| records + 4 != total) {
-            return Err(SpiceError::Malformed("SPK type 2/3 directory does not match segment size"));
+        let (size, count) = (size as usize, count as usize);
+        if size.checked_mul(count) != Some(total - 4) {
+            return Err(SpiceError::Malformed("inconsistent Chebyshev directory"));
         }
-        let per_coordinate = match segment.data_type {
-            2 => {
-                if (rsize - 2) % 3 != 0 {
-                    return Err(SpiceError::Malformed("invalid type 2 record length"));
-                }
-                (rsize - 2) / 3
+        let (index, selection) = match source {
+            RecordSource::Spk(segment) => {
+                let selected = geometry::ChebyshevSelection::new(init, interval, count, et, segment.start_et..=segment.stop_et)
+                    .map_err(|_| SpiceError::Malformed("inconsistent SPK segment coverage"))?;
+                (selected.index(), Some(selected))
             }
-            3 => {
-                if (rsize - 2) % 6 != 0 {
-                    return Err(SpiceError::Malformed("invalid type 3 record length"));
+            RecordSource::Pck(_, legacy) => {
+                let location = ((et - init) / interval).floor();
+                let stop = init + interval * count as f64;
+                // A closed native descriptor admits the last epoch. Do not clamp
+                // the query itself or allow extrapolation through a short record.
+                if !stop.is_finite()
+                    || !(init..=stop).contains(&et)
+                    || !(0.0..=count as f64).contains(&location)
+                    || (legacy && location == count as f64)
+                {
+                    return Err(SpiceError::OutOfRange);
                 }
-                (rsize - 2) / 6
+                ((location as usize).min(count - 1), None)
             }
-            _ => return Err(SpiceError::Unsupported("not a Chebyshev SPK type")),
         };
-        if et < init || et > init + n as f64 * intlen {
-            return Err(SpiceError::OutOfRange);
-        }
-        let index = ((et - init) / intlen).floor().max(0.0) as usize;
-        let index = index.min(n - 1);
-        let record = index * rsize;
-        let mid = words(record)?;
-        let radius = words(record + 1)?;
-        if !radius.is_finite() || radius <= 0.0 {
-            return Err(SpiceError::Malformed("invalid SPK record radius"));
-        }
-        let tau = (et - mid) / radius;
-        if !(-1.0 - 1e-9..=1.0 + 1e-9).contains(&tau) {
-            return Err(SpiceError::OutOfRange);
-        }
-        let offset = record + 2;
-        let px = chebyshev(&words, offset, per_coordinate, tau)?;
-        let py = chebyshev(&words, offset + per_coordinate, per_coordinate, tau)?;
-        let pz = chebyshev(&words, offset + 2 * per_coordinate, per_coordinate, tau)?;
-        let (vx, vy, vz) = if segment.data_type == 3 {
-            let velocity_offset = offset + 3 * per_coordinate;
-            (
-                chebyshev(&words, velocity_offset, per_coordinate, tau)?,
-                chebyshev(&words, velocity_offset + per_coordinate, per_coordinate, tau)?,
-                chebyshev(&words, velocity_offset + 2 * per_coordinate, per_coordinate, tau)?,
-            )
-        } else {
-            (
-                chebyshev_derivative(&words, offset, per_coordinate, tau)? / radius,
-                chebyshev_derivative(&words, offset + per_coordinate, per_coordinate, tau)? / radius,
-                chebyshev_derivative(&words, offset + 2 * per_coordinate, per_coordinate, tau)? / radius,
-            )
+        let offset = index * size;
+        let record = (offset..offset + size).map(word).collect::<Result<Vec<_>, _>>()?;
+        let result = match selection {
+            Some(selected) => selected.evaluate(data_type, &record),
+            None => geometry::chebyshev_record(data_type, &record, et),
         };
-        Ok(SpkState { position_km: Vec3::new(px, py, pz), velocity_km_s: Vec3::new(vx, vy, vz), frame: segment.frame })
-    }
+        // Classify rejected coverage only after the provider has resolved rounded SPK edges.
+        result.map_err(|_| match record.as_slice() {
+            [mid, radius, ..] if mid.is_finite() && radius.is_finite() && *radius > 0.0 && !(mid - radius..=mid + radius).contains(&et) => {
+                SpiceError::OutOfRange
+            }
+            _ => SpiceError::Malformed("invalid Chebyshev record"),
+        })
+    })();
+    stkcraft_trace::function_result("ephem::spice::evaluate_record", || {
+        stkcraft_trace::json!({
+            "input":{"source":kind,"object":object,"frame":frame,"data_type":data_type,"et_tdb_s":et,"words":total},
+            "output":result.as_ref().ok().map(|v|stkcraft_trace::json!({"values":v.values,"rates":v.rates,"unit":unit,"per":"ET s"})),
+            "error_class":result.as_ref().err().map(|e|if matches!(e,SpiceError::OutOfRange) {"out_of_range"} else {"malformed"})
+        })
+    });
+    result
 }
 
 /// Largest type 9 interpolation window (degree + 1) and type 13 window this reader accepts. These
@@ -921,16 +630,66 @@ const MAX_TYPE13_WINDOW: usize = stkcraft_mathlib::formulas::num::MAX_INTERPOLAT
 /// Reading: N states of six words (km, km/s), then N epochs (TDB seconds past J2000), then
 /// floor((N - 1) / 100) directory epochs, then the degree (type 9) or the window size minus one
 /// (type 13), then N. Both control words give a window of `control + 1` states, centred on `et` by
-/// `mathlib::num::centred_window`. Type 9 interpolates all six components with Lagrange polynomials;
+/// GeoCalc's SPK bracket policy. Type 9 interpolates all six components with Lagrange polynomials;
 /// type 13 fits each position component and its velocity with a Hermite polynomial and takes the
 /// velocity as its derivative. Traced as `ephem::spice::evaluate_states` (type, target, center, ET,
 /// N, window size and start, or an error class).
 fn evaluate_states(segment: &SpkSegment, et: f64, count: usize, words: impl Fn(usize) -> Result<f64, SpiceError>) -> Result<SpkState, SpiceError> {
-    let result = evaluate_states_untraced(segment, et, count, &words);
+    let result = (|| {
+        let n_word = words(count.checked_sub(1).ok_or(SpiceError::Malformed("SPK state segment is too short"))?)?;
+        let control = words(count.checked_sub(2).ok_or(SpiceError::Malformed("SPK state segment is too short"))?)?;
+        if !n_word.is_finite() || n_word < 1.0 || n_word.fract() != 0.0 || n_word > MAX_TABLE_ENTRIES as f64 {
+            return Err(SpiceError::Malformed("invalid SPK state count"));
+        }
+        let n = n_word as usize;
+        // A single Hermite sample already carries a first derivative.
+        let min_control = if segment.data_type == 13 { 0.0 } else { 1.0 };
+        if !control.is_finite() || control < min_control || control.fract() != 0.0 || control > MAX_TYPE9_POINTS as f64 {
+            return Err(SpiceError::Malformed("invalid SPK degree or window size"));
+        }
+        let window = control as usize + 1;
+        let limit = if segment.data_type == 13 { MAX_TYPE13_WINDOW } else { MAX_TYPE9_POINTS };
+        if window > limit {
+            return Err(SpiceError::Malformed("SPK interpolation window exceeds this reader's limit"));
+        }
+        if window > n {
+            return Err(SpiceError::Malformed("SPK segment has fewer states than its interpolation window"));
+        }
+        let directory = (n - 1) / 100;
+        let expected = n.checked_mul(7).and_then(|words| words.checked_add(directory + 2));
+        if expected != Some(count) {
+            return Err(SpiceError::Malformed("SPK state segment size does not match N"));
+        }
+        let epoch_base = 6 * n;
+        let mut epochs = Vec::with_capacity(n);
+        for index in 0..n {
+            let epoch = words(epoch_base + index)?;
+            if !epoch.is_finite() || epochs.last().is_some_and(|previous| epoch <= *previous) {
+                return Err(SpiceError::Malformed("SPK epochs are not finite and strictly increasing"));
+            }
+            epochs.push(epoch);
+        }
+        let (Some(first), Some(last)) = (epochs.first(), epochs.last()) else {
+            return Err(SpiceError::Malformed("empty state table"));
+        };
+        if !et.is_finite() || et < *first || et > *last {
+            return Err(SpiceError::OutOfRange);
+        }
+        let start = geometry::window_start(&epochs, window, et).map_err(|_| SpiceError::Malformed("SPK interpolation window"))?;
+        let times = epochs.get(start..start + window).ok_or(SpiceError::Malformed("SPK interpolation window"))?;
+        let offset = 6 * start;
+        let rows = (offset..offset + 6 * window).map(words).collect::<Result<Vec<_>, _>>()?;
+        let result = geometry::sampled_window_in_segment(segment.data_type, times, &rows, et, segment.start_et..=segment.stop_et)
+            .map_err(|_| SpiceError::Malformed("SPK interpolation failed"))?;
+        let [x, y, z] = result.values;
+        let [vx, vy, vz] = result.rates;
+        let state = SpkState { position_km: Vec3::new(x, y, z), velocity_km_s: Vec3::new(vx, vy, vz), frame: segment.frame };
+        Ok((state, n, window, start))
+    })();
     stkcraft_trace::function_result("ephem::spice::evaluate_states", || {
         stkcraft_trace::json!({
-            "input": {"data_type": segment.data_type, "target": segment.target, "center": segment.center, "et_tdb": et, "words": count},
-            "output": result.as_ref().ok().map(|(_, n, window, start)| stkcraft_trace::json!({"states": n, "window": window, "start": start})),
+            "input": {"data_type": segment.data_type, "target": segment.target, "center": segment.center, "et_tdb": et, "words": count, "frame":segment.frame, "source":"SPK"},
+            "output": result.as_ref().ok().map(|(_, n, window, start)| stkcraft_trace::json!({"states": n, "window": window, "start": start, "units":["km","km/ET s"]})),
             "error_class": result.as_ref().err().map(|error| match error {
                 SpiceError::OutOfRange => "out_of_range",
                 SpiceError::Malformed(_) => "malformed",
@@ -941,272 +700,8 @@ fn evaluate_states(segment: &SpkSegment, et: f64, count: usize, words: impl Fn(u
     result.map(|(state, _, _, _)| state)
 }
 
-fn evaluate_states_untraced(
-    segment: &SpkSegment,
-    et: f64,
-    count: usize,
-    words: &impl Fn(usize) -> Result<f64, SpiceError>,
-) -> Result<(SpkState, usize, usize, usize), SpiceError> {
-    use stkcraft_mathlib::formulas::num::{centred_window, hermite_with_derivative, lagrange};
-    let n_word = words(count.checked_sub(1).ok_or(SpiceError::Malformed("SPK state segment is too short"))?)?;
-    let control = words(count.checked_sub(2).ok_or(SpiceError::Malformed("SPK state segment is too short"))?)?;
-    if !n_word.is_finite() || n_word < 1.0 || n_word.fract() != 0.0 || n_word > MAX_TABLE_ENTRIES as f64 {
-        return Err(SpiceError::Malformed("invalid SPK state count"));
-    }
-    let n = n_word as usize;
-    if !control.is_finite() || control < 1.0 || control.fract() != 0.0 || control > MAX_TYPE9_POINTS as f64 {
-        return Err(SpiceError::Malformed("invalid SPK degree or window size"));
-    }
-    let window = control as usize + 1;
-    let limit = if segment.data_type == 13 { MAX_TYPE13_WINDOW } else { MAX_TYPE9_POINTS };
-    if window > limit {
-        return Err(SpiceError::Malformed("SPK interpolation window exceeds this reader's limit"));
-    }
-    if window > n {
-        return Err(SpiceError::Malformed("SPK segment has fewer states than its interpolation window"));
-    }
-    let directory = (n - 1) / 100;
-    let expected = n.checked_mul(7).and_then(|words| words.checked_add(directory + 2));
-    if expected != Some(count) {
-        return Err(SpiceError::Malformed("SPK state segment size does not match N"));
-    }
-    let epoch_base = 6 * n;
-    let mut epochs = Vec::with_capacity(n);
-    for index in 0..n {
-        let epoch = words(epoch_base + index)?;
-        if !epoch.is_finite() || epochs.last().is_some_and(|previous| epoch <= *previous) {
-            return Err(SpiceError::Malformed("SPK epochs are not finite and strictly increasing"));
-        }
-        epochs.push(epoch);
-    }
-    let (Some(first), Some(last)) = (epochs.first(), epochs.last()) else {
-        return Err(SpiceError::Malformed("empty state table"));
-    };
-    if !et.is_finite() || et < *first || et > *last {
-        return Err(SpiceError::OutOfRange);
-    }
-    let start = centred_window(&epochs, window, et).ok_or(SpiceError::Malformed("SPK interpolation window"))?;
-    let times = epochs.get(start..start + window).ok_or(SpiceError::Malformed("SPK interpolation window"))?;
-    let mut components = [[0.0_f64; MAX_TYPE9_POINTS]; 6];
-    for offset in 0..window {
-        for (component, column) in components.iter_mut().enumerate() {
-            let value = words(6 * (start + offset) + component)?;
-            if let Some(slot) = column.get_mut(offset) {
-                *slot = value;
-            }
-        }
-    }
-    let column = |component: usize| components.get(component).and_then(|values| values.get(..window)).unwrap_or(&[]);
-    let failed = || SpiceError::Malformed("SPK interpolation failed");
-    let mut out = [0.0_f64; 6];
-    if segment.data_type == 13 {
-        for axis in 0..3 {
-            let (position, velocity) = hermite_with_derivative(times, column(axis), column(axis + 3), et).ok_or_else(failed)?;
-            out[axis] = position;
-            out[axis + 3] = velocity;
-        }
-    } else {
-        for (component, slot) in out.iter_mut().enumerate() {
-            *slot = lagrange(times, column(component), et).ok_or_else(failed)?;
-        }
-    }
-    let state = SpkState { position_km: Vec3::new(out[0], out[1], out[2]), velocity_km_s: Vec3::new(out[3], out[4], out[5]), frame: segment.frame };
-    Ok((state, n, window, start))
-}
-
-fn chebyshev(words: &impl Fn(usize) -> Result<f64, SpiceError>, offset: usize, count: usize, tau: f64) -> Result<f64, SpiceError> {
-    if count == 0 {
-        return Err(SpiceError::Malformed("empty Chebyshev coefficients"));
-    }
-    let mut t0 = 1.0;
-    let mut t1 = tau;
-    let mut sum = words(offset)?;
-    if count > 1 {
-        sum += words(offset + 1)? * t1;
-    }
-    for index in 2..count {
-        let t2 = 2.0 * tau * t1 - t0;
-        sum += words(offset + index)? * t2;
-        t0 = t1;
-        t1 = t2;
-    }
-    Ok(sum)
-}
-
-// ---------- binary PCK ----------
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PckSegment {
-    pub start_et: f64,
-    pub stop_et: f64,
-    pub body: i32,
-    pub frame: i32,
-    pub data_type: i32,
-    pub begin_word: i32,
-    pub end_word: i32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PckState {
-    /// Body-fixed to inertial rotation as (w, x, y, z).
-    pub quaternion: [f64; 4],
-    pub euler_angles_rad: [f64; 3],
-    pub euler_rates_rad_s: [f64; 3],
-    pub frame: i32,
-}
-
-#[derive(Clone, Debug)]
-pub struct BinaryPck {
-    bytes: Vec<u8>,
-    segments: Vec<PckSegment>,
-}
-
-impl BinaryPck {
-    pub fn parse(bytes: Vec<u8>) -> Result<Self, SpiceError> {
-        let (nd, ni, raw) = parse_daf(&bytes, b"DAF/PCK ")?;
-        if nd != 2 || ni != 5 {
-            return Err(SpiceError::Unsupported("binary PCK summaries must have ND=2, NI=5"));
-        }
-        let mut segments = Vec::with_capacity(raw.len());
-        for summary in raw {
-            let body = *summary.ints.first().ok_or(SpiceError::Malformed("PCK summary body"))?;
-            let frame = *summary.ints.get(1).ok_or(SpiceError::Malformed("PCK summary frame"))?;
-            let data_type = *summary.ints.get(2).ok_or(SpiceError::Malformed("PCK summary type"))?;
-            validate_words(&bytes, summary.begin_word, summary.end_word)?;
-            segments.push(PckSegment {
-                start_et: summary.start_et,
-                stop_et: summary.stop_et,
-                body,
-                frame,
-                data_type,
-                begin_word: summary.begin_word,
-                end_word: summary.end_word,
-            });
-        }
-        Ok(Self { bytes, segments })
-    }
-
-    pub fn from_path(path: &Path) -> Result<Self, SpiceError> {
-        Self::parse(std::fs::read(path).map_err(|error| SpiceError::Io(error.to_string()))?)
-    }
-
-    pub fn segments(&self) -> &[PckSegment] {
-        &self.segments
-    }
-
-    pub fn orientation_at(&self, body: i32, frame: i32, et: f64) -> Result<PckState, SpiceError> {
-        if !et.is_finite() {
-            return Err(SpiceError::Malformed("non-finite query time"));
-        }
-        let mut found = false;
-        for segment in &self.segments {
-            if segment.body != body || segment.frame != frame {
-                continue;
-            }
-            found = true;
-            if et >= segment.start_et && et <= segment.stop_et {
-                return self.evaluate(segment, et);
-            }
-        }
-        if found { Err(SpiceError::OutOfRange) } else { Err(SpiceError::NoSegment { target: body, center: frame }) }
-    }
-
-    fn evaluate(&self, segment: &PckSegment, et: f64) -> Result<PckState, SpiceError> {
-        if segment.data_type != 2 && segment.data_type != 3 {
-            return Err(SpiceError::Unsupported("only binary PCK types 2 and 3 are implemented"));
-        }
-        let total = (segment.end_word - segment.begin_word + 1) as usize;
-        if total < 8 {
-            return Err(SpiceError::Malformed("binary PCK segment is too short"));
-        }
-        let word = |index: usize| word_f64(&self.bytes, segment.begin_word + index as i32);
-        let init = word(total - 4)?;
-        let intlen = word(total - 3)?;
-        let rsize = word(total - 2)?;
-        let n = word(total - 1)?;
-        if !rsize.is_finite()
-            || rsize.fract() != 0.0
-            || rsize < if segment.data_type == 2 { 5.0 } else { 8.0 }
-            || !n.is_finite()
-            || n.fract() != 0.0
-            || n <= 0.0
-            || n > MAX_TABLE_ENTRIES as f64
-            || !intlen.is_finite()
-            || intlen <= 0.0
-        {
-            return Err(SpiceError::Malformed("invalid binary PCK directory"));
-        }
-        let rsize = rsize as usize;
-        let n = n as usize;
-        let groups = if segment.data_type == 2 { 3 } else { 6 };
-        if rsize.checked_mul(n).is_none_or(|records| records + 4 > total) || (rsize - 2) % groups != 0 {
-            return Err(SpiceError::Malformed("binary PCK record layout is invalid"));
-        }
-        let index = ((et - init) / intlen).floor();
-        if !index.is_finite() || index < 0.0 || index >= n as f64 {
-            return Err(SpiceError::OutOfRange);
-        }
-        let index = index as usize;
-        let record = index * rsize;
-        let mid = word(record)?;
-        let radius = word(record + 1)?;
-        if !radius.is_finite() || radius <= 0.0 {
-            return Err(SpiceError::Malformed("invalid binary PCK record radius"));
-        }
-        let tau = (et - mid) / radius;
-        if !(-1.0 - 1e-9..=1.0 + 1e-9).contains(&tau) {
-            return Err(SpiceError::OutOfRange);
-        }
-        let per_coordinate = (rsize - 2) / groups;
-        let ra = chebyshev(&word, record + 2, per_coordinate, tau)?;
-        let dec = chebyshev(&word, record + 2 + per_coordinate, per_coordinate, tau)?;
-        let w = chebyshev(&word, record + 2 + 2 * per_coordinate, per_coordinate, tau)?;
-        let (dra, ddec, dw) = if segment.data_type == 2 {
-            (
-                chebyshev_derivative(&word, record + 2, per_coordinate, tau)? / radius,
-                chebyshev_derivative(&word, record + 2 + per_coordinate, per_coordinate, tau)? / radius,
-                chebyshev_derivative(&word, record + 2 + 2 * per_coordinate, per_coordinate, tau)? / radius,
-            )
-        } else {
-            (
-                chebyshev(&word, record + 2 + 3 * per_coordinate, per_coordinate, tau)?,
-                chebyshev(&word, record + 2 + 4 * per_coordinate, per_coordinate, tau)?,
-                chebyshev(&word, record + 2 + 5 * per_coordinate, per_coordinate, tau)?,
-            )
-        };
-        let angles = [ra.to_radians(), dec.to_radians(), w.to_radians()];
-        Ok(PckState {
-            quaternion: euler_to_quaternion(angles[0], angles[1], angles[2]),
-            euler_angles_rad: angles,
-            euler_rates_rad_s: [dra.to_radians(), ddec.to_radians(), dw.to_radians()],
-            frame: segment.frame,
-        })
-    }
-}
-
-fn chebyshev_derivative(words: &impl Fn(usize) -> Result<f64, SpiceError>, offset: usize, count: usize, tau: f64) -> Result<f64, SpiceError> {
-    if count == 0 {
-        return Err(SpiceError::Malformed("empty Chebyshev coefficients"));
-    }
-    if count == 1 {
-        return Ok(0.0);
-    }
-    let mut t0 = 1.0;
-    let mut t1 = tau;
-    let mut d0 = 0.0;
-    let mut d1 = 1.0;
-    let mut sum = words(offset + 1)?;
-    for index in 2..count {
-        let t2 = 2.0 * tau * t1 - t0;
-        let d2 = 2.0 * t1 + 2.0 * tau * d1 - d0;
-        sum += words(offset + index)? * d2;
-        t0 = t1;
-        t1 = t2;
-        d0 = d1;
-        d1 = d2;
-    }
-    Ok(sum)
-}
+mod binary_pck;
+pub use binary_pck::{BinaryPck, PckSegment, PckState};
 
 fn quat_multiply(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     [
@@ -1238,130 +733,13 @@ fn normalize_quaternion(mut quaternion: [f64; 4]) -> Result<[f64; 4], SpiceError
     Ok(quaternion)
 }
 
-fn euler_to_quaternion(ra: f64, dec: f64, w: f64) -> [f64; 4] {
-    let qz_ra = quat_axis(Vec3::new(0.0, 0.0, 1.0), ra + std::f64::consts::FRAC_PI_2);
-    let qx_dec = quat_axis(Vec3::new(1.0, 0.0, 0.0), std::f64::consts::FRAC_PI_2 - dec);
-    let qz_w = quat_axis(Vec3::new(0.0, 0.0, 1.0), w);
-    normalize_quaternion(quat_multiply(quat_multiply(qz_ra, qx_dec), qz_w)).unwrap_or([1.0, 0.0, 0.0, 0.0])
-}
-
 // ---------- spacecraft clock (SCLK) ----------
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct SclkPartition {
-    pub code: String,
-    pub ticks_per_second: f64,
-    pub offset_s: f64,
-    pub start_tick: f64,
-    pub stop_tick: f64,
-}
+mod clock;
+pub use clock::{CkBinding, CkDescriptorTime, ClockSource, ClockText, Type1Clock};
 
-#[derive(Clone, Debug, Default)]
-pub struct Sclk {
-    pub kernel_id: String,
-    pub data_type: Option<i32>,
-    partitions: Vec<SclkPartition>,
-}
-
-impl Sclk {
-    pub fn parse(text: &str) -> Result<Self, SpiceError> {
-        let (arrays, strings) = parse_assignments(text)?;
-        let kernel_id = strings.get("SCLK_KERNEL_ID").map(|value| unquote(value)).unwrap_or_default();
-        let data_type = arrays
-            .get("SCLK_DATA_TYPE")
-            .and_then(|values| values.first())
-            .and_then(|value| if value.fract() == 0.0 && value.is_finite() { Some(*value as i32) } else { None });
-        let mut prefixes = std::collections::BTreeSet::new();
-        for key in arrays.keys().chain(strings.keys()) {
-            let Some(rest) = key.strip_prefix("SCLK") else {
-                continue;
-            };
-            if let Some(position) = rest.find('_') {
-                prefixes.insert(format!("SCLK{}", &rest[..position]));
-            }
-        }
-        let mut partitions = Vec::new();
-        for prefix in prefixes {
-            let code = strings.get(&format!("{prefix}_CODE")).map(|value| unquote(value)).unwrap_or_else(|| prefix.clone());
-            let ticks_per_second = arrays.get(&format!("{prefix}_TICKS_PER_SECOND")).and_then(|values| values.first()).copied();
-            let Some(ticks_per_second) = ticks_per_second else {
-                continue;
-            };
-            if !ticks_per_second.is_finite() || ticks_per_second <= 0.0 {
-                return Err(SpiceError::Malformed("SCLK ticks per second must be positive"));
-            }
-            let offsets = arrays.get(&format!("{prefix}_OFFSETS")).cloned().unwrap_or_else(|| vec![0.0]);
-            let starts = arrays.get(&format!("{prefix}_PARTITION_START")).cloned().unwrap_or_default();
-            let stops = arrays.get(&format!("{prefix}_PARTITION_END")).cloned().unwrap_or_default();
-            let count = offsets.len().max(starts.len()).max(stops.len()).max(1);
-            for index in 0..count {
-                let offset_s = offsets.get(index).copied().unwrap_or(0.0);
-                let start_tick = starts.get(index).copied().unwrap_or(f64::NEG_INFINITY);
-                let stop_tick = stops.get(index).copied().unwrap_or(f64::INFINITY);
-                if !offset_s.is_finite() || stop_tick < start_tick {
-                    return Err(SpiceError::Malformed("invalid SCLK partition"));
-                }
-                partitions.push(SclkPartition { code: code.clone(), ticks_per_second, offset_s, start_tick, stop_tick });
-            }
-        }
-        if partitions.is_empty() {
-            return Err(SpiceError::Malformed("no SCLK partitions"));
-        }
-        Ok(Self { kernel_id, data_type, partitions })
-    }
-
-    pub fn from_path(path: &Path) -> Result<Self, SpiceError> {
-        Self::parse(&std::fs::read_to_string(path).map_err(|error| SpiceError::Io(error.to_string()))?)
-    }
-
-    pub fn partitions(&self) -> &[SclkPartition] {
-        &self.partitions
-    }
-
-    pub fn tick_to_et(&self, ticks: f64) -> Result<f64, SpiceError> {
-        self.tick_to_et_for(ticks, None)
-    }
-
-    pub fn tick_to_et_for(&self, ticks: f64, code: Option<&str>) -> Result<f64, SpiceError> {
-        if !ticks.is_finite() {
-            return Err(SpiceError::Malformed("non-finite SCLK tick"));
-        }
-        for partition in &self.partitions {
-            if code.is_some_and(|wanted| wanted != partition.code) {
-                continue;
-            }
-            if ticks >= partition.start_tick && ticks <= partition.stop_tick {
-                return Ok(ticks / partition.ticks_per_second + partition.offset_s);
-            }
-        }
-        Err(SpiceError::OutOfRange)
-    }
-
-    pub fn et_to_tick(&self, et: f64) -> Result<f64, SpiceError> {
-        self.et_to_tick_for(et, None)
-    }
-
-    pub fn et_to_tick_for(&self, et: f64, code: Option<&str>) -> Result<f64, SpiceError> {
-        if !et.is_finite() {
-            return Err(SpiceError::Malformed("non-finite ET"));
-        }
-        for partition in &self.partitions {
-            if code.is_some_and(|wanted| wanted != partition.code) {
-                continue;
-            }
-            let start_et = partition.start_tick / partition.ticks_per_second + partition.offset_s;
-            let stop_et = partition.stop_tick / partition.ticks_per_second + partition.offset_s;
-            if et >= start_et && et <= stop_et {
-                return Ok((et - partition.offset_s) * partition.ticks_per_second);
-            }
-        }
-        Err(SpiceError::OutOfRange)
-    }
-}
-
-fn unquote(value: &str) -> String {
-    value.trim().trim_matches('\'').trim().to_string()
-}
+mod legacy_clock;
+pub use legacy_clock::{Sclk, SclkPartition};
 
 // ---------- binary CK ----------
 
@@ -1386,37 +764,47 @@ pub struct CkState {
 
 #[derive(Clone, Debug)]
 pub struct Ck {
-    bytes: Vec<u8>,
+    storage: DafStorage,
     segments: Vec<CkSegment>,
 }
 
 impl Ck {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, SpiceError> {
-        let (nd, ni, raw) = parse_daf(&bytes, b"DAF/CK  ")?;
-        if nd != 2 || ni != 5 {
-            return Err(SpiceError::Unsupported("CK summaries must have ND=2, NI=5"));
-        }
-        let mut segments = Vec::with_capacity(raw.len());
-        for summary in raw {
-            let instrument = *summary.ints.first().ok_or(SpiceError::Malformed("CK summary instrument"))?;
-            let frame = *summary.ints.get(1).ok_or(SpiceError::Malformed("CK summary frame"))?;
-            let data_type = *summary.ints.get(2).ok_or(SpiceError::Malformed("CK summary type"))?;
-            validate_words(&bytes, summary.begin_word, summary.end_word)?;
-            segments.push(CkSegment {
-                start_et: summary.start_et,
-                stop_et: summary.stop_et,
-                instrument,
-                frame,
-                data_type,
-                begin_word: summary.begin_word,
-                end_word: summary.end_word,
-            });
-        }
-        Ok(Self { bytes, segments })
+        let storage = DafStorage::Owned(bytes);
+        let result = (|| {
+            let raw = daf_summaries(&storage, b"DAF/CK  ", 5)?;
+            let mut segments = Vec::with_capacity(raw.len());
+            for summary in raw {
+                let instrument = *summary.ints.first().ok_or(SpiceError::Malformed("CK summary instrument"))?;
+                let frame = *summary.ints.get(1).ok_or(SpiceError::Malformed("CK summary frame"))?;
+                let data_type = *summary.ints.get(2).ok_or(SpiceError::Malformed("CK summary type"))?;
+                segments.push(CkSegment {
+                    start_et: summary.start,
+                    stop_et: summary.stop,
+                    instrument,
+                    frame,
+                    data_type,
+                    begin_word: summary.begin_word,
+                    end_word: summary.end_word,
+                });
+            }
+            Ok(segments)
+        })();
+        stkcraft_trace::function_result("ephem::Ck::parse", || {
+            stkcraft_trace::json!({"input":{"bytes":storage.len(),"family":"Ck","units":"ET s"},
+                "output":{"segments":result.as_ref().ok().map(Vec::len)},"error":result.is_err()})
+        });
+        result.map(|segments| Self { storage, segments })
     }
 
     pub fn from_path(path: &Path) -> Result<Self, SpiceError> {
-        Self::parse(std::fs::read(path).map_err(|error| SpiceError::Io(error.to_string()))?)
+        let result = daf::read_snapshot(path).and_then(Self::parse);
+        stkcraft_trace::function_result("ephem::Ck::from_path", || {
+            stkcraft_trace::json!({
+                "input":{"source":"local legacy CK"},"output":{"loaded":result.is_ok()},"error":result.is_err()
+            })
+        });
+        result
     }
 
     pub fn segments(&self) -> &[CkSegment] {
@@ -1461,8 +849,9 @@ impl Ck {
 
     fn evaluate(&self, segment: &CkSegment, et: f64, sclk: Option<&Sclk>, code: Option<&str>) -> Result<CkState, SpiceError> {
         let total = (segment.end_word - segment.begin_word + 1) as usize;
-        let word = |index: usize| word_f64(&self.bytes, segment.begin_word + index as i32);
-        match segment.data_type {
+        let reader = CachedDafReader::new(&self.storage);
+        let word = |index: usize| reader.read_word(segment.begin_word + index as i32);
+        let result = (|| match segment.data_type {
             2 => {
                 if total >= 10 && total % 10 == 0 {
                     let n = total / 10;
@@ -1517,8 +906,8 @@ impl Ck {
                     return Err(SpiceError::Unsupported("CK type 3 must contain 5-double pointing records"));
                 }
                 let n = total / 5;
-                if n == 0 {
-                    return Err(SpiceError::Malformed("empty CK type 3 segment"));
+                if n == 0 || n > MAX_TABLE_ENTRIES {
+                    return Err(SpiceError::Malformed("invalid CK type 3 record count"));
                 }
                 let mut records = Vec::with_capacity(n);
                 for index in 0..n {
@@ -1553,7 +942,12 @@ impl Ck {
                 Ok(CkState { quaternion, angular_velocity_rad_s: [0.0; 3], frame: segment.frame })
             }
             _ => Err(SpiceError::Unsupported("only CK types 2 and 3 are implemented")),
-        }
+        })();
+        stkcraft_trace::function_result("ephem::Ck::evaluate", || {
+            stkcraft_trace::json!({"input":{"source":"legacy CK","instrument":segment.instrument,"frame":segment.frame,"et_s":et,"clock":sclk.is_some(),"type":segment.data_type},
+                "output":{"state":result.is_ok(),"angular_velocity_unit":"rad/s"},"error":result.is_err()})
+        });
+        result
     }
 }
 
@@ -1601,17 +995,30 @@ pub struct Lsk {
     leap_seconds: Vec<LskLeap>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LskLeap {
-    pub effective_utc_unix: i64,
-    pub tai_minus_utc: i32,
-}
+pub use stkcraft_time::LskLeap;
 
 impl Lsk {
     pub fn parse(text: &str) -> Result<Self, SpiceError> {
-        let (values, strings) = parse_assignments(text)?;
-        let leap_seconds = strings.get("DELTET/DELTA_AT").map(|value| parse_lsk_leaps(value)).transpose()?.unwrap_or_default();
-        Ok(Self { values, leap_seconds })
+        let result = (|| {
+            let (values, strings) = parse_assignments(text)?;
+            if values.contains_key("DELTET/DELTA_AT") {
+                // A numeric-only table is corrupt. Only a genuinely absent table
+                // may be inspected as an incomplete kernel.
+                return Err(SpiceError::Malformed("LSK leap dates missing"));
+            }
+            let leap_seconds = strings
+                .get("DELTET/DELTA_AT")
+                .map(|value| LskLeap::from_delta_at(value))
+                .transpose()
+                .map_err(SpiceError::Malformed)?
+                .unwrap_or_default();
+            Ok(Self { values, leap_seconds })
+        })();
+        stkcraft_trace::function_result("ephem::Lsk::parse", || {
+            stkcraft_trace::json!({"input":{"bytes":text.len(),"source":"LSK","scale":"UTC"},
+                "output":{"entries":result.as_ref().ok().map(|lsk| lsk.leap_seconds.len())},"error":result.is_err()})
+        });
+        result
     }
 
     pub fn value(&self, name: &str) -> Option<f64> {
@@ -1628,83 +1035,67 @@ impl Lsk {
 
     /// Establish that UTC conversion and the selected kernel use the same leap data.
     pub fn matches_utc_policy(&self) -> bool {
-        self.leap_seconds.len() == stkcraft_time::leap_transitions().len()
+        let policy = stkcraft_time::leap_transitions();
+        // Two missing tables cannot establish agreement.
+        let matches = !policy.is_empty()
+            && self.leap_seconds.len() == policy.len()
             && self
                 .leap_seconds
                 .iter()
-                .zip(stkcraft_time::leap_transitions())
-                .all(|(entry, (unix, offset))| entry.effective_utc_unix == *unix && entry.tai_minus_utc == *offset)
+                .zip(policy)
+                .all(|(entry, (unix, offset))| entry.effective_utc_unix == *unix && entry.tai_minus_utc == *offset);
+        stkcraft_trace::function_result("ephem::Lsk::matches_utc_policy", || {
+            stkcraft_trace::json!({
+                "input":{"lsk_entries":self.leap_seconds.len(),"policy":stkcraft_time::POLICY_ID,"utc_transitions":policy.len()},
+                "output":{"matches":matches},"error":policy.is_empty()
+            })
+        });
+        matches
     }
 
     pub fn time_model(&self) -> Result<stkcraft_time::SpiceTimeModel, SpiceError> {
-        let scalar = |name: &str| {
-            self.values
-                .get(name)
-                .filter(|values| values.len() == 1)
-                .and_then(|values| values.first())
-                .copied()
-                .ok_or(SpiceError::Malformed("LSK time parameter missing or malformed"))
-        };
-        let mean =
-            self.values.get("DELTET/M").filter(|values| values.len() == 2).ok_or(SpiceError::Malformed("LSK mean anomaly missing or malformed"))?;
-        stkcraft_time::SpiceTimeModel::new(
-            scalar("DELTET/DELTA_T_A")?,
-            scalar("DELTET/K")?,
-            scalar("DELTET/EB")?,
-            *mean.first().ok_or(SpiceError::Malformed("LSK mean anomaly missing"))?,
-            *mean.get(1).ok_or(SpiceError::Malformed("LSK mean rate missing"))?,
-        )
-        .map_err(|_| SpiceError::Malformed("invalid LSK time model"))
+        let result = self.validated_parameters().map(|(model, _)| model);
+        stkcraft_trace::function_result(
+            "ephem::Lsk::time_model",
+            || stkcraft_trace::json!({"input":{"source":"LSK"},"output":{"model":"implicit ET","valid":result.is_ok()},"error":result.is_err()}),
+        );
+        result
     }
-}
 
-fn parse_lsk_leaps(value: &str) -> Result<Vec<LskLeap>, SpiceError> {
-    const MAX_LEAPS: usize = 128;
-    let content = value.trim().trim_start_matches('(').trim_end_matches(')');
-    let tokens: Vec<_> =
-        content.split(|ch: char| ch.is_ascii_whitespace() || ch == ',').filter(|token| !token.is_empty()).take(MAX_LEAPS * 2 + 1).collect();
-    if tokens.is_empty() || tokens.len() > MAX_LEAPS * 2 || tokens.len() % 2 != 0 {
-        return Err(SpiceError::Malformed("invalid LSK leap-second table"));
+    // Both conversion conventions must see the same final assignments. No
+    // re-parsing of raw LSK literals through a second kernel-pool dialect.
+    fn validated_parameters(&self) -> Result<(stkcraft_time::SpiceTimeModel, [f64; 5]), SpiceError> {
+        let result = (|| {
+            let scalar = |name: &str| {
+                self.values
+                    .get(name)
+                    .filter(|values| values.len() == 1)
+                    .and_then(|values| values.first())
+                    .copied()
+                    .ok_or(SpiceError::Malformed("LSK time parameter missing or malformed"))
+            };
+            let mean = self
+                .values
+                .get("DELTET/M")
+                .filter(|values| values.len() == 2)
+                .ok_or(SpiceError::Malformed("LSK mean anomaly missing or malformed"))?;
+            let parameters = [
+                scalar("DELTET/DELTA_T_A")?,
+                scalar("DELTET/K")?,
+                scalar("DELTET/EB")?,
+                *mean.first().ok_or(SpiceError::Malformed("LSK mean anomaly missing"))?,
+                *mean.get(1).ok_or(SpiceError::Malformed("LSK mean rate missing"))?,
+            ];
+            let [delta_t_a, k, eb, m0, m1] = parameters;
+            let model = stkcraft_time::SpiceTimeModel::new(delta_t_a, k, eb, m0, m1).map_err(|_| SpiceError::Malformed("invalid LSK time model"))?;
+            Ok((model, parameters))
+        })();
+        stkcraft_trace::function_result("ephem::Lsk::validated_parameters", || {
+            stkcraft_trace::json!({"input":{"source":"LSK","variables":self.values.len()},
+                "output":{"valid":result.is_ok(),"units":["s","s","1","rad","rad/s"]},"error":result.is_err()})
+        });
+        result
     }
-    let mut leaps: Vec<LskLeap> = Vec::with_capacity(tokens.len() / 2);
-    for pair in tokens.chunks_exact(2) {
-        let offset = pair
-            .first()
-            .and_then(|value| value.replace(['D', 'd'], "E").parse::<f64>().ok())
-            .filter(|value| value.is_finite() && value.fract() == 0.0 && (0.0..=100.0).contains(value))
-            .ok_or(SpiceError::Malformed("invalid LSK leap offset"))? as i32;
-        let date = pair.get(1).and_then(|value| value.strip_prefix('@')).ok_or(SpiceError::Malformed("invalid LSK leap date"))?;
-        let mut parts = date.split('-');
-        let year = parts.next().and_then(|value| value.parse::<i32>().ok()).ok_or(SpiceError::Malformed("invalid LSK leap year"))?;
-        let month = match parts.next().map(str::to_ascii_uppercase).as_deref() {
-            Some("JAN") => 1,
-            Some("FEB") => 2,
-            Some("MAR") => 3,
-            Some("APR") => 4,
-            Some("MAY") => 5,
-            Some("JUN") => 6,
-            Some("JUL") => 7,
-            Some("AUG") => 8,
-            Some("SEP") => 9,
-            Some("OCT") => 10,
-            Some("NOV") => 11,
-            Some("DEC") => 12,
-            _ => return Err(SpiceError::Malformed("invalid LSK leap month")),
-        };
-        let day = parts
-            .next()
-            .and_then(|value| value.parse::<u32>().ok())
-            .filter(|_| parts.next().is_none())
-            .ok_or(SpiceError::Malformed("invalid LSK leap day"))?;
-        let effective = stkcraft_time::utc_date(year, month, day).map_err(|_| SpiceError::Malformed("invalid LSK leap date"))?.timestamp();
-        if let Some(previous) = leaps.last() {
-            if effective <= previous.effective_utc_unix || (offset - previous.tai_minus_utc).abs() != 1 {
-                return Err(SpiceError::Malformed("unordered or invalid LSK leap transition"));
-            }
-        }
-        leaps.push(LskLeap { effective_utc_unix: effective, tai_minus_utc: offset });
-    }
-    Ok(leaps)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1792,6 +1183,17 @@ fn parse_quoted_strings(value: &str) -> Vec<String> {
 type AssignmentMaps = (HashMap<String, Vec<f64>>, HashMap<String, String>);
 
 fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
+    let result = parse_assignments_untraced(text);
+    stkcraft_trace::function_result("ephem::spice::parse_assignments", || {
+        stkcraft_trace::json!({"input":{"bytes":text.len(),"source":"text kernel"},
+           "output":result.as_ref().ok().map(|(a,s)|stkcraft_trace::json!({"numeric":a.len(),"text_or_date":s.len()})),
+           "error":result.is_err()})
+    });
+    result
+}
+
+// Traced at parse_assignments so early syntax and limit failures share a safe record.
+fn parse_assignments_untraced(text: &str) -> Result<AssignmentMaps, SpiceError> {
     // Bounded independently of the caller; text kernels must never allocate like SPKs.
     const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
     const MAX_ASSIGNMENT_BYTES: usize = 4096;
@@ -1866,8 +1268,7 @@ fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
             depth = balance(&value).ok_or(SpiceError::Malformed("invalid kernel value"))?;
         }
         if value.contains('\'') || value.contains('@') {
-            // Date-valued LSK assignments remain opaque: they are not converted into
-            // fabricated numbers, and LSK currently exposes no leap-table API.
+            // Keep literal dates until the time adapter can validate them.
             if value.contains('\'') {
                 let mut quoted = false;
                 for ch in value.chars() {
@@ -1881,11 +1282,19 @@ fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
                     return Err(SpiceError::Malformed("unterminated kernel string"));
                 }
             } else {
-                let content = value.trim().trim_start_matches('(').trim_end_matches(')');
+                let content = value.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')).unwrap_or(&value);
+                if content.contains(['(', ')']) {
+                    return Err(SpiceError::Malformed("invalid date vector"));
+                }
                 for token in content.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()) {
                     if !token.starts_with('@') && token.replace(['D', 'd'], "E").parse::<f64>().ok().filter(|number| number.is_finite()).is_none() {
                         return Err(SpiceError::Malformed("invalid date kernel value"));
                     }
+                }
+                // Join the elements of each += vector, never its parentheses.
+                // Preserve the original syntax of unrelated opaque kernel fields.
+                if name == "DELTET/DELTA_AT" {
+                    value = content.to_owned();
                 }
             }
             if append && arrays.contains_key(name) {
@@ -1964,7 +1373,7 @@ pub fn et_from_tai(tai: Epoch) -> Result<f64, SpiceError> {
 
 /// State of an analytical body relative to the Solar System barycentre (NAIF 0), composed
 /// from the loaded SPK graph. ET is derived from TAI with the time crate's TDB conversion;
-/// body-fixed attitude is reused from [`BodyFrame`].
+/// body-fixed attitude is reused from [`crate::BodyFrame`].
 pub fn spk_body_state(spk: &Spk, body: BodyId, origin: Origin, tai: Epoch) -> Result<BodyState, SpiceError> {
     let kernels = [spk];
     SpkSet::new(&kernels).body_state(body, origin, tai)
@@ -1995,8 +1404,32 @@ fn j2000_to_icrf_untraced(state: SpkState) -> Result<SpkState, SpiceError> {
     Ok(SpkState { position_km: rotate(state.position_km)?, velocity_km_s: rotate(state.velocity_km_s)?, frame: SPK_STATE_FRAME_ICRF })
 }
 #[cfg(test)]
+#[path = "../../../tests/support/naif.rs"]
+mod naif_test_data;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
+
+    // Share each checked file handle across tests. The file-backed reader
+    // verifies individual blocks as they are fetched after the initial hash.
+    fn local_spk(name: &str) -> &'static Spk {
+        use std::sync::OnceLock;
+        static DE440S: OnceLock<Spk> = OnceLock::new();
+        static JUP365: OnceLock<Spk> = OnceLock::new();
+        static SAT441: OnceLock<Spk> = OnceLock::new();
+        let slot = match name {
+            "de440s.bsp" => &DE440S,
+            "jup365.bsp" => &JUP365,
+            "sat441.bsp" => &SAT441,
+            _ => panic!("unknown test SPK {name}"),
+        };
+        slot.get_or_init(|| {
+            let (path, digest) = naif_test_data::required(name);
+            Spk::from_verified_path(&path, digest).expect("external SPK must match the catalog")
+        })
+    }
 
     fn put_i32(bytes: &mut [u8], offset: usize, value: i32) {
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -2037,17 +1470,27 @@ mod tests {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::write(&path, bytes).unwrap();
-        let file = SpkStorage::File(Arc::new(FileSource::open(&path).unwrap()));
-        let owned = SpkStorage::Owned(bytes.to_vec());
-        let check = |result: Result<(usize, usize, Vec<RawSummary>), SpiceError>| match expected {
-            Ok(count) => assert_eq!(result.unwrap().2.len(), count),
+        let file = DafStorage::File(Arc::new(FileSource::open(&path).unwrap()));
+        let owned = DafStorage::Owned(bytes.to_vec());
+        let check = |result: Result<Vec<RawSummary>, SpiceError>| match expected {
+            Ok(count) => assert_eq!(result.unwrap().len(), count),
             Err(reason) => assert!(matches!(result, Err(SpiceError::Malformed(message)) if message == reason)),
         };
-        check(parse_daf(bytes, b"DAF/SPK "));
-        check(parse_daf_source(&owned, b"DAF/SPK "));
-        check(parse_daf_source(&file, b"DAF/SPK "));
+        check(daf_summaries(&owned, b"DAF/SPK ", 6));
+        check(daf_summaries(&file, b"DAF/SPK ", 6));
         drop(file);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn daf_rejects_reversed_coverage_across_all_storage_and_kernel_families() {
+        let spk = build_daf(b"DAF/SPK ", 6, &[1, 0, 1, 2], &[0.0], 3.0, 2.0);
+        assert!(matches!(Spk::parse(spk.clone()), Err(SpiceError::Malformed("invalid segment coverage"))));
+        check_summary_parsers(&spk, Err("invalid segment coverage"));
+        let pck = build_daf(b"DAF/PCK ", 5, &[1, 1, 2], &[0.0], 3.0, 2.0);
+        assert!(matches!(BinaryPck::parse(pck), Err(SpiceError::Malformed("invalid segment coverage"))));
+        let ck = build_daf(b"DAF/CK  ", 5, &[1, 1, 2], &[0.0], 3.0, 2.0);
+        assert!(matches!(Ck::parse(ck), Err(SpiceError::Malformed("invalid segment coverage"))));
     }
 
     #[test]
@@ -2191,15 +1634,103 @@ mod tests {
     }
 
     #[test]
+    fn native_ck_descriptor_times_keep_ticks_separate_from_fixture_et() {
+        use std::io::Write;
+        // Synthetic segment descriptors only. No fictitious pointing is evaluated.
+        let text = b"KPL/SCLK\n\\begindata\nSCLK_DATA_TYPE_9=1\nSCLK01_TIME_SYSTEM_9=1\nSCLK01_N_FIELDS_9=1\n\
+            SCLK01_MODULI_9=(100)\nSCLK01_OFFSETS_9=(0)\nSCLK01_OUTPUT_DELIM_9=2\nSCLK_PARTITION_START_9=(0)\n\
+            SCLK_PARTITION_END_9=(64)\nSCLK01_COEFFICIENTS_9=(0 1024 0.25)\n\\begintext\n";
+        let clock = Type1Clock::load(-9, ClockText { bytes: text, sha256: Sha256::digest(text).into() }, None).unwrap();
+        let path = std::env::temp_dir().join(format!("stkcraft-ck-descriptor-{}.bc", std::process::id()));
+        let read = |start, stop, flag| {
+            let mut bytes = build_daf(b"DAF/CK  ", 6, &[-901, 1, 3, flag], &[0.0], start, stop);
+            bytes[88..96].copy_from_slice(b"LTL-IEEE");
+            assert!(matches!(Ck::parse(bytes.clone()), Err(SpiceError::Unsupported(_))));
+            let binding = CkBinding { spacecraft_id: -9, instrument: -901, frame: 1, ck_sha256: Sha256::digest(&bytes).into() };
+            let mut file = File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+            file.write_all(&bytes).unwrap();
+            let result = clock.ck_descriptor_times(file, binding);
+            std::fs::remove_file(&path).unwrap();
+            result
+        };
+        let records = read(4., 64., 1).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].et_tdb_s, [1025., 1040.]);
+        assert_eq!(records[0].encoded_ticks, [4., 64.]);
+        assert!(records[0].has_rates);
+        assert!(!read(4., 4., 0).unwrap()[0].has_rates);
+        assert!(read(4., 65., 0).is_err());
+        assert!(read(4., 3., 1).is_err());
+        assert!(read(-1., 3., 1).is_err());
+        assert!(read(0., 3., 2).is_err());
+    }
+
+    #[test]
+    fn binary_pck_rotation_uses_raw_angles_and_closed_verified_records() {
+        let data = [-1., 1., 0., 0., 0., 0., 0., 0.5, 1., 1., 0., 0., 0., 0., 2., 1., -2., 2., 8., 2.];
+        let mut bytes = build_daf(b"DAF/PCK ", 5, &[31008, 1, 2], &data, -2., 2.);
+        bytes[88..96].copy_from_slice(b"LTL-IEEE");
+        assert!(BinaryPck::parse_legacy_fixed_degrees(bytes.clone()).is_err());
+        let pck = BinaryPck::parse(bytes.clone()).unwrap();
+        for (et, spin, rate) in [(-2., -0.5, 0.5), (-1., 0., 0.5), (0., 1., 1.), (2., 3., 1.)] {
+            let state = pck.orientation_at(31008, 1, et).unwrap();
+            assert_eq!(state.euler_angles_rad, [0., 0., spin]);
+            assert_eq!(state.euler_rates_rad_s, [0., 0., rate]);
+            let [w, x, y, z] = state.quaternion;
+            assert!(w >= 0. && x.abs() < 1e-14 && y.abs() < 1e-14);
+            assert!((w - (spin * 0.5).cos()).abs() < 1e-14 && (z - (spin * 0.5).sin()).abs() < 1e-14);
+        }
+        assert!(matches!(pck.orientation_at(31008, 1, 2.0_f64.next_up()), Err(SpiceError::OutOfRange)));
+        assert!(pck.orientation_at(31008, 1, f64::NAN).is_err());
+        assert!(pck.orientation_at(301, 1, 0.).is_err());
+
+        let dir = std::env::temp_dir().join(format!("stkcraft-pck-test-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("pck.bpc");
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        assert!(BinaryPck::from_path(&path).is_err());
+        std::fs::write(&path, &bytes).unwrap();
+        let snapshot = BinaryPck::from_path(&path).unwrap();
+        assert!(BinaryPck::from_verified_file(File::open(&path).unwrap(), &"0".repeat(64)).is_err());
+        let checked = BinaryPck::from_verified_file(File::open(&path).unwrap(), &hash).unwrap();
+        let last = pck.orientation_at(31008, 1, 2.).unwrap();
+        assert_eq!(checked.orientation_at(31008, 1, 2.).unwrap(), last);
+        bytes[0] ^= 1;
+        std::fs::write(&path, bytes).unwrap();
+        assert!(matches!(checked.orientation_at(31008, 1, 2.), Err(SpiceError::Integrity(_))));
+        assert_eq!(snapshot.orientation_at(31008, 1, 2.).unwrap(), last);
+        drop(checked);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn pck_higher_priority_class_rejects_a_mismatched_base_instead_of_falling_back() {
+        let data = [0., 1., 0., 0., 0., -1., 2., 5., 1.];
+        let mut bytes = build_daf(b"DAF/PCK ", 5, &[42, 1, 2], &data, -1., 1.);
+        let desc = RECORD_BYTES + 24;
+        bytes.copy_within(desc..desc + 40, desc + 40);
+        put_f64(&mut bytes, RECORD_BYTES + 16, 2.);
+        put_f64(&mut bytes, desc + 40, 0.);
+        put_i32(&mut bytes, desc + 40 + 20, 17);
+        let pck = BinaryPck::parse(bytes).unwrap();
+        assert!(pck.orientation_at(42, 1, -0.5).is_ok());
+        assert!(matches!(pck.orientation_at(42, 1, 0.), Err(SpiceError::Unsupported(_))));
+        assert_eq!(pck.orientation_at(42, 17, 0.).unwrap().quaternion, [1., 0., 0., 0.]);
+    }
+
+    #[test]
     fn binary_pck_type2_quaternion() {
         let data = [0.0, 1000.0, 10.0, 20.0, 30.0, 0.0, 2000.0, 5.0, 1.0];
         let start = -2000.0;
         let stop = 2000.0;
         let bytes = build_daf(b"DAF/PCK ", 5, &[31008, 1, 2], &data, start, stop);
-        let pck = BinaryPck::parse(bytes).unwrap();
+        let pck = BinaryPck::parse(bytes.clone()).unwrap();
         let state = pck.orientation_at(31008, 1, 0.0).unwrap();
         assert_eq!(state.frame, 1);
-        assert!((state.euler_angles_rad[0] - 10.0_f64.to_radians()).abs() < 1e-12);
+        assert_eq!(state.euler_angles_rad, [10., 20., 30.]);
+        let legacy = BinaryPck::parse_legacy_fixed_degrees(bytes).unwrap();
+        assert_eq!(legacy.orientation_at(31008, 1, 0.).unwrap().euler_angles_rad[0], 10.0_f64.to_radians());
         let norm = state.quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
         assert!((norm - 1.0).abs() < 1e-12);
         assert!(pck.orientation_at(31008, 1, 10_000.0).is_err());
@@ -2216,7 +1747,9 @@ mod tests {
         data.extend([3.0, 0.0]);
         data.extend([-1000.0, 2000.0, 14.0, 1.0]);
         let bytes = build_daf(b"DAF/PCK ", 5, &[31008, 1, 3], &data, -2000.0, 2000.0);
-        let pck = BinaryPck::parse(bytes).unwrap();
+        let native = BinaryPck::parse(bytes.clone()).unwrap();
+        assert!(matches!(native.orientation_at(31008, 1, 0.), Err(SpiceError::Unsupported(_))));
+        let pck = BinaryPck::parse_legacy_fixed_degrees(bytes).unwrap();
         let state = pck.orientation_at(31008, 1, 0.0).unwrap();
         assert!((state.euler_angles_rad[0] - 10.0_f64.to_radians()).abs() < 1e-12);
         assert!((state.euler_rates_rad_s[0] - 1.0_f64.to_radians()).abs() < 1e-12);
@@ -2251,13 +1784,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "local NAIF kernels are not a CI dependency"]
+    #[ignore = "requires external NAIF moon_pa_de440_200625.bpc"]
     fn local_moon_bpc_smoke() {
-        let path = Path::new("kernels/naif/moon_pa_de440_200625.bpc");
-        if !path.exists() {
-            return;
-        }
-        let pck = BinaryPck::from_path(path).unwrap();
+        let (path, expected) = naif_test_data::required("moon_pa_de440_200625.bpc");
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), expected);
+        let pck = BinaryPck::parse(bytes).unwrap();
         assert!(!pck.segments().is_empty());
         for segment in pck.segments() {
             let middle = 0.5 * (segment.start_et + segment.stop_et);
@@ -2265,6 +1797,53 @@ mod tests {
             let norm = state.quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
             assert!((norm - 1.0).abs() < 1e-9);
             assert_eq!(state.frame, segment.frame);
+        }
+    }
+
+    #[test]
+    fn chebyshev_coverage_uses_closed_et_endpoints_before_normalization() {
+        let exterior = f64::from_bits(1.1_f64.to_bits() + 1);
+        for sign in [-1., 1.] {
+            let mut record = vec![sign, 0.1, 0., 1., 0., 0., 0., 0.];
+            for kind in [2, 3] {
+                if kind == 3 {
+                    record.extend([0., 2., 0., 0., 0., 0.]);
+                }
+                // Widen the directory and segment to test the record's own bounds.
+                let mut spk = Spk::parse(build_cheb_spk(kind, &record, sign - 0.2, 0.4, record.len())).unwrap();
+                spk.frame1_axes = Frame::Icrf;
+                let state = spk.state_at(10, 0, sign * 1.1).unwrap();
+                let expected = sign * f64::from_bits(0x3ff0_0000_0000_0004);
+                assert_eq!(state.position_km.x, expected);
+                assert_eq!(state.velocity_km_s.x, if kind == 2 { 10. } else { 2. * expected });
+                assert!(matches!(spk.state_at(10, 0, sign * exterior), Err(SpiceError::OutOfRange)));
+            }
+        }
+    }
+
+    #[test]
+    fn spk_record_selection_preserves_directory_and_descriptor_endpoints() {
+        let directory_stop = 3.0_f64 * 0.2;
+        let descriptor_stop = f64::from_bits(directory_stop.to_bits() + 1);
+        let exterior = f64::from_bits(descriptor_stop.to_bits() + 1);
+        for kind in [2, 3] {
+            let mut data = vec![];
+            for mid in [0.1, 0.3, 0.5] {
+                data.extend([mid, 0.1, 0., 1., 0., 0., 0., 0.]);
+                if kind == 3 {
+                    data.extend([0., 2., 0., 0., 0., 0.]);
+                }
+            }
+            data.extend([0., 0.2, (data.len() / 3) as f64, 3.]);
+            let mut spk = Spk::parse(build_spk(kind, &data, 0., descriptor_stop)).unwrap();
+            spk.frame1_axes = Frame::Icrf;
+            for et in [directory_stop, descriptor_stop] {
+                let state = spk.state_at(10, 0, et).unwrap();
+                let expected = (et - 0.5) / 0.1;
+                assert_eq!(state.position_km.x.to_bits(), expected.to_bits());
+                assert_eq!(state.velocity_km_s.x, if kind == 2 { 10. } else { 2. * expected });
+            }
+            assert!(spk.state_at(10, 0, exterior).is_err());
         }
     }
 
@@ -2286,9 +1865,8 @@ mod tests {
     #[test]
     #[ignore = "requires external NAIF de440s.bsp and sat441.bsp"]
     fn local_type2_velocity_matches_independent_position_difference() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif");
         for name in ["de440s.bsp", "sat441.bsp"] {
-            let spk = Spk::from_path(&root.join(name)).unwrap();
+            let spk = local_spk(name);
             let mut tested = 0;
             for (index, segment) in spk.segments().iter().enumerate() {
                 if segment.data_type != 2 || segment.stop_et - segment.start_et < 10.0 {
@@ -2307,6 +1885,61 @@ mod tests {
             }
             assert!(tested > 0, "{name} has no testable type 2 segments");
         }
+    }
+
+    #[test]
+    fn bounded_records_reject_untrusted_directory_sizes_and_extrapolation() {
+        for size in [f64::MAX, 5.5, 24_581.0] {
+            let data = [0., 1., 1., 2., 3., -1., 2., size, 1.];
+            let spk = Spk::parse(build_spk(2, &data, -1., 1.)).unwrap();
+            assert!(matches!(spk.state_at(10, 0, 0.), Err(SpiceError::Malformed(_))));
+            let pck = BinaryPck::parse(build_daf(b"DAF/PCK ", 5, &[31008, 1, 2], &data, -1., 1.)).unwrap();
+            assert!(matches!(pck.orientation_at(31008, 1, 0.), Err(SpiceError::Malformed(_))));
+        }
+        // A contradictory directory interval cannot extend a shorter record.
+        let just_outside = f64::from_bits(1.0_f64.to_bits() + 1);
+        let spk = Spk::parse(build_cheb_spk(2, &[0., 1., 1., 2., 3.], -1., 3., 5)).unwrap();
+        assert!(spk.state_at(10, 0, 1.).is_ok());
+        assert!(matches!(spk.state_at(10, 0, just_outside), Err(SpiceError::OutOfRange)));
+    }
+
+    #[test]
+    fn single_edge_retains_provider_signed_zero() {
+        let times = [-1., -0.875, -0.55, -0.25];
+        let states: Vec<_> = times.iter().map(|t| [0., 0., 0., 2. + 2. * t, 0., 0.]).collect();
+        let mut spk = state_spk(9, &times, &states, 3.);
+        spk.frame1_axes = Frame::Icrf;
+        let direct = spk.state_at(10, 0, -1.).unwrap();
+        assert_eq!(direct.velocity_km_s.x.to_bits(), (-0.0_f64).to_bits());
+        let graph = spk.state_between(10, 0, -1.).unwrap();
+        assert_eq!(graph.velocity_km_s.x.to_bits(), direct.velocity_km_s.x.to_bits());
+    }
+
+    #[test]
+    fn type13_single_node_tangent_uses_the_nearest_covered_sample() {
+        // Type 13 stores (degree-1)/2. A zero control means degree one.
+        let epochs = [0., 4.];
+        let states = [[1., 0., 0., 2., 0., 0.], [10., 0., 0., 3., 0., 0.]];
+        let spk = state_spk(13, &epochs, &states, 0.);
+        // At the midpoint the later sample supplies 10 + 3*(2-4).
+        for (t, x, v) in [(0., 1., 2.), (1., 3., 2.), (2., 4., 3.), (3., 7., 3.), (4., 10., 3.)] {
+            assert_state(&spk, t, [x, 0., 0., v, 0., 0.], 0.);
+        }
+        assert!(spk.state_at(10, 0, 4.1).is_err());
+        let trimmed = Spk::parse(build_spk(13, &naif_state_segment(&epochs, &states, 0.), 1., 3.)).unwrap();
+        assert!(trimmed.state_at(10, 0, 0.5).is_err());
+        assert_state(&trimmed, 3., [7., 0., 0., 3., 0., 0.], 0.);
+    }
+
+    #[test]
+    fn sampled_records_use_the_native_later_midpoint_window() {
+        let epochs = [0., 1., 2., 3.];
+        let states = [[0.; 6], [0.; 6], [0.; 6], [32.; 6]];
+        // Earlier window returns zero. The last basis polynomial on [1,2,3]
+        // is L=(t-1)(t-2)/2. L(1.5)=-1/8 and its derivative vanishes there.
+        assert_state(&state_spk(9, &epochs, &states, 2.), 1.5, [-4.; 6], 0.);
+        // The Hermite combination is 32*(1-2*(t-3))*L².
+        assert_state(&state_spk(13, &epochs, &states, 2.), 1.5, [2., 2., 2., -1., -1., -1.], 0.);
     }
 
     #[test]
@@ -2373,6 +2006,11 @@ mod tests {
         assert_eq!(state.body, BodyId::Earth);
         assert!((state.attitude_icrf_to_body.norm() - 1.0).abs() < 1e-12);
         assert!(spk_body_state(&spk, BodyId::Earth, Origin::Geocentric, tai).is_err());
+        let unsupported = Spk::parse(build_spk_graph(&[(401, 0, 1., 2., 3.)])).unwrap();
+        assert!(matches!(
+            spk_body_state(&unsupported, BodyId::Phobos, Origin::Ssb, tai),
+            Err(SpiceError::Unsupported("body-fixed attitude is unavailable for this body"))
+        ));
     }
 
     #[test]
@@ -2403,12 +2041,8 @@ mod tests {
     #[test]
     #[ignore = "requires local kernels/naif/de440s.bsp"]
     fn local_de440s_ssb_body_state_smoke() {
-        let path = Path::new("kernels/naif/de440s.bsp");
-        if !path.exists() {
-            return;
-        }
-        let spk = Spk::from_path(path).unwrap();
-        let state = spk_body_state(&spk, BodyId::Earth, Origin::Ssb, Epoch::from_tai_nanoseconds(800_000_000_000_000_000)).unwrap();
+        let spk = local_spk("de440s.bsp");
+        let state = spk_body_state(spk, BodyId::Earth, Origin::Ssb, Epoch::from_tai_nanoseconds(800_000_000_000_000_000)).unwrap();
         let au = state.position_icrf_km.norm() / 149_597_870.7;
         assert!((0.97..1.03).contains(&au), "Earth-SSB distance = {au} AU");
         assert!(state.velocity_icrf_km_s.norm().is_finite());
@@ -2463,25 +2097,56 @@ mod tests {
     #[test]
     #[ignore = "requires local kernels/naif/de440s.bsp and kernels/naif/jup365.bsp"]
     fn local_de440s_and_jup365_cross_kernel_smoke() {
-        let earth_path = Path::new("kernels/naif/de440s.bsp");
-        let jupiter_path = Path::new("kernels/naif/jup365.bsp");
-        if !earth_path.exists() || !jupiter_path.exists() {
-            return;
-        }
-        let earth = Spk::from_path(earth_path).unwrap();
-        let jupiter = Spk::from_path(jupiter_path).unwrap();
-        let kernels = [&earth, &jupiter];
+        let earth = local_spk("de440s.bsp");
+        let jupiter = local_spk("jup365.bsp");
+        // Both files contain 5 relative to 0. Give DE440s priority for that
+        // edge so a query for the planet must traverse both kernels.
+        let kernels = [jupiter, earth];
         let set = SpkSet::new(&kernels);
         let tai = Epoch::from_tai_nanoseconds(800_000_000_000_000_000);
         let earth_ssb = set.body_state(BodyId::Earth, Origin::Ssb, tai).unwrap();
         let au = earth_ssb.position_icrf_km.norm() / 149_597_870.7;
         assert!((0.97..1.03).contains(&au), "Earth-SSB distance = {au} AU");
         let et = stkcraft_time::tdb_seconds_since_j2000(tai);
-        let jupiter_ssb = set.state_between(599, 0, et).or_else(|_| set.state_between(5, 0, et)).unwrap();
+        assert!(SpkSet::new(&[earth]).state_between(599, 0, et).is_err());
+        let (jupiter_ssb, sources) = set.state_between_with_sources(599, 0, et).unwrap();
+        assert_eq!(sources, [1, 0]);
+        let barycenter = earth.state_at(5, 0, et).unwrap();
+        let planet = jupiter.state_at(599, 5, et).unwrap();
+        assert_eq!(jupiter_ssb.position_km, barycenter.position_km + planet.position_km);
+        assert_eq!(jupiter_ssb.velocity_km_s, barycenter.velocity_km_s + planet.velocity_km_s);
+        assert_ne!(jupiter_ssb.position_km, barycenter.position_km);
         assert!(jupiter_ssb.position_km.norm() > 3.0 * 149_597_870.7);
     }
+    // Arithmetic rejection only. These hostile coefficients are not orbit references.
     #[test]
-    fn spk_j2000_frames_are_rotated_to_icrf_and_other_frames_rejected() {
+    fn spk_nonfinite_segment_is_rejected_before_publication() {
+        for axis in 0..6 {
+            let mut record = [0.0; 14];
+            record[1] = 1.0;
+            record[2 + 2 * axis] = f64::MAX;
+            record[3 + 2 * axis] = f64::MAX;
+            let mut spk = Spk::parse(build_cheb_spk(3, &record, -1.0, 2.0, record.len())).unwrap();
+            spk.frame1_axes = Frame::Icrf;
+            assert!(spk.state_at(10, 0, 0.0).is_ok());
+            assert!(spk.state_at(10, 0, 1.0).is_err(), "overflow accepted on component {axis}");
+            assert!(spk.trajectory(10, 0, 0.0, 1.0, 1.0).is_err());
+        }
+    }
+
+    #[test]
+    fn spk_nonfinite_sum_is_rejected_even_for_finite_segments() {
+        let large = 0.75 * f64::MAX;
+        let mut spk = Spk::parse(build_spk_graph(&[(1, 0, large, 0.0, 0.0), (2, 1, large, 0.0, 0.0)])).unwrap();
+        spk.frame1_axes = Frame::Icrf;
+        assert_eq!(spk.state_at(1, 0, 0.0).unwrap().position_km.x, large);
+        assert_eq!(spk.state_at(2, 1, 0.0).unwrap().position_km.x, large);
+        assert!(spk.state_between(2, 0, 0.0).is_err());
+        assert!(spk.state_between(0, 2, 0.0).is_err());
+    }
+
+    #[test]
+    fn mean_j2000_spk_is_rotated_to_icrf_and_other_frames_rejected() {
         let records = [0.0, 1000.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 0.0, 0.0];
         let mut j2000_bytes = build_cheb_spk(2, &records, -1000.0, 2000.0, 11);
         put_i32(&mut j2000_bytes, RECORD_BYTES + 48, 1);
@@ -2527,7 +2192,11 @@ mod tests {
         let mut path = std::env::temp_dir();
         path.push(format!("stkcraft-spk-lod-{}.bsp", std::process::id()));
         std::fs::write(&path, &bytes).unwrap();
+        assert!(Spk::from_path_with_frame1_axes(&path, Frame::Itrf).is_err());
+        let declared = Spk::from_path_with_frame1_axes(&path, Frame::Icrf).unwrap();
+        assert_eq!(declared.state_at(10, 0, 0.0).unwrap().position_km, Vec3::new(1.0, 4.0, 7.0));
         let mapped = Spk::from_path(&path).unwrap();
+        assert_eq!(mapped.frame1_axes(), Frame::J2000);
         assert!(mapped.is_file_backed());
         let owned = Spk::parse(bytes).unwrap();
         assert_eq!(mapped.segments(), owned.segments());
@@ -2621,10 +2290,11 @@ mod tests {
     #[test]
     #[ignore = "requires local NAIF de440s.bsp"]
     fn verified_de440s_state_matches_unverified_file() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif/de440s.bsp");
-        let expected = "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2";
-        let verified = Spk::from_verified_path(&path, expected).unwrap();
-        let ordinary = Spk::from_path(&path).unwrap();
+        let (path, _) = naif_test_data::required("de440s.bsp");
+        let verified = local_spk("de440s.bsp");
+        assert_eq!(verified.frame1_axes(), Frame::Icrf);
+        let ordinary = Spk::from_path_with_frame1_axes(&path, Frame::Icrf).unwrap();
+        assert!(ordinary.verified_sha256().is_none());
         let et = et_from_tai(Epoch::from_tai_nanoseconds(800_000_000_000_000_000)).unwrap();
         for index in 0..180 {
             let sample_et = et + f64::from(index) * 60.0;
@@ -2811,13 +2481,34 @@ mod tests {
                 self.0.lock().unwrap().push(fields);
             }
         }
-        let records = |run: &dyn Fn()| -> Vec<Value> {
+        let capture = |function: &str, run: &dyn Fn()| -> Vec<Value> {
             let sink = Arc::new(Capture::default());
             let guard = stkcraft_trace::install(sink.clone());
             run();
             drop(guard);
-            sink.0.lock().unwrap().iter().filter(|record| record["function"] == "ephem::spice::evaluate_states").cloned().collect()
+            sink.0.lock().unwrap().iter().filter(|record| record["function"] == function).cloned().collect()
         };
+        let records = |run: &dyn Fn()| capture("ephem::spice::evaluate_states", run);
+        let data = [0., 1., 1., 2., 3., -1., 4., 5., 1.];
+        let spk = Spk::parse(build_spk(2, &data, -1., 3.)).unwrap();
+        let record = capture("ephem::spice::evaluate_record", &|| {
+            spk.state_at(10, 0, 0.).unwrap();
+            assert!(spk.state_at(10, 0, 2.).is_err());
+        });
+        assert_eq!(record.len(), 2);
+        assert_eq!(record[0]["input"]["source"], "SPK");
+        assert_eq!(record[0]["output"]["unit"], "km");
+        assert_eq!(record[0]["output"]["values"][1], 2.);
+        assert_eq!(record[1]["error_class"], "out_of_range");
+        let pck = BinaryPck::parse(build_daf(b"DAF/PCK ", 5, &[31008, 1, 2], &data, -1., 3.)).unwrap();
+        let angular = capture("ephem::BinaryPck::evaluate", &|| {
+            pck.orientation_at(31008, 1, 0.).unwrap();
+            assert!(pck.orientation_at(31008, 1, 2.).is_err());
+        });
+        assert_eq!(angular.len(), 2);
+        assert_eq!(angular[0]["input"]["body"], 31008);
+        assert_eq!(angular[0]["output"]["angles_rad"][0], 1.0);
+        assert_eq!(angular[1]["error"], true);
         let epochs = uneven_epochs(6);
         let states: Vec<[f64; 6]> = epochs.iter().map(|&t| [t, 0.0, 0.0, 1.0, 0.0, 0.0]).collect();
         let spk = state_spk(13, &epochs, &states, 2.0);
@@ -2833,6 +2524,11 @@ mod tests {
         assert_eq!(ok[0]["output"]["window"], 3);
         assert_eq!(ok[0]["output"]["start"], 1);
         assert!(ok[0]["error_class"].is_null());
+        let even = state_spk(9, &epochs, &states, 1.);
+        let exact = records(&|| {
+            even.state_at(10, 0, epochs[2]).unwrap();
+        });
+        assert_eq!(exact[0]["output"]["start"], 1);
         let late: Vec<f64> = epochs.iter().map(|t| t + 5.0).collect();
         let late_spk = Spk::parse(build_spk(9, &naif_state_segment(&late, &states, 1.0), 0.0, late[5])).unwrap();
         let failed = records(&|| {
@@ -2880,14 +2576,58 @@ mod tests {
         assert!(Spk::parse(truncated).is_err());
     }
 
+    /// Official DE testpo.440 rows use DE numbering, au and au/day. Read the
+    /// external file intact. No SPK evaluator is used to make expected values.
     #[test]
-    #[ignore = "local NAIF kernels are not a CI dependency"]
-    fn local_de440s_smoke() {
-        let path = Path::new("kernels/naif/de440s.bsp");
-        if !path.exists() {
-            return;
+    #[ignore = "requires external DE440s and the JPL testpo.440 reference file"]
+    fn de440s_matches_published_earth_barycentric_components() {
+        let path = std::env::var_os("STKCRAFT_DE440_TESTPO")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif/testpo.440"));
+        let file = File::open(path).expect("provide JPL testpo.440 via STKCRAFT_DE440_TESTPO");
+        let mut bytes = Vec::new();
+        file.take(858_239).read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes.len(), 858_238);
+        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "45084a7f406b8e41032e7d99dd8042d4df97a9f752a68c06d1a27af16693429f");
+        let text = std::str::from_utf8(&bytes).unwrap();
+        let spk = local_spk("de440s.bsp");
+        let mut count = [0_usize; 2];
+        let mut worst = [0.0_f64; 2];
+        for line in text.lines().filter(|row| row.starts_with("440 ")) {
+            let fields: Vec<_> = line.split_ascii_whitespace().collect();
+            assert_eq!(fields.len(), 7);
+            if fields[3] != "3" || fields[4] != "12" {
+                continue;
+            }
+            let et = (fields[2].parse::<f64>().unwrap() - 2_451_545.0) * 86_400.0;
+            // Fixed DE440s coverage. Do not skip a row based on lookup success.
+            if !(-4_734_072_000.0..=4_735_368_000.0).contains(&et) {
+                continue;
+            }
+            let state = spk.state_between(399, 0, et).unwrap();
+            let p = state.position_km;
+            let v = state.velocity_km_s;
+            let index = fields[5].parse::<usize>().unwrap() - 1;
+            let value = [p.x, p.y, p.z, v.x, v.y, v.z][index];
+            let group = usize::from(index >= 3);
+            let expected = fields[6].parse::<f64>().unwrap() * 149_597_870.7 / if group == 0 { 1.0 } else { 86_400.0 };
+            let delta = (value - expected).abs();
+            assert!(delta.is_finite());
+            count[group] += 1;
+            worst[group] = worst[group].max(delta);
         }
-        let spk = Spk::from_path(path).unwrap();
+        eprintln!(
+            "DE440 Earth/SSB: {} position components max {:e} km, {} velocity components max {:e} km/TDB s",
+            count[0], worst[0], count[1], worst[1]
+        );
+        assert_eq!(count, [11, 15]);
+        assert!(worst[0] <= 1e-5 && worst[1] <= 1e-10, "unexpected deviation {worst:?}");
+    }
+
+    #[test]
+    #[ignore = "requires external NAIF de440s.bsp"]
+    fn local_de440s_smoke() {
+        let spk = local_spk("de440s.bsp");
         assert!(!spk.segments().is_empty());
         let checks = [(3, 0, 0.0, 1.0e8, 2.0e8), (3, 0, 1.0e8, 1.0e8, 2.0e8), (301, 3, 0.0, 3.0e5, 5.0e5), (10, 0, 0.0, 0.0, 1.0e7)];
         for (target, center, et, min, max) in checks {
@@ -2900,15 +2640,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "local NAIF kernels are not a CI dependency"]
+    #[ignore = "requires external NAIF de440s.bsp and jup365.bsp"]
     fn local_de440s_and_jup365_trajectory_smoke() {
-        for path in [Path::new("kernels/naif/de440s.bsp"), Path::new("kernels/naif/jup365.bsp")] {
-            if !path.exists() {
-                continue;
-            }
-            let spk = Spk::from_path(path).unwrap();
-            assert!(spk.is_file_backed(), "{} must use random file access", path.display());
-            let Some(segment) = spk.segments().first().copied() else { continue };
+        for name in ["de440s.bsp", "jup365.bsp"] {
+            let spk = local_spk(name);
+            assert!(spk.is_file_backed(), "{name} must use random file access");
+            let segment = spk.segments().first().expect("trajectory requires at least one SPK segment");
             let span = (segment.stop_et - segment.start_et).max(1.0);
             let start = segment.start_et + span * 0.25;
             let stop = segment.start_et + span * 0.75;
@@ -3003,13 +2740,20 @@ mod tests {
     #[test]
     #[ignore = "requires external NAIF generic text kernels"]
     fn local_naif_gm_and_pck_are_read_without_comment_pollution() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernels/naif");
-        let gm = TextPck::parse(&std::fs::read_to_string(root.join("gm_de440.tpc")).unwrap()).unwrap();
+        let text = |name| {
+            let (path, expected) = naif_test_data::required(name);
+            let bytes = std::fs::read(path).unwrap();
+            assert_eq!(format!("{:x}", Sha256::digest(&bytes)), expected);
+            String::from_utf8(bytes).unwrap()
+        };
+        let gm = TextPck::parse(&text("gm_de440.tpc")).unwrap();
         assert!((gm.value("BODY399_GM").unwrap() - 398_600.435_507_022_66).abs() < 1e-9);
         assert!((gm.value("BODY301_GM").unwrap() - 4_902.800_118_457_55).abs() < 1e-9);
-        let shape = TextPck::parse(&std::fs::read_to_string(root.join("pck00011.tpc")).unwrap()).unwrap();
+        let shape = TextPck::parse(&text("pck00011.tpc")).unwrap();
         assert_eq!(shape.radii(499), Some([3396.19, 3396.19, 3376.2]));
-        let lsk = Lsk::parse(&std::fs::read_to_string(root.join("naif0012.tls")).unwrap()).unwrap();
+        let lsk = Lsk::parse(&text("naif0012.tls")).unwrap();
+        assert!(lsk.matches_utc_policy());
+        assert!(!Lsk::default().matches_utc_policy());
         assert_eq!(lsk.delta_t_a(), Some(32.184));
     }
 }

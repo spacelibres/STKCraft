@@ -1,10 +1,10 @@
-//! Strict, dependency-free NDM/XML (OPM/OMM subset).
+//! Bounded, dependency-free NDM/XML.
 //!
 //! The parser is hand-written: no external XML crate, no DTD/DOCTYPE, no custom entities. It
 //! bounds message size, element count, nesting depth and text size, decodes only the five XML
 //! entities plus numeric character references, and reports element paths on every error.
 //!
-//! Supported payloads: OPM, OMM, TDM, CDM, ADM (AEM/APM/ACM) and PRM core fields. TDM carries
+//! Supported payloads: OPM, OMM, OEM, TDM, CDM, ADM (AEM/APM/ACM) and PRM core fields. TDM carries
 //! multiple segments with metadata, observation epochs, typed observation values and optional
 //! SIGMA; CDM carries the two objects, conjunction metadata and collision distance/speed/
 //! probability. AEM/ACM carry attitude segments and quaternion states, APM carries one attitude
@@ -16,8 +16,12 @@
 //! MESSAGE_ID, OBJECT1_ID/OBJECT2_ID) are accepted and ignored. TDM observation element names are
 //! a documented whitelist of measurement types; unknown names fail with the observation path.
 //! Writers emit a deterministic, indented document with fixed element order.
+//! OEM uses a stricter, unqualified profile. See [parse_oem_xml] for supported fields.
 
 use std::collections::BTreeMap;
+
+mod oem;
+pub use oem::{parse_oem_xml, write_oem_xml};
 
 use crate::FormatError;
 use crate::ccsds::{
@@ -49,12 +53,18 @@ struct XmlParser<'a> {
     text: &'a str,
     position: usize,
     elements: usize,
+    unqualified: bool,
 }
 
 impl<'a> XmlParser<'a> {
-    fn new(text: &'a str) -> Self {
+    fn new(text: &'a str, unqualified: bool) -> Self {
+        let bytes = text.len();
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        Self { text, position: 0, elements: 0 }
+        stkcraft_trace::function_result(
+            "formats::ndm_xml::XmlParser::new",
+            || stkcraft_trace::json!({"input": {"bytes": bytes, "unqualified": unqualified}, "output": {"bytes": text.len()}}),
+        );
+        Self { text, position: 0, elements: 0, unqualified }
     }
 
     fn remaining(&self) -> &'a str {
@@ -66,13 +76,20 @@ impl<'a> XmlParser<'a> {
     }
 
     fn skip_whitespace(&mut self) {
+        let start = self.position;
         while let Some(character) = self.remaining().chars().next() {
-            if character.is_whitespace() {
+            if matches!(character, ' ' | '\t' | '\n' | '\r') || (!self.unqualified && character.is_whitespace()) {
                 self.position += character.len_utf8();
             } else {
                 break;
             }
         }
+        stkcraft_trace::function_result("formats::ndm_xml::XmlParser::skip_whitespace", || {
+            stkcraft_trace::json!({
+                "input": {"byte_offset": start, "unqualified": self.unqualified},
+                "output": {"byte_offset": self.position}
+            })
+        });
     }
 
     fn error(&self, path: &str, message: impl Into<String>) -> FormatError {
@@ -119,11 +136,34 @@ impl<'a> XmlParser<'a> {
             }
             self.position += character.len_utf8();
         }
-        if self.position == start {
-            return Err(self.error(path, "expected an element or attribute name"));
-        }
-        let raw = self.text.get(start..self.position).ok_or_else(|| self.error(path, "invalid name boundary"))?;
-        Ok(local_name(raw))
+        let result = (|| {
+            if self.position == start {
+                return Err(self.error(path, "expected an element or attribute name"));
+            }
+            let raw = self.text.get(start..self.position).ok_or_else(|| self.error(path, "invalid name boundary"))?;
+            if !self.unqualified {
+                return Ok(local_name(raw));
+            }
+            // A prefix or a case change must never masquerade as an OEM element or unit.
+            // Limit path growth too: every descendant stores a copy of its parents' names.
+            if raw.len() > 64 || path.len() > 128 || raw.contains(':') || raw == "xmlns" {
+                return Err(self.error(path, "expected a bounded, unqualified XML name"));
+            }
+            match self.text.as_bytes().get(start.saturating_sub(1)) {
+                Some(b'<' | b'/') => {}
+                Some(b' ' | b'\t' | b'\r' | b'\n') if matches!(raw, "id" | "version" | "units") => {}
+                _ => return Err(self.error(path, "unexpected or unseparated OEM attribute")),
+            }
+            Ok(raw.to_owned())
+        })();
+        stkcraft_trace::function_result("formats::ndm_xml::XmlParser::read_name", || {
+            stkcraft_trace::json!({
+                "input": {"byte_offset": start, "unqualified": self.unqualified},
+                "output": {"bytes": result.as_ref().ok().map(String::len)},
+                "error_class": result.as_ref().err().map(FormatError::class),
+            })
+        });
+        result
     }
 
     fn decode_entities(&self, raw: &str, path: &str) -> Result<String, FormatError> {
@@ -312,10 +352,15 @@ fn local_name(raw: &str) -> String {
 }
 
 fn parse_document(text: &str) -> Result<XmlElement, FormatError> {
-    if text.len() > MAX_XML_BYTES {
-        return Err(FormatError::TooLarge);
-    }
-    XmlParser::new(text).parse_document()
+    let result = if text.len() > MAX_XML_BYTES { Err(FormatError::TooLarge) } else { XmlParser::new(text, false).parse_document() };
+    stkcraft_trace::function_result("formats::ndm_xml::parse_document", || {
+        stkcraft_trace::json!({
+            "input": {"bytes": text.len()},
+            "output": {"children": result.as_ref().ok().map(|root| root.children.len())},
+            "error_class": result.as_ref().err().map(FormatError::class),
+        })
+    });
+    result
 }
 
 fn check_container(element: &XmlElement, allowed: &[&str]) -> Result<(), FormatError> {

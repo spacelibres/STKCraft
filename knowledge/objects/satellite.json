@@ -7,41 +7,102 @@
   ],
   "properties": [
     {
+      "key": "name",
+      "valueType": "string",
+      "required": true,
+      "description": "Satellite name for object.create.satellite"
+    },
+    {
+      "key": "body",
+      "valueType": "string",
+      "required": true,
+      "description": "Dynamical owner for creation. An imported OEM declares its own center"
+    },
+    {
       "key": "orbit",
       "valueType": "object",
-      "required": true,
-      "description": "Orbit representation"
+      "required": false,
+      "description": "Osculating ICRF elements with epochTai, dynamicalConvention, distances in km and angles in degrees"
+    },
+    {
+      "key": "tle",
+      "valueType": "array",
+      "required": false,
+      "description": "Earth TLE line pair. Alternatively use line1 and line2"
+    },
+    {
+      "key": "spkTarget",
+      "valueType": "integer",
+      "required": false,
+      "description": "NAIF target identifier with verified kernel coverage"
     },
     {
       "key": "propagator",
       "valueType": "enum",
       "required": false,
-      "description": "Propagator: TwoBody/J2/J4/SGP4/HPOP"
+      "description": "TLE only. SGP4, TwoBody, J2, J4 or HPOP"
     },
     {
-      "key": "attitude",
-      "valueType": "object",
-      "required": false,
-      "description": "Attitude representation"
-    },
-    {
-      "key": "mass",
+      "key": "massKg",
       "valueType": "mass",
       "unit": "kg",
       "required": false,
-      "description": "Spacecraft mass"
+      "description": "HPOP spacecraft mass"
+    },
+    {
+      "key": "areaM2",
+      "valueType": "area",
+      "unit": "m²",
+      "required": false,
+      "description": "HPOP cross section"
+    },
+    {
+      "key": "stepSeconds",
+      "valueType": "duration",
+      "unit": "s",
+      "required": false,
+      "description": "HPOP integration step"
+    },
+    {
+      "key": "sha256",
+      "valueType": "string",
+      "required": false,
+      "description": "OEM input identity for object.import.oem"
+    },
+    {
+      "key": "missingInterpolation",
+      "valueType": "object",
+      "required": false,
+      "description": "Explicit OEM fallback for segments with neither method nor degree"
     }
   ],
   "constraints": [
     {
       "kind": "oneOf",
       "fields": [
-        "orbit.classical",
-        "orbit.cartesian",
-        "orbit.tle",
-        "orbit.oem"
+        "orbit",
+        "tle",
+        "spkTarget"
       ],
-      "description": "Exactly one orbit representation; orbit.oem is an imported CCSDS OEM file pinned by SHA-256, evaluated only inside its coverage"
+      "description": "Create with one orbit source. OEM import is a separate method and requires coverage."
+    },
+    {
+      "kind": "owner",
+      "fields": [
+        "tle",
+        "body"
+      ],
+      "description": "TLE and the satellite subpoint query require Earth."
+    },
+    {
+      "kind": "dependency",
+      "fields": [
+        "propagator",
+        "massKg",
+        "areaM2",
+        "stepSeconds"
+      ],
+      "description": "HPOP parameters apply only to that model."
     }
   ]
 }

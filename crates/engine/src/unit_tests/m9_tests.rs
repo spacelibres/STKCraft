@@ -141,6 +141,21 @@ fn timed_fixture(label: &str, begin: &str, end: &str) -> PathBuf {
 }
 
 #[test]
+fn mission_pair_import_starts_at_begin_time_when_epoch_is_earlier() {
+    let dir = timed_fixture("earlier", "2026-01-01T00:01:00Z", "2026-01-01T01:00:00Z");
+    write(
+        &dir,
+        "Timed.sc",
+        "stk.v.12.0\nBEGIN Scenario\n Name \"Offset\"\n Epoch \"2026-01-01T00:00:00Z\"\n BeginTime \"2026-01-01T00:01:00Z\"\n EndTime \"2026-01-01T01:00:00Z\"\nEND Scenario\n",
+    );
+    let mut engine = Engine::new();
+    engine.execute("scenario.import.sc", &json!({"path":dir,"import":true})).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(engine.minutes, 1.0);
+    assert_eq!(engine.current_epoch().unwrap(), engine.require_scenario().unwrap().start);
+}
+
+#[test]
 fn import_keeps_exact_nanosecond_times_and_rejects_reversed_times() {
     let dir = timed_fixture("exact", "2026-01-01T00:00:00.000000037Z", "2026-01-01T01:00:00.000000001Z");
     let mut engine = Engine::new();

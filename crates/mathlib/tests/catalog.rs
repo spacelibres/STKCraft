@@ -7,7 +7,8 @@ use stkcraft_mathlib::{Domain, Registry, SpecError, Status, validate_spec};
 fn public_catalog_matches_declared_length() {
     let catalogue = catalog();
     assert_eq!(catalogue.len(), catalog_len());
-    assert!((10..=20).contains(&catalogue.len()));
+    assert_eq!(catalogue.len(), 48);
+    assert!(catalogue.iter().any(|spec| spec.id == stkcraft_modules::SAFETY_COVARIANCE_FORMULA && spec.domain == Domain::Stats));
 }
 
 #[test]

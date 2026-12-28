@@ -7,6 +7,8 @@ use std::process::Command;
 use stkcraft_ai::Message;
 
 mod architecture;
+mod module_assembly;
+mod proofs;
 mod versioning;
 
 type Result<T> = std::result::Result<T, String>;
@@ -14,6 +16,7 @@ type Result<T> = std::result::Result<T, String>;
 const CRATE_LEVELS: &[(&str, u32)] = &[
     ("crates/math", 0),
     ("crates/trace", 0),
+    ("crates/modules", 0),
     ("crates/time", 0),
     ("crates/frames", 0),
     ("crates/ephem", 0),
@@ -27,12 +30,18 @@ const CRATE_LEVELS: &[(&str, u32)] = &[
     ("crates/formats", 3),
     ("crates/standards", 3),
     ("crates/ai-api", 3),
+    ("crates/compute-api", 3),
     ("crates/engine", 3),
     ("crates/ai", 4),
     ("crates/automation", 4),
+    ("crates/mcp", 4),
+    ("crates/compute-https", 4),
+    ("crates/compute-web", 4),
     ("crates/ui-egui", 5),
     ("apps/stkcraft", 6),
     ("apps/stkcraft-cli", 6),
+    ("apps/stkcraft-server", 6),
+    ("apps/stkcraft-web", 6),
     ("xtask", 6),
 ];
 
@@ -50,57 +59,67 @@ fn run() -> Result<()> {
 }
 
 fn dispatch(command: &str, args: &[String]) -> Result<()> {
-    if ["ci", "fmt", "clippy", "test", "layers", "assets", "docs", "lean", "wasm"].contains(&command) && !args.is_empty() {
-        return Err(format!("{command} does not accept arguments"));
-    }
-    match command {
-        "ci" => {
-            fmt_check()?;
-            clippy()?;
-            test()?;
-            mathlib(&["--check".to_string()])?;
-            knowledge(&["--check".into()])?;
-            wasm()?;
-            docs()?;
-            layers()?;
-            assets()?;
-            versioning::check(&repo_root())?;
-            println!("xtask ci: ok");
-            Ok(())
+    let result = (|| {
+        if ["ci", "fmt", "clippy", "test", "layers", "assets", "docs", "wasm", "assembly"].contains(&command) && !args.is_empty() {
+            return Err(format!("{command} does not accept arguments"));
         }
-        "fmt" => fmt(),
-        "clippy" => clippy(),
-        "test" => test(),
-        "layers" => layers(),
-        "assets" => assets(),
-        "version" => versioning::run(&repo_root(), args),
-        "changelog" => {
-            if !args.is_empty() && args != ["--check"] {
-                return Err("usage: cargo xtask changelog [--check]".into());
+        match command {
+            "ci" => {
+                fmt_check()?;
+                clippy()?;
+                test()?;
+                mathlib(&["--check".to_string()])?;
+                knowledge(&["--check".into()])?;
+                wasm()?;
+                docs()?;
+                layers()?;
+                assets()?;
+                versioning::check(&repo_root())?;
+                println!("xtask ci: ok");
+                Ok(())
             }
-            versioning::check(&repo_root())
-        }
-        "knowledge" => knowledge(args),
-        "i18n" => i18n(args),
-        "mathlib" => mathlib(args),
-        "docs" => docs(),
-        "lean" => lean(),
-        "wasm" => wasm(),
-        "skills" => {
-            if !args.is_empty() && args != ["--check"] {
-                return Err("usage: cargo xtask skills [--check]".into());
+            "fmt" => fmt(),
+            "clippy" => clippy(),
+            "test" => test(),
+            "layers" => layers(),
+            "assembly" => {
+                module_assembly::write_plan(module_assembly::PLAN, module_assembly::MIRROR, std::io::stdout().lock()).map_err(|e| e.to_string())
             }
-            knowledge(&["--check".into()])
+            "assets" => assets(),
+            "version" => versioning::run(&repo_root(), args),
+            "changelog" => {
+                if !args.is_empty() && args != ["--check"] {
+                    return Err("usage: cargo xtask changelog [--check]".into());
+                }
+                versioning::check(&repo_root())
+            }
+            "knowledge" => knowledge(args),
+            "i18n" => i18n(args),
+            "mathlib" => mathlib(args),
+            "docs" => docs(),
+            "lean" => proofs::run(args),
+            "wasm" => wasm(),
+            "skills" => {
+                if !args.is_empty() && args != ["--check"] {
+                    return Err("usage: cargo xtask skills [--check]".into());
+                }
+                knowledge(&["--check".into()])
+            }
+            "parity" => Err("parity oracle measurements are not available; native test success is not STK parity".into()),
+            "help" | "--help" | "-h" => {
+                println!(
+                    "xtask ci|fmt|clippy|test|layers|assembly|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]|lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]|i18n [de es fr ja ko ru ...]"
+                );
+                Ok(())
+            }
+            _ => Err(format!("unknown or unavailable xtask command: {command}; use help")),
         }
-        "parity" => Err("parity oracle measurements are not available; native test success is not STK parity".into()),
-        "help" | "--help" | "-h" => {
-            println!(
-                "xtask ci|fmt|clippy|test|layers|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs]|i18n [de es fr ja ko ru ...]"
-            );
-            Ok(())
-        }
-        _ => Err(format!("unknown or unavailable xtask command: {command}; use help")),
-    }
+    })();
+    stkcraft_trace::function_result(
+        "xtask::dispatch",
+        || serde_json::json!({"input":{"is_lean":command=="lean","is_mathlib":command=="mathlib","is_assembly":command=="assembly","argc":args.len()},"output":{"ok":result.is_ok()},"error":result.is_err()}),
+    );
+    result
 }
 
 fn cargo(args: &[&str]) -> Result<()> {
@@ -122,40 +141,7 @@ fn test() -> Result<()> {
 }
 
 fn wasm() -> Result<()> {
-    cargo(&["check", "-p", "stkcraft-render", "-p", "stkcraft-ui-egui", "--target", "wasm32-unknown-unknown"])
-}
-
-fn lean() -> Result<()> {
-    let root = repo_root();
-    let local = root.join("dist/lean-4.7.0/lean-4.7.0-windows/bin");
-    let lake = if Command::new("lake").arg("--version").output().is_ok() {
-        PathBuf::from("lake")
-    } else if local.join("lake.exe").is_file() {
-        local.join("lake.exe")
-    } else {
-        return Err(
-            "Lean toolchain not installed: install elan and leanprover/lean4:v4.7.0, or place it in dist/lean-4.7.0/lean-4.7.0-windows".to_string()
-        );
-    };
-    let mut path = local.to_string_lossy().to_string();
-    if let Ok(existing) = std::env::var("PATH") {
-        path = format!("{path};{existing}");
-    }
-    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    let status = Command::new(lake)
-        .arg("build")
-        .current_dir(root.join("formal"))
-        .env("PATH", &path)
-        .env(home, root.join("dist/home"))
-        .env("XDG_CACHE_HOME", root.join("dist/home/.cache"))
-        .status()
-        .map_err(|e| e.to_string())?;
-    if status.success() {
-        println!("lean: ok (mathlib4 formal layer built)");
-        Ok(())
-    } else {
-        Err("lake build failed".to_string())
-    }
+    cargo(&["check", "-p", "stkcraft-render", "-p", "stkcraft-ui-egui", "-p", "stkcraft-web", "--target", "wasm32-unknown-unknown"])
 }
 
 fn docs() -> Result<()> {
@@ -272,15 +258,25 @@ fn assets() -> Result<()> {
 }
 
 fn mathlib(args: &[String]) -> Result<()> {
-    let mode = args.first().map(String::as_str).unwrap_or("--check");
-    if args.len() > 1 || !matches!(mode, "--check" | "--write-docs") {
-        return Err("usage: cargo xtask mathlib [--check|--write-docs]".to_string());
-    }
-    let status = Command::new("cargo")
-        .args(["run", "--quiet", "-p", "stkcraft-mathlib", "--bin", "mathlib-gate", "--", mode])
-        .status()
-        .map_err(|error| format!("cannot run mathlib gate: {error}"))?;
-    if status.success() { Ok(()) } else { Err("mathlib gate failed".to_string()) }
+    let result = (|| {
+        let (mode, supplied) = match args {
+            [] => ("--check", None),
+            [mode] if matches!(mode.as_str(), "--check" | "--write-docs" | "--strict") => (mode.as_str(), None),
+            [flag, file, pin] if flag == "--check-bundle" => ("--check", Some((Path::new(file), pin.as_str()))),
+            _ => return Err("usage: cargo xtask mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]".to_string()),
+        };
+        proofs::check(mode == "--strict", supplied)?;
+        let status = Command::new("cargo")
+            .args(["run", "--quiet", "-p", "stkcraft-mathlib", "--bin", "mathlib-gate", "--", mode])
+            .status()
+            .map_err(|error| format!("cannot run mathlib gate: {error}"))?;
+        if status.success() { Ok(()) } else { Err("mathlib gate failed".to_string()) }
+    })();
+    stkcraft_trace::function_result(
+        "xtask::mathlib",
+        || serde_json::json!({"input":{"strict":args==["--strict"],"bundle":args.first().is_some_and(|f| f=="--check-bundle")},"output":{"ok":result.is_ok()},"error":result.is_err()}),
+    );
+    result
 }
 
 /// Fill missing rows in the UI language catalogs using DeepSeek. English strings in en.tsv are the

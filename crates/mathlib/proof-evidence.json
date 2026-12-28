@@ -1,0 +1,808 @@
+[
+  {
+    "formulaId": "frames.geodetic.motion",
+    "theorem": "Stkcraft.foot_rates",
+    "statement": "theorem foot_rates (m n h c e v : ℝ) (hm : m + h ≠ 0) (hn : n + h ≠ 0) (hc : c ≠ 0) :\n    let dφ := v / (m + h)\n    let dLon := e / ((n + h) * c)\n    (m + h) * dφ = v ∧ (n + h) * c * dLon = e ∧\n    (m * dφ)^2 + (n * c * dLon)^2 = (m * v / (m + h))^2 + (n * e / (n + h))^2",
+    "scope": "Local curvature rates and normal-foot velocity recover the ENU components at height.",
+    "remaining": "Differentiability of the WGS84 chart, polar limits, heading branches and floating-point error.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "e1db7b52e7c9c39b8a8b09e3395f8cb603c08f6a6b6c182d075a9a50f54ab3f4",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.geodetic.inverse",
+    "theorem": "Stkcraft.geodetic_inverse",
+    "statement": "theorem geodetic_inverse (p z q n c s r : ℝ)\n    (hp : p = r*c) (hz : z + (1-q)*n*s = r*s) (hc : c^2+s^2 = 1)\n    (hq : 0 < q) (hb : q ≤ 1) (hpos : p ≠ 0 ∨ z ≠ 0) :\n    (p*c + z*s - n*(c^2+q*s^2) = r-n ∧ p = (n+(r-n))*c ∧ z = (q*n+(r-n))*s) ∧\n    ∀ t u : ℝ, 0 < q+t → 0 < q+u →\n      p^2/(1+t)^2 + q*(z^2/(q+t)^2) = p^2/(1+u)^2 + q*(z^2/(q+u)^2) → t = u",
+    "scope": "Exact fixed direction recovers height and meridian coordinates. The ellipsoid normal multiplier is unique on the regular branch t > -q.",
+    "remaining": "Existence and convergence of the finite iteration, floating-point rounding and azimuth at a pole.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "98b5db7706c913d5a697da8cb26685a21e51cd21b65fdcf4d4d287ca94cace03",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.geodetic.wgs84",
+    "theorem": "Stkcraft.normal_foot",
+    "statement": "theorem normal_foot (n a q c s h : ℝ) (hc : c^2 + s^2 = 1)\n    (hn : n^2 * (c^2 + q * s^2) = a^2) :\n    q * (n * c)^2 + (n * q * s)^2 = q * a^2 ∧\n    ((n+h)*c - n*c)*c + ((n*q+h)*s - n*q*s)*s = h",
+    "scope": "The normal foot lies on the oblate ellipsoid and projecting the displacement recovers signed height.",
+    "remaining": "Forward trigonometry and floating-point rounding. Inversion has a separate record.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "e92f91fde0519438bbf32174cae9d28b5d2e241da4ff28c397399bedb8e13c9d",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.geodetic.spheroid",
+    "theorem": "Stkcraft.spheroid_site",
+    "statement": "theorem spheroid_site (n a q c s u v h : ℝ) (hc : c^2 + s^2 = 1)\n    (hu : u^2 + v^2 = 1) (hn : n^2 * (c^2 + q * s^2) = a^2) :\n    q * ((n*c*u)^2 + (n*c*v)^2) + (n*q*s)^2 = q*a^2 ∧\n    ((n+h)*c*u - n*c*u)*(c*u) + ((n+h)*c*v - n*c*v)*(c*v) +\n      ((n*q+h)*s - n*q*s)*s = h",
+    "scope": "The three-dimensional foot obeys the spheroid equation and its normal displacement projects to signed height for any longitude.",
+    "remaining": "Positive axis selection, geodetic trigonometry, rotation, provider implementation and binary64 arithmetic.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "5901b484a21ed401ff51cd5c3d955f9ec96c50b9dea683c3821942f3b85e24dc",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.rotation.enu",
+    "theorem": "Stkcraft.local_enu",
+    "statement": "theorem local_enu (s c u v : ℝ) (hlat : s^2+c^2=1) (hlon : u^2+v^2=1) :\n    (-u)^2 + v^2 = 1 ∧ (-s*v)^2 + (-s*u)^2 + c^2 = 1 ∧\n    (-u)*(-s*v) + v*(-s*u) = 0 ∧\n    v*c = c*v ∧ -(-u*c) = c*u ∧ (-u)*(-s*u) - v*(-s*v) = s",
+    "scope": "For unit trigonometric pairs the east and north rows are orthonormal and their cross product is the up row.",
+    "remaining": "Site selection, latitude type, meridian convention at poles, trigonometric evaluation and binary64 arithmetic.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "354ab1a7a5aa232c7d29f0e2b12b25623a6852504c032671ae4ac187a3754772",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.rotation.quaternion",
+    "theorem": "Stkcraft.rotation_quaternion",
+    "statement": "theorem rotation_quaternion (w x y z : ℝ) (h : w^2 + x^2 + y^2 + z^2 = 1) :\n    let a := 1 - 2*(y^2 + z^2)\n    let b := 1 - 2*(x^2 + z^2)\n    let c := 1 - 2*(x^2 + y^2)\n    let t := a + b + c\n    1+t = 4*w^2 ∧ 1-t+2*a = 4*x^2 ∧ 1-t+2*b = 4*y^2 ∧ 1-t+2*c = 4*z^2 ∧\n    (1 ≤ 1+t ∨ 1 ≤ 1-t+2*a ∨ 1 ≤ 1-t+2*b ∨ 1 ≤ 1-t+2*c)",
+    "scope": "For a real unit quaternion the four diagonal recovery expressions are four times the squared components and at least one is at least one.",
+    "remaining": "Off-diagonal recovery, input validation, sign at half turns, provider implementation, normalization and binary64 arithmetic.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "c6012f775396f5f5bef263f939fce11888ae7e1512d9feba7f92ac4cc812d596",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.rotation.compose",
+    "theorem": "Stkcraft.hamilton_associative",
+    "statement": "theorem hamilton_associative (a b c : Quat) :\n    Quat.mul (Quat.mul a b) c = Quat.mul a (Quat.mul b c)",
+    "scope": "Associativity of Hamilton composition before normalization.",
+    "remaining": "Component order at the Rust boundary, normalization and finite precision.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "6c1d97be9632c8beeb8c3bd200b8db0f03c9f6faf27bcef566a2fb6d6bf4c9d4",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.precession.iau2006",
+    "theorem": "Stkcraft.passive_length",
+    "statement": "theorem passive_length (x y t : ℝ) :\n    (x * Real.cos t + y * Real.sin t)^2 + (y * Real.cos t - x * Real.sin t)^2 = x^2+y^2",
+    "scope": "Each passive two-axis rotation preserves squared length for every precession angle.",
+    "remaining": "Precession polynomial coefficients, rotation order, epoch conversion and matrix evaluation.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "ac1e8c84b5159a7373b16405ab1c947ba14ab7a0e6d9d0a97fd087986412fb5c",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.precession.angles",
+    "theorem": "Stkcraft.p03_angles",
+    "statement": "theorem p03_angles (t : ℝ) :\n    2.650545 + 2306.083227*t + 0.2988499*t^2 + 0.01801828*t^3 - 0.000005971*t^4 - 0.0000003173*t^5 =\n      (26505450000+t*(23060832270000+t*(2988499000+t*(180182800+t*(-59710-t*3173)))))/10000000000 ∧\n    -2.650545 + 2306.077181*t + 1.0927348*t^2 + 0.01826837*t^3 - 0.000028596*t^4 - 0.0000002904*t^5 =\n      (-26505450000+t*(23060771810000+t*(10927348000+t*(182683700+t*(-285960-t*2904)))))/10000000000 ∧\n    2004.191903*t - 0.4294934*t^2 - 0.04182264*t^3 - 0.000007089*t^4 - 0.0000001274*t^5 =\n      t*(20041919030000+t*(-4294934000+t*(-418226400+t*(-70890-t*1274))))/10000000000",
+    "scope": "P03 equatorial angles in arcseconds equal the nested integer polynomials scaled by ten billion for every real Julian century argument.",
+    "remaining": "Physical range of the fitted coefficients, conversion to radians, TT input and evaluation in binary64.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "ca4237ed7577e6b36be3813139b1240fca37d4c011c138a8f60e6019136119b0",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.obliquity.iau2006",
+    "theorem": "Stkcraft.p03_obliquity",
+    "statement": "theorem p03_obliquity (t : ℝ) :\n    84381.406 - 46.836769*t - 0.0001831*t^2 + 0.00200340*t^3 - 0.000000576*t^4 - 0.0000000434*t^5 =\n      (843814060000000+t*(-468367690000+t*(-1831000+t*(20034000+t*(-5760-t*434)))))/10000000000",
+    "scope": "P03 mean obliquity in arcseconds equals the scaled nested polynomial with integer coefficients for every real Julian century argument.",
+    "remaining": "Fit error and range, TT conversions, binary64 coefficients and rounding to radians.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "1a0ec341fe39786edb485ad2fe9fa4e51048c4ed2cda7907e972c85edd2cc6b3",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.equinoxes.principal",
+    "theorem": "Stkcraft.equinox_projection",
+    "statement": "theorem equinox_projection (d ε : ℝ) :\n    (d * Real.cos ε)^2 + (d * Real.sin ε)^2 = d^2 ∧ |d * Real.cos ε| ≤ |d|",
+    "scope": "Orthogonal projection of longitude nutation conserves squared displacement and bounds the classical equinox term.",
+    "remaining": "Complementary terms, choice of nutation series, angular conventions and floating-point rounding.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "b18557590d10e90622166e4eef79e796fba128f5422743a735d9283331d0a76e",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.bias.j2000",
+    "theorem": "Stkcraft.frame_bias_length",
+    "statement": "theorem frame_bias_length (x y z a b c : ℝ) :\n    let u := x * Real.cos a + y * Real.sin a\n    let v := y * Real.cos a - x * Real.sin a\n    let w := z * Real.cos b + u * Real.sin b\n    let i := u * Real.cos b - z * Real.sin b\n    i^2 + (v * Real.cos c + w * Real.sin c)^2 + (w * Real.cos c - v * Real.sin c)^2 = x^2+y^2+z^2",
+    "scope": "The passive R1 R2 R3 frame-bias chain preserves squared length for every real input vector.",
+    "remaining": "Direction, sign and adopted bias values against IERS, binary64 evaluation and matrix assembly.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "1974ef35fdec7cda42b84dee1e2ae9069e0252d406bfd0faabe4329b3360201a",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.nutation.truncated",
+    "theorem": "Stkcraft.longitude_bound",
+    "statement": "theorem longitude_bound (a b c d : ℝ) :\n    |-1720 * Real.sin a - 132 * Real.sin b - 23 * Real.sin c + 21 * Real.sin d| ≤ 1896",
+    "scope": "The four longitude terms have a uniform absolute bound in hundredths of an arcsecond.",
+    "remaining": "Argument polynomials, obliquity, series truncation error and coefficients against observations.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "140bb0163a8f0f598fbefbe69fc4db3e50d556fa709a4013b88d8c116098ed38",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.teme.icrf",
+    "theorem": "Stkcraft.equinox_inverse",
+    "statement": "theorem equinox_inverse (x y s c : ℝ) (h : s^2+c^2=1) :\n    (c*x+s*y)*c-(c*y-s*x)*s=x ∧ (c*x+s*y)*s+(c*y-s*x)*c=y",
+    "scope": "The inverse equinox rotation undoes the forward rotation for any correction angle.",
+    "remaining": "Equation of the equinoxes, remaining bias and nutation chain and velocity derivatives.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "5ee8a4bf3e4b74e61fafde586274c0e2e0f2fd55f64fa4be1c9dc7eb04795b35",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.cio.iers2010",
+    "theorem": "Stkcraft.pole_coefficient",
+    "statement": "theorem pole_coefficient (x y z : ℝ) (hz : x^2+y^2+z^2=1) (hp : 0 ≤ z) :\n    (x^2+y^2) / (1+z) = 1-z",
+    "scope": "The normalized celestial pole satisfies the coefficient relation used in the pole rotation.",
+    "remaining": "Series evaluation, time scales, polar motion, Earth rotation composition and derivative accuracy.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "083222982f060d55db50901006c23137f476aee84b3cd4f1c0e4f1f0bdd1de9b",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "access.range.rate",
+    "theorem": "Stkcraft.radial_rate",
+    "statement": "theorem radial_rate (r d x y z vx vy vz : ℝ) (hr : 0<r)\n    (h : 2*r*d=2*x*vx+2*y*vy+2*z*vz) : d=(x*vx+y*vy+z*vz)/r",
+    "scope": "Differentiating the squared range identity determines a unique radial rate at positive range.",
+    "remaining": "State and frame derivatives, differentiability at the requested epoch and numerical conditioning.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "73e9f502415711c3c0e7d29fcc7727f96ae4da7428cad2e848d73027b0448e7f",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "access.aer.localHorizontal",
+    "theorem": "Stkcraft.aer_unit",
+    "statement": "theorem aer_unit (a e : ℝ) :\n    (Real.sin a*Real.cos e)^2 + (Real.cos a*Real.cos e)^2 + Real.sin e^2 = 1",
+    "scope": "The azimuth and elevation decomposition gives a unit ENU direction.",
+    "remaining": "Inverse atan2 conventions and zenith handling, local-axis construction and numerical error.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "8ef46fc18398de94568e36b9e5b756a34d2e83ab2f886db48518d72128886128",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "access.aer.localRates",
+    "theorem": "Stkcraft.planar_rates",
+    "statement": "theorem planar_rates (e n u v : ℝ) (h : e^2+n^2 ≠ 0) :\n    let d := (e*u+n*v)/(e^2+n^2)\n    let a := (n*u-e*v)/(e^2+n^2)\n    d*e+a*n=u ∧ d*n-a*e=v",
+    "scope": "Radial and azimuthal components reconstruct the planar ENU velocity off the vertical axis.",
+    "remaining": "Elevation derivative, singularity threshold, frame motion and numerical error.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "b59e1324dbfaf49ca3795369a03220cb2977a93571c28d72cb872b74228a1557",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "access.event.bracket",
+    "theorem": "Stkcraft.event_bracket_radius",
+    "statement": "theorem event_bracket_radius (l m u : ℝ) (hl : l ≤ m) (hu : m ≤ u) :\n    (∀ r : ℝ, max (m-l) (u-m) ≤ r ↔ ∀ x : ℝ, l ≤ x → x ≤ u → |x-m| ≤ r) ∧\n    (m = (l+u)/2 → m-l = (u-l)/2 ∧ u-m = (u-l)/2 ∧ max (m-l) (u-m) = (u-l)/2)",
+    "scope": "The farther endpoint gives the least uniform distance bound for points in an ordered bracket. An exact midpoint halves both subintervals.",
+    "remaining": "Existence and uniqueness of a crossing, sampling completeness, clock conversion and correspondence with Rust integer operations.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "7864e00025c113f8ad594038e1f10e0fe0d8e08d1655390967cffb0c89454f6d",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "access.window.duration",
+    "theorem": "Stkcraft.window_duration_bounds",
+    "statement": "theorem window_duration_bounds (a b c d : ℝ) (hab : a ≤ b) (hbc : b < c) (hcd : c ≤ d) :\n    0 < c-b ∧\n    (∀ s t : ℝ, a ≤ s → s ≤ b → c ≤ t → t ≤ d → c-b ≤ t-s ∧ t-s ≤ d-a) ∧\n    (∀ l u : ℝ, (∀ s t : ℝ, a ≤ s → s ≤ b → c ≤ t → t ≤ d → l ≤ t-s ∧ t-s ≤ u) →\n      l ≤ c-b ∧ d-a ≤ u)",
+    "scope": "For separated ordered brackets, the extreme endpoint differences give attained duration limits, including degenerate brackets.",
+    "remaining": "Event identity, missed windows, clock quantization, Rust correspondence and propagation of model errors.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "37c5c594846f4be67d5d1d4d4d60bd07ecb08ed653972724300fc88951e36438",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "access.interval.accumulate",
+    "theorem": "Stkcraft.interval_accumulation",
+    "statement": "theorem interval_accumulation (a b c origin covered gap : ℤ)\n    (hab : a < b) (hbc : b < c) (partition : covered + gap = b - origin) :\n    0 < c - b ∧ (b - a) + (c - b) = c - a ∧\n    (covered + (c - b)) + gap = c - origin ∧\n    covered + (gap + (c - b)) = c - origin ∧\n    covered + (c - b) > covered ∧ 0 < c - a",
+    "scope": "For ordered integer ticks, duration is additive across a split. Assigning the next positive span to either coverage or gap preserves their sum.",
+    "remaining": "Minute conversion, sorting and member classification, fixed width overflow checks, and correspondence with Rust.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "73e12af1944a365c57308b801a09e7a7e1ca8cf53520c241d0aabb77255e4195",
+    "axioms": [
+      "propext",
+      "Quot.sound",
+      "Classical.choice"
+    ]
+  },
+  {
+    "formulaId": "access.visibility.lineOfSight",
+    "theorem": "Stkcraft.segment_clamped_minimum",
+    "statement": "theorem segment_clamped_minimum (a b c : ℝ) (ha : 0 < a) :\n    let p := max 0 (min 1 (-b / a))\n    0 ≤ p ∧ p ≤ 1 ∧ ∀ t : ℝ, 0 ≤ t → t ≤ 1 →\n      a*p^2+2*b*p+c ≤ a*t^2+2*b*t+c",
+    "scope": "For positive quadratic coefficient the clamped projection minimizes the scaled segment quadratic on the closed unit interval.",
+    "remaining": "Ellipsoid scaling, floating point evaluation, surface allowance and search completeness.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "4ac01d69d98bf6cfec7657657ba0ab7b1ddb1905e6483fdca1bd88fd72bdbc64",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "sensor.fov.conic",
+    "theorem": "Stkcraft.cone_components",
+    "statement": "theorem cone_components (x y z u v w : ℝ) :\n    (y*w-z*v)^2+(z*u-x*w)^2+(x*v-y*u)^2+(x*u+y*v+z*w)^2 =\n      (x^2+y^2+z^2)*(u^2+v^2+w^2)",
+    "scope": "The squared transverse and axial components sum to the product of squared direction lengths.",
+    "remaining": "Normalization, atan2 branch, angular rounding, aperture comparison and pointing.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "1853d44302776a66974cd34c4712e78dad11f63cb59a4c1f0b5ec4e9804de66b",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "sensor.fov.rectangular",
+    "theorem": "Stkcraft.side_planes",
+    "statement": "theorem side_planes (x f k : ℝ) (hf : 0<f) :\n    |x|/f ≤ k ↔ - (k*f) ≤ x ∧ x ≤ k*f",
+    "scope": "A projected absolute slope bound at positive depth is equivalent to its two side planes.",
+    "remaining": "Conversion from atan2 to a slope, rear hemisphere and wide-angle conventions.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "c8ee0943c372046a575b56d07094a6f807c01a23b95733855852e268a24067a8",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "sensor.pointing.nadir",
+    "theorem": "Stkcraft.nadir_normal",
+    "statement": "theorem nadir_normal (x y z u v w : ℝ) :\n    x*(y*w-z*v)+y*(z*u-x*w)+z*(x*v-y*u)=0 ∧\n    u*(y*w-z*v)+v*(z*u-x*w)+w*(x*v-y*u)=0",
+    "scope": "The position-velocity cross product is perpendicular to the orbital plane.",
+    "remaining": "Degenerate cases, normalization, handedness and frame and pointing composition.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "e26e0e2145310951cc4ef95bd2c7fa10705b31a8452fcf321217c8f864fab802",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "num.interp.hermite",
+    "theorem": "Stkcraft.hermite_endpoints",
+    "statement": "theorem hermite_endpoints (a b u v : ℝ) :\n    let p := fun s : ℝ => (2*s^3-3*s^2+1)*a + (s^3-2*s^2+s)*u + (-2*s^3+3*s^2)*b + (s^3-s^2)*v\n    let d := fun s : ℝ => (6*s^2-6*s)*a + (3*s^2-4*s+1)*u + (-6*s^2+6*s)*b + (3*s^2-2*s)*v\n    p 0=a ∧ p 1=b ∧ d 0=u ∧ d 1=v",
+    "scope": "The two-node cubic has the specified values and tangent coefficients at both endpoints.",
+    "remaining": "Divided differences at arbitrary order, node selection and error amplification.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "950b5cbda19eb892fb2840602f408f1f2cc7b68575bd47cbc158c6540ddaa376",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "num.interp.lagrange",
+    "theorem": "Stkcraft.affine_interpolation",
+    "statement": "theorem affine_interpolation (x a b m c : ℝ) (h : a≠b) :\n    (m*a+c)*(x-b)/(a-b) + (m*b+c)*(x-a)/(b-a) = m*x+c",
+    "scope": "Two distinct nodes reproduce any affine polynomial by Lagrange interpolation.",
+    "remaining": "Arbitrary order and node choice, repeated-node rejection and stability.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "6147cf2298f7074b68d08f03e4ac059f0f5ba80cf4750d44e90ddf8a157137b3",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "num.integrate.rk4",
+    "theorem": "Stkcraft.rk4_linear",
+    "statement": "theorem rk4_linear (y z : ℝ) :\n    let a := z*y\n    let b := z*(y+a/2)\n    let c := z*(y+b/2)\n    let d := z*(y+c)\n    y + (a+2*b+2*c+d)/6 = y*(1+z+z^2/2+z^3/6+z^4/24)",
+    "scope": "The four RK stages give the fourth-degree stability polynomial for a linear autonomous scalar equation.",
+    "remaining": "Nonlinear order conditions, step control, finite arithmetic and stability of the mission system.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "a1d239b6419546101b6cef37d678770b5a2e56b872f33b156f3742c368a7da33",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "num.root.brent",
+    "theorem": "Stkcraft.midpoint_bracket",
+    "statement": "theorem midpoint_bracket (a b : ℝ) (h : a<b) :\n    a<(a+b)/2 ∧ (a+b)/2<b ∧ (a+b)/2-a=(b-a)/2 ∧ b-(a+b)/2=(b-a)/2",
+    "scope": "A midpoint fallback strictly reduces either side of an ordered real bracket by half.",
+    "remaining": "Sign preservation, interpolation acceptance, termination and rounding at machine resolution.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "1309f8b9c909345817887e7c76f285dc657afc9ac2874a01c7dc5544beaec719",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "orbit.twobody.kepler",
+    "theorem": "Stkcraft.kepler_solution",
+    "statement": "theorem kepler_solution (e M : ℝ) (h0 : 0 ≤ e) (h1 : e < 1) :\n    StrictMono (keplerMean e) ∧\n    ∃ E : ℝ, E ∈ Set.Icc (M-e) (M+e) ∧ keplerMean e E = M ∧\n      (∀ x, keplerMean e x = M → x = E) ∧\n      (0 ≤ M → M ≤ Real.pi → E ∈ Set.Icc M (min Real.pi (M+e))) ∧\n      (∀ x, |x-E| ≤ |keplerMean e x - M|/(1-e)) ∧\n      ∀ x r δ, |(keplerMean e x - M) - r| ≤ δ → |x-E| ≤ (|r|+δ)/(1-e)",
+    "scope": "Unique real elliptic root in M ± e. For 0 ≤ M ≤ π the bracket tightens to M through min(π,M+e). A residual with known absolute uncertainty bounds the forward error.",
+    "remaining": "Rounding in argument reduction, trigonometry and evaluation, iteration termination and correspondence of the executable branches.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "b5802c604fe49c099d0570a2be0f064dfc6abf71610586f34c30cc995b7a1610",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "certifiedOutput": {
+      "theorem": "Stkcraft.kepler_00005",
+      "statement": "∃ E : ℝ, Stkcraft.keplerMean (6700156486586567/36028797018963968) E = 6076424377368997/18014398509481984 ∧ |7417118701507134/18014398509481984 - E| ≤ 1/1000000000000000",
+      "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005 epoch. Two-body equation only. Excludes decimal input conversion, propagation and SGP4.",
+      "eccentricityBits": "3fc7cdc1bf5290c7",
+      "meanRadBits": "3fd59679cc8481a5",
+      "eccentricRadBits": "3fda59d48575d23e",
+      "absoluteErrorRad": "1e-15",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    "additionalOutputs": [
+      {
+        "theorem": "Stkcraft.kepler_signed_0",
+        "statement": "∃ E : ℝ, Stkcraft.keplerMean (((206789343255670013160402386403401614517509571826767972404297728:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) E = -(((1725630819836836449620251755478288984388116578818773939843497984:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) ∧ |-(((1929627647834545482953085091946934595754117705459674562942730240:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+        "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at -40 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+        "eccentricityBits": "3fc7cdc1bf5290c7",
+        "meanRadBits": "bff8d47411cfbe74",
+        "eccentricRadBits": "bffbc3e2f9932739",
+        "absoluteErrorRad": "1e-15",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      {
+        "theorem": "Stkcraft.kepler_signed_1",
+        "statement": "∃ E : ℝ, Stkcraft.keplerMean (((22976593695074445906711376267044623835278841314085330267144192:ℤ):ℝ)/((123552193457616037474579843216996498068142662213385591317331968:ℤ):ℝ)) E = -(((45854218259773596257889826977619333715231629553495719507132416:ℤ):ℝ)/((123552193457616037474579843216996498068142662213385591317331968:ℤ):ℝ)) ∧ |-(((55898443818932999812327093943943404954279210529487739563278336:ℤ):ℝ)/((123552193457616037474579843216996498068142662213385591317331968:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+        "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at -15 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+        "eccentricityBits": "3fc7cdc1bf5290c7",
+        "meanRadBits": "bfd7c0a1fae4cca5",
+        "eccentricRadBits": "bfdcf4939eefa755",
+        "absoluteErrorRad": "1e-15",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      {
+        "theorem": "Stkcraft.kepler_signed_2",
+        "statement": "∃ E : ℝ, Stkcraft.keplerMean (((68929781085223337720134128801133871505836523942255990801432576:ℤ):ℝ)/((370656580372848112423739529650989494204427986640156773951995904:ℤ):ℝ)) E = (((387614487420228741668160404448811906504825041973414501671763968:ℤ):ℝ)/((370656580372848112423739529650989494204427986640156773951995904:ℤ):ℝ)) ∧ |(((452356318907702456419207706139994642623182109020651243578589184:ℤ):ℝ)/((370656580372848112423739529650989494204427986640156773951995904:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+        "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at +15 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+        "eccentricityBits": "3fc7cdc1bf5290c7",
+        "meanRadBits": "3ff0bb6564fb73fc",
+        "eccentricRadBits": "3ff386d60873ed09",
+        "absoluteErrorRad": "1e-15",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      {
+        "theorem": "Stkcraft.kepler_signed_3",
+        "statement": "∃ E : ℝ, Stkcraft.keplerMean (((206789343255670013160402386403401614517509571826767972404297728:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) E = (((2475786317759560123123563134583761747951699936655713983361187840:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) ∧ |(((2621776860005402752823581948410652377384395700779399750753452032:ℤ):ℝ)/((1111969741118544337271218588952968482613283959920470321855987712:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+        "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at +40 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+        "eccentricityBits": "3fc7cdc1bf5290c7",
+        "meanRadBits": "4001cfd87c08ffa3",
+        "eccentricRadBits": "4002dcba45c2cd4c",
+        "absoluteErrorRad": "1e-15",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      {
+        "theorem": "Stkcraft.kepler_signed_4",
+        "statement": "∃ E : ℝ, Stkcraft.keplerMean (((620368029767010039481207159210204843552528715480303917212893184:ℤ):ℝ)/((3335909223355633011813655766858905447839851879761410965567963136:ℤ):ℝ)) E = (((10420868663816112205248028086295179475843371379045530850226601984:ℤ):ℝ)/((3335909223355633011813655766858905447839851879761410965567963136:ℤ):ℝ)) ∧ |(((10430151168869276843524824265986613793883172679325554677968273408:ℤ):ℝ)/((3335909223355633011813655766858905447839851879761410965567963136:ℤ):ℝ)) - E| ≤ 1/((1000000000000000:ℤ):ℝ)",
+        "source": "Vallado et al., AIAA 2006-6753 Rev 3, 00005. TwoBody at +59 min from epoch. Signed elliptic equation for binary64 inputs only. No TLE conversion, angular advance, SGP4 or state accuracy claim.",
+        "eccentricityBits": "3fc7cdc1bf5290c7",
+        "meanRadBits": "4008fda348689af7",
+        "eccentricRadBits": "400903562ad248f6",
+        "absoluteErrorRad": "1e-15",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      }
+    ]
+  },
+  {
+    "formulaId": "orbit.twobody.mean",
+    "theorem": "Stkcraft.epoch_anomaly",
+    "statement": "theorem epoch_anomaly (e c s b E : ℝ) (h : c^2+s^2=1) (hb : b^2=1-e^2)\n    (hp : 0 < 1+e*c) :\n    ((e+c)/(1+e*c))^2 + (b*s/(1+e*c))^2 = 1 ∧\n    keplerMean e E = (1-e)*E + e*(E-Real.sin E)",
+    "scope": "The true-to-eccentric anomaly direction is a unit vector after positive radial scaling and the cancellation-resistant mean anomaly identity holds.",
+    "remaining": "Floating-point half-angle reduction, atan2 branch cuts, series truncation and time advancement.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "869e2e86aeea46b6df4a1e4a47b5caa8373e2bae02721e05a5f0aa3bc3d8aeef",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "orbit.twobody.elements",
+    "theorem": "Stkcraft.elliptic_state",
+    "statement": "theorem elliptic_state (a e c s b k μ : ℝ) (h : c^2+s^2=1) (hb : b^2=1-e^2)\n    (hk : k^2=μ*a) (hd : a*(1-e*c) ≠ 0) :\n    let x := a*(c-e)\n    let y := a*b*s\n    let r := a*(1-e*c)\n    let vx := -k*s/r\n    let vy := k*b*c/r\n    x^2+y^2=r^2 ∧ x*vy-y*vx=k*b ∧ r^2*(vx^2+vy^2)=μ*a*(1-(e*c)^2)",
+    "scope": "In perifocal axes the scaled Cartesian state has the expected radius, angular momentum and vis-viva energy for a bound orbit.",
+    "remaining": "Executable arithmetic, model selection, gravity data, elliptic solve and composition with the reference frame.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "ef6c4ae3a7437eac386ba6e07905221f44a15d9483b32cd4a00aad404676b8a0",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "frames.rotation.perifocal",
+    "theorem": "Stkcraft.perifocal_norm",
+    "statement": "theorem perifocal_norm (x y z Ω i ω : ℝ) :\n    let x₁ := x*Real.cos ω - y*Real.sin ω\n    let y₁ := x*Real.sin ω + y*Real.cos ω\n    let y₂ := y₁*Real.cos i - z*Real.sin i\n    let z₂ := y₁*Real.sin i + z*Real.cos i\n    (x₁*Real.cos Ω - y₂*Real.sin Ω)^2 + (x₁*Real.sin Ω + y₂*Real.cos Ω)^2 + z₂^2 =\n      x^2+y^2+z^2",
+    "scope": "Active Z-X-Z rotations preserve squared vector norm at every step, hence also for the full perifocal rotation.",
+    "remaining": "Angle conventions at the caller, matrix composition order, frame provenance and rounding.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "1c2e31f1efc3ceb8ba631f3b54817876ded7c4bdc174e3f3d9749eaf4d81e98a",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "orbit.j2.secular",
+    "theorem": "Stkcraft.j2_inclination",
+    "statement": "theorem j2_inclination (k c : ℝ) (h : 5*c^2=1) :\n    k/2*(5*c*c-1)=0 ∧ -k*(-c) = -(-k*c)",
+    "scope": "The perigee rate cancels at the critical inclination and the node rate reverses with the inclination cosine.",
+    "remaining": "Derivation from the disturbing potential, fitted constants and domain of secular validity.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "047431712e2293f324ee98f42f0c3a1eaa4357379367a0f54ab9a96b30c6c7f7",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "orbit.forces.j2j4",
+    "theorem": "Stkcraft.zonal_vertical",
+    "statement": "theorem zonal_vertical (u n p d : ℝ) :\n    (u≠0 → u*(n*p - (1-u^2)/u*d) = u*n*p - (1-u^2)*d) ∧\n    (u=0 → u*n*p - (1-u^2)*d = -d)",
+    "scope": "Removing the latitude division gives the same vertical zonal term off the equator and a finite value on it.",
+    "remaining": "Full gradient of each zonal potential, normalization and numerical agreement with a gravity reference.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "4584fa899f0993fcdc923e5ef8d7ef7b66fd13e1145556d4d48d715a6d14f1bf",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "orbit.sgp4.initl",
+    "theorem": "Stkcraft.init_denominator",
+    "statement": "theorem init_denominator (e a : ℝ) (h : 0 ≤ e) (he : e<1) (ha : 0<a) :\n    0 < a^2 * (Real.sqrt (1-e^2))^3",
+    "scope": "The elliptic eccentricity bound gives a positive beta cubed denominator for a positive initial axis.",
+    "remaining": "SGP4 model, mean motion recovery, other denominators, validity of TLE inputs and propagation error.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "48d84883f76307b92f90c92c2403fc7a305004587bd661505b4c6a9bc2bcda7a",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "stats.covariance.psd",
+    "theorem": "Stkcraft.covariance_pivot",
+    "statement": "theorem covariance_pivot {V : Type} [Zero V] (p scale : ℝ) (hs : 0 < scale)\n    (b q : V → ℝ) (hb : b 0 = 0) (hq : q 0 = 0) :\n    (∀ (x : ℝ) (y : V), 0 ≤ scale * (p*x^2 + 2*b y*x + q y)) ↔\n      (p = 0 ∧ (∀ y, b y = 0) ∧ ∀ y, 0 ≤ q y) ∨\n      (0 < p ∧ ∀ y, 0 ≤ p*q y - (b y)^2)",
+    "scope": "Exact equivalence of a positively scaled real block quadratic form with the positive or zero pivot tests, including singular blocks.",
+    "remaining": "IEEE binary64 decoding, array and integer implementation, recursive composition and the statistical validity of the reported uncertainty.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "b994777cfa1380a53359023b48694385180e3211e18986085798e8bcbadcba7c",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "stats.mean.sample",
+    "theorem": "Stkcraft.mean_unique",
+    "statement": "theorem mean_unique (xs : List ℝ) (h : 0 < xs.length) (m : ℝ) :\n    xs.sum - (xs.length : ℝ)*m=0 ↔ m=xs.sum/(xs.length : ℝ)",
+    "scope": "For a nonempty list the real arithmetic mean uniquely solves the zero residual sum equation.",
+    "remaining": "Floating-point summation, overflow and the behavior on invalid samples.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "707b77457741e61698a62a69d54abe4292731e150174aa16834ea3f6244e17d0",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "time.scale.tai",
+    "theorem": "Stkcraft.tai_inverse",
+    "statement": "theorem tai_inverse (u d : ℝ) : (u+d)-d = u ∧ (u-d)+d=u",
+    "scope": "UTC and TAI arithmetic are inverse given a fixed external offset.",
+    "remaining": "Leap labels, the selected table, time span limits and exact integer representation.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "1064dd07290c5c72a72e381d9c7a809530a42b7e1f60b224fac5f1ab0d908e27",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "time.scale.tt",
+    "theorem": "Stkcraft.tt_offset",
+    "statement": "theorem tt_offset (a b : ℝ) : (a+32.184)-32.184=a ∧ (a+32.184)-(b+32.184)=a-b",
+    "scope": "The exact TT offset in seconds is reversible and preserves time intervals.",
+    "remaining": "Rounding at the Rust boundary, astronomical conventions and timestamp range.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "424deaf72e5ca9f77340c650f244d53ffb51cff7d0e62d375e3761a277def3eb",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "num.interp.window",
+    "theorem": "Stkcraft.centred_nodes",
+    "statement": "theorem centred_nodes (n k i : ℕ) (hk : 0 < k) (hkn : k ≤ n) (hi : i < n)\n    (d left right : ℝ) :\n    let s := min (i - k/2) (n-k)\n    s ≤ i ∧ i < s+k ∧ s+k ≤ n ∧\n    (d+right < d+left ↔ right < left) ∧ (d+left = d+right ↔ left = right)",
+    "scope": "A bounded window contains its anchor and stays in range. For equal rounded distances, comparing exact residuals preserves nearest-node ordering and ties.",
+    "remaining": "Binary64 residual extraction, epoch search, tie policy and the separate OEM integer-time implementation.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "3a71af29d2045053034b7a9639b074cf2b992ece0d0db4af1f6295be52da850c",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "num.interp.cubic",
+    "theorem": "Stkcraft.cubic_reproduction",
+    "statement": "theorem cubic_reproduction (a b c d h t : ℝ) :\n    (2*t^3-3*t^2+1)*a + (t^3-2*t^2+t)*h*b +\n    (-2*t^3+3*t^2)*(a+b*h+c*h^2+d*h^3) +\n    (t^3-t^2)*h*(b+2*c*h+3*d*h^2) = a+b*(h*t)+c*(h*t)^2+d*(h*t)^3",
+    "scope": "With interval length h, the two-point Hermite basis exactly reproduces any cubic polynomial at fraction t.",
+    "remaining": "Floating-point node scaling, divided differences and correspondence to the derivative evaluator.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "83aeeca30e22f1cf03d170aa5d69f5252db3119c4ff4e515d757768cc316085b",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "time.scale.utc",
+    "theorem": "Stkcraft.utc_segment",
+    "statement": "theorem utc_segment (t d u : ℝ) : u+d=t ↔ u=t-d",
+    "scope": "A given offset selects the unique UTC scalar on the corresponding affine time segment.",
+    "remaining": "Choice of segment, leap labels, inverse ambiguity and binary64 range and rounding.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "cf712e6fb1eb0e2f125780a59732fc3907174e6784b0ad03b90cc536000b94fb",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "time.scale.taiFromTt",
+    "theorem": "Stkcraft.inverse_tt",
+    "statement": "theorem inverse_tt (t a : ℝ) : a + 32.184 = t ↔ a = t - 32.184",
+    "scope": "Inverse TT offset recovers the unique TAI coordinate on the same scale origin.",
+    "remaining": "Floating-point subtraction and timestamp range.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "8404800c5d7c6030fd03d7bfd1a6315f3e0fc41df7cedfed9a8bcfaf810514d1",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "time.julian.date",
+    "theorem": "Stkcraft.jd_midnight",
+    "statement": "theorem jd_midnight (ordinal f : ℝ) (h : 0 ≤ f) (h' : f < 1) :\n    ordinal + 1721424.5 ≤ ordinal + 1721424.5 + f ∧\n    ordinal + 1721424.5 + f < ordinal + 1 + 1721424.5",
+    "scope": "On an equal-length calendar day the Gregorian ordinal plus its fraction maps to a Julian day between consecutive midnight boundaries.",
+    "remaining": "Chrono date validation, ordinal conversion, time scale selection and floating-point rounding near midnight.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "987be35ad4b0082afd6ebc8e0d5a19bf33d158877e03884d7daa5fdb33228021",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "time.julian.calendar",
+    "theorem": "Stkcraft.jd_ordinal",
+    "statement": "theorem jd_ordinal (d : ℤ) (f : ℝ) (h : 0 ≤ f) (h' : f < 1) :\n    let jd := (d:ℝ) + 1721424.5 + f\n    ⌊jd - 1721424.5⌋ = d ∧ jd - ((d:ℝ)+1721424.5) = f",
+    "scope": "Removing the offset and taking the floor recovers the exact ordinal and fraction, including negative ordinals.",
+    "remaining": "Gregorian ordinal mapping in Chrono, represented range and floating-point division of the calendar day.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "fee92723598f1a179d1278ca74b8fdc7be96c400dc63b558abd4bfef069861df",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "time.julian.mjd",
+    "theorem": "Stkcraft.mjd_offset",
+    "statement": "theorem mjd_offset (a b : ℝ) :\n    a-2400000.5+2400000.5=a ∧ (a-2400000.5)-(b-2400000.5)=a-b",
+    "scope": "The modified Julian date offset preserves date differences and is reversible.",
+    "remaining": "Gregorian calendar conversion, leap years, time scale choice and floating-point precision.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "031c08085825c8b2e0ed3ce68cfd8888c921fa4d055b217d12bfc93691887fbb",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  {
+    "formulaId": "time.leap.taiMinusUtc",
+    "theorem": "Stkcraft.leap_unique",
+    "statement": "theorem leap_unique (t : ℕ → ℝ) (h : StrictMono t) (x : ℝ) (i j : ℕ)\n    (hi : t i ≤ x ∧ x < t (i+1)) (hj : t j ≤ x ∧ x < t (j+1)) : i=j",
+    "scope": "In a strictly increasing sequence of effective times each valid interval selects a unique entry.",
+    "remaining": "Table provenance, boundary parser, actual lookup implementation and post-table policy.",
+    "leanVersion": "4.7.0",
+    "mathlibRev": "a45ae63747140c1b2cbad9d46f518015c047047a",
+    "inputsSha256": "434903cd50c8481deffeb3632640077c6fc853cf84b185db4ef9768219a5d1ed",
+    "axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  }
+]

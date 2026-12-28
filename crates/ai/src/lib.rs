@@ -25,20 +25,29 @@ pub struct HttpProvider {
 #[cfg(not(target_arch = "wasm32"))]
 impl HttpProvider {
     pub fn new(config: &AiConfig, key: String, timeout: Duration) -> Result<Self, AiError> {
-        if !config.enabled {
-            return Err(AiError::Disabled);
-        }
-        if key.trim().is_empty() {
-            return Err(AiError::MissingKey(config.api_key_env.clone()));
-        }
-        if timeout.is_zero() {
-            return Err(AiError::InvalidRequest("timeout must be positive"));
-        }
-        if !(config.endpoint.starts_with("http://") || config.endpoint.starts_with("https://")) {
-            return Err(AiError::InvalidRequest("endpoint must be an HTTP(S) URL"));
-        }
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(timeout)).build().into();
-        Ok(Self { config: config.clone(), key, agent })
+        let result = (|| {
+            if !config.enabled {
+                return Err(AiError::Disabled);
+            }
+            if key.trim().is_empty() {
+                return Err(AiError::MissingKey(config.api_key_env.clone()));
+            }
+            if timeout.is_zero() {
+                return Err(AiError::InvalidRequest("timeout must be positive"));
+            }
+            if !(config.endpoint.starts_with("http://") || config.endpoint.starts_with("https://")) {
+                return Err(AiError::InvalidRequest("endpoint must be an HTTP(S) URL"));
+            }
+            // Consent covers this destination only. Never replay a POST on redirect.
+            let agent: ureq::Agent = ureq::Agent::config_builder().max_redirects(0).timeout_global(Some(timeout)).build().into();
+            Ok(Self { config: config.clone(), key, agent })
+        })();
+        stkcraft_trace::function_result("ai::HttpProvider::new", || {
+            serde_json::json!({
+                "input":{"enabled":config.enabled,"timeout_s":timeout.as_secs_f64()},"output":{"ready":result.is_ok()},"error":result.is_err().then_some("configuration")
+            })
+        });
+        result
     }
 
     pub fn from_config(config: &AiConfig, settings_file: Option<&Path>) -> Result<Self, AiError> {
@@ -295,17 +304,22 @@ mod tests {
         let mut config = enabled_config("https://example.com");
         assert!(matches!(require_consent(&config, Some(&context), None), Err(AiError::ConsentRequired(_))));
         config.send_standards_text = true;
+        assert!(matches!(require_consent(&config, Some(&context), None), Err(AiError::ConsentRequired(_))));
+        let mut context = context;
+        context.hits[0].citation.license = stkcraft_standards::License::Redistributable;
         require_consent(&config, Some(&context), None).unwrap();
         let messages = prepare_messages(&config, "Which format?", Some(&context), None).unwrap();
         assert_eq!(messages.len(), 2);
-        assert!(messages[0].content.contains("doc.md"));
-        assert!(messages[0].content.contains(&context.hits[0].citation.sha256_hex));
+        assert!(!messages.iter().any(|m| m.content.contains("doc.md")));
+        assert!(!messages[0].content.contains(&context.hits[0].citation.sha256_hex));
+        assert!(messages[1].content.contains(&context.hits[0].citation.sha256_hex));
 
         config.send_scenario_context = false;
         assert!(matches!(prepare_messages(&config, "q", None, Some("satellite at 500 km")), Err(AiError::ConsentRequired(_))));
         config.send_scenario_context = true;
         let messages = prepare_messages(&config, "q", None, Some("satellite at 500 km")).unwrap();
-        assert!(messages[0].content.contains("satellite at 500 km"));
+        assert!(!messages[0].content.contains("satellite at 500 km"));
+        assert!(messages[1].content.contains("satellite at 500 km"));
         std::fs::remove_dir_all(directory).ok();
     }
 

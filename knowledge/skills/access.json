@@ -7,68 +7,59 @@
   "parentTypes": [],
   "properties": [
     {
-      "key": "fromObject",
+      "key": "from",
       "valueType": "string",
       "required": true,
-      "description": "Access source object path"
+      "description": "Source object name"
     },
     {
-      "key": "toObject",
+      "key": "to",
       "valueType": "string",
       "required": true,
-      "description": "Access target object path"
+      "description": "Destination object name"
     },
     {
-      "key": "startS",
-      "valueType": "time",
-      "unit": "s",
+      "key": "startMinutes",
+      "valueType": "duration",
+      "unit": "min",
       "required": false,
-      "description": "Access start time"
+      "description": "Start relative to the scenario epoch on TAI"
     },
     {
-      "key": "stopS",
-      "valueType": "time",
-      "unit": "s",
+      "key": "stopMinutes",
+      "valueType": "duration",
+      "unit": "min",
       "required": false,
-      "description": "Access stop time"
+      "description": "Stop relative to the scenario epoch on TAI"
     },
     {
-      "key": "stepS",
+      "key": "stepSeconds",
       "valueType": "duration",
       "unit": "s",
       "required": false,
-      "description": "Sampling step"
+      "description": "Event sampling step"
+    },
+    {
+      "key": "toleranceSeconds",
+      "valueType": "duration",
+      "unit": "s",
+      "required": false,
+      "description": "Refinement tolerance for detected transitions"
+    },
+    {
+      "key": "searchMode",
+      "valueType": "enum",
+      "required": false,
+      "description": "Adaptive or fixed search"
+    },
+    {
+      "key": "constraints",
+      "valueType": "array",
+      "required": false,
+      "description": "Additional geometric limits. Range is in km and positive range rate in km/s means receding"
     }
   ],
   "commands": [
-    {
-      "id": "object.rename",
-      "label": "Rename Object",
-      "readOnly": false,
-      "effect": "mutating",
-      "requiredParams": [
-        "name",
-        "newName"
-      ]
-    },
-    {
-      "id": "object.remove",
-      "label": "Remove Object",
-      "readOnly": false,
-      "effect": "destructive",
-      "requiredParams": [
-        "name"
-      ]
-    },
-    {
-      "id": "object.delete",
-      "label": "Delete Object",
-      "readOnly": false,
-      "effect": "destructive",
-      "requiredParams": [
-        "name"
-      ]
-    },
     {
       "id": "access.settings",
       "label": "Access Settings",
@@ -84,6 +75,15 @@
       "requiredParams": [
         "from",
         "to"
+      ]
+    },
+    {
+      "id": "report.preview",
+      "label": "Preview Report",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "kind"
       ]
     },
     {
@@ -111,10 +111,27 @@
     {
       "kind": "ordered",
       "fields": [
-        "startS",
-        "stopS"
+        "startMinutes",
+        "stopMinutes"
       ],
-      "description": "Start must not be after stop"
+      "description": "Use an ordered TAI interval within valid input coverage."
+    },
+    {
+      "kind": "dependency",
+      "fields": [
+        "from",
+        "to",
+        "constraints"
+      ],
+      "description": "Both site masks and sensor fields apply. Additional elevation and pointing limits apply at the source."
+    },
+    {
+      "kind": "search",
+      "fields": [
+        "stepSeconds",
+        "toleranceSeconds"
+      ],
+      "description": "Refinement does not guarantee detection of short events between samples."
     }
   ],
   "formulas": [
@@ -123,8 +140,48 @@
       "role": "access"
     },
     {
+      "id": "access.range.rate",
+      "role": "access"
+    },
+    {
+      "id": "access.event.bracket",
+      "role": "detected crossings"
+    },
+    {
+      "id": "access.window.duration",
+      "role": "computed windows"
+    },
+    {
+      "id": "access.interval.accumulate",
+      "role": "access and timeline totals"
+    },
+    {
+      "id": "frames.geodetic.inverse",
+      "role": "satellite terminal"
+    },
+    {
+      "id": "sensor.fov.conic",
+      "role": "sensor or explicit aperture"
+    },
+    {
+      "id": "sensor.fov.rectangular",
+      "role": "sensor or explicit aperture"
+    },
+    {
+      "id": "sensor.pointing.nadir",
+      "role": "nadir sensor only"
+    },
+    {
       "id": "time.leap.taiMinusUtc",
       "role": "time"
+    },
+    {
+      "id": "access.aer.localHorizontal",
+      "role": "access"
+    },
+    {
+      "id": "access.aer.localRates",
+      "role": "access"
     }
   ],
   "docs": [
@@ -137,5 +194,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "445bb237018a"
+  "contentHash": "8b4e15894f98"
 }

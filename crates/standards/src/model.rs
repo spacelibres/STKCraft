@@ -110,26 +110,57 @@ impl Metadata {
 pub struct Document {
     pub metadata: Metadata,
     text: String,
+    // UTF-8 offsets in physical PDF page order, including empty pages.
+    pub(crate) page_ranges: Vec<std::ops::Range<usize>>,
 }
 
 impl Document {
-    pub(crate) fn new(metadata: Metadata, text: String) -> Self {
-        Self { metadata, text }
+    pub(crate) fn new(metadata: Metadata, text: String, page_ranges: Vec<std::ops::Range<usize>>) -> Self {
+        stkcraft_trace::function_result("standards::Document::new", || {
+            serde_json::json!({
+                "input":{"source":metadata.sha256_hex()},"output":{"text_bytes":text.len(),"pages":page_ranges.len()}
+            })
+        });
+        Self { metadata, text, page_ranges }
+    }
+
+    /// One-based physical PDF page, or the whole indexed text when omitted.
+    pub fn text_at(&self, page: Option<u32>) -> Option<&str> {
+        let result = match page {
+            None => Some(self.text()),
+            Some(n) => n
+                .checked_sub(1)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| self.page_ranges.get(i))
+                .and_then(|range| self.text.get(range.clone())),
+        };
+        stkcraft_trace::function_result("standards::Document::text_at", || {
+            serde_json::json!({
+                "input":{"source":self.metadata.sha256_hex(),"page":page},"output":{"bytes":result.map(str::len)},"error":result.is_none().then_some("invalid_page")
+            })
+        });
+        result
     }
 
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    pub fn citation(&self, page: Option<u32>) -> Citation {
-        Citation {
+    pub fn citation(&self, page: Option<u32>) -> Option<Citation> {
+        let citation = self.text_at(page).map(|_| Citation {
             relative_path: self.metadata.relative_path.clone(),
             sha256_hex: self.metadata.sha256_hex(),
             title: self.metadata.title.clone(),
             version: self.metadata.version.clone(),
             page,
             license: self.metadata.license,
-        }
+        });
+        stkcraft_trace::function_result("standards::Document::citation", || {
+            serde_json::json!({
+                "input":{"source":self.metadata.sha256_hex(),"page":page},"output":{"available":citation.is_some()},"error":citation.is_none().then_some("invalid_page")
+            })
+        });
+        citation
     }
 }
 
@@ -151,6 +182,7 @@ pub struct SearchHit {
     pub relative_path: String,
     pub sha256_hex: String,
     pub title: Option<String>,
+    pub page: Option<u32>,
     pub score: u32,
     pub snippet: String,
 }

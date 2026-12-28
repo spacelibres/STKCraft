@@ -1,7 +1,7 @@
 {
   "objectType": "Planet",
   "displayName": "Planet",
-  "status": "available",
+  "status": "placeholder",
   "parentTypes": [
     "Scenario"
   ],

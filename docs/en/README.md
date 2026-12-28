@@ -141,7 +141,7 @@ L1  scenario / access                        object model, constraints and acces
 L2  render / report                          3D/2D rendering, reports and charts
 L2/L3 knowledge                              system knowledge pack, object skills, retrieval
 L3  formats (CCSDS NDM) / standards / engine standards messages, user standards library, project files, command registry
-L4  automation / ai / suite                  control channel, CLI, MCP, DeepSeek/RAG, launcher/cross-app
+L4  automation / mcp / ai / suite            control channel, CLI, MCP, DeepSeek/RAG, launcher/cross-app
 L5  ui-egui                                  egui shell (replaceable)
     apps                                     stkcraft / stkcraft-cli / stkcraft-web
 ```
@@ -157,8 +157,7 @@ One command registry, three channels:
   [docs/control-protocol.md](../control-protocol.md).
 - **CLI**: `stkcraft-cli run --script ...`, `info`, `export`, `report`, `convert`, `mcp`. See
   [docs/cli.md](../cli.md).
-- **MCP**: `stkcraft-cli mcp` (headless) or `--connect HOST:PORT` (drive a running app). See
-  [docs/mcp.md](../mcp.md).
+- Start the local [MCP server](mcp.md) with `stkcraft-cli mcp --read-only --project mission.stkcraft`. Other Rust projects can call `stkcraft_mcp::serve` directly. The [`$stkcraft` skill](../../.agents/skills/stkcraft/SKILL.md) covers input checks, track recomputation and report verification.
 
 Example (design target, implemented in V0.1.0):
 

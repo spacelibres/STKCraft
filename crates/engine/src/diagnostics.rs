@@ -198,7 +198,19 @@ mod tests {
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
     fn directory() -> PathBuf {
-        std::env::temp_dir().join(format!("stkcraft-diagnostics-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
+        // Windows can recycle a PID while an older test session still has
+        // logs on disk. Reserve the directory before inspecting any records.
+        let stamp = Utc::now().timestamp_micros();
+        for _ in 0..64 {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("stkcraft-diagnostics-{}-{stamp}-{id}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return path,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create test log directory: {e}"),
+            }
+        }
+        panic!("cannot reserve a fresh test log directory");
     }
 
     fn read_records(dir: &Path) -> Vec<Value> {
@@ -434,14 +446,17 @@ mod tests {
         assert!(engine.scene_revision().is_none());
         assert!(engine.scene_revision().is_none());
         engine.execute("scenario.sample", &Value::Null).unwrap();
-        engine.kernels.push(crate::LoadedKernel {
-            origin: crate::KernelLoadOrigin::Manual,
-            path: dir.join("sentinel-kernel-path.tls"),
-            bytes: 1,
-            text_sha256: None,
-            content_sha256: "00".repeat(32),
-            data: crate::KernelData::Lsk(stkcraft_ephem::spice::Lsk::default()),
-        });
+        engine.kernels.push(
+            crate::LoadedKernel {
+                origin: crate::KernelLoadOrigin::Manual,
+                path: dir.join("sentinel-kernel-path.tls"),
+                bytes: 1,
+                text_sha256: None,
+                content_sha256: "00".repeat(32),
+                data: crate::KernelData::Lsk(stkcraft_ephem::spice::Lsk::default()),
+            }
+            .into(),
+        );
         engine.require_scenario_mut().unwrap().eop = Some(crate::Eop {
             ut1_minus_utc_s: 0.1,
             xp_arcsec: 0.0,

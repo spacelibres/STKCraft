@@ -22,7 +22,7 @@ pub fn centred_window(times: &[f64], count: usize, t: f64) -> Option<usize> {
     let result = centred_window_untraced(times, count, t);
     stkcraft_trace::function_result("mathlib::num::centred_window", || {
         json!({
-            "input": {"nodes": times.len(), "count": count, "t": t, "first": times.first(), "last": times.last()},
+            "input": {"formula":"num.interp.window","nodes": times.len(), "count": count, "t": t,"scale":"caller_preserved", "first": times.first(), "last": times.last()},
             "output": {"start": result.as_ref().ok()},
             "error_class": result.as_ref().err(),
         })
@@ -30,6 +30,7 @@ pub fn centred_window(times: &[f64], count: usize, t: f64) -> Option<usize> {
     result.ok()
 }
 
+// The wrapper records the inputs, result and failure class under centred_window.
 fn centred_window_untraced(times: &[f64], count: usize, t: f64) -> Result<usize, &'static str> {
     let n = times.len();
     if count == 0 || count > n {
@@ -46,19 +47,25 @@ fn centred_window_untraced(times: &[f64], count: usize, t: f64) -> Result<usize,
     }
     // Last node at or before t, kept below the final node so that a bracketing pair exists.
     let lower = times.partition_point(|time| *time <= t).saturating_sub(1).min(n.saturating_sub(2));
-    let half = i64::try_from(count / 2).map_err(|_| "bad_count")?;
-    let lower_i = i64::try_from(lower).map_err(|_| "bad_count")?;
-    let start = if count % 2 == 0 {
-        lower_i + 1 - half
-    } else {
-        let nearest = match (times.get(lower), times.get(lower + 1)) {
-            (Some(below), Some(above)) if above - t < t - below => lower_i + 1,
-            _ => lower_i,
+    let anchor = if count % 2 == 0 {
+        lower + 1
+    } else if let (Some(&below), Some(&above)) = (times.get(lower), times.get(lower + 1)) {
+        let left = t - below;
+        let right = above - t;
+        // A rounded tie may hide a strict inequality. FastTwoSum with the
+        // larger magnitude first recovers the discarded part of each finite
+        // difference (Rump, Ogita & Oishi, Accurate Floating-Point Summation
+        // Part I, algorithm 2.5). Keep the earlier node on an exact tie.
+        let residual = |a: f64, b: f64, sum: f64| {
+            let (large, small) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+            small - (sum - large)
         };
-        nearest - half
+        let later = right < left || (right == left && left.is_finite() && residual(above, -t, right) < residual(t, -below, left));
+        lower + usize::from(later)
+    } else {
+        lower
     };
-    let latest = i64::try_from(n - count).map_err(|_| "bad_count")?;
-    usize::try_from(start.clamp(0, latest)).map_err(|_| "bad_count")
+    Ok(anchor.saturating_sub(count / 2).min(n - count))
 }
 
 /// Lagrange interpolation at `t` through the nodes (`times`, `values`): the unique polynomial of
@@ -288,10 +295,18 @@ where
 /// The fraction s is in [0, 1] and h is the interval length. This is the two-node case of
 /// [`hermite_with_derivative`], which it calls.
 pub fn hermite(p0: f64, m0: f64, p1: f64, m1: f64, h: f64, s: f64) -> Option<f64> {
-    if ![p0, m0, p1, m1, h, s].iter().all(|value| value.is_finite()) || h <= 0.0 || !(0.0..=1.0).contains(&s) {
-        return None;
-    }
-    hermite_with_derivative(&[0.0, h], &[p0, p1], &[m0, m1], s * h).map(|(value, _)| value)
+    let result = if [p0, m0, p1, m1, h, s].iter().all(|v| v.is_finite()) && h > 0. && (0.0..=1.0).contains(&s) {
+        hermite_with_derivative(&[0.0, h], &[p0, p1], &[m0, m1], s * h).map(|(value, _)| value)
+    } else {
+        None
+    };
+    stkcraft_trace::function_result("mathlib::num::hermite", || {
+        json!({
+            "input":{"formula":"num.interp.cubic","values":[p0,p1],"slopes_per_unit":[m0,m1],"interval_units":h,"fraction":s},
+            "output":{"value":result},"error":result.is_none()
+        })
+    });
+    result
 }
 
 /// Numerical-method entries (public).
@@ -325,6 +340,22 @@ pub fn specs() -> Vec<FormulaSpec> {
             &["crate:stkcraft-access", "command:access.compute"],
             "num.root.brent.unit",
         ),
+        public_spec(
+            "num.interp.window","Centred interpolation window",Domain::Num,
+            "s=min(max(i-floor(k/2),0),n-k)",
+            Source::new(SourceKind::Standard,"NAIF SPK Required Reading, types 8, 9, 12 and 13, window selection")
+                .with_url("https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/spk.html"),
+            &["i","k","n","s"],&[("nodes","s"),("count","nodes"),("query","s")],&[("start","index")],
+            "formulas::num","centred_window",&["crate:stkcraft-ephem","command:kernel.state"],"num.interp.window.boundary",
+        ).with_assumptions(["Finite strictly increasing nodes on one scale, in-range query. SPK 9/13 uses TDB seconds from J2000. Odd windows select the earlier node on an exact tie. OEM uses a separate integer TAI path."]),
+        public_spec(
+            "num.interp.cubic","Two-node cubic Hermite interpolation",Domain::Num,
+            "H(s)=h00(s)p0+h10(s)hm0+h01(s)p1+h11(s)hm1",
+            Source::new(SourceKind::Book,"Burden and Faires 2011, Numerical Analysis (9th ed.), section 3.4"),
+            &["p0","m0","p1","m1","h","s"],
+            &[("p0","value"),("m0","value/unit"),("p1","value"),("m1","value/unit"),("h","unit"),("s","1")],&[("interpolated","value")],
+            "formulas::num","hermite",&["Rust API: num::hermite"],"num.interp.cubic.property",
+        ).with_assumptions(["Finite inputs. Positive interval h. Fraction s in [0,1]. This helper delegates to the divided difference implementation."]),
         public_spec(
             "num.interp.hermite",
             "Hermite interpolation through values and first derivatives (divided differences on doubled nodes)",
@@ -420,6 +451,31 @@ mod tests {
             assert!((value - p(t)).abs() < 1e-11 * p(t).abs().max(1.0), "{t}: {value}");
             assert!((derivative - dp(t)).abs() < 1e-11, "{t}: {derivative}");
         }
+    }
+
+    #[test]
+    fn centred_window_resolves_rounded_ties() {
+        // Exact distances are 1±2^-54 but both round to 1 in binary64.
+        let q = f64::EPSILON / 4.;
+        for (t, index) in [(q, 1), (0., 0), (-q, 0)] {
+            assert_eq!(centred_window(&[-1., 1.], 1, t), Some(index));
+            assert_eq!(centred_window(&[-2., -1., 1., 2.], 3, t), Some(index));
+        }
+        assert_eq!(centred_window(&[-f64::MAX, f64::MAX], 1, f64::MAX / 2.), Some(1));
+        assert_eq!(centred_window(&[-f64::MAX, f64::MAX], 1, 0.), Some(0));
+        assert_eq!(centred_window(&[0., 0.], 1, 0.), None);
+    }
+
+    #[test]
+    fn cubic_reproduces_monomials() {
+        for n in 0..=3_i32 {
+            for s in [0., 0.25, 0.5, 0.75, 1.] {
+                let v = hermite(1., f64::from(n), 3_f64.powi(n), f64::from(n) * 3_f64.powi(n - 1), 2., s);
+                assert_eq!(v, Some((1. + 2. * s).powi(n)));
+            }
+        }
+        assert!(hermite(1., 0., 3., 1., 0., 0.5).is_none());
+        assert!(hermite(1., 0., 3., 1., 2., 1.01).is_none());
     }
 
     #[test]

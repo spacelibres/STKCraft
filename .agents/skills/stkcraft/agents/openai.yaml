@@ -1,0 +1,4 @@
+interface:
+  display_name: "STKCraft"
+  short_description: "Check mission timelines and access windows"
+  default_prompt: "Use $stkcraft to verify the inputs and recompute the saved timeline in my mission project."

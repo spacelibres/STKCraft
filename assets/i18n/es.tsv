@@ -76,6 +76,13 @@
 	Radius	Radio
 	Propagator	Propagador
 	HPOP: not configured	HPOP: no configurado
+	Gravity degree	Grado del campo gravitatorio
+	Atmospheric drag	Arrastre atmosférico
+	Solar radiation pressure	Presión de radiación solar
+	Third-body gravity	Gravedad de terceros cuerpos
+	Enabled	Activado
+	Disabled	Desactivado
+	Integrator	Integrador
 	Selected	Seleccionado
 	Visible	Visible
 	Hidden	Oculto
@@ -90,7 +97,7 @@
 	Display frame	Sistema de referencia mostrado
 	Time format	Formato de hora
 	Policy	Política
-	Drag to orbit · right-drag to pan · scroll to zoom	Arrastrar para girar · arrastrar con el botón derecho para desplazar · rueda para ampliar
+	Left drag to orbit · middle drag to pan · right drag or wheel to zoom · Home to reset	Arrastre izquierdo para girar · central para desplazar · derecho o rueda para zoom · Inicio para restablecer
 	Galaxy	Galaxia
 	Solar System	Sistema solar
 	Star	Estrella
@@ -323,3 +330,248 @@
 	Analytic ephemeris, accuracy unverified	Efemérides analíticas, precisión no verificada
 	Additional analytic bodies	Otros cuerpos analíticos
 	EOP: zero default (UT1-UTC = 0, no polar motion; accuracy unverified); set with eop.set	EOP: cero por defecto (UT1-UTC = 0, sin movimiento polar; precisión no verificada); configúrelo con eop.set
+	Step	Paso
+	Tolerance	Tolerancia
+	Pointing	Apuntamiento
+	Access changed. Recompute.	Vuelva a calcular el acceso.
+	Go to midpoint	Ir al punto medio
+	Use computed windows	Usar intervalos calculados
+	Apply sampling	Aplicar muestreo
+	A coarse step can miss short windows. Tolerance only refines detected boundaries.	Un paso grande puede omitir ventanas cortas. La tolerancia solo afina los límites detectados.
+	OEM imported	OEM importado
+	OEM import failed	Error al importar OEM
+	Segments without interpolation support exact samples only.	Los segmentos sin interpolación solo admiten los instantes de muestreo originales.
+	State evaluations	Evaluaciones de estado
+	Cancel analysis	Cancelar análisis
+	Cancellation requested	Cancelación solicitada
+	Analysis cancelled	Análisis cancelado
+	Inputs changed. Run again.	Los datos cambiaron. Repita el análisis.
+	Waiting for kernels	Esperando los núcleos
+	Timeline	Línea de tiempo
+	End	Fin
+	Go to start	Ir al inicio
+	Go to end	Ir al final
+	No access intervals	Sin intervalos de acceso
+	Boundary cause unavailable	Causa del límite no disponible
+	Window bounds	Límites de la ventana
+	Filter intervals	Filtrar intervalos
+	Apply interval filter	Aplicar filtro de intervalos
+	Clear interval filter	Borrar filtro de intervalos
+	First N intervals	Primeros N intervalos
+	Last N intervals	Últimos N intervalos
+	Keep gaps ≥ threshold	Conservar huecos ≥ umbral
+	Keep gaps ≤ threshold	Conservar huecos ≤ umbral
+	Group across other gaps. Leave blank to disable grouping.	Agrupar a través de los demás huecos. Dejar en blanco para desactivar.
+	Invalid gap in seconds	Hueco en segundos no válido
+	Interval groups	Grupos de intervalos
+	Selected duration	Duración seleccionada
+	Gaps within groups	Huecos dentro de los grupos
+	Go to first member	Ir al primer intervalo del grupo
+	After duration filtering, keep 1–20001 intervals per lane. Leave N blank for all.	Tras filtrar por duración, conservar de 1 a 20001 intervalos por pista. Deje N vacío para conservarlos todos.
+	Enter a count from 1 to 20001	Introduzca un entero entre 1 y 20001
+	Minimum duration	Duración mínima
+	Maximum duration	Duración máxima
+	Inclusive limits in TAI seconds	Límites inclusivos en segundos TAI
+	Invalid duration range	Intervalo de duración no válido
+	No duration match	Ninguna duración coincide
+	CSV includes all intervals	El CSV incluye todos los intervalos
+	Window sources	Fuentes de la ventana
+	Within window	Cambio interno
+	Track count	Pistas
+	Detected windows only. Combined timing accuracy is unverified.	Solo ventanas detectadas. Precisión temporal conjunta sin verificar.
+	Search radius	Radio de búsqueda
+	Estimate	Estimación
+	Bracket width	Ancho del intervalo
+	Crossing	Cruce
+	Clipped	Recortado
+	Fixed limit	Límite fijo
+	TAI offsets from scenario epoch · ns	TAI desde la época del escenario · ns
+	Both limits are fixed. Actual crossing times are unknown.	Ambos límites son fijos. Se desconocen los instantes reales de cruce.
+	Bounds assume crossings inside the brackets. Missed events and physical accuracy are unverified.	Los límites suponen cruces dentro de los intervalos de búsqueda. Sin verificar los eventos omitidos ni la precisión física.
+	Start of analysis	Inicio del análisis
+	End of analysis	Fin del análisis
+	Rejected at boundary	No se cumple en el límite
+	Source elevation mask	Máscara de elevación en origen
+	Destination elevation mask	Máscara de elevación en destino
+	Source field of view	Campo de visión en origen
+	Destination field of view	Campo de visión en destino
+	Degenerate geometry	Geometría degenerada
+	Time outside scenario	Hora fuera del escenario
+	Drag to change time	Arrastre para cambiar la hora
+	No time span	Sin intervalo de tiempo
+	Computing access	Calculando acceso
+	Pin track	Fijar pista
+	Unpin track	Desfijar pista
+	Move track up	Subir pista
+	Move track down	Bajar pista
+	Toggle track	Mostrar u ocultar pista
+	Solo track	Aislar pista
+	End solo	Salir de solo
+	Show all tracks	Mostrar todas las pistas
+	Hidden by solo	Oculta por solo
+	Track height	Altura de pista
+	Fit timeline	Ver todo
+	Pinned track	Pista fija
+	Current result	Resultado actual
+	Pan timeline	Desplazar línea de tiempo
+	All stations	Todas las estaciones
+	Track limit reached	Límite de pistas alcanzado
+	Select a satellite and add stations	Elija un satélite y añada estaciones
+	Compute and pin each station for the selected satellite	Calcular y fijar cada estación para el satélite seleccionado
+	Views	Vistas
+	Saved views	Vistas guardadas
+	View name	Nombre de vista
+	Save view	Guardar vista
+	Update view	Actualizar vista
+	Delete view	Eliminar vista
+	Recompute view	Recalcular vista
+	View recomputed	Vista recalculada
+	Pin a track to save a view	Fije una pista para guardar una vista
+	Save the project to keep changes	Guarde el proyecto para conservar los cambios
+	Select source	Seleccionar origen
+	Select destination	Seleccionar destino
+	Next track	Pista siguiente
+	Previous page	Página anterior
+	Next page	Página siguiente
+	Previous track	Pista anterior
+	No matching track	Ninguna pista coincide
+	Choose a track	Elija una pista
+	Selected object	Objeto seleccionado
+	Focus interval	Ampliar intervalo
+	Play backward	Reproducir atrás
+	Pause playback	Pausar reproducción
+	Play forward	Reproducir adelante
+	Step backward	Un paso atrás
+	Step forward	Un paso adelante
+	Previous boundary	Límite anterior
+	Next boundary	Límite siguiente
+	Previous visible source boundary	Límite anterior de las fuentes visibles
+	Next visible source boundary	Límite siguiente de las fuentes visibles
+	Playback step	Paso de reproducción
+	Playback speed	Velocidad de reproducción
+	Track boundaries	Límites de pista
+	Visible sources	Fuentes visibles
+	No reachable time in this direction	No hay un instante accesible en esta dirección
+	Mark in	Entrada
+	Mark out	Salida
+	Mark interval	Marcar intervalo
+	Go to in	Ir a la entrada
+	Go to out	Ir a la salida
+	Zoom to range	Ampliar selección
+	Loop range	Repetir intervalo
+	Clear marks	Borrar marcas
+	Shift-drag the ruler to mark a range	Arrastra la regla con Mayús para seleccionar un intervalo
+	Playback range	Intervalo de reproducción
+	Choose an interval or check the mark order	Selecciona un intervalo o revisa el orden de las marcas
+	Recompute selected track	Recalcular la pista seleccionada
+	Auto	Auto
+	Position	Posición
+	Velocity	Velocidad
+	LLA position	Latitud, longitud y altura elipsoidal
+	LLA rates	Tasas de cambio de posición LLA
+	Velocity heading	Rumbo y elevación de la velocidad
+	Speed magnitudes	Rapidez total, horizontal y del punto subsatelital
+	Geocentric subpoint	Coordenadas geocéntricas del punto subsatelital
+	Geocentric · unverified	Geocéntrico · sin verificar
+	Sample interval	Intervalo de muestreo
+	Geometric AER · unverified	AER geométrico · sin verificar
+	AER rates	Tasas AER
+	AER summary	Resumen AER
+	Per pass: extrema and time averages	Extremos y medias temporales por paso
+	Time mean	Media temporal
+	Max integration step	Paso máximo de integración
+	Range rate is positive when receding. Angular rates are unavailable at the vertical.	Positivo al alejarse. Sin tasas angulares en el cenit o el nadir.
+	Combine tracks	Combinar pistas
+	Compare two tracks	Comparar dos pistas
+	Fixed time offset	Desfase temporal fijo
+	Next schedule source	Siguiente fuente del plan
+	Apply time offset	Aplicar desfase
+	Previous schedule row	Entrada anterior
+	Next schedule row	Entrada siguiente
+	Original start	Inicio original
+	Original end	Fin original
+	Scheduled start	Inicio previsto
+	Source	Fuente
+	Schedule	Plan
+	Inside period	Dentro del período
+	Start clipped	Inicio recortado
+	End clipped	Fin recortado
+	Before period	Antes del período
+	After period	Después del período
+	Schedule only, no access test	Solo planificación, visibilidad sin verificar
+	Signed time offset in nanoseconds	Desfase con signo en nanosegundos
+	Invalid offset, previous schedule retained	Desfase no válido, se mantiene el plan anterior
+	No source windows	Sin intervalos de origen
+	Next source A	Siguiente fuente A
+	Next source B	Siguiente fuente B
+	Swap sources	Intercambiar fuentes
+	Only A	Solo A
+	Only B	Solo B
+	Exclusive to either track	Solo una de las dos pistas
+	Select two distinct tracks	Seleccione dos pistas distintas
+	All intervals	Todos los intervalos
+	CSV contains the combined tracks, without A/B differences	El CSV contiene las pistas combinadas sin las diferencias A/B
+	Any track	Alguna pista
+	All tracks	Todas las pistas
+	Access gaps	Sin acceso
+	Concurrent	Simultáneos
+	Decrease minimum objects	Reducir el mínimo de objetos
+	Increase minimum objects	Aumentar el mínimo de objetos
+	Distinct objects	Objetos distintos
+	Copy concurrent CSV	Copiar los intervalos simultáneos en CSV
+	Pin tracks with one common endpoint	Fije pistas con un extremo común
+	Copy CSV	Copiar CSV
+	Copy combined CSV	Copiar las tres series en CSV
+	Longest	Más largo
+	Shortest	Más corto
+	Focus scene	Enfocar escena
+	Restore workspace	Restaurar espacio de trabajo
+	Timeline height	Altura de la línea de tiempo
+	Longest gap	Pausa más larga
+	Shortest gap	Pausa más corta
+	Interval span	Extensión
+	Interior gaps	Huecos internos
+	Complete list	Lista completa
+	Includes hidden pins	Pistas fijadas, incluidas las ocultas
+	Pin computed tracks first	Primero fija las pistas calculadas
+	No matching intervals	No hay intervalos coincidentes
+
+	EOP · Not used	EOP · Sin usar
+	I · Bulletin A	I · Boletín A
+	P · Predicted	P · Predicción
+	P · Blocked	P · Bloqueada
+	EOP · No coverage	EOP · Sin cobertura
+	EOP · Rebind file	EOP · Volver a vincular
+	EOP · Zoom in	EOP · Ampliar
+
+	Allow predicted EOP	Permitir predicciones EOP
+	Earth rotation	Rotación terrestre
+	CIO requires --iers-cio-dir at startup	CIO requiere --iers-cio-dir al iniciar
+	Replace EOP file or policy	Sustituir el archivo o la política EOP
+
+	Cone	Cono
+	Rectangular	Rectangular
+	Half width	Semiancho
+	Half height	Semialto
+	Fixed boresight	Dirección fija
+	Tracking	Seguimiento
+	Nadir · ECI	Nadir · ECI
+	Nadir · ECF	Nadir · ECF
+	Geocentric nadir	Nadir geocéntrico
+	Height along transverse ICRF velocity	Altura según la velocidad transversal en ICRF
+	Height along transverse ECEF velocity	Altura según la velocidad transversal en ECEF
+
+	Range rate	Velocidad radial
+	Lower bound	Límite inferior
+	Upper bound	Límite superior
+	Lower bound exceeds upper bound	El límite inferior supera al superior
+	Negative when approaching, positive when receding	Negativa al acercarse, positiva al alejarse
+
+	Analysis period	Período de análisis
+	Use duration instead of end time	Usar la duración en lugar de la hora final
+	Changing the period requires recomputing tracks.	Vuelva a calcular las pistas tras cambiar el período.
+	Use marks for analysis	Analizar selección
+	Scenario changed. Reopen the editor.	El escenario ha cambiado. Vuelva a abrir el editor.
+	Analysis period unavailable in UTC	Período de análisis no disponible en UTC
+
+	Check UTC dates and end after start.	Revise las fechas UTC. El fin debe ser posterior al inicio.

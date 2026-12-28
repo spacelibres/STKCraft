@@ -58,43 +58,53 @@ pub(crate) fn optional_kernel_integer(params: &Value, key: &str) -> Result<Optio
 }
 
 pub(crate) fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    if params.get("__preparedManualSpk").is_some() {
-        let prepared = engine.prepared_manual_spk.take().ok_or_else(|| invalid_params("prepared SPK is unavailable"))?;
-        if !Arc::ptr_eq(&engine.kernel_load_identity, &prepared.ticket.identity) {
-            return Err(invalid_params("SPK preparation belongs to a different engine"));
+    let result: Result<Value, EngineError> = (|| {
+        if params.get("__preparedManualSpk").is_some() {
+            let prepared = engine.prepared_manual_spk.take().ok_or_else(|| invalid_params("prepared SPK is unavailable"))?;
+            if !Arc::ptr_eq(&engine.kernel_load_identity, &prepared.ticket.identity) {
+                return Err(invalid_params("SPK preparation belongs to a different engine"));
+            }
+            if engine.kernel_generation() != prepared.ticket.generation {
+                return Err(EngineError::StaleKernelLoad);
+            }
+            let path = prepared.ticket.path;
+            let hash = prepared.ticket.sha256;
+            let verified = prepared.verified;
+            let loaded = LoadedKernel {
+                origin: KernelLoadOrigin::Manual,
+                path: verified.path,
+                bytes: verified.bytes,
+                content_sha256: verified.sha256.clone(),
+                text_sha256: Some(verified.sha256),
+                data: KernelData::Spk(verified.spk),
+            };
+            let kind = engine.commit_manual_kernel(loaded)?;
+            return Ok(kernel_load_result(&path, kind, engine.kernels.len(), Some(&hash)));
         }
-        if engine.kernel_generation() != prepared.ticket.generation {
-            return Err(EngineError::StaleKernelLoad);
-        }
-        let path = prepared.ticket.path;
-        let hash = prepared.ticket.sha256;
-        let verified = prepared.verified;
-        let loaded = LoadedKernel {
-            origin: KernelLoadOrigin::Manual,
-            path: verified.path,
-            bytes: verified.bytes,
-            content_sha256: verified.sha256.clone(),
-            text_sha256: Some(verified.sha256),
-            data: KernelData::Spk(verified.spk),
+        let path = PathBuf::from(string_param(params, "path")?);
+        stkcraft_scenario::validate_scenario_path(&path)?;
+        let expected = match params.get("expectedKind") {
+            None => KernelExpectation::Any,
+            Some(Value::String(value)) if value == "spk" => KernelExpectation::Spk,
+            Some(Value::String(value)) if value == "non-spk" => KernelExpectation::NonSpk,
+            Some(Value::String(value)) if value == "binary-pck" => KernelExpectation::BinaryPck,
+            Some(_) => return Err(invalid_params("expectedKind: expected spk, binary-pck or non-spk")),
         };
-        let kind = engine.commit_manual_kernel(loaded)?;
-        return Ok(kernel_load_result(&path, kind, engine.kernels.len(), Some(&hash)));
-    }
-    let path = PathBuf::from(string_param(params, "path")?);
-    stkcraft_scenario::validate_scenario_path(&path)?;
-    let expected = match params.get("expectedKind") {
-        None => KernelExpectation::Any,
-        Some(Value::String(value)) if value == "spk" => KernelExpectation::Spk,
-        Some(Value::String(value)) if value == "non-spk" => KernelExpectation::NonSpk,
-        Some(_) => return Err(invalid_params("expectedKind: expected spk or non-spk")),
-    };
-    let sha256 = match params.get("sha256") {
-        None => None,
-        Some(Value::String(value)) if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) => Some(value.as_str()),
-        Some(_) => return Err(invalid_params("sha256: expected a 64-digit hexadecimal string")),
-    };
-    let kind = engine.insert_kernel(&path, expected, sha256)?;
-    Ok(kernel_load_result(&path, kind, engine.kernels.len(), sha256))
+        let sha256 = match params.get("sha256") {
+            None => None,
+            Some(Value::String(value)) if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) => Some(value.as_str()),
+            Some(_) => return Err(invalid_params("sha256: expected a 64-digit hexadecimal string")),
+        };
+        let kind = engine.insert_kernel(&path, expected, sha256)?;
+        Ok(kernel_load_result(&path, kind, engine.kernels.len(), sha256))
+    })();
+    stkcraft_trace::function_result("engine::cmd_kernel_load", || {
+        json!({
+            "input":{"binary_pck":params.get("expectedKind").and_then(Value::as_str)==Some("binary-pck"),"pinned":params.get("sha256").is_some()},
+            "output":{"kind":result.as_ref().ok().and_then(|v|v.get("kind")),"count":engine.kernels.len()},"error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn kernel_load_result(path: &Path, kind: &str, count: usize, sha256: Option<&str>) -> Value {
@@ -168,6 +178,14 @@ pub(crate) fn kernel_json(kernel: &LoadedKernel) -> Value {
         "bytes": kernel.bytes,
         "segments": kernel_segments(kernel),
     });
+    if let KernelData::Spk(spk) = &kernel.data {
+        entry["frame1Axes"] = json!(spk.frame1_axes().as_str());
+    }
+    stkcraft_trace::function_result("engine::kernel_json", || {
+        json!({
+            "input":{"kind":kernel.kind(),"bytes":kernel.bytes},"output":{"frame1_axes":entry.get("frame1Axes"),"segments":entry.get("segments").and_then(Value::as_array).map(Vec::len)}
+        })
+    });
     if let Some(sha256) = &kernel.text_sha256 {
         entry["sha256"] = json!(sha256);
     }
@@ -179,9 +197,34 @@ pub(crate) fn kernel_json(kernel: &LoadedKernel) -> Value {
     entry
 }
 
-pub(crate) fn cmd_kernel_list(engine: &mut Engine, _params: &Value) -> Result<Value, EngineError> {
-    let kernels = engine.kernels.iter().map(kernel_json).collect::<Vec<_>>();
-    Ok(json!({"count": kernels.len(), "kernels": kernels}))
+pub(crate) fn cmd_kernel_list(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
+    let result = optional_bool(params, "summary", false).map(|summary| {
+        if summary {
+            // A request for provenance must not expand paths or segment lists.
+            let rows: Vec<_> = engine
+                .kernels
+                .iter()
+                .map(|k| {
+                    json!({
+                        "kind":k.kind(),"loadOrigin":k.origin_label(),"sha256":k.content_sha256,"bytes":k.bytes
+                    })
+                })
+                .collect();
+            json!({"count":rows.len(),"kernels":rows,"priorityOrder":"low-to-high",
+                "loadedKernelSetSha256":hex_digest(&kernel_set_identity(&engine.kernels))})
+        } else {
+            let kernels = engine.kernels.iter().map(|k| kernel_json(k)).collect::<Vec<_>>();
+            json!({"count":kernels.len(),"kernels":kernels})
+        }
+    });
+    stkcraft_trace::function_result("engine::cmd_kernel_list", || {
+        json!({
+            "input":{"loaded":engine.kernels.len(),"summary":params.get("summary").and_then(Value::as_bool)},
+            "output":{"listed":result.as_ref().ok().and_then(|v|v.get("count")),"kernel_set_sha256":result.as_ref().ok().and_then(|v|v.get("loadedKernelSetSha256"))},
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -199,48 +242,120 @@ pub(crate) fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Resul
 }
 
 pub(crate) fn spk_source_metadata(loaded: &[(&LoadedKernel, &Spk)], indices: &[usize]) -> Result<Vec<Value>, EngineError> {
-    indices.iter().map(|index| {
-        let (kernel, spk) = loaded.get(*index).ok_or_else(|| invalid_params("invalid SPK source index"))?;
-        let sha256 = crate::verified_spk_hash(spk)?;
-        Ok(json!({"path":kernel.path,"sha256":sha256,"loadOrigin":match kernel.origin { KernelLoadOrigin::Manual => "user-supplied", KernelLoadOrigin::Managed => "managed-catalog" }}))
-    }).collect()
+    let result: Result<Vec<Value>, EngineError> = indices
+        .iter()
+        .map(|index| {
+            let (kernel, spk) = loaded.get(*index).ok_or_else(|| invalid_params("invalid SPK source index"))?;
+            let sha256 = crate::verified_spk_hash(spk)?;
+            let origin = match kernel.origin {
+                KernelLoadOrigin::Manual => "user-supplied",
+                KernelLoadOrigin::Managed => "managed-catalog",
+            };
+            Ok(json!({"path":kernel.path,"sha256":sha256,"frame1Axes":spk.frame1_axes().as_str(),"loadOrigin":origin}))
+        })
+        .collect();
+    stkcraft_trace::function_result("engine::spk_source_metadata", || {
+        json!({
+            "input":{"loaded":loaded.len(),"indices":indices.len()},"output":{"sources":result.as_ref().ok().map(Vec::len)},
+            "error_class":result.as_ref().err().map(error_class)
+        })
+    });
+    result
+}
+
+/// Verify the same ordered source set for position and orientation queries.
+fn checked_kernel_set(engine: &Engine, params: &Value) -> Result<Option<String>, EngineError> {
+    let result = (|| {
+        let pinned = if let Some(expected) = params.get("expectedKernelSetSha256") {
+            let digest = expected
+                .as_str()
+                .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| invalid_params("expectedKernelSetSha256 must be a SHA-256 digest"))?;
+            let actual = hex_digest(&kernel_set_identity(&engine.kernels));
+            if !actual.eq_ignore_ascii_case(digest) {
+                return Err(EngineError::StaleAnalysis);
+            }
+            Some(actual)
+        } else {
+            None
+        };
+        Ok(pinned)
+    })();
+    stkcraft_trace::function_result("engine::checked_kernel_set", || {
+        json!({
+            "input":{"requested":params.get("expectedKernelSetSha256").is_some(),"kernels":engine.kernels.len()},
+            "output":{"sha256":result.as_ref().ok().and_then(|v|v.as_ref())},"error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn cmd_kernel_state(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let target = kernel_integer(params, &["target"])?;
-    let center = match params.get("center") {
-        Some(_) => kernel_integer(params, &["center"])?,
-        None => 0,
-    };
-    let et = required_number(params, &["et"])?;
-    if !et.is_finite() {
-        return Err(invalid_params("et: expected a finite number"));
-    }
-    let loaded: Vec<(&LoadedKernel, &Spk)> = engine
-        .kernels
-        .iter()
-        .filter_map(|kernel| match &kernel.data {
-            KernelData::Spk(spk) => Some((kernel, spk)),
-            _ => None,
-        })
-        .collect();
-    if loaded.is_empty() {
-        return Err(invalid_params("no SPK kernel loaded"));
-    }
-    let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
-    let (state, sources) = SpkSet::new(&spks).state_between_with_sources(target, center, et).map_err(|error| match error {
-        SpiceError::NoSegment { .. } => {
-            invalid_params(format!("no SPK state for target {target} and center {center} at et {et}; data may be outside coverage"))
+    let result: Result<Value, EngineError> = (|| {
+        let target = kernel_integer(params, &["target"])?;
+        let center = match params.get("center") {
+            Some(_) => kernel_integer(params, &["center"])?,
+            None => 0,
+        };
+        let et = required_number(params, &["et"])?;
+        if !et.is_finite() {
+            return Err(invalid_params("et: expected a finite number"));
         }
-        other => other.into(),
-    })?;
-    let source_data = spk_source_metadata(&loaded, &sources)?;
-    Ok(json!({
-        "target": target, "center": center, "et": et, "frame": state.frame,
-        "x": state.position_km.x, "y": state.position_km.y, "z": state.position_km.z,
-        "vx": state.velocity_km_s.x, "vy": state.velocity_km_s.y, "vz": state.velocity_km_s.z,
-        "unit": "km", "velocityUnit": "km/s", "velocityTimeScale":"TDB", "coordinateConvention":"unverified", "kernels": source_data,
-    }))
+        let pinned = checked_kernel_set(engine, params)?;
+        let loaded = engine.spk_entries();
+        if loaded.is_empty() {
+            return Err(invalid_params("no SPK kernel loaded"));
+        }
+        let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
+        let (state, sources) = SpkSet::new(&spks).state_between_with_sources(target, center, et).map_err(|error| match error {
+            SpiceError::NoSegment { .. } => {
+                invalid_params(format!("no SPK state for target {target} and center {center} at et {et}; data may be outside coverage"))
+            }
+            other => other.into(),
+        })?;
+        let mut source_data = spk_source_metadata(&loaded, &sources)?;
+        if pinned.is_some() {
+            for source in &mut source_data {
+                if let Some(fields) = source.as_object_mut() {
+                    fields.remove("path");
+                }
+            }
+        }
+        let mut output = json!({
+            "target": target, "center": center, "et": et, "frame": state.frame,
+            "x": state.position_km.x, "y": state.position_km.y, "z": state.position_km.z,
+            "vx": state.velocity_km_s.x, "vy": state.velocity_km_s.y, "vz": state.velocity_km_s.z,
+            "unit": "km", "velocityUnit": "km/s", "velocityTimeScale":"TDB", "coordinateConvention":"unverified", "kernels": source_data,
+        });
+        if let Some(hash) = pinned {
+            output["loadedKernelSetSha256"] = Value::String(hash);
+        }
+        Ok(output)
+    })();
+    stkcraft_trace::function_result("engine::cmd_kernel_state", || {
+        json!({
+            "input":{"target":params.get("target").and_then(Value::as_i64),"center":params.get("center").and_then(Value::as_i64),
+                "check_set":params.get("expectedKernelSetSha256").is_some(),"et_tdb_s":params.get("et").and_then(Value::as_f64)},
+            "output":result.as_ref().ok().map(|v|json!({"kernel_set_sha256":v.get("loadedKernelSetSha256"),"frame":v.get("frame"),"units":"km,km/s","sources":v.get("kernels").and_then(Value::as_array).map(Vec::len)})),
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
+}
+
+impl Engine {
+    pub(crate) fn spk_entries(&self) -> Vec<(&LoadedKernel, &Spk)> {
+        let entries: Vec<_> = self
+            .kernels
+            .iter()
+            .filter_map(|kernel| match &kernel.data {
+                KernelData::Spk(spk) => Some((kernel.as_ref(), spk)),
+                _ => None,
+            })
+            .collect();
+        stkcraft_trace::function_result("engine::spk_entries", || json!({"input":{"loaded":self.kernels.len()},"output":{"spks":entries.len()}}));
+        entries
+    }
 }
 
 pub(crate) fn cmd_kernel_bodies(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
@@ -478,14 +593,7 @@ fn kernel_trajectory_untraced(engine: &mut Engine, params: &Value, probes: &mut 
         return Err(invalid_params(format!("trajectory would need {sample_count} samples (limit {MAX_TRAJECTORY_SAMPLES})")));
     }
     let mut samples = Vec::with_capacity(sample_count);
-    let loaded: Vec<(&LoadedKernel, &Spk)> = engine
-        .kernels
-        .iter()
-        .filter_map(|kernel| match &kernel.data {
-            KernelData::Spk(spk) => Some((kernel, spk)),
-            _ => None,
-        })
-        .collect();
+    let loaded = engine.spk_entries();
     let spks: Vec<&Spk> = loaded.iter().map(|(_, spk)| *spk).collect();
     let set = SpkSet::new(&spks);
     let boundaries = crate::spk_coverage_boundaries(&spks)?;
@@ -556,75 +664,109 @@ fn kernel_trajectory_untraced(engine: &mut Engine, params: &Value, probes: &mut 
     }))
 }
 pub(crate) fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let et = required_number(params, &["et"])?;
-    if !et.is_finite() {
-        return Err(invalid_params("et: expected a finite number"));
-    }
-    let frame = kernel_integer(params, &["frame"])?;
-    if let Some(instrument) = optional_kernel_integer(params, "instrument")? {
-        let mut has_ck = false;
-        let mut out_of_range = false;
-        for kernel in &engine.kernels {
-            if let KernelData::Ck(ck) = &kernel.data {
-                has_ck = true;
-                match ck.quaternion_at(instrument, frame, et) {
-                    Ok(state) => {
-                        return Ok(json!({
-                            "kind": "ck",
-                            "instrument": instrument,
-                            "frame": frame,
-                            "et": et,
-                            "quaternion": state.quaternion,
-                            "angularVelocityRadS": state.angular_velocity_rad_s,
-                            "kernel": kernel.path.display().to_string(),
-                        }));
+    let result: Result<Value, EngineError> = (|| {
+        let et = required_number(params, &["et"])?;
+        if !et.is_finite() {
+            return Err(invalid_params("et: expected a finite number"));
+        }
+        let frame = kernel_integer(params, &["frame"])?;
+        let pinned = checked_kernel_set(engine, params)?;
+        let reply = |kernel: &LoadedKernel, mut result: Value| {
+            result["kernelSha256"] = json!(kernel.content_sha256);
+            result["timeScale"] = json!("TDB");
+            if let Some(digest) = &pinned {
+                result["loadedKernelSetSha256"] = json!(digest);
+            } else {
+                result["kernel"] = json!(kernel.path.display().to_string());
+            }
+            result
+        };
+        if let Some(instrument) = optional_kernel_integer(params, "instrument")? {
+            let mut has_ck = false;
+            let mut out_of_range = false;
+            for kernel in &engine.kernels {
+                if let KernelData::Ck(ck) = &kernel.data {
+                    has_ck = true;
+                    match ck.quaternion_at(instrument, frame, et) {
+                        Ok(state) => {
+                            return Ok(reply(
+                                kernel,
+                                json!({
+                                    "kind": "ck",
+                                    "instrument": instrument,
+                                    "frame": frame,
+                                    "et": et,
+                                    "quaternion": state.quaternion,
+                                    "angularVelocityRadS": state.angular_velocity_rad_s,
+                                }),
+                            ));
+                        }
+                        Err(SpiceError::OutOfRange) => out_of_range = true,
+                        Err(SpiceError::NoSegment { .. }) => {}
+                        Err(error) => return Err(error.into()),
                     }
-                    Err(SpiceError::OutOfRange) => out_of_range = true,
-                    Err(SpiceError::NoSegment { .. }) => {}
-                    Err(error) => return Err(error.into()),
                 }
             }
+            if !has_ck {
+                return Err(invalid_params("no CK kernel loaded"));
+            }
+            if out_of_range {
+                return Err(invalid_params("et is outside the CK segment coverage"));
+            }
+            return Err(invalid_params(format!("no CK segment for instrument {instrument} and frame {frame}")));
         }
-        if !has_ck {
-            return Err(invalid_params("no CK kernel loaded"));
-        }
-        if out_of_range {
-            return Err(invalid_params("et is outside the CK segment coverage"));
-        }
-        return Err(invalid_params(format!("no CK segment for instrument {instrument} and frame {frame}")));
-    }
-    if let Some(body) = optional_kernel_integer(params, "body")? {
-        let mut has_pck = false;
-        let mut out_of_range = false;
-        for kernel in &engine.kernels {
-            if let KernelData::BinaryPck(pck) = &kernel.data {
-                has_pck = true;
-                match pck.orientation_at(body, frame, et) {
-                    Ok(state) => {
-                        return Ok(json!({
-                            "kind": "pck",
-                            "body": body,
-                            "frame": frame,
-                            "et": et,
-                            "quaternion": state.quaternion,
-                            "eulerAnglesRad": state.euler_angles_rad,
-                            "eulerRatesRadS": state.euler_rates_rad_s,
-                            "kernel": kernel.path.display().to_string(),
-                        }));
+        if let Some(body) = optional_kernel_integer(params, "body")? {
+            let mut has_pck = false;
+            let mut out_of_range = false;
+            // Later files have priority. Only missing or uncovered class IDs can fall back.
+            for kernel in engine.kernels.iter().rev() {
+                if let KernelData::BinaryPck(pck) = &kernel.data {
+                    has_pck = true;
+                    match pck.orientation_at(body, frame, et) {
+                        Ok(state) => {
+                            return Ok(reply(
+                                kernel,
+                                json!({
+                                    "kind": "pck",
+                                    "body": body,
+                                    "classId": body,
+                                    "dataType":2,
+                                    "mapping":"classToBase",
+                                    "quaternionOrder":"wxyz",
+                                    "eulerOrder":"313",
+                                    "rateTimeScale":"TDB",
+                                    "frame": frame,
+                                    "et": et,
+                                    "quaternion": state.quaternion,
+                                    "eulerAnglesRad": state.euler_angles_rad,
+                                    "eulerRatesRadS": state.euler_rates_rad_s,
+                                }),
+                            ));
+                        }
+                        Err(SpiceError::OutOfRange) => out_of_range = true,
+                        Err(SpiceError::NoSegment { .. }) => {}
+                        Err(error) => return Err(error.into()),
                     }
-                    Err(SpiceError::OutOfRange) => out_of_range = true,
-                    Err(SpiceError::NoSegment { .. }) => {}
-                    Err(error) => return Err(error.into()),
                 }
             }
+            if !has_pck {
+                return Err(invalid_params("no binary PCK kernel loaded"));
+            }
+            if out_of_range {
+                return Err(invalid_params("et is outside the PCK segment coverage"));
+            }
+            return Err(invalid_params(format!("no binary PCK segment for class {body} and frame {frame}")));
         }
-        if !has_pck {
-            return Err(invalid_params("no binary PCK kernel loaded"));
-        }
-        if out_of_range {
-            return Err(invalid_params("et is outside the PCK segment coverage"));
-        }
-        return Err(invalid_params(format!("no binary PCK segment for body {body} and frame {frame}")));
-    }
-    Err(invalid_params("expected body (PCK) or instrument (CK)"))
+        Err(invalid_params("expected body (PCK) or instrument (CK)"))
+    })();
+    stkcraft_trace::function_result("engine::cmd_kernel_orientation", || {
+        json!({
+            "input":{"class_id":params.get("body").and_then(Value::as_i64),"instrument":params.get("instrument").and_then(Value::as_i64),
+                    "frame":params.get("frame").and_then(Value::as_i64),"et_tdb_s":params.get("et").and_then(Value::as_f64),
+                    "check_set":params.get("expectedKernelSetSha256").is_some()},
+            "output":result.as_ref().ok().map(|v|json!({"kind":v.get("kind"),"sha256":v.get("kernelSha256"),"quaternion":v.get("quaternion"),"angles":"rad","rates":"rad/TDB s"})),
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }

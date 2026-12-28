@@ -10,8 +10,13 @@ workspace = true
 
 [dependencies]
 stkcraft-math.workspace = true
+stkcraft-modules.workspace = true
+stkcraft-mathlib.workspace = true
 stkcraft-time.workspace = true
 stkcraft-trace.workspace = true
 stkcraft-frames.workspace = true
 stkcraft-ephem.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true

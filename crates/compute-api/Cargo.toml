@@ -1,0 +1,20 @@
+[package]
+name = "stkcraft-compute-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+access-evidence = ["dep:stkcraft-time", "dep:stkcraft-mathlib"]
+
+[dependencies]
+stkcraft-time = { workspace = true, optional = true }
+stkcraft-mathlib = { workspace = true, optional = true }
+serde.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+stkcraft-trace.workspace = true

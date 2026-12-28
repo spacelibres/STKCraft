@@ -275,13 +275,17 @@ impl StkApp {
             ui.add(egui::TextEdit::singleline(&mut self.stk_import_path).desired_width(200.0));
         });
         ui.horizontal(|ui| {
-            if ui.button(self.language.t("Scan")).clicked() {
+            if icons::button(ui, Icon::Search, 18., self.language.t("Scan")).clicked() {
                 self.scan_stk_import(false);
             }
-            if ui.button(self.language.t("Import")).clicked() {
+            if icons::button(ui, Icon::Import, 18., self.language.t("Import")).clicked() {
                 self.scan_stk_import(true);
             }
         });
+        stkcraft_trace::function_result(
+            "ui::draw_import",
+            || serde_json::json!({"input":{"path_supplied":!self.stk_import_path.is_empty()},"output":{"status":!self.stk_import_status.is_empty(),"report_bytes":self.stk_import_report.len()}}),
+        );
         ui.label(&self.stk_import_status);
         egui::ScrollArea::vertical().max_height(160.0).id_salt("import-report").show(ui, |ui| {
             ui.add(egui::TextEdit::multiline(&mut self.stk_import_report).desired_rows(8).desired_width(f32::INFINITY).interactive(false));
@@ -289,6 +293,14 @@ impl StkApp {
     }
 
     pub(crate) fn draw_kernels(&mut self, ui: &mut egui::Ui) {
+        let daily = egui::CollapsingHeader::new("IERS · finals2000A")
+            .default_open(self.engine.lock().ok().is_some_and(|e| e.scenario.as_ref().is_some_and(|s| s.daily_eop().is_some())))
+            .show(ui, |ui| self.draw_daily_eop(ui));
+        stkcraft_trace::function_result("ui::StkApp::draw_kernels", || {
+            json!({
+               "input":{"pending_spk":self.manual_spk_loader.is_pending()},"output":{"daily_panel":daily.body_returned.is_some()}
+            })
+        });
         ui.heading(self.language.t("SPICE Kernels"));
         let manual_pending = self.manual_spk_loader.is_pending();
         ui.label(self.language.t("Manual SPK file"));
@@ -296,7 +308,7 @@ impl StkApp {
         ui.label(self.language.t("Expected SPK SHA-256"));
         ui.add_enabled(!manual_pending, egui::TextEdit::singleline(&mut self.manual_spk_sha256).desired_width(280.0));
         ui.label(self.language.t("SHA-256 confirms content identity, not the source's authority"));
-        if ui.add_enabled(!self.manual_spk_loader.is_pending(), egui::Button::new(self.language.t("Verify and load SPK"))).clicked() {
+        if tool(ui, Icon::Success, self.language.t("Verify and load SPK"), !self.manual_spk_loader.is_pending(), false).clicked() {
             self.start_manual_spk(ui.ctx());
         }
         match &self.manual_spk_loader.status {
@@ -329,16 +341,16 @@ impl StkApp {
         ui.horizontal(|ui| {
             ui.label(self.language.t("Path"));
             ui.add(egui::TextEdit::singleline(&mut self.kernel_path).desired_width(200.0));
-            if ui.button(self.language.t("Load")).clicked() {
+            if icons::button(ui, Icon::Load, 18., self.language.t("Load")).clicked() {
                 self.load_kernel();
             }
-            if ui.button(self.language.t("Refresh")).clicked() {
+            if icons::button(ui, Icon::Refresh, 18., self.language.t("Refresh")).clicked() {
                 self.refresh_kernels();
             }
         });
         ui.label(&self.kernel_status);
         ui.horizontal(|ui| {
-            if ui.button(self.language.t("Refresh PCK verification")).clicked() {
+            if icons::button(ui, Icon::Refresh, 18., self.language.t("Refresh PCK verification")).clicked() {
                 self.gm_validation.invalidate();
             }
             if let Some(snapshot) = self.gm_validation.snapshot() {
@@ -360,7 +372,7 @@ impl StkApp {
         ui.horizontal(|ui| {
             ui.label(self.language.t("Host NAIF ID"));
             ui.add(egui::DragValue::new(&mut self.kernel_gm_body).range(-1_000_000..=1_000_000));
-            if ui.button(self.language.t("Bind host GM")).clicked() {
+            if icons::button(ui, Icon::Link, 18., self.language.t("Bind host GM")).clicked() {
                 self.bind_kernel_gm();
             }
         });
@@ -373,7 +385,7 @@ impl StkApp {
             ui.add(egui::DragValue::new(&mut self.kernel_target).range(-1_000_000..=1_000_000).prefix("target "));
             ui.add(egui::DragValue::new(&mut self.kernel_center).range(-1_000_000..=1_000_000).prefix("center "));
             ui.add(egui::DragValue::new(&mut self.kernel_et).speed(1.0).prefix("et "));
-            if ui.button(self.language.t("Query")).clicked() {
+            if icons::button(ui, Icon::Search, 18., self.language.t("Query")).clicked() {
                 self.query_kernel();
             }
         });

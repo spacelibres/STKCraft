@@ -1,8 +1,16 @@
+> **Last reviewed:** 2026-12-21 · **Last updated:** 2026-12-21 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+
 # 用户资料库（Standards Library）
 
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-11-08 · **Change:** major · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+当前资料库支持本地只读挂载、摘要检索和 PDF 物理页引用。索引在内存中，来源以挂载时的内容为准。文件改变后应重新挂载。见[验收记录](superpowers/plans/2026-12-21-mission-foundations.md)。
 
-本文定义 STKCraft 的 **C13 用户资料库（Standards Library）**：用户把自有标准、规范与参考资料放进本地目录，STKCraft 只读扫描、计算 SHA-256、抽取元数据与文本、建立全文索引，并把结果用于版本校验、报告引用溯源与 AI 检索。它是 V0.1.0 的能力（M10，100–155 agent-hours，estimated，见 [roadmap.md](roadmap.md)），当前是设计规划阶段，没有实现代码；本文的行为、上限与性能都是 **target / estimated**，不是 measured。
+## 已实现的边界 · 0.1.116
+
+- `standards.mount` 读取文本、Markdown、JSON、XML 和带文本层的 PDF。扫描限制见 [Limits](../crates/standards/src/model.rs)。去重后最多保留 128 MiB 文本和 100 万个文档与词项的对应关系。超过总量时挂载失败，旧索引不变。PDF 页数与文本量在提取后检查，尚未限制解压过程中每个流的内存。无 OCR。
+- `standards.search` 接受 1 至 100 条结果上限、非空查询和最多 4096 个 UTF-8 字节。按各不同查询词的词频总和排序，分数相同时按相对路径排序。每份文件仅返回最早匹配位置的片段，多词搜索允许部分匹配。片段不跨页。
+- `standards.get` 按路径或完整 SHA-256 查找，同时提供时必须指向同一内容。仅 PDF 接受从 1 开始的物理页码，包含封面与空页。指定页时字符数和前 500 字符仅取自该页。未识别的版本为 `null`。Rust 调用方需处理 `Document::citation` 的 `None`。
+- 应用拒绝向当前挂载目录写工程、报告、图表和截图。已有目标若匹配已索引资料的大小与摘要，即使是独立副本也会拒绝。后台任务在暂存和发布时再次检查。外部进程并发替换路径、未索引文件的外部硬链接仍需文件系统权限保护。
+- 再分发声明限本次挂载，默认未知。另见 [AI 单次授权](ai.md)。以下章节保留原始 C13 设计目标，持久化索引、完整 profile 与报告引用流程仍待实现。
 
 相关文档：内置 CCSDS 规范库的索引见 [ccsds-standards.md](ccsds-standards.md)，CCSDS 一致性级别与测试计划见 [ccsds-parity.md](ccsds-parity.md)，AI/DeepSeek 的 provider、RAG 与隐私边界见 [ai.md](ai.md)，crate 分层与输入上限见 [architecture.md](architecture.md)，发布包内容见 [releasing.md](releasing.md)。
 
@@ -225,4 +233,5 @@
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-12-21 | minor | 明确只读范围、物理页和索引上限的已实现部分 |
 | 2026-11-08 | major | 初版：C13 用户资料库设计——local-first/只读定位、用户级与项目级作用域、六类支持格式、发现→哈希→元数据→抽取→索引→许可→可重建流水线、元数据 schema、redb + 自建倒排（中英分词）、校验 profile、provenance、只读 AI 检索接口、安全上限、许可与出口、与内置 CCSDS 库/一致性/ai.md 的关系、V0.1.0 验收标准 |
