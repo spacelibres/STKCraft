@@ -8,7 +8,8 @@ fn pin(s: &str) -> [u8; 32] {
 }
 // Only the original, digest-pinned CK4/5/6 tables and kernels from the
 // reviewed GeoCalc corpus. Compare serialized values, including signed zeros.
-// Nonzero tolerance and non-native frames are outside this command's scope.
+// The original frame stays bound. A CSV frame is an output request, not a
+// filter on the instrument's segments. No negative clock enters evaluation.
 #[test]
 #[ignore = "requires STKCRAFT_GEOCALC_GOLDEN from GeoCalc 0.2.18"]
 fn native_clock_corpus() {
@@ -21,48 +22,43 @@ fn native_clock_corpus() {
             -740,
             "ed09fd7afaeab7d390b17b5fe153ff27c34ccd1334d78b27d507d9ad92d113b8",
             "c53da13bed188281069638f26d0948d47705d90077ba17026e9c4f89f7a8c851",
-            [103, 97, 1176, 672, 24],
+            [1258, 622, 192, 1152, 216, 0],
         ),
         (
             "ck5",
             -750,
             "bc5b03ee64f286c63d975b3bc5853a739a719e6c4f0c8599b85397be2c080ac6",
             "cdd48795a264e0b605f57c2d37f00856c4c0b77108560a1fb22cc29389ed21c3",
-            [236, 148, 12288, 6400, 0],
+            [12672, 6400, 0, 17920, 2400, 48],
         ),
         (
             "ck6",
             -760,
             "8f9de98b29c838f5e2c274c811114dfc8b4a092648857daddddf7df094e5d378",
             "271834c17ee513b8342ac4f773141496166b3680796164ee4ba9795c2ddc12c8",
-            [34, 46, 4320, 2032, 0],
+            [3846, 2586, 0, 6208, 648, 0],
         ),
     ] {
         let clock = Type1Clock::load(id, source, None).unwrap();
         let bytes = fs::read(dir.join(format!("{name}.bc"))).unwrap();
         let csv = fs::read_to_string(dir.join(format!("{name}.csv"))).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(csv.as_bytes())), ref_hash);
+        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), hash);
+        let mut native = BTreeMap::new();
+        for segment in stkcraft_modules::geometry::CkKernel::from_bytes(bytes.clone()).unwrap().segments() {
+            let frame = native.entry(segment.instrument).or_insert(segment.reference_frame);
+            assert_eq!(*frame, segment.reference_frame);
+        }
         let mut groups = BTreeMap::new();
-        let mut counts = [0; 5];
+        let mut counts = [0; 6];
         for line in csv.lines().skip(1) {
             let row: Vec<_> = line.split(',').collect();
-            if row[2].parse::<f64>().unwrap() != 0. {
-                counts[2] += 1;
-                continue;
-            }
-            let key = (row[0].parse::<i32>().unwrap(), row[4].parse::<i32>().unwrap());
-            groups.entry(key).or_insert_with(Vec::new).push(row);
+            groups.entry(row[0].parse::<i32>().unwrap()).or_insert_with(Vec::new).push(row);
         }
-        for ((instrument, frame), rows) in groups {
+        for (instrument, rows) in groups {
+            let frame = native[&instrument];
             let binding = CkBinding { spacecraft_id: id, instrument, frame, ck_sha256: pin(hash) };
-            let snapshot = match clock.clone().into_ck_snapshot(bytes.clone(), binding) {
-                Ok(value) => value,
-                Err(stkcraft_ephem::spice::SpiceError::OutOfRange) => {
-                    counts[3] += rows.len();
-                    continue;
-                }
-                Err(error) => panic!("{name}: {error}"),
-            };
+            let snapshot = clock.clone().into_ck_snapshot(bytes.clone(), binding).unwrap();
             let mut engine = stkcraft_engine::Engine::new();
             let source = engine.bind_pointing(snapshot).unwrap();
             let mut request = String::new();
@@ -70,24 +66,27 @@ fn native_clock_corpus() {
             for row in rows {
                 let ticks = row[1].parse::<f64>().unwrap();
                 let rates = row[3] == "1";
-                let arguments = json!({"expectedSourceSha256":source,"encodedTicks":ticks,"requireRates":rates});
+                let tolerance = row[2].parse::<f64>().unwrap();
+                let output_frame = row[4].parse::<i32>().unwrap();
+                let arguments = json!({"expectedSourceSha256":source,"encodedTicks":ticks,"requireRates":rates,
+                    "toleranceTicks":tolerance,"outputFrame":output_frame});
                 let msg =
                     json!({"jsonrpc":"2.0","id":wanted.len()+1,"method":"tools/call","params":{"name":"kernel.pointing","arguments":arguments}});
                 request.push_str(&msg.to_string());
                 request.push('\n');
-                wanted.push((ticks, rates, row));
+                wanted.push((ticks, rates, tolerance, output_frame, row));
             }
             let mut output = Vec::new();
             stkcraft_mcp::serve(&mut engine, stkcraft_mcp::Access::ReadOnly, request.as_bytes(), &mut output).unwrap();
             let text = std::str::from_utf8(&output).unwrap();
             assert_eq!(text.lines().count(), wanted.len());
-            for (i, ((tick, av, row), line)) in wanted.into_iter().zip(text.lines()).enumerate() {
+            for (i, ((tick, av, tolerance, output_frame, row), line)) in wanted.into_iter().zip(text.lines()).enumerate() {
                 let reply: Value = serde_json::from_str(line).unwrap();
                 assert_eq!(reply["id"], i + 1);
                 if tick < 0. {
                     assert_eq!(reply["error"]["code"], -32603);
                     assert_eq!(reply["error"]["data"]["class"], "invalid_params");
-                    counts[4] += 1;
+                    counts[2] += 1;
                     continue;
                 }
                 // Compatibility mode before MCP 2025-06-18 returns JSON as text.
@@ -95,21 +94,32 @@ fn native_clock_corpus() {
                 assert_eq!(result["source"]["sha256"], source, "{reply}");
                 assert_eq!(result["source"]["instrument"], instrument);
                 assert_eq!(result["source"]["frame"], frame);
+                assert_eq!(result["outputFrame"], output_frame);
+                counts[3] += usize::from(output_frame != frame);
+                assert_eq!(result["toleranceTicks"].as_f64().unwrap().to_bits(), tolerance.to_bits());
+                assert_eq!(result["windowTicks"], json!([tick - tolerance, tick + tolerance]));
                 assert_eq!(result["requireRates"], av);
                 assert_eq!(result["encodedTicks"].as_f64().unwrap().to_bits(), tick.to_bits());
                 match row[5] {
                     "0" | "NONE" => {
                         assert_eq!(result["found"], false);
+                        assert!(result["matchedTicks"].is_null() && result["etTdbSeconds"].is_null());
                         assert!(result["referenceToInstrument"].is_null() && result["angularVelocityRadS"].is_null());
                         counts[1] += 1;
                     }
                     "1" | "FOUND" => {
                         assert_eq!(result["found"], true);
-                        assert_eq!(result["etTdbSeconds"].as_f64().unwrap().to_bits(), clock.tick_to_et(tick).unwrap().to_bits());
+                        let matched = result["matchedTicks"].as_f64().unwrap();
+                        assert!((tick - tolerance..=tick + tolerance).contains(&matched));
+                        assert_eq!(result["etTdbSeconds"].as_f64().unwrap().to_bits(), clock.tick_to_et(matched).unwrap().to_bits());
+                        assert_eq!(result["tickOffset"].as_f64().unwrap().to_bits(), (matched - tick).to_bits());
+                        assert_eq!(result["deltaExceedsTolerance"], (matched - tick).abs() > tolerance);
+                        counts[4] += usize::from(matched != tick);
+                        counts[5] += usize::from((matched - tick).abs() > tolerance);
                         let matrix: [[f64; 3]; 3] = serde_json::from_value(result["referenceToInstrument"].clone()).unwrap();
                         let rate: Option<[f64; 3]> = serde_json::from_value(result["angularVelocityRadS"].clone()).unwrap();
                         assert_eq!(av, rate.is_some());
-                        let values = std::iter::once(tick).chain(matrix.into_iter().flatten()).chain(rate.into_iter().flatten());
+                        let values = std::iter::once(matched).chain(matrix.into_iter().flatten()).chain(rate.into_iter().flatten());
                         for (index, actual) in values.enumerate() {
                             let reference = row[6 + index].parse::<f64>().unwrap();
                             assert_eq!(actual.to_bits(), reference.to_bits(), "{name} {instrument} {tick} field {index}");
@@ -120,7 +130,7 @@ fn native_clock_corpus() {
                 }
             }
         }
-        println!("{name} hits, misses, nonzero tolerance, unsupported frame pairs, negative ticks: {counts:?}");
+        println!("{name} hits, misses, negative ticks, converted requests, shifted hits, rounded boundaries: {counts:?}");
         assert_eq!(counts, expected);
     }
 }

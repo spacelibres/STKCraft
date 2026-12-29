@@ -1,4 +1,4 @@
-//! Independently pinned CK mathematics. Neither input belongs to the
+//! Independently pinned CK mathematics. None of these inputs belongs to the
 //! 48 formula claims. The CLI never discovers Lean files from user paths.
 use super::{ALLOWED_AXIOMS, Context, Digest, Result, Sha256, ensure};
 use stkcraft_modules::formal;
@@ -11,7 +11,14 @@ pub(super) struct Input {
     theorems: &'static [&'static str],
 }
 
-pub(super) const INPUTS: [Input; 2] = [
+pub(super) const INPUTS: [Input; 3] = [
+    Input {
+        file: "CkWindow.lean",
+        bytes: stkcraft_mathlib4::CK_WINDOW_LEAN,
+        digest: formal::CK_WINDOW_SHA256,
+        declared: stkcraft_mathlib4::CK_WINDOW_SHA256,
+        theorems: &formal::CK_WINDOW_THEOREMS,
+    },
     Input {
         file: "CkLayout.lean",
         bytes: stkcraft_mathlib4::CK_LAYOUT_LEAN,

@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.126] - 2026-12-29
+
+### Changes
+
+- P2ed · 2026-12-29 · G2 / T2 / F2 / H4. Keep zero tick tolerance by default. Allow explicit encoded tick windows and constant inertial frame changes through GeoCalc. Return the matched clock and its own epoch. Isolate rate-filtered searches so a previous call cannot change selection. Verify seven new CK window theorems from MathLib4 0.1.7.
+
+### Migration
+
+- P2ed · Renew the v2 source pin from kernel.list. Rust literals and exhaustive patterns for CkPointing must account for the request, output axes, offset and boundary flag. The request retains encodedTicks. Read matchedTicks for the actual attitude. No project file change.
+
+### Validation
+
+- P2ed · Reproduced order-dependent selection. Replayed 27,576 rows through read-only MCP. 17,776 hits match bitwise, 9,608 misses agree and 192 negative requests are rejected. Separate 48 rounded boundary cases within the hits. Whole-algorithm proof and STK parity remain open.
+
+### Limitations
+
+- P2ed · A conversion needs a single native inertial frame. Mixed rate records use two checked readers. Treat the returned time separately from the request. The window proofs cover two integer examples and exact mathematical hypotheses. No new upload or project permissions.
+
 ## [0.1.125] - 2026-12-29
 
 ### Changes
