@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Reviewed, immutable evidence for this verification tool only.
-stkcraft-mathlib4 = { version = "=0.1.6", git = "https://github.com/spacelibres/STKCraft-MathLib4", rev = "f072720c7457a0b0599c36cec6d08b96e007eb38" }
+stkcraft-mathlib4 = { version = "=0.1.7", git = "https://github.com/spacelibres/STKCraft-MathLib4", rev = "3dffabbd6e00e603a4e8b1a834f2ccf627ac46ef" }
 anyhow.workspace = true
 # One locked integer implementation for proof witnesses and exact covariance checks.
 num-bigint.workspace = true

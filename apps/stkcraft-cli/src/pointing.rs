@@ -85,19 +85,24 @@ impl Selection {
         result
     }
 
-    pub(super) fn query(&self, mut engine: Engine, ticks: f64, rates: bool) -> Result<()> {
+    pub(super) fn query(&self, mut engine: Engine, ticks: f64, tolerance: f64, output_frame: Option<i32>, rates: bool) -> Result<()> {
         let _scope = engine.debug_trace_scope();
         let result = (|| {
             let pin = self.bind(&mut engine)?.context("pointing requires a native CK selection")?;
             ensure!(ticks.is_finite(), "encoded ticks must be finite");
-            let output = engine.execute("kernel.pointing", &json!({"expectedSourceSha256":pin,"encodedTicks":ticks,"requireRates":rates}))?;
+            ensure!(tolerance.is_finite(), "tick tolerance must be finite");
+            let mut params = json!({"expectedSourceSha256":pin,"encodedTicks":ticks,"toleranceTicks":tolerance,"requireRates":rates});
+            if let Some(frame) = output_frame {
+                params["outputFrame"] = json!(frame);
+            }
+            let output = engine.execute("kernel.pointing", &params)?;
             use std::io::Write;
             writeln!(std::io::stdout().lock(), "{output}")?;
             Ok(output)
         })();
         function_result("cli::pointing::Selection::query", || {
             json!({
-                "input":{"encoded_ticks":ticks,"require_rates":rates,"frame":self.frame,"instrument":self.instrument},
+                "input":{"encoded_ticks":ticks,"tolerance_ticks":tolerance,"output_frame":output_frame,"require_rates":rates,"frame":self.frame,"instrument":self.instrument},
                 "output":result.as_ref().ok(),"error":result.is_err()
             })
         });

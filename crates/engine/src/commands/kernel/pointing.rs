@@ -6,6 +6,7 @@ use stkcraft_modules::{releases, time::SclkTimeSystem};
 
 pub(crate) struct PointingSource {
     pub(super) identity: Value,
+    native_frame: i32,
     snapshot: CkSnapshot<'static>,
 }
 
@@ -28,7 +29,7 @@ impl Engine {
             // selectors and provider versions. CK bytes alone are ambiguous.
             let mut hash = Sha256::new();
             for field in [
-                b"stkcraft.ck.checked.v1".as_slice(),
+                b"stkcraft.ck.checked.v2".as_slice(),
                 &binding.ck_sha256,
                 &clock.sclk_sha256,
                 clock.lsk_sha256.as_ref().map_or(&[][..], |v| v.as_slice()),
@@ -46,8 +47,8 @@ impl Engine {
                 "spacecraft":binding.spacecraft_id,"instrument":binding.instrument,"frame":binding.frame,
                 "clockSystem":match clock.parallel {SclkTimeSystem::Tdb => "TDB", SclkTimeSystem::Tdt => "TDT"},
                 "descriptors":count,"geometryPackageSha256":releases::GEOMETRY_SHA256,
-                "timePackageSha256":releases::TIME_SHA256,"quaternionPolicy":"checked"});
-            self.pointing = Some(Box::new(PointingSource { identity, snapshot }));
+                "timePackageSha256":releases::TIME_SHA256,"quaternionPolicy":"checked","rateSearch":"independent"});
+            self.pointing = Some(Box::new(PointingSource { identity, native_frame: binding.frame, snapshot }));
             Ok(pin)
         })();
         stkcraft_trace::function_result("engine::Engine::bind_pointing", || {
@@ -90,8 +91,15 @@ pub(crate) fn cmd_kernel_pointing(engine: &mut Engine, params: &Value) -> Result
             return Err(invalid_params("expected finite nonnegative encodedTicks"));
         }
         let rates = optional_bool(params, "requireRates", false)?;
-        let hit = source.snapshot.pointing(tick, rates)?;
-        Ok(json!({"source":source.identity,"found":hit.is_some(),"encodedTicks":tick,"toleranceTicks":0,
+        let tolerance = optional_number(params, &["toleranceTicks"], 0.)?;
+        let output = super::optional_kernel_integer(params, "outputFrame")?.unwrap_or(source.native_frame);
+        if tolerance < 0. || !(tick + tolerance).is_finite() {
+            return Err(invalid_params("expected a nonnegative toleranceTicks with finite bounds"));
+        }
+        let hit = source.snapshot.pointing_in(tick, tolerance, rates, output)?;
+        Ok(json!({"source":source.identity,"found":hit.is_some(),"encodedTicks":tick,"toleranceTicks":tolerance,
+            "outputFrame":output,"matchedTicks":hit.map(|p|p.encoded_ticks),"tickOffset":hit.map(|p|p.tick_offset),
+            "windowTicks":[tick-tolerance,tick+tolerance],"deltaExceedsTolerance":hit.map(|p|p.delta_exceeds_tolerance),
             "requireRates":rates,"etTdbSeconds":hit.map(|p|p.et_tdb_s),
             "referenceToInstrument":hit.map(|p|p.reference_to_instrument),
             "angularVelocityRadS":hit.and_then(|p|p.angular_velocity_rad_s),
@@ -100,7 +108,9 @@ pub(crate) fn cmd_kernel_pointing(engine: &mut Engine, params: &Value) -> Result
     stkcraft_trace::function_result("engine::cmd_kernel_pointing", || {
         json!({
             "input":{"source":engine.pointing.as_ref().map(|p|&p.identity),"encoded_ticks":params.get("encodedTicks").and_then(Value::as_f64),
-                "require_rates":params.get("requireRates").and_then(Value::as_bool),"tolerance_ticks":0},
+                "require_rates":params.get("requireRates").and_then(Value::as_bool),
+                "tolerance_ticks":params.get("toleranceTicks").and_then(Value::as_f64),
+                "output_frame":params.get("outputFrame").and_then(Value::as_f64)},
             "output":result.as_ref().ok(),"error":result.as_ref().err().map(error_class)
         })
     });

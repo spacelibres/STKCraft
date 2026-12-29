@@ -1544,7 +1544,7 @@ pub struct KernelTrajectory {
     step: Option<IgnoredAny>,
 }
 
-/// Query the host-selected native CK at zero tick tolerance.
+/// Query a host-selected CK. The default is zero tolerance in the native axes.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct KernelPointing {
@@ -1554,6 +1554,14 @@ pub struct KernelPointing {
     /// Continuous encoded spacecraft clock ticks for this source.
     #[schemars(with = "f64", range(min = 0.0))]
     encoded_ticks: IgnoredAny,
+    /// Nonnegative tolerance in continuous encoded ticks. Defaults to zero.
+    #[serde(default)]
+    #[schemars(with = "f64", range(min = 0.0))]
+    tolerance_ticks: Option<IgnoredAny>,
+    /// Native frame by default. Conversions require a single inertial source and built-in axes 1 through 21.
+    #[serde(default)]
+    #[schemars(with = "i32")]
+    output_frame: Option<IgnoredAny>,
     /// Only search segments that supply angular velocity. Default false.
     #[serde(default)]
     #[schemars(with = "bool")]

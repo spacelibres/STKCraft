@@ -15,14 +15,26 @@ pub struct CkSnapshot<'a> {
     clock: std::borrow::Cow<'a, Type1Clock>,
     binding: CkBinding,
     kernel: CkKernel,
+    rate_kernel: Option<CkKernel>,
+    single_frame: bool,
     pub(super) times: Vec<CkDescriptorTime>,
 }
 
-/// A single native pointing in the explicitly selected reference frame.
+/// A single pointing in the requested output axes. The host binding always
+/// identifies the native frame, even after a constant inertial transformation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CkPointing {
     pub binding: CkBinding,
     pub clock: ClockSource,
+    pub requested_ticks: f64,
+    pub tolerance_ticks: f64,
+    /// Selected tick minus request, in encoded ticks (not seconds).
+    pub tick_offset: f64,
+    /// The rounded binary64 difference can exceed the supplied tolerance
+    /// even when a returned sample is exactly on a rounded endpoint.
+    pub delta_exceeds_tolerance: bool,
+    pub reference_frame: i32,
+    /// Actual tick selected by GeoCalc, which can differ from the request.
     pub encoded_ticks: f64,
     /// TDB seconds since J2000 using the bound SCLK and its selected LSK.
     pub et_tdb_s: f64,
@@ -78,16 +90,25 @@ impl Type1Clock {
             if image.get(..8) != Some(b"DAF/CK  ") || !matches!(image.get(88..96), Some(b"LTL-IEEE" | b"BIG-IEEE")) {
                 return Err(SpiceError::Unsupported("expected explicit IEEE CK"));
             }
-            let kernel = CkKernel::from_bytes(image).map_err(|_| SpiceError::Malformed("invalid CK directory"))?.with_checked_quaternions();
+            // GeoCalc 0.2.18 shares a search cache across clones. A previous
+            // rates-only search can otherwise mask a higher-priority segment
+            // without rates. Retain two readers only for mixed instruments.
+            let kernel = CkKernel::from_bytes(image.clone()).map_err(|_| SpiceError::Malformed("invalid CK directory"))?.with_checked_quaternions();
             if kernel.segments().len() > MAX_DAF_SUMMARIES {
                 return Err(SpiceError::Malformed("too many CK descriptors"));
             }
             let mut times = Vec::new();
+            let (mut with_rates, mut without_rates, mut single_frame) = (false, false, true);
             for (index, segment) in kernel.segments().iter().enumerate() {
                 if segment.start_ticks < 0. {
                     return Err(SpiceError::Malformed("negative CK descriptor tick"));
                 }
-                if (segment.instrument, segment.reference_frame) == (binding.instrument, binding.frame) {
+                if segment.instrument != binding.instrument {
+                    continue;
+                }
+                with_rates |= segment.has_angular_velocity;
+                without_rates |= !segment.has_angular_velocity;
+                if segment.reference_frame == binding.frame {
                     times.push(self.descriptor_time(
                         binding,
                         index,
@@ -95,19 +116,27 @@ impl Type1Clock {
                         segment.has_angular_velocity,
                         [segment.start_ticks, segment.end_ticks],
                     )?);
+                } else {
+                    single_frame = false;
                 }
             }
             if times.is_empty() {
                 return Err(SpiceError::OutOfRange);
             }
-            Ok(CkSnapshot { clock: std::borrow::Cow::Borrowed(self), binding, kernel, times })
+            let rate_kernel = if with_rates && without_rates {
+                Some(CkKernel::from_bytes(image).map_err(|_| SpiceError::Malformed("invalid CK rate directory"))?.with_checked_quaternions())
+            } else {
+                None
+            };
+            Ok(CkSnapshot { clock: std::borrow::Cow::Borrowed(self), binding, kernel, rate_kernel, single_frame, times })
         })();
         function_result("ephem::Type1Clock::ck_snapshot", || {
             json!({
                 "input":{"bytes":len,"ck_sha256":binding.ck_sha256,"spacecraft":binding.spacecraft_id,"instrument":binding.instrument,
                     "frame":binding.frame,"sclk_sha256":self.source.sclk_sha256,"lsk_sha256":self.source.lsk_sha256,
                     "geometry":stkcraft_modules::releases::GEOMETRY_REVISION},
-                "output":{"segments":result.as_ref().ok().map(|s|s.times.len())},"error":result.is_err()
+                "output":{"segments":result.as_ref().ok().map(|s|s.times.len()),"separate_rate_search":result.as_ref().ok().map(|s|s.rate_kernel.is_some()),
+                    "single_frame":result.as_ref().ok().map(|s|s.single_frame)},"error":result.is_err()
             })
         });
         result
@@ -121,8 +150,8 @@ impl Type1Clock {
         let input_len = image.len();
         let source = self.source;
         let result = (|| {
-            let CkSnapshot { kernel, times, .. } = self.ck_snapshot(image, binding)?;
-            Ok(CkSnapshot { clock: std::borrow::Cow::Owned(self), binding, kernel, times })
+            let CkSnapshot { kernel, rate_kernel, single_frame, times, .. } = self.ck_snapshot(image, binding)?;
+            Ok(CkSnapshot { clock: std::borrow::Cow::Owned(self), binding, kernel, rate_kernel, single_frame, times })
         })();
         function_result("ephem::Type1Clock::into_ck_snapshot", || {
             json!({"input":{"bytes":input_len,"ck_sha256":binding.ck_sha256,"sclk_sha256":source.sclk_sha256,
@@ -131,6 +160,24 @@ impl Type1Clock {
         });
         result
     }
+}
+
+// Both public query forms keep the same opt-in, path-free diagnostic contract.
+macro_rules! trace_pointing {
+    ($name:literal, $snapshot:expr, $ticks:expr, $tolerance:expr, $frame:expr, $rates:expr, $result:expr) => {
+        function_result($name, || {
+            let (binding,clock,ticks,tolerance,output_frame,require_rates,result) = ($snapshot.binding,$snapshot.clock.source,$ticks,$tolerance,$frame,$rates,&$result);
+            json!({
+                "input":{"encoded_ticks":ticks,"tolerance_ticks":tolerance,"output_frame":output_frame,"require_rates":require_rates,"spacecraft":binding.spacecraft_id,
+                    "instrument":binding.instrument,"frame":binding.frame,"ck_sha256":binding.ck_sha256,"sclk_sha256":clock.sclk_sha256,
+                    "lsk_sha256":clock.lsk_sha256,"geometry":stkcraft_modules::releases::GEOMETRY_REVISION},
+                "output":{"found":result.as_ref().ok().map(Option::is_some),"pointing":result.as_ref().ok().and_then(|p|p.as_ref()).map(|p|json!({
+                    "reference_to_instrument":p.reference_to_instrument,"angular_velocity_rad_s":p.angular_velocity_rad_s,
+                    "et_tdb_j2000_s":p.et_tdb_s,"encoded_ticks":p.encoded_ticks,"tick_offset":p.tick_offset,
+                    "delta_exceeds_tolerance":p.delta_exceeds_tolerance}))},"error":result.is_err()
+            })
+        });
+    };
 }
 
 impl CkSnapshot<'_> {
@@ -149,45 +196,67 @@ impl CkSnapshot<'_> {
     /// rates excludes segments without angular velocity. If segment priority
     /// selects a different frame, fail instead of silently relabelling it.
     pub fn pointing(&self, ticks: f64, require_rates: bool) -> Result<Option<CkPointing>, SpiceError> {
+        let result = self.pointing_in(ticks, 0., require_rates, self.binding.frame);
+        trace_pointing!("ephem::CkSnapshot::pointing", self, ticks, 0, self.binding.frame, require_rates, result);
+        result
+    }
+
+    /// Search in continuous encoded SCLK ticks. CKGP and CKGPAV can select
+    /// a nearby record in a higher priority segment. Report its own epoch.
+    /// Only built-in inertial axes can be selected instead of the native axes.
+    pub fn pointing_in(&self, ticks: f64, tolerance: f64, require_rates: bool, output_frame: i32) -> Result<Option<CkPointing>, SpiceError> {
         let binding = self.binding;
         let clock = self.clock.source;
         let result = (|| {
-            let et_tdb_s = self.clock.tick_to_et(ticks)?;
-            let Some(p) = self
-                .kernel
-                .pointing(binding.instrument, ticks, 0., require_rates)
-                .map_err(|_| SpiceError::Malformed("CK pointing evaluation failed"))?
-            else {
+            let (lower, upper) = (ticks - tolerance, ticks + tolerance);
+            if ticks < 0. || tolerance < 0. || !lower.is_finite() || !upper.is_finite() {
+                return Err(SpiceError::OutOfRange);
+            }
+            let requested_et = self.clock.tick_to_et(ticks)?;
+            let reader = if require_rates { self.rate_kernel.as_ref().unwrap_or(&self.kernel) } else { &self.kernel };
+            let native = output_frame == binding.frame;
+            // A conversion must not hide a winning segment in a different
+            // native frame. The provider returns only the converted frame ID.
+            let candidate = if native {
+                reader.pointing(binding.instrument, ticks, tolerance, require_rates)
+            } else if !self.single_frame || !(1..=21).contains(&binding.frame) || !(1..=21).contains(&output_frame) {
+                return Err(SpiceError::Unsupported("CK conversion requires one native inertial frame and a built-in inertial output"));
+            } else if require_rates {
+                reader.ckgpav(binding.instrument, ticks, tolerance, output_frame)
+            } else {
+                reader.ckgp(binding.instrument, ticks, tolerance, output_frame)
+            };
+            let Some(p) = candidate.map_err(|_| SpiceError::Malformed("CK pointing evaluation failed"))? else {
                 return Ok(None);
             };
-            if p.reference_frame != binding.frame {
+            if p.reference_frame != output_frame {
                 return Err(SpiceError::Unsupported("selected CK segment requires frame conversion"));
             }
-            if p.clock != ticks
+            // Audit the closed binary64 window, without adding an epsilon.
+            // Subtracting the returned tick again can round differently.
+            if !(lower..=upper).contains(&p.clock)
                 || p.angular_velocity.is_some() != require_rates
                 || p.rotation.iter().flatten().chain(p.angular_velocity.iter().flatten()).any(|v| !v.is_finite())
             {
                 return Err(SpiceError::Malformed("inconsistent CK pointing"));
             }
+            let et_tdb_s = if p.clock == ticks { requested_et } else { self.clock.tick_to_et(p.clock)? };
+            let tick_offset = p.clock - ticks;
             Ok(Some(CkPointing {
                 binding,
                 clock,
+                requested_ticks: ticks,
+                tolerance_ticks: tolerance,
+                tick_offset,
+                delta_exceeds_tolerance: tick_offset.abs() > tolerance,
+                reference_frame: output_frame,
                 encoded_ticks: p.clock,
                 et_tdb_s,
                 reference_to_instrument: p.rotation,
                 angular_velocity_rad_s: p.angular_velocity,
             }))
         })();
-        function_result("ephem::CkSnapshot::pointing", || {
-            json!({
-                "input":{"encoded_ticks":ticks,"tolerance_ticks":0,"require_rates":require_rates,"spacecraft":binding.spacecraft_id,
-                    "instrument":binding.instrument,"frame":binding.frame,"ck_sha256":binding.ck_sha256,"sclk_sha256":clock.sclk_sha256,
-                    "lsk_sha256":clock.lsk_sha256,"geometry":stkcraft_modules::releases::GEOMETRY_REVISION},
-                "output":{"found":result.as_ref().ok().map(Option::is_some),"pointing":result.as_ref().ok().and_then(|p|p.as_ref()).map(|p|json!({
-                    "reference_to_instrument":p.reference_to_instrument,"angular_velocity_rad_s":p.angular_velocity_rad_s,
-                    "et_tdb_j2000_s":p.et_tdb_s,"encoded_ticks":p.encoded_ticks}))},"error":result.is_err()
-            })
-        });
+        trace_pointing!("ephem::CkSnapshot::pointing_in", self, ticks, tolerance, output_frame, require_rates, result);
         result
     }
 }

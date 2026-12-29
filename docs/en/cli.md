@@ -2,13 +2,17 @@
 
 # STKCraft command line (CLI)
 
-## Native CK pointing · 0.1.125
+## Native CK pointing · 0.1.126
 
 Run `stkcraft-cli pointing` for one query or `stkcraft-cli mcp --read-only` for a session. In both cases the host must supply `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`. Each selector uses the independent digest of that original file. TDT clocks also require `--clock-lsk SHA256:PATH`. Omit it for TDB. The limits are 32 MiB for CK and 1 MiB per text kernel. File selection is local to the host.
 
 For a single query add `--encoded-ticks TICKS` and optionally `--require-rates`. In MCP first verify `kernel.list` → `pointingSource` and pass its `sha256` as `expectedSourceSha256` in `kernel.pointing`, together with `encodedTicks` and optional `requireRates`. Without a host selection the tool is absent.
 
-[CKGP](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgp_c.html) and [CKGPAV](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgpav_c.html) describe the direction and rate conventions. Query continuous spacecraft ticks at zero tolerance. A hit reports [TDB seconds past J2000](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html), the matrix mapping reference components to instrument components and, on request, angular velocity in reference axes in rad/s. A miss returns `found=false`. A clock, frame or validation error fails the query. The older `kernel.orientation` instrument mode accepts legacy fixtures only. Its type-3 rate is now null.
+[CKGP](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgp_c.html) and [CKGPAV](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgpav_c.html) describe the direction and rate conventions. Query continuous spacecraft ticks. A hit reports [TDB seconds past J2000](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html), the matrix mapping reference components to instrument components and, on request, angular velocity in reference axes in rad/s. A miss returns `found=false`. A clock, frame or validation error fails the query. The older `kernel.orientation` instrument mode accepts legacy fixtures only. Its type-3 rate is now null.
+
+An optional `--tolerance-ticks` (`toleranceTicks`) specifies a finite, nonnegative radius in encoded ticks. Keep zero for an exact query. Tolerance may favor a higher-priority segment over a closer sample. `--output-frame` (`outputFrame`) defaults to the bound frame. A change requires one native inertial frame and an output among built-in IDs 1–21. The matrix maps output-frame components to instrument components. Rates are expressed in output axes.
+
+`encodedTicks` is the request. Read `matchedTicks` for the actual attitude and its ET. `tickOffset` equals matched minus requested ticks. The closed `windowTicks` uses rounded binary64 endpoints. If the separately rounded absolute difference exceeds the radius, `deltaExceedsTolerance` is true. Reject flagged results if the application requires the difference test. A miss has null match, offset, boundary flag, ET, matrix and rate. Renew pre-0.1.126 pins from `kernel.list`.
 
 ## Local compute capabilities · 0.1.116
 
@@ -445,6 +449,7 @@ directly.
 | Date | Change | Summary |
 |---|---|---|
 | 2026-12-22 | minor | Describe the local compute client, command discovery and shared admission limits. |
+| 2026-12-29 | minor | Add CK output axes, returned clock and tolerance diagnostics. |
 | 2026-12-29 | minor | Add host-bound native CK queries and missing rate semantics. |
 | 2026-12-22 | minor | Document native managed kernel selection, source order and query checks. |
 | 2026-12-22 | minor | Check the displayed Earth orientation across project rendering, PNG and MCP |

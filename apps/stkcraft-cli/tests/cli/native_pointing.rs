@@ -67,6 +67,145 @@ fn call(id: u8, name: &str, arguments: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}})
 }
 
+// Two overlapping CK1 segments. The first supplies rates, the higher priority
+// second segment has a different attitude and no rates. Tick 6 is interior.
+fn overlapping(frame: i32) -> Vec<u8> {
+    let mut image = synthetic(true);
+    image[1040..1048].copy_from_slice(&2_f64.to_le_bytes());
+    let mut word = 385_i32;
+    for (desc, av, reference) in [(1048, true, 1i32), (1088, false, frame)] {
+        image[desc..desc + 8].copy_from_slice(&4_f64.to_le_bytes());
+        image[desc + 8..desc + 16].copy_from_slice(&8_f64.to_le_bytes());
+        let mut records = Vec::<f64>::new();
+        for _ in 0..3 {
+            if av {
+                records.extend([1., 0., 0., 0., 0., 0., 0.]);
+            } else {
+                records.extend([0., 0., 0., 1.]);
+            }
+        }
+        records.extend([4., 6., 8., 3.]);
+        let end = word + records.len() as i32 - 1;
+        for (i, n) in [-901, reference, 1, i32::from(av), word, end].into_iter().enumerate() {
+            let at = desc + 16 + i * 4;
+            image[at..at + 4].copy_from_slice(&n.to_le_bytes());
+        }
+        for n in records {
+            let at = (word as usize - 1) * 8;
+            image[at..at + 8].copy_from_slice(&n.to_le_bytes());
+            word += 1;
+        }
+    }
+    image[84..88].copy_from_slice(&word.to_le_bytes());
+    image
+}
+
+fn bound_test_snapshot(bytes: Vec<u8>) -> stkcraft_ephem::spice::CkSnapshot<'static> {
+    use stkcraft_ephem::spice::{CkBinding, ClockText, Type1Clock};
+    let clock = Type1Clock::load(-9, ClockText { bytes: CLOCK, sha256: Sha256::digest(CLOCK).into() }, None).unwrap();
+    let binding = CkBinding { instrument: -901, spacecraft_id: -9, frame: 1, ck_sha256: Sha256::digest(&bytes).into() };
+    clock.into_ck_snapshot(bytes, binding).unwrap()
+}
+
+#[test]
+fn rate_selection_does_not_change_later_attitudes() {
+    let snapshot = bound_test_snapshot(overlapping(1));
+    let cold = snapshot.pointing(6., false).unwrap().unwrap();
+    assert_eq!(cold.reference_to_instrument[0][0], -1.);
+    let rate = snapshot.pointing(6., true).unwrap().unwrap();
+    assert_eq!(rate.reference_to_instrument[0][0], 1.);
+    assert_eq!(rate.angular_velocity_rad_s, Some([0.; 3]));
+    assert_eq!(snapshot.pointing(6., false).unwrap().unwrap(), cold);
+    for frame in [1, 17] {
+        let higher = snapshot.pointing_in(5., 1., false, frame).unwrap().unwrap();
+        let lower = snapshot.pointing_in(5., 1., true, frame).unwrap().unwrap();
+        assert_ne!(higher.reference_to_instrument, lower.reference_to_instrument);
+        assert_eq!(snapshot.pointing_in(5., 1., false, frame).unwrap(), Some(higher));
+    }
+}
+
+#[test]
+fn mixed_and_non_inertial_frames_cannot_be_relabelled() {
+    let mixed = bound_test_snapshot(overlapping(2));
+    assert!(mixed.pointing(6., false).is_err());
+    assert!(mixed.pointing_in(6., 0., true, 2).is_err());
+    assert!(mixed.pointing_in(6., 0., true, 17).is_err());
+    assert!(mixed.pointing(6., true).unwrap().is_some());
+    let native = bound_test_snapshot(synthetic(false));
+    for output_frame in [0, -1, 22, i32::MAX] {
+        assert!(native.pointing_in(6., 0., false, output_frame).is_err());
+    }
+    for (t, tol) in [(f64::NAN, 0.), (4., -1.), (4., f64::NAN), (4., f64::INFINITY), (f64::MAX, f64::MAX), (65., 100.)] {
+        assert!(native.pointing_in(t, tol, false, 1).is_err());
+    }
+    let right = native.pointing_in(7., 1., false, 1).unwrap().unwrap();
+    assert_eq!((right.requested_ticks, right.encoded_ticks, right.et_tdb_s, right.tick_offset), (7., 8., 1026., 1.));
+    assert_eq!(right.reference_frame, 1);
+    assert!(!right.delta_exceeds_tolerance);
+    assert_eq!(native.pointing_in(7., f64::from_bits(1_f64.to_bits() - 1), false, 1).unwrap(), None);
+}
+
+#[test]
+fn tolerance_uses_the_selected_tick_and_requested_axes() {
+    let (ck, clock) = source(true);
+    let args = [
+        "pointing",
+        "--ck",
+        &ck,
+        "--sclk",
+        &clock,
+        "--spacecraft",
+        "-9",
+        "--instrument",
+        "-901",
+        "--frame",
+        "1",
+        "--encoded-ticks",
+        "5",
+        "--tolerance-ticks",
+        "1",
+        "--output-frame",
+        "17",
+        "--require-rates",
+    ];
+    let out = cli(&args);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let hit: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(hit["encodedTicks"], 5.);
+    assert_eq!(hit["matchedTicks"], 4.);
+    assert_eq!(hit["tickOffset"], -1.);
+    assert_eq!(hit["etTdbSeconds"], 1025.);
+    assert_eq!(hit["source"]["frame"], 1);
+    assert_eq!(hit["outputFrame"], 17);
+    assert!(hit["angularVelocityRadS"].is_array());
+    assert_eq!(hit["deltaExceedsTolerance"], false);
+    let pin = &hit["source"]["sha256"];
+    let mut flags = args[..11].to_vec();
+    flags[0] = "--read-only";
+    let rows = invoke(
+        &flags,
+        &[
+            call(
+                1,
+                "kernel.pointing",
+                json!({"expectedSourceSha256":pin,"encodedTicks":5.,"toleranceTicks":1.,"outputFrame":17,"requireRates":true}),
+            ),
+            call(2, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":5.,"toleranceTicks":f64::from_bits(1_f64.to_bits()-1)})),
+            call(3, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":5.,"outputFrame":22})),
+            call(4, "kernel.pointing", json!({"expectedSourceSha256":pin,"encodedTicks":5.,"toleranceTicks":-1.})),
+        ],
+    );
+    assert_eq!(rows[1]["result"]["structuredContent"], hit);
+    let miss = &rows[2]["result"]["structuredContent"];
+    assert_eq!(miss["found"], false);
+    for key in ["matchedTicks", "etTdbSeconds", "tickOffset", "deltaExceedsTolerance", "referenceToInstrument", "angularVelocityRadS"] {
+        assert_eq!(miss.get(key), Some(&Value::Null));
+    }
+    for row in &rows[3..] {
+        assert!(row["error"].is_object() || row["result"]["isError"] == true);
+    }
+}
+
 #[test]
 fn native_pointing_agrees_across_cli_and_mcp_and_refuses_rebinding() {
     let (ck, clock) = source(false);
@@ -106,7 +245,10 @@ fn native_pointing_agrees_across_cli_and_mcp_and_refuses_rebinding() {
     let tools = rows[1]["result"]["tools"].as_array().unwrap();
     let tool = tools.iter().find(|v| v["name"] == "kernel.pointing").unwrap();
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
-    assert_eq!(tool["inputSchema"]["properties"].as_object().unwrap().len(), 3);
+    let properties = tool["inputSchema"]["properties"].as_object().unwrap();
+    assert_eq!(properties.len(), 5);
+    assert_eq!(properties["outputFrame"]["type"], "integer");
+    assert_eq!(properties["toleranceTicks"]["minimum"], 0.);
     let result = |i: usize| &rows[i]["result"]["structuredContent"];
     assert_eq!(result(2)["pointingSource"], hit["source"]);
     assert_eq!(result(3), &hit);
@@ -229,6 +371,9 @@ fn pointing_source_is_immutable_and_traced_independently_of_orbit_sources() {
     for input in [
         ask(-1.),
         ask(65.),
+        json!({"expectedSourceSha256":pin,"encodedTicks":4.,"outputFrame":1.5}),
+        json!({"expectedSourceSha256":pin,"encodedTicks":4.,"toleranceTicks":null}),
+        json!({"expectedSourceSha256":pin,"encodedTicks":4.,"toleranceTicks":-1.}),
         json!({"expectedSourceSha256":"private-invalid-pin","encodedTicks":4.}),
         json!({"expectedSourceSha256":pin,"encodedTicks":4.,"requireRates":"true"}),
     ] {
@@ -236,7 +381,9 @@ fn pointing_source_is_immutable_and_traced_independently_of_orbit_sources() {
     }
     drop(_guard);
     let records = capture.0.lock().unwrap();
-    for name in ["ephem::Type1Clock::into_ck_snapshot", "engine::Engine::bind_pointing", "engine::cmd_kernel_pointing"] {
+    for name in
+        ["ephem::Type1Clock::into_ck_snapshot", "ephem::CkSnapshot::pointing_in", "engine::Engine::bind_pointing", "engine::cmd_kernel_pointing"]
+    {
         for success in [true, false] {
             assert!(
                 records.iter().any(|(op, fields)| *op == "function.result"

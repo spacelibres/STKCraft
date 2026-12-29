@@ -2,13 +2,17 @@
 
 # STKCraft 命令行（CLI）
 
-## 原生 CK 姿态 · 0.1.125
+## 原生 CK 姿态 · 0.1.126
 
 单次查询使用 `stkcraft-cli pointing`，会话使用 `stkcraft-cli mcp --read-only`。两者都由主机提供 `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`。每个文件分别使用独立来源核准的原始摘要。TDT 时钟另需 `--clock-lsk SHA256:PATH`，TDB 不传。CK 上限 32 MiB，文本内核每份上限 1 MiB。文件只在主机本地选择。
 
 单次查询加 `--encoded-ticks TICKS`，可选 `--require-rates`。MCP 先核对 `kernel.list` 的 `pointingSource`，把其中的 `sha256` 作为 `expectedSourceSha256`，连同 `encodedTicks` 和可选的 `requireRates` 传给 `kernel.pointing`。主机未绑定时不提供此工具。
 
-方向与角速度约定见 [CKGP](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgp_c.html) 和 [CKGPAV](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgpav_c.html)。查询采用连续编码时钟和零容差。命中时返回[相对 J2000 的 TDB 秒](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html)、参考系分量到仪器系分量的旋转矩阵，按需返回参考系中的角速度，单位 rad/s。缺测返回 `found=false`。时钟、参考系或来源校验失败时返回错误。`kernel.orientation` 的仪器模式只适用于旧测试记录，三型角速度现返回空值。
+方向与角速度约定见 [CKGP](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgp_c.html) 和 [CKGPAV](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgpav_c.html)。查询采用连续编码时钟。命中时返回[相对 J2000 的 TDB 秒](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html)、参考系分量到仪器系分量的旋转矩阵，按需返回参考系中的角速度，单位 rad/s。缺测返回 `found=false`。时钟、参考系或来源校验失败时返回错误。`kernel.orientation` 的仪器模式只适用于旧测试记录，三型角速度现返回空值。
+
+可选的 `--tolerance-ticks`（`toleranceTicks`）指定有限、非负的编码计数半径。精确查询保留默认值零。使用容差可能选中优先级更高但距离更远的段。`--output-frame`（`outputFrame`）默认使用绑定轴系。转换要求来源为单一惯性轴系，目标为内置惯性轴系 1–21。矩阵将输出轴系分量转换到仪器系，角速度在输出轴系表达。
+
+`encodedTicks` 是请求计数。姿态和 ET 取自实际命中计数 `matchedTicks`。`tickOffset` 为命中减请求。`windowTicks` 是按 binary64 舍入两端的闭区间。若单独计算的差值绝对值超出半径，`deltaExceedsTolerance` 为真。需要严格差值限制时应拒绝被标记的结果。未命中时实际计数、偏移、边界标记、ET、矩阵和角速度均为空。旧版来源摘要须从 `kernel.list` 重新取得。
 
 ## 本机计算能力 · 0.1.116
 
@@ -396,6 +400,7 @@ stkcraft-cli knowledge search "attitude" --section skills --top-k 5
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-12-29 | minor | 补充 CK 输出轴、实际命中计数和容差诊断。 |
 | 2026-12-29 | minor | 新增主机绑定的原生 CK 查询，说明角速度缺失时的返回值。 |
 | 2026-12-22 | minor | 记录本机计算接口、命令能力与共用的任务限制。 |
 | 2026-12-22 | minor | 说明原生托管星历选择、来源顺序和查询校验。 |
