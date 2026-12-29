@@ -1,8 +1,16 @@
 # 构建空间管理
 
-> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees
+> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees
 
 Rust 的 `target` 包含依赖、测试程序、增量缓存和调试符号，不等于最终应用大小。开发和测试配置默认关闭增量编译和调试符号，以控制长期占用；重复编译可能较慢，堆栈符号也较少。发布构建保留 Cargo 默认优化：本机对比中，体积优化配置虽然更小，却使一项轨道计算样本明显变慢。项目保留 panic unwind，不能为缩小体积改为 abort，否则会破坏会话崩溃恢复。
+
+## 本地只保留最近一次成功构建
+
+桌面端运行 `cargo xtask build`，网页原始模块运行 `cargo xtask build --wasm`。两者分别在 `dist/local/latest` 下保留一个文件，桌面端为 `stkcraft`（Windows 为 `stkcraft.exe`），网页端为 `stkcraft_web.wasm`。桌面端验证版本，网页端检查模块文件头。资源打包、浏览器绑定生成和部署另行执行。
+
+每次构建在输出旁创建独占目录，通过检查后才替换上一次的文件。编译或验证失败时保留上一份可用结果。两条返回路径都清理本轮临时目录。`ci`、`clippy`、`test` 和 `wasm` 检查结束时也清除临时产物。完整 CI 的各步骤在本轮内共用同一个目录。
+
+同一时间只运行一轮检查。强制关机后若提示目录已存在，先确认关联进程已退出，再核对遗留文件。程序不会接管已有目录。直接运行 Cargo 和外层编译 xtask 的 Cargo 仍有自己的缓存。其他临时验证应指定独立的临时目标目录，结束后及时清理。
 
 ## Windows 本地可运行版本
 
@@ -43,4 +51,5 @@ cargo clean --release
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-30 | minor | 按目标保留一份已检查产物，构建和验证结束后清理临时目录 |
 | 2026-11-09 | major | 记录空间受限构建配置、按需调试与 Cargo 清理方法 |

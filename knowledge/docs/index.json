@@ -57,7 +57,7 @@
   {
     "title": "构建空间管理",
     "path": "docs/build-storage.md",
-    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
+    "summary": "> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
   },
   {
     "title": "CCSDS 全库逐系列用途目录",
@@ -202,7 +202,7 @@
   {
     "title": "Managing build storage",
     "path": "docs/en/build-storage.md",
-    "summary": "> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
+    "summary": "> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees"
   },
   {
     "title": "CCSDS document-family catalog",
