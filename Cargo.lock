@@ -3019,7 +3019,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stkcraft"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "anyhow",
  "clap",
@@ -3033,27 +3033,27 @@ dependencies = [
  "stkcraft-math",
  "stkcraft-render",
  "stkcraft-scenario",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-ui-egui",
 ]
 
 [[package]]
 name = "stkcraft-access"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-mathlib",
  "stkcraft-modules",
  "stkcraft-scenario",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-ai"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "serde_json",
  "stkcraft-ai-api",
@@ -3065,7 +3065,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-ai-api"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "serde",
  "serde_json",
@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-astro"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "sha2",
  "stkcraft-ephem",
@@ -3084,14 +3084,14 @@ dependencies = [
  "stkcraft-math",
  "stkcraft-mathlib",
  "stkcraft-modules",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-automation"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "serde",
  "serde_json",
@@ -3099,14 +3099,14 @@ dependencies = [
  "stkcraft-engine",
  "stkcraft-render",
  "stkcraft-scenario",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-cli"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "anyhow",
  "clap",
@@ -3116,29 +3116,30 @@ dependencies = [
  "stkcraft-ai",
  "stkcraft-automation",
  "stkcraft-engine",
+ "stkcraft-ephem",
  "stkcraft-mcp",
  "stkcraft-render",
  "stkcraft-scenario",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
 ]
 
 [[package]]
 name = "stkcraft-compute-api"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "serde",
  "serde_json",
  "sha2",
  "stkcraft-mathlib",
  "stkcraft-modules",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
 ]
 
 [[package]]
 name = "stkcraft-compute-https"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "data-encoding",
  "httparse",
@@ -3153,7 +3154,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-compute-web"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "js-sys",
  "serde_json",
@@ -3167,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-engine"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3190,47 +3191,47 @@ dependencies = [
  "stkcraft-report",
  "stkcraft-scenario",
  "stkcraft-standards",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-ephem"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "sha2",
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-mathlib",
  "stkcraft-modules",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-formats"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "chrono",
  "stkcraft-ephem",
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-mathlib",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-frames"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "sha2",
  "stkcraft-math",
  "stkcraft-mathlib",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
 ]
 
@@ -3246,7 +3247,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-knowledge"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "serde",
  "serde_json",
@@ -3257,11 +3258,11 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-math"
-version = "0.1.124"
+version = "0.1.125"
 
 [[package]]
 name = "stkcraft-mathlib"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "chrono",
  "num-bigint",
@@ -3280,7 +3281,7 @@ source = "git+https://github.com/spacelibres/STKCraft-MathLib4?rev=f072720c7457a
 
 [[package]]
 name = "stkcraft-mcp"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",
@@ -3291,7 +3292,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-modules"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "chrono",
  "serde",
@@ -3304,7 +3305,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-render"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "image",
  "js-sys",
@@ -3316,7 +3317,7 @@ dependencies = [
  "stkcraft-math",
  "stkcraft-modules",
  "stkcraft-scenario",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
  "wasm-bindgen",
@@ -3327,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-report"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "image",
  "serde",
@@ -3336,14 +3337,14 @@ dependencies = [
  "stkcraft-math",
  "stkcraft-mathlib",
  "stkcraft-scenario",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-scenario"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "schemars",
  "serde",
@@ -3354,14 +3355,14 @@ dependencies = [
  "stkcraft-frames",
  "stkcraft-math",
  "stkcraft-mathlib",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "stkcraft-server"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "anyhow",
  "clap",
@@ -3378,7 +3379,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-standards"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "pdf-extract",
  "serde_json",
@@ -3389,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-time"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "chrono",
  "serde",
@@ -3410,14 +3411,14 @@ dependencies = [
 
 [[package]]
 name = "stkcraft-trace"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "stkcraft-ui-egui"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "eframe",
  "egui",
@@ -3432,14 +3433,14 @@ dependencies = [
  "stkcraft-math",
  "stkcraft-render",
  "stkcraft-scenario",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "ttf-parser",
 ]
 
 [[package]]
 name = "stkcraft-web"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "js-sys",
  "serde",
@@ -3451,7 +3452,7 @@ dependencies = [
  "stkcraft-mathlib",
  "stkcraft-render",
  "stkcraft-scenario",
- "stkcraft-time 0.1.124",
+ "stkcraft-time 0.1.125",
  "stkcraft-trace",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -4735,7 +4736,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.124"
+version = "0.1.125"
 dependencies = [
  "anyhow",
  "chrono",

@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use stkcraft_engine::Engine;
+mod pointing;
 use stkcraft_render::{
     SceneOptions,
     universe::{self, Camera3d, WorldSnapshot},
@@ -344,10 +345,22 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// Query a host-selected native CK at a continuous encoded tick.
+    Pointing {
+        #[command(flatten)]
+        source: Box<pointing::Selection>,
+        #[arg(long)]
+        encoded_ticks: f64,
+        /// Search only records with angular velocity.
+        #[arg(long)]
+        require_rates: bool,
+    },
     /// Serve engine tools over stdio JSON-RPC.
     Mcp {
         #[command(flatten)]
         selection: KernelSelection,
+        #[command(flatten)]
+        source: Box<pointing::Selection>,
         /// Load this project before accepting any request.
         #[arg(long)]
         project: Option<std::path::PathBuf>,
@@ -456,7 +469,12 @@ fn main() -> Result<()> {
         Command::Knowledge { root, status, list, search, skill, system, write, check, limit } => {
             run_knowledge(root.as_deref(), status, list, search.as_deref(), skill.as_deref(), system, write, check, limit)
         }
-        Command::Mcp { selection, project, eop_file, read_only } => mcp(selection.engine()?, project.as_deref(), eop_file.as_deref(), read_only),
+        Command::Pointing { source, encoded_ticks, require_rates } => source.query(configured_engine(), encoded_ticks, require_rates),
+        Command::Mcp { selection, source, project, eop_file, read_only } => {
+            let mut engine = selection.engine()?;
+            source.bind(&mut engine)?;
+            mcp(engine, project.as_deref(), eop_file.as_deref(), read_only)
+        }
     })();
     stkcraft_trace::function_result("cli::main", || {
         serde_json::json!({

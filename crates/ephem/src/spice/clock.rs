@@ -9,6 +9,9 @@ use stkcraft_trace::{function_result, json};
 mod pointing;
 pub use pointing::{CkPointing, CkSnapshot};
 
+/// Bound each SCLK or LSK before loading it into memory.
+pub const MAX_CLOCK_TEXT_BYTES: usize = 1_048_576;
+
 /// An immutable kernel and its independently selected digest over original bytes.
 #[derive(Clone, Copy)]
 pub struct ClockText<'a> {
@@ -27,6 +30,7 @@ pub struct ClockSource {
 
 /// Read-only time conversion for one clock. The clock is bound once and cannot
 /// be switched between queries. Native CK times are continuous encoded ticks.
+#[derive(Clone)]
 pub struct Type1Clock {
     source: ClockSource,
     kernel: SclkKernel,
@@ -37,7 +41,7 @@ impl<'a> ClockText<'a> {
     fn checked(self, family: &'static str) -> Result<&'a str, SpiceError> {
         let result = (|| {
             // The independent parser tokenizes the text. Bound work before hashing or parsing.
-            if self.bytes.is_empty() || self.bytes.len() > 1_048_576 {
+            if self.bytes.is_empty() || self.bytes.len() > MAX_CLOCK_TEXT_BYTES {
                 return Err(SpiceError::Malformed("clock kernel size outside supported range"));
             }
             if <[u8; 32]>::from(Sha256::digest(self.bytes)) != self.sha256 {

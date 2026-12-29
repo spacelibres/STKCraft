@@ -2204,3 +2204,11 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Bind each of the two CK inputs to its own digest, theorem order and axiom set. Reject substitutions before trusting audit output. Keep the scoped formula bundle separate.
 2. Exercise the synthetic CK1 family (t, −t, t, −t) at t equal to the smallest positive binary64 value, 2⁻⁵¹³, 1/2 and the largest finite value. Only the unit case should return the exact q_stress matrix. The other three must report errors.
 3. Verify the registry identity, MCP result, Skill and private runtime together. Require a published package and its own compatibility review before enabling any other policy.
+
+### P2ec · G2 / T2 / H4 Native instrument pointing
+
+1. Reproduce the missing CLI command and a false zero rate from the old five-integer fixture. Retain the distinction between recorded zero, unavailable rates, a miss and a numerical failure. Test immutability and path-free diagnostics.
+2. Use the same Rust host to drive the checked evaluator from the library, CLI and two MCP protocol modes. Check missing and changed inputs, wrong frames, incomplete clocks, stale selection and forbidden file arguments. Keep project service permissions unchanged.
+3. For Cassini, query both endpoints of two descriptors and their adjacent floating point ticks with and without rates. 20 hits and 4 misses agree between native Rust and MCP. This measures transport fidelity.
+4. Compare CK4, CK5 and CK6 with the pinned GeoCalc tables in `pointing_corpus.rs`. Exact hits by type are 103, 236 and 34. Matching misses are 97, 148 and 46. Exclude 17,784 nonzero tolerances and 9,104 unavailable instrument/frame pairs. Verify rejection of 24 negative ticks separately. No whole-algorithm or STK claim.
+5. For the separate five-integer legacy fixture, check a stationary attitude and a quarter turn about Z with both signs of the final quaternion. Compare the rotated X direction at five times per case. Before the fix, 8 samples were rejected and 3 followed the wrong arc. All 20 now agree within the test threshold of 16 binary64 epsilons per component. Also reject duplicate, reversed and nonfinite time tags and an overflowing interpolation interval. This test threshold is not a physical error bound.

@@ -736,7 +736,7 @@ fn normalize_quaternion(mut quaternion: [f64; 4]) -> Result<[f64; 4], SpiceError
 // ---------- spacecraft clock (SCLK) ----------
 
 mod clock;
-pub use clock::{CkBinding, CkDescriptorTime, CkPointing, CkSnapshot, ClockSource, ClockText, Type1Clock};
+pub use clock::{CkBinding, CkDescriptorTime, CkPointing, CkSnapshot, ClockSource, ClockText, MAX_CLOCK_TEXT_BYTES, Type1Clock};
 
 mod legacy_clock;
 pub use legacy_clock::{Sclk, SclkPartition};
@@ -758,7 +758,9 @@ pub struct CkSegment {
 pub struct CkState {
     /// Instrument-to-inertial rotation as (q0, q1, q2, q3).
     pub quaternion: [f64; 4],
-    pub angular_velocity_rad_s: [f64; 3],
+    /// Only the legacy type-2 fixture carries measured rate components.
+    /// Type 3 has no rate payload. A missing rate is distinct from zero.
+    pub angular_velocity_rad_s: Option<[f64; 3]>,
     pub frame: i32,
 }
 
@@ -869,7 +871,7 @@ impl Ck {
                             let rotation = quat_axis(omega, omega.norm() * delta);
                             return Ok(CkState {
                                 quaternion: normalize_quaternion(quat_multiply(rotation, quaternion))?,
-                                angular_velocity_rad_s: [omega.x, omega.y, omega.z],
+                                angular_velocity_rad_s: Some([omega.x, omega.y, omega.z]),
                                 frame: segment.frame,
                             });
                         }
@@ -892,7 +894,7 @@ impl Ck {
                             let rotation = quat_axis(omega, omega.norm() * delta);
                             return Ok(CkState {
                                 quaternion: normalize_quaternion(quat_multiply(rotation, quaternion))?,
-                                angular_velocity_rad_s: [omega.x, omega.y, omega.z],
+                                angular_velocity_rad_s: Some([omega.x, omega.y, omega.z]),
                                 frame: segment.frame,
                             });
                         }
@@ -909,43 +911,58 @@ impl Ck {
                 if n == 0 || n > MAX_TABLE_ENTRIES {
                     return Err(SpiceError::Malformed("invalid CK type 3 record count"));
                 }
-                let mut records = Vec::with_capacity(n);
+                // Validate the entire fixture even at an exact node. Keep just the
+                // bracketing samples so the record count does not drive an allocation.
+                let (mut previous, mut left, mut right) = (None, None, None);
                 for index in 0..n {
                     let record = index * 5;
                     let time = Self::tick_to_et(word(record)?, sclk, code)?;
-                    records.push((time, normalize_quaternion([word(record + 1)?, word(record + 2)?, word(record + 3)?, word(record + 4)?])?));
+                    if !time.is_finite() || previous.is_some_and(|t| time <= t) {
+                        return Err(SpiceError::Malformed("invalid or non-increasing CK times"));
+                    }
+                    previous = Some(time);
+                    let q = normalize_quaternion([word(record + 1)?, word(record + 2)?, word(record + 3)?, word(record + 4)?])?;
+                    if time < et {
+                        left = Some((time, q));
+                    } else if right.is_none() {
+                        right = Some((time, q));
+                    }
                 }
-                if et < records[0].0 || et > records[n - 1].0 {
-                    return Err(SpiceError::OutOfRange);
+                let (t1, q1) = right.ok_or(SpiceError::OutOfRange)?;
+                if t1 == et {
+                    return Ok(CkState { quaternion: q1, angular_velocity_rad_s: None, frame: segment.frame });
                 }
-                let start = records.iter().position(|(time, _)| *time >= et).unwrap_or(n - 1);
-                if start == 0 {
-                    return Ok(CkState { quaternion: records[0].1, angular_velocity_rad_s: [0.0; 3], frame: segment.frame });
-                }
-                let (t0, q0) = records[start - 1];
-                let (t1, q1) = records[start];
+                let (t0, q0) = left.ok_or(SpiceError::OutOfRange)?;
                 let dt = t1 - t0;
-                if dt <= 0.0 {
-                    return Err(SpiceError::Malformed("non-increasing CK times"));
+                if !dt.is_finite() {
+                    return Err(SpiceError::Malformed("non-finite CK interval"));
                 }
+                // Legacy fixtures only. Khronos glTF 2.0, appendix C.4 (SLERP).
+                // q and -q carry the same rotation. Align the second weight too.
+                // At a half-turn keep the stored arc. At zero angle use the limit.
                 let fraction = (et - t0) / dt;
-                let dot = 4.0_f64.min(q0.iter().zip(q1.iter()).map(|(a, b)| a * b).sum::<f64>().abs());
-                let theta = dot.clamp(-1.0, 1.0).acos();
-                let weight0 = ((1.0 - fraction) * theta).sin() / theta.sin().max(1e-15);
-                let weight1 = (fraction * theta).sin() / theta.sin().max(1e-15);
+                let dot = q0.iter().zip(q1).map(|(a, b)| a * b).sum::<f64>();
+                let theta = dot.abs().min(1.0).acos();
+                let (weight0, weight1) = if theta == 0.0 {
+                    (1.0 - fraction, fraction)
+                } else {
+                    let sine = theta.sin();
+                    (((1.0 - fraction) * theta).sin() / sine, (fraction * theta).sin() / sine)
+                };
+                let weight1 = if dot < 0.0 { -weight1 } else { weight1 };
                 let quaternion = normalize_quaternion([
                     q0[0] * weight0 + q1[0] * weight1,
                     q0[1] * weight0 + q1[1] * weight1,
                     q0[2] * weight0 + q1[2] * weight1,
                     q0[3] * weight0 + q1[3] * weight1,
                 ])?;
-                Ok(CkState { quaternion, angular_velocity_rad_s: [0.0; 3], frame: segment.frame })
+                Ok(CkState { quaternion, angular_velocity_rad_s: None, frame: segment.frame })
             }
             _ => Err(SpiceError::Unsupported("only CK types 2 and 3 are implemented")),
         })();
         stkcraft_trace::function_result("ephem::Ck::evaluate", || {
             stkcraft_trace::json!({"input":{"source":"legacy CK","instrument":segment.instrument,"frame":segment.frame,"et_s":et,"clock":sclk.is_some(),"type":segment.data_type},
-                "output":{"state":result.is_ok(),"angular_velocity_unit":"rad/s"},"error":result.is_err()})
+                "output":{"quaternion":result.as_ref().ok().map(|s|s.quaternion),"angular_velocity_rad_s":result.as_ref().ok().and_then(|s|s.angular_velocity_rad_s)},"error":result.is_err()})
         });
         result
     }
@@ -1887,6 +1904,39 @@ mod tests {
     }
 
     #[test]
+    fn legacy_type3_uses_short_arc_and_preserves_stationary_rotations() {
+        // Compare the rotated X axis with a constant Z rotation, independently of quaternion sign.
+        for end in [[1., 0., 0., 0.], [-1., 0., 0., 0.], [1., 0., 0., 1.], [-1., 0., 0., -1.]] {
+            let data = [4., 1., 0., 0., 0., 8., end[0], end[1], end[2], end[3]];
+            let ck = Ck::parse(build_daf(b"DAF/CK  ", 5, &[5, 1, 3], &data, 4., 8.)).unwrap();
+            for et in [4., 5., 6., 7., 8.] {
+                let state = ck.quaternion_at(5, 1, et).unwrap();
+                let [w, x, y, z] = state.quaternion;
+                let angle = if end[3] == 0. { 0. } else { (et - 4.) * std::f64::consts::FRAC_PI_8 };
+                assert_eq!([x, y], [0., 0.]);
+                assert!((w * w - z * z - angle.cos()).abs() <= 16. * f64::EPSILON);
+                assert!((2. * w * z - angle.sin()).abs() <= 16. * f64::EPSILON);
+                assert!(state.angular_velocity_rad_s.is_none());
+                if et == 8. {
+                    assert_eq!(w.signum(), end[0].signum());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_type3_rejects_disordered_records_even_after_the_query() {
+        for time in [4., 3., f64::NAN, f64::INFINITY] {
+            let data = [4., 1., 0., 0., 0., time, 0., 0., 0., 1., 8., 0., 0., 1., 0.];
+            let ck = Ck::parse(build_daf(b"DAF/CK  ", 5, &[5, 1, 3], &data, 4., 8.)).unwrap();
+            assert!(ck.quaternion_at(5, 1, 4.).is_err());
+        }
+        let data = [-f64::MAX, 1., 0., 0., 0., f64::MAX, 0., 0., 0., 1.];
+        let ck = Ck::parse(build_daf(b"DAF/CK  ", 5, &[5, 1, 3], &data, -f64::MAX, f64::MAX)).unwrap();
+        assert!(ck.quaternion_at(5, 1, 0.).is_err());
+    }
+
+    #[test]
     fn binary_ck_type2_and_type3() {
         let mut type2 = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.1, 1.0, 0.0, 10.0];
         type2.truncate(10);
@@ -1894,12 +1944,13 @@ mod tests {
         let ck = Ck::parse(bytes).unwrap();
         let state = ck.quaternion_at(5, 1, 5.0).unwrap();
         assert_eq!(state.frame, 1);
-        assert!((state.angular_velocity_rad_s[2] - 0.1).abs() < 1e-12);
+        assert!((state.angular_velocity_rad_s.unwrap()[2] - 0.1).abs() < 1e-12);
 
         let type3 = [0.0, 0.0, 0.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0, 0.0];
         let bytes = build_daf(b"DAF/CK  ", 5, &[5, 1, 3], &type3, 0.0, 10.0);
         let ck = Ck::parse(bytes).unwrap();
         let state = ck.quaternion_at(5, 1, 5.0).unwrap();
+        assert!(state.angular_velocity_rad_s.is_none());
         assert!((state.quaternion[2].abs() - 0.5_f64.sqrt()).abs() < 1e-9);
         assert!(ck.quaternion_at(5, 1, 20.0).is_err());
     }
@@ -2770,7 +2821,7 @@ mod tests {
         let ck = Ck::parse(bytes).unwrap();
         let state = ck.quaternion_at_with_sclk(5, 1, 5.0, &sclk).unwrap();
         assert_eq!(state.frame, 1);
-        assert!((state.angular_velocity_rad_s[2] - 0.1).abs() < 1e-12);
+        assert!((state.angular_velocity_rad_s.unwrap()[2] - 0.1).abs() < 1e-12);
         let without = ck.quaternion_at(5, 1, 5.0).unwrap();
         assert!((state.quaternion[0] - without.quaternion[0]).abs() > 1e-6);
         assert!(ck.quaternion_at_with_sclk(5, 1, 20.0, &sclk).is_err());

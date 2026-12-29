@@ -1,6 +1,14 @@
-> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-12-22 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-11-08 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft 命令行（CLI）
+
+## 原生 CK 姿态 · 0.1.125
+
+单次查询使用 `stkcraft-cli pointing`，会话使用 `stkcraft-cli mcp --read-only`。两者都由主机提供 `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`。每个文件分别使用独立来源核准的原始摘要。TDT 时钟另需 `--clock-lsk SHA256:PATH`，TDB 不传。CK 上限 32 MiB，文本内核每份上限 1 MiB。文件只在主机本地选择。
+
+单次查询加 `--encoded-ticks TICKS`，可选 `--require-rates`。MCP 先核对 `kernel.list` 的 `pointingSource`，把其中的 `sha256` 作为 `expectedSourceSha256`，连同 `encodedTicks` 和可选的 `requireRates` 传给 `kernel.pointing`。主机未绑定时不提供此工具。
+
+方向与角速度约定见 [CKGP](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgp_c.html) 和 [CKGPAV](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgpav_c.html)。查询采用连续编码时钟和零容差。命中时返回[相对 J2000 的 TDB 秒](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html)、参考系分量到仪器系分量的旋转矩阵，按需返回参考系中的角速度，单位 rad/s。缺测返回 `found=false`。时钟、参考系或来源校验失败时返回错误。`kernel.orientation` 的仪器模式只适用于旧测试记录，三型角速度现返回空值。
 
 ## 本机计算能力 · 0.1.116
 
@@ -388,6 +396,7 @@ stkcraft-cli knowledge search "attitude" --section skills --top-k 5
 ## Revision history
 | 日期 | 变更 | 摘要 |
 |---|---|---|
+| 2026-12-29 | minor | 新增主机绑定的原生 CK 查询，说明角速度缺失时的返回值。 |
 | 2026-12-22 | minor | 记录本机计算接口、命令能力与共用的任务限制。 |
 | 2026-12-22 | minor | 说明原生托管星历选择、来源顺序和查询校验。 |
 | 2026-12-22 | minor | 核对项目渲染、PNG 和 MCP 的画面时刻地球定向 |

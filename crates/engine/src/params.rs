@@ -1544,6 +1544,22 @@ pub struct KernelTrajectory {
     step: Option<IgnoredAny>,
 }
 
+/// Query the host-selected native CK at zero tick tolerance.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct KernelPointing {
+    /// Identity from kernel.list pointingSource.sha256, distinct from the orbit kernel set.
+    #[schemars(with = "String", length(min = 64, max = 64))]
+    expected_source_sha256: IgnoredAny,
+    /// Continuous encoded spacecraft clock ticks for this source.
+    #[schemars(with = "f64", range(min = 0.0))]
+    encoded_ticks: IgnoredAny,
+    /// Only search segments that supply angular velocity. Default false.
+    #[serde(default)]
+    #[schemars(with = "bool")]
+    require_rates: Option<IgnoredAny>,
+}
+
 /// A body's or instrument's orientation from the loaded kernels.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

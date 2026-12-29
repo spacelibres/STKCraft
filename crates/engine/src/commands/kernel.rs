@@ -2,6 +2,9 @@
 
 use crate::*;
 
+mod pointing;
+pub(crate) use pointing::{PointingSource, cmd_kernel_pointing};
+
 pub(crate) fn cmd_kernel_bind_gm(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     engine.require_scenario()?;
     let id = kernel_integer(params, &["body"])?;
@@ -199,7 +202,7 @@ pub(crate) fn kernel_json(kernel: &LoadedKernel) -> Value {
 
 pub(crate) fn cmd_kernel_list(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
     let result = optional_bool(params, "summary", false).map(|summary| {
-        if summary {
+        let mut reply = if summary {
             // A request for provenance must not expand paths or segment lists.
             let rows: Vec<_> = engine
                 .kernels
@@ -215,11 +218,16 @@ pub(crate) fn cmd_kernel_list(engine: &mut Engine, params: &Value) -> Result<Val
         } else {
             let kernels = engine.kernels.iter().map(|k| kernel_json(k)).collect::<Vec<_>>();
             json!({"count":kernels.len(),"kernels":kernels})
+        };
+        if let Some(source) = &engine.pointing {
+            reply["pointingSource"] = source.identity.clone();
         }
+        reply
     });
     stkcraft_trace::function_result("engine::cmd_kernel_list", || {
         json!({
-            "input":{"loaded":engine.kernels.len(),"summary":params.get("summary").and_then(Value::as_bool)},
+            "input":{"loaded":engine.kernels.len(),"summary":params.get("summary").and_then(Value::as_bool),
+                "pointing_source":engine.pointing.as_ref().map(|p|p.identity.get("sha256"))},
             "output":{"listed":result.as_ref().ok().and_then(|v|v.get("count")),"kernel_set_sha256":result.as_ref().ok().and_then(|v|v.get("loadedKernelSetSha256"))},
             "error":result.as_ref().err().map(error_class)
         })
@@ -693,6 +701,7 @@ pub(crate) fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Res
                                 kernel,
                                 json!({
                                     "kind": "ck",
+                                    "legacyFixture":true,"certified":false,
                                     "instrument": instrument,
                                     "frame": frame,
                                     "et": et,
@@ -764,7 +773,7 @@ pub(crate) fn cmd_kernel_orientation(engine: &mut Engine, params: &Value) -> Res
             "input":{"class_id":params.get("body").and_then(Value::as_i64),"instrument":params.get("instrument").and_then(Value::as_i64),
                     "frame":params.get("frame").and_then(Value::as_i64),"et_tdb_s":params.get("et").and_then(Value::as_f64),
                     "check_set":params.get("expectedKernelSetSha256").is_some()},
-            "output":result.as_ref().ok().map(|v|json!({"kind":v.get("kind"),"sha256":v.get("kernelSha256"),"quaternion":v.get("quaternion"),"angles":"rad","rates":"rad/TDB s"})),
+            "output":result.as_ref().ok().map(|v|json!({"kind":v.get("kind"),"sha256":v.get("kernelSha256"),"quaternion":v.get("quaternion"),"angles":"rad","rates":"rad/TDB s","legacy_fixture":v.get("legacyFixture"),"angular_velocity_rad_s":v.get("angularVelocityRadS")})),
             "error":result.as_ref().err().map(error_class)
         })
     });
