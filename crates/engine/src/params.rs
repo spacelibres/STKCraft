@@ -1555,6 +1555,10 @@ pub struct KernelPointing {
     /// Identity from kernel.list pointingSource.sha256, distinct from the orbit kernel set.
     #[schemars(with = "String", length(min = 64, max = 64))]
     expected_source_sha256: IgnoredAny,
+    /// Replay guard from a previous response. A different request or result is stale.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 64, max = 64))]
+    expected_result_sha256: Option<IgnoredAny>,
     /// Continuous encoded spacecraft clock ticks. Excludes requestEtTdbSeconds.
     #[serde(default)]
     #[schemars(with = "f64", range(min = 0.0))]

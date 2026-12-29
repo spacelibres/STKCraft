@@ -4,6 +4,42 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.129] - 2026-12-29
+
+### Changes
+
+- P2eg · 2026-12-29 · T2 / G2 / F2 / H4 · Bind CK replay to the original result. After a gap traversal native CK6 can reuse a rounded clock rate. A source pin and time alone cannot reproduce every angular velocity.
+
+### Migration
+
+- P2eg · Preserve expectedResultSha256 inside replayParams. Initial queries need no result pin. A changed request or computed result returns stale_analysis. GeoCalc remains pinned at 0.2.18.
+
+### Validation
+
+- P2eg · Compare fresh readers in reverse order for both time inputs. Run pinned and unpinned queries in parallel sequences and compare each refusal with the actual observed difference.
+
+### Limitations
+
+- P2eg · The digest checks consistency and grants no access. Native reader semantics remain unchanged. Lost history cannot be recovered. No STK measurement or complete algorithm proof.
+
+## [0.1.128] - 2026-12-29
+
+### Changes
+
+- P2ef · 2026-12-29 · T2 / G2 / F2 / H4 · Return source-bound CK replay arguments and a tick round-trip diagnostic. Reuse the positive common unit result in MathLib4 to detect tolerance excess hidden by rounded subtraction.
+
+### Migration
+
+- P2ef · Keep v2 pins, selection and project format. Add replayParams and a tick-only tickProjection. deltaExceedsTolerance now compares the exact distance of the two input ticks.
+
+### Validation
+
+- P2ef · Cover neighboring ticks projecting to the same ET, inverse partition overflow, stale sources and an excess of 2⁻⁵⁴ tick. Check original CLI arguments through read-only MCP.
+
+### Limitations
+
+- P2ef · Retain GeoCalc closed-window selection. Strict radius consumers must reject flagged hits. Replay requires binary64 precision and the original source. No whole-algorithm proof or STK measurement.
+
 ## [0.1.127] - 2026-12-29
 
 ### Changes

@@ -7,7 +7,7 @@ use std::{fs::File, sync::Arc};
 use stkcraft_modules::time::{LeapSecondTable, SclkKernel, SclkTimeSystem};
 use stkcraft_trace::{function_result, json};
 mod pointing;
-pub use pointing::{CkEpochQuery, CkPointing, CkSnapshot};
+pub use pointing::{CkEpochQuery, CkPointing, CkSnapshot, CkTickQuery};
 
 /// Bound each SCLK or LSK before loading it into memory.
 pub const MAX_CLOCK_TEXT_BYTES: usize = 1_048_576;

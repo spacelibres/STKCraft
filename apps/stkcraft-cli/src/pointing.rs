@@ -58,6 +58,9 @@ fn read_input(spec: &str, limit: u64) -> Result<(Vec<u8>, [u8; 32])> {
 
 #[derive(clap::Args, Debug)]
 pub(super) struct Query {
+    /// Require the exact result digest in replayParams from a previous query.
+    #[arg(long)]
+    expected_result_sha256: Option<String>,
     #[arg(long, required_unless_present = "request_et_tdb_seconds", conflicts_with = "request_et_tdb_seconds")]
     encoded_ticks: Option<f64>,
     /// TDB seconds past J2000. Converted to continuous ticks using the selected clock.
@@ -108,6 +111,7 @@ impl Selection {
 
     pub(super) fn query(&self, mut engine: Engine, query: Query) -> Result<()> {
         let Query {
+            expected_result_sha256,
             encoded_ticks: ticks,
             request_et_tdb_seconds: et,
             max_et_offset_seconds: limit,
@@ -122,6 +126,9 @@ impl Selection {
             ensure!(ticks.into_iter().chain(et).chain(limit).all(f64::is_finite), "time values must be finite");
             ensure!(tolerance.is_finite(), "tick tolerance must be finite");
             let mut params = json!({"expectedSourceSha256":pin,"toleranceTicks":tolerance,"requireRates":rates});
+            if let Some(expected) = &expected_result_sha256 {
+                params["expectedResultSha256"] = json!(expected);
+            }
             for (key, value) in [("encodedTicks", ticks), ("requestEtTdbSeconds", et), ("maxEtOffsetSeconds", limit)] {
                 if let Some(v) = value {
                     params[key] = json!(v);
@@ -137,7 +144,7 @@ impl Selection {
         })();
         function_result("cli::pointing::Selection::query", || {
             json!({
-                "input":{"encoded_ticks":ticks,"request_et_tdb_j2000_s":et,"max_et_offset_s":limit,"tolerance_ticks":tolerance,"output_frame":output_frame,"require_rates":rates,"frame":self.frame,"instrument":self.instrument},
+                "input":{"encoded_ticks":ticks,"request_et_tdb_j2000_s":et,"max_et_offset_s":limit,"tolerance_ticks":tolerance,"output_frame":output_frame,"require_rates":rates,"frame":self.frame,"instrument":self.instrument,"expected_result_supplied":expected_result_sha256.is_some()},
                 "output":result.as_ref().ok(),"error":result.is_err()
             })
         });

@@ -736,7 +736,9 @@ fn normalize_quaternion(mut quaternion: [f64; 4]) -> Result<[f64; 4], SpiceError
 // ---------- spacecraft clock (SCLK) ----------
 
 mod clock;
-pub use clock::{CkBinding, CkDescriptorTime, CkEpochQuery, CkPointing, CkSnapshot, ClockSource, ClockText, MAX_CLOCK_TEXT_BYTES, Type1Clock};
+pub use clock::{
+    CkBinding, CkDescriptorTime, CkEpochQuery, CkPointing, CkSnapshot, CkTickQuery, ClockSource, ClockText, MAX_CLOCK_TEXT_BYTES, Type1Clock,
+};
 
 mod legacy_clock;
 pub use legacy_clock::{Sclk, SclkPartition};

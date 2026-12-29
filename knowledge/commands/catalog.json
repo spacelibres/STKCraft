@@ -2884,6 +2884,12 @@
           "minimum": 0.0,
           "type": "number"
         },
+        "expectedResultSha256": {
+          "description": "Replay guard from a previous response. A different request or result is stale.",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
         "expectedSourceSha256": {
           "description": "Identity from kernel.list pointingSource.sha256, distinct from the orbit kernel set.",
           "maxLength": 64,

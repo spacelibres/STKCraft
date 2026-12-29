@@ -2,7 +2,7 @@
 
 # STKCraft command line (CLI)
 
-## Native CK pointing · 0.1.127
+## Native CK pointing · 0.1.129
 
 Run `stkcraft-cli pointing` for one query or `stkcraft-cli mcp --read-only` for a session. In both cases the host must supply `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`. Each selector uses the independent digest of that original file. TDT clocks also require `--clock-lsk SHA256:PATH`. Omit it for TDB. The limits are 32 MiB for CK and 1 MiB per text kernel. File selection is local to the host.
 
@@ -10,7 +10,13 @@ Choose exactly one time input. For continuous ticks pass `--encoded-ticks TICKS`
 
 Only the ET input allows `--max-et-offset-seconds` or `maxEtOffsetSeconds`, default zero. Both the clock round trip and the hit must be within this absolute limit of the original request. The comparison uses exact finite binary64 values. `toleranceTicks` remains an independent search radius. An exceeded limit fails the request. Never silently relax either limit.
 
-Read `clockEtTdbSeconds` for the forward conversion of `encodedTicks`. `clockRoundTripSeconds` and `etOffsetSeconds` are signed differences from the requested ET, the first for the clock, the second for the hit. Reported differences can round. A miss retains clock results but has null `etOffsetSeconds` and `etTdbSeconds`. Existing tick requests retain their v2 source pin and response shape.
+Read `clockEtTdbSeconds` for the forward conversion of `encodedTicks`. `clockRoundTripSeconds` and `etOffsetSeconds` are signed differences from the requested ET, the first for the clock, the second for the hit. Reported differences can round. A miss retains clock results but has null `etOffsetSeconds` and `etTdbSeconds`. The v2 source pin is unchanged.
+
+For replay, send `replayParams` unchanged as the arguments of `kernel.pointing` through Rust or MCP. Keep all binary64 digits, the source digest, axes, rates, tolerance and original time input. An ET replay retains its offset budget. A different source is rejected. The parameters confer no access and contain no host paths.
+
+Always keep `expectedResultSha256` from `replayParams`. On the CLI repeat the same arguments with `--expected-result-sha256 HEX`. An initial query needs no result pin. The pin binds the normalized source, original time domain and limits, returned time mapping, selected tick, matrix, rate and missing values. It grants no access. A changed request or result returns `stale_analysis` without a new attitude. Stop on mismatch. Do not remove the digest or relax limits. The native GeoCalc 0.2.18 CK6 reader may retain a rounded clock rate after crossing a gap. A different query order can change angular velocity even with the same source and matched tick.
+
+A tick request also returns `tickProjection`, including on a miss. Its `etTdbSeconds` refers to the requested tick. The top-level `etTdbSeconds` belongs to the selected sample. `roundTripTicks` is the continuous inverse of the projection or null when unavailable. `ticksPreserved` requires an available inverse numerically equal to the original tick. A changed tick can still select the same sample. Never infer coverage from this diagnostic. In Rust use `CkSnapshot::pointing_at_ticks`.
 
 [CKGP](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgp_c.html) and [CKGPAV](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgpav_c.html) describe the direction and rate conventions. Query continuous spacecraft ticks. A hit reports [TDB seconds past J2000](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html), the matrix mapping reference components to instrument components and, on request, angular velocity in reference axes in rad/s. A miss returns `found=false`. A clock, frame or validation error fails the query. The older `kernel.orientation` instrument mode accepts legacy fixtures only. Its type-3 rate is now null.
 
@@ -18,7 +24,7 @@ An optional `--tolerance-ticks` (`toleranceTicks`) specifies a finite, nonnegati
 
 Preserve the original continuous count when replaying a tick request. Conversion to a binary64 ET and back can round across a CK boundary. A zero ET limit does not recover discarded tick precision.
 
-`encodedTicks` is the request. Read `matchedTicks` for the actual attitude and its ET. `tickOffset` equals matched minus requested ticks. The closed `windowTicks` uses rounded binary64 endpoints. If the separately rounded absolute difference exceeds the radius, `deltaExceedsTolerance` is true. Reject flagged results if the application requires the difference test. A miss has null match, offset, boundary flag, ET, matrix and rate. Renew pre-0.1.126 pins from `kernel.list`.
+`encodedTicks` is the request. Read `matchedTicks` for the actual attitude and its ET. `tickOffset` equals matched minus requested ticks. The closed `windowTicks` uses rounded binary64 endpoints. If the exact distance exceeds the radius, even when the displayed difference equals it, `deltaExceedsTolerance` is true. Reject flagged results if the application requires the difference test. A miss has null match, offset, boundary flag, ET, matrix and rate. Renew pre-0.1.126 pins from `kernel.list`.
 
 ## Local compute capabilities · 0.1.116
 

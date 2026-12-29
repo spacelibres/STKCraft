@@ -5,6 +5,7 @@
 use super::{CkBinding, CkDescriptorTime, ClockSource, SpiceError, Type1Clock};
 use crate::spice::{MAX_BINARY_KERNEL_MEMORY_BYTES, daf::MAX_DAF_SUMMARIES};
 use sha2::{Digest, Sha256};
+use stkcraft_mathlib::exact::within_distance;
 use stkcraft_modules::geometry::CkKernel;
 use stkcraft_trace::{function_result, json};
 
@@ -18,6 +19,20 @@ pub struct CkSnapshot<'a> {
     rate_kernel: Option<CkKernel>,
     single_frame: bool,
     pub(super) times: Vec<CkDescriptorTime>,
+}
+
+/// A tick-domain lookup and a diagnostic projection via SCT2E / SCE2C.
+/// Only the original tick is used to search the CK, even on a miss.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CkTickQuery {
+    pub encoded_ticks: f64,
+    /// Request time in TDB seconds past J2000, independent of a selected sample.
+    pub clock_et_tdb_s: f64,
+    /// None when the forward projection has no valid continuous inverse.
+    pub round_trip_ticks: Option<f64>,
+    /// Numerical equality of encoded ticks. This does not certify CK coverage.
+    pub ticks_preserved: bool,
+    pub pointing: Option<CkPointing>,
 }
 
 /// ET request and clock conversion are retained even on a CK miss.
@@ -48,8 +63,8 @@ pub struct CkPointing {
     pub tolerance_ticks: f64,
     /// Selected tick minus request, in encoded ticks (not seconds).
     pub tick_offset: f64,
-    /// The rounded binary64 difference can exceed the supplied tolerance
-    /// even when a returned sample is exactly on a rounded endpoint.
+    /// Exact distance between the binary64 ticks exceeds the supplied radius.
+    /// Both a rounded endpoint and a rounded subtraction can hide an excess.
     pub delta_exceeds_tolerance: bool,
     pub reference_frame: i32,
     /// Actual tick selected by GeoCalc, which can differ from the request.
@@ -231,8 +246,6 @@ impl CkSnapshot<'_> {
         require_rates: bool,
         output_frame: i32,
     ) -> Result<CkEpochQuery, SpiceError> {
-        use stkcraft_mathlib::exact::within_distance;
-
         let result = (|| {
             if !request_et_tdb_s.is_finite() || !max_et_offset_s.is_finite() || max_et_offset_s < 0. {
                 return Err(SpiceError::Unsupported("expected finite ET and a nonnegative finite ET limit"));
@@ -263,6 +276,33 @@ impl CkSnapshot<'_> {
                     "clock_round_trip_s":q.clock_round_trip_s,"found":q.pointing.is_some(),"et_offset_s":q.et_offset_s,
                     "matched_et_tdb_j2000_s":q.pointing.map(|p|p.et_tdb_s)})),
                 "error":result.is_err()
+            })
+        });
+        result
+    }
+
+    /// Audit whether changing the time domain would preserve the input.
+    /// An unavailable inverse does not invalidate a native tick query.
+    pub fn pointing_at_ticks(&self, ticks: f64, tolerance: f64, require_rates: bool, output_frame: i32) -> Result<CkTickQuery, SpiceError> {
+        let result: Result<_, SpiceError> = (|| {
+            let pointing = self.pointing_in(ticks, tolerance, require_rates, output_frame)?;
+            let clock_et_tdb_s = match pointing {
+                Some(p) if p.encoded_ticks == ticks => p.et_tdb_s,
+                _ => self.clock.tick_to_et(ticks)?,
+            };
+            let round_trip_ticks = self.clock.et_to_tick(clock_et_tdb_s).ok();
+            let ticks_preserved = round_trip_ticks == Some(ticks);
+            Ok(CkTickQuery { encoded_ticks: ticks, clock_et_tdb_s, round_trip_ticks, ticks_preserved, pointing })
+        })();
+        function_result("ephem::CkSnapshot::pointing_at_ticks", || {
+            let (binding, clock) = (self.binding, self.clock.source);
+            json!({
+                "input":{"encoded_ticks":ticks,"tolerance_ticks":tolerance,"output_frame":output_frame,"require_rates":require_rates,
+                    "spacecraft":binding.spacecraft_id,"instrument":binding.instrument,"frame":binding.frame,"ck_sha256":binding.ck_sha256,
+                    "sclk_sha256":clock.sclk_sha256,"lsk_sha256":clock.lsk_sha256},
+                "output":result.as_ref().ok().map(|q|json!({"clock_et_tdb_j2000_s":q.clock_et_tdb_s,
+                    "round_trip_ticks":q.round_trip_ticks,"ticks_preserved":q.ticks_preserved,"found":q.pointing.is_some(),
+                    "matched_ticks":q.pointing.map(|p|p.encoded_ticks)})), "error":result.is_err()
             })
         });
         result
@@ -315,7 +355,7 @@ impl CkSnapshot<'_> {
                 requested_ticks: ticks,
                 tolerance_ticks: tolerance,
                 tick_offset,
-                delta_exceeds_tolerance: tick_offset.abs() > tolerance,
+                delta_exceeds_tolerance: !within_distance(p.clock, ticks, tolerance).ok_or(SpiceError::OutOfRange)?,
                 reference_frame: output_frame,
                 encoded_ticks: p.clock,
                 et_tdb_s,

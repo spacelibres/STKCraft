@@ -21,6 +21,8 @@ The project requires mathematical justification and explicit proof obligations f
 
 The five additional results in 0.1.8 cover affine inversion within one segment, decomposition of the signed offset, comparison in a common positive unit, a zero limit and a calibration jump. For each finite binary64 value, the Rust testable comparison uses the shared decoder and integer units of 2⁻¹⁰⁷⁴ second. Check both the converted clock and the actual hit against the original epoch. Only the order comparison after decoding is covered by `ck_et_units`. The proof does not validate the bit decoder, TDT conversion, calibration, physical pointing or complete program.
 
+The same `ck_et_units` theorem applies with a positive unit of 2⁻¹⁰⁷⁴ tick for all three operands. Selection retains the rounded interval. The diagnostic compares exact values. A synthetic CK1 request at ½ − 2⁻⁵⁴ with radius 3½ can select tick 4. Both endpoints and subtraction round, hiding an excess of 2⁻⁵⁴. The exact comparison flags it. No comparison mixes ticks and seconds.
+
 For 48 CK5 cases, two sets of positive normal binary64 inputs each occur 24 times. Scaling by 2⁵⁵ gives integer units. The excess over the encoded tolerance of 0.1 is 819 units at 260.1625 and 13,107 at 6140.1625. These are below half the respective grid spacings of 2,048 and 32,768. Three integer theorems prove strict nearest-grid selection for the two lower endpoints, without ties. The Rust regression checks the binary64 bit patterns against those integers. General rounding, packet selection and Rust correspondence remain unproved.
 
 ### Real quaternion identities
