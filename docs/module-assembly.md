@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-29 · P2ej
+更新于 2026-12-29 · P2ek
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -15,7 +15,7 @@
 | [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | 民用时、闰秒、时间尺度、EOP 时间分量 | MIT 0.2.10。已用独立库的公历日号、UTC ↔ TAI、闰秒数据、偏移查询、跨闰秒 UT1 插值、隐式 ET 正反解和速度导数。主工程保留存档纪元与政策版本 |
 | [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/ce192d9c997a48811b4c30b39ee3c9d2d30d45fe) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.18。统一球面方向、WGS84 正逆解、旋转矩阵转四元数、选定星历记录及 CK 快照求值。只用时间的工程无需编译几何 |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | 大气、磁场、辐射模型及系数 | 0.1.65 的许可包含 LGPL，时间依赖固定为 0.1.30。大气、内磁场和历史辐射谱已通过独立 MCP 服务联调，禁止直接链接或跨版本传内部 Epoch |
-| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/431791aaff4b02b54c952f4a94af7b75faf0172a) | 公式标识、定理、假设和证据发布 | 0.1.10 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
+| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/b67fa7d71c3d9affbc12aee6155659f6317b1977) | 公式标识、定理、假设和证据发布 | 0.1.11 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
 | [spacesafety](https://github.com/spacelibres/spacesafety/tree/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5) | 交会筛查、协方差与碰撞风险 | 0.1.237 仅为仓库参考。独立服务。禁止引入源码或直接链接。Rust 在本地逐次提交授权审核，尚未启用网络传输 |
 | 私有身份与工程服务 | 注册、验证、账户恢复、授权、工程归属和修订冲突 | 公开端只消费授权结果与允许的工程操作。禁止带入密码实现、用户资料、内部地址或密钥 |
 
@@ -72,6 +72,10 @@
 - 每次组件变更在责任仓记录版本、变更原因、受影响模型、兼容性、回退方法和实测结果。宿主通过 PR 更新锁定版本、双语变更记录及验收项。保留旧输入、工具版本和参考值，在新旧版本回放相同工程，区分数值变化和接口变化。回退时恢复整组锁文件、组件提交和原始数据，重新检查后再生成派生结果。
 - 参数要有来源、版本、单位、参考系、时间尺度和有效范围。没有可靠来源的量标记缺测或未验证，不填入确定性模型。合成测试值只验证边界。STK 对齐须逐项记录同场景黑盒差异，独立检查公式、限定命题、Rust、MCP 和 Skill。未完成的检验不得计入对齐率。
 - F2 的 8 份证明输入由独立仓唯一维护。仅 `xtask` 使用固定 Git 修订。首次运行前执行 `cargo fetch --locked`，缓存后可离线核查。只读 MCP 的 `knowledge.status.modules.formal` 返回版本、修订与 `bundleSha256`。详见[核验记录](superpowers/plans/2026-12-21-mission-foundations.md)。
+
+### P2ek · 天体常数的数学条件
+
+G2 保留现有读取器与来源优先级。F2 校验 [PckConstants.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/GeoCalc/PckConstants.lean)、七个声明及各自的公理集合。离线清单中的 `providerPins.formal.pckConstantsSha256` 必须与 `knowledge.status` 返回的 `modules.formal.pckConstants.sourceSha256` 相同。H4 按[数学条件](formal-methods.md)核对适用范围。GeoCalc 0.2.22 的隔离接入试验不改变正式依赖。
 
 ### P2ej · 限定工程会话可用工具
 

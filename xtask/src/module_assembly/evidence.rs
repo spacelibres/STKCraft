@@ -81,6 +81,7 @@ pub(super) fn verify(dir: &Path, pins: &Value) -> Result<Value> {
         ensure!(pins["formal"]["quaternionSha256"] == formal::QUATERNION_SHA256, "unexpected quaternion pin");
         ensure!(pins["formal"]["ckWindowSha256"] == formal::CK_WINDOW_SHA256, "unexpected CK clock window pin");
         ensure!(pins["formal"]["ckHistorySha256"] == formal::CK_HISTORY_SHA256, "unexpected CK history pin");
+        ensure!(pins["formal"]["pckConstantsSha256"] == formal::PCK_CONSTANTS_SHA256, "unexpected PCK constants pin");
         let name = "scoped-v1.json";
         let (scoped, pending) = crate::proofs::check(false, Some((&dir.join(name), formal::BUNDLE_SHA256)))
             .map_err(|_| anyhow::anyhow!("cannot verify formal bundle against this host"))?;

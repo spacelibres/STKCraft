@@ -70,12 +70,12 @@ macro_rules! audited {
 #[cfg(test)]
 mod archives;
 mod bundle;
-mod ck_proofs;
 mod difference;
 mod duration;
 mod extrema;
 mod gap_extrema;
 mod gaps;
+mod geometry_proofs;
 mod interval;
 mod kepler;
 mod offset;
@@ -547,9 +547,9 @@ fn verify(
             let file = build.join("Audit.lean");
             fs::write(&file, audit_src)?;
             // Never run extra proof files from a supplied formula root.
-            // Each immutable CK source is checked before and after Lean.
+            // Each immutable geometry source is checked before and after Lean.
             use std::io::{Read, Write};
-            for input in ck_proofs::INPUTS {
+            for input in geometry_proofs::INPUTS {
                 let source = build.join(input.file);
                 input.check(input.bytes)?;
                 fs::File::create_new(&source)?.write_all(input.bytes)?;
@@ -769,9 +769,8 @@ pub fn run(args: &[String]) -> super::Result<()> {
         }
         println!(
             "Lean {LEAN_VERSION}, mathlib {MATHLIB_REV}: {} scoped theorems plus Stkcraft.timeline_group, {}, Stkcraft.interval_u128, Stkcraft.timeline_partition, Stkcraft.duration_selection, Stkcraft.ordinal_selection, Stkcraft.ordinal_partition, Stkcraft.gap_groups, Stkcraft.pair_difference, Stkcraft.pair_touch, Stkcraft.fixed_time_offset, Stkcraft.interval_extrema and Stkcraft.gap_extrema checked with axiom audit. {} exact output certificate(s). Whole algorithms remain unproved.",
-            rows.len(), modules::AUDITS.map(|(name, _)| name).into_iter().chain(stkcraft_modules::formal::CK_LAYOUT_THEOREMS)
-                .chain(stkcraft_modules::formal::QUATERNION_THEOREMS).chain(stkcraft_modules::formal::CK_WINDOW_THEOREMS)
-                .chain(stkcraft_modules::formal::CK_HISTORY_THEOREMS).collect::<Vec<_>>().join(", "),
+            rows.len(), modules::AUDITS.map(|(name, _)| name).into_iter()
+                .chain(geometry_proofs::INPUTS.iter().flat_map(|input| input.theorems.iter().copied())).collect::<Vec<_>>().join(", "),
             rows.iter().map(|r|usize::from(r.certified_output.is_some())+r.additional_outputs.len()).sum::<usize>()
         );
         Ok(())
@@ -781,7 +780,7 @@ pub fn run(args: &[String]) -> super::Result<()> {
 
 pub fn check(strict: bool, supplied: Option<(&Path, &str)>) -> super::Result<(usize, usize)> {
     audited!("check", serde_json::json!({"strict":strict,"bundle":supplied.is_some()}), {
-        for input in ck_proofs::INPUTS {
+        for input in geometry_proofs::INPUTS {
             input.check(input.bytes)?;
         }
         let root = super::repo_root();

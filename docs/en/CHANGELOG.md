@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.133] - 2026-12-29
+
+### Changes
+
+- P2ek · 2026-12-29 · G2 / F2 / H4 · Bind seven planetary constant statements from MathLib4 0.1.11. Distinguish source priority and value conditions in assembly, MCP and the Skill.
+
+### Migration
+
+- P2ek · Update the proof revision, changelog digest and pckConstantsSha256 for offline assembly. GeoCalc remains at 0.2.18. Saved projects and computed values need no migration.
+
+### Validation
+
+- P2ek · Regression tests reproduced missing source and metadata checks. Cover corrupt input, missing or swapped digests, theorem order and exact axiom sets.
+
+### Limitations
+
+- P2ek · Finite decoding, the ordered embedding of floating-point values and Rust correspondence remain unverified. No new complete algorithm proofs or STK measurements.
+
 ## [0.1.132] - 2026-12-29
 
 ### Changes
