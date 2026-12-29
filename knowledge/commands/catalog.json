@@ -2622,7 +2622,7 @@
       "description": "Load a SPICE kernel read-only, optionally verified by SHA-256.",
       "properties": {
         "expectedKind": {
-          "description": "Expected kernel kind. Use spk or binary-pck with an independent digest, or non-spk for legacy loading.",
+          "description": "Expected kernel kind. Use spk, binary-pck or text-pck with an independent digest, or non-spk for legacy loading.",
           "type": "string"
         },
         "path": {
@@ -2678,6 +2678,12 @@
           "description": "NAIF id of the body.",
           "format": "int32",
           "type": "integer"
+        },
+        "expectedKernelSetSha256": {
+          "description": "Require the ordered kernel.list summary digest before selecting GM and radii. Pinned results omit paths.",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
         }
       },
       "required": [

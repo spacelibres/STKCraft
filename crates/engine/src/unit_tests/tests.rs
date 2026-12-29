@@ -1879,6 +1879,106 @@ fn satellite_set_rejects_invalid_input_without_mutating() {
 }
 
 #[test]
+fn text_pck_checks_all_two_source_definition_combinations() {
+    // Synthetic IDs only. Each field independently takes five states in
+    // each source: absent, usable, wrong length, wrong type or non-positive.
+    let dir = temp_dir();
+    let files = [dir.join("low.tpc"), dir.join("high.tpc")];
+    let mut payloads = [String::from("KPL/PCK\n\\begindata\n"), String::from("KPL/PCK\n\\begindata\n")];
+    for row in 0..625 {
+        for (level, body) in payloads.iter_mut().enumerate() {
+            let index = if level == 0 { row % 25 } else { row / 25 };
+            let gm = ["", if level == 0 { "2" } else { "7" }, "(1 2)", "'bad'", "0"][index % 5];
+            let axes = ["", if level == 0 { "(4 3 2)" } else { "(5 3 2)" }, "(1 2 3 4)", "'bad'", "(1 -1 1)"][index / 5];
+            for (suffix, value) in [("GM", gm), ("RADII", axes)] {
+                if !value.is_empty() {
+                    body.push_str(&format!("BODY{}_{suffix} = {value}\n", 10000 + row));
+                }
+            }
+        }
+    }
+    let mut e = Engine::new();
+    let hashes = payloads.each_ref().map(|body| format!("{:x}", Sha256::digest(body)));
+    for (idx, file) in files.iter().enumerate() {
+        std::fs::write(file, &payloads[idx]).unwrap();
+        e.execute("kernel.load", &json!({"path":file,"expectedKind":"text-pck","sha256":hashes[idx]})).unwrap();
+    }
+    let standalone = read_gm_pck(&files[1]).unwrap();
+    for row in 0..625 {
+        let id = 10000 + row;
+        // Independent low-to-high overwrite oracle. No search through the engine.
+        let resolve = |low, high| match (low, high) {
+            (0, 0) => Ok(None),
+            (1, 0) => Ok(Some(0usize)),
+            (_, 1) => Ok(Some(1usize)),
+            _ => Err(()),
+        };
+        let gm = resolve(row % 5, (row / 25) % 5);
+        let axes = resolve((row / 5) % 5, row / 125);
+        let bound = gm_from_pck(&standalone, id);
+        assert_eq!(bound.ok(), ((row / 25) % 5 == 1).then_some(7.));
+        let result = e.body_constants(id);
+        if let (Ok(gm), Ok(axes)) = (gm, axes) {
+            let c = result.unwrap();
+            assert_eq!(c.gm.map(|v| (v.gm_km3_s2, v.source.sha256)), gm.map(|i| ([2., 7.][i], hashes[i].clone())));
+            assert_eq!(c.radii.map(|v| (v.radii_km, v.source.sha256)), axes.map(|i| ([[4., 3., 2.], [5., 3., 2.]][i], hashes[i].clone())));
+        } else {
+            assert!(result.is_err(), "row {row}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn text_pck_requires_reviewed_bytes_and_kind_before_mutation() {
+    let dir = temp_dir();
+    let path = dir.join("test.tpc");
+    let mut e = Engine::new();
+    let before = e.kernel_generation();
+    for image in [b"KPL/FK\n\\begindata\nFRAME_X=1\n".as_slice(), b"DAF/CK  ", b"DAF/SPK ", b"DAF/PCK ", b"KPL/PCK\n\\begindata\nBODY301_GM+=1"] {
+        std::fs::write(&path, image).unwrap();
+        let digest = format!("{:x}", Sha256::digest(image));
+        assert!(e.execute("kernel.load", &json!({"path":path,"expectedKind":"text-pck","sha256":digest})).is_err());
+    }
+    std::fs::write(&path, b"KPL/PCK\n\\begindata\nBODY301_GM=1").unwrap();
+    for params in [json!({"path":path,"expectedKind":"text-pck"}), json!({"path":path,"expectedKind":"text-pck","sha256":"0".repeat(64)})] {
+        assert!(e.execute("kernel.load", &params).is_err());
+    }
+    assert_eq!(e.kernel_generation(), before);
+    assert!(e.kernels.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn text_pck_header_is_not_inferred_from_prose() {
+    for label in ["KPL/MK", "KPL/LSK", "KPL/FK"] {
+        let data = format!("KPL/PCK\r\nRelated files include {label}\r\n\\begindata\r\nBODY399_GM = 7D0\r\n");
+        let parsed = parse_kernel_bytes(data.into_bytes()).unwrap();
+        assert!(matches!(parsed, KernelData::TextPck { .. }), "{label}");
+    }
+}
+
+#[test]
+fn text_pck_invalid_sources_never_enter_kernel_order() {
+    let dir = temp_dir();
+    let path = dir.join("invalid.tpc");
+    let mut e = Engine::new();
+    for data in [
+        "KPL/PCK\nBODY399_GM=1",
+        "KPL/PCK\n\\begindata\n\\begintext\nBODY399_GM=1",
+        "note mentions KPL/PCK\n\\begindata\nBODY399_GM=1",
+        "KPL/PCKjunk\n\\begindata\nBODY399_GM=1",
+    ] {
+        std::fs::write(&path, data).unwrap();
+        let before = e.kernel_generation();
+        assert!(e.execute("kernel.load", &json!({"path":path})).is_err(), "{data}");
+        assert_eq!(before, e.kernel_generation());
+        assert!(e.kernels.is_empty());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn body_constants_use_independent_pck_precedence_and_record_sources() {
     let dir = temp_dir();
     let first = dir.join("first.tpc");

@@ -137,7 +137,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2eh",
+        "planRevision":"P2ei",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -253,6 +253,15 @@ pub fn catalog() -> Value {
                 "planetFit":{"provider":"stkcraft-ephem","source":"JPL table 1","earthProxy":"Earth-Moon barycenter",
                              "timeArgument":"TT centuries since J2000","frame":"J2000 ecliptic","positionUnit":"km",
                              "formulas":[KEPLER_FORMULA,ZXZ_FORMULA]}},
+            "textPck":{"command":"kernel.constants","body":"NAIF body ID","variables":["GM","RADII"],
+                "units":["km**3/s**2","km"],"reader":"stkcraft_ephem::spice::TextPck",
+                "decimalConversion":"binary64NearestTiesEven","geoCalcBitwiseEquivalent":false,
+                "pin":"kernel.list.loadedKernelSetSha256","priority":"lastDefinitionPerVariable",
+                "invalidOverride":"error","missing":"null","incrementalPool":false,
+                "mcpFileSelection":false,"projectQuery":false,"dynamicalConvention":"unspecified",
+                "proof":{"sourceSha256":formal::CK_HISTORY_SHA256,
+                    "theorems":&formal::CK_HISTORY_THEOREMS[..2],"scope":"orderedSearchOnly",
+                    "rustCorrespondence":"unverified"},"certified":false},
             "binaryPck":{"command":"kernel.orientation","type":2,"body":"PCK frame class ID","frame":"base",
                          "order":"313","mapping":"classToBase","angles":"rad","rates":"rad/TDB s",
                          "record":"spk.records.chebyshev_record","rotation":"stkcraft_frames::pck_axes_to_base",

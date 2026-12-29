@@ -82,7 +82,7 @@
   {
     "title": "STKCraft 命令行（CLI）",
     "path": "docs/cli.md",
-    "summary": "单次查询使用 `stkcraft-cli pointing`，会话使用 `stkcraft-cli mcp --read-only`。两者都由主机提供 `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`。每个文件分别使用独立来源核准的原始摘要。TDT 时钟另需 `--clock-lsk S"
+    "summary": "使用 `stkcraft-cli mcp --read-only --text-pck <文件> --text-pck-sha256 <摘要>` 启动。多份文件按优先级从低到高重复这两个参数。每份摘要来自独立核定的清单。数量不匹配、类型错误或内容变化都会阻止会话启动。每份文件需要独立 KPL/PCK 标识行和数据区。宿主拒绝追加赋值，单文件上限为 16 MiB。[只读命令](mcp.md)分别返回"
   },
   {
     "title": "贡献者记录（contributors）",
@@ -227,7 +227,7 @@
   {
     "title": "STKCraft command line (CLI)",
     "path": "docs/en/cli.md",
-    "summary": "Run `stkcraft-cli pointing` for one query or `stkcraft-cli mcp --read-only` for a session. In both cases the host must supply `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --fra"
+    "summary": "Use `stkcraft-cli mcp --read-only --text-pck <file> --text-pck-sha256 <digest>`. Repeat the two options in increasing priority order. Each digest must come from an independently reviewed manifest. Mis"
   },
   {
     "title": "Contributor records (contributors)",
