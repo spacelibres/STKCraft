@@ -29,6 +29,96 @@ fn elements(convention: DynamicalConvention, epoch: Epoch) -> stkcraft_scenario:
     }
 }
 
+#[test]
+fn osculating_elements_use_the_bound_state_and_one_epoch_grid() {
+    let (mut engine, dir) = engine_with_elements("osculating");
+    let epoch = Epoch::from_tai_nanoseconds(0);
+    engine.require_scenario_mut().unwrap().epoch = epoch;
+    let orbit = elements(DynamicalConvention::GeocentricTtScaled, epoch);
+    let offset = 0.0;
+    let input = json!({"name":NAME,"timesMinutes":[offset,offset+10.0]});
+    let output = engine.execute("object.elements", &input).unwrap();
+    let rows = output["samples"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let first = &rows[0];
+    let near = |k: &str, v: f64, eps: f64| assert!((first[k].as_f64().unwrap() - v).abs() < eps, "{k} {}", first[k]);
+    near("semiMajorAxisKm", orbit.semi_major_axis_km, 1e-7);
+    near("eccentricity", orbit.eccentricity, 1e-12);
+    near("inclinationRad", orbit.inclination_deg.to_radians(), 1e-12);
+    near("raanRad", orbit.raan_deg.to_radians(), 1e-12);
+    near("argumentOfPeriapsisRad", orbit.arg_perigee_deg.to_radians(), 1e-10);
+    near("trueAnomalyRad", orbit.true_anomaly_deg.to_radians(), 1e-10);
+    near("periapsisRadiusKm", 6993.0, 1e-7);
+    assert_eq!(first["conic"], "elliptic");
+    assert_ne!(first["trueAnomalyRad"], rows[1]["trueAnomalyRad"]);
+    assert_eq!(output["gmSource"]["variable"], "BODY399_GM");
+    assert!(!output.to_string().contains("earth-gm.tpc"));
+    assert_eq!(output["frame"], "icrf");
+    assert_eq!(output["originNaifId"], 399);
+    assert_eq!(output["proof"]["certified"], false);
+    let one = engine.execute("object.elements", &json!({"name":NAME,"minutes":offset})).unwrap();
+    assert_eq!(one["samples"][0], *first);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(engine.execute("object.elements", &input).is_err());
+}
+
+#[test]
+fn osculating_inputs_require_a_satellite_inertial_axes_and_distinct_tai_epochs() {
+    let (mut engine, dir) = engine_with_elements("osc-guards");
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let before = engine.minutes;
+    for frame in ["icrf", "j2000", "gcrf"] {
+        let request = json!({"name":"ISS (ZARYA)","frame":frame,"minutes":0.0});
+        let state = engine.execute("object.state", &request).unwrap();
+        let osc = engine.execute("object.elements", &request).unwrap();
+        assert_eq!(osc["frame"], frame);
+        let row = &osc["samples"][0];
+        assert_eq!(row["epochTai"], state["epochTai"]);
+        assert_eq!(row["stateContext"], state["stateContext"]);
+        for (i, k) in ["x", "y", "z"].iter().enumerate() {
+            assert_eq!(row["positionKm"][i], state[*k]);
+            assert_eq!(row["velocityKmS"][i], state[format!("v{k}")]);
+        }
+        assert_eq!(osc["gmSource"]["dynamicalConvention"], "geocentricTtScaled");
+        assert!(row["periodSeconds"].as_f64().unwrap() > 0.);
+    }
+    for bad in [
+        json!({"name":"GODL"}),
+        json!({"name":NAME,"frame":"itrf"}),
+        json!({"name":NAME,"frame":"teme"}),
+        json!({"name":NAME,"gm":1}),
+        json!({"name":NAME,"minutes":0,"timesMinutes":[0]}),
+        json!({"name":NAME,"timesMinutes":[]}),
+        json!({"name":NAME,"timesMinutes":null}),
+        json!({"name":NAME,"timesMinutes":[0,null]}),
+        json!({"name":NAME,"timesMinutes":[1,0]}),
+        json!({"name":NAME,"timesMinutes":[0,1e-14]}),
+        json!({"name":NAME,"timesMinutes":[0,1e300]}),
+        json!({"name":NAME,"timesMinutes":(0..65).collect::<Vec<_>>()}),
+    ] {
+        assert!(engine.execute("object.elements", &bad).is_err(), "{bad}");
+    }
+    assert_eq!(engine.minutes, before);
+    let request = json!({"name":"ISS (ZARYA)"});
+    let scenario = engine.require_scenario_mut().unwrap();
+    scenario
+        .add_satellite_orbit("MARS-OSC", BodyId::Mars, Some(elements(DynamicalConvention::BarycentricTdbScaled, scenario.epoch)), None, None)
+        .unwrap();
+    assert!(engine.execute("object.elements", &json!({"name":"MARS-OSC"})).is_err());
+    engine.require_scenario_mut().unwrap().gm_bindings[0].dynamical_convention = DynamicalConvention::BarycentricTdbScaled;
+    assert!(engine.execute("object.elements", &request).is_err());
+    engine.require_scenario_mut().unwrap().gm_bindings.clear();
+    assert!(engine.execute("object.elements", &request).is_err());
+    drop(guard);
+    let events = sink.0.lock().unwrap();
+    for failed in [false, true] {
+        assert!(events.iter().any(|e| e["function"] == "engine::cmd_object_elements" && e["error"].is_string() == failed));
+    }
+    assert!(!events.iter().filter(|e| e["function"] == "engine::cmd_object_elements").any(|e| e.to_string().contains("earth-gm.tpc")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Sample scenario plus an Earth element satellite with a bound, verifiable Earth GM.
 fn engine_with_elements(tag: &str) -> (Engine, std::path::PathBuf) {
     let mut engine = Engine::new();

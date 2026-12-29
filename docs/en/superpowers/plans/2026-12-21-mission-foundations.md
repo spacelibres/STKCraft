@@ -2281,3 +2281,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 3. Compare the two pinned inputs against the P2em evidence, including the rejected GM controls. Recheck MCP discovery, the project boundary and the compatibility of the two clients.
 4. Compare multiple central bodies in one pinned request. Reuse the same per-variable lookup for every row. Test strict missing fields, invalid winners, repeated IDs and a reordered source set.
 5. Refresh the eight input digests affected by the new provider. Lean replayed 48 scoped claims. The report for 399 components was byte-identical to P2em. Across five read-only MCP batches covering 145 bodies, 391 components matched the source, token and bit records. Each of eight zero GM cases rejected the whole request.
+
+### P2eo · G2 / F2 / H4 · Classical osculating elements
+
+1. Use the separate proof and geometry libraries for seven real claims and state conversion. Bind the verified GM and mission state once per request. Check Earth ownership and three inertial bases.
+2. Reproduce the missing command. Exercise analytical quadrature, closed and open conics, degenerate input, duplicate times, source changes, saved project replay and the restricted tool list.
+3. Invert the pinned ISS OEM cubic Hermite states and reconstruct each at its own epoch with the separate forward implementation. For 64 samples at intervals of 22.5 minutes, the largest component differences here were about 4.63e−10 km and 4.78e−13 km/s. This measures numerical round-trip consistency only.

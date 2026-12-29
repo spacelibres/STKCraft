@@ -47,7 +47,7 @@ fn every_command_is_described_with_a_closed_object_schema() {
     let engine = Engine::new();
     let undescribed: Vec<&str> = engine.commands().iter().filter(|spec| spec.params.is_none()).map(|spec| spec.id).collect();
     assert!(undescribed.is_empty(), "{undescribed:?}");
-    assert_eq!(engine.commands().len(), 69);
+    assert_eq!(engine.commands().len(), 70);
     let schema = engine.param_schema("kernel.pointing").unwrap();
     assert_eq!(params::required_keys(&schema), ["expectedSourceSha256"]);
     assert_eq!(schema["oneOf"], json!([{"required":["encodedTicks"]},{"required":["requestEtTdbSeconds"]}]));
@@ -68,6 +68,10 @@ fn every_command_is_described_with_a_closed_object_schema() {
         }
     }
     assert_eq!(params::required_keys(&engine.param_schema("object.info").unwrap()), ["name"]);
+    let elements = engine.param_schema("object.elements").unwrap();
+    assert_eq!(params::required_keys(&elements), ["name"]);
+    assert_eq!(elements["properties"]["timesMinutes"]["minItems"], 1);
+    assert_eq!(elements["properties"]["timesMinutes"]["maxItems"], 64);
     assert!(engine.param_schema("no.such.command").is_none());
     // The engine-internal kernel.load marker is accepted but not published.
     let load = engine.param_schema("kernel.load").unwrap();

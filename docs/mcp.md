@@ -1,10 +1,22 @@
-> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft MCP server
 
 ## 工程会话 · 0.1.132
 
 选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 12 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。请求不可用工具时，包括提交任务，均返回 `-32602`。通用本地会话仍用 `serve`。其中的 `kernel.constants`、`kernel.orientation` 和 `object.subpoint` 对工程会话关闭。
+
+## object.elements
+
+对照 [STK 的经典根数数据提供器](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Classical_Elements.htm)。原生宿主先通过 `kernel.bind_gm` 绑定已知来源、摘要和尺度的 `BODY399_GM`，再保存工程。仅在受信任的本地工程上用 `stkcraft-cli mcp --read-only --project <file>`。选定修订的受限工程会话未开放此命令。工具不会接收路径或手填 GM。
+
+```json
+{"name":"ISS (ZARYA)","frame":"icrf","timesMinutes":[0,2,7]}
+```
+
+- `minutes` 为单个时刻，省略时取当前游标。也可改用 `timesMinutes`，提供 1 至 64 个相对于场景历元的 TAI 分钟值。换算到纳秒后必须严格递增。默认 ICRF，也支持 GCRF、J2000。任一点失败时拒绝整批。
+- `samples` 保留每行的 `epochTai`、`positionKm`、`velocityKmS` 和 `stateContext`。检查 `gmSource` 的文件摘要、位模式、单位和 `geocentricTtScaled` 声明。它只说明反算采用的引力参数。原传播器和插值来源见各行状态。不能把结果写回为 TLE 平均根数。
+- 距离单位 km，速度 km/s，角度 rad，周期 s。赤道轨道的升交点赤经、赤道或近圆轨道的近拱点幅角、近圆轨道的真近点角和平近点角留空。原始状态仍可用。近拱点半径以地心为原点。开轨道没有周期。双曲线使用无量纲 `hyperbolicMeanAnomaly`，抛物线使用 `barkerParameter`。见[适用范围](formal-methods.md#p2eo)。
 
 ## 已验证范围 · 0.1.116
 
