@@ -2855,15 +2855,31 @@
     "effect": "read_only",
     "appliesTo": [],
     "requiredParams": [
-      "expectedSourceSha256",
-      "encodedTicks"
+      "expectedSourceSha256"
     ],
     "paramSchema": {
       "additionalProperties": false,
+      "dependentRequired": {
+        "maxEtOffsetSeconds": [
+          "requestEtTdbSeconds"
+        ]
+      },
       "description": "Query a host-selected CK. The default is zero tolerance in the native axes.",
+      "oneOf": [
+        {
+          "required": [
+            "encodedTicks"
+          ]
+        },
+        {
+          "required": [
+            "requestEtTdbSeconds"
+          ]
+        }
+      ],
       "properties": {
         "encodedTicks": {
-          "description": "Continuous encoded spacecraft clock ticks for this source.",
+          "description": "Continuous encoded spacecraft clock ticks. Excludes requestEtTdbSeconds.",
           "format": "double",
           "minimum": 0.0,
           "type": "number"
@@ -2874,10 +2890,21 @@
           "minLength": 64,
           "type": "string"
         },
+        "maxEtOffsetSeconds": {
+          "description": "ET-only inclusive absolute limit for both the clock round trip and the hit. Defaults to zero seconds.",
+          "format": "double",
+          "minimum": 0.0,
+          "type": "number"
+        },
         "outputFrame": {
           "description": "Native frame by default. Conversions require a single inertial source and built-in axes 1 through 21.",
           "format": "int32",
           "type": "integer"
+        },
+        "requestEtTdbSeconds": {
+          "description": "TDB seconds past J2000 for this clock. Excludes encodedTicks.",
+          "format": "double",
+          "type": "number"
         },
         "requireRates": {
           "description": "Only search segments that supply angular velocity. Default false.",
@@ -2891,8 +2918,7 @@
         }
       },
       "required": [
-        "expectedSourceSha256",
-        "encodedTicks"
+        "expectedSourceSha256"
       ],
       "type": "object"
     }

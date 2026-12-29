@@ -1547,13 +1547,26 @@ pub struct KernelTrajectory {
 /// Query a host-selected CK. The default is zero tolerance in the native axes.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[schemars(extend(
+    "oneOf" = [{"required":["encodedTicks"]},{"required":["requestEtTdbSeconds"]}],
+    "dependentRequired" = {"maxEtOffsetSeconds":["requestEtTdbSeconds"]}
+))]
 pub struct KernelPointing {
     /// Identity from kernel.list pointingSource.sha256, distinct from the orbit kernel set.
     #[schemars(with = "String", length(min = 64, max = 64))]
     expected_source_sha256: IgnoredAny,
-    /// Continuous encoded spacecraft clock ticks for this source.
+    /// Continuous encoded spacecraft clock ticks. Excludes requestEtTdbSeconds.
+    #[serde(default)]
     #[schemars(with = "f64", range(min = 0.0))]
-    encoded_ticks: IgnoredAny,
+    encoded_ticks: Option<IgnoredAny>,
+    /// TDB seconds past J2000 for this clock. Excludes encodedTicks.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    request_et_tdb_seconds: Option<IgnoredAny>,
+    /// ET-only inclusive absolute limit for both the clock round trip and the hit. Defaults to zero seconds.
+    #[serde(default)]
+    #[schemars(with = "f64", range(min = 0.0))]
+    max_et_offset_seconds: Option<IgnoredAny>,
     /// Nonnegative tolerance in continuous encoded ticks. Defaults to zero.
     #[serde(default)]
     #[schemars(with = "f64", range(min = 0.0))]

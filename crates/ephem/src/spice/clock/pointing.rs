@@ -20,6 +20,24 @@ pub struct CkSnapshot<'a> {
     pub(super) times: Vec<CkDescriptorTime>,
 }
 
+/// ET request and clock conversion are retained even on a CK miss.
+/// The signed offsets are for reporting. Acceptance uses exact integer
+/// comparisons of the finite binary64 epochs, before any subtraction rounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CkEpochQuery {
+    /// TDB seconds past J2000 supplied by the caller.
+    pub request_et_tdb_s: f64,
+    pub max_et_offset_s: f64,
+    /// Continuous inverse SCLK result before CK selection.
+    pub encoded_ticks: f64,
+    pub clock_et_tdb_s: f64,
+    /// Clock round trip minus original request, in seconds.
+    pub clock_round_trip_s: f64,
+    /// Matched ET minus original request in seconds. None on a miss.
+    pub et_offset_s: Option<f64>,
+    pub pointing: Option<CkPointing>,
+}
+
 /// A single pointing in the requested output axes. The host binding always
 /// identifies the native frame, even after a constant inertial transformation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +216,55 @@ impl CkSnapshot<'_> {
     pub fn pointing(&self, ticks: f64, require_rates: bool) -> Result<Option<CkPointing>, SpiceError> {
         let result = self.pointing_in(ticks, 0., require_rates, self.binding.frame);
         trace_pointing!("ephem::CkSnapshot::pointing", self, ticks, 0, self.binding.frame, require_rates, result);
+        result
+    }
+
+    /// Query by TDB seconds past J2000 via the bound type-1 clock. The
+    /// tick tolerance controls CK search only. Both the clock round trip
+    /// and the selected epoch must independently meet the inclusive ET
+    /// limit. A failed check is an error, never a miss or a fallback search.
+    pub fn pointing_at_et(
+        &self,
+        request_et_tdb_s: f64,
+        tolerance_ticks: f64,
+        max_et_offset_s: f64,
+        require_rates: bool,
+        output_frame: i32,
+    ) -> Result<CkEpochQuery, SpiceError> {
+        use stkcraft_mathlib::exact::within_distance;
+
+        let result = (|| {
+            if !request_et_tdb_s.is_finite() || !max_et_offset_s.is_finite() || max_et_offset_s < 0. {
+                return Err(SpiceError::Unsupported("expected finite ET and a nonnegative finite ET limit"));
+            }
+            // Compare both epochs to the original ET before rounding a difference.
+            let checked_offset = |epoch: f64, reason: &'static str| {
+                if !within_distance(epoch, request_et_tdb_s, max_et_offset_s).ok_or(SpiceError::OutOfRange)? {
+                    return Err(SpiceError::Unsupported(reason));
+                }
+                Ok(epoch - request_et_tdb_s)
+            };
+            let encoded_ticks = self.clock.et_to_tick(request_et_tdb_s)?;
+            // The inverse can cross a coefficient boundary. Never assume
+            // the forward result equals the original epoch (ck_et_gap).
+            let clock_et_tdb_s = self.clock.tick_to_et(encoded_ticks)?;
+            let clock_round_trip_s = checked_offset(clock_et_tdb_s, "SCLK round trip exceeds maxEtOffsetSeconds")?;
+            let pointing = self.pointing_in(encoded_ticks, tolerance_ticks, require_rates, output_frame)?;
+            let et_offset_s = pointing.map(|p| checked_offset(p.et_tdb_s, "CK epoch exceeds maxEtOffsetSeconds")).transpose()?;
+            Ok(CkEpochQuery { request_et_tdb_s, max_et_offset_s, encoded_ticks, clock_et_tdb_s, clock_round_trip_s, et_offset_s, pointing })
+        })();
+        function_result("ephem::CkSnapshot::pointing_at_et", || {
+            json!({
+                "input":{"request_et_tdb_j2000_s":request_et_tdb_s,"tolerance_ticks":tolerance_ticks,"max_et_offset_s":max_et_offset_s,
+                    "require_rates":require_rates,"frame":self.binding.frame,"output_frame":output_frame,
+                    "spacecraft":self.binding.spacecraft_id,"instrument":self.binding.instrument,"ck_sha256":self.binding.ck_sha256,
+                    "sclk_sha256":self.clock.source.sclk_sha256,"lsk_sha256":self.clock.source.lsk_sha256},
+                "output":result.as_ref().ok().map(|q|json!({"encoded_ticks":q.encoded_ticks,"clock_et_tdb_j2000_s":q.clock_et_tdb_s,
+                    "clock_round_trip_s":q.clock_round_trip_s,"found":q.pointing.is_some(),"et_offset_s":q.et_offset_s,
+                    "matched_et_tdb_j2000_s":q.pointing.map(|p|p.et_tdb_s)})),
+                "error":result.is_err()
+            })
+        });
         result
     }
 
