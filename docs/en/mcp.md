@@ -76,6 +76,8 @@ Inspect `knowledge.status.modules.geometry.elliptic`. For a TLE, `orbit.semiMajo
 
 Inspect `modules.geometry.textPck` in `knowledge.status`. Its `proof` covers priority only. Follow `valueProof` to `modules.formal.pckConstants` and check `sourceSha256` against the offline assembly record. The seven statements have [explicit assumptions](formal-methods.md). File authority, decimal conversion and trajectory accuracy remain outside their scope.
 
+Follow `gridProof` to `modules.formal.binary64`. Match the assembly source digest and the imported bundle digest before relying on the eight declarations. The domain runs from positive zero through the largest finite word. A successful check binds one rational to one word. Overflow, decimal extraction and Rust correspondence remain outside this scope.
+
 Use `kernel.list` with `{"summary":true}`. Send its `loadedKernelSetSha256` as `expectedKernelSetSha256` to `kernel.constants` with an integer NAIF `body`. Never send a file path. The [local host](cli.md) selects the inputs before starting. This tool is outside the project query allowlist.
 
 Read `gm` and `radii` separately. Each non-null result carries its own `source.sha256`, value and unit. A missing variable returns null. A malformed winner stops the entire request. On `stale_analysis`, review the ordered set again. See [selection and limits](module-assembly.md).

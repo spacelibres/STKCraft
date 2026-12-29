@@ -2261,3 +2261,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Review the merged source, raw digest, seven statements and axiom dependencies. Only the verifier consumes the proof source.
 2. Reject missing or mismatched pins, changed source, altered axioms and reordered declarations. Check MCP, Skill, offline assembly and the bilingual plan.
 3. Keep production parsing and numerical policy unchanged. Verify the published package, rejection of older inputs and project replay before moving the geometry dependency.
+
+### P2el · F2 / G2 / H4 · Exact rounding on the finite grid
+
+1. Verify the MathLib4 0.1.12 source pin, compiled decoder dependency, eight declarations and ten synthetic controls. Reject changed bytes, reports and assembly pins.
+2. Use an independent Rust consumer to extract 62 positive GM and 231 axis components from the reviewed gm_de440.tpc and pck00011.tpc files. Check the rational and bit pattern of each result using Lean. Exclude the nonpositive BODY905_GM.
+3. Keep the assembly and MCP pins aligned. A certificate establishes a supplied pair only. The 19 differing generic reader candidates require the checked interface before migration.

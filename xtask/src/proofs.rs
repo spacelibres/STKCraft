@@ -546,25 +546,31 @@ fn verify(
             }
             let file = build.join("Audit.lean");
             fs::write(&file, audit_src)?;
-            // Never run extra proof files from a supplied formula root.
-            // Each immutable geometry source is checked before and after Lean.
-            use std::io::{Read, Write};
-            for input in geometry_proofs::INPUTS {
-                let source = build.join(input.file);
-                input.check(input.bytes)?;
-                fs::File::create_new(&source)?.write_all(input.bytes)?;
-                let out =
-                    Command::new(&lean).current_dir(&formal).env("LEAN_PATH", &path).args(["-j2", "-DwarningAsError=true"]).arg(&source).output()?;
-                let mut staged = Vec::new();
-                fs::File::open(&source)?.take(input.bytes.len() as u64 + 1).read_to_end(&mut staged)?;
-                input.check(&staged)?;
-                ensure!(out.status.success() && out.stderr.is_empty(), "Lean failed for {}", input.file);
-                input.audit(std::str::from_utf8(&out.stdout)?)?;
-            }
             for module in ["Basic", "Scientific", "Kepler", "KeplerInterval", "Audit"] {
                 let mut cmd = Command::new(&lean);
                 cmd.current_dir(&formal).env("LEAN_PATH", &path).args(["-j2", "-DwarningAsError=true"]);
+                // Binary64 imports the reviewed packed-word decoder. Resolve it only
+                // after Scientific has compiled inside this fresh, pinned build.
                 if module == "Audit" {
+                    // Never run extra proof files from a supplied formula root.
+                    // Each immutable geometry source is checked before and after Lean.
+                    use std::io::{Read, Write};
+                    for input in geometry_proofs::INPUTS {
+                        let source = build.join(input.file);
+                        input.check(input.bytes)?;
+                        fs::File::create_new(&source)?.write_all(input.bytes)?;
+                        let out = Command::new(&lean)
+                            .current_dir(&formal)
+                            .env("LEAN_PATH", &path)
+                            .args(["-j2", "-DwarningAsError=true"])
+                            .arg(&source)
+                            .output()?;
+                        let mut staged = Vec::new();
+                        fs::File::open(&source)?.take(input.bytes.len() as u64 + 1).read_to_end(&mut staged)?;
+                        input.check(&staged)?;
+                        ensure!(out.status.success() && out.stderr.is_empty(), "Lean failed for {}", input.file);
+                        input.audit(std::str::from_utf8(&out.stdout)?)?;
+                    }
                     cmd.arg(&file);
                 } else {
                     cmd.args(["-R", ".", "-o"]).arg(build.join(format!("Stkcraft/{module}.olean"))).arg(format!("Stkcraft/{module}.lean"));

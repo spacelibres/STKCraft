@@ -11,7 +11,7 @@ pub(super) struct Input {
     pub(super) theorems: &'static [&'static str],
 }
 
-pub(super) const INPUTS: [Input; 5] = [
+pub(super) const INPUTS: [Input; 6] = [
     Input {
         file: "CkLayout.lean",
         bytes: stkcraft_mathlib4::CK_LAYOUT_LEAN,
@@ -46,6 +46,13 @@ pub(super) const INPUTS: [Input; 5] = [
         digest: formal::PCK_CONSTANTS_SHA256,
         declared: stkcraft_mathlib4::PCK_CONSTANTS_SHA256,
         theorems: &formal::PCK_CONSTANTS_THEOREMS,
+    },
+    Input {
+        file: "Binary64.lean",
+        bytes: stkcraft_mathlib4::BINARY64_LEAN,
+        digest: formal::BINARY64_SHA256,
+        declared: stkcraft_mathlib4::BINARY64_SHA256,
+        theorems: &formal::BINARY64_THEOREMS,
     },
 ];
 
@@ -92,6 +99,17 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary64_proof_imports_reviewed_science_and_audits_all_declarations() {
+        let input = INPUTS.iter().find(|p| p.file == "Binary64.lean").expect("missing binary64 audit");
+        assert_eq!(input.theorems.len(), 8);
+        assert_eq!(input.digest, "5f5a44504c8f793f9eebdd87dc8239468179b939b78e9504532288e783949882");
+        let source = std::str::from_utf8(input.bytes).unwrap();
+        assert!(source.starts_with("import Stkcraft.Scientific\n"));
+        assert!(source.lines().filter_map(|line| line.strip_prefix("#print axioms ")).eq(input.theorems.iter().copied()));
+        assert!(input.theorems.contains(&"Stkcraft.GeoCalc.binary64_certificate"));
+    }
 
     #[test]
     fn pck_reports_require_seven_scoped_declarations() {
