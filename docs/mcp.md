@@ -6,6 +6,18 @@
 
 选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 12 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。请求不可用工具时，包括提交任务，均返回 `-32602`。通用本地会话仍用 `serve`。其中的 `kernel.constants`、`kernel.orientation` 和 `object.subpoint` 对工程会话关闭。
 
+## object.relative
+
+本地受信任的工程使用 `stkcraft-cli mcp --read-only --project <file>`。内置示例可以这样查询。
+
+```json
+{"from":"GPS BIIR-5","to":"ISS (ZARYA)","frame":"icrf","timesMinutes":[0,1.5,3]}
+```
+
+以目标 to 减去观测端 from。两端都需属于地球，可选 icrf（默认）、gcrf 或 j2000。minutes 默认为当前游标，也可改用 1 至 64 个严格递增的 timesMinutes，单位为相对场景历元的 TAI 分钟。任一时刻状态不可用或两端重合时拒绝整批请求。stateContext 记录两个来源和共同历元。传感器继承父对象的位置。
+
+对照 [STK 相对运动](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm)的几何量。相对位置用 km，速度及距离变化率用 km/s，远离为正。赤经从 +X 朝 +Y 量取，赤纬相对 XY 平面，单位 rad。角速度用 rad/s。速度投影可能和传播轨迹差分不一致。极轴处赤经和两项角速度均为空。不修正光时、折射、光行差，不判定可见性。受限账户工程不开放此工具。
+
 ## object.elements
 
 对照 [STK 的经典根数数据提供器](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Classical_Elements.htm)。原生宿主先通过 `kernel.bind_gm` 绑定已知来源、摘要和尺度的 `BODY399_GM`，再保存工程。仅在受信任的本地工程上用 `stkcraft-cli mcp --read-only --project <file>`。选定修订的受限工程会话未开放此命令。工具不会接收路径或手填 GM。

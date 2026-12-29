@@ -1665,6 +1665,61 @@
     }
   },
   {
+    "id": "object.relative",
+    "label": "Geometric Relative State",
+    "namespace": "object",
+    "readOnly": true,
+    "effect": "read_only",
+    "appliesTo": [
+      "Satellite",
+      "Facility",
+      "Target",
+      "Sensor"
+    ],
+    "requiredParams": [
+      "from",
+      "to"
+    ],
+    "paramSchema": {
+      "additionalProperties": false,
+      "description": "Simultaneous geometric target minus observer. No access or signal corrections.",
+      "properties": {
+        "frame": {
+          "description": "Inertial axes icrf (default), gcrf or j2000.",
+          "type": "string"
+        },
+        "from": {
+          "description": "Observer name, Earth-owned.",
+          "type": "string"
+        },
+        "minutes": {
+          "description": "Signed TAI minute offset from the scenario epoch. Defaults to the cursor.",
+          "format": "double",
+          "type": "number"
+        },
+        "timesMinutes": {
+          "description": "Strictly increasing TAI minute offsets from the scenario epoch. Excludes minutes.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
+        "to": {
+          "description": "Target name, Earth-owned and distinct from the observer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "id": "object.elements",
     "label": "Classical Osculating Elements",
     "namespace": "object",

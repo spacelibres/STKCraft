@@ -6,6 +6,18 @@
 
 Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 12 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.search`, `knowledge.skill`, `knowledge.system` form the upper bound. Check `tools/list` in that session. Requests for unavailable tools, including task submissions, return `-32602`. General local sessions still use `serve`. Local access to `kernel.constants`, `kernel.orientation` and `object.subpoint` does not grant these tools to project sessions.
 
+## object.relative
+
+Use a trusted local project with `stkcraft-cli mcp --read-only --project <file>`. In the built-in sample, request
+
+```json
+{"from":"GPS BIIR-5","to":"ISS (ZARYA)","frame":"icrf","timesMinutes":[0,1.5,3]}
+```
+
+The vector is target minus observer, both Earth-owned, in icrf (default), gcrf or j2000. Set minutes, omit it for the cursor, or use 1 to 64 strictly increasing timesMinutes in TAI minutes from the scenario epoch. The request fails as a whole on a missing state or zero separation. Both identities and epochs are in stateContext. A sensor inherits the position of its parent.
+
+Compare the geometric subset of [STK Relative Motion](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Relative_Motion.htm). Relative position is in km and velocity in km/s. Projected range rate in km/s is positive for recession. Right ascension from +X toward +Y and declination from the XY plane are radians. Their rates are rad/s from the supplied velocity. They may differ from finite differences of a propagated track. At either pole, right ascension and both angle rates are null. No light time, refraction, aberration or visibility decision. Unavailable in selected account projects.
+
 ## object.elements
 
 See the [STK Classical Elements data provider](https://help.agi.com/stk/Subsystems/dataProviders/Content/html/dataProviders/Classical_Elements.htm). Bind `BODY399_GM` with a known source, digest and scale using `kernel.bind_gm` in the native host before saving. Use `stkcraft-cli mcp --read-only --project <file>` with a trusted local project. Restricted project sessions exclude this command. The tool accepts neither a path nor a GM override.

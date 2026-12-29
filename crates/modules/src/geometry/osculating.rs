@@ -8,7 +8,7 @@ use stkcraft_trace::{function_result, json};
 /// GeoCalc 0.2.23 uses this eccentricity threshold in true-anomaly
 /// recovery. It is a reporting policy, not an uncertainty estimate.
 pub const CIRCULAR_LIMIT: f64 = 1e-10;
-pub const MAX_SAMPLES: usize = 64;
+pub use super::MAX_INERTIAL_SAMPLES as MAX_SAMPLES;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]

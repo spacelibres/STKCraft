@@ -120,6 +120,72 @@ fn osculating_inputs_require_a_satellite_inertial_axes_and_distinct_tai_epochs()
 }
 
 /// Sample scenario plus an Earth element satellite with a bound, verifiable Earth GM.
+#[test]
+fn relative_states_match_each_inertial_endpoint_and_reject_incompatible_inputs() {
+    let mut engine = Engine::new();
+    engine.execute("scenario.sample", &Value::Null).unwrap();
+    let sink = std::sync::Arc::new(TraceCapture::default());
+    let guard = stkcraft_trace::install(sink.clone());
+    let cursor = engine.minutes;
+    let (a, b) = ("GPS BIIR-5", "ISS (ZARYA)");
+    for frame in ["icrf", "gcrf", "j2000"] {
+        let pair = |a, b| json!({"from":a,"to":b,"frame":frame,"timesMinutes":[0.,1.5]});
+        let out = engine.execute("object.relative", &pair(a, b)).unwrap();
+        let inv = engine.execute("object.relative", &pair(b, a)).unwrap();
+        assert_ne!(out["fromId"], out["toId"]);
+        assert_eq!(out["proof"]["certified"], false);
+        assert_eq!(out["frame"], frame);
+        assert_eq!(out["samples"].as_array().unwrap().len(), 2);
+        for (j, t) in [0., 1.5].into_iter().enumerate() {
+            let s = &out["samples"][j];
+            let r = &inv["samples"][j];
+            let query = |name| json!({"name":name,"frame":frame,"minutes":t});
+            let p = engine.execute("object.state", &query(a)).unwrap();
+            let q = engine.execute("object.state", &query(b)).unwrap();
+            assert_eq!(s["epochTai"], p["epochTai"]);
+            assert_eq!(s["epochTai"], q["epochTai"]);
+            assert_eq!(s["stateContext"]["sources"][0], p["stateContext"]["sources"][0]);
+            assert_eq!(s["stateContext"]["sources"][1], q["stateContext"]["sources"][0]);
+            for (i, k) in ["x", "y", "z"].iter().enumerate() {
+                for (field, axis) in [("positionKm", k.to_string()), ("velocityKmS", format!("v{k}"))] {
+                    let val = q[&axis].as_f64().unwrap() - p[&axis].as_f64().unwrap();
+                    assert_eq!(s[field][i].as_f64(), Some(val));
+                    assert_eq!(r[field][i].as_f64(), Some(-val));
+                }
+            }
+            for k in ["rangeKm", "rangeRateKmS", "relativeSpeedKmS"] {
+                assert!(s[k].is_number());
+                assert_eq!(s[k], r[k]);
+            }
+            let one = engine.execute("object.relative", &json!({"from":a,"to":b,"frame":frame,"minutes":t})).unwrap();
+            assert_eq!(&one["samples"][0], s);
+        }
+    }
+    for bad in [
+        json!({"from":a,"to":a}),
+        json!({"from":"unknown","to":a}),
+        json!({"from":a,"to":b,"frame":"itrf"}),
+        json!({"from":a,"to":b,"frame":"teme"}),
+        json!({"from":a,"to":b,"timesMinutes":[0.,1e-14]}),
+        json!({"from":a,"to":b,"timesMinutes":[1.,0.]}),
+        json!({"from":a,"to":b,"timesMinutes":[]}),
+        json!({"from":a,"to":b,"timesMinutes":[0,1e300]}),
+        json!({"from":a,"to":b,"timesMinutes":[0],"minutes":0}),
+        json!({"from":a,"to":b,"timesMinutes":(0..65).collect::<Vec<_>>()}),
+        json!({"from":a,"to":b,"correction":"LT"}),
+    ] {
+        assert!(engine.execute("object.relative", &bad).is_err(), "{bad}");
+    }
+    assert_eq!(engine.minutes, cursor);
+    drop(guard);
+    let traces = sink.0.lock().unwrap();
+    for f in ["engine::cmd_object_relative", "engine::inertial_grid"] {
+        for failed in [false, true] {
+            assert!(traces.iter().any(|x| x["function"] == f && x["error"].is_string() == failed), "{f} {failed}");
+        }
+    }
+}
+
 fn engine_with_elements(tag: &str) -> (Engine, std::path::PathBuf) {
     let mut engine = Engine::new();
     engine.execute("scenario.sample", &Value::Null).unwrap();

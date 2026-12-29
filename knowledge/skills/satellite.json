@@ -188,6 +188,16 @@
       ]
     },
     {
+      "id": "object.relative",
+      "label": "Geometric Relative State",
+      "readOnly": true,
+      "effect": "read_only",
+      "requiredParams": [
+        "from",
+        "to"
+      ]
+    },
+    {
       "id": "object.elements",
       "label": "Classical Osculating Elements",
       "readOnly": true,
@@ -344,5 +354,5 @@
       "path": "docs/mathlib.md"
     }
   ],
-  "contentHash": "e53b84b59b73"
+  "contentHash": "08fde5b8cca6"
 }

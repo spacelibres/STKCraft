@@ -7,6 +7,8 @@ description: Analyze STKCraft mission projects through its local MCP server or R
 
 ## Connect and verify inputs
 
+- Check `modules.geometry.relative` and `modules.formal.relative` before calling local read-only `object.relative`. Set from to the observer and to to the target. Use icrf, gcrf or j2000, and minutes or 1 to 64 increasing timesMinutes. Check both source identities, common epoch and axes. Range rate in km/s is positive for recession. Do not replace null polar angles or rates with zeros. A geometric vector does not establish access, apparent direction or accuracy. This tool is unavailable in selected account projects.
+
 - For classical osculating elements, use the local read-only `object.elements` tool after checking `modules.geometry.osculating` and `modules.formal.osculating`. The host must bind a verified geocentricTtScaled Earth GM. Use an Earth satellite name, inertial axes icrf, gcrf or j2000, and either minutes or 1 to 64 increasing timesMinutes. Compare each sample's epochTai, stateContext, positionKm and velocityKmS with the same mission state. Keep GM identity separate from the propagation model. Do not infer missing angles, fit mean TLEs, assume a period on open conics or claim a numerical proof. Unavailable in project sessions.
 
 - For a selected project revision, use `stkcraft_mcp::serve_project` on the host. Check `tools/list` before calling. The catalog describes local capabilities too. Project sessions exclude `kernel.constants`, `kernel.orientation` and `object.subpoint` for both inline calls and tasks.

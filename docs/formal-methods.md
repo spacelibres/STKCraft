@@ -4,6 +4,10 @@
 
 STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-mathlib`）与**形式化规范/证明**（Lean 4 + [mathlib4](https://github.com/leanprover-community/mathlib4)，`stkcraft-formal`）。mathlib4 是形式化数学库，不是数值库，也没有可被 Rust 直接调用的运行时——把它当“数学依赖”嵌入产品会带来 GB 级工具链、分钟级构建和不可控的运行时，因此只作为**开发期证明层**。
 
+## P2ep
+
+[Relative.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/e80045bb2a6e006dc37e64057717f832daa65de6/formal/GeoCalc/Relative.lean) 对同一惯性基底下的可微状态求距离平方的导数，要求距离非零。七条命题含正负轴符号、反向观测、局部角速度投影及速率平方分解。核对 `providerPins.formal.relativeSha256` 和 `modules.formal.relative.sourceSha256`。未证明传播器速度等于采样位置的导数，也未证明浮点实现。
+
 ## P2eo
 
 [七条轨道命题](https://github.com/spacelibres/STKCraft-MathLib4/blob/1aa3273eb5b232185c843e122853f4c4653af480/formal/GeoCalc/Osculating.lean) 在实数域核对角动量平方、偏心率向量平方、能量关系、三种圆锥曲线分类和非抛物线近拱点公式。要求同一中心、时刻和惯性轴，正距离、正 GM 及非零角动量。来源为 [NAIF OSCLTX](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/oscltx_c.html) 和 Vallado 第四版第 2 章。通过 `modules.formal.osculating` 及 `cargo xtask lean` 核对摘要、声明顺序与公理。浮点实现、角度恢复和源数据精度尚未证明。

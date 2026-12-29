@@ -978,6 +978,30 @@ pub struct ObjectAtTime {
     minutes: Option<IgnoredAny>,
 }
 
+/// Simultaneous geometric target minus observer. No access or signal corrections.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RelativeState {
+    /// Observer name, Earth-owned.
+    #[schemars(with = "String")]
+    from: Option<IgnoredAny>,
+    /// Target name, Earth-owned and distinct from the observer.
+    #[schemars(with = "String")]
+    to: Option<IgnoredAny>,
+    /// Inertial axes icrf (default), gcrf or j2000.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    frame: Option<IgnoredAny>,
+    /// Signed TAI minute offset from the scenario epoch. Defaults to the cursor.
+    #[serde(default)]
+    #[schemars(with = "f64")]
+    minutes: Option<IgnoredAny>,
+    /// Strictly increasing TAI minute offsets from the scenario epoch. Excludes minutes.
+    #[serde(default)]
+    #[schemars(with = "Vec<f64>", length(min = 1, max = 64))]
+    times_minutes: Option<IgnoredAny>,
+}
+
 /// Satellite osculating elements from the mission state and verified Earth GM.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
