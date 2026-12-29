@@ -42,6 +42,11 @@ fn offline_provider_review_is_all_or_nothing() -> Result<()> {
     let mut stale = pins.clone();
     stale["formal"]["ckHistorySha256"] = formal::CK_WINDOW_SHA256.into();
     assert!(verify(&dir, &stale).is_err());
+    let mut stale = pins.clone();
+    stale["formal"]["pckConstantsSha256"] = formal::CK_HISTORY_SHA256.into();
+    assert!(verify(&dir, &stale).is_err());
+    stale["formal"].as_object_mut().context("formal pins")?.remove("pckConstantsSha256");
+    assert!(verify(&dir, &stale).is_err());
     let mut swapped = pins.clone();
     swapped["formal"]["quaternionSha256"] = formal::CK_LAYOUT_SHA256.into();
     assert!(verify(&dir, &swapped).is_err());

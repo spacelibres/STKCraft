@@ -74,6 +74,8 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 ### 文本 PCK 天体常数
 
+用 `knowledge.status` 读取 `modules.geometry.textPck`。其中 `proof` 只涉及来源顺序。按 `valueProof` 查找 `modules.formal.pckConstants`，将 `sourceSha256` 与离线装配记录核对。七条数学结论有[明确前提](formal-methods.md)，不能作为文件认证、十进制转换证明或轨道精度保证。
+
 用 `{"summary":true}` 调用 `kernel.list`。将返回的 `loadedKernelSetSha256` 作为 `expectedKernelSetSha256`，与 NAIF 整数编号 `body` 一起交给 `kernel.constants`。文件由[本地宿主](cli.md)预先选择。调用方不能传路径。此工具未进入工程查询白名单。
 
 分别核对 `gm` 和 `radii`。两项各带自己的 `source.sha256`、值和单位。变量缺失时对应项为 null。最高优先级定义无效会终止整个请求。遇到 `stale_analysis` 应重新核对文件清单及顺序。见[选取规则与边界](module-assembly.md)。

@@ -41,9 +41,9 @@ pub mod geometry {
 
 /// The verifier checks these host pins before using upstream evidence.
 pub mod formal {
-    pub const VERSION: &str = "0.1.10";
+    pub const VERSION: &str = "0.1.11";
     pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
-    pub const REVISION: &str = "431791aaff4b02b54c952f4a94af7b75faf0172a";
+    pub const REVISION: &str = "b67fa7d71c3d9affbc12aee6155659f6317b1977";
     pub const BUNDLE_SHA256: &str = "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f";
     // Independent of the scoped formula bundle. The host exposes only the
     // reviewed identity and names. Lean input bytes stay in the verifier.
@@ -51,6 +51,16 @@ pub mod formal {
     pub const QUATERNION_SHA256: &str = "b9a06fb6656fea23c857d748386ccd841580ac5118e6d78a57fa2cc2bc6ce97a";
     pub const CK_WINDOW_SHA256: &str = "58757df42a375b6452028ddca8cfae5d6abd27f7916d412b0cecaaa65f1b5b34";
     pub const CK_HISTORY_SHA256: &str = "42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9";
+    pub const PCK_CONSTANTS_SHA256: &str = "fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a";
+    pub const PCK_CONSTANTS_THEOREMS: [&str; 7] = [
+        "Stkcraft.GeoCalc.pck_gm",
+        "Stkcraft.GeoCalc.pck_radii",
+        "Stkcraft.GeoCalc.pck_wrong_arity",
+        "Stkcraft.GeoCalc.pck_not_positive",
+        "Stkcraft.GeoCalc.pck_distance",
+        "Stkcraft.GeoCalc.pck_nearest",
+        "Stkcraft.GeoCalc.pck_even_neighbor",
+    ];
     pub const CK_HISTORY_THEOREMS: [&str; 8] = [
         "Stkcraft.GeoCalc.ck_scan_miss",
         "Stkcraft.GeoCalc.ck_scan_priority",
@@ -119,7 +129,7 @@ pub mod releases {
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
         ("geometry", "STKCraft-Geocalc", "8b8369e97649c400076e3bac28d550077ebd332029f277b73cfd23e07b6733e8"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
-        ("formal", "STKCraft-MathLib4", "079b86d763074c8f37f7be31479d4d4f4a8257c77dfee785bba29ff793cf94b1"),
+        ("formal", "STKCraft-MathLib4", "0c77e81ec19380cb8a6321f09f36cdf5bafa475ccc43dcbbf6370bc628154842"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
@@ -137,7 +147,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2ej",
+        "planRevision":"P2ek",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -259,6 +269,7 @@ pub fn catalog() -> Value {
                 "pin":"kernel.list.loadedKernelSetSha256","priority":"lastDefinitionPerVariable",
                 "invalidOverride":"error","missing":"null","incrementalPool":false,
                 "mcpFileSelection":false,"projectQuery":false,"dynamicalConvention":"unspecified",
+                "valueProof":"modules.formal.pckConstants",
                 "proof":{"sourceSha256":formal::CK_HISTORY_SHA256,
                     "theorems":&formal::CK_HISTORY_THEOREMS[..2],"scope":"orderedSearchOnly",
                     "rustCorrespondence":"unverified"},"certified":false},
@@ -315,6 +326,10 @@ pub fn catalog() -> Value {
                 "proof":"Stkcraft.module_drag","certified":false}},
         "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
             "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
+            "pckConstants":{"sourceSha256":formal::PCK_CONSTANTS_SHA256,"theorems":formal::PCK_CONSTANTS_THEOREMS,
+                "source":"formal/GeoCalc/PckConstants.lean","scope":"arityPositivityDistanceNearestAndParity",
+                "requiresFiniteDecoding":true,"requiresStrictlyIncreasingGrid":true,
+                "decimalConversionProved":false,"rustCorrespondence":"unverified","certified":false},
             "ckHistory":{"sourceSha256":formal::CK_HISTORY_SHA256,"theorems":formal::CK_HISTORY_THEOREMS,
                 "scope":"orderedSearchResetAndFixedDerivative","nativeHistoryIndependent":false,
                 "rustCorrespondence":"unverified","certified":false},

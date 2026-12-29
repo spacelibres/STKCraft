@@ -2255,3 +2255,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 
 1. Reproduce generic local tools entering the selected project catalog. Intersect the existing project list and explicit knowledge tools with read-only commands.
 2. Check the exact tool set, inline calls, tasks and protocol renegotiation. Preserve local behavior and verify project revision and web resource pairing.
+
+### P2ek · G2 / F2 / H4 · Conditions for planetary constants
+
+1. Review the merged source, raw digest, seven statements and axiom dependencies. Only the verifier consumes the proof source.
+2. Reject missing or mismatched pins, changed source, altered axioms and reordered declarations. Check MCP, Skill, offline assembly and the bilingual plan.
+3. Keep production parsing and numerical policy unchanged. Verify the published package, rejection of older inputs and project replay before moving the geometry dependency.

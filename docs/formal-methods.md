@@ -9,7 +9,7 @@ STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-m
 所有科学算法都必须有数学依据和明确的证明义务。**注册表收录 48 条限定范围的命题和 6 条开普勒单次输出证明，完成 Rust 可执行实现对应证明的算法为 0 个。** 全项目算法总数尚未确定。编译成功、文献引用或单次样例吻合都不足以扩大结论。
 
 1. 先登记公式 ID 和真实的 Rust 入口，说明公开模型、单位、参考系、时间尺度、系数归一化、假设、错误条件和调用位置。宣称具体命令使用某算法前，还要核实命令实际走过的调用路径。
-2. 在 [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/Stkcraft/Scientific.lean) 写出精确命题、公式 ID、适用范围和剩余义务。公共定义放在 `Basic.lean`。实数域证明只在命题假设下有效，每条登记定理只能对应一个公式。
+2. 在 [STKCraft-MathLib4 Scientific.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/Stkcraft/Scientific.lean) 写出精确命题、公式 ID、适用范围和剩余义务。公共定义放在 `Basic.lean`。实数域证明只在命题假设下有效，每条登记定理只能对应一个公式。
 3. 证明数学模型与可执行路径的关系，包含浮点舍入、异常输入、收敛、条件数和容差。输入来源、观测不确定度、独立计算和可复现参考比较分别记录。不得从测试分类推断误差界。
 4. `FormulaSpec.lean` 指向局部定理，`proofStatus` 表示完整算法的状态。当前缺少可执行实现证明格式与校验器，注册表拒绝 `proved`。已有探索性计算仍可用。调用方明确要求只用已证明算法时，遇到未完成的路径必须拒绝。
 
@@ -19,15 +19,20 @@ STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-m
 
 P2ei 对 GM 和 RADII 两次查询复用下文的 `ck_scan_miss` 与 `ck_scan_priority`。列表按优先级从高到低排列。只有缺少变量名才算未命中。带来源的值和终止查询的校验错误都算已决结果。两份文件中的两种字段各设五种状态。Rust 测试 `text_pck_checks_all_two_source_definition_combinations` 用由低到高的覆盖规则独立核对全部 625 种组合。两条命题不证明文本解析、算术、单位、浮点实现或物理精度。
 
+[PckConstants.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/GeoCalc/PckConstants.lean) 的 SHA-256 为 `fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a`。P2ek 单独固定以下结论。它们不改变 48 个公式的完整证明状态。
+
+- `pck_gm` 和 `pck_radii` 要求解码后的一个 GM 或三个半轴均为正。`pck_wrong_arity` 与 `pck_not_positive` 分别排除项数不符与含非正值的列表。有限值检查由读取器负责。
+- `pck_distance` 用共同正分母缩放绝对误差。`pck_nearest` 在严格递增的网格上从左右邻点的距离比较推出内部点的全局最近性。`pck_even_neighbor` 区分相邻自然数的奇偶性。将 binary64 映射到该网格、处理端点和证明十进制转浮点实现仍是独立工作。
+
 ### CK 查询历史
 
-[历史证明源码](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/GeoCalc/CkHistory.lean) 的 LF 字节 SHA-256 为 `42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9`。通过 `modules.formal.ckHistory` 核对八条命题。按优先级搜索时，首个终态包括报错。仅在求值确定且每次请求前都重置两类历史的前提下，倒序输入才对应倒序输出。缺口端点命题将精确中点分给较早端点。对于导数乘积不变的 1 子型，正的秒每计数因子发生变化会改变非零角速度分量。
+[历史证明源码](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/GeoCalc/CkHistory.lean) 的 LF 字节 SHA-256 为 `42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9`。通过 `modules.formal.ckHistory` 核对八条命题。按优先级搜索时，首个终态包括报错。仅在求值确定且每次请求前都重置两类历史的前提下，倒序输入才对应倒序输出。缺口端点命题将精确中点分给较早端点。对于导数乘积不变的 1 子型，正的秒每计数因子发生变化会改变非零角速度分量。
 
 验证器要求逐条匹配公理集。缺测命题依赖 propext 与 Quot.sound。优先级、重置和倒序命题只依赖 propext。其余四条还使用 Classical.choice 与 Quot.sound。上述证明不覆盖记录插值、有限精度运算或原生读取器保留的状态。
 
 ### CK 时钟窗口
 
-[独立证明源码](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/GeoCalc/CkWindow.lean) 的 SHA-256 为 `58757df42a375b6452028ddca8cfae5d6abd27f7916d412b0cecaaa65f1b5b34`。通过 `modules.formal.ckWindow` 核对。四条实数命题覆盖区间归属、零容差、端点扰动界及同一仿射时钟段内的偏移。不得据此把一个段的速率套用到另一个段。实际命中计数须用原时钟换算。
+[独立证明源码](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/GeoCalc/CkWindow.lean) 的 SHA-256 为 `58757df42a375b6452028ddca8cfae5d6abd27f7916d412b0cecaaa65f1b5b34`。通过 `modules.formal.ckWindow` 核对。四条实数命题覆盖区间归属、零容差、端点扰动界及同一仿射时钟段内的偏移。不得据此把一个段的速率套用到另一个段。实际命中计数须用原时钟换算。
 
 0.1.8 新增五条命题，覆盖单段仿射反算、有符号偏移分解、共同正单位下的比较、零限值和时钟跳变。Rust 使用共享解码器，将有限 binary64 秒值表示为 2⁻¹⁰⁷⁴ 秒的整数倍。对回算历元和命中历元分别与原始请求比较。`ck_et_units` 只证明解码后的大小关系。位解码、TDT 转换、时钟标定、物理指向和整套程序均不在该证明范围内。
 
@@ -37,19 +42,19 @@ P2ei 对 GM 和 RADII 两次查询复用下文的 `ck_scan_miss` 与 `ck_scan_pr
 
 ### 四元数实数恒等式
 
-[Quaternion.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/GeoCalc/Quaternion.lean) 研究缩放后的平方范数、归一化乘积、格拉姆矩阵、行列式、角速度表达式中的公共尺度和非零实数 t 对应的 `(t, −t, t, −t)`。这七条命题使用精确实数运算，没有给出二进制浮点、导数样本、插值或 Rust 实现的误差界。
+[Quaternion.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/GeoCalc/Quaternion.lean) 研究缩放后的平方范数、归一化乘积、格拉姆矩阵、行列式、角速度表达式中的公共尺度和非零实数 t 对应的 `(t, −t, t, −t)`。这七条命题使用精确实数运算，没有给出二进制浮点、导数样本、插值或 Rust 实现的误差界。
 
 `cargo xtask mathlib` 按 `modules.formal.quaternionScale` 核对独立源码摘要。运行 `cargo xtask lean` 检查执行前后源码、定理顺序和公理。CK 布局审计结果不能替代本组结果。两组均不改变原有 48 条公式声明。
 
 ### DAF 与 CK 整数布局
 
-[MathLib4 的独立输入](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/GeoCalc/CkLayout.lean)以整数控制字段为前提。七条命题覆盖记录定位、分组、固定宽度样本范围、布局总长度、CK2 计数反解及 CK6 小段目录与选取范围。
+[MathLib4 的独立输入](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/GeoCalc/CkLayout.lean)以整数控制字段为前提。七条命题覆盖记录定位、分组、固定宽度样本范围、布局总长度、CK2 计数反解及 CK6 小段目录与选取范围。
 
 `cargo xtask mathlib` 核对源码 SHA-256。实际复算使用 `cargo xtask lean`，按 `modules.formal.ckLayout.theorems` 给出的顺序核对所有公理输出。即使传入其他公式证据包，也只使用固定 Git 版本中的 CK 源码。常规 48 条公式证据的条数不变。该审核不保证浮点控制字段解码、Rust 执行或姿态误差。
 
 ### 工具链与输入
 
-Lean 4.7.0（提交前缀 `6fce8f7d5cd1`）和 mathlib4 的 `a45ae63747140c1b2cbad9d46f518015c047047a` 版本受 [lean-toolchain](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/lean-toolchain) 与 [lake-manifest.json](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/lake-manifest.json) 约束。两者均为 Apache-2.0，仅限开发验证。产品不链接、打包证明工具。参见[构建说明](../formal/README.md)。
+Lean 4.7.0（提交前缀 `6fce8f7d5cd1`）和 mathlib4 的 `a45ae63747140c1b2cbad9d46f518015c047047a` 版本受 [lean-toolchain](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/lean-toolchain) 与 [lake-manifest.json](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/lake-manifest.json) 约束。两者均为 Apache-2.0，仅限开发验证。产品不链接、打包证明工具。参见[构建说明](../formal/README.md)。
 
 - `cargo xtask lean` 核查编译器和各依赖 Git 版本，把警告视为错误，重新编译本项目模块，导入工程根后逐条执行 `#print axioms`。允许的基础公理限于 `propext`、`Classical.choice` 和 `Quot.sound`。编译器与预备好的依赖缓存属于可信输入，此步骤未从零重建上游库。
 - `cargo xtask lean --write-evidence` 同样先执行验证，成功后更新 `crates/mathlib/proof-evidence.json`，须审查差异。SHA-256 绑定统一为 LF 的证明文件、工具链与 Lake 配置、公式构造器、证据定义与测试判据、所属域的 Rust 源文件、去掉自动 Lean 引用后的公式元数据及实际公理清单。摘要不覆盖所有间接调用者，也不能证明命题与 Rust 实现等价。
@@ -174,7 +179,7 @@ Rust 保留带符号主值，只接受严格落在区间内部的牛顿步，必
 
 ## 单次输出的证明
 
-[Kepler.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/Stkcraft/Kepler.lean) 核验 [Vallado 等人 AIAA 2006-6753 修订版 3 第 32 页](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev3.pdf#page=32) 中 00005 历元的二体方程。Rust 解析公开根数后，取偏心率、平近点角和求出的偏近点角，按以下顺序固定 IEEE 754 binary64 位模式。角度均为弧度。
+[Kepler.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/Stkcraft/Kepler.lean) 核验 [Vallado 等人 AIAA 2006-6753 修订版 3 第 32 页](https://celestrak.org/publications/AIAA/2006-6753/AIAA-2006-6753-Rev3.pdf#page=32) 中 00005 历元的二体方程。Rust 解析公开根数后，取偏心率、平近点角和求出的偏近点角，按以下顺序固定 IEEE 754 binary64 位模式。角度均为弧度。
 
 | 量 | 十六进制位模式 | 精确有理数 |
 |---|---|---|
@@ -188,7 +193,7 @@ Lean 先用 `Real.sin_bound` 包围 sin(x / 3¹¹)，再用 11 次三倍角恒�
 
 ## 有符号角度的单次输出核验
 
-[KeplerInterval.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/Stkcraft/KeplerInterval.lean) 核查了 00005 历元前 40、15 分钟和历元后 15、40、59 分钟的五组 binary64 数值。它们来自二体模型推算，不能当作公开 SGP4 参考输出。每组偏近点角的绝对误差界均为 10⁻¹⁵ rad。引擎测试直接核对有符号求解器的实际输入输出。TLE 历元采用 DDD.dddddddd 原始数字，每个小数末位对应 864,000 ns。若程序修改了历元字段，以修改后的值为准。
+[KeplerInterval.lean](https://github.com/spacelibres/STKCraft-MathLib4/blob/b67fa7d71c3d9affbc12aee6155659f6317b1977/formal/Stkcraft/KeplerInterval.lean) 核查了 00005 历元前 40、15 分钟和历元后 15、40、59 分钟的五组 binary64 数值。它们来自二体模型推算，不能当作公开 SGP4 参考输出。每组偏近点角的绝对误差界均为 10⁻¹⁵ rad。引擎测试直接核对有符号求解器的实际输入输出。TLE 历元采用 DDD.dddddddd 原始数字，每个小数末位对应 864,000 ns。若程序修改了历元字段，以修改后的值为准。
 
 Rust 验证工具使用公分母 2ᵖ × 3ⁿ 精确表示输入及输出的绝对值，对正弦下界向下取整、上界向上取整。Lean 检查小角度初始区间、逐次三倍角推导、最终残差不等式和负角对称性。开普勒证书仍在离线生成。验证工具和运行时协方差检查共用 MIT OR Apache-2.0 许可的 num-bigint 及其依赖 num-integer。Rust 位模式解码、编译器、上游缓存、原始数据及模型仍需独立审计。
 

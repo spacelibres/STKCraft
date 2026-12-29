@@ -1,4 +1,4 @@
-//! Independently pinned CK mathematics. None of these inputs belongs to the
+//! Independently pinned geometry mathematics. None of these inputs belongs to the
 //! 48 formula claims. The CLI never discovers Lean files from user paths.
 use super::{ALLOWED_AXIOMS, Context, Digest, Result, Sha256, ensure};
 use stkcraft_modules::formal;
@@ -8,24 +8,10 @@ pub(super) struct Input {
     pub(super) bytes: &'static [u8],
     digest: &'static str,
     declared: &'static str,
-    theorems: &'static [&'static str],
+    pub(super) theorems: &'static [&'static str],
 }
 
-pub(super) const INPUTS: [Input; 4] = [
-    Input {
-        file: "CkHistory.lean",
-        bytes: stkcraft_mathlib4::CK_HISTORY_LEAN,
-        digest: formal::CK_HISTORY_SHA256,
-        declared: stkcraft_mathlib4::CK_HISTORY_SHA256,
-        theorems: &formal::CK_HISTORY_THEOREMS,
-    },
-    Input {
-        file: "CkWindow.lean",
-        bytes: stkcraft_mathlib4::CK_WINDOW_LEAN,
-        digest: formal::CK_WINDOW_SHA256,
-        declared: stkcraft_mathlib4::CK_WINDOW_SHA256,
-        theorems: &formal::CK_WINDOW_THEOREMS,
-    },
+pub(super) const INPUTS: [Input; 5] = [
     Input {
         file: "CkLayout.lean",
         bytes: stkcraft_mathlib4::CK_LAYOUT_LEAN,
@@ -40,29 +26,53 @@ pub(super) const INPUTS: [Input; 4] = [
         declared: stkcraft_mathlib4::QUATERNION_SHA256,
         theorems: &formal::QUATERNION_THEOREMS,
     },
+    Input {
+        file: "CkWindow.lean",
+        bytes: stkcraft_mathlib4::CK_WINDOW_LEAN,
+        digest: formal::CK_WINDOW_SHA256,
+        declared: stkcraft_mathlib4::CK_WINDOW_SHA256,
+        theorems: &formal::CK_WINDOW_THEOREMS,
+    },
+    Input {
+        file: "CkHistory.lean",
+        bytes: stkcraft_mathlib4::CK_HISTORY_LEAN,
+        digest: formal::CK_HISTORY_SHA256,
+        declared: stkcraft_mathlib4::CK_HISTORY_SHA256,
+        theorems: &formal::CK_HISTORY_THEOREMS,
+    },
+    Input {
+        file: "PckConstants.lean",
+        bytes: stkcraft_mathlib4::PCK_CONSTANTS_LEAN,
+        digest: formal::PCK_CONSTANTS_SHA256,
+        declared: stkcraft_mathlib4::PCK_CONSTANTS_SHA256,
+        theorems: &formal::PCK_CONSTANTS_THEOREMS,
+    },
 ];
 
 impl Input {
     pub(super) fn check(&self, bytes: &[u8]) -> Result<()> {
-        audited!("ck_proofs::Input::check", serde_json::json!({"provider":formal::REVISION,"bytes":bytes.len(),"sha256":self.digest}), {
-            ensure!(self.declared == self.digest, "unreviewed CK proof pin");
-            ensure!(bytes.len() == self.bytes.len() && format!("{:x}", Sha256::digest(bytes)) == self.digest, "CK proof source digest mismatch");
+        audited!("geometry_proofs::Input::check", serde_json::json!({"provider":formal::REVISION,"bytes":bytes.len(),"sha256":self.digest}), {
+            ensure!(self.declared == self.digest, "unreviewed geometry proof pin");
+            ensure!(
+                bytes.len() == self.bytes.len() && format!("{:x}", Sha256::digest(bytes)) == self.digest,
+                "geometry proof source digest mismatch"
+            );
             Ok(())
         })
     }
 
     pub(super) fn audit(&self, output: &str) -> Result<()> {
-        audited!("ck_proofs::Input::audit", serde_json::json!({"source":self.digest,"bytes":output.len(),"theorems":self.theorems.len()}), {
+        audited!("geometry_proofs::Input::audit", serde_json::json!({"source":self.digest,"bytes":output.len(),"theorems":self.theorems.len()}), {
             // Order varies. Match each exact audited set, including the
             // smaller sets for search and reset, without allowing additions.
-            ensure!(output.len() <= 4096, "oversized CK proof audit");
+            ensure!(output.len() <= 4096, "oversized geometry proof audit");
             let mut lines = output.lines();
             for name in self.theorems {
-                let report = lines.next().context("missing CK proof audit")?;
+                let report = lines.next().context("missing geometry proof audit")?;
                 let list = report
                     .strip_prefix(&format!("'{name}' depends on axioms: ["))
                     .and_then(|s| s.strip_suffix(']'))
-                    .context("unexpected CK proof declaration")?;
+                    .context("unexpected geometry proof declaration")?;
                 let required: &[&str] = match *name {
                     "Stkcraft.GeoCalc.ck_scan_miss" => &["propext", "Quot.sound"],
                     "Stkcraft.GeoCalc.ck_scan_priority" | "Stkcraft.GeoCalc.ck_batch_reset" | "Stkcraft.GeoCalc.ck_batch_reverse" => &["propext"],
@@ -70,10 +80,10 @@ impl Input {
                 };
                 ensure!(
                     list.split(", ").count() == required.len() && required.iter().all(|expected| list.split(", ").any(|a| a == *expected)),
-                    "unexpected CK proof axioms for {name}"
+                    "unexpected geometry proof axioms for {name}"
                 );
             }
-            ensure!(lines.next().is_none(), "extra CK proof audit output");
+            ensure!(lines.next().is_none(), "extra geometry proof audit output");
             Ok(())
         })
     }
@@ -82,6 +92,15 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pck_reports_require_seven_scoped_declarations() {
+        let input = INPUTS.iter().find(|p| p.file == "PckConstants.lean").expect("missing constants audit");
+        assert_eq!(input.theorems.len(), 7);
+        assert_eq!(input.digest, "fe64b8c5e76ed4dd32ce612017b2432c4b7f128dbca912d23038c289d871386a");
+        let source = std::str::from_utf8(input.bytes).unwrap();
+        assert!(source.lines().filter_map(|line| line.strip_prefix("#print axioms ")).eq(input.theorems.iter().copied()));
+    }
 
     #[test]
     fn proof_sources_are_not_interchangeable() {
@@ -100,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    fn only_complete_ordered_ck_reports_with_reviewed_axioms_pass() {
+    fn only_complete_ordered_geometry_reports_with_reviewed_axioms_pass() {
         for input in &INPUTS {
             let mut lines: Vec<_> = input
                 .theorems
