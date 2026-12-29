@@ -7,6 +7,8 @@ use std::process::Command;
 use stkcraft_ai::Message;
 
 mod architecture;
+mod local_build;
+use local_build::{Job, managed};
 mod module_assembly;
 mod proofs;
 mod versioning;
@@ -64,23 +66,24 @@ fn dispatch(command: &str, args: &[String]) -> Result<()> {
             return Err(format!("{command} does not accept arguments"));
         }
         match command {
-            "ci" => {
+            "build" => local_build::build(&repo_root(), args),
+            "ci" => managed(&repo_root(), Job::Checks, |dir| {
                 fmt_check()?;
-                clippy()?;
-                test()?;
-                mathlib(&["--check".to_string()])?;
-                knowledge(&["--check".into()])?;
-                wasm()?;
+                check_cargo(dir, CLIPPY)?;
+                check_cargo(dir, TEST)?;
+                mathlib(dir, &["--check".to_string()])?;
+                knowledge(dir, &["--check".into()])?;
+                check_cargo(dir, WASM)?;
                 docs()?;
                 layers()?;
                 assets()?;
                 versioning::check(&repo_root())?;
                 println!("xtask ci: ok");
                 Ok(())
-            }
+            }),
             "fmt" => fmt(),
-            "clippy" => clippy(),
-            "test" => test(),
+            "clippy" => managed(&repo_root(), Job::Checks, |dir| check_cargo(dir, CLIPPY)),
+            "test" => managed(&repo_root(), Job::Checks, |dir| check_cargo(dir, TEST)),
             "layers" => layers(),
             "assembly" => {
                 let root = match args {
@@ -98,22 +101,22 @@ fn dispatch(command: &str, args: &[String]) -> Result<()> {
                 }
                 versioning::check(&repo_root())
             }
-            "knowledge" => knowledge(args),
+            "knowledge" => managed(&repo_root(), Job::Checks, |dir| knowledge(dir, args)),
             "i18n" => i18n(args),
-            "mathlib" => mathlib(args),
+            "mathlib" => managed(&repo_root(), Job::Checks, |dir| mathlib(dir, args)),
             "docs" => docs(),
             "lean" => proofs::run(args),
-            "wasm" => wasm(),
+            "wasm" => managed(&repo_root(), Job::Checks, |dir| check_cargo(dir, WASM)),
             "skills" => {
                 if !args.is_empty() && args != ["--check"] {
                     return Err("usage: cargo xtask skills [--check]".into());
                 }
-                knowledge(&["--check".into()])
+                managed(&repo_root(), Job::Checks, |dir| knowledge(dir, &["--check".into()]))
             }
             "parity" => Err("parity oracle measurements are not available; native test success is not STK parity".into()),
             "help" | "--help" | "-h" => {
                 println!(
-                    "xtask ci|fmt|clippy|test|layers|assembly [--verify <directory>]|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]|lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]|i18n [de es fr ja ko ru ...]"
+                    "xtask build [--wasm]|ci|fmt|clippy|test|layers|assembly [--verify <directory>]|assets|docs|wasm|skills [--check]|version [bump patch|minor|major|set X.Y.Z[-rc.N]|remote-check [<ref>]]|changelog [--check]|mathlib [--check|--write-docs|--strict|--check-bundle <file> <sha256>]|lean [--provider <reviewed-root>] [--write-evidence | --export-bundle <new.json> | --kepler <e> <mean_rad> <digits> ... | --timeline <file> <sha256> ... | --partition <file> <sha256> ... | --groups <at-least|at-most> <ns> <file> <sha256> ...]|i18n [de es fr ja ko ru ...]"
                 );
                 Ok(())
             }
@@ -138,16 +141,28 @@ fn fmt() -> Result<()> {
 fn fmt_check() -> Result<()> {
     cargo(&["fmt", "--all", "--check"])
 }
-fn clippy() -> Result<()> {
-    cargo(&["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])
-}
-fn test() -> Result<()> {
-    cargo(&["test", "--workspace"])
+fn check_cargo(dir: &Path, args: &[&str]) -> Result<()> {
+    let result = Command::new("cargo")
+        .current_dir(repo_root())
+        .args(args)
+        .env("CARGO_TARGET_DIR", dir)
+        .env("CARGO_BUILD_BUILD_DIR", dir)
+        .env("CARGO_INCREMENTAL", "0")
+        .status()
+        .map_err(|_| "cannot launch Cargo".to_string())
+        .and_then(|s| if s.success() { Ok(()) } else { Err("Cargo verification failed".into()) });
+    stkcraft_trace::function_result("xtask::check_cargo", || {
+        serde_json::json!({
+            "input":{"argc":args.len(),"tests":args.first()==Some(&"test"),"clippy":args.first()==Some(&"clippy")},
+            "output":{"ok":result.is_ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
-fn wasm() -> Result<()> {
-    cargo(&["check", "-p", "stkcraft-render", "-p", "stkcraft-ui-egui", "-p", "stkcraft-web", "--target", "wasm32-unknown-unknown"])
-}
+const CLIPPY: &[&str] = &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"];
+const TEST: &[&str] = &["test", "--workspace"];
+const WASM: &[&str] = &["check", "-p", "stkcraft-render", "-p", "stkcraft-ui-egui", "-p", "stkcraft-web", "--target", "wasm32-unknown-unknown"];
 
 fn docs() -> Result<()> {
     let root = repo_root();
@@ -208,20 +223,23 @@ fn docs() -> Result<()> {
     Ok(())
 }
 
-fn knowledge(args: &[String]) -> Result<()> {
-    let action = if args.iter().any(|arg| arg == "--write") {
-        "--write"
-    } else if args.iter().any(|arg| arg == "--check") || args.is_empty() {
-        "--check"
-    } else {
-        return Err(format!("knowledge: unknown arguments {:?}; use --write or --check", args));
-    };
-    let status = Command::new("cargo")
-        .args(["run", "-q", "-p", "stkcraft-cli", "--", "knowledge", action])
-        .current_dir(repo_root())
-        .status()
-        .map_err(|error| format!("cannot run stkcraft-cli: {error}"))?;
-    if status.success() { Ok(()) } else { Err(format!("knowledge {action} failed")) }
+fn knowledge(dir: &Path, args: &[String]) -> Result<()> {
+    let result = (|| {
+        let action = if args.iter().any(|arg| arg == "--write") {
+            "--write"
+        } else if args.iter().any(|arg| arg == "--check") || args.is_empty() {
+            "--check"
+        } else {
+            return Err("knowledge: use --write or --check".into());
+        };
+        check_cargo(dir, &["run", "-q", "-p", "stkcraft-cli", "--", "knowledge", action])
+    })();
+    stkcraft_trace::function_result("xtask::knowledge", || {
+        serde_json::json!({
+            "input":{"argc":args.len(),"write":args.iter().any(|a|a=="--write")},"output":{"ok":result.is_ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
 fn repo_root() -> PathBuf {
@@ -262,7 +280,7 @@ fn assets() -> Result<()> {
     Ok(())
 }
 
-fn mathlib(args: &[String]) -> Result<()> {
+fn mathlib(dir: &Path, args: &[String]) -> Result<()> {
     let result = (|| {
         let (mode, supplied) = match args {
             [] => ("--check", None),
@@ -274,11 +292,7 @@ fn mathlib(args: &[String]) -> Result<()> {
         println!(
             "mathlib: {count} scoped records and fixed-width interval model match source (offline drift check only), {pending} algorithms unproved"
         );
-        let status = Command::new("cargo")
-            .args(["run", "--quiet", "-p", "stkcraft-mathlib", "--bin", "mathlib-gate", "--", mode])
-            .status()
-            .map_err(|error| format!("cannot run mathlib gate: {error}"))?;
-        if status.success() { Ok(()) } else { Err("mathlib gate failed".to_string()) }
+        check_cargo(dir, &["run", "--quiet", "-p", "stkcraft-mathlib", "--bin", "mathlib-gate", "--", mode])
     })();
     stkcraft_trace::function_result(
         "xtask::mathlib",
@@ -446,6 +460,14 @@ mod cli_tests {
         for (dir, _) in CRATE_LEVELS {
             assert!(repo_root().join(dir).join("Cargo.toml").is_file(), "unexamined crate path: {dir}");
         }
+    }
+
+    #[test]
+    fn checked_cargo_and_knowledge_fail_closed() {
+        let root = repo_root();
+        assert!(check_cargo(&root, &["--version"]).is_ok());
+        assert!(check_cargo(&root, &["--invalid-stkcraft-option"]).is_err());
+        assert!(knowledge(&root, &["--unknown".to_string()]).is_err());
     }
 
     // Exercise the actual dispatcher without an integration-test binary target:

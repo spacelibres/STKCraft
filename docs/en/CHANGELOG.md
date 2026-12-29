@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.136] - 2026-12-30
+
+### Changes
+
+- Keep one successful desktop executable and one raw WASM module. Discard temporary Cargo output after local builds and verification, reusing one directory across all stages of a single CI run.
+
+### Migration
+
+- Use `cargo xtask build` and `cargo xtask build --wasm` for stable outputs under `dist/local/latest`. Project formats and component pins are unchanged.
+
+### Validation
+
+- Built the desktop executable and checked its version. Built the web module and checked its header. Regression coverage includes replacement, failure preservation, overlap, unexpected directories and cleanup after checks.
+
+### Limitations
+
+- Browser bindings and packaging are separate. Direct Cargo invocations and the outer xtask bootstrap use their own caches. Abrupt termination can leave an occupied directory that requires inspection.
+
 ## [0.1.135] - 2026-12-29
 
 ### Changes

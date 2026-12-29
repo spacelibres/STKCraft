@@ -1,8 +1,16 @@
 # Managing build storage
 
-> **Last reviewed:** 2026-11-09 · **Last updated:** 2026-11-09 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees
+> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** major · **Status:** implemented; platform size measurements are local, not release guarantees
 
 Rust's `target` includes dependencies, test executables, incremental caches and debug symbols; it is not the size of the final application. Development and test profiles disable incremental compilation and debug symbols by default to limit long-term disk use. Rebuilds may be slower and stack traces less informative. Release builds retain Cargo's default optimization: a local comparison produced smaller binaries with size optimization but noticeably slowed one orbit-computation sample. Panic unwinding remains enabled for session crash recovery; do not switch to abort merely to reduce size.
+
+## Keep the latest local build
+
+Run `cargo xtask build` for the desktop executable or `cargo xtask build --wasm` for the raw module. Each target has one stable path in `dist/local/latest`, either `stkcraft` (`stkcraft.exe` on Windows) or `stkcraft_web.wasm`. The desktop check reads the version and the WebAssembly check reads the module header. Packaging resources, generating browser bindings and deployment remain separate steps.
+
+Each build creates a new exclusive directory beside its output. Only a successful check permits replacement. Build or verification failure leaves the previous file in place. Temporary Cargo files are removed on either return path. The `ci`, `clippy`, `test` and `wasm` xtasks discard their verification outputs. The full CI command reuses one scratch directory across its stages.
+
+Run one check at a time. After a forced shutdown, inspect the reported directory and verify that the process has exited before removing any orphaned files. Existing directories are never claimed automatically. Direct Cargo calls and the outer Cargo invocation that builds xtask retain their own caches. Use a separate disposable target for other temporary checks.
 
 ## Local Windows executable
 
@@ -43,4 +51,5 @@ For an isolated temporary target directory, inspect with `cargo clean --target-d
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-30 | minor | Keep one checked artifact per target and remove temporary verification builds |
 | 2026-11-09 | major | Document space-conscious profiles, opt-in debugging and Cargo cleanup |

@@ -241,6 +241,11 @@ Two V0.1.0 capabilities are user-data driven, so they get their own rules.
   property. Never convert silently.
 
 ## Running and looking at the app
+- Use `cargo xtask build` for the local desktop binary and `cargo xtask build --wasm` for the raw
+  web module. Keep only the latest successful output for each target in `dist/local/latest`.
+  Verify before replacement. Remove each build's own temporary directory on success or failure.
+  For direct Cargo checks, use a dedicated disposable target and reclaim it when finished.
+  Never clean a shared target, running build, kernel inventory, proof input or user data.
 - `cargo run --release -p stkcraft -- --sample --control PORT` (sample scenario + control channel).
   Pick a free port; other crafting apps use control ports too.
 - Drive it with JSON lines on `127.0.0.1:PORT`. Every request carries the session token: at startup
