@@ -70,7 +70,7 @@ macro_rules! audited {
 #[cfg(test)]
 mod archives;
 mod bundle;
-mod ck_layout;
+mod ck_proofs;
 mod difference;
 mod duration;
 mod extrema;
@@ -546,20 +546,26 @@ fn verify(
             }
             let file = build.join("Audit.lean");
             fs::write(&file, audit_src)?;
-            // Even with an external formula bundle, run only the separately
-            // pinned CK file. Never load an extra file from the supplied root.
+            // Never run extra proof files from a supplied formula root.
+            // Each immutable CK source is checked before and after Lean.
             use std::io::{Read, Write};
-            let layout = build.join("CkLayout.lean");
-            let input = stkcraft_mathlib4::CK_LAYOUT_LEAN;
-            ck_layout::check(input)?;
-            fs::File::create_new(&layout)?.write_all(input)?;
-            for module in ["Basic", "Scientific", "Kepler", "KeplerInterval", "CkLayout", "Audit"] {
+            for input in ck_proofs::INPUTS {
+                let source = build.join(input.file);
+                input.check(input.bytes)?;
+                fs::File::create_new(&source)?.write_all(input.bytes)?;
+                let out =
+                    Command::new(&lean).current_dir(&formal).env("LEAN_PATH", &path).args(["-j2", "-DwarningAsError=true"]).arg(&source).output()?;
+                let mut staged = Vec::new();
+                fs::File::open(&source)?.take(input.bytes.len() as u64 + 1).read_to_end(&mut staged)?;
+                input.check(&staged)?;
+                ensure!(out.status.success() && out.stderr.is_empty(), "Lean failed for {}", input.file);
+                input.audit(std::str::from_utf8(&out.stdout)?)?;
+            }
+            for module in ["Basic", "Scientific", "Kepler", "KeplerInterval", "Audit"] {
                 let mut cmd = Command::new(&lean);
                 cmd.current_dir(&formal).env("LEAN_PATH", &path).args(["-j2", "-DwarningAsError=true"]);
                 if module == "Audit" {
                     cmd.arg(&file);
-                } else if module == "CkLayout" {
-                    cmd.arg(&layout);
                 } else {
                     cmd.args(["-R", ".", "-o"]).arg(build.join(format!("Stkcraft/{module}.olean"))).arg(format!("Stkcraft/{module}.lean"));
                 }
@@ -568,13 +574,7 @@ fn verify(
                     eprintln!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
                     anyhow::bail!("Lean failed for {module}");
                 }
-                if module == "CkLayout" {
-                    let mut staged = Vec::new();
-                    fs::File::open(&layout)?.take(input.len() as u64 + 1).read_to_end(&mut staged)?;
-                    ck_layout::check(&staged)?;
-                    ensure!(out.stderr.is_empty(), "unexpected CK layout diagnostics");
-                    ck_layout::audit(std::str::from_utf8(&out.stdout)?)?;
-                } else if module == "Audit" {
+                if module == "Audit" {
                     ensure!(bundle::local(&build)? == *library, "staged proof inputs changed during audit");
                     return audit(rows, requests, timelines, &String::from_utf8(out.stdout)?);
                 }
@@ -769,7 +769,8 @@ pub fn run(args: &[String]) -> super::Result<()> {
         }
         println!(
             "Lean {LEAN_VERSION}, mathlib {MATHLIB_REV}: {} scoped theorems plus Stkcraft.timeline_group, {}, Stkcraft.interval_u128, Stkcraft.timeline_partition, Stkcraft.duration_selection, Stkcraft.ordinal_selection, Stkcraft.ordinal_partition, Stkcraft.gap_groups, Stkcraft.pair_difference, Stkcraft.pair_touch, Stkcraft.fixed_time_offset, Stkcraft.interval_extrema and Stkcraft.gap_extrema checked with axiom audit. {} exact output certificate(s). Whole algorithms remain unproved.",
-            rows.len(), modules::AUDITS.map(|(name, _)| name).into_iter().chain(stkcraft_modules::formal::CK_LAYOUT_THEOREMS).collect::<Vec<_>>().join(", "),
+            rows.len(), modules::AUDITS.map(|(name, _)| name).into_iter().chain(stkcraft_modules::formal::CK_LAYOUT_THEOREMS)
+                .chain(stkcraft_modules::formal::QUATERNION_THEOREMS).collect::<Vec<_>>().join(", "),
             rows.iter().map(|r|usize::from(r.certified_output.is_some())+r.additional_outputs.len()).sum::<usize>()
         );
         Ok(())
@@ -779,7 +780,9 @@ pub fn run(args: &[String]) -> super::Result<()> {
 
 pub fn check(strict: bool, supplied: Option<(&Path, &str)>) -> super::Result<(usize, usize)> {
     audited!("check", serde_json::json!({"strict":strict,"bundle":supplied.is_some()}), {
-        ck_layout::check(stkcraft_mathlib4::CK_LAYOUT_LEAN)?;
+        for input in ck_proofs::INPUTS {
+            input.check(input.bytes)?;
+        }
         let root = super::repo_root();
         let registry = formulas::registry()?;
         let recorded=stkcraft_mathlib::evidence::records()?;

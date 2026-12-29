@@ -41,13 +41,23 @@ pub mod geometry {
 
 /// The verifier checks these host pins before using upstream evidence.
 pub mod formal {
-    pub const VERSION: &str = "0.1.5";
+    pub const VERSION: &str = "0.1.6";
     pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
-    pub const REVISION: &str = "cc752c2cd32c9b70e6b898e5993b464a927f93d8";
+    pub const REVISION: &str = "f072720c7457a0b0599c36cec6d08b96e007eb38";
     pub const BUNDLE_SHA256: &str = "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f";
     // Independent of the scoped formula bundle. The host exposes only the
     // reviewed identity and names. Lean input bytes stay in the verifier.
     pub const CK_LAYOUT_SHA256: &str = "1a9ed27569f9e8036342163fa8421763d5b8755eeee933ee2ccde399392ecdc9";
+    pub const QUATERNION_SHA256: &str = "b9a06fb6656fea23c857d748386ccd841580ac5118e6d78a57fa2cc2bc6ce97a";
+    pub const QUATERNION_THEOREMS: [&str; 7] = [
+        "Stkcraft.GeoCalc.q_scale_bounds",
+        "Stkcraft.GeoCalc.q_len_scale",
+        "Stkcraft.GeoCalc.q_product_scale",
+        "Stkcraft.GeoCalc.q_gram",
+        "Stkcraft.GeoCalc.q_det",
+        "Stkcraft.GeoCalc.q_rate_scale",
+        "Stkcraft.GeoCalc.q_stress",
+    ];
     pub const CK_LAYOUT_THEOREMS: [&str; 7] = [
         "Stkcraft.GeoCalc.daf_record",
         "Stkcraft.GeoCalc.ck2_count",
@@ -83,7 +93,7 @@ pub mod releases {
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
         ("geometry", "STKCraft-Geocalc", "8b8369e97649c400076e3bac28d550077ebd332029f277b73cfd23e07b6733e8"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
-        ("formal", "STKCraft-MathLib4", "b7cb852e6dcec103b7ef60a8c7ef5b8594c4961b4fdc0973c6f98acafc6a9093"),
+        ("formal", "STKCraft-MathLib4", "67b3acfcdb53c1419d89c3324b1c76976839bac093c36758ccaea8950aacd5aa"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
@@ -101,7 +111,7 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2ea",
+        "planRevision":"P2eb",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
@@ -140,6 +150,7 @@ pub fn catalog() -> Value {
           "binary":["LTL-IEEE","BIG-IEEE"],"maxBytes":MAX_BINARY_KERNEL_MEMORY_BYTES,
           "toleranceTicks":0,"rotation":"referenceToInstrument","angularVelocity":"reference rad/s",
           "review":"geocalc://ck-layout","provider":"stkcraft-geocalc","revision":releases::GEOMETRY_REVISION,
+          "quaternionPolicy":"checked","rescalingAvailable":false,"unsafeSquaredNorm":"error",
           "packageSha256":releases::GEOMETRY_SHA256,"checkedQuaternions":true,"certified":false}});
     let mut routes = json!({
         "time":{
@@ -253,6 +264,9 @@ pub fn catalog() -> Value {
                 "proof":"Stkcraft.module_drag","certified":false}},
         "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
             "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
+            "quaternionScale":{"sourceSha256":formal::QUATERNION_SHA256,"theorems":formal::QUATERNION_THEOREMS,
+                "scope":"realArithmeticOnly","rustCorrespondence":"unverified","binary64":"unverified",
+                "interpolation":"unverified","certified":false},
             "ckLayout":{"sourceSha256":formal::CK_LAYOUT_SHA256,"theorems":formal::CK_LAYOUT_THEOREMS,
                 "scope":"integerLayoutOnly","rustCorrespondence":"unverified","pointingAccuracy":"unverified"},
             "wholeAlgorithmProof":false},
