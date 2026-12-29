@@ -2198,3 +2198,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 3. From a separate Rust consumer, compare both byte orders of CK4, CK5 and CK6. Each order has 12, 64 and 16 descriptors respectively, 184 in total. Request each endpoint and midpoint with and without rates. Comparison with published 0.2.16 yielded 348 hits and 756 misses in 1,104 queries. Repeat at both endpoints of two Cassini descriptors and their adjacent representable ticks. The 24 queries yielded 20 hits and four misses.
 4. In the archived CK4 through CK6 tables, 664 rows satisfy zero tolerance, a matching native frame and a valid clock. Of these, 373 hits matched bitwise and 291 misses agreed. Exclude 17,784 rows with nonzero tolerance, 9,104 with no matching instrument and native frame and 24 with negative ticks. These comparisons do not measure physical accuracy.
 5. Use the checked separation for solar incidence and occultation. Share unit directions while preserving the inclusive aperture decision. Recheck extreme directions, adjacent binary64 slopes, event replays, stale evidence rejection, MCP and Skill. Full algorithms remain unproved.
+
+### P2eb · G2 / F2 Quaternion evidence and the active evaluator
+
+1. Bind each of the two CK inputs to its own digest, theorem order and axiom set. Reject substitutions before trusting audit output. Keep the scoped formula bundle separate.
+2. Exercise the synthetic CK1 family (t, −t, t, −t) at t equal to the smallest positive binary64 value, 2⁻⁵¹³, 1/2 and the largest finite value. Only the unit case should return the exact q_stress matrix. The other three must report errors.
+3. Verify the registry identity, MCP result, Skill and private runtime together. Require a published package and its own compatibility review before enabling any other policy.

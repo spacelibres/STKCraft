@@ -873,6 +873,19 @@ mod tests {
         assert_eq!(angle["rustCorrespondence"], "unverified");
         assert!(WORKFLOW_SKILL.contains("Stkcraft.cone_half_chord"));
         let provider = &routes["formal"];
+        let scale = &provider["quaternionScale"];
+        assert_eq!(scale["scope"], "realArithmeticOnly");
+        assert_eq!(scale["theorems"].as_array().unwrap().len(), 7);
+        assert_eq!(scale["sourceSha256"], "b9a06fb6656fea23c857d748386ccd841580ac5118e6d78a57fa2cc2bc6ce97a");
+        for field in ["binary64", "rustCorrespondence", "interpolation"] {
+            assert_eq!(scale[field], "unverified");
+        }
+        assert_eq!(scale["certified"], false);
+        let snapshot = &routes["time"]["spacecraftClock"]["ck"]["snapshot"];
+        assert_eq!(snapshot["quaternionPolicy"], "checked");
+        assert_eq!(snapshot["rescalingAvailable"], false);
+        assert_eq!(snapshot["unsafeSquaredNorm"], "error");
+        assert!(WORKFLOW_SKILL.contains("modules.formal.quaternionScale"));
         let layout = &provider["ckLayout"];
         assert_eq!(layout["sourceSha256"], "1a9ed27569f9e8036342163fa8421763d5b8755eeee933ee2ccde399392ecdc9");
         assert_eq!(layout["theorems"].as_array().unwrap().len(), 7);
@@ -881,8 +894,8 @@ mod tests {
         assert_eq!(layout["rustCorrespondence"], "unverified");
         assert_eq!(layout["pointingAccuracy"], "unverified");
         assert!(WORKFLOW_SKILL.contains("modules.formal.ckLayout"));
-        assert_eq!(provider["version"], "0.1.5");
-        assert_eq!(provider["revision"], "cc752c2cd32c9b70e6b898e5993b464a927f93d8");
+        assert_eq!(provider["version"], "0.1.6");
+        assert_eq!(provider["revision"], "f072720c7457a0b0599c36cec6d08b96e007eb38");
         assert_eq!(provider["bundleSha256"], "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f");
         assert_eq!(provider["wholeAlgorithmProof"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal"));

@@ -1,0 +1,106 @@
+//! Independently pinned CK mathematics. Neither input belongs to the
+//! 48 formula claims. The CLI never discovers Lean files from user paths.
+use super::{ALLOWED_AXIOMS, Context, Digest, Result, Sha256, ensure};
+use stkcraft_modules::formal;
+
+pub(super) struct Input {
+    pub(super) file: &'static str,
+    pub(super) bytes: &'static [u8],
+    digest: &'static str,
+    declared: &'static str,
+    theorems: &'static [&'static str],
+}
+
+pub(super) const INPUTS: [Input; 2] = [
+    Input {
+        file: "CkLayout.lean",
+        bytes: stkcraft_mathlib4::CK_LAYOUT_LEAN,
+        digest: formal::CK_LAYOUT_SHA256,
+        declared: stkcraft_mathlib4::CK_LAYOUT_SHA256,
+        theorems: &formal::CK_LAYOUT_THEOREMS,
+    },
+    Input {
+        file: "Quaternion.lean",
+        bytes: stkcraft_mathlib4::QUATERNION_LEAN,
+        digest: formal::QUATERNION_SHA256,
+        declared: stkcraft_mathlib4::QUATERNION_SHA256,
+        theorems: &formal::QUATERNION_THEOREMS,
+    },
+];
+
+impl Input {
+    pub(super) fn check(&self, bytes: &[u8]) -> Result<()> {
+        audited!("ck_proofs::Input::check", serde_json::json!({"provider":formal::REVISION,"bytes":bytes.len(),"sha256":self.digest}), {
+            ensure!(self.declared == self.digest, "unreviewed CK proof pin");
+            ensure!(bytes.len() == self.bytes.len() && format!("{:x}", Sha256::digest(bytes)) == self.digest, "CK proof source digest mismatch");
+            Ok(())
+        })
+    }
+
+    pub(super) fn audit(&self, output: &str) -> Result<()> {
+        audited!("ck_proofs::Input::audit", serde_json::json!({"source":self.digest,"bytes":output.len(),"theorems":self.theorems.len()}), {
+            // The pinned compiler prints the same three axioms in two orders.
+            // Require the entire set once per theorem and no other declarations.
+            ensure!(output.len() <= 4096, "oversized CK proof audit");
+            let mut lines = output.lines();
+            for name in self.theorems {
+                let report = lines.next().context("missing CK proof audit")?;
+                let list = report
+                    .strip_prefix(&format!("'{name}' depends on axioms: ["))
+                    .and_then(|s| s.strip_suffix(']'))
+                    .context("unexpected CK proof declaration")?;
+                ensure!(
+                    list.split(", ").count() == ALLOWED_AXIOMS.len()
+                        && ALLOWED_AXIOMS.iter().all(|expected| list.split(", ").any(|a| a == *expected)),
+                    "unexpected CK proof axioms for {name}"
+                );
+            }
+            ensure!(lines.next().is_none(), "extra CK proof audit output");
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proof_sources_are_not_interchangeable() {
+        for input in &INPUTS {
+            assert!(input.check(input.bytes).is_ok());
+            let mut corrupt = input.bytes.to_vec();
+            corrupt[0] ^= 1;
+            assert!(input.check(&corrupt).is_err());
+            assert!(input.check(&[]).is_err());
+            let bad_pin = Input { declared: formal::BUNDLE_SHA256, ..*input };
+            assert!(bad_pin.check(input.bytes).is_err());
+            for other in &INPUTS {
+                assert_eq!(input.check(other.bytes).is_ok(), input.file == other.file);
+            }
+        }
+    }
+
+    #[test]
+    fn only_complete_ordered_ck_reports_with_reviewed_axioms_pass() {
+        for input in &INPUTS {
+            let mut lines: Vec<_> =
+                input.theorems.iter().map(|name| format!("'{name}' depends on axioms: [propext, Classical.choice, Quot.sound]")).collect();
+            let valid = lines.join("\n");
+            for other in &INPUTS {
+                assert_eq!(other.audit(&valid).is_ok(), input.file == other.file);
+            }
+            assert!(input.audit(&valid.replace("propext, Classical.choice", "Classical.choice, propext").replace('\n', "\r\n")).is_ok());
+            for bad in ["sorryAx", "propext", "Quot.sound, sorryAx", ""] {
+                assert!(input.audit(&valid.replacen("Quot.sound", bad, 1)).is_err());
+            }
+            assert!(input.audit(&lines[1..].join("\n")).is_err());
+            assert!(input.audit(&format!("{valid}\n{}", lines[0])).is_err());
+            assert!(input.audit(&"x".repeat(4097)).is_err());
+            lines.swap(0, 1);
+            assert!(input.audit(&lines.join("\n")).is_err());
+            lines[0] = lines[1].clone();
+            assert!(input.audit(&lines.join("\n")).is_err());
+        }
+    }
+}

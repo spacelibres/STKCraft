@@ -1643,6 +1643,25 @@ mod tests {
     }
 
     #[test]
+    fn checked_ck_scale_errors_are_not_absent_samples() {
+        let clock = sample_ck_clock();
+        // The squared norm 4t² rounds to zero, is subnormal (2^-1024),
+        // is exactly one or overflows. Only the unit case is accepted.
+        for t in [f64::from_bits(1), 2_f64.powi(-513), 0.5, f64::MAX] {
+            let mut bytes = build_daf(b"DAF/CK  ", 6, &[-901, 1, 1, 0], &[t, -t, t, -t, 4., 1.], 4., 4.);
+            bytes[88..96].copy_from_slice(b"LTL-IEEE");
+            let binding = CkBinding { spacecraft_id: -9, instrument: -901, frame: 1, ck_sha256: Sha256::digest(&bytes).into() };
+            let result = clock.ck_snapshot(bytes, binding).unwrap().pointing(4., false);
+            if t == 0.5 {
+                // Stkcraft.GeoCalc.q_stress, reference to instrument.
+                assert_eq!(result.unwrap().unwrap().reference_to_instrument, [[0., 0., 1.], [-1., 0., 0.], [0., -1., 0.]]);
+            } else {
+                assert!(matches!(result, Err(SpiceError::Malformed(_))));
+            }
+        }
+    }
+
+    #[test]
     fn verified_ck_snapshots_separate_gaps_rates_and_query_errors() {
         use std::sync::{Arc, Mutex};
         use stkcraft_trace::{Sink, Value};

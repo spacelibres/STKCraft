@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.124] - 2026-12-29
+
+### Changes
+
+- P2eb · 2026-12-29 · G2 / F2. Pin MathLib4 0.1.6 and verify the seven real quaternion identities independently of the seven integer layout results. MCP and the Skill expose both scopes and the active CK policy.
+
+### Migration
+
+- P2eb · Refresh the pinned verification dependency and its changelog in offline evidence. GeoCalc stays at 0.2.18. No project or formula bundle migration.
+
+### Validation
+
+- P2eb · Reproduced missing MCP metadata. Verified both Lean inputs, source substitution rejection, audit order and axioms. Checked the exact unit rotation and three rejected scales. The strict check reports 48 algorithms without complete proofs.
+
+### Limitations
+
+- P2eb · No runtime rescaling. Binary64 correspondence, interpolation, full algorithm proofs and STK parity remain unverified.
+
 ## [0.1.123] - 2026-12-29
 
 ### Changes

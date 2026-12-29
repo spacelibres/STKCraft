@@ -137,6 +137,7 @@ fn provider_pins(zh: &str, en: &str, lock: &str) -> Result<serde_json::Value> {
                     );
                     pin["bundleSha256"] = formal::BUNDLE_SHA256.into();
                     pin["ckLayoutSha256"] = formal::CK_LAYOUT_SHA256.into();
+                    pin["quaternionSha256"] = formal::QUATERNION_SHA256.into();
                 } else {
                     let digest = entry.get("checksum").and_then(|v| v.as_str()).context("missing package digest")?;
                     ensure!(
@@ -296,6 +297,7 @@ fn single_plan_matches_module_catalog_and_english_mirror() -> Result<()> {
     }
     assert_eq!(pins["formal"]["bundleSha256"], stkcraft_mathlib4::SCOPED_V1_SHA256);
     assert_eq!(pins["formal"]["ckLayoutSha256"], stkcraft_mathlib4::CK_LAYOUT_SHA256);
+    assert_eq!(pins["formal"]["quaternionSha256"], stkcraft_mathlib4::QUATERNION_SHA256);
     assert_eq!(pins["time"]["version"], "0.2.10");
     assert_eq!(pins["geometry"]["version"], "0.2.18");
     assert_eq!(pins["environment"]["version"], stkcraft_modules::environment::VERSION);
