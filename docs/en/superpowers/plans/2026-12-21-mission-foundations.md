@@ -2267,3 +2267,9 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Verify the MathLib4 0.1.12 source pin, compiled decoder dependency, eight declarations and ten synthetic controls. Reject changed bytes, reports and assembly pins.
 2. Use an independent Rust consumer to extract 62 positive GM and 231 axis components from the reviewed gm_de440.tpc and pck00011.tpc files. Check the rational and bit pattern of each result using Lean. Exclude the nonpositive BODY905_GM.
 3. Keep the assembly and MCP pins aligned. A certificate establishes a supplied pair only. The 19 differing generic reader candidates require the checked interface before migration.
+
+### P2em · F2 / G2 / H4 · Check decimal token and word pairs
+
+1. Pin the six MathLib4 0.1.13 declarations and their binary64 imports. Test malformed syntax, wrong words and exact range boundaries.
+2. Capture final GM and RADII tokens through the same standalone parser. Check both reviewed kernels independently in one local batch and compare positive components to the P2el baseline. Keep exact zero separate.
+3. Align assembly, MCP and Skill metadata. Reject stale files, digests and axiom reports. Preserve the existing runtime and record the unresolved proof boundary.

@@ -1175,7 +1175,7 @@ enum AssignmentMode {
 }
 
 fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
-    let result = parse_assignments_untraced(text, AssignmentMode::Local);
+    let result = parse_assignments_observed(text, AssignmentMode::Local, |_, _, _| {});
     stkcraft_trace::function_result("ephem::spice::parse_assignments", || {
         stkcraft_trace::json!({"input":{"bytes":text.len(),"source":"text kernel"},
            "output":result.as_ref().ok().map(|(a,s)|stkcraft_trace::json!({"numeric":a.len(),"text_or_date":s.len()})),
@@ -1184,173 +1184,184 @@ fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
     result
 }
 
-// Traced at parse_assignments or TextPck::parse_standalone, including syntax and limit errors.
-fn parse_assignments_untraced(text: &str, mode: AssignmentMode) -> Result<AssignmentMaps, SpiceError> {
-    // Bounded independently of the caller; text kernels must never allocate like SPKs.
-    const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
-    const MAX_ASSIGNMENT_BYTES: usize = 4096;
-    const MAX_VALUES: usize = 400_000;
-    const MAX_VARIABLES: usize = 26_003;
-    if text.len() > MAX_TEXT_BYTES {
-        return Err(SpiceError::Malformed("text kernel exceeds size limit"));
-    }
-    let mut arrays: HashMap<String, Vec<f64>> = HashMap::new();
-    let mut strings: HashMap<String, String> = HashMap::new();
-    let mut total_values = 0usize;
-    let mut active = false;
-    let mut lines = text.lines();
-    while let Some(raw) = lines.next() {
-        let line = raw.trim();
-        if line.eq_ignore_ascii_case("\\begindata") {
-            active = true;
-            continue;
+/// The operator audit uses exactly the same file limit as the runtime.
+pub const MAX_TEXT_KERNEL_BYTES: usize = 16 * 1024 * 1024;
+fn parse_assignments_observed(text: &str, mode: AssignmentMode, mut observe: impl FnMut(&str, usize, &str)) -> Result<AssignmentMaps, SpiceError> {
+    let result = (|| {
+        // Bounded independently of the caller; text kernels must never allocate like SPKs.
+        const MAX_TEXT_BYTES: usize = MAX_TEXT_KERNEL_BYTES;
+        const MAX_ASSIGNMENT_BYTES: usize = 4096;
+        const MAX_VALUES: usize = 400_000;
+        const MAX_VARIABLES: usize = 26_003;
+        if text.len() > MAX_TEXT_BYTES {
+            return Err(SpiceError::Malformed("text kernel exceeds size limit"));
         }
-        if line.eq_ignore_ascii_case("\\begintext") {
-            active = false;
-            continue;
-        }
-        if !active || line.is_empty() {
-            continue;
-        }
-        let Some(position) = line.find('=') else {
-            return Err(SpiceError::Malformed("invalid text kernel assignment"));
-        };
-        let raw_name = line[..position].trim();
-        let append = raw_name.ends_with('+');
-        // A standalone file cannot prove that an earlier pool did not contribute
-        // to the value. Check the operator here, never inside continuation lines.
-        if append && mode == AssignmentMode::StandalonePck {
-            return Err(SpiceError::Unsupported("incremental PCK assignment requires a combined kernel pool"));
-        }
-        let name = if append { raw_name[..raw_name.len() - 1].trim_end() } else { raw_name };
-        if name.is_empty() || name.len() > 32 || name.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '(' | ')' | '=')) {
-            return Err(SpiceError::Malformed("invalid kernel assignment name"));
-        }
-        let mut value = line[position + 1..].trim().to_string();
-        if value.len() > MAX_ASSIGNMENT_BYTES {
-            return Err(SpiceError::Malformed("kernel assignment is too long"));
-        }
-        let balance = |text: &str| -> Option<i32> {
-            let mut depth = 0i32;
-            let mut quoted = false;
-            for ch in text.chars() {
-                if ch == '\'' {
-                    quoted = !quoted;
-                }
-                if !quoted && ch == '(' {
-                    depth += 1;
-                }
-                if !quoted && ch == ')' {
-                    depth -= 1;
-                    if depth < 0 {
-                        return None;
-                    }
-                }
+        let mut arrays: HashMap<String, Vec<f64>> = HashMap::new();
+        let mut strings: HashMap<String, String> = HashMap::new();
+        let mut total_values = 0usize;
+        let mut active = false;
+        let mut lines = text.lines();
+        while let Some(raw) = lines.next() {
+            let line = raw.trim();
+            if line.eq_ignore_ascii_case("\\begindata") {
+                active = true;
+                continue;
             }
-            if quoted { None } else { Some(depth) }
-        };
-        let mut depth = balance(&value).ok_or(SpiceError::Malformed("invalid kernel value"))?;
-        while depth > 0 {
-            let Some(next) = lines.next() else {
-                return Err(SpiceError::Malformed("unterminated kernel assignment"));
+            if line.eq_ignore_ascii_case("\\begintext") {
+                active = false;
+                continue;
+            }
+            if !active || line.is_empty() {
+                continue;
+            }
+            let Some(position) = line.find('=') else {
+                return Err(SpiceError::Malformed("invalid text kernel assignment"));
             };
-            if next.trim().starts_with('\\') {
-                return Err(SpiceError::Malformed("unterminated kernel assignment"));
+            let raw_name = line[..position].trim();
+            let append = raw_name.ends_with('+');
+            // A standalone file cannot prove that an earlier pool did not contribute
+            // to the value. Check the operator here, never inside continuation lines.
+            if append && mode == AssignmentMode::StandalonePck {
+                return Err(SpiceError::Unsupported("incremental PCK assignment requires a combined kernel pool"));
             }
-            if value.len().saturating_add(next.len()).saturating_add(1) > MAX_ASSIGNMENT_BYTES {
+            let name = if append { raw_name[..raw_name.len() - 1].trim_end() } else { raw_name };
+            if name.is_empty() || name.len() > 32 || name.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '(' | ')' | '=')) {
+                return Err(SpiceError::Malformed("invalid kernel assignment name"));
+            }
+            let mut value = line[position + 1..].trim().to_string();
+            if value.len() > MAX_ASSIGNMENT_BYTES {
                 return Err(SpiceError::Malformed("kernel assignment is too long"));
             }
-            value.push(' ');
-            value.push_str(next.trim());
-            depth = balance(&value).ok_or(SpiceError::Malformed("invalid kernel value"))?;
-        }
-        if value.contains('\'') || value.contains('@') {
-            // Keep literal dates until the time adapter can validate them.
-            if value.contains('\'') {
+            let balance = |text: &str| -> Option<i32> {
+                let mut depth = 0i32;
                 let mut quoted = false;
-                for ch in value.chars() {
+                for ch in text.chars() {
                     if ch == '\'' {
                         quoted = !quoted;
-                    } else if !quoted && !ch.is_whitespace() && !matches!(ch, '(' | ')' | ',') {
-                        return Err(SpiceError::Malformed("invalid string kernel value"));
+                    }
+                    if !quoted && ch == '(' {
+                        depth += 1;
+                    }
+                    if !quoted && ch == ')' {
+                        depth -= 1;
+                        if depth < 0 {
+                            return None;
+                        }
                     }
                 }
-                if quoted {
-                    return Err(SpiceError::Malformed("unterminated kernel string"));
+                if quoted { None } else { Some(depth) }
+            };
+            let mut depth = balance(&value).ok_or(SpiceError::Malformed("invalid kernel value"))?;
+            while depth > 0 {
+                let Some(next) = lines.next() else {
+                    return Err(SpiceError::Malformed("unterminated kernel assignment"));
+                };
+                if next.trim().starts_with('\\') {
+                    return Err(SpiceError::Malformed("unterminated kernel assignment"));
                 }
-            } else {
-                let content = value.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')).unwrap_or(&value);
-                if content.contains(['(', ')']) {
-                    return Err(SpiceError::Malformed("invalid date vector"));
-                }
-                for token in content.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()) {
-                    if !token.starts_with('@') && token.replace(['D', 'd'], "E").parse::<f64>().ok().filter(|number| number.is_finite()).is_none() {
-                        return Err(SpiceError::Malformed("invalid date kernel value"));
-                    }
-                }
-                // Join the elements of each += vector, never its parentheses.
-                // Preserve the original syntax of unrelated opaque kernel fields.
-                if name == "DELTET/DELTA_AT" {
-                    value = content.to_owned();
-                }
-            }
-            if append && arrays.contains_key(name) {
-                return Err(SpiceError::Malformed("kernel assignment type mismatch"));
-            }
-            if !append {
-                if let Some(previous) = arrays.remove(name) {
-                    total_values = total_values.saturating_sub(previous.len());
-                }
-                strings.insert(name.to_string(), value);
-            } else if let Some(existing) = strings.get_mut(name) {
-                if existing.len().saturating_add(value.len()).saturating_add(1) > MAX_ASSIGNMENT_BYTES {
+                if value.len().saturating_add(next.len()).saturating_add(1) > MAX_ASSIGNMENT_BYTES {
                     return Err(SpiceError::Malformed("kernel assignment is too long"));
                 }
-                existing.push(' ');
-                existing.push_str(&value);
-            } else {
-                strings.insert(name.to_string(), value);
+                value.push(' ');
+                value.push_str(next.trim());
+                depth = balance(&value).ok_or(SpiceError::Malformed("invalid kernel value"))?;
             }
-        } else {
-            let value = value.trim();
-            let trimmed = value.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')).unwrap_or(value);
-            let mut numbers = Vec::new();
-            for token in trimmed.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()) {
-                let normalized = token.replace(['D', 'd'], "E");
-                let number = normalized.parse::<f64>().map_err(|_| SpiceError::Malformed("invalid numeric kernel value"))?;
-                if !number.is_finite() {
-                    return Err(SpiceError::Malformed("non-finite kernel value"));
+            if value.contains('\'') || value.contains('@') {
+                // Keep literal dates until the time adapter can validate them.
+                if value.contains('\'') {
+                    let mut quoted = false;
+                    for ch in value.chars() {
+                        if ch == '\'' {
+                            quoted = !quoted;
+                        } else if !quoted && !ch.is_whitespace() && !matches!(ch, '(' | ')' | ',') {
+                            return Err(SpiceError::Malformed("invalid string kernel value"));
+                        }
+                    }
+                    if quoted {
+                        return Err(SpiceError::Malformed("unterminated kernel string"));
+                    }
+                } else {
+                    let content = value.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')).unwrap_or(&value);
+                    if content.contains(['(', ')']) {
+                        return Err(SpiceError::Malformed("invalid date vector"));
+                    }
+                    for token in content.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()) {
+                        if !token.starts_with('@') && token.replace(['D', 'd'], "E").parse::<f64>().ok().filter(|number| number.is_finite()).is_none()
+                        {
+                            return Err(SpiceError::Malformed("invalid date kernel value"));
+                        }
+                    }
+                    // Join the elements of each += vector, never its parentheses.
+                    // Preserve the original syntax of unrelated opaque kernel fields.
+                    if name == "DELTET/DELTA_AT" {
+                        value = content.to_owned();
+                    }
                 }
-                numbers.push(number);
-            }
-            if numbers.is_empty() {
-                return Err(SpiceError::Malformed("empty kernel assignment"));
-            }
-            if append && strings.contains_key(name) {
-                return Err(SpiceError::Malformed("kernel assignment type mismatch"));
-            }
-            let previous = if append { 0 } else { arrays.get(name).map_or(0, Vec::len) };
-            total_values = total_values.saturating_sub(previous);
-            total_values = total_values.checked_add(numbers.len()).ok_or(SpiceError::Malformed("kernel value count overflow"))?;
-            if total_values > MAX_VALUES {
-                return Err(SpiceError::Malformed("too many kernel values"));
-            }
-            if !append {
-                strings.remove(name);
-                arrays.insert(name.to_string(), numbers);
+                if append && arrays.contains_key(name) {
+                    return Err(SpiceError::Malformed("kernel assignment type mismatch"));
+                }
+                if !append {
+                    if let Some(previous) = arrays.remove(name) {
+                        total_values = total_values.saturating_sub(previous.len());
+                    }
+                    strings.insert(name.to_string(), value);
+                } else if let Some(existing) = strings.get_mut(name) {
+                    if existing.len().saturating_add(value.len()).saturating_add(1) > MAX_ASSIGNMENT_BYTES {
+                        return Err(SpiceError::Malformed("kernel assignment is too long"));
+                    }
+                    existing.push(' ');
+                    existing.push_str(&value);
+                } else {
+                    strings.insert(name.to_string(), value);
+                }
             } else {
-                let existing = arrays.entry(name.to_string()).or_default();
-                if existing.len().saturating_add(numbers.len()) > MAX_VALUES {
+                let value = value.trim();
+                let trimmed = value.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')).unwrap_or(value);
+                let mut numbers = Vec::new();
+                for token in trimmed.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()) {
+                    let normalized = token.replace(['D', 'd'], "E");
+                    let number = normalized.parse::<f64>().map_err(|_| SpiceError::Malformed("invalid numeric kernel value"))?;
+                    if !number.is_finite() {
+                        return Err(SpiceError::Malformed("non-finite kernel value"));
+                    }
+                    observe(name, numbers.len(), token);
+                    numbers.push(number);
+                }
+                if numbers.is_empty() {
+                    return Err(SpiceError::Malformed("empty kernel assignment"));
+                }
+                if append && strings.contains_key(name) {
+                    return Err(SpiceError::Malformed("kernel assignment type mismatch"));
+                }
+                let previous = if append { 0 } else { arrays.get(name).map_or(0, Vec::len) };
+                total_values = total_values.saturating_sub(previous);
+                total_values = total_values.checked_add(numbers.len()).ok_or(SpiceError::Malformed("kernel value count overflow"))?;
+                if total_values > MAX_VALUES {
                     return Err(SpiceError::Malformed("too many kernel values"));
                 }
-                existing.extend(numbers);
+                if !append {
+                    strings.remove(name);
+                    arrays.insert(name.to_string(), numbers);
+                } else {
+                    let existing = arrays.entry(name.to_string()).or_default();
+                    if existing.len().saturating_add(numbers.len()) > MAX_VALUES {
+                        return Err(SpiceError::Malformed("too many kernel values"));
+                    }
+                    existing.extend(numbers);
+                }
+            }
+            if arrays.len().saturating_add(strings.len()) > MAX_VARIABLES {
+                return Err(SpiceError::Malformed("too many kernel assignments"));
             }
         }
-        if arrays.len().saturating_add(strings.len()) > MAX_VARIABLES {
-            return Err(SpiceError::Malformed("too many kernel assignments"));
-        }
-    }
-    Ok((arrays, strings))
+        Ok((arrays, strings))
+    })();
+    stkcraft_trace::function_result("ephem::spice::parse_assignments_observed", || {
+        stkcraft_trace::json!({"input":{"bytes":text.len(),"source":"text kernel","standalone":mode==AssignmentMode::StandalonePck},
+           "output":result.as_ref().ok().map(|(a,s)|stkcraft_trace::json!({"numeric":a.len(),"text_or_date":s.len()})),
+           "error":result.is_err()})
+    });
+    result
 }
 
 /// Convert the shared TAI timeline to SPK ephemeris seconds past J2000 TDB.

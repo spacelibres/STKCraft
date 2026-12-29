@@ -78,6 +78,8 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 沿 `gridProof` 查询 `modules.formal.binary64`。检查总装来源摘要和导入的公式包摘要后再引用八条声明。范围从正零到最大有限正值。一次成功核验证明一对有理数和位模式的对应关系，未覆盖溢出、十进制文本提取和 Rust 实现。
 
+从 `modules.formal.decimal64` 读取逐值核验范围和上限，对照总装的 `decimal64Sha256`。只由本地操作者运行 `cargo xtask lean --pck`，禁止通过 MCP 传送路径或内核。零值编码正确时仍拒绝该物理字段。
+
 用 `{"summary":true}` 调用 `kernel.list`。将返回的 `loadedKernelSetSha256` 作为 `expectedKernelSetSha256`，与 NAIF 整数编号 `body` 一起交给 `kernel.constants`。文件由[本地宿主](cli.md)预先选择。调用方不能传路径。此工具未进入工程查询白名单。
 
 分别核对 `gm` 和 `radii`。两项各带自己的 `source.sha256`、值和单位。变量缺失时对应项为 null。最高优先级定义无效会终止整个请求。遇到 `stale_analysis` 应重新核对文件清单及顺序。见[选取规则与边界](module-assembly.md)。

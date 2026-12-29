@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Reviewed, immutable evidence for this verification tool only.
-stkcraft-mathlib4 = { version = "=0.1.12", git = "https://github.com/spacelibres/STKCraft-MathLib4", rev = "4f4099e121003a9ab5c938417606c39cb05d0466" }
+stkcraft-mathlib4 = { version = "=0.1.13", git = "https://github.com/spacelibres/STKCraft-MathLib4", rev = "1ae3e838972093c4994a6acdf65568e2e4d04c0e" }
 anyhow.workspace = true
 # One locked integer implementation for proof witnesses and exact covariance checks.
 num-bigint.workspace = true
@@ -26,6 +26,7 @@ serde_json.workspace = true
 sha2.workspace = true
 syn = { version = "2", features = ["full", "parsing", "extra-traits"] }
 stkcraft-mathlib.workspace = true
+stkcraft-ephem = { workspace = true, features = ["pck-evidence"] }
 stkcraft-compute-api = { workspace = true, features = ["access-evidence"] }
 stkcraft-trace.workspace = true
 stkcraft-modules.workspace = true

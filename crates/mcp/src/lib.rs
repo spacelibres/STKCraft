@@ -1040,6 +1040,14 @@ mod tests {
         assert_eq!(history["nativeHistoryIndependent"], false);
         assert_eq!(history["certified"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal.ckHistory"));
+        let decimal = &provider["decimal64"];
+        assert_eq!(decimal["sourceSha256"], "08e1433f1f92c9f0b9923fc3cf3a1375e0797a70a3ab208e57d09d23885b1f43");
+        assert_eq!(decimal["theorems"][4], "Stkcraft.GeoCalc.decimal64_certificate");
+        assert_eq!(decimal["audit"], "cargo xtask lean --pck");
+        assert_eq!(decimal["maxComponents"], 512);
+        assert_eq!(decimal["rustCorrespondence"], "unverified");
+        assert_eq!(decimal["certified"], false);
+        assert!(WORKFLOW_SKILL.contains("modules.formal.decimal64"));
         let grid = &provider["binary64"];
         assert_eq!(grid["sourceSha256"], "5f5a44504c8f793f9eebdd87dc8239468179b939b78e9504532288e783949882");
         assert_eq!(grid["importsBundleSha256"], provider["bundleSha256"]);
@@ -1063,8 +1071,8 @@ mod tests {
         assert_eq!(pck["rustCorrespondence"], "unverified");
         assert_eq!(pck["certified"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal.pckConstants"));
-        assert_eq!(provider["version"], "0.1.12");
-        assert_eq!(provider["revision"], "4f4099e121003a9ab5c938417606c39cb05d0466");
+        assert_eq!(provider["version"], "0.1.13");
+        assert_eq!(provider["revision"], "1ae3e838972093c4994a6acdf65568e2e4d04c0e");
         assert_eq!(provider["bundleSha256"], "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f");
         assert_eq!(provider["wholeAlgorithmProof"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal"));

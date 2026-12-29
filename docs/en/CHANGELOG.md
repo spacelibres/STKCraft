@@ -4,6 +4,24 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.135] - 2026-12-29
+
+### Changes
+
+- P2em · 2026-12-29 · F2 / G2 / H4 · Pin MathLib4 0.1.13. Reuse standalone PCK parsing to check original GM and radii tokens against binary64 words per file digest. Assembly, MCP and the Skill share six declarations.
+
+### Migration
+
+- P2em · Add local cargo xtask lean --pck and decimal64Sha256. Preserve project formats, GeoCalc 0.2.18 and runtime selection.
+
+### Validation
+
+- P2em · Reproduced three failures on the previous host covering a missing proof, stale digest and missing MCP metadata. 21 targeted tests and 18 assembly items passed. Reproduced the default Lean depth failure at 128 bytes. Bound depth to 2048 in the local witness input and checked ties, subnormals and length boundaries.
+
+### Limitations
+
+- P2em · Pair checks cover bounded nonnegative decimals only. File parsing, Rust correspondence and physical accuracy remain unproved. No new full algorithm proofs or STK measurements.
+
 ## [0.1.134] - 2026-12-29
 
 ### Changes

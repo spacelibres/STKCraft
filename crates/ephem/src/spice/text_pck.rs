@@ -1,7 +1,7 @@
 //! Text planetary constants. NAIF Kernel Required Reading, "Text Kernels",
 //! and PCK Required Reading, "Body Shape". Positive values and exact arity
 //! are host requirements for the physical constants accepted here.
-use super::{AssignmentMaps, AssignmentMode, SpiceError, parse_assignments, parse_assignments_untraced};
+use super::{AssignmentMaps, AssignmentMode, SpiceError, parse_assignments, parse_assignments_observed};
 use std::collections::{BTreeSet, HashMap};
 use stkcraft_trace::{function_result, json};
 
@@ -27,10 +27,39 @@ impl TextPck {
     /// Read an independently attributable source. A variable composed with
     /// other files cannot be attributed to this file's digest alone.
     pub fn parse_standalone(text: &str) -> Result<Self, SpiceError> {
-        let result = parse_assignments_untraced(text, AssignmentMode::StandalonePck).and_then(Self::from_assignments);
+        let result = parse_assignments_observed(text, AssignmentMode::StandalonePck, |_, _, _| {}).and_then(Self::from_assignments);
         function_result("ephem::TextPck::parse_standalone", || {
             json!({"input":{"bytes":text.len(),"source":"text PCK","append":false},
             "output":{"loaded":result.is_ok()},"error":result.is_err()})
+        });
+        result
+    }
+
+    /// Capture only the final numeric GM and RADII tokens in one standalone
+    /// kernel. Keep opaque overrides as errors and never expose their contents.
+    #[cfg(feature = "pck-evidence")]
+    pub fn standalone_tokens(text: &str) -> Result<(Self, std::collections::BTreeMap<String, Vec<String>>), SpiceError> {
+        let result = (|| {
+            let target = |name: &str| name.starts_with("BODY") && (name.ends_with("_GM") || name.ends_with("_RADII"));
+            let mut tokens = std::collections::BTreeMap::<String, Vec<String>>::new();
+            let parsed = parse_assignments_observed(text, AssignmentMode::StandalonePck, |name, index, token| {
+                if target(name) {
+                    let row = tokens.entry(name.to_owned()).or_default();
+                    if index == 0 {
+                        row.clear();
+                    }
+                    row.push(token.to_owned());
+                }
+            })?;
+            let kernel = Self::from_assignments(parsed)?;
+            if kernel.opaque.iter().any(|name| target(name)) {
+                return Err(SpiceError::Malformed("nonnumeric planetary constant in audit"));
+            }
+            Ok((kernel, tokens))
+        })();
+        function_result("ephem::TextPck::standalone_tokens", || {
+            json!({"input":{"bytes":text.len(),"source":"text PCK","append":false},
+            "output":{"fields":result.as_ref().ok().map(|(_,tokens)| tokens.len())},"error":result.is_err()})
         });
         result
     }
@@ -143,6 +172,18 @@ mod tests {
         let guard = stkcraft_trace::install(sink.clone());
         let bytes =
             "\\begindata\nBODY399_GM=4D0\nBODY399_RADII=(5 4 3)\nBODY301_GM=9\nBODY301_GM='do not record'\nBODY301_RADII=(5 4 3 2)\nbody499_GM=3\n";
+        #[cfg(feature = "pck-evidence")]
+        {
+            assert!(TextPck::standalone_tokens(bytes).is_err());
+            assert!(TextPck::standalone_tokens("\\begindata\nBODY1_GM+=1").is_err());
+            let src = "\\begindata\nBODY2_GM='do not record'\nBODY2_GM=(9 8)\nBODY2_GM=+4d0\nBODY2_RADII=(5,\n.4e1 3.)\nBODY2_OTHER=7";
+            let (kernel, values) = TextPck::standalone_tokens(src).unwrap();
+            assert_eq!(values.len(), 2);
+            assert_eq!(values["BODY2_GM"], ["+4d0"]);
+            assert_eq!(values["BODY2_RADII"], ["5", ".4e1", "3."]);
+            assert_eq!(kernel.checked_radii(2).unwrap(), Some([5., 4., 3.]));
+            assert_eq!(kernel.checked_gm(2).unwrap(), TextPck::parse_standalone(src).unwrap().checked_gm(2).unwrap());
+        }
         let pck = TextPck::parse_standalone(bytes).unwrap();
         assert_eq!(pck.checked_gm(399).unwrap(), Some(4.));
         assert_eq!(pck.radii(399), Some([5., 4., 3.]));
@@ -152,10 +193,18 @@ mod tests {
         assert_eq!(pck.value("body499_GM"), Some(3.));
         assert_eq!(pck.value("do not record"), None);
         assert!(TextPck::parse_standalone("no variables").is_err());
+        // Empty input fails after parsing. Exercise a syntax error even in
+        // builds without the optional evidence collector.
+        assert!(TextPck::parse_standalone("\\begindata\nBODY1_GM=(1").is_err());
         assert!(TextPck::parse("no variables").is_err());
         assert!(TextPck::parse(bytes).is_ok());
         drop(guard);
         let records = sink.0.lock().unwrap();
+        for error in [false, true] {
+            assert!(records.iter().any(|r| r["function"] == "ephem::spice::parse_assignments_observed" && r["error"] == error));
+            #[cfg(feature = "pck-evidence")]
+            assert!(records.iter().any(|r| r["function"] == "ephem::TextPck::standalone_tokens" && r["error"] == error));
+        }
         for name in ["parse", "parse_standalone", "from_assignments", "positive", "radii", "checked_gm", "checked_radii"] {
             for error in [false, true] {
                 assert!(records.iter().any(|r| r["function"] == format!("ephem::TextPck::{name}") && r["error"] == error), "{name} {error}");

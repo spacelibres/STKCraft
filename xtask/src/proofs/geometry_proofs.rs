@@ -11,7 +11,7 @@ pub(super) struct Input {
     pub(super) theorems: &'static [&'static str],
 }
 
-pub(super) const INPUTS: [Input; 6] = [
+pub(super) const INPUTS: [Input; 7] = [
     Input {
         file: "CkLayout.lean",
         bytes: stkcraft_mathlib4::CK_LAYOUT_LEAN,
@@ -54,6 +54,13 @@ pub(super) const INPUTS: [Input; 6] = [
         declared: stkcraft_mathlib4::BINARY64_SHA256,
         theorems: &formal::BINARY64_THEOREMS,
     },
+    Input {
+        file: "Decimal64.lean",
+        bytes: stkcraft_mathlib4::DECIMAL64_LEAN,
+        digest: formal::DECIMAL64_SHA256,
+        declared: stkcraft_mathlib4::DECIMAL64_SHA256,
+        theorems: &formal::DECIMAL64_THEOREMS,
+    },
 ];
 
 impl Input {
@@ -81,8 +88,11 @@ impl Input {
                     .and_then(|s| s.strip_suffix(']'))
                     .context("unexpected geometry proof declaration")?;
                 let required: &[&str] = match *name {
-                    "Stkcraft.GeoCalc.ck_scan_miss" => &["propext", "Quot.sound"],
-                    "Stkcraft.GeoCalc.ck_scan_priority" | "Stkcraft.GeoCalc.ck_batch_reset" | "Stkcraft.GeoCalc.ck_batch_reverse" => &["propext"],
+                    "Stkcraft.GeoCalc.ck_scan_miss" | "Stkcraft.GeoCalc.decimal_append" => &["propext", "Quot.sound"],
+                    "Stkcraft.GeoCalc.decimal_fold"
+                    | "Stkcraft.GeoCalc.ck_scan_priority"
+                    | "Stkcraft.GeoCalc.ck_batch_reset"
+                    | "Stkcraft.GeoCalc.ck_batch_reverse" => &["propext"],
                     _ => &ALLOWED_AXIOMS,
                 };
                 ensure!(
@@ -99,6 +109,16 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decimal_proof_uses_the_reviewed_binary64_model() {
+        let input = INPUTS.iter().find(|p| p.file == "Decimal64.lean").expect("missing decimal audit");
+        assert_eq!(input.theorems.len(), 6);
+        assert_eq!(input.digest, "08e1433f1f92c9f0b9923fc3cf3a1375e0797a70a3ab208e57d09d23885b1f43");
+        let source = std::str::from_utf8(input.bytes).unwrap();
+        assert!(source.starts_with("import GeoCalc.Binary64\n"));
+        assert!(source.lines().filter_map(|line| line.strip_prefix("#print axioms ")).eq(input.theorems.iter().copied()));
+    }
 
     #[test]
     fn binary64_proof_imports_reviewed_science_and_audits_all_declarations() {
@@ -145,8 +165,8 @@ mod tests {
                 .enumerate()
                 .map(|(i, name)| {
                     let axioms = match (input.file, i) {
-                        ("CkHistory.lean", 0) => "propext, Quot.sound",
-                        ("CkHistory.lean", 1..=3) => "propext",
+                        ("CkHistory.lean", 0) | ("Decimal64.lean", 1) => "propext, Quot.sound",
+                        ("CkHistory.lean", 1..=3) | ("Decimal64.lean", 0) => "propext",
                         _ => "propext, Classical.choice, Quot.sound",
                     };
                     format!("'{name}' depends on axioms: [{axioms}]")
