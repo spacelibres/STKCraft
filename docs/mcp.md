@@ -1,6 +1,10 @@
-> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-28 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
+> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 基线）
 
 # STKCraft MCP server
+
+## 工程会话 · 0.1.132
+
+选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 12 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。请求不可用工具时，包括提交任务，均返回 `-32602`。通用本地会话仍用 `serve`。其中的 `kernel.constants`、`kernel.orientation` 和 `object.subpoint` 对工程会话关闭。
 
 ## 已验证范围 · 0.1.116
 
@@ -18,7 +22,7 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 本机 stdio 服务启动时加载用户指定的工程。省略 `--project` 启动空会话。无法加载工程时退出。工程能打开但引用的星历不可用时，仍可查询视图定义，依赖该星历的计算会失败。客户端不能更换工程路径。
 
-- `--read-only` 在列举和执行时使用同一份清单。只有显式开放、已声明参数且引擎效果为只读的 19 个命令可以执行。省略此选项时开放 30 个命令，另外 11 个为 `scenario.sample`、`scenario.new`、`scenario.set`、`object.create.satellite`、`object.create.facility`、`object.create.sensor`、`sensor.set`、`access.settings`、`timeline.set`、`timeline.remove` 和可写文件的 `report.generate`。只读限制作用于命令效果，应用仍可写诊断日志。
+- `--read-only` 在列举和执行时使用同一份清单。未绑定 CK 快照时，可执行 20 个已声明参数的只读命令。省略此选项时开放 31 个命令，另外 11 个为 `scenario.sample`、`scenario.new`、`scenario.set`、`object.create.satellite`、`object.create.facility`、`object.create.sensor`、`sensor.set`、`access.settings`、`timeline.set`、`timeline.remove` 和可写文件的 `report.generate`。只读限制作用于命令效果，应用仍可写诊断日志。绑定 CK 快照后两种模式均增加 kernel.pointing。
 - 当前工具名就是命令 ID。调用 `timeline.list` 获取名称，向 `timeline.compute` 传入已保存的 `name`。返回 `view`、按保存顺序重算的 `tracks` 和 `intervalReport`。隐藏仅改变显示，仍参加该视图的集合运算。需要单站结果时用 `access.compute`。将同一对象对、约束和 `stateContext.access.contextSha256` 作为 `expectedContextSha256` 传给 `report.preview`，可检查窗口是否仍与当前计算一致。预览拒绝 `path`，包括空值。
 - 本机支持 2025-11-25。所有目标支持 2025-06-18、2025-03-26 与旧版 2024-11-05。未知版本协商到 2025-06-18，未指定版本沿用旧版。所有成功结果均含 JSON 文本，2025-11-25 和 2025-06-18 的对象结果另有 `structuredContent`。新版参数错误用 `-32602`，引擎错误类别在 `error.data.class`。执行失败用 `isError=true`，内容 JSON 含 `class`。旧版引擎失败保持 `-32603`。请求上限 8 MiB，编码后的响应上限 64 MiB。超限分别返回 `-32600` 和 `-32603`。
 
@@ -67,6 +71,12 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 ### 椭圆轨道诊断与预览
 
 先查 `knowledge.status.modules.geometry.elliptic`。对 TLE 对象，`object.list` 的 `orbit.semiMajorAxisKm` 和 `orbit.periodMinutes` 来自平均运动。缺少摘要时先检查来源。任务传播器与实际证据以状态查询的 `stateContext` 为准。Rust 快捷接口 `position_eci` 返回二体近似的 TEME 位置。行星拟合采用 TT 近似，地球原点用地月质心代替。精密任务须另行核对 SPK 的中心、坐标系和覆盖范围。
+
+### 文本 PCK 天体常数
+
+用 `{"summary":true}` 调用 `kernel.list`。将返回的 `loadedKernelSetSha256` 作为 `expectedKernelSetSha256`，与 NAIF 整数编号 `body` 一起交给 `kernel.constants`。文件由[本地宿主](cli.md)预先选择。调用方不能传路径。此工具未进入工程查询白名单。
+
+分别核对 `gm` 和 `radii`。两项各带自己的 `source.sha256`、值和单位。变量缺失时对应项为 null。最高优先级定义无效会终止整个请求。遇到 `stale_analysis` 应重新核对文件清单及顺序。见[选取规则与边界](module-assembly.md)。
 
 ### 二进制 PCK 姿态查询
 

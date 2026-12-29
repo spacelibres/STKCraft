@@ -246,6 +246,32 @@ mod tests {
     }
 
     #[test]
+    fn text_pck_diagnostics_follow_each_query_and_exclude_private_data() {
+        let dir = directory();
+        let mut engine = crate::Engine::new();
+        engine.set_diagnostics(Diagnostics::open_with_debug(&dir, true).unwrap());
+        let file = dir.join("private-marker.tpc");
+        let bytes = b"KPL/PCK\n\\begindata\nBODY399_GM=2\nBODY301_GM='private-marker'\n";
+        fs::write(&file, bytes).unwrap();
+        let _scope = engine.debug_trace_scope();
+        assert!(crate::parse_kernel_bytes(b"private-marker".to_vec()).is_err());
+        let loaded = crate::read_gm_pck(&file).unwrap();
+        assert!(crate::gm_from_pck(&loaded, 301).is_err());
+        assert_eq!(crate::gm_from_pck(&loaded, 399).unwrap(), 2.);
+        engine.execute("kernel.load", &json!({"path":file})).unwrap();
+        engine.execute("kernel.constants", &json!({"body":399})).unwrap();
+        assert!(engine.execute("kernel.constants", &json!({"body":301})).is_err());
+        let records = read_records(&dir);
+        for name in ["parse_kernel_bytes", "Engine::body_constants", "cmd_kernel_constants", "gm_from_pck"] {
+            let function = format!("engine::{name}");
+            let fields: Vec<_> = records.iter().map(|r| &r["fields"]).filter(|v| v["function"] == function).collect();
+            assert!(fields.iter().any(|v| v["error"] == false || v["error"].is_null()), "success {function}");
+            assert!(fields.iter().any(|v| v["error"] == true || v["error"].is_string()), "failure {function}");
+            assert!(!format!("{fields:?}").contains("private-marker"));
+        }
+    }
+
+    #[test]
     fn kernel_state_trace_records_safe_numeric_inputs_and_failure() {
         let dir = directory();
         let mut engine = crate::Engine::new();

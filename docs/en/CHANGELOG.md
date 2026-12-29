@@ -4,6 +4,42 @@ Every verified internal iteration is recorded here. Version components mean majo
 
 Versions 0.1.0–0.1.5 were retrospectively recorded from git on 2026-11-09. Actual versions are preserved; missing iteration numbers and releases are not invented.
 
+## [0.1.132] - 2026-12-29
+
+### Changes
+
+- P2ej · 2026-12-29 · H4 / I2 · Add stkcraft_mcp::serve_project for host-selected revisions. Filter the read-only tool catalog by the existing project query list and five static knowledge operations.
+
+### Migration
+
+- P2ej · Project hosts must switch from generic read-only serving to serve_project. Project calls to kernel.constants, kernel.orientation and object.subpoint are unavailable. General local sessions are unchanged.
+
+### Validation
+
+- P2ej · Reproduced the three extra tools on the generic pipe. Checked the exact 17 names, direct calls, tasks, protocol renegotiation and writer failure.
+
+### Limitations
+
+- P2ej · The host still owns grant and revision checks. No new scientific model, proof or STK measurement.
+
+## [0.1.131] - 2026-12-29
+
+### Changes
+
+- P2ei · 2026-12-29 · G2 / H4 / F2 · Resolve GM and radii through one checked text PCK reader. Add host-pinned text PCK files and read-only kernel.constants to the local MCP interface.
+
+### Migration
+
+- P2ei · Use an explicit KPL identifier on the first nonblank header line. Files with no PCK assignments are rejected. Raw local inspection still allows file-local append. The project allowlist and saved format stay unchanged.
+
+### Validation
+
+- P2ei · Reproduced header misclassification, empty imports and truncated axes. Checked 625 synthetic precedence combinations, both pinned NAIF files, stale order and path omission. An independent Rust consumer verified nearest binary64 for 293 positive components. GeoCalc 0.2.18 differed on 19 GM values. ID 905 was rejected for zero GM.
+
+### Limitations
+
+- P2ei · The two ordered-search results cover absence and priority only. No combined pool, provenance certification, inferred dynamical convention or STK measurement.
+
 ## [0.1.130] - 2026-12-29
 
 ### Changes

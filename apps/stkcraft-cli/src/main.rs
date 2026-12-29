@@ -90,6 +90,12 @@ struct KernelSelection {
     /// SHA-256 of the selected original binary PCK from a trusted manifest.
     #[arg(long, requires = "binary_pck")]
     binary_pck_sha256: Option<String>,
+    /// Host-selected text PCKs in increasing priority order. Repeat for multiple files.
+    #[arg(long, requires = "text_pck_sha256")]
+    text_pck: Vec<std::path::PathBuf>,
+    /// Independent SHA-256 values in the same order as --text-pck.
+    #[arg(long, requires = "text_pck")]
+    text_pck_sha256: Vec<String>,
 }
 
 impl KernelSelection {
@@ -114,6 +120,15 @@ impl KernelSelection {
                 (None, None) => {}
                 _ => bail!("pass --binary-pck and --binary-pck-sha256 together"),
             }
+            if self.text_pck.len() != self.text_pck_sha256.len() {
+                bail!("provide exactly one --text-pck-sha256 per --text-pck");
+            }
+            for (path, digest) in self.text_pck.iter().zip(&self.text_pck_sha256) {
+                let path = path.to_str().context("text PCK path must be UTF-8")?;
+                engine
+                    .execute("kernel.load", &serde_json::json!({"path":path,"expectedKind":"text-pck","sha256":digest}))
+                    .context("cannot prepare verified text PCK")?;
+            }
             if let Some(dir) = &self.iers_cio_dir {
                 engine.bind_cio_directory(dir)?;
             }
@@ -121,7 +136,7 @@ impl KernelSelection {
         });
         stkcraft_trace::function_result("cli::KernelSelection::engine", || {
             serde_json::json!({
-                "input":{"has_cio_dir":self.iers_cio_dir.is_some(),"configured":self.kernels.is_some(),"focus_bytes":self.kernel_focus.as_ref().map(String::len),"binary_pck":self.binary_pck.is_some()},
+                "input":{"has_cio_dir":self.iers_cio_dir.is_some(),"configured":self.kernels.is_some(),"focus_bytes":self.kernel_focus.as_ref().map(String::len),"binary_pck":self.binary_pck.is_some(),"text_pck_count":self.text_pck.len(),"text_pck_pins":self.text_pck_sha256.len()},
                 "output":{"loaded":engine.kernel_generation()},"error":result.is_err()
             })
         });

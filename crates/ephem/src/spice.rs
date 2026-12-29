@@ -972,41 +972,8 @@ impl Ck {
 
 // ---------- text kernels ----------
 
-#[derive(Clone, Debug, Default)]
-pub struct TextPck {
-    values: HashMap<String, f64>,
-    arrays: HashMap<String, Vec<f64>>,
-}
-
-impl TextPck {
-    pub fn parse(text: &str) -> Result<Self, SpiceError> {
-        let (arrays, _) = parse_assignments(text)?;
-        let mut pck = Self::default();
-        for (name, values) in arrays {
-            if let Some(first) = values.first() {
-                pck.values.insert(name.clone(), *first);
-            }
-            pck.arrays.insert(name, values);
-        }
-        Ok(pck)
-    }
-
-    pub fn value(&self, name: &str) -> Option<f64> {
-        self.values.get(name).copied()
-    }
-
-    pub fn array(&self, name: &str) -> Option<&[f64]> {
-        self.arrays.get(name).map(Vec::as_slice)
-    }
-
-    pub fn radii(&self, body: i32) -> Option<[f64; 3]> {
-        let values = self.arrays.get(&format!("BODY{body}_RADII"))?;
-        if values.len() < 3 {
-            return None;
-        }
-        Some([values[0], values[1], values[2]])
-    }
-}
+mod text_pck;
+pub use text_pck::TextPck;
 
 #[derive(Clone, Debug, Default)]
 pub struct Lsk {
@@ -1201,8 +1168,14 @@ fn parse_quoted_strings(value: &str) -> Vec<String> {
 
 type AssignmentMaps = (HashMap<String, Vec<f64>>, HashMap<String, String>);
 
+#[derive(Clone, Copy, PartialEq)]
+enum AssignmentMode {
+    Local,
+    StandalonePck,
+}
+
 fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
-    let result = parse_assignments_untraced(text);
+    let result = parse_assignments_untraced(text, AssignmentMode::Local);
     stkcraft_trace::function_result("ephem::spice::parse_assignments", || {
         stkcraft_trace::json!({"input":{"bytes":text.len(),"source":"text kernel"},
            "output":result.as_ref().ok().map(|(a,s)|stkcraft_trace::json!({"numeric":a.len(),"text_or_date":s.len()})),
@@ -1211,8 +1184,8 @@ fn parse_assignments(text: &str) -> Result<AssignmentMaps, SpiceError> {
     result
 }
 
-// Traced at parse_assignments so early syntax and limit failures share a safe record.
-fn parse_assignments_untraced(text: &str) -> Result<AssignmentMaps, SpiceError> {
+// Traced at parse_assignments or TextPck::parse_standalone, including syntax and limit errors.
+fn parse_assignments_untraced(text: &str, mode: AssignmentMode) -> Result<AssignmentMaps, SpiceError> {
     // Bounded independently of the caller; text kernels must never allocate like SPKs.
     const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
     const MAX_ASSIGNMENT_BYTES: usize = 4096;
@@ -1244,6 +1217,11 @@ fn parse_assignments_untraced(text: &str) -> Result<AssignmentMaps, SpiceError> 
         };
         let raw_name = line[..position].trim();
         let append = raw_name.ends_with('+');
+        // A standalone file cannot prove that an earlier pool did not contribute
+        // to the value. Check the operator here, never inside continuation lines.
+        if append && mode == AssignmentMode::StandalonePck {
+            return Err(SpiceError::Unsupported("incremental PCK assignment requires a combined kernel pool"));
+        }
         let name = if append { raw_name[..raw_name.len() - 1].trim_end() } else { raw_name };
         if name.is_empty() || name.len() > 32 || name.chars().any(|ch| ch.is_whitespace() || matches!(ch, ',' | '(' | ')' | '=')) {
             return Err(SpiceError::Malformed("invalid kernel assignment name"));
@@ -2840,6 +2818,16 @@ mod tests {
         assert_eq!(fk.string("TKFRAME_MYFRAME_RELATIVE"), Some("'J2000'"));
         let mk = MetaKernel::parse("\\begindata\nKERNELS_TO_LOAD = ( 'a.bsp' 'b.tpc' )\n").unwrap();
         assert_eq!(mk.kernel_paths, vec!["a.bsp", "b.tpc"]);
+    }
+
+    #[test]
+    fn text_pck_radii_require_the_complete_physical_triplet() {
+        for values in ["1 2 3 4", "1 2 0", "1 -2 3", "1 2", "1 2 1e-400"] {
+            let raw = format!("\\begindata\nBODY399_RADII = ({values})\n");
+            let pck = TextPck::parse(&raw).unwrap();
+            assert!(pck.radii(399).is_none(), "{values}");
+        }
+        assert!(TextPck::parse("KPL/PCK\nBODY399_GM = 1").is_err());
     }
 
     #[test]

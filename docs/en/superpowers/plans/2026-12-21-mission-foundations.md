@@ -2244,3 +2244,14 @@ The project format is unchanged. Recompute historical deep-space states and depe
 1. Freeze CK6 gap and overlapping CK1 regressions. Compare native order and fresh-reader behavior separately with identical input bytes.
 2. Check eight scoped reports and exact axiom sets from the new artifact. Require the reviewed digest in assembly, MCP and private project catalogs.
 3. Preserve the published reader and the result pin until an independent-mode package is available and approved for the host.
+
+### P2ei · G2 / H4 / F2 · Text PCK constants
+
+1. Reproduce misclassification by comments, empty data, invalid high-priority overrides and truncated radii. Make the ephemeris reader the only authority on assignments, GM and axes.
+2. Pin ordered inputs at process startup. Use the existing command for read-only MCP. Resolve GM and radii separately, reject stale sets and omit paths. Leave project permissions unchanged.
+3. Apply the existing ordered-search lemmas to both lookups. Compare the complete synthetic precedence matrix and pinned originals. Recheck the private host pairing and the shared catalog.
+
+### P2ej · H4 / I2 · Project tool scope
+
+1. Reproduce generic local tools entering the selected project catalog. Intersect the existing project list and explicit knowledge tools with read-only commands.
+2. Check the exact tool set, inline calls, tasks and protocol renegotiation. Preserve local behavior and verify project revision and web resource pairing.

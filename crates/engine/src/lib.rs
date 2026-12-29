@@ -3745,7 +3745,7 @@ fn validate_managed_lsk(kernel: &LoadedKernel) -> Result<(), EngineError> {
 enum KernelData {
     Spk(Spk),
     BinaryPck(BinaryPck),
-    TextPck { parsed: TextPck, names: BTreeSet<String> },
+    TextPck { parsed: TextPck },
     Ck(Ck),
     Lsk(Lsk),
     Fk(()),
@@ -3821,53 +3821,42 @@ impl LoadedKernel {
 }
 
 fn parse_kernel_bytes(bytes: Vec<u8>) -> Result<KernelData, EngineError> {
-    if bytes.starts_with(b"DAF/SPK ") {
-        return Err(invalid_params("SPK requires a verified file-backed source"));
-    }
-    if bytes.starts_with(b"DAF/PCK ") {
-        return Ok(KernelData::BinaryPck(BinaryPck::parse(bytes)?));
-    }
-    if bytes.starts_with(b"DAF/CK  ") {
-        return Ok(KernelData::Ck(Ck::parse(bytes)?));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| SpiceError::Malformed("kernel is neither a DAF binary nor UTF-8 text"))?;
-    let head = text.chars().take(8192).collect::<String>().to_ascii_uppercase();
-    if head.contains("KPL/MK") {
-        return Ok(KernelData::Meta(MetaKernel::parse(&text)?));
-    }
-    if head.contains("KPL/LSK") {
-        return Ok(KernelData::Lsk(Lsk::parse(&text)?));
-    }
-    if head.contains("KPL/FK") {
-        Fk::parse(&text)?;
-        return Ok(KernelData::Fk(()));
-    }
-    if head.contains("KPL/PCK") {
-        let mut active = false;
-        let mut names = BTreeSet::new();
-        for line in text.lines().map(str::trim) {
-            if line.eq_ignore_ascii_case("\\begindata") {
-                active = true;
-                continue;
-            }
-            if line.eq_ignore_ascii_case("\\begintext") {
-                active = false;
-                continue;
-            }
-            if !active {
-                continue;
-            }
-            if let Some((name, _)) = line.split_once('=') {
-                let name = name.trim();
-                if name.ends_with('+') {
-                    return Err(SpiceError::Unsupported("incremental PCK assignment requires a combined kernel pool").into());
-                }
-                names.insert(name.to_string());
-            }
+    let len = bytes.len();
+    let result: Result<KernelData, EngineError> = (|| {
+        if bytes.starts_with(b"DAF/SPK ") {
+            return Err(invalid_params("SPK requires a verified file-backed source"));
         }
-        return Ok(KernelData::TextPck { parsed: TextPck::parse(&text)?, names });
-    }
-    Err(SpiceError::Unsupported("kernel type is not recognised").into())
+        if bytes.starts_with(b"DAF/PCK ") {
+            return Ok(KernelData::BinaryPck(BinaryPck::parse(bytes)?));
+        }
+        if bytes.starts_with(b"DAF/CK  ") {
+            return Ok(KernelData::Ck(Ck::parse(bytes)?));
+        }
+        let text = String::from_utf8(bytes).map_err(|_| SpiceError::Malformed("kernel is neither a DAF binary nor UTF-8 text"))?;
+        // This loader requires a standalone identifier. Descriptive text can
+        // cite unrelated kernels and must never decide the file's type.
+        let header = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+        if header.eq_ignore_ascii_case("KPL/MK") {
+            return Ok(KernelData::Meta(MetaKernel::parse(&text)?));
+        }
+        if header.eq_ignore_ascii_case("KPL/LSK") {
+            return Ok(KernelData::Lsk(Lsk::parse(&text)?));
+        }
+        if header.eq_ignore_ascii_case("KPL/FK") {
+            Fk::parse(&text)?;
+            return Ok(KernelData::Fk(()));
+        }
+        if header.eq_ignore_ascii_case("KPL/PCK") {
+            return Ok(KernelData::TextPck { parsed: TextPck::parse_standalone(&text)? });
+        }
+        Err(SpiceError::Unsupported("kernel type is not recognised").into())
+    })();
+    stkcraft_trace::function_result("engine::parse_kernel_bytes", || {
+        json!({"input":{"bytes":len},
+        "output":{"loaded":result.is_ok(),"text_pck":matches!(&result,Ok(KernelData::TextPck{..}))},
+        "error":result.as_ref().err().map(error_class)})
+    });
+    result
 }
 
 /// File load refusal for an SPK without a caller-supplied SHA-256. The GUI matches this text to
@@ -3899,6 +3888,7 @@ enum KernelExpectation {
     Any,
     Spk,
     BinaryPck,
+    TextPck,
     NonSpk,
 }
 
@@ -3913,6 +3903,7 @@ fn read_kernel_file(path: &Path, expected: KernelExpectation, sha256: Option<&st
             KernelExpectation::Any => "any",
             KernelExpectation::Spk => "spk",
             KernelExpectation::BinaryPck => "binary_pck",
+            KernelExpectation::TextPck => "text_pck",
             KernelExpectation::NonSpk => "non_spk",
         };
         let input = json!({"expected": expected_class, "hash_given": sha256.is_some()});
@@ -3955,6 +3946,9 @@ fn read_kernel_file_untraced(path: &Path, expected: KernelExpectation, sha256: O
         read_total += read;
     }
     let is_spk = read_total == header.len() && &header == b"DAF/SPK ";
+    if expected == KernelExpectation::TextPck && (sha256.is_none() || header.starts_with(b"DAF/")) {
+        return Err(invalid_params("text-pck requires a text PCK and an independently reviewed SHA-256"));
+    }
     if expected == KernelExpectation::BinaryPck {
         if &header != b"DAF/PCK " {
             return Err(invalid_params("expected a binary PCK file"));
@@ -4008,14 +4002,17 @@ fn read_kernel_file_untraced(path: &Path, expected: KernelExpectation, sha256: O
     let size = bytes.len() as u64;
     let content_sha256 = format!("{:x}", Sha256::digest(&bytes));
     let text_sha256 = (!binary).then(|| content_sha256.clone());
+    if let Some(expected) = sha256
+        && !text_sha256.as_ref().is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
+    {
+        return Err(SpiceError::Integrity("text kernel SHA-256 mismatch").into());
+    }
     let data = parse_kernel_bytes(bytes)?;
+    if expected == KernelExpectation::TextPck && !matches!(&data, KernelData::TextPck { .. }) {
+        return Err(invalid_params("expected a text PCK"));
+    }
     if matches!(data, KernelData::Lsk(_)) && sha256.is_none() {
         return Err(invalid_params(LSK_HASH_REQUIRED));
-    }
-    if let Some(expected) = sha256 {
-        if !text_sha256.as_ref().is_some_and(|actual| actual.eq_ignore_ascii_case(expected)) {
-            return Err(SpiceError::Integrity("text kernel SHA-256 mismatch").into());
-        }
     }
     Ok(LoadedKernel { origin: KernelLoadOrigin::Manual, path: path.to_path_buf(), bytes: size, text_sha256, content_sha256, data })
 }
@@ -4023,7 +4020,6 @@ fn read_kernel_file_untraced(path: &Path, expected: KernelExpectation, sha256: O
 struct GmPckFile {
     sha256: String,
     parsed: TextPck,
-    names: BTreeSet<String>,
 }
 
 fn read_gm_pck(path: &Path) -> Result<GmPckFile, EngineError> {
@@ -4043,10 +4039,10 @@ fn read_gm_pck(path: &Path) -> Result<GmPckFile, EngineError> {
             return Err(invalid_params("PCK exceeds 16 MiB"));
         }
         let sha256 = format!("{:x}", Sha256::digest(&bytes));
-        let KernelData::TextPck { parsed, names } = parse_kernel_bytes(bytes)? else {
+        let KernelData::TextPck { parsed } = parse_kernel_bytes(bytes)? else {
             return Err(invalid_params("expected a text PCK"));
         };
-        Ok(GmPckFile { sha256, parsed, names })
+        Ok(GmPckFile { sha256, parsed })
     })();
     stkcraft_trace::function_result("engine::read_gm_pck", || {
         json!({
@@ -4059,16 +4055,18 @@ fn read_gm_pck(path: &Path) -> Result<GmPckFile, EngineError> {
 }
 
 fn gm_from_pck(file: &GmPckFile, id: i32) -> Result<f64, EngineError> {
-    let variable = format!("BODY{id}_GM");
-    if !file.names.contains(&variable) {
-        return Err(invalid_params(format!("PCK missing {variable}")));
-    }
-    let values = file.parsed.array(&variable).ok_or_else(|| invalid_params(format!("{variable}: expected numeric GM")))?;
-    let [gm] = values else { return Err(invalid_params(format!("{variable}: expected one value"))) };
-    if !gm.is_finite() || *gm <= 0.0 {
-        return Err(invalid_params(format!("{variable}: expected finite positive GM")));
-    }
-    Ok(*gm)
+    let result = file
+        .parsed
+        .checked_gm(id)
+        .map_err(|e| invalid_params(format!("BODY{id}_GM: {e}")))
+        .and_then(|value| value.ok_or_else(|| invalid_params(format!("PCK missing BODY{id}_GM"))));
+    stkcraft_trace::function_result("engine::gm_from_pck", || {
+        json!({
+            "input":{"body":id,"sha256":file.sha256},"output":{"gm_km3_s2":result.as_ref().ok()},
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 fn read_pck_gm(path: &Path, id: i32) -> Result<(String, f64), EngineError> {
@@ -4249,40 +4247,42 @@ impl Engine {
 
     /// Resolve PCK constants independently by variable, preserving their source.
     pub fn body_constants(&self, naif_id: i32) -> Result<BodyConstants, EngineError> {
-        let radii_name = format!("BODY{naif_id}_RADII");
-        let gm_name = format!("BODY{naif_id}_GM");
-        let mut result = BodyConstants::default();
-        for kernel in self.kernels.iter().rev() {
-            let KernelData::TextPck { parsed, names } = &kernel.data else { continue };
-            let source = || -> Result<KernelConstantSource, EngineError> {
-                let sha256 = kernel.text_sha256.clone().ok_or_else(|| invalid_params("PCK SHA-256 is unavailable"))?;
-                Ok(KernelConstantSource { path: kernel.path.clone(), sha256 })
-            };
-            if result.radii.is_none() && names.contains(&radii_name) {
-                let values = parsed.array(&radii_name).ok_or_else(|| invalid_params(format!("{radii_name}: expected numeric radii")))?;
-                let [a, b, c] = values else {
-                    return Err(invalid_params(format!("{radii_name}: expected exactly three radii")));
+        let result: Result<BodyConstants, EngineError> = (|| {
+            let mut resolved = BodyConstants::default();
+            for kernel in self.kernels.iter().rev() {
+                let KernelData::TextPck { parsed } = &kernel.data else { continue };
+                let source = || -> Result<KernelConstantSource, EngineError> {
+                    let sha256 = kernel.text_sha256.clone().ok_or_else(|| invalid_params("PCK SHA-256 is unavailable"))?;
+                    Ok(KernelConstantSource { path: kernel.path.clone(), sha256 })
                 };
-                if ![a, b, c].iter().all(|value| value.is_finite() && **value > 0.0) {
-                    return Err(invalid_params(format!("{radii_name}: radii must be finite and positive")));
+                // Each variable has its own highest-priority definition.
+                // Only absence permits continuing. Bad definitions are terminal.
+                if resolved.radii.is_none()
+                    && let Some(radii_km) = parsed.checked_radii(naif_id).map_err(|e| invalid_params(format!("BODY{naif_id}_RADII: {e}")))?
+                {
+                    resolved.radii = Some(SourcedRadii { radii_km, source: source()? });
                 }
-                result.radii = Some(SourcedRadii { radii_km: [*a, *b, *c], source: source()? });
-            }
-            if result.gm.is_none() && names.contains(&gm_name) {
-                let values = parsed.array(&gm_name).ok_or_else(|| invalid_params(format!("{gm_name}: expected numeric GM")))?;
-                let [gm] = values else {
-                    return Err(invalid_params(format!("{gm_name}: expected exactly one value")));
-                };
-                if !gm.is_finite() || *gm <= 0.0 {
-                    return Err(invalid_params(format!("{gm_name}: GM must be finite and positive")));
+                if resolved.gm.is_none()
+                    && let Some(gm_km3_s2) = parsed.checked_gm(naif_id).map_err(|e| invalid_params(format!("BODY{naif_id}_GM: {e}")))?
+                {
+                    resolved.gm = Some(SourcedGm { gm_km3_s2, source: source()? });
                 }
-                result.gm = Some(SourcedGm { gm_km3_s2: *gm, source: source()? });
+                if resolved.radii.is_some() && resolved.gm.is_some() {
+                    break;
+                }
             }
-            if result.radii.is_some() && result.gm.is_some() {
-                break;
-            }
-        }
-        Ok(result)
+            Ok(resolved)
+        })();
+        stkcraft_trace::function_result("engine::Engine::body_constants", || {
+            json!({
+                "input":{"body":naif_id,"kernels":self.kernels.len(),"source":"text PCK"},
+                "output":result.as_ref().ok().map(|r|json!({
+                    "radii_km":r.radii.as_ref().map(|v|v.radii_km),"radii_sha256":r.radii.as_ref().map(|v|&v.source.sha256),
+                    "gm_km3_s2":r.gm.as_ref().map(|v|v.gm_km3_s2),"gm_sha256":r.gm.as_ref().map(|v|&v.source.sha256)})),
+                "error":result.as_ref().err().map(error_class)
+            })
+        });
+        result
     }
 
     fn insert_kernel(&mut self, path: &Path, expected: KernelExpectation, sha256: Option<&str>) -> Result<&'static str, EngineError> {

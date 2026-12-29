@@ -15,6 +15,10 @@ The project requires mathematical justification and explicit proof obligations f
 
 ## Reproduction and trust boundary
 
+### Text PCK selection
+
+P2ei uses the same `ck_scan_miss` and `ck_scan_priority` below for two separate searches. In each, the list is ordered from highest to lowest priority. A missing name is the only miss. A value with its source or a terminal validation error is a resolved reply. For each of two files, assign each of GM and RADII one of five states. The Rust test `text_pck_checks_all_two_source_definition_combinations` checks all 625 combinations against a low-to-high overwrite oracle. This tests the mapping without proving parsing, arithmetic, units, floating-point correspondence or physical accuracy.
+
 ### CK query history
 
 [The history source](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/GeoCalc/CkHistory.lean) has LF SHA-256 `42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9`. Inspect `modules.formal.ckHistory` for all eight reports. The search proof takes the first terminal outcome in priority order, including errors. Under a deterministic evaluator that resets both histories before each request, reversing a batch reverses its answers. The gap proof assigns an exact midpoint to the earlier endpoint. For an unchanged subtype 1 derivative product, changing a positive seconds-per-tick factor changes a nonzero rate component.

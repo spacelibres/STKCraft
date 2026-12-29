@@ -82,7 +82,7 @@
   {
     "title": "STKCraft 命令行（CLI）",
     "path": "docs/cli.md",
-    "summary": "单次查询使用 `stkcraft-cli pointing`，会话使用 `stkcraft-cli mcp --read-only`。两者都由主机提供 `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`。每个文件分别使用独立来源核准的原始摘要。TDT 时钟另需 `--clock-lsk S"
+    "summary": "使用 `stkcraft-cli mcp --read-only --text-pck <文件> --text-pck-sha256 <摘要>` 启动。多份文件按优先级从低到高重复这两个参数。每份摘要来自独立核定的清单。数量不匹配、类型错误或内容变化都会阻止会话启动。每份文件需要独立 KPL/PCK 标识行和数据区。宿主拒绝追加赋值，单文件上限为 16 MiB。[只读命令](mcp.md)分别返回"
   },
   {
     "title": "贡献者记录（contributors）",
@@ -227,7 +227,7 @@
   {
     "title": "STKCraft command line (CLI)",
     "path": "docs/en/cli.md",
-    "summary": "Run `stkcraft-cli pointing` for one query or `stkcraft-cli mcp --read-only` for a session. In both cases the host must supply `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --fra"
+    "summary": "Use `stkcraft-cli mcp --read-only --text-pck <file> --text-pck-sha256 <digest>`. Repeat the two options in increasing priority order. Each digest must come from an independently reviewed manifest. Mis"
   },
   {
     "title": "Contributor records (contributors)",
@@ -317,7 +317,7 @@
   {
     "title": "STKCraft MCP server",
     "path": "docs/en/mcp.md",
-    "summary": "Use `stkcraft-cli mcp` to reopen a local project, recompute a multitrack timeline and preview reports. This example selects a project at startup for a read-only session."
+    "summary": "Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 12 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.sea"
   },
   {
     "title": "STKCraft mission analysis design and acceptance criteria",
@@ -457,7 +457,7 @@
   {
     "title": "STKCraft MCP server",
     "path": "docs/mcp.md",
-    "summary": "使用 `stkcraft-cli mcp` 在本地重开工程、重算多轨时间轴和预览报告。只读会话示例采用启动时指定的工程。"
+    "summary": "选定修订后使用 `stkcraft_mcp::serve_project`。宿主每次传输都核对授权。可用范围上限为 `PROJECT_QUERIES` 的 12 项只读查询和 `knowledge.status`、`knowledge.list`、`knowledge.search`、`knowledge.skill`、`knowledge.system`。以当次 `tools/list` 为准。"
   },
   {
     "title": "STKCraft 任务分析系统设计与对标验收",

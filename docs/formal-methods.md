@@ -15,6 +15,10 @@ STKCraft 的数学分两层：**运行时数值实现**（纯 Rust，`stkcraft-m
 
 ## 复算与可信边界
 
+### 文本 PCK 选取
+
+P2ei 对 GM 和 RADII 两次查询复用下文的 `ck_scan_miss` 与 `ck_scan_priority`。列表按优先级从高到低排列。只有缺少变量名才算未命中。带来源的值和终止查询的校验错误都算已决结果。两份文件中的两种字段各设五种状态。Rust 测试 `text_pck_checks_all_two_source_definition_combinations` 用由低到高的覆盖规则独立核对全部 625 种组合。两条命题不证明文本解析、算术、单位、浮点实现或物理精度。
+
 ### CK 查询历史
 
 [历史证明源码](https://github.com/spacelibres/STKCraft-MathLib4/blob/431791aaff4b02b54c952f4a94af7b75faf0172a/formal/GeoCalc/CkHistory.lean) 的 LF 字节 SHA-256 为 `42a34e143ee74418805cac2977ad2dfe6bd03939c524d089371293901507dcc9`。通过 `modules.formal.ckHistory` 核对八条命题。按优先级搜索时，首个终态包括报错。仅在求值确定且每次请求前都重置两类历史的前提下，倒序输入才对应倒序输出。缺口端点命题将精确中点分给较早端点。对于导数乘积不变的 1 子型，正的秒每计数因子发生变化会改变非零角速度分量。

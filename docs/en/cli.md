@@ -2,6 +2,10 @@
 
 # STKCraft command line (CLI)
 
+## Text planetary constants · 0.1.131
+
+Use `stkcraft-cli mcp --read-only --text-pck <file> --text-pck-sha256 <digest>`. Repeat the two options in increasing priority order. Each digest must come from an independently reviewed manifest. Missing pairs, wrong type or mismatched content prevent the session from starting. Each file needs a standalone KPL/PCK header and a data block. The host rejects incremental assignments and enforces a 16 MiB file limit. The [read-only command](mcp.md) reports GM and radii with separate provenance. Loading a file does not bind GM to an orbit.
+
 ## Native CK pointing · 0.1.129
 
 Run `stkcraft-cli pointing` for one query or `stkcraft-cli mcp --read-only` for a session. In both cases the host must supply `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`. Each selector uses the independent digest of that original file. TDT clocks also require `--clock-lsk SHA256:PATH`. Omit it for TDB. The limits are 32 MiB for CK and 1 MiB per text kernel. File selection is local to the host.

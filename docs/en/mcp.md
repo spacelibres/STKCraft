@@ -1,6 +1,10 @@
-> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-28 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
+> **Last reviewed:** 2026-12-23 · **Last updated:** 2026-12-29 · **Change:** minor · **Target:** Ansys STK 13.1.0（2026 R1 baseline）
 
 # STKCraft MCP server
+
+## Project sessions · 0.1.132
+
+Use `stkcraft_mcp::serve_project` for one selected revision. The host verifies permissions at each transfer. The 12 read-only `PROJECT_QUERIES` and `knowledge.status`, `knowledge.list`, `knowledge.search`, `knowledge.skill`, `knowledge.system` form the upper bound. Check `tools/list` in that session. Requests for unavailable tools, including task submissions, return `-32602`. General local sessions still use `serve`. Local access to `kernel.constants`, `kernel.orientation` and `object.subpoint` does not grant these tools to project sessions.
 
 ## Verified scope · 0.1.116
 
@@ -18,7 +22,7 @@ stkcraft-cli mcp --project mission.stkcraft --read-only
 
 The local stdio server loads the selected project before serving requests. Omit `--project` for an empty session. A load failure stops startup. If a referenced ephemeris is unavailable, clients can still inspect saved views but computations that need it fail. Clients cannot switch project paths.
 
-- `--read-only` uses one catalog for discovery and execution. Only 19 explicitly exposed commands with a declared schema and a read-only engine effect can run. Omitting this flag enables 30 tools, including `scenario.sample`, `scenario.new`, `scenario.set`, `object.create.satellite`, `object.create.facility`, `object.create.sensor`, `sensor.set`, `access.settings`, `timeline.set`, `timeline.remove` and the file-capable `report.generate`. Read-only mode governs command effects. Diagnostic logs remain available.
+- `--read-only` uses one catalog for discovery and execution. With no CK snapshot, 20 explicitly exposed commands with a declared schema and a read-only engine effect can run. Omitting this flag enables 31 tools, including `scenario.sample`, `scenario.new`, `scenario.set`, `object.create.satellite`, `object.create.facility`, `object.create.sensor`, `sensor.set`, `access.settings`, `timeline.set`, `timeline.remove` and the file-capable `report.generate`. Read-only mode governs command effects. Diagnostic logs remain available. Binding a CK snapshot adds kernel.pointing in either mode.
 - Use command IDs as tool names. Call `timeline.list` and pass a saved `name` to `timeline.compute`. It returns the `view`, recomputed `tracks` in saved order and the `intervalReport`. Visibility affects display only. Hidden tracks participate in the saved view's interval operations. For one station call `access.compute`. To verify a report against that calculation, pass the same endpoints and constraints and supply `stateContext.access.contextSha256` as `expectedContextSha256` to `report.preview`. Preview rejects any `path`, including null.
 - Native hosts accept 2025-11-25. All hosts support 2025-06-18, 2025-03-26 and legacy 2024-11-05. Unsupported versions negotiate to 2025-06-18. Omitting the version retains legacy behavior. Successful responses include JSON text. Versions 2025-11-25 and 2025-06-18 add `structuredContent` for objects. Modern parameter errors use `-32602` with engine classes in `error.data.class`. Execution failures return `isError=true` with a JSON `class` field in the content. Legacy engine failures retain `-32603`. Requests above 8 MiB and encoded replies above 64 MiB return `-32600` and `-32603` respectively.
 
@@ -67,6 +71,12 @@ Compare `knowledge.status.modules.geometry.zonalGravity` with `stateContext.sour
 ### Elliptic diagnostics and previews
 
 Inspect `knowledge.status.modules.geometry.elliptic`. For a TLE, `orbit.semiMajorAxisKm` and `orbit.periodMinutes` in `object.list` derive from mean motion. Check the source if the summary is missing. Use the state query's `stateContext` for the mission propagator and actual evidence. The Rust shortcut `position_eci` returns a TEME two-body approximation. The planetary fit uses a TT approximation and substitutes the Earth-Moon barycenter for Earth. Verify SPK centers, frames and coverage separately for precision work.
+
+### Text PCK constants
+
+Use `kernel.list` with `{"summary":true}`. Send its `loadedKernelSetSha256` as `expectedKernelSetSha256` to `kernel.constants` with an integer NAIF `body`. Never send a file path. The [local host](cli.md) selects the inputs before starting. This tool is outside the project query allowlist.
+
+Read `gm` and `radii` separately. Each non-null result carries its own `source.sha256`, value and unit. A missing variable returns null. A malformed winner stops the entire request. On `stale_analysis`, review the ordered set again. See [selection and limits](module-assembly.md).
 
 ### Binary PCK orientation
 

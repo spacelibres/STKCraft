@@ -1464,7 +1464,7 @@ pub struct KernelLoad {
     /// Kernel file path.
     #[schemars(with = "String")]
     path: Option<IgnoredAny>,
-    /// Expected kernel kind. Use spk or binary-pck with an independent digest, or non-spk for legacy loading.
+    /// Expected kernel kind. Use spk, binary-pck or text-pck with an independent digest, or non-spk for legacy loading.
     #[serde(default)]
     #[schemars(with = "String")]
     expected_kind: Option<IgnoredAny>,
@@ -1482,6 +1482,10 @@ pub struct KernelLoad {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct KernelConstants {
+    /// Require the ordered kernel.list summary digest before selecting GM and radii. Pinned results omit paths.
+    #[serde(default)]
+    #[schemars(with = "String", length(min = 64, max = 64))]
+    expected_kernel_set_sha256: Option<IgnoredAny>,
     /// NAIF id of the body.
     #[schemars(with = "i32")]
     body: Option<IgnoredAny>,

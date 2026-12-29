@@ -91,7 +91,8 @@ pub(crate) fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Val
             Some(Value::String(value)) if value == "spk" => KernelExpectation::Spk,
             Some(Value::String(value)) if value == "non-spk" => KernelExpectation::NonSpk,
             Some(Value::String(value)) if value == "binary-pck" => KernelExpectation::BinaryPck,
-            Some(_) => return Err(invalid_params("expectedKind: expected spk, binary-pck or non-spk")),
+            Some(Value::String(value)) if value == "text-pck" => KernelExpectation::TextPck,
+            Some(_) => return Err(invalid_params("expectedKind: expected spk, binary-pck, text-pck or non-spk")),
         };
         let sha256 = match params.get("sha256") {
             None => None,
@@ -103,7 +104,8 @@ pub(crate) fn cmd_kernel_load(engine: &mut Engine, params: &Value) -> Result<Val
     })();
     stkcraft_trace::function_result("engine::cmd_kernel_load", || {
         json!({
-            "input":{"binary_pck":params.get("expectedKind").and_then(Value::as_str)==Some("binary-pck"),"pinned":params.get("sha256").is_some()},
+            "input":{"binary_pck":params.get("expectedKind").and_then(Value::as_str)==Some("binary-pck"),
+                "text_pck":params.get("expectedKind").and_then(Value::as_str)==Some("text-pck"),"pinned":params.get("sha256").is_some()},
             "output":{"kind":result.as_ref().ok().and_then(|v|v.get("kind")),"count":engine.kernels.len()},"error":result.as_ref().err().map(error_class)
         })
     });
@@ -236,17 +238,34 @@ pub(crate) fn cmd_kernel_list(engine: &mut Engine, params: &Value) -> Result<Val
 }
 
 pub(crate) fn cmd_kernel_constants(engine: &mut Engine, params: &Value) -> Result<Value, EngineError> {
-    let body = kernel_integer(params, &["body"])?;
-    let constants = engine.body_constants(body)?;
-    Ok(json!({
-        "body": body,
-        "radii": constants.radii.map(|item| json!({
-            "value": item.radii_km, "unit": "km", "source": {"path": item.source.path, "sha256": item.source.sha256}
-        })),
-        "gm": constants.gm.map(|item| json!({
-            "value": item.gm_km3_s2, "unit": "km**3/s**2", "source": {"path": item.source.path, "sha256": item.source.sha256}
-        }))
-    }))
+    let result: Result<Value, EngineError> = (|| {
+        let body = kernel_integer(params, &["body"])?;
+        let pin = checked_kernel_set(engine, params)?;
+        let constants = engine.body_constants(body)?;
+        let source = |item: KernelConstantSource| {
+            let mut out = json!({"sha256":item.sha256});
+            if pin.is_none() {
+                out["path"] = json!(item.path);
+            }
+            out
+        };
+        let mut reply = json!({"body":body,
+            "radii":constants.radii.map(|v|json!({"value":v.radii_km,"unit":"km","source":source(v.source)})),
+            "gm":constants.gm.map(|v|json!({"value":v.gm_km3_s2,"unit":"km**3/s**2","source":source(v.source)}))});
+        if let Some(pin) = pin {
+            reply["loadedKernelSetSha256"] = Value::String(pin);
+        }
+        Ok(reply)
+    })();
+    stkcraft_trace::function_result("engine::cmd_kernel_constants", || {
+        json!({
+            "input":{"body":params.get("body").and_then(Value::as_i64),"check_set":params.get("expectedKernelSetSha256").is_some()},
+            "output":result.as_ref().ok().map(|v|json!({"kernel_set_sha256":v.get("loadedKernelSetSha256"),
+                 "gm_km3_s2":v["gm"].get("value"),"radii_km":v["radii"].get("value")})),
+            "error":result.as_ref().err().map(error_class)
+        })
+    });
+    result
 }
 
 pub(crate) fn spk_source_metadata(loaded: &[(&LoadedKernel, &Spk)], indices: &[usize]) -> Result<Vec<Value>, EngineError> {

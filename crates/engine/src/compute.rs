@@ -176,6 +176,13 @@ impl<'a> LocalClient<'a> {
 /// Keep local paths and diagnostics (which may include filenames) on the host.
 pub fn project_sources(value: &mut Value) {
     let mut count = 0usize;
+    // Unpinned local constants retain source paths for the host only.
+    for name in ["gm", "radii"] {
+        if let Some(fields) = value.get_mut(name).and_then(|v| v.get_mut("source")).and_then(Value::as_object_mut) {
+            fields.retain(|key, _| key == "sha256");
+            count += 1;
+        }
+    }
     // Unpinned local kernel.orientation retains its legacy path. Neither
     // MCP nor a remote compute client may receive it, even with no pin.
     if let Some(fields) = value.as_object_mut()

@@ -2,6 +2,10 @@
 
 # STKCraft 命令行（CLI）
 
+## 文本行星常数 · 0.1.131
+
+使用 `stkcraft-cli mcp --read-only --text-pck <文件> --text-pck-sha256 <摘要>` 启动。多份文件按优先级从低到高重复这两个参数。每份摘要来自独立核定的清单。数量不匹配、类型错误或内容变化都会阻止会话启动。每份文件需要独立 KPL/PCK 标识行和数据区。宿主拒绝追加赋值，单文件上限为 16 MiB。[只读命令](mcp.md)分别返回 GM 和半径的来源。装载文件不会给轨道绑定 GM。
+
 ## 原生 CK 姿态 · 0.1.129
 
 单次查询使用 `stkcraft-cli pointing`，会话使用 `stkcraft-cli mcp --read-only`。两者都由主机提供 `--ck SHA256:PATH --sclk SHA256:PATH --spacecraft ID --instrument ID --frame ID`。每个文件分别使用独立来源核准的原始摘要。TDT 时钟另需 `--clock-lsk SHA256:PATH`，TDB 不传。CK 上限 32 MiB，文本内核每份上限 1 MiB。文件只在主机本地选择。
