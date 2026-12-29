@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 use std::{fs::File, sync::Arc};
 use stkcraft_modules::time::{LeapSecondTable, SclkKernel, SclkTimeSystem};
 use stkcraft_trace::{function_result, json};
+mod pointing;
+pub use pointing::{CkPointing, CkSnapshot};
 
 /// An immutable kernel and its independently selected digest over original bytes.
 #[derive(Clone, Copy)]
@@ -267,6 +269,8 @@ impl Type1Clock {
     /// Inspect standard CK descriptors in file order, preserving the original
     /// ticks and both source identities. No attitude interpolation or merging.
     /// The verified file handle is consumed without resolving its path again.
+    /// Both IEEE orders use GeoCalc within the snapshot limit. Larger
+    /// little-endian files retain bounded, block-verified directory access.
     pub fn ck_descriptor_times(&self, file: File, binding: CkBinding) -> Result<Vec<CkDescriptorTime>, SpiceError> {
         let result = (|| {
             if binding.spacecraft_id != self.source.spacecraft_id {
@@ -274,12 +278,20 @@ impl Type1Clock {
             }
             let pin = format!("{:x}", sha2::digest::Output::<Sha256>::from(binding.ck_sha256));
             let storage = DafStorage::File(Arc::new(FileSource::from_verified_file(file, &pin)?));
+            let len = storage.len();
+            if len <= super::MAX_BINARY_KERNEL_MEMORY_BYTES {
+                // Recheck touched blocks on the same open handle. The byte API
+                // authenticates the completed snapshot before it is decoded.
+                let mut image = vec![0; len as usize];
+                storage.read_at(0, &mut image)?;
+                return Ok(self.ck_snapshot(image, binding)?.times);
+            }
             // NAIF CK Required Reading, Segment Descriptors. Six integers
             // include the angular-rate flag. Do not consume legacy NI=5 data.
             let mut bff = [0; 8];
             storage.read_at(88, &mut bff)?;
             if &bff != b"LTL-IEEE" {
-                return Err(SpiceError::Unsupported("native CK descriptors require LTL-IEEE"));
+                return Err(SpiceError::Unsupported("large CK descriptors require LTL-IEEE"));
             }
             let mut records = Vec::new();
             for (segment_index, descriptor) in daf_summaries(&storage, b"DAF/CK  ", 6)?.into_iter().enumerate() {
@@ -292,20 +304,7 @@ impl Type1Clock {
                 if (instrument, frame) != (binding.instrument, binding.frame) {
                     continue;
                 }
-                let encoded_ticks = [descriptor.start, descriptor.stop];
-                let et_tdb_s = [self.tick_to_et(descriptor.start)?, self.tick_to_et(descriptor.stop)?];
-                if et_tdb_s[1] < et_tdb_s[0] {
-                    return Err(SpiceError::Malformed("clock reverses CK descriptor bounds"));
-                }
-                records.push(CkDescriptorTime {
-                    binding,
-                    clock: self.source,
-                    segment_index,
-                    data_type,
-                    has_rates: flag == 1,
-                    encoded_ticks,
-                    et_tdb_s,
-                });
+                records.push(self.descriptor_time(binding, segment_index, data_type, flag == 1, [descriptor.start, descriptor.stop])?);
             }
             if records.is_empty() {
                 return Err(SpiceError::OutOfRange);

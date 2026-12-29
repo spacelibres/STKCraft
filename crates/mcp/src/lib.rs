@@ -815,6 +815,14 @@ mod tests {
         for domain in ["time", "geometry"] {
             assert_eq!(routes[domain]["packageSha256"].as_str().unwrap().len(), 64);
         }
+        let cone = &routes["geometry"]["coneModel"];
+        assert_eq!(cone["call"], "separation.unit_direction");
+        assert_eq!(cone["angle"], "atan2");
+        assert_eq!(cone["revision"], routes["geometry"]["revision"]);
+        assert_eq!(cone["packageSha256"], routes["geometry"]["packageSha256"]);
+        assert_eq!(cone["certified"], false);
+        assert_eq!(routes["geometry"]["directionAngle"]["review"], "geocalc://direction-angles");
+        assert!(WORKFLOW_SKILL.contains("modules.geometry.coneModel"));
         let model = &routes["geometry"]["localHorizontal"];
         assert_eq!(model["revision"], routes["geometry"]["revision"]);
         assert_eq!(model["packageSha256"], routes["geometry"]["packageSha256"]);
@@ -865,8 +873,16 @@ mod tests {
         assert_eq!(angle["rustCorrespondence"], "unverified");
         assert!(WORKFLOW_SKILL.contains("Stkcraft.cone_half_chord"));
         let provider = &routes["formal"];
-        assert_eq!(provider["version"], "0.1.4");
-        assert_eq!(provider["revision"], "e881b8924aec3cc1c742e98c86d4b066aaf4c665");
+        let layout = &provider["ckLayout"];
+        assert_eq!(layout["sourceSha256"], "1a9ed27569f9e8036342163fa8421763d5b8755eeee933ee2ccde399392ecdc9");
+        assert_eq!(layout["theorems"].as_array().unwrap().len(), 7);
+        assert_eq!(layout["theorems"][1], "Stkcraft.GeoCalc.ck2_count");
+        assert_eq!(layout["scope"], "integerLayoutOnly");
+        assert_eq!(layout["rustCorrespondence"], "unverified");
+        assert_eq!(layout["pointingAccuracy"], "unverified");
+        assert!(WORKFLOW_SKILL.contains("modules.formal.ckLayout"));
+        assert_eq!(provider["version"], "0.1.5");
+        assert_eq!(provider["revision"], "cc752c2cd32c9b70e6b898e5993b464a927f93d8");
         assert_eq!(provider["bundleSha256"], "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f");
         assert_eq!(provider["wholeAlgorithmProof"], false);
         assert!(WORKFLOW_SKILL.contains("modules.formal"));
@@ -965,7 +981,16 @@ mod tests {
         assert!(WORKFLOW_SKILL.contains("modules.geometry.zonalGravity"));
         assert_eq!(elliptic["certified"], false);
         assert!(WORKFLOW_SKILL.contains("modules.geometry.elliptic"));
-        assert_eq!(clock["ck"]["pointing"], false);
+        assert_eq!(clock["ck"]["pointing"], true);
+        let snapshot = &clock["ck"]["snapshot"];
+        assert_eq!(snapshot["query"], "CkSnapshot::pointing");
+        assert_eq!(snapshot["revision"], routes["geometry"]["revision"]);
+        assert_eq!(snapshot["packageSha256"], routes["geometry"]["packageSha256"]);
+        assert_eq!(snapshot["binary"], serde_json::json!(["LTL-IEEE", "BIG-IEEE"]));
+        assert_eq!(snapshot["maxBytes"], 32 * 1024 * 1024);
+        assert_eq!(snapshot["toleranceTicks"], 0);
+        assert_eq!(snapshot["certified"], false);
+        assert!(WORKFLOW_SKILL.contains("CkSnapshot::pointing"));
         assert_eq!(clock["ck"]["dimensions"], serde_json::json!([2, 6]));
         assert!(WORKFLOW_SKILL.contains("modules.time.spacecraftClock") && WORKFLOW_SKILL.contains("ck_descriptor_times"));
     }

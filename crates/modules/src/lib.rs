@@ -24,10 +24,15 @@ pub mod time {
     pub use upstream_time::{EopSample, EopTable, EtEvaluation, ImplicitEtError, ImplicitEtModel, SclkKernel, SclkTimeSystem};
 }
 
-/// Geometry arithmetic only. File access and frame declarations belong to the host.
+/// Shared limit on in-memory binary kernel images, including CK snapshots.
+pub const MAX_BINARY_KERNEL_MEMORY_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Numerical and owned-image adapters. File access and frame declarations belong to the host.
 #[cfg(feature = "geometry")]
 pub mod geometry {
+    pub use stkcraft_geocalc::ck::CkKernel;
     pub use stkcraft_geocalc::fov::separation;
+    pub use stkcraft_geocalc::separation::{checked_separation, unit_direction};
     pub use stkcraft_geocalc::spk::records::{
         ChebyshevSelection, MAX_RECORD_WORDS, Triplet, chebyshev_record, sampled_window_in_segment, window_start,
     };
@@ -36,10 +41,22 @@ pub mod geometry {
 
 /// The verifier checks these host pins before using upstream evidence.
 pub mod formal {
-    pub const VERSION: &str = "0.1.4";
+    pub const VERSION: &str = "0.1.5";
     pub const REPOSITORY: &str = "https://github.com/spacelibres/STKCraft-MathLib4";
-    pub const REVISION: &str = "e881b8924aec3cc1c742e98c86d4b066aaf4c665";
+    pub const REVISION: &str = "cc752c2cd32c9b70e6b898e5993b464a927f93d8";
     pub const BUNDLE_SHA256: &str = "70a80cd41f0777c9ba646a047cb514243fa3ab13a42a3ea9299f4d847ed9bd7f";
+    // Independent of the scoped formula bundle. The host exposes only the
+    // reviewed identity and names. Lean input bytes stay in the verifier.
+    pub const CK_LAYOUT_SHA256: &str = "1a9ed27569f9e8036342163fa8421763d5b8755eeee933ee2ccde399392ecdc9";
+    pub const CK_LAYOUT_THEOREMS: [&str; 7] = [
+        "Stkcraft.GeoCalc.daf_record",
+        "Stkcraft.GeoCalc.ck2_count",
+        "Stkcraft.GeoCalc.ck_group",
+        "Stkcraft.GeoCalc.ck_sample",
+        "Stkcraft.GeoCalc.ck_extent",
+        "Stkcraft.GeoCalc.ck6_directory",
+        "Stkcraft.GeoCalc.ck6_range",
+    ];
 }
 
 pub const ATTITUDE_FORMULA: &str = "frames.rotation.quaternion";
@@ -64,15 +81,15 @@ pub mod releases {
     /// Raw upstream bytes are pinned before any platform newline conversion.
     pub const PUBLIC: [(&str, &str, &str); 5] = [
         ("time", "STKCraft-time", "140aafa720691085a403c26e410aa0fe972cf1e712aa03153afb47a9556d35cf"),
-        ("geometry", "STKCraft-Geocalc", "c6502d16e0d5eaa884e9759b523ff84459815b276a7ba399b5cd762f44fd421b"),
+        ("geometry", "STKCraft-Geocalc", "8b8369e97649c400076e3bac28d550077ebd332029f277b73cfd23e07b6733e8"),
         ("environment", "STKCraft-SpaceEnv", "0202d880b5185175814c24811a9d8d6239c2996faa5731f5b3e184a79e0f3722"),
-        ("formal", "STKCraft-MathLib4", "a368035a4c672cbd10ab25710ac860349e2d131fe994f1024632d3c5e801a698"),
+        ("formal", "STKCraft-MathLib4", "b7cb852e6dcec103b7ef60a8c7ef5b8594c4961b4fdc0973c6f98acafc6a9093"),
         ("safety", "spacesafety", "cf8939c900a80263704f8c6b7eb4185841eec81bfbc2e2556e1b4e5854046771"),
     ];
     pub const TIME_REVISION: &str = "6bf24b632d9e8889a73df5fca00e5ee97fa6dd06";
     pub const TIME_SHA256: &str = "ee6696b75ef7161def77ad4021637a9578534b91e76030e19dad0184b5e7f402";
-    pub const GEOMETRY_REVISION: &str = "f256d21f62fcc419d6c34bc2ea94d46f6d2562bb";
-    pub const GEOMETRY_SHA256: &str = "cb4878bc32991d3e077ceb0f23f2d8c59e77d018236f5560e580d34b8512e7ea";
+    pub const GEOMETRY_REVISION: &str = "ce192d9c997a48811b4c30b39ee3c9d2d30d45fe";
+    pub const GEOMETRY_SHA256: &str = "d4058280d5bf38d31624c1a9bba486c05ffc1e4498f57b2b392a2ae66e652d10";
     pub const ENVIRONMENT_REVISION: &str = "3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902";
     pub const SAFETY_REVISION: &str = "b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5";
     pub const SAFETY_REFERENCE_VERSION: &str = "0.1.237";
@@ -84,11 +101,26 @@ pub fn assembly_identity() -> Value {
     let identity = json!({
         "schema":"stkcraft.assembly.v1",
         "workspaceVersion":env!("CARGO_PKG_VERSION"),
-        "planRevision":"P2dz",
+        "planRevision":"P2ea",
         "updated":"2026-12-29"
     });
     function_result("modules::assembly_identity", || json!({"input":{},"output":identity,"error":false}));
     identity
+}
+
+/// Inclusive aperture predicate at actual cone probes.
+pub const CONE_MODEL: &str = "unit-atan2-inclusive-v1";
+pub const CONE_FORMULA: &str = "sensor.fov.conic";
+
+pub fn cone_contract() -> Value {
+    let model = json!({
+        "id":CONE_MODEL,"formula":CONE_FORMULA,"provider":"stkcraft-geocalc",
+        "revision":releases::GEOMETRY_REVISION,"packageSha256":releases::GEOMETRY_SHA256,
+        "call":"separation.unit_direction","angle":"atan2","unit":"rad","inclusive":true,
+        "zero":"reject","certified":false
+    });
+    function_result("modules::cone_contract", || json!({"input":{"source":releases::GEOMETRY_REVISION},"output":model,"error":false}));
+    model
 }
 
 /// Recipient identity for private host review. This is never a network address or a grant.
@@ -101,6 +133,14 @@ pub const SAFETY_COVARIANCE_FORMULA: &str = "stats.covariance.psd";
 pub fn catalog() -> Value {
     let geometry = if cfg!(feature = "geometry") { "rust" } else { "unlinked" };
     use propagation::{HpopConfig, Integrator, PropagatorKind, egm96, lunisolar};
+    let ck = json!({"entry":"Type1Clock::ck_descriptor_times","dimensions":[2,6],
+        "binding":["spacecraftId","instrument","frame","ckSha256"],
+        "scope":"descriptor endpoints only","pointing":cfg!(feature="geometry"),"largeFileDescriptors":"LTL-IEEE",
+        "snapshot":{"entry":"Type1Clock::ck_snapshot","query":"CkSnapshot::pointing",
+          "binary":["LTL-IEEE","BIG-IEEE"],"maxBytes":MAX_BINARY_KERNEL_MEMORY_BYTES,
+          "toleranceTicks":0,"rotation":"referenceToInstrument","angularVelocity":"reference rad/s",
+          "review":"geocalc://ck-layout","provider":"stkcraft-geocalc","revision":releases::GEOMETRY_REVISION,
+          "packageSha256":releases::GEOMETRY_SHA256,"checkedQuaternions":true,"certified":false}});
     let mut routes = json!({
         "time":{
             "binding":"rust","package":"stkcraft-time","version":"0.2.10","revision":releases::TIME_REVISION,"packageSha256":releases::TIME_SHA256,
@@ -116,9 +156,7 @@ pub fn catalog() -> Value {
                 "parallel":["TDB","TDT"],"tdtModel":"UNITIM","et":"TDB seconds past J2000",
                 "identity":["spacecraftId","sclkSha256"],"tdtRequires":"lskSha256","certified":false,
                 "evidence":{"server":"stkcraft-time","tool":"scientific_evidence","arguments":{"algorithm":"sclk"}},
-                "ck":{"entry":"Type1Clock::ck_descriptor_times","binary":"LTL-IEEE","dimensions":[2,6],
-                      "binding":["spacecraftId","instrument","frame","ckSha256"],
-                      "scope":"descriptor endpoints only","pointing":false}},
+                "ck":ck},
             "lsk":{"literal":"@YYYY-MON-D[D]","effective":"UTC midnight","offset":"TAI-UTC s",
                    "maxTransitions":time::MAX_LSK_TRANSITIONS,"policyMatch":"ordered exact","fileIdentity":"SHA-256",
                    "proof":"Stkcraft.module_lsk","scope":"TAI order for one-second offset steps","certified":false},
@@ -128,7 +166,7 @@ pub fn catalog() -> Value {
             }
         },
         "geometry":{
-            "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.16","revision":releases::GEOMETRY_REVISION,"packageSha256":releases::GEOMETRY_SHA256,
+            "binding":geometry,"package":"stkcraft-geocalc","version":"0.2.18","revision":releases::GEOMETRY_REVISION,"packageSha256":releases::GEOMETRY_SHA256,
             "tlePropagation":{"provider":"stkcraft-astro","models":PropagatorKind::ALL,"defaultModel":PropagatorKind::default(),
                 "hpop":{"defaults":HpopConfig::DEFAULT,"gravityDegrees":HpopConfig::GRAVITY_DEGREES,"integrators":Integrator::ALL,
                     "lunisolar":{"id":lunisolar::ID,"ephemeris":"de440s.bsp","spkSha256":lunisolar::SPK_SHA256,"time":"naif0012.tls",
@@ -170,9 +208,13 @@ pub fn catalog() -> Value {
             "attitude":{"formula":ATTITUDE_FORMULA,"mapping":"output = matrix * input","order":["w","x","y","z"],
                         "scalar":"nonnegative","units":"dimensionless","certified":false},
             "localHorizontal":horizontal::contract(),
+            "coneModel":cone_contract(),
+            "directionAngle":{"call":"separation.checked_separation","unit":"rad","zero":"reject",
+                "uses":["solar.incidence_angle","lunisolar.sunlight"],"scope":"common-frame simultaneous directions",
+                "review":"geocalc://direction-angles","certified":false},
             "localAxes":{"formula":LOCAL_AXES_FORMULA,"provider":"stkcraft-frames","angles":"rad","rows":["east","north","up"],
                          "translation":false,"certified":false},
-            "calls":["fov.separation","matrix_to_quaternion","to_coordinates.latitudinal",horizontal::CALL,"planetodetic_to_rectangular","to_coordinates.geodetic",
+            "calls":["separation.checked_separation","separation.unit_direction","matrix_to_quaternion","to_coordinates.latitudinal",horizontal::CALL,"planetodetic_to_rectangular","to_coordinates.geodetic",
                      "spk.records.ChebyshevSelection.new","spk.records.ChebyshevSelection.index","spk.records.ChebyshevSelection.evaluate",
                      "spk.records.chebyshev_record","spk.records.window_start","spk.records.sampled_window_in_segment"],
             "geodetic":{"ellipsoid":"WGS84","hostOrder":["latitude_rad","longitude_rad","height_km"],"ambiguousNormal":"reject"},
@@ -211,6 +253,8 @@ pub fn catalog() -> Value {
                 "proof":"Stkcraft.module_drag","certified":false}},
         "formal":{"binding":"proofIndex","evidence":"knowledge.search","version":formal::VERSION,
             "repository":formal::REPOSITORY,"revision":formal::REVISION,"bundleSha256":formal::BUNDLE_SHA256,
+            "ckLayout":{"sourceSha256":formal::CK_LAYOUT_SHA256,"theorems":formal::CK_LAYOUT_THEOREMS,
+                "scope":"integerLayoutOnly","rustCorrespondence":"unverified","pointingAccuracy":"unverified"},
             "wholeAlgorithmProof":false},
         "safety":{"binding":"externalService","referenceOnly":true,"referenceVersion":releases::SAFETY_REFERENCE_VERSION,
             "revision":releases::SAFETY_REVISION,"recipient":SAFETY_RECIPIENT,"exchange":["state","covariance"],"requiresAuthorization":true,

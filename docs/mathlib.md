@@ -212,7 +212,7 @@ mathlib 的仓库布局与产物固定如下（均为设计基线）：
 
 | id | 名称 | 出处 | used_by | 状态 | 证明 |
 |---|---|---|---|---|---|
-| sensor.fov.conic | Simple conic field-of-view test | Independent derivation from the cone half-angle definition; boresight and target directions from the owning object's frame | crate:stkcraft-access, command:access.compute, command:timeline.compute, command:report.preview | public | scoped: Stkcraft.cone_half_chord / algorithm: unproved |
+| sensor.fov.conic | Simple conic field-of-view test | Cone half-angle definition with unit directions. JPL NAIF, VSEP, Particulars, https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/vsep_c.html | crate:stkcraft-access, command:access.compute, command:timeline.compute, command:report.preview | public | scoped: Stkcraft.cone_half_chord / algorithm: unproved |
 | sensor.fov.rectangular | Rectangular field of view in the local pointing basis | STK Help, Sensor Definition, Rectangular. Independent projection onto the two aperture planes. https://help.agi.com/stk/Content/stk/sn-01.htm | crate:stkcraft-access, command:access.compute | public | scoped: Stkcraft.side_planes / algorithm: unproved |
 | sensor.pointing.nadir | Geocentric nadir with transverse velocity constraint | STK Help, Vehicle Attitude Profiles, Nadir alignment with ECI or ECF velocity. Independent orthonormal basis construction. https://help.agi.com/stk/Content/stk/referenceframesvehicle.htm | crate:stkcraft-frames, command:sensor.pointing, command:access.compute | public | scoped: Stkcraft.nadir_normal / algorithm: unproved |
 

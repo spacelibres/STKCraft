@@ -74,33 +74,70 @@ pub enum SolarGeometryError {
     InvalidVector,
 }
 
-fn unit(vector: Vec3) -> Result<Vec3, SolarGeometryError> {
-    if !vector.x.is_finite() || !vector.y.is_finite() || !vector.z.is_finite() {
-        return Err(SolarGeometryError::InvalidVector);
-    }
-    let length = vector.x.hypot(vector.y).hypot(vector.z);
-    if !length.is_finite() || length <= 0.0 {
-        return Err(SolarGeometryError::InvalidVector);
-    }
-    Ok(Vec3::new(vector.x / length, vector.y / length, vector.z / length))
-}
-
 /// Unit direction from the observer to the Sun; positions must share units, frame and epoch.
 pub fn direction_to_sun(observer: Vec3, sun: Vec3) -> Result<Vec3, SolarGeometryError> {
-    unit(sun - observer)
+    let relative = sun - observer;
+    let result = stkcraft_modules::geometry::unit_direction([relative.x, relative.y, relative.z])
+        .map(|[x, y, z]| Vec3::new(x, y, z))
+        .ok_or(SolarGeometryError::InvalidVector);
+    stkcraft_trace::function_result("ephem::solar::direction_to_sun", || {
+        stkcraft_trace::json!({
+            "input":{"frame":"common_cartesian","epoch":"simultaneous","unit":"common_length",
+                "source":stkcraft_modules::releases::GEOMETRY_REVISION,"observer":[observer.x,observer.y,observer.z],"sun":[sun.x,sun.y,sun.z]},
+            "output":{"unit_direction":result.as_ref().ok().map(|v|[v.x,v.y,v.z])},"error":result.is_err()
+        })
+    });
+    result
 }
 
 /// Angle in radians from the outward normal to the observer-to-Sun direction, in [0, pi].
 pub fn incidence_angle(toward_sun: Vec3, outward_normal: Vec3) -> Result<f64, SolarGeometryError> {
-    let direction = unit(toward_sun)?;
-    let normal = unit(outward_normal)?;
-    Ok(direction.dot(normal).clamp(-1.0, 1.0).acos())
+    let ray = [toward_sun.x, toward_sun.y, toward_sun.z];
+    let normal = [outward_normal.x, outward_normal.y, outward_normal.z];
+    let result = stkcraft_modules::geometry::checked_separation(ray, normal).ok_or(SolarGeometryError::InvalidVector);
+    stkcraft_trace::function_result("ephem::solar::incidence_angle", || {
+        stkcraft_trace::json!({
+            "input":{"frame":"common_cartesian","epoch":"simultaneous","source":stkcraft_modules::releases::GEOMETRY_REVISION,
+                "ray":ray,"outward_normal":normal,"scale":"independent_positive"},
+            "output":{"incidence_rad":result.as_ref().ok()},"error":result.is_err()
+        })
+    });
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use stkcraft_math::Vec3;
+
+    #[test]
+    fn extreme_solar_rays_match_axis_geometry_and_trace_failures() {
+        let rows = crate::test_trace::capture(|| {
+            let x = Vec3::new(1., 0., 0.);
+            let small = f64::from_bits(1);
+            for (a, b) in [(1., 1e-12), (-1., 1e-12), (small, small), (small, small * 2.), (f64::MAX, f64::MAX), (1., small)] {
+                let v = Vec3::new(a, b, 0.);
+                let max = a.abs().max(b);
+                let expected = (b / max).atan2(a / max);
+                let actual = incidence_angle(v, x).unwrap();
+                assert!((actual - expected).abs() <= 4. * f64::EPSILON * expected, "{a:e},{b:e}: {actual} vs {expected}");
+                assert_eq!(actual, incidence_angle(x, v).unwrap());
+                let unit = direction_to_sun(Vec3::ZERO, v).unwrap();
+                assert!((unit.norm() - 1.).abs() <= 4. * f64::EPSILON);
+            }
+            assert_eq!(incidence_angle(Vec3::ZERO, x), Err(SolarGeometryError::InvalidVector));
+            assert_eq!(direction_to_sun(x, x), Err(SolarGeometryError::InvalidVector));
+        });
+        for name in ["ephem::solar::incidence_angle", "ephem::solar::direction_to_sun"] {
+            for failed in [true, false] {
+                assert!(
+                    rows.iter().any(|r| r["function"] == name
+                        && r["error"] == failed
+                        && r["input"]["source"] == stkcraft_modules::releases::GEOMETRY_REVISION)
+                );
+            }
+        }
+    }
 
     #[test]
     fn sun_direction_and_incidence_match_independent_axis_cases() {

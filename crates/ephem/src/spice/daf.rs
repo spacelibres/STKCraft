@@ -14,7 +14,7 @@ pub(super) const RECORD_BYTES: usize = 1024;
 const MAX_SUMMARIES: usize = 125;
 const MAX_RECORDS: usize = 4_000_000;
 // Bound allocation and work independently of the maximum valid DAF record address.
-const MAX_DAF_SUMMARIES: usize = 65_536;
+pub(super) const MAX_DAF_SUMMARIES: usize = 65_536;
 const MAX_SUMMARY_RECORDS: usize = 65_536;
 /// File-backed verification hashes at most 4 GiB in 64 KiB blocks.
 const MAX_VERIFIED_DAF_BYTES: u64 = 4_294_967_296;

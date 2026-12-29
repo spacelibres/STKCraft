@@ -150,7 +150,7 @@ pub fn probe_formulas(geometry: &Value) -> Option<Value> {
             ("access.aer.localRates", g.station_rates > 0),
             ("access.range.rate", g.station_rates > 0 || g.range_rate_filters > 0),
             ("access.visibility.lineOfSight", g.line_of_sight > 0),
-            ("sensor.fov.conic", g.conic > 0),
+            (stkcraft_mathlib::formulas::sensor::CONE_FORMULA, g.conic > 0),
             ("sensor.fov.rectangular", g.rectangular > 0),
             ("sensor.pointing.nadir", g.nadir > 0),
         ];
@@ -252,7 +252,7 @@ pub fn checked_access_events(context: &Value, epoch: Epoch, range: (f64, f64), e
     function_result("compute_api::evidence::checked_access_events", || {
         json!({"input":{"epoch_tai":epoch.parts().ok(),"range_min":range,
         "expected_sha256":(expected_context_sha256.len()==64&&expected_context_sha256.bytes().all(|v|v.is_ascii_hexdigit())).then_some(expected_context_sha256)},
-        "output":{"windows":result.as_ref().map(Vec::len),"local_angles":result.is_some() && context.pointer("/access/geometry/localHorizontal").is_some()},"error":result.is_none()})
+        "output":{"windows":result.as_ref().map(Vec::len),"cone_model":result.is_some() && context.pointer("/access/geometry/coneModel").is_some(),"local_angles":result.is_some() && context.pointer("/access/geometry/localHorizontal").is_some()},"error":result.is_none()})
     });
     result
 }

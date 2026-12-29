@@ -2,7 +2,7 @@
 
 时间、几何、空间环境、形式化证据、空间安全、私有工程授权共用一份职责、接口和交付清单。[English mirror](en/module-assembly.md)
 
-更新于 2026-12-29 · P2dz
+更新于 2026-12-29 · P2ea
 
 本文是[全局规划](project-plan.md)下跨仓库的唯一分工和验收清单。分项目引用任务编号，维护本领域实现、接口示例和测试向量。工时与完成比例尚未测量。表中每行计一个可独立验收的交付项，不按代码行数或仓库数推算进度。
 
@@ -13,9 +13,9 @@
 | 责任方 | 唯一维护的能力 | 当前调用方式和限制 |
 |---|---|---|
 | [STKCraft-time](https://github.com/spacelibres/STKCraft-time/tree/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06) | 民用时、闰秒、时间尺度、EOP 时间分量 | MIT 0.2.10。已用独立库的公历日号、UTC ↔ TAI、闰秒数据、偏移查询、跨闰秒 UT1 插值、隐式 ET 正反解和速度导数。主工程保留存档纪元与政策版本 |
-| [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/f256d21f62fcc419d6c34bc2ea94d46f6d2562bb) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.16。统一球面方向、WGS84 正逆解、旋转矩阵转四元数及选定星历记录求值。只用时间的工程无需编译几何 |
+| [STKCraft-Geocalc](https://github.com/spacelibres/STKCraft-Geocalc/tree/ce192d9c997a48811b4c30b39ee3c9d2d30d45fe) | 向量坐标、天体几何、内核几何求值 | MIT 0.2.18。统一球面方向、WGS84 正逆解、旋转矩阵转四元数、选定星历记录及 CK 快照求值。只用时间的工程无需编译几何 |
 | [STKCraft-SpaceEnv](https://github.com/spacelibres/STKCraft-SpaceEnv/tree/3598e1e0c0ab8f4e7b79a3b7e34ae9b3c6c11902) | 大气、磁场、辐射模型及系数 | 0.1.65 的许可包含 LGPL，时间依赖固定为 0.1.30。大气、内磁场和历史辐射谱已通过独立 MCP 服务联调，禁止直接链接或跨版本传内部 Epoch |
-| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/e881b8924aec3cc1c742e98c86d4b066aaf4c665) | 公式标识、定理、假设和证据发布 | 0.1.4 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
+| [STKCraft-MathLib4](https://github.com/spacelibres/STKCraft-MathLib4/tree/cc752c2cd32c9b70e6b898e5993b464a927f93d8) | 公式标识、定理、假设和证据发布 | 0.1.5 固定到已合并提交，仅用于验证。通过 `knowledge.search` 查询限定范围 |
 | [spacesafety](https://github.com/spacelibres/spacesafety/tree/b14487f4d30f15d6d4ac223ffbe1abc20d1ca9b5) | 交会筛查、协方差与碰撞风险 | 0.1.237 仅为仓库参考。独立服务。禁止引入源码或直接链接。Rust 在本地逐次提交授权审核，尚未启用网络传输 |
 | 私有身份与工程服务 | 注册、验证、账户恢复、授权、工程归属和修订冲突 | 公开端只消费授权结果与允许的工程操作。禁止带入密码实现、用户资料、内部地址或密钥 |
 
@@ -49,7 +49,7 @@
 
 ## P2di · H4 地球轨道日月摄动
 
-- DE440s `hpop.de440s.tt.dualCone.v1` · SPK SHA-256 `c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2` · LSK SHA-256 `678e32bdb5a744117a467cd9601cd6b373f0e9bc9bbde1371d5eee39600a039b` · GM SHA-256 `924ddf4fb9ead9fe8a1aa55780bcabde40b09d00065d58226e24b68d8092f140`
+- DE440s `hpop.de440s.tt.dualCone.v2` · SPK SHA-256 `c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2` · LSK SHA-256 `678e32bdb5a744117a467cd9601cd6b373f0e9bc9bbde1371d5eee39600a039b` · GM SHA-256 `924ddf4fb9ead9fe8a1aa55780bcabde40b09d00065d58226e24b68d8092f140`
 - 时间库负责 TAI 到 ET，GeoCalc 负责 SPK 记录求值与角距，星历库读取相对地心的几何位置。轨道库将日月向量旋入每个试算时刻的 TEME，计算差分引力和球形地球双锥阴影下的太阳光压。SpaceEnv 只提供密度。
 - 总装清单 `modelPins.lunisolar`、MCP 模型目录和状态来源必须一致。工程宿主在计算前验证 DE440s 和当前 LSK，使用与原文件核对过的 GM 常量。缺失、越界或来源不符时停止。不得自动下载或切换到解析星历。
 - 修改约定或参数须更新模型标识，重算状态、报告和回放。独立 Rust 调用的解析预览保留。来源、单位、实测范围和证明边界见[主计划 P2di](superpowers/plans/2026-12-21-mission-foundations.md)。
@@ -72,6 +72,13 @@
 - 每次组件变更在责任仓记录版本、变更原因、受影响模型、兼容性、回退方法和实测结果。宿主通过 PR 更新锁定版本、双语变更记录及验收项。保留旧输入、工具版本和参考值，在新旧版本回放相同工程，区分数值变化和接口变化。回退时恢复整组锁文件、组件提交和原始数据，重新检查后再生成派生结果。
 - 参数要有来源、版本、单位、参考系、时间尺度和有效范围。没有可靠来源的量标记缺测或未验证，不填入确定性模型。合成测试值只验证边界。STK 对齐须逐项记录同场景黑盒差异，独立检查公式、限定命题、Rust、MCP 和 Skill。未完成的检验不得计入对齐率。
 - F2 的 8 份证明输入由独立仓唯一维护。仅 `xtask` 使用固定 Git 修订。首次运行前执行 `cargo fetch --locked`，缓存后可离线核查。只读 MCP 的 `knowledge.status.modules.formal` 返回版本、修订与 `bundleSha256`。详见[核验记录](superpowers/plans/2026-12-21-mission-foundations.md)。
+
+### P2ea · G2 / F2 / H4 姿态快照与方向计算
+
+- [CK 原生段](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/ck.html)采用连续编码时钟计数。Rust 调用方提供原始字节、独立可信的 SHA-256 和航天器、仪器、参考系对应关系。用 `Type1Clock::ck_snapshot` 建立只读快照。时钟与闰秒表沿用各自的摘要。快照最大 32 MiB，接受明确标注的大小端 IEEE 文件。文件接口在此范围内对同一文件句柄分块复核，再用相同入口解析。超过上限仅支持小端文件的描述符读取。
+- 用 `CkSnapshot::pointing` 查询，容差固定为零个计数。返回的矩阵将参考系分量变换到仪器系。按 [CKGPAV](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/ckgpav_c.html) 的约定，角速度为仪器相对参考系的角速度，单位 rad/s，分量在参考系中表达。需要角速度时排除无速率数据的段。缺测返回空值，文件错误或命中其他参考系返回错误。段端点不能证明连续覆盖。此能力仅供本地 Rust 使用，MCP 提供查询说明。
+- `knowledge.status.modules.formal.ckLayout` 标明单独的七条整数定理。总装清单的 `providerPins.formal.ckLayoutSha256` 绑定这份输入。算法认证和 GeoCalc 的 SCI-025 极端四元数问题仍未完成。
+- 视锥采用 GeoCalc 归一化和包含等号的横向、轴向分量判据。太阳入射角和遮挡需要同一时刻、同一参考系内的有限非零方向。[VSEP](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/vsep_c.html) 定义向量夹角，宿主另外拒绝零方向。检查 `coneModel`、日月力模型 v2 及包摘要。重新计算涉及这些路径的事件与报告，保留原始工程。
 
 ### P2dz · T2 / H4 两行根数历元
 
@@ -109,7 +116,7 @@
 
 ### P2dt · G2 / H4 统一地平角
 
-过站搜索和 AER 报告、WGS84 速度航向经 `stkcraft_modules::horizontal` 使用同一 GeoCalc 0.2.16 接口。输入仍为东、北、天。只在角度调用时令 X 指北、Y 指东、Z 指天，正方位从北向东，正仰角向上。参考 [ENU 关系式](https://gssc.esa.int/navipedia/index.php/Transformations_between_ECEF_and_ENU_coordinates)和 [AZ/EL 约定](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/recazl_c.html)。不进行额外旋转、光行时或折射修正。
+过站搜索和 AER 报告、WGS84 速度航向经 `stkcraft_modules::horizontal` 使用同一 GeoCalc 0.2.18 接口。输入仍为东、北、天。只在角度调用时令 X 指北、Y 指东、Z 指天，正方位从北向东，正仰角向上。参考 [ENU 关系式](https://gssc.esa.int/navipedia/index.php/Transformations_between_ECEF_and_ENU_coordinates)和 [AZ/EL 约定](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/recazl_c.html)。不进行额外旋转、光行时或折射修正。
 
 - 沿用视线 16、速度 64 个 binary64 机器精度的水平分量占比下限。它们是数值保护条件。垂线不指定方位，零速度无方向，极点不指定航向。长度单位为 km，速度为 km/s，角度接口用弧度。角速度和径向速度在公式库中计算，极小分量在投影前按二的幂放大。
 - 对照 `modules.geometry.localHorizontal` 和结果中 `access.geometry`、`aer.geometry` 或 `lla` 的同名字段。未采样的报告不声称调用。刷新旧的上下文摘要。回放有本地方向采样的过站结果时，模型缺失或不一致会被拒绝，摘要本身无法证明来源。
@@ -184,7 +191,7 @@ H5 各入口用 `stkcraft_compute_api::PROJECT_QUERIES` 限定工程查询范围
 
 1. `kernel.load` 的 `expectedKind="binary-pck"` 要求独立的文件 SHA-256。CLI 和 MCP 宿主同时传 `--binary-pck` 与 `--binary-pck-sha256`。只读原始句柄，按 SPK 的上限与分块策略验证，最大 4 GiB。常规内存快照的路径读取上限为 32 MiB。文件名与目录留在宿主。
 2. [PCKR02](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/spicelib/pckr02.html) 对应的 2 型目录由宿主选段和读记录，按文件和段的逆装入顺序查找覆盖给定时刻的参考系类别。最后一个端点仍属于覆盖范围。选中后若基准系不符、内容损坏或类型不支持，不能改用低优先级数据。跳过未覆盖该时刻的段。
-3. [PCKE02](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/spicelib/pcke02.html) 的三组角度系数复用 GeoCalc 0.2.16 的 `spk.records.chebyshev_record`。保留原始 3-1-3 次序、弧度值和对 TDB 秒的导数。仅在构造旋转时按 GeoCalc 的约定去掉第三角的整圈，商的绝对值达到 2⁵² 时拒绝。由 `frames::pck_axes_to_base` 复用 `frames.rotation.perifocal` 的主动 Z-X-Z 矩阵分解和 `frames.rotation.quaternion`。基准系由描述符指定，未假设其为 ICRF。
+3. [PCKE02](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/spicelib/pcke02.html) 的三组角度系数复用 GeoCalc 0.2.18 的 `spk.records.chebyshev_record`。保留原始 3-1-3 次序、弧度值和对 TDB 秒的导数。仅在构造旋转时按 GeoCalc 的约定去掉第三角的整圈，商的绝对值达到 2⁵² 时拒绝。由 `frames::pck_axes_to_base` 复用 `frames.rotation.perifocal` 的主动 Z-X-Z 矩阵分解和 `frames.rotation.quaternion`。基准系由描述符指定，未假设其为 ICRF。
 4. 通过 `knowledge.status.modules.geometry.binaryPck` 发现接口。`kernel.orientation` 中的 `body` 是 PCK 参考系类别编号，`frame` 是基准系编号。四元数为标量在前，从固连系变换到基准系，方向与 [PCKMAT](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/spicelib/pckmat.html) 相反。`kernel.state` 和 `kernel.orientation` 共用 `expectedKernelSetSha256` 校验。MCP 无文件装载工具，始终去掉路径。
 5. [原生 3 型](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/pck.html) 的时段可以不等长，后三组表示体轴角速度。3 型、20 型和大端格式不在本次姿态求值范围。旧版无格式标记的固定长度角度制样例须显式调用 `BinaryPck::parse_legacy_fixed_degrees`。已保存的工程格式不变。旧姿态结果应从原件重算。证明与回放范围见[主计划 P2cz](superpowers/plans/2026-12-21-mission-foundations.md)。
 
@@ -192,7 +199,7 @@ H5 各入口用 `stkcraft_compute_api::PROJECT_QUERIES` 限定工程查询范围
 
 1. `stkcraft_ephem::spice::Type1Clock::load` 接收负的 NAIF 航天器编号、原始 SCLK 字节与独立保存的 SHA-256。每份文本最多 1 MiB。支持一个数据区内多个编号，逐项完整赋值，显式选择 1 型和时间系统。拒绝追加赋值、重复变量和正负号混用。旧 `Sclk` 只供原固定频率格式使用。
 2. [NAIF SCLK](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/sclk.html) 的分区、标定段选择与连续编码计数的双向换算交给 STKCraft-time 0.2.10。直接对应 TDB 时只选时钟。对应 TDT 时还需同样固定 LSK，核对 UTC 政策与全部五项参数后采用时间库的 UNITIM 约定。保留 [SCT2E](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sct2e_c.html) 和 [SCE2C](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/sce2c_c.html) 的浮点边界，不取整。SPK 的隐式 ET 仍使用自己的已声明约定。
-3. SPK、二进制 PCK 与 CK 共用一套 DAF 目录读取与限制。对标准 [CK 描述符](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/ck.html)，传入原始文件句柄、独立摘要和宿主核对的航天器、仪器与参考系绑定。`ck_descriptor_times` 只读 LTL-IEEE、ND=2、NI=6，按文件顺序保留段序号、角速度标志、计数和 J2000 起算的 TDB 秒。文件每次读取均沿用分块校验。无匹配或部分转换失败时不交付结果。旧 NI=5 姿态测试入口拒绝标准 CK。
+3. 原有小端 [CK 描述符](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/ck.html)入口要求已打开的文件和独立来源绑定。保留 ND=2、NI=6、文件顺序、角速度标志、编码计数和 J2000 起算的 TDB 秒。NI=5 测试入口保持独立。P2ea 扩展内存范围内的读取，并接入原生姿态求值。
 4. MCP 和 Skill 通过 `knowledge.status.modules.time.spacecraftClock` 描述 Rust 接口，不接收内核内容或路径。端点不表示整段都有姿态数据。未实现原生 CK 指向求值，未新增 Lean 证明。测试输入和复核命令见[主计划 P2cy](superpowers/plans/2026-12-21-mission-foundations.md)。
 5. `spacecraftClock.evidence` 指向同版时间库的 `scientific_evidence`。仅传 `{"algorithm":"sclk"}`。根据[时间库的定理](https://github.com/spacelibres/STKCraft-time/blob/6bf24b632d9e8889a73df5fca00e5ee97fa6dd06/formal/TimeProofs.lean#L412-L427)，`sclk_segment` 只证明固定段、非零速率和尺度下的实数逆变换。`sclk_partition` 和 `sclk_radix` 只涉及整数分区及正进制的商余关系。分段选择、浮点舍入和整条转换仍需另验。`certified` 保持 `false`。
 
@@ -332,11 +339,11 @@ H4 依赖 H3 的独立 Cargo 调用验证。每条前置关系只能引用更早
 | F1 | formal | T1 | 整数纪元换算的定义域、纳秒余数、双向恢复及溢出边界，执行 Lean 公理审计 | 已核验 Stkcraft.module_epoch |
 | H3 | host | T1、G1 | 外部 Cargo 客户端以固定 LSK 和 DE440s 核对状态、时间与方向 | 已回放 |
 | T2 | time | T1、F1 | 逐项迁移 `time/spice_model.rs`、`frames/finals.rs` 的同义能力。验证 ET 正反解、导数、EOP 缺测和预报，验证前保留不同模型 | UT1、隐式 ET 与外部 LSK 日期已接入并回放。见 P2ck。P2cy 已接入 1 型 SCLK。P2dx 统一公历日号与年积日检查。P2dy 统一 Bulletin A 的 UT1 解码与预报检查。P2dz 统一两行根数历元解码与十进制刻度 |
-| G2 | geometry | G1、T2 | 迁移 `ephem/spice.rs` 求值与 `frames` 同义坐标变换。保留文件校验、分块读取、轴系约束，逐个类型比对位置速度 | 已接入四种 SPK、WGS84、天体站点与姿态。选窗见 P2ce，站点见 P2ci，定向见 P2co。P2cz 核验二进制 PCK 2 型 |
+| G2 | geometry | G1、T2 | 迁移 `ephem/spice.rs` 求值与 `frames` 同义坐标变换。保留文件校验、分块读取、轴系约束，逐个类型比对位置速度 | 已接入四种 SPK、WGS84、天体站点与姿态。选窗见 P2ce，站点见 P2ci，定向见 P2co。P2cz 核验二进制 PCK 2 型。P2ea 接入 CK 快照和受检方向 |
 | E1 | environment | H2、T1 | 由授权宿主发现环境服务，验证工具、系数摘要、坐标、输入历元与模型范围，拒绝缺项 | 大气、两份磁场系数和四份图谱的本地服务已核验。P2cv 通过逐次审核。线上鉴权见 I1 |
 | E2 | environment | E1、G2 | 为 `astro/propagator.rs` 提供指定模型的密度样本，分开验证阻力单位、相对速度、缺测与重放，禁止把旧指数近似标成 NRLMSISE | P2cf 核验大气接口。P2cw 完成本机跨会话逐次审核与离线回放。P2dl 验证 GFZ 观测驱动 |
 | S1 | safety | H1 | 定义独立服务边界。复用任务状态和 CCSDS 协方差顺序，拒绝不完整、不匹配或未获授权的数据对 | 已验证本地合同。P2dr 核验两种 OPM 编码的完整性。P2ds 核对两份原文与同一任务快照 |
-| F2 | formal | F1 | 独立证明仓发布可固定的证据包后，按公式 ID、源码摘要和公理集导入，移除本地同一定理副本 | P2dg 接入固定的 0.1.0 证据包，已移除重复证明输入。P2dp 接入 0.1.1 协方差递归命题。P2dq 接入 0.1.2 有限字段缩放证明 |
+| F2 | formal | F1 | 独立证明仓发布可固定的证据包后，按公式 ID、源码摘要和公理集导入，移除本地同一定理副本 | P2dg 接入固定的 0.1.0 证据包，已移除重复证明输入。P2dp 接入 0.1.1 协方差递归命题。P2dq 接入 0.1.2 有限字段缩放证明。P2ea 单独核验 0.1.5 的 CK 整数定理 |
 | I1 | identity | H2 | 两端共用官方登录和工程授权，在私有服务验证拒绝、吊销、越权和最小返回字段 | P2dc 已核验本地拒绝、撤销和单工程核验的空响应，线上待验 |
 | I2 | identity | I1 | 共用工程列表、打开、保存、修订前提、冲突响应和跨端恢复，验证跨账户隔离 | 已核验本地隔离、冲突和重开，P2cn 统一修订号规则，P2dc 核验跨端下载及连续切换修订，线上待验 |
 | S2 | safety | S1、G2、I1 | 私有宿主核对服务与传输，验证协方差半正定性，按独立参考值核验交会时间、错失距离与碰撞概率。禁止另起轨道传播 | P2cm 已验证半正定性，P2cn 已核对本地逐次审核。服务与结果核验等待 I1 |
